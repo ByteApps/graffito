@@ -14,7 +14,7 @@ pub(crate) fn on_regenerate_words(&mut self, w: &AppWindow) {
         match generate_mnemonic_with_salt(count, &salt) {
             Ok(m) => {
                 let phrase = m.to_string();
-                if std::env::var("APP_TEST_SHOW_WORDS").is_ok() {
+                if crate::screens::backup_words::test_hooks_show_words() {
                     println!("cb-test: words={phrase}");
                 }
                 println!("cb: regenerate-words count={count}");
@@ -38,7 +38,7 @@ pub(crate) fn on_backup_continue(&mut self, w: &AppWindow) {
             println!("cb: backup-quiz entropy err");
         }
         let picks = quiz_picks(idx, count);
-        if std::env::var("APP_TEST_SHOW_WORDS").is_ok() {
+        if crate::screens::backup_words::test_hooks_show_words() {
             println!("cb-test: quiz={} {} {}", picks[0] + 1, picks[1] + 1, picks[2] + 1);
         }
         w.global::<Quiz>().set_quiz_prompt(
@@ -54,6 +54,15 @@ pub(crate) fn on_backup_continue(&mut self, w: &AppWindow) {
         w.global::<Quiz>().set_quiz_answer("".into());
         w.global::<Ui>().set_screen(Screen::Quiz);
     }
+}
+
+/// UI-automation hook: print the new recovery words (and quiz picks) to
+/// stdout so the e2e run can pass the backup quiz. It prints the SEED, so
+/// it only exists in debug builds or builds with the `ui-test-hooks`
+/// feature; a shipped release build ignores APP_TEST_SHOW_WORDS.
+pub(crate) fn test_hooks_show_words() -> bool {
+    (cfg!(debug_assertions) || cfg!(feature = "ui-test-hooks"))
+        && std::env::var("APP_TEST_SHOW_WORDS").is_ok()
 }
 
 /// Three DISTINCT, ascending word positions for the backup quiz from three

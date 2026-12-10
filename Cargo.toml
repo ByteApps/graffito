@@ -23,6 +23,12 @@ path = "src/main.rs"
 # Cross-platform (macOS desktop + iOS/Android mobile). Platform-specific glue
 # (Slint renderer, camera, file dialogs, keychain) is target-gated below and
 # cfg-split in the modules; app logic + UI (app.slint) are shared.
+[features]
+# UI automation only: lets APP_TEST_SHOW_WORDS print the recovery words in
+# a non-debug build (src/screens/backup_words.rs). Never enable for a store
+# build.
+ui-test-hooks = []
+
 [dependencies]
 app-core = { path = "app-core" }
 # PNG encode for `--render` snapshots (macOS dev tool).
