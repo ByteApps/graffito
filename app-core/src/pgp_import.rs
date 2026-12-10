@@ -332,6 +332,7 @@ fn parse_native_body(body: &str, is_secret: bool) -> Result<ImportedMlKem, Impor
                 payload.len()
             )));
         }
+        check_imported_ek(level, payload)?;
         Ok(ImportedMlKem {
             ek: payload.to_vec(),
             secret: None,
@@ -351,6 +352,16 @@ fn to_pq_alg(level: MlKemLevel) -> notes_core::pq::MlKemAlg {
         MlKemLevel::MlKem768 => notes_core::pq::MlKemAlg::MlKem768,
         MlKemLevel::MlKem1024 => notes_core::pq::MlKemAlg::MlKem1024,
     }
+}
+
+/// FIPS 203 §7.2 input check on an imported encapsulation key (length +
+/// every coefficient reduced mod q) — see `notes_core::pq::check_ek`.
+fn check_imported_ek(level: MlKemLevel, ek: &[u8]) -> Result<(), ImportError> {
+    notes_core::pq::check_ek(to_pq_alg(level), ek).map_err(|_| {
+        ImportError::WrongAlg(format!(
+            "this {level:?} key is malformed: it fails the FIPS 203 encapsulation-key check"
+        ))
+    })
 }
 
 /// Expand a bare 64-byte `(d, z)` ML-KEM seed into its encapsulation key.
@@ -398,7 +409,9 @@ fn extract_ek(params: &PublicParams) -> Result<Vec<u8>, ImportError> {
             let wire = p
                 .to_bytes()
                 .map_err(|e| ImportError::ParseFailed(format!("failed to encode ek: {e}")))?;
-            Ok(wire[32..].to_vec())
+            let ek = wire[32..].to_vec();
+            check_imported_ek(MlKemLevel::MlKem768, &ek)?;
+            Ok(ek)
         }
         _ => Err(ImportError::WrongAlg(
             "algorithm 35 declared but the key material is not ML-KEM-768+X25519 shaped"
@@ -589,7 +602,13 @@ mod tests {
             (MlKemLevel::MlKem768, 1184),
             (MlKemLevel::MlKem1024, 1568),
         ] {
-            let ek: Vec<u8> = (0..len).map(|i| (i % 256) as u8).collect();
+            // A real keygen-produced ek: the old `i % 256` byte pattern was
+            // not a valid FIPS 203 key (coefficients >= q) and is now
+            // rejected by the modulus check, as it should be.
+            let ek = notes_core::pq::MlKemKeypair::from_seed(to_pq_alg(level), &[0x5Au8; 64])
+                .ek()
+                .to_vec();
+            assert_eq!(ek.len(), len);
             let armored = armor_native_public(level, &ek);
             let imported = parse_mlkem_key(&armored).unwrap();
             assert_eq!(imported.alg, level);
@@ -639,6 +658,19 @@ mod tests {
         let expected =
             notes_core::pq::MlKemKeypair::from_seed(notes_core::pq::MlKemAlg::MlKem512, &seed);
         assert_eq!(imported.ek, expected.ek());
+    }
+
+    /// FIPS 203 §7.2: an ek whose 12-bit coefficients aren't reduced mod q
+    /// is malformed and must never be accepted as a contact's key.
+    #[test]
+    fn native_public_rejects_non_canonical_ek() {
+        let kp = notes_core::pq::MlKemKeypair::from_seed(notes_core::pq::MlKemAlg::MlKem768, &[3u8; 64]);
+        let mut ek = kp.ek().to_vec();
+        ek[0] = 0xFF;
+        ek[1] |= 0x0F; // first coefficient = 0xFFF >= q
+        let armored = armor_native_public(MlKemLevel::MlKem768, &ek);
+        let err = parse_mlkem_key(&armored).unwrap_err();
+        assert!(matches!(err, ImportError::WrongAlg(_)), "got {err:?}");
     }
 
     #[test]
