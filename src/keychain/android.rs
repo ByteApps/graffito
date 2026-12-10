@@ -181,10 +181,9 @@ fn encrypt(env: &mut JNIEnv, key: &JObject, plaintext: &[u8]) -> jni::errors::Re
     Ok(blob)
 }
 
-fn decrypt(env: &mut JNIEnv, key: &JObject, blob: &[u8]) -> jni::errors::Result<Vec<u8>> {
-    let iv_len = *blob.first().unwrap_or(&0) as usize;
-    let iv = &blob[1..1 + iv_len];
-    let ct = &blob[1 + iv_len..];
+/// `iv` and `ct` come from `app_core::secret_file::split_wrapped_blob`,
+/// which rejects a damaged blob up front (no out-of-range slice panics).
+fn decrypt(env: &mut JNIEnv, key: &JObject, iv: &[u8], ct: &[u8]) -> jni::errors::Result<Vec<u8>> {
     let iv_arr = env.byte_array_from_slice(iv)?;
     let gcmp = env.new_object(
         "javax/crypto/spec/GCMParameterSpec",
@@ -253,7 +252,9 @@ pub fn store_secret_protected(account: &str, secret: &str, _synced: bool) -> Res
         encrypt(env, &key, secret.as_bytes())
     })?;
     let path = blob_path(account);
-    std::fs::write(&path, &blob).map_err(|e| format!("write blob: {e}"))?;
+    // Never overwrite the only copy in place: a cut-off write would leave
+    // a truncated blob and lose the wrapped seed.
+    app_core::secret_file::write_atomic(&path, &blob).map_err(|e| format!("write blob: {e}"))?;
     log_len("store", secret.len());
     Ok(())
 }
@@ -274,11 +275,12 @@ pub fn load_secret_protected(account: &str, _prompt: &str) -> Result<Option<Stri
         Ok(b) => b,
         Err(_) => return Ok(None),
     };
+    let (iv, ct) = app_core::secret_file::split_wrapped_blob(&blob)?;
     let alias_str = alias(account);
     let pt = with_env(|env| {
         let ks = load_keystore(env)?;
         let key = get_or_create_key(env, &ks, &alias_str)?;
-        decrypt(env, &key, &blob)
+        decrypt(env, &key, iv, ct)
     })?;
     let s = String::from_utf8(pt).map_err(|_| "decrypted bytes not utf-8".to_string())?;
     log_len("load", s.len());

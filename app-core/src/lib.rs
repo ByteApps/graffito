@@ -32,6 +32,7 @@ pub mod ur_account;
 /// Re-export so the binary uses the exact same `bitcoin` (and `Psbt` type) as
 /// app-core — no version-skew risk across the crate boundary.
 pub use bitcoin;
+pub mod secret_file;
 pub mod seedqr;
 pub mod store;
 

@@ -11,7 +11,9 @@
 //! never destroys the live item before a verified copy exists under a
 //! staging account, and a load adopts a staging copy left by an
 //! interrupted write (`spike_atomic`, `spike_atomic_auth`). Android's
-//! backend writes one encrypted blob file and has no equivalent window.
+//! backend writes one encrypted blob file, through
+//! `app_core::secret_file::write_atomic` (temp file + rename), so an
+//! interrupted store leaves the previous file intact.
 
 #[cfg(target_vendor = "apple")]
 mod apple;
