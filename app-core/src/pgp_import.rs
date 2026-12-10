@@ -61,10 +61,16 @@
 //!
 //! # Scope note
 //!
-//! This module does not verify self-signatures / binding signatures
-//! (`verify_bindings`) — it only extracts key material for use as note
-//! encryption input, which is a UI-level concern distinct from certificate
-//! trust validation and was not asked for by this unit's spec.
+//! Before an OpenPGP ML-KEM subkey is used, [`check_subkey_trust`] makes
+//! sure the certificate's owner stands behind it: the subkey must carry a
+//! binding signature that verifies against the PRIMARY key (so a subkey
+//! grafted under someone else's certificate is refused), must not carry a
+//! valid subkey revocation, must not be expired per its newest valid
+//! binding, and the primary key itself must not carry a valid revocation.
+//! This does not decide whether the primary key belongs to the person the
+//! user thinks it does: that stays with the fingerprint shown in the UI.
+//! A certificate whose PRIMARY key is the ML-KEM key (no signing key, so
+//! no way to bind anything) is refused for the same reason.
 
 use std::io::Cursor;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -192,6 +198,10 @@ pub enum ImportError {
     /// unrecognized native-armor level id, or algorithm-35 declared over
     /// malformed key material).
     WrongAlg(String),
+    /// The OpenPGP certificate's ML-KEM subkey is not one its owner
+    /// currently stands behind: no valid binding signature from the
+    /// primary key, a valid revocation, or an expiry in the past.
+    Untrusted(String),
 }
 
 impl std::fmt::Display for ImportError {
@@ -227,6 +237,11 @@ impl std::fmt::Display for ImportError {
                  without a passphrase and try again."
             ),
             ImportError::WrongAlg(msg) => write!(f, "{msg}"),
+            ImportError::Untrusted(msg) => write!(
+                f,
+                "This key's post-quantum subkey can't be trusted: {msg}. Ask the key's \
+                 owner for a current copy of their public key."
+            ),
         }
     }
 }
@@ -531,12 +546,84 @@ fn primary_uid_of(details: &pgp::composed::SignedKeyDetails) -> Option<String> {
         .map(str::to_string)
 }
 
+/// See the module docs ("Before an OpenPGP ML-KEM subkey is used"). The
+/// primary key's own revocations are checked here too, since revoking the
+/// primary revokes every subkey under it.
+fn check_subkey_trust<P, K>(
+    primary: &P,
+    details: &pgp::composed::SignedKeyDetails,
+    subkey: &K,
+    sigs: &[pgp::packet::Signature],
+) -> Result<(), ImportError>
+where
+    P: pgp::types::VerifyingKey + pgp::ser::Serialize + pgp::types::KeyDetails,
+    K: pgp::types::KeyDetails + pgp::ser::Serialize,
+{
+    use pgp::packet::SignatureType;
+
+    if details
+        .revocation_signatures
+        .iter()
+        .any(|sig| sig.typ() == Some(SignatureType::KeyRevocation) && sig.verify_key(primary).is_ok())
+    {
+        return Err(ImportError::Untrusted("the whole key has been revoked by its owner".into()));
+    }
+
+    let mut newest_binding: Option<&pgp::packet::Signature> = None;
+    for sig in sigs {
+        if sig.verify_subkey_binding(primary, subkey).is_err() {
+            continue; // forged, corrupted, or made by some other primary key
+        }
+        match sig.typ() {
+            Some(SignatureType::SubkeyRevocation) => {
+                return Err(ImportError::Untrusted("the subkey has been revoked by its owner".into()));
+            }
+            Some(SignatureType::SubkeyBinding) => {
+                let newer = match newest_binding {
+                    None => true,
+                    Some(cur) => sig.created().map(|t| t.as_secs()) > cur.created().map(|t| t.as_secs()),
+                };
+                if newer {
+                    newest_binding = Some(sig);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let binding = newest_binding.ok_or_else(|| {
+        ImportError::Untrusted("the subkey has no valid binding signature from the primary key".into())
+    })?;
+
+    if let Some(valid_for) = binding.key_expiration_time() {
+        let secs = valid_for.as_secs();
+        if secs != 0 {
+            let expires_at = u64::from(subkey.created_at().as_secs()) + u64::from(secs);
+            let now = u64::from(pgp::types::Timestamp::now().as_secs());
+            if now >= expires_at {
+                return Err(ImportError::Untrusted("the subkey has expired".into()));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// An ML-KEM PRIMARY key can't sign, so nothing on the certificate can
+/// have been signed by its owner; RFC 9980 only puts ML-KEM in subkeys.
+fn primary_mlkem_untrusted() -> ImportError {
+    ImportError::Untrusted(
+        "its ML-KEM key is the primary key, which can't sign, so nothing on it is signed by the owner"
+            .into(),
+    )
+}
+
 fn import_from_public(pk: &SignedPublicKey) -> Result<ImportedMlKem, ImportError> {
     let mut saw_librepgp_kyber = false;
 
     for sub in &pk.public_subkeys {
         let alg: u8 = sub.algorithm().into();
         if alg == RFC9980_MLKEM768_X25519_ALGORITHM_ID {
+            check_subkey_trust(&pk.primary_key, &pk.details, &sub.key, &sub.signatures)?;
             let ek = extract_ek(sub.public_params())?;
             return Ok(ImportedMlKem {
                 ek,
@@ -555,16 +642,7 @@ fn import_from_public(pk: &SignedPublicKey) -> Result<ImportedMlKem, ImportError
 
     let alg: u8 = pk.algorithm().into();
     if alg == RFC9980_MLKEM768_X25519_ALGORITHM_ID {
-        let ek = extract_ek(pk.public_params())?;
-        return Ok(ImportedMlKem {
-            ek,
-            secret: None,
-            source: ImportSource::OpenPgp {
-                fingerprint: pk.fingerprint().to_string(),
-                primary_uid: primary_uid_of(&pk.details),
-            },
-            alg: MlKemLevel::MlKem768,
-        });
+        return Err(primary_mlkem_untrusted());
     }
     if alg == LIBREPGP_KYBER_ALGORITHM_ID {
         saw_librepgp_kyber = true;
@@ -583,6 +661,12 @@ fn import_from_secret(sk: &SignedSecretKey) -> Result<ImportedMlKem, ImportError
     for sub in &sk.secret_subkeys {
         let alg: u8 = sub.algorithm().into();
         if alg == RFC9980_MLKEM768_X25519_ALGORITHM_ID {
+            check_subkey_trust(
+                sk.primary_key.public_key(),
+                &sk.details,
+                sub.key.public_key(),
+                &sub.signatures,
+            )?;
             let ek = extract_ek(sub.public_params())?;
             let secret = extract_secret(sub.secret_params())?;
             return Ok(ImportedMlKem {
@@ -602,17 +686,7 @@ fn import_from_secret(sk: &SignedSecretKey) -> Result<ImportedMlKem, ImportError
 
     let alg: u8 = sk.algorithm().into();
     if alg == RFC9980_MLKEM768_X25519_ALGORITHM_ID {
-        let ek = extract_ek(sk.public_params())?;
-        let secret = extract_secret(sk.secret_params())?;
-        return Ok(ImportedMlKem {
-            ek,
-            secret: Some(secret),
-            source: ImportSource::OpenPgp {
-                fingerprint: sk.fingerprint().to_string(),
-                primary_uid: primary_uid_of(&sk.details),
-            },
-            alg: MlKemLevel::MlKem768,
-        });
+        return Err(primary_mlkem_untrusted());
     }
     if alg == LIBREPGP_KYBER_ALGORITHM_ID {
         saw_librepgp_kyber = true;
@@ -1064,6 +1138,108 @@ mod tests {
         let mut out = Vec::new();
         armor::write(&RawBytes(framed), BlockType::PublicKey, &mut out, None, true).unwrap();
         String::from_utf8(out).unwrap()
+    }
+
+    // -----------------------------------------------------------------
+    // Subkey trust: binding signature, revocation, expiry
+    // -----------------------------------------------------------------
+
+    /// Sign a fresh signature of `typ` from `key`'s primary over its
+    /// ML-KEM subkey (subkey 0), with `extra` hashed subpackets.
+    fn sign_over_mlkem_subkey(
+        key: &SignedSecretKey,
+        typ: pgp::packet::SignatureType,
+        extra: Vec<pgp::packet::Subpacket>,
+    ) -> pgp::packet::Signature {
+        use pgp::crypto::hash::HashAlgorithm;
+        use pgp::packet::{SignatureConfig, Subpacket, SubpacketData};
+        use pgp::types::{Password, Timestamp};
+
+        let primary_pub = key.primary_key.public_key();
+        let mut cfg = SignatureConfig::v4(typ, primary_pub.algorithm(), HashAlgorithm::Sha256);
+        cfg.hashed_subpackets = vec![
+            Subpacket::regular(SubpacketData::SignatureCreationTime(Timestamp::now())).unwrap(),
+            Subpacket::regular(SubpacketData::IssuerFingerprint(primary_pub.fingerprint())).unwrap(),
+        ];
+        cfg.hashed_subpackets.extend(extra);
+        cfg.sign_subkey_binding(
+            &key.primary_key,
+            primary_pub,
+            &Password::empty(),
+            key.secret_subkeys[0].key.public_key(),
+        )
+        .unwrap()
+    }
+
+    fn public_of(key: &SignedSecretKey) -> pgp::composed::SignedPublicKey {
+        key.to_public_key()
+    }
+
+    #[test]
+    fn subkey_without_binding_signature_is_rejected() {
+        let key = generate_pqc_hybrid("Bob", "bob@example.com", None);
+        let mut pk = public_of(&key);
+        pk.public_subkeys[0].signatures.clear();
+        // rpgp may already drop an unbound subkey while parsing (NoPqcKey);
+        // either way the key must not be accepted.
+        let err = parse_mlkem_key(&armor_public(&pk)).unwrap_err();
+        assert!(
+            matches!(err, ImportError::Untrusted(_) | ImportError::NoPqcKey),
+            "got {err:?}"
+        );
+    }
+
+    #[test]
+    fn subkey_bound_by_a_different_primary_is_rejected() {
+        // Mallory grafts Bob's ML-KEM subkey under Alice's certificate,
+        // keeping Bob's (valid, but for Bob's primary) binding signature.
+        let alice = public_of(&generate_pqc_hybrid("Alice", "alice@example.com", None));
+        let bob = public_of(&generate_pqc_hybrid("Bob", "bob@example.com", None));
+        let mut grafted = alice.clone();
+        grafted.public_subkeys = bob.public_subkeys.clone();
+        let err = parse_mlkem_key(&armor_public(&grafted)).unwrap_err();
+        assert!(matches!(err, ImportError::Untrusted(_)), "got {err:?}");
+    }
+
+    #[test]
+    fn revoked_subkey_is_rejected() {
+        let mut key = generate_pqc_hybrid("Carol", "carol@example.com", None);
+        let rev = sign_over_mlkem_subkey(&key, pgp::packet::SignatureType::SubkeyRevocation, vec![]);
+        key.secret_subkeys[0].signatures.push(rev);
+        for armored in [armor_secret(&key), armor_public(&public_of(&key))] {
+            let err = parse_mlkem_key(&armored).unwrap_err();
+            assert!(matches!(err, ImportError::Untrusted(_)), "got {err:?}");
+        }
+    }
+
+    #[test]
+    fn expired_subkey_is_rejected() {
+        use pgp::packet::{KeyFlags, Subpacket, SubpacketData};
+        let mut key = generate_pqc_hybrid("Dave", "dave@example.com", None);
+        let mut flags = KeyFlags::default();
+        flags.set_encrypt_comms(true);
+        flags.set_encrypt_storage(true);
+        // Expires 1 second after the subkey's creation: already past.
+        let binding = sign_over_mlkem_subkey(
+            &key,
+            pgp::packet::SignatureType::SubkeyBinding,
+            vec![
+                Subpacket::regular(SubpacketData::KeyFlags(flags)).unwrap(),
+                Subpacket::regular(SubpacketData::KeyExpirationTime(pgp::types::Duration::from_secs(1)))
+                    .unwrap(),
+            ],
+        );
+        key.secret_subkeys[0].signatures = vec![binding];
+        std::thread::sleep(std::time::Duration::from_millis(2100));
+        let err = parse_mlkem_key(&armor_public(&public_of(&key))).unwrap_err();
+        assert!(matches!(err, ImportError::Untrusted(_)), "got {err:?}");
+    }
+
+    #[test]
+    fn properly_bound_subkey_is_still_accepted() {
+        let key = generate_pqc_hybrid("Erin", "erin@example.com", None);
+        assert!(parse_mlkem_key(&armor_public(&public_of(&key))).is_ok());
+        assert!(parse_mlkem_key(&armor_secret(&key)).is_ok());
     }
 
     #[test]
