@@ -117,7 +117,7 @@ pub(crate) fn activate_restored(&mut self, window: &AppWindow, material: String,
 /// the two paths can never drift on the iCloud default or the grid format.
 pub(crate) fn stage_new_mnemonic(&mut self, w: &AppWindow, phrase: String) {
     let s = self;
-    if std::env::var("APP_TEST_SHOW_WORDS").is_ok() {
+    if crate::screens::backup_words::test_hooks_show_words() {
         // TEST ONLY (env-gated): lets the UI e2e complete the backup quiz.
         // Never set outside automation.
         println!("cb-test: words={phrase}");

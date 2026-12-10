@@ -59,11 +59,17 @@ pub fn schnorr_sign(seckey: &[u8; 32], msg: &[u8; 32], aux: &[u8; 32]) -> Result
     let s_bytes: [u8; 32] = s.to_repr().into();
     sig[32..].copy_from_slice(&s_bytes);
 
-    debug_assert!(schnorr_verify(&px, msg, &sig));
+    // Verify before returning, in EVERY build (was debug_assert! only): a
+    // signature computed under a fault (glitched hardware, a miscompiled
+    // field op) can leak the private key once published, and a spend is
+    // irreversible. One extra scalar multiplication per input.
+    if !schnorr_verify(&px, msg, &sig) {
+        return Err(Error::Signing("signature failed its own verification"));
+    }
     Ok(sig)
 }
 
-/// BIP340 verify (used by tests and the debug_assert above).
+/// BIP340 verify (used by tests and by `schnorr_sign`'s self-check).
 pub fn schnorr_verify(pubkey_x: &[u8; 32], msg: &[u8; 32], sig: &[u8; 64]) -> bool {
     let Ok(p) = lift_x(pubkey_x) else { return false };
     let mut rx = [0u8; 32];
