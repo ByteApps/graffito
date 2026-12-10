@@ -347,13 +347,35 @@ fn dk_encoded<K: KemCore>(bytes: &[u8]) -> Result<Encoded<K::DecapsulationKey>, 
     Array::try_from(bytes).map_err(|_| Error::MlKemAlgMismatch)
 }
 
+/// FIPS 203 §7.2 encapsulation-key input check: `ek` must be exactly
+/// `alg.ek_len()` bytes AND every 12-bit coefficient of its encoded
+/// polynomial vector must already be reduced mod q (so that
+/// `ByteEncode12(ByteDecode12(ek)) == ek`). ml-kem 0.2.x does not run the
+/// modulus half of this check itself, so a malformed contact key would
+/// otherwise be accepted and silently encapsulated to.
+///
+/// Checked here by round-tripping through the library's own decode/encode
+/// (decode reduces mod q, so a non-canonical input comes back different).
+/// Validation only: it never changes the wire format or any derivation.
+pub fn check_ek(alg: MlKemAlg, ek_bytes: &[u8]) -> Result<(), Error> {
+    if ek_bytes.len() != alg.ek_len() {
+        return Err(Error::MlKemAlgMismatch);
+    }
+    with_alg!(alg, K => {
+        let enc = ek_encoded::<K>(ek_bytes)?;
+        let ek: EncapsulationKey<_> = <K as KemCore>::EncapsulationKey::from_bytes(&enc);
+        if ek.as_bytes().as_slice() != ek_bytes {
+            return Err(Error::Decode("ml-kem: encapsulation key fails the FIPS 203 modulus check"));
+        }
+        Ok(())
+    })
+}
+
 /// Encapsulate a fresh shared secret to `ek` (the recipient's encapsulation
 /// key bytes). Randomness (the FIPS-203 `m` input) is drawn via `getrandom`
 /// and handed to the deterministic API — see the module's RNG rule.
 fn encapsulate(alg: MlKemAlg, ek_bytes: &[u8]) -> Result<(Vec<u8>, [u8; 32]), Error> {
-    if ek_bytes.len() != alg.ek_len() {
-        return Err(Error::MlKemAlgMismatch);
-    }
+    check_ek(alg, ek_bytes)?;
     let mut m = [0u8; 32];
     getrandom::getrandom(&mut m).map_err(|_| Error::Entropy)?;
     let m = b32_from(m);
@@ -499,6 +521,7 @@ pub fn import_public(armored: &str) -> Result<(MlKemAlg, Vec<u8>), Error> {
     if ek.len() != alg.ek_len() {
         return Err(Error::Decode("pq armor: wrong ek length for alg"));
     }
+    check_ek(alg, &ek)?;
     Ok((alg, ek))
 }
 
@@ -2120,5 +2143,53 @@ mod tests {
         let multi_kem_only =
             derive_multi_wrap_key(FLAG_MLKEM, Some(MlKemAlg::MlKem768), &shared_x, Some(&ss), None);
         assert_ne!(multi_kem_only, single, "multi wrap-key domain must differ from the single-recipient one");
+    }
+
+    // ---- FIPS 203 §7.2 encapsulation-key modulus check ---------------
+
+    /// Overwrite the FIRST 12-bit coefficient of a valid ek with 0xFFF
+    /// (>= q = 3329): same length, but no longer a canonical encoding, so
+    /// FIPS 203 §7.2's "ByteEncode12(ByteDecode12(ek)) == ek" check fails.
+    fn non_canonical_ek(alg: MlKemAlg) -> Vec<u8> {
+        let kp = MlKemKeypair::from_seed(alg, &[7u8; 64]);
+        let mut ek = kp.ek().to_vec();
+        ek[0] = 0xFF;
+        ek[1] |= 0x0F;
+        ek
+    }
+
+    #[test]
+    fn check_ek_accepts_every_real_key() {
+        for alg in [MlKemAlg::MlKem512, MlKemAlg::MlKem768, MlKemAlg::MlKem1024] {
+            let kp = MlKemKeypair::from_seed(alg, &[9u8; 64]);
+            check_ek(alg, kp.ek()).expect("a keygen-produced ek is canonical");
+        }
+    }
+
+    #[test]
+    fn check_ek_rejects_non_canonical_coefficients() {
+        for alg in [MlKemAlg::MlKem512, MlKemAlg::MlKem768, MlKemAlg::MlKem1024] {
+            let bad = non_canonical_ek(alg);
+            assert!(check_ek(alg, &bad).is_err(), "{alg:?}: coefficient >= q must be rejected");
+        }
+    }
+
+    #[test]
+    fn check_ek_rejects_wrong_length() {
+        let kp = MlKemKeypair::from_seed(MlKemAlg::MlKem768, &[1u8; 64]);
+        assert!(check_ek(MlKemAlg::MlKem1024, kp.ek()).is_err());
+        assert!(check_ek(MlKemAlg::MlKem768, &kp.ek()[..100]).is_err());
+    }
+
+    #[test]
+    fn import_public_rejects_non_canonical_ek() {
+        let armored = export_public(MlKemAlg::MlKem768, &non_canonical_ek(MlKemAlg::MlKem768));
+        assert!(import_public(&armored).is_err());
+    }
+
+    #[test]
+    fn encapsulate_refuses_non_canonical_ek() {
+        let bad = non_canonical_ek(MlKemAlg::MlKem768);
+        assert!(encapsulate(MlKemAlg::MlKem768, &bad).is_err());
     }
 }
