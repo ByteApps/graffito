@@ -3,7 +3,9 @@
 //! `cb:` log-contract line (grep targets for the M7 UI e2e).
 //!
 //! Env overrides for tests: APP_DATA_DIR, APP_KEY (bypasses keychain),
-//! APP_NETWORK.
+//! APP_NETWORK. The ones that touch secrets (APP_KEY,
+//! GRAFFITO_KEYCHAIN_MEMORY, APP_TEST_SHOW_WORDS) work only when
+//! [`test_hooks_enabled`]; a shipped release build ignores them.
 
 mod boot;
 mod camera;
@@ -17,6 +19,26 @@ mod platform;
 mod qr;
 mod screens;
 mod util;
+
+/// Whether the test-only environment switches that touch secrets are
+/// honoured: debug builds, or a build with the `ui-test-hooks` feature
+/// (UI automation only, never a store build). In a release build APP_KEY,
+/// GRAFFITO_KEYCHAIN_MEMORY and APP_TEST_SHOW_WORDS are ignored, so
+/// whoever can set the app's environment can't swap in a different key,
+/// divert key storage to memory, or print the recovery words.
+pub(crate) fn test_hooks_enabled() -> bool {
+    cfg!(debug_assertions) || cfg!(feature = "ui-test-hooks")
+}
+
+/// APP_KEY (key material for automation and dev), only when
+/// [`test_hooks_enabled`].
+pub(crate) fn app_key_env() -> Option<String> {
+    if test_hooks_enabled() {
+        std::env::var("APP_KEY").ok()
+    } else {
+        None
+    }
+}
 
 pub(crate) use pending::*;
 pub(crate) use screens::*;
@@ -2383,9 +2405,9 @@ pub fn run() {
     //                               user-initiated and can't trip a watchdog
     {
         let mut s = st.borrow_mut();
-        let material = match std::env::var("APP_KEY") {
-            Ok(k) => Some(k),
-            Err(_) => {
+        let material = match app_key_env() {
+            Some(k) => Some(k),
+            None => {
                 // NOT EVEN A PROBE ON THIS THREAD. `identity_exists` looked
                 // safe — attributes only, never kSecReturnData — and was not:
                 // SecItemCopyMatching evaluates an item's access control to
@@ -2408,7 +2430,7 @@ pub fn run() {
                     // choice, so it counts as deliberate notebook creation.
                     // Keychain boots never auto-create: the index is whatever
                     // onboarding and the user left behind.
-                    if std::env::var("APP_KEY").is_ok() {
+                    if app_key_env().is_some() {
                         let index = s.nb_index;
                         s.ensure_notebook(index);
                     }
