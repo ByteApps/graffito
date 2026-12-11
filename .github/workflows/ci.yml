@@ -102,4 +102,11 @@ jobs:
         run: |
           # The runner image ships the NDK; point cargo-ndk at the newest one.
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          # Slint's Android backend compiles a Java helper against android.jar.
+          # Its build script would look for the API level cargo-ndk targets
+          # (26), which the runner doesn't ship, so name the newest installed
+          # platform's jar directly. Only the jar's API surface is used here;
+          # the app's minimum API stays 26.
+          export ANDROID_JAR="$(ls -d "$ANDROID_HOME"/platforms/android-* | sort -V | tail -1)/android.jar"
+          echo "NDK: $ANDROID_NDK_HOME"; echo "android.jar: $ANDROID_JAR"; test -f "$ANDROID_JAR"
           cargo ndk --target arm64-v8a --platform 26 build --locked --lib
