@@ -102,7 +102,7 @@ if [ $DO_ANDROID = 1 ]; then
   GEN="$TMP/kotlin"
   $BINDGEN generate --library "$META" --language kotlin --no-format --out-dir "$GEN"
   if [ $CHECK = 1 ]; then
-    compare "$GEN" "$KOTLIN_SRC" "Kotlin"
+    compare "$GEN/uniffi" "$KOTLIN_SRC/uniffi" "Kotlin"
   else
     mkdir -p "$KOTLIN_SRC"
     cp -R "$GEN"/. "$KOTLIN_SRC"/
