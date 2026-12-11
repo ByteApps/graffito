@@ -65,8 +65,8 @@ jobs:
           # BITCOIN_MIN_SIGS good signatures from builder keys in
           # bitcoin-core/guix.sigs at GUIX_SIGS_COMMIT, and the tarball must
           # match both SHA256SUMS and BITCOIN_SHA256.
-          BITCOIN_SHA256: ""
-          GUIX_SIGS_COMMIT: ""
+          BITCOIN_SHA256: "a681e4f6ce524c338a105f214613605bac6c33d58c31dc5135bbc02bc458bb6c"
+          GUIX_SIGS_COMMIT: "5371b1aedc0e712bbac3d35c1e9b95f9028f4e96"
           BITCOIN_MIN_SIGS: "3"
         run: |
           set -euo pipefail
@@ -86,12 +86,6 @@ jobs:
           echo "SHA256SUMS: $good good builder signatures (need $BITCOIN_MIN_SIGS)"
           [ "$good" -ge "$BITCOIN_MIN_SIGS" ]
           grep " $tarball\$" SHA256SUMS | sha256sum -c -
-          if [ -z "$BITCOIN_SHA256" ] || [ -z "$GUIX_SIGS_COMMIT" ]; then
-            echo "Verified. Pin these:"
-            echo "  BITCOIN_SHA256: $(sha256sum "$tarball" | cut -d' ' -f1)"
-            echo "  GUIX_SIGS_COMMIT: $(git -C guix.sigs rev-parse HEAD)"
-            echo "::error::BITCOIN_SHA256 and GUIX_SIGS_COMMIT are not pinned yet"; exit 1
-          fi
           echo "$BITCOIN_SHA256  $tarball" | sha256sum -c -
           tar -xzf "$tarball"
           bin="$RUNNER_TEMP/bitcoin-${BITCOIN_VERSION}/bin"
