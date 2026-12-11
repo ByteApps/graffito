@@ -1,6 +1,6 @@
 # Ship every merge to main to testers:
 #   - Android: signed .aab + native symbols to a Google Play testing track
-#     (internal by default; the repo variable PLAY_TRACK picks another).
+#     (open testing, track "beta", by default; the repo variable PLAY_TRACK picks another).
 #   - iOS: signed build uploaded to App Store Connect, so it shows in TestFlight.
 #   - Mac: Developer ID signed, notarized .dmg published as a GitHub Release,
 #     with links to the TestFlight and Play tests in its notes.
@@ -155,7 +155,7 @@ jobs:
       - name: Upload to Google Play
         env:
           SUPPLY_JSON_KEY: ${{ runner.temp }}/play-service-account.json
-          SUPPLY_TRACK: ${{ vars.PLAY_TRACK || 'internal' }}
+          SUPPLY_TRACK: ${{ vars.PLAY_TRACK || 'beta' }}
           SUPPLY_SKIP_LISTING: "1"
         run: |
           log="$RUNNER_TEMP/supply.log"

@@ -19,7 +19,7 @@ is always tested, so it can ship to testers on every merge.
   pipeline: cargo-apk, unstripped symbols zip, stripped .so, Gradle
   `bundleRelease` signed with the upload key), then `fastlane android beta`
   uploads the .aab and its native symbols in one Play edit to the track in
-  `PLAY_TRACK` (default `internal`). The store listing is not touched
+  `PLAY_TRACK` (default `beta`, which is open testing). The store listing is not touched
   (`SUPPLY_SKIP_LISTING=1`); "What's new" is the merge's commit subject.
 - **iOS to TestFlight:** `scripts/ci/ios-testflight.sh` archives with
   manual signing (Apple Distribution certificate + App Store profile) and
@@ -79,7 +79,7 @@ Secrets, Mac:
 
 Variables:
 - `APPLE_TEAM_ID` (required for iOS and Mac): the team id in `signing.env`.
-- `PLAY_TRACK`: `internal` (default), or `alpha`/`beta`/`production`.
+- `PLAY_TRACK`: `beta` (open testing, default), or `internal`/`alpha`/`production`. Open testing must be active (not paused) in Play Console for testers to get the build.
 - `TESTFLIGHT_PUBLIC_LINK`, `PLAY_TESTING_LINK`: tester invite links for
   the release notes.
 - Optional: `BUILD_NUMBER_OFFSET`, `APPLE_MARKETING_VERSION`,
