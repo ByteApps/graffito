@@ -1,4 +1,5 @@
-# Build and test every pull request: the shared Rust crates on Linux, the
+# Build and test every pull request: the shared Rust crates on Linux
+# (including the Bitcoin Core RPC suite against a throwaway regtest node), the
 # Mac app (with its in-process UI tests), the iOS app and the Android app.
 # GitHub's standard hosted runners only (free for a public repo). Nothing
 # here signs, uploads or needs a secret. Plan: docs/plans/ci-pull-requests.md.
@@ -40,7 +41,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: notes-core and graffito-core
         run: cargo test --locked -p notes-core -p graffito-core
-      - name: app-core (without the suites that need a local Bitcoin Core / Electrum node)
+      - name: app-core (without the two node suites; the Core one runs below)
         run: |
           args=()
           for f in app-core/tests/*.rs; do
@@ -51,6 +52,55 @@ jobs:
             esac
           done
           cargo test --locked -p app-core --lib --bins "${args[@]}"
+      # core_rpc_conformance needs a Bitcoin Core node. Start a fresh,
+      # throwaway regtest node on this runner, with the wallet the suite pays
+      # from ("testwallet") funded by mining. Pinned version and checksum.
+      # electrum_conformance stays out: it reads mainnet (block heights,
+      # a real address), so a regtest server can't satisfy it.
+      - name: Start a regtest Bitcoin Core node
+        env:
+          BITCOIN_VERSION: "29.0"
+          BITCOIN_SHA256: ""
+        run: |
+          set -euo pipefail
+          tarball="bitcoin-${BITCOIN_VERSION}-x86_64-linux-gnu.tar.gz"
+          base="https://bitcoincore.org/bin/bitcoin-core-${BITCOIN_VERSION}"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$tarball" "$base/$tarball"
+          if [ -z "$BITCOIN_SHA256" ]; then
+            curl -fsSL --retry 3 "$base/SHA256SUMS" | grep " $tarball\$"
+            sha256sum "$RUNNER_TEMP/$tarball"
+            echo "::error::BITCOIN_SHA256 is not pinned yet"; exit 1
+          fi
+          echo "$BITCOIN_SHA256  $RUNNER_TEMP/$tarball" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP"
+          bin="$RUNNER_TEMP/bitcoin-${BITCOIN_VERSION}/bin"
+          datadir="$RUNNER_TEMP/bitcoind"
+          mkdir -p "$datadir"
+          pass="$(openssl rand -hex 16)"
+          echo "::add-mask::$pass"
+          rpc=(-regtest -datadir="$datadir" -rpcuser=ci -rpcpassword="$pass" -rpcport=18443)
+          "$bin/bitcoind" "${rpc[@]}" -daemon -txindex=1 -fallbackfee=0.0002 \
+            -rpcbind=127.0.0.1 -rpcallowip=127.0.0.1
+          cli=("$bin/bitcoin-cli" "${rpc[@]}" -rpcwait -rpcwaittimeout=60)
+          "${cli[@]}" createwallet testwallet > /dev/null
+          addr="$("${cli[@]}" -rpcwallet=testwallet getnewaddress "" bech32m)"
+          # 200 blocks: the first 100 coinbases mature, 5,000 BTC to spend.
+          "${cli[@]}" generatetoaddress 200 "$addr" > /dev/null
+          for _ in $(seq 60); do
+            [ "$("${cli[@]}" getindexinfo txindex | jq -r '.txindex.synced')" = true ] && break
+            sleep 1
+          done
+          echo "height $("${cli[@]}" getblockcount), testwallet $("${cli[@]}" -rpcwallet=testwallet getbalance) BTC"
+          {
+            echo "CN_NETWORK=regtest"
+            echo "CN_NODE_HOST=127.0.0.1"
+            echo "CN_NODE_PORT=18443"
+            echo "CORE_RPC_USER=ci"
+            echo "CORE_RPC_PASS=$pass"
+            echo "CN_WATCH_WALLET=ci-watch-${GITHUB_RUN_ID}"
+          } >> "$GITHUB_ENV"
+      - name: app-core Core RPC suite against the regtest node
+        run: cargo test --locked -p app-core --test core_rpc_conformance -- --test-threads=1
 
   macos-app:
     name: Mac app (build + tests)

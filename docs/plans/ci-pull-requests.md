@@ -10,8 +10,12 @@ changes to its screens and platform code were not compiled before review.
 
 ## What runs (`.github/workflows/ci.yml`)
 - **Core crates (Linux):** `cargo test` for notes-core, graffito-core and
-  app-core. The two conformance suites that need a local Bitcoin Core or
-  Electrum node are left out (`scripts/regtest-e2e.sh` covers them).
+  app-core. `core_rpc_conformance` runs against a throwaway regtest
+  Bitcoin Core started in the same job (pinned version, checked against a
+  pinned SHA-256; `testwallet` funded by mining 200 blocks). It adds about
+  three minutes. `electrum_conformance` is left out: it reads mainnet, so
+  a regtest Electrum server can't satisfy it (`scripts/regtest-e2e.sh`
+  and a manual run against the Pi cover it).
 - **Mac app:** `cargo build --bin graffito` and `cargo test -p graffito`
   with `SLINT_EMIT_DEBUG_INFO=1`, so the in-process UI harness tests run.
 - **iOS app:** `cargo build --bin graffito --target aarch64-apple-ios`.
