@@ -1,0 +1,63 @@
+# Native SwiftUI app (iOS + macOS) for the UniFFI bridge spike. Separate from
+# the root project.yml, which belongs to the Slint app.
+# Generate with: cd apple && xcodegen generate
+# Requires the XCFramework + generated Swift: scripts/build-bridge.sh --apple
+name: Graffito
+options:
+  bundleIdPrefix: com.byteapps.graffito
+  deploymentTarget:
+    iOS: "26.0"
+    macOS: "26.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    GENERATE_INFOPLIST_FILE: YES
+targets:
+  Graffito:
+    type: application
+    supportedDestinations: [iOS, macOS]
+    sources:
+      - path: Graffito
+      - path: GraffitoKit/Sources
+    dependencies:
+      - framework: GraffitoKit/GraffitoFFI.xcframework
+        embed: false
+        link: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.byteapps.graffito.dev
+        PRODUCT_NAME: Graffito
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        ENABLE_APP_SANDBOX: YES
+        # No team anywhere. Simulator builds are unsigned; macOS signs
+        # ad hoc ("Sign to Run Locally").
+        CODE_SIGN_STYLE: Manual
+        "CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]": NO
+        "CODE_SIGN_IDENTITY[sdk=macosx*]": "-"
+        "CODE_SIGNING_ALLOWED[sdk=macosx*]": YES
+        DEVELOPMENT_TEAM: ""
+  GraffitoUITests:
+    type: bundle.ui-testing
+    supportedDestinations: [iOS, macOS]
+    sources:
+      - path: GraffitoUITests
+    dependencies:
+      - target: Graffito
+    settings:
+      base:
+        "CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]": NO
+        "CODE_SIGN_IDENTITY[sdk=macosx*]": "-"
+        PRODUCT_BUNDLE_IDENTIFIER: com.byteapps.graffito.dev.uitests
+        TEST_TARGET_NAME: Graffito
+schemes:
+  Graffito:
+    build:
+      targets:
+        Graffito: all
+    test:
+      targets:
+        - GraffitoUITests
