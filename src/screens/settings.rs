@@ -612,7 +612,7 @@ impl State {
 /// The value is matched against the network's presets; a non-preset value
 /// selects the trailing "Custom…" row and prefills its text field. An absent
 /// entry (None) matches the first preset (mempool.space, the network default).
-pub(crate) fn load_backend_settings(&self, w: &AppWindow) {
+pub(crate) fn load_backend_settings(&mut self, w: &AppWindow) {
     let st = self;
     fn fill(
         presets: Vec<(&'static str, Option<&'static str>)>,
@@ -635,10 +635,10 @@ pub(crate) fn load_backend_settings(&self, w: &AppWindow) {
     let net = st.network;
     let (n_opts, n_idx, n_custom, n_core_addr) =
         fill_node(node_presets(net), st.node_urls.get(net.as_str()).map(String::as_str));
-    w.global::<Ui>().set_node_options(VecModel::from_slice(&n_opts));
-    w.global::<Ui>().set_node_index(n_idx);
+    st.view.ui.node_options = n_opts.iter().map(|o| o.to_string()).collect();
+    st.view.ui.node_index = n_idx;
     w.global::<Settings>().set_node_custom_text(n_custom);
-    w.global::<Ui>().set_node_address_text(n_core_addr);
+    st.view.ui.node_address_text = n_core_addr.into();
 
     let (e_opts, e_idx, e_custom) =
         fill(explorer_presets(net), st.explorers.get(net.as_str()).map(String::as_str));
@@ -656,13 +656,13 @@ pub(crate) fn load_backend_settings(&self, w: &AppWindow) {
 /// "Settings opened" lazy-load point the plan's §2.4 asks for
 /// (`plans/PLAN-graffito-app-core-rpc.md`), not something that runs on boot or
 /// on every scan.
-pub(crate) fn update_node_backend_ui(&self, w: &AppWindow) {
+pub(crate) fn update_node_backend_ui(&mut self, w: &AppWindow) {
     let st = self;
     let base = st.base_url();
     let is_core = base.as_deref().is_some_and(|b| b.starts_with("bitcoind+"));
-    w.global::<Ui>().set_node_is_core(is_core);
-    w.global::<Ui>().set_node_is_electrum(base.as_deref().is_some_and(|b| b.starts_with("electrum+")));
-    w.global::<Ui>().set_node_backend_label(base.as_deref().map(node_backend_label).unwrap_or("Esplora").into());
+    st.view.ui.node_is_core = is_core;
+    st.view.ui.node_is_electrum = base.as_deref().is_some_and(|b| b.starts_with("electrum+"));
+    st.view.ui.node_backend_label = base.as_deref().map(node_backend_label).unwrap_or("Esplora").into();
     // "Save credentials" switch (plan §2.4 / U10): a device-level per-network
     // preference, so it's meaningful even for an Esplora base (set it before
     // the early return) — the user may flip it before ever pointing at a
@@ -680,7 +680,7 @@ pub(crate) fn update_node_backend_ui(&self, w: &AppWindow) {
         // it saves, then refreshes health, and the refresh emptied both
         // fields even though the save had succeeded.
         w.global::<Settings>().set_node_health_text("".into());
-        w.global::<Ui>().set_node_health_warn(false);
+        st.view.ui.node_health_warn = false;
     }
     // Credentials are per-NETWORK and independent of which backend is
     // currently active, so they are resolved the same way either way.
@@ -746,7 +746,7 @@ pub(crate) fn refresh_node_health(&mut self, w: &AppWindow) {
         // No credentials to wait for: dial the server, read its version and
         // tip, and refuse a server indexing another chain (genesis check).
         w.global::<Settings>().set_node_health_text("checking server…".into());
-        w.global::<Ui>().set_node_health_warn(false);
+        st.view.ui.node_health_warn = false;
         let weak = w.as_weak();
         let expected = expected_genesis_hex(network);
         std::thread::spawn(move || {
@@ -777,11 +777,11 @@ pub(crate) fn refresh_node_health(&mut self, w: &AppWindow) {
     let creds = st.core_rpc_creds_for(&base, network);
     if creds.is_none() {
         w.global::<Settings>().set_node_health_text("enter RPC credentials to connect".into());
-        w.global::<Ui>().set_node_health_warn(true);
+        st.view.ui.node_health_warn = true;
         return;
     }
     w.global::<Settings>().set_node_health_text("checking node…".into());
-    w.global::<Ui>().set_node_health_warn(false);
+    st.view.ui.node_health_warn = false;
     let weak = w.as_weak();
     std::thread::spawn(move || {
         let _net_guard = NetOpGuard::new(weak.clone());
@@ -897,9 +897,9 @@ pub(crate) fn on_set_compose_default_pq_mlkem(&mut self, w: &AppWindow, v: Share
     self.update_compose_defaults_ui(w);
 }
 
-pub(crate) fn update_settings_identity(&self, w: &AppWindow) {
+pub(crate) fn update_settings_identity(&mut self, w: &AppWindow) {
     let st = self;
-    self.update_compose_defaults_ui(w);
+    st.update_compose_defaults_ui(w);
     let policy = st.lock_time_policy;
     w.global::<Settings>().set_locktime_mode(policy.as_str().into());
     w.global::<Settings>().set_locktime_text(st.lock_time().to_string().into());
@@ -968,10 +968,10 @@ pub(crate) fn update_settings_identity(&self, w: &AppWindow) {
 /// that has no private key. The Rust callbacks gate on `AppIdentity::full()`
 /// so nothing could actually be signed, but the affordances should not have
 /// been there. Boot was always fine — it calls `update_home` before landing.
-pub(crate) fn update_identity_flags(&self, w: &AppWindow) {
+pub(crate) fn update_identity_flags(&mut self, w: &AppWindow) {
     let st = self;
     let Some(ident) = &st.ident else { return };
-    w.global::<Ui>().set_watch_only(ident.is_watch());
+    st.view.ui.watch_only = ident.is_watch();
     // Single-key imports (wif/hex) have no account-level public material —
     // no xpub/descriptor to export — so hide the "Public keys" entry rather
     // than route to a dead-end hint (mirrors hiding Private for watch-only).
@@ -1087,11 +1087,11 @@ pub(crate) fn on_open_coins(&mut self, w: &AppWindow) {
         println!("cb: open-coins");
         self.update_home(w);
         self.update_spending_ui(w);
-        if w.global::<Ui>().get_coins_segment() == "spending" && self.spending_capable && !self.spending_scanned {
+        if self.view.ui.coins_segment.clone() == "spending" && self.spending_capable && !self.spending_scanned {
             self.spending_refresh_async(w);
         }
-        w.global::<Ui>().set_status("".into());
-        w.global::<Ui>().set_screen(Screen::Coins);
+        self.view.ui.status = "".into();
+        self.view.ui.screen = Route::Coins;
     }
 
 pub(crate) fn on_open_source(&mut self, _w: &AppWindow) {
@@ -1118,29 +1118,29 @@ pub(crate) fn on_sweep_open(&mut self, w: &AppWindow) {
         {
             self.spending_refresh_async(w);
         }
-        w.global::<Ui>().set_sweep_kind("sweep".into());
-        w.global::<Ui>().set_pick_mode("sweep".into());
+        self.view.ui.sweep_kind = "sweep".into();
+        self.view.ui.pick_mode = "sweep".into();
         self.pull_icloud_contacts_on_open(w);
-        w.global::<Ui>().set_contact_input("".into());
-        w.global::<Ui>().set_status("".into());
-        w.global::<Ui>().set_screen(Screen::Contacts);
+        self.view.ui.contact_input = "".into();
+        self.view.ui.status = "".into();
+        self.view.ui.screen = Route::Contacts;
     }
 
 pub(crate) fn on_spending_sweep_here(&mut self, w: &AppWindow) {
         self.ensure_spending_source();
         let Some(src) = self.spending_source.clone() else {
-            w.global::<Ui>().set_status("spending wallet unavailable for this identity".into());
+            self.view.ui.status = "spending wallet unavailable for this identity".into();
             return;
         };
         let Some(idx) = self.store.as_ref().map(|st| st.spending.next_receive) else { return };
         let Ok(d) = src.derive(0, idx) else { return };
         self.pending_spending_sweep_index = Some(idx);
-        w.global::<Ui>().set_sweep_kind("sweep".into());
-        w.global::<Ui>().set_pick_mode("sweep".into());
+        self.view.ui.sweep_kind = "sweep".into();
+        self.view.ui.pick_mode = "sweep".into();
         self.set_sweep_dest(w, d.address);
     }
 
-pub(crate) fn on_open_info(&mut self, w: &AppWindow, kind: slint::SharedString) {
+pub(crate) fn on_open_info(&mut self, _w: &AppWindow, kind: slint::SharedString) {
         let (title, body): (&str, String) = match kind.as_str() {
             "about" => ("About", about_body()),
             "privacy" => ("Privacy", PRIVACY.to_string()),
@@ -1152,13 +1152,13 @@ pub(crate) fn on_open_info(&mut self, w: &AppWindow, kind: slint::SharedString) 
             "terms" => ("Terms & disclaimer", DISCLAIMER.to_string()),
             _ => return,
         };
-        w.global::<Info>().set_info_title(title.into());
-        w.global::<Info>().set_info_body(body.as_str().into());
+        self.view.info.info_title = title.into();
+        self.view.info.info_body = body.as_str().into();
         // The Slint attribution rides the About entry only. Section 2 of the
         // Slint Royalty-free license makes it a condition of the grant, so
         // this flag is load-bearing, not cosmetic — see THIRD-PARTY.md.
-        w.global::<Info>().set_info_show_slint(kind.as_str() == "about");
-        w.global::<Ui>().set_screen(Screen::Info);
+        self.view.info.info_show_slint = kind.as_str() == "about";
+        self.view.ui.screen = Route::Info;
         println!("cb: open-info {kind}");
     }
 
@@ -1167,7 +1167,7 @@ pub(crate) fn on_open_account_picker(&mut self, w: &AppWindow) {
         println!("cb: account-picker open");
         let page = self.account / 5;
         w.global::<AccountPicker>().set_account_pick_mode("switch".into());
-        show_account_picker(w, &material, self.network, page, Some(self.account));
+        show_account_picker(w, &mut self.view, &material, self.network, page, Some(self.account));
     }
 
 pub(crate) fn on_set_network(&mut self, w: &AppWindow, net: SharedString) {
@@ -1211,7 +1211,7 @@ pub(crate) fn on_set_network(&mut self, w: &AppWindow, net: SharedString) {
                     self.refresh_async(w);
                     self.spending_refresh_async(w); // CHANGE 5
                 }
-                Err(e) => w.global::<Ui>().set_status(format!("network switch: {e}").into()),
+                Err(e) => self.view.ui.status = format!("network switch: {e}").into(),
             }
         }
         w.global::<Settings>().set_settings_network(self.network.as_str().into());
@@ -1231,11 +1231,11 @@ pub(crate) fn on_set_chunk(&mut self, w: &AppWindow, t: SharedString) {
                 if n == 100_000 || n == 80 {
                     w.global::<Settings>().set_chunk_custom(false);
                 }
-                w.global::<Ui>().set_status("".into());
+                self.view.ui.status = "".into();
             }
             _ => {
                 println!("cb: set-chunk-size err=range");
-                w.global::<Ui>().set_status("chunk bytes must be 20..=100000".into());
+                self.view.ui.status = "chunk bytes must be 20..=100000".into();
             }
         }
     }
@@ -1244,7 +1244,7 @@ pub(crate) fn on_set_locktime(&mut self, w: &AppWindow, mode: SharedString, heig
         let policy = parse_locktime_mode(mode.as_str(), height.as_str());
         let Some(policy) = policy else {
             println!("cb: set-locktime err=range");
-            w.global::<Ui>().set_status("locktime must be a block height below 500000000".into());
+            self.view.ui.status = "locktime must be a block height below 500000000".into();
             return;
         };
         self.lock_time_policy = policy;
@@ -1258,7 +1258,7 @@ pub(crate) fn on_set_locktime(&mut self, w: &AppWindow, mode: SharedString, heig
         w.global::<Settings>().set_locktime_mode(policy.as_str().into());
         w.global::<Settings>().set_locktime_text(effective.to_string().into());
         w.global::<Settings>().set_locktime_effective(locktime_caption(policy, self.store.as_ref().map(|st| st.tip_height)).into());
-        w.global::<Ui>().set_status("".into());
+        self.view.ui.status = "".into();
     }
 
 pub(crate) fn on_set_node_preset(&mut self, w: &AppWindow, i: i32) {
@@ -1279,7 +1279,7 @@ pub(crate) fn on_set_node_preset(&mut self, w: &AppWindow, i: i32) {
         } else {
             println!("cb: set-node-preset custom");
         }
-        w.global::<Ui>().set_status("".into());
+        self.view.ui.status = "".into();
         // Every preset is Esplora — this both clears a previously-active
         // Core node's credential fields/health line and is a no-op (no
         // network call) whenever the picker was already on Esplora.
@@ -1313,12 +1313,12 @@ pub(crate) fn on_set_node_address(&mut self, w: &AppWindow, t: SharedString) {
                         }
                     }
                 }
-                w.global::<Ui>().set_node_address_text(display_core_url(&v).into());
-                w.global::<Ui>().set_status("".into());
+                self.view.ui.node_address_text = display_core_url(&v).into();
+                self.view.ui.status = "".into();
             }
             Err(msg) => {
                 println!("cb: set-node-address err={msg}");
-                w.global::<Ui>().set_status(format!("Bitcoin node address: {msg}").into());
+                self.view.ui.status = format!("Bitcoin node address: {msg}").into();
             }
         }
         self.refresh_node_health(w);
@@ -1334,12 +1334,12 @@ pub(crate) fn on_set_node_electrum_address(&mut self, w: &AppWindow, t: SharedSt
                 self.node_urls.insert(net, v.clone());
                 self.save_config();
                 println!("cb: set-node-address {v}");
-                w.global::<Ui>().set_node_address_text(display_electrum_url(&v).into());
-                w.global::<Ui>().set_status("".into());
+                self.view.ui.node_address_text = display_electrum_url(&v).into();
+                self.view.ui.status = "".into();
             }
             Err(msg) => {
                 println!("cb: set-node-address err={msg}");
-                w.global::<Ui>().set_status(format!("Electrum server: {msg}").into());
+                self.view.ui.status = format!("Electrum server: {msg}").into();
             }
         }
         self.refresh_node_health(w);
@@ -1382,7 +1382,7 @@ pub(crate) fn on_set_node_custom(&mut self, w: &AppWindow, t: SharedString) {
                 Err(e) => println!("cb: set-node-custom inline-creds redacted stored=err ({e})"),
             }
         }
-        w.global::<Ui>().set_status("".into());
+        self.view.ui.status = "".into();
         self.refresh_node_health(w);
     }
 
@@ -1408,7 +1408,7 @@ pub(crate) fn on_set_node_core_creds(&mut self, w: &AppWindow, user: SharedStrin
             ),
             Err(e) => println!("cb: set-node-core-creds err={e}"),
         }
-        w.global::<Ui>().set_status(if result.is_ok() { "".into() } else { "couldn't save RPC credentials".into() });
+        self.view.ui.status = if result.is_ok() { "".into() } else { "couldn't save RPC credentials".into() };
         self.refresh_node_health(w);
         if result.is_err() {
             // A FAILED save stored nothing, so the refresh above resolves
@@ -1472,7 +1472,7 @@ pub(crate) fn on_set_explorer_preset(&mut self, w: &AppWindow, i: i32) {
         } else {
             println!("cb: set-explorer-preset custom");
         }
-        w.global::<Ui>().set_status("".into());
+        self.view.ui.status = "".into();
     }
 
 pub(crate) fn on_set_explorer_custom(&mut self, w: &AppWindow, t: SharedString) {
@@ -1486,7 +1486,7 @@ pub(crate) fn on_set_explorer_custom(&mut self, w: &AppWindow, t: SharedString) 
         self.save_config();
         self.update_activity(w); // refresh live Explorer links
         println!("cb: set-explorer-custom {}", if v.is_empty() { "default" } else { &v });
-        w.global::<Ui>().set_status("".into());
+        self.view.ui.status = "".into();
     }
 
 pub(crate) fn on_reveal_public(&mut self, w: &AppWindow) {
@@ -1494,12 +1494,10 @@ pub(crate) fn on_reveal_public(&mut self, w: &AppWindow) {
             .or_else(|| self.material.as_ref().map(|z| String::from(z.as_str())));
         let Some(material) = material else {
             w.global::<PublicKeys>().set_reveal_public_rows(VecModel::from_slice(&Vec::<RevealRow>::new()));
-            w.global::<Ui>().set_reveal_fingerprint("".into());
-            w.global::<Ui>().set_reveal_public_hint(
-                "No key material cached this session — open Private keys once (it re-authenticates), or restart the app."
-                    .into(),
-            );
-            w.global::<Ui>().set_screen(Screen::PublicKeys);
+            self.view.ui.reveal_fingerprint = "".into();
+            self.view.ui.reveal_public_hint = "No key material cached this session — open Private keys once (it re-authenticates), or restart the app."
+                    .into();
+            self.view.ui.screen = Route::PublicKeys;
             println!("cb: reveal-public no-material");
             return;
         };
@@ -1527,24 +1525,24 @@ pub(crate) fn on_reveal_public(&mut self, w: &AppWindow) {
                     None => format!("account {}", self.account),
                 };
                 println!("cb: reveal-public ok rows={}", rows.len());
-                w.global::<Ui>().set_reveal_fingerprint(fp_line.into());
+                self.view.ui.reveal_fingerprint = fp_line.into();
                 w.global::<PublicKeys>().set_reveal_public_rows(VecModel::from_slice(&rows));
                 // A single hex/WIF key import has a leaf key but no account
                 // node — legitimately nothing public to export. Explain the
                 // empty screen instead of leaving it blank.
-                w.global::<Ui>().set_reveal_public_hint(if rows.is_empty() {
+                self.view.ui.reveal_public_hint = if rows.is_empty() {
                     "This key has no account-level public material — a single hex/WIF import can't yield a watch-only xpub or descriptor.".into()
                 } else {
                     "".into()
-                });
+                };
             }
             Err(e) => {
                 w.global::<PublicKeys>().set_reveal_public_rows(VecModel::from_slice(&Vec::<RevealRow>::new()));
-                w.global::<Ui>().set_reveal_public_hint(format!("Couldn't derive public keys: {e}").into());
+                self.view.ui.reveal_public_hint = format!("Couldn't derive public keys: {e}").into();
                 println!("cb: reveal-public err");
             }
         }
-        w.global::<Ui>().set_screen(Screen::PublicKeys);
+        self.view.ui.screen = Route::PublicKeys;
     }
 
 /// Settings → Private keys. The biometric/keychain gate waits for a HUMAN,
@@ -1556,7 +1554,7 @@ pub(crate) fn on_reveal_public(&mut self, w: &AppWindow) {
     /// (Sal's Pixel, 2026-09-05). On Apple the system prompt is modal, so this
     /// only matters for the watchdog — but one shape for all platforms.
     pub(crate) fn on_reveal_private(&mut self, w: &AppWindow) {
-        w.global::<Ui>().set_status("".into());
+        self.view.ui.status = "".into();
         let weak = w.as_weak();
         std::thread::spawn(move || {
             let r = keychain::reveal_secret(KEYCHAIN_ACCOUNT, "reveal your keys");
@@ -1574,14 +1572,14 @@ pub(crate) fn on_reveal_public(&mut self, w: &AppWindow) {
                             Some(fp) => format!("{fp} · account {}", self.account),
                             None => format!("account {}", self.account),
                         };
-                        w.global::<Ui>().set_reveal_fingerprint(fp_line.into());
+                        self.view.ui.reveal_fingerprint = fp_line.into();
                         w.global::<PrivateKeys>().set_reveal_has_recovery(f.mnemonic.is_some());
                         w.global::<PrivateKeys>().set_reveal_has_xprv(f.account_xprv.is_some());
                         w.global::<PrivateKeys>().set_reveal_has_hex(f.leaf_hex.is_some());
                         w.global::<PrivateKeys>().set_reveal_has_wif(f.leaf_wif.is_some());
                         // Nothing selected yet — the screen shows only the
                         // pills until one is tapped.
-                        w.global::<Ui>().set_reveal_private_format("".into());
+                        self.view.ui.reveal_private_format = "".into();
                         w.global::<PrivateKeys>().set_reveal_private_value("".into());
                         w.global::<PrivateKeys>().set_reveal_private_qr(slint::Image::default());
                         w.global::<PrivateKeys>().set_reveal_words_col1("".into());
@@ -1596,26 +1594,26 @@ pub(crate) fn on_reveal_public(&mut self, w: &AppWindow) {
                         w.global::<PrivateKeys>().set_reveal_nb_index(self.nb_index as i32);
                         println!("cb: reveal-private ok");
                         self.reveal_formats = Some(f);
-                        w.global::<Ui>().set_status("".into());
-                        w.global::<Ui>().set_screen(Screen::PrivateKeys);
+                        self.view.ui.status = "".into();
+                        self.view.ui.screen = Route::PrivateKeys;
                     }
                     Err(e) => {
                         println!("cb: reveal-private err");
-                        w.global::<Ui>().set_status(format!("export: {e}").into());
+                        self.view.ui.status = format!("export: {e}").into();
                     }
                 }
             }
             Ok(None) => {
                 println!("cb: reveal-private no-key");
-                w.global::<Ui>().set_status("(no key in keychain — APP_KEY env session?)".into());
+                self.view.ui.status = "(no key in keychain — APP_KEY env session?)".into();
             }
             Err(e) if e == "cancelled" => {
                 println!("cb: reveal-private cancelled");
-                w.global::<Ui>().set_status("authentication cancelled".into());
+                self.view.ui.status = "authentication cancelled".into();
             }
             Err(e) => {
                 println!("cb: reveal-private err");
-                w.global::<Ui>().set_status(format!("keychain: {e}").into());
+                self.view.ui.status = format!("keychain: {e}").into();
             }
         }
     }
@@ -1627,16 +1625,16 @@ pub(crate) fn on_open_pq_keys(&mut self, w: &AppWindow) {
         self.ensure_pq_imported_loaded();
         w.global::<QuantumKeys>().set_pq_import_text("".into());
         w.global::<QuantumKeys>().set_pq_import_error("".into());
-        w.global::<Ui>().set_pq_import_source("".into());
-        w.global::<Ui>().set_pq_show_backup_confirm(false);
+        self.view.ui.pq_import_source = "".into();
+        self.view.ui.pq_show_backup_confirm = false;
         w.global::<QuantumKeys>().set_pq_gen_extra("".into());
-        w.global::<Ui>().set_pq_show_replace_confirm(false);
-        w.global::<Ui>().set_pq_show_export_private_confirm(false);
-        w.global::<Modals>().set_pq_imported_private_value("".into());
+        self.view.ui.pq_show_replace_confirm = false;
+        self.view.ui.pq_show_export_private_confirm = false;
+        self.view.modals.pq_imported_private_value = "".into();
         w.global::<Modals>().set_pq_imported_private_qr(slint::Image::default());
         self.pq_pending_replace = None;
         self.update_pq_keys_screen(w);
-        w.global::<Ui>().set_screen(Screen::QuantumKeys);
+        self.view.ui.screen = Route::QuantumKeys;
         // Log-contract landing signal (graffito-app-selfpq.sh) — emitted
         // LAST, after ensure_pq_imported_loaded (which blocks on a
         // SecurityAgent keychain prompt on a freshly-resigned debug build)

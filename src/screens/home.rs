@@ -22,20 +22,23 @@ pub(crate) fn go_home_or_list(&mut self, w: &AppWindow) {
         .unwrap_or(false);
     if listed {
         st.update_home(w);
-        w.global::<Ui>().set_screen(Screen::Home);
+        st.view.ui.screen = Route::Home;
     } else {
         st.update_notebook_list(w);
-        w.global::<Ui>().set_screen(Screen::Notebooks);
+        st.view.ui.screen = Route::Notebooks;
     }
 }
 
 pub(crate) fn update_home(&mut self, w: &AppWindow) {
     let st = self;
+    if st.ident.is_none() || st.store.is_none() {
+        return;
+    }
+    st.update_identity_flags(w);
     let Some(ident) = &st.ident else { return };
     let Some(store) = &st.store else { return };
-    st.update_identity_flags(w);
     w.global::<Home>().set_notebook_title(st.notebook_display_name(ident.index).into());
-    w.global::<Ui>().set_address(ident.address.as_str().into());
+    st.view.ui.address = ident.address.as_str().into();
     if let Some(img) = qr::qr_image(&ident.address.to_uppercase()) {
         w.global::<Home>().set_address_qr(img);
     }
@@ -45,10 +48,10 @@ pub(crate) fn update_home(&mut self, w: &AppWindow) {
     );
     // Sender filter: the checklist model + the "hidden" pill, then the
     // notes list itself filtered through the persisted exclusion set.
-    let senders: Vec<SenderItem> = store
+    let senders: Vec<graffito_shell::SenderItem> = store
         .senders()
         .into_iter()
-        .map(|(key, count)| SenderItem {
+        .map(|(key, count)| graffito_shell::SenderItem {
             label: st.sender_label(&key).into(),
             sub: format!("{count} note{}", if count == 1 { "" } else { "s" }).into(),
             excluded: store.is_excluded(&key),
@@ -56,7 +59,7 @@ pub(crate) fn update_home(&mut self, w: &AppWindow) {
         })
         .collect();
     let hidden = senders.iter().filter(|s| s.excluded).count();
-    w.global::<Ui>().set_senders(VecModel::from_slice(&senders));
+    st.view.ui.senders = senders.clone();
     w.global::<Home>().set_hidden_senders_label(
         match hidden {
             0 => String::new(),
@@ -86,13 +89,13 @@ pub(crate) fn update_home(&mut self, w: &AppWindow) {
 /// `NOTES_WINDOW` and grows by `NOTES_WINDOW_STEP` per `on_notes_load_more`
 /// (reset to `NOTES_WINDOW` on notebook switch, in `activate()`).
 ///
-/// `home_notes_model` is the SAME `Rc<VecModel<NoteItem>>` across calls:
-/// when the model's current rows are still an unchanged PREFIX of the
-/// new window (the ordinary load-more case, and a same-content repaint),
-/// only the NEW rows are `extend()`-ed in — no reset, so already-painted
-/// rows never flash or lose the Flickable's scroll position. Anything
-/// else (content genuinely changed, or the window shrank) falls back to
-/// a full `set_vec()` replace.
+/// The window is published through `view.ui.notes`; `shell_sync::push` keeps
+/// ONE `VecModel` behind `Ui.notes` across calls: when the rows already
+/// published are still an unchanged PREFIX of the new window (the ordinary
+/// load-more case, and a same-content repaint), only the NEW rows are
+/// `extend()`-ed in — no reset, so already-painted rows never flash or lose
+/// the Flickable's scroll position. Anything else (content genuinely
+/// changed, or the window shrank) falls back to a full `set_vec()` replace.
 pub(crate) fn update_home_notes(&mut self, w: &AppWindow) {
     let st = self;
     let Some(ident) = &st.ident else { return };
@@ -100,7 +103,7 @@ pub(crate) fn update_home_notes(&mut self, w: &AppWindow) {
     let watch = ident.is_watch();
     let address = ident.address.clone();
     let net = st.network;
-    let mut items: Vec<NoteItem> = store
+    let mut items: Vec<graffito_shell::NoteItem> = store
         .notes
         .iter()
         .rev()
@@ -119,7 +122,7 @@ pub(crate) fn update_home_notes(&mut self, w: &AppWindow) {
                 (false, false, true) => "private",
                 (false, false, false) => "public",
             };
-            NoteItem {
+            graffito_shell::NoteItem {
                 id: n.note_id.clone().into(),
                 title: n
                     .text
@@ -152,19 +155,9 @@ pub(crate) fn update_home_notes(&mut self, w: &AppWindow) {
     let shown = st.home_notes_shown.min(total);
     let window = &items[..shown];
 
-    let current_len = st.home_notes_model.row_count();
-    let is_unchanged_prefix = current_len > 0
-        && current_len <= window.len()
-        && (0..current_len)
-            .all(|i| st.home_notes_model.row_data(i).is_some_and(|r| r.id == window[i].id));
-    if is_unchanged_prefix {
-        if current_len < window.len() {
-            st.home_notes_model.extend(window[current_len..].iter().cloned());
-        }
-    } else {
-        st.home_notes_model.set_vec(window.to_vec());
-    }
-    w.global::<Ui>().set_notes(slint::ModelRc::from(st.home_notes_model.clone()));
+    // `shell_sync::push_notes` appends to the retained model when `window`
+    // extends the rows already published (no reset, no scroll jump).
+    st.view.ui.notes = window.to_vec();
     w.global::<Home>().set_notes_total(total as i32);
     w.global::<Home>().set_notes_more((total - shown) as i32);
 }
@@ -184,10 +177,10 @@ pub(crate) fn on_open_note(&mut self, w: &AppWindow, id: SharedString) {
             // dedicated "Copy txid" button (`note-txid`, set below).
             let detail = format_note_detail(n, watch, None);
             w.global::<Note>().set_note_detail(detail.into());
-            w.global::<Ui>().set_note_view_id(n.note_id.clone().into());
+            self.view.ui.note_view_id = n.note_id.clone().into();
             w.global::<Note>().set_note_pending(n.status == NoteStatus::Pending && n.raw_hex.is_some());
             w.global::<Note>().set_note_txid(n.txids.last().cloned().unwrap_or_default().into());
-            refresh_note_unlock_ui(w, n);
+            refresh_note_unlock_ui(w, &mut self.view, n);
             // Reply-all set ({sender} ∪ recipients minus me) — meaningful
             // for both a received note (sender + other recipients) and an
             // OWN directed note (a shortcut to write the same people again;
@@ -231,7 +224,7 @@ pub(crate) fn on_open_note(&mut self, w: &AppWindow, id: SharedString) {
                 }
             };
             w.global::<Note>().set_note_web_url(web.into());
-            w.global::<Ui>().set_screen(Screen::Note);
+            self.view.ui.screen = Route::Note;
         }
     }
 
@@ -245,11 +238,11 @@ pub(crate) fn on_open_note_web_url(&mut self, _w: &AppWindow, url: SharedString)
 
 pub(crate) fn on_compose_open(&mut self, w: &AppWindow) {
         println!("cb: compose-open");
-        w.global::<Ui>().set_pick_mode("compose".into());
+        self.view.ui.pick_mode = "compose".into();
         self.pull_icloud_contacts_on_open(w);
-        w.global::<Ui>().set_contact_input("".into());
-        w.global::<Ui>().set_status("".into());
-        w.global::<Ui>().set_screen(Screen::Contacts);
+        self.view.ui.contact_input = "".into();
+        self.view.ui.status = "".into();
+        self.view.ui.screen = Route::Contacts;
     }
 
 pub(crate) fn on_toggle_sender(&mut self, w: &AppWindow, key: SharedString, excluded: bool) {

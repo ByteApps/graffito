@@ -59,9 +59,7 @@ pub(crate) fn watch_spend_build(&mut self, w: &AppWindow, kind: &'static str, de
     let Some(src) = st.ident.as_ref().and_then(|i| i.watch_source()).cloned() else { return };
     let coins = st.watch_wallet_coins();
     if coins.is_empty() || (kind == "consolidate" && coins.len() < 2) {
-        w.global::<Ui>().set_status(
-            if kind == "consolidate" { "nothing to consolidate (need 2+ coins)" } else { "nothing to sweep" }.into(),
-        );
+        st.view.ui.status = if kind == "consolidate" { "nothing to consolidate (need 2+ coins)" } else { "nothing to sweep" }.into();
         return;
     }
     let notebooks = {
@@ -111,7 +109,7 @@ pub(crate) fn watch_spend_build(&mut self, w: &AppWindow, kind: &'static str, de
             );
             st.show_psbt_sign_screen(w, built, cost);
         }
-        Err(e) => w.global::<Ui>().set_status(format!("{e}").into()),
+        Err(e) => st.view.ui.status = format!("{e}").into(),
     }
 }
 
@@ -129,13 +127,13 @@ pub(crate) fn open_notebook_consolidate(&mut self, w: &AppWindow) {
         .map(|s| s.utxos.iter().filter(|u| !u.pending_spend).count())
         .unwrap_or(0);
     if spendable < 2 {
-        w.global::<Ui>().set_status("nothing to consolidate (need 2+ coins)".into());
+        st.view.ui.status = "nothing to consolidate (need 2+ coins)".into();
         return;
     }
     let Some(addr) = st.ident.as_ref().map(|i| i.address.clone()) else { return };
     println!("cb: consolidate-open coins={spendable}");
-    w.global::<Ui>().set_sweep_kind("consolidate".into());
-    w.global::<Ui>().set_sweep_dest(addr.clone().into());
+    st.view.ui.sweep_kind = "consolidate".into();
+    st.view.ui.sweep_dest = addr.clone().into();
     w.global::<Sweep>().set_sweep_dest_note("".into());
     let nb_name = st
         .ident
@@ -152,9 +150,9 @@ pub(crate) fn open_notebook_consolidate(&mut self, w: &AppWindow) {
     st.reset_tx_lock_time_override();
     w.global::<Sweep>().set_sweep_locktime_expanded(false);
     st.refresh_sweep_locktime_panel(w);
-    w.global::<Ui>().set_status("".into());
+    st.view.ui.status = "".into();
     st.update_sweep_screen(w);
-    w.global::<Ui>().set_screen(Screen::Sweep);
+    st.view.ui.screen = Route::Sweep;
 }
 
 /// The wallet-wide coins viewer (screen 10 + the Settings Coins card):
@@ -169,9 +167,9 @@ pub(crate) fn open_notebook_consolidate(&mut self, w: &AppWindow) {
 /// count below (they don't belong to any one notebook). The wallet Sweep
 /// consumes them (unit 6) — this list is display-only for that; compose /
 /// pay-from and watch-only still don't consume them (later units).
-pub(crate) fn update_wallet_coins(&self, w: &AppWindow) {
+pub(crate) fn update_wallet_coins(&mut self, w: &AppWindow) {
     let st = self;
-    let mut coins: Vec<CoinItem> = Vec::new();
+    let mut coins: Vec<graffito_shell::CoinItem> = Vec::new();
     let mut spendable: u64 = 0;
     let mut notebooks = 0usize;
     if let Some(ix) = &st.notebooks {
@@ -180,7 +178,7 @@ pub(crate) fn update_wallet_coins(&self, w: &AppWindow) {
             let name = st.notebook_display_name(m.index);
             let mut any = false;
             for u in store.utxos.iter().filter(|u| !u.pending_spend) {
-                coins.push(CoinItem {
+                coins.push(graffito_shell::CoinItem {
                     outpoint: format!("{}:{}", u.txid, u.vout).into(),
                     value: u.value.to_string().into(),
                     status: if u.height.is_some() { "confirmed" } else { "unconfirmed" }.into(),
@@ -195,7 +193,7 @@ pub(crate) fn update_wallet_coins(&self, w: &AppWindow) {
         }
     }
     for c in &st.change_coins {
-        coins.push(CoinItem {
+        coins.push(graffito_shell::CoinItem {
             outpoint: format!("{}:{}", c.txid, c.vout).into(),
             value: c.value.to_string().into(),
             status: if c.confirmed { "confirmed" } else { "unconfirmed" }.into(),
@@ -204,7 +202,7 @@ pub(crate) fn update_wallet_coins(&self, w: &AppWindow) {
         spendable += c.value;
     }
     let n = coins.len();
-    w.global::<Ui>().set_coins(VecModel::from_slice(&coins));
+    st.view.ui.coins = coins;
     // The aggregate (both pools) belongs ONLY on the Settings Coins card,
     // which has no segments of its own. The Coins SCREEN's notebook segment
     // and the notebook-consolidate confirm keep the notebook-only line —
@@ -220,7 +218,7 @@ pub(crate) fn update_wallet_coins(&self, w: &AppWindow) {
     } else {
         None
     };
-    w.global::<Ui>().set_coins_summary(app_core::mixed::coins_summary_line(n, spendable, notebooks, None).into());
+    st.view.ui.coins_summary = app_core::mixed::coins_summary_line(n, spendable, notebooks, None).into();
     w.global::<Settings>().set_coins_summary_settings(
         app_core::mixed::coins_summary_line(n, spendable, notebooks, spending_state).into(),
     );
@@ -241,20 +239,20 @@ pub(crate) fn build_consolidate_confirm(&mut self, w: &AppWindow, rate: f64) {
         return; // caller already routes watch identities to watch_spend_build
     }
     if s.base_url().is_none() {
-        w.global::<Ui>().set_status("no Bitcoin node — set one in Settings".into());
+        s.view.ui.status = "no Bitcoin node — set one in Settings".into();
         return;
     }
     let Some(self_addr) = s.ident.as_ref().map(|i| i.address.clone()) else { return };
     let Ok(me) = Recipient::parse(net, &self_addr) else { return };
     let Some(identity) = s.ident.as_ref().and_then(|i| i.full()).map(|i| i.clone_fields()) else {
-        w.global::<Ui>().set_status("no identity".into());
+        s.view.ui.status = "no identity".into();
         return;
     };
     let nb_index = s.ident.as_ref().map(|i| i.index).unwrap_or(0);
     let name = s.notebook_display_name(nb_index);
     let Some(store) = s.store.as_mut() else { return };
     if store.available_utxos().len() < 2 {
-        w.global::<Ui>().set_status("nothing to consolidate (need 2+ coins)".into());
+        s.view.ui.status = "nothing to consolidate (need 2+ coins)".into();
         return;
     }
     let inputs = spendable_inputs(store);
@@ -304,7 +302,7 @@ pub(crate) fn build_consolidate_confirm(&mut self, w: &AppWindow, rate: f64) {
             };
             s.show_confirm(w, pending, ctx);
         }
-        Err(e) => w.global::<Ui>().set_status(format!("consolidate: {e}").into()),
+        Err(e) => s.view.ui.status = format!("consolidate: {e}").into(),
     }
 }
 
@@ -345,7 +343,7 @@ pub(crate) fn build_wconsol_confirm(&mut self, w: &AppWindow, wc: WConsol) {
         let dest_spk = match Recipient::parse(s.network, &wc.dest_addr) {
             Ok(r) => r.spk,
             Err(e) => {
-                w.global::<Ui>().set_status(format!("{e}").into());
+                s.view.ui.status = format!("{e}").into();
                 return;
             }
         };
@@ -398,7 +396,7 @@ pub(crate) fn build_wconsol_confirm(&mut self, w: &AppWindow, wc: WConsol) {
                 );
                 s.show_psbt_sign_screen(w, built, cost);
             }
-            Err(e) => w.global::<Ui>().set_status(format!("{e}").into()),
+            Err(e) => s.view.ui.status = format!("{e}").into(),
         }
         return;
     }
@@ -407,7 +405,7 @@ pub(crate) fn build_wconsol_confirm(&mut self, w: &AppWindow, wc: WConsol) {
     };
     let Ok(material) = parse_key_material(&material_str, s.network) else { return };
     if s.base_url().is_none() {
-        w.global::<Ui>().set_status("no Bitcoin node for this network — set one in Settings".into());
+        s.view.ui.status = "no Bitcoin node for this network — set one in Settings".into();
         return;
     }
     // Realize every source's full identity; a failure aborts cleanly.
@@ -416,13 +414,13 @@ pub(crate) fn build_wconsol_confirm(&mut self, w: &AppWindow, wc: WConsol) {
         let ident = match realize(&material, s.network, s.account, *index) {
             Ok(i) => i,
             Err(e) => {
-                w.global::<Ui>().set_status(format!("{e}").into());
+                s.view.ui.status = format!("{e}").into();
                 return;
             }
         };
         let addr = ident.address.clone();
         let Some(full) = ident.full().map(|i| i.clone_fields()) else {
-            w.global::<Ui>().set_status("wallet consolidate needs the full key".into());
+            s.view.ui.status = "wallet consolidate needs the full key".into();
             return;
         };
         idents.push((*index, full, coins.clone(), addr));
@@ -430,7 +428,7 @@ pub(crate) fn build_wconsol_confirm(&mut self, w: &AppWindow, wc: WConsol) {
     let dest_spk = match Recipient::parse(s.network, &wc.dest_addr) {
         Ok(r) => r.spk,
         Err(e) => {
-            w.global::<Ui>().set_status(format!("{e}").into());
+            s.view.ui.status = format!("{e}").into();
             return;
         }
     };
@@ -451,7 +449,7 @@ pub(crate) fn build_wconsol_confirm(&mut self, w: &AppWindow, wc: WConsol) {
     ) {
         Ok(t) => t,
         Err(e) => {
-            w.global::<Ui>().set_status(format!("{e}").into());
+            s.view.ui.status = format!("{e}").into();
             return;
         }
     };
@@ -553,16 +551,16 @@ pub(crate) fn on_spending_consolidate_open(&mut self, w: &AppWindow) {
         self.refresh_fees_price(w);
         self.ensure_spending_source();
         let Some(src) = self.spending_source.clone() else {
-            w.global::<Ui>().set_status("spending wallet unavailable for this identity".into());
+            self.view.ui.status = "spending wallet unavailable for this identity".into();
             return;
         };
         let coins = self.spending_coins.clone();
         if coins.len() < 2 {
-            w.global::<Ui>().set_status("nothing to consolidate (need 2+ spending coins)".into());
+            self.view.ui.status = "nothing to consolidate (need 2+ spending coins)".into();
             return;
         }
         if self.base_url().is_none() {
-            w.global::<Ui>().set_status("no Bitcoin node for this network — set one in Settings".into());
+            self.view.ui.status = "no Bitcoin node for this network — set one in Settings".into();
             return;
         }
         let Some(material_str) = self.material.as_ref().map(|z| String::from(z.as_str())) else {
@@ -572,7 +570,7 @@ pub(crate) fn on_spending_consolidate_open(&mut self, w: &AppWindow) {
         let Ok(material) = parse_key_material(&material_str, net) else { return };
         let Some(next_receive) = self.store.as_ref().map(|st| st.spending.next_receive) else { return };
         let Ok(dest) = src.derive(0, next_receive) else {
-            w.global::<Ui>().set_status("couldn't derive the destination address".into());
+            self.view.ui.status = "couldn't derive the destination address".into();
             return;
         };
         let rate = self.fees.as_ref().map(|f| f.hour).unwrap_or(1.0).max(1.0);
@@ -645,7 +643,7 @@ pub(crate) fn on_spending_consolidate_open(&mut self, w: &AppWindow) {
                 };
                 self.show_confirm(w, pending, ctx);
             }
-            Err(e) => w.global::<Ui>().set_status(format!("{e}").into()),
+            Err(e) => self.view.ui.status = format!("{e}").into(),
         }
     }
 
@@ -672,7 +670,7 @@ pub(crate) fn on_consolidate_wallet_open(&mut self, w: &AppWindow) {
             sources.push((m.index, coins, value));
         }
         if coins_total < 2 {
-            w.global::<Ui>().set_status("nothing to consolidate (need 2+ coins across the wallet)".into());
+            self.view.ui.status = "nothing to consolidate (need 2+ coins across the wallet)".into();
             return;
         }
         println!(

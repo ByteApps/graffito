@@ -75,7 +75,7 @@ pub(crate) fn on_payfrom_expand(&mut self, w: &AppWindow, source: SharedString) 
             _ => {
                 let collapsing = self.payfrom_expanded_source == key;
                 self.payfrom_expanded_source = if collapsing { String::new() } else { key.clone() };
-                w.global::<Ui>().set_payfrom_expanded_source(self.payfrom_expanded_source.clone().into());
+                self.view.ui.payfrom_expanded_source = self.payfrom_expanded_source.clone().into();
                 println!("cb: payfrom expand wallet={key} expanded={}", !collapsing);
                 if !collapsing {
                     if let Some(id) = key.strip_prefix("wallet:") {

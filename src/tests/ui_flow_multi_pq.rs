@@ -49,9 +49,15 @@ fn recipient_addrs() -> (String, String) {
 
 fn pick_two_recipients(st: &mut State, app: &AppWindow, r1: &str, r2: &str) {
     app.global::<Ui>().set_pick_mode("compose".into());
+    st.sync_in(&app);
     st.on_pick_contact(app, r1.to_string().into());
+    st.sync_out(&app);
+    st.sync_in(&app);
     st.on_add_recipient_open(app);
+    st.sync_out(&app);
+    st.sync_in(&app);
     st.on_pick_contact(app, r2.to_string().into());
+    st.sync_out(&app);
 }
 
 /// Stamp a quantum key onto an EXISTING contact (`on_pick_contact`'s
@@ -106,10 +112,14 @@ fn multi_recipient_mlkem_needs_every_recipients_key_and_lists_both_levels() {
     assert!(app.global::<Compose>().get_pq_mlkem_enabled(), "ML-KEM defaults ON once available");
 
     app.global::<Compose>().set_compose_text("multi pq gating test".into());
+    st.sync_in(&app);
     st.refresh_compose(&app);
+    st.sync_out(&app);
     assert!(app.global::<Ui>().get_spend_enough());
 
+    st.sync_in(&app);
     st.on_compose_send(&app);
+    st.sync_out(&app);
     assert_eq!(
         app.global::<Ui>().get_screen(),
         Screen::Confirm,
@@ -118,7 +128,9 @@ fn multi_recipient_mlkem_needs_every_recipients_key_and_lists_both_levels() {
     );
     assert!(st.store.as_ref().unwrap().notes.is_empty(), "Stage A must not have recorded anything yet");
 
+    st.sync_in(&app);
     st.on_confirm_cancel(&app);
+    st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::Compose, "cancel returns to compose");
 }
 
@@ -132,7 +144,9 @@ fn multi_recipient_mlkem_log_line_lists_algs_in_recipient_order() {
     app.global::<Compose>().set_compose_private(true);
     give_contact_a_key(&mut st, &r1, MlKemAlg::MlKem768);
     give_contact_a_key(&mut st, &r2, MlKemAlg::MlKem1024);
+    st.sync_in(&app);
     st.refresh_compose_pq(&app);
+    st.sync_out(&app);
     assert!(app.global::<Compose>().get_pq_mlkem_enabled());
 
     // The exact resolution `on_compose_send` performs at Sign time — pinned

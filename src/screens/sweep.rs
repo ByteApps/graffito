@@ -31,7 +31,7 @@ pub(crate) fn update_sweep_screen(&mut self, w: &AppWindow) {
     // notebook's coins ride — scoped to the ACTIVE account, keyed AND
     // watch alike (rev-3 follow-up 1). Consolidate (kind) stays on the
     // active store (the legacy screen-16 flow).
-    let wallet_mode = w.global::<Ui>().get_sweep_kind().as_str() == "sweep";
+    let wallet_mode = st.view.ui.sweep_kind.as_str() == "sweep";
     let spendable: Vec<app_core::store::LedgerUtxo> = if wallet_mode {
         let mut v = Vec::new();
         if let Some(ix) = &st.notebooks {
@@ -108,10 +108,11 @@ pub(crate) fn update_sweep_screen(&mut self, w: &AppWindow) {
         w.global::<Sweep>().set_sweep_cost_line("enter a fee rate".into());
         return;
     }
-    let dest_spk_len = w
-        .global::<Ui>()
-        .get_sweep_dest()
-        .to_string()
+    let dest_spk_len = st
+        .view
+        .ui
+        .sweep_dest
+        .clone()
         .parse_dest_len(net)
         .unwrap_or(34);
     if w.global::<Sweep>().get_sweep_fund_external() {
@@ -163,7 +164,7 @@ pub(crate) fn update_sweep_screen(&mut self, w: &AppWindow) {
             w.global::<Sweep>().set_sweep_cost_line(format!("balance {total} sats can't cover the ~{fee} sat fee").into());
             return;
         }
-        let line = if w.global::<Ui>().get_sweep_kind().as_str() == "consolidate" {
+        let line = if st.view.ui.sweep_kind.as_str() == "consolidate" {
             format!("combines {n} coins → 1 · fee ~{fee} sats · keeps {}", total - fee)
         } else {
             format!("sweeps {total} sats · fee ~{fee} sats · destination receives {}", total - fee)
@@ -219,7 +220,7 @@ pub(crate) fn set_sweep_dest(&mut self, w: &AppWindow, a: String) {
             w.global::<Sweep>().set_sweep_dest_note("".into());
         }
     }
-    w.global::<Ui>().set_sweep_dest(a.into());
+    st.view.ui.sweep_dest = a.into();
     w.global::<Sweep>().set_sweep_tier(1);
     let rate = st.fees.as_ref().map(|f| f.hour).unwrap_or(1.0).max(1.0);
     w.global::<Sweep>().set_sweep_rate_text(format!("{rate}").into());
@@ -231,9 +232,9 @@ pub(crate) fn set_sweep_dest(&mut self, w: &AppWindow, a: String) {
     st.reset_tx_lock_time_override();
     w.global::<Sweep>().set_sweep_locktime_expanded(false);
     st.refresh_sweep_locktime_panel(w);
-    w.global::<Ui>().set_status("".into());
+    st.view.ui.status = "".into();
     st.update_sweep_screen(w);
-    w.global::<Ui>().set_screen(Screen::Sweep);
+    st.view.ui.screen = Route::Sweep;
 }
 
 /// Same as [`refresh_compose_locktime_panel`], for the sweep/consolidate
@@ -268,11 +269,11 @@ pub(crate) fn build_sweep_confirm(&mut self, w: &AppWindow, dest: String, rate: 
         return; // caller already routes watch identities to watch_spend_build
     }
     if s.base_url().is_none() {
-        w.global::<Ui>().set_status("no Bitcoin node — set one in Settings".into());
+        s.view.ui.status = "no Bitcoin node — set one in Settings".into();
         return;
     }
     let Ok(recipient) = Recipient::parse(net, &dest) else {
-        w.global::<Ui>().set_status(format!("not a valid {} address", net.as_str()).into());
+        s.view.ui.status = format!("not a valid {} address", net.as_str()).into();
         return;
     };
     let Some(material_str) = s.material.as_ref().map(|z| String::from(z.as_str())) else {
@@ -352,7 +353,7 @@ pub(crate) fn build_sweep_confirm(&mut self, w: &AppWindow, dest: String, rate: 
         }
     }
     if idents.is_empty() && spending_coins_for_sweep.is_empty() && change_idents.is_empty() {
-        w.global::<Ui>().set_status("nothing to sweep".into());
+        s.view.ui.status = "nothing to sweep".into();
         return;
     }
     let mut all_inputs: Vec<app_core::store::TxInput> = Vec::new();
@@ -541,7 +542,7 @@ pub(crate) fn build_sweep_confirm(&mut self, w: &AppWindow, dest: String, rate: 
             };
             s.show_confirm(w, pending, ctx);
         }
-        Err(e) => w.global::<Ui>().set_status(format!("sweep: {e}").into()),
+        Err(e) => s.view.ui.status = format!("sweep: {e}").into(),
     }
 }
 }
@@ -569,12 +570,12 @@ pub(crate) fn on_sweep_rate_changed(&mut self, w: &AppWindow) {
 
 pub(crate) fn on_toggle_sweep_fund_external(&mut self, w: &AppWindow, on: bool) {
         println!("cb: sweep-fund-external {on}");
-        w.global::<Ui>().set_status("".into());
+        self.view.ui.status = "".into();
         if on && self.funding.is_none() {
             // No funding wallet active yet — pick one; Back returns here.
-            w.global::<Ui>().set_funding_return(Screen::Sweep);
+            self.view.ui.funding_return = Route::Sweep;
             self.refresh_funding_list(w);
-            w.global::<Ui>().set_screen(Screen::FundingWallets);
+            self.view.ui.screen = Route::FundingWallets;
             return;
         }
         self.update_sweep_screen(w);
@@ -584,31 +585,31 @@ pub(crate) fn on_sweep_send(&mut self, w: &AppWindow) {
         // Scan-freshness gate (belt to the UI button's braces — an e2e tap
         // or a race can land on a just-disabled button): never build a
         // sweep/consolidate off a coin cache a scan is about to replace.
-        if w.global::<Ui>().get_wallet_scan_busy() {
+        if self.view.ui.wallet_scan_busy {
             println!("cb: sign-gate busy kind=sweep");
-            w.global::<Ui>().set_status("still syncing — one moment".into());
+            self.view.ui.status = "still syncing — one moment".into();
             return;
         }
-        let dest = w.global::<Ui>().get_sweep_dest().to_string();
+        let dest = self.view.ui.sweep_dest.to_string();
         let net = self.network;
         let Ok(recipient) = Recipient::parse(net, &dest) else {
-            w.global::<Ui>().set_status(format!("not a valid {} address", net.as_str()).into());
+            self.view.ui.status = format!("not a valid {} address", net.as_str()).into();
             return;
         };
         let rate = self.resolve_sweep_rate(w);
         if rate <= 0.0 {
-            w.global::<Ui>().set_status("enter a fee rate".into());
+            self.view.ui.status = "enter a fee rate".into();
             return;
         }
         if w.global::<Sweep>().get_sweep_fund_external() {
             // Fee from the funding wallet: the FULL balance rides to the
             // destination, funding change returns to the funding wallet.
             let Some(fund_src) = self.funding.clone() else {
-                w.global::<Ui>().set_status("set a funding wallet first".into());
+                self.view.ui.status = "set a funding wallet first".into();
                 return;
             };
             if self.funding_coins.is_empty() {
-                w.global::<Ui>().set_status("funding wallet has no spendable coins".into());
+                self.view.ui.status = "funding wallet has no spendable coins".into();
                 return;
             }
             // Watch identities sweep the whole WALLET (every active
@@ -633,7 +634,7 @@ pub(crate) fn on_sweep_send(&mut self, w: &AppWindow) {
                     .unwrap_or_default()
             };
             if notes_coins.is_empty() {
-                w.global::<Ui>().set_status("nothing to sweep".into());
+                self.view.ui.status = "nothing to sweep".into();
                 return;
             }
             let inputs: Vec<app_core::store::TxInput> = notes_coins
@@ -673,7 +674,7 @@ pub(crate) fn on_sweep_send(&mut self, w: &AppWindow) {
                         match sign_own_taproot_inputs(&mut built.psbt, &id.output_x, &id.tweaked_seckey) {
                             Ok(k) => println!("cb: sweep-own-signed inputs={k}"),
                             Err(e) => {
-                                w.global::<Ui>().set_status(format!("{e}").into());
+                                self.view.ui.status = format!("{e}").into();
                                 return;
                             }
                         }
@@ -684,7 +685,7 @@ pub(crate) fn on_sweep_send(&mut self, w: &AppWindow) {
                     );
                     self.watch_note = None;
                     self.watch_spend = Some(WatchSpend {
-                        kind: if w.global::<Ui>().get_sweep_kind().as_str() == "consolidate" { "consolidate" } else { "sweep" },
+                        kind: if self.view.ui.sweep_kind.as_str() == "consolidate" { "consolidate" } else { "sweep" },
                         dest: dest.clone(),
                         dest_spk_hex: hex::encode(&recipient.spk),
                         value: built.sent_to_recipient,
@@ -705,11 +706,11 @@ pub(crate) fn on_sweep_send(&mut self, w: &AppWindow) {
                     );
                     self.show_psbt_sign_screen(w, built, cost);
                 }
-                Err(e) => w.global::<Ui>().set_status(format!("{e}").into()),
+                Err(e) => self.view.ui.status = format!("{e}").into(),
             }
             return;
         }
-        let consolidate = w.global::<Ui>().get_sweep_kind().as_str() == "consolidate";
+        let consolidate = self.view.ui.sweep_kind.as_str() == "consolidate";
         if self.ident.as_ref().map(|i| i.is_watch()).unwrap_or(false) {
             let kind = if consolidate { "consolidate" } else { "sweep" };
             self.watch_spend_build(w, kind, dest, recipient.spk.clone(), rate);
@@ -733,13 +734,13 @@ pub(crate) fn on_sweep_send(&mut self, w: &AppWindow) {
 pub(crate) fn on_set_sweep_locktime(&mut self, w: &AppWindow, mode: SharedString, height: SharedString) {
         let Some(policy) = parse_locktime_mode(mode.as_str(), height.as_str()) else {
             println!("cb: sweep-locktime err=range");
-            w.global::<Ui>().set_status("locktime must be a block height below 500000000".into());
+            self.view.ui.status = "locktime must be a block height below 500000000".into();
             return;
         };
         self.tx_lock_time_override = Some(policy);
         let effective = self.effective_lock_time();
         println!("cb: sweep-locktime {} effective={effective} ok", policy.as_str());
         self.refresh_sweep_locktime_panel(w);
-        w.global::<Ui>().set_status("".into());
+        self.view.ui.status = "".into();
     }
 }

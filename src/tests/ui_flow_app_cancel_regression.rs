@@ -51,15 +51,21 @@ fn back_from_confirm_leaves_zero_trace_then_resign_reaches_confirm_again() {
     let (mut st, app) = funded_stub("cancelregr");
 
     // "home: Compose note" -> "contacts: Self card" -> type the draft.
+    st.sync_in(&app);
     st.pick_contact_core(&app, "self");
+    st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::Compose);
     app.global::<Compose>()
         .set_compose_text("cancel-regression: this draft must survive a cancel".into());
+    st.sync_in(&app);
     st.refresh_compose(&app);
+    st.sync_out(&app);
     assert!(app.global::<Ui>().get_spend_enough(), "the staged coin must cover the note + fee");
 
     // Sign + review -> universal confirm screen (Stage A only).
+    st.sync_in(&app);
     st.on_compose_send(&app);
+    st.sync_out(&app);
     assert_eq!(
         app.global::<Ui>().get_screen(),
         Screen::Confirm,
@@ -70,7 +76,9 @@ fn back_from_confirm_leaves_zero_trace_then_resign_reaches_confirm_again() {
     assert!(st.store.as_ref().unwrap().notes.is_empty(), "Stage A records nothing yet");
 
     // Header back chevron -> on_confirm_cancel: zero trace.
+    st.sync_in(&app);
     st.on_confirm_cancel(&app);
+    st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::Compose, "cancel returns to compose");
     assert!(st.pending_broadcast.is_none(), "cancel must drop the staged confirm");
     assert!(st.store.as_ref().unwrap().notes.is_empty(), "a cancelled Sign must record nothing");
@@ -83,7 +91,9 @@ fn back_from_confirm_leaves_zero_trace_then_resign_reaches_confirm_again() {
     // Sign again (same draft, second time) — must reach confirm again, and
     // still record nothing (this test stops here — no broadcast; see the
     // header note on why).
+    st.sync_in(&app);
     st.on_compose_send(&app);
+    st.sync_out(&app);
     assert_eq!(
         app.global::<Ui>().get_screen(),
         Screen::Confirm,

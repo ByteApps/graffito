@@ -37,11 +37,62 @@ pub(crate) fn post(weak: &slint::Weak<AppWindow>, job: impl FnOnce(&AppWindow, &
     let _ = weak.upgrade_in_event_loop(|w| w.global::<Ui>().invoke_apply_pending());
 }
 
+/// "A [`NetOpGuard`] transition is waiting to be shown": a dirty flag, not a
+/// value. The value itself is read from the authoritative [`NET_OPS`] counter
+/// when [`State::apply_pending`] runs, so two worker threads storing in a
+/// different order than their counter updates cannot leave the dot wrong.
+/// Deliberately NOT a [`QUEUE`] job — the guard is dropped on worker threads
+/// in every async path, and putting its transitions in the shared FIFO would
+/// hand them to whichever `State` (or test drain) pops next.
+static NET_BUSY_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// True while a retry timer for a busy-`State` apply is already scheduled.
+static RETRY_SCHEDULED: AtomicBool = AtomicBool::new(false);
+
+/// Mark the busy state dirty and schedule the shared `Ui::apply-pending`
+/// trampoline (same `Weak` + `upgrade_in_event_loop` pattern as [`post`]).
+fn set_net_busy(weak: &slint::Weak<AppWindow>, _busy: bool) {
+    NET_BUSY_PENDING.store(true, Ordering::SeqCst);
+    let _ = weak.clone().upgrade_in_event_loop(|w| w.global::<Ui>().invoke_apply_pending());
+}
+
 /// Take every job currently queued, leaving [`QUEUE`] empty — called only
 /// from [`State::apply_pending`], which runs the batch with the lock
 /// already released (a job may itself post another job).
 fn take_all() -> Vec<Job> {
     std::mem::take(&mut *QUEUE.lock().expect("pending queue mutex"))
+}
+
+/// True when there is something for [`State::apply_pending`] to do.
+fn work_pending() -> bool {
+    NET_BUSY_PENDING.load(Ordering::SeqCst) || !QUEUE.lock().expect("pending queue mutex").is_empty()
+}
+
+/// The `Ui::apply-pending` callback body. Unlike the `cb!` wrapper it uses
+/// `try_borrow_mut`: a handler parked in a nested modal loop (a native file
+/// dialog) still holds the `State` borrow, and a worker-thread net-busy
+/// transition must not panic there. On failure NOTHING is consumed — jobs
+/// stay in [`QUEUE`], [`NET_BUSY_PENDING`] stays set — and a ~50 ms
+/// single-shot timer retries (one at a time, so no hot spin and no pile-up).
+pub(crate) fn apply_pending_try(st: &std::rc::Rc<std::cell::RefCell<State>>, weak: &slint::Weak<AppWindow>) {
+    let Some(w) = weak.upgrade() else { return };
+    match st.try_borrow_mut() {
+        Ok(mut s) => {
+            s.sync_in(&w);
+            s.apply_pending(&w);
+            s.sync_out(&w);
+        }
+        Err(_) => {
+            if work_pending() && !RETRY_SCHEDULED.swap(true, Ordering::SeqCst) {
+                let st = st.clone();
+                let weak = weak.clone();
+                slint::Timer::single_shot(std::time::Duration::from_millis(50), move || {
+                    RETRY_SCHEDULED.store(false, Ordering::SeqCst);
+                    apply_pending_try(&st, &weak);
+                });
+            }
+        }
+    }
 }
 
 impl State {
@@ -51,8 +102,15 @@ impl State {
 /// lock released — a job may itself post another job (e.g. re-arming a
 /// scan), which must never deadlock against this same lock.
 pub(crate) fn apply_pending(&mut self, w: &AppWindow) {
+    if NET_BUSY_PENDING.swap(false, Ordering::SeqCst) {
+        self.sync_in(w);
+        self.view.ui.net_busy = NET_OPS.load(Ordering::SeqCst) > 0;
+        self.sync_out(w);
+    }
     for job in take_all() {
+        self.sync_in(w);
         job(w, self);
+        self.sync_out(w);
     }
 }
 }
@@ -82,8 +140,7 @@ impl NetOpGuard {
         let prev = NET_OPS.fetch_add(1, Ordering::SeqCst);
         if prev == 0 {
             println!("cb: net-ops n=1");
-            let w = weak.clone();
-            let _ = w.upgrade_in_event_loop(|w| w.global::<Ui>().set_net_busy(true));
+            set_net_busy(&weak, true);
         }
         NetOpGuard { weak }
     }
@@ -94,8 +151,7 @@ impl Drop for NetOpGuard {
         let prev = NET_OPS.fetch_sub(1, Ordering::SeqCst);
         if prev == 1 {
             println!("cb: net-ops n=0");
-            let weak = self.weak.clone();
-            let _ = weak.upgrade_in_event_loop(|w| w.global::<Ui>().set_net_busy(false));
+            set_net_busy(&self.weak, false);
         }
     }
 }
@@ -749,17 +805,17 @@ impl State {
 /// refresh, spending-wallet scan, or the wallet-wide stores refresh). The
 /// Sign buttons on compose and screen 16 read it — see the field docs on
 /// `State.scan_gate`. Call after every counter/flag change.
-pub(crate) fn update_scan_gate(&self, w: &AppWindow) {
+pub(crate) fn update_scan_gate(&mut self, _w: &AppWindow) {
     let st = self;
     let busy = st.scan_gate.busy();
-    if busy != w.global::<Ui>().get_wallet_scan_busy() {
+    if busy != st.view.ui.wallet_scan_busy {
         // Transition-only, like `cb: net-ops` — and a log contract: the UI
         // e2e suites wait for `busy=false` before tapping a money-flow
         // Sign (rapid ↻ retaps can queue several scans on a slow server;
         // the gate stays closed until EVERY one lands).
         println!("cb: scan-gate busy={busy}");
     }
-    w.global::<Ui>().set_wallet_scan_busy(busy);
+    st.view.ui.wallet_scan_busy = busy;
 }
 
 /// Apply one (already network-fetched) bundle to a NON-active notebook's
@@ -836,7 +892,7 @@ pub(crate) fn wallet_stores_refresh_async(&mut self, w: &AppWindow, purpose: Wal
         return;
     }
     let Some(base) = st.base_url() else {
-        w.global::<Ui>().set_status("no Bitcoin node for this network — set one in Settings".into());
+        st.view.ui.status = "no Bitcoin node for this network — set one in Settings".into();
         return;
     };
     let Some(fp8) = st.notebooks_fp8.clone() else { return };
@@ -974,7 +1030,7 @@ pub(crate) fn wallet_stores_refresh_async(&mut self, w: &AppWindow, purpose: Wal
     if scan_lane_submit(key, job) {
         st.scan_gate.set_wallet_stores(true);
         st.update_scan_gate(w);
-        w.global::<Ui>().set_status("syncing…".into());
+        st.view.ui.status = "syncing…".into();
     }
 }
 
@@ -998,11 +1054,11 @@ pub(crate) fn apply_rebroadcast_fetch_result(&mut self, w: &AppWindow, r: Rebroa
         Ok(raw) if !raw.is_empty() => st.enter_rebroadcast_confirm(w, r.ref_id, r.is_note, raw),
         Ok(_) => {
             println!("cb: act-retry ref={} err=nothing-to-rebroadcast", r.ref_id);
-            w.global::<Ui>().set_status("nothing to rebroadcast".into());
+            st.view.ui.status = "nothing to rebroadcast".into();
         }
         Err(e) => {
             println!("cb: act-retry ref={} err={e}", r.ref_id);
-            w.global::<Ui>().set_status(format!("couldn't rebroadcast: {}", friendly_net_err(&e)).into());
+            st.view.ui.status = format!("couldn't rebroadcast: {}", friendly_net_err(&e)).into();
         }
     }
     st.update_activity(w);
@@ -1016,16 +1072,14 @@ pub(crate) fn apply_act_retry_result(&mut self, w: &AppWindow, r: ActRetryResult
     match r.result {
         Ok(txid) => {
             println!("cb: act-retry ref={} txid={txid} ok", r.ref_id);
-            w.global::<Ui>().set_status(format!("rebroadcast {}…", &txid[..12.min(txid.len())]).into());
-            show_toast(w, &format!("Rebroadcast ok · {}", &txid[..8.min(txid.len())]));
+            st.view.ui.status = format!("rebroadcast {}…", &txid[..12.min(txid.len())]).into();
+            show_toast(&mut st.view, &format!("Rebroadcast ok · {}", &txid[..8.min(txid.len())]));
         }
         Err(e) => {
             println!("cb: act-retry ref={} err={e}", r.ref_id);
             let base = st.base_url().unwrap_or_default();
-            w.global::<Ui>().set_status(
-                format!("rebroadcast failed: {}", friendly_broadcast_err(&e, &base)).into(),
-            );
-            show_toast(w, "Rebroadcast failed");
+            st.view.ui.status = format!("rebroadcast failed: {}", friendly_broadcast_err(&e, &base)).into();
+            show_toast(&mut st.view, "Rebroadcast failed");
         }
     }
     st.update_activity(w);
@@ -1042,17 +1096,15 @@ pub(crate) fn apply_act_bump_result(&mut self, w: &AppWindow, r: ActBumpResult) 
                 "cb: act-bump ref={} txid={} fee={} rate={:.1} ok",
                 r.ref_id, r.txid, r.fee, r.new_rate
             );
-            w.global::<Ui>().set_status(format!("sped up: {}…", &bt[..12.min(bt.len())]).into());
-            show_toast(w, &format!("Sped up · {}", &bt[..8.min(bt.len())]));
+            st.view.ui.status = format!("sped up: {}…", &bt[..12.min(bt.len())]).into();
+            show_toast(&mut st.view, &format!("Sped up · {}", &bt[..8.min(bt.len())]));
         }
         Err(e) => {
             println!("cb: act-bump ref={} broadcast err={e}", r.ref_id);
             let base = st.base_url().unwrap_or_default();
-            w.global::<Ui>().set_status(
-                format!("signed but broadcast failed: {}", friendly_broadcast_err(&e, &base))
-                    .into(),
-            );
-            show_toast(w, "Speed-up broadcast failed");
+            st.view.ui.status = format!("signed but broadcast failed: {}", friendly_broadcast_err(&e, &base))
+                    .into();
+            show_toast(&mut st.view, "Speed-up broadcast failed");
         }
     }
     st.update_activity(w);
@@ -1149,23 +1201,19 @@ pub(crate) fn apply_sweep_broadcast_result(&mut self, w: &AppWindow, r: SweepBro
                 if spending_n > 0 { format!(" spending={spending_n}") } else { String::new() },
                 if change_n > 0 { format!(" change={change_n}") } else { String::new() }
             );
-            w.global::<Ui>().set_status(
-                format!(
+            st.view.ui.status = format!(
                     "swept the wallet — {} sats to {}…",
                     commas(snap.value),
                     &snap.dest[..14.min(snap.dest.len())]
                 )
-                .into(),
-            );
+                .into();
             st.update_notebook_list(w);
-            w.global::<Ui>().set_screen(Screen::Notebooks); // wallet-level flow → the list
+            st.view.ui.screen = Route::Notebooks; // wallet-level flow → the list
         }
         Err(e) => {
             println!("cb: sweep broadcast err={e}");
             let base = st.base_url().unwrap_or_default();
-            w.global::<Ui>().set_status(
-                format!("sweep broadcast failed: {}", friendly_broadcast_err(&e, &base)).into(),
-            );
+            st.view.ui.status = format!("sweep broadcast failed: {}", friendly_broadcast_err(&e, &base)).into();
         }
     }
 }
@@ -1198,17 +1246,15 @@ pub(crate) fn apply_consolidate_broadcast_result(&mut self, w: &AppWindow, r: Co
             }
             st.save_store();
             println!("cb: consolidate txid={txid} value={} fee={}", snap.value, snap.fee);
-            w.global::<Ui>().set_status(format!("consolidating: {}…", &txid[..12.min(txid.len())]).into());
-            w.global::<Ui>().set_screen(Screen::Home); // done — home, like the PSBT flow
+            st.view.ui.status = format!("consolidating: {}…", &txid[..12.min(txid.len())]).into();
+            st.view.ui.screen = Route::Home; // done — home, like the PSBT flow
             st.update_home(w);
         }
         Err(e) => {
             println!("cb: consolidate broadcast err={e}");
             let base = st.base_url().unwrap_or_default();
-            w.global::<Ui>().set_status(
-                format!("consolidate broadcast failed: {}", friendly_broadcast_err(&e, &base))
-                    .into(),
-            );
+            st.view.ui.status = format!("consolidate broadcast failed: {}", friendly_broadcast_err(&e, &base))
+                    .into();
         }
     }
 }
@@ -1299,20 +1345,18 @@ pub(crate) fn apply_wconsol_broadcast_result(&mut self, w: &AppWindow, r: WConso
                 snap.value,
                 snap.fee
             );
-            w.global::<Ui>().set_status(
-                format!(
+            st.view.ui.status = format!(
                     "consolidated — {} sats now at {}",
                     commas(snap.value),
                     st.notebook_display_name(snap.dest_index)
                 )
-                .into(),
-            );
-            w.global::<Ui>().set_screen(Screen::Notebooks);
+                .into();
+            st.view.ui.screen = Route::Notebooks;
         }
         Err(e) => {
             println!("cb: wallet-consolidate broadcast err={e}");
             let base = st.base_url().unwrap_or_default();
-            w.global::<Ui>().set_status(format!("broadcast failed: {}", friendly_broadcast_err(&e, &base)).into());
+            st.view.ui.status = format!("broadcast failed: {}", friendly_broadcast_err(&e, &base)).into();
         }
     }
 }
@@ -1366,26 +1410,26 @@ pub(crate) fn apply_psbt_broadcast_result(&mut self, w: &AppWindow, r: PsbtBroad
             } else {
                 println!("cb: fund-broadcast txid={txid} ok");
             }
-            w.global::<Ui>().set_status(format!("broadcast {}…", &txid[..12.min(txid.len())]).into());
+            st.view.ui.status = format!("broadcast {}…", &txid[..12.min(txid.len())]).into();
             st.funding_coins.clear();
             st.built_psbt = None;
             st.signed_psbt = None;
             st.ur_frames.clear();
             w.global::<Compose>().set_compose_text("".into());
-            w.global::<Ui>().set_fund_external(false);
-            w.global::<Ui>().set_psbt_signed(false);
+            st.view.ui.fund_external = false;
+            st.view.ui.psbt_signed = false;
             if wallet_flow {
                 st.refresh(w); // active store first — the list rows read disk + memory
                 st.update_notebook_list(w);
-                w.global::<Ui>().set_screen(Screen::Notebooks);
+                st.view.ui.screen = Route::Notebooks;
             } else {
-                w.global::<Ui>().set_screen(Screen::Home);
+                st.view.ui.screen = Route::Home;
                 st.refresh(w);
             }
         }
         Err(e) => {
             let base = st.base_url().unwrap_or_default();
-            w.global::<Ui>().set_status(format!("broadcast failed: {}", friendly_broadcast_err(&e, &base)).into());
+            st.view.ui.status = format!("broadcast failed: {}", friendly_broadcast_err(&e, &base)).into();
         }
     }
 }
@@ -1462,16 +1506,14 @@ pub(crate) fn apply_spending_consolidate_result(&mut self, w: &AppWindow, r: Spe
             );
             // Coins-management op, like notebook consolidate — stays on the
             // Coins screen (spending segment), not a money-flow "go home".
-            show_toast(w, &format!("Consolidated · {}…", &txid[..8.min(txid.len())]));
+            show_toast(&mut st.view, &format!("Consolidated · {}…", &txid[..8.min(txid.len())]));
             st.update_wallet_coins(w);
         }
         Err(e) => {
             println!("cb: spending-consolidate broadcast err={e}");
             let base = st.base_url().unwrap_or_default();
-            w.global::<Ui>().set_status(
-                format!("consolidate failed: {}", friendly_broadcast_err(&e, &base)).into(),
-            );
-            show_toast(w, "Broadcast failed");
+            st.view.ui.status = format!("consolidate failed: {}", friendly_broadcast_err(&e, &base)).into();
+            show_toast(&mut st.view, "Broadcast failed");
         }
     }
 }
@@ -1502,33 +1544,31 @@ pub(crate) fn apply_notebook_compose_result(&mut self, w: &AppWindow, r: Noteboo
             if r.pq_flags != 0 {
                 println!("cb: pq-compose flags={}", r.pq_flags);
             }
-            w.global::<Ui>().set_status(format!("broadcast {}…", &txid[..12.min(txid.len())]).into());
+            st.view.ui.status = format!("broadcast {}…", &txid[..12.min(txid.len())]).into();
             w.global::<Compose>().set_compose_text("".into());
-            w.global::<Ui>().set_change_address("".into());
-            w.global::<Ui>().set_change_expanded(false);
-            w.global::<Ui>().set_spend_expanded(false);
+            st.view.ui.change_address = "".into();
+            st.view.ui.change_expanded = false;
+            st.view.ui.spend_expanded = false;
             st.coins_overridden = false;
             st.selected_coins.clear();
             st.mixed_selected.clear();
             st.change_choice.clear();
-            w.global::<Ui>().set_change_choice("".into());
-            w.global::<Ui>().set_screen(Screen::Home);
+            st.view.ui.change_choice = "".into();
+            st.view.ui.screen = Route::Home;
             st.refresh_async(w);
         }
         Err(e) => {
             println!("cb: compose broadcast err={e}");
-            w.global::<Ui>().set_return_screen(Screen::Home);
+            st.view.ui.return_screen = Route::Home;
             st.update_activity(w);
             let base = st.base_url().unwrap_or_default();
-            w.global::<Ui>().set_status(
-                format!(
+            st.view.ui.status = format!(
                     "broadcast failed: {} — note saved, retry from here",
                     friendly_broadcast_err(&e, &base)
                 )
-                .into(),
-            );
-            show_toast(w, "Broadcast failed — note saved. Retry from this list.");
-            w.global::<Ui>().set_screen(Screen::Activity);
+                .into();
+            show_toast(&mut st.view, "Broadcast failed — note saved. Retry from this list.");
+            st.view.ui.screen = Route::Activity;
         }
     }
 }
@@ -1616,18 +1656,18 @@ pub(crate) fn apply_spending_compose_result(&mut self, w: &AppWindow, r: Spendin
                 r.to.as_deref().unwrap_or("self"), r.private,
                 if r.recipients.len() > 1 { format!(" recipients={}", r.recipients.len()) } else { String::new() }
             );
-            w.global::<Ui>().set_status(format!("broadcast {}…", &r.txid[..12.min(r.txid.len())]).into());
+            st.view.ui.status = format!("broadcast {}…", &r.txid[..12.min(r.txid.len())]).into();
             w.global::<Compose>().set_compose_text("".into());
-            w.global::<Ui>().set_change_address("".into());
-            w.global::<Ui>().set_change_expanded(false);
-            w.global::<Ui>().set_spend_expanded(false);
-            w.global::<Ui>().set_payfrom_expanded(false);
+            st.view.ui.change_address = "".into();
+            st.view.ui.change_expanded = false;
+            st.view.ui.spend_expanded = false;
+            st.view.ui.payfrom_expanded = false;
             st.coins_overridden = false;
             st.selected_coins.clear();
             st.mixed_selected.clear();
             st.change_choice.clear();
-            w.global::<Ui>().set_change_choice("".into());
-            w.global::<Ui>().set_screen(Screen::Home);
+            st.view.ui.change_choice = "".into();
+            st.view.ui.screen = Route::Home;
             st.refresh_async(w);
         }
         // Universal confirm screen (2026-07-17): nothing was recorded, so
@@ -1637,8 +1677,8 @@ pub(crate) fn apply_spending_compose_result(&mut self, w: &AppWindow, r: Spendin
         // dropped `pending_broadcast` for every non-psbt kind once it fired).
         Err(e) => {
             let base = st.base_url().unwrap_or_default();
-            w.global::<Ui>().set_status(format!("broadcast failed: {}", friendly_broadcast_err(&e, &base)).into());
-            w.global::<Ui>().set_screen(Screen::Compose);
+            st.view.ui.status = format!("broadcast failed: {}", friendly_broadcast_err(&e, &base)).into();
+            st.view.ui.screen = Route::Compose;
         }
     }
 }
@@ -1756,23 +1796,23 @@ pub(crate) fn apply_mixed_compose_result(&mut self, w: &AppWindow, r: MixedCompo
                 if change_n > 0 { format!(" change={change_n}") } else { String::new() },
                 if r.recipients.len() > 1 { format!(" recipients={}", r.recipients.len()) } else { String::new() }
             );
-            w.global::<Ui>().set_status(format!("broadcast {}…", &r.txid[..12.min(r.txid.len())]).into());
+            st.view.ui.status = format!("broadcast {}…", &r.txid[..12.min(r.txid.len())]).into();
             w.global::<Compose>().set_compose_text("".into());
-            w.global::<Ui>().set_change_address("".into());
-            w.global::<Ui>().set_change_expanded(false);
-            w.global::<Ui>().set_spend_expanded(false);
-            w.global::<Ui>().set_payfrom_expanded(false);
+            st.view.ui.change_address = "".into();
+            st.view.ui.change_expanded = false;
+            st.view.ui.spend_expanded = false;
+            st.view.ui.payfrom_expanded = false;
             st.coins_overridden = false;
             st.selected_coins.clear();
             st.mixed_selected.clear();
             st.change_choice.clear();
-            w.global::<Ui>().set_change_choice("".into());
-            w.global::<Ui>().set_screen(Screen::Home);
+            st.view.ui.change_choice = "".into();
+            st.view.ui.screen = Route::Home;
             st.refresh_async(w);
         }
         Err(e) => {
             let base = st.base_url().unwrap_or_default();
-            w.global::<Ui>().set_status(format!("broadcast failed: {}", friendly_broadcast_err(&e, &base)).into());
+            st.view.ui.status = format!("broadcast failed: {}", friendly_broadcast_err(&e, &base)).into();
         }
     }
 }
@@ -1790,7 +1830,7 @@ pub(crate) fn apply_mixed_compose_result(&mut self, w: &AppWindow, r: MixedCompo
 pub(crate) fn clear_compose_busy(&mut self, w: &AppWindow) {
     self.compose_busy = false;
     w.global::<Compose>().set_compose_sending(false);
-    w.global::<Ui>().set_compose_stage("".into());
+    self.view.ui.compose_stage = "".into();
     self.clear_wallet_tx_busy(w);
 }
 
@@ -1913,7 +1953,7 @@ pub(crate) fn refresh_async(&mut self, w: &AppWindow) {
     }
     st.maybe_start_discovery(w);
     let Some(base) = st.base_url() else {
-        w.global::<Ui>().set_status("no Bitcoin node for this network — set one in Settings".into());
+        st.view.ui.status = "no Bitcoin node for this network — set one in Settings".into();
         return;
     };
     let address = st.ident.as_ref().unwrap().address.clone();
@@ -2087,7 +2127,7 @@ pub(crate) fn refresh_async(&mut self, w: &AppWindow) {
         post(&weak, move |w, st| st.apply_refresh_result(w, r));
     };
     if scan_lane_submit(key, job) {
-        w.global::<Ui>().set_status("syncing…".into());
+        st.view.ui.status = "syncing…".into();
         st.scan_gate.admit_notebook();
         st.update_scan_gate(w);
     }
@@ -2182,14 +2222,14 @@ pub(crate) fn apply_active_bundle(&mut self, w: &AppWindow, bundle: Result<app_c
                         st.store.as_ref().unwrap().tip_height
                     );
                     st.save_store();
-                    w.global::<Ui>().set_status(format!("synced · {} notes", stats.notes_seen).into());
+                    st.view.ui.status = format!("synced · {} notes", stats.notes_seen).into();
                 }
-                Err(e) => w.global::<Ui>().set_status(format!("apply failed: {e}").into()),
+                Err(e) => st.view.ui.status = format!("apply failed: {e}").into(),
             }
         }
         Err(e) => {
             println!("cb: refresh err={e}");
-            w.global::<Ui>().set_status("couldn't reach the network — tap refresh to retry".into());
+            st.view.ui.status = "couldn't reach the network — tap refresh to retry".into();
         }
     }
     st.update_home(w);
@@ -2295,7 +2335,7 @@ pub(crate) fn apply_refresh_result(&mut self, w: &AppWindow, r: RefreshResult) {
             &r.address[..12.min(r.address.len())]
         );
         st.last_scan_paths = Some((r.paths, r.pages));
-        w.global::<Ui>().set_status("up to date".into());
+        st.view.ui.status = "up to date".into();
         st.update_home(w);
         return;
     };
@@ -2315,7 +2355,7 @@ pub(crate) fn apply_refresh_result(&mut self, w: &AppWindow, r: RefreshResult) {
         &r.address[..12.min(r.address.len())]
     );
     st.last_scan_paths = Some((r.paths, r.pages));
-    if w.global::<Ui>().get_screen() == Screen::PayFrom {
+    if st.view.ui.screen == Route::PayFrom {
         st.update_funding_screen_ui(w);
         st.log_funding_refresh();
         // A landed notebook rescan must repaint the (now possibly
@@ -2323,8 +2363,8 @@ pub(crate) fn apply_refresh_result(&mut self, w: &AppWindow, r: RefreshResult) {
         // summary balance — independent-expand rework, 2026-07-18.
         st.update_payfrom_panels(w);
     }
-    if w.global::<Ui>().get_screen() == Screen::Compose {
-        w.global::<Ui>().set_pay_from_balance(st.balance_text_for(w.global::<Ui>().get_pay_from().as_str()).into());
+    if st.view.ui.screen == Route::Compose {
+        st.view.ui.pay_from_balance = st.balance_text_for(st.view.ui.pay_from.as_str()).into();
     }
 }
 
@@ -2348,7 +2388,7 @@ pub(crate) fn apply_wallet_stores_refresh_result(&mut self, w: &AppWindow, r: Wa
         || st.account != r.account
     {
         println!("cb: {label} stale-drop");
-        w.global::<Ui>().set_status("".into());
+        st.view.ui.status = "".into();
         return;
     }
     // Taproot change-chain coins (unit 3): folds into the SAME (fp8,
@@ -2397,7 +2437,7 @@ pub(crate) fn apply_wallet_stores_refresh_result(&mut self, w: &AppWindow, r: Wa
     }
     scanned += 1; // the snapshot-time-active notebook, unconditionally
     println!("cb: {label} notebooks={scanned}");
-    w.global::<Ui>().set_status("".into());
+    st.view.ui.status = "".into();
     // Repaint the Coins screen/card regardless of which ↻ kicked this
     // scan off — `update_wallet_coins` is a pure re-derive from `st`
     // (no side effects), and the change coins it now folds in just
@@ -2423,7 +2463,7 @@ pub(crate) fn refresh(&mut self, w: &AppWindow) {
     }
     st.maybe_start_discovery(w);
     let Some(base) = st.base_url() else {
-        w.global::<Ui>().set_status("no Bitcoin node for this network — set one in Settings".into());
+        st.view.ui.status = "no Bitcoin node for this network — set one in Settings".into();
         return;
     };
     let creds = st.core_rpc_creds_for(&base, st.network);
@@ -2431,7 +2471,7 @@ pub(crate) fn refresh(&mut self, w: &AppWindow) {
         Ok(c) => c,
         Err(e) => {
             println!("cb: refresh err={e}");
-            w.global::<Ui>().set_status("couldn't reach the network — tap refresh to retry".into());
+            st.view.ui.status = "couldn't reach the network — tap refresh to retry".into();
             st.update_home(w);
             return;
         }
@@ -2497,14 +2537,14 @@ pub(crate) fn refresh(&mut self, w: &AppWindow) {
                         st.store.as_ref().unwrap().tip_height
                     );
                     st.save_store();
-                    w.global::<Ui>().set_status(format!("synced · {} notes", stats.notes_seen).into());
+                    st.view.ui.status = format!("synced · {} notes", stats.notes_seen).into();
                 }
-                Err(e) => w.global::<Ui>().set_status(format!("apply failed: {e}").into()),
+                Err(e) => st.view.ui.status = format!("apply failed: {e}").into(),
             }
         }
         Err(e) => {
             println!("cb: refresh err={e}");
-            w.global::<Ui>().set_status("couldn't reach the network — tap refresh to retry".into());
+            st.view.ui.status = "couldn't reach the network — tap refresh to retry".into();
         }
     }
     st.update_home(w);
@@ -2657,7 +2697,7 @@ pub(crate) fn spending_scan_async(&mut self, w: &AppWindow, gap: u32) {
         post(&weak, move |w, st| st.apply_spending_refresh_result(w, r));
     };
     if scan_lane_submit(key, job) {
-        w.global::<Ui>().set_status("scanning spending wallet…".into());
+        st.view.ui.status = "scanning spending wallet…".into();
         st.scan_gate.admit_spending();
         st.update_scan_gate(w);
     }
@@ -2721,32 +2761,32 @@ pub(crate) fn apply_spending_refresh_result(&mut self, w: &AppWindow, r: Spendin
             st.spending_scanned = true;
             let balance: u64 = st.spending_coins.iter().map(|c| c.value).sum();
             println!("cb: spending-refresh utxos={} balance={balance}", st.spending_coins.len());
-            w.global::<Ui>().set_status("".into());
+            st.view.ui.status = "".into();
         }
         Err(e) => {
             println!("cb: spending-refresh err={e}");
-            w.global::<Ui>().set_status(format!("spending wallet scan failed: {}", friendly_net_err(&e)).into());
+            st.view.ui.status = format!("spending wallet scan failed: {}", friendly_net_err(&e)).into();
         }
     }
     st.update_spending_ui(w);
-    if w.global::<Ui>().get_screen() == Screen::Sweep && w.global::<Ui>().get_sweep_kind() == "sweep" {
+    if st.view.ui.screen == Route::Sweep && st.view.ui.sweep_kind.clone() == "sweep" {
         // A wallet-sweep preview computed before the scan landed shows
         // notebook coins only (Sal 2026-07-17) — recompute it so the
         // spending coins join the inputs summary and fee preview.
         st.update_sweep_screen(w);
     }
-    if w.global::<Ui>().get_screen() == Screen::Compose {
+    if st.view.ui.screen == Route::Compose {
         // CHANGE 5: a user already sitting on compose when the scan
         // lands sees the default upgrade to "spending" too — but only
         // absent an explicit pick this session (payfrom_manual).
-        if !st.payfrom_manual && w.global::<Ui>().get_pay_from() != "spending" {
+        if !st.payfrom_manual && st.view.ui.pay_from.clone() != "spending" {
             st.resolve_payfrom_default(w);
         }
-        if w.global::<Ui>().get_pay_from() == "spending" {
+        if st.view.ui.pay_from.clone() == "spending" {
             st.refresh_compose(w);
         }
     }
-    if w.global::<Ui>().get_screen() == Screen::PayFrom {
+    if st.view.ui.screen == Route::PayFrom {
         st.log_funding_refresh();
         // funding-unification UI rework: a landed scan must repaint the
         // Spending panel (independent-expand rework, 2026-07-18: it now
@@ -2764,14 +2804,14 @@ pub(crate) fn apply_spending_refresh_result(&mut self, w: &AppWindow, r: Spendin
 /// subtitle, and the Coins screen's "spending" segment rows. Cheap local
 /// derivation only — no chain call (callers that need fresh data call
 /// [`spending_refresh_async`] first).
-pub(crate) fn update_spending_ui(&self, w: &AppWindow) {
+pub(crate) fn update_spending_ui(&mut self, w: &AppWindow) {
     let st = self;
-    w.global::<Ui>().set_spending_capable(st.spending_capable);
+    st.view.ui.spending_capable = st.spending_capable;
     let enabled = st.store.as_ref().map(|s| s.spending.enabled).unwrap_or(false);
-    w.global::<Ui>().set_spending_enabled(enabled);
+    st.view.ui.spending_enabled = enabled;
     if !st.spending_capable {
         w.global::<PayFrom>().set_spending_summary("".into());
-        w.global::<Ui>().set_spending_balance_line("".into());
+        st.view.ui.spending_balance_line = "".into();
         w.global::<Settings>().set_spending_address("".into());
         w.global::<Settings>().set_spending_qr(slint::Image::default());
         let empty: Vec<SpendingCoinItem> = Vec::new();
@@ -2782,11 +2822,11 @@ pub(crate) fn update_spending_ui(&self, w: &AppWindow) {
     let total: u64 = st.spending_coins.iter().map(|c| c.value).sum();
     if !st.spending_scanned {
         w.global::<PayFrom>().set_spending_summary(if enabled { "tap to scan…".to_string() } else { String::new() }.into());
-        w.global::<Ui>().set_spending_balance_line("not scanned yet — tap refresh".into());
+        st.view.ui.spending_balance_line = "not scanned yet — tap refresh".into();
     } else {
         let line = format!("{} sats · {n} coin{}", commas(total), if n == 1 { "" } else { "s" });
         w.global::<PayFrom>().set_spending_summary(line.clone().into());
-        w.global::<Ui>().set_spending_balance_line(line.into());
+        st.view.ui.spending_balance_line = line.into();
     }
     if let (Some(src), Some(store)) = (st.spending_source.as_ref(), st.store.as_ref()) {
         if let Ok(d) = src.derive(0, store.spending.next_receive) {
@@ -2865,6 +2905,51 @@ mod tests {
         assert_eq!(*order.lock().expect("order mutex"), vec![0, 1, 2]);
         // apply_pending must leave the queue empty behind it.
         assert!(QUEUE.lock().expect("pending queue mutex").is_empty());
+    }
+
+
+    /// Retry path: with the `State` borrowed (a handler parked in a nested
+    /// modal loop), `apply_pending_try` must not panic, must leave the job
+    /// queued and the net-busy flag set, and must run both once the borrow
+    /// is released.
+    #[test]
+    fn apply_pending_try_survives_held_borrow_and_retries() {
+        let _queue_lock = QUEUE_TEST_LOCK.lock().expect("queue test lock");
+        i_slint_backend_testing::init_no_event_loop();
+        let app = AppWindow::new().expect("AppWindow");
+        let weak = app.as_weak();
+        let st = std::rc::Rc::new(std::cell::RefCell::new(State::test_stub(
+            Network::Regtest,
+            HashMap::new(),
+            HashMap::new(),
+            HashMap::new(),
+            HashMap::new(),
+        )));
+        let ran = std::sync::Arc::new(AtomicBool::new(false));
+        let r = ran.clone();
+        post(&weak, move |_w, _st| r.store(true, Ordering::SeqCst));
+        NET_BUSY_PENDING.store(true, Ordering::SeqCst);
+
+        {
+            let _held = st.borrow_mut();
+            apply_pending_try(&st, &weak); // must not panic
+            assert!(!ran.load(Ordering::SeqCst));
+            assert_eq!(QUEUE.lock().expect("pending queue mutex").len(), 1);
+            assert!(NET_BUSY_PENDING.load(Ordering::SeqCst));
+            assert!(RETRY_SCHEDULED.load(Ordering::SeqCst));
+        }
+
+        // Borrow released: the 50 ms retry timer applies everything.
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(60));
+        slint::platform::update_timers_and_animations();
+        assert!(ran.load(Ordering::SeqCst));
+        assert!(QUEUE.lock().expect("pending queue mutex").is_empty());
+        assert!(!NET_BUSY_PENDING.load(Ordering::SeqCst));
+        assert!(!RETRY_SCHEDULED.load(Ordering::SeqCst));
+        assert_eq!(
+            shell_sync::pull_all(&app).ui.net_busy,
+            NET_OPS.load(Ordering::SeqCst) > 0
+        );
     }
 
     const GATE_TEST_MNEMONIC: &str = "abandon abandon abandon abandon abandon abandon abandon \

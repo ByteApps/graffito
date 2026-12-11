@@ -11,7 +11,7 @@ use crate::*;
 /// read itself runs on a WORKER thread (see the door wiring in `run()`):
 /// it waits for a human at a biometric prompt, and on Android the native
 /// thread it would otherwise block is the one that drains touch input.
-pub(crate) fn apply_restore_result(window: &AppWindow, r: Result<Option<String>, String>) -> Option<String> {
+pub(crate) fn apply_restore_result(window: &AppWindow, v: &mut graffito_shell::Views, r: Result<Option<String>, String>) -> Option<String> {
     // The caller used `load_secret_gated`, NOT `load_secret_protected`: a
     // synced item has no ACL to prompt on, so the restore door read the seed
     // silently — most visibly on a fresh install, where tapping Restore on an
@@ -30,12 +30,12 @@ pub(crate) fn apply_restore_result(window: &AppWindow, r: Result<Option<String>,
         }
         Err(e) if e == "cancelled" => {
             println!("cb: unlock cancelled");
-            window.global::<Ui>().set_status("unlock cancelled — tap Restore to try again".into());
+            v.ui.status = "unlock cancelled — tap Restore to try again".into();
             None
         }
         Err(e) => {
             println!("cb: unlock err={e}");
-            window.global::<Ui>().set_status(format!("keychain: {e}").into());
+            v.ui.status = format!("keychain: {e}").into();
             None
         }
     }
@@ -63,7 +63,7 @@ pub(crate) fn activate_restored(&mut self, window: &AppWindow, material: String,
             // this cannot prompt.
             let synced = keychain::is_synced(KEYCHAIN_ACCOUNT);
             s.icloud_backup = synced;
-            window.global::<Ui>().set_icloud_backup(synced);
+            s.view.ui.icloud_backup = synced;
             // Restoring from the onboarding door is an ONBOARDING EXIT, and
             // every other one (create-seed, import, iCloud restore) ensures
             // the account's notebook 0 — I added this path and skipped it, so
@@ -91,14 +91,14 @@ pub(crate) fn activate_restored(&mut self, window: &AppWindow, material: String,
             println!("cb: unlock ok auto-unlock=1");
             s.update_home(window);
             s.update_notebook_list(window);
-            window.global::<Ui>().set_status("".into());
-            window.global::<Ui>().set_screen(Screen::Notebooks);
+            s.view.ui.status = "".into();
+            s.view.ui.screen = Route::Notebooks;
             s.refresh_async(window);
             s.spending_refresh_async(window);
         }
         Err(e) => {
             println!("cb: unlock activate-err={e}");
-            window.global::<Ui>().set_status(format!("stored key failed: {e}").into());
+            s.view.ui.status = format!("stored key failed: {e}").into();
         }
     }
 }
@@ -122,15 +122,15 @@ pub(crate) fn stage_new_mnemonic(&mut self, w: &AppWindow, phrase: String) {
         // Never set outside automation.
         println!("cb-test: words={phrase}");
     }
-    set_backup_words(w, &phrase);
+    set_backup_words(w, &mut s.view, &phrase);
     s.pending_mnemonic = Some(phrase);
     // New key on an online device → default the iCloud backup ON when iCloud
     // is available (the user can still turn it off).
     let avail = keychain::icloud_available();
     s.icloud_backup = avail;
-    w.global::<Ui>().set_icloud_backup(avail);
-    w.global::<Ui>().set_icloud_enabled(avail);
-    w.global::<Ui>().set_screen(Screen::BackupWords);
+    s.view.ui.icloud_backup = avail;
+    s.view.ui.icloud_enabled = avail;
+    s.view.ui.screen = Route::BackupWords;
 }
 
 pub(crate) fn ensure_first_onboarded_notebook(&mut self) {
@@ -155,17 +155,17 @@ pub(crate) fn on_door_import(&mut self, w: &AppWindow) {
         // available (parity with create; the toggle stays user-overridable).
         let avail = keychain::icloud_available();
         self.icloud_backup = avail;
-        w.global::<Ui>().set_icloud_backup(avail);
-        w.global::<Ui>().set_icloud_enabled(avail);
-        w.global::<Ui>().set_screen(Screen::ImportKey);
+        self.view.ui.icloud_backup = avail;
+        self.view.ui.icloud_enabled = avail;
+        self.view.ui.screen = Route::ImportKey;
     }
 
 pub(crate) fn on_door_create(&mut self, w: &AppWindow, words: i32) {
         println!("cb: door=create words={words}");
         self.new_word_count = words as usize;
         self.dice_rolls = Zeroizing::new(String::new());
-        w.global::<Ui>().set_new_word_count(words);
+        self.view.ui.new_word_count = words;
         w.global::<BackupWords>().set_seed_from_dice(false);
-        w.global::<Ui>().set_screen(Screen::EntropySource);
+        self.view.ui.screen = Route::EntropySource;
     }
 }

@@ -4,15 +4,15 @@
 use crate::*;
 
 impl State {
-pub(crate) fn on_act_bump_rate_changed(&mut self, w: &AppWindow, rate_s: SharedString) {
-        let ref_id = w.global::<Ui>().get_bump_ref().to_string();
-        let is_note = w.global::<Ui>().get_bump_is_note();
+pub(crate) fn on_act_bump_rate_changed(&mut self, _w: &AppWindow, rate_s: SharedString) {
+        let ref_id = self.view.ui.bump_ref.to_string();
+        let is_note = self.view.ui.bump_is_note;
         if let Some(wb) =
             self.watch_bump.as_ref().filter(|wb| wb.ref_id == ref_id && wb.is_note == is_note)
         {
             match rate_s.trim().parse::<f64>() {
-                Ok(r) if r > 0.0 => w.global::<Modals>().set_bump_new_fee(new_fee_line(r, wb.vsize, wb.old_fee).into()),
-                _ => w.global::<Modals>().set_bump_new_fee("".into()),
+                Ok(r) if r > 0.0 => self.view.modals.bump_new_fee = new_fee_line(r, wb.vsize, wb.old_fee).into(),
+                _ => self.view.modals.bump_new_fee = "".into(),
             }
             return;
         }
@@ -21,8 +21,8 @@ pub(crate) fn on_act_bump_rate_changed(&mut self, w: &AppWindow, rate_s: SharedS
             return;
         };
         match rate_s.trim().parse::<f64>() {
-            Ok(r) if r > 0.0 => w.global::<Modals>().set_bump_new_fee(new_fee_line(r, vsize, old_fee).into()),
-            _ => w.global::<Modals>().set_bump_new_fee("".into()),
+            Ok(r) if r > 0.0 => self.view.modals.bump_new_fee = new_fee_line(r, vsize, old_fee).into(),
+            _ => self.view.modals.bump_new_fee = "".into(),
         }
     }
 
@@ -30,15 +30,15 @@ pub(crate) fn on_act_bump_confirm(&mut self, w: &AppWindow) {
         if self.act_pending_ref.is_some() || self.wallet_tx_busy || self.pending_broadcast.is_some() {
             return;
         }
-        let ref_id = w.global::<Ui>().get_bump_ref().to_string();
-        let is_note = w.global::<Ui>().get_bump_is_note();
-        let Ok(new_rate) = w.global::<Modals>().get_bump_rate().trim().parse::<f64>() else {
-            w.global::<Modals>().set_bump_error("enter a number".into());
+        let ref_id = self.view.ui.bump_ref.to_string();
+        let is_note = self.view.ui.bump_is_note;
+        let Ok(new_rate) = self.view.modals.bump_rate.trim().parse::<f64>() else {
+            self.view.modals.bump_error = "enter a number".into();
             return;
         };
         let net = self.network;
         if self.base_url().is_none() {
-            w.global::<Modals>().set_bump_error("no Bitcoin node — set one in Settings".into());
+            self.view.modals.bump_error = "no Bitcoin node — set one in Settings".into();
             return;
         }
         if self.ident.as_ref().map(|i| i.is_watch()).unwrap_or(false) {
@@ -49,22 +49,22 @@ pub(crate) fn on_act_bump_confirm(&mut self, w: &AppWindow) {
         if !is_note
             && self.store.as_ref().map(|st| st.txs.iter().any(|t| t.txids.iter().any(|x| x == &ref_id) && t.mixed_inputs)).unwrap_or(false)
         {
-            w.global::<Modals>().set_bump_error("this sweep mixed notebook + spending coins — it can't be sped up".into());
+            self.view.modals.bump_error = "this sweep mixed notebook + spending coins — it can't be sped up".into();
             return;
         }
         let min_rate = match self.store.as_ref().and_then(|st| tx_rate(st, &ref_id, is_note)) {
             Some((old_rate, _, _)) => old_rate + 1.0,
             None => {
-                w.global::<Modals>().set_bump_error("transaction no longer pending".into());
+                self.view.modals.bump_error = "transaction no longer pending".into();
                 return;
             }
         };
         if new_rate + 1e-9 < min_rate {
-            w.global::<Modals>().set_bump_error(format!("below the {min_rate:.1} sat/vB minimum").into());
+            self.view.modals.bump_error = format!("below the {min_rate:.1} sat/vB minimum").into();
             return;
         }
         let Some(identity) = self.ident.as_ref().and_then(|i| i.full()).map(|i| i.clone_fields()) else {
-            w.global::<Modals>().set_bump_error("no identity".into());
+            self.view.modals.bump_error = "no identity".into();
             return;
         };
         // Multi-key records (wallet sweep/consolidate) carry per-input
@@ -167,7 +167,7 @@ pub(crate) fn on_act_bump_confirm(&mut self, w: &AppWindow) {
                 // `save_store()` at the Broadcast tap, re-arms
                 // `act_pending_ref` right before the POST, and spawns the
                 // SAME worker pushing `ActBumpResult`.
-                w.global::<Ui>().set_show_bump_dialog(false);
+                self.view.ui.show_bump_dialog = false;
                 let prevouts = self.stored_record_prevouts(&ref_id, is_note);
                 let expected_change = self.stored_record_expected_change(&ref_id, is_note);
                 let (self_spks, spending_spks) = self.confirm_self_spks();
@@ -196,32 +196,32 @@ pub(crate) fn on_act_bump_confirm(&mut self, w: &AppWindow) {
             }
             Err(e) => {
                 println!("cb: act-bump ref={ref_id} err={e}");
-                w.global::<Modals>().set_bump_error(format!("{e}").into());
+                self.view.modals.bump_error = format!("{e}").into();
             }
         }
     }
 
 pub(crate) fn on_save_rename(&mut self, w: &AppWindow, name: SharedString) {
-        let addr = w.global::<Ui>().get_rename_address().to_string();
-        let synced = w.global::<Modals>().get_rename_synced();
+        let addr = self.view.ui.rename_address.to_string();
+        let synced = self.view.modals.rename_synced;
         self.name_contact(&addr, name.trim(), synced);
         self.save_contacts();
         println!("cb: save-contact addr={addr} name-len={}", name.trim().len());
-        w.global::<Ui>().set_status("".into());
-        w.global::<Ui>().set_rename_address("".into());
-        w.global::<Modals>().set_rename_input("".into());
-        w.global::<Modals>().set_rename_synced(false);
-        w.global::<Modals>().set_rename_pq_input("".into());
-        w.global::<Ui>().set_rename_pq_display("".into());
-        w.global::<Modals>().set_rename_pq_error("".into());
+        self.view.ui.status = "".into();
+        self.view.ui.rename_address = "".into();
+        self.view.modals.rename_input = "".into();
+        self.view.modals.rename_synced = false;
+        self.view.modals.rename_pq_input = "".into();
+        self.view.ui.rename_pq_display = "".into();
+        self.view.modals.rename_pq_error = "".into();
         self.update_home(w);
     }
 
-pub(crate) fn on_contact_pq_file(&mut self, w: &AppWindow) {
+pub(crate) fn on_contact_pq_file(&mut self, _w: &AppWindow) {
         if let Some(path) = platform::pick_file(&[("Key", &["asc", "txt", "pgp", "gpg"])]) {
             match std::fs::read_to_string(&path) {
-                Ok(text) => w.global::<Modals>().set_rename_pq_input(text.trim().into()),
-                Err(e) => w.global::<Modals>().set_rename_pq_error(format!("file: {e}").into()),
+                Ok(text) => self.view.modals.rename_pq_input = text.trim().into(),
+                Err(e) => self.view.modals.rename_pq_error = format!("file: {e}").into(),
             }
         }
     }
@@ -230,16 +230,16 @@ pub(crate) fn on_remove_contact(&mut self, w: &AppWindow, addr: SharedString) {
         self.remove_contact(addr.as_str());
         self.save_contacts();
         println!("cb: remove-contact addr={addr}");
-        w.global::<Ui>().set_status("".into());
-        w.global::<Ui>().set_confirm_remove_address("".into());
-        if w.global::<Ui>().get_rename_address() == addr {
-            w.global::<Ui>().set_rename_address("".into());
+        self.view.ui.status = "".into();
+        self.view.ui.confirm_remove_address = "".into();
+        if self.view.ui.rename_address == addr.as_str() {
+            self.view.ui.rename_address = "".into();
         }
         self.update_home(w);
     }
 
 pub(crate) fn on_fund_rename_save(&mut self, w: &AppWindow, text: SharedString) {
-        let id = w.global::<Ui>().get_fund_rename_id().to_string();
+        let id = self.view.ui.fund_rename_id.to_string();
         let name = text.trim();
         if !name.is_empty() {
             if let Some(fw) = self.funding_wallets.iter_mut().find(|fw| fw.id == id) {
@@ -247,7 +247,7 @@ pub(crate) fn on_fund_rename_save(&mut self, w: &AppWindow, text: SharedString) 
             }
             self.save_funding_wallets();
         }
-        w.global::<Ui>().set_fund_rename_id("".into());
+        self.view.ui.fund_rename_id = "".into();
         self.refresh_funding_list(w);
     }
 
@@ -278,9 +278,9 @@ pub(crate) fn on_reset_identity(&mut self, w: &AppWindow) {
         self.to_address = None;
         self.to_addresses_extra.clear();
         self.picking_extra = false;
-        w.global::<Ui>().set_picking_extra(false);
+        self.view.ui.picking_extra = false;
         self.icloud_backup = false;
-        w.global::<Ui>().set_icloud_backup(false);
+        self.view.ui.icloud_backup = false;
         // The key is gone, so there is nothing to restore and nothing to
         // auto-unlock — leaving either set would show a "Restore saved key"
         // door pointing at an item we just deleted.
@@ -288,11 +288,11 @@ pub(crate) fn on_reset_identity(&mut self, w: &AppWindow) {
         self.saved_key_present = false;
         w.global::<Onboarding>().set_saved_key_present(false);
         self.save_config();
-        w.global::<Ui>().set_show_reset_confirm(false);
+        self.view.ui.show_reset_confirm = false;
         self.clear_reveal(w);
-        w.global::<Ui>().set_status("".into());
+        self.view.ui.status = "".into();
         w.global::<ImportKey>().set_import_text("".into());
-        w.global::<Ui>().set_screen(Screen::Onboarding);
+        self.view.ui.screen = Route::Onboarding;
     }
 
 pub(crate) fn on_oversize_bump(&mut self, w: &AppWindow) {
@@ -303,11 +303,11 @@ pub(crate) fn on_oversize_bump(&mut self, w: &AppWindow) {
         println!("cb: set-chunk-size {DEFAULT_CHUNK} ok (oversize-bump)");
         w.global::<Settings>().set_chunk_text(DEFAULT_CHUNK.to_string().into());
         w.global::<Settings>().set_chunk_custom(false);
-        w.global::<Ui>().set_show_oversize_modal(false);
+        self.view.ui.show_oversize_modal = false;
         self.refresh_compose(w);
     }
 
-pub(crate) fn on_pq_copy_private(&mut self, w: &AppWindow) {
+pub(crate) fn on_pq_copy_private(&mut self, _w: &AppWindow) {
         let Some(kp) = self.ident.as_ref().and_then(|i| {
             app_core::pqkeys::receive_keypair(i, app_core::pqkeys::pq_alg(self.pq_level))
         }) else {
@@ -316,59 +316,59 @@ pub(crate) fn on_pq_copy_private(&mut self, w: &AppWindow) {
         let armor = app_core::pqkeys::export_private_armor(&kp);
         let ok = platform::set_clipboard_secret(&armor);
         println!("cb: pq-key-export private len={}", armor.len());
-        w.global::<Ui>().set_pq_show_backup_confirm(false);
-        show_toast(w, if ok { "Copied" } else { "Copy failed" });
+        self.view.ui.pq_show_backup_confirm = false;
+        show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });
     }
 
-pub(crate) fn on_pq_save_private(&mut self, w: &AppWindow) {
+pub(crate) fn on_pq_save_private(&mut self, _w: &AppWindow) {
         let Some(kp) = self.ident.as_ref().and_then(|i| {
             app_core::pqkeys::receive_keypair(i, app_core::pqkeys::pq_alg(self.pq_level))
         }) else {
             return;
         };
         let armor = app_core::pqkeys::export_private_armor(&kp);
-        w.global::<Ui>().set_pq_show_backup_confirm(false);
+        self.view.ui.pq_show_backup_confirm = false;
         if let Some(path) = platform::save_file("quantum-private-key.asc") {
             match std::fs::write(&path, armor.as_bytes()) {
                 Ok(()) => {
                     println!("cb: pq-key-export private len={}", armor.len());
-                    w.global::<Ui>().set_status("saved private key".into());
+                    self.view.ui.status = "saved private key".into();
                 }
-                Err(e) => w.global::<Ui>().set_status(format!("save failed: {e}").into()),
+                Err(e) => self.view.ui.status = format!("save failed: {e}").into(),
             }
         }
     }
 
-pub(crate) fn on_pq_replace_cancel(&mut self, w: &AppWindow) {
+pub(crate) fn on_pq_replace_cancel(&mut self, _w: &AppWindow) {
         self.pq_pending_replace = None;
-        w.global::<Ui>().set_pq_show_replace_confirm(false);
+        self.view.ui.pq_show_replace_confirm = false;
     }
 
 pub(crate) fn on_pq_imported_reveal_private(&mut self, w: &AppWindow) {
         let Some(kp) = self.pq_imported.as_ref() else { return };
         let armor = app_core::pqkeys::export_private_armor(kp);
         w.global::<Modals>().set_pq_imported_private_qr(qr::qr_image(&armor).unwrap_or_default());
-        w.global::<Modals>().set_pq_imported_private_value(armor.into());
+        self.view.modals.pq_imported_private_value = armor.into();
         println!("cb: pq-key-export private-reveal");
     }
 
-pub(crate) fn on_pq_imported_copy_private(&mut self, w: &AppWindow) {
-        let armor = w.global::<Modals>().get_pq_imported_private_value().to_string();
+pub(crate) fn on_pq_imported_copy_private(&mut self, _w: &AppWindow) {
+        let armor = zeroize::Zeroizing::new(self.view.modals.pq_imported_private_value.as_str().to_string());
         if armor.is_empty() {
             return;
         }
         let ok = platform::set_clipboard_secret(&armor);
         println!("cb: pq-key-export private len={}", armor.len());
-        show_toast(w, if ok { "Copied" } else { "Copy failed" });
+        show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });
     }
 
 pub(crate) fn on_nb_rename_save(&mut self, w: &AppWindow, name: SharedString) {
-        let sel = w.global::<Ui>().get_nb_rename_index();
+        let sel = self.view.ui.nb_rename_index;
         if sel < 0 {
             return;
         }
-        w.global::<Ui>().set_nb_rename_index(-1);
-        w.global::<Modals>().set_nb_rename_input("".into());
+        self.view.ui.nb_rename_index = -1;
+        self.view.modals.nb_rename_input = "".into();
         let index = sel as u32;
         let account = self.account;
         if let Some(ix) = self.notebooks.as_mut() {

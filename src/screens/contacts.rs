@@ -85,7 +85,7 @@ impl State {
 /// address prefix and an address-parse filter can't tell them apart (only
 /// the explicit `Contact::network` tag can) — while the underlying synced
 /// list still carries every network's contacts together.
-pub(crate) fn refresh_contacts(&self, w: &AppWindow) {
+pub(crate) fn refresh_contacts(&mut self, _w: &AppWindow) {
     let st = self;
     let net = st.network.as_str();
     // Global (not per-contact): one `synchronize()` call covers the whole
@@ -95,11 +95,11 @@ pub(crate) fn refresh_contacts(&self, w: &AppWindow) {
         SyncStatus::Ok => 2,
         SyncStatus::Failed => 3,
     };
-    let contacts: Vec<ContactItem> = st
+    let contacts: Vec<graffito_shell::ContactItem> = st
         .contacts
         .iter()
         .filter(|c| c.network == net || c.network.is_empty())
-        .map(|c| ContactItem {
+        .map(|c| graffito_shell::ContactItem {
             address: c.address.clone().into(),
             name: c.name.clone().into(),
             synced: c.synced,
@@ -107,7 +107,7 @@ pub(crate) fn refresh_contacts(&self, w: &AppWindow) {
             pq: c.mlkem_ek.is_some(),
         })
         .collect();
-    w.global::<Ui>().set_contacts(VecModel::from_slice(&contacts));
+    st.view.ui.contacts = contacts;
 }
 
 /// The rename dialog's "Quantum key" display line for the contact at
@@ -242,8 +242,8 @@ pub(crate) fn pick_contact_core(&mut self, w: &AppWindow, addr: &str) {
         // Uniform To section (Sal, 2026-07-19): the row shows just the
         // name/address now — the "To" CAPTION above it carries that label,
         // so the value itself drops the "To: " prefix.
-        w.global::<Ui>().set_to_label("Self (my notebook)".into());
-        w.global::<Ui>().set_directed(false);
+        st.view.ui.to_label = "Self (my notebook)".into();
+        st.view.ui.directed = false;
         println!("cb: pick-contact to=self");
     } else {
         let mut a = normalize_addr(addr);
@@ -253,7 +253,7 @@ pub(crate) fn pick_contact_core(&mut self, w: &AppWindow, addr: &str) {
                 a = lower;
             } else {
                 println!("cb: pick-contact err=bad-address");
-                w.global::<Ui>().set_status(format!("not a valid {} address", st.network.as_str()).into());
+                st.view.ui.status = format!("not a valid {} address", st.network.as_str()).into();
                 return;
             }
         }
@@ -273,9 +273,9 @@ pub(crate) fn pick_contact_core(&mut self, w: &AppWindow, addr: &str) {
             .find(|c| c.address == a && !c.name.is_empty())
             .map(|c| c.name.clone())
             .unwrap_or_else(|| a.clone());
-        w.global::<Ui>().set_to_label(display.into());
+        st.view.ui.to_label = display.into();
         st.to_address = Some(a);
-        w.global::<Ui>().set_directed(true);
+        st.view.ui.directed = true;
     }
     // Settings → "Compose defaults" (plans/PLAN-graffito-compose-simplify.md):
     // stamp the policy onto this fresh session — replaces the old
@@ -285,18 +285,18 @@ pub(crate) fn pick_contact_core(&mut self, w: &AppWindow, addr: &str) {
     // re-stamps it from the default every time). Pay-from is resolved
     // separately below since "ask" needs the live balance heuristic.
     st.apply_compose_defaults(w);
-    w.global::<Ui>().set_change_address("".into());
-    w.global::<Ui>().set_change_expanded(false);
-    w.global::<Ui>().set_spend_expanded(false);
+    st.view.ui.change_address = "".into();
+    st.view.ui.change_expanded = false;
+    st.view.ui.spend_expanded = false;
     st.selected_coins.clear();
-    w.global::<Ui>().set_status("".into());
-    w.global::<Ui>().set_payfrom_expanded(false);
+    st.view.ui.status = "".into();
+    st.view.ui.payfrom_expanded = false;
     // Funding-unification UI rework: fresh compose session, fresh
     // cross-wallet coin memory + change pick (an explicit change choice
     // from a PRIOR note must never leak into this one).
     st.mixed_selected.clear();
     st.change_choice.clear();
-    w.global::<Ui>().set_change_choice("".into());
+    st.view.ui.change_choice = "".into();
     st.payfrom_manual = false; // a fresh compose session — see resolve_payfrom_default
     // Independent-expand rework (2026-07-18): visual expansion + the
     // external-wallet peek cache are per-compose-session UI state, never
@@ -310,7 +310,7 @@ pub(crate) fn pick_contact_core(&mut self, w: &AppWindow, addr: &str) {
     // one (mirrors every other per-compose-session reset above).
     st.to_addresses_extra.clear();
     st.picking_extra = false;
-    w.global::<Ui>().set_picking_extra(false);
+    st.view.ui.picking_extra = false;
     st.refresh_to_chips(w);
     st.apply_compose_default_payfrom(w);
     // A fresh compose session — the locktime override never survives past
@@ -329,7 +329,7 @@ pub(crate) fn pick_contact_core(&mut self, w: &AppWindow, addr: &str) {
     st.pq_passphrase_verified = false;
     st.pq_passphrase_generated = None;
     st.pq_recipient_cache = None;
-    w.global::<Ui>().set_screen(Screen::Compose);
+    st.view.ui.screen = Route::Compose;
     st.refresh_compose(w);
     // Logged once per fresh compose session, after every default has
     // settled (plans/PLAN-graffito-compose-simplify.md).
@@ -345,10 +345,10 @@ pub(crate) fn on_sync_contacts_now(&mut self, w: &AppWindow) {
 pub(crate) fn on_pick_contact(&mut self, w: &AppWindow, addr: SharedString) {
         // Sweep mode: the picker chooses the sweep DESTINATION, then opens
         // the compose-like sweep screen (16) instead of compose.
-        if w.global::<Ui>().get_pick_mode().as_str() == "sweep" {
+        if self.view.ui.pick_mode.as_str() == "sweep" {
             let mut a = normalize_addr(addr.as_str());
             if a == "self" || a.is_empty() {
-                w.global::<Ui>().set_status("pick a destination address".into());
+                self.view.ui.status = "pick a destination address".into();
                 return;
             }
             if Recipient::parse(self.network, &a).is_err() {
@@ -357,7 +357,7 @@ pub(crate) fn on_pick_contact(&mut self, w: &AppWindow, addr: SharedString) {
                     a = lower;
                 } else {
                     println!("cb: sweep-pick err=bad-address");
-                    w.global::<Ui>().set_status(format!("not a valid {} address", self.network.as_str()).into());
+                    self.view.ui.status = format!("not a valid {} address", self.network.as_str()).into();
                     return;
                 }
             }
@@ -374,13 +374,13 @@ pub(crate) fn on_pick_contact(&mut self, w: &AppWindow, addr: SharedString) {
             self.add_recipient_chip(w, addr.as_str());
             return;
         }
-        w.global::<Ui>().set_compose_return(Screen::Contacts);
+        self.view.ui.compose_return = Route::Contacts;
         self.pick_contact_core(w, addr.as_str());
     }
 
-pub(crate) fn on_confirm_remove(&mut self, w: &AppWindow, addr: SharedString, name: SharedString) {
+pub(crate) fn on_confirm_remove(&mut self, _w: &AppWindow, addr: SharedString, name: SharedString) {
         println!("cb: confirm-remove addr={addr}");
-        w.global::<Modals>().set_confirm_remove_name(name);
-        w.global::<Ui>().set_confirm_remove_address(addr);
+        self.view.modals.confirm_remove_name = name.into();
+        self.view.ui.confirm_remove_address = addr.into();
     }
 }

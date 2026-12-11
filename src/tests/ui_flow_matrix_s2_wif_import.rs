@@ -34,7 +34,9 @@ fn wif_import_lands_on_home_with_pinned_address() {
     st.data_dir = dir;
     let app = AppWindow::new().expect("AppWindow");
 
+    st.sync_in(&app);
     st.on_import_confirm(&app, PINNED_WIF.into());
+    st.sync_out(&app);
 
     assert_eq!(
         app.global::<Ui>().get_screen(),
@@ -46,7 +48,9 @@ fn wif_import_lands_on_home_with_pinned_address() {
     assert_eq!(ident.address, PINNED_WIF_ADDR);
     assert_eq!(ident.kind, "wif");
 
+    st.sync_in(&app);
     st.on_reset_identity(&app);
+    st.sync_out(&app);
     assert!(st.ident.is_none());
     assert_eq!(
         keychain::load_secret_protected(KEYCHAIN_ACCOUNT, "").expect("keychain load"),

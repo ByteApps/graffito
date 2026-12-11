@@ -17,14 +17,14 @@ pub(crate) fn on_pick_entropy_source(&mut self, w: &AppWindow, kind: SharedStrin
                 // which now confirms.
                 w.global::<BackupWords>().set_seed_from_dice(true);
                 self.update_dice_ui(w);
-                w.global::<Ui>().set_screen(Screen::Dice);
+                self.view.ui.screen = Route::Dice;
             }
             _ => match generate_mnemonic(words) {
                 Ok(m) => {
                     w.global::<BackupWords>().set_seed_from_dice(false);
                     self.stage_new_mnemonic(w, m.to_string());
                 }
-                Err(e) => w.global::<Ui>().set_status(format!("{e}").into()),
+                Err(e) => self.view.ui.status = format!("{e}").into(),
             },
         }
     }

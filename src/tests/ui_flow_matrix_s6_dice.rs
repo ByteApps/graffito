@@ -41,10 +41,14 @@ fn create_door_opens_entropy_source_and_dice_door_is_reachable() {
         State::test_stub(Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
     let app = AppWindow::new().expect("AppWindow");
 
+    st.sync_in(&app);
     st.on_door_create(&app, 12);
+    st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::EntropySource);
 
+    st.sync_in(&app);
     st.on_pick_entropy_source(&app, "dice".into());
+    st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::Dice);
     assert!(app.global::<BackupWords>().get_seed_from_dice(), "the dice door must flag seed_from_dice");
     assert_eq!(st.dice_rolls.as_str(), "", "the dice door must NOT reset an in-progress sequence");
@@ -56,11 +60,17 @@ fn continue_is_inert_below_the_roll_threshold() {
     let mut st =
         State::test_stub(Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
     let app = AppWindow::new().expect("AppWindow");
+    st.sync_in(&app);
     st.on_door_create(&app, 12);
+    st.sync_out(&app);
+    st.sync_in(&app);
     st.on_pick_entropy_source(&app, "dice".into());
+    st.sync_out(&app);
 
     for c in DICE_100[..12].chars() {
+        st.sync_in(&app);
         st.on_dice_roll(&app, c.to_digit(10).unwrap() as i32);
+        st.sync_out(&app);
     }
     assert_eq!(app.global::<Ui>().get_dice_count(), 12);
     assert_eq!(app.global::<Dice>().get_dice_needed(), 50, "12 words needs 50 rolls");
@@ -79,10 +89,16 @@ fn discarding_rolls_asks_first_and_cancelling_keeps_them() {
     let mut st =
         State::test_stub(Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
     let app = AppWindow::new().expect("AppWindow");
+    st.sync_in(&app);
     st.on_door_create(&app, 12);
+    st.sync_out(&app);
+    st.sync_in(&app);
     st.on_pick_entropy_source(&app, "dice".into());
+    st.sync_out(&app);
     for c in DICE_100[..12].chars() {
+        st.sync_in(&app);
         st.on_dice_roll(&app, c.to_digit(10).unwrap() as i32);
+        st.sync_out(&app);
     }
     assert_eq!(st.dice_rolls.len(), 12);
 
@@ -104,7 +120,9 @@ fn discarding_rolls_asks_first_and_cancelling_keeps_them() {
     // Confirming the OTHER way (Clear) is what would actually wipe them —
     // proven separately so "cancel keeps them" isn't just "nothing ever
     // wipes them, ever".
+    st.sync_in(&app);
     st.on_dice_clear(&app);
+    st.sync_out(&app);
     assert_eq!(st.dice_rolls.len(), 0, "on_dice_clear is the ONLY thing that wipes the sequence");
 }
 
@@ -124,11 +142,17 @@ fn fixed_dice_sequence_produces_the_pinned_words_and_activates() {
     let _ = std::fs::create_dir_all(&dir);
     st.data_dir = dir;
     let app = AppWindow::new().expect("AppWindow");
+    st.sync_in(&app);
     st.on_door_create(&app, 12);
+    st.sync_out(&app);
+    st.sync_in(&app);
     st.on_pick_entropy_source(&app, "dice".into());
+    st.sync_out(&app);
 
     for c in DICE_100.chars() {
+        st.sync_in(&app);
         st.on_dice_roll(&app, c.to_digit(10).unwrap() as i32);
+        st.sync_out(&app);
     }
     assert_eq!(st.dice_rolls.len(), 100);
     assert!(app.global::<Dice>().get_dice_ready());
@@ -137,7 +161,9 @@ fn fixed_dice_sequence_produces_the_pinned_words_and_activates() {
     );
     assert_eq!(entropy_prefix, "0b729af1", "entropy = sha256 of the ascii digits, pinned prefix");
 
+    st.sync_in(&app);
     st.on_dice_continue(&app);
+    st.sync_out(&app);
     assert_eq!(st.dice_rolls.len(), 0, "the rolls (the seed itself) must be dropped once staged");
     assert_eq!(
         st.pending_mnemonic.as_deref(),
@@ -153,11 +179,15 @@ fn fixed_dice_sequence_produces_the_pinned_words_and_activates() {
 
     // Carry it all the way to activation: "I wrote them down" → quiz →
     // activated, same as S4's create-12 path but for the dice-derived seed.
+    st.sync_in(&app);
     st.on_backup_continue(&app);
+    st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::Quiz);
     let words: Vec<&str> = DICE_100_W12.split(' ').collect();
     let answer: String = st.quiz_indices.iter().map(|&i| words[i]).collect::<Vec<_>>().join(" ");
+    st.sync_in(&app);
     st.on_quiz_submit(&app, answer.into());
+    st.sync_out(&app);
     let ident = st.ident.as_ref().expect("quiz ok must activate the dice-derived seed");
     assert_eq!(ident.kind, "mnemonic");
     assert_eq!(st.account, 0);

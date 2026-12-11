@@ -1,0 +1,452 @@
+//! One plain struct per Slint global (`Ui`, `Modals`, `Info`, `Terms`): one field per
+//! non-image property, in declaration order. `Default` equals the Slint
+//! declared defaults.
+
+use crate::items::*;
+use crate::route::Route;
+use crate::secret::{Secret, SecretList};
+
+/// View state of the Slint `Ui` global.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UiView {
+    /// `in-out`.
+    pub screen: Route,
+    /// `in-out`.
+    pub status: String,
+    /// `in-out`.
+    pub net_busy: bool,
+    /// `in-out`.
+    pub wallet_scan_busy: bool,
+    /// `in-out`.
+    pub toast_text: String,
+    /// `in-out`.
+    pub toast_open: bool,
+    /// `in-out`.
+    pub toast_nonce: i32,
+    /// `in-out`.
+    pub toast_ticks: i32,
+    /// `in`.
+    pub safe_top: f32,
+    /// `in`.
+    pub safe_bottom: f32,
+    /// `in-out`.
+    pub icloud_backup: bool,
+    /// `in`.
+    pub icloud_enabled: bool,
+    /// `in`.
+    pub terms_accept_mode: bool,
+    /// `in`.
+    pub apple_platform: bool,
+    /// `in`.
+    pub desktop_platform: bool,
+    /// `in`.
+    pub biometric_name: String,
+    /// `in`.
+    pub backup_words: Secret,
+    /// `in`.
+    pub backup_word_list: SecretList,
+    /// `in`.
+    pub address: String,
+    /// `in`.
+    pub notes: Vec<NoteItem>,
+    /// `in-out`.
+    pub note_view_id: String,
+    /// `in`.
+    pub note_locked: bool,
+    /// `in`.
+    pub note_unlock_show_button: bool,
+    /// `in`.
+    pub note_unlock_caption: String,
+    /// `in`.
+    pub to_label: String,
+    /// `in-out`.
+    pub picking_extra: bool,
+    /// `in`.
+    pub cost_fold: String,
+    /// `in`.
+    pub cost_total: String,
+    /// `in`.
+    pub compose_stage: String,
+    /// `in`.
+    pub directed: bool,
+    /// `in`.
+    pub pq_quantum_resistant: bool,
+    /// `in-out`.
+    pub show_oversize_modal: bool,
+    /// `in-out`.
+    pub change_address: String,
+    /// `in-out`.
+    pub change_expanded: bool,
+    /// `in`.
+    pub change_amount: String,
+    /// `in`.
+    pub spend_coins: Vec<SpendCoin>,
+    /// `in`.
+    pub spend_title: String,
+    /// `in-out`.
+    pub spend_expanded: bool,
+    /// `in`.
+    pub spend_enough: bool,
+    /// `in-out`.
+    pub fund_external: bool,
+    /// `in`.
+    pub funding_ready: bool,
+    /// `in`.
+    pub psbt_signed: bool,
+    /// `in`.
+    pub confirm_warn: String,
+    /// `in`.
+    pub funding_wallets: Vec<FundingWalletRow>,
+    /// `in-out`.
+    pub fund_rename_id: String,
+    /// `in`.
+    pub spending_capable: bool,
+    /// `in-out`.
+    pub spending_enabled: bool,
+    /// `in`.
+    pub spending_balance_line: String,
+    /// `in-out`.
+    pub coins_segment: String,
+    /// `in-out`.
+    pub pay_from: String,
+    /// `in-out`.
+    pub payfrom_expanded: bool,
+    /// `in`.
+    pub pay_from_balance: String,
+    /// `in-out`.
+    pub spend_from_wallet: bool,
+    /// `in-out`.
+    pub payfrom_expanded_source: String,
+    /// `in`.
+    pub payfrom_selected_line: String,
+    /// `in`.
+    pub mixed_linkage_hint: bool,
+    /// `in`.
+    pub change_dest_label: String,
+    /// `in-out`.
+    pub change_choice: String,
+    /// `in-out`.
+    pub scanning: bool,
+    /// `in`.
+    pub contacts: Vec<ContactItem>,
+    /// `in-out`.
+    pub contact_input: String,
+    /// `in-out`.
+    pub rename_address: String,
+    /// `in`.
+    pub rename_pq_display: String,
+    /// `in-out`.
+    pub confirm_remove_address: String,
+    /// `in`.
+    pub watch_only: bool,
+    /// `in-out`.
+    pub show_reset_confirm: bool,
+    /// `in-out`.
+    pub qr_zoom_open: bool,
+    /// `in`.
+    pub node_options: Vec<String>,
+    /// `in-out`.
+    pub node_index: i32,
+    /// `in-out`.
+    pub node_address_text: String,
+    /// `in`.
+    pub node_is_core: bool,
+    /// `in`.
+    pub node_is_electrum: bool,
+    /// `in`.
+    pub node_backend_label: String,
+    /// `in`.
+    pub node_health_warn: bool,
+    /// `in`.
+    pub reveal_fingerprint: String,
+    /// `in`.
+    pub reveal_public_hint: String,
+    /// `in`.
+    pub reveal_private_format: String,
+    /// `in-out`.
+    pub pq_show_backup_confirm: bool,
+    /// `in`.
+    pub pq_import_fp: String,
+    /// `in`.
+    pub pq_import_source: String,
+    /// `in-out`.
+    pub pq_show_replace_confirm: bool,
+    /// `in-out`.
+    pub pq_show_export_private_confirm: bool,
+    /// `in`.
+    pub coins: Vec<CoinItem>,
+    /// `in`.
+    pub coins_summary: String,
+    /// `in`.
+    pub activity: Vec<ActivityItem>,
+    /// `in-out`.
+    pub show_bump_dialog: bool,
+    /// `in-out`.
+    pub bump_ref: String,
+    /// `in-out`.
+    pub bump_is_note: bool,
+    /// `in-out`.
+    pub sweep_dest: String,
+    /// `in-out`.
+    pub sweep_rate: String,
+    /// `in-out`.
+    pub pick_mode: String,
+    /// `in-out`.
+    pub sweep_kind: String,
+    /// `in-out`.
+    pub funding_return: Route,
+    /// `in-out`.
+    pub compose_return: Route,
+    /// `in-out`.
+    pub new_word_count: i32,
+    /// `in`.
+    pub dice_count: i32,
+    /// `in`.
+    pub dice_hash: String,
+    /// `in-out`.
+    pub show_dice_clear_confirm: bool,
+    /// `in-out`.
+    pub return_screen: Route,
+    /// `in-out`.
+    pub notebooks: Vec<NotebookItem>,
+    /// `in-out`.
+    pub nb_rename_index: i32,
+    /// `in-out`.
+    pub senders: Vec<SenderItem>,
+    /// `in-out`.
+    pub focus_back_scope_nonce: i32,
+    /// `in-out`.
+    pub nav_back_nonce: i32,
+}
+
+impl Default for UiView {
+    fn default() -> Self {
+        Self {
+            screen: Route::Onboarding,
+            status: Default::default(),
+            net_busy: false,
+            wallet_scan_busy: false,
+            toast_text: Default::default(),
+            toast_open: Default::default(),
+            toast_nonce: Default::default(),
+            toast_ticks: Default::default(),
+            safe_top: 0.0,
+            safe_bottom: 0.0,
+            icloud_backup: false,
+            icloud_enabled: false,
+            terms_accept_mode: Default::default(),
+            apple_platform: true,
+            desktop_platform: true,
+            biometric_name: "Touch ID".into(),
+            backup_words: Default::default(),
+            backup_word_list: Default::default(),
+            address: Default::default(),
+            notes: Default::default(),
+            note_view_id: Default::default(),
+            note_locked: Default::default(),
+            note_unlock_show_button: Default::default(),
+            note_unlock_caption: Default::default(),
+            to_label: Default::default(),
+            picking_extra: false,
+            cost_fold: Default::default(),
+            cost_total: Default::default(),
+            compose_stage: Default::default(),
+            directed: Default::default(),
+            pq_quantum_resistant: Default::default(),
+            show_oversize_modal: Default::default(),
+            change_address: Default::default(),
+            change_expanded: Default::default(),
+            change_amount: Default::default(),
+            spend_coins: Default::default(),
+            spend_title: Default::default(),
+            spend_expanded: Default::default(),
+            spend_enough: true,
+            fund_external: Default::default(),
+            funding_ready: Default::default(),
+            psbt_signed: Default::default(),
+            confirm_warn: Default::default(),
+            funding_wallets: Default::default(),
+            fund_rename_id: Default::default(),
+            spending_capable: Default::default(),
+            spending_enabled: Default::default(),
+            spending_balance_line: Default::default(),
+            coins_segment: "notebook".into(),
+            pay_from: "notebook".into(),
+            payfrom_expanded: Default::default(),
+            pay_from_balance: Default::default(),
+            spend_from_wallet: Default::default(),
+            payfrom_expanded_source: "".into(),
+            payfrom_selected_line: Default::default(),
+            mixed_linkage_hint: false,
+            change_dest_label: "Notebook".into(),
+            change_choice: "".into(),
+            scanning: Default::default(),
+            contacts: Default::default(),
+            contact_input: Default::default(),
+            rename_address: Default::default(),
+            rename_pq_display: Default::default(),
+            confirm_remove_address: Default::default(),
+            watch_only: Default::default(),
+            show_reset_confirm: Default::default(),
+            qr_zoom_open: Default::default(),
+            node_options: Default::default(),
+            node_index: Default::default(),
+            node_address_text: Default::default(),
+            node_is_core: Default::default(),
+            node_is_electrum: Default::default(),
+            node_backend_label: Default::default(),
+            node_health_warn: Default::default(),
+            reveal_fingerprint: Default::default(),
+            reveal_public_hint: Default::default(),
+            reveal_private_format: Default::default(),
+            pq_show_backup_confirm: Default::default(),
+            pq_import_fp: Default::default(),
+            pq_import_source: Default::default(),
+            pq_show_replace_confirm: Default::default(),
+            pq_show_export_private_confirm: Default::default(),
+            coins: Default::default(),
+            coins_summary: Default::default(),
+            activity: Default::default(),
+            show_bump_dialog: Default::default(),
+            bump_ref: Default::default(),
+            bump_is_note: Default::default(),
+            sweep_dest: Default::default(),
+            sweep_rate: "1".into(),
+            pick_mode: "compose".into(),
+            sweep_kind: "sweep".into(),
+            funding_return: Route::Compose,
+            compose_return: Route::Contacts,
+            new_word_count: 12,
+            dice_count: 0,
+            dice_hash: Default::default(),
+            show_dice_clear_confirm: false,
+            return_screen: Route::Home,
+            notebooks: Default::default(),
+            nb_rename_index: -1,
+            senders: Default::default(),
+            focus_back_scope_nonce: 0,
+            nav_back_nonce: 0,
+        }
+    }
+}
+
+/// View state of the Slint `Modals` global.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModalsView {
+    /// `in`.
+    pub ready: bool,
+    /// `in`.
+    pub oversize_offer_bump: bool,
+    /// `in`.
+    pub oversize_message: String,
+    /// `in-out`.
+    pub fund_rename_input: String,
+    /// `in-out`.
+    pub scan_progress: f32,
+    /// `in`.
+    pub scan_hint: String,
+    /// `in-out`.
+    pub rename_input: String,
+    /// `in-out`.
+    pub rename_synced: bool,
+    /// `in-out`.
+    pub rename_pq_input: String,
+    /// `in`.
+    pub rename_pq_error: String,
+    /// `in`.
+    pub confirm_remove_name: String,
+    /// `in`.
+    pub pq_imported_private_value: Secret,
+    /// `in`.
+    pub bump_kind: String,
+    /// `in`.
+    pub bump_current: String,
+    /// `in`.
+    pub bump_min: String,
+    /// `in`.
+    pub bump_error: String,
+    /// `in`.
+    pub bump_new_fee: String,
+    /// `in-out`.
+    pub bump_rate: String,
+    /// `in-out`.
+    pub nb_rename_input: String,
+}
+
+impl Default for ModalsView {
+    fn default() -> Self {
+        Self {
+            ready: false,
+            oversize_offer_bump: Default::default(),
+            oversize_message: Default::default(),
+            fund_rename_input: Default::default(),
+            scan_progress: Default::default(),
+            scan_hint: "Point the QR code at the camera".into(),
+            rename_input: Default::default(),
+            rename_synced: Default::default(),
+            rename_pq_input: Default::default(),
+            rename_pq_error: Default::default(),
+            confirm_remove_name: Default::default(),
+            pq_imported_private_value: Default::default(),
+            bump_kind: Default::default(),
+            bump_current: Default::default(),
+            bump_min: Default::default(),
+            bump_error: Default::default(),
+            bump_new_fee: Default::default(),
+            bump_rate: Default::default(),
+            nb_rename_input: Default::default(),
+        }
+    }
+}
+
+/// View state of the Slint `Info` global.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InfoView {
+    /// `in`.
+    pub info_title: String,
+    /// `in`.
+    pub info_body: String,
+    /// `in`.
+    pub info_show_slint: bool,
+}
+
+impl Default for InfoView {
+    fn default() -> Self {
+        Self {
+            info_title: Default::default(),
+            info_body: Default::default(),
+            info_show_slint: Default::default(),
+        }
+    }
+}
+
+/// View state of the Slint `Terms` global.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TermsView {
+    /// `in`.
+    pub disclaimer_body: String,
+}
+
+impl Default for TermsView {
+    fn default() -> Self {
+        Self {
+            disclaimer_body: Default::default(),
+        }
+    }
+}
+
+/// Slint properties of type `image`: Slint-only for now, not mirrored in the views.
+pub const IMAGE_PROPS_NOT_IN_VIEW: &[&str] = &[
+    "Ui.qr-zoom-image",
+    "Modals.camera-frame",
+    "Modals.pq-imported-private-qr",
+];
+
+/// All four mirrored globals.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Views {
+    pub ui: UiView,
+    pub modals: ModalsView,
+    pub info: InfoView,
+    pub terms: TermsView,
+}

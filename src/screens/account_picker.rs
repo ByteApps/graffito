@@ -25,10 +25,10 @@ pub(crate) fn account_rows(
         .collect()
 }
 
-pub(crate) fn show_account_picker(w: &AppWindow, material: &str, network: Network, page: u32, active: Option<u32>) {
+pub(crate) fn show_account_picker(w: &AppWindow, v: &mut graffito_shell::Views, material: &str, network: Network, page: u32, active: Option<u32>) {
     w.global::<AccountPicker>().set_account_page(page as i32);
     w.global::<AccountPicker>().set_accounts(VecModel::from_slice(&account_rows(material, network, page, active)));
-    w.global::<Ui>().set_screen(Screen::AccountPicker);
+    v.ui.screen = Route::AccountPicker;
 }
 
 impl State {
@@ -70,7 +70,7 @@ pub(crate) fn on_accounts_page(&mut self, w: &AppWindow, delta: i32) {
             .map(|z| String::from(z.as_str()));
         let Some(material) = material else { return };
         let active = if self.pending_import.is_some() { None } else { Some(self.account) };
-        show_account_picker(w, &material, self.network, page, active);
+        show_account_picker(w, &mut self.view, &material, self.network, page, active);
     }
 
 pub(crate) fn on_pick_account(&mut self, w: &AppWindow, idx: i32) {
@@ -115,7 +115,7 @@ pub(crate) fn on_pick_account(&mut self, w: &AppWindow, idx: i32) {
             let rate = self.fees.as_ref().map(|f| f.hour).unwrap_or(1.0).max(1.0);
             let fee = (vsize as f64 * rate).ceil() as u64;
             if total <= fee || total - fee < DUST_SATS {
-                w.global::<Ui>().set_status("not enough across the wallet to cover the fee".into());
+                self.view.ui.status = "not enough across the wallet to cover the fee".into();
                 self.wconsol = None;
                 return;
             }
@@ -154,11 +154,11 @@ pub(crate) fn on_pick_account(&mut self, w: &AppWindow, idx: i32) {
                     }
                     w.global::<AccountPicker>().set_account_pick_mode("switch".into());
                     w.global::<AccountPicker>().set_nb_create_name("".into());
-                    w.global::<Ui>().set_status("".into());
+                    self.view.ui.status = "".into();
                     self.update_notebook_list(w);
-                    w.global::<Ui>().set_screen(Screen::Notebooks);
+                    self.view.ui.screen = Route::Notebooks;
                 }
-                Err(e) => w.global::<Ui>().set_status(e.to_string().into()),
+                Err(e) => self.view.ui.status = e.to_string().into(),
             }
             return;
         }
@@ -188,13 +188,13 @@ pub(crate) fn on_pick_account(&mut self, w: &AppWindow, idx: i32) {
                 if empty {
                     self.ensure_first_onboarded_notebook();
                 }
-                w.global::<Ui>().set_status("".into());
+                self.view.ui.status = "".into();
                 self.update_notebook_list(w);
-                w.global::<Ui>().set_screen(Screen::Notebooks);
+                self.view.ui.screen = Route::Notebooks;
                 self.refresh_async(w);
                 self.spending_refresh_async(w);
             }
-            Err(e) => w.global::<Ui>().set_status(e.to_string().into()),
+            Err(e) => self.view.ui.status = e.to_string().into(),
         }
     }
 }

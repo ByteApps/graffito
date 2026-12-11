@@ -1,0 +1,9 @@
+[package]
+name = "graffito-shell"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Toolkit-free view state, routes and actions for Graffito front ends"
+
+[dependencies]
+zeroize = "1"

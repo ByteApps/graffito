@@ -48,14 +48,18 @@ fn compose_est_predicts_fold_then_confirm_explains_it() {
     });
 
     let app = AppWindow::new().expect("AppWindow");
+    st.sync_in(&app);
     st.pick_contact_core(&app, "self");
+    st.sync_out(&app);
     assert_eq!(app.global::<Compose>().get_rate_text().as_str(), "1", "no fees fetched: falls back to 1 sat/vB");
 
     // The fold prediction must appear WHILE composing — before Sign is even
     // tapped (a live cost-line estimate, not a post-hoc confirm discovery).
     assert_eq!(st.compose_fold_shown, 0, "baseline: nothing folded yet");
     app.global::<Compose>().set_compose_text("subdust fold warn leg".into());
+    st.sync_in(&app);
     st.refresh_compose(&app);
+    st.sync_out(&app);
     assert!(
         st.compose_fold_shown > 0,
         "the compose cost line must predict the sub-dust fold before Sign"
@@ -65,7 +69,9 @@ fn compose_est_predicts_fold_then_confirm_explains_it() {
     // Sign -> universal confirm screen; `note_subdust_fold_warn` runs
     // synchronously right after `show_confirm` in `on_compose_send`'s
     // success arm and appends the fold explanation to Ui.confirm-warn.
+    st.sync_in(&app);
     st.on_compose_send(&app);
+    st.sync_out(&app);
     assert_eq!(
         app.global::<Ui>().get_screen(),
         Screen::Confirm,
@@ -79,7 +85,9 @@ fn compose_est_predicts_fold_then_confirm_explains_it() {
     );
 
     // No need to broadcast — cancel, same as the Mac leg.
+    st.sync_in(&app);
     st.on_confirm_cancel(&app);
+    st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::Compose);
     assert!(st.store.as_ref().unwrap().notes.is_empty());
 }

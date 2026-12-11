@@ -453,12 +453,20 @@ pub(crate) fn scan_preview(weak: slint::Weak<AppWindow>) -> impl FnMut(&[u8], u3
 
 /// Show the shared scan overlay and clear the cancel flag (call on the UI thread
 /// before spawning the capture thread).
-pub(crate) fn begin_scan(weak: &slint::Weak<AppWindow>, cancel: &Arc<AtomicBool>, hint: &str) {
+pub(crate) fn begin_scan(
+    st: &Rc<RefCell<State>>,
+    weak: &slint::Weak<AppWindow>,
+    cancel: &Arc<AtomicBool>,
+    hint: &str,
+) {
     cancel.store(false, Ordering::Relaxed);
     if let Some(w) = weak.upgrade() {
-        w.global::<Modals>().set_scan_hint(hint.into());
-        w.global::<Modals>().set_scan_progress(0.0);
-        w.global::<Ui>().set_scanning(true);
+        let mut s = st.borrow_mut();
+        s.sync_in(&w);
+        s.view.modals.scan_hint = hint.into();
+        s.view.modals.scan_progress = 0.0;
+        s.view.ui.scanning = true;
+        s.sync_out(&w);
     }
 }
 
@@ -556,7 +564,7 @@ pub(crate) fn apply_type_scale(win: &AppWindow) {
 /// Read the platform safe-area insets (converting with the window's scale
 /// factor) and push them into the UI. Cheap; called on a few startup ticks
 /// and a slow rotation poll. No-op on desktop (insets are 0).
-pub(crate) fn apply_safe_area(win: &AppWindow) {
+pub(crate) fn apply_safe_area(win: &AppWindow, v: &mut graffito_shell::Views) {
     apply_type_scale(win);
     let scale = win.window().scale_factor();
     let (top, bottom) = platform::safe_area_insets(scale);
@@ -565,19 +573,19 @@ pub(crate) fn apply_safe_area(win: &AppWindow) {
     // across a background/foreground or activity recreation), never a real
     // layout — keep the last good value rather than sliding the header under
     // the status bar until the next poll succeeds.
-    if platform::has_insets() && top <= 0.0 && win.global::<Ui>().get_safe_top() > 0.0 {
+    if platform::has_insets() && top <= 0.0 && v.ui.safe_top > 0.0 {
         return;
     }
-    if (win.global::<Ui>().get_safe_top() - top).abs() > 0.5 || (win.global::<Ui>().get_safe_bottom() - bottom).abs() > 0.5 {
+    if (v.ui.safe_top - top).abs() > 0.5 || (v.ui.safe_bottom - bottom).abs() > 0.5 {
         println!("cb: safe-area top={top:.1} bottom={bottom:.1} scale={scale:.2}");
     }
-    win.global::<Ui>().set_safe_top(top);
-    win.global::<Ui>().set_safe_bottom(bottom);
+    v.ui.safe_top = top;
+    v.ui.safe_bottom = bottom;
     // Reveal the UI once the inset is known — immediately on desktop (no
     // insets), or as soon as a mobile window reports a real top inset. Until
     // then a splash cover hides the content so it never visibly slides down
     // from under the status bar on cold start.
     if !platform::has_insets() || top > 0.0 {
-        win.global::<Modals>().set_ready(true);
+        v.modals.ready = true;
     }
 }

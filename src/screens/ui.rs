@@ -6,10 +6,10 @@ use crate::*;
 /// Show the transient "Copied" toast. Bumps toast-nonce so a repeat copy
 /// while a toast is still on screen extends the ~1.5s auto-dismiss window
 /// (the countdown reset lives in app.slint's `changed toast-nonce` handler).
-pub(crate) fn show_toast(w: &AppWindow, text: &str) {
-    w.global::<Ui>().set_toast_text(text.into());
-    w.global::<Ui>().set_toast_nonce(w.global::<Ui>().get_toast_nonce() + 1);
-    w.global::<Ui>().set_toast_open(true);
+pub(crate) fn show_toast(v: &mut graffito_shell::Views, text: &str) {
+    v.ui.toast_text = text.into();
+    v.ui.toast_nonce = v.ui.toast_nonce + 1;
+    v.ui.toast_open = true;
 }
 
 impl State {
@@ -35,14 +35,12 @@ pub(crate) fn on_set_icloud_backup(&mut self, w: &AppWindow, enabled: bool) {
                     // Re-stored under a new sync mode — still a saved key.
                     self.saved_key_present = true;
                     w.global::<Onboarding>().set_saved_key_present(true);
-                    w.global::<Ui>().set_status(
-                        if enabled { "iCloud backup on" } else { "iCloud backup off" }.into(),
-                    );
+                    self.view.ui.status = if enabled { "iCloud backup on" } else { "iCloud backup off" }.into();
                 }
                 Err(e) => {
-                    w.global::<Ui>().set_status(format!("iCloud: {e}").into());
+                    self.view.ui.status = format!("iCloud: {e}").into();
                     self.icloud_backup = !enabled;
-                    w.global::<Ui>().set_icloud_backup(!enabled);
+                    self.view.ui.icloud_backup = !enabled;
                 }
             }
         }
@@ -71,7 +69,7 @@ pub(crate) fn apply_picker_probe_result(&mut self, w: &AppWindow, r: PickerProbe
     let s = self;
     if s.account != r.account
         || w.global::<AccountPicker>().get_account_page() != r.page as i32
-        || w.global::<Ui>().get_screen() != Screen::AccountPicker
+        || s.view.ui.screen != Route::AccountPicker
     {
         println!("cb: picker-probe stale-drop");
         return;
@@ -100,7 +98,7 @@ pub(crate) fn apply_node_health_result(&mut self, w: &AppWindow, r: NodeHealthRe
         return;
     }
     w.global::<Settings>().set_node_health_text(r.text);
-    w.global::<Ui>().set_node_health_warn(r.warn);
+    s.view.ui.node_health_warn = r.warn;
 }
 
 /// The UI-thread half of the deferred auto-unlock — mirrors
@@ -131,18 +129,18 @@ pub(crate) fn apply_unlock_result(&mut self, w: &AppWindow, r: Result<Option<Str
             println!("cb: unlock cancelled");
             s.saved_key_present = true;
             w.global::<Onboarding>().set_saved_key_present(true);
-            w.global::<Ui>().set_status("unlock cancelled — tap Restore to try again".into());
+            s.view.ui.status = "unlock cancelled — tap Restore to try again".into();
         }
         Err(e) => {
             println!("cb: unlock err={e}");
             s.saved_key_present = true;
             w.global::<Onboarding>().set_saved_key_present(true);
-            w.global::<Ui>().set_status(format!("keychain: {e}").into());
+            s.view.ui.status = format!("keychain: {e}").into();
         }
     }
 }
 
-pub(crate) fn on_copy_text(&mut self, w: &AppWindow, kind: SharedString, text: SharedString) {
+pub(crate) fn on_copy_text(&mut self, _w: &AppWindow, kind: SharedString, text: SharedString) {
         let ok = platform::set_clipboard_text(text.as_str());
         println!("cb: copy kind={kind} len={} ok={ok}", text.len());
         let msg = if ok {
@@ -156,11 +154,11 @@ pub(crate) fn on_copy_text(&mut self, w: &AppWindow, kind: SharedString, text: S
         } else {
             "Copy failed"
         };
-        show_toast(w, msg);
+        show_toast(&mut self.view, msg);
     }
 
 pub(crate) fn on_set_coins_segment(&mut self, w: &AppWindow, seg: SharedString) {
-        w.global::<Ui>().set_coins_segment(seg.clone());
+        self.view.ui.coins_segment = seg.clone().into();
         if seg.as_str() == "spending" && self.spending_capable && !self.spending_scanned {
             self.spending_refresh_async(w);
         }
@@ -168,10 +166,10 @@ pub(crate) fn on_set_coins_segment(&mut self, w: &AppWindow, seg: SharedString) 
 
 pub(crate) fn on_open_activity(&mut self, w: &AppWindow) {
         println!("cb: open-activity");
-        w.global::<Ui>().set_return_screen(if w.global::<Ui>().get_screen() == Screen::Notebooks { Screen::Notebooks } else { Screen::Home });
+        self.view.ui.return_screen = shell_sync::route_from_screen(if self.view.ui.screen == Route::Notebooks { Screen::Notebooks } else { Screen::Home });
         self.update_activity(w);
-        w.global::<Ui>().set_status("".into());
-        w.global::<Ui>().set_screen(Screen::Activity);
+        self.view.ui.status = "".into();
+        self.view.ui.screen = Route::Activity;
     }
 
 pub(crate) fn on_act_retry(&mut self, w: &AppWindow, ref_id: SharedString, is_note: bool) {
@@ -204,7 +202,7 @@ pub(crate) fn on_act_retry(&mut self, w: &AppWindow, ref_id: SharedString, is_no
         // fetch; land on the confirm screen from the fetch-result
         // trampoline (mirrors `spending_refresh_async`).
         let Some(base) = self.base_url() else {
-            w.global::<Ui>().set_status("no Bitcoin node — set one in Settings".into());
+            self.view.ui.status = "no Bitcoin node — set one in Settings".into();
             return;
         };
         let net = self.network;
@@ -236,28 +234,28 @@ pub(crate) fn on_consolidate_open(&mut self, w: &AppWindow) {
         self.open_notebook_consolidate(w);
     }
 
-pub(crate) fn on_start_rename(&mut self, w: &AppWindow, addr: SharedString, name: SharedString, synced: bool) {
+pub(crate) fn on_start_rename(&mut self, _w: &AppWindow, addr: SharedString, name: SharedString, synced: bool) {
         println!("cb: rename-start addr={addr}");
-        w.global::<Ui>().set_status("".into());
-        w.global::<Ui>().set_rename_address(addr.clone());
-        w.global::<Modals>().set_rename_input(name);
-        w.global::<Modals>().set_rename_synced(synced);
-        w.global::<Modals>().set_rename_pq_input("".into());
-        w.global::<Modals>().set_rename_pq_error("".into());
-        w.global::<Ui>().set_rename_pq_display(self.contact_pq_display_for(addr.as_str()).into());
+        self.view.ui.status = "".into();
+        self.view.ui.rename_address = addr.clone().into();
+        self.view.modals.rename_input = name.into();
+        self.view.modals.rename_synced = synced;
+        self.view.modals.rename_pq_input = "".into();
+        self.view.modals.rename_pq_error = "".into();
+        self.view.ui.rename_pq_display = self.contact_pq_display_for(addr.as_str()).into();
     }
 
-pub(crate) fn on_cancel_rename(&mut self, w: &AppWindow) {
-        w.global::<Ui>().set_rename_address("".into());
-        w.global::<Modals>().set_rename_input("".into());
-        w.global::<Modals>().set_rename_synced(false);
-        w.global::<Modals>().set_rename_pq_input("".into());
-        w.global::<Ui>().set_rename_pq_display("".into());
-        w.global::<Modals>().set_rename_pq_error("".into());
+pub(crate) fn on_cancel_rename(&mut self, _w: &AppWindow) {
+        self.view.ui.rename_address = "".into();
+        self.view.modals.rename_input = "".into();
+        self.view.modals.rename_synced = false;
+        self.view.modals.rename_pq_input = "".into();
+        self.view.ui.rename_pq_display = "".into();
+        self.view.modals.rename_pq_error = "".into();
     }
 
 pub(crate) fn on_contact_pq_set(&mut self, w: &AppWindow, input: SharedString) {
-        let addr = w.global::<Ui>().get_rename_address().to_string();
+        let addr = self.view.ui.rename_address.to_string();
         if addr.is_empty() {
             return;
         }
@@ -273,20 +271,20 @@ pub(crate) fn on_contact_pq_set(&mut self, w: &AppWindow, input: SharedString) {
             Ok(fp) => {
                 self.save_contacts();
                 println!("cb: contact-pq-key ok fp={fp}");
-                w.global::<Modals>().set_rename_pq_error("".into());
-                w.global::<Modals>().set_rename_pq_input("".into());
-                w.global::<Ui>().set_rename_pq_display(self.contact_pq_display_for(&addr).into());
+                self.view.modals.rename_pq_error = "".into();
+                self.view.modals.rename_pq_input = "".into();
+                self.view.ui.rename_pq_display = self.contact_pq_display_for(&addr).into();
                 self.refresh_contacts(w);
             }
             Err(e) => {
                 println!("cb: contact-pq-key err={e}");
-                w.global::<Modals>().set_rename_pq_error(e.to_string().into());
+                self.view.modals.rename_pq_error = e.to_string().into();
             }
         }
     }
 
 pub(crate) fn on_contact_pq_remove(&mut self, w: &AppWindow) {
-        let addr = w.global::<Ui>().get_rename_address().to_string();
+        let addr = self.view.ui.rename_address.to_string();
         if addr.is_empty() {
             return;
         }
@@ -299,13 +297,13 @@ pub(crate) fn on_contact_pq_remove(&mut self, w: &AppWindow) {
             contact.mlkem_ek = None;
             self.save_contacts();
             println!("cb: contact-pq-key removed");
-            w.global::<Ui>().set_rename_pq_display("".into());
+            self.view.ui.rename_pq_display = "".into();
             self.refresh_contacts(w);
         }
     }
 
-pub(crate) fn on_cancel_remove(&mut self, w: &AppWindow) {
-        w.global::<Ui>().set_confirm_remove_address("".into());
+pub(crate) fn on_cancel_remove(&mut self, _w: &AppWindow) {
+        self.view.ui.confirm_remove_address = "".into();
     }
 
 pub(crate) fn on_compose_changed(&mut self, w: &AppWindow) {
@@ -332,13 +330,13 @@ pub(crate) fn on_toggle_fund_external(&mut self, w: &AppWindow, on: bool) {
         if !on {
             self.funding_coins.clear();
         }
-        w.global::<Ui>().set_status("".into());
+        self.view.ui.status = "".into();
         self.refresh_compose(w);
         // Turning it on with no wallet active → go to the saved-wallets list.
         if on && self.funding.is_none() {
-            w.global::<Ui>().set_funding_return(Screen::Compose);
+            self.view.ui.funding_return = Route::Compose;
             self.refresh_funding_list(w);
-            w.global::<Ui>().set_screen(Screen::FundingWallets);
+            self.view.ui.screen = Route::FundingWallets;
         }
     }
 
@@ -353,13 +351,13 @@ pub(crate) fn on_set_pay_from(&mut self, w: &AppWindow, kind: SharedString) {
 
 pub(crate) fn on_open_funding(&mut self, w: &AppWindow) {
         println!("cb: open-funding");
-        w.global::<Ui>().set_status("".into());
+        self.view.ui.status = "".into();
         self.refresh_funding_list(w);
-        w.global::<Ui>().set_screen(Screen::FundingWallets);
+        self.view.ui.screen = Route::FundingWallets;
     }
 
-pub(crate) fn on_fund_rename_cancel(&mut self, w: &AppWindow) {
-        w.global::<Ui>().set_fund_rename_id("".into());
+pub(crate) fn on_fund_rename_cancel(&mut self, _w: &AppWindow) {
+        self.view.ui.fund_rename_id = "".into();
     }
 
 pub(crate) fn on_funding_import_ur(&mut self, w: &AppWindow, text: SharedString) {
@@ -377,16 +375,16 @@ pub(crate) fn on_funding_clear(&mut self, w: &AppWindow) {
         self.refresh_compose(w);
     }
 
-pub(crate) fn on_psbt_copy(&mut self, w: &AppWindow) {
+pub(crate) fn on_psbt_copy(&mut self, _w: &AppWindow) {
         let b64 = self.built_psbt.as_ref().map(|b| b.to_base64()).unwrap_or_default();
         if b64.is_empty() {
             return;
         }
         let ok = platform::set_clipboard_text(&b64);
         if !ok {
-            w.global::<Ui>().set_status("copy failed".into());
+            self.view.ui.status = "copy failed".into();
         }
-        show_toast(w, if ok { "PSBT copied" } else { "Copy failed" });
+        show_toast(&mut self.view, if ok { "PSBT copied" } else { "Copy failed" });
     }
 
 pub(crate) fn on_psbt_loaded(&mut self, w: &AppWindow, text: SharedString) {
@@ -398,17 +396,17 @@ pub(crate) fn on_psbt_broadcast(&mut self, w: &AppWindow) {
             return;
         }
         let Some(psbt) = self.signed_psbt.clone() else {
-            w.global::<Ui>().set_status("no signed PSBT".into());
+            self.view.ui.status = "no signed PSBT".into();
             return;
         };
         let Some(base) = self.base_url() else {
-            w.global::<Ui>().set_status("no Bitcoin node — set one in Settings".into());
+            self.view.ui.status = "no Bitcoin node — set one in Settings".into();
             return;
         };
         let (raw, txid, vsize) = match finalize_extract(psbt) {
             Ok(x) => x,
             Err(e) => {
-                w.global::<Ui>().set_status(format!("{e}").into());
+                self.view.ui.status = format!("{e}").into();
                 return;
             }
         };
@@ -447,13 +445,13 @@ pub(crate) fn on_confirm_cancel(&mut self, w: &AppWindow) {
         let kind = self.pending_broadcast.as_ref().map(|p| p.kind).unwrap_or("?");
         println!("cb: confirm cancel kind={kind}");
         let return_screen = self.pending_broadcast.take().map(|p| p.return_screen).unwrap_or(Screen::Home);
-        w.global::<Ui>().set_confirm_warn("".into());
+        self.view.ui.confirm_warn = "".into();
         w.global::<Confirm>().set_confirm_txid("".into());
         w.global::<Confirm>().set_confirm_context("".into());
         w.global::<Confirm>().set_confirm_note("".into());
         w.global::<Confirm>().set_confirm_inputs(VecModel::<PsbtRow>::from_slice(&[]));
         w.global::<Confirm>().set_confirm_outputs(VecModel::<PsbtRow>::from_slice(&[]));
-        w.global::<Ui>().set_status("".into());
+        self.view.ui.status = "".into();
         if kind == "psbt" {
             // Zero-trace for the PSBT path means discarding the loaded
             // signed PSBT too — nothing was recorded, and re-showing a
@@ -461,9 +459,9 @@ pub(crate) fn on_confirm_cancel(&mut self, w: &AppWindow) {
             // built PSBT / UR export (screen 13) is untouched, so backing
             // further out and re-exporting still works.
             self.signed_psbt = None;
-            w.global::<Ui>().set_psbt_signed(false);
+            self.view.ui.psbt_signed = false;
         }
-        w.global::<Ui>().set_screen(return_screen);
+        self.view.ui.screen = shell_sync::route_from_screen(return_screen);
     }
 
 pub(crate) fn on_account_cancel(&mut self, w: &AppWindow) {
@@ -472,24 +470,24 @@ pub(crate) fn on_account_cancel(&mut self, w: &AppWindow) {
             w.global::<AccountPicker>().set_account_pick_mode("switch".into());
             w.global::<AccountPicker>().set_nb_create_name("".into());
             self.wconsol = None;
-            w.global::<Ui>().set_status("".into());
-            w.global::<Ui>().set_screen(Screen::Settings);
+            self.view.ui.status = "".into();
+            self.view.ui.screen = Route::Settings;
             return;
         }
         if w.global::<AccountPicker>().get_account_pick_mode() == "notebook" {
             // Abandon create → back to the notebook list, untouched.
             w.global::<AccountPicker>().set_account_pick_mode("switch".into());
             w.global::<AccountPicker>().set_nb_create_name("".into());
-            w.global::<Ui>().set_status("".into());
+            self.view.ui.status = "".into();
             self.update_notebook_list(w);
-            w.global::<Ui>().set_screen(Screen::Notebooks);
+            self.view.ui.screen = Route::Notebooks;
             return;
         }
         if self.pending_import.take().is_some() {
-            w.global::<Ui>().set_screen(Screen::ImportKey); // abandon import → back to the import form
+            self.view.ui.screen = Route::ImportKey; // abandon import → back to the import form
         } else {
             self.update_home(w);
-            w.global::<Ui>().set_screen(Screen::Settings); // came from settings
+            self.view.ui.screen = Route::Settings; // came from settings
         }
     }
 
@@ -499,7 +497,7 @@ pub(crate) fn on_reveal_hide(&mut self, w: &AppWindow) {
     }
 
 pub(crate) fn on_pq_replace_confirm(&mut self, w: &AppWindow) {
-        w.global::<Ui>().set_pq_show_replace_confirm(false);
+        self.view.ui.pq_show_replace_confirm = false;
         match self.pq_pending_replace.take() {
             Some(PqReplaceKind::Generate) => self.do_pq_generate(w),
             Some(PqReplaceKind::Import) => self.do_pq_import(w),
@@ -508,14 +506,14 @@ pub(crate) fn on_pq_replace_confirm(&mut self, w: &AppWindow) {
     }
 
 pub(crate) fn on_pq_imported_hide_private(&mut self, w: &AppWindow) {
-        w.global::<Modals>().set_pq_imported_private_value("".into());
+        self.view.modals.pq_imported_private_value = "".into();
         w.global::<Modals>().set_pq_imported_private_qr(slint::Image::default());
     }
 
-pub(crate) fn on_copy_value(&mut self, w: &AppWindow, value: SharedString) {
+pub(crate) fn on_copy_value(&mut self, _w: &AppWindow, value: SharedString) {
         let ok = platform::set_clipboard_text(value.as_str());
         println!("cb: copy-value len={}", value.len());
-        show_toast(w, if ok { "Copied" } else { "Copy failed" });
+        show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });
     }
 
 pub(crate) fn on_go_home(&mut self, w: &AppWindow) {
@@ -531,13 +529,13 @@ pub(crate) fn on_open_notebooks(&mut self, w: &AppWindow) {
                 self.save_store();
             }
         }
-        w.global::<Ui>().set_status("".into());
+        self.view.ui.status = "".into();
         self.update_notebook_list(w);
-        w.global::<Ui>().set_screen(Screen::Notebooks);
+        self.view.ui.screen = Route::Notebooks;
     }
 
-pub(crate) fn on_nb_rename_cancel(&mut self, w: &AppWindow) {
-        w.global::<Ui>().set_nb_rename_index(-1);
-        w.global::<Modals>().set_nb_rename_input("".into());
+pub(crate) fn on_nb_rename_cancel(&mut self, _w: &AppWindow) {
+        self.view.ui.nb_rename_index = -1;
+        self.view.modals.nb_rename_input = "".into();
     }
 }

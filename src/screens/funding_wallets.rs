@@ -13,7 +13,7 @@ pub(crate) fn load_funding_wallets(dir: &std::path::Path) -> Vec<FundingWallet> 
 
 impl State {
 /// Populate the saved-wallet manager list (screen 15).
-pub(crate) fn refresh_funding_list(&self, w: &AppWindow) {
+pub(crate) fn refresh_funding_list(&mut self, _w: &AppWindow) {
     let st = self;
     let active = st.active_funding_id.clone();
     // Independent-expand rework (2026-07-18): each row carries its OWN
@@ -22,7 +22,7 @@ pub(crate) fn refresh_funding_list(&self, w: &AppWindow) {
     // `spend-coins`) and whether IT is the one open in the external-wallet
     // accordion slot (`payfrom_expanded_source`; Notebook/Spending have
     // their own independent booleans and never touch this).
-    let rows: Vec<FundingWalletRow> = st
+    let rows: Vec<graffito_shell::FundingWalletRow> = st
         .funding_wallets
         .iter()
         .map(|fw| {
@@ -39,19 +39,30 @@ pub(crate) fn refresh_funding_list(&self, w: &AppWindow) {
                 .unwrap_or_default();
             let source_key = format!("wallet:{}", fw.id);
             let (coins, coin_title) = st.payfrom_panel_coins(&source_key);
-            FundingWalletRow {
+            graffito_shell::FundingWalletRow {
                 id: fw.id.clone().into(),
                 label: fw.label.clone().into(),
                 meta: meta.into(),
                 active: active.as_deref() == Some(fw.id.as_str()),
                 change_addr: change_addr.into(),
-                coins: VecModel::from_slice(&coins),
+                coins: coins
+                    .iter()
+                    .map(|c| graffito_shell::SpendCoin {
+                        outpoint: c.outpoint.to_string(),
+                        value: c.value.to_string(),
+                        confirmed: c.confirmed,
+                        selected: c.selected,
+                        txid_short: c.txid_short.to_string(),
+                        explorer: c.explorer.to_string(),
+                        tag: c.tag.to_string(),
+                    })
+                    .collect(),
                 coin_title: coin_title.into(),
                 expanded: st.payfrom_expanded_source == source_key,
             }
         })
         .collect();
-    w.global::<Ui>().set_funding_wallets(VecModel::from_slice(&rows));
+    st.view.ui.funding_wallets = rows;
 }
 
 /// Make a saved wallet the active funding source: scan it, cache its balance,
@@ -68,27 +79,27 @@ pub(crate) fn activate_funding_wallet(&mut self, w: &AppWindow, id: &str) {
     // funding-unification UI rework: tapping a wallet row on the Pay-from
     // screen (20) selects + expands it IN PLACE — it must not navigate away
     // like the screen-15/16 entry points do.
-    let stay_on_payfrom = w.global::<Ui>().get_screen() == Screen::PayFrom;
+    let stay_on_payfrom = st.view.ui.screen == Route::PayFrom;
     let net = st.network;
     let Some(idx) = st.funding_wallets.iter().position(|fw| fw.id == id) else { return };
     let descriptor = st.funding_wallets[idx].descriptor.clone();
     let src = match FundingSource::parse(&descriptor, net) {
         Ok(src) => src,
         Err(e) => {
-            w.global::<Ui>().set_status(format!("{e}").into());
+            st.view.ui.status = format!("{e}").into();
             return;
         }
     };
     let Some(base) = st.base_url() else {
-        w.global::<Ui>().set_status("no Bitcoin node — set one in Settings".into());
+        st.view.ui.status = "no Bitcoin node — set one in Settings".into();
         return;
     };
-    w.global::<Ui>().set_status("scanning funding wallet…".into());
+    st.view.ui.status = "scanning funding wallet…".into();
     let creds = st.core_rpc_creds_for(&base, net);
     let client = match open_client(&base, net, creds) {
         Ok(c) => c,
         Err(e) => {
-            w.global::<Ui>().set_status(format!("{e}").into());
+            st.view.ui.status = format!("{e}").into();
             return;
         }
     };
@@ -117,37 +128,37 @@ pub(crate) fn activate_funding_wallet(&mut self, w: &AppWindow, id: &str) {
             } else {
                 remembered
             };
-            w.global::<Ui>().set_status(if empty { "wallet has no spendable coins yet".to_string() } else { String::new() }.into());
+            st.view.ui.status = if empty { "wallet has no spendable coins yet".to_string() } else { String::new() }.into();
             if stay_on_payfrom {
-                w.global::<Ui>().set_fund_external(true);
-                w.global::<Ui>().set_spend_from_wallet(false);
+                st.view.ui.fund_external = true;
+                st.view.ui.spend_from_wallet = false;
                 let label = st.funding_wallets[idx].label.clone();
-                w.global::<Ui>().set_pay_from(format!("wallet:{id}").into());
+                st.view.ui.pay_from = format!("wallet:{id}").into();
                 w.global::<Compose>().set_pay_from_label(label.clone().into());
-                w.global::<Ui>().set_pay_from_balance(format!("{} sats", commas(st.funding_wallets[idx].balance)).into());
+                st.view.ui.pay_from_balance = format!("{} sats", commas(st.funding_wallets[idx].balance)).into();
                 println!("cb: pay-from wallet:{label}");
                 st.refresh_compose(w);
-            } else if w.global::<Ui>().get_funding_return() == Screen::Sweep {
+            } else if st.view.ui.funding_return == Route::Sweep {
                 // Came from the sweep screen — return there, funding armed.
                 w.global::<Sweep>().set_sweep_fund_external(true);
-                w.global::<Ui>().set_screen(Screen::Sweep);
+                st.view.ui.screen = Route::Sweep;
                 st.update_sweep_screen(w);
             } else {
-                w.global::<Ui>().set_fund_external(true);
-                w.global::<Ui>().set_spend_from_wallet(false);
+                st.view.ui.fund_external = true;
+                st.view.ui.spend_from_wallet = false;
                 let label = st.funding_wallets[idx].label.clone();
-                w.global::<Ui>().set_pay_from(format!("wallet:{id}").into());
+                st.view.ui.pay_from = format!("wallet:{id}").into();
                 w.global::<Compose>().set_pay_from_label(label.clone().into());
-                w.global::<Ui>().set_pay_from_balance(format!("{} sats", commas(st.funding_wallets[idx].balance)).into());
+                st.view.ui.pay_from_balance = format!("{} sats", commas(st.funding_wallets[idx].balance)).into();
                 println!("cb: pay-from wallet:{label}");
-                w.global::<Ui>().set_spend_expanded(true);
-                w.global::<Ui>().set_screen(Screen::Compose);
+                st.view.ui.spend_expanded = true;
+                st.view.ui.screen = Route::Compose;
                 st.refresh_compose(w);
             }
         }
         Err(e) => {
             println!("cb: funding-wallet scan err={e}");
-            w.global::<Ui>().set_status(format!("scan failed: {}", friendly_net_err(&e.to_string())).into());
+            st.view.ui.status = format!("scan failed: {}", friendly_net_err(&e.to_string())).into();
         }
     }
 }
@@ -166,27 +177,27 @@ pub(crate) fn try_import_ur_account(&mut self, w: &AppWindow, text: &str) -> boo
     let (ty, bytes) = match app_core::ur::decode_ur_string(t) {
         Ok(x) => x,
         Err(e) => {
-            w.global::<Ui>().set_status(format!("UR: {e}").into());
+            st.view.ui.status = format!("UR: {e}").into();
             return true;
         }
     };
     if ty == "crypto-psbt" {
-        w.global::<Ui>().set_status("that's a transaction QR, not a wallet".into());
+        st.view.ui.status = "that's a transaction QR, not a wallet".into();
         return true;
     }
     match app_core::ur_account::descriptors_from_ur(&ty, &bytes, net) {
         Ok(descs) if !descs.is_empty() => {
             let ds: Vec<String> = descs.iter().map(|d| d.descriptor.clone()).collect();
             let added = st.save_funding_descriptors(w, &ds);
-            w.global::<Ui>().set_status(format!("imported {added} account(s) from {ty}").into());
+            st.view.ui.status = format!("imported {added} account(s) from {ty}").into();
             true
         }
         Ok(_) => {
-            w.global::<Ui>().set_status("no taproot/segwit accounts in that export".into());
+            st.view.ui.status = "no taproot/segwit accounts in that export".into();
             true
         }
         Err(e) => {
-            w.global::<Ui>().set_status(format!("{e}").into());
+            st.view.ui.status = format!("{e}").into();
             true
         }
     }
@@ -212,18 +223,18 @@ pub(crate) fn save_funding_descriptors(&mut self, w: &AppWindow, descriptors: &[
         st.save_funding_wallets();
     }
     st.refresh_funding_list(w);
-    w.global::<Ui>().set_screen(Screen::FundingWallets);
+    st.view.ui.screen = Route::FundingWallets;
     added
 }
 }
 
 impl State {
 pub(crate) fn on_add_funding_wallet(&mut self, w: &AppWindow) {
-        w.global::<Ui>().set_status("".into());
+        self.view.ui.status = "".into();
         w.global::<FundingWalletScreen>().set_funding_descriptor("".into());
         w.global::<FundingWalletScreen>().set_funding_feedback("".into());
         w.global::<FundingWalletScreen>().set_funding_valid(false);
-        w.global::<Ui>().set_screen(Screen::FundingWallet);
+        self.view.ui.screen = Route::FundingWallet;
     }
 
 pub(crate) fn on_use_funding_wallet(&mut self, w: &AppWindow, id: SharedString) {
@@ -247,11 +258,11 @@ pub(crate) fn on_refresh_funding_wallet(&mut self, w: &AppWindow, id: SharedStri
         let Some(idx) = self.funding_wallets.iter().position(|fw| fw.id == id.as_str()) else { return };
         let descriptor = self.funding_wallets[idx].descriptor.clone();
         let Some(base) = self.base_url() else {
-            w.global::<Ui>().set_status("no Bitcoin node — set one in Settings".into());
+            self.view.ui.status = "no Bitcoin node — set one in Settings".into();
             return;
         };
         let Ok(src) = FundingSource::parse(&descriptor, net) else { return };
-        w.global::<Ui>().set_status("scanning…".into());
+        self.view.ui.status = "scanning…".into();
         let creds = self.core_rpc_creds_for(&base, net);
         if let Ok(client) = open_client(&base, net, creds) {
             if let Ok(scan) = client.scan_funding(&src, 20) {
@@ -262,12 +273,12 @@ pub(crate) fn on_refresh_funding_wallet(&mut self, w: &AppWindow, id: SharedStri
                 self.save_funding_wallets();
             }
         }
-        w.global::<Ui>().set_status("".into());
+        self.view.ui.status = "".into();
         self.refresh_funding_list(w);
     }
 
-pub(crate) fn on_fund_rename_start(&mut self, w: &AppWindow, id: SharedString, label: SharedString) {
-        w.global::<Modals>().set_fund_rename_input(label);
-        w.global::<Ui>().set_fund_rename_id(id);
+pub(crate) fn on_fund_rename_start(&mut self, _w: &AppWindow, id: SharedString, label: SharedString) {
+        self.view.modals.fund_rename_input = label.into();
+        self.view.ui.fund_rename_id = id.into();
     }
 }

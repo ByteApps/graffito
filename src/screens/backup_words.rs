@@ -18,10 +18,10 @@ pub(crate) fn on_regenerate_words(&mut self, w: &AppWindow) {
                     println!("cb-test: words={phrase}");
                 }
                 println!("cb: regenerate-words count={count}");
-                set_backup_words(w, &phrase);
+                set_backup_words(w, &mut self.view, &phrase);
                 self.pending_mnemonic = Some(phrase);
             }
-            Err(e) => w.global::<Ui>().set_status(format!("{e}").into()),
+            Err(e) => self.view.ui.status = format!("{e}").into(),
         }
     }
 
@@ -52,7 +52,7 @@ pub(crate) fn on_backup_continue(&mut self, w: &AppWindow) {
         );
         self.quiz_indices = picks;
         w.global::<Quiz>().set_quiz_answer("".into());
-        w.global::<Ui>().set_screen(Screen::Quiz);
+        self.view.ui.screen = Route::Quiz;
     }
 }
 
@@ -96,10 +96,9 @@ pub(crate) fn quiz_picks(idx: [u8; 3], count: usize) -> Vec<usize> {
 /// 1..rows down the left column since 2026-09-05. It was row-major until
 /// 2026-09-10, so a pasted phrase listed its words in a different order from
 /// the one the user was looking at (Sal, iOS pass).
-pub(crate) fn set_backup_words(w: &AppWindow, phrase: &str) {
-    w.global::<Ui>().set_backup_words(word_grid(phrase).into());
-    let words: Vec<slint::SharedString> = phrase.split(' ').filter(|s| !s.is_empty()).map(Into::into).collect();
-    w.global::<Ui>().set_backup_word_list(slint::ModelRc::new(slint::VecModel::from(words)));
+pub(crate) fn set_backup_words(_w: &AppWindow, v: &mut graffito_shell::Views, phrase: &str) {
+    v.ui.backup_words = word_grid(phrase).into();
+    v.ui.backup_word_list = phrase.split(' ').filter(|s| !s.is_empty()).map(String::from).collect::<graffito_shell::SecretList>();
 }
 
 pub(crate) fn word_grid(phrase: &str) -> String {

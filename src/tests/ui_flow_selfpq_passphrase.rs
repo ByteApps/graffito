@@ -59,7 +59,9 @@ fn self_note_passphrase_reaches_confirm_with_layered_label_then_cancels() {
     // "home: Compose note" -> "contacts: Self card" (pick_contact_core is
     // the ONE sanctioned recipient-setting path both the picker and Reply
     // go through — see its own doc comment).
+    st.sync_in(&app);
     st.pick_contact_core(&app, "self");
+    st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::Compose);
     assert!(app.global::<Compose>().get_compose_private(), "self-notes compose private by default");
 
@@ -68,11 +70,15 @@ fn self_note_passphrase_reaches_confirm_with_layered_label_then_cancels() {
     // in ui/screens/compose.slint) — same handler the Switch invokes.
     app.global::<Compose>().set_pq_passphrase_enabled(true);
     app.global::<Compose>().set_pq_passphrase_text("mac-orbit-cactus-77".into());
+    st.sync_in(&app);
     st.on_pq_passphrase_changed(&app, "mac-orbit-cactus-77".into());
+    st.sync_out(&app);
 
     // The Mac suite's exact typed note body for this leg.
     app.global::<Compose>().set_compose_text("mac note locked to a password".into());
+    st.sync_in(&app);
     st.refresh_compose(&app);
+    st.sync_out(&app);
     assert!(
         app.global::<Ui>().get_spend_enough(),
         "the staged 100,000-sat coin must cover the note + fee"
@@ -100,7 +106,9 @@ fn self_note_passphrase_reaches_confirm_with_layered_label_then_cancels() {
 
     // Sign -> the universal confirm screen (Stage A: build+sign, no store
     // mutation yet — `cb: confirm show kind=compose`).
+    st.sync_in(&app);
     st.on_compose_send(&app);
+    st.sync_out(&app);
     assert_eq!(
         app.global::<Ui>().get_screen(),
         Screen::Confirm,
@@ -115,7 +123,9 @@ fn self_note_passphrase_reaches_confirm_with_layered_label_then_cancels() {
     // Cancel — the Mac leg never got this far to calibrate, but the whole
     // point of the universal confirm screen's split is that Cancel leaves
     // zero trace.
+    st.sync_in(&app);
     st.on_confirm_cancel(&app);
+    st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::Compose, "cancel returns to compose");
     assert!(st.store.as_ref().unwrap().notes.is_empty(), "a cancelled Sign must record nothing");
 }
