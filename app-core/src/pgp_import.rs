@@ -70,7 +70,9 @@
 //! This does not decide whether the primary key belongs to the person the
 //! user thinks it does: that stays with the fingerprint shown in the UI.
 //! A certificate whose PRIMARY key is the ML-KEM key (no signing key, so
-//! no way to bind anything) is refused for the same reason.
+//! no way to bind anything) is refused for the same reason. An ML-KEM
+//! subkey that fails the check is skipped, and the first one that passes
+//! is used; the certificate is refused only when none passes.
 
 use std::io::Cursor;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -619,11 +621,17 @@ fn primary_mlkem_untrusted() -> ImportError {
 
 fn import_from_public(pk: &SignedPublicKey) -> Result<ImportedMlKem, ImportError> {
     let mut saw_librepgp_kyber = false;
+    let mut first_untrusted: Option<ImportError> = None;
 
     for sub in &pk.public_subkeys {
         let alg: u8 = sub.algorithm().into();
         if alg == RFC9980_MLKEM768_X25519_ALGORITHM_ID {
-            check_subkey_trust(&pk.primary_key, &pk.details, &sub.key, &sub.signatures)?;
+            // A revoked, expired or unbound ML-KEM subkey is skipped, not
+            // fatal: the certificate may carry a valid one after it.
+            if let Err(e) = check_subkey_trust(&pk.primary_key, &pk.details, &sub.key, &sub.signatures) {
+                first_untrusted.get_or_insert(e);
+                continue;
+            }
             let ek = extract_ek(sub.public_params())?;
             return Ok(ImportedMlKem {
                 ek,
@@ -648,6 +656,9 @@ fn import_from_public(pk: &SignedPublicKey) -> Result<ImportedMlKem, ImportError
         saw_librepgp_kyber = true;
     }
 
+    if let Some(e) = first_untrusted {
+        return Err(e);
+    }
     if saw_librepgp_kyber {
         Err(ImportError::LibrePgpKyber)
     } else {
@@ -657,16 +668,21 @@ fn import_from_public(pk: &SignedPublicKey) -> Result<ImportedMlKem, ImportError
 
 fn import_from_secret(sk: &SignedSecretKey) -> Result<ImportedMlKem, ImportError> {
     let mut saw_librepgp_kyber = false;
+    let mut first_untrusted: Option<ImportError> = None;
 
     for sub in &sk.secret_subkeys {
         let alg: u8 = sub.algorithm().into();
         if alg == RFC9980_MLKEM768_X25519_ALGORITHM_ID {
-            check_subkey_trust(
+            // Skipped, not fatal: see `import_from_public`.
+            if let Err(e) = check_subkey_trust(
                 sk.primary_key.public_key(),
                 &sk.details,
                 sub.key.public_key(),
                 &sub.signatures,
-            )?;
+            ) {
+                first_untrusted.get_or_insert(e);
+                continue;
+            }
             let ek = extract_ek(sub.public_params())?;
             let secret = extract_secret(sub.secret_params())?;
             return Ok(ImportedMlKem {
@@ -692,6 +708,9 @@ fn import_from_secret(sk: &SignedSecretKey) -> Result<ImportedMlKem, ImportError
         saw_librepgp_kyber = true;
     }
 
+    if let Some(e) = first_untrusted {
+        return Err(e);
+    }
     if saw_librepgp_kyber {
         Err(ImportError::LibrePgpKyber)
     } else {
@@ -1151,6 +1170,16 @@ mod tests {
         typ: pgp::packet::SignatureType,
         extra: Vec<pgp::packet::Subpacket>,
     ) -> pgp::packet::Signature {
+        sign_over_subkey(key, key.secret_subkeys[0].key.public_key(), typ, extra)
+    }
+
+    /// Like [`sign_over_mlkem_subkey`], over any `subkey`.
+    fn sign_over_subkey(
+        key: &SignedSecretKey,
+        subkey: &pgp::packet::PublicSubkey,
+        typ: pgp::packet::SignatureType,
+        extra: Vec<pgp::packet::Subpacket>,
+    ) -> pgp::packet::Signature {
         use pgp::crypto::hash::HashAlgorithm;
         use pgp::packet::{SignatureConfig, Subpacket, SubpacketData};
         use pgp::types::{Password, Timestamp};
@@ -1162,13 +1191,8 @@ mod tests {
             Subpacket::regular(SubpacketData::IssuerFingerprint(primary_pub.fingerprint())).unwrap(),
         ];
         cfg.hashed_subpackets.extend(extra);
-        cfg.sign_subkey_binding(
-            &key.primary_key,
-            primary_pub,
-            &Password::empty(),
-            key.secret_subkeys[0].key.public_key(),
-        )
-        .unwrap()
+        cfg.sign_subkey_binding(&key.primary_key, primary_pub, &Password::empty(), subkey)
+            .unwrap()
     }
 
     fn public_of(key: &SignedSecretKey) -> pgp::composed::SignedPublicKey {
@@ -1233,6 +1257,44 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(2100));
         let err = parse_mlkem_key(&armor_public(&public_of(&key))).unwrap_err();
         assert!(matches!(err, ImportError::Untrusted(_)), "got {err:?}");
+    }
+
+    /// A certificate whose first ML-KEM subkey was revoked (or never
+    /// properly bound) and that carries a valid replacement after it must
+    /// import the replacement, not refuse the whole key.
+    #[test]
+    fn a_bad_subkey_before_a_valid_one_is_skipped() {
+        use pgp::packet::{KeyFlags, SignatureType, Subpacket, SubpacketData};
+        for revoke_first in [true, false] {
+            let mut key = generate_pqc_hybrid("Gina", "gina@example.com", None);
+            if revoke_first {
+                let rev = sign_over_mlkem_subkey(&key, SignatureType::SubkeyRevocation, vec![]);
+                key.secret_subkeys[0].signatures.push(rev);
+            } else {
+                key.secret_subkeys[0].signatures.clear();
+            }
+            // A second ML-KEM subkey, freshly bound by Gina's primary.
+            let donor = generate_pqc_hybrid("Donor", "donor@example.com", None);
+            let mut replacement = donor.secret_subkeys[0].clone();
+            let mut flags = KeyFlags::default();
+            flags.set_encrypt_comms(true);
+            flags.set_encrypt_storage(true);
+            let binding = sign_over_subkey(
+                &key,
+                replacement.key.public_key(),
+                SignatureType::SubkeyBinding,
+                vec![Subpacket::regular(SubpacketData::KeyFlags(flags)).unwrap()],
+            );
+            replacement.signatures = vec![binding];
+            let want_ek = extract_ek(replacement.public_params()).unwrap();
+            key.secret_subkeys.push(replacement);
+
+            for armored in [armor_secret(&key), armor_public(&public_of(&key))] {
+                let got = parse_mlkem_key(&armored)
+                    .unwrap_or_else(|e| panic!("revoke_first={revoke_first}: {e:?}"));
+                assert_eq!(got.ek, want_ek, "must import the valid second subkey");
+            }
+        }
     }
 
     #[test]

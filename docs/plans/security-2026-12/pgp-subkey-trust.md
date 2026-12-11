@@ -20,6 +20,10 @@ or secret is extracted, for public and secret certificates:
 5. Certificates whose primary key is the ML-KEM key (cannot sign, so
    nothing is bound) -> refuse. RFC 9980 only puts ML-KEM in subkeys.
 New `ImportError::Untrusted(reason)` with a user-facing message.
+6. A subkey that fails 1-4 is skipped, not fatal: a certificate whose
+   owner revoked an old ML-KEM subkey and added a new one imports the new
+   one. `Untrusted` is returned only when no ML-KEM subkey passes
+   (review finding, 2026-12-11).
 
 Out of scope: primary-key expiry and user-ID validity. Who the primary key
 belongs to stays with the fingerprint check in the UI.
@@ -29,7 +33,19 @@ belongs to stays with the fingerprint check in the UI.
 - `revoked_subkey_is_rejected` (public and secret armor)
 - `expired_subkey_is_rejected`
 - `subkey_without_binding_signature_is_rejected`
+- `a_bad_subkey_before_a_valid_one_is_skipped` (revoked or unbound first
+  subkey, valid second one; public and secret armor)
 - `properly_bound_subkey_is_still_accepted`, plus all existing import tests
+
+## Risks
+- Too strict: a real certificate with an unusual but valid binding (for
+  example one rpgp can't verify) would be refused. The error says why, and
+  the user can import the key as graffito-native armor instead.
+- Too loose: primary-key expiry and user-ID validity are not checked, so
+  an expired certificate whose subkey binding is still valid is accepted.
+- When several ML-KEM subkeys pass, the first valid one is used, not the
+  newest. Certificates with more than one live ML-KEM subkey are rare.
+- Depends on rpgp 0.20's signature verification being correct.
 
 ## Done when
 `cargo test -p app-core --lib` passes.
