@@ -3041,6 +3041,9 @@ dependencies = [
 [[package]]
 name = "graffito-shell"
 version = "0.1.0"
+dependencies = [
+ "zeroize",
+]
 
 [[package]]
 name = "grid"

@@ -1083,8 +1083,9 @@ impl State {
     /// After a handler body: push every `view` field that differs from
     /// `pushed` into Slint, then record `view` as pushed.
     pub(crate) fn sync_out(&mut self, w: &AppWindow) {
-        shell_sync::push(w, &self.pushed, &self.view);
-        self.pushed = self.view.clone();
+        // `push` records each field it writes into `pushed`, so unchanged
+        // values (incl. secrets) are never re-cloned.
+        shell_sync::push(w, &mut self.pushed, &self.view);
     }
 
     /// Re-read EVERYTHING from the window into both `view` and `pushed`, so
@@ -2741,7 +2742,14 @@ pub fn run() {
     // the 13 separate per-kind trampolines this used to be (one Slint
     // callback + one `on_apply_pending_<kind>` forwarder + one
     // `apply_<kind>_result(s)` drain each).
-    cb!(Ui, on_apply_pending, |w, s| { s.apply_pending(&w) });
+    // Written out rather than via cb!: worker threads schedule this, so a
+    // handler parked in a nested modal loop (holding the State borrow) must
+    // defer it, not panic — see `pending::apply_pending_try`.
+    {
+        let st = st.clone();
+        let weak = window.as_weak();
+        window.global::<Ui>().on_apply_pending(move || pending::apply_pending_try(&st, &weak));
+    }
 
     cb!(Home, on_open_note, |w, s, id: SharedString| { s.on_open_note(&w, id) });
 
@@ -3534,16 +3542,6 @@ pub fn run() {
         );
     }
 
-    // Design-preview harness: `CN_PREVIEW=<screen-name>` boots straight into
-    // a funding screen with mock data so the UI can be screenshotted and
-    // iterated without wiring or clicking through onboarding. Dev-only.
-    if let Ok(scr) = std::env::var("CN_PREVIEW") {
-        if let Some(n) = screen_by_name(scr.trim()) {
-            preview_mock(&window);
-            edit_view(&window, |v| v.ui.screen = shell_sync::route_from_screen(n));
-        }
-    }
-
     // Apply safe-area insets (iOS status bar / Dynamic Island / home
     // indicator; Android status/nav bars). Applied on the very first
     // event-loop ticks (0/100/250 ms) so the layout is positioned correctly
@@ -3616,11 +3614,23 @@ pub fn run() {
     }
 
     // Boot wrote `view` (pushed here, before the window is shown) and, in
-    // the CN_PREVIEW dev path only, Slint directly; re-read everything so
+    // the CN_PREVIEW dev path only, Slint directly (after the push); re-read everything so
     // `view` and `pushed` again equal the live state before the first event.
     {
         let mut s = st.borrow_mut();
         s.sync_out(&window);
+        // Design-preview harness: `CN_PREVIEW=<screen-name>` boots straight
+        // into a funding screen with mock data so the UI can be screenshotted
+        // and iterated without wiring or clicking through onboarding.
+        // Dev-only. It writes Slint directly, so it runs AFTER boot's own
+        // view has been pushed (else that sync would overwrite it) and the
+        // resync below then adopts it into `view`/`pushed`.
+        if let Ok(scr) = std::env::var("CN_PREVIEW") {
+            if let Some(n) = screen_by_name(scr.trim()) {
+                preview_mock(&window);
+                edit_view(&window, |v| v.ui.screen = shell_sync::route_from_screen(n));
+            }
+        }
         s.resync_from_window(&window);
         s.sync_in(&window);
         s.sync_out(&window);
@@ -3634,10 +3644,10 @@ pub fn run() {
 /// result: the `State`-less render/preview paths' way to change view-covered
 /// properties.
 fn edit_view(w: &AppWindow, f: impl FnOnce(&mut graffito_shell::Views)) {
-    let before = shell_sync::pull_all(w);
+    let mut before = shell_sync::pull_all(w);
     let mut v = before.clone();
     f(&mut v);
-    shell_sync::push(w, &before, &v);
+    shell_sync::push(w, &mut before, &v);
 }
 
 /// Populate every external-funding screen with representative mock data for
@@ -3645,7 +3655,7 @@ fn edit_view(w: &AppWindow, f: impl FnOnce(&mut graffito_shell::Views)) {
 fn preview_mock(w: &AppWindow) {
     // The render fixture has no `State`: edit a scratch copy of the live
     // view and diff-push it, so only the changed properties are written.
-    let before = shell_sync::pull_all(w);
+    let mut before = shell_sync::pull_all(w);
     let mut v = before.clone();
     // Screen 25 is content-driven, so without this it previews blank. Staged
     // as the About entry specifically, since that is the one the Slint
@@ -3734,7 +3744,7 @@ fn preview_mock(w: &AppWindow) {
         graffito_shell::FundingWalletRow { id: "cc".into(), label: "segwit · tb1qr8k2p9…".into(), meta: "segwit · tap to scan for funds".into(), active: false, change_addr: "".into(), coins: Vec::new(), coin_title: "".into(), expanded: false },
     ];
     v.ui.funding_wallets = wallets.to_vec();
-    shell_sync::push(w, &before, &v);
+    shell_sync::push(w, &mut before, &v);
     // Fixture content for the screens this function historically left empty.
     preview::fill_fixture(w);
 }

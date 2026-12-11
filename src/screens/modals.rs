@@ -353,7 +353,7 @@ pub(crate) fn on_pq_imported_reveal_private(&mut self, w: &AppWindow) {
     }
 
 pub(crate) fn on_pq_imported_copy_private(&mut self, _w: &AppWindow) {
-        let armor = self.view.modals.pq_imported_private_value.to_string();
+        let armor = zeroize::Zeroizing::new(self.view.modals.pq_imported_private_value.as_str().to_string());
         if armor.is_empty() {
             return;
         }

@@ -98,7 +98,7 @@ pub(crate) fn quiz_picks(idx: [u8; 3], count: usize) -> Vec<usize> {
 /// the one the user was looking at (Sal, iOS pass).
 pub(crate) fn set_backup_words(_w: &AppWindow, v: &mut graffito_shell::Views, phrase: &str) {
     v.ui.backup_words = word_grid(phrase).into();
-    v.ui.backup_word_list = phrase.split(' ').filter(|s| !s.is_empty()).map(String::from).collect();
+    v.ui.backup_word_list = phrase.split(' ').filter(|s| !s.is_empty()).map(String::from).collect::<graffito_shell::SecretList>();
 }
 
 pub(crate) fn word_grid(phrase: &str) -> String {
