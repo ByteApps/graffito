@@ -27,3 +27,16 @@ file intact, file mode 0600.
 ## Not verified here
 The Android build itself (no NDK in this environment). Needs an Android
 build and an install-over-existing smoke test before merge.
+
+## Risks
+- A damaged seed file now shows an error instead of crashing, but the
+  seed in it is still lost; the user needs their written-down words or
+  the iCloud/Drive backup. This change stops the crash loop, it can't
+  repair the file.
+- The rename is atomic on Android's ext4/f2fs. A device that ignores
+  fsync could still lose the newest write, leaving the previous seed file
+  in place, which is the safe outcome.
+- A leftover temp file from an interrupted write stays in the app's
+  private directory until the next successful write replaces it.
+- The Android build compiles in CI (#57), but an install over an existing
+  0.1.17 install has not been tried on a device.
