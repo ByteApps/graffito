@@ -587,6 +587,80 @@ pub fn mlkem_keypair_from_leaf(leaf_secret: &[u8; 32], alg: MlKemAlg) -> MlKemKe
 }
 
 // ---------------------------------------------------------------------
+// v2 seed-derived receive keypair: from the BIP-32 master, not the leaf
+// ---------------------------------------------------------------------
+//
+// docs/plans/security-2026-12/mlkem-derivation-v2.md. v1 above derives
+// from the notebook's secp256k1 leaf secret, and that leaf's public key is
+// on chain in every note the notebook sends. Anyone who can solve the
+// discrete log for that key (a large quantum computer) recovers the leaf,
+// and with it the v1 ML-KEM decapsulation key, so the ML-KEM layer added
+// nothing against exactly the attacker it exists for.
+//
+// v2 takes the BIP-32 MASTER secret and chain code instead. The master's
+// public key never appears on chain, and the hardened BIP-86 levels sit
+// between it and every on-chain key, so breaking an on-chain key does not
+// reach it. (A master xpub that has been shared somewhere would expose
+// the master public key; graffito never exports one.)
+//
+// ```text
+// ikm    = master_secret(32) || master_chain_code(32)
+// seed64 = HKDF-SHA256(salt = "graffito/mlkem/v2", ikm)
+//            .expand(info = "seed/v2" || coin_type(4 BE) || account(4 BE)
+//                           || index(4 BE) || alg_id(1), 64)
+// MlKemKeypair::from_seed(alg, &seed64)
+// ```
+//
+// coin_type/account/index are the notebook's BIP-86 coordinates, so each
+// notebook still gets its own key and mainnet/testnet never share one.
+// Material with no master (an account xprv, WIF or raw hex key) cannot
+// derive v2; the app keeps using v1 for it.
+//
+// FROZEN once shipped, for the same reason as v1: pinned by
+// `pinned_v2_derivation_vectors_per_level` in tests/pq.rs.
+
+const MLKEM_V2_SALT: &[u8] = b"graffito/mlkem/v2";
+const MLKEM_V2_INFO_PREFIX: &[u8] = b"seed/v2";
+
+/// The v2 HKDF step alone (see the section doc above). Zeroizing, like
+/// [`mlkem_seed_from_leaf`].
+pub fn mlkem_seed_v2(
+    master_secret: &[u8; 32],
+    master_chain_code: &[u8; 32],
+    coin_type: u32,
+    account: u32,
+    index: u32,
+    alg: MlKemAlg,
+) -> Zeroizing<[u8; 64]> {
+    let mut ikm = Zeroizing::new([0u8; 64]);
+    ikm[..32].copy_from_slice(master_secret);
+    ikm[32..].copy_from_slice(master_chain_code);
+    let hk = Hkdf::<Sha256>::new(Some(MLKEM_V2_SALT), &*ikm);
+    let mut info = Vec::with_capacity(MLKEM_V2_INFO_PREFIX.len() + 13);
+    info.extend_from_slice(MLKEM_V2_INFO_PREFIX);
+    info.extend_from_slice(&coin_type.to_be_bytes());
+    info.extend_from_slice(&account.to_be_bytes());
+    info.extend_from_slice(&index.to_be_bytes());
+    info.push(alg.id());
+    let mut okm = Zeroizing::new([0u8; 64]);
+    hk.expand(&info, &mut *okm).expect("64 bytes is a valid HKDF length");
+    okm
+}
+
+/// A notebook's v2 ML-KEM receive keypair at `alg` (see the section doc).
+pub fn mlkem_keypair_v2(
+    master_secret: &[u8; 32],
+    master_chain_code: &[u8; 32],
+    coin_type: u32,
+    account: u32,
+    index: u32,
+    alg: MlKemAlg,
+) -> MlKemKeypair {
+    let seed = mlkem_seed_v2(master_secret, master_chain_code, coin_type, account, index, alg);
+    MlKemKeypair::from_seed(alg, &seed)
+}
+
+// ---------------------------------------------------------------------
 // Argon2id password layer
 // ---------------------------------------------------------------------
 

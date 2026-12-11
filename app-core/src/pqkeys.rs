@@ -6,7 +6,17 @@
 //! `derive::identity_from_leaf` — no key material this module derives is
 //! ever generated fresh and thrown away).
 //!
-//! # Derivation — NEW domain, FROZEN once shipped
+//! # v2 receive keys (2026-12)
+//!
+//! The keys this module advertises and shows are now v2 ([`receive_keypair`],
+//! [`receive_secrets`]): derived from the BIP-32 master, not the leaf,
+//! because the leaf's public key is on chain and a quantum attacker who
+//! recovers it would also get the v1 ML-KEM key. The v1 functions below are
+//! unchanged and FROZEN; they stay for decrypting notes sealed to v1 keys
+//! and for imports with no master. See docs/plans/security-2026-12/
+//! mlkem-derivation-v2.md.
+//!
+//! # v1 derivation — FROZEN once shipped
 //!
 //! ```text
 //! seed64 = HKDF-SHA256(salt = "graffito/mlkem/v1", ikm = leaf_secret)
@@ -76,6 +86,38 @@ pub fn from_pq_alg(alg: MlKemAlg) -> MlKemLevel {
         MlKemAlg::MlKem1024 => MlKemLevel::MlKem1024,
     }
 }
+
+/// The notebook's ML-KEM receive keypair at `alg` — the one to advertise
+/// to contacts and show in the app. v2 (from the BIP-32 master,
+/// `identity::MlKemV2Root`) when the identity has one; otherwise the v1
+/// leaf-derived key, which is all an account xprv, WIF or hex import can
+/// derive. `None` for watch-only. See docs/plans/security-2026-12/
+/// mlkem-derivation-v2.md.
+pub fn receive_keypair(ident: &crate::identity::AppIdentity, alg: MlKemAlg) -> Option<MlKemKeypair> {
+    if let Some(root) = ident.mlkem_v2_root() {
+        return Some(root.keypair(alg));
+    }
+    ident.leaf_secret().map(|ls| derive_keypair(ls, alg))
+}
+
+/// Every decapsulation secret a notebook should try on a received note:
+/// the v2 keys at all three levels first (what contacts get from now on),
+/// then the v1 keys, so notes sealed to the key a contact stored before
+/// the upgrade still open. Empty for watch-only. Trying a wrong secret is
+/// safe: ML-KEM implicit rejection yields a random shared secret and the
+/// AEAD tag check fails.
+pub fn receive_secrets(ident: &crate::identity::AppIdentity) -> Vec<MlKemSecret> {
+    let mut out = Vec::new();
+    if let Some(root) = ident.mlkem_v2_root() {
+        out.extend(ALL_ALGS.into_iter().map(|alg| root.keypair(alg).secret()));
+    }
+    if let Some(ls) = ident.leaf_secret() {
+        out.extend(derive_secrets(ls));
+    }
+    out
+}
+
+const ALL_ALGS: [MlKemAlg; 3] = [MlKemAlg::MlKem512, MlKemAlg::MlKem768, MlKemAlg::MlKem1024];
 
 /// The module doc's HKDF step alone (seed derivation, no ML-KEM keygen) —
 /// broken out so [`derive_keypair`] and any future caller that only needs
@@ -221,9 +263,9 @@ pub fn generate_native_private(
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PqKeySource {
     /// This notebook's own seed-derived key at the given level —
-    /// [`derive_keypair`]/[`derive_secrets`] reconstruct it on demand from
-    /// the notebook's `leaf_secret`; nothing about it needs to be stored
-    /// beyond which level was chosen.
+    /// [`receive_keypair`]/[`receive_secrets`] reconstruct it on demand
+    /// (v2 from the master when available, else v1 from the leaf); nothing
+    /// about it needs to be stored beyond which level was chosen.
     Derived(MlKemLevel),
     /// An externally supplied key (an OpenPGP cert's ML-KEM subkey, or
     /// another graffito notebook's exported public key) — identified by
@@ -665,5 +707,138 @@ mod tests {
         let (c, _) = generate_native_private(MlKemLevel::MlKem512, b"").unwrap();
         let (d, _) = generate_native_private(MlKemLevel::MlKem512, b"").unwrap();
         assert_ne!(c.seed(), d.seed());
+    }
+}
+
+/// The v2 receive keys (`receive_keypair`/`receive_secrets`), tested
+/// through real identities so the master-vs-leaf plumbing in
+/// `identity::realize` is covered too.
+#[cfg(test)]
+mod receive_v2_tests {
+    use super::*;
+    use crate::identity::{parse_key_material, realize, AppIdentity};
+    use bitcoin::bip32::{DerivationPath, Xpriv};
+    use bitcoin::secp256k1::Secp256k1;
+    use notes_core::pq::{mlkem_keypair_v2, seal_directed_pq, unlock_received, LockedBody, SealLayers};
+    use notes_core::Network;
+    use std::str::FromStr;
+
+    const NET: Network = Network::Regtest;
+    const MNEMONIC: &str =
+        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+    const ALGS: [MlKemAlg; 3] = [MlKemAlg::MlKem512, MlKemAlg::MlKem768, MlKemAlg::MlKem1024];
+
+    fn master() -> Xpriv {
+        let m = bip39::Mnemonic::parse(MNEMONIC).unwrap();
+        Xpriv::new_master(crate::derive::btc_network(NET), &m.to_seed("")).unwrap()
+    }
+
+    fn ident(material: &str, account: u32, index: u32) -> AppIdentity {
+        realize(&parse_key_material(material, NET).unwrap(), NET, account, index).unwrap()
+    }
+
+    fn ek_of(kp: &MlKemKeypair) -> Vec<u8> {
+        kp.ek().to_vec()
+    }
+
+    #[test]
+    fn mnemonic_notebook_advertises_the_v2_key() {
+        let m = master();
+        let secret = m.private_key.secret_bytes();
+        let chain = m.chain_code.to_bytes();
+        for (account, index) in [(0, 0), (0, 3), (2, 1)] {
+            let id = ident(MNEMONIC, account, index);
+            for alg in ALGS {
+                let got = receive_keypair(&id, alg).expect("full identity has a receive key");
+                let want = mlkem_keypair_v2(&secret, &chain, 1, account, index, alg);
+                assert_eq!(ek_of(&got), ek_of(&want), "{alg:?} {account}/{index}");
+                let v1 = derive_keypair(id.leaf_secret().unwrap(), alg);
+                assert_ne!(ek_of(&got), ek_of(&v1), "v2 must not equal the leaf-derived v1 key");
+            }
+        }
+    }
+
+    #[test]
+    fn master_xprv_and_its_mnemonic_get_the_same_v2_key() {
+        let from_words = ident(MNEMONIC, 0, 1);
+        let from_xprv = ident(&master().to_string(), 0, 1);
+        let a = receive_keypair(&from_words, MlKemAlg::MlKem768).unwrap();
+        let b = receive_keypair(&from_xprv, MlKemAlg::MlKem768).unwrap();
+        assert_eq!(ek_of(&a), ek_of(&b));
+    }
+
+    #[test]
+    fn material_without_a_master_keeps_the_v1_key() {
+        let secp = Secp256k1::new();
+        let account = master().derive_priv(&secp, &DerivationPath::from_str("m/86'/1'/0'").unwrap()).unwrap();
+        let hex_leaf = hex::encode([0x42u8; 32]);
+        for material in [account.to_string(), hex_leaf] {
+            let id = ident(&material, 0, 0);
+            assert!(id.mlkem_v2_root().is_none(), "{} has no master", id.kind);
+            let kp = receive_keypair(&id, MlKemAlg::MlKem768).unwrap();
+            let v1 = derive_keypair(id.leaf_secret().unwrap(), MlKemAlg::MlKem768);
+            assert_eq!(ek_of(&kp), ek_of(&v1));
+            assert_eq!(receive_secrets(&id).len(), 3, "v1 only");
+        }
+    }
+
+    #[test]
+    fn receive_secrets_lists_v2_first_then_v1() {
+        let id = ident(MNEMONIC, 0, 0);
+        let secrets = receive_secrets(&id);
+        assert_eq!(secrets.len(), 6);
+        let leaf = id.leaf_secret().unwrap();
+        for (i, alg) in ALGS.iter().enumerate() {
+            let MlKemSecret::Seed(v2) = &secrets[i] else { panic!("seed form") };
+            assert_eq!(v2, receive_keypair(&id, *alg).unwrap().seed());
+            let MlKemSecret::Seed(v1) = &secrets[3 + i] else { panic!("seed form") };
+            assert_eq!(v1, derive_keypair(leaf, *alg).seed());
+        }
+    }
+
+    /// The migration promise: a note a contact sealed to the OLD (v1) key
+    /// before the upgrade still opens, and so does one sealed to the new
+    /// v2 key, from the same notebook's secret list.
+    #[test]
+    fn notes_sealed_to_either_key_still_open() {
+        let me = ident(MNEMONIC, 0, 0);
+        let my = me.full().unwrap();
+        let sender = notes_core::bundle::Identity::from_app_seed(&[0xA1; 32]).unwrap();
+        let outpoint = [9u8; 36];
+        let v1 = derive_keypair(me.leaf_secret().unwrap(), MlKemAlg::MlKem768);
+        let v2 = receive_keypair(&me, MlKemAlg::MlKem768).unwrap();
+        for (label, kp) in [("v1", v1), ("v2", v2)] {
+            let (pq_flags, body) = seal_directed_pq(
+                &sender.tweaked_seckey,
+                &sender.output_x,
+                &my.output_x,
+                &outpoint,
+                label.as_bytes(),
+                SealLayers { mlkem_ek: Some((MlKemAlg::MlKem768, kp.ek())), password: None },
+            )
+            .unwrap();
+            let locked = LockedBody {
+                pq_flags,
+                body,
+                sender_x: sender.output_x,
+                recipient_x: my.output_x,
+                outpoint,
+            };
+            let opened = receive_secrets(&me)
+                .iter()
+                .find_map(|s| unlock_received(&locked, &my.tweaked_seckey, Some(s), None).ok());
+            assert_eq!(opened.as_deref(), Some(label.as_bytes()), "{label} note must still open");
+        }
+    }
+
+    #[test]
+    fn watch_only_has_no_receive_key() {
+        let secp = Secp256k1::new();
+        let account = master().derive_priv(&secp, &DerivationPath::from_str("m/86'/1'/0'").unwrap()).unwrap();
+        let xpub = bitcoin::bip32::Xpub::from_priv(&secp, &account);
+        let id = ident(&xpub.to_string(), 0, 0);
+        assert!(id.is_watch());
+        assert!(receive_keypair(&id, MlKemAlg::MlKem768).is_none());
+        assert!(receive_secrets(&id).is_empty());
     }
 }

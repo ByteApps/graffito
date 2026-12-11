@@ -11,7 +11,7 @@ use notes_core::bundle::{
 use notes_core::envelope::{self, FLAG_DIRECTED, FLAG_MLKEM, FLAG_MULTI, FLAG_PRIVATE, FLAG_PW};
 use notes_core::pq::{
     self, export_private, export_public, fingerprint, import_private, import_public,
-    mlkem_keypair_from_leaf, mlkem_seed_from_leaf, pw_key, seal_directed_pq, unlock_received,
+    mlkem_keypair_from_leaf, mlkem_keypair_v2, mlkem_seed_from_leaf, mlkem_seed_v2, pw_key, seal_directed_pq, unlock_received,
     unlock_sent, LockedBody, MlKemAlg, MlKemKeypair, PwCost, PwLayer, SealLayers,
 };
 use notes_core::tx::{op_return_payload, Utxo};
@@ -947,6 +947,106 @@ fn pinned_derivation_vectors_per_level() {
     }
 }
 
+
+// ---- v2 derivation: from the BIP-32 master key, not the leaf --------
+//
+// docs/plans/security-2026-12/mlkem-derivation-v2.md. v2 must not be
+// computable from a secp256k1 key that ever appears on chain, so it takes
+// the master secret + chain code and never the leaf.
+
+const MASTER_SECRET: [u8; 32] = [0x5a; 32];
+const MASTER_CHAIN: [u8; 32] = [0xc3; 32];
+
+#[test]
+fn v2_seed_matches_independent_hkdf() {
+    use hkdf::Hkdf;
+    use sha2::Sha256;
+    let mut ikm = Vec::new();
+    ikm.extend_from_slice(&MASTER_SECRET);
+    ikm.extend_from_slice(&MASTER_CHAIN);
+    let hk = Hkdf::<Sha256>::new(Some(b"graffito/mlkem/v2"), &ikm);
+    for alg in ALL_ALGS {
+        let mut info = b"seed/v2".to_vec();
+        info.extend_from_slice(&1u32.to_be_bytes());
+        info.extend_from_slice(&2u32.to_be_bytes());
+        info.extend_from_slice(&3u32.to_be_bytes());
+        info.push(alg.id());
+        let mut want = [0u8; 64];
+        hk.expand(&info, &mut want).unwrap();
+        let got = mlkem_seed_v2(&MASTER_SECRET, &MASTER_CHAIN, 1, 2, 3, alg);
+        assert_eq!(*got, want, "{alg:?}");
+        assert_eq!(mlkem_keypair_v2(&MASTER_SECRET, &MASTER_CHAIN, 1, 2, 3, alg).seed(), &want);
+    }
+}
+
+#[test]
+fn v2_every_coordinate_changes_the_key() {
+    let base = mlkem_seed_v2(&MASTER_SECRET, &MASTER_CHAIN, 0, 0, 0, MlKemAlg::MlKem768);
+    let variants = [
+        mlkem_seed_v2(&[0x5b; 32], &MASTER_CHAIN, 0, 0, 0, MlKemAlg::MlKem768),
+        mlkem_seed_v2(&MASTER_SECRET, &[0xc4; 32], 0, 0, 0, MlKemAlg::MlKem768),
+        mlkem_seed_v2(&MASTER_SECRET, &MASTER_CHAIN, 1, 0, 0, MlKemAlg::MlKem768),
+        mlkem_seed_v2(&MASTER_SECRET, &MASTER_CHAIN, 0, 1, 0, MlKemAlg::MlKem768),
+        mlkem_seed_v2(&MASTER_SECRET, &MASTER_CHAIN, 0, 0, 1, MlKemAlg::MlKem768),
+        mlkem_seed_v2(&MASTER_SECRET, &MASTER_CHAIN, 0, 0, 0, MlKemAlg::MlKem1024),
+    ];
+    for (i, v) in variants.iter().enumerate() {
+        assert_ne!(**v, *base, "variant {i} collided with the base seed");
+    }
+}
+
+#[test]
+fn v2_is_a_different_domain_from_v1() {
+    // Even fed the same 32 bytes, v1 and v2 never agree.
+    for alg in ALL_ALGS {
+        let v1 = mlkem_seed_from_leaf(&MASTER_SECRET, alg);
+        let v2 = mlkem_seed_v2(&MASTER_SECRET, &MASTER_CHAIN, 0, 0, 0, alg);
+        assert_ne!(*v1, *v2);
+    }
+}
+
+#[test]
+fn v2_key_opens_a_note_sealed_to_it_and_v1_key_does_not() {
+    let alice = identity(0xA1);
+    let bob = identity(0xB0);
+    let v2 = mlkem_keypair_v2(&MASTER_SECRET, &MASTER_CHAIN, 0, 0, 0, MlKemAlg::MlKem768);
+    let v1 = mlkem_keypair_from_leaf(&[0xB0; 32], MlKemAlg::MlKem768);
+    let outpoint = [7u8; 36];
+    let (flags, body) = seal_directed_pq(
+        &alice.tweaked_seckey,
+        &alice.output_x,
+        &bob.output_x,
+        &outpoint,
+        b"sealed to the v2 key",
+        SealLayers { mlkem_ek: Some((MlKemAlg::MlKem768, v2.ek())), password: None },
+    )
+    .unwrap();
+    let locked = LockedBody {
+        pq_flags: flags,
+        body,
+        sender_x: alice.output_x,
+        recipient_x: bob.output_x,
+        outpoint,
+    };
+    assert!(unlock_received(&locked, &bob.tweaked_seckey, Some(&v1.secret()), None).is_err());
+    let pt = unlock_received(&locked, &bob.tweaked_seckey, Some(&v2.secret()), None).unwrap();
+    assert_eq!(pt, b"sealed to the v2 key");
+}
+
+// FROZEN once shipped, like the v1 vectors above: a contact stores the ek
+// this produces. Do not update the hex to make a failure go away.
+#[test]
+fn pinned_v2_derivation_vectors_per_level() {
+    for (alg, expected_ek_prefix_hex) in [
+        (MlKemAlg::MlKem512, "5fba1bc9845efd74495ac31115fca9ad"),
+        (MlKemAlg::MlKem768, "2d1a01edd32bae27a882a31180913223"),
+        (MlKemAlg::MlKem1024, "d5f222cab2661d4a41ff04a6caf6ca58"),
+    ] {
+        let kp = mlkem_keypair_v2(&MASTER_SECRET, &MASTER_CHAIN, 0, 0, 0, alg);
+        assert_eq!(kp.ek().len(), alg.ek_len());
+        assert_eq!(hex::encode(&kp.ek()[..16]), expected_ek_prefix_hex, "{alg:?} v2 vector changed");
+    }
+}
 
 // ---------------------------------------------------------------------
 // Self-note pq layers (plans/PLAN-graffito-self-pw.md, 2026-08-22)
