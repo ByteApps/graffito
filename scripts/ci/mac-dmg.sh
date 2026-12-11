@@ -90,9 +90,16 @@ codesign -d --entitlements - "$APP" | head -40 || true
 echo "==> build $DMG_NAME"
 STAGE="$BUILD_DIR/dmg"
 mkdir -p "$STAGE"
-cp -R "$APP" "$STAGE/"
+ditto "$APP" "$STAGE/$(basename "$APP")"
 ln -s /Applications "$STAGE/Applications"
-hdiutil create -volname Graffito -srcfolder "$STAGE" -ov -format UDZO "$DMG"
+# hdiutil's own size guess for -srcfolder can come out too small for this
+# app ("No space left on device" while copying, seen on the first CI run),
+# so size the image from the staged folder plus headroom. UDZO compresses
+# the result, so the extra space costs nothing in the download.
+STAGE_MB="$(du -sm "$STAGE" | cut -f1)"
+DMG_MB=$(( STAGE_MB + STAGE_MB / 5 + 64 ))
+echo "    staged ${STAGE_MB} MB, image ${DMG_MB} MB"
+hdiutil create -volname Graffito -srcfolder "$STAGE" -fs HFS+ -size "${DMG_MB}m" -ov -format UDZO "$DMG"
 codesign --sign "$SIGNING_IDENTITY" --keychain "$SIGNING_KEYCHAIN" --timestamp "$DMG"
 
 echo "==> notarize (waits for Apple)"
