@@ -91,7 +91,9 @@ if [ $DO_ANDROID = 1 ]; then
   # Target-specific so host build scripts (macOS ld) do not see the flag.
   export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
   OUT="$JNI"; [ $CHECK = 1 ] && OUT="$TMP/jni"
-  cargo ndk -t arm64-v8a -o "$OUT" build --locked --release -p $CRATE
+  # test-hooks: the spike app is a dev build; its instrumented test needs
+  # storage_probe / storage_round_trip (a store build must not enable it).
+  cargo ndk -t arm64-v8a -o "$OUT" build --locked --release -p $CRATE --features test-hooks
   SO="$OUT/arm64-v8a/libgraffito_ffi.so"
   # The shipped .so is stripped (profile.release), which drops the UniFFI
   # metadata. The metadata is target-independent, so bindgen reads the host

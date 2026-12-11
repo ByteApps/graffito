@@ -18,3 +18,14 @@ app-core = { path = "../app-core" }
 notes-core = { path = "../notes-core" }
 uniffi = { version = "0.33", features = ["cli"] }
 zeroize = "1"
+graffito-platform = { path = "../graffito-platform" }
+
+[features]
+# Dev/spike builds only (scripts/build-bridge.sh --android): honours the
+# platform crate's test hooks so storage_round_trip works in a release-
+# profile .so. Never enable for a store build.
+test-hooks = ["graffito-platform/ui-test-hooks"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"

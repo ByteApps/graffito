@@ -203,3 +203,110 @@ mod tests {
         assert_eq!(app.demo().detected_format, "unrecognized");
     }
 }
+
+// --- Platform storage (Android keystore through graffito-platform) ---------
+
+/// Where the keystore backend keeps things, for the host's tests.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct StorageProbe {
+    /// App-private data directory the backend is registered with.
+    pub data_dir: String,
+    /// Wrapped-blob path for the probe account.
+    pub blob_path: String,
+    /// AndroidKeyStore alias for the probe account.
+    pub keystore_alias: String,
+}
+
+/// Account used by [`storage_probe`]; never a real identity account.
+const PROBE_ACCOUNT: &str = "bridge-probe";
+
+/// Test-hook only (debug build or the `test-hooks` feature): `None`
+/// elsewhere, including non-Android hosts and store builds.
+#[uniffi::export]
+pub fn storage_probe() -> Option<StorageProbe> {
+    #[cfg(target_os = "android")]
+    {
+        if graffito_platform::test_hooks_enabled() {
+            let data_dir = graffito_platform::android::data_dir()?;
+            return Some(StorageProbe {
+                data_dir: data_dir.to_string_lossy().into_owned(),
+                blob_path: graffito_platform::keychain::blob_path(PROBE_ACCOUNT)
+                    .to_string_lossy()
+                    .into_owned(),
+                keystore_alias: graffito_platform::keychain::alias(PROBE_ACCOUNT),
+            });
+        }
+    }
+    let _ = PROBE_ACCOUNT;
+    None
+}
+
+/// Test-hook only: stores a fixed non-secret value under `account` through
+/// the real keystore backend's plain (non-gated, no biometric) path, loads
+/// it back, deletes it, and reports whether the value survived intact.
+/// `false` when the hooks are off or on a non-Android host.
+#[uniffi::export]
+pub fn storage_round_trip(account: String) -> bool {
+    #[cfg(target_os = "android")]
+    {
+        use graffito_platform::keychain as kc;
+        if !graffito_platform::test_hooks_enabled() {
+            return false;
+        }
+        const VALUE: &str = "graffito-bridge-test-value";
+        let ok = kc::store_secret_protected(&account, VALUE, false).is_ok()
+            && matches!(kc::load_secret_protected(&account, ""), Ok(Some(v)) if v == VALUE);
+        let deleted = kc::delete_secret(&account).is_ok();
+        return ok && deleted;
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = account;
+        false
+    }
+}
+
+/// JNI entry for `com.byteapps.graffito.NativeBridge.nativeInit(Context)`:
+/// populates `ndk_context` (the keystore code's JavaVM + context source) and
+/// registers the host handles with graffito-platform. `context` must be the
+/// Application context; its `getFilesDir()` is the data directory, the same
+/// directory NativeActivity's `internal_data_path()` is in the Slint app.
+/// Re-callable.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_byteapps_graffito_NativeBridge_nativeInit(
+    mut env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    context: jni::objects::JObject,
+) {
+    use std::sync::Once;
+    static INIT: Once = Once::new();
+    INIT.call_once(|| {
+        let vm = env.get_java_vm().expect("java vm");
+        let global = env.new_global_ref(&context).expect("context global ref");
+        // ndk_context keeps the raw pointers for the process lifetime.
+        let ctx_ptr = global.as_obj().as_raw();
+        std::mem::forget(global);
+        unsafe {
+            ndk_context::initialize_android_context(vm.get_java_vm_pointer().cast(), ctx_ptr.cast());
+        }
+    });
+    let dir = (|| -> jni::errors::Result<String> {
+        let f = env.call_method(&context, "getFilesDir", "()Ljava/io/File;", &[])?.l()?;
+        let p = env
+            .call_method(&f, "getAbsolutePath", "()Ljava/lang/String;", &[])?
+            .l()?;
+        let js = jni::objects::JString::from(p);
+        let s: String = env.get_string(&js)?.into();
+        Ok(s)
+    })();
+    if let Ok(dir) = dir {
+        graffito_platform::android::set_host(graffito_platform::android::HostHandles {
+            // No Activity in the native app's Application context; the
+            // biometric/secure-window paths report unavailable until the
+            // native UI registers one.
+            activity: std::ptr::null_mut(),
+            data_dir: dir.into(),
+        });
+    }
+}

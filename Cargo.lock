@@ -3034,6 +3034,9 @@ name = "graffito-ffi"
 version = "0.1.0"
 dependencies = [
  "app-core",
+ "graffito-platform",
+ "jni 0.21.1",
+ "ndk-context",
  "notes-core",
  "uniffi",
  "zeroize",
