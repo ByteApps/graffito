@@ -30,3 +30,13 @@ maintainer to close.
   all pass except `core_rpc_conformance` and `electrum_conformance`, which
   need a live regtest node / Electrum server and fail the same way on main.
 - Not verified here: the macOS/iOS/Android app builds.
+
+## Risks
+- A patch release can still change behaviour. rustls and tokio are the
+  ones on the network path; the core test suites pass, and the CI added
+  in #57 builds the apps.
+- Six advisories stay open until the semver-major upgrades above. Each of
+  those needs its own review, because k256 and pgp sit on the signing and
+  key-import paths.
+- If #50 (Dependabot) merges first, this lockfile change conflicts and
+  needs a rebase; closing #50 is the maintainer's call.
