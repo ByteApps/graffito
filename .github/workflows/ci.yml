@@ -20,6 +20,9 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # app-core's dev-dependency bip85-core is pinned by an ssh:// git URL
+  # (.cargo/config.toml fetches with the git CLI). Runners have no ssh key,
+  # so each job rewrites it to https in its first step.
 
 jobs:
   core-tests:
@@ -28,6 +31,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - name: Fetch git dependencies over https
+        run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: notes-core and graffito-core
@@ -54,6 +59,8 @@ jobs:
       SLINT_EMIT_DEBUG_INFO: "1"
     steps:
       - uses: actions/checkout@v4
+      - name: Fetch git dependencies over https
+        run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build the Mac app
@@ -67,6 +74,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - name: Fetch git dependencies over https
+        run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios
@@ -80,6 +89,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - name: Fetch git dependencies over https
+        run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
@@ -88,6 +99,7 @@ jobs:
         with:
           tool: cargo-ndk
       - name: Build the Android library (arm64, API 26)
-        env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
-        run: cargo ndk --target arm64-v8a --platform 26 build --locked --lib
+        run: |
+          # The runner image ships the NDK; point cargo-ndk at the newest one.
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          cargo ndk --target arm64-v8a --platform 26 build --locked --lib
