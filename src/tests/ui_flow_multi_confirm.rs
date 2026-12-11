@@ -66,9 +66,15 @@ fn recipient_addrs() -> (String, String) {
 /// `pick_contact_core` call.
 fn pick_two_recipients(st: &mut State, app: &AppWindow, r1: &str, r2: &str) {
     app.global::<Ui>().set_pick_mode("compose".into());
+    st.sync_in(&app);
     st.on_pick_contact(app, r1.to_string().into());
+    st.sync_out(&app);
+    st.sync_in(&app);
     st.on_add_recipient_open(app);
+    st.sync_out(&app);
+    st.sync_in(&app);
     st.on_pick_contact(app, r2.to_string().into());
+    st.sync_out(&app);
 }
 
 #[test]
@@ -83,12 +89,16 @@ fn public_multi_recipient_confirm_shows_both_recipient_outputs_no_warnings() {
     // Private OFF (a PUBLIC multi note) — the Mac leg's exact toggle.
     app.global::<Compose>().set_compose_private(false);
     app.global::<Compose>().set_compose_text("multi-recipient e2e: hello to two friends".into());
+    st.sync_in(&app);
     st.refresh_compose(&app);
+    st.sync_out(&app);
     assert!(app.global::<Ui>().get_spend_enough(), "the staged 100,000-sat coin must cover 2 recipients + fee");
 
     // Sign -> the universal confirm screen (Stage A: build+sign, no store
     // mutation yet).
+    st.sync_in(&app);
     st.on_compose_send(&app);
+    st.sync_out(&app);
     assert_eq!(
         app.global::<Ui>().get_screen(),
         Screen::Confirm,
@@ -130,7 +140,9 @@ fn public_multi_recipient_confirm_shows_both_recipient_outputs_no_warnings() {
 
     // Cancel — Stage A leaves zero trace, same rule as every other confirm
     // leg (ui_flow_selfpq_passphrase.rs).
+    st.sync_in(&app);
     st.on_confirm_cancel(&app);
+    st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::Compose, "cancel returns to compose");
     assert!(st.store.as_ref().unwrap().notes.is_empty(), "a cancelled Sign must record nothing");
 }

@@ -27,7 +27,7 @@ use crate::*;
 ///   which is why this case is checked FIRST (among directed notes) and
 ///   short-circuits past the password branch even when `FLAG_PW` is also
 ///   set.
-pub(crate) fn refresh_note_unlock_ui(w: &AppWindow, n: &app_core::store::NoteRecord) {
+pub(crate) fn refresh_note_unlock_ui(w: &AppWindow, v: &mut graffito_shell::Views, n: &app_core::store::NoteRecord) {
     use app_core::notes_core::envelope::{FLAG_MLKEM, FLAG_PW};
 
     // Multi-recipient pq notes (plans/PLAN-graffito-multi-pq.md) populate
@@ -38,12 +38,12 @@ pub(crate) fn refresh_note_unlock_ui(w: &AppWindow, n: &app_core::store::NoteRec
     // captions apply verbatim (`pq_flags`/`received` drive all of that,
     // not the locked-body shape).
     let locked = n.locked.is_some() || n.locked_multi.is_some();
-    w.global::<Ui>().set_note_locked(locked);
+    v.ui.note_locked = locked;
     w.global::<Note>().set_note_unlock_busy(false);
-    w.global::<Ui>().set_note_unlock_show_button(false);
+    v.ui.note_unlock_show_button = false;
     if !locked {
         w.global::<Note>().set_note_unlock_needs_password(false);
-        w.global::<Ui>().set_note_unlock_caption("".into());
+        v.ui.note_unlock_caption = "".into();
         w.global::<Note>().set_note_unlock_passphrase("".into());
         return;
     }
@@ -53,8 +53,7 @@ pub(crate) fn refresh_note_unlock_ui(w: &AppWindow, n: &app_core::store::NoteRec
         let needs_password = n.pq_flags & FLAG_PW != 0;
         let needs_mlkem = n.pq_flags & FLAG_MLKEM != 0;
         w.global::<Note>().set_note_unlock_needs_password(needs_password);
-        w.global::<Ui>().set_note_unlock_caption(
-            if needs_mlkem && needs_password {
+        v.ui.note_unlock_caption = if needs_mlkem && needs_password {
                 "Also needs your quantum key to reopen — you'll be asked if it isn't \
                  loaded. Losing either the password or the key loses this note forever."
                     .to_string()
@@ -65,24 +64,21 @@ pub(crate) fn refresh_note_unlock_ui(w: &AppWindow, n: &app_core::store::NoteRec
             } else {
                 String::new()
             }
-            .into(),
-        );
-        w.global::<Ui>().set_note_unlock_show_button(true);
+            .into();
+        v.ui.note_unlock_show_button = true;
         w.global::<Note>().set_note_unlock_passphrase("".into());
         return;
     }
     let sender_kem_locked = !n.received && (n.pq_flags & FLAG_MLKEM != 0);
     if sender_kem_locked {
         w.global::<Note>().set_note_unlock_needs_password(false);
-        w.global::<Ui>().set_note_unlock_caption("Can't re-read this note — it's sealed to the recipient's key.".into());
+        v.ui.note_unlock_caption = "Can't re-read this note — it's sealed to the recipient's key.".into();
     } else if n.pq_flags & FLAG_PW != 0 {
         w.global::<Note>().set_note_unlock_needs_password(true);
-        w.global::<Ui>().set_note_unlock_caption("".into());
+        v.ui.note_unlock_caption = "".into();
     } else {
         w.global::<Note>().set_note_unlock_needs_password(false);
-        w.global::<Ui>().set_note_unlock_caption(
-            "Sealed to a quantum key this device doesn't hold.".into(),
-        );
+        v.ui.note_unlock_caption = "Sealed to a quantum key this device doesn't hold.".into();
     }
     w.global::<Note>().set_note_unlock_passphrase("".into());
 }
@@ -157,7 +153,7 @@ pub(crate) fn on_unlock_note(&mut self, w: &AppWindow) {
         self.ensure_pq_imported_loaded();
         let note_id = self.view.ui.note_view_id.to_string();
         let Some(identity) = self.ident.as_ref().and_then(|i| i.full()) else {
-            w.global::<Ui>().set_status("no identity".into());
+            self.view.ui.status = "no identity".into();
             return;
         };
         let identity = identity.clone_fields();
@@ -203,15 +199,15 @@ pub(crate) fn on_unlock_note(&mut self, w: &AppWindow) {
                         let detail = format_note_detail(n, watch, Some(text.as_str()));
                         w.global::<Note>().set_note_detail(detail.into());
                     }
-                    w.global::<Ui>().set_note_locked(false);
+                    self.view.ui.note_locked = false;
                     w.global::<Note>().set_note_unlock_needs_password(false);
-                    w.global::<Ui>().set_note_unlock_show_button(false);
-                    w.global::<Ui>().set_note_unlock_caption("".into());
+                    self.view.ui.note_unlock_show_button = false;
+                    self.view.ui.note_unlock_caption = "".into();
                     w.global::<Note>().set_note_unlock_passphrase("".into());
                 }
                 Err(e) => {
                     println!("cb: unlock-note err={e}");
-                    w.global::<Ui>().set_status(format!("couldn't unlock: {e}").into());
+                    self.view.ui.status = format!("couldn't unlock: {e}").into();
                 }
             }
             return;
@@ -236,7 +232,7 @@ pub(crate) fn on_unlock_note(&mut self, w: &AppWindow) {
             }
             Err(e) => {
                 println!("cb: unlock-note err={e}");
-                w.global::<Ui>().set_status(format!("couldn't unlock: {e}").into());
+                self.view.ui.status = format!("couldn't unlock: {e}").into();
             }
         }
     }

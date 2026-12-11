@@ -207,7 +207,7 @@ pub(crate) fn on_save_rename(&mut self, w: &AppWindow, name: SharedString) {
         self.name_contact(&addr, name.trim(), synced);
         self.save_contacts();
         println!("cb: save-contact addr={addr} name-len={}", name.trim().len());
-        w.global::<Ui>().set_status("".into());
+        self.view.ui.status = "".into();
         self.view.ui.rename_address = "".into();
         self.view.modals.rename_input = "".into();
         self.view.modals.rename_synced = false;
@@ -230,7 +230,7 @@ pub(crate) fn on_remove_contact(&mut self, w: &AppWindow, addr: SharedString) {
         self.remove_contact(addr.as_str());
         self.save_contacts();
         println!("cb: remove-contact addr={addr}");
-        w.global::<Ui>().set_status("".into());
+        self.view.ui.status = "".into();
         self.view.ui.confirm_remove_address = "".into();
         if self.view.ui.rename_address == addr.as_str() {
             self.view.ui.rename_address = "".into();
@@ -280,7 +280,7 @@ pub(crate) fn on_reset_identity(&mut self, w: &AppWindow) {
         self.picking_extra = false;
         self.view.ui.picking_extra = false;
         self.icloud_backup = false;
-        w.global::<Ui>().set_icloud_backup(false);
+        self.view.ui.icloud_backup = false;
         // The key is gone, so there is nothing to restore and nothing to
         // auto-unlock — leaving either set would show a "Restore saved key"
         // door pointing at an item we just deleted.
@@ -290,9 +290,9 @@ pub(crate) fn on_reset_identity(&mut self, w: &AppWindow) {
         self.save_config();
         self.view.ui.show_reset_confirm = false;
         self.clear_reveal(w);
-        w.global::<Ui>().set_status("".into());
+        self.view.ui.status = "".into();
         w.global::<ImportKey>().set_import_text("".into());
-        w.global::<Ui>().set_screen(Screen::Onboarding);
+        self.view.ui.screen = Route::Onboarding;
     }
 
 pub(crate) fn on_oversize_bump(&mut self, w: &AppWindow) {
@@ -317,7 +317,7 @@ pub(crate) fn on_pq_copy_private(&mut self, w: &AppWindow) {
         let ok = platform::set_clipboard_secret(&armor);
         println!("cb: pq-key-export private len={}", armor.len());
         self.view.ui.pq_show_backup_confirm = false;
-        show_toast(w, if ok { "Copied" } else { "Copy failed" });
+        show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });
     }
 
 pub(crate) fn on_pq_save_private(&mut self, w: &AppWindow) {
@@ -332,9 +332,9 @@ pub(crate) fn on_pq_save_private(&mut self, w: &AppWindow) {
             match std::fs::write(&path, armor.as_bytes()) {
                 Ok(()) => {
                     println!("cb: pq-key-export private len={}", armor.len());
-                    w.global::<Ui>().set_status("saved private key".into());
+                    self.view.ui.status = "saved private key".into();
                 }
-                Err(e) => w.global::<Ui>().set_status(format!("save failed: {e}").into()),
+                Err(e) => self.view.ui.status = format!("save failed: {e}").into(),
             }
         }
     }
@@ -359,7 +359,7 @@ pub(crate) fn on_pq_imported_copy_private(&mut self, w: &AppWindow) {
         }
         let ok = platform::set_clipboard_secret(&armor);
         println!("cb: pq-key-export private len={}", armor.len());
-        show_toast(w, if ok { "Copied" } else { "Copy failed" });
+        show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });
     }
 
 pub(crate) fn on_nb_rename_save(&mut self, w: &AppWindow, name: SharedString) {

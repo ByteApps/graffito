@@ -9,7 +9,7 @@ impl State {
 /// for indexes already in the index file and — when a node is configured —
 /// a used/new pill with the address's current balance, so recovering an
 /// already-used address is a visible, deliberate choice.
-pub(crate) fn show_notebook_picker(&self, w: &AppWindow, page: u32, mode: &str) {
+pub(crate) fn show_notebook_picker(&mut self, w: &AppWindow, page: u32, mode: &str) {
     let st = self;
     if st.material.is_none() {
         return;
@@ -32,7 +32,7 @@ pub(crate) fn show_notebook_picker(&self, w: &AppWindow, page: u32, mode: &str) 
     w.global::<AccountPicker>().set_account_page(page as i32);
     w.global::<AccountPicker>().set_accounts(VecModel::from_slice(&rows));
     w.global::<AccountPicker>().set_account_pick_mode(mode.into());
-    w.global::<Ui>().set_screen(Screen::AccountPicker);
+    st.view.ui.screen = Route::AccountPicker;
 
     // Probe used/new on a worker thread; results fill the pills in via the
     // shared apply-pending trampoline (offline / no rows → plain rows).
@@ -186,7 +186,7 @@ pub(crate) fn on_settings_open(&mut self, w: &AppWindow) {
 /// the round trip re-runs the estimate via `Compose.compose-defaults-return`),
 /// Notebooks/Home for the normal one, exactly as before.
 pub(crate) fn open_settings_screen(&mut self, w: &AppWindow, subset_compose: bool) {
-        w.global::<Ui>().set_return_screen(if w.global::<Ui>().get_screen() == Screen::Notebooks { Screen::Notebooks } else { Screen::Home });
+        self.view.ui.return_screen = shell_sync::route_from_screen(if self.view.ui.screen == Route::Notebooks { Screen::Notebooks } else { Screen::Home });
         w.global::<Settings>().set_settings_compose_only(subset_compose);
         if subset_compose {
             println!("cb: settings-open subset=compose");
@@ -194,7 +194,7 @@ pub(crate) fn open_settings_screen(&mut self, w: &AppWindow, subset_compose: boo
             println!("cb: settings-open");
         }
         self.clear_reveal(w);
-        w.global::<Ui>().set_status("".into());
+        self.view.ui.status = "".into();
         w.global::<Settings>().set_chunk_custom(false);
         self.load_backend_settings(w);
         self.refresh_node_health(w);
@@ -213,7 +213,7 @@ pub(crate) fn open_settings_screen(&mut self, w: &AppWindow, subset_compose: boo
         // Fresh entry from the list starts at the top; returning from a Settings
         // sub-screen (via nav-back, which doesn't call this) keeps its position.
         w.global::<Settings>().set_settings_scroll_y(0.0);
-        w.global::<Ui>().set_screen(Screen::Settings);
+        self.view.ui.screen = Route::Settings;
     }
 
 pub(crate) fn on_open_notebook(&mut self, w: &AppWindow, index: i32) {
@@ -225,11 +225,11 @@ pub(crate) fn on_open_notebook(&mut self, w: &AppWindow, index: i32) {
         match self.activate(&material, false) {
             Ok(()) => {
                 self.update_home(w);
-                w.global::<Ui>().set_screen(Screen::Home); // paint first — the scan runs in the background
+                self.view.ui.screen = Route::Home; // paint first — the scan runs in the background
                 self.refresh_async(w);
                 self.spending_refresh_async(w); // CHANGE 5: was missing — Sal's finding
             }
-            Err(e) => w.global::<Ui>().set_status(e.to_string().into()),
+            Err(e) => self.view.ui.status = e.to_string().into(),
         }
     }
 
@@ -273,13 +273,11 @@ pub(crate) fn on_nb_archive(&mut self, w: &AppWindow, index: i32, archived: bool
             // shows its empty state); Restore brings any of them back.
             let balance = self.notebook_store(index).map(|st2| st2.balance()).unwrap_or(0);
             if balance > 0 {
-                w.global::<Ui>().set_status(
-                    format!(
+                self.view.ui.status = format!(
                         "this notebook holds {} sats — consolidate the wallet first (Coins)",
                         commas(balance)
                     )
-                    .into(),
-                );
+                    .into();
                 return;
             }
         }
@@ -289,7 +287,7 @@ pub(crate) fn on_nb_archive(&mut self, w: &AppWindow, index: i32, archived: bool
             self.save_notebooks();
             println!("cb: archive-notebook index={index} archived={archived}");
         }
-        w.global::<Ui>().set_status("".into());
+        self.view.ui.status = "".into();
         self.update_notebook_list(w);
     }
 }

@@ -12,7 +12,7 @@ pub(crate) fn watch_bump_open(&mut self, w: &AppWindow, ref_id: String, is_note:
     // lazily (re)fetch first (network-efficiency, 2026-07-23).
     st.refresh_fees_price(w);
     let Some(base) = st.base_url() else {
-        w.global::<Ui>().set_status("no Bitcoin node — set one in Settings".into());
+        st.view.ui.status = "no Bitcoin node — set one in Settings".into();
         return;
     };
     let txid = {
@@ -28,7 +28,7 @@ pub(crate) fn watch_bump_open(&mut self, w: &AppWindow, ref_id: String, is_note:
         }
     };
     let Some(txid) = txid else {
-        w.global::<Ui>().set_status("transaction not found".into());
+        st.view.ui.status = "transaction not found".into();
         return;
     };
     // Unit 6 defense-in-depth (mirrors keyed CHANGE 2's `mixed_inputs`
@@ -43,10 +43,8 @@ pub(crate) fn watch_bump_open(&mut self, w: &AppWindow, ref_id: String, is_note:
             .map(|s| s.txs.iter().any(|t| t.txids.contains(&ref_id) && t.mixed_inputs))
             .unwrap_or(false)
     {
-        w.global::<Ui>().set_status(
-            "this sweep included a change-chain coin — it can't be sped up (rebroadcast still works)"
-                .into(),
-        );
+        st.view.ui.status = "this sweep included a change-chain coin — it can't be sped up (rebroadcast still works)"
+                .into();
         return;
     }
     // Multi-notebook records: stamp each input's owning receive index by
@@ -58,14 +56,14 @@ pub(crate) fn watch_bump_open(&mut self, w: &AppWindow, ref_id: String, is_note:
     let client = match open_client(&base, st.network, creds) {
         Ok(c) => c,
         Err(e) => {
-            w.global::<Ui>().set_status(format!("{e}").into());
+            st.view.ui.status = format!("{e}").into();
             return;
         }
     };
     match client.fetch_tx_io(&txid, |a| index_by_addr.get(a).copied()) {
         Ok((coins, outputs, confirmed)) => {
             if confirmed {
-                w.global::<Ui>().set_status("already confirmed — nothing to speed up".into());
+                st.view.ui.status = "already confirmed — nothing to speed up".into();
                 return;
             }
             let in_v: u64 = coins.iter().map(|c| c.value).sum();
@@ -88,7 +86,7 @@ pub(crate) fn watch_bump_open(&mut self, w: &AppWindow, ref_id: String, is_note:
             st.watch_bump = Some(WatchBump { ref_id, is_note, txid, coins, outputs, old_fee, vsize });
             st.view.ui.show_bump_dialog = true;
         }
-        Err(e) => w.global::<Ui>().set_status(format!("can't fetch the pending tx: {}", friendly_net_err(&e.to_string())).into()),
+        Err(e) => st.view.ui.status = format!("can't fetch the pending tx: {}", friendly_net_err(&e.to_string())).into(),
     }
 }
 
@@ -308,11 +306,11 @@ pub(crate) fn on_act_bump_open(&mut self, w: &AppWindow, ref_id: SharedString, i
         // mixed record (`ActivityItem.bumpable`), but refuse here too
         // rather than trust the tap origin.
         if !is_note && store.txs.iter().any(|t| t.txids.iter().any(|x| x == ref_id.as_str()) && t.mixed_inputs) {
-            w.global::<Ui>().set_status("this sweep mixed notebook + spending coins — it can't be sped up (rebroadcast still works)".into());
+            self.view.ui.status = "this sweep mixed notebook + spending coins — it can't be sped up (rebroadcast still works)".into();
             return;
         }
         let Some((old_rate, fee, vsize)) = tx_rate(store, ref_id.as_str(), is_note) else {
-            w.global::<Ui>().set_status("can't determine current fee rate".into());
+            self.view.ui.status = "can't determine current fee rate".into();
             return;
         };
         // BIP-125: the replacement must add at least 1 sat/vB (incremental

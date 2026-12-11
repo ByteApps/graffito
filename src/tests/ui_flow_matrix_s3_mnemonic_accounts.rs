@@ -38,7 +38,9 @@ fn mnemonic_import_lands_on_notebook_list_no_picker_first_notebook_auto_created(
     // dedicated gate test for why the gate's OUTCOME can't be
     // distinguished from "no node configured" without inspecting source —
     // and why that's the honest thing to do here rather than faking it).
+    st.sync_in(&app);
     st.on_import_confirm(&app, MNEMONIC.into());
+    st.sync_out(&app);
 
     assert_eq!(
         app.global::<Ui>().get_screen(),
@@ -156,16 +158,22 @@ fn account_switch_to_fresh_account_auto_creates_its_first_notebook() {
     let _ = std::fs::create_dir_all(&dir);
     st.data_dir = dir;
     let app = AppWindow::new().expect("AppWindow");
+    st.sync_in(&app);
     st.on_import_confirm(&app, MNEMONIC.into());
+    st.sync_out(&app);
     assert_eq!(st.account, 0);
 
     // Settings → "Change account…" opens the switch-mode picker.
+    st.sync_in(&app);
     st.on_open_account_picker(&app);
+    st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::AccountPicker);
     assert_eq!(app.global::<AccountPicker>().get_account_pick_mode().as_str(), "switch");
 
     // Pick account 6 (the row S3's own picker page-2 tap lands on).
+    st.sync_in(&app);
     st.on_pick_account(&app, 6);
+    st.sync_out(&app);
 
     assert_eq!(st.account, 6);
     assert_eq!(st.nb_index, 0);

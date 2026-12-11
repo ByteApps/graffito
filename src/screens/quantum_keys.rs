@@ -243,7 +243,7 @@ pub(crate) fn on_pq_copy_public(&mut self, w: &AppWindow) {
         let armor = app_core::pqkeys::export_public_armor(&kp);
         let ok = platform::set_clipboard_text(&armor);
         println!("cb: pq-key-export public len={}", armor.len());
-        show_toast(w, if ok { "Copied" } else { "Copy failed" });
+        show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });
     }
 
 pub(crate) fn on_pq_save_public(&mut self, w: &AppWindow) {
@@ -257,9 +257,9 @@ pub(crate) fn on_pq_save_public(&mut self, w: &AppWindow) {
             match std::fs::write(&path, armor.as_bytes()) {
                 Ok(()) => {
                     println!("cb: pq-key-export public len={}", armor.len());
-                    w.global::<Ui>().set_status("saved public key".into());
+                    self.view.ui.status = "saved public key".into();
                 }
-                Err(e) => w.global::<Ui>().set_status(format!("save failed: {e}").into()),
+                Err(e) => self.view.ui.status = format!("save failed: {e}").into(),
             }
         }
     }
@@ -312,6 +312,6 @@ pub(crate) fn on_pq_imported_copy_public(&mut self, w: &AppWindow) {
         let armor = app_core::notes_core::pq::export_public(kp.alg(), kp.ek());
         let ok = platform::set_clipboard_text(&armor);
         println!("cb: pq-key-export public len={}", armor.len());
-        show_toast(w, if ok { "Copied" } else { "Copy failed" });
+        show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });
     }
 }

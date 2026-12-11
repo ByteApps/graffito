@@ -26,7 +26,7 @@ pub(crate) fn clear_reveal(&mut self, w: &AppWindow) {
     w.global::<PrivateKeys>().set_reveal_has_xprv(false);
     w.global::<PrivateKeys>().set_reveal_has_hex(false);
     w.global::<PrivateKeys>().set_reveal_has_wif(false);
-    w.global::<Ui>().set_reveal_private_format("".into());
+    s.view.ui.reveal_private_format = "".into();
     w.global::<PrivateKeys>().set_reveal_private_value("".into());
     w.global::<PrivateKeys>().set_reveal_private_qr(slint::Image::default());
     w.global::<PrivateKeys>().set_reveal_words_col1("".into());
@@ -83,7 +83,7 @@ pub(crate) fn on_private_select(&mut self, w: &AppWindow, fmt: SharedString) {
             w.global::<PrivateKeys>().set_reveal_show_seedqr(false);
             w.global::<PrivateKeys>().set_reveal_private_qr(qr::qr_image(&v).unwrap_or_default());
             w.global::<PrivateKeys>().set_reveal_private_value(v.into());
-            w.global::<Ui>().set_reveal_private_format(fmt.into());
+            self.view.ui.reveal_private_format = fmt.into();
             println!("cb: private-select fmt={fmt}");
             return;
         }
@@ -122,14 +122,14 @@ pub(crate) fn on_private_select(&mut self, w: &AppWindow, fmt: SharedString) {
             // hex/wif are handled above (picker-aware, returns early).
             _ => return,
         }
-        w.global::<Ui>().set_reveal_private_format(fmt.into());
+        self.view.ui.reveal_private_format = fmt.into();
         println!("cb: private-select fmt={fmt}");
     }
 
 pub(crate) fn on_private_pick_notebook(&mut self, w: &AppWindow, index: i32) {
         w.global::<PrivateKeys>().set_reveal_nb_index(index);
         println!("cb: private-pick-notebook index={index}");
-        let fmt = w.global::<Ui>().get_reveal_private_format().to_string();
+        let fmt = self.view.ui.reveal_private_format.to_string();
         if fmt != "hex" && fmt != "wif" {
             return;
         }
@@ -141,7 +141,7 @@ pub(crate) fn on_private_pick_notebook(&mut self, w: &AppWindow, index: i32) {
 pub(crate) fn on_copy_secret(&mut self, w: &AppWindow, value: SharedString) {
         let ok = platform::set_clipboard_secret(value.as_str());
         println!("cb: copy-secret len={}", value.len());
-        show_toast(w, if ok { "Copied" } else { "Copy failed" });
+        show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });
     }
 }
 

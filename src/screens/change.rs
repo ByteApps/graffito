@@ -83,7 +83,7 @@ pub(crate) fn update_change_label(&mut self, w: &AppWindow) {
     } else if choice == "notebook" {
         "your notebook address".to_string()
     } else if choice == "custom" {
-        let addr = w.global::<Ui>().get_change_address().to_string();
+        let addr = st.view.ui.change_address.to_string();
         if addr.trim().is_empty() {
             "custom address".to_string()
         } else {
@@ -108,7 +108,7 @@ pub(crate) fn on_change_pick(&mut self, w: &AppWindow, choice: SharedString) {
         self.change_choice = choice.to_string();
         self.view.ui.change_choice = choice.clone().into();
         if choice.as_str() != "custom" {
-            w.global::<Ui>().set_change_address("".into());
+            self.view.ui.change_address = "".into();
             w.global::<Change>().set_change_error("".into());
         }
         // Change has no Settings default — `update_change_label` computes
@@ -121,7 +121,7 @@ pub(crate) fn on_change_pick(&mut self, w: &AppWindow, choice: SharedString) {
         self.set_compose_override(w, "change", choice.as_str(), is_default);
         self.refresh_compose(w);
         if choice.as_str() != "custom" {
-            w.global::<Ui>().set_screen(Screen::Compose);
+            self.view.ui.screen = Route::Compose;
         }
     }
 }

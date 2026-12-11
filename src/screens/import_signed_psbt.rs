@@ -30,7 +30,7 @@ pub(crate) fn load_signed_psbt(&mut self, w: &AppWindow, data: &[u8]) {
     };
     match psbt {
         Ok(p) => st.set_confirm_from_psbt(w, p),
-        Err(e) => w.global::<Ui>().set_status(format!("import: {e}").into()),
+        Err(e) => st.view.ui.status = format!("import: {e}").into(),
     }
 }
 }
@@ -40,7 +40,7 @@ pub(crate) fn on_psbt_import_file(&mut self, w: &AppWindow) {
         if let Some(path) = platform::pick_file(&[("PSBT", &["psbt", "txt"])]) {
             match std::fs::read(&path) {
                 Ok(bytes) => self.load_signed_psbt(w, &bytes),
-                Err(e) => w.global::<Ui>().set_status(format!("read failed: {e}").into()),
+                Err(e) => self.view.ui.status = format!("read failed: {e}").into(),
             }
         }
     }

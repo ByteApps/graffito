@@ -218,7 +218,9 @@ fn thousand_tx_history_streams_then_scales_incrementally() {
     st.discovery_pending = false;
 
     let app = AppWindow::new().expect("AppWindow");
+    st.sync_in(&app);
     st.update_home(&app);
+    st.sync_out(&app);
 
     // ---- (a) first partial paints before the walk finishes -------------
     // A hard breakpoint (not a sleep) after request #4 (stats, tip, utxo,
@@ -228,7 +230,9 @@ fn thousand_tx_history_streams_then_scales_incrementally() {
     // delay was tried first and still let the walk race ~17 requests
     // ahead under a loaded test run — see `pause_after`'s doc comment).
     server.pause_after(4);
+    st.sync_in(&app);
     st.refresh_async(&app);
+    st.sync_out(&app);
     let landed = drain_until(&app, &mut st, |_app, _st| app.global::<Ui>().get_notes().row_count() > 0);
     assert!(landed, "the first partial page must land within the poll budget");
     assert_eq!(
@@ -288,7 +292,9 @@ fn thousand_tx_history_streams_then_scales_incrementally() {
     );
 
     // ---- (c) nothing changed — the fingerprint short-circuits -----------
+    st.sync_in(&app);
     st.refresh_async(&app);
+    st.sync_out(&app);
     drain_settle(&app, &mut st);
     assert_eq!(server.drain_requests(), vec![format!("/address/{address}")], "unchanged: only the stats precheck");
     assert!(!st.scan_gate.busy());
@@ -307,7 +313,9 @@ fn thousand_tx_history_streams_then_scales_incrementally() {
     // step accidentally re-tests (b) instead of the incremental path.
     add_tx(&scenario, &address, Some(10_001), "confirmed");
     scenario.lock().expect("scenario mutex").tip_height = 10_001;
+    st.sync_in(&app);
     st.refresh_async(&app);
+    st.sync_out(&app);
     drain_settle(&app, &mut st);
     assert_eq!(
         server.drain_requests(),
@@ -321,7 +329,9 @@ fn thousand_tx_history_streams_then_scales_incrementally() {
 
     // ---- (e) a MEMPOOL tx, then confirming it — must_see stays cheap ----
     let pending_txid = add_tx(&scenario, &address, None, "mempool");
+    st.sync_in(&app);
     st.refresh_async(&app);
+    st.sync_out(&app);
     drain_settle(&app, &mut st);
     assert_eq!(
         server.drain_requests(),
@@ -341,7 +351,9 @@ fn thousand_tx_history_streams_then_scales_incrementally() {
         tx.confirmed_height = Some(10_002);
         sc.tip_height = 10_002;
     }
+    st.sync_in(&app);
     st.refresh_async(&app);
+    st.sync_out(&app);
     drain_settle(&app, &mut st);
     assert_eq!(
         server.drain_requests(),
@@ -396,15 +408,21 @@ fn pending_record_blocks_the_fingerprint_short_circuit() {
     st.discovery_pending = false; // see the other test's comment on this field
 
     let app = AppWindow::new().expect("AppWindow");
+    st.sync_in(&app);
     st.update_home(&app);
+    st.sync_out(&app);
 
     // Establish a stamped fingerprint with nothing pending: the SECOND
     // refresh (first is never short-circuited — `prev_stats` starts None)
     // must be the classic 1-path short circuit.
+    st.sync_in(&app);
     st.refresh_async(&app);
+    st.sync_out(&app);
     drain_settle(&app, &mut st);
     server.drain_requests();
+    st.sync_in(&app);
     st.refresh_async(&app);
+    st.sync_out(&app);
     drain_settle(&app, &mut st);
     assert_eq!(
         server.drain_requests(),
@@ -443,7 +461,9 @@ fn pending_record_blocks_the_fingerprint_short_circuit() {
         locked_multi: None,
     });
 
+    st.sync_in(&app);
     st.refresh_async(&app);
+    st.sync_out(&app);
     drain_settle(&app, &mut st);
     let paths = server.drain_requests();
     assert!(

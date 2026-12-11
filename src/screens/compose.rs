@@ -317,6 +317,7 @@ pub(crate) enum PayfromShape {
 /// is empty (error/status messaging goes through [`set_cost_status`]).
 pub(crate) fn set_cost_card(
     w: &AppWindow,
+    v: &mut graffito_shell::Views,
     size: String,
     fee: String,
     gift: String,
@@ -330,12 +331,12 @@ pub(crate) fn set_cost_card(
     w.global::<Compose>().set_cost_dust(dust.into());
     match fold_total {
         Some((folded, total)) => {
-            w.global::<Ui>().set_cost_fold(format!("+{} sats", commas(folded)).into());
-            w.global::<Ui>().set_cost_total(format!("~{} sats", commas(total)).into());
+            v.ui.cost_fold = format!("+{} sats", commas(folded)).into();
+            v.ui.cost_total = format!("~{} sats", commas(total)).into();
         }
         None => {
-            w.global::<Ui>().set_cost_fold("".into());
-            w.global::<Ui>().set_cost_total("".into());
+            v.ui.cost_fold = "".into();
+            v.ui.cost_total = "".into();
         }
     }
 }
@@ -344,13 +345,13 @@ pub(crate) fn set_cost_card(
 /// "~N sats fee minimum", "funded from the external wallet"): plain
 /// accent `cost_line` text, structured card hidden — these render exactly
 /// as they did before the card existed.
-pub(crate) fn set_cost_status(w: &AppWindow, text: String) {
+pub(crate) fn set_cost_status(w: &AppWindow, v: &mut graffito_shell::Views, text: String) {
     w.global::<Compose>().set_cost_size("".into());
     w.global::<Compose>().set_cost_fee("".into());
     w.global::<Compose>().set_cost_gift("".into());
     w.global::<Compose>().set_cost_dust("".into());
-    w.global::<Ui>().set_cost_fold("".into());
-    w.global::<Ui>().set_cost_total("".into());
+    v.ui.cost_fold = "".into();
+    v.ui.cost_total = "".into();
     w.global::<Compose>().set_cost_line(text.into());
 }
 
@@ -369,8 +370,8 @@ pub(crate) fn set_cost_status(w: &AppWindow, text: String) {
 /// expensive to use this app"). Appends to the warn banner AFTER
 /// show_confirm populated it; only when the confirm screen actually
 /// navigated.
-pub(crate) fn note_subdust_fold_warn(w: &AppWindow, change: u64, fee: u64, vsize: u64, rate: f64) {
-    if change != 0 || w.global::<Ui>().get_screen() != Screen::Confirm {
+pub(crate) fn note_subdust_fold_warn(w: &AppWindow, v: &mut graffito_shell::Views, change: u64, fee: u64, vsize: u64, rate: f64) {
+    if change != 0 || v.ui.screen != Route::Confirm {
         return;
     }
     let nominal = (vsize as f64 * rate).ceil() as u64;
@@ -385,8 +386,8 @@ pub(crate) fn note_subdust_fold_warn(w: &AppWindow, change: u64, fee: u64, vsize
         commas(folded),
         DUST_SATS
     );
-    let existing = w.global::<Ui>().get_confirm_warn().to_string();
-    w.global::<Ui>().set_confirm_warn(if existing.is_empty() { msg.into() } else { format!("{existing}; {msg}").into() });
+    let existing = v.ui.confirm_warn.to_string();
+    v.ui.confirm_warn = if existing.is_empty() { msg } else { format!("{existing}; {msg}") };
 }
 
 /// Debug-only per-refresh timing (Android input-watchdog investigation,
@@ -465,7 +466,7 @@ pub(crate) fn add_recipient_chip(&mut self, w: &AppWindow, addr: &str) {
     let st = self;
     let mut a = normalize_addr(addr);
     if a == "self" || a.is_empty() {
-        w.global::<Ui>().set_status("pick an address".into());
+        st.view.ui.status = "pick an address".into();
         return;
     }
     let parsed = match Recipient::parse(st.network, &a) {
@@ -479,7 +480,7 @@ pub(crate) fn add_recipient_chip(&mut self, w: &AppWindow, addr: &str) {
                 }
                 Err(_) => {
                     println!("cb: add-chip err=bad-address");
-                    w.global::<Ui>().set_status(format!("not a valid {} address", st.network.as_str()).into());
+                    st.view.ui.status = format!("not a valid {} address", st.network.as_str()).into();
                     return;
                 }
             }
@@ -491,7 +492,7 @@ pub(crate) fn add_recipient_chip(&mut self, w: &AppWindow, addr: &str) {
     // chip, since private+non-taproot is knowable immediately.
     if w.global::<Compose>().get_compose_private() && parsed.p2tr_x.is_none() {
         println!("cb: add-chip err=not-taproot");
-        w.global::<Ui>().set_status("private directed notes need a taproot (bc1p…) recipient".into());
+        st.view.ui.status = "private directed notes need a taproot (bc1p…) recipient".into();
         return;
     }
     let already = st.to_address.as_deref() == Some(a.as_str()) || st.to_addresses_extra.iter().any(|x| x == &a);
@@ -499,15 +500,15 @@ pub(crate) fn add_recipient_chip(&mut self, w: &AppWindow, addr: &str) {
     st.view.ui.picking_extra = false;
     if already {
         println!("cb: add-chip dup");
-        w.global::<Ui>().set_status("already added".into());
-        w.global::<Ui>().set_screen(Screen::Compose);
+        st.view.ui.status = "already added".into();
+        st.view.ui.screen = Route::Compose;
         return;
     }
     let total = 1 + st.to_addresses_extra.len();
     if total >= 255 {
         println!("cb: add-chip err=limit");
-        w.global::<Ui>().set_status("recipient limit reached (255)".into());
-        w.global::<Ui>().set_screen(Screen::Compose);
+        st.view.ui.status = "recipient limit reached (255)".into();
+        st.view.ui.screen = Route::Compose;
         return;
     }
     st.touch_contact(&a);
@@ -517,7 +518,7 @@ pub(crate) fn add_recipient_chip(&mut self, w: &AppWindow, addr: &str) {
     println!("cb: add-chip to={a} n={}", st.to_addresses_extra.len());
     println!("cb: add-chip n={}", st.to_addresses_extra.len() + 1);
     st.refresh_to_chips(w);
-    w.global::<Ui>().set_screen(Screen::Compose);
+    st.view.ui.screen = Route::Compose;
     st.refresh_compose(w);
 }
 
@@ -1111,7 +1112,7 @@ pub(crate) fn apply_pay_from(&mut self, w: &AppWindow, kind: &str) {
         "spending" => {
             st.view.ui.pay_from = "spending".into();
             w.global::<Compose>().set_pay_from_label("Spending wallet".into());
-            w.global::<Ui>().set_fund_external(false);
+            st.view.ui.fund_external = false;
             st.view.ui.spend_from_wallet = true;
             if !st.spending_scanned {
                 st.spending_refresh_async(w);
@@ -1120,7 +1121,7 @@ pub(crate) fn apply_pay_from(&mut self, w: &AppWindow, kind: &str) {
         _ => {
             st.view.ui.pay_from = "notebook".into();
             w.global::<Compose>().set_pay_from_label("Notebook".into());
-            w.global::<Ui>().set_fund_external(false);
+            st.view.ui.fund_external = false;
             st.view.ui.spend_from_wallet = false;
         }
     }
@@ -1252,7 +1253,7 @@ pub(crate) fn mixed_compose_args(&self, w: &AppWindow) -> Result<MixedComposeArg
     // default already reflected in `change-choice`.
     let choice = st.view.ui.change_choice.to_string();
     let change_override = if choice == "custom" {
-        let addr = normalize_addr(w.global::<Ui>().get_change_address().as_str());
+        let addr = normalize_addr(st.view.ui.change_address.as_str());
         if addr.is_empty() {
             None
         } else {
@@ -1405,20 +1406,20 @@ pub(crate) fn payfrom_scan_wallet_for_display(&mut self, w: &AppWindow, id: &str
     let src = match FundingSource::parse(&descriptor, net) {
         Ok(src) => src,
         Err(e) => {
-            w.global::<Ui>().set_status(format!("{e}").into());
+            st.view.ui.status = format!("{e}").into();
             return;
         }
     };
     let Some(base) = st.base_url() else {
-        w.global::<Ui>().set_status("no Bitcoin node — set one in Settings".into());
+        st.view.ui.status = "no Bitcoin node — set one in Settings".into();
         return;
     };
-    w.global::<Ui>().set_status("scanning funding wallet…".into());
+    st.view.ui.status = "scanning funding wallet…".into();
     let creds = st.core_rpc_creds_for(&base, net);
     let client = match open_client(&base, net, creds) {
         Ok(c) => c,
         Err(e) => {
-            w.global::<Ui>().set_status(format!("{e}").into());
+            st.view.ui.status = format!("{e}").into();
             return;
         }
     };
@@ -1431,10 +1432,10 @@ pub(crate) fn payfrom_scan_wallet_for_display(&mut self, w: &AppWindow, id: &str
             st.save_funding_wallets();
             let empty = scan.utxos.is_empty();
             st.payfrom_wallet_coins.insert(id.to_string(), scan.utxos);
-            w.global::<Ui>().set_status(if empty { "wallet has no spendable coins yet".to_string() } else { String::new() }.into());
+            st.view.ui.status = if empty { "wallet has no spendable coins yet".to_string() } else { String::new() }.into();
         }
         Err(e) => {
-            w.global::<Ui>().set_status(format!("{e}").into());
+            st.view.ui.status = format!("{e}").into();
         }
     }
 }
@@ -1458,7 +1459,7 @@ pub(crate) fn promote_wallet_active(&mut self, w: &AppWindow, id: &str) {
         let src = match FundingSource::parse(&descriptor, net) {
             Ok(src) => src,
             Err(e) => {
-                w.global::<Ui>().set_status(format!("{e}").into());
+                st.view.ui.status = format!("{e}").into();
                 return;
             }
         };
@@ -1469,7 +1470,7 @@ pub(crate) fn promote_wallet_active(&mut self, w: &AppWindow, id: &str) {
     }
     let label = st.funding_wallets[idx].label.clone();
     let balance = st.funding_wallets[idx].balance;
-    w.global::<Ui>().set_fund_external(true);
+    st.view.ui.fund_external = true;
     st.view.ui.spend_from_wallet = false;
     st.view.ui.pay_from = format!("wallet:{id}").into();
     w.global::<Compose>().set_pay_from_label(label.clone().into());
@@ -1565,7 +1566,7 @@ pub(crate) fn payfrom_state(&self, w: &AppWindow) -> PayfromState {
     // `gift` is already 0 for a self-note, so this is 0 there regardless
     // of the `.max(1)` below (empty `recipient_spk_lens`).
     let total_sent = gift * recipient_spk_lens.len().max(1) as u64;
-    let change_raw = w.global::<Ui>().get_change_address().to_string();
+    let change_raw = st.view.ui.change_address.to_string();
     let change_trim = change_raw.trim();
     let custom_change = if change_trim.is_empty() { None } else { Recipient::parse(net, change_trim).ok() };
     // An explicitly-typed change address that DOESN'T parse is invalid —
@@ -1856,7 +1857,7 @@ pub(crate) fn sync_and_finalize_payfrom(&mut self, w: &AppWindow) {
     if let Some(src) = desired {
         let flags_agree = st.view.ui.pay_from.as_str() == src
             && st.payfrom_active_source == src
-            && w.global::<Ui>().get_fund_external() == src.starts_with("wallet:")
+            && st.view.ui.fund_external == src.starts_with("wallet:")
             && st.view.ui.spend_from_wallet == (src == "spending");
         if !flags_agree && !st.payfrom_aligning {
             st.payfrom_aligning = true;
@@ -2131,7 +2132,7 @@ fn refresh_compose_inner(&mut self, w: &AppWindow) {
     }
     // External-funding mode: the coin panel shows the funding wallet's coins,
     // not the self-funded store coins. Handled on its own isolated path.
-    if w.global::<Ui>().get_fund_external() {
+    if st.view.ui.fund_external {
         st.funding_compose_ui(w, &text);
         st.sync_and_finalize_payfrom(w);
         return;
@@ -2168,7 +2169,7 @@ fn refresh_compose_inner(&mut self, w: &AppWindow) {
     // Change-address destination label + validation. A valid custom change
     // address also yields its scriptPubKey length so the fee/change preview
     // sizes the real change output (not the assumed taproot one).
-    let change_raw = w.global::<Ui>().get_change_address().to_string();
+    let change_raw = st.view.ui.change_address.to_string();
     let change_trim = change_raw.trim();
     let (change_dest, change_err, change_spk_len) = if change_trim.is_empty() {
         ("your address".to_string(), String::new(), None)
@@ -2238,7 +2239,7 @@ fn refresh_compose_inner(&mut self, w: &AppWindow) {
     }
     w.global::<Ui>().set_spend_coins(VecModel::from_slice(&coins));
     let plural = if sel_count == 1 { "" } else { "s" };
-    w.global::<Ui>().set_spend_title(format!("Spending {sel_count} coin{plural} · {sel_total} sats").into());
+    st.view.ui.spend_title = format!("Spending {sel_count} coin{plural} · {sel_total} sats").into();
 
     if text.is_empty() {
         // The rate box + cost line are always visible now (fee-tier
@@ -2253,8 +2254,8 @@ fn refresh_compose_inner(&mut self, w: &AppWindow) {
         let min_line = est_fee
             .map(|fee| format!("~{} sats fee minimum", commas(fee)))
             .unwrap_or_default();
-        set_cost_status(w, min_line);
-        w.global::<Ui>().set_change_amount(format!("Change to {change_dest}").into());
+        set_cost_status(w, &mut st.view, min_line);
+        st.view.ui.change_amount = format!("Change to {change_dest}").into();
         st.compose_oversize = false;
         st.sync_and_finalize_payfrom(w);
         return;
@@ -2302,13 +2303,14 @@ fn refresh_compose_inner(&mut self, w: &AppWindow) {
             let gift_line = gift_row(n_recipients, gift, sent);
             set_cost_card(
                 w,
+                &mut st.view,
                 format!("{chunks} chunk{} · ~{vsize} vB", if chunks == 1 { "" } else { "s" }),
                 format!("~{} sats{usd}", commas(fee)),
                 gift_line,
                 String::new(), // no dust-to-self on the self-funded notebook shape
                 fold.map(|(nominal, folded)| (folded, nominal + folded)),
             );
-            w.global::<Ui>().set_change_amount(format!("Change to {change_dest} · ~{change} sats").into());
+            st.view.ui.change_amount = format!("Change to {change_dest} · ~{change} sats").into();
         }
         // Over the per-tx broadcast ceiling: vsize > 100 kB (Ok arm) or the
         // body needs > 255 chunks (Err arm). Sign is gated off via
@@ -2317,11 +2319,12 @@ fn refresh_compose_inner(&mut self, w: &AppWindow) {
         Ok((chunks, vsize)) => {
             set_cost_status(
                 w,
+                &mut st.view,
                 format!("{chunks} chunk(s) · ~{vsize} vB — too large to broadcast"),
             );
         }
         Err(_) => {
-            set_cost_status(w, "Too large to broadcast (> 255 chunks)".to_string());
+            set_cost_status(w, &mut st.view, "Too large to broadcast (> 255 chunks)".to_string());
         }
     }
 
@@ -2365,7 +2368,7 @@ pub(crate) fn funding_compose_ui(&mut self, w: &AppWindow, text: &str) {
     let total: u64 = st.funding_coins.iter().map(|c| c.value).sum();
     let n = st.funding_coins.len();
     let ready = st.funding.is_some() && n > 0;
-    w.global::<Ui>().set_funding_ready(ready);
+    st.view.ui.funding_ready = ready;
 
     // Summary card = which wallet + how much (its first receive address is a
     // recognisable handle for a multi-address wallet).
@@ -2420,25 +2423,23 @@ pub(crate) fn funding_compose_ui(&mut self, w: &AppWindow, text: &str) {
         .map(|c| c.value)
         .sum();
     w.global::<Ui>().set_spend_coins(VecModel::from_slice(&coins));
-    w.global::<Ui>().set_spend_title(
-        format!("Funding {sel_count}/{n} coin{} · {} sats", if n == 1 { "" } else { "s" }, commas(sel_total)).into(),
-    );
-    set_cost_status(w, if text.is_empty() { String::new() } else { "funded from the external wallet".to_string() });
+    st.view.ui.spend_title = format!("Funding {sel_count}/{n} coin{} · {} sats", if n == 1 { "" } else { "s" }, commas(sel_total)).into();
+    set_cost_status(w, &mut st.view, if text.is_empty() { String::new() } else { "funded from the external wallet".to_string() });
     // `spend_enough`/`payfrom_required_line` are no longer set here — see
     // `payfrom_state`'s external-only branch (same readiness rule: a funding
     // wallet's real cost isn't knowable up front, so no numeric fee).
 
     // Change: blank = the funding wallet's own change; a valid custom address
     // overrides it. Same validation/label pattern as the self-funded path.
-    let change_trim = w.global::<Ui>().get_change_address().trim().to_string();
+    let change_trim = st.view.ui.change_address.trim().to_string();
     if change_trim.is_empty() {
-        w.global::<Ui>().set_change_amount("Change to funding wallet".into());
+        st.view.ui.change_amount = "Change to funding wallet".into();
         w.global::<Change>().set_change_error("".into());
     } else if Recipient::parse(net, &normalize_addr(&change_trim)).is_ok() {
-        w.global::<Ui>().set_change_amount(format!("Change to {}…", &change_trim[..14.min(change_trim.len())]).into());
+        st.view.ui.change_amount = format!("Change to {}…", &change_trim[..14.min(change_trim.len())]).into();
         w.global::<Change>().set_change_error("".into());
     } else {
-        w.global::<Ui>().set_change_amount("Change: ⚠ invalid".into());
+        st.view.ui.change_amount = "Change: ⚠ invalid".into();
         w.global::<Change>().set_change_error(format!("Not a valid {} address.", net.as_str()).into());
     }
 }
@@ -2488,18 +2489,16 @@ pub(crate) fn spending_compose_ui(&mut self, w: &AppWindow, text: &str) {
         .map(|c| c.value)
         .sum();
     w.global::<Ui>().set_spend_coins(VecModel::from_slice(&coins));
-    w.global::<Ui>().set_spend_title(
-        format!(
+    st.view.ui.spend_title = format!(
             "Spending wallet · {sel_count}/{n} coin{} · {} sats",
             if n == 1 { "" } else { "s" },
             commas(sel_total)
         )
-        .into(),
-    );
+        .into();
 
     // Change destination: blank = a fresh spending-wallet address; a valid
     // custom address overrides it — same pattern as the other two panels.
-    let change_trim = w.global::<Ui>().get_change_address().trim().to_string();
+    let change_trim = st.view.ui.change_address.trim().to_string();
     let change_override_spk = if change_trim.is_empty() {
         w.global::<Change>().set_change_error("".into());
         None
@@ -2510,7 +2509,7 @@ pub(crate) fn spending_compose_ui(&mut self, w: &AppWindow, text: &str) {
                 Some(r.spk)
             }
             Err(_) => {
-                w.global::<Ui>().set_change_amount("Change: ⚠ invalid".into());
+                st.view.ui.change_amount = "Change: ⚠ invalid".into();
                 w.global::<Change>().set_change_error(format!("Not a valid {} address.", net.as_str()).into());
                 return;
             }
@@ -2518,25 +2517,23 @@ pub(crate) fn spending_compose_ui(&mut self, w: &AppWindow, text: &str) {
     };
 
     if n == 0 {
-        set_cost_status(w, String::new());
-        w.global::<Ui>().set_change_amount("Spending wallet has no coins yet — fund its receive address in Settings.".into());
+        set_cost_status(w, &mut st.view, String::new());
+        st.view.ui.change_amount = "Spending wallet has no coins yet — fund its receive address in Settings.".into();
         return;
     }
     if sel_count == 0 {
-        set_cost_status(w, String::new());
-        w.global::<Ui>().set_change_amount("No coins selected — select at least one below.".into());
+        set_cost_status(w, &mut st.view, String::new());
+        st.view.ui.change_amount = "No coins selected — select at least one below.".into();
         return;
     }
     if text.is_empty() {
-        set_cost_status(w, String::new());
-        w.global::<Ui>().set_change_amount(
-            if change_override_spk.is_some() {
+        set_cost_status(w, &mut st.view, String::new());
+        st.view.ui.change_amount = if change_override_spk.is_some() {
                 format!("Change to {}…", &change_trim[..14.min(change_trim.len())])
             } else {
                 "Change to a fresh spending-wallet address".to_string()
             }
-            .into(),
-        );
+            .into();
         return;
     }
     let (Some(source), Some(store), Some(identity)) = (
@@ -2544,7 +2541,7 @@ pub(crate) fn spending_compose_ui(&mut self, w: &AppWindow, text: &str) {
         st.store.as_ref(),
         st.ident.as_ref().and_then(|i| i.full()).map(|i| i.clone_fields()),
     ) else {
-        set_cost_status(w, String::new());
+        set_cost_status(w, &mut st.view, String::new());
         return;
     };
     let recipient = st.to_address.as_deref().and_then(|a| Recipient::parse(net, a).ok());
@@ -2652,6 +2649,7 @@ pub(crate) fn spending_compose_ui(&mut self, w: &AppWindow, text: &str) {
             let usd = usd_suffix(st.usd, fee_shown);
             set_cost_card(
                 w,
+                &mut st.view,
                 String::new(), // funded shape: no chunk/vsize estimate on this path
                 format!("~{} sats{usd}", commas(fee_shown)),
                 gift_row(n_recipients, gift, built.sent_to_recipient),
@@ -2663,8 +2661,7 @@ pub(crate) fn spending_compose_ui(&mut self, w: &AppWindow, text: &str) {
                 // Total = the byte-true fee the tx pays (nominal + leftover).
                 fold.map(|(_, folded)| (folded, built.fee)),
             );
-            w.global::<Ui>().set_change_amount(
-                if has_custom_change {
+            st.view.ui.change_amount = if has_custom_change {
                     format!(
                         "Change to {}… · ~{} sats",
                         &change_trim[..14.min(change_trim.len())],
@@ -2673,12 +2670,11 @@ pub(crate) fn spending_compose_ui(&mut self, w: &AppWindow, text: &str) {
                 } else {
                     format!("Change to a fresh spending-wallet address · ~{} sats", commas(built.change))
                 }
-                .into(),
-            );
+                .into();
         }
         Err(e) => {
-            set_cost_status(w, String::new());
-            w.global::<Ui>().set_change_amount(format!("{e}").into());
+            set_cost_status(w, &mut st.view, String::new());
+            st.view.ui.change_amount = format!("{e}").into();
         }
     }
 }
@@ -2704,15 +2700,15 @@ pub(crate) fn mixed_compose_ui(&mut self, w: &AppWindow, text: &str) {
         Ok(a) => a,
         Err(_) => {
             // Same invalid-custom-change rendering the other branches use.
-            set_cost_status(w, String::new());
-            w.global::<Ui>().set_change_amount("Change: ⚠ invalid".into());
+            set_cost_status(w, &mut st.view, String::new());
+            st.view.ui.change_amount = "Change: ⚠ invalid".into();
             w.global::<Change>().set_change_error(format!("Not a valid {} address.", net.as_str()).into());
             return;
         }
     };
     w.global::<Change>().set_change_error("".into());
     let change_dest = if args.change_override.is_some() {
-        let t = w.global::<Ui>().get_change_address().trim().to_string();
+        let t = st.view.ui.change_address.trim().to_string();
         format!("{}…", &t[..14.min(t.len())])
     } else {
         match &args.change_default {
@@ -2722,12 +2718,12 @@ pub(crate) fn mixed_compose_ui(&mut self, w: &AppWindow, text: &str) {
         }
     };
     if text.is_empty() {
-        set_cost_status(w, String::new());
-        w.global::<Ui>().set_change_amount(format!("Change to {change_dest}").into());
+        set_cost_status(w, &mut st.view, String::new());
+        st.view.ui.change_amount = format!("Change to {change_dest}").into();
         return;
     }
     let Some(identity) = st.ident.as_ref().and_then(|i| i.full()).map(|i| i.clone_fields()) else {
-        set_cost_status(w, String::new());
+        set_cost_status(w, &mut st.view, String::new());
         return;
     };
     let recipient = st.to_address.as_deref().and_then(|a| Recipient::parse(net, a).ok());
@@ -2758,7 +2754,7 @@ pub(crate) fn mixed_compose_ui(&mut self, w: &AppWindow, text: &str) {
         .map(|(p, spk)| (p, spk.into_iter().collect::<Vec<Vec<u8>>>()))
     };
     let Ok((payloads, recipient_spks)) = sealed else {
-        set_cost_status(w, String::new());
+        set_cost_status(w, &mut st.view, String::new());
         return;
     };
     let recipient_spk_lens: Vec<usize> = recipient_spks.iter().map(|s| s.len()).collect();
@@ -2834,6 +2830,7 @@ pub(crate) fn mixed_compose_ui(&mut self, w: &AppWindow, text: &str) {
             let usd = usd_suffix(st.usd, fee_shown);
             set_cost_card(
                 w,
+                &mut st.view,
                 String::new(), // funded shape: no chunk/vsize estimate on this path
                 format!("~{} sats{usd}", commas(fee_shown)),
                 gift_row(n_recipients, gift, built.sent_to_recipient),
@@ -2841,11 +2838,11 @@ pub(crate) fn mixed_compose_ui(&mut self, w: &AppWindow, text: &str) {
                 if built.dust_to_self > 0 { format!("+{} sats", commas(built.dust_to_self)) } else { String::new() },
                 fold.map(|(_, folded)| (folded, built.fee)),
             );
-            w.global::<Ui>().set_change_amount(format!("Change to {change_dest} · ~{} sats", commas(built.change)).into());
+            st.view.ui.change_amount = format!("Change to {change_dest} · ~{} sats", commas(built.change)).into();
         }
         Err(e) => {
-            set_cost_status(w, String::new());
-            w.global::<Ui>().set_change_amount(format!("{e}").into());
+            set_cost_status(w, &mut st.view, String::new());
+            st.view.ui.change_amount = format!("{e}").into();
         }
     }
 }
@@ -3059,17 +3056,17 @@ pub(crate) fn on_add_recipient_open(&mut self, w: &AppWindow) {
         }
         let total = 1 + self.to_addresses_extra.len();
         if total >= 255 {
-            w.global::<Ui>().set_status("recipient limit reached (255)".into());
+            self.view.ui.status = "recipient limit reached (255)".into();
             return;
         }
         println!("cb: add-recipient-open");
         self.picking_extra = true;
         self.view.ui.picking_extra = true;
-        w.global::<Ui>().set_contact_input("".into());
-        w.global::<Ui>().set_status("".into());
+        self.view.ui.contact_input = "".into();
+        self.view.ui.status = "".into();
         self.view.ui.pick_mode = "compose".into();
         self.pull_icloud_contacts_on_open(w);
-        w.global::<Ui>().set_screen(Screen::Contacts);
+        self.view.ui.screen = Route::Contacts;
     }
 
 pub(crate) fn on_remove_chip(&mut self, w: &AppWindow, addr: SharedString) {
@@ -3090,7 +3087,7 @@ pub(crate) fn on_pq_generate_passphrase(&mut self, w: &AppWindow) {
                 self.refresh_compose(w);
             }
             Err(e) => {
-                w.global::<Ui>().set_status(format!("couldn't generate a passphrase: {e}").into());
+                self.view.ui.status = format!("couldn't generate a passphrase: {e}").into();
             }
         }
     }
@@ -3108,7 +3105,7 @@ pub(crate) fn on_pq_generate_passphrase(&mut self, w: &AppWindow) {
         }
         let ok = platform::set_clipboard_secret(&text);
         println!("cb: pq-passphrase copied");
-        show_toast(w, if ok { "Copied" } else { "Copy failed" });
+        show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });
     }
 
 pub(crate) fn on_pq_passphrase_changed(&mut self, _w: &AppWindow, text: SharedString) {
@@ -3167,7 +3164,7 @@ pub(crate) fn on_open_funding_screen(&mut self, w: &AppWindow) {
         // Screen 20 (pay-from) shows fee tiers via the compose cost line —
         // lazily (re)fetch (network-efficiency, 2026-07-23).
         self.refresh_fees_price(w);
-        w.global::<Ui>().set_status("".into());
+        self.view.ui.status = "".into();
         self.nb_expanded = !self.mixed_coins_for("notebook").is_empty();
         self.sp_expanded = !self.mixed_coins_for("spending").is_empty();
         w.global::<PayFrom>().set_nb_expanded(self.nb_expanded);
@@ -3188,11 +3185,11 @@ pub(crate) fn on_open_funding_screen(&mut self, w: &AppWindow) {
         self.update_funding_screen_ui(w);
         self.update_payfrom_panels(w);
         self.refresh_funding_list(w);
-        w.global::<Ui>().set_screen(Screen::PayFrom);
+        self.view.ui.screen = Route::PayFrom;
     }
 
 pub(crate) fn on_change_open(&mut self, w: &AppWindow) {
-        w.global::<Ui>().set_status("".into());
+        self.view.ui.status = "".into();
         self.refresh_funding_list(w);
         self.update_change_label(w);
         // Logged AFTER resolution so `default=<choice>` reflects the
@@ -3200,7 +3197,7 @@ pub(crate) fn on_change_open(&mut self, w: &AppWindow) {
         // session, else app-core's resolved default) — a screenshot-
         // independent way to assert change-default behavior in e2e.
         println!("cb: change-open default={}", self.view.ui.change_choice.clone());
-        w.global::<Ui>().set_screen(Screen::Change);
+        self.view.ui.screen = Route::Change;
     }
 
 pub(crate) fn on_fund_build(&mut self, w: &AppWindow) {
@@ -3208,11 +3205,11 @@ pub(crate) fn on_fund_build(&mut self, w: &AppWindow) {
         let private = w.global::<Compose>().get_compose_private();
         let rate: f64 = w.global::<Compose>().get_rate_text().trim().parse().unwrap_or(0.0);
         if text.is_empty() || rate <= 0.0 {
-            w.global::<Ui>().set_status("empty note or bad fee rate".into());
+            self.view.ui.status = "empty note or bad fee rate".into();
             return;
         }
         if self.funding.is_none() || self.funding_coins.is_empty() {
-            w.global::<Ui>().set_status("set a funding wallet first".into());
+            self.view.ui.status = "set a funding wallet first".into();
             return;
         }
         let net = self.network;
@@ -3221,7 +3218,7 @@ pub(crate) fn on_fund_build(&mut self, w: &AppWindow) {
             Some(a) => match Recipient::parse(net, a) {
                 Ok(r) => Some(r),
                 Err(e) => {
-                    w.global::<Ui>().set_status(format!("{e}").into());
+                    self.view.ui.status = format!("{e}").into();
                     return;
                 }
             },
@@ -3229,14 +3226,14 @@ pub(crate) fn on_fund_build(&mut self, w: &AppWindow) {
         };
         // Change destination: blank field = the funding wallet's own change
         // address; a valid custom address overrides it.
-        let change_raw = normalize_addr(w.global::<Ui>().get_change_address().as_str());
+        let change_raw = normalize_addr(self.view.ui.change_address.as_str());
         let change_override = if change_raw.is_empty() {
             None
         } else {
             match Recipient::parse(net, &change_raw) {
                 Ok(r) => Some(r.spk),
                 Err(_) => {
-                    w.global::<Ui>().set_status(format!("change address isn't a valid {} address", net.as_str()).into());
+                    self.view.ui.status = format!("change address isn't a valid {} address", net.as_str()).into();
                     return;
                 }
             }
@@ -3252,7 +3249,7 @@ pub(crate) fn on_fund_build(&mut self, w: &AppWindow) {
             // scan caveat: a rescan attributes an externally funded PUBLIC
             // note as received-from-funder — the local record keeps it own.
             if private {
-                w.global::<Ui>().set_status("watch-only identities can only compose public notes".into());
+                self.view.ui.status = "watch-only identities can only compose public notes".into();
                 return;
             }
             let output_x = self.ident.as_ref().map(|i| i.output_x()).unwrap_or_default();
@@ -3267,7 +3264,7 @@ pub(crate) fn on_fund_build(&mut self, w: &AppWindow) {
             let recipients = match app_core::compose::parse_dedupe_recipients(net, to.as_deref(), &extra_recipients) {
                 Ok(rc) => rc,
                 Err(e) => {
-                    w.global::<Ui>().set_status(format!("{e}").into());
+                    self.view.ui.status = format!("{e}").into();
                     return;
                 }
             };
@@ -3320,12 +3317,12 @@ pub(crate) fn on_fund_build(&mut self, w: &AppWindow) {
                     );
                     self.show_psbt_sign_screen(w, built, cost);
                 }
-                Err(e) => w.global::<Ui>().set_status(format!("{e}").into()),
+                Err(e) => self.view.ui.status = format!("{e}").into(),
             }
             return;
         }
         let Some(identity) = self.ident.as_ref().and_then(|i| i.full()).map(|i| i.clone_fields()) else {
-            w.global::<Ui>().set_status("no identity".into());
+            self.view.ui.status = "no identity".into();
             return;
         };
         let np = NoteParams {
@@ -3346,7 +3343,7 @@ pub(crate) fn on_fund_build(&mut self, w: &AppWindow) {
                 self.show_psbt_sign_screen(w, built, cost);
                 println!("cb: fund-build ok");
             }
-            Err(e) => w.global::<Ui>().set_status(format!("{e}").into()),
+            Err(e) => self.view.ui.status = format!("{e}").into(),
         }
     }
 
@@ -3359,7 +3356,7 @@ pub(crate) fn on_compose_send(&mut self, w: &AppWindow) {
         // Scan-freshness gate — see on_sweep_send.
         if self.view.ui.wallet_scan_busy {
             println!("cb: sign-gate busy kind=compose");
-            w.global::<Ui>().set_status("still syncing — one moment".into());
+            self.view.ui.status = "still syncing — one moment".into();
             return;
         }
         // Force a synchronous refresh before trusting `spend_enough`/
@@ -3375,30 +3372,30 @@ pub(crate) fn on_compose_send(&mut self, w: &AppWindow) {
         let private = w.global::<Compose>().get_compose_private();
         let rate: f64 = w.global::<Compose>().get_rate_text().parse().unwrap_or(0.0);
         if text.is_empty() || rate <= 0.0 {
-            w.global::<Ui>().set_status("empty note or bad fee rate".into());
+            self.view.ui.status = "empty note or bad fee rate".into();
             return;
         }
         // Optional custom change address (empty = back to self).
-        let change_addr = normalize_addr(w.global::<Ui>().get_change_address().as_str());
+        let change_addr = normalize_addr(self.view.ui.change_address.as_str());
         if !change_addr.is_empty() && Recipient::parse(self.network, &change_addr).is_err() {
-            w.global::<Ui>().set_status(format!("change address isn't a valid {} address", self.network.as_str()).into());
+            self.view.ui.status = format!("change address isn't a valid {} address", self.network.as_str()).into();
             return;
         }
         let net = self.network;
         let to = self.to_address.clone();
         if self.base_url().is_none() {
-            w.global::<Ui>().set_status("no Bitcoin node — set one in Settings".into());
+            self.view.ui.status = "no Bitcoin node — set one in Settings".into();
             return;
         }
         if !self.view.ui.spend_enough {
-            w.global::<Ui>().set_status("selected coins don't cover the note + fee".into());
+            self.view.ui.status = "selected coins don't cover the note + fee".into();
             return;
         }
         if self.ident.as_ref().map(|i| i.is_watch()).unwrap_or(false) {
             // Watch compose: PUBLIC note as an external-sign PSBT over the
             // selected coins; recorded on broadcast like a keyed compose.
             if private {
-                w.global::<Ui>().set_status("watch-only identities can only compose public notes".into());
+                self.view.ui.status = "watch-only identities can only compose public notes".into();
                 return;
             }
             let Some(src) = self.ident.as_ref().and_then(|i| i.watch_source()).cloned() else { return };
@@ -3406,7 +3403,7 @@ pub(crate) fn on_compose_send(&mut self, w: &AppWindow) {
                 Some(a) => match Recipient::parse(net, a) {
                     Ok(r) => Some(r),
                     Err(e) => {
-                        w.global::<Ui>().set_status(format!("{e}").into());
+                        self.view.ui.status = format!("{e}").into();
                         return;
                     }
                 },
@@ -3427,7 +3424,7 @@ pub(crate) fn on_compose_send(&mut self, w: &AppWindow) {
             let recipients = match app_core::compose::parse_dedupe_recipients(net, to.as_deref(), &extra_recipients) {
                 Ok(r) => r,
                 Err(e) => {
-                    w.global::<Ui>().set_status(format!("{e}").into());
+                    self.view.ui.status = format!("{e}").into();
                     return;
                 }
             };
@@ -3446,7 +3443,7 @@ pub(crate) fn on_compose_send(&mut self, w: &AppWindow) {
                 .collect();
             if coins.is_empty() {
                 println!("cb: compose-send bail=no-coins src=watch");
-                w.global::<Ui>().set_status("no coins selected".into());
+                self.view.ui.status = "no coins selected".into();
                 return;
             }
             let chunk = store.chunk_size;
@@ -3496,12 +3493,12 @@ pub(crate) fn on_compose_send(&mut self, w: &AppWindow) {
                     );
                     self.show_psbt_sign_screen(w, built, cost);
                 }
-                Err(e) => w.global::<Ui>().set_status(format!("{e}").into()),
+                Err(e) => self.view.ui.status = format!("{e}").into(),
             }
             return;
         }
         let Some(identity) = self.ident.as_ref().and_then(|i| i.full()).map(|i| i.clone_fields()) else {
-            w.global::<Ui>().set_status("no identity".into());
+            self.view.ui.status = "no identity".into();
             return;
         };
         // Universal confirm screen (2026-07-17): stage A builds + signs
@@ -3533,7 +3530,7 @@ pub(crate) fn on_compose_send(&mut self, w: &AppWindow) {
         let pq_password = if pq_eligible && w.global::<Compose>().get_pq_passphrase_enabled() {
             let p = w.global::<Compose>().get_pq_passphrase_text().to_string();
             if p.trim().is_empty() {
-                w.global::<Ui>().set_status("enter a passphrase, or turn off the passphrase layer".into());
+                self.view.ui.status = "enter a passphrase, or turn off the passphrase layer".into();
                 return;
             }
             Some(p)
@@ -3551,9 +3548,7 @@ pub(crate) fn on_compose_send(&mut self, w: &AppWindow) {
                     match self.resolve_pq_mlkem_eks(&addrs) {
                         Ok(eks) => Some(eks),
                         Err(_) => {
-                            w.global::<Ui>().set_status(
-                                "couldn't read a recipient's quantum key — try again, or turn off quantum encryption".into(),
-                            );
+                            self.view.ui.status = "couldn't read a recipient's quantum key — try again, or turn off quantum encryption".into();
                             return;
                         }
                     }
@@ -3568,9 +3563,7 @@ pub(crate) fn on_compose_send(&mut self, w: &AppWindow) {
                 None => match self.pq_imported.as_ref() {
                     Some(kp) => Some(vec![(kp.alg(), kp.ek().to_vec())]),
                     None => {
-                        w.global::<Ui>().set_status(
-                            "no quantum key — add one in Settings, or turn off quantum encryption".into(),
-                        );
+                        self.view.ui.status = "no quantum key — add one in Settings, or turn off quantum encryption".into();
                         return;
                     }
                 },
@@ -3614,7 +3607,7 @@ pub(crate) fn on_compose_send(&mut self, w: &AppWindow) {
             mlkem_log,
         );
         let Some(store) = self.store.as_ref() else {
-            w.global::<Ui>().set_status("no store".into());
+            self.view.ui.status = "no store".into();
             return;
         };
         match app_core::compose::compose_note(store, &identity, net, &req) {
@@ -3669,11 +3662,11 @@ pub(crate) fn on_compose_send(&mut self, w: &AppWindow) {
                     },
                 };
                 self.show_confirm(w, pending, ctx);
-                note_subdust_fold_warn(w, fchange, ffee, fvsize as u64, rate);
+                note_subdust_fold_warn(w, &mut self.view, fchange, ffee, fvsize as u64, rate);
             }
             Err(e) => {
                 println!("cb: compose err={e}");
-                w.global::<Ui>().set_status(format!("{e}").into());
+                self.view.ui.status = format!("{e}").into();
             }
         }
     }
@@ -3685,19 +3678,19 @@ pub(crate) fn on_spending_compose_send(&mut self, w: &AppWindow) {
         // Scan-freshness gate — see on_sweep_send.
         if self.view.ui.wallet_scan_busy {
             println!("cb: sign-gate busy kind=spending-compose");
-            w.global::<Ui>().set_status("still syncing — one moment".into());
+            self.view.ui.status = "still syncing — one moment".into();
             return;
         }
         let text = w.global::<Compose>().get_compose_text().to_string();
         let private = w.global::<Compose>().get_compose_private();
         let rate: f64 = w.global::<Compose>().get_rate_text().trim().parse().unwrap_or(0.0);
         if text.is_empty() || rate <= 0.0 {
-            w.global::<Ui>().set_status("empty note or bad fee rate".into());
+            self.view.ui.status = "empty note or bad fee rate".into();
             return;
         }
         let net = self.network;
         if self.base_url().is_none() {
-            w.global::<Ui>().set_status("no Bitcoin node — set one in Settings".into());
+            self.view.ui.status = "no Bitcoin node — set one in Settings".into();
             return;
         }
         let to = self.to_address.clone();
@@ -3705,7 +3698,7 @@ pub(crate) fn on_spending_compose_send(&mut self, w: &AppWindow) {
             Some(a) => match Recipient::parse(net, a) {
                 Ok(r) => Some(r),
                 Err(e) => {
-                    w.global::<Ui>().set_status(format!("{e}").into());
+                    self.view.ui.status = format!("{e}").into();
                     return;
                 }
             },
@@ -3718,30 +3711,30 @@ pub(crate) fn on_spending_compose_send(&mut self, w: &AppWindow) {
         let recipients = match app_core::compose::parse_dedupe_recipients(net, to.as_deref(), &extra_recipients) {
             Ok(r) => r,
             Err(e) => {
-                w.global::<Ui>().set_status(format!("{e}").into());
+                self.view.ui.status = format!("{e}").into();
                 return;
             }
         };
         let recipient_addrs: Vec<String> =
             if recipients.len() >= 2 { recipients.iter().map(|r| r.address.clone()).collect() } else { Vec::new() };
-        let change_raw = normalize_addr(w.global::<Ui>().get_change_address().as_str());
+        let change_raw = normalize_addr(self.view.ui.change_address.as_str());
         let change_override = if change_raw.is_empty() {
             None
         } else {
             match Recipient::parse(net, &change_raw) {
                 Ok(r) => Some(r.spk),
                 Err(_) => {
-                    w.global::<Ui>().set_status(format!("change address isn't a valid {} address", net.as_str()).into());
+                    self.view.ui.status = format!("change address isn't a valid {} address", net.as_str()).into();
                     return;
                 }
             }
         };
         let Some(source) = self.spending_source.clone() else {
-            w.global::<Ui>().set_status("spending wallet not scanned yet".into());
+            self.view.ui.status = "spending wallet not scanned yet".into();
             return;
         };
         if self.spending_coins.is_empty() {
-            w.global::<Ui>().set_status("spending wallet has no coins — fund it from Settings".into());
+            self.view.ui.status = "spending wallet has no coins — fund it from Settings".into();
             return;
         }
         // Spend exactly the coins selected in the funding screen's coin
@@ -3761,20 +3754,20 @@ pub(crate) fn on_spending_compose_send(&mut self, w: &AppWindow) {
             .collect();
         if selected_spending_coins.is_empty() {
             println!("cb: compose-send bail=no-coins src=spending");
-            w.global::<Ui>().set_status("no coins selected".into());
+            self.view.ui.status = "no coins selected".into();
             return;
         }
         let Some(material_str) = self.material.as_ref().map(|z| String::from(z.as_str())) else {
-            w.global::<Ui>().set_status("no identity".into());
+            self.view.ui.status = "no identity".into();
             return;
         };
         let Ok(key_material) = parse_key_material(&material_str, net) else {
-            w.global::<Ui>().set_status("identity parse failed".into());
+            self.view.ui.status = "identity parse failed".into();
             return;
         };
         let account = self.account;
         let Some(identity) = self.ident.as_ref().and_then(|i| i.full()).map(|i| i.clone_fields()) else {
-            w.global::<Ui>().set_status("no identity".into());
+            self.view.ui.status = "no identity".into();
             return;
         };
         let Some(change_index) = self.store.as_ref().map(|st| st.spending.next_change) else { return };
@@ -3807,7 +3800,7 @@ pub(crate) fn on_spending_compose_send(&mut self, w: &AppWindow) {
         let built = match built {
             Ok(b) => b,
             Err(e) => {
-                w.global::<Ui>().set_status(format!("{e}").into());
+                self.view.ui.status = format!("{e}").into();
                 return;
             }
         };
@@ -3821,11 +3814,11 @@ pub(crate) fn on_spending_compose_send(&mut self, w: &AppWindow) {
         ) {
             Ok(n) if n > 0 => {}
             Ok(_) => {
-                w.global::<Ui>().set_status("no spending-wallet inputs signed".into());
+                self.view.ui.status = "no spending-wallet inputs signed".into();
                 return;
             }
             Err(e) => {
-                w.global::<Ui>().set_status(format!("{e}").into());
+                self.view.ui.status = format!("{e}").into();
                 return;
             }
         };
@@ -3842,7 +3835,7 @@ pub(crate) fn on_spending_compose_send(&mut self, w: &AppWindow) {
         let (raw, txid, vsize) = match finalize_extract(psbt) {
             Ok(x) => x,
             Err(e) => {
-                w.global::<Ui>().set_status(format!("{e}").into());
+                self.view.ui.status = format!("{e}").into();
                 return;
             }
         };
@@ -3922,7 +3915,7 @@ pub(crate) fn on_spending_compose_send(&mut self, w: &AppWindow) {
             },
         };
         self.show_confirm(w, pending, ctx);
-        note_subdust_fold_warn(w, built_change, built_fee, vsize as u64, rate);
+        note_subdust_fold_warn(w, &mut self.view, built_change, built_fee, vsize as u64, rate);
     }
 
 pub(crate) fn on_compose_send_mixed(&mut self, w: &AppWindow) {
@@ -3932,23 +3925,23 @@ pub(crate) fn on_compose_send_mixed(&mut self, w: &AppWindow) {
         // Scan-freshness gate — see on_sweep_send.
         if self.view.ui.wallet_scan_busy {
             println!("cb: sign-gate busy kind=mixed-compose");
-            w.global::<Ui>().set_status("still syncing — one moment".into());
+            self.view.ui.status = "still syncing — one moment".into();
             return;
         }
         let text = w.global::<Compose>().get_compose_text().to_string();
         let private = w.global::<Compose>().get_compose_private();
         let rate: f64 = w.global::<Compose>().get_rate_text().trim().parse().unwrap_or(0.0);
         if text.is_empty() || rate <= 0.0 {
-            w.global::<Ui>().set_status("empty note or bad fee rate".into());
+            self.view.ui.status = "empty note or bad fee rate".into();
             return;
         }
         if self.ident.as_ref().map(|i| i.is_watch()).unwrap_or(false) {
-            w.global::<Ui>().set_status("watch-only identities can't mix sources".into());
+            self.view.ui.status = "watch-only identities can't mix sources".into();
             return;
         }
         let net = self.network;
         if self.base_url().is_none() {
-            w.global::<Ui>().set_status("no Bitcoin node — set one in Settings".into());
+            self.view.ui.status = "no Bitcoin node — set one in Settings".into();
             return;
         }
         let to = self.to_address.clone();
@@ -3956,7 +3949,7 @@ pub(crate) fn on_compose_send_mixed(&mut self, w: &AppWindow) {
             Some(a) => match Recipient::parse(net, a) {
                 Ok(r) => Some(r),
                 Err(e) => {
-                    w.global::<Ui>().set_status(format!("{e}").into());
+                    self.view.ui.status = format!("{e}").into();
                     return;
                 }
             },
@@ -3974,14 +3967,14 @@ pub(crate) fn on_compose_send_mixed(&mut self, w: &AppWindow) {
         let recipients = match app_core::compose::parse_dedupe_recipients(net, to.as_deref(), &extra_recipients) {
             Ok(r) => r,
             Err(e) => {
-                w.global::<Ui>().set_status(format!("{e}").into());
+                self.view.ui.status = format!("{e}").into();
                 return;
             }
         };
         let recipient_addrs: Vec<String> =
             if recipients.len() >= 2 { recipients.iter().map(|r| r.address.clone()).collect() } else { Vec::new() };
         let Some(identity) = self.ident.as_ref().and_then(|i| i.full()).map(|i| i.clone_fields()) else {
-            w.global::<Ui>().set_status("no identity".into());
+            self.view.ui.status = "no identity".into();
             return;
         };
         let notebook_spk = p2tr_script_pubkey(&identity.output_x);
@@ -3994,14 +3987,14 @@ pub(crate) fn on_compose_send_mixed(&mut self, w: &AppWindow) {
             match self.mixed_compose_args(w) {
                 Ok(a) => a,
                 Err(e) => {
-                    w.global::<Ui>().set_status(e.into());
+                    self.view.ui.status = e.into();
                     return;
                 }
             };
 
         if coins.is_empty() {
             println!("cb: compose-send bail=no-coins src=mixed");
-            w.global::<Ui>().set_status("no coins selected".into());
+            self.view.ui.status = "no coins selected".into();
             return;
         }
         // A change-ONLY selection is single-source by `spans_multiple_wallets`'s
@@ -4012,7 +4005,7 @@ pub(crate) fn on_compose_send_mixed(&mut self, w: &AppWindow) {
         let has_change = coins.iter().any(|c| matches!(c.source, app_core::mixed::CoinSource::Change));
         if !has_change && !app_core::mixed::spans_multiple_wallets(&coins) {
             println!("cb: compose-send bail=single-source src=mixed");
-            w.global::<Ui>().set_status("selection is single-source — use the Sign button on that source instead".into());
+            self.view.ui.status = "selection is single-source — use the Sign button on that source instead".into();
             return;
         }
         let chunk = self.store.as_ref().map(|st| st.chunk_size).unwrap_or(DEFAULT_CHUNK);
@@ -4027,7 +4020,7 @@ pub(crate) fn on_compose_send_mixed(&mut self, w: &AppWindow) {
             let c = &coins[0];
             let mut txid = [0u8; 32];
             if let Err(e) = hex::decode_to_slice(&c.txid, &mut txid) {
-                w.global::<Ui>().set_status(format!("bad coin txid: {e}").into());
+                self.view.ui.status = format!("bad coin txid: {e}").into();
                 return;
             }
             txid.reverse();
@@ -4047,7 +4040,7 @@ pub(crate) fn on_compose_send_mixed(&mut self, w: &AppWindow) {
             let content_key = match app_core::compose::fresh_content_key() {
                 Ok(k) => k,
                 Err(e) => {
-                    w.global::<Ui>().set_status(format!("{e}").into());
+                    self.view.ui.status = format!("{e}").into();
                     return;
                 }
             };
@@ -4067,7 +4060,7 @@ pub(crate) fn on_compose_send_mixed(&mut self, w: &AppWindow) {
         let (payloads, recipient_spks) = match payloads_and_spks {
             Ok(p) => p,
             Err(e) => {
-                w.global::<Ui>().set_status(format!("{e}").into());
+                self.view.ui.status = format!("{e}").into();
                 return;
             }
         };
@@ -4089,7 +4082,7 @@ pub(crate) fn on_compose_send_mixed(&mut self, w: &AppWindow) {
         ) {
             Ok(b) => b,
             Err(e) => {
-                w.global::<Ui>().set_status(format!("{e}").into());
+                self.view.ui.status = format!("{e}").into();
                 return;
             }
         };
@@ -4099,7 +4092,7 @@ pub(crate) fn on_compose_send_mixed(&mut self, w: &AppWindow) {
         if let Err(e) =
             app_core::psbt_build::sign_own_taproot_inputs(&mut built.psbt, &identity.output_x, &identity.tweaked_seckey)
         {
-            w.global::<Ui>().set_status(format!("{e}").into());
+            self.view.ui.status = format!("{e}").into();
             return;
         }
         // Taproot CHANGE-chain owners (unit 5): group the selected coins by
@@ -4110,11 +4103,11 @@ pub(crate) fn on_compose_send_mixed(&mut self, w: &AppWindow) {
         // loop iteration, never escaping this scope.
         if has_change {
             let Some(material_str) = self.material.as_ref().map(|z| String::from(z.as_str())) else {
-                w.global::<Ui>().set_status("no identity".into());
+                self.view.ui.status = "no identity".into();
                 return;
             };
             let Ok(key_material) = parse_key_material(&material_str, net) else {
-                w.global::<Ui>().set_status("identity parse failed".into());
+                self.view.ui.status = "identity parse failed".into();
                 return;
             };
             let mut seen_idx: Vec<u32> = Vec::new();
@@ -4126,18 +4119,18 @@ pub(crate) fn on_compose_send_mixed(&mut self, w: &AppWindow) {
                 let owner = match realize_change(&key_material, net, self.account, c.index) {
                     Ok(o) => o,
                     Err(e) => {
-                        w.global::<Ui>().set_status(format!("{e}").into());
+                        self.view.ui.status = format!("{e}").into();
                         return;
                     }
                 };
                 let Some(owner_identity) = owner.full() else {
-                    w.global::<Ui>().set_status("change-chain identity has no key".into());
+                    self.view.ui.status = "change-chain identity has no key".into();
                     return;
                 };
                 if let Err(e) = app_core::psbt_build::sign_own_taproot_inputs(
                     &mut built.psbt, &owner_identity.output_x, &owner_identity.tweaked_seckey,
                 ) {
-                    w.global::<Ui>().set_status(format!("{e}").into());
+                    self.view.ui.status = format!("{e}").into();
                     return;
                 }
             }
@@ -4145,17 +4138,17 @@ pub(crate) fn on_compose_send_mixed(&mut self, w: &AppWindow) {
         let spending_funding_utxos = app_core::mixed::spending_funding_utxos(&coins);
         if !spending_funding_utxos.is_empty() {
             let Some(material_str) = self.material.as_ref().map(|z| String::from(z.as_str())) else {
-                w.global::<Ui>().set_status("no identity".into());
+                self.view.ui.status = "no identity".into();
                 return;
             };
             let Ok(key_material) = parse_key_material(&material_str, net) else {
-                w.global::<Ui>().set_status("identity parse failed".into());
+                self.view.ui.status = "identity parse failed".into();
                 return;
             };
             if let Err(e) = app_core::psbt_build::sign_own_wpkh_inputs(
                 &mut built.psbt, &key_material, net, self.account, &spending_funding_utxos,
             ) {
-                w.global::<Ui>().set_status(format!("{e}").into());
+                self.view.ui.status = format!("{e}").into();
                 return;
             }
         }
@@ -4236,7 +4229,7 @@ pub(crate) fn on_compose_send_mixed(&mut self, w: &AppWindow) {
         let (raw, txid, vsize) = match finalize_extract(psbt) {
             Ok(x) => x,
             Err(e) => {
-                w.global::<Ui>().set_status(format!("{e}").into());
+                self.view.ui.status = format!("{e}").into();
                 return;
             }
         };
@@ -4312,7 +4305,7 @@ pub(crate) fn on_compose_send_mixed(&mut self, w: &AppWindow) {
         // notebook-default change needs no augmentation (already covered).
         let choice = self.view.ui.change_choice.to_string();
         let expected_change = if choice == "custom" {
-            Some(normalize_addr(w.global::<Ui>().get_change_address().as_str()))
+            Some(normalize_addr(self.view.ui.change_address.as_str()))
         } else {
             if change_default == app_core::mixed::ChangeDefault::Spending && built_change > 0 {
                 if let Some(src) = self.spending_source.as_ref() {
@@ -4370,20 +4363,20 @@ pub(crate) fn on_compose_send_mixed(&mut self, w: &AppWindow) {
             },
         };
         self.show_confirm(w, pending, ctx);
-        note_subdust_fold_warn(w, built_change, built_fee, vsize as u64, rate);
+        note_subdust_fold_warn(w, &mut self.view, built_change, built_fee, vsize as u64, rate);
     }
 
 pub(crate) fn on_set_compose_locktime(&mut self, w: &AppWindow, mode: SharedString, height: SharedString) {
         let Some(policy) = parse_locktime_mode(mode.as_str(), height.as_str()) else {
             println!("cb: compose-locktime err=range");
-            w.global::<Ui>().set_status("locktime must be a block height below 500000000".into());
+            self.view.ui.status = "locktime must be a block height below 500000000".into();
             return;
         };
         self.tx_lock_time_override = Some(policy);
         let effective = self.effective_lock_time();
         println!("cb: compose-locktime {} effective={effective} ok", policy.as_str());
         self.refresh_compose_locktime_panel(w);
-        w.global::<Ui>().set_status("".into());
+        self.view.ui.status = "".into();
     }
 }
 

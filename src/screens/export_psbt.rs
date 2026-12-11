@@ -18,9 +18,9 @@ pub(crate) fn show_psbt_sign_screen(&mut self, w: &AppWindow, built: BuiltPsbt, 
     st.ur_frames = frames;
     st.built_psbt = Some(built);
     st.signed_psbt = None;
-    w.global::<Ui>().set_psbt_signed(false);
-    w.global::<Ui>().set_status("".into());
-    w.global::<Ui>().set_screen(Screen::ExportPsbt);
+    st.view.ui.psbt_signed = false;
+    st.view.ui.status = "".into();
+    st.view.ui.screen = Route::ExportPsbt;
 }
 }
 
@@ -30,14 +30,14 @@ pub(crate) fn on_psbt_save(&mut self, w: &AppWindow) {
         let bytes = built.to_bytes();
         if let Some(path) = platform::save_file("note.psbt") {
             match std::fs::write(&path, &bytes) {
-                Ok(()) => w.global::<Ui>().set_status("saved .psbt".into()),
-                Err(e) => w.global::<Ui>().set_status(format!("save failed: {e}").into()),
+                Ok(()) => self.view.ui.status = "saved .psbt".into(),
+                Err(e) => self.view.ui.status = format!("save failed: {e}").into(),
             }
         }
     }
 
 pub(crate) fn on_psbt_goto_import(&mut self, w: &AppWindow) {
-        w.global::<Ui>().set_status("".into());
-        w.global::<Ui>().set_screen(Screen::ImportSignedPsbt);
+        self.view.ui.status = "".into();
+        self.view.ui.screen = Route::ImportSignedPsbt;
     }
 }

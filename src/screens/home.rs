@@ -22,10 +22,10 @@ pub(crate) fn go_home_or_list(&mut self, w: &AppWindow) {
         .unwrap_or(false);
     if listed {
         st.update_home(w);
-        w.global::<Ui>().set_screen(Screen::Home);
+        st.view.ui.screen = Route::Home;
     } else {
         st.update_notebook_list(w);
-        w.global::<Ui>().set_screen(Screen::Notebooks);
+        st.view.ui.screen = Route::Notebooks;
     }
 }
 
@@ -190,7 +190,7 @@ pub(crate) fn on_open_note(&mut self, w: &AppWindow, id: SharedString) {
             self.view.ui.note_view_id = n.note_id.clone().into();
             w.global::<Note>().set_note_pending(n.status == NoteStatus::Pending && n.raw_hex.is_some());
             w.global::<Note>().set_note_txid(n.txids.last().cloned().unwrap_or_default().into());
-            refresh_note_unlock_ui(w, n);
+            refresh_note_unlock_ui(w, &mut self.view, n);
             // Reply-all set ({sender} ∪ recipients minus me) — meaningful
             // for both a received note (sender + other recipients) and an
             // OWN directed note (a shortcut to write the same people again;
@@ -234,7 +234,7 @@ pub(crate) fn on_open_note(&mut self, w: &AppWindow, id: SharedString) {
                 }
             };
             w.global::<Note>().set_note_web_url(web.into());
-            w.global::<Ui>().set_screen(Screen::Note);
+            self.view.ui.screen = Route::Note;
         }
     }
 
@@ -250,9 +250,9 @@ pub(crate) fn on_compose_open(&mut self, w: &AppWindow) {
         println!("cb: compose-open");
         self.view.ui.pick_mode = "compose".into();
         self.pull_icloud_contacts_on_open(w);
-        w.global::<Ui>().set_contact_input("".into());
-        w.global::<Ui>().set_status("".into());
-        w.global::<Ui>().set_screen(Screen::Contacts);
+        self.view.ui.contact_input = "".into();
+        self.view.ui.status = "".into();
+        self.view.ui.screen = Route::Contacts;
     }
 
 pub(crate) fn on_toggle_sender(&mut self, w: &AppWindow, key: SharedString, excluded: bool) {

@@ -13,7 +13,7 @@ pub(crate) fn on_quiz_submit(&mut self, w: &AppWindow, answer: SharedString) {
         let ok = got == expect;
         println!("cb: quiz ok={ok}");
         if !ok {
-            w.global::<Ui>().set_status("mismatch — check your written words and try again".into());
+            self.view.ui.status = "mismatch — check your written words and try again".into();
             return;
         }
         // A freshly created seed is a NEW identity — start at account 0, never
@@ -24,7 +24,7 @@ pub(crate) fn on_quiz_submit(&mut self, w: &AppWindow, answer: SharedString) {
         match self.activate(&phrase, true) {
             Ok(()) => {
                 self.pending_mnemonic = None;
-                w.global::<Ui>().set_status("".into());
+                self.view.ui.status = "".into();
                 // Onboarding unification (Sal 2026-07-21, superseding the
                 // 2026-07-11 empty-list rule): creating a seed behaves
                 // exactly like importing one — the account's notebook 0
@@ -34,11 +34,11 @@ pub(crate) fn on_quiz_submit(&mut self, w: &AppWindow, answer: SharedString) {
                 // archive.
                 self.ensure_first_onboarded_notebook();
                 self.update_notebook_list(w);
-                w.global::<Ui>().set_screen(Screen::Notebooks);
+                self.view.ui.screen = Route::Notebooks;
                 self.refresh_async(w);
                 self.spending_refresh_async(w); // CHANGE 5
             }
-            Err(e) => w.global::<Ui>().set_status(e.to_string().into()),
+            Err(e) => self.view.ui.status = e.to_string().into(),
         }
     }
 }

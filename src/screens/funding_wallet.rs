@@ -72,7 +72,7 @@ pub(crate) fn on_funding_use(&mut self, w: &AppWindow) {
         let wallet = match FundingWallet::create(&input, "", net) {
             Ok(fw) => fw,
             Err(e) => {
-                w.global::<Ui>().set_status(format!("{e}").into());
+                self.view.ui.status = format!("{e}").into();
                 return;
             }
         };
@@ -96,7 +96,7 @@ pub(crate) fn on_funding_file(&mut self, w: &AppWindow) {
                     let descs = extract_all_descriptors(&content);
                     if descs.len() > 1 {
                         let added = self.save_funding_descriptors(w, &descs);
-                        w.global::<Ui>().set_status(format!("imported {added} wallet(self) from file — pick one").into());
+                        self.view.ui.status = format!("imported {added} wallet(self) from file — pick one").into();
                     } else {
                         let d = descs.into_iter().next().unwrap_or_default();
                         w.global::<FundingWalletScreen>().set_funding_descriptor(d.clone().into());
@@ -106,7 +106,7 @@ pub(crate) fn on_funding_file(&mut self, w: &AppWindow) {
                         self.on_funding_changed(w, d.into());
                     }
                 }
-                Err(e) => w.global::<Ui>().set_status(format!("read failed: {e}").into()),
+                Err(e) => self.view.ui.status = format!("read failed: {e}").into(),
             }
         }
     }

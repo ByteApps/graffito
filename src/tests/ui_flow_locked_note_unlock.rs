@@ -117,14 +117,18 @@ fn locked_self_note_wrong_then_right_passphrase_then_reopen_asks_again() {
     store_json_never_leaked(&store_path);
 
     // Open the note (screen 5) — refresh_note_unlock_ui reads `n.locked`.
+    st.sync_in(&app);
     st.on_open_note(&app, note_id.clone().into());
+    st.sync_out(&app);
     assert!(app.global::<Ui>().get_note_locked(), "a locked note must open locked");
     assert!(app.global::<Note>().get_note_unlock_needs_password());
 
     // Wrong passphrase -> the error path (`cb: unlock-note err=…`), note
     // stays locked.
     app.global::<Note>().set_note_unlock_passphrase("definitely-not-it".into());
+    st.sync_in(&app);
     st.on_unlock_note(&app);
+    st.sync_out(&app);
     assert!(
         !app.global::<Ui>().get_status().is_empty(),
         "a wrong passphrase must surface an error status"
@@ -136,7 +140,9 @@ fn locked_self_note_wrong_then_right_passphrase_then_reopen_asks_again() {
     // back (`unlock_note_view` takes `&self` — no `save_store()` call in
     // `on_unlock_note`'s self-note branch).
     app.global::<Note>().set_note_unlock_passphrase(PASSPHRASE.into());
+    st.sync_in(&app);
     st.on_unlock_note(&app);
+    st.sync_out(&app);
     assert!(!app.global::<Ui>().get_note_locked(), "the right passphrase must view-only-unlock");
     assert!(
         app.global::<Note>().get_note_detail().as_str().contains(PLAINTEXT),
@@ -150,7 +156,9 @@ fn locked_self_note_wrong_then_right_passphrase_then_reopen_asks_again() {
 
     // Reopen -> asks again: `locked` never clears, so refresh_note_unlock_ui
     // shows the password field again on every fresh open.
+    st.sync_in(&app);
     st.on_open_note(&app, note_id.clone().into());
+    st.sync_out(&app);
     assert!(app.global::<Ui>().get_note_locked(), "reopening a self-pq note must ask again");
     assert!(app.global::<Note>().get_note_unlock_needs_password());
     assert!(

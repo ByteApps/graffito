@@ -468,7 +468,7 @@ pub(crate) fn show_confirm(&mut self, w: &AppWindow, pending: PendingBroadcast, 
         Ok(s) => s,
         Err(e) => {
             println!("cb: confirm summarize err={e}");
-            w.global::<Ui>().set_status(format!("confirm: {e}").into());
+            st.view.ui.status = format!("confirm: {e}").into();
             return;
         }
     };
@@ -488,7 +488,7 @@ pub(crate) fn show_confirm(&mut self, w: &AppWindow, pending: PendingBroadcast, 
     w.global::<Confirm>().set_confirm_note(ctx.note_preview.clone().unwrap_or_default().into());
     w.global::<Confirm>().set_confirm_fee_line(sum.fee_line.clone().into());
     w.global::<Confirm>().set_confirm_locktime_line(sum.lock_time_line.clone().into());
-    w.global::<Ui>().set_confirm_warn(sum.warn.clone().unwrap_or_default().into());
+    st.view.ui.confirm_warn = sum.warn.clone().unwrap_or_default().into();
     w.global::<Confirm>().set_confirm_txid(sum.txid.clone().into());
     w.global::<Confirm>().set_confirm_context(pending.context.clone().into());
     println!(
@@ -502,10 +502,10 @@ pub(crate) fn show_confirm(&mut self, w: &AppWindow, pending: PendingBroadcast, 
         sum.lock_time,
         i32::from(sum.warn.is_some()),
     );
-    let return_screen = w.global::<Ui>().get_screen();
-    w.global::<Ui>().set_status("".into());
+    let return_screen = shell_sync::screen_from_route(st.view.ui.screen);
+    st.view.ui.status = "".into();
     st.pending_broadcast = Some(PendingBroadcast { return_screen, ..pending });
-    w.global::<Ui>().set_screen(Screen::Confirm);
+    st.view.ui.screen = Route::Confirm;
 }
 
 /// Stage A for a Rebroadcast (`on_act_retry`), once the raw hex is in hand
@@ -555,11 +555,11 @@ pub(crate) fn enter_rebroadcast_confirm(&mut self, w: &AppWindow, ref_id: String
 pub(crate) fn set_confirm_from_psbt(&mut self, w: &AppWindow, psbt: bitcoin::Psbt) {
     let st = self;
     let Some(built) = st.built_psbt.as_ref() else {
-        w.global::<Ui>().set_status("build a transaction first".into());
+        st.view.ui.status = "build a transaction first".into();
         return;
     };
     if let Err(e) = validate_signed(&psbt, &built.txid) {
-        w.global::<Ui>().set_status(format!("{e}").into());
+        st.view.ui.status = format!("{e}").into();
         return;
     }
     let Some(output_x) = st.ident.as_ref().map(|i| i.output_x()) else { return };
@@ -589,7 +589,7 @@ pub(crate) fn set_confirm_from_psbt(&mut self, w: &AppWindow, psbt: bitcoin::Psb
     let sum = match summarize(&psbt, &sum_ctx) {
         Ok(s) => s,
         Err(e) => {
-            w.global::<Ui>().set_status(format!("{e}").into());
+            st.view.ui.status = format!("{e}").into();
             return;
         }
     };
@@ -649,7 +649,7 @@ pub(crate) fn set_confirm_from_psbt(&mut self, w: &AppWindow, psbt: bitcoin::Psb
     let (raw, txid, vsize) = match finalize_extract(psbt.clone()) {
         Ok(x) => x,
         Err(e) => {
-            w.global::<Ui>().set_status(format!("{e}").into());
+            st.view.ui.status = format!("{e}").into();
             return;
         }
     };
@@ -672,7 +672,7 @@ pub(crate) fn set_confirm_from_psbt(&mut self, w: &AppWindow, psbt: bitcoin::Psb
     };
 
     st.signed_psbt = Some(psbt);
-    w.global::<Ui>().set_psbt_signed(true);
+    st.view.ui.psbt_signed = true;
     let pending = PendingBroadcast {
         kind: "psbt",
         raw_hex: raw,
@@ -708,7 +708,7 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
             }
             PendingPayload::Compose { composed, text, private, change_to, created_at, to } => {
                 let Some(base) = self.base_url() else {
-                    w.global::<Ui>().set_status("no Bitcoin node — set one in Settings".into());
+                    self.view.ui.status = "no Bitcoin node — set one in Settings".into();
                     return;
                 };
                 let net = self.network;
@@ -781,7 +781,7 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
                 source,
             } => {
                 let Some(base) = self.base_url() else {
-                    w.global::<Ui>().set_status("no Bitcoin node — set one in Settings".into());
+                    self.view.ui.status = "no Bitcoin node — set one in Settings".into();
                     return;
                 };
                 let net = self.network;
@@ -839,7 +839,7 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
                 spending_source,
             } => {
                 let Some(base) = self.base_url() else {
-                    w.global::<Ui>().set_status("no Bitcoin node — set one in Settings".into());
+                    self.view.ui.status = "no Bitcoin node — set one in Settings".into();
                     return;
                 };
                 let net = self.network;
@@ -894,12 +894,12 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
             // (UNTOUCHED) `apply_*_broadcast_result`.
             PendingPayload::Sweep { snap } => {
                 let Some(base) = self.base_url() else {
-                    w.global::<Ui>().set_status("no Bitcoin node — set one in Settings".into());
+                    self.view.ui.status = "no Bitcoin node — set one in Settings".into();
                     return;
                 };
                 let net = self.network;
                 self.pending_broadcast = None;
-                w.global::<Ui>().set_screen(pending.return_screen);
+                self.view.ui.screen = shell_sync::route_from_screen(pending.return_screen);
                 self.wallet_tx_busy = true;
                 w.global::<Confirm>().set_wallet_tx_busy(true);
                 let raw = pending.raw_hex.clone();
@@ -919,12 +919,12 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
             }
             PendingPayload::Consolidate { snap } => {
                 let Some(base) = self.base_url() else {
-                    w.global::<Ui>().set_status("no Bitcoin node — set one in Settings".into());
+                    self.view.ui.status = "no Bitcoin node — set one in Settings".into();
                     return;
                 };
                 let net = self.network;
                 self.pending_broadcast = None;
-                w.global::<Ui>().set_screen(pending.return_screen);
+                self.view.ui.screen = shell_sync::route_from_screen(pending.return_screen);
                 self.wallet_tx_busy = true;
                 w.global::<Confirm>().set_wallet_tx_busy(true);
                 let raw = pending.raw_hex.clone();
@@ -944,12 +944,12 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
             }
             PendingPayload::WConsol { snap } => {
                 let Some(base) = self.base_url() else {
-                    w.global::<Ui>().set_status("no Bitcoin node for this network — set one in Settings".into());
+                    self.view.ui.status = "no Bitcoin node for this network — set one in Settings".into();
                     return;
                 };
                 let net = snap.network;
                 self.pending_broadcast = None;
-                w.global::<Ui>().set_screen(pending.return_screen);
+                self.view.ui.screen = shell_sync::route_from_screen(pending.return_screen);
                 self.wallet_tx_busy = true;
                 w.global::<Confirm>().set_wallet_tx_busy(true);
                 let raw = pending.raw_hex.clone();
@@ -969,12 +969,12 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
             }
             PendingPayload::SpendingConsolidate { snap } => {
                 let Some(base) = self.base_url() else {
-                    w.global::<Ui>().set_status("no Bitcoin node for this network — set one in Settings".into());
+                    self.view.ui.status = "no Bitcoin node for this network — set one in Settings".into();
                     return;
                 };
                 let net = self.network;
                 self.pending_broadcast = None;
-                w.global::<Ui>().set_screen(pending.return_screen);
+                self.view.ui.screen = shell_sync::route_from_screen(pending.return_screen);
                 self.wallet_tx_busy = true;
                 w.global::<Confirm>().set_wallet_tx_busy(true);
                 let raw = pending.raw_hex.clone();
@@ -999,7 +999,7 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
             // functions already drain.
             PendingPayload::Bump { ref_id, fee, new_rate, bumped } => {
                 let Some(base) = self.base_url() else {
-                    w.global::<Ui>().set_status("no Bitcoin node — set one in Settings".into());
+                    self.view.ui.status = "no Bitcoin node — set one in Settings".into();
                     return;
                 };
                 let net = self.network;
@@ -1028,7 +1028,7 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
                 }
                 self.save_store();
                 self.pending_broadcast = None;
-                w.global::<Ui>().set_screen(pending.return_screen);
+                self.view.ui.screen = shell_sync::route_from_screen(pending.return_screen);
                 self.act_pending_ref = Some(renamed_note_id.clone().unwrap_or_else(|| ref_id.clone()));
                 self.update_activity(w);
                 let raw = pending.raw_hex.clone();
@@ -1046,12 +1046,12 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
             }
             PendingPayload::Rebroadcast { ref_id } => {
                 let Some(base) = self.base_url() else {
-                    w.global::<Ui>().set_status("no Bitcoin node — set one in Settings".into());
+                    self.view.ui.status = "no Bitcoin node — set one in Settings".into();
                     return;
                 };
                 let net = self.network;
                 self.pending_broadcast = None;
-                w.global::<Ui>().set_screen(pending.return_screen);
+                self.view.ui.screen = shell_sync::route_from_screen(pending.return_screen);
                 self.act_pending_ref = Some(ref_id.clone());
                 self.update_activity(w);
                 let raw = pending.raw_hex.clone();

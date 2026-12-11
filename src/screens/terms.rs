@@ -12,8 +12,8 @@ pub(crate) fn on_accept_terms(&mut self, w: &AppWindow) {
         // `target_screen` is the real Screen value passed to the window.
         let target = if self.material.is_some() { 17 } else { 0 };
         let target_screen = if self.material.is_some() { Screen::Notebooks } else { Screen::Onboarding };
-        w.global::<Ui>().set_terms_accept_mode(false);
-        w.global::<Ui>().set_screen(target_screen);
+        self.view.ui.terms_accept_mode = false;
+        self.view.ui.screen = shell_sync::route_from_screen(target_screen);
         println!("cb: accept-terms target={target}");
     }
 }

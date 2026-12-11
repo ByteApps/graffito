@@ -2365,18 +2365,19 @@ pub fn run() {
     #[cfg(all(target_os = "macos", debug_assertions))]
     inject::maybe_start_server(&window);
     // iCloud UI is Apple-only; Android's keystore is device-bound.
-    window.global::<Ui>().set_apple_platform(cfg!(target_vendor = "apple"));
-    window.global::<Ui>().set_desktop_platform(cfg!(target_os = "macos"));
-    window.global::<Ui>().set_biometric_name(
-        if cfg!(target_os = "ios") {
+    {
+        let mut s = st.borrow_mut();
+        s.view.ui.apple_platform = cfg!(target_vendor = "apple");
+        s.view.ui.desktop_platform = cfg!(target_os = "macos");
+        s.view.ui.biometric_name = if cfg!(target_os = "ios") {
             "Face ID"
         } else if cfg!(target_os = "android") {
             "biometrics"
         } else {
             "Touch ID"
         }
-        .into(),
-    );
+        .into();
+    }
     // Back-chevron optical nudge: Roboto's line box differs from the Apple
     // system font's, so Android gets its own calibrated value (see the
     // Metrics global in app.slint; Apple platforms keep the -1.25px default).
@@ -2477,7 +2478,7 @@ pub fn run() {
                     // notebook's home is one tap in.
                     s.update_home(&window);
                     s.update_notebook_list(&window);
-                    window.global::<Ui>().set_screen(Screen::Notebooks);
+                    s.view.ui.screen = Route::Notebooks;
                     // Initial sync AFTER the first frame. Blocking the launch
                     // path on network I/O gets the app killed by the iOS
                     // launch watchdog (black screen, then 0x8badf00d) when
@@ -2501,7 +2502,7 @@ pub fn run() {
                         }
                     });
                 }
-                Err(e) => window.global::<Ui>().set_status(format!("stored key failed: {e}").into()),
+                Err(e) => s.view.ui.status = format!("stored key failed: {e}").into(),
             }
         } else if s.auto_unlock {
             // Opted in already, so don't ask again — but still AFTER the first
@@ -2558,18 +2559,19 @@ pub fn run() {
         let icloud_avail = keychain::icloud_available();
         let has_key = s.material.is_some();
         s.icloud_backup = if has_key { synced } else { icloud_avail };
-        window.global::<Ui>().set_icloud_backup(s.icloud_backup);
-        window.global::<Ui>().set_icloud_enabled(icloud_avail); // iCloud usable for new backups
+        s.view.ui.icloud_backup = s.icloud_backup;
+        s.view.ui.icloud_enabled = icloud_avail; // iCloud usable for new backups
     }
 
     // First-run disclaimer gate: before anything else, a fresh install (or an
     // upgrade that predates the gate) must accept the terms. The key/notebook
     // state was already loaded above, so accepting just reveals the screen the
     // boot would otherwise have shown (list if a key exists, else onboarding).
-    window.global::<Terms>().set_disclaimer_body(DISCLAIMER.into());
+    st.borrow_mut().view.terms.disclaimer_body = DISCLAIMER.into();
     if !st.borrow().terms_accepted {
-        window.global::<Ui>().set_terms_accept_mode(true);
-        window.global::<Ui>().set_screen(Screen::Terms);
+        let mut s = st.borrow_mut();
+        s.view.ui.terms_accept_mode = true;
+        s.view.ui.screen = Route::Terms;
     }
 
     // System back (Android): the ui-side nav-back() already navigated; this
@@ -2611,7 +2613,7 @@ pub fn run() {
             std::thread::spawn(move || {
                 let r = keychain::load_secret_gated(KEYCHAIN_ACCOUNT, "unlock your Graffito identity");
                 post(&weak, move |w, st| {
-                    if let Some(m) = apply_restore_result(w, r) {
+                    if let Some(m) = apply_restore_result(w, &mut st.view, r) {
                         st.activate_restored(w, m, true); // onboarding exit
                     }
                 });
@@ -2676,21 +2678,26 @@ pub fn run() {
     {
         let sc = scan_cancel.clone();
         let weak = window.as_weak();
+        let st = st.clone();
         window.global::<Ui>().on_cancel_scan(move || {
             sc.store(true, Ordering::Relaxed);
             if let Some(w) = weak.upgrade() {
-                w.global::<Ui>().set_scanning(false);
+                let mut s = st.borrow_mut();
+                s.sync_in(&w);
+                s.view.ui.scanning = false;
+                s.sync_out(&w);
             }
         });
     }
     {
         let weak = window.as_weak();
         let scan_cancel = scan_cancel.clone();
+        let st = st.clone();
         window.global::<ImportKey>().on_import_scan(move || {
             println!("cb: import-scan start");
             let weak = weak.clone();
             let cancel = scan_cancel.clone();
-            begin_scan(&weak, &cancel, "Point your key or SeedQR at the camera");
+            begin_scan(&st, &weak, &cancel, "Point your key or SeedQR at the camera");
             std::thread::spawn(move || {
                 let preview = scan_preview(weak.clone());
                 let text = match camera::capture_and_decode(30, &cancel, preview) {
@@ -2704,12 +2711,13 @@ pub fn run() {
                         String::new()
                     }
                 };
-                let _ = weak.upgrade_in_event_loop(move |w| {
-                    w.global::<Ui>().set_scanning(false);
+                post(&weak, move |w, s| {
+                    s.view.ui.scanning = false;
                     if !text.is_empty() {
                         println!("cb: import-scan ok len={}", text.len());
                         w.global::<ImportKey>().set_import_text(text.clone().into());
-                        w.global::<ImportKey>().invoke_import_changed(text.into());
+                        // The callback re-enters State, so it runs after this job (borrow) ends.
+                        let _ = w.as_weak().upgrade_in_event_loop(move |w| w.global::<ImportKey>().invoke_import_changed(text.into()));
                     } else {
                         w.global::<ImportKey>().set_import_feedback_ok(false);
                         w.global::<ImportKey>().set_import_feedback("scan: no QR seen".into());
@@ -2853,29 +2861,31 @@ pub fn run() {
     {
         let weak = window.as_weak();
         let scan_cancel = scan_cancel.clone();
+        let st = st.clone();
         window.global::<Contacts>().on_contact_scan(move || {
             println!("cb: contact-scan start");
             let weak = weak.clone();
             let cancel = scan_cancel.clone();
-            begin_scan(&weak, &cancel, "Point the recipient's address QR at the camera");
+            begin_scan(&st, &weak, &cancel, "Point the recipient's address QR at the camera");
             std::thread::spawn(move || {
                 let preview = scan_preview(weak.clone());
                 let text = match camera::capture_and_decode(30, &cancel, preview) {
                     Ok(Some(p)) => String::from_utf8_lossy(&p).to_string(),
                     _ => String::new(),
                 };
-                let _ = weak.upgrade_in_event_loop(move |w| {
-                    w.global::<Ui>().set_scanning(false);
+                post(&weak, move |w, s| {
+                    s.view.ui.scanning = false;
                     if text.is_empty() {
-                        w.global::<Ui>().set_status("scan: no QR seen".into());
+                        s.view.ui.status = "scan: no QR seen".into();
                     } else {
                         println!("cb: contact-scan ok");
                         let a = normalize_addr(&text);
                         // Prefill so a failed validation leaves it editable,
                         // then pick directly — a valid scan goes straight
                         // to Compose (the Prime picker behavior).
-                        w.global::<Ui>().set_contact_input(a.clone().into());
-                        w.global::<Contacts>().invoke_pick_contact(a.into());
+                        s.view.ui.contact_input = a.clone();
+                        // The callback re-enters State: run it after this job (borrow) ends.
+                        let _ = w.as_weak().upgrade_in_event_loop(move |w| w.global::<Contacts>().invoke_pick_contact(a.into()));
                     }
                 });
             });
@@ -2885,26 +2895,28 @@ pub fn run() {
     {
         let weak = window.as_weak();
         let scan_cancel = scan_cancel.clone();
+        let st = st.clone();
         window.global::<Change>().on_change_scan(move || {
             println!("cb: change-scan start");
             let weak = weak.clone();
             let cancel = scan_cancel.clone();
-            begin_scan(&weak, &cancel, "Point the change-address QR at the camera");
+            begin_scan(&st, &weak, &cancel, "Point the change-address QR at the camera");
             std::thread::spawn(move || {
                 let preview = scan_preview(weak.clone());
                 let text = match camera::capture_and_decode(30, &cancel, preview) {
                     Ok(Some(p)) => String::from_utf8_lossy(&p).to_string(),
                     _ => String::new(),
                 };
-                let _ = weak.upgrade_in_event_loop(move |w| {
-                    w.global::<Ui>().set_scanning(false);
+                post(&weak, move |w, s| {
+                    s.view.ui.scanning = false;
                     if text.is_empty() {
-                        w.global::<Ui>().set_status("scan: no QR seen".into());
+                        s.view.ui.status = "scan: no QR seen".into();
                     } else {
                         println!("cb: change-scan ok");
-                        w.global::<Ui>().set_change_address(normalize_addr(&text).into());
-                        w.global::<Ui>().set_change_expanded(true);
-                        w.global::<Ui>().invoke_compose_changed();
+                        s.view.ui.change_address = normalize_addr(&text).into();
+                        s.view.ui.change_expanded = true;
+                        // The callback re-enters State: run it after this job (borrow) ends.
+                        let _ = w.as_weak().upgrade_in_event_loop(move |w| w.global::<Ui>().invoke_compose_changed());
                     }
                 });
             });
@@ -2915,11 +2927,12 @@ pub fn run() {
     {
         let weak = window.as_weak();
         let scan_cancel = scan_cancel.clone();
+        let st = st.clone();
         window.global::<FundingWalletScreen>().on_funding_scan(move || {
             println!("cb: funding-scan start");
             let weak = weak.clone();
             let cancel = scan_cancel.clone();
-            begin_scan(&weak, &cancel, "Point the funding-wallet QR at the camera");
+            begin_scan(&st, &weak, &cancel, "Point the funding-wallet QR at the camera");
             std::thread::spawn(move || {
                 let preview = scan_preview(weak.clone());
                 let pweak = weak.clone();
@@ -2936,7 +2949,7 @@ pub fn run() {
                         let complete = dec.receive(t).unwrap_or(false);
                         parts.push(t.to_string());
                         let p = dec.progress();
-                        let _ = pweak.upgrade_in_event_loop(move |w| w.global::<Modals>().set_scan_progress(p));
+                        post(&pweak, move |_w, s| s.view.modals.scan_progress = p);
                         complete
                     } else {
                         single = Some(t.to_string());
@@ -2951,20 +2964,21 @@ pub fn run() {
                     },
                     _ => None,
                 };
-                let _ = weak.upgrade_in_event_loop(move |w| {
-                    w.global::<Ui>().set_scanning(false);
+                post(&weak, move |w, s| {
+                    s.view.ui.scanning = false;
                     match result {
                         Some(Err(ur)) => {
                             println!("cb: funding-scan ur (multi-frame)");
-                            w.global::<Ui>().invoke_funding_import_ur(ur.into());
+                            // The callback re-enters State: run it after this job (borrow) ends.
+                            let _ = w.as_weak().upgrade_in_event_loop(move |w| w.global::<Ui>().invoke_funding_import_ur(ur.into()));
                         }
                         Some(Ok(desc)) => {
                             println!("cb: funding-scan ok");
                             let t: SharedString = extract_descriptor(&desc).into();
                             w.global::<FundingWalletScreen>().set_funding_descriptor(t.clone());
-                            w.global::<FundingWalletScreen>().invoke_funding_changed(t);
+                            let _ = w.as_weak().upgrade_in_event_loop(move |w| w.global::<FundingWalletScreen>().invoke_funding_changed(t));
                         }
-                        None => w.global::<Ui>().set_status("scan: no complete QR seen".into()),
+                        None => s.view.ui.status = "scan: no complete QR seen".into(),
                     }
                 });
             });
@@ -2977,11 +2991,12 @@ pub fn run() {
     {
         let weak = window.as_weak();
         let scan_cancel = scan_cancel.clone();
+        let st = st.clone();
         window.global::<ImportSignedPsbt>().on_psbt_import_scan(move || {
             println!("cb: psbt-scan start");
             let weak = weak.clone();
             let cancel = scan_cancel.clone();
-            begin_scan(&weak, &cancel, "Point the signed-transaction QR at the camera");
+            begin_scan(&st, &weak, &cancel, "Point the signed-transaction QR at the camera");
             std::thread::spawn(move || {
                 let preview = scan_preview(weak.clone());
                 let pweak = weak.clone();
@@ -2996,7 +3011,7 @@ pub fn run() {
                     if t.to_lowercase().starts_with("ur:") {
                         let _ = dec.receive(t);
                         let p = dec.progress();
-                        let _ = pweak.upgrade_in_event_loop(move |w| w.global::<Modals>().set_scan_progress(p));
+                        post(&pweak, move |_w, s| s.view.modals.scan_progress = p);
                         dec.is_complete()
                     } else {
                         single = Some(t.to_string());
@@ -3007,14 +3022,15 @@ pub fn run() {
                     Ok(true) => single.or_else(|| dec.psbt_bytes().ok().map(hex::encode)),
                     _ => None,
                 };
-                let _ = weak.upgrade_in_event_loop(move |w| {
-                    w.global::<Ui>().set_scanning(false);
+                post(&weak, move |w, s| {
+                    s.view.ui.scanning = false;
                     match result {
                         Some(text) => {
                             println!("cb: psbt-scan ok");
-                            w.global::<Ui>().invoke_psbt_loaded(text.into());
+                            // The callback re-enters State: run it after this job (borrow) ends.
+                            let _ = w.as_weak().upgrade_in_event_loop(move |w| w.global::<Ui>().invoke_psbt_loaded(text.into()));
                         }
-                        None => w.global::<Ui>().set_status("scan: no complete PSBT seen".into()),
+                        None => s.view.ui.status = "scan: no complete PSBT seen".into(),
                     }
                 });
             });
@@ -3501,9 +3517,12 @@ pub fn run() {
             std::time::Duration::from_secs(60),
             move || {
                 if let Some(w) = weak.upgrade() {
-                    if w.global::<Ui>().get_screen() == Screen::Home {
-                        let mut s = st.borrow_mut();
-                        if s.ident.is_some() {
+                    // `screen` is read from the mirrored view, so the borrow is
+                    // taken first; `try_borrow_mut` skips a tick instead of
+                    // panicking if a handler is parked in a nested modal loop.
+                    if let Ok(mut s) = st.try_borrow_mut() {
+                        s.sync_in(&w);
+                        if s.view.ui.screen == Route::Home && s.ident.is_some() {
                             // MUST be the async refresh: slint timers keep
                             // firing while the app is BACKGROUNDED, and a
                             // blocking chain call here parks the main thread
@@ -3513,10 +3532,9 @@ pub fn run() {
                             // after resuming" reports; root-caused from
                             // device .ips logs 2026-07-19).
                             println!("cb: auto-refresh");
-                            s.sync_in(&w);
                             s.refresh_async(&w);
-                            s.sync_out(&w);
                         }
+                        s.sync_out(&w);
                     }
                 }
             },
@@ -3529,7 +3547,7 @@ pub fn run() {
     if let Ok(scr) = std::env::var("CN_PREVIEW") {
         if let Some(n) = screen_by_name(scr.trim()) {
             preview_mock(&window);
-            window.global::<Ui>().set_screen(n);
+            edit_view(&window, |v| v.ui.screen = shell_sync::route_from_screen(n));
         }
     }
 
@@ -3542,9 +3560,16 @@ pub fn run() {
     // desktop (returns 0,0). The timer is kept alive for the run's lifetime.
     for delay_ms in [0_u64, 16, 50, 100, 250] {
         let w = window.as_weak();
+        let st = st.clone();
         slint::Timer::single_shot(std::time::Duration::from_millis(delay_ms), move || {
             if let Some(win) = w.upgrade() {
-                apply_safe_area(&win);
+                // `try_borrow_mut`: a handler parked in a nested modal loop
+                // still holds the State; skip this tick rather than panic.
+                if let Ok(mut s) = st.try_borrow_mut() {
+                    s.sync_in(&win);
+                    apply_safe_area(&win, &mut s.view);
+                    s.sync_out(&win);
+                }
             }
         });
     }
@@ -3552,21 +3577,31 @@ pub fn run() {
     // cover can never stick if the inset never reports a value.
     {
         let w = window.as_weak();
+        let st = st.clone();
         slint::Timer::single_shot(std::time::Duration::from_millis(700), move || {
             if let Some(win) = w.upgrade() {
-                win.global::<Modals>().set_ready(true);
+                if let Ok(mut s) = st.try_borrow_mut() {
+                    s.sync_in(&win);
+                    s.view.modals.ready = true;
+                    s.sync_out(&win);
+                }
             }
         });
     }
     let safe_area_timer = slint::Timer::default();
     {
         let w = window.as_weak();
+        let st = st.clone();
         safe_area_timer.start(
             slint::TimerMode::Repeated,
             std::time::Duration::from_millis(500),
             move || {
                 if let Some(win) = w.upgrade() {
-                    apply_safe_area(&win);
+                    if let Ok(mut s) = st.try_borrow_mut() {
+                        s.sync_in(&win);
+                        apply_safe_area(&win, &mut s.view);
+                        s.sync_out(&win);
+                    }
                 }
             },
         );
@@ -3587,11 +3622,12 @@ pub fn run() {
         });
     }
 
-    // Boot wrote Slint directly (nothing is converted to `view` yet), so
-    // re-read everything: `view` and `pushed` again equal the live state
-    // before the first event.
+    // Boot wrote `view` (pushed here, before the window is shown) and, in
+    // the CN_PREVIEW dev path only, Slint directly; re-read everything so
+    // `view` and `pushed` again equal the live state before the first event.
     {
         let mut s = st.borrow_mut();
+        s.sync_out(&window);
         s.resync_from_window(&window);
         s.sync_in(&window);
         s.sync_out(&window);
@@ -3601,34 +3637,48 @@ pub fn run() {
     let _ = safe_area_timer;
 }
 
+/// Apply `f` to a scratch copy of the live view of the window and diff-push the
+/// result: the `State`-less render/preview paths' way to change view-covered
+/// properties.
+fn edit_view(w: &AppWindow, f: impl FnOnce(&mut graffito_shell::Views)) {
+    let before = shell_sync::pull_all(w);
+    let mut v = before.clone();
+    f(&mut v);
+    shell_sync::push(w, &before, &v);
+}
+
 /// Populate every external-funding screen with representative mock data for
 /// the `CN_PREVIEW` design harness.
 fn preview_mock(w: &AppWindow) {
+    // The render fixture has no `State`: edit a scratch copy of the live
+    // view and diff-push it, so only the changed properties are written.
+    let before = shell_sync::pull_all(w);
+    let mut v = before.clone();
     // Screen 25 is content-driven, so without this it previews blank. Staged
     // as the About entry specifically, since that is the one the Slint
     // attribution rides on and the preview is how we check it still renders.
-    w.global::<Info>().set_info_title("About".into());
-    w.global::<Info>().set_info_body(about_body().as_str().into());
-    w.global::<Info>().set_info_show_slint(true);
-    w.global::<Ui>().set_directed(true);
+    v.info.info_title = "About".into();
+    v.info.info_body = about_body().as_str().into();
+    v.info.info_show_slint = true;
+    v.ui.directed = true;
     w.global::<Compose>().set_gift_sats("330".into());
     // Through the real formatter so the phone column count previews too.
-    set_backup_words(w, "legal winner thank year wave sausage worth useful dawn absorb pledge yellow");
+    set_backup_words(w, &mut v, "legal winner thank year wave sausage worth useful dawn absorb pledge yellow");
     // Mixed word lengths on purpose: the reveal grid must keep its columns
     // aligned whatever the words are.
     set_reveal_word_list(w, "upset around cover chalk relief live multiply pool define police crouch exile");
-    w.global::<Ui>().set_reveal_private_format("recovery".into());
-    w.global::<Ui>().set_fund_external(true);
-    w.global::<Ui>().set_funding_ready(true);
+    v.ui.reveal_private_format = "recovery".into();
+    v.ui.fund_external = true;
+    v.ui.funding_ready = true;
     w.global::<Sweep>().set_funding_summary("taproot · bcrt1p2caq…6hrewe · 2 coins · 220,000 sats".into());
-    w.global::<Ui>().set_change_amount("Change to funding wallet".into());
+    v.ui.change_amount = "Change to funding wallet".into();
     w.global::<FundingWalletScreen>().set_funding_descriptor("tr([a1b2c3d4/86h/1h/0h]tpub…/<0;1>/*)".into());
     w.global::<FundingWalletScreen>().set_funding_feedback(
         "Taproot wallet · fingerprint a1b2c3d4 · first address\nbcrt1p2caqg0ht8m7dykfrx2lnrcc85kxs09m3vgur9fl6emljxktnu7es6hrewe"
             .into(),
     );
     w.global::<FundingWalletScreen>().set_funding_valid(true);
-    w.global::<Ui>().set_to_label("bcrt1pxs94vakt8gnq…rqmeyu58".into());
+    v.ui.to_label = "bcrt1pxs94vakt8gnq…rqmeyu58".into();
     w.global::<Compose>().set_compose_text("Happy birthday! Paid from cold storage.".into());
     w.global::<Compose>().set_rate_text("2".into());
     // Worst case on purpose: EVERY row of the structured cost card
@@ -3636,6 +3686,7 @@ fn preview_mock(w: &AppWindow) {
     // follow-up — the card replaced the long wrapped cost-line string).
     set_cost_card(
         w,
+        &mut v,
         "1 chunk · ~180 vB".to_string(),
         "~360 sats (~$0.26)".to_string(),
         "+330 sats".to_string(),
@@ -3648,18 +3699,18 @@ fn preview_mock(w: &AppWindow) {
         SpendCoin { outpoint: "bb:1".into(), value: "20,000".into(), confirmed: false, selected: false, txid_short: "bbbb…bbbb".into(), explorer: "".into(), tag: "".into() },
     ];
     w.global::<Ui>().set_spend_coins(VecModel::from_slice(&coins));
-    w.global::<Ui>().set_spend_title("Spending 1 coin · 200,000 sats".into());
-    w.global::<Ui>().set_spend_expanded(true);
+    v.ui.spend_title = "Spending 1 coin · 200,000 sats".into();
+    v.ui.spend_expanded = true;
 
     w.global::<ExportPsbt>().set_psbt_qr(qr::qr_image("UR:CRYPTO-PSBT/1-1/HKADCSJNCPFGAXHDMOCKPREVIEWFRAME").unwrap_or_default());
     w.global::<ExportPsbt>().set_psbt_cost_line("fee 360 sats · 1 input · 180 vB".into());
     w.global::<ExportPsbt>().set_psbt_frame_label("frame 1 / 1".into());
 
-    w.global::<Ui>().set_psbt_signed(true);
+    v.ui.psbt_signed = true;
     w.global::<Confirm>().set_confirm_note("Happy birthday! Paid from cold storage.".into());
     w.global::<Confirm>().set_confirm_fee_line("360 sats · 2.0 sat/vB".into());
     w.global::<Confirm>().set_confirm_locktime_line("Locktime 146209 · block height".into());
-    w.global::<Ui>().set_confirm_warn("".into());
+    v.ui.confirm_warn = "".into();
     w.global::<Confirm>().set_confirm_txid("aaaaaaaabbbbbbbbccccccccddddddddaaaaaaaabbbbbbbbccccccccdddddddd".into());
     w.global::<Confirm>().set_confirm_context("Directed note · regtest".into());
     let ins = [PsbtRow {
@@ -3690,6 +3741,7 @@ fn preview_mock(w: &AppWindow) {
         FundingWalletRow { id: "cc".into(), label: "segwit · tb1qr8k2p9…".into(), meta: "segwit · tap to scan for funds".into(), active: false, change_addr: "".into(), coins: VecModel::from_slice(&[] as &[SpendCoin]), coin_title: "".into(), expanded: false },
     ];
     w.global::<Ui>().set_funding_wallets(VecModel::from_slice(&wallets));
+    shell_sync::push(w, &before, &v);
     // Fixture content for the screens this function historically left empty.
     preview::fill_fixture(w);
 }
@@ -3721,7 +3773,7 @@ fn render_previews(w: u32, h: u32, screens: &[Screen], out_dir: &str) {
     let app = AppWindow::new().expect("window");
     win.set_size(slint::PhysicalSize::new(w, h));
     // No safe-area pass runs headless — lift the splash cover directly.
-    app.global::<Modals>().set_ready(true);
+    edit_view(&app, |v| v.modals.ready = true);
     // `APP_TYPE_SCALE=1.6 scripts/render-all.sh out` previews every screen
     // at the phone type-scale cap on a Mac (unset = 1.0, the byte-identity
     // baseline).
@@ -3731,7 +3783,7 @@ fn render_previews(w: u32, h: u32, screens: &[Screen], out_dir: &str) {
     for &n in screens {
         let name = screen_name(n);
         preview_mock(&app);
-        app.global::<Ui>().set_screen(n);
+        edit_view(&app, |v| v.ui.screen = shell_sync::route_from_screen(n));
         slint::platform::update_timers_and_animations();
         win.request_redraw();
         let mut buf = vec![Rgb565Pixel(0); (w * h) as usize];

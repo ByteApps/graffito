@@ -42,19 +42,25 @@ fn create_name_open_archive() {
     st.ensure_notebook(0);
 
     let app = AppWindow::new().expect("AppWindow");
+    st.sync_in(&app);
     st.update_notebook_list(&app);
+    st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_notebooks().row_count(), 1, "baseline: one notebook (0)");
     assert_eq!(app.global::<Notebooks>().get_archived_notebooks().row_count(), 0, "baseline: nothing archived");
 
     // "+ New notebook" -> the create-flavor account picker (screen 21).
+    st.sync_in(&app);
     st.on_create_notebook(&app);
+    st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::AccountPicker, "create opens the picker");
     assert_eq!(app.global::<AccountPicker>().get_account_pick_mode().as_str(), "notebook");
 
     // Inline name field, then tap the row for receive index 1 — creates
     // immediately (index 0 is disabled/already a notebook).
     app.global::<AccountPicker>().set_nb_create_name("E2E scratch".into());
+    st.sync_in(&app);
     st.on_pick_account(&app, 1);
+    st.sync_out(&app);
 
     let meta = st.notebooks.as_ref().unwrap().get(0, 1).cloned().expect("notebook 1 exists");
     assert_eq!(meta.name, "E2E scratch", "the inline name must land on the new notebook");
@@ -74,7 +80,9 @@ fn create_name_open_archive() {
 
     // Archive it (0 sats -> allowed). The guard reads `notebook_store(1)`,
     // which resolves to the just-activated (empty) live store.
+    st.sync_in(&app);
     st.on_nb_archive(&app, 1, true);
+    st.sync_out(&app);
     let meta = st.notebooks.as_ref().unwrap().get(0, 1).cloned().expect("notebook 1 still on the index");
     assert!(meta.archived, "notebook 1 must be archived");
     assert_eq!(app.global::<Ui>().get_notebooks().row_count(), 1, "one active notebook remains");

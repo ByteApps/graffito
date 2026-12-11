@@ -72,7 +72,7 @@ pub(crate) fn on_dice_continue(&mut self, w: &AppWindow) {
             }
             Err(e) => {
                 println!("cb: dice-continue err");
-                w.global::<Ui>().set_status(format!("{e}").into());
+                self.view.ui.status = format!("{e}").into();
             }
         }
     }

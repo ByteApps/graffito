@@ -65,11 +65,11 @@ pub(crate) fn on_import_confirm(&mut self, w: &AppWindow, text: SharedString) {
                 if hierarchical {
                     self.ensure_first_onboarded_notebook();
                     self.update_notebook_list(w);
-                    w.global::<Ui>().set_screen(Screen::Notebooks);
+                    self.view.ui.screen = Route::Notebooks;
                     self.refresh_async(w);
                     self.spending_refresh_async(w);
                 } else {
-                    w.global::<Ui>().set_screen(Screen::Home);
+                    self.view.ui.screen = Route::Home;
                     self.update_home(w);
                     self.refresh_async(w);
                 }
