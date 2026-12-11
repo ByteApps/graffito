@@ -388,6 +388,12 @@ fn derive_ek_from_seed(level: MlKemLevel, seed: &[u8; 64]) -> Result<Vec<u8>, Im
 // ---------------------------------------------------------------------------
 
 fn parse_openpgp(data: &[u8]) -> Result<ImportedMlKem, ImportError> {
+    // The FIPS 203 check has to see the key bytes as they were sent: rpgp
+    // decodes the ML-KEM key into a type that reduces every coefficient
+    // mod q, so checking after rpgp parses would always pass.
+    for ek in raw_mlkem768_eks(data)? {
+        check_imported_ek(MlKemLevel::MlKem768, &ek)?;
+    }
     let (mut iter, _headers) = PublicOrSecret::from_armor_many(Cursor::new(data))
         .map_err(|e| ImportError::ParseFailed(e.to_string()))?;
     let first = iter
@@ -399,6 +405,85 @@ fn parse_openpgp(data: &[u8]) -> Result<ImportedMlKem, ImportError> {
         PublicOrSecret::Public(pk) => import_from_public(&pk),
         PublicOrSecret::Secret(sk) => import_from_secret(&sk),
     }
+}
+
+/// The ML-KEM-768 encapsulation key of every algorithm-35 key packet in
+/// the first armored block, exactly as it appears on the wire (RFC 9580
+/// packet framing, RFC 9980 key layout: 32-byte X25519 key, then the
+/// 1184-byte ML-KEM key). Only the framing is read here; rpgp still parses
+/// and checks everything else afterwards.
+fn raw_mlkem768_eks(armored: &[u8]) -> Result<Vec<Vec<u8>>, ImportError> {
+    use std::io::Read;
+
+    const TAG_SECRET_KEY: u8 = 5;
+    const TAG_PUBLIC_KEY: u8 = 6;
+    const TAG_SECRET_SUBKEY: u8 = 7;
+    const TAG_PUBLIC_SUBKEY: u8 = 14;
+    const X25519_LEN: usize = 32;
+    const MLKEM768_EK_LEN: usize = 1184;
+    let bad = |what: &str| ImportError::ParseFailed(format!("malformed key data ({what})"));
+
+    let mut bin = Vec::new();
+    pgp::armor::Dearmor::new(Cursor::new(armored))
+        .read_to_end(&mut bin)
+        .map_err(|e| ImportError::ParseFailed(e.to_string()))?;
+
+    let mut eks = Vec::new();
+    let mut rest = &bin[..];
+    while let Some(&b0) = rest.first() {
+        if b0 & 0x80 == 0 {
+            return Err(bad("packet header"));
+        }
+        let (tag, hdr, len) = if b0 & 0x40 != 0 {
+            let tag = b0 & 0x3f;
+            match rest.get(1).copied().ok_or_else(|| bad("packet length"))? {
+                o @ 0..=191 => (tag, 2, o as usize),
+                o @ 192..=223 => {
+                    let o2 = *rest.get(2).ok_or_else(|| bad("packet length"))? as usize;
+                    (tag, 3, ((o as usize - 192) << 8) + o2 + 192)
+                }
+                255 => {
+                    let b = rest.get(2..6).ok_or_else(|| bad("packet length"))?;
+                    (tag, 6, u32::from_be_bytes(b.try_into().unwrap()) as usize)
+                }
+                _ => return Err(bad("partial length in a key")),
+            }
+        } else {
+            let tag = (b0 >> 2) & 0x0f;
+            match b0 & 0x03 {
+                0 => (tag, 2, *rest.get(1).ok_or_else(|| bad("packet length"))? as usize),
+                1 => {
+                    let b = rest.get(1..3).ok_or_else(|| bad("packet length"))?;
+                    (tag, 3, u16::from_be_bytes(b.try_into().unwrap()) as usize)
+                }
+                2 => {
+                    let b = rest.get(1..5).ok_or_else(|| bad("packet length"))?;
+                    (tag, 5, u32::from_be_bytes(b.try_into().unwrap()) as usize)
+                }
+                _ => (tag, 1, rest.len() - 1),
+            }
+        };
+        let body = rest.get(hdr..hdr + len).ok_or_else(|| bad("truncated packet"))?;
+        rest = &rest[hdr + len..];
+
+        if !matches!(tag, TAG_SECRET_KEY | TAG_PUBLIC_KEY | TAG_SECRET_SUBKEY | TAG_PUBLIC_SUBKEY) {
+            continue;
+        }
+        // version(1) created(4) algorithm(1), then v5/v6 add a 4-byte
+        // key-material length before the key material.
+        let version = *body.first().ok_or_else(|| bad("empty key packet"))?;
+        let alg = *body.get(5).ok_or_else(|| bad("short key packet"))?;
+        if alg != RFC9980_MLKEM768_X25519_ALGORITHM_ID {
+            continue;
+        }
+        let params_at = if version >= 5 { 10 } else { 6 };
+        let start = params_at + X25519_LEN;
+        let ek = body
+            .get(start..start + MLKEM768_EK_LEN)
+            .ok_or_else(|| bad("short ML-KEM key"))?;
+        eks.push(ek.to_vec());
+    }
+    Ok(eks)
 }
 
 fn extract_ek(params: &PublicParams) -> Result<Vec<u8>, ImportError> {
@@ -662,6 +747,50 @@ mod tests {
 
     /// FIPS 203 §7.2: an ek whose 12-bit coefficients aren't reduced mod q
     /// is malformed and must never be accepted as a contact's key.
+    /// The same check for an OpenPGP certificate: rpgp would quietly
+    /// reduce the bad coefficient, so the check must run on the raw bytes.
+    #[test]
+    fn openpgp_cert_with_non_canonical_ek_is_rejected() {
+        let key = generate_pqc_hybrid("Hal", "hal@example.com", None);
+        let good = parse_mlkem_key(&armor_public(&key.to_public_key())).unwrap().ek;
+        for secret in [false, true] {
+            let mut bin = if secret {
+                key.to_bytes().unwrap()
+            } else {
+                key.to_public_key().to_bytes().unwrap()
+            };
+            let at = bin
+                .windows(good.len())
+                .position(|w| w == &good[..])
+                .expect("the ek appears verbatim in the serialized key");
+            // First coefficient := 0xFFF (>= q = 3329): same key mod q.
+            bin[at] = 0xff;
+            bin[at + 1] |= 0x0f;
+            let block = if secret {
+                pgp::armor::BlockType::PrivateKey
+            } else {
+                pgp::armor::BlockType::PublicKey
+            };
+            let mut out = Vec::new();
+            pgp::armor::write(&RawBytes(bin), block, &mut out, None, true).unwrap();
+            let err = parse_mlkem_key(&String::from_utf8(out).unwrap()).unwrap_err();
+            assert!(
+                matches!(&err, ImportError::WrongAlg(m) if m.contains("FIPS 203")),
+                "secret={secret}: got {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn openpgp_raw_ek_matches_what_rpgp_extracts() {
+        let key = generate_pqc_hybrid("Ivy", "ivy@example.com", None);
+        for armored in [armor_public(&key.to_public_key()), armor_secret(&key)] {
+            let raw = raw_mlkem768_eks(armored.as_bytes()).unwrap();
+            assert_eq!(raw.len(), 1);
+            assert_eq!(raw[0], parse_mlkem_key(&armored).unwrap().ek);
+        }
+    }
+
     #[test]
     fn native_public_rejects_non_canonical_ek() {
         let kp = notes_core::pq::MlKemKeypair::from_seed(notes_core::pq::MlKemAlg::MlKem768, &[3u8; 64]);
