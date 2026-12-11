@@ -57,7 +57,7 @@ android {
     // (empty Application subclass — the thing Play's Automatic protection
     // wraps; see the comment there). The BiometricPrompt bridge still ships
     // as a dex embedded in the Rust binary via include_bytes! (see
-    // ../../../src/keychain/android.rs — search BIOMETRIC_DEX) and is loaded
+    // ../../../graffito-platform/src/keychain/android.rs — search BIOMETRIC_DEX) and is loaded
     // at runtime with InMemoryDexClassLoader; AGP's default java srcDir
     // picks the one class up, so no sourceSets.java entry is needed.
     sourceSets {

@@ -7,7 +7,8 @@
 //!
 //! All calls are JNI into the Android framework via the `jni` crate; the
 //! JavaVM comes from `ndk_context`, populated by Slint's android-activity
-//! backend at startup.
+//! backend at startup (Slint app) or by `graffito-ffi`'s `nativeInit`
+//! (native app).
 //!
 //! `reveal_secret` and `load_secret_gated` now show the system
 //! BiometricPrompt first (`user_presence_check`), matching Apple. BOOT STILL
@@ -38,18 +39,21 @@ const ENCRYPT_MODE: i32 = 1;
 const DECRYPT_MODE: i32 = 2;
 const GCM_TAG_BITS: i32 = 128;
 
-fn alias(account: &str) -> String {
+pub fn alias(account: &str) -> String {
     format!("graffito.{account}")
 }
 
-/// Where the wrapped blob lives — app-private internal storage, seeded by
-/// `android_main` into `APP_DATA_DIR`. A sanitized account keeps it to a
+/// Where the wrapped blob lives — app-private internal storage, registered by
+/// the host (`android::set_host`; the Slint app's `android_main` also seeds
+/// `APP_DATA_DIR`, the fallback). A sanitized account keeps it to a
 /// single path segment.
-fn blob_path(account: &str) -> PathBuf {
+pub fn blob_path(account: &str) -> PathBuf {
     let safe: String =
         account.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
-    let base = std::env::var("APP_DATA_DIR").unwrap_or_else(|_| ".".into());
-    PathBuf::from(base).join(format!("kc-{safe}.bin"))
+    let base = crate::android::data_dir()
+        .or_else(|| std::env::var("APP_DATA_DIR").ok().map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join(format!("kc-{safe}.bin"))
 }
 
 /// `.l()?` yields a `JObject`; reinterpret it as a byte array for
@@ -295,7 +299,7 @@ pub fn load_secret_protected(account: &str, _prompt: &str) -> Result<Option<Stri
 // packaging step to forget. Regenerate with `scripts/gen-biometric-dex.sh`
 // after editing android/biometric/*.java — it is a committed build artifact,
 // like the generated icons.
-const BIOMETRIC_DEX: &[u8] = include_bytes!("../../assets/android/biometric.dex");
+const BIOMETRIC_DEX: &[u8] = include_bytes!("../../../assets/android/biometric.dex");
 
 /// How long to leave the prompt up before treating silence as refusal. Long
 /// enough for a real person to notice and react, short enough that a wedged
@@ -361,10 +365,10 @@ fn load_dex_class<'l>(env: &mut JNIEnv<'l>, activity: &JObject, name: &str) -> j
 /// as soon as it is queued.
 pub fn set_window_secure(secure: bool) -> Result<(), String> {
     with_env(|env| {
-        let app = crate::android_app().ok_or_else(|| {
+        let activity_ptr = crate::android::activity_ptr().ok_or_else(|| {
             jni::errors::Error::JniCall(jni::errors::JniError::Other(-1))
         })?;
-        let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
+        let activity = unsafe { JObject::from_raw(activity_ptr.cast()) };
         let class = load_dex_class(env, &activity, "xyz.foundation.graffito.WindowSecure")?;
         let runnable = env.new_object(
             &JClass::from(class),
@@ -399,10 +403,10 @@ fn user_presence_check(reason: &str) -> Result<(), String> {
         // `NoSuchMethodError: no non-static method
         // "Landroid/app/Application;.runOnUiThread"`. `activity_as_ptr` is the
         // ANativeActivity's own Java object, stashed by android_main.
-        let app = crate::android_app().ok_or_else(|| {
+        let activity_ptr = crate::android::activity_ptr().ok_or_else(|| {
             jni::errors::Error::JniCall(jni::errors::JniError::Other(-1))
         })?;
-        let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
+        let activity = unsafe { JObject::from_raw(activity_ptr.cast()) };
 
         let class = load_dex_class(env, &activity, "xyz.foundation.graffito.BiometricBridge")?;
 

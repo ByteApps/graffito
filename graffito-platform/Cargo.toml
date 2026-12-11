@@ -1,0 +1,31 @@
+# Platform services shared by the Slint app and the native-UI bridge
+# (graffito-ffi): key storage (Apple Keychain / Android Keystore) and the
+# host handles it needs. No UI toolkit dependency. See
+# docs/plans/native-ui-migration.md and docs/plans/native-ui-android-storage.md.
+[package]
+name = "graffito-platform"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[features]
+# Mirror of the app crate's `ui-test-hooks` (UI automation only, never a
+# store build): keeps the test-only env switches honoured in a non-debug build.
+ui-test-hooks = []
+
+[dependencies]
+app-core = { path = "../app-core" }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+security-framework = "3"
+security-framework-sys = "2"
+core-foundation = "0.10"
+core-foundation-sys = "0.8"
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-local-authentication = "0.3"
+block2 = "0.6"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"

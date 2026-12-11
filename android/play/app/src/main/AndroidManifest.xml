@@ -38,7 +38,7 @@
     <uses-permission android:name="android.permission.CAMERA" />
 
     <!-- Reveal gate for the BiometricPrompt bridge (see
-         src/keychain/android.rs). Without it BiometricPrompt.authenticate
+         graffito-platform/src/keychain/android.rs). Without it BiometricPrompt.authenticate
          throws a SecurityException, caught by the bridge and reported as a
          denial — so the symptom is "reveal always refused, no dialog ever
          appears", not a crash. -->
