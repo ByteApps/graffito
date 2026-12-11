@@ -46,31 +46,39 @@ find_private_dir() {
     done
     return 1
 }
-PRIVATE_DIR="$(find_private_dir)" || {
-    echo "!! could not find a private/graffito/ directory above $REPO" >&2
-    exit 1
-}
-echo "== private config: $PRIVATE_DIR"
+# GRAFFITO_SIGNING_FROM_ENV=1 (CI, .github/workflows/deliver.yml): the
+# signing variables below are already exported by the caller, so there is no
+# private/graffito directory to look for and nothing to source.
+if [ "${GRAFFITO_SIGNING_FROM_ENV:-0}" != "1" ]; then
+    PRIVATE_DIR="$(find_private_dir)" || {
+        echo "!! could not find a private/graffito/ directory above $REPO" >&2
+        exit 1
+    }
+    echo "== private config: $PRIVATE_DIR"
 
-# --- signing env: cargo-apk's (existing) + the Play upload keystore's (new) -
-[ -f "$PRIVATE_DIR/signing.env" ] || {
-    echo "!! missing $PRIVATE_DIR/signing.env" >&2
-    exit 1
-}
-# shellcheck disable=SC1091
-source "$PRIVATE_DIR/signing.env"
+    # --- signing env: cargo-apk's (existing) + the Play upload keystore's (new) -
+    [ -f "$PRIVATE_DIR/signing.env" ] || {
+        echo "!! missing $PRIVATE_DIR/signing.env" >&2
+        exit 1
+    }
+    # shellcheck disable=SC1091
+    source "$PRIVATE_DIR/signing.env"
+fi
+
 for v in CARGO_APK_RELEASE_KEYSTORE CARGO_APK_RELEASE_KEYSTORE_PASSWORD; do
     [ -n "${!v:-}" ] || { echo "!! $v is empty after sourcing signing.env" >&2; exit 1; }
 done
 
-[ -f "$PRIVATE_DIR/android-signing.env" ] || {
-    echo "!! missing $PRIVATE_DIR/android-signing.env — generate the upload" >&2
-    echo "   keystore first (keytool -genkeypair ... -alias upload, see" >&2
-    echo "   android/play/app/build.gradle.kts's signingConfigs comment)." >&2
-    exit 1
-}
-# shellcheck disable=SC1091
-source "$PRIVATE_DIR/android-signing.env"
+if [ "${GRAFFITO_SIGNING_FROM_ENV:-0}" != "1" ]; then
+    [ -f "$PRIVATE_DIR/android-signing.env" ] || {
+        echo "!! missing $PRIVATE_DIR/android-signing.env — generate the upload" >&2
+        echo "   keystore first (keytool -genkeypair ... -alias upload, see" >&2
+        echo "   android/play/app/build.gradle.kts's signingConfigs comment)." >&2
+        exit 1
+    }
+    # shellcheck disable=SC1091
+    source "$PRIVATE_DIR/android-signing.env"
+fi
 for v in ANDROID_UPLOAD_KEYSTORE ANDROID_UPLOAD_KEYSTORE_PASSWORD ANDROID_UPLOAD_KEY_ALIAS; do
     [ -n "${!v:-}" ] || { echo "!! $v is empty after sourcing android-signing.env" >&2; exit 1; }
 done
@@ -153,8 +161,10 @@ if ! file "$JNI_DIR/libgraffito.so" | grep -q "not stripped"; then
     exit 1
 fi
 
-LLVM_STRIP="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-strip"
-[ -x "$LLVM_STRIP" ] || { echo "!! llvm-strip not found: $LLVM_STRIP" >&2; exit 1; }
+# The NDK ships one prebuilt host folder: darwin-x86_64 on a Mac (it is
+# universal), linux-x86_64 on the Linux CI runner.
+LLVM_STRIP="$(ls -1 "$ANDROID_NDK_ROOT"/toolchains/llvm/prebuilt/*/bin/llvm-strip 2>/dev/null | head -1)"
+[ -n "$LLVM_STRIP" ] && [ -x "$LLVM_STRIP" ] || { echo "!! llvm-strip not found under $ANDROID_NDK_ROOT/toolchains/llvm/prebuilt" >&2; exit 1; }
 
 SYMS_DIR="$PLAY_DIR/app/build/outputs/native-debug-symbols"
 rm -rf "$SYMS_DIR" && mkdir -p "$SYMS_DIR/arm64-v8a"

@@ -228,9 +228,13 @@ platform :android do
       # Same-edit native-symbols upload (see guard_android_symbols! above).
       mapping: ANDROID_SYMBOLS,
       skip_upload_apk: true,
-      skip_upload_metadata: false,
-      skip_upload_images: false,
-      skip_upload_screenshots: false,
+      # SUPPLY_SKIP_LISTING=1 (the CI upload on every merge to main,
+      # .github/workflows/deliver.yml): ship the bundle, symbols and this
+      # version code's changelog only, and leave the store listing text and
+      # images as they are. A listing update stays a deliberate, local run.
+      skip_upload_metadata: ENV["SUPPLY_SKIP_LISTING"] == "1",
+      skip_upload_images: ENV["SUPPLY_SKIP_LISTING"] == "1",
+      skip_upload_screenshots: ENV["SUPPLY_SKIP_LISTING"] == "1",
       # SUPPLY_VALIDATE_ONLY=1: run the whole edit — aab, symbols, track,
       # listing — through Google's validation and DISCARD it (nothing ships,
       # the version code is not consumed). scripts/play-release.sh --validate

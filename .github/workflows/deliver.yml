@@ -1,0 +1,328 @@
+# Ship every merge to main to testers:
+#   - Android: signed .aab + native symbols to a Google Play testing track
+#     (internal by default; the repo variable PLAY_TRACK picks another).
+#   - iOS: signed build uploaded to App Store Connect, so it shows in TestFlight.
+#   - Mac: Developer ID signed, notarized .dmg published as a GitHub Release,
+#     with links to the TestFlight and Play tests in its notes.
+# Each platform runs only once its secrets are set (see the setup job), so
+# this file can merge before they exist. Plan: docs/plans/continuous-delivery.md.
+name: Deliver
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One delivery at a time, never cancelled midway: a half-finished Play edit
+# or notarization is worse than waiting, and running them in order keeps
+# build numbers rising on every store.
+concurrency:
+  group: deliver-main
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  setup:
+    name: Build number and what's configured
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build_number: ${{ steps.number.outputs.build_number }}
+      android: ${{ steps.ready.outputs.android }}
+      ios: ${{ steps.ready.outputs.ios }}
+      mac: ${{ steps.ready.outputs.mac }}
+    steps:
+      - name: Build number
+        id: number
+        env:
+          # Play version codes and App Store build numbers must only ever go
+          # up. github.run_number counts runs of this workflow and never
+          # repeats; the offset puts the first CI build above every number
+          # shipped by hand (Play versionCode 20, TestFlight build ~76).
+          # Raise BUILD_NUMBER_OFFSET if this file is ever renamed, since
+          # that restarts run_number at 1.
+          OFFSET: ${{ vars.BUILD_NUMBER_OFFSET || '100' }}
+        run: |
+          n=$((OFFSET + GITHUB_RUN_NUMBER))
+          echo "build_number=$n" >> "$GITHUB_OUTPUT"
+          echo "Build number: $n" >> "$GITHUB_STEP_SUMMARY"
+      - name: Which platforms have their secrets
+        id: ready
+        env:
+          ANDROID: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 != '' && secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD != '' && secrets.PLAY_SERVICE_ACCOUNT_JSON != '' }}
+          APPLE: ${{ vars.APPLE_TEAM_ID != '' && secrets.ASC_KEY_ID != '' && secrets.ASC_ISSUER_ID != '' && secrets.ASC_KEY_P8 != '' }}
+          IOS: ${{ secrets.IOS_DISTRIBUTION_CERT_P12_BASE64 != '' && secrets.IOS_DISTRIBUTION_CERT_PASSWORD != '' && secrets.IOS_APPSTORE_PROFILE_BASE64 != '' }}
+          MAC: ${{ secrets.MAC_DEVELOPER_ID_CERT_P12_BASE64 != '' && secrets.MAC_DEVELOPER_ID_CERT_PASSWORD != '' && secrets.MAC_DEVELOPER_ID_PROFILE_BASE64 != '' }}
+        run: |
+          ios=false; mac=false
+          [ "$APPLE" = true ] && [ "$IOS" = true ] && ios=true
+          [ "$APPLE" = true ] && [ "$MAC" = true ] && mac=true
+          {
+            echo "android=$ANDROID"
+            echo "ios=$ios"
+            echo "mac=$mac"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "| Platform | Secrets set |"
+            echo "|---|---|"
+            echo "| Android to Google Play | $ANDROID |"
+            echo "| iOS to TestFlight | $ios |"
+            echo "| Mac to GitHub Releases | $mac |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for p in "Android:$ANDROID" "iOS:$ios" "Mac:$mac"; do
+            [ "${p#*:}" = true ] || echo "::notice::${p%%:*} delivery skipped: its secrets are not set (docs/plans/continuous-delivery.md lists them)."
+          done
+
+  android:
+    name: Android to Google Play
+    needs: setup
+    if: needs.setup.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      BUILD_NUMBER: ${{ needs.setup.outputs.build_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch git dependencies over https
+        run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: deliver-android
+          workspaces: ". -> target-mobile"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+      - name: Install cargo-apk and fastlane
+        run: |
+          cargo install cargo-apk --locked
+          gem install fastlane --no-document
+      - name: Android SDK platforms
+        run: |
+          # cargo-apk builds against targetSdk 34 (Cargo.toml), the Play
+          # bundle against 36 (android/play/app/build.gradle.kts).
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "platforms;android-36" > /dev/null
+      - name: Signing material
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+          PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          umask 077
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/upload.keystore"
+          printf '%s' "$PLAY_JSON" > "$RUNNER_TEMP/play-service-account.json"
+          # cargo-apk insists on signing the throwaway APK it builds (only
+          # the .so inside it is kept), so give it a one-off key and keep the
+          # real upload key away from it.
+          keytool -genkeypair -noprompt -keystore "$RUNNER_TEMP/throwaway-apk.keystore" \
+            -storepass throwaway -keypass throwaway -alias throwaway \
+            -keyalg RSA -keysize 2048 -validity 1 -dname "CN=Graffito CI throwaway"
+      - name: Build the signed .aab and native symbols
+        env:
+          GRAFFITO_SIGNING_FROM_ENV: "1"
+          CARGO_APK_RELEASE_KEYSTORE: ${{ runner.temp }}/throwaway-apk.keystore
+          CARGO_APK_RELEASE_KEYSTORE_PASSWORD: throwaway
+          ANDROID_UPLOAD_KEYSTORE: ${{ runner.temp }}/upload.keystore
+          ANDROID_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+          ANDROID_UPLOAD_KEY_ALIAS: ${{ vars.ANDROID_UPLOAD_KEY_ALIAS || 'upload' }}
+        run: |
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          # Same reason as ci.yml's Android job: Slint's Java helper needs an
+          # android.jar, and only its API surface is used.
+          export ANDROID_JAR="$(ls -d "$ANDROID_HOME"/platforms/android-* | sort -V | tail -1)/android.jar"
+          PLAY_VERSION_CODE="$BUILD_NUMBER" scripts/build-play-bundle.sh
+      - name: Release notes for this version code
+        env:
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          # Play shows up to 500 characters under "What's new" for testers.
+          f="fastlane/metadata/android/en-US/changelogs/$BUILD_NUMBER.txt"
+          subject="$(printf '%s\n' "${COMMIT_MESSAGE:-$(git log -1 --format=%s)}" | head -1)"
+          printf 'Build %s from main (%s): %s\n' "$BUILD_NUMBER" "${GITHUB_SHA:0:7}" "$subject" | cut -c1-500 > "$f"
+          cat "$f"
+      - name: Upload to Google Play
+        env:
+          SUPPLY_JSON_KEY: ${{ runner.temp }}/play-service-account.json
+          SUPPLY_TRACK: ${{ vars.PLAY_TRACK || 'internal' }}
+          SUPPLY_SKIP_LISTING: "1"
+        run: |
+          log="$RUNNER_TEMP/supply.log"
+          for attempt in 1 2; do
+            if fastlane android beta 2>&1 | tee "$log"; then
+              echo "Uploaded versionCode $BUILD_NUMBER to the $SUPPLY_TRACK track." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            if grep -q "has already been used" "$log"; then
+              echo "::notice::versionCode $BUILD_NUMBER is already on Play (a re-run of a finished upload)."
+              exit 0
+            fi
+            # The Play API sometimes expires a fresh edit; a failed edit
+            # commits nothing, so one retry is safe (scripts/play-release.sh).
+            if [ "$attempt" = 1 ] && grep -q "edit has expired" "$log"; then continue; fi
+            exit 1
+          done
+      - name: Remove signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload.keystore" "$RUNNER_TEMP/throwaway-apk.keystore" "$RUNNER_TEMP/play-service-account.json"
+
+  ios:
+    name: iOS to TestFlight
+    needs: setup
+    if: needs.setup.outputs.ios == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      BUILD_NUMBER: ${{ needs.setup.outputs.build_number }}
+      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      MARKETING_VERSION: ${{ vars.APPLE_MARKETING_VERSION }}
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch git dependencies over https
+        run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: deliver-ios
+          workspaces: ". -> target-mobile"
+      - name: XcodeGen
+        run: command -v xcodegen || brew install xcodegen
+      - name: App Store Connect API key
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          key="$RUNNER_TEMP/asc-api-key.p8"
+          (umask 077; printf '%s' "$ASC_KEY_P8" > "$key")
+          echo "ASC_KEY_PATH=$key" >> "$GITHUB_ENV"
+      - name: Signing certificate and profile
+        env:
+          CERT_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERT_PASSWORD }}
+          PROFILE_BASE64: ${{ secrets.IOS_APPSTORE_PROFILE_BASE64 }}
+          PROFILE_EXT: mobileprovision
+        run: scripts/ci/apple-signing.sh setup
+      - name: Archive, sign and upload
+        run: scripts/ci/ios-testflight.sh
+      - name: Keep the dSYMs
+        # TestFlight crash reports can only be symbolicated with the
+        # archive's dSYMs (scripts/ios-archive-upload.sh explains why).
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-dsyms-${{ env.BUILD_NUMBER }}
+          path: build/ci-ios/graffito.xcarchive/dSYMs
+          retention-days: 90
+      - name: Remove signing material
+        if: always()
+        run: |
+          scripts/ci/apple-signing.sh cleanup
+          rm -f "$ASC_KEY_PATH"
+
+  mac:
+    name: Mac app to GitHub Releases
+    needs: setup
+    if: needs.setup.outputs.mac == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write # create the release and its tag
+    env:
+      BUILD_NUMBER: ${{ needs.setup.outputs.build_number }}
+      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      MARKETING_VERSION: ${{ vars.APPLE_MARKETING_VERSION }}
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      DMG_NAME: Graffito-build-${{ needs.setup.outputs.build_number }}.dmg
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch git dependencies over https
+        run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: deliver-mac
+          workspaces: ". -> target-macapp"
+      - name: XcodeGen
+        run: command -v xcodegen || brew install xcodegen
+      - name: App Store Connect API key
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          key="$RUNNER_TEMP/asc-api-key.p8"
+          (umask 077; printf '%s' "$ASC_KEY_P8" > "$key")
+          echo "ASC_KEY_PATH=$key" >> "$GITHUB_ENV"
+      - name: Signing certificate and profile
+        env:
+          CERT_P12_BASE64: ${{ secrets.MAC_DEVELOPER_ID_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.MAC_DEVELOPER_ID_CERT_PASSWORD }}
+          PROFILE_BASE64: ${{ secrets.MAC_DEVELOPER_ID_PROFILE_BASE64 }}
+          PROFILE_EXT: provisionprofile
+        run: scripts/ci/apple-signing.sh setup
+      - name: Archive, sign, notarize and staple the .dmg
+        run: scripts/ci/mac-dmg.sh
+      - name: Release notes
+        env:
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+          # The public tester links, copied from App Store Connect (TestFlight
+          # > the external group > Public Link) and Play Console (the testing
+          # track > Testers > "Join on the web"). A line is left out until
+          # its variable is set.
+          TESTFLIGHT_URL: ${{ vars.TESTFLIGHT_PUBLIC_LINK }}
+          PLAY_URL: ${{ vars.PLAY_TESTING_LINK }}
+        run: |
+          subject="$(printf '%s\n' "${COMMIT_MESSAGE:-$(git log -1 --format=%s)}" | head -1)"
+          notes="$RUNNER_TEMP/release-notes.md"
+          {
+            echo "Graffito build $BUILD_NUMBER, from main at $GITHUB_SHA."
+            echo
+            echo "Latest change: $subject"
+            echo
+            echo "## Get it"
+            echo
+            echo "- **Mac:** download \`$DMG_NAME\` below, open it and drag Graffito to Applications. It is signed and notarized by Apple."
+            [ -n "$TESTFLIGHT_URL" ] && echo "- **iPhone:** join the TestFlight beta at $TESTFLIGHT_URL"
+            [ -n "$PLAY_URL" ] && echo "- **Android:** join the Google Play test at $PLAY_URL"
+            echo
+            echo "The same build number goes to TestFlight and Google Play; it reaches testers there once Apple and Google finish processing it."
+          } > "$notes"
+          [ -n "$TESTFLIGHT_URL" ] || echo "::warning::TESTFLIGHT_PUBLIC_LINK is not set, so the release notes have no TestFlight link."
+          [ -n "$PLAY_URL" ] || echo "::warning::PLAY_TESTING_LINK is not set, so the release notes have no Google Play link."
+          echo "NOTES_FILE=$notes" >> "$GITHUB_ENV"
+          cat "$notes"
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="build-$BUILD_NUMBER"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            # A re-run of this job: replace the asset, keep the release.
+            gh release upload "$tag" "build/ci-mac/$DMG_NAME" --clobber
+          else
+            gh release create "$tag" "build/ci-mac/$DMG_NAME" \
+              --target "$GITHUB_SHA" \
+              --title "Graffito build $BUILD_NUMBER" \
+              --notes-file "$NOTES_FILE" \
+              --latest
+          fi
+      - name: Remove signing material
+        if: always()
+        run: |
+          scripts/ci/apple-signing.sh cleanup
+          rm -f "$ASC_KEY_PATH"
