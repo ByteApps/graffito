@@ -140,7 +140,7 @@ pub(crate) fn apply_unlock_result(&mut self, w: &AppWindow, r: Result<Option<Str
     }
 }
 
-pub(crate) fn on_copy_text(&mut self, w: &AppWindow, kind: SharedString, text: SharedString) {
+pub(crate) fn on_copy_text(&mut self, _w: &AppWindow, kind: SharedString, text: SharedString) {
         let ok = platform::set_clipboard_text(text.as_str());
         println!("cb: copy kind={kind} len={} ok={ok}", text.len());
         let msg = if ok {
@@ -234,7 +234,7 @@ pub(crate) fn on_consolidate_open(&mut self, w: &AppWindow) {
         self.open_notebook_consolidate(w);
     }
 
-pub(crate) fn on_start_rename(&mut self, w: &AppWindow, addr: SharedString, name: SharedString, synced: bool) {
+pub(crate) fn on_start_rename(&mut self, _w: &AppWindow, addr: SharedString, name: SharedString, synced: bool) {
         println!("cb: rename-start addr={addr}");
         self.view.ui.status = "".into();
         self.view.ui.rename_address = addr.clone().into();
@@ -245,7 +245,7 @@ pub(crate) fn on_start_rename(&mut self, w: &AppWindow, addr: SharedString, name
         self.view.ui.rename_pq_display = self.contact_pq_display_for(addr.as_str()).into();
     }
 
-pub(crate) fn on_cancel_rename(&mut self, w: &AppWindow) {
+pub(crate) fn on_cancel_rename(&mut self, _w: &AppWindow) {
         self.view.ui.rename_address = "".into();
         self.view.modals.rename_input = "".into();
         self.view.modals.rename_synced = false;
@@ -302,7 +302,7 @@ pub(crate) fn on_contact_pq_remove(&mut self, w: &AppWindow) {
         }
     }
 
-pub(crate) fn on_cancel_remove(&mut self, w: &AppWindow) {
+pub(crate) fn on_cancel_remove(&mut self, _w: &AppWindow) {
         self.view.ui.confirm_remove_address = "".into();
     }
 
@@ -356,7 +356,7 @@ pub(crate) fn on_open_funding(&mut self, w: &AppWindow) {
         self.view.ui.screen = Route::FundingWallets;
     }
 
-pub(crate) fn on_fund_rename_cancel(&mut self, w: &AppWindow) {
+pub(crate) fn on_fund_rename_cancel(&mut self, _w: &AppWindow) {
         self.view.ui.fund_rename_id = "".into();
     }
 
@@ -375,7 +375,7 @@ pub(crate) fn on_funding_clear(&mut self, w: &AppWindow) {
         self.refresh_compose(w);
     }
 
-pub(crate) fn on_psbt_copy(&mut self, w: &AppWindow) {
+pub(crate) fn on_psbt_copy(&mut self, _w: &AppWindow) {
         let b64 = self.built_psbt.as_ref().map(|b| b.to_base64()).unwrap_or_default();
         if b64.is_empty() {
             return;
@@ -510,7 +510,7 @@ pub(crate) fn on_pq_imported_hide_private(&mut self, w: &AppWindow) {
         w.global::<Modals>().set_pq_imported_private_qr(slint::Image::default());
     }
 
-pub(crate) fn on_copy_value(&mut self, w: &AppWindow, value: SharedString) {
+pub(crate) fn on_copy_value(&mut self, _w: &AppWindow, value: SharedString) {
         let ok = platform::set_clipboard_text(value.as_str());
         println!("cb: copy-value len={}", value.len());
         show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });
@@ -534,7 +534,7 @@ pub(crate) fn on_open_notebooks(&mut self, w: &AppWindow) {
         self.view.ui.screen = Route::Notebooks;
     }
 
-pub(crate) fn on_nb_rename_cancel(&mut self, w: &AppWindow) {
+pub(crate) fn on_nb_rename_cancel(&mut self, _w: &AppWindow) {
         self.view.ui.nb_rename_index = -1;
         self.view.modals.nb_rename_input = "".into();
     }

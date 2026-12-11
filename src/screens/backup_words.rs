@@ -96,7 +96,7 @@ pub(crate) fn quiz_picks(idx: [u8; 3], count: usize) -> Vec<usize> {
 /// 1..rows down the left column since 2026-09-05. It was row-major until
 /// 2026-09-10, so a pasted phrase listed its words in a different order from
 /// the one the user was looking at (Sal, iOS pass).
-pub(crate) fn set_backup_words(w: &AppWindow, v: &mut graffito_shell::Views, phrase: &str) {
+pub(crate) fn set_backup_words(_w: &AppWindow, v: &mut graffito_shell::Views, phrase: &str) {
     v.ui.backup_words = word_grid(phrase).into();
     v.ui.backup_word_list = phrase.split(' ').filter(|s| !s.is_empty()).map(String::from).collect();
 }

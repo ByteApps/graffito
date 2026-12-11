@@ -4,7 +4,7 @@
 use crate::*;
 
 impl State {
-pub(crate) fn on_act_bump_rate_changed(&mut self, w: &AppWindow, rate_s: SharedString) {
+pub(crate) fn on_act_bump_rate_changed(&mut self, _w: &AppWindow, rate_s: SharedString) {
         let ref_id = self.view.ui.bump_ref.to_string();
         let is_note = self.view.ui.bump_is_note;
         if let Some(wb) =
@@ -217,7 +217,7 @@ pub(crate) fn on_save_rename(&mut self, w: &AppWindow, name: SharedString) {
         self.update_home(w);
     }
 
-pub(crate) fn on_contact_pq_file(&mut self, w: &AppWindow) {
+pub(crate) fn on_contact_pq_file(&mut self, _w: &AppWindow) {
         if let Some(path) = platform::pick_file(&[("Key", &["asc", "txt", "pgp", "gpg"])]) {
             match std::fs::read_to_string(&path) {
                 Ok(text) => self.view.modals.rename_pq_input = text.trim().into(),
@@ -307,7 +307,7 @@ pub(crate) fn on_oversize_bump(&mut self, w: &AppWindow) {
         self.refresh_compose(w);
     }
 
-pub(crate) fn on_pq_copy_private(&mut self, w: &AppWindow) {
+pub(crate) fn on_pq_copy_private(&mut self, _w: &AppWindow) {
         let Some(kp) = self.ident.as_ref().and_then(|i| {
             app_core::pqkeys::receive_keypair(i, app_core::pqkeys::pq_alg(self.pq_level))
         }) else {
@@ -320,7 +320,7 @@ pub(crate) fn on_pq_copy_private(&mut self, w: &AppWindow) {
         show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });
     }
 
-pub(crate) fn on_pq_save_private(&mut self, w: &AppWindow) {
+pub(crate) fn on_pq_save_private(&mut self, _w: &AppWindow) {
         let Some(kp) = self.ident.as_ref().and_then(|i| {
             app_core::pqkeys::receive_keypair(i, app_core::pqkeys::pq_alg(self.pq_level))
         }) else {
@@ -339,7 +339,7 @@ pub(crate) fn on_pq_save_private(&mut self, w: &AppWindow) {
         }
     }
 
-pub(crate) fn on_pq_replace_cancel(&mut self, w: &AppWindow) {
+pub(crate) fn on_pq_replace_cancel(&mut self, _w: &AppWindow) {
         self.pq_pending_replace = None;
         self.view.ui.pq_show_replace_confirm = false;
     }
@@ -352,7 +352,7 @@ pub(crate) fn on_pq_imported_reveal_private(&mut self, w: &AppWindow) {
         println!("cb: pq-key-export private-reveal");
     }
 
-pub(crate) fn on_pq_imported_copy_private(&mut self, w: &AppWindow) {
+pub(crate) fn on_pq_imported_copy_private(&mut self, _w: &AppWindow) {
         let armor = self.view.modals.pq_imported_private_value.to_string();
         if armor.is_empty() {
             return;

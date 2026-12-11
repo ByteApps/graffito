@@ -37,6 +37,20 @@ pub(crate) fn post(weak: &slint::Weak<AppWindow>, job: impl FnOnce(&AppWindow, &
     let _ = weak.upgrade_in_event_loop(|w| w.global::<Ui>().invoke_apply_pending());
 }
 
+/// The latest `net-busy` value a [`NetOpGuard`] wants shown, not yet applied:
+/// 0 = none pending, 1 = false, 2 = true. Deliberately NOT a [`QUEUE`] job —
+/// the guard is dropped on worker threads in every async path, and putting
+/// its transitions in the shared FIFO would hand them to whichever `State`
+/// (or test drain) pops next. [`State::apply_pending`] consumes it.
+static NET_BUSY_PENDING: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Record the new busy state and schedule the shared `Ui::apply-pending`
+/// trampoline (same `Weak` + `upgrade_in_event_loop` pattern as [`post`]).
+fn set_net_busy(weak: &slint::Weak<AppWindow>, busy: bool) {
+    NET_BUSY_PENDING.store(if busy { 2 } else { 1 }, Ordering::SeqCst);
+    let _ = weak.clone().upgrade_in_event_loop(|w| w.global::<Ui>().invoke_apply_pending());
+}
+
 /// Take every job currently queued, leaving [`QUEUE`] empty — called only
 /// from [`State::apply_pending`], which runs the batch with the lock
 /// already released (a job may itself post another job).
@@ -51,6 +65,14 @@ impl State {
 /// lock released — a job may itself post another job (e.g. re-arming a
 /// scan), which must never deadlock against this same lock.
 pub(crate) fn apply_pending(&mut self, w: &AppWindow) {
+    match NET_BUSY_PENDING.swap(0, Ordering::SeqCst) {
+        0 => {}
+        busy => {
+            self.sync_in(w);
+            self.view.ui.net_busy = busy == 2;
+            self.sync_out(w);
+        }
+    }
     for job in take_all() {
         self.sync_in(w);
         job(w, self);
@@ -84,7 +106,7 @@ impl NetOpGuard {
         let prev = NET_OPS.fetch_add(1, Ordering::SeqCst);
         if prev == 0 {
             println!("cb: net-ops n=1");
-            post(&weak, |_w, s| s.view.ui.net_busy = true);
+            set_net_busy(&weak, true);
         }
         NetOpGuard { weak }
     }
@@ -95,7 +117,7 @@ impl Drop for NetOpGuard {
         let prev = NET_OPS.fetch_sub(1, Ordering::SeqCst);
         if prev == 1 {
             println!("cb: net-ops n=0");
-            post(&self.weak, |_w, s| s.view.ui.net_busy = false);
+            set_net_busy(&self.weak, false);
         }
     }
 }
@@ -749,7 +771,7 @@ impl State {
 /// refresh, spending-wallet scan, or the wallet-wide stores refresh). The
 /// Sign buttons on compose and screen 16 read it — see the field docs on
 /// `State.scan_gate`. Call after every counter/flag change.
-pub(crate) fn update_scan_gate(&mut self, w: &AppWindow) {
+pub(crate) fn update_scan_gate(&mut self, _w: &AppWindow) {
     let st = self;
     let busy = st.scan_gate.busy();
     if busy != st.view.ui.wallet_scan_busy {

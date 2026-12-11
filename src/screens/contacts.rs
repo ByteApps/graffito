@@ -85,7 +85,7 @@ impl State {
 /// address prefix and an address-parse filter can't tell them apart (only
 /// the explicit `Contact::network` tag can) — while the underlying synced
 /// list still carries every network's contacts together.
-pub(crate) fn refresh_contacts(&mut self, w: &AppWindow) {
+pub(crate) fn refresh_contacts(&mut self, _w: &AppWindow) {
     let st = self;
     let net = st.network.as_str();
     // Global (not per-contact): one `synchronize()` call covers the whole
@@ -378,7 +378,7 @@ pub(crate) fn on_pick_contact(&mut self, w: &AppWindow, addr: SharedString) {
         self.pick_contact_core(w, addr.as_str());
     }
 
-pub(crate) fn on_confirm_remove(&mut self, w: &AppWindow, addr: SharedString, name: SharedString) {
+pub(crate) fn on_confirm_remove(&mut self, _w: &AppWindow, addr: SharedString, name: SharedString) {
         println!("cb: confirm-remove addr={addr}");
         self.view.modals.confirm_remove_name = name.into();
         self.view.ui.confirm_remove_address = addr.into();

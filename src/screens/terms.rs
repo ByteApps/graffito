@@ -4,7 +4,7 @@
 use crate::*;
 
 impl State {
-pub(crate) fn on_accept_terms(&mut self, w: &AppWindow) {
+pub(crate) fn on_accept_terms(&mut self, _w: &AppWindow) {
         self.terms_accepted = true;
         self.save_config();
         // `target` stays the old int purely for the log line below, which is

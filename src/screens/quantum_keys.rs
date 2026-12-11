@@ -234,7 +234,7 @@ pub(crate) fn on_pq_set_level(&mut self, w: &AppWindow, level: SharedString) {
         self.update_pq_keys_screen(w);
     }
 
-pub(crate) fn on_pq_copy_public(&mut self, w: &AppWindow) {
+pub(crate) fn on_pq_copy_public(&mut self, _w: &AppWindow) {
         let Some(kp) = self.ident.as_ref().and_then(|i| {
             app_core::pqkeys::receive_keypair(i, app_core::pqkeys::pq_alg(self.pq_level))
         }) else {
@@ -246,7 +246,7 @@ pub(crate) fn on_pq_copy_public(&mut self, w: &AppWindow) {
         show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });
     }
 
-pub(crate) fn on_pq_save_public(&mut self, w: &AppWindow) {
+pub(crate) fn on_pq_save_public(&mut self, _w: &AppWindow) {
         let Some(kp) = self.ident.as_ref().and_then(|i| {
             app_core::pqkeys::receive_keypair(i, app_core::pqkeys::pq_alg(self.pq_level))
         }) else {
@@ -307,7 +307,7 @@ pub(crate) fn on_pq_import_remove(&mut self, w: &AppWindow) {
         self.update_pq_keys_screen(w);
     }
 
-pub(crate) fn on_pq_imported_copy_public(&mut self, w: &AppWindow) {
+pub(crate) fn on_pq_imported_copy_public(&mut self, _w: &AppWindow) {
         let Some(kp) = self.pq_imported.as_ref() else { return };
         let armor = app_core::notes_core::pq::export_public(kp.alg(), kp.ek());
         let ok = platform::set_clipboard_text(&armor);

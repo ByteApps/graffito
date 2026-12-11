@@ -138,7 +138,7 @@ pub(crate) fn on_private_pick_notebook(&mut self, w: &AppWindow, index: i32) {
         w.global::<PrivateKeys>().set_reveal_private_value(v.into());
     }
 
-pub(crate) fn on_copy_secret(&mut self, w: &AppWindow, value: SharedString) {
+pub(crate) fn on_copy_secret(&mut self, _w: &AppWindow, value: SharedString) {
         let ok = platform::set_clipboard_secret(value.as_str());
         println!("cb: copy-secret len={}", value.len());
         show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });

@@ -370,7 +370,7 @@ pub(crate) fn set_cost_status(w: &AppWindow, v: &mut graffito_shell::Views, text
 /// expensive to use this app"). Appends to the warn banner AFTER
 /// show_confirm populated it; only when the confirm screen actually
 /// navigated.
-pub(crate) fn note_subdust_fold_warn(w: &AppWindow, v: &mut graffito_shell::Views, change: u64, fee: u64, vsize: u64, rate: f64) {
+pub(crate) fn note_subdust_fold_warn(_w: &AppWindow, v: &mut graffito_shell::Views, change: u64, fee: u64, vsize: u64, rate: f64) {
     if change != 0 || v.ui.screen != Route::Confirm {
         return;
     }
@@ -1155,7 +1155,7 @@ pub(crate) fn mixed_sync_source(&mut self, source: &str, coins: &[(String, u32)]
 /// `Err` only for a "custom" change choice whose typed address doesn't
 /// parse — the same (and only) validation failure `on_compose_send_mixed`'s
 /// inline version had.
-pub(crate) fn mixed_compose_args(&self, w: &AppWindow) -> Result<MixedComposeArgs, String> {
+pub(crate) fn mixed_compose_args(&self, _w: &AppWindow) -> Result<MixedComposeArgs, String> {
     let st = self;
     let net = st.network;
 
@@ -1395,7 +1395,7 @@ pub(crate) fn update_payfrom_panels(&mut self, w: &AppWindow) {
 /// selection from earlier this session puts anything in `mixed_selected`.
 /// A no-op once this wallet is either the live active one or already
 /// peek-cached — re-expanding just shows what's already there.
-pub(crate) fn payfrom_scan_wallet_for_display(&mut self, w: &AppWindow, id: &str) {
+pub(crate) fn payfrom_scan_wallet_for_display(&mut self, _w: &AppWindow, id: &str) {
     let st = self;
     if st.active_funding_id.as_deref() == Some(id) || st.payfrom_wallet_coins.contains_key(id) {
         return;

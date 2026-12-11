@@ -13,7 +13,7 @@ pub(crate) fn load_funding_wallets(dir: &std::path::Path) -> Vec<FundingWallet> 
 
 impl State {
 /// Populate the saved-wallet manager list (screen 15).
-pub(crate) fn refresh_funding_list(&mut self, w: &AppWindow) {
+pub(crate) fn refresh_funding_list(&mut self, _w: &AppWindow) {
     let st = self;
     let active = st.active_funding_id.clone();
     // Independent-expand rework (2026-07-18): each row carries its OWN
@@ -277,7 +277,7 @@ pub(crate) fn on_refresh_funding_wallet(&mut self, w: &AppWindow, id: SharedStri
         self.refresh_funding_list(w);
     }
 
-pub(crate) fn on_fund_rename_start(&mut self, w: &AppWindow, id: SharedString, label: SharedString) {
+pub(crate) fn on_fund_rename_start(&mut self, _w: &AppWindow, id: SharedString, label: SharedString) {
         self.view.modals.fund_rename_input = label.into();
         self.view.ui.fund_rename_id = id.into();
     }

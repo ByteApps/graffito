@@ -1140,7 +1140,7 @@ pub(crate) fn on_spending_sweep_here(&mut self, w: &AppWindow) {
         self.set_sweep_dest(w, d.address);
     }
 
-pub(crate) fn on_open_info(&mut self, w: &AppWindow, kind: slint::SharedString) {
+pub(crate) fn on_open_info(&mut self, _w: &AppWindow, kind: slint::SharedString) {
         let (title, body): (&str, String) = match kind.as_str() {
             "about" => ("About", about_body()),
             "privacy" => ("Privacy", PRIVACY.to_string()),

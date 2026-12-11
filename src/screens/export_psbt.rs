@@ -25,7 +25,7 @@ pub(crate) fn show_psbt_sign_screen(&mut self, w: &AppWindow, built: BuiltPsbt, 
 }
 
 impl State {
-pub(crate) fn on_psbt_save(&mut self, w: &AppWindow) {
+pub(crate) fn on_psbt_save(&mut self, _w: &AppWindow) {
         let Some(built) = self.built_psbt.as_ref() else { return };
         let bytes = built.to_bytes();
         if let Some(path) = platform::save_file("note.psbt") {
@@ -36,7 +36,7 @@ pub(crate) fn on_psbt_save(&mut self, w: &AppWindow) {
         }
     }
 
-pub(crate) fn on_psbt_goto_import(&mut self, w: &AppWindow) {
+pub(crate) fn on_psbt_goto_import(&mut self, _w: &AppWindow) {
         self.view.ui.status = "".into();
         self.view.ui.screen = Route::ImportSignedPsbt;
     }
