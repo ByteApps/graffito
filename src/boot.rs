@@ -157,6 +157,8 @@ pub(crate) fn boot() -> Rc<RefCell<State>> {
         store: None,
         home_notes_shown: NOTES_WINDOW,
         home_notes_model: Rc::new(VecModel::default()),
+        view: Default::default(),
+        pushed: Default::default(),
         fees: None,
         usd: None,
         fees_fetched_at: None,

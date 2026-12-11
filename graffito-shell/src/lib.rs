@@ -1,0 +1,57 @@
+//! Graffito shell: toolkit-free view state, routes and actions.
+//!
+//! No UI toolkit and no platform dependencies, so it compiles on any host.
+//! A front end mirrors [`Views`] into its widgets and turns user input into
+//! the `…Action` enums. See `docs/plans/native-ui-migration.md`.
+
+pub mod action;
+pub mod items;
+pub mod route;
+pub mod view;
+
+pub use action::{ModalsAction, TermsAction, UiAction};
+pub use items::*;
+pub use route::{NavStack, Route};
+pub use view::{InfoView, ModalsView, TermsView, UiView, Views, IMAGE_PROPS_NOT_IN_VIEW};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn views_default_matches_slint_declared_defaults() {
+        let v = Views::default();
+        assert_eq!(v.ui.screen, Route::Onboarding);
+        assert_eq!(v.ui.pay_from, "notebook");
+        assert_eq!(v.ui.sweep_rate, "1");
+        assert_eq!(v.ui.sweep_kind, "sweep");
+        assert_eq!(v.ui.pick_mode, "compose");
+        assert_eq!(v.ui.coins_segment, "notebook");
+        assert_eq!(v.ui.new_word_count, 12);
+        assert_eq!(v.ui.nb_rename_index, -1);
+        assert!(v.ui.apple_platform);
+        assert!(v.ui.desktop_platform);
+        assert!(v.ui.spend_enough);
+        assert_eq!(v.ui.biometric_name, "Touch ID");
+        assert_eq!(v.ui.change_dest_label, "Notebook");
+        assert_eq!(v.ui.funding_return, Route::Compose);
+        assert_eq!(v.ui.compose_return, Route::Contacts);
+        assert_eq!(v.ui.return_screen, Route::Home);
+        assert_eq!(v.modals.scan_hint, "Point the QR code at the camera");
+        assert!(!v.modals.ready);
+        assert!(v.ui.notes.is_empty());
+        assert_eq!(v, v.clone());
+    }
+
+    #[test]
+    fn image_props_are_listed() {
+        assert_eq!(
+            IMAGE_PROPS_NOT_IN_VIEW,
+            &[
+                "Ui.qr-zoom-image",
+                "Modals.camera-frame",
+                "Modals.pq-imported-private-qr"
+            ]
+        );
+    }
+}

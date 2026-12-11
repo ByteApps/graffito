@@ -19,6 +19,7 @@ mod platform;
 mod preview;
 mod qr;
 mod screens;
+mod shell_sync;
 mod util;
 
 /// Whether the test-only environment switches that touch secrets are
@@ -360,6 +361,15 @@ struct State {
     /// what keeps a `notes-load-more` from flashing/losing the
     /// Flickable's scroll position.
     home_notes_model: Rc<VecModel<NoteItem>>,
+    /// Toolkit-free view state (`graffito-shell`): what Rust wants the
+    /// `Ui`/`Modals`/`Info`/`Terms` globals to show. Mirrored into Slint by
+    /// [`State::sync_out`] after every handler; the UI-writable (`in-out`)
+    /// fields are refreshed from Slint by [`State::sync_in`] before it.
+    /// Initialised from the live window in `run()`.
+    pub(crate) view: graffito_shell::Views,
+    /// The last state mirrored to Slint (or read back from it). `sync_out`
+    /// pushes only the fields where `view` differs from this.
+    pub(crate) pushed: graffito_shell::Views,
     fees: Option<FeeRates>,
     usd: Option<f64>,
     /// Session cache stamp for [`refresh_fees_price`] (network-efficiency,
@@ -1067,6 +1077,29 @@ struct WatchBump {
 
 
 impl State {
+    /// Before a handler body: re-read the UI-writable (`in-out`) properties
+    /// into `view`, and copy them into `pushed` too, so a change that
+    /// originated in the UI is not pushed back.
+    pub(crate) fn sync_in(&mut self, w: &AppWindow) {
+        shell_sync::pull_inout(w, &mut self.view);
+        shell_sync::copy_inout(&self.view, &mut self.pushed);
+    }
+
+    /// After a handler body: push every `view` field that differs from
+    /// `pushed` into Slint, then record `view` as pushed.
+    pub(crate) fn sync_out(&mut self, w: &AppWindow) {
+        shell_sync::push(w, &self.pushed, &self.view);
+        self.pushed = self.view.clone();
+    }
+
+    /// Re-read EVERYTHING from the window into both `view` and `pushed`, so
+    /// they equal the live Slint state. Boot code still writes Slint
+    /// directly, so this runs after it.
+    pub(crate) fn resync_from_window(&mut self, w: &AppWindow) {
+        self.view = shell_sync::pull_all(w);
+        self.pushed = self.view.clone();
+    }
+
     /// Per-identity, per-network store file — switching keys or accounts
     /// can never collide notebooks.
     fn store_path(&self) -> Option<PathBuf> {
@@ -1384,6 +1417,8 @@ impl State {
             store: None,
             home_notes_shown: NOTES_WINDOW,
             home_notes_model: Rc::new(VecModel::default()),
+            view: Default::default(),
+            pushed: Default::default(),
             fees: None,
             usd: None,
             fees_fetched_at: None,
@@ -2323,6 +2358,8 @@ pub fn run() {
     #[cfg(all(target_os = "macos", debug_assertions))]
     inject::maybe_install_platform();
     let window = AppWindow::new().expect("window");
+    // `view`/`pushed` start equal to the live Slint state.
+    st.borrow_mut().resync_from_window(&window);
     // Start the injection listener now that there is a window to drive.
     #[cfg(all(target_os = "macos", debug_assertions))]
     inject::maybe_start_server(&window);
@@ -2452,12 +2489,14 @@ pub fn run() {
                     slint::Timer::single_shot(std::time::Duration::from_millis(300), move || {
                         if let Some(win) = w.upgrade() {
                             let mut s = st_boot.borrow_mut();
+                            s.sync_in(&win);
                             s.refresh_async(&win);
                             // CHANGE 5: boot is an activate()-then-refresh
                             // site too — without this, the spending cache
                             // stays empty until something else triggers a
                             // scan (Settings, or opening compose).
                             s.spending_refresh_async(&win);
+                            s.sync_out(&win);
                         }
                     });
                 }
@@ -2547,7 +2586,9 @@ pub fn run() {
             window.global::<$global>().$name(move |$($arg : $ty),*| {
                 let $w = weak.unwrap();
                 let mut $s = st.borrow_mut();
+                $s.sync_in(&$w);
                 $body
+                $s.sync_out(&$w);
             });
         }};
     }
@@ -3025,12 +3066,20 @@ pub fn run() {
         let weak = window.as_weak();
         window.global::<Ui>().on_compose_changed(move || {
             let w = weak.unwrap();
-            st.borrow_mut().on_compose_changed(&w);
+            {
+                let mut s = st.borrow_mut();
+                s.sync_in(&w);
+                s.on_compose_changed(&w);
+                s.sync_out(&w);
+            }
             let st = st.clone();
             let weak = weak.clone();
             compose_debounce.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(150), move || {
                 if let Some(w) = weak.upgrade() {
-                    st.borrow_mut().refresh_compose_from(&w, "edit");
+                    let mut s = st.borrow_mut();
+                    s.sync_in(&w);
+                    s.refresh_compose_from(&w, "edit");
+                    s.sync_out(&w);
                 }
             });
         });
@@ -3060,12 +3109,20 @@ pub fn run() {
         let weak = window.as_weak();
         window.global::<Compose>().on_pq_passphrase_changed(move |text: SharedString| {
             let w = weak.unwrap();
-            st.borrow_mut().on_pq_passphrase_changed(&w, text);
+            {
+                let mut s = st.borrow_mut();
+                s.sync_in(&w);
+                s.on_pq_passphrase_changed(&w, text);
+                s.sync_out(&w);
+            }
             let st = st.clone();
             let weak = weak.clone();
             pq_passphrase_debounce.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(150), move || {
                 if let Some(w) = weak.upgrade() {
-                    st.borrow_mut().refresh_compose_from(&w, "passphrase");
+                    let mut s = st.borrow_mut();
+                    s.sync_in(&w);
+                    s.refresh_compose_from(&w, "passphrase");
+                    s.sync_out(&w);
                 }
             });
         });
@@ -3455,7 +3512,9 @@ pub fn run() {
                             // after resuming" reports; root-caused from
                             // device .ips logs 2026-07-19).
                             println!("cb: auto-refresh");
+                            s.sync_in(&w);
                             s.refresh_async(&w);
+                            s.sync_out(&w);
                         }
                     }
                 }
@@ -3525,6 +3584,16 @@ pub fn run() {
         icloud::start_observer(move || {
             post(&weak, |w, st| st.apply_icloud_contacts_merge(w));
         });
+    }
+
+    // Boot wrote Slint directly (nothing is converted to `view` yet), so
+    // re-read everything: `view` and `pushed` again equal the live state
+    // before the first event.
+    {
+        let mut s = st.borrow_mut();
+        s.resync_from_window(&window);
+        s.sync_in(&window);
+        s.sync_out(&window);
     }
 
     window.run().expect("event loop");

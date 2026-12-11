@@ -52,7 +52,9 @@ impl State {
 /// scan), which must never deadlock against this same lock.
 pub(crate) fn apply_pending(&mut self, w: &AppWindow) {
     for job in take_all() {
+        self.sync_in(w);
         job(w, self);
+        self.sync_out(w);
     }
 }
 }
