@@ -84,7 +84,7 @@ use ml_kem::{
 };
 
 use crate::envelope::{FLAG_MLKEM, FLAG_PW};
-use crate::{crypt, dm, Error};
+use crate::{crypt, dm, Error, Network};
 
 // ---------------------------------------------------------------------
 // ML-KEM parameter sets
@@ -526,138 +526,119 @@ pub fn import_public(armored: &str) -> Result<(MlKemAlg, Vec<u8>), Error> {
 }
 
 // ---------------------------------------------------------------------
-// Seed-derived receive keypair — cross-app recovery contract, FROZEN
-// once shipped
+// Seed-derived receive keypair: from a hardened BIP-32 child key
 // ---------------------------------------------------------------------
 //
-// Per-notebook seed-derived ML-KEM receive keys, relocated here from the
-// Mac app's `app-core/src/pqkeys.rs` (same precedent as `keys::
-// enc_key_from_leaf`'s relocation) so the Passport Prime device app and
-// the Mac app derive BYTE-IDENTICAL keys from the same notebook leaf
-// secret — a notebook's leaf secret fully determines its ML-KEM receive
-// keys at every level, on device and Mac alike, so recovery from the
-// seed words alone reproduces exactly the keys a contact already has
-// stored, on either platform.
+// docs/plans/security-2026-12/mlkem-derivation-v2.md. Each notebook's
+// ML-KEM receive key comes from its own fully hardened BIP-32 child of
+// the master, on a path no wallet uses for coins:
 //
 // ```text
-// seed64 = HKDF-SHA256(salt = "graffito/mlkem/v1", ikm = leaf_secret)
-//            .expand(info = "seed/v1" || alg_id(1), 64)
+// child  = CKDpriv(master, m/20561'/0'/network'/account'/index')
+// seed64 = HKDF-SHA256(salt = "graffito/mlkem/bip32", ikm = child.key)
+//            .expand(info = "mlkem-seed" || alg_id(1), 64)
 // MlKemKeypair::from_seed(alg, &seed64)
 // ```
 //
-// `alg_id` (`MlKemAlg::id()`) folds into the HKDF `info`, making the
-// three levels independent draws from the same `leaf_secret` — never the
-// same seed truncated/reused three ways, so compromising one level's
-// decapsulation key reveals nothing about the other two.
+// 20561 is 0x5051, "PQ" in ASCII: graffito's own BIP-43 purpose. It is
+// clear of every BIP number, of BIP-43's 10001-19999 range reserved for
+// SLIPs, and of the purposes wallets use (44', 45', 48', 49', 84', 86',
+// BIP-85's 83696968'). The next level is the key type, 0' for this ML-KEM
+// receive key, so a later post-quantum key (a signing key, say) gets its
+// own branch instead of a new purpose. network is `mlkem_network_id` (mainnet 0, testnet4
+// 1, signet 2, regtest 3), so no two networks share a key even where
+// BIP-86 gives them the same coin type. account/index are the notebook's
+// BIP-86 coordinates, so each notebook gets its own key. alg_id makes the
+// three levels independent draws.
 //
-// FROZEN FOREVER once shipped: receive keys derived here are advertised
-// to peers (a contact stores the resulting `ek`), so changing the salt,
-// info prefix, alg-id placement, or `MlKemKeypair::from_seed`'s (d, z)
-// byte layout orphans every already-shared pq receive key. Pinned by
-// `pinned_derivation_vectors_per_level` below — treat a failure there as
-// SHIP-BLOCKING, never "fix" it by updating the hex.
+// Why a hardened child and not a secp256k1 leaf: the leaf's public key is
+// on chain in every note the notebook sends, so anyone who can solve that
+// discrete log (a large quantum computer) would recover the leaf, and a
+// key derived from it would give the ML-KEM layer no protection against
+// the very attacker it exists for. Every level of this path is hardened,
+// so neither an on-chain leaf, nor a shared account xpub, nor any sibling
+// key reaches it; only the master private key does. The BIP-39 seed and
+// the master are never used directly: HKDF sees only the child key.
+//
+// Material with no master (an account xprv, WIF or raw hex key) has no
+// derived receive key. An earlier leaf-derived scheme was removed before
+// the first public release.
+//
+// FROZEN once shipped: receive keys derived here are advertised to
+// contacts, who store the ek. Pinned by `pinned_derivation_vectors_per_level`
+// in tests/pq.rs; treat a failure there as ship-blocking and never "fix"
+// it by updating the hex.
 
-const MLKEM_SEED_SALT: &[u8] = b"graffito/mlkem/v1";
-const MLKEM_SEED_INFO_PREFIX: &[u8] = b"seed/v1";
+/// graffito's BIP-43 purpose for post-quantum keys: 0x5051, "PQ".
+pub const PQ_PURPOSE: u32 = 0x5051;
 
-/// The HKDF step alone (seed derivation, no ML-KEM keygen) — broken out
-/// so [`mlkem_keypair_from_leaf`] and any future caller that only needs
-/// the seed (never the expensive keygen) share one implementation.
-/// Zeroizing: the 64-byte seed is exactly as sensitive as the
-/// decapsulation key it deterministically reconstructs. FROZEN — see the
-/// section doc above.
-pub fn mlkem_seed_from_leaf(leaf_secret: &[u8; 32], alg: MlKemAlg) -> Zeroizing<[u8; 64]> {
-    let hk = Hkdf::<Sha256>::new(Some(MLKEM_SEED_SALT), leaf_secret);
-    let mut info = Vec::with_capacity(MLKEM_SEED_INFO_PREFIX.len() + 1);
-    info.extend_from_slice(MLKEM_SEED_INFO_PREFIX);
+/// The key-type level under `PQ_PURPOSE` for the ML-KEM receive key.
+pub const PQ_KEY_TYPE_MLKEM: u32 = 0;
+
+const MLKEM_SALT: &[u8] = b"graffito/mlkem/bip32";
+const MLKEM_INFO_PREFIX: &[u8] = b"mlkem-seed";
+
+/// The network level of the receive-key path. FROZEN with it: never
+/// renumber, only append.
+pub fn mlkem_network_id(network: Network) -> u32 {
+    match network {
+        Network::Mainnet => 0,
+        Network::Testnet4 => 1,
+        Network::Signet => 2,
+        Network::Regtest => 3,
+    }
+}
+
+/// The receive-key child path `m/20561'/0'/network'/account'/index'` as raw
+/// child numbers, hardened bit set on every level. Errors if `account` or
+/// `index` already has the hardened bit (out of range).
+pub fn mlkem_child_path(network: Network, account: u32, index: u32) -> Result<[u32; 5], Error> {
+    use crate::bip32::HARDENED;
+    if account & HARDENED != 0 || index & HARDENED != 0 {
+        return Err(Error::Derivation("ml-kem path: account or index out of range"));
+    }
+    Ok([
+        PQ_PURPOSE | HARDENED,
+        PQ_KEY_TYPE_MLKEM | HARDENED,
+        mlkem_network_id(network) | HARDENED,
+        account | HARDENED,
+        index | HARDENED,
+    ])
+}
+
+/// The HKDF step alone, from the child private key at `mlkem_child_path`.
+/// Zeroizing: the seed is exactly as sensitive as the decapsulation key
+/// it reconstructs.
+pub fn mlkem_seed_from_child_key(child_key: &[u8; 32], alg: MlKemAlg) -> Zeroizing<[u8; 64]> {
+    let hk = Hkdf::<Sha256>::new(Some(MLKEM_SALT), child_key);
+    let mut info = Vec::with_capacity(MLKEM_INFO_PREFIX.len() + 1);
+    info.extend_from_slice(MLKEM_INFO_PREFIX);
     info.push(alg.id());
     let mut okm = Zeroizing::new([0u8; 64]);
     hk.expand(&info, &mut *okm).expect("64 bytes is a valid HKDF length");
     okm
 }
 
-/// Deterministically derive a notebook's ML-KEM receive keypair at `alg`
-/// from its `leaf_secret` — see the section doc above for the exact
-/// derivation. Infallible (HKDF expand to a fixed 64-byte length never
-/// fails, and [`MlKemKeypair::from_seed`] is deterministic keygen, no
-/// entropy draw).
-pub fn mlkem_keypair_from_leaf(leaf_secret: &[u8; 32], alg: MlKemAlg) -> MlKemKeypair {
-    let seed = mlkem_seed_from_leaf(leaf_secret, alg);
-    MlKemKeypair::from_seed(alg, &seed)
+/// The receive keypair from the child private key at `mlkem_child_path`.
+/// For callers that do their own BIP-32 (app-core uses the bitcoin crate).
+pub fn mlkem_keypair_from_child_key(child_key: &[u8; 32], alg: MlKemAlg) -> MlKemKeypair {
+    MlKemKeypair::from_seed(alg, &mlkem_seed_from_child_key(child_key, alg))
 }
 
-// ---------------------------------------------------------------------
-// v2 seed-derived receive keypair: from the BIP-32 master, not the leaf
-// ---------------------------------------------------------------------
-//
-// docs/plans/security-2026-12/mlkem-derivation-v2.md. v1 above derives
-// from the notebook's secp256k1 leaf secret, and that leaf's public key is
-// on chain in every note the notebook sends. Anyone who can solve the
-// discrete log for that key (a large quantum computer) recovers the leaf,
-// and with it the v1 ML-KEM decapsulation key, so the ML-KEM layer added
-// nothing against exactly the attacker it exists for.
-//
-// v2 takes the BIP-32 MASTER secret and chain code instead. The master's
-// public key never appears on chain, and the hardened BIP-86 levels sit
-// between it and every on-chain key, so breaking an on-chain key does not
-// reach it. (A master xpub that has been shared somewhere would expose
-// the master public key; graffito never exports one.)
-//
-// ```text
-// ikm    = master_secret(32) || master_chain_code(32)
-// seed64 = HKDF-SHA256(salt = "graffito/mlkem/v2", ikm)
-//            .expand(info = "seed/v2" || coin_type(4 BE) || account(4 BE)
-//                           || index(4 BE) || alg_id(1), 64)
-// MlKemKeypair::from_seed(alg, &seed64)
-// ```
-//
-// coin_type/account/index are the notebook's BIP-86 coordinates, so each
-// notebook still gets its own key and mainnet/testnet never share one.
-// Material with no master (an account xprv, WIF or raw hex key) cannot
-// derive v2; the app keeps using v1 for it.
-//
-// FROZEN once shipped, for the same reason as v1: pinned by
-// `pinned_v2_derivation_vectors_per_level` in tests/pq.rs.
-
-const MLKEM_V2_SALT: &[u8] = b"graffito/mlkem/v2";
-const MLKEM_V2_INFO_PREFIX: &[u8] = b"seed/v2";
-
-/// The v2 HKDF step alone (see the section doc above). Zeroizing, like
-/// [`mlkem_seed_from_leaf`].
-pub fn mlkem_seed_v2(
-    master_secret: &[u8; 32],
-    master_chain_code: &[u8; 32],
-    coin_type: u32,
+/// A notebook's ML-KEM receive keypair at `alg` (see the section doc).
+/// `master` must be the depth-0 BIP-32 master.
+pub fn mlkem_keypair_from_master(
+    master: &crate::bip32::Xprv,
+    network: Network,
     account: u32,
     index: u32,
     alg: MlKemAlg,
-) -> Zeroizing<[u8; 64]> {
-    let mut ikm = Zeroizing::new([0u8; 64]);
-    ikm[..32].copy_from_slice(master_secret);
-    ikm[32..].copy_from_slice(master_chain_code);
-    let hk = Hkdf::<Sha256>::new(Some(MLKEM_V2_SALT), &*ikm);
-    let mut info = Vec::with_capacity(MLKEM_V2_INFO_PREFIX.len() + 13);
-    info.extend_from_slice(MLKEM_V2_INFO_PREFIX);
-    info.extend_from_slice(&coin_type.to_be_bytes());
-    info.extend_from_slice(&account.to_be_bytes());
-    info.extend_from_slice(&index.to_be_bytes());
-    info.push(alg.id());
-    let mut okm = Zeroizing::new([0u8; 64]);
-    hk.expand(&info, &mut *okm).expect("64 bytes is a valid HKDF length");
-    okm
-}
-
-/// A notebook's v2 ML-KEM receive keypair at `alg` (see the section doc).
-pub fn mlkem_keypair_v2(
-    master_secret: &[u8; 32],
-    master_chain_code: &[u8; 32],
-    coin_type: u32,
-    account: u32,
-    index: u32,
-    alg: MlKemAlg,
-) -> MlKemKeypair {
-    let seed = mlkem_seed_v2(master_secret, master_chain_code, coin_type, account, index, alg);
-    MlKemKeypair::from_seed(alg, &seed)
+) -> Result<MlKemKeypair, Error> {
+    if master.depth != 0 {
+        return Err(Error::Derivation("ml-kem path: needs the BIP-32 master"));
+    }
+    let child = master.derive_path(&mlkem_child_path(network, account, index)?)?;
+    Ok(mlkem_keypair_from_child_key(&child.key, alg))
 }
 
 // ---------------------------------------------------------------------
@@ -885,9 +866,9 @@ fn derive_pq_key(
 //   belongs to a NON-seed-derived keypair (an imported/randomly-generated
 //   quantum key held outside the seed tree, e.g. the Mac app's Keychain
 //   slot). Encapsulating to the notebook's own SEED-DERIVED receive key
-//   (`mlkem_keypair_from_leaf`) is SECURITY THEATER: that secret derives
-//   from the same leaf as `enc_key`, so every attacker who reaches one
-//   reaches both. This module cannot see which ek the caller passes —
+//   (`mlkem_keypair_from_master`) is SECURITY THEATER: it derives from
+//   the same seed as `enc_key`, so anyone who has the seed words has
+//   both. This module cannot see which ek the caller passes —
 //   the rule is a COMPOSE-SIDE app obligation. Losing the keypair makes
 //   the note unrecoverable, same as a forgotten password.
 //

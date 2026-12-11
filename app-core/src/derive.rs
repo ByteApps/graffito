@@ -82,6 +82,32 @@ pub fn leaf_from_master_chain(
     Ok(leaf.private_key.secret_bytes())
 }
 
+/// The child private key behind a notebook's ML-KEM receive key, at
+/// `notes_core::pq::mlkem_child_path` (m/20561'/0'/network'/account'/index',
+/// every level hardened) from a master (depth-0) xprv. notes-core then
+/// runs it through HKDF (`mlkem_keypair_from_child_key`). See
+/// docs/plans/security-2026-12/mlkem-derivation-v2.md. FROZEN once
+/// shipped, like the leaf rule below.
+pub fn mlkem_child_key(
+    master: &Xpriv,
+    network: Network,
+    account: u32,
+    index: u32,
+) -> Result<Zeroizing<[u8; 32]>, Error> {
+    if master.depth != 0 {
+        return Err(Error::XprvDepth(master.depth));
+    }
+    let path: Vec<ChildNumber> = notes_core::pq::mlkem_child_path(network, account, index)
+        .map_err(Error::Notes)?
+        .into_iter()
+        .map(ChildNumber::from)
+        .collect();
+    let child = master
+        .derive_priv(&Secp256k1::new(), &path)
+        .map_err(|e| Error::Xprv(e.to_string()))?;
+    Ok(Zeroizing::new(child.private_key.secret_bytes()))
+}
+
 /// m/86'/{coin}'/{account}'/0/{index} from a master (depth-0) xprv. FROZEN
 /// (see module doc) — delegates to [`leaf_from_master_chain`] with
 /// `chain=0`, byte-identical to before the change-chain addition.
@@ -131,7 +157,7 @@ pub fn identity_from_leaf(leaf_secret: &[u8; 32]) -> Result<Identity, Error> {
 
 /// BIP-39 seed (mnemonic + empty passphrase) → BIP-32 master key. The
 /// same master [`leaf_from_mnemonic_chain`] walks down from, exposed for
-/// the v2 ML-KEM receive keys (`identity::MlKemV2Root`).
+/// the ML-KEM receive key ([`mlkem_child_key`]).
 pub fn master_from_mnemonic(mnemonic: &bip39::Mnemonic, network: Network) -> Result<Xpriv, Error> {
     let seed = Zeroizing::new(mnemonic.to_seed(""));
     Xpriv::new_master(btc_network(network), seed.as_ref()).map_err(|e| Error::Xprv(e.to_string()))
