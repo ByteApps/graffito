@@ -16,6 +16,7 @@ mod inject;
 mod keychain;
 mod pending;
 mod platform;
+mod preview;
 mod qr;
 mod screens;
 mod util;
@@ -3619,6 +3620,8 @@ fn preview_mock(w: &AppWindow) {
         FundingWalletRow { id: "cc".into(), label: "segwit · tb1qr8k2p9…".into(), meta: "segwit · tap to scan for funds".into(), active: false, change_addr: "".into(), coins: VecModel::from_slice(&[] as &[SpendCoin]), coin_title: "".into(), expanded: false },
     ];
     w.global::<Ui>().set_funding_wallets(VecModel::from_slice(&wallets));
+    // Fixture content for the screens this function historically left empty.
+    preview::fill_fixture(w);
 }
 
 /// Render each screen to `<out_dir>/screen-<name>.png` via the software
