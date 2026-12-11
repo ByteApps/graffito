@@ -81,7 +81,10 @@ Variables:
 - `APPLE_TEAM_ID` (required for iOS and Mac): the team id in `signing.env`.
 - `PLAY_TRACK`: `beta` (open testing, default), or `internal`/`alpha`/`production`. Open testing must be active (not paused) in Play Console for testers to get the build.
 - `TESTFLIGHT_PUBLIC_LINK`, `PLAY_TESTING_LINK`: tester invite links for
-  the release notes.
+  the release notes. Today they are `https://testflight.apple.com/join/WctNAbGu`
+  (the Public Beta group's public link) and
+  `https://play.google.com/apps/testing/com.byteapps.graffito` (Play open
+  testing, which only lets testers in while that track is active).
 - Optional: `BUILD_NUMBER_OFFSET`, `APPLE_MARKETING_VERSION`,
   `ANDROID_UPLOAD_KEY_ALIAS` (default `upload`).
 
