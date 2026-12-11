@@ -105,9 +105,9 @@ fn main() {
                 "1024" => notes_core::pq::MlKemAlg::MlKem1024,
                 _ => notes_core::pq::MlKemAlg::MlKem768,
             };
-            let leaf = notes_core::seeds::derive_leaf(&app_seed(), seed_index, network, account, index)
-                .expect("derive leaf");
-            let kp = notes_core::pq::mlkem_keypair_from_leaf(&leaf, alg);
+            let master = notes_core::seeds::seed_master(&app_seed(), seed_index).expect("seed master");
+            let kp = notes_core::pq::mlkem_keypair_from_master(&master, network, account, index, alg)
+                .expect("receive key");
             println!("{}", kp.fingerprint());
         }
         Some("spending-address") => {

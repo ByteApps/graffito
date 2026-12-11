@@ -662,7 +662,7 @@ impl Store {
     /// `mlkem_secrets` (post-quantum notes) is the FULL set of ML-KEM
     /// decapsulation secrets to try against any received KEM-only-flagged
     /// note this scan recovers — the union of this notebook's OWN derived
-    /// receive keys (`pqkeys::derive_secrets(leaf_secret)`, all three
+    /// receive keys (`pqkeys::receive_secrets(identity)`, all three
     /// levels) and any imported secrets the caller holds (a password-
     /// protected import, or another identity's key kept around to read
     /// notes addressed to it). Building that union is the CALLER's job —

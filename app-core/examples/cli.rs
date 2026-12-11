@@ -146,8 +146,8 @@ fn main() {
                 Some(other) => panic!("pq-public: level must be 512|768|1024, got {other}"),
             };
             let id = identity(net);
-            let leaf = id.leaf_secret().expect("pq-public needs a full (non-watch-only) identity");
-            let kp = app_core::pqkeys::derive_keypair(leaf, alg);
+            let kp = app_core::pqkeys::receive_keypair(&id, alg)
+                .expect("pq-public needs seed words or a master xprv (watch-only and account keys have none)");
             eprintln!("pq-public fingerprint={}", app_core::pqkeys::fingerprint(&kp));
             println!("{}", app_core::pqkeys::export_public_armor(&kp));
         }
@@ -260,17 +260,14 @@ fn main() {
             let client = open_client_watched(&args[3], net, &key, account);
             let bundle = client.build_bundle(&store.address).expect("build bundle");
             // ML-KEM auto-unlock (single- and multi-recipient pq notes,
-            // plans/PLAN-graffito-multi-pq.md): this identity's own notebook-leaf-
-            // derived secret set at all three levels — the same union
-            // `app-core/src/pqkeys.rs::derive_secrets`'s doc describes,
+            // plans/PLAN-graffito-multi-pq.md): this identity's own seed-
+            // derived secret set at all three levels — the same set
+            // `app-core/src/pqkeys.rs::receive_secrets`'s doc describes,
             // mirroring what `State::mlkem_secrets_for` hands the app's own
             // scan. Password-flagged notes are never auto-unlocked here
             // (passwords are never stored) — those stay `locked` for a
             // separate explicit `Store::unlock_note` call.
-            let mlkem_secrets: Vec<notes_core::pq::MlKemSecret> = ident
-                .leaf_secret()
-                .map(app_core::pqkeys::derive_secrets)
-                .unwrap_or_default();
+            let mlkem_secrets: Vec<notes_core::pq::MlKemSecret> = app_core::pqkeys::receive_secrets(&ident);
             let stats = match ident.full() {
                 Some(id) => store
                     .apply_bundle(&bundle, id, net, &notebook_spks, &spending_window, &mlkem_secrets)
@@ -643,10 +640,7 @@ fn main() {
             let id = ident.expect_full();
             let txid = &args[3];
             let password = args.get(4).map(String::as_str);
-            let secrets: Vec<notes_core::pq::MlKemSecret> = ident
-                .leaf_secret()
-                .map(app_core::pqkeys::derive_secrets)
-                .unwrap_or_default();
+            let secrets: Vec<notes_core::pq::MlKemSecret> = app_core::pqkeys::receive_secrets(&ident);
             let text = store.unlock_note(txid, id, &secrets, password).expect("unlock");
             save(&store, &args[2]);
             println!("cli: unlock-note id={txid} text={text}");
