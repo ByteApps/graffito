@@ -26,7 +26,8 @@ use security_framework_sys::access_control::{
 // prompt (see the graffito-mac-ui-key-window memory), and a `cargo test`
 // process can't touch the production keychain safely anyway. This gives the
 // in-process UI harness and any keychain-touching test a hermetic store.
-// NEVER enabled in production — the env var is set only by test harnesses.
+// NEVER enabled in production: release builds ignore the env var
+// (`crate::test_hooks_enabled`), and only test harnesses set it.
 use std::collections::HashMap as StdHashMap;
 use std::sync::{LazyLock, Mutex};
 
@@ -34,7 +35,7 @@ static MEM_KEYCHAIN: LazyLock<Mutex<StdHashMap<String, String>>> =
     LazyLock::new(|| Mutex::new(StdHashMap::new()));
 
 fn mem_keychain_enabled() -> bool {
-    std::env::var("GRAFFITO_KEYCHAIN_MEMORY").as_deref() == Ok("1")
+    crate::test_hooks_enabled() && std::env::var("GRAFFITO_KEYCHAIN_MEMORY").as_deref() == Ok("1")
 }
 
 use security_framework_sys::item::{

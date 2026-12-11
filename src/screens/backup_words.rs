@@ -61,8 +61,7 @@ pub(crate) fn on_backup_continue(&mut self, w: &AppWindow) {
 /// it only exists in debug builds or builds with the `ui-test-hooks`
 /// feature; a shipped release build ignores APP_TEST_SHOW_WORDS.
 pub(crate) fn test_hooks_show_words() -> bool {
-    (cfg!(debug_assertions) || cfg!(feature = "ui-test-hooks"))
-        && std::env::var("APP_TEST_SHOW_WORDS").is_ok()
+    crate::test_hooks_enabled() && std::env::var("APP_TEST_SHOW_WORDS").is_ok()
 }
 
 /// Three DISTINCT, ascending word positions for the backup quiz from three

@@ -1184,8 +1184,7 @@ pub(crate) fn on_set_network(&mut self, w: &AppWindow, net: SharedString) {
         // active index would carry over to a chain that may not list it.
         self.nb_index = 0;
         // Same key material, new network: re-derive + reload store.
-        let material = std::env::var("APP_KEY")
-            .ok()
+        let material = crate::app_key_env()
             .or_else(|| self.material.as_ref().map(|z| String::from(z.as_str())));
         if let Some(m) = material {
             match self.activate(&m, false) {
@@ -1491,8 +1490,7 @@ pub(crate) fn on_set_explorer_custom(&mut self, w: &AppWindow, t: SharedString) 
     }
 
 pub(crate) fn on_reveal_public(&mut self, w: &AppWindow) {
-        let material = std::env::var("APP_KEY")
-            .ok()
+        let material = crate::app_key_env()
             .or_else(|| self.material.as_ref().map(|z| String::from(z.as_str())));
         let Some(material) = material else {
             w.global::<PublicKeys>().set_reveal_public_rows(VecModel::from_slice(&Vec::<RevealRow>::new()));
