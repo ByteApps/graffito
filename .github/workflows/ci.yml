@@ -1,0 +1,93 @@
+# Build and test every pull request: the shared Rust crates on Linux, the
+# Mac app (with its in-process UI tests), the iOS app and the Android app.
+# GitHub's standard hosted runners only (free for a public repo). Nothing
+# here signs, uploads or needs a secret. Plan: docs/plans/ci-pull-requests.md.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  core-tests:
+    name: Core crates (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: notes-core and graffito-core
+        run: cargo test --locked -p notes-core -p graffito-core
+      - name: app-core (without the suites that need a local Bitcoin Core / Electrum node)
+        run: |
+          args=()
+          for f in app-core/tests/*.rs; do
+            n=$(basename "$f" .rs)
+            case "$n" in
+              core_rpc_conformance|electrum_conformance) ;;
+              *) args+=(--test "$n") ;;
+            esac
+          done
+          cargo test --locked -p app-core --lib --bins "${args[@]}"
+
+  macos-app:
+    name: Mac app (build + tests)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      # Compiles Slint's element-tree introspection in, so the UI harness
+      # tests (tests/ui_harness_*.rs) run instead of skipping.
+      SLINT_EMIT_DEBUG_INFO: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the Mac app
+        run: cargo build --locked --bin graffito
+      - name: App tests, including the UI harness
+        run: cargo test --locked -p graffito
+
+  ios-app:
+    name: iOS app (build)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+      - name: Build for iPhone
+        run: cargo build --locked --bin graffito --target aarch64-apple-ios
+
+  android-app:
+    name: Android app (build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      - name: Build the Android library (arm64, API 26)
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+        run: cargo ndk --target arm64-v8a --platform 26 build --locked --lib
