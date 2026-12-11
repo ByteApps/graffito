@@ -60,19 +60,40 @@ jobs:
       - name: Start a regtest Bitcoin Core node
         env:
           BITCOIN_VERSION: "29.0"
+          # The release tarball's SHA-256, pinned once it passed the checks
+          # below. Both pins must match: SHA256SUMS must carry at least
+          # BITCOIN_MIN_SIGS good signatures from builder keys in
+          # bitcoin-core/guix.sigs at GUIX_SIGS_COMMIT, and the tarball must
+          # match both SHA256SUMS and BITCOIN_SHA256.
           BITCOIN_SHA256: ""
+          GUIX_SIGS_COMMIT: ""
+          BITCOIN_MIN_SIGS: "3"
         run: |
           set -euo pipefail
           tarball="bitcoin-${BITCOIN_VERSION}-x86_64-linux-gnu.tar.gz"
           base="https://bitcoincore.org/bin/bitcoin-core-${BITCOIN_VERSION}"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$tarball" "$base/$tarball"
-          if [ -z "$BITCOIN_SHA256" ]; then
-            curl -fsSL --retry 3 "$base/SHA256SUMS" | grep " $tarball\$"
-            sha256sum "$RUNNER_TEMP/$tarball"
-            echo "::error::BITCOIN_SHA256 is not pinned yet"; exit 1
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o "$tarball" "$base/$tarball"
+          curl -fsSL --retry 3 -O "$base/SHA256SUMS"
+          curl -fsSL --retry 3 -O "$base/SHA256SUMS.asc"
+          git init --quiet guix.sigs
+          git -C guix.sigs fetch --quiet --depth 1 https://github.com/bitcoin-core/guix.sigs.git \
+            "${GUIX_SIGS_COMMIT:-HEAD}"
+          git -C guix.sigs checkout --quiet --detach FETCH_HEAD
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"; mkdir -m 700 "$GNUPGHOME"
+          gpg --quiet --import guix.sigs/builder-keys/*.gpg 2> /dev/null || true
+          good="$(gpg --status-fd 1 --verify SHA256SUMS.asc SHA256SUMS 2> /dev/null | grep -c '^\[GNUPG:\] GOODSIG' || true)"
+          echo "SHA256SUMS: $good good builder signatures (need $BITCOIN_MIN_SIGS)"
+          [ "$good" -ge "$BITCOIN_MIN_SIGS" ]
+          grep " $tarball\$" SHA256SUMS | sha256sum -c -
+          if [ -z "$BITCOIN_SHA256" ] || [ -z "$GUIX_SIGS_COMMIT" ]; then
+            echo "Verified. Pin these:"
+            echo "  BITCOIN_SHA256: $(sha256sum "$tarball" | cut -d' ' -f1)"
+            echo "  GUIX_SIGS_COMMIT: $(git -C guix.sigs rev-parse HEAD)"
+            echo "::error::BITCOIN_SHA256 and GUIX_SIGS_COMMIT are not pinned yet"; exit 1
           fi
-          echo "$BITCOIN_SHA256  $RUNNER_TEMP/$tarball" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP"
+          echo "$BITCOIN_SHA256  $tarball" | sha256sum -c -
+          tar -xzf "$tarball"
           bin="$RUNNER_TEMP/bitcoin-${BITCOIN_VERSION}/bin"
           datadir="$RUNNER_TEMP/bitcoind"
           mkdir -p "$datadir"
