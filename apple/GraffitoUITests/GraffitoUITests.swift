@@ -19,6 +19,11 @@ final class GraffitoUITests: XCTestCase {
 
         let format = app.staticTexts["formatLabel"]
         XCTAssertTrue(waitForLabel(format, "mnemonic"), "format label is \(format.label)")
+
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "spike"
+        shot.lifetime = .keepAlways
+        add(shot)
     }
 
     private func waitForLabel(_ element: XCUIElement, _ value: String) -> Bool {

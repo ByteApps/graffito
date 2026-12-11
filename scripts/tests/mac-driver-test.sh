@@ -2,13 +2,16 @@
 # Builds the macOS Debug app, runs two instances under the in-process driver
 # and checks them. Never touches the real pointer, keyboard or focus; asserts
 # that Graffito did not become the frontmost application.
-# Env: SCRATCH (default: a fresh temp dir), KEEP=1 to keep it.
+# Env: SCRATCH (default: a fresh temp dir), KEEP=1 to keep it, RUN_ID (prefixes
+# the instances' run ids), SHOTS_DIR (copy the screenshots there),
+# DERIVED_DATA (default $SCRATCH/derived).
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 DRV="$ROOT/scripts/mac_driver.py"
 SCRATCH="${SCRATCH:-$(mktemp -d "${TMPDIR:-/tmp}/graffito-macdriver.XXXXXX")}"
 mkdir -p "$SCRATCH"
-DD="$SCRATCH/derived"
+DD="${DERIVED_DATA:-$SCRATCH/derived}"
+RP="${RUN_ID:+$RUN_ID-}"
 # Short socket dir: sun_path is limited to ~104 bytes.
 SOCKDIR="$(mktemp -d /tmp/gmd.XXXXXX)"
 PIDS=()
@@ -50,7 +53,7 @@ FRONT_BEFORE="$(front)"; FRONT_BEFORE_NAME="$(front_name)"; MOUSE_BEFORE="$(mous
 launch() { # n
   local n=$1
   mkdir -p "$SCRATCH/data$n"
-  GRAFFITO_DRIVER_SOCKET="$SOCKDIR/$n.sock" GRAFFITO_RUN_ID="run$n" \
+  GRAFFITO_DRIVER_SOCKET="$SOCKDIR/$n.sock" GRAFFITO_RUN_ID="${RP}run$n" \
     GRAFFITO_KEYCHAIN_MEMORY=1 APP_DATA_DIR="$SCRATCH/data$n" \
     "$BIN" >"$SCRATCH/app$n.log" 2>&1 &
   PIDS[$n]=$!
@@ -75,7 +78,7 @@ done
 d() { python3 "$DRV" "$SOCKDIR/$1.sock" "${@:2}"; }
 jget() { python3 -c 'import json,sys; print(json.loads(sys.stdin.read()).get(sys.argv[1],""))' "$1"; }
 
-check "run ids differ" "$(d 1 ping | jget run_id)/$(d 2 ping | jget run_id)" "run1/run2"
+check "run ids differ" "$(d 1 ping | jget run_id)/$(d 2 ping | jget run_id)" "${RP}run1/${RP}run2"
 d 1 tree | head -c 1500; echo
 NTAP1=3; NTAP2=5
 for _ in $(seq 1 $NTAP1); do d 1 tap id=incrementButton >/dev/null; done
@@ -98,6 +101,9 @@ for n in 1 2; do
     || { echo "FAIL screenshot $n"; fail=1; }
 done
 
+if [ -n "${SHOTS_DIR:-}" ]; then
+  mkdir -p "$SHOTS_DIR" && cp "$SCRATCH/shot1.png" "$SCRATCH/shot2.png" "$SHOTS_DIR/"
+fi
 FRONT_AFTER="$(front)"; FRONT_AFTER_NAME="$(front_name)"; MOUSE_AFTER="$(mouse)"
 for n in 1 2; do
   [ "$(d $n ping | jget active)" = "False" ] && echo "ok   instance $n not active" || { echo "FAIL instance $n is active"; fail=1; }
