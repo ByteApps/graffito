@@ -118,6 +118,32 @@ platform :ios do
     sh("../scripts/ios-archive-upload.sh")
   end
 
+  desc "CI: add an uploaded build to the Public Beta group and submit it for Beta App Review"
+  # Used by .github/workflows/deliver.yml after scripts/ci/ios-testflight.sh
+  # uploads the build. Waits for App Store Connect to finish processing it,
+  # sets "What to Test", adds it to the external group whose public link the
+  # GitHub Release points at, and submits it for Beta App Review (Apple
+  # usually approves later builds of an already reviewed version at once).
+  # Env: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH, APP_VERSION, BUILD_NUMBER,
+  #      TESTFLIGHT_CHANGELOG (a text file), TESTFLIGHT_GROUP (optional).
+  lane :ci_distribute do
+    upload_to_testflight(
+      api_key: asc_api_key,
+      distribute_only: true,
+      app_platform: "ios",
+      app_version: ENV.fetch("APP_VERSION"),
+      build_number: ENV.fetch("BUILD_NUMBER"),
+      distribute_external: true,
+      groups: [ENV["TESTFLIGHT_GROUP"].to_s.empty? ? "Public Beta" : ENV["TESTFLIGHT_GROUP"]],
+      changelog: File.read(ENV.fetch("TESTFLIGHT_CHANGELOG")).strip,
+      notify_external_testers: true,
+      submit_beta_review: true,
+      uses_non_exempt_encryption: false, # matches ITSAppUsesNonExemptEncryption in project.yml
+      wait_processing_interval: 30,
+      wait_processing_timeout_duration: 3600
+    )
+  end
+
   desc "Push everything and submit for App Store review"
   lane :submit do
     guard_placeholders!

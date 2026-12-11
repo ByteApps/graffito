@@ -90,5 +90,19 @@ xcodebuild -exportArchive \
   -authenticationKeyPath "$ASC_KEY_PATH" \
   -authenticationKeyID "$ASC_KEY_ID" \
   -authenticationKeyIssuerID "$ASC_ISSUER_ID" 2>&1 | tee "$BUILD_DIR/upload.log"
-grep -q "EXPORT SUCCEEDED" "$BUILD_DIR/upload.log" || { echo "!! upload did not succeed" >&2; exit 1; }
-echo "✅ build $BUILD_NUMBER uploaded; it appears in TestFlight after Apple finishes processing it."
+if ! grep -q "EXPORT SUCCEEDED" "$BUILD_DIR/upload.log"; then
+  # A re-run of a job whose upload already went through: App Store Connect
+  # refuses the same build number twice. The build is there, so carry on to
+  # the TestFlight step instead of failing.
+  if grep -qiE "bundle version must be higher|has already been (uploaded|used)|DUPLICATE" "$BUILD_DIR/upload.log"; then
+    echo "::notice::build $BUILD_NUMBER is already on App Store Connect (a re-run of a finished upload)."
+  else
+    echo "!! upload did not succeed" >&2; exit 1
+  fi
+fi
+
+# The version Apple files this build under (CFBundleShortVersionString), for
+# the TestFlight step that adds it to the Public Beta group.
+APP_VERSION="$(/usr/libexec/PlistBuddy -c "Print :ApplicationProperties:CFBundleShortVersionString" "$ARCHIVE/Info.plist")"
+[ -n "${GITHUB_ENV:-}" ] && echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
+echo "✅ build $APP_VERSION ($BUILD_NUMBER) uploaded; it appears in TestFlight after Apple finishes processing it."
