@@ -482,6 +482,33 @@ directory and keystore blob path match what `NativeActivity` used;
 upgrade-in-place test (install the last Slint build, create an identity,
 install the native build over it, the identity opens).
 
+**M0 findings (2026-12-11, measured on this Mac).**
+
+- The bridge works end to end: a UniFFI 0.33 crate calling `app-core`,
+  driven from SwiftUI on the iPhone 18 Pro simulator (XCUITest), from a
+  macOS build, and from Compose on the `Pixel_6_API_36` emulator
+  (instrumented test), with callbacks arriving from a Rust-owned thread.
+- SwiftUI does **not** expose its accessibility tree in-process. The Mac
+  driver therefore finds elements through a `.driverID("…")` modifier that
+  sets the accessibility identifier and records the view's frame in a
+  Debug-only registry. Every control a Mac test touches needs that modifier.
+- The macOS Debug build runs unsandboxed so the driver can bind its socket;
+  Release stays sandboxed and contains none of the driver.
+- Compose BOM 2026.12.00 will not build against API 36: `compileSdk` is
+  37.1 (installed with sdkmanager), `targetSdk` stays 36.
+  `MaterialExpressiveTheme` exists in material3 1.5.0 but is still behind
+  `@ExperimentalMaterial3ExpressiveApi`.
+- `[profile.release] strip = true` removes the UniFFI metadata from the
+  Android `.so`, so Kotlin bindings are generated from the host static
+  library.
+- The XCFramework is arm64-only, so a macOS Release build needs
+  `ARCHS=arm64` until an x86_64 slice is added or dropped on purpose.
+- The throwaway regtest node passes `core_rpc_conformance` on Bitcoin Core
+  31.1 (CI pins 29.0).
+- Still open from M0: the Android data directory and keystore path without
+  `NativeActivity`, `ndk-context` initialisation, and the upgrade-in-place
+  test. They need real storage code behind the bridge and move to M1.
+
 **M0.5. UX review. Done 2026-12-11:** `docs/plans/native-ui-ux.md` holds the
 verdict on every proposed merge, move and rename (decided by Claude at Sal's
 direction), the three-area structure, and the resulting screen list. Sal can
