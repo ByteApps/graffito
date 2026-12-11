@@ -41,8 +41,8 @@ pub(crate) fn pq_import_source_label(source: &app_core::pgp_import::ImportSource
 /// Post-quantum: the ML-KEM decapsulation secrets to try against any
 /// received KEM-only-flagged note a scan recovers (`Store::apply_bundle`'s
 /// `mlkem_secrets` param — see its doc comment for the full contract).
-/// Covers the scanned notebook's OWN derived keys, all three levels
-/// (`pqkeys::derive_secrets`), PLUS `imported` — Phase C2's cached
+/// Covers the scanned notebook's OWN derived keys, all three levels, v2
+/// then v1 (`pqkeys::receive_secrets`), PLUS `imported` — Phase C2's cached
 /// externally-imported secret (another identity's key kept around to read
 /// notes addressed to it), when the caller already has it loaded
 /// (`ensure_pq_imported_loaded`; never loaded here — this fn never touches
@@ -59,8 +59,7 @@ pub(crate) fn mlkem_secrets_for(
     ident: &AppIdentity,
     imported: Option<&app_core::notes_core::pq::MlKemKeypair>,
 ) -> Vec<app_core::notes_core::pq::MlKemSecret> {
-    let mut secrets =
-        ident.leaf_secret().map(app_core::pqkeys::derive_secrets).unwrap_or_default();
+    let mut secrets = app_core::pqkeys::receive_secrets(ident);
     if let Some(kp) = imported {
         secrets.push(kp.secret());
     }
@@ -79,10 +78,11 @@ impl State {
 pub(crate) fn update_pq_keys_screen(&self, w: &AppWindow) {
     let st = self;
     w.global::<QuantumKeys>().set_pq_key_level(pq_level_str(st.pq_level).into());
-    let fingerprint = st.ident.as_ref().and_then(|i| i.leaf_secret()).map(|ls| {
-        let kp = app_core::pqkeys::derive_keypair(ls, app_core::pqkeys::pq_alg(st.pq_level));
-        app_core::pqkeys::fingerprint(&kp)
-    });
+    let fingerprint = st
+        .ident
+        .as_ref()
+        .and_then(|i| app_core::pqkeys::receive_keypair(i, app_core::pqkeys::pq_alg(st.pq_level)))
+        .map(|kp| app_core::pqkeys::fingerprint(&kp));
     w.global::<QuantumKeys>().set_pq_key_fingerprint(fingerprint.unwrap_or_default().into());
     let import_line = st.pq_imported.as_ref().map(|kp| {
         format!(
@@ -235,8 +235,11 @@ pub(crate) fn on_pq_set_level(&mut self, w: &AppWindow, level: SharedString) {
     }
 
 pub(crate) fn on_pq_copy_public(&mut self, w: &AppWindow) {
-        let Some(ls) = self.ident.as_ref().and_then(|i| i.leaf_secret()) else { return };
-        let kp = app_core::pqkeys::derive_keypair(ls, app_core::pqkeys::pq_alg(self.pq_level));
+        let Some(kp) = self.ident.as_ref().and_then(|i| {
+            app_core::pqkeys::receive_keypair(i, app_core::pqkeys::pq_alg(self.pq_level))
+        }) else {
+            return;
+        };
         let armor = app_core::pqkeys::export_public_armor(&kp);
         let ok = platform::set_clipboard_text(&armor);
         println!("cb: pq-key-export public len={}", armor.len());
@@ -244,8 +247,11 @@ pub(crate) fn on_pq_copy_public(&mut self, w: &AppWindow) {
     }
 
 pub(crate) fn on_pq_save_public(&mut self, w: &AppWindow) {
-        let Some(ls) = self.ident.as_ref().and_then(|i| i.leaf_secret()) else { return };
-        let kp = app_core::pqkeys::derive_keypair(ls, app_core::pqkeys::pq_alg(self.pq_level));
+        let Some(kp) = self.ident.as_ref().and_then(|i| {
+            app_core::pqkeys::receive_keypair(i, app_core::pqkeys::pq_alg(self.pq_level))
+        }) else {
+            return;
+        };
         let armor = app_core::pqkeys::export_public_armor(&kp);
         if let Some(path) = platform::save_file("quantum-public-key.asc") {
             match std::fs::write(&path, armor.as_bytes()) {

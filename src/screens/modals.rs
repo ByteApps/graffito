@@ -308,8 +308,11 @@ pub(crate) fn on_oversize_bump(&mut self, w: &AppWindow) {
     }
 
 pub(crate) fn on_pq_copy_private(&mut self, w: &AppWindow) {
-        let Some(ls) = self.ident.as_ref().and_then(|i| i.leaf_secret()) else { return };
-        let kp = app_core::pqkeys::derive_keypair(ls, app_core::pqkeys::pq_alg(self.pq_level));
+        let Some(kp) = self.ident.as_ref().and_then(|i| {
+            app_core::pqkeys::receive_keypair(i, app_core::pqkeys::pq_alg(self.pq_level))
+        }) else {
+            return;
+        };
         let armor = app_core::pqkeys::export_private_armor(&kp);
         let ok = platform::set_clipboard_secret(&armor);
         println!("cb: pq-key-export private len={}", armor.len());
@@ -318,8 +321,11 @@ pub(crate) fn on_pq_copy_private(&mut self, w: &AppWindow) {
     }
 
 pub(crate) fn on_pq_save_private(&mut self, w: &AppWindow) {
-        let Some(ls) = self.ident.as_ref().and_then(|i| i.leaf_secret()) else { return };
-        let kp = app_core::pqkeys::derive_keypair(ls, app_core::pqkeys::pq_alg(self.pq_level));
+        let Some(kp) = self.ident.as_ref().and_then(|i| {
+            app_core::pqkeys::receive_keypair(i, app_core::pqkeys::pq_alg(self.pq_level))
+        }) else {
+            return;
+        };
         let armor = app_core::pqkeys::export_private_armor(&kp);
         w.global::<Ui>().set_pq_show_backup_confirm(false);
         if let Some(path) = platform::save_file("quantum-private-key.asc") {
