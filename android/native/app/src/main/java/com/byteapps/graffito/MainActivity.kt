@@ -25,9 +25,6 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,7 +63,6 @@ fun GraffitoTheme(content: @Composable () -> Unit) {
 @Composable
 fun DemoScreen(model: AppViewModel) {
     val demo by model.demo.collectAsStateWithLifecycle()
-    var text by rememberSaveable { mutableStateOf("") }
 
     Surface(Modifier.fillMaxSize()) {
         Column(
@@ -82,8 +78,8 @@ fun DemoScreen(model: AppViewModel) {
                 Text("Increment")
             }
             OutlinedTextField(
-                value = text,
-                onValueChange = { text = it; model.setText(it) },
+                value = model.text,
+                onValueChange = model::onTextChange,
                 label = { Text("Paste a key or phrase") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(

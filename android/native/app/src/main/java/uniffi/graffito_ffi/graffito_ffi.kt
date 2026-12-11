@@ -939,7 +939,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_demo() and 0xFFFF) != 14126) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_dispatch() and 0xFFFF) != 232) {
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_dispatch() and 0xFFFF) != 63670) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_subscribe() and 0xFFFF) != 40745) {
@@ -1637,8 +1637,8 @@ public interface GraffitoAppInterface {
     fun `demo`(): DemoView
     
     /**
-     * Returns at once; the change is applied on a background thread, then
-     * every listener's `changed()` is called from that thread.
+     * Returns at once; actions are applied in order on one background
+     * thread, then every listener's `changed()` is called from that thread.
      */
     fun `dispatch`(`action`: Action)
     
@@ -1776,8 +1776,8 @@ open class GraffitoApp: Disposable, AutoCloseable, GraffitoAppInterface
 
     
     /**
-     * Returns at once; the change is applied on a background thread, then
-     * every listener's `changed()` is called from that thread.
+     * Returns at once; actions are applied in order on one background
+     * thread, then every listener's `changed()` is called from that thread.
      */override fun `dispatch`(`action`: Action)
         = 
     callWithHandle {
@@ -1892,6 +1892,10 @@ sealed class Action {
     object Increment : Action()
     
     
+    /**
+     * May carry secret key material. UniFFI needs a plain `String` at the
+     * boundary; the worker zeroizes it right after parsing.
+     */
     data class SetText(
         val `text`: kotlin.String) : Action()
         

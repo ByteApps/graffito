@@ -24,6 +24,7 @@
 # bash 3.2 compatible (no mapfile, no associative arrays).
 set -uo pipefail
 
+CALLER_DIR="$(pwd)"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT" || exit 1
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -33,6 +34,20 @@ ALL_STEPS="preflight rust node bridge ios android macos slint sheets"
 DENY_VARS='^(ANDROID_UPLOAD_.*|APP_STORE_CONNECT_.*|ASC_.*|FASTLANE_.*|MATCH_.*|GH_TOKEN|GITHUB_TOKEN)$' # selfcheck-allow
 DENY_WORDS='signing\.env|\.\./private|appstore/|fastlane|archive-upload|play-release|testflight|ANDROID_UPLOAD|APP_STORE_CONNECT' # selfcheck-allow
 CALLED_SCRIPTS="scripts/native-verify.sh scripts/regtest-node.sh scripts/build-bridge.sh scripts/render-all.sh scripts/tests/mac-driver-test.sh scripts/mac_driver.py"
+
+# Runs before any step, whatever --only/--skip say; names only, never values.
+deny_vars_check() {
+  local bad="" v
+  for v in $(env | sed -n 's/^\([A-Za-z0-9_]*\)=.*/\1/p'); do
+    if echo "$v" | grep -Eq "$DENY_VARS"; then bad="$bad $v"; fi
+  done
+  if [ -n "$bad" ]; then
+    echo "REFUSING to run: credential variables are set in the environment (names only):" >&2
+    for v in $bad; do echo "  $v" >&2; done
+    echo "Unset them (or run from a clean environment) and retry." >&2
+    return 1
+  fi
+}
 
 RUN_ID="" ONLY="" SKIP="" OUT="" KEEP=0
 usage() { sed -n '2,/^set -uo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
@@ -55,7 +70,10 @@ for s in $ONLY $SKIP; do
 done
 
 [ -n "$OUT" ] || OUT="${TMPDIR:-/tmp}/graffito-verify/$RUN_ID"
+# A relative --out is relative to where the caller ran this, not the repo root.
+case "$OUT" in /*) ;; *) OUT="$CALLER_DIR/$OUT" ;; esac
 case "$OUT" in "$ROOT"|"$ROOT"/*) echo "run dir must be outside the repo" >&2; exit 2 ;; esac
+deny_vars_check || exit 2
 mkdir -p "$OUT/logs" "$OUT/shots" || exit 1
 OUT="$(cd "$OUT" && pwd)"
 SUMMARY="$OUT/summary.txt"; : > "$SUMMARY"
@@ -103,21 +121,27 @@ run_step() { # name  (runs function step_<name> with output to its log)
   [ $rc = 0 ] || { echo "   FAIL (log: $OUT/logs/$name.log)"; tail -5 "$OUT/logs/$name.log" | sed 's/^/   | /'; }
 }
 
+# Per-port lock dirs shared by all runs; the owner PID lives inside.
+PORT_LOCKS="${TMPDIR:-/tmp}/graffito-emulator-ports"
+reserve_port() {
+  local d="$PORT_LOCKS/$1" owner
+  mkdir -p "$PORT_LOCKS" 2>/dev/null
+  if mkdir "$d" 2>/dev/null; then echo "$$" > "$d/pid"; return 0; fi
+  owner="$(cat "$d/pid" 2>/dev/null || true)"
+  if [ -z "$owner" ] || kill -0 "$owner" 2>/dev/null; then return 1; fi
+  # stale: owner is dead; take it over atomically via rename-away then mkdir
+  rm -rf "$d.stale.$$" && mv "$d" "$d.stale.$$" 2>/dev/null && rm -rf "$d.stale.$$"
+  if mkdir "$d" 2>/dev/null; then echo "$$" > "$d/pid"; return 0; fi
+  return 1
+}
+release_port() { rm -rf "$PORT_LOCKS/$1" 2>/dev/null; return 0; }
+
 port_free() { ! (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
 
 # ---- 1 preflight -----------------------------------------------------------
 step_preflight() {
-  local bad="" v n rc=0
-  for v in $(env | sed -n 's/^\([A-Za-z0-9_]*\)=.*/\1/p'); do
-    if echo "$v" | grep -Eq "$DENY_VARS"; then bad="$bad $v"; fi
-  done
-  if [ -n "$bad" ]; then
-    echo "REFUSING to run: credential variables are set in the environment (names only):"
-    for v in $bad; do echo "  $v"; done
-    echo "Unset them (or run from a clean environment) and retry."
-    return 1
-  fi
-  echo "no credential variables set"
+  local n rc=0
+  echo "no credential variables set (checked before every run)"
   local sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
   for n in cargo xcodebuild xcodegen python3 bitcoind adb magick java; do
     if command -v "$n" >/dev/null 2>&1; then
@@ -167,9 +191,18 @@ step_node() {
 }
 
 # ---- 4 bridge --------------------------------------------------------------
+BRIDGE_PATHS="apple/GraffitoKit/Sources/graffito_ffi.swift android/native/app/src/main/java/uniffi/graffito_ffi/graffito_ffi.kt"
 step_bridge() {
+  # Regenerate, then require the committed bindings to match. The regenerated
+  # files are left in place so the developer can commit them.
   scripts/build-bridge.sh
   scripts/build-bridge.sh --check
+  # shellcheck disable=SC2086
+  if ! git diff --exit-code --stat HEAD -- $BRIDGE_PATHS; then
+    echo "FAIL: committed bindings differ from freshly generated ones."
+    echo "Run scripts/build-bridge.sh and commit the regenerated files."
+    return 1
+  fi
 }
 
 # ---- 5 ios -----------------------------------------------------------------
@@ -190,13 +223,19 @@ step_ios() {
 # ---- 6 android -------------------------------------------------------------
 stop_emulator() {
   # Only the emulator this run started, recorded in $OUT/emulator.pid.
-  [ -s "$OUT/emulator.pid" ] || return 0
+  if [ ! -s "$OUT/emulator.pid" ]; then
+    [ -s "$OUT/emulator.port" ] && release_port "$(cat "$OUT/emulator.port")"
+    rm -f "$OUT/emulator.port"
+    return 0
+  fi
   local pid serial i
   read -r pid serial < "$OUT/emulator.pid"
   adb -s "$serial" emu kill >/dev/null 2>&1 || true
   for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
   kill -0 "$pid" 2>/dev/null && kill "$pid" 2>/dev/null
   rm -f "$OUT/emulator.pid"
+  [ -s "$OUT/emulator.port" ] && release_port "$(cat "$OUT/emulator.port")"
+  rm -f "$OUT/emulator.port"
   return 0
 }
 
@@ -208,10 +247,12 @@ step_android() {
   adb devices | sed -n '2,$p' | grep . | sed 's/^/  /' || true
   local p=5580 port=""
   while [ $p -le 5680 ]; do
-    if port_free "$p" && port_free "$((p + 1))"; then port=$p; break; fi
+    if reserve_port "$p" && port_free "$p" && port_free "$((p + 1))"; then port=$p; break; fi
+    release_port "$p"
     p=$((p + 2))
   done
   [ -n "$port" ] || { echo "no free emulator port in 5580-5680"; return 1; }
+  echo "$port" > "$OUT/emulator.port"
   local serial="emulator-$port"
   "$emu" -avd "$avd" -no-window -no-audio -no-boot-anim -no-snapshot -read-only -wipe-data -port "$port" \
     >"$OUT/logs/emulator.log" 2>&1 &
@@ -220,6 +261,8 @@ step_android() {
   # The step runs in a subshell; the parent's cleanup reads this file.
   printf '%s %s\n' "$EMU_PID" "$serial" > "$OUT/emulator.pid"
   local t=0 max="${NATIVE_VERIFY_BOOT_TIMEOUT:-300}"
+  sleep 2
+  kill -0 "$EMU_PID" 2>/dev/null || { echo "emulator exited early"; tail -5 "$OUT/logs/emulator.log"; return 1; }
   until [ "$(adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
     kill -0 "$EMU_PID" 2>/dev/null || { echo "emulator exited early"; tail -5 "$OUT/logs/emulator.log"; return 1; }
     [ $t -lt "$max" ] || { echo "boot timeout after ${max}s"; return 1; }
