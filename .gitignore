@@ -71,3 +71,14 @@
 # source and the Pages tree — editing it is publishing)
 /docs/companion/tests/screenshots/
 __pycache__/
+
+# Native bridge binaries (regenerate with scripts/build-bridge.sh)
+/apple/GraffitoKit/GraffitoFFI.xcframework/
+/android/native/app/src/main/jniLibs/
+
+# Gradle outputs for the native Android project
+/android/native/.gradle/
+/android/native/build/
+/android/native/app/build/
+/android/native/local.properties
+/android/native/.kotlin/

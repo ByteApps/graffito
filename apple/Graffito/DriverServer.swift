@@ -1,0 +1,277 @@
+#if os(macOS) && DEBUG
+import AppKit
+import Darwin
+
+/// Frames recorded by `.driverID(...)`, in SwiftUI global coordinates
+/// (top-left origin, relative to the window content).
+@MainActor
+enum DriverRegistry {
+    static var entries: [String: (frame: CGRect, value: String?)] = [:]
+    static func record(_ id: String, frame: CGRect, value: String?) {
+        entries[id] = (frame, value)
+    }
+}
+
+/// In-process test host. Debug builds only, and only when
+/// GRAFFITO_DRIVER_SOCKET is set. It acts on this app's own window with
+/// NSWindow.sendEvent and never posts to the system event stream.
+enum DriverServer {
+    static func startIfConfigured() {
+        guard let path = ProcessInfo.processInfo.environment["GRAFFITO_DRIVER_SOCKET"],
+              !path.isEmpty else { return }
+        // Accessory apps are not activated at launch, so the app cannot take
+        // focus from whatever is frontmost.
+        NSApplication.shared.setActivationPolicy(.accessory)
+        unlink(path)
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { fatalError("driver: socket() failed") }
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let cap = MemoryLayout.size(ofValue: addr.sun_path)
+        guard path.utf8.count < cap else { fatalError("driver: socket path too long") }
+        withUnsafeMutablePointer(to: &addr.sun_path) {
+            $0.withMemoryRebound(to: CChar.self, capacity: cap) { _ = strlcpy($0, path, cap) }
+        }
+        let old = umask(0o177)
+        let rc = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        umask(old)
+        guard rc == 0, listen(fd, 8) == 0 else {
+            fatalError("driver: bind/listen failed: \(String(cString: strerror(errno)))")
+        }
+        chmod(path, 0o600)
+        Thread.detachNewThread {
+            while true {
+                let c = accept(fd, nil, nil)
+                if c < 0 { continue }
+                Thread.detachNewThread { serve(c) }
+            }
+        }
+        DispatchQueue.main.async { placeWindows() }
+    }
+
+    // MARK: connection handling
+
+    private static func serve(_ c: Int32) {
+        var buf = Data()
+        var chunk = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let n = read(c, &chunk, chunk.count)
+            if n <= 0 { break }
+            buf.append(chunk, count: n)
+            while let nl = buf.firstIndex(of: 10) {
+                let line = buf[buf.startIndex..<nl]
+                buf.removeSubrange(buf.startIndex...nl)
+                let req = Data(line)
+                var out = Data("{}".utf8)
+                var quitting = false
+                DispatchQueue.main.sync {
+                    MainActor.assumeIsolated {
+                        let reply = handle(req)
+                        quitting = reply["quitting"] as? Bool == true
+                        out = (try? JSONSerialization.data(withJSONObject: reply, options: [.sortedKeys])) ?? out
+                    }
+                }
+                out.append(10)
+                out.withUnsafeBytes { _ = write(c, $0.baseAddress, out.count) }
+                if quitting {
+                    close(c)
+                    exit(0)
+                }
+            }
+        }
+        close(c)
+    }
+
+    @MainActor
+    private static func handle(_ line: Data) -> [String: Any] {
+        guard let req = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
+              let cmd = req["cmd"] as? String else { return ["ok": false, "error": "bad request"] }
+        switch cmd {
+        case "ping":
+            let env = ProcessInfo.processInfo.environment
+            return ["ok": true, "pid": Int(getpid()), "run_id": env["GRAFFITO_RUN_ID"] ?? "",
+                    "active": NSApp.isActive, "windows": NSApp.windows.count]
+        case "tree":
+            return ["ok": true, "elements": allElements().map(\.json)]
+        case "tap":
+            guard let id = req["id"] as? String, let el = find(id) else { return notFound(req) }
+            return tap(el)
+        case "type":
+            guard let id = req["id"] as? String, let text = req["text"] as? String,
+                  let el = find(id) else { return notFound(req) }
+            return type(el, text)
+        case "value":
+            guard let id = req["id"] as? String, let el = find(id) else { return notFound(req) }
+            var v = el.value ?? el.label ?? ""
+            if let tf = textControl(el) as? NSTextField { v = tf.currentEditor()?.string ?? tf.stringValue }
+            return ["ok": true, "id": id, "value": v, "label": el.label ?? ""]
+        case "screenshot":
+            guard let path = req["path"] as? String else { return ["ok": false, "error": "path required"] }
+            return screenshot(path)
+        case "axdump":
+            guard let w = mainWindow(), let cv = w.contentView else { return ["ok": false] }
+            var lines: [String] = []
+            func dump(_ o: Any, _ d: Int) {
+                guard d < 12, lines.count < 200, let ax = o as? NSAccessibilityProtocol else { return }
+                lines.append(String(repeating: " ", count: d) + "\(Swift.type(of: o)) role=\(ax.accessibilityRole()?.rawValue ?? "-") id=\(ax.accessibilityIdentifier() ?? "")")
+                for c in ax.accessibilityChildren() ?? [] { dump(c, d + 1) }
+            }
+            dump(cv, 0)
+            return ["ok": true, "lines": lines]
+        case "quit":
+            return ["ok": true, "quitting": true]
+        default:
+            return ["ok": false, "error": "unknown cmd \(cmd)"]
+        }
+    }
+
+    private static func notFound(_ req: [String: Any]) -> [String: Any] {
+        ["ok": false, "error": "element not found", "id": req["id"] as? String ?? ""]
+    }
+
+    // MARK: elements
+
+    struct Element {
+        var id: String
+        var role: String
+        var frame: CGRect      // window base coordinates (bottom-left origin)
+        var label: String?
+        var value: String?
+        var source: String
+        var window: NSWindow
+        var json: [String: Any] {
+            let h = window.contentView?.bounds.height ?? 0
+            return ["id": id, "role": role, "source": source,
+                    "frame": ["x": frame.minX, "y": h - frame.maxY, "w": frame.width, "h": frame.height],
+                    "label": label ?? "", "value": value ?? ""]
+        }
+    }
+
+    @MainActor
+    private static func mainWindow() -> NSWindow? {
+        NSApp.windows.first { $0.contentView != nil && $0.canBecomeKey }
+            ?? NSApp.windows.first { $0.contentView != nil }
+    }
+
+    @MainActor
+    private static func axWalk(_ obj: Any, _ win: NSWindow, _ out: inout [Element], _ depth: Int = 0) {
+        guard depth < 40, let ax = obj as? NSAccessibilityProtocol else { return }
+        let id = ax.accessibilityIdentifier() ?? ""
+        if !id.isEmpty {
+            let screen = ax.accessibilityFrame()
+            let value = ax.accessibilityValue().map { "\($0)" }
+            out.append(Element(id: id, role: ax.accessibilityRole()?.rawValue ?? "",
+                               frame: win.convertFromScreen(screen),
+                               label: ax.accessibilityLabel(), value: value,
+                               source: "ax", window: win))
+        }
+        for child in ax.accessibilityChildren() ?? [] { axWalk(child, win, &out, depth + 1) }
+    }
+
+    /// AX walk first; registry entries fill in whatever the walk did not expose.
+    @MainActor
+    private static func allElements() -> [Element] {
+        guard let win = mainWindow(), let cv = win.contentView else { return [] }
+        var out: [Element] = []
+        axWalk(cv, win, &out)
+        let seen = Set(out.map(\.id))
+        for (id, e) in DriverRegistry.entries where !seen.contains(id) {
+            // SwiftUI global frame: top-left origin inside the content view.
+            let r = cv.isFlipped ? e.frame
+                : CGRect(x: e.frame.minX, y: cv.bounds.height - e.frame.maxY,
+                         width: e.frame.width, height: e.frame.height)
+            out.append(Element(id: id, role: "registry", frame: cv.convert(r, to: nil),
+                               label: e.value, value: e.value, source: "registry", window: win))
+        }
+        return out.sorted { $0.id < $1.id }
+    }
+
+    @MainActor
+    private static func find(_ id: String) -> Element? { allElements().first { $0.id == id } }
+
+    // MARK: actions
+
+    @MainActor
+    private static func tap(_ el: Element) -> [String: Any] {
+        let win = el.window
+        let p = NSPoint(x: el.frame.midX, y: el.frame.midY)
+        func ev(_ t: NSEvent.EventType, _ n: Int) -> NSEvent? {
+            NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: win.windowNumber, context: nil, eventNumber: n,
+                               clickCount: 1, pressure: t == .leftMouseUp ? 0 : 1)
+        }
+        guard let down = ev(.leftMouseDown, 1), let up = ev(.leftMouseUp, 2) else {
+            return ["ok": false, "error": "event creation failed"]
+        }
+        let hit = win.contentView.map { $0.hitTest($0.convert(p, from: nil)) } ?? nil
+        win.sendEvent(down)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        win.sendEvent(up)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        return ["ok": true, "hit": hit.map { String(describing: Swift.type(of: $0)) } ?? "none",
+                "key": win.isKeyWindow]
+    }
+
+    /// The NSTextField under the element's centre. SwiftUI's hit test returns
+    /// the hosting view, so search the subview tree by frame instead.
+    @MainActor
+    private static func textControl(_ el: Element) -> NSView? {
+        guard let cv = el.window.contentView else { return nil }
+        let p = NSPoint(x: el.frame.midX, y: el.frame.midY)
+        func search(_ v: NSView) -> NSView? {
+            for sub in v.subviews {
+                if let f = search(sub) { return f }
+            }
+            if v is NSTextField, v.convert(v.bounds, to: nil).contains(p) { return v }
+            return nil
+        }
+        return search(cv)
+    }
+
+    @MainActor
+    private static func type(_ el: Element, _ text: String) -> [String: Any] {
+        let win = el.window
+        guard let v = textControl(el) else { return ["ok": false, "error": "no text control at element"] }
+        guard win.makeFirstResponder(v) else { return ["ok": false, "error": "makeFirstResponder failed"] }
+        guard let editor = win.firstResponder as? NSTextView else {
+            return ["ok": false, "error": "first responder is not a text editor"]
+        }
+        editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+        return ["ok": true]
+    }
+
+    @MainActor
+    private static func screenshot(_ path: String) -> [String: Any] {
+        guard let win = mainWindow(), let view = win.contentView?.superview ?? win.contentView,
+              let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+            return ["ok": false, "error": "no window"]
+        }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else {
+            return ["ok": false, "error": "png encode failed"]
+        }
+        do { try png.write(to: URL(fileURLWithPath: path)) } catch {
+            return ["ok": false, "error": "\(error)"]
+        }
+        return ["ok": true, "path": path, "w": rep.pixelsWide, "h": rep.pixelsHigh]
+    }
+
+    /// Park the window in the bottom-right corner of the main screen, ordered
+    /// front without activating the app or making it key.
+    @MainActor
+    private static func placeWindows(_ attempt: Int = 0) {
+        guard let win = mainWindow() else {
+            if attempt < 50 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { placeWindows(attempt + 1) } }
+            return
+        }
+        if let vf = NSScreen.main?.visibleFrame {
+            win.setFrameOrigin(NSPoint(x: vf.maxX - win.frame.width - 8, y: vf.minY + 8))
+        }
+        win.orderFrontRegardless()
+    }
+}
+#endif

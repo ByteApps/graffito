@@ -1,0 +1,355 @@
+#!/usr/bin/env bash
+# The local verification loop for the native-UI migration (M0 skeleton form).
+#
+#   scripts/native-verify.sh [--run-id ID] [--only step[,step...]]
+#                            [--skip step[,step...]] [--out DIR] [--keep]
+#
+# Steps, in order: preflight rust node bridge ios android macos slint sheets.
+# Each step logs to <run dir>/logs/<step>.log and is recorded as PASS, FAIL or
+# SKIP with its seconds in <run dir>/summary.txt; a table is printed at the
+# end and the exit status is non-zero if any step failed.
+#
+# Run dir: --out, else ${TMPDIR:-/tmp}/graffito-verify/<run id>. The run id
+# defaults to a timestamp plus the PID. Runs with different ids can overlap:
+# each has its own node, emulator port, derived data and sockets.
+# --keep leaves the node and emulator running and prints how to stop them.
+#
+# Env overrides: NATIVE_VERIFY_IOS_DEVICE (default "iPhone 18 Pro"),
+# NATIVE_VERIFY_AVD (default Pixel_6_API_36), NATIVE_VERIFY_BOOT_TIMEOUT
+# (seconds, default 300), BITCOIND / BITCOIN_CLI, ANDROID_HOME, ANDROID_NDK_HOME.
+#
+# Safety: never reads signing material or store credentials, never calls an
+# upload or sign-with-identity step. Preflight refuses to run when credential
+# variables are set and greps this script and the scripts it calls.
+# bash 3.2 compatible (no mapfile, no associative arrays).
+set -uo pipefail
+
+CALLER_DIR="$(pwd)"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT" || exit 1
+export PATH="$HOME/.cargo/bin:$PATH"
+
+ALL_STEPS="preflight rust node bridge ios android macos slint sheets"
+# selfcheck-allow: the deny-lists themselves
+DENY_VARS='^(ANDROID_UPLOAD_.*|APP_STORE_CONNECT_.*|ASC_.*|FASTLANE_.*|MATCH_.*|GH_TOKEN|GITHUB_TOKEN)$' # selfcheck-allow
+DENY_WORDS='signing\.env|\.\./private|appstore/|fastlane|archive-upload|play-release|testflight|ANDROID_UPLOAD|APP_STORE_CONNECT' # selfcheck-allow
+CALLED_SCRIPTS="scripts/native-verify.sh scripts/regtest-node.sh scripts/build-bridge.sh scripts/render-all.sh scripts/tests/mac-driver-test.sh scripts/mac_driver.py"
+
+# Runs before any step, whatever --only/--skip say; names only, never values.
+deny_vars_check() {
+  local bad="" v
+  for v in $(env | sed -n 's/^\([A-Za-z0-9_]*\)=.*/\1/p'); do
+    if echo "$v" | grep -Eq "$DENY_VARS"; then bad="$bad $v"; fi
+  done
+  if [ -n "$bad" ]; then
+    echo "REFUSING to run: credential variables are set in the environment (names only):" >&2
+    for v in $bad; do echo "  $v" >&2; done
+    echo "Unset them (or run from a clean environment) and retry." >&2
+    return 1
+  fi
+}
+
+RUN_ID="" ONLY="" SKIP="" OUT="" KEEP=0
+usage() { sed -n '2,/^set -uo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --run-id) RUN_ID="${2:?--run-id needs a value}"; shift 2 ;;
+    --only) ONLY="${2:?--only needs a value}"; shift 2 ;;
+    --skip) SKIP="${2:?--skip needs a value}"; shift 2 ;;
+    --out) OUT="${2:?--out needs a value}"; shift 2 ;;
+    --keep) KEEP=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
+  esac
+done
+[ -n "$RUN_ID" ] || RUN_ID="$(date +%Y%m%d-%H%M%S)-$$"
+case "$RUN_ID" in *[!A-Za-z0-9._-]*) echo "run id may only contain A-Za-z0-9._-" >&2; exit 2 ;; esac
+ONLY="$(echo "$ONLY" | tr ',' ' ')"; SKIP="$(echo "$SKIP" | tr ',' ' ')"
+for s in $ONLY $SKIP; do
+  case " $ALL_STEPS " in *" $s "*) ;; *) echo "unknown step: $s (steps: $ALL_STEPS)" >&2; exit 2 ;; esac
+done
+
+[ -n "$OUT" ] || OUT="${TMPDIR:-/tmp}/graffito-verify/$RUN_ID"
+# A relative --out is relative to where the caller ran this, not the repo root.
+case "$OUT" in /*) ;; *) OUT="$CALLER_DIR/$OUT" ;; esac
+case "$OUT" in "$ROOT"|"$ROOT"/*) echo "run dir must be outside the repo" >&2; exit 2 ;; esac
+deny_vars_check || exit 2
+mkdir -p "$OUT/logs" "$OUT/shots" || exit 1
+OUT="$(cd "$OUT" && pwd)"
+SUMMARY="$OUT/summary.txt"; : > "$SUMMARY"
+
+# ---- state owned by this run (cleanup stops exactly these) -----------------
+NODE_ENV_FILE=""
+NODE_PORT=""
+FAILED=0
+
+cleanup() {
+  if [ "$KEEP" = 1 ]; then
+    [ -n "$NODE_ENV_FILE" ] && echo "kept node: scripts/regtest-node.sh stop $NODE_ENV_FILE"
+    [ -s "$OUT/emulator.pid" ] && echo "kept emulator (pid serial): $(cat "$OUT/emulator.pid"); stop with: adb -s <serial> emu kill"
+    return
+  fi
+  stop_emulator
+  [ -n "$NODE_ENV_FILE" ] && "$ROOT/scripts/regtest-node.sh" stop "$NODE_ENV_FILE" >>"$OUT/logs/node.log" 2>&1
+  rm -rf "$OUT/dd-ios" "$OUT/macos-scratch/derived" 2>/dev/null
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+wanted() { # step
+  local s="$1"
+  if [ -n "$ONLY" ]; then case " $ONLY " in *" $s "*) ;; *) return 1 ;; esac; fi
+  case " $SKIP " in *" $s "*) return 1 ;; esac
+  return 0
+}
+
+run_step() { # name  (runs function step_<name> with output to its log)
+  local name="$1" t0 rc status
+  if ! wanted "$name"; then
+    printf '%-10s %-5s %5s\n' "$name" SKIP - >> "$SUMMARY"; return
+  fi
+  echo ">> $name"
+  t0=$(date +%s)
+  if [ "$name" = node ]; then
+    step_node >"$OUT/logs/$name.log" 2>&1; rc=$?   # main shell: exports node vars
+  else
+    ( set -e; "step_$name" ) >"$OUT/logs/$name.log" 2>&1; rc=$?
+  fi
+  [ "$name" = android ] && [ "$KEEP" = 0 ] && stop_emulator
+  status=PASS; [ $rc = 0 ] || { status=FAIL; FAILED=1; }
+  printf '%-10s %-5s %5ss\n' "$name" "$status" "$(( $(date +%s) - t0 ))" >> "$SUMMARY"
+  [ $rc = 0 ] || { echo "   FAIL (log: $OUT/logs/$name.log)"; tail -5 "$OUT/logs/$name.log" | sed 's/^/   | /'; }
+}
+
+# Per-port lock dirs shared by all runs; the owner PID lives inside.
+PORT_LOCKS="${TMPDIR:-/tmp}/graffito-emulator-ports"
+reserve_port() {
+  local d="$PORT_LOCKS/$1" owner
+  mkdir -p "$PORT_LOCKS" 2>/dev/null
+  if mkdir "$d" 2>/dev/null; then echo "$$" > "$d/pid"; return 0; fi
+  owner="$(cat "$d/pid" 2>/dev/null || true)"
+  if [ -z "$owner" ] || kill -0 "$owner" 2>/dev/null; then return 1; fi
+  # stale: owner is dead; take it over atomically via rename-away then mkdir
+  rm -rf "$d.stale.$$" && mv "$d" "$d.stale.$$" 2>/dev/null && rm -rf "$d.stale.$$"
+  if mkdir "$d" 2>/dev/null; then echo "$$" > "$d/pid"; return 0; fi
+  return 1
+}
+release_port() { rm -rf "$PORT_LOCKS/$1" 2>/dev/null; return 0; }
+
+port_free() { ! (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+
+# ---- 1 preflight -----------------------------------------------------------
+step_preflight() {
+  local n rc=0
+  echo "no credential variables set (checked before every run)"
+  local sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
+  for n in cargo xcodebuild xcodegen python3 bitcoind adb magick java; do
+    if command -v "$n" >/dev/null 2>&1; then
+      printf '%-10s %s\n' "$n" "$(command -v "$n")"
+    else echo "MISSING $n"; rc=1; fi
+  done
+  if [ -x "$sdk/emulator/emulator" ]; then echo "emulator   $sdk/emulator/emulator"
+  elif command -v emulator >/dev/null 2>&1; then echo "emulator   $(command -v emulator)"
+  else echo "MISSING emulator"; rc=1; fi
+  { cargo --version; rustc --version; xcodebuild -version | head -2; xcodegen --version
+    python3 --version; bitcoind --version | head -1; adb version | head -1
+    magick -version | head -1; java -version 2>&1 | head -1; } 2>&1 | sed 's/^/  /'
+  # Self-check: signing/upload words must not appear outside comments.
+  local f hits
+  for f in $CALLED_SCRIPTS; do
+    hits="$(grep -nE "$DENY_WORDS" "$ROOT/$f" | grep -vE '^[0-9]+:[[:space:]]*#' | grep -v 'selfcheck-allow' || true)"
+    if [ -n "$hits" ]; then echo "SELF-CHECK FAIL in $f:"; echo "$hits"; rc=1; fi
+  done
+  [ $rc = 0 ] && echo "self-check: no signing/upload references in the scripts this loop calls"
+  return $rc
+}
+
+# ---- 2 rust ----------------------------------------------------------------
+step_rust() {
+  cargo test --locked -p notes-core -p graffito-core -p graffito-ffi
+  # Mirrors .github/workflows/ci.yml: every app-core test file except the two
+  # node suites (core_rpc_conformance runs in the node step).
+  local args=() f n
+  for f in app-core/tests/*.rs; do
+    n=$(basename "$f" .rs)
+    case "$n" in
+      core_rpc_conformance|electrum_conformance) ;;
+      *) args+=(--test "$n") ;;
+    esac
+  done
+  cargo test --locked -p app-core --lib --bins "${args[@]}"
+}
+
+# ---- 3 node ----------------------------------------------------------------
+step_node() {
+  NODE_ENV_FILE="$("$ROOT/scripts/regtest-node.sh" start --run-id "$RUN_ID")" || { NODE_ENV_FILE=""; return 1; }
+  # shellcheck disable=SC1090
+  . "$NODE_ENV_FILE" || return 1
+  NODE_PORT="$CN_NODE_PORT"
+  echo "node up on 127.0.0.1:$NODE_PORT (env file $NODE_ENV_FILE)"
+  cargo test --locked -p app-core --test core_rpc_conformance -- --test-threads=1
+}
+
+# ---- 4 bridge --------------------------------------------------------------
+BRIDGE_PATHS="apple/GraffitoKit/Sources/graffito_ffi.swift android/native/app/src/main/java/uniffi/graffito_ffi/graffito_ffi.kt"
+step_bridge() {
+  # Regenerate, then require the committed bindings to match. The regenerated
+  # files are left in place so the developer can commit them.
+  scripts/build-bridge.sh
+  scripts/build-bridge.sh --check
+  # shellcheck disable=SC2086
+  if ! git diff --exit-code --stat HEAD -- $BRIDGE_PATHS; then
+    echo "FAIL: committed bindings differ from freshly generated ones."
+    echo "Run scripts/build-bridge.sh and commit the regenerated files."
+    return 1
+  fi
+}
+
+# ---- 5 ios -----------------------------------------------------------------
+step_ios() {
+  local dev="${NATIVE_VERIFY_IOS_DEVICE:-iPhone 18 Pro}"
+  ( cd apple && xcodegen generate )
+  rm -rf "$OUT/ios.xcresult" "$OUT/shots/ios"; mkdir -p "$OUT/shots/ios"
+  local rc=0
+  xcodebuild test -scheme Graffito -project apple/Graffito.xcodeproj \
+    -destination "platform=iOS Simulator,name=$dev" \
+    -resultBundlePath "$OUT/ios.xcresult" CODE_SIGNING_ALLOWED=NO \
+    -derivedDataPath "$OUT/dd-ios" || rc=$?
+  [ -d "$OUT/ios.xcresult" ] && xcrun xcresulttool export attachments \
+    --path "$OUT/ios.xcresult" --output-path "$OUT/shots/ios" || true
+  return $rc
+}
+
+# ---- 6 android -------------------------------------------------------------
+stop_emulator() {
+  # Only the emulator this run started, recorded in $OUT/emulator.pid.
+  if [ ! -s "$OUT/emulator.pid" ]; then
+    [ -s "$OUT/emulator.port" ] && release_port "$(cat "$OUT/emulator.port")"
+    rm -f "$OUT/emulator.port"
+    return 0
+  fi
+  local pid serial i
+  read -r pid serial < "$OUT/emulator.pid"
+  adb -s "$serial" emu kill >/dev/null 2>&1 || true
+  for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+  kill -0 "$pid" 2>/dev/null && kill "$pid" 2>/dev/null
+  rm -f "$OUT/emulator.pid"
+  [ -s "$OUT/emulator.port" ] && release_port "$(cat "$OUT/emulator.port")"
+  rm -f "$OUT/emulator.port"
+  return 0
+}
+
+step_android() {
+  local sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
+  local emu="$sdk/emulator/emulator" avd="${NATIVE_VERIFY_AVD:-Pixel_6_API_36}"
+  [ -x "$emu" ] || emu="$(command -v emulator)"
+  echo "attached devices not started by this run (left alone):"
+  adb devices | sed -n '2,$p' | grep . | sed 's/^/  /' || true
+  local p=5580 port=""
+  while [ $p -le 5680 ]; do
+    if reserve_port "$p" && port_free "$p" && port_free "$((p + 1))"; then port=$p; break; fi
+    release_port "$p"
+    p=$((p + 2))
+  done
+  [ -n "$port" ] || { echo "no free emulator port in 5580-5680"; return 1; }
+  echo "$port" > "$OUT/emulator.port"
+  local serial="emulator-$port"
+  "$emu" -avd "$avd" -no-window -no-audio -no-boot-anim -no-snapshot -read-only -wipe-data -port "$port" \
+    >"$OUT/logs/emulator.log" 2>&1 &
+  EMU_PID=$!
+  echo "emulator $avd pid $EMU_PID serial $serial"
+  # The step runs in a subshell; the parent's cleanup reads this file.
+  printf '%s %s\n' "$EMU_PID" "$serial" > "$OUT/emulator.pid"
+  local t=0 max="${NATIVE_VERIFY_BOOT_TIMEOUT:-300}"
+  sleep 2
+  kill -0 "$EMU_PID" 2>/dev/null || { echo "emulator exited early"; tail -5 "$OUT/logs/emulator.log"; return 1; }
+  until [ "$(adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+    kill -0 "$EMU_PID" 2>/dev/null || { echo "emulator exited early"; tail -5 "$OUT/logs/emulator.log"; return 1; }
+    [ $t -lt "$max" ] || { echo "boot timeout after ${max}s"; return 1; }
+    sleep 3; t=$((t + 3))
+  done
+  echo "booted after ${t}s"
+  if [ -n "$NODE_PORT" ]; then adb -s "$serial" reverse "tcp:$NODE_PORT" "tcp:$NODE_PORT"; fi
+  # A stale screenshot baked into the AVD image makes the test's open() fail with EEXIST.
+  adb -s "$serial" shell rm -rf /sdcard/Android/media/com.byteapps.graffito.dev || true
+  local rc=0
+  ( cd android/native && ANDROID_SERIAL="$serial" ./gradlew --console=plain :app:connectedDebugAndroidTest ) || rc=$?
+  rm -rf "$OUT/shots/android"; mkdir -p "$OUT/shots/android"
+  find android/native/app/build/outputs/connected_android_test_additional_output -name '*.png' \
+    -newer "$OUT/emulator.pid" -exec cp {} "$OUT/shots/android/" \; 2>/dev/null || true
+  return $rc
+}
+
+# ---- 7 macos ---------------------------------------------------------------
+step_macos() {
+  rm -rf "$OUT/shots/macos"; mkdir -p "$OUT/shots/macos"
+  SCRATCH="$OUT/macos-scratch" RUN_ID="$RUN_ID" SHOTS_DIR="$OUT/shots/macos" \
+    scripts/tests/mac-driver-test.sh
+}
+
+# ---- 8 slint ---------------------------------------------------------------
+step_slint() { scripts/render-all.sh "$OUT/shots/slint"; }
+
+# ---- 9 sheets --------------------------------------------------------------
+step_sheets() {
+  local S="$OUT/sheets" f i=0 page=0 d n
+  local spike=() args=() files=() slint=()
+  rm -rf "$S"; mkdir -p "$S"
+  local html="$S/index.html"
+  {
+    echo '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Graffito verify '"$RUN_ID"'</title>'
+    echo '<style>body{font:14px sans-serif;margin:16px}img{max-width:100%;border:1px solid #ccc;margin:4px 0}</style></head><body>'
+    echo "<h1>Run $RUN_ID</h1>"
+  } > "$html"
+  # Slint: pages of 8
+  for f in "$OUT"/shots/slint/screen-*.png; do [ -f "$f" ] && slint+=("$f"); done
+  if [ ${#slint[@]} -gt 0 ]; then
+    echo "<h2>Slint screens (${#slint[@]})</h2>" >> "$html"
+    i=0
+    while [ $i -lt ${#slint[@]} ]; do
+      page=$((page + 1))
+      files=("${slint[@]:$i:8}")
+      magick montage -label '%t' "${files[@]}" -tile 4x2 -geometry 320x+8+8 \
+        "$S/slint-$page.png" 2>"$OUT/logs/montage.err" || [ -f "$S/slint-$page.png" ]
+      echo "<img src=\"slint-$page.png\" alt=\"slint page $page\"><br>" >> "$html"
+      i=$((i + 8))
+    done
+  fi
+  # Spike: iOS, macOS, Android side by side
+  spike=()
+  for d in ios macos android; do
+    f="$(ls -1 "$OUT"/shots/$d/*.png "$OUT"/shots/$d/*.jpg 2>/dev/null | head -1 || true)"
+    if [ -n "$f" ]; then spike+=("$f"); fi
+  done
+  if [ ${#spike[@]} -gt 0 ]; then
+    for f in "${spike[@]}"; do
+      d="$(basename "$(dirname "$f")")"
+      args+=(-label "$d" "$f")
+    done
+    magick montage "${args[@]}" -tile ${#spike[@]}x1 -geometry x640+12+12 \
+      "$S/spike.png" 2>>"$OUT/logs/montage.err" || [ -f "$S/spike.png" ]
+    { echo "<h2>Spike screenshots (iOS, macOS, Android)</h2><img src=\"spike.png\" alt=\"spike\"><br>"
+      echo "<h2>Per-platform files</h2><ul>"; } >> "$html"
+    for d in ios macos android slint; do
+      n=$( (ls -1 "$OUT"/shots/$d/*.png 2>/dev/null || true) | wc -l | tr -d ' ')
+      echo "<li>$d: $n image(s) under ../shots/$d/</li>" >> "$html"
+    done
+    echo "</ul>" >> "$html"
+  fi
+  echo "</body></html>" >> "$html"
+  ls "$S"
+  [ -f "$html" ] && ls "$S"/*.png >/dev/null 2>&1
+}
+
+# ---- main ------------------------------------------------------------------
+echo "run id $RUN_ID, run dir $OUT"
+for s in $ALL_STEPS; do
+  run_step "$s"
+  # a failed preflight stops everything: do not continue in an unsafe environment
+  if [ "$s" = preflight ] && grep -q '^preflight .*FAIL' "$SUMMARY"; then
+    for r in $ALL_STEPS; do [ "$r" = preflight ] || printf '%-10s %-5s %5s\n' "$r" SKIP - >> "$SUMMARY"; done
+    break
+  fi
+done
+echo; echo "== summary ($SUMMARY) =="; cat "$SUMMARY"
+exit $FAILED
