@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Build the UniFFI bridge (graffito-ffi) for the native apps.
+#
+#   scripts/build-bridge.sh [--apple] [--android] [--check]
+#
+# --apple    static libs for ios-sim / ios / macOS (arm64), Swift bindings into
+#            apple/GraffitoKit/Sources, apple/GraffitoKit/GraffitoFFI.xcframework
+# --android  cargo-ndk arm64-v8a libgraffito_ffi.so (16 KB pages) into
+#            android/native/app/src/main/jniLibs, Kotlin bindings into
+#            android/native/app/src/main/java
+# --check    regenerate the bindings into a temp dir and fail if they differ
+#            from the committed ones (builds the libs, writes nothing in-tree)
+# default    both platforms.
+#
+# No code signing happens here. Bash 3.2 compatible.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+export PATH="$HOME/.cargo/bin:$PATH"
+
+DO_APPLE=0; DO_ANDROID=0; CHECK=0
+for a in "$@"; do
+  case "$a" in
+    --apple) DO_APPLE=1 ;;
+    --android) DO_ANDROID=1 ;;
+    --check) CHECK=1 ;;
+    -h|--help) sed -n 2,16p "$0"; exit 0 ;;
+    *) echo "unknown argument: $a" >&2; exit 2 ;;
+  esac
+done
+if [ $DO_APPLE = 0 ] && [ $DO_ANDROID = 0 ]; then DO_APPLE=1; DO_ANDROID=1; fi
+
+CRATE=graffito-ffi
+LIB=libgraffito_ffi
+KIT="$ROOT/apple/GraffitoKit"
+SWIFT_SRC="$KIT/Sources"
+JNI="$ROOT/android/native/app/src/main/jniLibs"
+KOTLIN_SRC="$ROOT/android/native/app/src/main/java"
+BINDGEN="cargo run --locked -q -p $CRATE --bin uniffi-bindgen --"
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+compare() { # generated-dir committed-dir label
+  if ! diff -r "$1" "$2" >/dev/null 2>&1; then
+    echo "FAIL: generated $3 differs from committed ($2)" >&2
+    diff -r "$1" "$2" | head -20 >&2 || true
+    exit 1
+  fi
+  echo "ok: $3 bindings match committed"
+}
+
+if [ $DO_APPLE = 1 ]; then
+  TARGETS="aarch64-apple-ios-sim aarch64-apple-ios aarch64-apple-darwin"
+  for t in $TARGETS; do
+    cargo build --locked --release -p $CRATE --target "$t"
+  done
+
+  # Library mode reads the UniFFI metadata embedded in the static lib.
+  GEN="$TMP/swift"; mkdir -p "$GEN/sources" "$GEN/headers"
+  $BINDGEN generate --library "target/aarch64-apple-darwin/release/$LIB.a" \
+    --language swift --out-dir "$GEN/all"
+  cp "$GEN/all/graffito_ffi.swift" "$GEN/sources/"
+  cp "$GEN/all/graffito_ffiFFI.h" "$GEN/headers/"
+  cp "$GEN/all/graffito_ffiFFI.modulemap" "$GEN/headers/module.modulemap"
+
+  if [ $CHECK = 1 ]; then
+    compare "$GEN/sources" "$SWIFT_SRC" "Swift"
+  else
+    mkdir -p "$SWIFT_SRC"
+    cp "$GEN/sources/graffito_ffi.swift" "$SWIFT_SRC/"
+    rm -rf "$KIT/GraffitoFFI.xcframework"
+    ARGS=""
+    for t in $TARGETS; do
+      ARGS="$ARGS -library target/$t/release/$LIB.a -headers $GEN/headers"
+    done
+    # shellcheck disable=SC2086
+    xcodebuild -create-xcframework $ARGS -output "$KIT/GraffitoFFI.xcframework" >/dev/null
+    echo "built $KIT/GraffitoFFI.xcframework"
+  fi
+fi
+
+if [ $DO_ANDROID = 1 ]; then
+  export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+  if [ -z "${ANDROID_NDK_HOME:-}" ]; then
+    ANDROID_NDK_HOME="$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort | tail -1)"
+    export ANDROID_NDK_HOME
+  fi
+  # 16 KB page size (Android 15+ devices; required by Play for new targets).
+  # Target-specific so host build scripts (macOS ld) do not see the flag.
+  export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+  OUT="$JNI"; [ $CHECK = 1 ] && OUT="$TMP/jni"
+  cargo ndk -t arm64-v8a -o "$OUT" build --locked --release -p $CRATE
+  SO="$OUT/arm64-v8a/libgraffito_ffi.so"
+  # The shipped .so is stripped (profile.release), which drops the UniFFI
+  # metadata. The metadata is target-independent, so bindgen reads the host
+  # static lib instead.
+  cargo build --locked --release -p $CRATE
+  META="target/release/$LIB.a"
+
+  GEN="$TMP/kotlin"
+  $BINDGEN generate --library "$META" --language kotlin --no-format --out-dir "$GEN"
+  if [ $CHECK = 1 ]; then
+    compare "$GEN" "$KOTLIN_SRC" "Kotlin"
+  else
+    mkdir -p "$KOTLIN_SRC"
+    cp -R "$GEN"/. "$KOTLIN_SRC"/
+    echo "built $SO"
+  fi
+fi
