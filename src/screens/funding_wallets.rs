@@ -120,25 +120,25 @@ pub(crate) fn activate_funding_wallet(&mut self, w: &AppWindow, id: &str) {
             w.global::<Ui>().set_status(if empty { "wallet has no spendable coins yet".to_string() } else { String::new() }.into());
             if stay_on_payfrom {
                 w.global::<Ui>().set_fund_external(true);
-                w.global::<Ui>().set_spend_from_wallet(false);
+                st.view.ui.spend_from_wallet = false;
                 let label = st.funding_wallets[idx].label.clone();
-                w.global::<Ui>().set_pay_from(format!("wallet:{id}").into());
+                st.view.ui.pay_from = format!("wallet:{id}").into();
                 w.global::<Compose>().set_pay_from_label(label.clone().into());
-                w.global::<Ui>().set_pay_from_balance(format!("{} sats", commas(st.funding_wallets[idx].balance)).into());
+                st.view.ui.pay_from_balance = format!("{} sats", commas(st.funding_wallets[idx].balance)).into();
                 println!("cb: pay-from wallet:{label}");
                 st.refresh_compose(w);
-            } else if w.global::<Ui>().get_funding_return() == Screen::Sweep {
+            } else if st.view.ui.funding_return == Route::Sweep {
                 // Came from the sweep screen — return there, funding armed.
                 w.global::<Sweep>().set_sweep_fund_external(true);
                 w.global::<Ui>().set_screen(Screen::Sweep);
                 st.update_sweep_screen(w);
             } else {
                 w.global::<Ui>().set_fund_external(true);
-                w.global::<Ui>().set_spend_from_wallet(false);
+                st.view.ui.spend_from_wallet = false;
                 let label = st.funding_wallets[idx].label.clone();
-                w.global::<Ui>().set_pay_from(format!("wallet:{id}").into());
+                st.view.ui.pay_from = format!("wallet:{id}").into();
                 w.global::<Compose>().set_pay_from_label(label.clone().into());
-                w.global::<Ui>().set_pay_from_balance(format!("{} sats", commas(st.funding_wallets[idx].balance)).into());
+                st.view.ui.pay_from_balance = format!("{} sats", commas(st.funding_wallets[idx].balance)).into();
                 println!("cb: pay-from wallet:{label}");
                 w.global::<Ui>().set_spend_expanded(true);
                 w.global::<Ui>().set_screen(Screen::Compose);
@@ -267,7 +267,7 @@ pub(crate) fn on_refresh_funding_wallet(&mut self, w: &AppWindow, id: SharedStri
     }
 
 pub(crate) fn on_fund_rename_start(&mut self, w: &AppWindow, id: SharedString, label: SharedString) {
-        w.global::<Modals>().set_fund_rename_input(label);
-        w.global::<Ui>().set_fund_rename_id(id);
+        self.view.modals.fund_rename_input = label.into();
+        self.view.ui.fund_rename_id = id.into();
     }
 }

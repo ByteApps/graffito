@@ -31,7 +31,7 @@ pub(crate) fn update_sweep_screen(&mut self, w: &AppWindow) {
     // notebook's coins ride — scoped to the ACTIVE account, keyed AND
     // watch alike (rev-3 follow-up 1). Consolidate (kind) stays on the
     // active store (the legacy screen-16 flow).
-    let wallet_mode = w.global::<Ui>().get_sweep_kind().as_str() == "sweep";
+    let wallet_mode = st.view.ui.sweep_kind.as_str() == "sweep";
     let spendable: Vec<app_core::store::LedgerUtxo> = if wallet_mode {
         let mut v = Vec::new();
         if let Some(ix) = &st.notebooks {
@@ -163,7 +163,7 @@ pub(crate) fn update_sweep_screen(&mut self, w: &AppWindow) {
             w.global::<Sweep>().set_sweep_cost_line(format!("balance {total} sats can't cover the ~{fee} sat fee").into());
             return;
         }
-        let line = if w.global::<Ui>().get_sweep_kind().as_str() == "consolidate" {
+        let line = if st.view.ui.sweep_kind.as_str() == "consolidate" {
             format!("combines {n} coins → 1 · fee ~{fee} sats · keeps {}", total - fee)
         } else {
             format!("sweeps {total} sats · fee ~{fee} sats · destination receives {}", total - fee)
@@ -219,7 +219,7 @@ pub(crate) fn set_sweep_dest(&mut self, w: &AppWindow, a: String) {
             w.global::<Sweep>().set_sweep_dest_note("".into());
         }
     }
-    w.global::<Ui>().set_sweep_dest(a.into());
+    st.view.ui.sweep_dest = a.into();
     w.global::<Sweep>().set_sweep_tier(1);
     let rate = st.fees.as_ref().map(|f| f.hour).unwrap_or(1.0).max(1.0);
     w.global::<Sweep>().set_sweep_rate_text(format!("{rate}").into());
@@ -572,7 +572,7 @@ pub(crate) fn on_toggle_sweep_fund_external(&mut self, w: &AppWindow, on: bool) 
         w.global::<Ui>().set_status("".into());
         if on && self.funding.is_none() {
             // No funding wallet active yet — pick one; Back returns here.
-            w.global::<Ui>().set_funding_return(Screen::Sweep);
+            self.view.ui.funding_return = Route::Sweep;
             self.refresh_funding_list(w);
             w.global::<Ui>().set_screen(Screen::FundingWallets);
             return;
@@ -584,12 +584,12 @@ pub(crate) fn on_sweep_send(&mut self, w: &AppWindow) {
         // Scan-freshness gate (belt to the UI button's braces — an e2e tap
         // or a race can land on a just-disabled button): never build a
         // sweep/consolidate off a coin cache a scan is about to replace.
-        if w.global::<Ui>().get_wallet_scan_busy() {
+        if self.view.ui.wallet_scan_busy {
             println!("cb: sign-gate busy kind=sweep");
             w.global::<Ui>().set_status("still syncing — one moment".into());
             return;
         }
-        let dest = w.global::<Ui>().get_sweep_dest().to_string();
+        let dest = self.view.ui.sweep_dest.to_string();
         let net = self.network;
         let Ok(recipient) = Recipient::parse(net, &dest) else {
             w.global::<Ui>().set_status(format!("not a valid {} address", net.as_str()).into());
@@ -684,7 +684,7 @@ pub(crate) fn on_sweep_send(&mut self, w: &AppWindow) {
                     );
                     self.watch_note = None;
                     self.watch_spend = Some(WatchSpend {
-                        kind: if w.global::<Ui>().get_sweep_kind().as_str() == "consolidate" { "consolidate" } else { "sweep" },
+                        kind: if self.view.ui.sweep_kind.as_str() == "consolidate" { "consolidate" } else { "sweep" },
                         dest: dest.clone(),
                         dest_spk_hex: hex::encode(&recipient.spk),
                         value: built.sent_to_recipient,
@@ -709,7 +709,7 @@ pub(crate) fn on_sweep_send(&mut self, w: &AppWindow) {
             }
             return;
         }
-        let consolidate = w.global::<Ui>().get_sweep_kind().as_str() == "consolidate";
+        let consolidate = self.view.ui.sweep_kind.as_str() == "consolidate";
         if self.ident.as_ref().map(|i| i.is_watch()).unwrap_or(false) {
             let kind = if consolidate { "consolidate" } else { "sweep" };
             self.watch_spend_build(w, kind, dest, recipient.spk.clone(), rate);

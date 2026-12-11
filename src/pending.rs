@@ -751,17 +751,17 @@ impl State {
 /// refresh, spending-wallet scan, or the wallet-wide stores refresh). The
 /// Sign buttons on compose and screen 16 read it — see the field docs on
 /// `State.scan_gate`. Call after every counter/flag change.
-pub(crate) fn update_scan_gate(&self, w: &AppWindow) {
+pub(crate) fn update_scan_gate(&mut self, w: &AppWindow) {
     let st = self;
     let busy = st.scan_gate.busy();
-    if busy != w.global::<Ui>().get_wallet_scan_busy() {
+    if busy != st.view.ui.wallet_scan_busy {
         // Transition-only, like `cb: net-ops` — and a log contract: the UI
         // e2e suites wait for `busy=false` before tapping a money-flow
         // Sign (rapid ↻ retaps can queue several scans on a slow server;
         // the gate stays closed until EVERY one lands).
         println!("cb: scan-gate busy={busy}");
     }
-    w.global::<Ui>().set_wallet_scan_busy(busy);
+    st.view.ui.wallet_scan_busy = busy;
 }
 
 /// Apply one (already network-fetched) bundle to a NON-active notebook's
@@ -1513,13 +1513,13 @@ pub(crate) fn apply_notebook_compose_result(&mut self, w: &AppWindow, r: Noteboo
             st.selected_coins.clear();
             st.mixed_selected.clear();
             st.change_choice.clear();
-            w.global::<Ui>().set_change_choice("".into());
+            st.view.ui.change_choice = "".into();
             w.global::<Ui>().set_screen(Screen::Home);
             st.refresh_async(w);
         }
         Err(e) => {
             println!("cb: compose broadcast err={e}");
-            w.global::<Ui>().set_return_screen(Screen::Home);
+            st.view.ui.return_screen = Route::Home;
             st.update_activity(w);
             let base = st.base_url().unwrap_or_default();
             w.global::<Ui>().set_status(
@@ -1623,12 +1623,12 @@ pub(crate) fn apply_spending_compose_result(&mut self, w: &AppWindow, r: Spendin
             w.global::<Ui>().set_change_address("".into());
             w.global::<Ui>().set_change_expanded(false);
             w.global::<Ui>().set_spend_expanded(false);
-            w.global::<Ui>().set_payfrom_expanded(false);
+            st.view.ui.payfrom_expanded = false;
             st.coins_overridden = false;
             st.selected_coins.clear();
             st.mixed_selected.clear();
             st.change_choice.clear();
-            w.global::<Ui>().set_change_choice("".into());
+            st.view.ui.change_choice = "".into();
             w.global::<Ui>().set_screen(Screen::Home);
             st.refresh_async(w);
         }
@@ -1763,12 +1763,12 @@ pub(crate) fn apply_mixed_compose_result(&mut self, w: &AppWindow, r: MixedCompo
             w.global::<Ui>().set_change_address("".into());
             w.global::<Ui>().set_change_expanded(false);
             w.global::<Ui>().set_spend_expanded(false);
-            w.global::<Ui>().set_payfrom_expanded(false);
+            st.view.ui.payfrom_expanded = false;
             st.coins_overridden = false;
             st.selected_coins.clear();
             st.mixed_selected.clear();
             st.change_choice.clear();
-            w.global::<Ui>().set_change_choice("".into());
+            st.view.ui.change_choice = "".into();
             w.global::<Ui>().set_screen(Screen::Home);
             st.refresh_async(w);
         }
@@ -1792,7 +1792,7 @@ pub(crate) fn apply_mixed_compose_result(&mut self, w: &AppWindow, r: MixedCompo
 pub(crate) fn clear_compose_busy(&mut self, w: &AppWindow) {
     self.compose_busy = false;
     w.global::<Compose>().set_compose_sending(false);
-    w.global::<Ui>().set_compose_stage("".into());
+    self.view.ui.compose_stage = "".into();
     self.clear_wallet_tx_busy(w);
 }
 
@@ -2326,7 +2326,7 @@ pub(crate) fn apply_refresh_result(&mut self, w: &AppWindow, r: RefreshResult) {
         st.update_payfrom_panels(w);
     }
     if w.global::<Ui>().get_screen() == Screen::Compose {
-        w.global::<Ui>().set_pay_from_balance(st.balance_text_for(w.global::<Ui>().get_pay_from().as_str()).into());
+        st.view.ui.pay_from_balance = st.balance_text_for(st.view.ui.pay_from.as_str()).into();
     }
 }
 
@@ -2731,7 +2731,7 @@ pub(crate) fn apply_spending_refresh_result(&mut self, w: &AppWindow, r: Spendin
         }
     }
     st.update_spending_ui(w);
-    if w.global::<Ui>().get_screen() == Screen::Sweep && w.global::<Ui>().get_sweep_kind() == "sweep" {
+    if w.global::<Ui>().get_screen() == Screen::Sweep && st.view.ui.sweep_kind.clone() == "sweep" {
         // A wallet-sweep preview computed before the scan landed shows
         // notebook coins only (Sal 2026-07-17) — recompute it so the
         // spending coins join the inputs summary and fee preview.
@@ -2741,10 +2741,10 @@ pub(crate) fn apply_spending_refresh_result(&mut self, w: &AppWindow, r: Spendin
         // CHANGE 5: a user already sitting on compose when the scan
         // lands sees the default upgrade to "spending" too — but only
         // absent an explicit pick this session (payfrom_manual).
-        if !st.payfrom_manual && w.global::<Ui>().get_pay_from() != "spending" {
+        if !st.payfrom_manual && st.view.ui.pay_from.clone() != "spending" {
             st.resolve_payfrom_default(w);
         }
-        if w.global::<Ui>().get_pay_from() == "spending" {
+        if st.view.ui.pay_from.clone() == "spending" {
             st.refresh_compose(w);
         }
     }
@@ -2766,14 +2766,14 @@ pub(crate) fn apply_spending_refresh_result(&mut self, w: &AppWindow, r: Spendin
 /// subtitle, and the Coins screen's "spending" segment rows. Cheap local
 /// derivation only — no chain call (callers that need fresh data call
 /// [`spending_refresh_async`] first).
-pub(crate) fn update_spending_ui(&self, w: &AppWindow) {
+pub(crate) fn update_spending_ui(&mut self, w: &AppWindow) {
     let st = self;
-    w.global::<Ui>().set_spending_capable(st.spending_capable);
+    st.view.ui.spending_capable = st.spending_capable;
     let enabled = st.store.as_ref().map(|s| s.spending.enabled).unwrap_or(false);
-    w.global::<Ui>().set_spending_enabled(enabled);
+    st.view.ui.spending_enabled = enabled;
     if !st.spending_capable {
         w.global::<PayFrom>().set_spending_summary("".into());
-        w.global::<Ui>().set_spending_balance_line("".into());
+        st.view.ui.spending_balance_line = "".into();
         w.global::<Settings>().set_spending_address("".into());
         w.global::<Settings>().set_spending_qr(slint::Image::default());
         let empty: Vec<SpendingCoinItem> = Vec::new();
@@ -2784,11 +2784,11 @@ pub(crate) fn update_spending_ui(&self, w: &AppWindow) {
     let total: u64 = st.spending_coins.iter().map(|c| c.value).sum();
     if !st.spending_scanned {
         w.global::<PayFrom>().set_spending_summary(if enabled { "tap to scan…".to_string() } else { String::new() }.into());
-        w.global::<Ui>().set_spending_balance_line("not scanned yet — tap refresh".into());
+        st.view.ui.spending_balance_line = "not scanned yet — tap refresh".into();
     } else {
         let line = format!("{} sats · {n} coin{}", commas(total), if n == 1 { "" } else { "s" });
         w.global::<PayFrom>().set_spending_summary(line.clone().into());
-        w.global::<Ui>().set_spending_balance_line(line.into());
+        st.view.ui.spending_balance_line = line.into();
     }
     if let (Some(src), Some(store)) = (st.spending_source.as_ref(), st.store.as_ref()) {
         if let Ok(d) = src.derive(0, store.spending.next_receive) {

@@ -75,7 +75,7 @@ impl State {
 /// `ensure_pq_imported_loaded`). A watch-only identity (no leaf secret)
 /// gets a blank fingerprint; the card itself is hidden in that case
 /// (`!root.watch-only` in app.slint), so this is just defense in depth.
-pub(crate) fn update_pq_keys_screen(&self, w: &AppWindow) {
+pub(crate) fn update_pq_keys_screen(&mut self, w: &AppWindow) {
     let st = self;
     w.global::<QuantumKeys>().set_pq_key_level(pq_level_str(st.pq_level).into());
     let fingerprint = st
@@ -91,7 +91,7 @@ pub(crate) fn update_pq_keys_screen(&self, w: &AppWindow) {
             app_core::pqkeys::fingerprint(kp)
         )
     });
-    w.global::<Ui>().set_pq_import_fp(import_line.unwrap_or_default().into());
+    st.view.ui.pq_import_fp = import_line.unwrap_or_default().into();
     // "My quantum key"'s public armor never needs a warning — show its QR
     // whenever a key is present so it's ready to share/scan immediately,
     // no separate reveal step (unlike the private half below screen 29's
@@ -130,7 +130,7 @@ pub(crate) fn do_pq_generate(&mut self, w: &AppWindow) {
             let fp = app_core::pqkeys::fingerprint(&kp);
             println!("cb: pq-key-generate ok level={} fp={fp}", pq_level_str(level));
             w.global::<QuantumKeys>().set_pq_gen_extra("".into());
-            w.global::<Ui>().set_pq_import_source("Generated on this device".into());
+            s.view.ui.pq_import_source = "Generated on this device".into();
             s.pq_imported = Some(kp);
             s.update_pq_keys_screen(w);
         }
@@ -171,7 +171,7 @@ pub(crate) fn do_pq_import(&mut self, w: &AppWindow) {
             let fp = app_core::pqkeys::fingerprint(&kp);
             println!("cb: pq-key-import ok fp={fp}");
             w.global::<QuantumKeys>().set_pq_import_text("".into());
-            w.global::<Ui>().set_pq_import_source(pq_import_source_label(&imported.source).into());
+            s.view.ui.pq_import_source = pq_import_source_label(&imported.source).into();
             s.pq_imported = Some(kp);
             s.update_pq_keys_screen(w);
         }
@@ -283,7 +283,7 @@ pub(crate) fn on_pq_import_file(&mut self, w: &AppWindow) {
 pub(crate) fn on_pq_generate(&mut self, w: &AppWindow) {
         if self.pq_imported.is_some() {
             self.pq_pending_replace = Some(PqReplaceKind::Generate);
-            w.global::<Ui>().set_pq_show_replace_confirm(true);
+            self.view.ui.pq_show_replace_confirm = true;
             return;
         }
         self.do_pq_generate(w);
@@ -292,7 +292,7 @@ pub(crate) fn on_pq_generate(&mut self, w: &AppWindow) {
 pub(crate) fn on_pq_import_submit(&mut self, w: &AppWindow) {
         if self.pq_imported.is_some() {
             self.pq_pending_replace = Some(PqReplaceKind::Import);
-            w.global::<Ui>().set_pq_show_replace_confirm(true);
+            self.view.ui.pq_show_replace_confirm = true;
             return;
         }
         self.do_pq_import(w);
@@ -301,7 +301,7 @@ pub(crate) fn on_pq_import_submit(&mut self, w: &AppWindow) {
 pub(crate) fn on_pq_import_remove(&mut self, w: &AppWindow) {
         let _ = keychain::delete_secret(PQ_IMPORTED_ACCOUNT);
         self.pq_imported = None;
-        w.global::<Ui>().set_pq_import_source("".into());
+        self.view.ui.pq_import_source = "".into();
         w.global::<QuantumKeys>().set_pq_import_error("".into());
         println!("cb: pq-key-remove");
         self.update_pq_keys_screen(w);

@@ -46,7 +46,9 @@ fn toggle_on_sets_config_and_flags_then_empty_still_defaults_to_notebook() {
     st.spending_scanned = true;
 
     // ---- leg: Settings toggle on ----
+    st.sync_in(&app);
     st.on_set_spending_enabled(&app, true);
+    st.sync_out(&app);
     assert!(st.store.as_ref().unwrap().spending.enabled, "config: spending must be enabled");
     assert!(app.global::<Ui>().get_spending_enabled(), "Settings UI must reflect the toggle");
     assert!(app.global::<Ui>().get_spending_capable());
@@ -56,7 +58,9 @@ fn toggle_on_sets_config_and_flags_then_empty_still_defaults_to_notebook() {
     // still empty (no scan ever populated it) must default Pay-from to
     // Notebook, never Spending (Sal 2026-07-16, M4).
     assert!(st.spending_coins.is_empty(), "fixture never scanned any spending coins");
+    st.sync_in(&app);
     st.pick_contact_core(&app, "self");
+    st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::Compose);
     assert_eq!(
         st.payfrom_active_source, "notebook",

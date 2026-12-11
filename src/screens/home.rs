@@ -31,11 +31,14 @@ pub(crate) fn go_home_or_list(&mut self, w: &AppWindow) {
 
 pub(crate) fn update_home(&mut self, w: &AppWindow) {
     let st = self;
+    if st.ident.is_none() || st.store.is_none() {
+        return;
+    }
+    st.update_identity_flags(w);
     let Some(ident) = &st.ident else { return };
     let Some(store) = &st.store else { return };
-    st.update_identity_flags(w);
     w.global::<Home>().set_notebook_title(st.notebook_display_name(ident.index).into());
-    w.global::<Ui>().set_address(ident.address.as_str().into());
+    st.view.ui.address = ident.address.as_str().into();
     if let Some(img) = qr::qr_image(&ident.address.to_uppercase()) {
         w.global::<Home>().set_address_qr(img);
     }
@@ -184,7 +187,7 @@ pub(crate) fn on_open_note(&mut self, w: &AppWindow, id: SharedString) {
             // dedicated "Copy txid" button (`note-txid`, set below).
             let detail = format_note_detail(n, watch, None);
             w.global::<Note>().set_note_detail(detail.into());
-            w.global::<Ui>().set_note_view_id(n.note_id.clone().into());
+            self.view.ui.note_view_id = n.note_id.clone().into();
             w.global::<Note>().set_note_pending(n.status == NoteStatus::Pending && n.raw_hex.is_some());
             w.global::<Note>().set_note_txid(n.txids.last().cloned().unwrap_or_default().into());
             refresh_note_unlock_ui(w, n);
@@ -245,7 +248,7 @@ pub(crate) fn on_open_note_web_url(&mut self, _w: &AppWindow, url: SharedString)
 
 pub(crate) fn on_compose_open(&mut self, w: &AppWindow) {
         println!("cb: compose-open");
-        w.global::<Ui>().set_pick_mode("compose".into());
+        self.view.ui.pick_mode = "compose".into();
         self.pull_icloud_contacts_on_open(w);
         w.global::<Ui>().set_contact_input("".into());
         w.global::<Ui>().set_status("".into());

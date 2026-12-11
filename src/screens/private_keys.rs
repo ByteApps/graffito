@@ -20,8 +20,8 @@ pub(crate) fn clear_reveal(&mut self, w: &AppWindow) {
     let s = self;
     let empty: Vec<RevealRow> = Vec::new();
     w.global::<PublicKeys>().set_reveal_public_rows(VecModel::from_slice(&empty));
-    w.global::<Ui>().set_reveal_public_hint("".into());
-    w.global::<Ui>().set_reveal_fingerprint("".into());
+    s.view.ui.reveal_public_hint = "".into();
+    s.view.ui.reveal_fingerprint = "".into();
     w.global::<PrivateKeys>().set_reveal_has_recovery(false);
     w.global::<PrivateKeys>().set_reveal_has_xprv(false);
     w.global::<PrivateKeys>().set_reveal_has_hex(false);

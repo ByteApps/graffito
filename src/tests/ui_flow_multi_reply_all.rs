@@ -90,7 +90,9 @@ fn reply_all_on_own_multi_note_prefills_both_recipients() {
     // Open the note (screen 5): reply_set = the 2 recipients (self excluded
     // — neither r1 nor r2 is this identity's own address), sender is None
     // so plain "Reply" (note-reply-address) has nothing single to offer.
+    st.sync_in(&app);
     st.on_open_note(&app, note_id.clone().into());
+    st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::Note);
     assert_eq!(
         app.global::<Note>().get_note_reply_address().as_str(),
@@ -106,7 +108,9 @@ fn reply_all_on_own_multi_note_prefills_both_recipients() {
     // Tap "Reply all" -> compose prefills BOTH addresses: primary + one
     // chip, exactly the Mac leg's `cb: reply-all to=<a1>,<a2> n=2` +
     // resulting-chip assertion, checked here on State/globals directly.
+    st.sync_in(&app);
     st.on_reply_all_to_note(&app);
+    st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::Compose, "reply-all must land on compose");
     assert_eq!(app.global::<Ui>().get_compose_return(), Screen::Note, "cancel/back from this compose must return to the note");
     assert_eq!(st.to_address.as_deref(), Some(r1.as_str()), "reply-all must route the primary through pick_contact_core");

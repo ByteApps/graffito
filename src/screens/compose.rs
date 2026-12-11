@@ -496,7 +496,7 @@ pub(crate) fn add_recipient_chip(&mut self, w: &AppWindow, addr: &str) {
     }
     let already = st.to_address.as_deref() == Some(a.as_str()) || st.to_addresses_extra.iter().any(|x| x == &a);
     st.picking_extra = false;
-    w.global::<Ui>().set_picking_extra(false);
+    st.view.ui.picking_extra = false;
     if already {
         println!("cb: add-chip dup");
         w.global::<Ui>().set_status("already added".into());
@@ -626,7 +626,7 @@ pub(crate) fn compose_effective_log(&self, w: &AppWindow) -> String {
     let visibility = if w.global::<Compose>().get_compose_private() { "private" } else { "public" };
     let fee = fee_tier_name(w.global::<Compose>().get_fee_tier());
     let gift = w.global::<Compose>().get_gift_sats().to_string();
-    let pay_from = w.global::<Ui>().get_pay_from().to_string();
+    let pay_from = st.view.ui.pay_from.to_string();
     let coins = if st.consolidate_coins { "consolidate" } else { "fewest" };
     let pq = if st.pq_mlkem_user_off { "off" } else { "on" };
     let pw = if w.global::<Compose>().get_pq_passphrase_enabled() { st.pq_pw_cost.as_str() } else { "none" };
@@ -720,7 +720,7 @@ pub(crate) fn on_compose_sheet_done(&mut self, w: &AppWindow) {
                 }
             }
             "payfrom" => {
-                let src = w.global::<Ui>().get_pay_from().to_string();
+                let src = self.view.ui.pay_from.to_string();
                 self.on_set_compose_default_payfrom(w, src.clone().into());
                 self.set_compose_override(w, "payfrom", &src, true);
             }
@@ -770,7 +770,7 @@ pub(crate) fn on_compose_edit_defaults(&mut self, w: &AppWindow) {
     // back where it started (app.slint's nav-back has a matching
     // `Screen.compose` branch that fires `compose-defaults-return` on the
     // way there).
-    w.global::<Ui>().set_return_screen(Screen::Compose);
+    self.view.ui.return_screen = Route::Compose;
 }
 
 /// Settings → Back, when it was opened from Compose's "Edit compose
@@ -925,7 +925,7 @@ pub(crate) fn refresh_compose_pq(
         // the outward-facing props at their inert defaults so nothing
         // stale lingers if the section becomes reachable again mid-session
         // (e.g. the user removes an extra recipient chip).
-        w.global::<Ui>().set_pq_quantum_resistant(false);
+        st.view.ui.pq_quantum_resistant = false;
         w.global::<Compose>().set_pq_security_label("".into());
         w.global::<Compose>().set_pq_mlkem_available(false);
         w.global::<Compose>().set_pq_mlkem_caption("".into());
@@ -1087,7 +1087,7 @@ pub(crate) fn refresh_compose_pq(
     // here, and the patch went stale; the whole table is pinned in
     // app-core/tests/security_label_contract.rs). Nothing to override.
     let (quantum_resistant, label) = passphrase::describe(&choice);
-    w.global::<Ui>().set_pq_quantum_resistant(quantum_resistant);
+    st.view.ui.pq_quantum_resistant = quantum_resistant;
     w.global::<Compose>().set_pq_security_label(label.into());
 
     let flags = (if passphrase_on { FLAG_PW } else { 0 }) | (if mlkem_on { FLAG_MLKEM } else { 0 });
@@ -1109,22 +1109,22 @@ pub(crate) fn apply_pay_from(&mut self, w: &AppWindow, kind: &str) {
     let st = self;
     match kind {
         "spending" => {
-            w.global::<Ui>().set_pay_from("spending".into());
+            st.view.ui.pay_from = "spending".into();
             w.global::<Compose>().set_pay_from_label("Spending wallet".into());
             w.global::<Ui>().set_fund_external(false);
-            w.global::<Ui>().set_spend_from_wallet(true);
+            st.view.ui.spend_from_wallet = true;
             if !st.spending_scanned {
                 st.spending_refresh_async(w);
             }
         }
         _ => {
-            w.global::<Ui>().set_pay_from("notebook".into());
+            st.view.ui.pay_from = "notebook".into();
             w.global::<Compose>().set_pay_from_label("Notebook".into());
             w.global::<Ui>().set_fund_external(false);
-            w.global::<Ui>().set_spend_from_wallet(false);
+            st.view.ui.spend_from_wallet = false;
         }
     }
-    w.global::<Ui>().set_pay_from_balance(st.balance_text_for(kind).into());
+    st.view.ui.pay_from_balance = st.balance_text_for(kind).into();
 }
 
 /// Coins remembered under `source` in the cross-wallet selection memory
@@ -1250,7 +1250,7 @@ pub(crate) fn mixed_compose_args(&self, w: &AppWindow) -> Result<MixedComposeArg
 
     // Change: an explicit "custom" pick overrides; otherwise the resolved
     // default already reflected in `change-choice`.
-    let choice = w.global::<Ui>().get_change_choice().to_string();
+    let choice = st.view.ui.change_choice.to_string();
     let change_override = if choice == "custom" {
         let addr = normalize_addr(w.global::<Ui>().get_change_address().as_str());
         if addr.is_empty() {
@@ -1470,10 +1470,10 @@ pub(crate) fn promote_wallet_active(&mut self, w: &AppWindow, id: &str) {
     let label = st.funding_wallets[idx].label.clone();
     let balance = st.funding_wallets[idx].balance;
     w.global::<Ui>().set_fund_external(true);
-    w.global::<Ui>().set_spend_from_wallet(false);
-    w.global::<Ui>().set_pay_from(format!("wallet:{id}").into());
+    st.view.ui.spend_from_wallet = false;
+    st.view.ui.pay_from = format!("wallet:{id}").into();
     w.global::<Compose>().set_pay_from_label(label.clone().into());
-    w.global::<Ui>().set_pay_from_balance(format!("{} sats", commas(balance)).into());
+    st.view.ui.pay_from_balance = format!("{} sats", commas(balance)).into();
     println!("cb: pay-from wallet:{label}");
 }
 
@@ -1814,14 +1814,14 @@ pub(crate) fn sync_and_finalize_payfrom(&mut self, w: &AppWindow) {
     // fund sufficiency — AND it in here rather than duplicating it into
     // every branch's own `enough` computation.
     let enough = pf.enough && !st.compose_oversize;
-    w.global::<Ui>().set_spend_enough(enough);
+    st.view.ui.spend_enough = enough;
     w.global::<PayFrom>().set_payfrom_required_line(pf.required_line.into());
-    w.global::<Ui>().set_payfrom_selected_line(format!("{} sats", commas(pf.selected)).into());
+    st.view.ui.payfrom_selected_line = format!("{} sats", commas(pf.selected)).into();
     w.global::<Compose>().set_payfrom_source_label(pf.source_label.clone().into());
     // The linkage hint doubles as the Sign-button dispatch selector for the
     // mixed path — derived from the verdict's shape, same source of truth
     // as everything else here.
-    w.global::<Ui>().set_mixed_linkage_hint(pf.shape == PayfromShape::Mixed);
+    st.view.ui.mixed_linkage_hint = pf.shape == PayfromShape::Mixed;
     println!(
         "cb: payfrom state src={} required={} selected={} enough={}",
         pf.source_label,
@@ -1854,10 +1854,10 @@ pub(crate) fn sync_and_finalize_payfrom(&mut self, w: &AppWindow) {
         PayfromShape::Empty | PayfromShape::Mixed => None,
     };
     if let Some(src) = desired {
-        let flags_agree = w.global::<Ui>().get_pay_from().as_str() == src
+        let flags_agree = st.view.ui.pay_from.as_str() == src
             && st.payfrom_active_source == src
             && w.global::<Ui>().get_fund_external() == src.starts_with("wallet:")
-            && w.global::<Ui>().get_spend_from_wallet() == (src == "spending");
+            && st.view.ui.spend_from_wallet == (src == "spending");
         if !flags_agree && !st.payfrom_aligning {
             st.payfrom_aligning = true;
             println!("cb: payfrom align src={src}");
@@ -2101,7 +2101,7 @@ fn refresh_compose_inner(&mut self, w: &AppWindow) {
     let rate: f64 = w.global::<Compose>().get_rate_text().trim().parse().unwrap_or(1.0);
     // Keep the compact "Pay from" row's balance current regardless of which
     // branch below runs (notebook / spending / external).
-    w.global::<Ui>().set_pay_from_balance(st.balance_text_for(w.global::<Ui>().get_pay_from().as_str()).into());
+    st.view.ui.pay_from_balance = st.balance_text_for(st.view.ui.pay_from.as_str()).into();
     // MIXED selection (TestFlight build-20 fix, 2026-07-18): a selection
     // spanning 2+ wallets dispatches Sign to `on_compose_send_mixed`
     // (`assemble_mixed_note_psbt`), so its preview must dry-run THAT
@@ -2138,7 +2138,7 @@ fn refresh_compose_inner(&mut self, w: &AppWindow) {
     }
     // Internal spending-wallet mode (funding-unification M3): same idea,
     // but the source is the identity's OWN BIP-84 wallet, signed in-app.
-    if w.global::<Ui>().get_spend_from_wallet() {
+    if st.view.ui.spend_from_wallet {
         st.spending_compose_ui(w, &text);
         st.sync_and_finalize_payfrom(w);
         return;
@@ -2330,24 +2330,20 @@ fn refresh_compose_inner(&mut self, w: &AppWindow) {
     if over && !st.compose_oversize {
         match fit {
             FitCheck::FitsAtStandard => {
-                w.global::<Modals>().set_oversize_offer_bump(true);
-                w.global::<Modals>().set_oversize_message(
-                    "This note doesn't fit at your current chunk size. \
+                st.view.modals.oversize_offer_bump = true;
+                st.view.modals.oversize_message = "This note doesn't fit at your current chunk size. \
                      Switch to Standard (a single large chunk) to fit it in one transaction?"
-                        .into(),
-                );
-                w.global::<Ui>().set_show_oversize_modal(true);
+                        .into();
+                st.view.ui.show_oversize_modal = true;
             }
             FitCheck::HardWall => {
-                w.global::<Modals>().set_oversize_offer_bump(false);
-                w.global::<Modals>().set_oversize_message(
-                    "This note is too large to broadcast. A single Bitcoin transaction \
+                st.view.modals.oversize_offer_bump = false;
+                st.view.modals.oversize_message = "This note is too large to broadcast. A single Bitcoin transaction \
                      can't exceed ~100 kB (the network relay limit), whatever the chunk \
                      size. Shorten the note, or split it across several notes. \
                      Multi-transaction notes are planned for a future release."
-                        .into(),
-                );
-                w.global::<Ui>().set_show_oversize_modal(true);
+                        .into();
+                st.view.ui.show_oversize_modal = true;
             }
             FitCheck::Ok => {}
         }
@@ -3068,10 +3064,10 @@ pub(crate) fn on_add_recipient_open(&mut self, w: &AppWindow) {
         }
         println!("cb: add-recipient-open");
         self.picking_extra = true;
-        w.global::<Ui>().set_picking_extra(true);
+        self.view.ui.picking_extra = true;
         w.global::<Ui>().set_contact_input("".into());
         w.global::<Ui>().set_status("".into());
-        w.global::<Ui>().set_pick_mode("compose".into());
+        self.view.ui.pick_mode = "compose".into();
         self.pull_icloud_contacts_on_open(w);
         w.global::<Ui>().set_screen(Screen::Contacts);
     }
@@ -3185,7 +3181,7 @@ pub(crate) fn on_open_funding_screen(&mut self, w: &AppWindow) {
             .map(|fw| format!("wallet:{}", fw.id))
             .unwrap_or_default();
         self.payfrom_expanded_source = wallet_open;
-        w.global::<Ui>().set_payfrom_expanded_source(self.payfrom_expanded_source.clone().into());
+        self.view.ui.payfrom_expanded_source = self.payfrom_expanded_source.clone().into();
         if !self.payfrom_expanded_source.is_empty() {
             println!("cb: payfrom expand wallet={} expanded=true", self.payfrom_expanded_source);
         }
@@ -3203,7 +3199,7 @@ pub(crate) fn on_change_open(&mut self, w: &AppWindow) {
         // effective destination (an explicit pick if one was made this
         // session, else app-core's resolved default) — a screenshot-
         // independent way to assert change-default behavior in e2e.
-        println!("cb: change-open default={}", w.global::<Ui>().get_change_choice());
+        println!("cb: change-open default={}", self.view.ui.change_choice.clone());
         w.global::<Ui>().set_screen(Screen::Change);
     }
 
@@ -3361,7 +3357,7 @@ pub(crate) fn on_compose_send(&mut self, w: &AppWindow) {
             return;
         }
         // Scan-freshness gate — see on_sweep_send.
-        if w.global::<Ui>().get_wallet_scan_busy() {
+        if self.view.ui.wallet_scan_busy {
             println!("cb: sign-gate busy kind=compose");
             w.global::<Ui>().set_status("still syncing — one moment".into());
             return;
@@ -3394,7 +3390,7 @@ pub(crate) fn on_compose_send(&mut self, w: &AppWindow) {
             w.global::<Ui>().set_status("no Bitcoin node — set one in Settings".into());
             return;
         }
-        if !w.global::<Ui>().get_spend_enough() {
+        if !self.view.ui.spend_enough {
             w.global::<Ui>().set_status("selected coins don't cover the note + fee".into());
             return;
         }
@@ -3687,7 +3683,7 @@ pub(crate) fn on_spending_compose_send(&mut self, w: &AppWindow) {
             return;
         }
         // Scan-freshness gate — see on_sweep_send.
-        if w.global::<Ui>().get_wallet_scan_busy() {
+        if self.view.ui.wallet_scan_busy {
             println!("cb: sign-gate busy kind=spending-compose");
             w.global::<Ui>().set_status("still syncing — one moment".into());
             return;
@@ -3934,7 +3930,7 @@ pub(crate) fn on_compose_send_mixed(&mut self, w: &AppWindow) {
             return;
         }
         // Scan-freshness gate — see on_sweep_send.
-        if w.global::<Ui>().get_wallet_scan_busy() {
+        if self.view.ui.wallet_scan_busy {
             println!("cb: sign-gate busy kind=mixed-compose");
             w.global::<Ui>().set_status("still syncing — one moment".into());
             return;
@@ -4314,7 +4310,7 @@ pub(crate) fn on_compose_send_mixed(&mut self, w: &AppWindow) {
         // derived and not yet "used" bookkeeping, so — like the spending
         // path — it must be added on top of `confirm_self_spks`'s set. A
         // notebook-default change needs no augmentation (already covered).
-        let choice = w.global::<Ui>().get_change_choice().to_string();
+        let choice = self.view.ui.change_choice.to_string();
         let expected_change = if choice == "custom" {
             Some(normalize_addr(w.global::<Ui>().get_change_address().as_str()))
         } else {

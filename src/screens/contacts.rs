@@ -290,13 +290,13 @@ pub(crate) fn pick_contact_core(&mut self, w: &AppWindow, addr: &str) {
     w.global::<Ui>().set_spend_expanded(false);
     st.selected_coins.clear();
     w.global::<Ui>().set_status("".into());
-    w.global::<Ui>().set_payfrom_expanded(false);
+    st.view.ui.payfrom_expanded = false;
     // Funding-unification UI rework: fresh compose session, fresh
     // cross-wallet coin memory + change pick (an explicit change choice
     // from a PRIOR note must never leak into this one).
     st.mixed_selected.clear();
     st.change_choice.clear();
-    w.global::<Ui>().set_change_choice("".into());
+    st.view.ui.change_choice = "".into();
     st.payfrom_manual = false; // a fresh compose session — see resolve_payfrom_default
     // Independent-expand rework (2026-07-18): visual expansion + the
     // external-wallet peek cache are per-compose-session UI state, never
@@ -310,7 +310,7 @@ pub(crate) fn pick_contact_core(&mut self, w: &AppWindow, addr: &str) {
     // one (mirrors every other per-compose-session reset above).
     st.to_addresses_extra.clear();
     st.picking_extra = false;
-    w.global::<Ui>().set_picking_extra(false);
+    st.view.ui.picking_extra = false;
     st.refresh_to_chips(w);
     st.apply_compose_default_payfrom(w);
     // A fresh compose session — the locktime override never survives past
@@ -345,7 +345,7 @@ pub(crate) fn on_sync_contacts_now(&mut self, w: &AppWindow) {
 pub(crate) fn on_pick_contact(&mut self, w: &AppWindow, addr: SharedString) {
         // Sweep mode: the picker chooses the sweep DESTINATION, then opens
         // the compose-like sweep screen (16) instead of compose.
-        if w.global::<Ui>().get_pick_mode().as_str() == "sweep" {
+        if self.view.ui.pick_mode.as_str() == "sweep" {
             let mut a = normalize_addr(addr.as_str());
             if a == "self" || a.is_empty() {
                 w.global::<Ui>().set_status("pick a destination address".into());
@@ -374,13 +374,13 @@ pub(crate) fn on_pick_contact(&mut self, w: &AppWindow, addr: SharedString) {
             self.add_recipient_chip(w, addr.as_str());
             return;
         }
-        w.global::<Ui>().set_compose_return(Screen::Contacts);
+        self.view.ui.compose_return = Route::Contacts;
         self.pick_contact_core(w, addr.as_str());
     }
 
 pub(crate) fn on_confirm_remove(&mut self, w: &AppWindow, addr: SharedString, name: SharedString) {
         println!("cb: confirm-remove addr={addr}");
-        w.global::<Modals>().set_confirm_remove_name(name);
-        w.global::<Ui>().set_confirm_remove_address(addr);
+        self.view.modals.confirm_remove_name = name.into();
+        self.view.ui.confirm_remove_address = addr.into();
     }
 }

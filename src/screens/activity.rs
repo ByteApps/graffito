@@ -77,16 +77,16 @@ pub(crate) fn watch_bump_open(&mut self, w: &AppWindow, ref_id: String, is_note:
             let fast = st.fees.as_ref().map(|f| f.fastest).unwrap_or(min_rate);
             let recommended = fast.max(min_rate);
             println!("cb: bump-open ref={ref_id} old={old_rate:.1} min={min_rate:.1} watch=1");
-            w.global::<Ui>().set_bump_ref(ref_id.clone().into());
-            w.global::<Ui>().set_bump_is_note(is_note);
-            w.global::<Modals>().set_bump_kind(if is_note { "Note transaction" } else { "Sweep / consolidate" }.into());
-            w.global::<Modals>().set_bump_current(format!("Currently {old_rate:.1} sat/vB · {old_fee} sats fee").into());
-            w.global::<Modals>().set_bump_min(format!("Minimum {min_rate:.1} sat/vB — RBF must add ≥1 sat/vB.").into());
-            w.global::<Modals>().set_bump_error("".into());
-            w.global::<Modals>().set_bump_rate(format!("{recommended:.1}").into());
-            w.global::<Modals>().set_bump_new_fee(new_fee_line(recommended, vsize, old_fee).into());
+            st.view.ui.bump_ref = ref_id.clone().into();
+            st.view.ui.bump_is_note = is_note;
+            st.view.modals.bump_kind = if is_note { "Note transaction" } else { "Sweep / consolidate" }.into();
+            st.view.modals.bump_current = format!("Currently {old_rate:.1} sat/vB · {old_fee} sats fee").into();
+            st.view.modals.bump_min = format!("Minimum {min_rate:.1} sat/vB — RBF must add ≥1 sat/vB.").into();
+            st.view.modals.bump_error = "".into();
+            st.view.modals.bump_rate = format!("{recommended:.1}").into();
+            st.view.modals.bump_new_fee = new_fee_line(recommended, vsize, old_fee).into();
             st.watch_bump = Some(WatchBump { ref_id, is_note, txid, coins, outputs, old_fee, vsize });
-            w.global::<Ui>().set_show_bump_dialog(true);
+            st.view.ui.show_bump_dialog = true;
         }
         Err(e) => w.global::<Ui>().set_status(format!("can't fetch the pending tx: {}", friendly_net_err(&e.to_string())).into()),
     }
@@ -97,12 +97,12 @@ pub(crate) fn watch_bump_open(&mut self, w: &AppWindow, ref_id: String, is_note:
 pub(crate) fn watch_bump_confirm(&mut self, w: &AppWindow, new_rate: f64) {
     let st = self;
     let Some(wb) = st.watch_bump.take() else {
-        w.global::<Modals>().set_bump_error("bump context lost — reopen the dialog".into());
+        st.view.modals.bump_error = "bump context lost — reopen the dialog".into();
         return;
     };
     let min_rate = (wb.old_fee as f64 / wb.vsize.max(1) as f64) + 1.0;
     if new_rate + 1e-9 < min_rate {
-        w.global::<Modals>().set_bump_error(format!("below the {min_rate:.1} sat/vB minimum").into());
+        st.view.modals.bump_error = format!("below the {min_rate:.1} sat/vB minimum").into();
         st.watch_bump = Some(wb);
         return;
     }
@@ -126,7 +126,7 @@ pub(crate) fn watch_bump_confirm(&mut self, w: &AppWindow, new_rate: f64) {
                 .map(|(i, _)| i)
         });
     let Some(reduce) = reduce else {
-        w.global::<Modals>().set_bump_error("no output can absorb the fee bump".into());
+        st.view.modals.bump_error = "no output can absorb the fee bump".into();
         return;
     };
     // Deliberately the DEVICE default, not `effective_lock_time()`: the
@@ -136,7 +136,7 @@ pub(crate) fn watch_bump_confirm(&mut self, w: &AppWindow, new_rate: f64) {
     // compose/sweep session into this replacement with no UI indication.
     match build_watch_bump_psbt(&src, &wb.coins, &wb.outputs, reduce, new_rate, st.lock_time()) {
         Ok(built) => {
-            w.global::<Ui>().set_show_bump_dialog(false);
+            st.view.ui.show_bump_dialog = false;
             let dest = st.ident.as_ref().map(|i| i.address.clone()).unwrap_or_default();
             let cost = format!(
                 "speed-up · replaces {}… · new fee {} sats · sign with your external wallet",
@@ -160,7 +160,7 @@ pub(crate) fn watch_bump_confirm(&mut self, w: &AppWindow, new_rate: f64) {
             st.show_psbt_sign_screen(w, built, cost);
         }
         Err(e) => {
-            w.global::<Modals>().set_bump_error(format!("{e}").into());
+            st.view.modals.bump_error = format!("{e}").into();
             st.watch_bump = Some(wb);
         }
     }
@@ -321,14 +321,14 @@ pub(crate) fn on_act_bump_open(&mut self, w: &AppWindow, ref_id: SharedString, i
         let fast = self.fees.as_ref().map(|f| f.fastest).unwrap_or(min_rate);
         let recommended = fast.max(min_rate);
         println!("cb: bump-open ref={ref_id} old={old_rate:.1} min={min_rate:.1}");
-        w.global::<Ui>().set_bump_ref(ref_id.clone());
-        w.global::<Ui>().set_bump_is_note(is_note);
-        w.global::<Modals>().set_bump_kind(if is_note { "Note transaction" } else { "Sweep / consolidate" }.into());
-        w.global::<Modals>().set_bump_current(format!("Currently {old_rate:.1} sat/vB · {fee} sats fee").into());
-        w.global::<Modals>().set_bump_min(format!("Minimum {min_rate:.1} sat/vB — RBF must add ≥1 sat/vB.").into());
-        w.global::<Modals>().set_bump_error("".into());
-        w.global::<Modals>().set_bump_rate(format!("{recommended:.1}").into());
-        w.global::<Modals>().set_bump_new_fee(new_fee_line(recommended, vsize, fee).into());
-        w.global::<Ui>().set_show_bump_dialog(true);
+        self.view.ui.bump_ref = ref_id.clone().into();
+        self.view.ui.bump_is_note = is_note;
+        self.view.modals.bump_kind = if is_note { "Note transaction" } else { "Sweep / consolidate" }.into();
+        self.view.modals.bump_current = format!("Currently {old_rate:.1} sat/vB · {fee} sats fee").into();
+        self.view.modals.bump_min = format!("Minimum {min_rate:.1} sat/vB — RBF must add ≥1 sat/vB.").into();
+        self.view.modals.bump_error = "".into();
+        self.view.modals.bump_rate = format!("{recommended:.1}").into();
+        self.view.modals.bump_new_fee = new_fee_line(recommended, vsize, fee).into();
+        self.view.ui.show_bump_dialog = true;
     }
 }

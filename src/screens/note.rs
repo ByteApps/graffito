@@ -155,7 +155,7 @@ pub(crate) fn on_unlock_note(&mut self, w: &AppWindow) {
         // session. Runs before the borrows below so it never conflicts
         // with them.
         self.ensure_pq_imported_loaded();
-        let note_id = w.global::<Ui>().get_note_view_id().to_string();
+        let note_id = self.view.ui.note_view_id.to_string();
         let Some(identity) = self.ident.as_ref().and_then(|i| i.full()) else {
             w.global::<Ui>().set_status("no identity".into());
             return;
@@ -256,7 +256,7 @@ pub(crate) fn on_reply_to_note(&mut self, w: &AppWindow) {
             return;
         }
         println!("cb: reply to={addr}");
-        w.global::<Ui>().set_compose_return(Screen::Note);
+        self.view.ui.compose_return = Route::Note;
         self.pick_contact_core(w, &addr);
     }
 
@@ -264,7 +264,7 @@ pub(crate) fn on_reply_all_to_note(&mut self, w: &AppWindow) {
         let addrs: Vec<String> = w.global::<Note>().get_note_reply_set().iter().map(|c| c.address.to_string()).collect();
         let Some((first, rest)) = addrs.split_first() else { return };
         println!("cb: reply-all to={} n={}", addrs.join(","), addrs.len());
-        w.global::<Ui>().set_compose_return(Screen::Note);
+        self.view.ui.compose_return = Route::Note;
         // pick_contact_core resets the compose session (clearing any prior
         // to_addresses_extra) before we seed the rest as extra chips.
         self.pick_contact_core(w, first);

@@ -258,8 +258,8 @@ pub(crate) fn on_nb_rename_start(&mut self, w: &AppWindow, index: i32, _display:
             .and_then(|ix| ix.get(self.account, index.max(0) as u32))
             .map(|m| m.name.clone())
             .unwrap_or_default();
-        w.global::<Modals>().set_nb_rename_input(raw.into());
-        w.global::<Ui>().set_nb_rename_index(index);
+        self.view.modals.nb_rename_input = raw.into();
+        self.view.ui.nb_rename_index = index;
     }
 
 pub(crate) fn on_nb_archive(&mut self, w: &AppWindow, index: i32, archived: bool) {

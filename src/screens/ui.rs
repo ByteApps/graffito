@@ -100,7 +100,7 @@ pub(crate) fn apply_node_health_result(&mut self, w: &AppWindow, r: NodeHealthRe
         return;
     }
     w.global::<Settings>().set_node_health_text(r.text);
-    w.global::<Ui>().set_node_health_warn(r.warn);
+    s.view.ui.node_health_warn = r.warn;
 }
 
 /// The UI-thread half of the deferred auto-unlock — mirrors
@@ -160,7 +160,7 @@ pub(crate) fn on_copy_text(&mut self, w: &AppWindow, kind: SharedString, text: S
     }
 
 pub(crate) fn on_set_coins_segment(&mut self, w: &AppWindow, seg: SharedString) {
-        w.global::<Ui>().set_coins_segment(seg.clone());
+        self.view.ui.coins_segment = seg.clone().into();
         if seg.as_str() == "spending" && self.spending_capable && !self.spending_scanned {
             self.spending_refresh_async(w);
         }
@@ -239,25 +239,25 @@ pub(crate) fn on_consolidate_open(&mut self, w: &AppWindow) {
 pub(crate) fn on_start_rename(&mut self, w: &AppWindow, addr: SharedString, name: SharedString, synced: bool) {
         println!("cb: rename-start addr={addr}");
         w.global::<Ui>().set_status("".into());
-        w.global::<Ui>().set_rename_address(addr.clone());
-        w.global::<Modals>().set_rename_input(name);
-        w.global::<Modals>().set_rename_synced(synced);
-        w.global::<Modals>().set_rename_pq_input("".into());
-        w.global::<Modals>().set_rename_pq_error("".into());
-        w.global::<Ui>().set_rename_pq_display(self.contact_pq_display_for(addr.as_str()).into());
+        self.view.ui.rename_address = addr.clone().into();
+        self.view.modals.rename_input = name.into();
+        self.view.modals.rename_synced = synced;
+        self.view.modals.rename_pq_input = "".into();
+        self.view.modals.rename_pq_error = "".into();
+        self.view.ui.rename_pq_display = self.contact_pq_display_for(addr.as_str()).into();
     }
 
 pub(crate) fn on_cancel_rename(&mut self, w: &AppWindow) {
-        w.global::<Ui>().set_rename_address("".into());
-        w.global::<Modals>().set_rename_input("".into());
-        w.global::<Modals>().set_rename_synced(false);
-        w.global::<Modals>().set_rename_pq_input("".into());
-        w.global::<Ui>().set_rename_pq_display("".into());
-        w.global::<Modals>().set_rename_pq_error("".into());
+        self.view.ui.rename_address = "".into();
+        self.view.modals.rename_input = "".into();
+        self.view.modals.rename_synced = false;
+        self.view.modals.rename_pq_input = "".into();
+        self.view.ui.rename_pq_display = "".into();
+        self.view.modals.rename_pq_error = "".into();
     }
 
 pub(crate) fn on_contact_pq_set(&mut self, w: &AppWindow, input: SharedString) {
-        let addr = w.global::<Ui>().get_rename_address().to_string();
+        let addr = self.view.ui.rename_address.to_string();
         if addr.is_empty() {
             return;
         }
@@ -273,20 +273,20 @@ pub(crate) fn on_contact_pq_set(&mut self, w: &AppWindow, input: SharedString) {
             Ok(fp) => {
                 self.save_contacts();
                 println!("cb: contact-pq-key ok fp={fp}");
-                w.global::<Modals>().set_rename_pq_error("".into());
-                w.global::<Modals>().set_rename_pq_input("".into());
-                w.global::<Ui>().set_rename_pq_display(self.contact_pq_display_for(&addr).into());
+                self.view.modals.rename_pq_error = "".into();
+                self.view.modals.rename_pq_input = "".into();
+                self.view.ui.rename_pq_display = self.contact_pq_display_for(&addr).into();
                 self.refresh_contacts(w);
             }
             Err(e) => {
                 println!("cb: contact-pq-key err={e}");
-                w.global::<Modals>().set_rename_pq_error(e.to_string().into());
+                self.view.modals.rename_pq_error = e.to_string().into();
             }
         }
     }
 
 pub(crate) fn on_contact_pq_remove(&mut self, w: &AppWindow) {
-        let addr = w.global::<Ui>().get_rename_address().to_string();
+        let addr = self.view.ui.rename_address.to_string();
         if addr.is_empty() {
             return;
         }
@@ -299,13 +299,13 @@ pub(crate) fn on_contact_pq_remove(&mut self, w: &AppWindow) {
             contact.mlkem_ek = None;
             self.save_contacts();
             println!("cb: contact-pq-key removed");
-            w.global::<Ui>().set_rename_pq_display("".into());
+            self.view.ui.rename_pq_display = "".into();
             self.refresh_contacts(w);
         }
     }
 
 pub(crate) fn on_cancel_remove(&mut self, w: &AppWindow) {
-        w.global::<Ui>().set_confirm_remove_address("".into());
+        self.view.ui.confirm_remove_address = "".into();
     }
 
 pub(crate) fn on_compose_changed(&mut self, w: &AppWindow) {
@@ -336,7 +336,7 @@ pub(crate) fn on_toggle_fund_external(&mut self, w: &AppWindow, on: bool) {
         self.refresh_compose(w);
         // Turning it on with no wallet active → go to the saved-wallets list.
         if on && self.funding.is_none() {
-            w.global::<Ui>().set_funding_return(Screen::Compose);
+            self.view.ui.funding_return = Route::Compose;
             self.refresh_funding_list(w);
             w.global::<Ui>().set_screen(Screen::FundingWallets);
         }
@@ -359,7 +359,7 @@ pub(crate) fn on_open_funding(&mut self, w: &AppWindow) {
     }
 
 pub(crate) fn on_fund_rename_cancel(&mut self, w: &AppWindow) {
-        w.global::<Ui>().set_fund_rename_id("".into());
+        self.view.ui.fund_rename_id = "".into();
     }
 
 pub(crate) fn on_funding_import_ur(&mut self, w: &AppWindow, text: SharedString) {
@@ -499,7 +499,7 @@ pub(crate) fn on_reveal_hide(&mut self, w: &AppWindow) {
     }
 
 pub(crate) fn on_pq_replace_confirm(&mut self, w: &AppWindow) {
-        w.global::<Ui>().set_pq_show_replace_confirm(false);
+        self.view.ui.pq_show_replace_confirm = false;
         match self.pq_pending_replace.take() {
             Some(PqReplaceKind::Generate) => self.do_pq_generate(w),
             Some(PqReplaceKind::Import) => self.do_pq_import(w),
@@ -508,7 +508,7 @@ pub(crate) fn on_pq_replace_confirm(&mut self, w: &AppWindow) {
     }
 
 pub(crate) fn on_pq_imported_hide_private(&mut self, w: &AppWindow) {
-        w.global::<Modals>().set_pq_imported_private_value("".into());
+        self.view.modals.pq_imported_private_value = "".into();
         w.global::<Modals>().set_pq_imported_private_qr(slint::Image::default());
     }
 
@@ -537,7 +537,7 @@ pub(crate) fn on_open_notebooks(&mut self, w: &AppWindow) {
     }
 
 pub(crate) fn on_nb_rename_cancel(&mut self, w: &AppWindow) {
-        w.global::<Ui>().set_nb_rename_index(-1);
-        w.global::<Modals>().set_nb_rename_input("".into());
+        self.view.ui.nb_rename_index = -1;
+        self.view.modals.nb_rename_input = "".into();
     }
 }

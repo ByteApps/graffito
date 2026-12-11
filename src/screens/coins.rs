@@ -134,8 +134,8 @@ pub(crate) fn open_notebook_consolidate(&mut self, w: &AppWindow) {
     }
     let Some(addr) = st.ident.as_ref().map(|i| i.address.clone()) else { return };
     println!("cb: consolidate-open coins={spendable}");
-    w.global::<Ui>().set_sweep_kind("consolidate".into());
-    w.global::<Ui>().set_sweep_dest(addr.clone().into());
+    st.view.ui.sweep_kind = "consolidate".into();
+    st.view.ui.sweep_dest = addr.clone().into();
     w.global::<Sweep>().set_sweep_dest_note("".into());
     let nb_name = st
         .ident
@@ -169,7 +169,7 @@ pub(crate) fn open_notebook_consolidate(&mut self, w: &AppWindow) {
 /// count below (they don't belong to any one notebook). The wallet Sweep
 /// consumes them (unit 6) — this list is display-only for that; compose /
 /// pay-from and watch-only still don't consume them (later units).
-pub(crate) fn update_wallet_coins(&self, w: &AppWindow) {
+pub(crate) fn update_wallet_coins(&mut self, w: &AppWindow) {
     let st = self;
     let mut coins: Vec<CoinItem> = Vec::new();
     let mut spendable: u64 = 0;
@@ -220,7 +220,7 @@ pub(crate) fn update_wallet_coins(&self, w: &AppWindow) {
     } else {
         None
     };
-    w.global::<Ui>().set_coins_summary(app_core::mixed::coins_summary_line(n, spendable, notebooks, None).into());
+    st.view.ui.coins_summary = app_core::mixed::coins_summary_line(n, spendable, notebooks, None).into();
     w.global::<Settings>().set_coins_summary_settings(
         app_core::mixed::coins_summary_line(n, spendable, notebooks, spending_state).into(),
     );

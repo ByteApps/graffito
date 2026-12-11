@@ -11,7 +11,7 @@ impl State {
 /// the seed entropy, but the user is staring at it, and being able to compare
 /// it to `shasum -a 256` is the entire reason this mode exists. It is never
 /// written to a log.
-pub(crate) fn update_dice_ui(&self, w: &AppWindow) {
+pub(crate) fn update_dice_ui(&mut self, w: &AppWindow) {
     let s = self;
     use app_core::identity::{dice_face_counts, dice_entropy, dice_min_rolls};
     let rolls: &str = &s.dice_rolls;
@@ -19,9 +19,9 @@ pub(crate) fn update_dice_ui(&self, w: &AppWindow) {
     let need = dice_min_rolls(s.new_word_count).unwrap_or(99);
     let hex_all = dice_entropy(rolls).map(hex::encode).unwrap_or_default();
     let (a, b) = hex_all.split_at(hex_all.len().min(32));
-    w.global::<Ui>().set_dice_count(count as i32);
+    s.view.ui.dice_count = count as i32;
     w.global::<Dice>().set_dice_needed(need as i32);
-    w.global::<Ui>().set_dice_hash(a.into());
+    s.view.ui.dice_hash = a.into();
     w.global::<Dice>().set_dice_hash2(b.into());
 
     // Distribution sanity, same spirit as the reference implementations: a

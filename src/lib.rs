@@ -46,6 +46,7 @@ pub(crate) use pending::*;
 pub(crate) use screens::*;
 pub(crate) use util::*;
 
+use graffito_shell::Route;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;

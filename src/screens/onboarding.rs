@@ -164,7 +164,7 @@ pub(crate) fn on_door_create(&mut self, w: &AppWindow, words: i32) {
         println!("cb: door=create words={words}");
         self.new_word_count = words as usize;
         self.dice_rolls = Zeroizing::new(String::new());
-        w.global::<Ui>().set_new_word_count(words);
+        self.view.ui.new_word_count = words;
         w.global::<BackupWords>().set_seed_from_dice(false);
         w.global::<Ui>().set_screen(Screen::EntropySource);
     }
