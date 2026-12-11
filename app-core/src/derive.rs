@@ -129,6 +129,14 @@ pub fn identity_from_leaf(leaf_secret: &[u8; 32]) -> Result<Identity, Error> {
     Identity::from_leaf_secret(leaf_secret).map_err(Error::Notes)
 }
 
+/// BIP-39 seed (mnemonic + empty passphrase) → BIP-32 master key. The
+/// same master [`leaf_from_mnemonic_chain`] walks down from, exposed for
+/// the v2 ML-KEM receive keys (`identity::MlKemV2Root`).
+pub fn master_from_mnemonic(mnemonic: &bip39::Mnemonic, network: Network) -> Result<Xpriv, Error> {
+    let seed = Zeroizing::new(mnemonic.to_seed(""));
+    Xpriv::new_master(btc_network(network), seed.as_ref()).map_err(|e| Error::Xprv(e.to_string()))
+}
+
 /// BIP-39 seed bytes (mnemonic + empty passphrase) → leaf secret on
 /// `chain`/`index`. `chain` 0 = receive, 1 = change.
 pub fn leaf_from_mnemonic_chain(
@@ -138,9 +146,7 @@ pub fn leaf_from_mnemonic_chain(
     chain: u32,
     index: u32,
 ) -> Result<[u8; 32], Error> {
-    let seed = Zeroizing::new(mnemonic.to_seed(""));
-    let master = Xpriv::new_master(btc_network(network), seed.as_ref())
-        .map_err(|e| Error::Xprv(e.to_string()))?;
+    let master = master_from_mnemonic(mnemonic, network)?;
     leaf_from_master_chain(&master, network, account, chain, index)
 }
 

@@ -13,7 +13,7 @@ use std::str::FromStr;
 use zeroize::Zeroizing;
 
 use crate::derive::{
-    btc_network, identity_from_leaf, leaf_from_account, leaf_from_account_chain, leaf_from_master,
+    btc_network, coin_type, identity_from_leaf, master_from_mnemonic, leaf_from_account, leaf_from_account_chain, leaf_from_master,
     leaf_from_master_chain, leaf_from_mnemonic, leaf_from_mnemonic_chain,
 };
 use crate::funding::{FundingKind, FundingSource};
@@ -110,8 +110,53 @@ pub fn index_fp8(material: &KeyMaterial, network: Network) -> Result<String, Err
 // a hygiene-only pass.
 #[allow(clippy::large_enum_variant)]
 pub enum IdentityKeys {
-    Full { leaf_secret: Zeroizing<[u8; 32]>, identity: Identity },
+    Full {
+        leaf_secret: Zeroizing<[u8; 32]>,
+        identity: Identity,
+        /// Root of the notebook's v2 ML-KEM receive keys — `None` when the
+        /// material has no BIP-32 master (account xprv, WIF, hex) and for
+        /// change-chain identities, which never receive notes.
+        mlkem_v2: Option<MlKemV2Root>,
+    },
     Watch { output_x: [u8; 32], source: FundingSource },
+}
+
+/// What a notebook needs to derive its v2 ML-KEM receive keys
+/// (`notes_core::pq::mlkem_keypair_v2`, docs/plans/security-2026-12/
+/// mlkem-derivation-v2.md): the BIP-32 master secret and chain code plus
+/// the notebook's BIP-86 coordinates. Unlike the v1 keys, nothing here can
+/// be recovered from a public key that appears on chain. No `Debug` or
+/// `Clone`, so the master secret can't leak into a log or linger in a copy.
+pub struct MlKemV2Root {
+    master_secret: Zeroizing<[u8; 32]>,
+    master_chain_code: Zeroizing<[u8; 32]>,
+    coin_type: u32,
+    account: u32,
+    index: u32,
+}
+
+impl MlKemV2Root {
+    fn from_master(master: &Xpriv, network: Network, account: u32, index: u32) -> Self {
+        MlKemV2Root {
+            master_secret: Zeroizing::new(master.private_key.secret_bytes()),
+            master_chain_code: Zeroizing::new(master.chain_code.to_bytes()),
+            coin_type: coin_type(network),
+            account,
+            index,
+        }
+    }
+
+    /// This notebook's v2 receive keypair at `alg`.
+    pub fn keypair(&self, alg: notes_core::pq::MlKemAlg) -> notes_core::pq::MlKemKeypair {
+        notes_core::pq::mlkem_keypair_v2(
+            &self.master_secret,
+            &self.master_chain_code,
+            self.coin_type,
+            self.account,
+            self.index,
+            alg,
+        )
+    }
 }
 
 /// A realized identity: keys (full or watch-only) + address.
@@ -152,6 +197,15 @@ impl AppIdentity {
     pub fn leaf_secret(&self) -> Option<&[u8; 32]> {
         match &self.keys {
             IdentityKeys::Full { leaf_secret, .. } => Some(leaf_secret),
+            IdentityKeys::Watch { .. } => None,
+        }
+    }
+
+    /// The v2 ML-KEM receive-key root — None for watch-only and for
+    /// material without a BIP-32 master (see [`MlKemV2Root`]).
+    pub fn mlkem_v2_root(&self) -> Option<&MlKemV2Root> {
+        match &self.keys {
+            IdentityKeys::Full { mlkem_v2, .. } => mlkem_v2.as_ref(),
             IdentityKeys::Watch { .. } => None,
         }
     }
@@ -436,10 +490,18 @@ pub fn realize(
     account: u32,
     index: u32,
 ) -> Result<AppIdentity, Error> {
+    let mut mlkem_v2 = None;
     let leaf: Zeroizing<[u8; 32]> = Zeroizing::new(match material {
-        KeyMaterial::Mnemonic(m) => leaf_from_mnemonic(m, network, account, index)?,
+        KeyMaterial::Mnemonic(m) => {
+            let master = master_from_mnemonic(m, network)?;
+            mlkem_v2 = Some(MlKemV2Root::from_master(&master, network, account, index));
+            leaf_from_mnemonic(m, network, account, index)?
+        }
         KeyMaterial::Xprv(x) => match x.depth {
-            0 => leaf_from_master(x, network, account, index)?,
+            0 => {
+                mlkem_v2 = Some(MlKemV2Root::from_master(x, network, account, index));
+                leaf_from_master(x, network, account, index)?
+            }
             3 => leaf_from_account(x, index)?,
             d => return Err(Error::XprvDepth(d)),
         },
@@ -472,7 +534,7 @@ pub fn realize(
         kind: material.kind(),
         account,
         index,
-        keys: IdentityKeys::Full { leaf_secret: leaf, identity },
+        keys: IdentityKeys::Full { leaf_secret: leaf, identity, mlkem_v2 },
         address,
     })
 }
@@ -514,7 +576,7 @@ pub fn realize_change(
         kind: material.kind(),
         account,
         index,
-        keys: IdentityKeys::Full { leaf_secret: leaf, identity },
+        keys: IdentityKeys::Full { leaf_secret: leaf, identity, mlkem_v2: None },
         address,
     })
 }

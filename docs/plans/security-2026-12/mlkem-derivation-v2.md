@@ -1,7 +1,7 @@
 # ML-KEM receive keys v2: derive from the seed, not the secp256k1 leaf
 
-Status: PROPOSED. Needs the maintainer's decision before any code, because
-it changes a FROZEN-once-shipped derivation in notes-core.
+Status: ACCEPTED (maintainer said "build it", 2026-12-11). Implemented on
+this branch; see "As built" at the end.
 
 ## Intent
 Today each notebook's ML-KEM receive key is
@@ -49,3 +49,33 @@ nothing in exactly the case it exists for:
 - v2 key differs from v1 and does not change when only the leaf changes.
 - A note sealed to a v1 key still opens after upgrade; a note sealed to
   v2 opens; a wrong key fails.
+
+## As built (2026-12-11)
+- **Root: the BIP-32 master, not the raw BIP-39 seed bytes.**
+  `ikm = master_secret(32) || master_chain_code(32)`, salt
+  `graffito/mlkem/v2`, info `seed/v2 || coin_type(4 BE) || account(4 BE)
+  || index(4 BE) || alg_id(1)` (notes-core `mlkem_seed_v2` /
+  `mlkem_keypair_v2`). Using the master means a mnemonic and the master
+  xprv of the same wallet give the same key, and master-xprv imports get
+  v2 too. The master's public key never goes on chain and sits above the
+  hardened BIP-86 levels, so neither an on-chain key nor a shared account
+  xpub reaches it. Residual: a shared *master* xpub would expose it;
+  graffito never exports one.
+- **App side:** `identity::MlKemV2Root` is built in `realize` for mnemonic
+  and depth-0 xprv material. `pqkeys::receive_keypair` (advertise, show,
+  export) returns v2 when there is a root, else v1.
+  `pqkeys::receive_secrets` returns v2 then v1, and the app's
+  `mlkem_secrets_for` now uses it, so v1 notes keep opening.
+- **No master (account xprv, WIF, hex):** keeps v1, unchanged. A warning
+  in the UI is a follow-up.
+- **Not done here, follow-ups:** telling the user to send contacts the new
+  key; the CLI example still uses v1; a note with both ML-KEM and a
+  password re-runs Argon2id once per secret tried, so v1 notes of that kind
+  now take up to three extra Argon2id runs (fix: derive the password key
+  once in notes-core and try each secret against it); Passport Prime.
+- **Tests:** notes-core `v2_*` and `pinned_v2_derivation_vectors_per_level`
+  (independent HKDF cross-check, every coordinate matters, v1 != v2, v2
+  opens its own note and v1 does not); app-core `receive_v2_tests`
+  (mnemonic and master xprv agree, no-master material keeps v1, secret
+  order, a v1-sealed and a v2-sealed note both open, watch-only gets
+  nothing). The v1 vectors are untouched and still pass.
