@@ -7,21 +7,21 @@ struct ContentView: View {
     var body: some View {
         VStack(spacing: 16) {
             Text(model.version).font(.caption)
-                .accessibilityIdentifier("versionLabel")
+                .driverID("versionLabel", value: model.version)
             Text("\(model.demo.counter)").font(.largeTitle)
-                .accessibilityIdentifier("counterLabel")
+                .driverID("counterLabel", value: "\(model.demo.counter)")
             Button("Increment") { model.increment() }
-                .accessibilityIdentifier("incrementButton")
+                .driverID("incrementButton")
             TextField("Paste a key or phrase", text: $text)
                 .textFieldStyle(.roundedBorder)
                 .autocorrectionDisabled()
                 #if os(iOS)
                 .textInputAutocapitalization(.never)
                 #endif
-                .accessibilityIdentifier("importField")
+                .driverID("importField")
                 .onChange(of: text) { _, new in model.setText(new) }
             Text(model.demo.detectedFormat)
-                .accessibilityIdentifier("formatLabel")
+                .driverID("formatLabel", value: model.demo.detectedFormat)
         }
         .padding()
     }

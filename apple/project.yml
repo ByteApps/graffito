@@ -33,6 +33,9 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         ENABLE_APP_SANDBOX: YES
+        # Debug macOS builds host the test driver socket, which a sandboxed app
+        # cannot create outside its container. Release stays sandboxed.
+        "ENABLE_APP_SANDBOX[sdk=macosx*][config=Debug]": NO
         # No team anywhere. Simulator builds are unsigned; macOS signs
         # ad hoc ("Sign to Run Locally").
         CODE_SIGN_STYLE: Manual
