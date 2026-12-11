@@ -635,7 +635,7 @@ pub(crate) fn load_backend_settings(&mut self, w: &AppWindow) {
     let net = st.network;
     let (n_opts, n_idx, n_custom, n_core_addr) =
         fill_node(node_presets(net), st.node_urls.get(net.as_str()).map(String::as_str));
-    w.global::<Ui>().set_node_options(VecModel::from_slice(&n_opts));
+    st.view.ui.node_options = n_opts.iter().map(|o| o.to_string()).collect();
     st.view.ui.node_index = n_idx;
     w.global::<Settings>().set_node_custom_text(n_custom);
     st.view.ui.node_address_text = n_core_addr.into();

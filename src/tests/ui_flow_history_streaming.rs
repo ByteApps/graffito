@@ -77,7 +77,10 @@ fn run_one_pending_job(app: &AppWindow, st: &mut State) -> bool {
     };
     match job {
         Some(j) => {
+            // Exactly what `apply_pending` does around each job.
+            st.sync_in(app);
             j(app, st);
+            st.sync_out(app);
             true
         }
         None => false,

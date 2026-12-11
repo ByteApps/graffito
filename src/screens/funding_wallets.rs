@@ -13,7 +13,7 @@ pub(crate) fn load_funding_wallets(dir: &std::path::Path) -> Vec<FundingWallet> 
 
 impl State {
 /// Populate the saved-wallet manager list (screen 15).
-pub(crate) fn refresh_funding_list(&self, w: &AppWindow) {
+pub(crate) fn refresh_funding_list(&mut self, w: &AppWindow) {
     let st = self;
     let active = st.active_funding_id.clone();
     // Independent-expand rework (2026-07-18): each row carries its OWN
@@ -22,7 +22,7 @@ pub(crate) fn refresh_funding_list(&self, w: &AppWindow) {
     // `spend-coins`) and whether IT is the one open in the external-wallet
     // accordion slot (`payfrom_expanded_source`; Notebook/Spending have
     // their own independent booleans and never touch this).
-    let rows: Vec<FundingWalletRow> = st
+    let rows: Vec<graffito_shell::FundingWalletRow> = st
         .funding_wallets
         .iter()
         .map(|fw| {
@@ -39,19 +39,30 @@ pub(crate) fn refresh_funding_list(&self, w: &AppWindow) {
                 .unwrap_or_default();
             let source_key = format!("wallet:{}", fw.id);
             let (coins, coin_title) = st.payfrom_panel_coins(&source_key);
-            FundingWalletRow {
+            graffito_shell::FundingWalletRow {
                 id: fw.id.clone().into(),
                 label: fw.label.clone().into(),
                 meta: meta.into(),
                 active: active.as_deref() == Some(fw.id.as_str()),
                 change_addr: change_addr.into(),
-                coins: VecModel::from_slice(&coins),
+                coins: coins
+                    .iter()
+                    .map(|c| graffito_shell::SpendCoin {
+                        outpoint: c.outpoint.to_string(),
+                        value: c.value.to_string(),
+                        confirmed: c.confirmed,
+                        selected: c.selected,
+                        txid_short: c.txid_short.to_string(),
+                        explorer: c.explorer.to_string(),
+                        tag: c.tag.to_string(),
+                    })
+                    .collect(),
                 coin_title: coin_title.into(),
                 expanded: st.payfrom_expanded_source == source_key,
             }
         })
         .collect();
-    w.global::<Ui>().set_funding_wallets(VecModel::from_slice(&rows));
+    st.view.ui.funding_wallets = rows;
 }
 
 /// Make a saved wallet the active funding source: scan it, cache its balance,

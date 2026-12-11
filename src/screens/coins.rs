@@ -169,7 +169,7 @@ pub(crate) fn open_notebook_consolidate(&mut self, w: &AppWindow) {
 /// pay-from and watch-only still don't consume them (later units).
 pub(crate) fn update_wallet_coins(&mut self, w: &AppWindow) {
     let st = self;
-    let mut coins: Vec<CoinItem> = Vec::new();
+    let mut coins: Vec<graffito_shell::CoinItem> = Vec::new();
     let mut spendable: u64 = 0;
     let mut notebooks = 0usize;
     if let Some(ix) = &st.notebooks {
@@ -178,7 +178,7 @@ pub(crate) fn update_wallet_coins(&mut self, w: &AppWindow) {
             let name = st.notebook_display_name(m.index);
             let mut any = false;
             for u in store.utxos.iter().filter(|u| !u.pending_spend) {
-                coins.push(CoinItem {
+                coins.push(graffito_shell::CoinItem {
                     outpoint: format!("{}:{}", u.txid, u.vout).into(),
                     value: u.value.to_string().into(),
                     status: if u.height.is_some() { "confirmed" } else { "unconfirmed" }.into(),
@@ -193,7 +193,7 @@ pub(crate) fn update_wallet_coins(&mut self, w: &AppWindow) {
         }
     }
     for c in &st.change_coins {
-        coins.push(CoinItem {
+        coins.push(graffito_shell::CoinItem {
             outpoint: format!("{}:{}", c.txid, c.vout).into(),
             value: c.value.to_string().into(),
             status: if c.confirmed { "confirmed" } else { "unconfirmed" }.into(),
@@ -202,7 +202,7 @@ pub(crate) fn update_wallet_coins(&mut self, w: &AppWindow) {
         spendable += c.value;
     }
     let n = coins.len();
-    w.global::<Ui>().set_coins(VecModel::from_slice(&coins));
+    st.view.ui.coins = coins;
     // The aggregate (both pools) belongs ONLY on the Settings Coins card,
     // which has no segments of its own. The Coins SCREEN's notebook segment
     // and the notebook-consolidate confirm keep the notebook-only line —

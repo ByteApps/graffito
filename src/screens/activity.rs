@@ -166,12 +166,12 @@ pub(crate) fn watch_bump_confirm(&mut self, w: &AppWindow, new_rate: f64) {
 
 /// Build the unified activity list (note txs + sweep/consolidate),
 /// actionable (pending) first, then newest.
-pub(crate) fn update_activity(&self, w: &AppWindow) {
+pub(crate) fn update_activity(&mut self, w: &AppWindow) {
     let st = self;
     let net = st.network;
     let exb = st.explorer_base();
     let ex = exb.as_deref();
-    let mut items: Vec<(u64, bool, ActivityItem)> = Vec::new(); // (created, confirmed, item)
+    let mut items: Vec<(u64, bool, graffito_shell::ActivityItem)> = Vec::new(); // (created, confirmed, item)
 
     // Wallet-wide: every ACTIVE notebook's notes + txs, tagged. Only the
     // active notebook's rows are actionable (bump/rebroadcast sign with
@@ -218,7 +218,7 @@ pub(crate) fn update_activity(&self, w: &AppWindow) {
         items.push((
             n.created_at.or(n.blocktime).unwrap_or(0),
             n.status == NoteStatus::Confirmed,
-            ActivityItem {
+            graffito_shell::ActivityItem {
                 ref_id: n.note_id.clone().into(),
                 is_note: true,
                 kind: kind.into(),
@@ -254,7 +254,7 @@ pub(crate) fn update_activity(&self, w: &AppWindow) {
         items.push((
             t.created_at.unwrap_or(0),
             t.status == NoteStatus::Confirmed,
-            ActivityItem {
+            graffito_shell::ActivityItem {
                 ref_id: txid.clone().into(),
                 is_note: false,
                 kind: if t.kind == "consolidate" { "Consolidate" } else { "Sweep" }.into(),
@@ -276,7 +276,7 @@ pub(crate) fn update_activity(&self, w: &AppWindow) {
 
     // Actionable (unconfirmed) first, then newest created.
     items.sort_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)));
-    let list: Vec<ActivityItem> = items.into_iter().map(|(_, _, it)| it).collect();
+    let list: Vec<graffito_shell::ActivityItem> = items.into_iter().map(|(_, _, it)| it).collect();
     let pending = list.iter().filter(|i| i.pending).count();
     w.global::<Activity>().set_activity_summary(
         if list.is_empty() {
@@ -286,7 +286,7 @@ pub(crate) fn update_activity(&self, w: &AppWindow) {
         }
         .into(),
     );
-    w.global::<Ui>().set_activity(VecModel::from_slice(&list));
+    st.view.ui.activity = list;
 }
 }
 

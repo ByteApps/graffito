@@ -1897,7 +1897,6 @@ pub(crate) fn sync_and_finalize_payfrom(&mut self, w: &AppWindow) {
 pub(crate) fn refresh_compose_pills(&self, w: &AppWindow) {
     let st = self;
     let c = w.global::<Compose>();
-    let ui = w.global::<Ui>();
 
     c.set_pill_visibility(if c.get_compose_private() { "Private".into() } else { "Public".into() });
 
@@ -1935,7 +1934,6 @@ pub(crate) fn refresh_compose_pills(&self, w: &AppWindow) {
     c.set_pill_quantum(q_label.into());
     c.set_pill_quantum_muted(q_muted);
     c.set_pill_quantum_tappable(q_tappable);
-    let _ = ui; // reserved for future pill states that read Ui directly
 
     // ---- gear-card row values (Format C exactly, 2026-09-07 follow-up,
     // refined the same day: the values speak for themselves — "Private"/
@@ -2215,7 +2213,7 @@ fn refresh_compose_inner(&mut self, w: &AppWindow) {
     let exb = st.explorer_base();
     let sel: std::collections::HashSet<(String, u32)> = st.selected_coins.iter().cloned().collect();
 
-    let mut coins: Vec<SpendCoin> = Vec::new();
+    let mut coins: Vec<graffito_shell::SpendCoin> = Vec::new();
     let (mut sel_total, mut sel_count) = (0u64, 0usize);
     // Spendable coins, sorted by amount low → high.
     let mut spendable: Vec<&app_core::store::LedgerUtxo> =
@@ -2227,7 +2225,7 @@ fn refresh_compose_inner(&mut self, w: &AppWindow) {
             sel_total += u.value;
             sel_count += 1;
         }
-        coins.push(SpendCoin {
+        coins.push(graffito_shell::SpendCoin {
             outpoint: format!("{}:{}", u.txid, u.vout).into(),
             value: u.value.to_string().into(),
             confirmed: u.height.is_some(),
@@ -2237,7 +2235,7 @@ fn refresh_compose_inner(&mut self, w: &AppWindow) {
             tag: "".into(),
         });
     }
-    w.global::<Ui>().set_spend_coins(VecModel::from_slice(&coins));
+    st.view.ui.spend_coins = coins;
     let plural = if sel_count == 1 { "" } else { "s" };
     st.view.ui.spend_title = format!("Spending {sel_count} coin{plural} · {sel_total} sats").into();
 
@@ -2402,10 +2400,10 @@ pub(crate) fn funding_compose_ui(&mut self, w: &AppWindow, text: &str) {
     };
 
     let exb = st.explorer_base();
-    let coins: Vec<SpendCoin> = st
+    let coins: Vec<graffito_shell::SpendCoin> = st
         .funding_coins
         .iter()
-        .map(|c| SpendCoin {
+        .map(|c| graffito_shell::SpendCoin {
             outpoint: format!("{}:{}", c.txid, c.vout).into(),
             value: c.value.to_string().into(),
             confirmed: c.confirmed,
@@ -2422,7 +2420,7 @@ pub(crate) fn funding_compose_ui(&mut self, w: &AppWindow, text: &str) {
         .filter(|c| sel.contains(&(c.txid.clone(), c.vout)))
         .map(|c| c.value)
         .sum();
-    w.global::<Ui>().set_spend_coins(VecModel::from_slice(&coins));
+    st.view.ui.spend_coins = coins;
     st.view.ui.spend_title = format!("Funding {sel_count}/{n} coin{} · {} sats", if n == 1 { "" } else { "s" }, commas(sel_total)).into();
     set_cost_status(w, &mut st.view, if text.is_empty() { String::new() } else { "funded from the external wallet".to_string() });
     // `spend_enough`/`payfrom_required_line` are no longer set here — see
@@ -2468,10 +2466,10 @@ pub(crate) fn spending_compose_ui(&mut self, w: &AppWindow, text: &str) {
     }
     let sel: std::collections::HashSet<(String, u32)> = st.selected_coins.iter().cloned().collect();
     let exb = st.explorer_base();
-    let coins: Vec<SpendCoin> = st
+    let coins: Vec<graffito_shell::SpendCoin> = st
         .spending_coins
         .iter()
-        .map(|c| SpendCoin {
+        .map(|c| graffito_shell::SpendCoin {
             outpoint: format!("{}:{}", c.txid, c.vout).into(),
             value: c.value.to_string().into(),
             confirmed: c.confirmed,
@@ -2488,7 +2486,7 @@ pub(crate) fn spending_compose_ui(&mut self, w: &AppWindow, text: &str) {
         .filter(|c| sel.contains(&(c.txid.clone(), c.vout)))
         .map(|c| c.value)
         .sum();
-    w.global::<Ui>().set_spend_coins(VecModel::from_slice(&coins));
+    st.view.ui.spend_coins = coins;
     st.view.ui.spend_title = format!(
             "Spending wallet · {sel_count}/{n} coin{} · {} sats",
             if n == 1 { "" } else { "s" },

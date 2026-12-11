@@ -108,10 +108,11 @@ pub(crate) fn update_sweep_screen(&mut self, w: &AppWindow) {
         w.global::<Sweep>().set_sweep_cost_line("enter a fee rate".into());
         return;
     }
-    let dest_spk_len = w
-        .global::<Ui>()
-        .get_sweep_dest()
-        .to_string()
+    let dest_spk_len = st
+        .view
+        .ui
+        .sweep_dest
+        .clone()
         .parse_dest_len(net)
         .unwrap_or(34);
     if w.global::<Sweep>().get_sweep_fund_external() {

@@ -98,8 +98,7 @@ pub(crate) fn quiz_picks(idx: [u8; 3], count: usize) -> Vec<usize> {
 /// the one the user was looking at (Sal, iOS pass).
 pub(crate) fn set_backup_words(w: &AppWindow, v: &mut graffito_shell::Views, phrase: &str) {
     v.ui.backup_words = word_grid(phrase).into();
-    let words: Vec<slint::SharedString> = phrase.split(' ').filter(|s| !s.is_empty()).map(Into::into).collect();
-    w.global::<Ui>().set_backup_word_list(slint::ModelRc::new(slint::VecModel::from(words)));
+    v.ui.backup_word_list = phrase.split(' ').filter(|s| !s.is_empty()).map(String::from).collect();
 }
 
 pub(crate) fn word_grid(phrase: &str) -> String {

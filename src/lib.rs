@@ -356,12 +356,6 @@ struct State {
     /// switch) so a full repaint mid-scan never collapses an expanded
     /// list back down on its own. See `update_home_notes`.
     home_notes_shown: usize,
-    /// The `Rc<VecModel<NoteItem>>` bound to `Ui.notes`, kept across
-    /// repaints (never replaced) so `update_home_notes` can `extend()`
-    /// new rows onto it instead of resetting the whole model — that's
-    /// what keeps a `notes-load-more` from flashing/losing the
-    /// Flickable's scroll position.
-    home_notes_model: Rc<VecModel<NoteItem>>,
     /// Toolkit-free view state (`graffito-shell`): what Rust wants the
     /// `Ui`/`Modals`/`Info`/`Terms` globals to show. Mirrored into Slint by
     /// [`State::sync_out`] after every handler; the UI-writable (`in-out`)
@@ -1417,7 +1411,6 @@ impl State {
             ident: None,
             store: None,
             home_notes_shown: NOTES_WINDOW,
-            home_notes_model: Rc::new(VecModel::default()),
             view: Default::default(),
             pushed: Default::default(),
             fees: None,
@@ -3695,10 +3688,10 @@ fn preview_mock(w: &AppWindow) {
     );
 
     let coins = [
-        SpendCoin { outpoint: "aa:0".into(), value: "200,000".into(), confirmed: true, selected: true, txid_short: "aaaa…aaaa".into(), explorer: "".into(), tag: "".into() },
-        SpendCoin { outpoint: "bb:1".into(), value: "20,000".into(), confirmed: false, selected: false, txid_short: "bbbb…bbbb".into(), explorer: "".into(), tag: "".into() },
+        graffito_shell::SpendCoin { outpoint: "aa:0".into(), value: "200,000".into(), confirmed: true, selected: true, txid_short: "aaaa…aaaa".into(), explorer: "".into(), tag: "".into() },
+        graffito_shell::SpendCoin { outpoint: "bb:1".into(), value: "20,000".into(), confirmed: false, selected: false, txid_short: "bbbb…bbbb".into(), explorer: "".into(), tag: "".into() },
     ];
-    w.global::<Ui>().set_spend_coins(VecModel::from_slice(&coins));
+    v.ui.spend_coins = coins.to_vec();
     v.ui.spend_title = "Spending 1 coin · 200,000 sats".into();
     v.ui.spend_expanded = true;
 
@@ -3736,11 +3729,11 @@ fn preview_mock(w: &AppWindow) {
     w.global::<Confirm>().set_confirm_outputs(VecModel::from_slice(&outs));
 
     let wallets = [
-        FundingWalletRow { id: "aa".into(), label: "Signer · bc1p5cyxnux…".into(), meta: "taproot · 220,000 sats · 2 coins".into(), active: true, change_addr: "bc1p3qkhfe…uhk7".into(), coins: VecModel::from_slice(&[] as &[SpendCoin]), coin_title: "".into(), expanded: false },
-        FundingWalletRow { id: "bb".into(), label: "Sparrow hot wallet".into(), meta: "segwit · 45,000 sats · 1 coin".into(), active: false, change_addr: "bc1qm34ls…dqfw".into(), coins: VecModel::from_slice(&[] as &[SpendCoin]), coin_title: "".into(), expanded: false },
-        FundingWalletRow { id: "cc".into(), label: "segwit · tb1qr8k2p9…".into(), meta: "segwit · tap to scan for funds".into(), active: false, change_addr: "".into(), coins: VecModel::from_slice(&[] as &[SpendCoin]), coin_title: "".into(), expanded: false },
+        graffito_shell::FundingWalletRow { id: "aa".into(), label: "Signer · bc1p5cyxnux…".into(), meta: "taproot · 220,000 sats · 2 coins".into(), active: true, change_addr: "bc1p3qkhfe…uhk7".into(), coins: Vec::new(), coin_title: "".into(), expanded: false },
+        graffito_shell::FundingWalletRow { id: "bb".into(), label: "Sparrow hot wallet".into(), meta: "segwit · 45,000 sats · 1 coin".into(), active: false, change_addr: "bc1qm34ls…dqfw".into(), coins: Vec::new(), coin_title: "".into(), expanded: false },
+        graffito_shell::FundingWalletRow { id: "cc".into(), label: "segwit · tb1qr8k2p9…".into(), meta: "segwit · tap to scan for funds".into(), active: false, change_addr: "".into(), coins: Vec::new(), coin_title: "".into(), expanded: false },
     ];
-    w.global::<Ui>().set_funding_wallets(VecModel::from_slice(&wallets));
+    v.ui.funding_wallets = wallets.to_vec();
     shell_sync::push(w, &before, &v);
     // Fixture content for the screens this function historically left empty.
     preview::fill_fixture(w);

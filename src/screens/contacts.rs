@@ -85,7 +85,7 @@ impl State {
 /// address prefix and an address-parse filter can't tell them apart (only
 /// the explicit `Contact::network` tag can) — while the underlying synced
 /// list still carries every network's contacts together.
-pub(crate) fn refresh_contacts(&self, w: &AppWindow) {
+pub(crate) fn refresh_contacts(&mut self, w: &AppWindow) {
     let st = self;
     let net = st.network.as_str();
     // Global (not per-contact): one `synchronize()` call covers the whole
@@ -95,11 +95,11 @@ pub(crate) fn refresh_contacts(&self, w: &AppWindow) {
         SyncStatus::Ok => 2,
         SyncStatus::Failed => 3,
     };
-    let contacts: Vec<ContactItem> = st
+    let contacts: Vec<graffito_shell::ContactItem> = st
         .contacts
         .iter()
         .filter(|c| c.network == net || c.network.is_empty())
-        .map(|c| ContactItem {
+        .map(|c| graffito_shell::ContactItem {
             address: c.address.clone().into(),
             name: c.name.clone().into(),
             synced: c.synced,
@@ -107,7 +107,7 @@ pub(crate) fn refresh_contacts(&self, w: &AppWindow) {
             pq: c.mlkem_ek.is_some(),
         })
         .collect();
-    w.global::<Ui>().set_contacts(VecModel::from_slice(&contacts));
+    st.view.ui.contacts = contacts;
 }
 
 /// The rename dialog's "Quantum key" display line for the contact at

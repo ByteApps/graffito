@@ -95,7 +95,7 @@ pub(crate) fn ensure_notebook(&mut self, index: u32) {
 /// Build the notebook-list rows (screen 17) from the index plus each
 /// notebook's store on disk. Snippet and unread respect that notebook's
 /// sender filter, so the row preview matches what opening it reveals.
-pub(crate) fn update_notebook_list(&self, w: &AppWindow) {
+pub(crate) fn update_notebook_list(&mut self, w: &AppWindow) {
     let st = self;
     let Some(ix) = &st.notebooks else { return };
     w.global::<Notebooks>().set_can_create_notebook(
@@ -104,8 +104,8 @@ pub(crate) fn update_notebook_list(&self, w: &AppWindow) {
             .map(|m| is_multi_notebook(m, st.network))
             .unwrap_or(false),
     );
-    let mut active_rows: Vec<NotebookItem> = Vec::new();
-    let mut archived_rows: Vec<NotebookItem> = Vec::new();
+    let mut active_rows: Vec<graffito_shell::NotebookItem> = Vec::new();
+    let mut archived_rows: Vec<graffito_shell::NotebookItem> = Vec::new();
     for meta in ix.books(st.account) {
         let Some((_, address, _)) = st.nb_addrs.iter().find(|(a, ..)| *a == meta.index) else {
             continue;
@@ -136,7 +136,7 @@ pub(crate) fn update_notebook_list(&self, w: &AppWindow) {
             }
             None => ("No notes yet".into(), format!("{} · not scanned yet", addr_short(address)), 0),
         };
-        let row = NotebookItem {
+        let row = graffito_shell::NotebookItem {
             index: meta.index as i32,
             name: st.notebook_display_name(meta.index).into(),
             snippet: snippet.into(),
@@ -155,8 +155,21 @@ pub(crate) fn update_notebook_list(&self, w: &AppWindow) {
         }
     }
     println!("cb: notebooks list n={} archived={}", active_rows.len(), archived_rows.len());
-    w.global::<Ui>().set_notebooks(VecModel::from_slice(&active_rows));
-    w.global::<Notebooks>().set_archived_notebooks(VecModel::from_slice(&archived_rows));
+    st.view.ui.notebooks = active_rows;
+    // `Notebooks.archived-notebooks` is not part of the shell views: build the
+    // Slint rows for it from the shell rows.
+    let archived_slint: Vec<NotebookItem> = archived_rows
+        .iter()
+        .map(|r| NotebookItem {
+            index: r.index,
+            name: r.name.as_str().into(),
+            snippet: r.snippet.as_str().into(),
+            meta: r.meta.as_str().into(),
+            unread: r.unread.as_str().into(),
+            active: r.active,
+        })
+        .collect();
+    w.global::<Notebooks>().set_archived_notebooks(VecModel::from_slice(&archived_slint));
     w.global::<Notebooks>().set_archived_toggle_label(
         if archived_rows.is_empty() {
             String::new()
