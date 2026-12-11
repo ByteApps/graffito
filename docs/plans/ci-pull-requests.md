@@ -25,6 +25,12 @@ changes to its screens and platform code were not compiled before review.
   run.
 - Release-profile builds; can be added if review wants them.
 
+## Merge queue (Dec 11)
+Salvador asked for a merge queue on main. The workflow also runs on the
+`merge_group` event, so a queued pull request is built and tested on top of
+the latest main with the same four jobs. A ruleset on main requires those
+four checks and sends merges through the queue.
+
 ## Risks
 - The iOS job takes about 12 minutes on a hosted Mac runner. That is free
   for a public repo; if the repo goes private it uses the plan's Mac
