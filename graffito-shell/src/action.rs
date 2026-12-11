@@ -89,6 +89,8 @@ pub enum UiAction {
     OpenNotebooks,
     /// Dismiss the notebook rename dialog.
     NbRenameCancel,
+    /// Slint callback `nav-back` (returns bool, so registered by hand).
+    NavBack,
     /// Rust: `cb: sys-back` log line
     BackLogged(bool, Route),
     /// A secret is (true) or is no longer (false) on screen; block or allow screenshots.

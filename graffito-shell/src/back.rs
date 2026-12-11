@@ -1,0 +1,410 @@
+//! System / header back: the decision `nav-back()` used to make in
+//! `ui/app.slint`, as a pure function of the `Ui` view. Branch order is the
+//! Slint order exactly (overlays first, topmost first, then one branch per
+//! screen). The app crate executes the returned [`BackStep`].
+
+use crate::action::UiAction;
+use crate::route::Route;
+use crate::view::UiView;
+
+/// One assignment to a `Ui` property.
+#[derive(Clone, Debug, PartialEq)]
+pub enum UiPatch {
+    ShowDiceClearConfirm(bool),
+    QrZoomOpen(bool),
+    ShowBumpDialog(bool),
+    ShowOversizeModal(bool),
+    ShowResetConfirm(bool),
+    Screen(Route),
+    PickMode(String),
+    PickingExtra(bool),
+    ContactInput(String),
+    Status(String),
+    PqShowBackupConfirm(bool),
+    PqShowReplaceConfirm(bool),
+    PqShowExportPrivateConfirm(bool),
+}
+
+impl UiPatch {
+    /// Apply the assignment to a view.
+    pub fn apply(&self, ui: &mut UiView) {
+        match self {
+            UiPatch::ShowDiceClearConfirm(b) => ui.show_dice_clear_confirm = *b,
+            UiPatch::QrZoomOpen(b) => ui.qr_zoom_open = *b,
+            UiPatch::ShowBumpDialog(b) => ui.show_bump_dialog = *b,
+            UiPatch::ShowOversizeModal(b) => ui.show_oversize_modal = *b,
+            UiPatch::ShowResetConfirm(b) => ui.show_reset_confirm = *b,
+            UiPatch::Screen(r) => ui.screen = *r,
+            UiPatch::PickMode(s) => ui.pick_mode = s.clone(),
+            UiPatch::PickingExtra(b) => ui.picking_extra = *b,
+            UiPatch::ContactInput(s) => ui.contact_input = s.clone(),
+            UiPatch::Status(s) => ui.status = s.clone(),
+            UiPatch::PqShowBackupConfirm(b) => ui.pq_show_backup_confirm = *b,
+            UiPatch::PqShowReplaceConfirm(b) => ui.pq_show_replace_confirm = *b,
+            UiPatch::PqShowExportPrivateConfirm(b) => ui.pq_show_export_private_confirm = *b,
+        }
+    }
+}
+
+/// One element of an ordered [`BackStep::Seq`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum BackOp {
+    Set(UiPatch),
+    Invoke(UiAction),
+}
+
+/// What back does for a given state. `Reject` returns false to the caller
+/// (the platform then handles back itself); every other variant returns true.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BackStep {
+    /// Back is not handled (first-run terms gate, onboarding, notebook list).
+    Reject,
+    /// Assign these properties, in order.
+    Set(Vec<UiPatch>),
+    /// Invoke one `Ui` callback.
+    Invoke(UiAction),
+    /// Assignments and callbacks whose relative order matters.
+    Seq(Vec<BackOp>),
+    /// Settings/Activity opened from Compose's "Edit compose defaults…":
+    /// set `screen = Compose`, THEN fire `Compose.compose-defaults-return()`.
+    ComposeDefaultsReturn,
+}
+
+fn go(r: Route) -> BackStep {
+    BackStep::Set(vec![UiPatch::Screen(r)])
+}
+
+/// Port of `AppWindow.nav-back()`.
+pub fn back_step(ui: &UiView) -> BackStep {
+    use BackStep::*;
+    use UiPatch as P;
+    // Overlays first, topmost before the rest.
+    if ui.show_dice_clear_confirm {
+        return Set(vec![P::ShowDiceClearConfirm(false)]);
+    }
+    if ui.qr_zoom_open {
+        return Set(vec![P::QrZoomOpen(false)]);
+    }
+    if ui.show_bump_dialog {
+        return Set(vec![P::ShowBumpDialog(false)]);
+    }
+    if ui.show_oversize_modal {
+        return Set(vec![P::ShowOversizeModal(false)]);
+    }
+    if ui.show_reset_confirm {
+        return Set(vec![P::ShowResetConfirm(false)]);
+    }
+    if !ui.confirm_remove_address.is_empty() {
+        return Invoke(UiAction::CancelRemove);
+    }
+    if !ui.rename_address.is_empty() {
+        return Invoke(UiAction::CancelRename);
+    }
+    if !ui.fund_rename_id.is_empty() {
+        return Invoke(UiAction::FundRenameCancel);
+    }
+    if ui.nb_rename_index >= 0 {
+        return Invoke(UiAction::NbRenameCancel);
+    }
+    if ui.scanning {
+        return Invoke(UiAction::CancelScan);
+    }
+    // Screens.
+    let s = ui.screen;
+    if s == Route::ImportKey || s == Route::BackupWords {
+        return go(Route::Onboarding);
+    }
+    if s == Route::EntropySource {
+        return go(Route::Onboarding);
+    }
+    if s == Route::Dice {
+        return go(Route::EntropySource);
+    }
+    if s == Route::Home {
+        return Invoke(UiAction::OpenNotebooks);
+    }
+    if s == Route::Quiz {
+        return go(Route::BackupWords);
+    }
+    if s == Route::Note {
+        return Invoke(UiAction::GoHome);
+    }
+    if s == Route::Settings || s == Route::Activity {
+        return if ui.return_screen == Route::Notebooks {
+            Invoke(UiAction::OpenNotebooks)
+        } else if ui.return_screen == Route::Compose {
+            ComposeDefaultsReturn
+        } else {
+            Invoke(UiAction::GoHome)
+        };
+    }
+    if s == Route::Compose {
+        return Set(vec![P::ContactInput(String::new()), P::Status(String::new()), P::Screen(ui.compose_return)]);
+    }
+    if s == Route::Contacts {
+        return if ui.pick_mode == "sweep" {
+            Set(vec![P::PickMode("compose".into()), P::Screen(Route::Settings)])
+        } else if ui.picking_extra {
+            Set(vec![P::PickingExtra(false), P::Screen(Route::Compose)])
+        } else {
+            Invoke(UiAction::GoHome)
+        };
+    }
+    if s == Route::AccountPicker {
+        return Invoke(UiAction::AccountCancel);
+    }
+    if s == Route::Coins {
+        return go(Route::Settings);
+    }
+    if s == Route::FundingWallet {
+        return Invoke(UiAction::OpenFunding);
+    }
+    if s == Route::ExportPsbt {
+        return go(if ui.watch_only { Route::Settings } else { Route::Compose });
+    }
+    if s == Route::ImportSignedPsbt {
+        return go(Route::ExportPsbt);
+    }
+    if s == Route::FundingWallets {
+        return go(ui.funding_return);
+    }
+    if s == Route::Sweep {
+        let mut v = vec![P::ContactInput(String::new()), P::Status(String::new())];
+        if ui.sweep_kind == "consolidate" {
+            v.push(P::Screen(Route::Coins));
+        } else {
+            v.push(P::PickMode("sweep".into()));
+            v.push(P::Screen(Route::Contacts));
+        }
+        return Set(v);
+    }
+    if s == Route::PayFrom {
+        return go(Route::Compose);
+    }
+    if s == Route::Change {
+        return go(Route::Compose);
+    }
+    if s == Route::PublicKeys || s == Route::PrivateKeys {
+        return Seq(vec![BackOp::Invoke(UiAction::RevealHide), BackOp::Set(P::Screen(Route::Settings))]);
+    }
+    if s == Route::QuantumKeys {
+        let mut v = vec![BackOp::Set(P::PqShowBackupConfirm(false)), BackOp::Set(P::PqShowReplaceConfirm(false))];
+        if ui.pq_show_export_private_confirm {
+            v.push(BackOp::Invoke(UiAction::PqImportedHidePrivate));
+        }
+        v.push(BackOp::Set(P::PqShowExportPrivateConfirm(false)));
+        v.push(BackOp::Set(P::Screen(Route::Settings)));
+        return Seq(v);
+    }
+    if s == Route::Terms {
+        if ui.terms_accept_mode {
+            return Reject;
+        }
+        return go(Route::Settings);
+    }
+    if s == Route::Info {
+        return go(Route::Settings);
+    }
+    if s == Route::Confirm {
+        return Invoke(UiAction::ConfirmCancel);
+    }
+    Reject // Onboarding / Notebooks
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use BackStep::*;
+    use UiPatch as P;
+
+    fn at(r: Route) -> UiView {
+        let mut u = UiView::default();
+        u.screen = r;
+        u
+    }
+
+    fn set(p: Vec<UiPatch>) -> BackStep {
+        Set(p)
+    }
+
+    #[test]
+    fn overlays_in_order() {
+        let cases: Vec<(Box<dyn Fn(&mut UiView)>, BackStep)> = vec![
+            (Box::new(|u| u.show_dice_clear_confirm = true), set(vec![P::ShowDiceClearConfirm(false)])),
+            (Box::new(|u| u.qr_zoom_open = true), set(vec![P::QrZoomOpen(false)])),
+            (Box::new(|u| u.show_bump_dialog = true), set(vec![P::ShowBumpDialog(false)])),
+            (Box::new(|u| u.show_oversize_modal = true), set(vec![P::ShowOversizeModal(false)])),
+            (Box::new(|u| u.show_reset_confirm = true), set(vec![P::ShowResetConfirm(false)])),
+            (Box::new(|u| u.confirm_remove_address = "a".into()), Invoke(UiAction::CancelRemove)),
+            (Box::new(|u| u.rename_address = "a".into()), Invoke(UiAction::CancelRename)),
+            (Box::new(|u| u.fund_rename_id = "a".into()), Invoke(UiAction::FundRenameCancel)),
+            (Box::new(|u| u.nb_rename_index = 0), Invoke(UiAction::NbRenameCancel)),
+            (Box::new(|u| u.scanning = true), Invoke(UiAction::CancelScan)),
+        ];
+        for (i, (f, want)) in cases.iter().enumerate() {
+            // On a screen that would otherwise do something else.
+            let mut u = at(Route::Settings);
+            f(&mut u);
+            assert_eq!(&back_step(&u), want, "overlay case {i}");
+        }
+    }
+
+    #[test]
+    fn overlay_priority() {
+        let mut u = at(Route::Home);
+        u.scanning = true;
+        u.nb_rename_index = 2;
+        assert_eq!(back_step(&u), Invoke(UiAction::NbRenameCancel));
+        u.show_reset_confirm = true;
+        assert_eq!(back_step(&u), set(vec![P::ShowResetConfirm(false)]));
+        u.show_dice_clear_confirm = true;
+        assert_eq!(back_step(&u), set(vec![P::ShowDiceClearConfirm(false)]));
+    }
+
+    #[test]
+    fn simple_screens() {
+        let cases = [
+            (Route::ImportKey, set(vec![P::Screen(Route::Onboarding)])),
+            (Route::BackupWords, set(vec![P::Screen(Route::Onboarding)])),
+            (Route::EntropySource, set(vec![P::Screen(Route::Onboarding)])),
+            (Route::Dice, set(vec![P::Screen(Route::EntropySource)])),
+            (Route::Home, Invoke(UiAction::OpenNotebooks)),
+            (Route::Quiz, set(vec![P::Screen(Route::BackupWords)])),
+            (Route::Note, Invoke(UiAction::GoHome)),
+            (Route::AccountPicker, Invoke(UiAction::AccountCancel)),
+            (Route::Coins, set(vec![P::Screen(Route::Settings)])),
+            (Route::FundingWallet, Invoke(UiAction::OpenFunding)),
+            (Route::ImportSignedPsbt, set(vec![P::Screen(Route::ExportPsbt)])),
+            (Route::PayFrom, set(vec![P::Screen(Route::Compose)])),
+            (Route::Change, set(vec![P::Screen(Route::Compose)])),
+            (Route::Info, set(vec![P::Screen(Route::Settings)])),
+            (Route::Confirm, Invoke(UiAction::ConfirmCancel)),
+        ];
+        for (r, want) in cases {
+            assert_eq!(back_step(&at(r)), want, "{r:?}");
+        }
+    }
+
+    #[test]
+    fn settings_and_activity_return_screens() {
+        for r in [Route::Settings, Route::Activity] {
+            let mut u = at(r);
+            u.return_screen = Route::Notebooks;
+            assert_eq!(back_step(&u), Invoke(UiAction::OpenNotebooks));
+            u.return_screen = Route::Compose;
+            assert_eq!(back_step(&u), ComposeDefaultsReturn);
+            for other in [Route::Home, Route::Settings, Route::Contacts] {
+                u.return_screen = other;
+                assert_eq!(back_step(&u), Invoke(UiAction::GoHome));
+            }
+        }
+    }
+
+    #[test]
+    fn compose_clears_fields_and_returns() {
+        let mut u = at(Route::Compose);
+        u.compose_return = Route::Home;
+        u.contact_input = "x".into();
+        assert_eq!(
+            back_step(&u),
+            set(vec![P::ContactInput(String::new()), P::Status(String::new()), P::Screen(Route::Home)])
+        );
+    }
+
+    #[test]
+    fn contacts_three_branches() {
+        let mut u = at(Route::Contacts);
+        u.pick_mode = "sweep".into();
+        u.picking_extra = true; // sweep wins
+        assert_eq!(back_step(&u), set(vec![P::PickMode("compose".into()), P::Screen(Route::Settings)]));
+        u.pick_mode = "compose".into();
+        assert_eq!(back_step(&u), set(vec![P::PickingExtra(false), P::Screen(Route::Compose)]));
+        u.picking_extra = false;
+        assert_eq!(back_step(&u), Invoke(UiAction::GoHome));
+    }
+
+    #[test]
+    fn export_psbt_depends_on_watch_only() {
+        let mut u = at(Route::ExportPsbt);
+        assert_eq!(back_step(&u), set(vec![P::Screen(Route::Compose)]));
+        u.watch_only = true;
+        assert_eq!(back_step(&u), set(vec![P::Screen(Route::Settings)]));
+    }
+
+    #[test]
+    fn funding_wallets_uses_funding_return() {
+        let mut u = at(Route::FundingWallets);
+        u.funding_return = Route::Settings;
+        assert_eq!(back_step(&u), set(vec![P::Screen(Route::Settings)]));
+    }
+
+    #[test]
+    fn sweep_consolidate_and_destination() {
+        let mut u = at(Route::Sweep);
+        u.sweep_kind = "consolidate".into();
+        assert_eq!(
+            back_step(&u),
+            set(vec![P::ContactInput(String::new()), P::Status(String::new()), P::Screen(Route::Coins)])
+        );
+        u.sweep_kind = "sweep".into();
+        assert_eq!(
+            back_step(&u),
+            set(vec![
+                P::ContactInput(String::new()),
+                P::Status(String::new()),
+                P::PickMode("sweep".into()),
+                P::Screen(Route::Contacts)
+            ])
+        );
+    }
+
+    #[test]
+    fn key_reveal_screens_hide_then_leave() {
+        for r in [Route::PublicKeys, Route::PrivateKeys] {
+            assert_eq!(
+                back_step(&at(r)),
+                Seq(vec![BackOp::Invoke(UiAction::RevealHide), BackOp::Set(P::Screen(Route::Settings))])
+            );
+        }
+    }
+
+    #[test]
+    fn quantum_keys_with_and_without_export_confirm() {
+        let mut u = at(Route::QuantumKeys);
+        let base = |hide: bool| {
+            let mut v = vec![BackOp::Set(P::PqShowBackupConfirm(false)), BackOp::Set(P::PqShowReplaceConfirm(false))];
+            if hide {
+                v.push(BackOp::Invoke(UiAction::PqImportedHidePrivate));
+            }
+            v.push(BackOp::Set(P::PqShowExportPrivateConfirm(false)));
+            v.push(BackOp::Set(P::Screen(Route::Settings)));
+            Seq(v)
+        };
+        assert_eq!(back_step(&u), base(false));
+        u.pq_show_export_private_confirm = true;
+        assert_eq!(back_step(&u), base(true));
+    }
+
+    #[test]
+    fn terms_accept_mode_rejects() {
+        let mut u = at(Route::Terms);
+        u.terms_accept_mode = true;
+        assert_eq!(back_step(&u), Reject);
+        u.terms_accept_mode = false;
+        assert_eq!(back_step(&u), set(vec![P::Screen(Route::Settings)]));
+    }
+
+    #[test]
+    fn onboarding_and_notebooks_reject() {
+        assert_eq!(back_step(&at(Route::Onboarding)), Reject);
+        assert_eq!(back_step(&at(Route::Notebooks)), Reject);
+    }
+
+    #[test]
+    fn every_route_is_decided() {
+        // Only these two reject without an overlay or flag.
+        for r in [Route::Onboarding, Route::Notebooks] {
+            assert_eq!(back_step(&at(r)), Reject);
+        }
+    }
+}

@@ -8,6 +8,7 @@
 //! [`test_hooks_enabled`]; a shipped release build ignores them.
 
 mod boot;
+mod dispatch;
 mod camera;
 mod editops;
 mod icloud;
@@ -46,7 +47,7 @@ pub(crate) use pending::*;
 pub(crate) use screens::*;
 pub(crate) use util::*;
 
-use graffito_shell::Route;
+use graffito_shell::{ModalsAction, Route, TermsAction, UiAction};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -2625,11 +2626,11 @@ pub fn run() {
 
     cb!(EntropySource, on_pick_entropy_source, |w, s, kind: SharedString| { s.on_pick_entropy_source(&w, kind) });
 
-    cb!(Ui, on_dice_roll, |w, s, face: i32| { s.on_dice_roll(&w, face) });
+    cb!(Ui, on_dice_roll, |w, s, face: i32| { s.dispatch_ui(&w, UiAction::DiceRoll(face)) });
 
     cb!(Dice, on_dice_undo, |w, s| { s.on_dice_undo(&w) });
 
-    cb!(Ui, on_dice_clear, |w, s| { s.on_dice_clear(&w) });
+    cb!(Ui, on_dice_clear, |w, s| { s.dispatch_ui(&w, UiAction::DiceClear) });
 
     cb!(Dice, on_dice_continue, |w, s| { s.on_dice_continue(&w) });
 
@@ -2639,7 +2640,7 @@ pub fn run() {
 
     // iCloud backup toggle (backup screen + Settings). Sets the sync mode; if a
     // key is already stored this session, re-stores it with the new mode.
-    cb!(Ui, on_set_icloud_backup, |w, s, enabled: bool| { s.on_set_icloud_backup(&w, enabled) });
+    cb!(Ui, on_set_icloud_backup, |w, s, enabled: bool| { s.dispatch_ui(&w, UiAction::SetIcloudBackup(enabled)) });
 
     // Funding-unification M3: "Separate spending wallet" toggle. Persisted
     // per (identity, account) — M3.1: in the notebooks index, shared by
@@ -2683,6 +2684,16 @@ pub fn run() {
             }
         });
     }
+    // Back / escape. The decision is `graffito_shell::back_step`; this runs
+    // it and returns the verdict to Slint's key handler. The key handler
+    // calls `Ui.back-logged(handled, Ui.screen)` right after, so `sync_out`
+    // must have run before this returns (it does). Re-entrancy: both Slint
+    // callers (the key handler and the `changed nav-back-nonce` observer)
+    // run from the event loop, not under a State borrow; if a borrow is ever
+    // outstanding the press is swallowed (true) and retried on the next
+    // event-loop turn rather than lost or handed to the platform (false would
+    // quit the app on Android).
+    dispatch::wire_nav_back(&window, &st, &scan_cancel);
     {
         let weak = window.as_weak();
         let scan_cancel = scan_cancel.clone();
@@ -2727,11 +2738,11 @@ pub fn run() {
     cb!(ImportKey, on_paste_import, |w, s| { s.on_paste_import(&w) });
 
     // Paste into the compose note (appends clipboard to the current text).
-    cb!(Ui, on_paste_compose, |w, s| { s.on_paste_compose(&w) });
+    cb!(Ui, on_paste_compose, |w, s| { s.dispatch_ui(&w, UiAction::PasteCompose) });
 
     cb!(ImportKey, on_import_file, |w, s| { s.on_import_file(&w) });
 
-    cb!(Ui, on_refresh, |w, s| { s.on_refresh(&w) });
+    cb!(Ui, on_refresh, |w, s| { s.dispatch_ui(&w, UiAction::Refresh) });
 
     // The ONE async trampoline (U5, plans/PLAN-graffito-app-arch.md): every
     // worker thread that finishes a background job — a scan, a broadcast,
@@ -2759,7 +2770,7 @@ pub fn run() {
 
     cb!(Note, on_open_note_web, |w, s| { s.on_open_note_web(&w) });
 
-    cb!(Ui, on_copy_text, |w, s, kind: SharedString, text: SharedString| { s.on_copy_text(&w, kind, text) });
+    cb!(Ui, on_copy_text, |w, s, kind: SharedString, text: SharedString| { s.dispatch_ui(&w, UiAction::CopyText(kind.to_string(), text.to_string())) });
 
     cb!(Compose, on_set_fee_tier, |w, s, tier: i32| { s.on_set_fee_tier(&w, tier) });
 
@@ -2780,9 +2791,9 @@ pub fn run() {
 
     // Coins screen "spending" segment: scan on first view (data otherwise
     // stays "as of the last scan", matching the notebook segment's rule).
-    cb!(Ui, on_set_coins_segment, |w, s, seg: SharedString| { s.on_set_coins_segment(&w, seg) });
+    cb!(Ui, on_set_coins_segment, |w, s, seg: SharedString| { s.dispatch_ui(&w, UiAction::SetCoinsSegment(seg.to_string())) });
 
-    cb!(Ui, on_open_activity, |w, s| { s.on_open_activity(&w) });
+    cb!(Ui, on_open_activity, |w, s| { s.dispatch_ui(&w, UiAction::OpenActivity) });
 
     // Universal confirm screen (2026-07-17): stage A resolves the raw hex
     // (locally cached, or fetched) and hands off to screen 26 —
@@ -2791,11 +2802,11 @@ pub fn run() {
     // Rebroadcast`, mirroring `on_act_bump_confirm` below); it's only
     // touched transiently to guard sub-case (b)'s own network fetch
     // against a double-tap, cleared the moment the fetch result lands.
-    cb!(Ui, on_act_retry, |w, s, ref_id: SharedString, is_note: bool| { s.on_act_retry(&w, ref_id, is_note) });
+    cb!(Ui, on_act_retry, |w, s, ref_id: SharedString, is_note: bool| { s.dispatch_ui(&w, UiAction::ActRetry(ref_id.to_string(), is_note)) });
 
     cb!(Activity, on_act_bump_open, |w, s, ref_id: SharedString, is_note: bool| { s.on_act_bump_open(&w, ref_id, is_note) });
 
-    cb!(Modals, on_act_bump_rate_changed, |w, s, rate_s: SharedString| { s.on_act_bump_rate_changed(&w, rate_s) });
+    cb!(Modals, on_act_bump_rate_changed, |w, s, rate_s: SharedString| { s.dispatch_modals(&w, ModalsAction::ActBumpRateChanged(rate_s.to_string())) });
 
     // Universal confirm screen (2026-07-17): the dialog stays for rate
     // entry only — its primary button ("Sign…") now BUILDS + SIGNS the
@@ -2805,9 +2816,9 @@ pub fn run() {
     // broadcast POST) — NOT set here, so it must never gate stage A;
     // `pending_broadcast`/`wallet_tx_busy` are the re-entrancy guard for
     // the build+navigate step instead.
-    cb!(Modals, on_act_bump_confirm, |w, s| { s.on_act_bump_confirm(&w) });
+    cb!(Modals, on_act_bump_confirm, |w, s| { s.dispatch_modals(&w, ModalsAction::ActBumpConfirm) });
 
-    cb!(Ui, on_act_explorer, |w, s, url: SharedString| { s.on_act_explorer(&w, url) });
+    cb!(Ui, on_act_explorer, |w, s, url: SharedString| { s.dispatch_ui(&w, UiAction::ActExplorer(url.to_string())) });
 
     cb!(Settings, on_open_source, |w, s| { s.on_open_source(&w) });
 
@@ -2837,7 +2848,7 @@ pub fn run() {
     // the pre-existing thread-spawn, moved verbatim.
     cb!(Coins, on_spending_consolidate_open, |w, s| { s.on_spending_consolidate_open(&w) });
 
-    cb!(Ui, on_consolidate_open, |w, s| { s.on_consolidate_open(&w) });
+    cb!(Ui, on_consolidate_open, |w, s| { s.dispatch_ui(&w, UiAction::ConsolidateOpen) });
 
     cb!(Coins, on_consolidate_wallet_open, |w, s| { s.on_consolidate_wallet_open(&w) });
 
@@ -3038,28 +3049,28 @@ pub fn run() {
         });
     }
 
-    cb!(Ui, on_start_rename, |w, s, addr: SharedString, name: SharedString, synced: bool| { s.on_start_rename(&w, addr, name, synced) });
+    cb!(Ui, on_start_rename, |w, s, addr: SharedString, name: SharedString, synced: bool| { s.dispatch_ui(&w, UiAction::StartRename(addr.to_string(), name.to_string(), synced)) });
 
-    cb!(Modals, on_save_rename, |w, s, name: SharedString| { s.on_save_rename(&w, name) });
+    cb!(Modals, on_save_rename, |w, s, name: SharedString| { s.dispatch_modals(&w, ModalsAction::SaveRename(name.to_string())) });
 
-    cb!(Ui, on_cancel_rename, |w, s| { s.on_cancel_rename(&w) });
+    cb!(Ui, on_cancel_rename, |w, s| { s.dispatch_ui(&w, UiAction::CancelRename) });
 
     // Contact quantum key: paste/file -> `pqkeys::set_contact_pq_key` ->
     // persist through the normal contacts save path (the field already
     // rides `Contact` serde + the iCloud blob). Applied immediately (not
     // deferred to the dialog's own Save), same as the "Save to iCloud"
     // checkbox — both are contact-record edits independent of the name.
-    cb!(Ui, on_contact_pq_set, |w, s, input: SharedString| { s.on_contact_pq_set(&w, input) });
+    cb!(Ui, on_contact_pq_set, |w, s, input: SharedString| { s.dispatch_ui(&w, UiAction::ContactPqSet(input.to_string())) });
 
-    cb!(Ui, on_contact_pq_remove, |w, s| { s.on_contact_pq_remove(&w) });
+    cb!(Ui, on_contact_pq_remove, |w, s| { s.dispatch_ui(&w, UiAction::ContactPqRemove) });
 
-    cb!(Modals, on_contact_pq_file, |w, s| { s.on_contact_pq_file(&w) });
+    cb!(Modals, on_contact_pq_file, |w, s| { s.dispatch_modals(&w, ModalsAction::ContactPqFile) });
 
     cb!(Contacts, on_confirm_remove, |w, s, addr: SharedString, name: SharedString| { s.on_confirm_remove(&w, addr, name) });
 
-    cb!(Ui, on_cancel_remove, |w, s| { s.on_cancel_remove(&w) });
+    cb!(Ui, on_cancel_remove, |w, s| { s.dispatch_ui(&w, UiAction::CancelRemove) });
 
-    cb!(Modals, on_remove_contact, |w, s, addr: SharedString| { s.on_remove_contact(&w, addr) });
+    cb!(Modals, on_remove_contact, |w, s, addr: SharedString| { s.dispatch_modals(&w, ModalsAction::RemoveContact(addr.to_string())) });
 
     // Debounced (Android input watchdog, `../CLAUDE.md` — and the ANR/
     // dropped-character defect measured on a Pixel 2026-09-15):
@@ -3181,27 +3192,27 @@ pub fn run() {
     // `wallet_stores_refresh_async`'s doc comment. The spending-wallet
     // kickoff + notebook-list rebuild now happen in
     // `apply_wallet_stores_refresh_result` once the scan actually lands.
-    cb!(Ui, on_refresh_coins, |w, s| { s.on_refresh_coins(&w) });
+    cb!(Ui, on_refresh_coins, |w, s| { s.dispatch_ui(&w, UiAction::RefreshCoins) });
 
     // Notebook-list (main screen) header ↻: rescan every active notebook and
     // rebuild the list so balances / note counts / unread badges are current.
-    cb!(Ui, on_refresh_notebooks, |w, s| { s.on_refresh_notebooks(&w) });
+    cb!(Ui, on_refresh_notebooks, |w, s| { s.dispatch_ui(&w, UiAction::RefreshNotebooks) });
 
     // First-run disclaimer accepted → persist + reveal the real first screen.
-    cb!(Terms, on_accept_terms, |w, s| { s.on_accept_terms(&w) });
+    cb!(Terms, on_accept_terms, |w, s| { s.dispatch_terms(&w, TermsAction::AcceptTerms) });
 
     // About / Privacy / Help / Q&A — one info screen, content set per button.
     cb!(Settings, on_open_info, |w, s, kind: slint::SharedString| { s.on_open_info(&w, kind) });
 
     // ---------- external funding (PSBT) ----------
-    cb!(Ui, on_toggle_fund_external, |w, s, on: bool| { s.on_toggle_fund_external(&w, on) });
+    cb!(Ui, on_toggle_fund_external, |w, s, on: bool| { s.dispatch_ui(&w, UiAction::ToggleFundExternal(on)) });
 
     // Funding-unification M3: compose "Pay from" picker — "notebook" or
     // "spending". External wallets are picked via use-funding-wallet
     // directly (they need a scan first, same as before this milestone).
-    cb!(Ui, on_set_pay_from, |w, s, kind: SharedString| { s.on_set_pay_from(&w, kind) });
+    cb!(Ui, on_set_pay_from, |w, s, kind: SharedString| { s.dispatch_ui(&w, UiAction::SetPayFrom(kind.to_string())) });
 
-    cb!(Ui, on_open_funding, |w, s| { s.on_open_funding(&w) });
+    cb!(Ui, on_open_funding, |w, s| { s.dispatch_ui(&w, UiAction::OpenFunding) });
 
     // funding-unification: compose's compact "Pay from" row → the dedicated
     // picker/coin-control/change-address screen (20). Independent-expand
@@ -3249,9 +3260,9 @@ pub fn run() {
 
     cb!(FundingWallets, on_fund_rename_start, |w, s, id: SharedString, label: SharedString| { s.on_fund_rename_start(&w, id, label) });
 
-    cb!(Modals, on_fund_rename_save, |w, s, text: SharedString| { s.on_fund_rename_save(&w, text) });
+    cb!(Modals, on_fund_rename_save, |w, s, text: SharedString| { s.dispatch_modals(&w, ModalsAction::FundRenameSave(text.to_string())) });
 
-    cb!(Ui, on_fund_rename_cancel, |w, s| { s.on_fund_rename_cancel(&w) });
+    cb!(Ui, on_fund_rename_cancel, |w, s| { s.dispatch_ui(&w, UiAction::FundRenameCancel) });
 
     cb!(FundingWalletScreen, on_funding_changed, |w, s, text: SharedString| { s.on_funding_changed(&w, text) });
 
@@ -3259,23 +3270,23 @@ pub fn run() {
 
     cb!(FundingWalletScreen, on_funding_file, |w, s| { s.on_funding_file(&w) });
 
-    cb!(Ui, on_funding_import_ur, |w, s, text: SharedString| { s.on_funding_import_ur(&w, text) });
+    cb!(Ui, on_funding_import_ur, |w, s, text: SharedString| { s.dispatch_ui(&w, UiAction::FundingImportUr(text.to_string())) });
 
-    cb!(Ui, on_funding_clear, |w, s| { s.on_funding_clear(&w) });
+    cb!(Ui, on_funding_clear, |w, s| { s.dispatch_ui(&w, UiAction::FundingClear) });
 
     cb!(Compose, on_fund_build, |w, s| { s.on_fund_build(&w) });
 
     cb!(ExportPsbt, on_psbt_save, |w, s| { s.on_psbt_save(&w) });
 
-    cb!(Ui, on_psbt_copy, |w, s| { s.on_psbt_copy(&w) });
+    cb!(Ui, on_psbt_copy, |w, s| { s.dispatch_ui(&w, UiAction::PsbtCopy) });
 
     cb!(ExportPsbt, on_psbt_goto_import, |w, s| { s.on_psbt_goto_import(&w) });
 
-    cb!(Ui, on_psbt_loaded, |w, s, text: SharedString| { s.on_psbt_loaded(&w, text) });
+    cb!(Ui, on_psbt_loaded, |w, s, text: SharedString| { s.dispatch_ui(&w, UiAction::PsbtLoaded(text.to_string())) });
 
     cb!(ImportSignedPsbt, on_psbt_import_file, |w, s| { s.on_psbt_import_file(&w) });
 
-    cb!(Ui, on_psbt_broadcast, |w, s| { s.on_psbt_broadcast(&w) });
+    cb!(Ui, on_psbt_broadcast, |w, s| { s.dispatch_ui(&w, UiAction::PsbtBroadcast) });
 
     // ---- Universal confirm screen (26) — stage B ----
     //
@@ -3292,7 +3303,7 @@ pub fn run() {
     // so a Cancel tap (before Broadcast) never runs it at all.
     cb!(Confirm, on_confirm_broadcast, |w, s| { s.on_confirm_broadcast(&w) });
 
-    cb!(Ui, on_confirm_cancel, |w, s| { s.on_confirm_cancel(&w) });
+    cb!(Ui, on_confirm_cancel, |w, s| { s.dispatch_ui(&w, UiAction::ConfirmCancel) });
 
     cb!(Compose, on_compose_send, |w, s| { s.on_compose_send(&w) });
 
@@ -3322,11 +3333,11 @@ pub fn run() {
 
     cb!(AccountPicker, on_pick_account, |w, s, idx: i32| { s.on_pick_account(&w, idx) });
 
-    cb!(Ui, on_account_cancel, |w, s| { s.on_account_cancel(&w) });
+    cb!(Ui, on_account_cancel, |w, s| { s.dispatch_ui(&w, UiAction::AccountCancel) });
 
-    cb!(Modals, on_reset_identity, |w, s| { s.on_reset_identity(&w) });
+    cb!(Modals, on_reset_identity, |w, s| { s.dispatch_modals(&w, ModalsAction::ResetIdentity) });
 
-    cb!(Ui, on_reveal_hide, |w, s| { s.on_reveal_hide(&w) });
+    cb!(Ui, on_reveal_hide, |w, s| { s.dispatch_ui(&w, UiAction::RevealHide) });
 
     cb!(Settings, on_set_network, |w, s, net: SharedString| { s.on_set_network(&w, net) });
 
@@ -3356,7 +3367,7 @@ pub fn run() {
 
     // Compose "too large" dialog: raise the chunk size to Standard and reprice
     // the draft in place. Only offered when the note actually fits at Standard.
-    cb!(Modals, on_oversize_bump, |w, s| { s.on_oversize_bump(&w) });
+    cb!(Modals, on_oversize_bump, |w, s| { s.dispatch_modals(&w, ModalsAction::OversizeBump) });
 
     // Bitcoin node dropdown: a preset row writes its base (None = network
     // default) to the device config for this network; the two trailing
@@ -3447,9 +3458,9 @@ pub fn run() {
 
     cb!(QuantumKeys, on_pq_save_public, |w, s| { s.on_pq_save_public(&w) });
 
-    cb!(Modals, on_pq_copy_private, |w, s| { s.on_pq_copy_private(&w) });
+    cb!(Modals, on_pq_copy_private, |w, s| { s.dispatch_modals(&w, ModalsAction::PqCopyPrivate) });
 
-    cb!(Modals, on_pq_save_private, |w, s| { s.on_pq_save_private(&w) });
+    cb!(Modals, on_pq_save_private, |w, s| { s.dispatch_modals(&w, ModalsAction::PqSavePrivate) });
 
     cb!(QuantumKeys, on_pq_import_paste, |w, s| { s.on_pq_import_paste(&w) });
 
@@ -3465,9 +3476,9 @@ pub fn run() {
 
     cb!(QuantumKeys, on_pq_import_submit, |w, s| { s.on_pq_import_submit(&w) });
 
-    cb!(Ui, on_pq_replace_confirm, |w, s| { s.on_pq_replace_confirm(&w) });
+    cb!(Ui, on_pq_replace_confirm, |w, s| { s.dispatch_ui(&w, UiAction::PqReplaceConfirm) });
 
-    cb!(Modals, on_pq_replace_cancel, |w, s| { s.on_pq_replace_cancel(&w) });
+    cb!(Modals, on_pq_replace_cancel, |w, s| { s.dispatch_modals(&w, ModalsAction::PqReplaceCancel) });
 
     cb!(QuantumKeys, on_pq_import_remove, |w, s| { s.on_pq_import_remove(&w) });
 
@@ -3477,21 +3488,21 @@ pub fn run() {
 
     cb!(QuantumKeys, on_pq_imported_copy_public, |w, s| { s.on_pq_imported_copy_public(&w) });
 
-    cb!(Modals, on_pq_imported_reveal_private, |w, s| { s.on_pq_imported_reveal_private(&w) });
+    cb!(Modals, on_pq_imported_reveal_private, |w, s| { s.dispatch_modals(&w, ModalsAction::PqImportedRevealPrivate) });
 
-    cb!(Modals, on_pq_imported_copy_private, |w, s| { s.on_pq_imported_copy_private(&w) });
+    cb!(Modals, on_pq_imported_copy_private, |w, s| { s.dispatch_modals(&w, ModalsAction::PqImportedCopyPrivate) });
 
-    cb!(Ui, on_pq_imported_hide_private, |w, s| { s.on_pq_imported_hide_private(&w) });
+    cb!(Ui, on_pq_imported_hide_private, |w, s| { s.dispatch_ui(&w, UiAction::PqImportedHidePrivate) });
 
-    cb!(Ui, on_copy_value, |w, s, value: SharedString| { s.on_copy_value(&w, value) });
+    cb!(Ui, on_copy_value, |w, s, value: SharedString| { s.dispatch_ui(&w, UiAction::CopyValue(value.to_string())) });
 
     // Spending material (audit M3) — concealed/local-only/expiring clipboard,
     // never the plain broadcast one. Length only, as ever; never the value.
     cb!(PrivateKeys, on_copy_secret, |w, s, value: SharedString| { s.on_copy_secret(&w, value) });
 
-    cb!(Ui, on_go_home, |w, s| { s.on_go_home(&w) });
+    cb!(Ui, on_go_home, |w, s| { s.dispatch_ui(&w, UiAction::GoHome) });
 
-    cb!(Ui, on_open_notebooks, |w, s| { s.on_open_notebooks(&w) });
+    cb!(Ui, on_open_notebooks, |w, s| { s.dispatch_ui(&w, UiAction::OpenNotebooks) });
 
     cb!(Notebooks, on_open_notebook, |w, s, index: i32| { s.on_open_notebook(&w, index) });
 
@@ -3499,15 +3510,15 @@ pub fn run() {
 
     cb!(Notebooks, on_nb_rename_start, |w, s, index: i32, _display: SharedString| { s.on_nb_rename_start(&w, index, _display) });
 
-    cb!(Modals, on_nb_rename_save, |w, s, name: SharedString| { s.on_nb_rename_save(&w, name) });
+    cb!(Modals, on_nb_rename_save, |w, s, name: SharedString| { s.dispatch_modals(&w, ModalsAction::NbRenameSave(name.to_string())) });
 
-    cb!(Ui, on_nb_rename_cancel, |w, s| { s.on_nb_rename_cancel(&w) });
+    cb!(Ui, on_nb_rename_cancel, |w, s| { s.dispatch_ui(&w, UiAction::NbRenameCancel) });
 
     cb!(Notebooks, on_nb_archive, |w, s, index: i32, archived: bool| { s.on_nb_archive(&w, index, archived) });
 
     cb!(Home, on_toggle_sender, |w, s, key: SharedString, excluded: bool| { s.on_toggle_sender(&w, key, excluded) });
 
-    cb!(Ui, on_notes_load_more, |w, s| { s.on_notes_load_more(&w) });
+    cb!(Ui, on_notes_load_more, |w, s| { s.dispatch_ui(&w, UiAction::NotesLoadMore) });
 
     let auto_refresh = slint::Timer::default();
     {
