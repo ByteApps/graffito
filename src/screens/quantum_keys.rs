@@ -41,8 +41,8 @@ pub(crate) fn pq_import_source_label(source: &app_core::pgp_import::ImportSource
 /// Post-quantum: the ML-KEM decapsulation secrets to try against any
 /// received KEM-only-flagged note a scan recovers (`Store::apply_bundle`'s
 /// `mlkem_secrets` param — see its doc comment for the full contract).
-/// Covers the scanned notebook's OWN derived keys, all three levels, v2
-/// then v1 (`pqkeys::receive_secrets`), PLUS `imported` — Phase C2's cached
+/// Covers the scanned notebook's OWN derived keys, all three levels
+/// (`pqkeys::receive_secrets`), PLUS `imported` — Phase C2's cached
 /// externally-imported secret (another identity's key kept around to read
 /// notes addressed to it), when the caller already has it loaded
 /// (`ensure_pq_imported_loaded`; never loaded here — this fn never touches
@@ -51,9 +51,9 @@ pub(crate) fn pq_import_source_label(source: &app_core::pgp_import::ImportSource
 /// imported secret at a different level than the notebook's own derived
 /// keys is still tried and simply fails cleanly (ML-KEM implicit
 /// rejection) when it doesn't match — no per-secret alg tag needed here.
-/// Watch-only and any identity with no leaf secret (`AppIdentity::
-/// leaf_secret()` returns `None`) get just the imported secret (or none at
-/// all) — a strict no-op for the derived half, exactly like
+/// Watch-only and any identity with no BIP-32 master (`pqkeys::
+/// receive_keypair` returns `None`) get just the imported secret (or none
+/// at all), a strict no-op for the derived half, exactly like
 /// `apply_bundle_watch`.
 pub(crate) fn mlkem_secrets_for(
     ident: &AppIdentity,

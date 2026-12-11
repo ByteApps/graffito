@@ -12,7 +12,6 @@ use app_core::notes_core::envelope::{FLAG_MLKEM, FLAG_PW};
 use app_core::notes_core::pq::MlKemAlg;
 use app_core::notes_core::tx::{op_return_payload, NoteTx};
 use app_core::notes_core::Network;
-use app_core::pqkeys;
 use app_core::spending;
 use app_core::store::{LedgerUtxo, NoteRecord, NoteStatus, Store};
 use app_core::Error;
@@ -1142,17 +1141,30 @@ fn stale_received_twin_not_pruned_on_incremental_bundle() {
 // re-scan -> cache preserved).
 // ---------------------------------------------------------------------------
 
-// `bob()`'s notes identity leaf (matches `identity_from_leaf(&[0x44u8; 32])`
-// above) — `pqkeys::derive_keypair`/`derive_secrets` need the raw leaf
-// bytes directly (not the derived `Identity`), same "same leaf as the
-// notebook" contract `pqkeys`'s module doc describes.
-const BOB_LEAF: [u8; 32] = [0x44u8; 32];
+// Stand-ins for Bob's and Carol's ML-KEM child keys (the key at
+// m/20561'/0'/network'/account'/index' that `pqkeys`' module doc describes).
+// These fixtures build identities from a bare leaf, which has no master
+// and so no derived receive key of its own; the store only needs a
+// keypair and its secrets.
+const BOB_PQ_CHILD: [u8; 32] = [0x46u8; 32];
+const CAROL_PQ_CHILD: [u8; 32] = [0x57u8; 32];
 
-/// Bob's derived ML-KEM-768 receive keypair — same leaf secret `bob()`
-/// derives its notes identity from, matching `pqkeys`' "same leaf as the
-/// notebook" contract.
+fn pq_keypair(child: &[u8; 32], alg: MlKemAlg) -> app_core::notes_core::pq::MlKemKeypair {
+    app_core::notes_core::pq::mlkem_keypair_from_child_key(child, alg)
+}
+
+/// The three levels' secrets in `pqkeys::receive_secrets`' order
+/// (`[512, 768, 1024]`).
+fn pq_secrets(child: &[u8; 32]) -> Vec<app_core::notes_core::pq::MlKemSecret> {
+    [MlKemAlg::MlKem512, MlKemAlg::MlKem768, MlKemAlg::MlKem1024]
+        .into_iter()
+        .map(|alg| pq_keypair(child, alg).secret())
+        .collect()
+}
+
+/// Bob's ML-KEM-768 receive keypair.
 fn bob_pq_keypair() -> app_core::notes_core::pq::MlKemKeypair {
-    pqkeys::derive_keypair(&BOB_LEAF, MlKemAlg::MlKem768)
+    pq_keypair(&BOB_PQ_CHILD, MlKemAlg::MlKem768)
 }
 
 /// A received-note fixture: Bob's view of `tx` (Alice -> Bob, dust output
@@ -1509,9 +1521,9 @@ fn pq_kem_only_note_auto_unlocks_for_recipient_with_derived_secret() {
     // With the WRONG level's secret (512, not the 768 this was sealed
     // to): still locked — cryptographically indistinguishable from
     // tampering, never a crash.
-    let wrong_level = pqkeys::derive_secrets(&BOB_LEAF)
+    let wrong_level = pq_secrets(&BOB_PQ_CHILD)
         .into_iter()
-        .next() // MlKem512, per derive_secrets' documented [512, 768, 1024] order
+        .next() // MlKem512, per the documented [512, 768, 1024] order
         .unwrap();
     let mut bob_wrong = Store::new(&b.output_x, NET);
     bob_wrong.apply_bundle(&bob_bundle, &b, NET, &[], &[], std::slice::from_ref(&wrong_level)).unwrap();
@@ -1519,7 +1531,7 @@ fn pq_kem_only_note_auto_unlocks_for_recipient_with_derived_secret() {
 
     // With Bob's FULL derived secret set (all three levels — the same
     // union `apply_bundle`'s doc comment describes): auto-unlocks.
-    let secrets = pqkeys::derive_secrets(&BOB_LEAF);
+    let secrets = pq_secrets(&BOB_PQ_CHILD);
     let mut bob_auto = Store::new(&b.output_x, NET);
     bob_auto.apply_bundle(&bob_bundle, &b, NET, &[], &[], &secrets).unwrap();
     assert_eq!(bob_auto.notes[0].text.as_deref(), Some("kem only, for bob"));
@@ -1534,7 +1546,7 @@ fn pq_kem_only_note_auto_unlocks_for_recipient_with_derived_secret() {
     // Explicit unlock_note path (no auto-unlock) also works, given the
     // right secret.
     let bob_note_id = bob_locked.notes[0].note_id.clone();
-    let secret_only = pqkeys::derive_keypair(&BOB_LEAF, MlKemAlg::MlKem768).secret();
+    let secret_only = pq_keypair(&BOB_PQ_CHILD, MlKemAlg::MlKem768).secret();
     let text =
         bob_locked.unlock_note(&bob_note_id, &b, std::slice::from_ref(&secret_only), None).unwrap();
     assert_eq!(text, "kem only, for bob");
@@ -1590,7 +1602,7 @@ fn pq_hybrid_note_needs_both_layers_together() {
     assert_eq!(sent.pq_flags, FLAG_PW | FLAG_MLKEM);
 
     let bob_bundle = bob_receives(&sent.tx, &alice_addr, 300);
-    let secrets = pqkeys::derive_secrets(&BOB_LEAF);
+    let secrets = pq_secrets(&BOB_PQ_CHILD);
 
     // Auto-unlock never runs for a hybrid note (pq_flags != FLAG_MLKEM
     // exactly) — locked regardless of secrets supplied to apply_bundle.
@@ -1972,7 +1984,7 @@ fn locked_pq_note_is_re_attempted_until_the_secret_arrives() {
     assert!(bob_store.notes[0].text.is_none());
 
     // The secret arrives: the same re-attempt path decodes it.
-    let secrets = pqkeys::derive_secrets(&BOB_LEAF);
+    let secrets = pq_secrets(&BOB_PQ_CHILD);
     let third = bob_store.apply_bundle(&bob_bundle, &b, NET, &[], &[], &secrets).unwrap();
     assert_eq!(third.decoded, 1);
     assert_eq!(third.skipped, 0);
@@ -2186,8 +2198,8 @@ fn pq_multi_recipient_kem_and_password_round_trip_through_store() {
     let bob_addr = b.address(NET);
     let carol_addr = c.address(NET);
     let alice_addr = a.address(NET);
-    let bob_kp = bob_pq_keypair(); // MlKem768, leaf BOB_LEAF
-    let carol_kp = pqkeys::derive_keypair(&CAROL_LEAF, MlKemAlg::MlKem1024);
+    let bob_kp = bob_pq_keypair(); // MlKem768
+    let carol_kp = pq_keypair(&CAROL_PQ_CHILD, MlKemAlg::MlKem1024);
 
     let mut store = funded_store(&a);
     let sent = compose_and_record(
@@ -2273,7 +2285,7 @@ fn pq_multi_recipient_kem_only_auto_unlocks_via_apply_bundle() {
     let carol_addr = c.address(NET);
     let alice_addr = a.address(NET);
     let bob_kp = bob_pq_keypair();
-    let carol_kp = pqkeys::derive_keypair(&CAROL_LEAF, MlKemAlg::MlKem512);
+    let carol_kp = pq_keypair(&CAROL_PQ_CHILD, MlKemAlg::MlKem512);
 
     let mut store = funded_store(&a);
     let sent = compose_and_record(
@@ -2308,14 +2320,14 @@ fn pq_multi_recipient_kem_only_auto_unlocks_via_apply_bundle() {
 
     // Bob auto-unlocks on scan with his own full derived secret set.
     let mut bob_store = Store::new(&b.output_x, NET);
-    let bob_secrets = pqkeys::derive_secrets(&BOB_LEAF);
+    let bob_secrets = pq_secrets(&BOB_PQ_CHILD);
     bob_store.apply_bundle(&received_bundle, &b, NET, &[], &[], &bob_secrets).unwrap();
     assert_eq!(bob_store.notes[0].text.as_deref(), Some("multi kem only"));
     assert!(bob_store.notes[0].locked_multi.is_none());
 
     // Carol likewise, with HER level (512).
     let mut carol_store = Store::new(&c.output_x, NET);
-    let carol_secrets = pqkeys::derive_secrets(&CAROL_LEAF);
+    let carol_secrets = pq_secrets(&CAROL_PQ_CHILD);
     carol_store.apply_bundle(&received_bundle, &c, NET, &[], &[], &carol_secrets).unwrap();
     assert_eq!(carol_store.notes[0].text.as_deref(), Some("multi kem only"));
 }

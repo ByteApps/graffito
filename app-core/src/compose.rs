@@ -129,9 +129,9 @@ pub struct ComposeRequest<'a> {
     /// allowed. On a SELF-note (no recipient) `v` must hold exactly ONE
     /// entry: the caller MUST pass an imported/randomly-generated quantum
     /// key living outside the seed tree — NEVER the notebook's own
-    /// seed-derived receive key (`pqkeys::derive_keypair`/
-    /// `mlkem_keypair_from_leaf`), which shares the same leaf secret as the
-    /// enc key it would be layered over and so buys nothing (notes-core's
+    /// seed-derived receive key (`pqkeys::receive_keypair`), which comes
+    /// from the same seed as the enc key it would be layered over and so
+    /// buys nothing (notes-core's
     /// `pq.rs` "Self-note pq layers" doc calls this out explicitly — this
     /// module cannot enforce it, since it never sees which key the caller
     /// resolved). The caller resolves each `ek` (from a `Contact::

@@ -11,7 +11,8 @@ use notes_core::bundle::{
 use notes_core::envelope::{self, FLAG_DIRECTED, FLAG_MLKEM, FLAG_MULTI, FLAG_PRIVATE, FLAG_PW};
 use notes_core::pq::{
     self, export_private, export_public, fingerprint, import_private, import_public,
-    mlkem_keypair_from_leaf, mlkem_keypair_v2, mlkem_seed_from_leaf, mlkem_seed_v2, pw_key, seal_directed_pq, unlock_received,
+    mlkem_child_path, mlkem_keypair_from_child_key, mlkem_keypair_from_master,
+    mlkem_seed_from_child_key, pw_key, seal_directed_pq, unlock_received,
     unlock_sent, LockedBody, MlKemAlg, MlKemKeypair, PwCost, PwLayer, SealLayers,
 };
 use notes_core::tx::{op_return_payload, Utxo};
@@ -869,156 +870,96 @@ fn pq_overhead_matches_actual_body_growth() {
 // same notebook — SHIP-BLOCKING, never "fix" it by updating the hex.
 // ---------------------------------------------------------------------
 
-fn leaf(byte: u8) -> [u8; 32] {
-    [byte; 32]
-}
-
-#[test]
-fn mlkem_keypair_from_leaf_is_deterministic() {
-    let l = leaf(0x11);
-    let a = mlkem_keypair_from_leaf(&l, MlKemAlg::MlKem768);
-    let b = mlkem_keypair_from_leaf(&l, MlKemAlg::MlKem768);
-    assert_eq!(a.ek(), b.ek());
-    assert_eq!(a.seed(), b.seed());
-}
-
-#[test]
-fn mlkem_keypair_from_leaf_different_leaf_secrets_differ() {
-    let a = mlkem_keypair_from_leaf(&leaf(0x11), MlKemAlg::MlKem768);
-    let b = mlkem_keypair_from_leaf(&leaf(0x22), MlKemAlg::MlKem768);
-    assert_ne!(a.ek(), b.ek());
-    assert_ne!(a.seed(), b.seed());
-}
-
-#[test]
-fn mlkem_keypair_from_leaf_different_levels_are_independent_draws() {
-    // Same leaf_secret, three levels: the seeds must differ too, proving
-    // the alg id genuinely folds into the HKDF info rather than the
-    // three levels sharing one expansion.
-    let l = leaf(0x33);
-    let k512 = mlkem_keypair_from_leaf(&l, MlKemAlg::MlKem512);
-    let k768 = mlkem_keypair_from_leaf(&l, MlKemAlg::MlKem768);
-    let k1024 = mlkem_keypair_from_leaf(&l, MlKemAlg::MlKem1024);
-    assert_ne!(k512.seed(), k768.seed());
-    assert_ne!(k768.seed(), k1024.seed());
-    assert_ne!(k512.seed(), k1024.seed());
-}
-
-#[test]
-fn mlkem_seed_from_leaf_matches_keypair_from_leaf_seed() {
-    let l = leaf(0x44);
-    for alg in ALL_ALGS {
-        let seed = mlkem_seed_from_leaf(&l, alg);
-        let kp = mlkem_keypair_from_leaf(&l, alg);
-        assert_eq!(&*seed, kp.seed());
-    }
-}
-
-// ---- FROZEN cross-app derivation vectors ----------------------------
+// ---- Receive-key derivation: from a hardened BIP-32 child -----------
 //
-// Same fixed leaf_secret and expected ek-prefix hex as the Mac app's
-// `app-core/src/pqkeys.rs` `pinned_derivation_vectors_per_level` test —
-// literal-for-literal. If this ever fails, the derivation changed and
-// every already-shared pq receive key would silently stop matching what
-// a contact has stored. Do not "fix" this test by updating the hex;
-// treat a failure here as SHIP-BLOCKING.
+// docs/plans/security-2026-12/mlkem-derivation-v2.md. The key comes from
+// the child private key at m/20561'/0'/network'/account'/index', never from
+// the seed or master directly and never from a secp256k1 leaf.
 
-const FIXED_LEAF: [u8; 32] = [
-    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
-    0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e,
-    0x1f, 0x20,
-];
+use notes_core::bip32::{Xprv, HARDENED};
 
-#[test]
-fn pinned_derivation_vectors_per_level() {
-    for (alg, expected_ek_prefix_hex, expected_len) in [
-        (MlKemAlg::MlKem512, "0b629735573ce73b363d2acc1ad998c4", 800usize),
-        (MlKemAlg::MlKem768, "7cbbcf17294071d7674ffb5618848fa5", 1184usize),
-        (MlKemAlg::MlKem1024, "7f7a36d7b029f0088dc9e970d5304f5f", 1568usize),
-    ] {
-        let kp = mlkem_keypair_from_leaf(&FIXED_LEAF, alg);
-        assert_eq!(kp.ek().len(), expected_len);
-        let prefix_hex = hex::encode(&kp.ek()[..16]);
-        assert_eq!(
-            prefix_hex, expected_ek_prefix_hex,
-            "derivation for {alg:?} changed — this is a FROZEN cross-app vector \
-             (must match app-core/src/pqkeys.rs in the graffito repo)"
-        );
-    }
+/// BIP-32 test vector 1's seed, so the master is a published value.
+fn master() -> Xprv {
+    Xprv::from_seed(&hex::decode("000102030405060708090a0b0c0d0e0f").unwrap()).unwrap()
 }
 
-
-// ---- v2 derivation: from the BIP-32 master key, not the leaf --------
-//
-// docs/plans/security-2026-12/mlkem-derivation-v2.md. v2 must not be
-// computable from a secp256k1 key that ever appears on chain, so it takes
-// the master secret + chain code and never the leaf.
-
-const MASTER_SECRET: [u8; 32] = [0x5a; 32];
-const MASTER_CHAIN: [u8; 32] = [0xc3; 32];
+fn kp(network: Network, account: u32, index: u32, alg: MlKemAlg) -> MlKemKeypair {
+    mlkem_keypair_from_master(&master(), network, account, index, alg).unwrap()
+}
 
 #[test]
-fn v2_seed_matches_independent_hkdf() {
+fn child_path_is_graffitos_purpose_and_fully_hardened() {
+    assert_eq!(pq::PQ_PURPOSE, 20561);
+    let path = mlkem_child_path(Network::Signet, 4, 9).unwrap();
+    assert_eq!(path, [20561 | HARDENED, HARDENED, 2 | HARDENED, 4 | HARDENED, 9 | HARDENED]);
+    assert!(mlkem_child_path(Network::Mainnet, HARDENED, 0).is_err());
+    assert!(mlkem_child_path(Network::Mainnet, 0, HARDENED | 1).is_err());
+}
+
+#[test]
+fn derived_seed_is_hkdf_over_the_child_key_only() {
     use hkdf::Hkdf;
     use sha2::Sha256;
-    let mut ikm = Vec::new();
-    ikm.extend_from_slice(&MASTER_SECRET);
-    ikm.extend_from_slice(&MASTER_CHAIN);
-    let hk = Hkdf::<Sha256>::new(Some(b"graffito/mlkem/v2"), &ikm);
+    let child = master().derive_path(&mlkem_child_path(Network::Regtest, 2, 3).unwrap()).unwrap();
+    let hk = Hkdf::<Sha256>::new(Some(b"graffito/mlkem/bip32"), &child.key);
     for alg in ALL_ALGS {
-        let mut info = b"seed/v2".to_vec();
-        info.extend_from_slice(&1u32.to_be_bytes());
-        info.extend_from_slice(&2u32.to_be_bytes());
-        info.extend_from_slice(&3u32.to_be_bytes());
+        let mut info = b"mlkem-seed".to_vec();
         info.push(alg.id());
         let mut want = [0u8; 64];
         hk.expand(&info, &mut want).unwrap();
-        let got = mlkem_seed_v2(&MASTER_SECRET, &MASTER_CHAIN, 1, 2, 3, alg);
-        assert_eq!(*got, want, "{alg:?}");
-        assert_eq!(mlkem_keypair_v2(&MASTER_SECRET, &MASTER_CHAIN, 1, 2, 3, alg).seed(), &want);
+        assert_eq!(*mlkem_seed_from_child_key(&child.key, alg), want, "{alg:?}");
+        assert_eq!(kp(Network::Regtest, 2, 3, alg).seed(), &want);
+        assert_eq!(mlkem_keypair_from_child_key(&child.key, alg).seed(), &want);
     }
 }
 
 #[test]
-fn v2_every_coordinate_changes_the_key() {
-    let base = mlkem_seed_v2(&MASTER_SECRET, &MASTER_CHAIN, 0, 0, 0, MlKemAlg::MlKem768);
-    let variants = [
-        mlkem_seed_v2(&[0x5b; 32], &MASTER_CHAIN, 0, 0, 0, MlKemAlg::MlKem768),
-        mlkem_seed_v2(&MASTER_SECRET, &[0xc4; 32], 0, 0, 0, MlKemAlg::MlKem768),
-        mlkem_seed_v2(&MASTER_SECRET, &MASTER_CHAIN, 1, 0, 0, MlKemAlg::MlKem768),
-        mlkem_seed_v2(&MASTER_SECRET, &MASTER_CHAIN, 0, 1, 0, MlKemAlg::MlKem768),
-        mlkem_seed_v2(&MASTER_SECRET, &MASTER_CHAIN, 0, 0, 1, MlKemAlg::MlKem768),
-        mlkem_seed_v2(&MASTER_SECRET, &MASTER_CHAIN, 0, 0, 0, MlKemAlg::MlKem1024),
+fn only_the_master_derives_a_receive_key() {
+    let account = master().derive_path(&[86 | HARDENED, HARDENED, HARDENED]).unwrap();
+    assert!(mlkem_keypair_from_master(&account, Network::Mainnet, 0, 0, MlKemAlg::MlKem768).is_err());
+}
+
+#[test]
+fn every_coordinate_changes_the_derived_key() {
+    let alg = MlKemAlg::MlKem768;
+    let seed = |m: &Xprv, n, a, i, alg| {
+        mlkem_keypair_from_master(m, n, a, i, alg).unwrap().seed().to_vec()
+    };
+    let base = seed(&master(), Network::Mainnet, 0, 0, alg);
+    let other_master = Xprv::from_seed(&[0x42; 32]).unwrap();
+    let mut variants = vec![
+        seed(&other_master, Network::Mainnet, 0, 0, alg),
+        seed(&master(), Network::Mainnet, 1, 0, alg),
+        seed(&master(), Network::Mainnet, 0, 1, alg),
+        seed(&master(), Network::Mainnet, 0, 0, MlKemAlg::MlKem1024),
     ];
-    for (i, v) in variants.iter().enumerate() {
-        assert_ne!(**v, *base, "variant {i} collided with the base seed");
+    // Each network gets its own key, test networks included (BIP-86 gives
+    // them all coin type 1).
+    variants.extend(
+        [Network::Testnet4, Network::Signet, Network::Regtest].map(|n| seed(&master(), n, 0, 0, alg)),
+    );
+    variants.push(base);
+    for (i, a) in variants.iter().enumerate() {
+        for b in &variants[i + 1..] {
+            assert_ne!(a, b, "two coordinates share a receive key");
+        }
     }
 }
 
 #[test]
-fn v2_is_a_different_domain_from_v1() {
-    // Even fed the same 32 bytes, v1 and v2 never agree.
-    for alg in ALL_ALGS {
-        let v1 = mlkem_seed_from_leaf(&MASTER_SECRET, alg);
-        let v2 = mlkem_seed_v2(&MASTER_SECRET, &MASTER_CHAIN, 0, 0, 0, alg);
-        assert_ne!(*v1, *v2);
-    }
-}
-
-#[test]
-fn v2_key_opens_a_note_sealed_to_it_and_v1_key_does_not() {
+fn derived_key_opens_its_own_note_and_another_notebooks_key_does_not() {
     let alice = identity(0xA1);
     let bob = identity(0xB0);
-    let v2 = mlkem_keypair_v2(&MASTER_SECRET, &MASTER_CHAIN, 0, 0, 0, MlKemAlg::MlKem768);
-    let v1 = mlkem_keypair_from_leaf(&[0xB0; 32], MlKemAlg::MlKem768);
+    let mine = kp(Network::Mainnet, 0, 0, MlKemAlg::MlKem768);
+    let other_notebook = kp(Network::Mainnet, 0, 1, MlKemAlg::MlKem768);
     let outpoint = [7u8; 36];
     let (flags, body) = seal_directed_pq(
         &alice.tweaked_seckey,
         &alice.output_x,
         &bob.output_x,
         &outpoint,
-        b"sealed to the v2 key",
-        SealLayers { mlkem_ek: Some((MlKemAlg::MlKem768, v2.ek())), password: None },
+        b"sealed to notebook 0",
+        SealLayers { mlkem_ek: Some((MlKemAlg::MlKem768, mine.ek())), password: None },
     )
     .unwrap();
     let locked = LockedBody {
@@ -1028,23 +969,26 @@ fn v2_key_opens_a_note_sealed_to_it_and_v1_key_does_not() {
         recipient_x: bob.output_x,
         outpoint,
     };
-    assert!(unlock_received(&locked, &bob.tweaked_seckey, Some(&v1.secret()), None).is_err());
-    let pt = unlock_received(&locked, &bob.tweaked_seckey, Some(&v2.secret()), None).unwrap();
-    assert_eq!(pt, b"sealed to the v2 key");
+    assert!(unlock_received(&locked, &bob.tweaked_seckey, Some(&other_notebook.secret()), None).is_err());
+    let pt = unlock_received(&locked, &bob.tweaked_seckey, Some(&mine.secret()), None).unwrap();
+    assert_eq!(pt, b"sealed to notebook 0");
 }
 
-// FROZEN once shipped, like the v1 vectors above: a contact stores the ek
-// this produces. Do not update the hex to make a failure go away.
+// FROZEN once shipped: a contact stores the ek this produces. Treat a
+// failure as SHIP-BLOCKING; do not update the hex to make it go away.
+// Master: BIP-32 test vector 1. Path: m/20561'/0'/0'/0'/0' (mainnet).
 #[test]
-fn pinned_v2_derivation_vectors_per_level() {
+fn pinned_derivation_vectors_per_level() {
+    let child = master().derive_path(&mlkem_child_path(Network::Mainnet, 0, 0).unwrap()).unwrap();
+    assert_eq!(hex::encode(child.key), "3a3ba7bcb7b308d35350a3ef4d273129af8d467fc9e0b8f54ec10a001b559ef1", "BIP-32 child key changed");
     for (alg, expected_ek_prefix_hex) in [
-        (MlKemAlg::MlKem512, "5fba1bc9845efd74495ac31115fca9ad"),
-        (MlKemAlg::MlKem768, "2d1a01edd32bae27a882a31180913223"),
-        (MlKemAlg::MlKem1024, "d5f222cab2661d4a41ff04a6caf6ca58"),
+        (MlKemAlg::MlKem512, "425ba69e6730e63ab52b98c78dd8879e"),
+        (MlKemAlg::MlKem768, "0208712c2a77c7a218d84732461a158a"),
+        (MlKemAlg::MlKem1024, "1443843462b853e1a790a84a39fa1737"),
     ] {
-        let kp = mlkem_keypair_v2(&MASTER_SECRET, &MASTER_CHAIN, 0, 0, 0, alg);
-        assert_eq!(kp.ek().len(), alg.ek_len());
-        assert_eq!(hex::encode(&kp.ek()[..16]), expected_ek_prefix_hex, "{alg:?} v2 vector changed");
+        let k = kp(Network::Mainnet, 0, 0, alg);
+        assert_eq!(k.ek().len(), alg.ek_len());
+        assert_eq!(hex::encode(&k.ek()[..16]), expected_ek_prefix_hex, "{alg:?} derivation vector changed");
     }
 }
 
