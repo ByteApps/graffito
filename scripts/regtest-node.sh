@@ -33,6 +33,31 @@ pick_port() {
   return 1
 }
 
+START_DATADIR=""
+start_abort() {
+  local d="$START_DATADIR" p=""
+  [ -n "$d" ] || return 0
+  START_DATADIR=""
+  [ -f "$d/regtest/bitcoind.pid" ] && p="$(cat "$d/regtest/bitcoind.pid" 2> /dev/null || true)"
+  if [ -n "$p" ] && owns_pid "$p" "$d"; then
+    kill "$p" 2> /dev/null || true
+    local i; for i in $(seq 20); do pid_alive "$p" || break; sleep 0.5; done
+    pid_alive "$p" && kill -9 "$p" 2> /dev/null || true
+  fi
+  rm -rf "$d"
+}
+
+# True only if $1 is a live bitcoind running with datadir $2 and matching the
+# datadir's own pid file (when present).
+owns_pid() {
+  local pid="$1" d="$2" f="$2/regtest/bitcoind.pid" cmd
+  if [ -f "$f" ] && [ "$(cat "$f" 2> /dev/null)" != "$pid" ]; then return 1; fi
+  cmd="$(ps -p "$pid" -o command= 2> /dev/null || true)"
+  case "$cmd" in *bitcoind*) ;; *) return 1 ;; esac
+  case "$cmd" in *"$d"*) ;; *) return 1 ;; esac
+  return 0
+}
+
 pid_alive() { kill -0 "$1" 2> /dev/null; }
 
 cmd_start() {
@@ -51,6 +76,12 @@ cmd_start() {
   local datadir pass port attempt pid="" ok=0
   datadir="$(mktemp -d "${TMPDIR:-/tmp}/regtest-node.XXXXXX")"
   chmod 700 "$datadir"
+  # Until node.env is printed, an interrupt or failure must not leave a
+  # daemonised bitcoind behind that nothing can stop.
+  START_DATADIR="$datadir"
+  trap 'start_abort' EXIT
+  trap 'start_abort; exit 130' INT
+  trap 'start_abort; exit 143' TERM
   pass="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
   for attempt in 1 2 3 4 5; do
     port="$(pick_port)" || { rm -rf "$datadir"; die "no free loopback port"; }
@@ -109,6 +140,8 @@ cmd_start() {
       echo "export REGTEST_NODE_PID=$pid"
     } > "$datadir/node.env" )
   chmod 600 "$datadir/node.env"
+  trap - EXIT INT TERM
+  START_DATADIR=""
   echo "$datadir/node.env"
 }
 
@@ -120,7 +153,9 @@ cmd_stop() {
   pid="$(sed -n 's/^export REGTEST_NODE_PID=\([0-9][0-9]*\)$/\1/p' "$envf")"
   [ -n "$datadir" ] && [ -n "$pid" ] || die "$envf is not a regtest-node env file"
   case "$(basename "$datadir")" in regtest-node.*) ;; *) die "refusing to remove $datadir" ;; esac
-  if pid_alive "$pid"; then
+  if pid_alive "$pid" && ! owns_pid "$pid" "$datadir"; then
+    log "pid $pid is not the bitcoind of $datadir; not signalling it"
+  elif pid_alive "$pid"; then
     find_bins
     "$BITCOIN_CLI" -regtest -datadir="$datadir" -rpcwaittimeout=5 stop > /dev/null 2>&1 || true
     for i in $(seq 60); do pid_alive "$pid" || break; sleep 0.5; done

@@ -1,5 +1,8 @@
 package com.byteapps.graffito
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,10 +26,19 @@ class AppViewModel : ViewModel(), AppListener {
         app.subscribe(this)
     }
 
+    /** Pasted key material: memory only (survives rotation, never saved state). */
+    var text by mutableStateOf("")
+        private set
+
+    // Read and publish together so snapshots cannot land out of order.
+    @Synchronized
     override fun changed() {
         _demo.value = app.demo()
     }
 
     fun increment() = app.dispatch(Action.Increment)
-    fun setText(text: String) = app.dispatch(Action.SetText(text))
+    fun onTextChange(value: String) {
+        text = value
+        app.dispatch(Action.SetText(value))
+    }
 }

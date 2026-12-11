@@ -57,4 +57,13 @@ for p in "$pid1" "$pid2"; do ! kill -0 "$p" 2> /dev/null || fail "pid $p still r
 [ ! -e "$d1" ] && [ ! -e "$d2" ] || fail "datadirs remain"
 env1=""; env2=""
 echo "ok: both nodes stopped, no pids or datadirs remain"
+# stop must not signal a PID that is not this datadir's bitcoind.
+sleep 300 &
+sp=$!
+fd="$(mktemp -d "${TMPDIR:-/tmp}/regtest-node.XXXXXX")"
+{ echo "export REGTEST_NODE_DATADIR='$fd'"; echo "export REGTEST_NODE_PID=$sp"; } > "$fd/node.env"
+"$node" stop "$fd/node.env" 2> /dev/null || { kill "$sp" 2> /dev/null; fail "stop on fake env failed"; }
+if kill -0 "$sp" 2> /dev/null; then kill "$sp"; echo "ok: stop left an unrelated pid $sp alone"
+else fail "stop killed unrelated pid $sp"; fi
+[ ! -e "$fd" ] || fail "fake datadir not removed"
 echo PASS

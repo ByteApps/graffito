@@ -17,3 +17,4 @@ path = "src/bin/uniffi-bindgen.rs"
 app-core = { path = "../app-core" }
 notes-core = { path = "../notes-core" }
 uniffi = { version = "0.33", features = ["cli"] }
+zeroize = "1"

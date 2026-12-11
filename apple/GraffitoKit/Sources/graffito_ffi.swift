@@ -762,8 +762,8 @@ public protocol GraffitoAppProtocol: AnyObject, Sendable {
     func demo()  -> DemoView
     
     /**
-     * Returns at once; the change is applied on a background thread, then
-     * every listener's `changed()` is called from that thread.
+     * Returns at once; actions are applied in order on one background
+     * thread, then every listener's `changed()` is called from that thread.
      */
     func dispatch(action: Action) 
     
@@ -841,8 +841,8 @@ open func demo() -> DemoView  {
 }
     
     /**
-     * Returns at once; the change is applied on a background thread, then
-     * every listener's `changed()` is called from that thread.
+     * Returns at once; actions are applied in order on one background
+     * thread, then every listener's `changed()` is called from that thread.
      */
 open func dispatch(action: Action)  {try! rustCall() {
         uniffiCallStatus in
@@ -972,6 +972,10 @@ public func FfiConverterTypeDemoView_lift(_ buf: RustBuffer) throws -> DemoView 
 public enum Action: Equatable, Hashable {
     
     case increment
+    /**
+     * May carry secret key material. UniFFI needs a plain `String` at the
+     * boundary; the worker zeroizes it right after parsing.
+     */
     case setText(text: String
     )
 
@@ -1070,7 +1074,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_demo() != 14126) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_graffito_ffi_checksum_method_graffitoapp_dispatch() != 232) {
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_dispatch() != 63670) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_subscribe() != 40745) {
