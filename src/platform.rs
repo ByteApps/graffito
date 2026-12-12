@@ -1149,8 +1149,8 @@ mod ios_cb_log_file {
 pub struct SlintHost;
 
 impl graffito_shell::Host for SlintHost {
-    fn clipboard_text(&self) -> Option<String> {
-        clipboard_text()
+    fn clipboard_text(&self) -> Option<zeroize::Zeroizing<String>> {
+        clipboard_text().map(zeroize::Zeroizing::new)
     }
     fn set_clipboard_text(&self, text: &str) -> bool {
         set_clipboard_text(text)

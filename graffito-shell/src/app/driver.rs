@@ -104,7 +104,47 @@ pub struct DriverOptions {
     /// Withhold the network default node (`State::offline_default_node`), so
     /// a test can never queue a scan against a public node.
     pub offline: bool,
+    /// Busy flag the host adapter raises around blocking host calls.
+    pub host_busy: HostBusy,
+    /// Test seam: the toast tick (default [`TOAST_TICK`]).
+    #[doc(hidden)]
+    pub toast_tick: Option<Duration>,
 }
+
+/// "A host call that can block on a person (file dialog, clipboard, URL,
+/// biometric prompt) is in progress". The front end's host adapter holds a
+/// clone and wraps each such call in [`HostBusy::enter`]. While it is set,
+/// [`Driver::dispatch`] drops `NavBack`, exactly as the Slint adapter does
+/// when its `State` is borrowed by a handler parked in a native dialog
+/// (`src/nav_back.rs`): no retry, no log. Every other action stays queued.
+#[derive(Clone, Debug, Default)]
+pub struct HostBusy(Arc<std::sync::atomic::AtomicUsize>);
+
+/// Ends the busy window when dropped.
+pub struct HostBusyGuard(Arc<std::sync::atomic::AtomicUsize>);
+
+impl HostBusy {
+    pub fn enter(&self) -> HostBusyGuard {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        HostBusyGuard(self.0.clone())
+    }
+    pub fn is_busy(&self) -> bool {
+        self.0.load(Ordering::SeqCst) > 0
+    }
+}
+
+impl Drop for HostBusyGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Toast countdown, as `ui/app.slint`'s `toast-timer`: a 250 ms tick while
+/// the toast is open decrements `toast_ticks` (set to 6 by every new toast),
+/// and at 0 the toast closes: 1.5 s after the LAST toast.
+pub const TOAST_TICK: Duration = Duration::from_millis(250);
+/// Value `toast_ticks` restarts from (`globals.slint`: `toast-ticks = 6`).
+pub const TOAST_TICKS: i32 = 6;
 
 /// Source of driver epochs. 0 is the Slint app's ([`SLINT_EPOCH`]).
 static EPOCH: AtomicU64 = AtomicU64::new(1);
@@ -145,6 +185,9 @@ impl Drop for LiveGuard {
     fn drop(&mut self) {
         *ICLOUD_TARGET.lock().unwrap() = None;
         let _ = take_all();
+        // A dead driver's queued scan keys must not absorb the next
+        // driver's submissions.
+        scan_lane_clear_queued();
         LIVE.store(false, Ordering::SeqCst);
     }
 }
@@ -155,6 +198,7 @@ pub struct Driver {
     snapshot: Arc<Mutex<Arc<Views>>>,
     alive: Arc<AtomicBool>,
     failed: Arc<AtomicBool>,
+    host_busy: HostBusy,
     /// Dropping this wakes the auto-refresh ticker so it exits.
     _ticker_stop: Mutex<Option<Sender<()>>>,
 }
@@ -176,6 +220,8 @@ impl Driver {
         // A previous driver's late workers may have queued jobs for a State
         // that no longer exists.
         let _ = take_all();
+        scan_lane_clear_queued();
+        let host_busy = opts.host_busy.clone();
         let (tx, rx) = channel::<Msg>();
         let (ticker_stop, ticker_rx) = channel::<()>();
         let snapshot = Arc::new(Mutex::new(Arc::new(Views::default())));
@@ -219,7 +265,7 @@ impl Driver {
                 // `_live` frees the process-wide slot here.
             })
             .expect("spawn graffito-shell");
-        Ok(Driver { tx, snapshot, alive, failed, _ticker_stop: Mutex::new(Some(ticker_stop)) })
+        Ok(Driver { tx, snapshot, alive, failed, host_busy, _ticker_stop: Mutex::new(Some(ticker_stop)) })
     }
 
     /// Queue `action`; returns at once. Safe from any thread. After a
@@ -228,6 +274,11 @@ impl Driver {
     pub fn dispatch(&self, action: Action) {
         if !self.is_alive() {
             eprintln!("cb: dispatch-dropped actor-not-alive");
+            return;
+        }
+        if self.host_busy.is_busy() && matches!(action, Action::Ui(crate::UiAction::NavBack)) {
+            // Slint drops the press when a handler is parked in a native
+            // dialog (src/nav_back.rs); so do we, silently.
             return;
         }
         let _ = self.tx.send(Msg::Action(action));
@@ -290,12 +341,17 @@ fn actor(
     wake_queued: &Arc<AtomicBool>,
 ) {
     if opts.fail_boot {
+        // Give a test time to subscribe before the failure.
+        std::thread::sleep(Duration::from_millis(200));
         panic!("fail_boot test seam");
     }
     let mut st = boot_state(host, opts.boot);
     st.offline_default_node = opts.offline;
     st.poster = poster.clone();
     let mut ctx = Ctx {
+        toast_tick: opts.toast_tick.unwrap_or(TOAST_TICK),
+        toast_seen: 0,
+        toast_gen: Arc::new(AtomicU64::new(0)),
         poster,
         alive,
         scan_cancel: Arc::new(AtomicBool::new(false)),
@@ -307,6 +363,11 @@ fn actor(
     publish(&mut st, snap, &mut published, on_change);
     spawn_ticker(&ctx, ticker_rx);
     for msg in rx {
+        // A stopped app runs nothing more: queued actions and inputs behind a
+        // parked host call are skipped, so the slot frees promptly.
+        if !ctx.alive.load(Ordering::SeqCst) {
+            break;
+        }
         match msg {
             Msg::Stop => break,
             Msg::Action(a) => step(&mut st, &mut ctx, snap, &mut published, on_change, Some(a)),
@@ -336,6 +397,12 @@ fn actor(
 
 /// Per-actor context the hand-wired actions need.
 struct Ctx {
+    toast_tick: Duration,
+    /// Last `toast_nonce` seen, to notice a new toast.
+    toast_seen: i32,
+    /// Generation of the running toast countdown; a new toast bumps it, which
+    /// ends the previous countdown thread.
+    toast_gen: Arc<AtomicU64>,
     poster: Poster,
     alive: Arc<AtomicBool>,
     scan_cancel: Arc<AtomicBool>,
@@ -442,11 +509,16 @@ fn step(
     }
     // The view the handler produced is visible BEFORE its effects run, like a
     // deferred event-loop invoke.
+    arm_toast(st, ctx);
     publish(st, snap, published, on_change);
     let mut n = 0;
     while !st.effects.is_empty() && n < MAX_EFFECT_STEPS {
         n += 1;
         for effect in std::mem::take(&mut st.effects) {
+            if !ctx.alive.load(Ordering::SeqCst) {
+                st.effects.clear();
+                return;
+            }
             match effect {
                 Effect::Invoke(a) => {
                     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| st.dispatch_action(a, ctx)));
@@ -456,8 +528,48 @@ fn step(
                 }
             }
         }
+        arm_toast(st, ctx);
         publish(st, snap, published, on_change);
     }
+}
+
+/// Reproduce `ui/app.slint`'s toast timer. A handler that showed a toast
+/// bumped `toast_nonce`; restart the countdown (`toast_ticks = 6`, the
+/// `changed toast-nonce` handler in globals.slint) and run one tick job per
+/// [`TOAST_TICK`] through the epoch-tagged queue. The fields stay
+/// shell-written: no `ViewInput`.
+fn arm_toast(st: &mut State, ctx: &mut Ctx) {
+    let nonce = st.view.ui.toast_nonce;
+    if nonce == ctx.toast_seen {
+        return;
+    }
+    ctx.toast_seen = nonce;
+    st.view.ui.toast_ticks = TOAST_TICKS;
+    let mine = ctx.toast_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let gen = ctx.toast_gen.clone();
+    let poster = ctx.poster.clone();
+    let alive = ctx.alive.clone();
+    let tick = ctx.toast_tick;
+    std::thread::spawn(move || {
+        for _ in 0..TOAST_TICKS {
+            std::thread::sleep(tick);
+            if !alive.load(Ordering::SeqCst) || gen.load(Ordering::SeqCst) != mine {
+                return;
+            }
+            let g = gen.clone();
+            post(&poster, move |s| {
+                // A newer toast restarted the countdown after this tick was
+                // queued: it is stale.
+                if g.load(Ordering::SeqCst) != mine || !s.view.ui.toast_open {
+                    return;
+                }
+                s.view.ui.toast_ticks -= 1;
+                if s.view.ui.toast_ticks <= 0 {
+                    s.view.ui.toast_open = false;
+                }
+            });
+        }
+    });
 }
 
 /// Publish `st.view` when it differs from the last snapshot, then notify.

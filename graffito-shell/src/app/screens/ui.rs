@@ -51,7 +51,7 @@ pub fn on_set_icloud_backup(&mut self, enabled: bool) {
 
 pub fn on_paste_compose(&mut self) {
         if let Some(text) = self.host.clipboard_text() {
-            let combined = format!("{}{}", self.view.compose.compose_text, text);
+            let combined = format!("{}{}", self.view.compose.compose_text, text.as_str());
             // Pushed when this handler returns; the deferred invoke runs after.
             self.view.compose.compose_text = combined;
             self.effects.push(crate::Effect::Invoke(crate::UiAction::ComposeChanged.into()));

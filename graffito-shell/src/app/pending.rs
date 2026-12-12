@@ -138,7 +138,11 @@ pub fn drain_pending(
     }
     for job in take_all() {
         before(self);
-        job(self);
+        // One panicking job must not discard the rest of the batch (the jobs
+        // are already taken off the queue).
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(self))).is_err() {
+            println!("cb: pending-job-panic (batch continues)");
+        }
         after(self);
     }
 }
@@ -244,6 +248,17 @@ pub fn scan_lane_submit(key: String, job: impl FnOnce() + Send + 'static) -> boo
             spawn_scan_lane_worker(id, key, Box::new(job));
             true
         }
+    }
+}
+
+/// Drop every QUEUED scan job (the running one finishes normally). Called when
+/// a driver starts and when it exits: a dead driver's queued key must not
+/// coalesce, and so swallow, the next driver's submission.
+pub fn scan_lane_clear_queued() {
+    let mut guard = SCAN_LANE.lock().expect("scan lane mutex");
+    let (lane, jobs) = &mut *guard;
+    for id in lane.clear_queued() {
+        jobs.remove(&id);
     }
 }
 
@@ -2893,6 +2908,47 @@ mod epoch_tests {
         );
         st.poster = Poster::with_epoch(Arc::new(|| {}), epoch);
         st
+    }
+
+    #[test]
+    fn a_panicking_job_does_not_discard_the_rest_of_the_batch() {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = take_all();
+        let mut st = state(9);
+        let p = st.poster.clone();
+        let ran = Arc::new(AtomicBool::new(false));
+        let r = ran.clone();
+        post(&p, |_| panic!("job throws"));
+        post(&p, move |_| r.store(true, Ordering::SeqCst));
+        st.drain_pending(&mut |_| {}, &mut |_| {});
+        assert!(ran.load(Ordering::SeqCst), "the job behind the panicking one never ran");
+    }
+
+    #[test]
+    fn a_dead_drivers_queued_scan_key_does_not_absorb_the_next_submission() {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        scan_lane_clear_queued();
+        let (hold_tx, hold_rx) = std::sync::mpsc::channel::<()>();
+        let (started_tx, started_rx) = std::sync::mpsc::channel::<()>();
+        // A runs a blocker, then queues the keyed job behind it.
+        assert!(scan_lane_submit("blocker".into(), move || {
+            started_tx.send(()).unwrap();
+            let _ = hold_rx.recv();
+        }));
+        started_rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        let a_ran = Arc::new(AtomicBool::new(false));
+        let ar = a_ran.clone();
+        assert!(scan_lane_submit("nbscan/x".into(), move || ar.store(true, Ordering::SeqCst)));
+        // Same key while queued coalesces: that is the bug's mechanism.
+        assert!(!scan_lane_submit("nbscan/x".into(), || {}));
+        // A dies.
+        scan_lane_clear_queued();
+        // B submits the same key: admitted, and it runs.
+        let (b_tx, b_rx) = std::sync::mpsc::channel::<()>();
+        assert!(scan_lane_submit("nbscan/x".into(), move || b_tx.send(()).unwrap()));
+        hold_tx.send(()).unwrap();
+        b_rx.recv_timeout(std::time::Duration::from_secs(10)).expect("B's job never ran");
+        assert!(!a_ran.load(Ordering::SeqCst), "A's cleared job ran");
     }
 
     #[test]

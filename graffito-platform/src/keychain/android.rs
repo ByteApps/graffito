@@ -391,21 +391,27 @@ pub fn set_window_secure(secure: bool) -> Result<(), String> {
 
 /// Replaces the Activity-based [`user_presence_check`] when set: `Ok(())`
 /// means the user was verified, `Err(msg)` is shown/logged as the refusal.
-pub type UserPresenceHook = std::sync::Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
+pub use crate::presence::UserPresenceHook;
 
-static PRESENCE_HOOK: std::sync::Mutex<Option<UserPresenceHook>> = std::sync::Mutex::new(None);
+static PRESENCE_HOOK: crate::presence::PresenceSlot = crate::presence::PresenceSlot::new();
 
-/// Install (or clear, with `None`) the user-presence hook. The native-UI
-/// bridge has no `NativeActivity` for the JNI path below, so it installs a
-/// hook that asks the Kotlin side (`PlatformHost::authenticate`). Unset in
-/// the Slint app, which keeps the Activity path exactly as it was.
-pub fn set_user_presence_hook(hook: Option<UserPresenceHook>) {
-    *PRESENCE_HOOK.lock().unwrap() = hook;
+/// Install the user-presence hook; keep the returned token and pass it to
+/// [`clear_user_presence_hook`], which clears only a hook that is still this
+/// one. The native-UI bridge has no `NativeActivity` for the JNI path below,
+/// so it installs a hook that asks the Kotlin side
+/// (`PlatformHost::authenticate`). Unset in the Slint app, which keeps the
+/// Activity path exactly as it was.
+pub fn install_user_presence_hook(hook: UserPresenceHook) -> UserPresenceHook {
+    PRESENCE_HOOK.install(hook)
+}
+
+/// Clear the hook if `token` still owns the slot.
+pub fn clear_user_presence_hook(token: &UserPresenceHook) -> bool {
+    PRESENCE_HOOK.clear_if_owner(token)
 }
 
 fn user_presence_check(reason: &str) -> Result<(), String> {
-    let hook = PRESENCE_HOOK.lock().unwrap().clone();
-    if let Some(hook) = hook {
+    if let Some(hook) = PRESENCE_HOOK.get() {
         return hook(reason);
     }
     user_presence_check_activity(reason)

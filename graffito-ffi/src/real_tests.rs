@@ -164,6 +164,16 @@ impl Fixture {
 
     /// With the lock already held by the caller (`REAL_LOCK` for the whole test).
     fn start_locked(guard: MutexGuard<'static, ()>, key: bool, reentrant: bool, panic_first: bool) -> Fixture {
+        Self::start_full(guard, key, reentrant, panic_first, None)
+    }
+
+    fn start_full(
+        guard: MutexGuard<'static, ()>,
+        key: bool,
+        reentrant: bool,
+        panic_first: bool,
+        toast_tick: Option<Duration>,
+    ) -> Fixture {
         std::env::set_var("GRAFFITO_KEYCHAIN_MEMORY", "1");
         if key {
             std::env::set_var("APP_KEY", TEST_WORDS);
@@ -189,7 +199,7 @@ impl Fixture {
         let app = start_app(
             AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: Some("testnet4".into()) },
             host.clone(),
-            RealOpts { offline: true, fail_boot: false },
+            RealOpts { offline: true, fail_boot: false, toast_tick },
         )
         .expect("start_real");
         let _ = rec.app.set(Arc::downgrade(&app));
@@ -380,7 +390,7 @@ fn a_second_real_app_is_refused_and_fixture_apps_refuse_nothing() {
     let second = GraffitoApp::start_real(
         AppConfig { data_dir: f.dir.to_string_lossy().into_owned(), network: None },
         f.host.clone(),
-        RealOpts { offline: true, fail_boot: false },
+        RealOpts { offline: true, fail_boot: false, ..Default::default() },
     );
     assert!(matches!(second, Err(GraffitoError::AlreadyRunning)));
     assert!(matches!(f.app.load_fixture("home".into()), Err(GraffitoError::NotFixtureMode)));
@@ -405,7 +415,7 @@ fn network_names_are_validated_never_defaulted() {
         let r = GraffitoApp::start_real(
             AppConfig { data_dir: "/nonexistent-never-created".into(), network: Some(bad.into()) },
             host.clone(),
-            RealOpts { offline: true, fail_boot: false },
+            RealOpts { offline: true, fail_boot: false, ..Default::default() },
         );
         assert!(matches!(&r, Err(GraffitoError::UnknownNetwork { name }) if name == bad), "{bad:?}");
     }
@@ -429,7 +439,18 @@ fn a_dead_actor_is_visible_and_keeps_the_slot_until_shutdown() {
     let host = Arc::new(RecHost::default());
     let dir = std::env::temp_dir().join(format!("graffito-ffi-dead-{}", std::process::id()));
     let cfg = AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: None };
-    let app = start_app(cfg.clone(), host.clone(), RealOpts { offline: true, fail_boot: true }).expect("start");
+    let app = start_app(cfg.clone(), host.clone(), RealOpts { offline: true, fail_boot: true, ..Default::default() }).expect("start");
+    struct Failed(Mutex<Sender<Vec<ViewSection>>>);
+    impl AppListener for Failed {
+        fn changed(&self, s: Vec<ViewSection>) {
+            let _ = self.0.lock().unwrap().send(s);
+        }
+    }
+    // Subscribed BEFORE the failure (the seam waits): hears it from the actor.
+    let (early_tx, early_rx) = channel();
+    app.subscribe(Arc::new(Failed(Mutex::new(early_tx))));
+    let early = early_rx.recv_timeout(Duration::from_secs(30)).expect("no Failed notification");
+    assert_eq!(early, vec![ViewSection::Failed]);
     let end = Instant::now() + Duration::from_secs(30);
     while app.is_alive() {
         assert!(Instant::now() < end, "the failed actor never reported");
@@ -437,12 +458,6 @@ fn a_dead_actor_is_visible_and_keeps_the_slot_until_shutdown() {
     }
     // A late subscriber still learns that it died.
     let (tx, rx) = channel();
-    struct Failed(Mutex<Sender<Vec<ViewSection>>>);
-    impl AppListener for Failed {
-        fn changed(&self, s: Vec<ViewSection>) {
-            let _ = self.0.lock().unwrap().send(s);
-        }
-    }
     app.subscribe(Arc::new(Failed(Mutex::new(tx))));
     let heard = rx.recv_timeout(Duration::from_secs(30)).expect("no Failed notification");
     assert_eq!(heard, vec![ViewSection::Failed]);
@@ -450,11 +465,11 @@ fn a_dead_actor_is_visible_and_keeps_the_slot_until_shutdown() {
     app.dispatch(Action::Ui(UiAction::DiceRoll(1)));
     assert_eq!(app.ui().dice_count, 0);
     // The dead app still owns the slot: a replacement cannot appear under it.
-    let second = GraffitoApp::start_real(cfg.clone(), host.clone(), RealOpts { offline: true, fail_boot: false });
+    let second = GraffitoApp::start_real(cfg.clone(), host.clone(), RealOpts { offline: true, fail_boot: false, ..Default::default() });
     assert!(matches!(second, Err(GraffitoError::AlreadyRunning)));
     app.shutdown();
     app.shutdown(); // idempotent
-    let replacement = start_app(cfg, host, RealOpts { offline: true, fail_boot: false }).expect("slot freed");
+    let replacement = start_app(cfg, host, RealOpts { offline: true, fail_boot: false, ..Default::default() }).expect("slot freed");
     drop(replacement);
     drop(app);
     drop(guard);
@@ -577,4 +592,76 @@ fn tab_selection_and_confirm_dialogs_work_through_the_driver() {
     assert!(f.heard(ViewSection::Ui));
     f.app.dispatch(Action::Ui(UiAction::OpenDiceClearConfirm));
     f.wait("dice confirm open", |a| a.ui().show_dice_clear_confirm);
+}
+
+/// Park the actor inside `pick_file`; returns the sender that releases it.
+fn park_in_host(f: &Fixture) -> Sender<()> {
+    let (entered_tx, entered_rx) = channel();
+    let (release_tx, release_rx) = channel();
+    *f.host.park.lock().unwrap() = Some((entered_tx, release_rx));
+    f.app.dispatch(Action::ImportSignedPsbt(ImportSignedPsbtAction::PsbtImportFile));
+    entered_rx.recv_timeout(Duration::from_secs(30)).expect("host never entered");
+    release_tx
+}
+
+#[test]
+fn shutdown_skips_everything_queued_behind_a_parked_host_call() {
+    let f = Fixture::start(false, false);
+    f.wait("terms", |a| a.route() == Route::Terms);
+    f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
+    f.wait("onboarding", |a| a.route() == Route::Onboarding);
+    let release = park_in_host(&f);
+    for _ in 0..5 {
+        f.app.dispatch(Action::Ui(UiAction::DiceRoll(1)));
+    }
+    f.app.set_input(ViewInput::ComposeText("late".into()));
+    f.app.shutdown();
+    release.send(()).unwrap();
+    // The slot frees promptly (the actor does not work through the queue).
+    let t0 = Instant::now();
+    let dir = std::env::temp_dir().join(format!("graffito-ffi-sd-{}", std::process::id()));
+    let again = start_app(
+        AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: None },
+        f.host.clone(),
+        RealOpts { offline: true, ..Default::default() },
+    )
+    .expect("slot freed");
+    assert!(t0.elapsed() < Duration::from_secs(10), "slot took {:?}", t0.elapsed());
+    drop(again);
+    assert_eq!(f.app.ui().dice_count, 0, "a queued action ran after shutdown");
+    assert_eq!(f.app.compose().compose_text, "", "a queued input ran after shutdown");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn nav_back_pressed_while_a_host_call_is_in_progress_is_dropped_others_stay_queued() {
+    let f = Fixture::start(true, false);
+    with_key_at_notebooks(&f);
+    f.app.dispatch(Action::Ui(UiAction::SelectTab(ShellTab::Settings)));
+    f.wait("settings", |a| a.route() == Route::Settings);
+    let release = park_in_host(&f);
+    f.app.dispatch(Action::Ui(UiAction::NavBack));
+    f.app.dispatch(Action::Ui(UiAction::DiceRoll(1)));
+    release.send(()).unwrap();
+    f.wait("the ordinary action stayed queued and ran", |a| a.ui().dice_count == 1);
+    assert_eq!(f.app.route(), Route::Settings, "NavBack from while the dialog was up was applied");
+    // Control: with no host call in progress NavBack is applied.
+    f.app.dispatch(Action::Ui(UiAction::NavBack));
+    f.wait("NavBack applied when idle", |a| a.route() == Route::Notebooks);
+}
+
+#[test]
+fn the_toast_closes_after_its_countdown_and_a_new_toast_restarts_it() {
+    let guard = REAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let f = Fixture::start_full(guard, true, false, false, Some(Duration::from_millis(150)));
+    with_key_at_notebooks(&f);
+    f.app.dispatch(Action::Ui(UiAction::CopyValue("a".into())));
+    f.wait("toast open with a full countdown", |a| a.ui().toast_open && a.ui().toast_ticks == 6);
+    // Let it run part-way down, then a new toast restarts the countdown.
+    f.wait("counting down", |a| a.ui().toast_ticks <= 4 && a.ui().toast_open);
+    f.app.dispatch(Action::Ui(UiAction::CopyValue("b".into())));
+    f.wait("restarted", |a| a.ui().toast_nonce == 2 && a.ui().toast_ticks == 6 && a.ui().toast_open);
+    // And it closes by itself, with the ticks at zero.
+    f.wait("closed", |a| !a.ui().toast_open);
+    assert!(f.app.ui().toast_ticks <= 0);
 }

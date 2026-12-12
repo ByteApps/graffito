@@ -116,6 +116,14 @@ impl Lane {
         self.running.clone()
     }
 
+    /// Forget every QUEUED job (not the running one) and return their ids, so
+    /// the executor can drop the matching closures. Used when the owner of
+    /// the queued work is gone: a dead owner's queued key must not coalesce
+    /// a live owner's submission.
+    pub fn clear_queued(&mut self) -> Vec<JobId> {
+        self.queued.drain(..).map(|(id, _)| id).collect()
+    }
+
     /// Number of jobs waiting behind the running one (0 if nothing is
     /// queued, regardless of whether something is running).
     pub fn depth(&self) -> usize {

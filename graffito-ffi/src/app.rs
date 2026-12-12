@@ -11,6 +11,8 @@ use std::collections::VecDeque;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
+use graffito_shell::app::driver::HostBusy;
 use crate::real::{AppConfig, FfiHost, PlatformHost};
 use zeroize::Zeroize;
 
@@ -291,31 +293,47 @@ pub(crate) struct RealOpts {
     pub offline: bool,
     /// Panic during boot, to exercise the failed state.
     pub fail_boot: bool,
+    /// Toast countdown tick (None = the app's 250 ms).
+    pub toast_tick: Option<Duration>,
 }
 
 /// Android's gated keychain reads need an Activity the bridge never
 /// registers: route them to `PlatformHost::authenticate` instead.
+/// The hook this app installed; clearing needs it back (see
+/// `graffito_platform::presence`), so a late shutdown of an old app never
+/// removes a newer app's hook.
+type PresenceToken = graffito_platform::presence::UserPresenceHook;
+
 #[cfg(target_os = "android")]
-fn install_presence_hook(host: Arc<dyn PlatformHost>) {
-    graffito_platform::keychain::set_user_presence_hook(Some(Arc::new(move |reason: &str| {
+fn install_presence_hook(host: Arc<dyn PlatformHost>, busy: HostBusy) -> Option<PresenceToken> {
+    Some(graffito_platform::keychain::install_user_presence_hook(Arc::new(move |reason: &str| {
+        let _busy = busy.enter();
         if host.authenticate(reason.to_string()) {
             Ok(())
         } else {
             Err("not authenticated".to_string())
         }
-    })));
+    })))
 }
 
 #[cfg(not(target_os = "android"))]
-fn install_presence_hook(_host: Arc<dyn PlatformHost>) {}
+fn install_presence_hook(_host: Arc<dyn PlatformHost>, _busy: HostBusy) -> Option<PresenceToken> {
+    None
+}
 
 #[cfg(target_os = "android")]
-fn clear_presence_hook() {
-    graffito_platform::keychain::set_user_presence_hook(None);
+fn clear_presence_hook(token: &PresenceToken) {
+    graffito_platform::keychain::clear_user_presence_hook(token);
 }
 
 #[cfg(not(target_os = "android"))]
-fn clear_presence_hook() {}
+fn clear_presence_hook(_token: &PresenceToken) {}
+
+fn clear_own_presence_hook(slot: &Mutex<Option<PresenceToken>>) {
+    if let Some(token) = slot.lock().unwrap().take() {
+        clear_presence_hook(&token);
+    }
+}
 
 /// The app object. `Send + Sync`; state sits behind a mutex that is released
 /// before any listener is called.
@@ -327,15 +345,15 @@ pub struct GraffitoApp {
     tx: Mutex<Sender<Job>>,
     /// Real mode: the shell driver. `None` in fixture mode.
     real: Option<graffito_shell::app::driver::Driver>,
+    /// Real mode on Android: the presence hook this app installed.
+    presence: Mutex<Option<PresenceToken>>,
 }
 
 impl Drop for GraffitoApp {
     /// The Android presence hook holds the host; let it go with the app. The
     /// shell thread is signalled (never joined) by the driver's own drop.
     fn drop(&mut self) {
-        if self.real.is_some() {
-            clear_presence_hook();
-        }
+        clear_own_presence_hook(&self.presence);
     }
 }
 
@@ -391,7 +409,7 @@ impl GraffitoApp {
                 }
             }
         });
-        Arc::new(Self { shared, tx: Mutex::new(tx), real })
+        Arc::new(Self { shared, tx: Mutex::new(tx), real, presence: Mutex::new(None) })
     }
 
     /// `new_real` with the test seams (`RealOpts`).
@@ -409,6 +427,7 @@ impl GraffitoApp {
                 return Err(GraffitoError::UnknownNetwork { name: name.clone() });
             }
         }
+        let busy = HostBusy::default();
         let shared = Self::new_shared(Views::default(), false);
         let mirror = Arc::clone(&shared);
         // Runs on the shell thread with no lock held: mirror the published
@@ -428,13 +447,17 @@ impl GraffitoApp {
             boot: BootOptions { data_dir: Some(config.data_dir.into()), network: config.network },
             fail_boot: test.fail_boot,
             offline: test.offline,
+            host_busy: busy.clone(),
+            toast_tick: test.toast_tick,
         };
-        let driver = Driver::start(Arc::new(FfiHost(host.clone())), opts, on_change, on_failed)
+        let driver = Driver::start(Arc::new(FfiHost(host.clone(), busy.clone())), opts, on_change, on_failed)
             .map_err(|e| match e {
                 DriverError::AlreadyRunning => GraffitoError::AlreadyRunning,
             })?;
-        install_presence_hook(host);
-        Ok(Self::start_with(shared, Some(driver)))
+        let token = install_presence_hook(host, busy);
+        let app = Self::start_with(shared, Some(driver));
+        *app.presence.lock().unwrap() = token;
+        Ok(app)
     }
 
     fn send(&self, job: Job) {
@@ -480,7 +503,7 @@ impl GraffitoApp {
     pub fn shutdown(&self) {
         if let Some(real) = &self.real {
             real.shutdown();
-            clear_presence_hook();
+            clear_own_presence_hook(&self.presence);
         }
     }
 

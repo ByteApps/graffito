@@ -268,6 +268,22 @@ GraffitoApp::is_alive() -> bool
   returns, so it is safe on the UI thread even while the shell thread is
   parked in a host call; the slot frees when that thread actually exits, so a
   `new_real` right after may still see `AlreadyRunning`: retry.
+- **Shutdown stops the app.** After `shutdown()` the shell thread runs
+  nothing more: actions and inputs still queued behind a handler parked in a
+  host call are skipped when it returns, and no new host call starts, so the
+  slot frees promptly.
+- **Back while a host call is open.** `NavBack` dispatched while the shell
+  thread is inside a host call that waits on a person (`pick_file`,
+  `save_file`, clipboard, `open_url`, `authenticate`) is dropped, silently,
+  like the Slint app drops it when a native dialog is up. Every other action
+  stays queued, in order.
+- **Toast.** `toast_open` closes by itself 1.5 s after the last toast
+  (`toast_ticks` counts 6 down every 250 ms, a new toast restarts it), the
+  same as the Slint timer. The fields are shell-written: no `ViewInput`.
+- **Clipboard.** `Host::clipboard_text` returns a wiping `Zeroizing<String>`;
+  handlers keep only what the view itself must hold.
+- **Word columns.** A host's `word_columns` is clamped to 2..=3, the range the
+  Slint host returns.
 - **Stale workers.** Every real app has an epoch; a job a worker posts after
   its app is gone is dropped unrun by the next app.
 - **Network.** `AppConfig.network` is validated: lower-case `mainnet`,
@@ -291,7 +307,9 @@ GraffitoApp::is_alive() -> bool
   reveal paths) needs an Activity the bridge never registers. On Android
   `new_real` installs a user-presence hook that calls
   `PlatformHost::authenticate(reason)` from the shell worker thread instead;
-  unset in the Slint app. It compiles for the Android target but CANNOT be
+  unset in the Slint app. The hook is owned by the app that installed
+  it: shutdown or drop clears it only while it is still that app's hook, so a
+  late shutdown of an old app cannot remove a newer one's. It compiles for the Android target but CANNOT be
   proven without a device: nothing here has run a BiometricPrompt.
 - **Not carried over yet.** Camera scans: the native layer decodes frames and
   dispatches the result (`ImportChanged`, `PsbtLoaded`, ...); the `*Scan`
@@ -371,3 +389,4 @@ One line per contract change, newest last: date, what, the version after it.
 - 2026-12-12: additive (version stays 1): real mode, review round: `ViewInput` + `set_input`/`inputs`/`clear_inputs`, `shutdown`/`is_alive`, `ViewSection::Failed`, `GraffitoError::UnknownNetwork`, content-based file methods on `PlatformHost` (`pick_file`/`save_file` changed from paths before any app used them; `pick_secret_file`, `save_secret_file`, `PickedContent`, `PickedSecret` added).
 - 2026-12-12: additive (version stays 1): fixture `terms-accept` (the first-run Terms gate; 45 fixtures, listed after the modals), `ShellTab { Notes, Wallet, Settings }` and `UiAction::SelectTab(ShellTab)` (id `ui.select-tab`; runs the notebook-list, coins and settings open handlers, so it adds no `cb:` line of its own), `UiAction::OpenResetConfirm` (`ui.open-reset-confirm`) and `UiAction::OpenPqExportPrivateConfirm` (`ui.open-pq-export-private-confirm`), native-only (no Slint callback behind them: Slint assigns `show-reset-confirm` / `pq-show-export-private-confirm` directly), `UiAction::OpenDiceClearConfirm` (`ui.open-dice-clear-confirm`) and `UiAction::OpenPqBackupConfirm` (`ui.open-pq-backup-confirm`) likewise, three flow steps de-`todo`d; Swift and Kotlin bindings, `ids.txt`, flow JSON, fixture snapshot and the golden dump regenerated.
 - 2026-12-12 (review fixes, version stays 1): `back_step` closes the quantum backup / export-private dialogs before the screen rules; `DiceClear` closes its confirmation; `SelectTab` has its own handlers (leave-screen cleanup, Wallet as a back-to-notebooks tab root, Settings with `return_screen = Notebooks`); `on_set_node_preset` records `node_index`; F11 opens the backup dialog (validator now checks modal-only controls); `State::stub` is hermetic (`force_memory_keychain`).
+- 2026-12-12: additive (version stays 1), review round 2: no wire change. Shutdown skips queued work, `NavBack` dropped during a host call, toast auto-close, clipboard text is `Zeroizing`, word columns clamped, presence hook ownership.

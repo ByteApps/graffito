@@ -28,9 +28,12 @@ impl PickedFile {
     /// The content as UTF-8 text with the error text `read_to_string` gives,
     /// so a handler's "file: {e}" status reads as before.
     pub fn into_text(self) -> Result<Zeroizing<String>, String> {
-        String::from_utf8(self.data.to_vec())
-            .map(Zeroizing::new)
-            .map_err(|_| "stream did not contain valid UTF-8".to_string())
+        // Validate in place first: the error path makes no copy, and the
+        // success path copies once into a buffer that wipes itself.
+        match std::str::from_utf8(&self.data) {
+            Ok(s) => Ok(Zeroizing::new(s.to_owned())),
+            Err(_) => Err("stream did not contain valid UTF-8".to_string()),
+        }
     }
 }
 
@@ -38,8 +41,9 @@ impl PickedFile {
 ///
 /// `Send + Sync` so a host can be shared with worker threads.
 pub trait Host: Send + Sync {
-    /// Current clipboard text, if any.
-    fn clipboard_text(&self) -> Option<String>;
+    /// Current clipboard text, if any. Wiped on drop: pasted text may be a
+    /// key, so handlers keep only what the view itself must hold.
+    fn clipboard_text(&self) -> Option<Zeroizing<String>>;
     /// Copy ordinary text. `false` when the OS refused.
     fn set_clipboard_text(&self, text: &str) -> bool;
     /// Copy secret material through the concealed / local-only / expiring
@@ -136,9 +140,9 @@ impl TestHost {
 }
 
 impl Host for TestHost {
-    fn clipboard_text(&self) -> Option<String> {
+    fn clipboard_text(&self) -> Option<Zeroizing<String>> {
         self.rec(HostCall::ClipboardText);
-        self.clipboard.lock().expect("clipboard").clone()
+        self.clipboard.lock().expect("clipboard").clone().map(Zeroizing::new)
     }
     fn set_clipboard_text(&self, text: &str) -> bool {
         self.rec(HostCall::SetClipboardText(text.to_string()));
@@ -199,6 +203,14 @@ impl Host for TestHost {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn into_text_validates_in_place_and_keeps_the_error_message() {
+        let ok = PickedFile { name: "k".into(), data: Zeroizing::new(b"abc".to_vec()) };
+        assert_eq!(ok.into_text().unwrap().as_str(), "abc");
+        let bad = PickedFile { name: "k".into(), data: Zeroizing::new(vec![0x61, 0xff, 0xfe]) };
+        assert_eq!(bad.into_text().unwrap_err(), "stream did not contain valid UTF-8");
+    }
+
     use super::*;
 
     #[test]
@@ -206,7 +218,7 @@ mod tests {
         let h = TestHost::new();
         assert!(h.set_clipboard_secret("hunter2"));
         assert!(h.set_clipboard_text("hi"));
-        assert_eq!(h.clipboard_text().as_deref(), Some("hi"));
+        assert_eq!(h.clipboard_text().map(|t| t.to_string()).as_deref(), Some("hi"));
         assert!(matches!(h.pick_file(&[], false), Ok(None)));
         let calls = h.calls();
         assert_eq!(calls[0], HostCall::SetClipboardSecret(7));

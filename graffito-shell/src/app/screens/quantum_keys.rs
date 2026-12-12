@@ -265,7 +265,7 @@ pub fn on_pq_save_public(&mut self) {
 
 pub fn on_pq_import_paste(&mut self) {
         match self.host.clipboard_text() {
-            Some(text) => self.view.quantum_keys.pq_import_text = text.into(),
+            Some(text) => self.view.quantum_keys.pq_import_text = crate::Secret::from(text.as_str()),
             None => self.view.quantum_keys.pq_import_error = "clipboard empty".into(),
         }
     }

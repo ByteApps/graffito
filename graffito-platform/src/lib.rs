@@ -5,6 +5,7 @@
 
 pub mod data_protection;
 pub mod keychain;
+pub mod presence;
 pub mod trace;
 
 #[cfg(target_os = "android")]
