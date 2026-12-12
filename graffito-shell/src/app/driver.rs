@@ -31,16 +31,34 @@
 //! Process-global state this inherits from the Slint design: the result
 //! queue ([`QUEUE`](crate::app::QUEUE)), `NET_OPS` and the scan lane are
 //! statics, so only ONE driver may be alive per process ([`Driver::start`]
-//! refuses a second). Worker threads a dropped driver started may still post
-//! afterwards; their jobs are discarded the next time a driver starts.
+//! refuses a second). Every driver has its own **epoch** (stamped on its
+//! [`Poster`]); a job posted by a worker that outlived its driver carries the
+//! old epoch and is dropped unrun by the next driver, so it can never touch
+//! a newer `State`.
+//!
+//! # Shutdown
+//!
+//! [`Driver::shutdown`] (and `Drop`, which calls it) only signals: it never
+//! joins, so it is safe on the UI thread even while the actor is parked in a
+//! host call. The process slot is freed when the actor thread actually
+//! exits, i.e. after the handler in progress returns.
+//!
+//! # Failure
+//!
+//! A panic in a handler or in `on_change` is caught and logged, and the actor
+//! carries on. A panic that escapes (boot, startup) marks the driver
+//! [failed](Driver::has_failed): the actor stays parked, still holding the
+//! process slot, until `shutdown`; `on_failed` is called once, and
+//! [`Driver::dispatch`] drops (and logs) actions while
+//! [`Driver::is_alive`] is false instead of queueing them silently.
 
 use crate::app::boot::{boot_state, BootOptions};
 use crate::app::*;
 use crate::{Action, Effect, Views};
+use crate::ViewInput;
 use std::sync::atomic::AtomicU64;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::Mutex;
-use std::thread::JoinHandle;
 use std::time::Duration;
 
 /// Delay of the first network sync after a key was loaded at boot.
@@ -80,23 +98,52 @@ pub type OnChange = Arc<dyn Fn(&Views, &Views) + Send + Sync>;
 #[derive(Clone, Debug, Default)]
 pub struct DriverOptions {
     pub boot: BootOptions,
+    /// Test seam: panic during boot, to exercise the failed state.
+    #[doc(hidden)]
+    pub fail_boot: bool,
     /// Withhold the network default node (`State::offline_default_node`), so
     /// a test can never queue a scan against a public node.
     pub offline: bool,
 }
 
+/// Source of driver epochs. 0 is the Slint app's ([`SLINT_EPOCH`]).
+static EPOCH: AtomicU64 = AtomicU64::new(1);
+
 enum Msg {
     Action(Action),
+    Input(ViewInput),
     Drain,
     Stop,
 }
 
 static LIVE: AtomicBool = AtomicBool::new(false);
 
+/// Where the (process-wide, register-once) iCloud change observer posts.
+static ICLOUD_TARGET: Mutex<Option<Poster>> = Mutex::new(None);
+static ICLOUD_ONCE: std::sync::Once = std::sync::Once::new();
+
+/// Live cross-device contact sync: when another device's change lands in the
+/// iCloud key-value store, merge it on the actor. The platform observer can
+/// only be registered once per process (its token is leaked on purpose), so
+/// it posts to whichever driver is current; a dead one's epoch makes the job
+/// a no-op. A no-op off Apple platforms.
+fn watch_icloud(poster: &Poster) {
+    *ICLOUD_TARGET.lock().unwrap() = Some(poster.clone());
+    ICLOUD_ONCE.call_once(|| {
+        graffito_platform::data_protection::icloud_start_observer(|| {
+            let target = ICLOUD_TARGET.lock().unwrap().clone();
+            if let Some(p) = target {
+                post(&p, |st| st.apply_icloud_contacts_merge());
+            }
+        });
+    });
+}
+
 /// Frees the process-wide slot when the actor thread ends, panic included.
 struct LiveGuard;
 impl Drop for LiveGuard {
     fn drop(&mut self) {
+        *ICLOUD_TARGET.lock().unwrap() = None;
         let _ = take_all();
         LIVE.store(false, Ordering::SeqCst);
     }
@@ -107,10 +154,9 @@ pub struct Driver {
     tx: Sender<Msg>,
     snapshot: Arc<Mutex<Arc<Views>>>,
     alive: Arc<AtomicBool>,
-    join: Mutex<Option<JoinHandle<()>>>,
-    actor: std::thread::ThreadId,
+    failed: Arc<AtomicBool>,
     /// Dropping this wakes the auto-refresh ticker so it exits.
-    _ticker_stop: Sender<()>,
+    _ticker_stop: Mutex<Option<Sender<()>>>,
 }
 
 impl Driver {
@@ -118,7 +164,12 @@ impl Driver {
     /// construction) and every keychain / network step run on the actor or
     /// its worker threads, never on the caller's. Views read before boot
     /// finishes are the defaults; `on_change` fires when boot publishes.
-    pub fn start(host: Arc<dyn crate::Host>, opts: DriverOptions, on_change: OnChange) -> Result<Driver, DriverError> {
+    pub fn start(
+        host: Arc<dyn crate::Host>,
+        opts: DriverOptions,
+        on_change: OnChange,
+        on_failed: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<Driver, DriverError> {
         if LIVE.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
             return Err(DriverError::AlreadyRunning);
         }
@@ -133,55 +184,83 @@ impl Driver {
 
         let wake_tx = Mutex::new(tx.clone());
         let wake_flag = wake_queued.clone();
-        let poster = Poster::new(Arc::new(move || {
+        let epoch = EPOCH.fetch_add(1, Ordering::SeqCst);
+        let poster = Poster::with_epoch(Arc::new(move || {
             if !wake_flag.swap(true, Ordering::SeqCst) {
                 let _ = wake_tx.lock().unwrap().send(Msg::Drain);
             }
-        }));
+        }), epoch);
 
         let snap = snapshot.clone();
         let alive_a = alive.clone();
-        let join = std::thread::Builder::new()
+        let failed = Arc::new(AtomicBool::new(false));
+        let failed_a = failed.clone();
+        std::thread::Builder::new()
             .name("graffito-shell".into())
             .spawn(move || {
                 let _live = LiveGuard;
-                let mut st = boot_state(host, opts.boot);
-                st.offline_default_node = opts.offline;
-                st.poster = poster.clone();
-                let mut ctx = Ctx {
-                    poster,
-                    alive: alive_a,
-                    scan_cancel: Arc::new(AtomicBool::new(false)),
-                    gen_edit: Arc::new(AtomicU64::new(0)),
-                    gen_pass: Arc::new(AtomicU64::new(0)),
-                };
-                startup(&mut st, &ctx);
-                let mut published = Arc::new(Views::default());
-                publish(&mut st, &snap, &mut published, &on_change);
-                // The ticker needs the poster; start it with the others.
-                spawn_ticker(&ctx, ticker_rx);
-                for msg in rx {
-                    match msg {
-                        Msg::Stop => break,
-                        Msg::Action(a) => step(&mut st, &mut ctx, &snap, &mut published, &on_change, Some(a)),
-                        Msg::Drain => {
-                            wake_queued.store(false, Ordering::SeqCst);
-                            step(&mut st, &mut ctx, &snap, &mut published, &on_change, None)
+                let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    actor(&rx, host, opts, poster, alive_a.clone(), &snap, &on_change, ticker_rx, &wake_queued)
+                }));
+                alive_a.store(false, Ordering::SeqCst);
+                if run.is_err() {
+                    // Something outside the per-step guards panicked (boot,
+                    // startup). Say so, then HOLD the slot until shutdown so
+                    // a dead app is never replaced under its owner.
+                    eprintln!("cb: actor-failed");
+                    failed_a.store(true, Ordering::SeqCst);
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| on_failed()));
+                    for msg in rx {
+                        if matches!(msg, Msg::Stop) {
+                            break;
                         }
                     }
                 }
-                ctx.alive.store(false, Ordering::SeqCst);
-                // `_live` frees the process-wide slot after `st` is gone
-                // (locals drop in reverse order).
+                // `_live` frees the process-wide slot here.
             })
             .expect("spawn graffito-shell");
-        let actor = join.thread().id();
-        Ok(Driver { tx, snapshot, alive, join: Mutex::new(Some(join)), actor, _ticker_stop: ticker_stop })
+        Ok(Driver { tx, snapshot, alive, failed, _ticker_stop: Mutex::new(Some(ticker_stop)) })
     }
 
-    /// Queue `action`; returns at once. Safe from any thread.
+    /// Queue `action`; returns at once. Safe from any thread. After a
+    /// failure or a shutdown the action is NOT queued: this is logged and
+    /// [`Driver::is_alive`] says false, so a front end can tell.
     pub fn dispatch(&self, action: Action) {
+        if !self.is_alive() {
+            eprintln!("cb: dispatch-dropped actor-not-alive");
+            return;
+        }
         let _ = self.tx.send(Msg::Action(action));
+    }
+
+    /// Queue a UI-written field value, ordered with [`Driver::dispatch`]. The
+    /// listeners are not told about the field the UI itself just wrote.
+    pub fn set_input(&self, input: ViewInput) {
+        if !self.is_alive() {
+            eprintln!("cb: input-dropped actor-not-alive");
+            return;
+        }
+        let _ = self.tx.send(Msg::Input(input));
+    }
+
+    /// True until the actor has failed or been shut down.
+    pub fn is_alive(&self) -> bool {
+        self.alive.load(Ordering::SeqCst) && !self.failed.load(Ordering::SeqCst)
+    }
+
+    /// True once an escaped panic killed the actor (distinct from a clean
+    /// shutdown).
+    pub fn has_failed(&self) -> bool {
+        self.failed.load(Ordering::SeqCst)
+    }
+
+    /// Stop the actor. Idempotent, any thread, never blocks: signals and
+    /// returns. The process slot frees when the actor exits, which waits for
+    /// a handler parked in a host call to return.
+    pub fn shutdown(&self) {
+        self.alive.store(false, Ordering::SeqCst);
+        let _ = self.tx.send(Msg::Stop);
+        self._ticker_stop.lock().unwrap().take();
     }
 
     /// The last published views. Never waits for a handler.
@@ -191,20 +270,68 @@ impl Driver {
 }
 
 impl Drop for Driver {
-    /// Stops the actor and waits for it, so the process slot is free for the
-    /// next driver when this returns. Waits for the handler in progress, if
-    /// any: do not drop a driver on a thread a parked host call needs. When
-    /// the last reference goes away ON the actor thread (a listener holding
-    /// the app), it only signals: joining itself would deadlock.
+    /// [`Driver::shutdown`]: signals, never joins.
     fn drop(&mut self) {
-        self.alive.store(false, Ordering::SeqCst);
-        let _ = self.tx.send(Msg::Stop);
-        if let Some(j) = self.join.lock().unwrap().take() {
-            if std::thread::current().id() != self.actor {
-                let _ = j.join();
+        self.shutdown();
+    }
+}
+
+/// The actor: build `State`, start up, then serve the channel until `Stop`.
+#[allow(clippy::too_many_arguments)]
+fn actor(
+    rx: &std::sync::mpsc::Receiver<Msg>,
+    host: Arc<dyn crate::Host>,
+    opts: DriverOptions,
+    poster: Poster,
+    alive: Arc<AtomicBool>,
+    snap: &Arc<Mutex<Arc<Views>>>,
+    on_change: &OnChange,
+    ticker_rx: std::sync::mpsc::Receiver<()>,
+    wake_queued: &Arc<AtomicBool>,
+) {
+    if opts.fail_boot {
+        panic!("fail_boot test seam");
+    }
+    let mut st = boot_state(host, opts.boot);
+    st.offline_default_node = opts.offline;
+    st.poster = poster.clone();
+    let mut ctx = Ctx {
+        poster,
+        alive,
+        scan_cancel: Arc::new(AtomicBool::new(false)),
+        gen_edit: Arc::new(AtomicU64::new(0)),
+        gen_pass: Arc::new(AtomicU64::new(0)),
+    };
+    startup(&mut st, &ctx);
+    let mut published = Arc::new(Views::default());
+    publish(&mut st, snap, &mut published, on_change);
+    spawn_ticker(&ctx, ticker_rx);
+    for msg in rx {
+        match msg {
+            Msg::Stop => break,
+            Msg::Action(a) => step(&mut st, &mut ctx, snap, &mut published, on_change, Some(a)),
+            Msg::Input(i) => {
+                // Apply to the live view AND to the last published one, so
+                // the diff sees no change in the field the UI just wrote (no
+                // echo loop); the getters still see the new value.
+                let mut seen = (*published).clone();
+                i.clone().apply(&mut seen);
+                i.apply(&mut st.view);
+                published = Arc::new(seen);
+                *snap.lock().unwrap() = published.clone();
+                let v = published.clone();
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| on_change(&v, &v))).is_err() {
+                    eprintln!("cb: on-change-panic (actor kept)");
+                }
+                publish(&mut st, snap, &mut published, on_change);
+            }
+            Msg::Drain => {
+                wake_queued.store(false, Ordering::SeqCst);
+                step(&mut st, &mut ctx, snap, &mut published, on_change, None)
             }
         }
     }
+    ctx.alive.store(false, Ordering::SeqCst);
 }
 
 /// Per-actor context the hand-wired actions need.
@@ -241,6 +368,10 @@ impl Ctx {
         let alive = self.alive.clone();
         std::thread::spawn(move || {
             std::thread::sleep(delay);
+            // A stopped driver's workers must not reach the keychain either.
+            if !alive.load(Ordering::SeqCst) {
+                return;
+            }
             let r = work();
             if alive.load(Ordering::SeqCst) {
                 post(&poster, move |s| apply(s, r));
@@ -338,7 +469,10 @@ fn publish(st: &mut State, snap: &Arc<Mutex<Arc<Views>>>, published: &mut Arc<Vi
     let new = Arc::new(st.view.clone());
     let old = std::mem::replace(published, new.clone());
     *snap.lock().unwrap() = new.clone();
-    on_change(&old, &new);
+    // A throwing listener must not kill the actor.
+    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| on_change(&old, &new))).is_err() {
+        eprintln!("cb: on-change-panic (actor kept)");
+    }
 }
 
 /// What `run()` does between building the window and showing it, minus the
@@ -413,6 +547,8 @@ fn startup(st: &mut State, ctx: &Ctx) {
         st.view.ui.terms_accept_mode = true;
         st.view.ui.screen = Route::Terms;
     }
+
+    watch_icloud(&ctx.poster);
 
     // Native front ends have no splash cover; the Slint app reveals after the
     // same delay as a fallback.

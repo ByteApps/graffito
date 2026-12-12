@@ -7,11 +7,32 @@
 //! system browser, bundle metadata). Key storage is NOT here: it is the
 //! toolkit-free `graffito-platform` crate, called directly.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
+use zeroize::Zeroizing;
 
 /// What a file picker should offer: `(label, extensions)` pairs. Empty = any.
 pub type FileFilters<'a> = &'a [(&'a str, &'a [&'a str])];
+
+/// A file the user picked, as content: handlers never see a path the host
+/// returned, so nothing but the host ever touches the file system for the
+/// user's files and no temp copy of key material is needed.
+pub struct PickedFile {
+    /// Display name (the file name), for messages only.
+    pub name: String,
+    /// The bytes, wiped on drop.
+    pub data: Zeroizing<Vec<u8>>,
+}
+
+impl PickedFile {
+    /// The content as UTF-8 text with the error text `read_to_string` gives,
+    /// so a handler's "file: {e}" status reads as before.
+    pub fn into_text(self) -> Result<Zeroizing<String>, String> {
+        String::from_utf8(self.data.to_vec())
+            .map(Zeroizing::new)
+            .map_err(|_| "stream did not contain valid UTF-8".to_string())
+    }
+}
 
 /// Services the host platform provides to the state machine.
 ///
@@ -24,10 +45,15 @@ pub trait Host: Send + Sync {
     /// Copy secret material through the concealed / local-only / expiring
     /// clipboard path. `false` when the OS refused.
     fn set_clipboard_secret(&self, text: &str) -> bool;
-    /// Ask the user to pick a file to read. `None` = cancelled / unsupported.
-    fn pick_file(&self, filters: FileFilters<'_>) -> Option<PathBuf>;
-    /// Ask the user where to save a file named `name`. `None` = cancelled.
-    fn save_file(&self, name: &str) -> Option<PathBuf>;
+    /// Ask the user to pick a file and return its content. `Ok(None)` =
+    /// cancelled / unsupported; `Err(text)` = it could not be read (`text` is
+    /// the OS error, shown as "read failed: …"). `secret` marks key material:
+    /// a native host moves it as a redacted `Secret`, never a plain buffer.
+    fn pick_file(&self, filters: FileFilters<'_>, secret: bool) -> Result<Option<PickedFile>, String>;
+    /// Ask the user where to save `data` as `suggested_name` and write it.
+    /// `Ok(true)` = saved, `Ok(false)` = cancelled / not saved, `Err(text)` =
+    /// the write failed. `secret` as for [`Host::pick_file`].
+    fn save_file(&self, suggested_name: &str, data: &[u8], secret: bool) -> Result<bool, String>;
     /// Open `url` in the system browser. `false` when it could not be opened.
     fn open_url(&self, url: &str) -> bool;
     /// The store-shipped marketing version, if the bundle has one.
@@ -67,6 +93,8 @@ pub enum HostCall {
     SetClipboardSecret(usize),
     PickFile,
     SaveFile(String),
+    /// `save_file` content length only: key material is never recorded.
+    SaveFileLen(usize),
     OpenUrl(String),
     AppVersion,
     BuildNumber,
@@ -121,13 +149,14 @@ impl Host for TestHost {
         self.rec(HostCall::SetClipboardSecret(text.len()));
         true
     }
-    fn pick_file(&self, _filters: FileFilters<'_>) -> Option<PathBuf> {
+    fn pick_file(&self, _filters: FileFilters<'_>, _secret: bool) -> Result<Option<PickedFile>, String> {
         self.rec(HostCall::PickFile);
-        None
+        Ok(None)
     }
-    fn save_file(&self, name: &str) -> Option<PathBuf> {
+    fn save_file(&self, name: &str, data: &[u8], _secret: bool) -> Result<bool, String> {
         self.rec(HostCall::SaveFile(name.to_string()));
-        None
+        self.rec(HostCall::SaveFileLen(data.len()));
+        Ok(false)
     }
     fn open_url(&self, url: &str) -> bool {
         self.rec(HostCall::OpenUrl(url.to_string()));
@@ -178,7 +207,7 @@ mod tests {
         assert!(h.set_clipboard_secret("hunter2"));
         assert!(h.set_clipboard_text("hi"));
         assert_eq!(h.clipboard_text().as_deref(), Some("hi"));
-        assert_eq!(h.pick_file(&[]), None);
+        assert!(matches!(h.pick_file(&[], false), Ok(None)));
         let calls = h.calls();
         assert_eq!(calls[0], HostCall::SetClipboardSecret(7));
         assert!(!format!("{calls:?}").contains("hunter2"));

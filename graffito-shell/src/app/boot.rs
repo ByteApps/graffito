@@ -58,21 +58,23 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
         .ok()
         .and_then(|c| serde_json::from_str(&c).ok())
         .unwrap_or(serde_json::Value::Null);
-    let network = opts
-        .network
-        .clone()
-        .or_else(|| std::env::var("APP_NETWORK").ok())
-        .or_else(|| config.get("network").and_then(|v| v.as_str()).map(String::from))
-        .and_then(|s| Network::from_str_opt(&s))
-        // First-run default only (APP_NETWORK env + a saved config.json network
-        // both win above): release builds — the ones shipped to iOS / Mac /
-        // Android — start a fresh install on MAINNET; dev/debug builds start on
-        // testnet4 for safe testing.
-        .unwrap_or(if cfg!(debug_assertions) {
-            Network::Testnet4
-        } else {
-            Network::Mainnet
-        });
+    // Each source is parsed BEFORE falling to the next: an unknown name in an
+    // earlier source (a typo in APP_NETWORK, a stale config value) must not
+    // hide a valid later one, and never silently becomes the build default
+    // when a later source is valid.
+    let network = pick_network([
+        opts.network.clone(),
+        std::env::var("APP_NETWORK").ok(),
+        config.get("network").and_then(|v| v.as_str()).map(String::from),
+    ])
+    // First-run default only: release builds — the ones shipped to iOS / Mac /
+    // Android — start a fresh install on MAINNET; dev/debug builds start on
+    // testnet4 for safe testing.
+    .unwrap_or(if cfg!(debug_assertions) {
+        Network::Testnet4
+    } else {
+        Network::Mainnet
+    });
     let account: u32 = std::env::var("APP_ACCOUNT")
         .ok()
         .and_then(|a| a.parse().ok())
@@ -352,5 +354,25 @@ pub fn compose_defaults_from_config(config: &serde_json::Value) -> ComposeDefaul
             let legacy_pq_mlkem_off = config.get("pq_mlkem_off").and_then(|v| v.as_bool()).unwrap_or(false);
             ComposeDefaults { pq_mlkem_off: legacy_pq_mlkem_off, ..ComposeDefaults::default() }
         }
+    }
+}
+
+/// The first source that names a known network, in priority order. A source
+/// that is present but unknown is skipped, not treated as an answer.
+pub fn pick_network(sources: [Option<String>; 3]) -> Option<Network> {
+    sources.into_iter().flatten().find_map(|s| Network::from_str_opt(&s))
+}
+
+#[cfg(test)]
+mod network_tests {
+    use super::*;
+
+    #[test]
+    fn each_source_is_parsed_before_falling_to_the_next() {
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(pick_network([some("Testnet4"), some("signet"), None]), Some(Network::Signet));
+        assert_eq!(pick_network([None, some("main"), some("regtest")]), Some(Network::Regtest));
+        assert_eq!(pick_network([some("testnet3"), None, None]), None);
+        assert_eq!(pick_network([some("mainnet"), some("signet"), None]), Some(Network::Mainnet));
     }
 }

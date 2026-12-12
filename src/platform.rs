@@ -1158,11 +1158,21 @@ impl graffito_shell::Host for SlintHost {
     fn set_clipboard_secret(&self, text: &str) -> bool {
         set_clipboard_secret(text)
     }
-    fn pick_file(&self, filters: graffito_shell::FileFilters<'_>) -> Option<PathBuf> {
-        pick_file(filters)
+    fn pick_file(
+        &self,
+        filters: graffito_shell::FileFilters<'_>,
+        _secret: bool,
+    ) -> Result<Option<graffito_shell::PickedFile>, String> {
+        // The desktop dialog hands back a path; the read happens here, so the
+        // handlers only ever see content (exactly the reads they used to do).
+        let Some(path) = pick_file(filters) else { return Ok(None) };
+        let data = std::fs::read(&path).map_err(|e| e.to_string())?;
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        Ok(Some(graffito_shell::PickedFile { name, data: zeroize::Zeroizing::new(data) }))
     }
-    fn save_file(&self, name: &str) -> Option<PathBuf> {
-        save_file(name)
+    fn save_file(&self, suggested_name: &str, data: &[u8], _secret: bool) -> Result<bool, String> {
+        let Some(path) = save_file(suggested_name) else { return Ok(false) };
+        std::fs::write(&path, data).map(|()| true).map_err(|e| e.to_string())
     }
     fn open_url(&self, url: &str) -> bool {
         open_url(url)

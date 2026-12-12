@@ -100,8 +100,13 @@ pub fn on_paste_import(&mut self) {
     }
 
 pub fn on_import_file(&mut self) {
-        if let Some(path) = self.host.pick_file(&[]) {
-            match std::fs::read_to_string(&path) {
+        // The file is a key: it moves as a secret.
+        let picked = self
+            .host
+            .pick_file(&[], true)
+            .and_then(|f| f.map(|f| f.into_text()).transpose());
+        if let Some(read) = picked.transpose() {
+            match read {
                 Ok(text) => {
                     println!("cb: import-file len={}", text.trim().len());
                     self.view.import_key.import_text = text.trim().into();

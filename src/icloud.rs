@@ -15,10 +15,6 @@
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod apple {
-    use objc2_foundation::{
-        NSNotificationCenter, NSUbiquitousKeyValueStoreDidChangeExternallyNotification,
-    };
-
     /// `synchronize()` (best-effort — pulls in whatever iCloud has landed
     /// since last check) then read the one key. `None` covers every "no
     /// value yet" case: never written, no iCloud account, or an
@@ -74,23 +70,7 @@ mod apple {
     /// registration is meant to live for the whole app session, so there's
     /// nothing to clean up on the way out.
     pub fn start_observer(cb: impl Fn() + 'static) {
-        use block2::RcBlock;
-        use core::ptr::NonNull;
-        use objc2_foundation::NSNotification;
-
-        let center = NSNotificationCenter::defaultCenter();
-        let block = RcBlock::new(move |_note: NonNull<NSNotification>| {
-            cb();
-        });
-        let observer = unsafe {
-            center.addObserverForName_object_queue_usingBlock(
-                Some(NSUbiquitousKeyValueStoreDidChangeExternallyNotification),
-                None,
-                None,
-                &block,
-            )
-        };
-        std::mem::forget(observer);
+        graffito_platform::data_protection::icloud_start_observer(cb)
     }
 }
 

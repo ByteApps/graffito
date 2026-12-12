@@ -101,6 +101,37 @@ pub fn icloud_available() -> bool {
     NSFileManager::defaultManager().ubiquityIdentityToken().is_some()
 }
 
+/// Register for `NSUbiquitousKeyValueStoreDidChangeExternallyNotification`
+/// (a change synced in from ANOTHER device landed) and call `cb` every time,
+/// on whatever thread delivered the notification. `cb` must only hand the
+/// work to its own thread. The observer token is leaked on purpose: Apple
+/// unregisters the block-based observer when the token deallocates, and this
+/// registration lives for the process, so callers register ONCE.
+#[cfg(target_vendor = "apple")]
+pub fn icloud_start_observer(cb: impl Fn() + 'static) {
+    use block2::RcBlock;
+    use core::ptr::NonNull;
+    use objc2_foundation::{
+        NSNotification, NSNotificationCenter, NSUbiquitousKeyValueStoreDidChangeExternallyNotification,
+    };
+    let center = NSNotificationCenter::defaultCenter();
+    let block = RcBlock::new(move |_note: NonNull<NSNotification>| {
+        cb();
+    });
+    let observer = unsafe {
+        center.addObserverForName_object_queue_usingBlock(
+            Some(NSUbiquitousKeyValueStoreDidChangeExternallyNotification),
+            None,
+            None,
+            &block,
+        )
+    };
+    std::mem::forget(observer);
+}
+
+#[cfg(not(target_vendor = "apple"))]
+pub fn icloud_start_observer(_cb: impl Fn() + 'static) {}
+
 #[cfg(not(target_vendor = "apple"))]
 pub fn icloud_load_blob() -> Option<String> {
     None

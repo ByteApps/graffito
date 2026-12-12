@@ -218,11 +218,14 @@ pub fn on_save_rename(&mut self, name: String) {
     }
 
 pub fn on_contact_pq_file(&mut self) {
-        if let Some(path) = self.host.pick_file(&[("Key", &["asc", "txt", "pgp", "gpg"])]) {
-            match std::fs::read_to_string(&path) {
+        // A contact's PUBLIC key file: plain content.
+        match self.host.pick_file(&[("Key", &["asc", "txt", "pgp", "gpg"])], false) {
+            Ok(Some(f)) => match f.into_text() {
                 Ok(text) => self.view.modals.rename_pq_input = text.trim().into(),
                 Err(e) => self.view.modals.rename_pq_error = format!("file: {e}").into(),
-            }
+            },
+            Ok(None) => {}
+            Err(e) => self.view.modals.rename_pq_error = format!("file: {e}").into(),
         }
     }
 
@@ -328,14 +331,13 @@ pub fn on_pq_save_private(&mut self) {
         };
         let armor = app_core::pqkeys::export_private_armor(&kp);
         self.view.ui.pq_show_backup_confirm = false;
-        if let Some(path) = self.host.save_file("quantum-private-key.asc") {
-            match std::fs::write(&path, armor.as_bytes()) {
-                Ok(()) => {
-                    println!("cb: pq-key-export private len={}", armor.len());
-                    self.view.ui.status = "saved private key".into();
-                }
-                Err(e) => self.view.ui.status = format!("save failed: {e}").into(),
+        match self.host.save_file("quantum-private-key.asc", armor.as_bytes(), true) {
+            Ok(true) => {
+                println!("cb: pq-key-export private len={}", armor.len());
+                self.view.ui.status = "saved private key".into();
             }
+            Ok(false) => {}
+            Err(e) => self.view.ui.status = format!("save failed: {e}").into(),
         }
     }
 
