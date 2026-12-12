@@ -64,8 +64,6 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 # / single_click) — drives the real AppWindow with NO window, focus, or
 # coordinates. See tests/ui_harness_spike.rs and the graffito-mac-ui memory.
 i-slint-backend-testing = "=1.17.1"
-# `State` never dials a public node under test (see the feature's doc).
-graffito-shell = { path = "graffito-shell", features = ["app", "test-offline-node"] }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 # Key material at rest: Keychain (SecretStore spec in the PLAN).

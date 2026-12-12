@@ -230,7 +230,7 @@ fn switching_notebooks_resets_the_window() {
     // network-free and drives activate() directly instead of the full
     // callback).
     st.ensure_notebook(1);
-    let material = st.material.as_ref().unwrap().to_string();
+    let material = st.material_for_test().unwrap().to_string();
     st.nb_index = 1;
     st.activate(&material, false).expect("open notebook 1");
     st.sync_in(&app);

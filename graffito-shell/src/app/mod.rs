@@ -330,6 +330,10 @@ pub struct State {
     pub poster: pending::Poster,
     /// Host services (clipboard, file dialogs, URLs, bundle metadata).
     pub host: Arc<dyn crate::Host>,
+    /// When true `default_node_base` withholds the network default node. Only
+    /// the test stub sets it, so a flow test that switches to mainnet/signet
+    /// can never queue a real scan; `boot` leaves it false.
+    pub offline_default_node: bool,
     pub fees: Option<FeeRates>,
     pub usd: Option<f64>,
     /// Session cache stamp for [`refresh_fees_price`] (network-efficiency,
@@ -393,7 +397,7 @@ pub struct State {
     /// phrase" (stays verified) from "the user touched it" (reverts to
     /// unverified) without re-running generate or trusting the toggle
     /// alone. `None` before the first Generate tap this session.
-    pub pq_passphrase_generated: Option<String>,
+    pub(crate) pq_passphrase_generated: Option<String>,
     /// Resolved recipient's ML-KEM display, cached by address so it's only
     /// reparsed when the recipient actually changes (parsing armor on
     /// every repaint would be wasted work — `pqkeys::contact_pq_display`'s
@@ -419,7 +423,7 @@ pub struct State {
     /// open notes sealed to this imported key. Zeroized on drop
     /// (`MlKemKeypair`'s own `Drop`); `None` before the first load/import
     /// this session, or after "Remove imported key".
-    pub pq_imported: Option<app_core::notes_core::pq::MlKemKeypair>,
+    pub(crate) pq_imported: Option<app_core::notes_core::pq::MlKemKeypair>,
     /// "My quantum key" replace guard (plans/PLAN-graffito-quantum-key.md):
     /// Generate/Import over an EXISTING `pq_imported` key routes through a
     /// confirm modal instead of acting immediately — this remembers WHICH
@@ -437,7 +441,7 @@ pub struct State {
     /// Coin-suggestion strategy: false = fewest coins (largest-first),
     /// true = consolidate (smallest-first).
     pub consolidate_coins: bool,
-    pub material: Option<Zeroizing<String>>, // session cache: avoids re-prompting Touch ID
+    pub(crate) material: Option<Zeroizing<String>>, // session cache: avoids re-prompting Touch ID
     /// Bitcoin Core RPC ranged-watch descriptors (U7,
     /// `../plans/PLAN-graffito-app-core-rpc.md` §2.2's "ranged descriptor
     /// import" finally gets a caller) for the ACTIVE (identity, account,
@@ -467,12 +471,12 @@ pub struct State {
     /// A saved identity exists in the keychain (probed WITHOUT unlocking it).
     /// Drives onboarding's "Restore saved key" door.
     pub saved_key_present: bool,
-    pub pending_import: Option<Zeroizing<String>>, // hierarchical import awaiting account pick
-    pub pending_mnemonic: Option<String>,
+    pub(crate) pending_import: Option<Zeroizing<String>>, // hierarchical import awaiting account pick
+    pub(crate) pending_mnemonic: Option<String>,
     /// Dice rolls typed on screen 28. These ARE the seed for a dice
     /// identity, so they are held Zeroizing and never logged — only the
     /// count and the (public, on-screen) hash ever reach a log line.
-    pub dice_rolls: Zeroizing<String>,
+    pub(crate) dice_rolls: Zeroizing<String>,
     /// Word count picked on the onboarding door, carried through screen 27.
     pub new_word_count: usize,
     pub quiz_indices: Vec<usize>,
@@ -545,7 +549,7 @@ pub struct State {
     /// switch to is already derived — `private-select` just reads a
     /// field, no re-derivation/re-auth. Dropped (zeroized) on hide/back/
     /// reset. Public keys never touch this — they derive from `material`.
-    pub reveal_formats: Option<app_core::keyexport::ExportFormats>,
+    pub(crate) reveal_formats: Option<app_core::keyexport::ExportFormats>,
     /// Funding-unification M3: whether the active identity's key material
     /// can derive a BIP-84 spending wallet (mnemonic / master xprv) —
     /// computed once per `activate()`, gates the Settings toggle and the
@@ -1037,6 +1041,36 @@ pub struct WatchBump {
 
 
 impl State {
+    /// Whether a key phrase / key is cached for the session (no Touch ID
+    /// re-prompt). The material itself never leaves `State`.
+    pub fn has_material(&self) -> bool {
+        self.material.is_some()
+    }
+
+    /// Test-only borrow of the cached key material.
+    #[doc(hidden)]
+    pub fn material_for_test(&self) -> Option<&str> {
+        self.material.as_ref().map(|m| m.as_str())
+    }
+
+    /// Test-only borrow of the staged (not yet confirmed) recovery phrase.
+    #[doc(hidden)]
+    pub fn pending_mnemonic_for_test(&self) -> Option<&str> {
+        self.pending_mnemonic.as_deref()
+    }
+
+    /// Test-only borrow of the dice rolls (they ARE the seed).
+    #[doc(hidden)]
+    pub fn dice_rolls_for_test(&self) -> &str {
+        self.dice_rolls.as_str()
+    }
+
+    /// Test-only borrow of the imported ML-KEM keypair.
+    #[doc(hidden)]
+    pub fn pq_imported_for_test(&self) -> Option<&app_core::notes_core::pq::MlKemKeypair> {
+        self.pq_imported.as_ref()
+    }
+
     /// The active identity, if any. (The field stays crate-private: it holds
     /// key material, so front ends read it through this borrow only.)
     pub fn identity(&self) -> Option<&AppIdentity> {
@@ -1060,7 +1094,7 @@ impl State {
         self.node_urls
             .get(self.network.as_str())
             .cloned()
-            .or_else(|| Self::default_node_base(self.network))
+            .or_else(|| self.default_node_base(self.network))
     }
 
     /// The network-default node base. Unit tests never dial a public node:
@@ -1069,16 +1103,11 @@ impl State {
     /// `SCAN_LANE`, which (offline or sandboxed) blocks for the transport's
     /// 30 s timeouts and starves every later test that waits for the lane to
     /// go idle. Tests that want a node set `node_urls` explicitly.
-    fn default_node_base(network: Network) -> Option<String> {
-        #[cfg(feature = "test-offline-node")]
-        {
-            let _ = network;
-            None
+    pub fn default_node_base(&self, network: Network) -> Option<String> {
+        if self.offline_default_node {
+            return None;
         }
-        #[cfg(not(feature = "test-offline-node"))]
-        {
-            app_core::chain::default_base(network).map(String::from)
-        }
+        app_core::chain::default_base(network).map(String::from)
     }
 
     /// The custom block-explorer base for this network (Settings), or None for
@@ -1382,6 +1411,7 @@ impl State {
             effects: Vec::new(),
             poster: pending::Poster::detached(),
             host,
+            offline_default_node: true,
             fees: None,
             usd: None,
             fees_fetched_at: None,
@@ -2300,5 +2330,37 @@ mod send_probe {
         assert_eq!(host.calls(), vec![crate::HostCall::SetClipboardText("bcrt1qexample".to_string())]);
         st.on_copy_text("backup-words".to_string(), "abandon abandon");
         assert_eq!(host.calls()[1], crate::HostCall::SetClipboardSecret(15));
+    }
+    fn stub(host: Arc<crate::TestHost>) -> State {
+        State::stub(host, Network::Mainnet, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new())
+    }
+
+    /// A normally built `State` (`offline_default_node == false`, what `boot`
+    /// sets) resolves the public default node on every public network; the
+    /// test stub withholds it so flow tests never queue a real scan.
+    #[test]
+    fn default_node_is_public_unless_the_stub_withholds_it() {
+        let mut st = stub(Arc::new(crate::TestHost::new()));
+        assert!(st.offline_default_node, "the test stub must withhold the default node");
+        for n in [Network::Mainnet, Network::Testnet4, Network::Signet] {
+            assert_eq!(st.default_node_base(n), None, "{n:?}: stub");
+        }
+        st.offline_default_node = false; // what boot() builds
+        for n in [Network::Mainnet, Network::Testnet4, Network::Signet] {
+            let want = app_core::chain::default_base(n).map(String::from);
+            assert!(want.is_some(), "{n:?} has a public default");
+            assert_eq!(st.default_node_base(n), want, "{n:?}: normal build");
+        }
+        // An explicit per-network URL still wins on the stub.
+        st.offline_default_node = true;
+        st.node_urls.insert(Network::Mainnet.as_str().to_string(), "http://127.0.0.1:1".to_string());
+        assert_eq!(st.base_url().as_deref(), Some("http://127.0.0.1:1"));
+    }
+
+    /// `boot()` is the only non-stub constructor and must leave the flag off.
+    #[test]
+    fn boot_does_not_withhold_the_default_node() {
+        let src = include_str!("boot.rs");
+        assert!(src.contains("offline_default_node: false,"));
     }
 }

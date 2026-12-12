@@ -55,7 +55,7 @@ fn create_seed_backup_quiz_lands_on_notebook_list_named_notebook_1() {
     st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::BackupWords);
     assert!(!app.global::<BackupWords>().get_seed_from_dice());
-    let phrase = st.pending_mnemonic.clone().expect("staged mnemonic");
+    let phrase = st.pending_mnemonic_for_test().expect("staged mnemonic").to_string();
     assert_eq!(phrase.split(' ').count(), 12);
 
     // "I wrote them down" → the backup quiz. `quiz_indices` is read

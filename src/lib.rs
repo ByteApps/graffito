@@ -400,7 +400,7 @@ pub fn run() {
         let mut s = st.borrow_mut();
         let synced = keychain::is_synced(KEYCHAIN_ACCOUNT);
         let icloud_avail = keychain::icloud_available();
-        let has_key = s.material.is_some();
+        let has_key = s.has_material();
         s.icloud_backup = if has_key { synced } else { icloud_avail };
         s.view.ui.icloud_backup = s.icloud_backup;
         s.view.ui.icloud_enabled = icloud_avail; // iCloud usable for new backups

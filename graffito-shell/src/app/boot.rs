@@ -161,6 +161,7 @@ pub fn boot(host: Arc<dyn crate::Host>) -> Rc<RefCell<State>> {
         effects: Vec::new(),
         poster: crate::app::pending::Poster::detached(),
         host: host.clone(),
+        offline_default_node: false,
         fees: None,
         usd: None,
         fees_fetched_at: None,

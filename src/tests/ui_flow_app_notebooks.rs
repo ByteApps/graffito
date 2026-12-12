@@ -73,7 +73,7 @@ fn create_name_open_archive() {
     // Open the new notebook: the same `activate()` call
     // `on_open_notebook` makes (see this file's header for why the
     // network-dialing tail is skipped here).
-    let material = st.material.as_ref().unwrap().to_string();
+    let material = st.material_for_test().unwrap().to_string();
     st.nb_index = 1;
     st.activate(&material, false).expect("open notebook 1");
     assert_eq!(st.identity().unwrap().index, 1, "the active identity is now notebook 1");
