@@ -113,7 +113,7 @@ class ScreenshotsTest {
     }
 }
 
-/** Terms accept mode, composed directly (no fixture is in this mode). */
+/** Terms accept mode (the `terms-accept` fixture), composed directly. */
 class TermsAcceptScreenshotsTest {
     @get:Rule val rule = createComposeRule()
 
@@ -121,8 +121,8 @@ class TermsAcceptScreenshotsTest {
 
     @Test
     fun acceptModeInLightDarkAndLargestFont() {
-        val app = GraffitoApp.newFixture("terms")
-        val ui = app.ui().copy(termsAcceptMode = true)
+        val app = GraffitoApp.newFixture("terms-accept")
+        val ui = app.ui()
         val info = app.info()
         val terms = app.terms()
         var look by mutableStateOf(Look(false, 1.0f))

@@ -15,9 +15,8 @@ import org.junit.Rule
 import org.junit.Test
 import uniffi.graffito_ffi.GraffitoApp
 import uniffi.graffito_shell.Action
-import uniffi.graffito_shell.NotebooksAction
+import uniffi.graffito_shell.ShellTab
 import uniffi.graffito_shell.Route
-import uniffi.graffito_shell.SettingsAction
 import uniffi.graffito_shell.UiAction
 
 /**
@@ -132,8 +131,8 @@ class NativeScreensTest {
         rule.onNodeWithTag(Ids.TAB_WALLET).performClick()
         rule.onNodeWithTag(Ids.TAB_SETTINGS).performClick()
         waitDispatched(listOf(
-            Action.Settings(SettingsAction.OpenCoins),
-            Action.Notebooks(NotebooksAction.SettingsOpen),
+            Action.Ui(UiAction.SelectTab(ShellTab.WALLET)),
+            Action.Ui(UiAction.SelectTab(ShellTab.SETTINGS)),
         ))
     }
 
