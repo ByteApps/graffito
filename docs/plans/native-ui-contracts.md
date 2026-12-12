@@ -347,6 +347,96 @@ GraffitoApp::is_alive() -> bool
   actions and `BackLogged` are no-ops. Safe-area and type-scale values are
   the native layer's own. `load_fixture` on a real app is refused.
 
+## Contract additions (onboarding mockup, 2026-12-12)
+
+All additive: `CONTRACT_VERSION` stays 1 (new actions at the END of their
+enums, new view fields at the END of their structs, new fixtures after the
+existing ones). Slint keeps working; the Slint adapter mirrors every new view
+field and the account picker screen got the same change.
+
+**Direct create paths (Welcome).** Three native-only `OnboardingAction`
+variants, each ONE action so the driver publishes once, after the handler:
+
+| Action (id) | Does | `cb:` line |
+|---|---|---|
+| `DoorCreateDevice(words)` (`onboarding.door-create-device`) | 12, 18 or 24 words from device randomness, lands on `backup-words`. Wipes a stale salt and dice rolls. | `cb: door=create words=N source=device` |
+| `DoorCreateDice(words)` (`onboarding.door-create-dice`) | starts a dice sequence, lands on `dice`. `ui.return_screen = Onboarding` marks it, so back is Welcome. | `cb: door=create words=N source=dice` |
+| `DoorCreateWithSalt(words)` (`onboarding.door-create-with-salt`) | device randomness mixed with the secret input `ViewInput::EntropySalt` (no new input: it existed), lands on `backup-words`. Empty or blank salt: stays, status set. | `cb: door=create words=N source=salt` (or `... source=salt err=empty`) |
+
+A word count other than 12, 18 or 24 stays on Welcome with a status line
+(`cb: door=create words=N err=word-count`). Why single actions and not
+`DoorCreate` then `PickEntropySource`: the actor publishes after EACH
+dispatched action, so the two-step sequence makes the entropy-source route
+visible to every listener in real mode. The salt is never an action payload,
+never in a `cb:` line (not even its length), and Debug output of views,
+inputs and actions shows secrets as `<redacted>`; the regenerate path keeps
+using the salt from the input. System back: `backup-words` goes to Welcome
+(as before), `dice` goes to Welcome when it was reached directly and to
+`entropy-source` otherwise (`back_step` reads `ui.return_screen`); the marker
+is cleared when the dice are used. The entropy-source route and
+`DoorCreate` / `PickEntropySource` stay for Slint.
+
+**Saved key.** `OnboardingView.saved_key_present` already existed (and the
+action is `RestoreSavedKey`, `onboarding.restore-saved-key`). New fixture
+`onboarding-saved-key` has it true.
+
+**Quiz.** `QuizView.quiz_positions: Vec<i32>` (asked word numbers, 1-based,
+ascending; set when the quiz opens, cleared on a pass) and
+`quiz_wrong_positions: Vec<i32>` (after a failed `QuizSubmit`: which of them
+were wrong, positions only, never words; a short answer marks the missing
+positions). `quiz_prompt` is unchanged (flow hooks parse it). The single
+space-separated `QuizSubmit` answer is unchanged. The `quiz` fixture now
+has a prompt and positions `[3, 7, 11]`; new fixture `quiz-one-wrong`.
+
+**Import key.** `ImportKeyView.import_ready: bool` and
+`import_feedback_kind: ImportFeedbackKind` (`Empty`, `Valid(label)`,
+`Invalid(message)`; labels: "12-word recovery phrase" (any word count),
+"Private key (xprv)", "Private key (WIF)", "Private key (hex)", "Account
+public key (watch-only)"), next to the unchanged `import_feedback` text and
+`import_feedback_ok`. A root key import lands on the notebook list; the
+feedback no longer says the user will choose an account ("... OK — opens
+your notebooks"). Fixtures `import-key-valid`, `import-key-invalid`.
+Flow F02 expected `account-picker` after an xprv import; it is `notebooks`
+(spec fixed; hex and WIF land on `home`, phrase and xprv on `notebooks`).
+
+**Account picker: cumulative list.** New `AccountPickerAction::ShowMoreAccounts`
+(`account-picker.show-more-accounts`, Slint callback `show-more-accounts`),
+view fields `accounts_can_load_more: bool` and `accounts_loading: bool`.
+It appends the next 5 rows after the last loaded row (loaded rows never
+move; account list, create-notebook and consolidate flavors alike). Step one
+publishes `accounts_loading = true` and queues itself; step two derives,
+appends and clears the flag (so a front end can show a spinner for a
+published step). It is a no-op when `accounts_can_load_more` is false; the
+list ends at BIP-32 index 2^31 - 1. Opening the switch picker loads rows
+from account 0 through the page holding the active account. Log:
+`cb: show-more-accounts`. The old `AccountsPage(delta)` still works
+(DEPRECATED, kept for one contract release): it REPLACES the list with that
+one page, and `accounts_can_load_more` is set for it; a following
+`ShowMoreAccounts` appends after the last row shown. `account_page` is the
+page of the last loaded row. Slint's screen is a scrolling list with a
+"Show more accounts" row (no Prev / Next).
+
+**Fixtures** (6, after `terms-accept`; 51 in all): `onboarding-saved-key`,
+`quiz-one-wrong`, `import-key-valid`, `import-key-invalid`,
+`account-picker-switch` (ten rows, more available), `account-picker-loading`.
+The `account-picker` fixture has `accounts_can_load_more = true`. Native
+tests that filter `fixtureNames()` for "routes" must also skip these six
+(they are states of existing routes, like `terms-accept`).
+
+**Identifiers** (new action ids come from the enums; the rest are in
+`EXTRA_IDS`): `onboarding.door-create-device`, `onboarding.door-create-dice`,
+`onboarding.door-create-with-salt`, `account-picker.show-more-accounts`;
+`onboarding.more-options`, `onboarding.more-options-menu`,
+`onboarding.create-12`, `onboarding.create-18`, `onboarding.create-dice`,
+`onboarding.own-randomness`, `onboarding.randomness-field`,
+`onboarding.saved-key-notice`, `backup-words.advanced-toggle`,
+`backup-words.salt-field`, `account-picker.name-field`,
+`import-key.feedback`, `quiz.word-field-1`, `quiz.word-field-2`,
+`quiz.word-field-3`, `entropy-source.device-row`, `entropy-source.dice-row`.
+Already generated and unchanged: `onboarding.restore-saved-key`,
+`import-key.paste-import`, `import-key.import-scan`, `import-key.import-file`,
+`import-key.import-confirm`, `quiz.quiz-submit`.
+
 ## Contract version
 
 `CONTRACT_VERSION` (`graffito-shell/src/lib.rs`), exposed as
@@ -423,3 +513,4 @@ One line per contract change, newest last: date, what, the version after it.
 - 2026-12-12: additive (version stays 1), review round 2: no wire change. Shutdown skips queued work, `NavBack` dropped during a host call, toast auto-close, clipboard text is `Zeroizing`, word columns clamped, presence hook ownership.
 - 2026-12-12: additive (version stays 1), review round 3: no wire change. Real-mode `subscribe` replays current state; `SyncBusyToast` works in real mode.
 - 2026-12-12: additive (version stays 1), review round 4: no wire change. Inputs lose to unseen shell writes (re-read on `changed`); quiet after shutdown; NavBack decided on the actor.
+- 2026-12-12: additive (version stays 1), onboarding mockup: `OnboardingAction::{DoorCreateDevice, DoorCreateDice, DoorCreateWithSalt}`, `AccountPickerAction::ShowMoreAccounts`, `QuizView::{quiz_positions, quiz_wrong_positions}`, `ImportKeyView::{import_ready, import_feedback_kind}` and `ImportFeedbackKind`, `AccountPickerView::{accounts_can_load_more, accounts_loading}`, six fixtures (51 in all), twenty-one identifiers, F02 expectation fixed; `AccountsPage` deprecated but working. Bindings and golden dump regenerated. See "Contract additions (onboarding mockup)".
