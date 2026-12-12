@@ -136,3 +136,17 @@ fn terms_accept_mode_and_notebooks_are_not_handled() {
     assert!(!ui.invoke_nav_back());
     assert_eq!(ui.get_screen(), Screen::Notebooks);
 }
+
+#[test]
+fn press_while_state_is_borrowed_is_dropped_not_retried() {
+    let (st, app, _) = rig("borrowed");
+    let ui = app.global::<Ui>();
+    ui.set_screen(Screen::Settings);
+    let guard = st.borrow_mut();
+    assert!(ui.invoke_nav_back(), "swallowed (true), not handed to the platform");
+    assert_eq!(ui.get_screen(), Screen::Settings, "nothing navigated");
+    drop(guard);
+    // No retry timer was scheduled: advancing the clock must not navigate.
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(500));
+    assert_eq!(ui.get_screen(), Screen::Settings, "no late back navigation");
+}

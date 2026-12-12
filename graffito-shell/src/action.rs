@@ -3,6 +3,7 @@
 //! to anything yet.
 
 use crate::route::Route;
+use crate::secret::Secret;
 
 /// Callbacks of the Slint `Ui` global.
 #[derive(Clone, Debug, PartialEq)]
@@ -31,8 +32,10 @@ pub enum UiAction {
     Refresh,
     /// notebook-list header: rescan every notebook
     RefreshNotebooks,
-    /// Copy `(kind, text)` to the clipboard and show the toast.
-    CopyText(String, String),
+    /// Copy `(kind, text)` to the clipboard and show the toast. `text` is a
+    /// `Secret` because `kind == "backup-words"` carries the recovery phrase:
+    /// zeroized on drop, redacted in `Debug`.
+    CopyText(String, Secret),
     /// coins → consolidate screen (16)
     ConsolidateOpen,
     /// Slint callback `open-activity`.
@@ -135,4 +138,17 @@ pub enum ModalsAction {
 pub enum TermsAction {
     /// first-run disclaimer gate → proceed
     AcceptTerms,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copy_text_debug_redacts_the_text() {
+        let a = UiAction::CopyText("backup-words".into(), Secret::from("abandon ability zoo"));
+        let d = format!("{a:?}");
+        assert!(!d.contains("abandon") && !d.contains("zoo"), "{d}");
+        assert!(d.contains("backup-words"));
+    }
 }

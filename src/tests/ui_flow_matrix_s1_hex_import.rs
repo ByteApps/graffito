@@ -82,7 +82,7 @@ fn hex_import_lands_on_home_with_pinned_address() {
     let addr = app.global::<Ui>().get_address();
     let clipboard_ok = platform::set_clipboard_text(addr.as_str());
     st.sync_in(&app);
-    st.on_copy_text(&app, "address".into(), addr.clone());
+    st.on_copy_text(&app, "address".into(), addr.as_str());
     st.sync_out(&app);
     assert!(app.global::<Ui>().get_toast_open(), "copying must open the toast");
     assert_eq!(

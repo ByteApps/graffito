@@ -2788,7 +2788,7 @@ pub fn run() {
 
     cb!(Note, on_open_note_web, |w, s| { s.on_open_note_web(&w) });
 
-    cb!(Ui, on_copy_text, |w, s, kind: SharedString, text: SharedString| { s.dispatch_ui(&w, UiAction::CopyText(kind.to_string(), text.to_string())) });
+    cb!(Ui, on_copy_text, |w, s, kind: SharedString, text: SharedString| { s.dispatch_ui(&w, UiAction::CopyText(kind.to_string(), graffito_shell::Secret::from(text.as_str()))) });
 
     cb!(Compose, on_set_fee_tier, |w, s, tier: i32| { s.on_set_fee_tier(&w, tier) });
 

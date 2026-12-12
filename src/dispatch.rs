@@ -35,7 +35,7 @@ impl State {
             UiAction::SetIcloudBackup(enabled) => self.on_set_icloud_backup(w, enabled),
             UiAction::PasteCompose => self.on_paste_compose(w),
             UiAction::Refresh => self.on_refresh(w),
-            UiAction::CopyText(kind, text) => self.on_copy_text(w, kind.into(), text.into()),
+            UiAction::CopyText(kind, text) => self.on_copy_text(w, kind.into(), text.as_str()),
             UiAction::SetCoinsSegment(seg) => self.on_set_coins_segment(w, seg.into()),
             UiAction::OpenActivity => self.on_open_activity(w),
             UiAction::ActRetry(ref_id, is_note) => self.on_act_retry(w, ref_id.into(), is_note),
@@ -169,9 +169,9 @@ impl State {
 /// Register `Ui.nav-back` (hand-wired: it returns a bool to Slint).
 /// Re-entrancy: both Slint callers (the key handler and the
 /// `changed nav-back-nonce` observer) run from the event loop, not under a
-/// State borrow. If a borrow is ever outstanding the press is swallowed
-/// (true) and retried on the next event-loop turn, rather than lost or
-/// handed to the platform (false would quit the app on Android).
+/// State borrow. If a borrow is ever outstanding (a handler parked in a
+/// nested modal loop) the press is dropped and swallowed (true, never
+/// retried; see the `Err` arm).
 /// The key handler calls `Ui.back-logged(handled, Ui.screen)` right after,
 /// so `sync_out` runs before this returns.
 pub(crate) fn wire_nav_back(
@@ -191,15 +191,13 @@ pub(crate) fn wire_nav_back(
                 s.sync_out(&w);
                 handled
             }
-            Err(_) => {
-                let weak = weak.clone();
-                slint::Timer::single_shot(std::time::Duration::ZERO, move || {
-                    if let Some(w) = weak.upgrade() {
-                        w.global::<Ui>().invoke_nav_back();
-                    }
-                });
-                true
-            }
+            // State is borrowed: a handler is parked in a nested modal loop
+            // (e.g. a native file dialog). Drop the press: no retry and no
+            // timer, because a deferred retry would spin the UI thread until
+            // the dialog closes and then fire a stale back navigation.
+            // Swallow (true), never false, which would let Android finish
+            // the activity while the dialog is up.
+            Err(_) => true,
         }
     });
 }
