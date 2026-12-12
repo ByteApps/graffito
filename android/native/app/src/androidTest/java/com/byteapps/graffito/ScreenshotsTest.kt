@@ -61,6 +61,9 @@ class ScreenshotsTest {
         rule.waitUntil(5_000) { lightBarIcons() == !night }
         assertEquals("light status bar icons (dark-on-light) for night=$night", !night, lightBarIcons())
         rule.waitForIdle()
+        // SystemUI fades the bar icons to their new tint after the appearance
+        // flag changes; a shot taken inside that fade shows pale icons.
+        Thread.sleep(1500)
         TestEnv.screenshot("$fixture-$variant.png")
     }
 
