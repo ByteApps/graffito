@@ -42,6 +42,10 @@ extension Route {
     /// True when the screen is a section's root (no back button, nothing
     /// pushed on the section's stack).
     var isSectionRoot: Bool { section.roots.contains(self) }
+
+    /// Whether the screen shows a back control (iOS pushed screens and the
+    /// macOS detail column both use this). The shell decides where back goes.
+    var showsBack: Bool { !isSectionRoot }
 }
 
 /// Where a route is drawn: a full-screen flow without tabs, or one of the
@@ -52,7 +56,7 @@ enum AppSection: Hashable, CaseIterable {
 
     var roots: [Route] {
         switch self {
-        case .flow: [.onboarding, .entropySource]
+        case .flow: [.onboarding]
         case .notes: [.notebooks]
         case .wallet: [.coins, .activity]
         case .settings: [.settings]

@@ -18,7 +18,7 @@ struct RootView: View {
             if termsSheet {
                 Color.clear
             } else {
-                RoutedScreen(model: model, route: model.route, showsBack: !model.route.isSectionRoot)
+                RoutedScreen(model: model, route: model.route, showsBack: model.route.showsBack)
             }
         }
         .frame(minWidth: 760, minHeight: 480)

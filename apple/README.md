@@ -39,8 +39,12 @@ apple/
   iOS puts the route in one of three tabs (Notes, Wallet, Settings; the
   six setup routes use a tab-less full-screen flow), shows the section root,
   and pushes the route when it is not a root (path = `[route]` or `[]`). A
-  user pop (back button or swipe) is translated into `.ui(.navBack)`; if the
-  shell does not move, the stack snaps back. Tab taps send the existing
+  user pop (back button or swipe) is translated into `.ui(.navBack)`. If the
+  shell's route is still the same shortly after (the route reaches the model
+  asynchronously), `AppModel.userPopped(from:)` bumps `navResync`, which the
+  stack reads and is keyed on, so it is rebuilt from the route. That logic is
+  unit-tested (`testUserPopResyncsOnlyWhenTheShellStaysPut`); the swipe
+  gesture itself and the visual snap-back are not driven by any test. Tab taps send the existing
   open-actions (`ui.open-notebooks`, `settings.open-coins`,
   `notebooks.settings-open`). macOS: sidebar selection is derived from the
   route, selecting sends the matching open-action, the detail column renders
@@ -128,7 +132,7 @@ when `GRAFFITO_DRIVER_SOCKET=<path>` is set: the app then becomes an
 accessory app (never activated, so it cannot take focus), parks its window in
 the bottom-right corner, and listens on that Unix socket (mode 0600) for
 line-delimited JSON. Commands: `ping`, `tree`, `tap` (`id`), `type` (`id`,
-`text`), `value` (`id`), `screenshot` (`path`), `axdump`, `route`, `dispatched`, `load_fixture`, `appearance`, `texts`, `quit`. A screenshot targets the terms sheet while it is up. `ping` also reports `hooks` (whether the bridge was built with `test-hooks`, see `docs/native-verify.md`). Taps are
+`text`), `value` (`id`), `screenshot` (`path`), `axdump`, `route`, `dispatched`, `load_fixture`, `appearance`, `texts`, `windows` (frames, sheet or not, attached or not), `place` (re-run the start-up parking), `quit`. A screenshot targets the terms sheet while it is up; window parking always moves the parent window, never the sheet. The id and text registries behind `tree`, `value`, `tap` and `texts` only hold what is on screen (views remove themselves when they disappear). `ping` also reports `hooks` (whether the bridge was built with `test-hooks`, see `docs/native-verify.md`). Taps are
 synthesised `NSEvent`s handed to the app's own `NSWindow.sendEvent`; typing
 makes the field editor first responder inside the window and inserts text;
 screenshots are `cacheDisplay` of the window's own views (the sidebar column, which AppKit draws only in the compositor, is rendered separately and composited; the title bar and traffic lights look inactive, since the window is never key). Nothing is posted to
@@ -175,3 +179,10 @@ Generated and committed: `GraffitoKit/Sources/graffito_ffi.swift` and the
 Kotlin bindings. Generated and ignored: the XCFramework and the `.so`.
 Tools are found through `PATH`, `ANDROID_HOME` (default
 `~/Library/Android/sdk`) and `ANDROID_NDK_HOME` (default: newest NDK there).
+
+## Real-mode data
+
+Outside fixture mode the bridge has no fixture behind it, so the view data the
+screens read (for example the About title, body and version) is empty until
+the real-mode bridge lands. The app does not hard-code any of that text for a
+normal launch; only fixtures (and so the tests) show it.

@@ -118,5 +118,52 @@ final class NativeSkeletonTests: XCTestCase {
         let a = linkified(s)
         XCTAssertEqual(String(a.characters), s)
         XCTAssertTrue(a.runs.contains { $0.link != nil })
+        // The detector guesses http for a schemeless match; links are https.
+        let links = a.runs.compactMap(\.link)
+        XCTAssertEqual(links.map(\.scheme), ["https"])
+        XCTAssertEqual(links.first?.absoluteString, "https://byteapps.com/graffito/companion")
+        let plain = linkified("see http://example.com/x and https://example.org/y")
+        XCTAssertEqual(plain.runs.compactMap(\.link).map(\.scheme), ["https", "https"])
+    }
+
+    // MARK: stack re-sync after a user pop
+
+    func testUserPopResyncsOnlyWhenTheShellStaysPut() async throws {
+        // info: shell back goes to settings, so the stack follows by itself.
+        let moved = AppModel(app: try GraffitoApp.newFixture(name: "info"), fixtureName: "info")
+        await moved.userPopped(from: .info)
+        XCTAssertEqual(moved.route, .settings)
+        XCTAssertEqual(moved.navResync, 0)
+        XCTAssertEqual(moved.dispatchedDescriptions.count, 1)
+        // settings: back leaves the route where it is; a pop from there must bump the token.
+        let stayed = AppModel(app: try GraffitoApp.newFixture(name: "settings"), fixtureName: "settings")
+        await stayed.userPopped(from: .settings)
+        XCTAssertEqual(stayed.route, .settings)
+        XCTAssertEqual(stayed.navResync, 1)
+    }
+
+    // MARK: mac driver
+
+    func testDriverParksTheParentWindowNeverTheSheet() throws {
+        // AppKit keeps an attached sheet inside its parent whatever it is
+        // told, so this is checked on the source: the placement code must
+        // reach for the parent window, not the sheet-aware lookup.
+        let text = try String(contentsOf: appDir.appendingPathComponent("DriverServer.swift"), encoding: .utf8)
+        let start = try XCTUnwrap(text.range(of: "func placeWindows("))
+        let body = String(text[start.lowerBound...])
+        XCTAssertTrue(body.contains("parentWindow()"))
+        XCTAssertFalse(body.contains("mainWindow()"))
+    }
+
+    // MARK: back control on flow routes
+
+    func testEntropySourceIsNotASectionRootSoItShowsBack() {
+        // Shell back_step from entropy-source goes to onboarding, so the
+        // screen must offer back (both platforms derive it from this).
+        XCTAssertFalse(Route.entropySource.isSectionRoot)
+        XCTAssertEqual(AppSection.flow.roots, [.onboarding])
+        XCTAssertTrue(Route.entropySource.showsBack)
+        XCTAssertFalse(Route.onboarding.showsBack)
+        XCTAssertFalse(Route.notebooks.showsBack)
     }
 }

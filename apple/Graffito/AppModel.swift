@@ -118,6 +118,20 @@ final class AppModel {
         dispatchCount += 1
     }
 
+    /// Bumped when a user pop (swipe or back button) did not move the shell.
+    /// The iOS stacks read it, so they re-read the route and snap back.
+    private(set) var navResync = 0
+
+    /// A user pop from `route`: ask the shell to go back and, if it does not
+    /// leave `route` (it decides, and may stay), force the stack to re-sync
+    /// with the shell's route. The route reaches the model asynchronously (the
+    /// listener hops to the main actor), so wait briefly for it.
+    func userPopped(from route: Route) async {
+        dispatch(.ui(.navBack))
+        for _ in 0..<12 where self.route == route { try? await Task.sleep(nanoseconds: 25_000_000) }
+        if self.route == route { navResync += 1 }
+    }
+
     /// Fixture mode only: serve another fixture (the Mac driver's
     /// `load_fixture`). Re-pulls everything the screens read.
     func loadFixture(_ name: String) throws {

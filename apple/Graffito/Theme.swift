@@ -33,9 +33,19 @@ func linkified(_ text: String) -> AttributedString {
     guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return out }
     for m in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
         guard let url = m.url, let range = Range(m.range, in: out) else { continue }
-        out[range].link = url
+        out[range].link = secureLink(url)
     }
     return out
+}
+
+/// The detector reports http for a schemeless match such as
+/// "byteapps.com/..."; links here are always https. Other schemes (mailto:)
+/// are kept.
+func secureLink(_ url: URL) -> URL {
+    guard url.scheme == nil || url.scheme?.lowercased() == "http",
+          var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+    c.scheme = "https"
+    return c.url ?? url
 }
 
 /// Filled #F7931A capsule with a black label, the same in light and dark and

@@ -64,11 +64,14 @@ private struct SectionStack: View {
         if model.route.section == section {
             let route = model.route
             let atRoot = route.isSectionRoot
+            let _ = model.navResync   // a pop the shell ignored: re-read the route
             NavigationStack(path: Binding(
                 get: { atRoot ? [] : [route] },
                 set: { newPath in
-                    // A user pop (back gesture): ask the shell, which decides.
-                    if newPath.isEmpty && !atRoot { model.dispatch(.ui(.navBack)) }
+                    // A user pop (back gesture): ask the shell, which decides;
+                    // if it stays put, the model bumps `navResync` and the
+                    // stack is rebuilt from the route.
+                    if newPath.isEmpty && !atRoot { Task { await model.userPopped(from: route) } }
                 }
             )) {
                 RoutedScreen(model: model, route: atRoot ? route : section.defaultRoot, showsBack: false)
@@ -76,6 +79,7 @@ private struct SectionStack: View {
                         RoutedScreen(model: model, route: pushed, showsBack: true)
                     }
             }
+            .id(model.navResync)
         } else {
             Color.clear
         }

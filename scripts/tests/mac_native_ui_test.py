@@ -72,6 +72,8 @@ def main(review, accept, shots):
         ok = r.get("ok") is True
         ok = ok and wait_for(review, f"screen.{row['route']}")
         ok = ok and send(review, {"cmd": "route"}).get("route") == row["route"]
+        if row["route"] == "entropy-source":
+            check("tour entropy-source shows back", wait_for(review, "ui.nav-back"))
         steps += 4 if ok else 0
         check(f"tour {row['route']}", ok, str(r))
     check("tour steps 112", steps == 112, str(steps))
@@ -114,6 +116,40 @@ def main(review, accept, shots):
     time.sleep(0.3)
     acts = send(review, {"cmd": "dispatched"}).get("actions", [])
     check("terms back dispatched navBack", r.get("ok") and "navBack" in acts[-1], str(acts))
+
+    # --- window placement never moves a sheet away from its parent
+    send(review, {"cmd": "load_fixture", "name": "terms"})
+    check("placement: sheet up", wait_for(review, "screen.terms"))
+    before_w = send(review, {"cmd": "windows"})
+    send(review, {"cmd": "place"})
+    time.sleep(0.3)
+    w = send(review, {"cmd": "windows"})
+    check("placement: place leaves every window frame alone once parked",
+          [x["frame"] for x in before_w["windows"]] == [x["frame"] for x in w["windows"]], f"{before_w['windows']} -> {w['windows']}")
+    sheets = [x for x in w["windows"] if x["sheet"]]
+    parents = [x for x in w["windows"] if not x["sheet"]]
+    check("placement: sheet still attached to its parent", all(x.get("attached") for x in sheets), str(sheets))
+    check("placement: one sheet and one parent", len(sheets) == 1 and len(parents) == 1, str(w))
+    if len(sheets) == 1 and len(parents) == 1:
+        sf, pf, sc = sheets[0]["frame"], parents[0]["frame"], w["screen"]
+        check("placement: sheet stays inside its parent",
+              sf["x"] >= pf["x"] - 1 and sf["x"] + sf["w"] <= pf["x"] + pf["w"] + 1
+              and sf["y"] >= pf["y"] - 1 and sf["y"] + sf["h"] <= pf["y"] + pf["h"] + 1, f"{sf} in {pf}")
+        check("placement: parent parked bottom-right",
+              abs(pf["x"] + pf["w"] - (sc["x"] + sc["w"] - 8)) < 2 and abs(pf["y"] - (sc["y"] + 8)) < 2, f"{pf} {sc}")
+
+    # --- registries only hold what is on screen
+    send(review, {"cmd": "load_fixture", "name": "info"})
+    check("gone: info up", wait_for(review, "screen.info") and wait_text(review, "Version 0.1.0"))
+    send(review, {"cmd": "load_fixture", "name": "settings"})
+    check("gone: settings up", wait_for(review, "screen.settings"))
+    time.sleep(0.5)
+    check("gone: screen.info not reported", not send(review, {"cmd": "value", "id": "screen.info"}).get("ok"))
+    ids = [e["id"] for e in send(review, {"cmd": "tree"}).get("elements", [])]
+    check("gone: tree has no info ids", "screen.info" not in ids and "screen.settings" in ids, str(ids))
+    check("gone: info body text not reported", snap("info", "info_body").split("\n\n")[0] not in texts(review)
+          and "Version 0.1.0" not in texts(review))
+    check("gone: tap on a gone id fails", not send(review, {"cmd": "tap", "id": "screen.info"}).get("ok"))
 
     # --- terms, accept mode (second instance; the first never saw an accept)
     check("accept root", wait_for(accept, "screen.terms"))

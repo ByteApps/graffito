@@ -6,11 +6,24 @@ import Darwin
 /// (top-left origin, relative to the window content).
 @MainActor
 enum DriverRegistry {
-    static var entries: [String: (frame: CGRect, value: String?)] = [:]
-    /// Texts shown (see `.driverText`), for the `texts` command.
-    static var texts: Set<String> = []
-    static func record(_ id: String, frame: CGRect, value: String?) {
-        entries[id] = (frame, value)
+    /// What is on screen right now: views add themselves on appear and remove
+    /// themselves on disappear (only the owner that wrote an entry removes it,
+    /// so a new screen's same-named view is not erased by the old one leaving).
+    static var entries: [String: (frame: CGRect, value: String?, owner: UUID)] = [:]
+    /// Texts shown (see `.driverText`) with how many views show each, for the
+    /// `texts` command.
+    static var textCounts: [String: Int] = [:]
+    static var texts: [String] { textCounts.keys.sorted() }
+    static func record(_ id: String, owner: UUID, frame: CGRect, value: String?) {
+        entries[id] = (frame, value, owner)
+    }
+    static func remove(_ id: String, owner: UUID) {
+        if entries[id]?.owner == owner { entries[id] = nil }
+    }
+    static func addText(_ t: String) { textCounts[t, default: 0] += 1 }
+    static func removeText(_ t: String) {
+        guard let n = textCounts[t] else { return }
+        if n <= 1 { textCounts[t] = nil } else { textCounts[t] = n - 1 }
     }
 }
 
@@ -206,17 +219,19 @@ enum DriverServer {
                 for c in ax.accessibilityChildren() ?? [] { walk(c, d + 1) }
             }
             walk(cv, 0)
-            return ["ok": true, "texts": out + DriverRegistry.texts.sorted()]
-        case "viewdump":
-            guard let w = mainWindow(), let cv = w.contentView?.superview else { return ["ok": false] }
-            var lines: [String] = []
-            func dump(_ v: NSView, _ d: Int) {
-                guard d < 14, lines.count < 150 else { return }
-                lines.append(String(repeating: " ", count: d) + "\(Swift.type(of: v)) \(v.frame)")
-                for c in v.subviews { dump(c, d + 1) }
-            }
-            dump(cv, 0)
-            return ["ok": true, "lines": lines]
+            return ["ok": true, "texts": out + DriverRegistry.texts]
+        case "windows":
+            // Test aid: every window with its frame, so a test can assert that
+            // a sheet stayed attached to (inside) its parent. `place` re-runs
+            // the start-up placement.
+            let vf = NSScreen.main?.visibleFrame ?? .zero
+            func f(_ r: NSRect) -> [String: Double] { ["x": r.minX, "y": r.minY, "w": r.width, "h": r.height] }
+            return ["ok": true, "screen": f(vf),
+                    "windows": NSApp.windows.filter { $0.contentView != nil }.map {
+                        ["sheet": $0.isSheet, "attached": $0.sheetParent != nil, "frame": f($0.frame), "visible": $0.isVisible] as [String: Any] }]
+        case "place":
+            placeWindows()
+            return ["ok": true]
         case "quit":
             return ["ok": true, "quitting": true]
         default:
@@ -246,11 +261,18 @@ enum DriverServer {
         }
     }
 
+    /// The app's own window, never a sheet. Placement acts on this.
+    @MainActor
+    private static func parentWindow() -> NSWindow? {
+        NSApp.windows.first { $0.contentView != nil && $0.canBecomeKey && !$0.isSheet }
+            ?? NSApp.windows.first { $0.contentView != nil && !$0.isSheet }
+    }
+
+    /// The window the driver looks into and captures: a sheet (the terms
+    /// sheet) is its own window and is the target while it is up.
     @MainActor
     private static func mainWindow() -> NSWindow? {
-        let w = NSApp.windows.first { $0.contentView != nil && $0.canBecomeKey && !$0.isSheet }
-            ?? NSApp.windows.first { $0.contentView != nil && !$0.isSheet }
-        // A sheet (the terms sheet) is its own window: it is the target while up.
+        let w = parentWindow()
         return w?.attachedSheet ?? w
     }
 
@@ -459,7 +481,7 @@ enum DriverServer {
     /// front without activating the app or making it key.
     @MainActor
     private static func placeWindows(_ attempt: Int = 0) {
-        guard let win = mainWindow() else {
+        guard let win = parentWindow() else {
             if attempt < 50 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { placeWindows(attempt + 1) } }
             return
         }

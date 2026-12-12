@@ -82,6 +82,9 @@ final class GraffitoUITests: XCTestCase {
             app.launch()
             let el = root(app, route)                               // wait_for screen.<route>
             XCTAssertTrue(readout(el).hasPrefix("route=\(route);"), "\(route): \(readout(el))")  // expect_route
+            if route == "entropy-source" {                           // pushed in the flow, so it has back
+                XCTAssertTrue(app.buttons["ui.nav-back"].exists, "entropy-source shows back")
+            }
             attach(app, "tour-\(route)")                            // screenshot
         }
     }
