@@ -34,6 +34,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Bound before the first frame, so secure content composed in it flags this window at once.
+        model.host.secureWindow.bind(window)
         setContent {
             GraffitoTheme { GraffitoRoot(model) }
         }

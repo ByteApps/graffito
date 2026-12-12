@@ -1,6 +1,7 @@
 package com.byteapps.graffito
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
@@ -15,7 +16,6 @@ import android.os.Looper
 import android.os.PersistableBundle
 import android.provider.OpenableColumns
 import android.util.Log
-import android.view.WindowManager
 import android.webkit.MimeTypeMap
 import java.lang.ref.WeakReference
 import java.util.concurrent.CompletableFuture
@@ -48,7 +48,8 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
     private var launchOpen: ((Array<String>) -> Unit)? = null
     private var launchCreate: ((String) -> Unit)? = null
 
-    @Volatile private var secure = false
+    /** Owns the window's FLAG_SECURE: the UI holds it while secure content is composed, the shell's callback is the second source. */
+    val secureWindow = com.byteapps.graffito.ui.SecureWindow()
     @Volatile private var pendingOpen: CompletableFuture<Uri?>? = null
     @Volatile private var pendingCreate: CompletableFuture<Uri?>? = null
     @Volatile private var pendingAuth: CountDownLatch? = null
@@ -67,12 +68,13 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
         activityRef = WeakReference(activity)
         launchOpen = open
         launchCreate = create
-        applySecure(activity, secure)
+        secureWindow.bind(activity.window)
     }
 
     fun detach(activity: Activity) {
         if (activityRef?.get() === activity) {
             activityRef = null
+            secureWindow.bind(null)
             launchOpen = null
             launchCreate = null
         }
@@ -91,18 +93,29 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
 
     // ---- clipboard ---------------------------------------------------------------
 
+    /**
+     * No exception may cross the UniFFI boundary into the shell thread: any
+     * failure (including an Error) answers the contract's "cancelled" value.
+     */
+    private inline fun <T> guarded(fallback: T, body: () -> T): T = try {
+        body()
+    } catch (e: Throwable) {
+        Log.w(TAG, "host call failed: ${e.javaClass.simpleName}")
+        fallback
+    }
+
     private fun clipboard(): ClipboardManager? = app.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
 
-    override fun clipboardText(): Secret? = try {
+    override fun clipboardText(): Secret? = guarded(null) { try {
         val clip = clipboard()?.primaryClip
         val text = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(app)?.toString() else null
         if (text.isNullOrEmpty()) null else Secret(text)
     } catch (e: Exception) {
         Log.w(TAG, "clipboard read failed: ${e.javaClass.simpleName}")
         null
-    }
+    } }
 
-    override fun setClipboardText(text: String): Boolean = putClip(text, sensitive = false)
+    override fun setClipboardText(text: String): Boolean = guarded(false) { putClip(text, sensitive = false) }
 
     /**
      * Marks the clip sensitive (`ClipDescription.EXTRA_IS_SENSITIVE`, honoured
@@ -110,7 +123,7 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
      * Like the Slint Android platform code this has no expiry: the value stays
      * on the system clipboard until something replaces it.
      */
-    override fun setClipboardSecret(text: Secret): Boolean = putClip(text.reveal(), sensitive = true)
+    override fun setClipboardSecret(text: Secret): Boolean = guarded(false) { putClip(text.reveal(), sensitive = true) }
 
     private fun putClip(text: String, sensitive: Boolean): Boolean = try {
         val clip = ClipData.newPlainText("Graffito", text)
@@ -125,16 +138,16 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
 
     // ---- files (Storage Access Framework; content, never a path) -----------------
 
-    override fun pickFile(filters: List<FileFilter>): PickedContent? {
-        val (name, bytes) = pick(filters) ?: return null
-        return PickedContent(name, bytes)
+    override fun pickFile(filters: List<FileFilter>): PickedContent? = guarded(null) {
+        val (name, bytes) = pick(filters) ?: return@guarded null
+        PickedContent(name, bytes)
     }
 
-    override fun pickSecretFile(filters: List<FileFilter>): PickedSecret? {
-        val (name, bytes) = pick(filters) ?: return null
+    override fun pickSecretFile(filters: List<FileFilter>): PickedSecret? = guarded(null) {
+        val (name, bytes) = pick(filters) ?: return@guarded null
         val text = String(bytes, Charsets.UTF_8)
         java.util.Arrays.fill(bytes, 0) // no copy of key material is kept here
-        return PickedSecret(name, Secret(text))
+        PickedSecret(name, Secret(text))
     }
 
     private fun pick(filters: List<FileFilter>): Pair<String, ByteArray>? {
@@ -146,7 +159,7 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
             val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
                 if (c.moveToFirst()) c.getString(0) else null
             } ?: "file"
-            val bytes = resolver.openInputStream(uri)?.use { it.readNBytes(MAX_FILE_BYTES + 1) } ?: return failed("could not open the file")
+            val bytes = resolver.openInputStream(uri)?.use { readBounded(it, MAX_FILE_BYTES + 1) } ?: return failed("could not open the file")
             if (bytes.size > MAX_FILE_BYTES) return failed("that file is too large")
             name to bytes
         } catch (e: Exception) {
@@ -155,11 +168,11 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
         }
     }
 
-    override fun saveFile(suggestedName: String, data: ByteArray): Boolean = save(suggestedName, data)
+    override fun saveFile(suggestedName: String, data: ByteArray): Boolean = guarded(false) { save(suggestedName, data) }
 
-    override fun saveSecretFile(suggestedName: String, data: Secret): Boolean {
+    override fun saveSecretFile(suggestedName: String, data: Secret): Boolean = guarded(false) {
         val bytes = data.reveal().toByteArray(Charsets.UTF_8)
-        return try { save(suggestedName, bytes) } finally { java.util.Arrays.fill(bytes, 0) }
+        try { save(suggestedName, bytes) } finally { java.util.Arrays.fill(bytes, 0) }
     }
 
     private fun save(name: String, data: ByteArray): Boolean {
@@ -185,16 +198,30 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
         val future = CompletableFuture<Uri?>()
         set(future)
         val attached = CompletableFuture<Boolean>()
+        // A runnable that is still queued when this call gives up must not launch a picker later,
+        // whose result would complete a different request: the token says whether it may still run.
+        val live = java.util.concurrent.atomic.AtomicBoolean(true)
         main.post {
+            if (!live.get()) return@post
             var launched = true
-            start { launched = false }
+            try {
+                start { launched = false }
+            } catch (e: ActivityNotFoundException) {
+                launched = false
+            } catch (e: IllegalStateException) {
+                launched = false
+            } catch (e: Throwable) {
+                Log.w(TAG, "picker launch failed: ${e.javaClass.simpleName}")
+                launched = false
+            }
             attached.complete(launched)
         }
         return try {
             if (!attached.get(5, TimeUnit.SECONDS)) null else future.get()
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             null
         } finally {
+            live.set(false)
             clear()
         }
     }
@@ -207,13 +234,27 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
         return if (types.isEmpty() || types.any { it == null }) arrayOf("*/*") else types.filterNotNull().distinct().toTypedArray()
     }
 
+    /** At most [limit] bytes of [input], read in chunks (InputStream.readNBytes is API 33; minSdk is 26). */
+    private fun readBounded(input: java.io.InputStream, limit: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(64 * 1024)
+        var total = 0
+        while (total < limit) {
+            val n = input.read(buf, 0, minOf(buf.size, limit - total))
+            if (n < 0) break
+            out.write(buf, 0, n)
+            total += n
+        }
+        return out.toByteArray()
+    }
+
     private fun failed(msg: String): Nothing? { notify(msg); return null }
     private fun failedBool(msg: String): Boolean { notify(msg); return false }
     private fun notify(msg: String) = main.post { android.widget.Toast.makeText(app, msg, android.widget.Toast.LENGTH_SHORT).show() }
 
     // ---- links and about --------------------------------------------------------
 
-    override fun openUrl(url: String): Boolean = try {
+    override fun openUrl(url: String): Boolean = guarded(false) { try {
         val uri = Uri.parse(url)
         if (uri.scheme?.lowercase() !in setOf("https", "http", "mailto")) false
         else {
@@ -223,21 +264,21 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
     } catch (e: Exception) {
         Log.w(TAG, "open url failed: ${e.javaClass.simpleName}")
         false
-    }
+    } }
 
     @Suppress("DEPRECATION")
     private fun packageInfo() = app.packageManager.getPackageInfo(app.packageName, 0)
 
-    override fun appVersion(): String? = try { packageInfo().versionName?.takeIf { it.isNotEmpty() } } catch (e: Exception) { null }
+    override fun appVersion(): String? = try { packageInfo().versionName?.takeIf { it.isNotEmpty() } } catch (e: Throwable) { null }
 
     @Suppress("DEPRECATION")
     override fun buildNumber(): String? = try {
         val p = packageInfo()
         (if (Build.VERSION.SDK_INT >= 28) p.longVersionCode else p.versionCode.toLong()).toString()
-    } catch (e: Exception) { null }
+    } catch (e: Throwable) { null }
 
     /** 2 on a phone-width window, 3 once there is room (the shell clamps to 2..3). */
-    override fun wordColumns(): Int = if (app.resources.configuration.screenWidthDp >= 600) 3 else 2
+    override fun wordColumns(): Int = guarded(2) { if (app.resources.configuration.screenWidthDp >= 600) 3 else 2 }
 
     // ---- authentication ----------------------------------------------------------
 
@@ -251,7 +292,9 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
      * biometric enrolled can still restore its key; below that the prompt
      * keeps the Cancel button.
      */
-    override fun authenticate(reason: String): Boolean {
+    override fun authenticate(reason: String): Boolean = guarded(false) { authenticateImpl(reason) }
+
+    private fun authenticateImpl(reason: String): Boolean {
         authenticateStub?.let { return it }
         check(Looper.myLooper() != Looper.getMainLooper()) { "host calls run on the shell thread" }
         if (Build.VERSION.SDK_INT < 28) return false
@@ -296,20 +339,13 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
 
     // ---- secure screen -----------------------------------------------------------
 
-    override fun setSecureScreen(on: Boolean) {
-        secure = on
-        main.post { activityRef?.get()?.let { applySecure(it, on) } }
-    }
-
-    private fun applySecure(activity: Activity, on: Boolean) {
-        if (on) activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    override fun setSecureScreen(on: Boolean) = guarded(Unit) {
+        main.post { secureWindow.setShell(on) }
+        Unit
     }
 
     /** Whether the attached window currently carries FLAG_SECURE (tests). */
-    fun isWindowSecure(): Boolean =
-        activityRef?.get()?.window?.attributes?.flags?.and(WindowManager.LayoutParams.FLAG_SECURE) != 0 &&
-            activityRef?.get() != null
+    fun isWindowSecure(): Boolean = secureWindow.isSecure()
 
     private companion object {
         const val TAG = "GraffitoHost"
