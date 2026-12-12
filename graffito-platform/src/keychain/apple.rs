@@ -351,6 +351,7 @@ fn probe_item(account: &str, data_protection: bool) -> i32 {
 /// Also true when only a staging copy survives an interrupted write — that
 /// key is restorable too, and `load_secret_protected` adopts it.
 pub fn identity_exists(account: &str) -> bool {
+    crate::trace::call();
     if mem_keychain_enabled() {
         return MEM_KEYCHAIN.lock().unwrap().contains_key(account);
     }
@@ -384,6 +385,7 @@ pub fn identity_exists(account: &str) -> bool {
 /// and another device adopting the staging copy is harmless — it is the
 /// same secret under a different name.
 pub fn store_secret_protected(account: &str, secret: &str, synced: bool) -> Result<(), String> {
+    crate::trace::call();
     if mem_keychain_enabled() {
         MEM_KEYCHAIN.lock().unwrap().insert(account.to_string(), secret.to_string());
         return Ok(());
@@ -441,6 +443,7 @@ pub fn store_secret_protected(account: &str, secret: &str, synced: bool) -> Resu
 /// no iCloud account means no keychain sync at all, so this gates the "Back up to
 /// iCloud" affordance and its default-on. Cheap synchronous property read.
 pub fn icloud_available() -> bool {
+    crate::trace::call();
     use objc2::runtime::AnyObject;
     unsafe {
         let cls = objc2::class!(NSFileManager);
@@ -455,6 +458,7 @@ pub fn icloud_available() -> bool {
 
 /// Does an iCloud-synced item exist for this account?
 pub fn is_synced(account: &str) -> bool {
+    crate::trace::call();
     KEYCHAIN_DOMAINS.iter().any(|&dp| is_synced_in(account, dp))
 }
 
@@ -576,6 +580,7 @@ fn read_account(account: &str, prompt: &str) -> Result<Option<String>, String> {
 }
 
 pub fn load_secret_protected(account: &str, prompt: &str) -> Result<Option<String>, String> {
+    crate::trace::call();
     if mem_keychain_enabled() {
         return Ok(MEM_KEYCHAIN.lock().unwrap().get(account).cloned());
     }
@@ -625,6 +630,7 @@ pub fn load_secret_protected(account: &str, prompt: &str) -> Result<Option<Strin
 /// launch watchdog killed builds 42 and 44 for. The tap is user-initiated, so
 /// blocking is fine.
 pub fn load_secret_gated(account: &str, prompt: &str) -> Result<Option<String>, String> {
+    crate::trace::call();
     if is_synced(account) {
         user_presence_check(prompt)?;
     }
@@ -636,6 +642,7 @@ pub fn load_secret_gated(account: &str, prompt: &str) -> Result<Option<String>, 
 /// with LAContext here. Unlike boot, this is invoked from a user action while
 /// the UI is up, so a blocking Face ID prompt is fine.
 pub fn reveal_secret(account: &str, prompt: &str) -> Result<Option<String>, String> {
+    crate::trace::call();
     if is_synced(account) {
         user_presence_check(prompt)?;
         return read_synced(account);
@@ -677,6 +684,7 @@ fn purge_account(account: &str) -> Result<(), String> {
 /// sweep: without it, "Switch identity" would leave the previous seed
 /// sitting in the keychain for the next load to helpfully recover.
 pub fn delete_secret(account: &str) -> Result<(), String> {
+    crate::trace::call();
     if mem_keychain_enabled() {
         MEM_KEYCHAIN.lock().unwrap().remove(account);
         return Ok(());
@@ -960,6 +968,7 @@ fn rpc_delete_account(account: &str) -> Result<(), String> {
 /// staging. At every instant at least one copy of the credential exists on
 /// the device.
 pub fn store_rpc_creds(network: &str, user: &str, pass: &str) -> Result<(), String> {
+    crate::trace::call();
     let account = rpc_account(network);
     // Hermetic in-memory keychain (GRAFFITO_KEYCHAIN_MEMORY=1, the UI
     // suites): RPC creds live in the same process-local map as the identity
@@ -1002,6 +1011,7 @@ pub fn store_rpc_creds(network: &str, user: &str, pass: &str) -> Result<(), Stri
 /// [`load_secret_protected`]). Safe to call from any non-boot path — see
 /// the module doc for why boot itself must still never reach this.
 pub fn load_rpc_creds(network: &str) -> Result<Option<(String, String)>, String> {
+    crate::trace::call();
     let account = rpc_account(network);
     if mem_keychain_enabled() {
         return Ok(MEM_KEYCHAIN.lock().unwrap().get(&account).and_then(|v| decode_rpc_creds(v)));
@@ -1023,6 +1033,7 @@ pub fn load_rpc_creds(network: &str) -> Result<Option<(String, String)>, String>
 /// Remove stored RPC credentials for `network` — the live item and any
 /// staging debris. A missing item is success.
 pub fn delete_rpc_creds(network: &str) -> Result<(), String> {
+    crate::trace::call();
     if mem_keychain_enabled() {
         MEM_KEYCHAIN.lock().unwrap().remove(&rpc_account(network));
         return Ok(());
