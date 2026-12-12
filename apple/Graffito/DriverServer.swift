@@ -6,9 +6,24 @@ import Darwin
 /// (top-left origin, relative to the window content).
 @MainActor
 enum DriverRegistry {
-    static var entries: [String: (frame: CGRect, value: String?)] = [:]
-    static func record(_ id: String, frame: CGRect, value: String?) {
-        entries[id] = (frame, value)
+    /// What is on screen right now: views add themselves on appear and remove
+    /// themselves on disappear (only the owner that wrote an entry removes it,
+    /// so a new screen's same-named view is not erased by the old one leaving).
+    static var entries: [String: (frame: CGRect, value: String?, owner: UUID)] = [:]
+    /// Texts shown (see `.driverText`) with how many views show each, for the
+    /// `texts` command.
+    static var textCounts: [String: Int] = [:]
+    static var texts: [String] { textCounts.keys.sorted() }
+    static func record(_ id: String, owner: UUID, frame: CGRect, value: String?) {
+        entries[id] = (frame, value, owner)
+    }
+    static func remove(_ id: String, owner: UUID) {
+        if entries[id]?.owner == owner { entries[id] = nil }
+    }
+    static func addText(_ t: String) { textCounts[t, default: 0] += 1 }
+    static func removeText(_ t: String) {
+        guard let n = textCounts[t] else { return }
+        if n <= 1 { textCounts[t] = nil } else { textCounts[t] = n - 1 }
     }
 }
 
@@ -172,6 +187,51 @@ enum DriverServer {
             }
             dump(cv, 0)
             return ["ok": true, "lines": lines]
+        case "route":
+            guard testHooksEnabled() else { return ["ok": false, "error": "test hooks disabled"] }
+            let m = AppModel.shared
+            return ["ok": true, "route": m.route.slug, "fixture": m.fixtureName ?? "",
+                    "accept_mode": m.ui.termsAcceptMode]
+        case "dispatched":
+            guard testHooksEnabled() else { return ["ok": false, "error": "test hooks disabled"] }
+            return ["ok": true, "actions": AppModel.shared.dispatchedDescriptions]
+        case "load_fixture":
+            guard testHooksEnabled() else { return ["ok": false, "error": "test hooks disabled"] }
+            guard let name = req["name"] as? String else { return ["ok": false, "error": "name required"] }
+            do { try AppModel.shared.loadFixture(name) } catch { return ["ok": false, "error": "\(error)"] }
+            return ["ok": true, "route": AppModel.shared.route.slug]
+        case "appearance":
+            switch req["value"] as? String {
+            case "light": NSApp.appearance = NSAppearance(named: .aqua)
+            case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+            case "system": NSApp.appearance = nil
+            default: return ["ok": false, "error": "value must be light, dark or system"]
+            }
+            return ["ok": true]
+        case "texts":
+            // Every label/value the accessibility tree exposes, id or not.
+            guard let w = mainWindow(), let cv = w.contentView else { return ["ok": false] }
+            var out: [String] = []
+            func walk(_ o: Any, _ d: Int) {
+                guard d < 40, out.count < 600, let ax = o as? NSAccessibilityProtocol else { return }
+                if let l = ax.accessibilityLabel(), !l.isEmpty { out.append(l) }
+                if let v = ax.accessibilityValue() as? String, !v.isEmpty { out.append(v) }
+                for c in ax.accessibilityChildren() ?? [] { walk(c, d + 1) }
+            }
+            walk(cv, 0)
+            return ["ok": true, "texts": out + DriverRegistry.texts]
+        case "windows":
+            // Test aid: every window with its frame, so a test can assert that
+            // a sheet stayed attached to (inside) its parent. `place` re-runs
+            // the start-up placement.
+            let vf = NSScreen.main?.visibleFrame ?? .zero
+            func f(_ r: NSRect) -> [String: Double] { ["x": r.minX, "y": r.minY, "w": r.width, "h": r.height] }
+            return ["ok": true, "screen": f(vf),
+                    "windows": NSApp.windows.filter { $0.contentView != nil }.map {
+                        ["sheet": $0.isSheet, "attached": $0.sheetParent != nil, "frame": f($0.frame), "visible": $0.isVisible] as [String: Any] }]
+        case "place":
+            placeWindows()
+            return ["ok": true]
         case "quit":
             return ["ok": true, "quitting": true]
         default:
@@ -201,10 +261,19 @@ enum DriverServer {
         }
     }
 
+    /// The app's own window, never a sheet. Placement acts on this.
+    @MainActor
+    private static func parentWindow() -> NSWindow? {
+        NSApp.windows.first { $0.contentView != nil && $0.canBecomeKey && !$0.isSheet }
+            ?? NSApp.windows.first { $0.contentView != nil && !$0.isSheet }
+    }
+
+    /// The window the driver looks into and captures: a sheet (the terms
+    /// sheet) is its own window and is the target while it is up.
     @MainActor
     private static func mainWindow() -> NSWindow? {
-        NSApp.windows.first { $0.contentView != nil && $0.canBecomeKey }
-            ?? NSApp.windows.first { $0.contentView != nil }
+        let w = parentWindow()
+        return w?.attachedSheet ?? w
     }
 
     @MainActor
@@ -301,11 +370,73 @@ enum DriverServer {
             return ["ok": false, "error": "no window"]
         }
         view.cacheDisplay(in: view.bounds, to: rep)
-        guard let png = rep.representation(using: .png, properties: [:]) else {
+        let (shot, nSide) = compositeSidebars(base: rep, root: view)
+        // Tag the capture sRGB so pixel values match the design colours.
+        let srgb = shot.converting(to: .sRGB, renderingIntent: .default) ?? shot
+        guard let png = srgb.representation(using: .png, properties: [:]) else {
             return ["ok": false, "error": "png encode failed"]
         }
         if let err = writeNoFollow(png, to: url) { return ["ok": false, "error": err] }
-        return ["ok": true, "path": url.path, "w": rep.pixelsWide, "h": rep.pixelsHigh]
+        return ["ok": true, "path": url.path, "w": shot.pixelsWide, "h": shot.pixelsHigh, "sidebars": nSide, "rect": lastSidebarRect]
+    }
+
+    /// `cacheDisplay` cannot draw a sidebar column: it sits in an
+    /// NSGlassEffectView, which only the compositor renders, so the capture
+    /// shows a blank panel. The sidebar's own hosting view draws fine on its
+    /// own, so it is rendered separately onto a window-background fill and
+    /// composited over the blank panel. (The glass material itself, the
+    /// title-bar blur and the traffic lights stay as the in-process render
+    /// draws them.)
+    @MainActor
+    static var lastSidebarRect = ""
+    @MainActor
+    private static func compositeSidebars(base rep: NSBitmapImageRep, root: NSView) -> (NSBitmapImageRep, Int) {
+        var found: [NSView] = []
+        func walk(_ v: NSView) {
+            // The sidebar column's hosting view: the first NSHostingView under
+            // a large NSGlassEffectView (class names are checked by the
+            // runtime name, as SwiftUI's own types are private).
+            let name = NSStringFromClass(Swift.type(of: v))
+            if name.contains("NSGlassEffectView"), v.frame.width > 100, v.frame.height > 300 {
+                func firstHost(_ x: NSView) -> NSView? {
+                    if NSStringFromClass(Swift.type(of: x)).contains("NSHostingView") { return x }
+                    for c in x.subviews { if let h = firstHost(c) { return h } }
+                    return nil
+                }
+                if let h = firstHost(v) { found.append(h) }
+                return
+            }
+            v.subviews.forEach(walk)
+        }
+        walk(root)
+        guard !found.isEmpty,
+              let out = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: rep.pixelsWide, pixelsHigh: rep.pixelsHigh,
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let ctx = NSGraphicsContext(bitmapImageRep: out) else { return (rep, 0) }
+        out.size = rep.size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = ctx
+        let scale = CGFloat(rep.pixelsWide) / rep.size.width
+        ctx.cgContext.scaleBy(x: scale, y: scale)
+        // Sidebar fill and content underneath, then the capture (transparent
+        // where the glass column is) over them, so the title bar controls stay.
+        for v in found {
+            let r = v.convert(v.bounds, to: root)
+            lastSidebarRect = "\(r) root=\(root.bounds)"
+            v.effectiveAppearance.performAsCurrentDrawingAppearance {
+                NSColor.windowBackgroundColor.setFill()
+                r.fill()
+            }
+            if let sub = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+                v.cacheDisplay(in: v.bounds, to: sub)
+                sub.draw(in: r, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
+            }
+        }
+        let full = NSRect(origin: .zero, size: rep.size)
+        rep.draw(in: full, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
+        NSGraphicsContext.restoreGraphicsState()
+        return (out, found.count)
     }
 
     /// Writes through descriptors, so a path swapped for a symlink after
@@ -350,7 +481,7 @@ enum DriverServer {
     /// front without activating the app or making it key.
     @MainActor
     private static func placeWindows(_ attempt: Int = 0) {
-        guard let win = mainWindow() else {
+        guard let win = parentWindow() else {
             if attempt < 50 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { placeWindows(attempt + 1) } }
             return
         }

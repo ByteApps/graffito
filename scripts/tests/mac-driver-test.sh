@@ -58,15 +58,18 @@ BIN="$DD/Build/Products/Debug/Graffito.app/Contents/MacOS/Graffito"
 
 FRONT_BEFORE="$(front)"; FRONT_BEFORE_NAME="$(front_name)"; MOUSE_BEFORE="$(mouse)"
 
-launch() { # n
-  local n=$1
+launch() { # n [extra env...]
+  local n=$1; shift
   mkdir -p "$SCRATCH/data$n"
-  GRAFFITO_DRIVER_SHOTS="$SCRATCH/shots" GRAFFITO_DRIVER_SOCKET="$SOCKDIR/$n.sock" GRAFFITO_RUN_ID="${RP}run$n" \
-    GRAFFITO_KEYCHAIN_MEMORY=1 APP_DATA_DIR="$SCRATCH/data$n" \
+  env GRAFFITO_DRIVER_SHOTS="$SCRATCH/shots" GRAFFITO_DRIVER_SOCKET="$SOCKDIR/$n.sock" GRAFFITO_RUN_ID="${RP}run$n" \
+    GRAFFITO_KEYCHAIN_MEMORY=1 APP_DATA_DIR="$SCRATCH/data$n" "$@" \
     "$BIN" >"$SCRATCH/app$n.log" 2>&1 &
   PIDS[$n]=$!
 }
-launch 1; launch 2
+# Instance 1: fixture mode on info (tour, info, terms review). Instance 2:
+# fixture terms in first-run accept mode.
+launch 1 GRAFFITO_FIXTURE=info
+launch 2 GRAFFITO_FIXTURE=terms GRAFFITO_TERMS_ACCEPT_MODE=1
 for n in 1 2; do
   ok=0
   for _ in $(seq 1 100); do
@@ -78,7 +81,7 @@ done
 # wait until the window and its elements exist
 for n in 1 2; do
   for _ in $(seq 1 50); do
-    python3 "$DRV" "$SOCKDIR/$n.sock" value id=incrementButton >/dev/null 2>&1 && break
+    python3 "$DRV" "$SOCKDIR/$n.sock" route >/dev/null 2>&1 && break
     sleep 0.2
   done
 done
@@ -95,21 +98,10 @@ for n in 1 2; do
 done
 echo "ok   instances report test hooks enabled"
 check "run ids differ" "$(d 1 ping | jget run_id)/$(d 2 ping | jget run_id)" "${RP}run1/${RP}run2"
-d 1 tree | head -c 1500; echo
-NTAP1=3; NTAP2=5
-for _ in $(seq 1 $NTAP1); do d 1 tap id=incrementButton >/dev/null; done
-for _ in $(seq 1 $NTAP2); do d 2 tap id=incrementButton >/dev/null; done
-MN="abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
-d 1 '{"cmd":"type","id":"importField","text":"'"$MN"'"}' >/dev/null
-sleep 0.5
-check "counter 1" "$(d 1 value id=counterLabel | jget value)" "$NTAP1"
-check "counter 2" "$(d 2 value id=counterLabel | jget value)" "$NTAP2"
-F1="$(d 1 value id=formatLabel | jget value)"
-F2="$(d 2 value id=formatLabel | jget value)"
-echo "format 1: $F1"; echo "format 2: $F2"
-case "$F1" in *[Mm]nemonic*) echo "ok   format label 1 reports a mnemonic";; *) echo "FAIL format label 1: '$F1'"; fail=1;; esac
-case "$F2" in *[Mm]nemonic*) echo "FAIL instance 2 saw the mnemonic"; fail=1;; *) echo "ok   instance 2 unaffected";; esac
-check "field 1 text" "$(d 1 value id=importField | jget value)" "$MN"
+d 1 tree | head -c 600; echo
+echo "== native UI tests (info, terms, F14 tour) =="
+python3 "$ROOT/scripts/tests/mac_native_ui_test.py" "$SOCKDIR/1.sock" "$SOCKDIR/2.sock" "$SCRATCH/shots" || fail=1
+# Fixture switching is not available in a normal (non-fixture) launch: covered by unit tests (LaunchConfig).
 
 d 1 screenshot path=shot1.png >/dev/null; d 2 screenshot path="$SCRATCH/shots/shot2.png" >/dev/null
 SCRATCH_REAL="$(cd "$SCRATCH" && pwd -P)"
@@ -158,7 +150,7 @@ else
 fi
 
 if [ -n "${SHOTS_DIR:-}" ]; then
-  mkdir -p "$SHOTS_DIR" && cp "$SCRATCH/shots/shot1.png" "$SCRATCH/shots/shot2.png" "$SHOTS_DIR/"
+  mkdir -p "$SHOTS_DIR" && cp "$SCRATCH/shots"/*.png "$SHOTS_DIR/"
 fi
 FRONT_AFTER="$(front)"; FRONT_AFTER_NAME="$(front_name)"; MOUSE_AFTER="$(mouse)"
 for n in 1 2; do
