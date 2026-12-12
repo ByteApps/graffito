@@ -9,7 +9,7 @@ impl State {
 /// for indexes already in the index file and — when a node is configured —
 /// a used/new pill with the address's current balance, so recovering an
 /// already-used address is a visible, deliberate choice.
-pub(crate) fn show_notebook_picker(&mut self, w: &AppWindow, page: u32, mode: &str) {
+pub(crate) fn show_notebook_picker(&mut self, page: u32, mode: &str) {
     let st = self;
     if st.material.is_none() {
         return;
@@ -44,7 +44,7 @@ pub(crate) fn show_notebook_picker(&mut self, w: &AppWindow, page: u32, mode: &s
     let account = st.account;
     let creds = st.core_rpc_creds_for(&base, network);
     let watch = st.core_rpc_watch.clone();
-    let weak = w.as_weak();
+    let weak = st.poster.clone();
     std::thread::spawn(move || {
         let _net_guard = NetOpGuard::new(weak.clone());
         let mut results: Vec<(u32, &'static str, String)> = Vec::new();
@@ -60,7 +60,7 @@ pub(crate) fn show_notebook_picker(&mut self, w: &AppWindow, page: u32, mode: &s
             }
         }
         let r = PickerProbeResult { account, page, rows: results };
-        post(&weak, move |w, st| st.apply_picker_probe_result(w, r));
+        post(&weak, move |st| st.apply_picker_probe_result(r));
     });
 }
 
@@ -95,7 +95,7 @@ pub(crate) fn ensure_notebook(&mut self, index: u32) {
 /// Build the notebook-list rows (screen 17) from the index plus each
 /// notebook's store on disk. Snippet and unread respect that notebook's
 /// sender filter, so the row preview matches what opening it reveals.
-pub(crate) fn update_notebook_list(&mut self, _w: &AppWindow) {
+pub(crate) fn update_notebook_list(&mut self) {
     let st = self;
     let Some(ix) = &st.notebooks else { return };
     st.view.notebooks.can_create_notebook = st.material
@@ -178,8 +178,8 @@ pub(crate) fn update_notebook_list(&mut self, _w: &AppWindow) {
 }
 
 impl State {
-pub(crate) fn on_settings_open(&mut self, w: &AppWindow) {
-        self.open_settings_screen(w, false);
+pub(crate) fn on_settings_open(&mut self) {
+        self.open_settings_screen(false);
     }
 
 /// Shared by the normal Settings entry (`on_settings_open`, the notebook
@@ -194,7 +194,7 @@ pub(crate) fn on_settings_open(&mut self, w: &AppWindow) {
 /// filtered entry (wired by `on_compose_edit_defaults` after this call, so
 /// the round trip re-runs the estimate via `Compose.compose-defaults-return`),
 /// Notebooks/Home for the normal one, exactly as before.
-pub(crate) fn open_settings_screen(&mut self, w: &AppWindow, subset_compose: bool) {
+pub(crate) fn open_settings_screen(&mut self, subset_compose: bool) {
         self.view.ui.return_screen = shell_sync::route_from_screen(if self.view.ui.screen == Route::Notebooks { Screen::Notebooks } else { Screen::Home });
         self.view.settings.settings_compose_only = subset_compose;
         if subset_compose {
@@ -202,22 +202,22 @@ pub(crate) fn open_settings_screen(&mut self, w: &AppWindow, subset_compose: boo
         } else {
             println!("cb: settings-open");
         }
-        self.clear_reveal(w);
+        self.clear_reveal();
         self.view.ui.status = "".into();
         self.view.settings.chunk_custom = false;
-        self.load_backend_settings(w);
-        self.refresh_node_health(w);
+        self.load_backend_settings();
+        self.refresh_node_health();
         // Settings shows identity/network/note-size fields that used to be set
         // only by update_home; onboarding now lands on the list (not a home),
         // so populate them here too or the "Change account…" row (gated on
         // settings-hierarchical) is missing on the first Settings visit.
-        self.update_settings_identity(w);
-        self.update_spending_ui(w);
+        self.update_settings_identity();
+        self.update_spending_ui();
         if self.spending_capable
             && self.store.as_ref().map(|st| st.spending.enabled).unwrap_or(false)
             && !self.spending_scanned
         {
-            self.spending_refresh_async(w);
+            self.spending_refresh_async();
         }
         // Fresh entry from the list starts at the top; returning from a Settings
         // sub-screen (via nav-back, which doesn't call this) keeps its position.
@@ -225,7 +225,7 @@ pub(crate) fn open_settings_screen(&mut self, w: &AppWindow, subset_compose: boo
         self.view.ui.screen = Route::Settings;
     }
 
-pub(crate) fn on_open_notebook(&mut self, w: &AppWindow, index: i32) {
+pub(crate) fn on_open_notebook(&mut self, index: i32) {
         let Some(material) = self.material.as_ref().map(|z| String::from(z.as_str())) else {
             return;
         };
@@ -233,16 +233,16 @@ pub(crate) fn on_open_notebook(&mut self, w: &AppWindow, index: i32) {
         println!("cb: open-notebook index={}", self.nb_index);
         match self.activate(&material, false) {
             Ok(()) => {
-                self.update_home(w);
+                self.update_home();
                 self.view.ui.screen = Route::Home; // paint first — the scan runs in the background
-                self.refresh_async(w);
-                self.spending_refresh_async(w); // CHANGE 5: was missing — Sal's finding
+                self.refresh_async();
+                self.spending_refresh_async(); // CHANGE 5: was missing — Sal's finding
             }
             Err(e) => self.view.ui.status = e.to_string().into(),
         }
     }
 
-pub(crate) fn on_create_notebook(&mut self, w: &AppWindow) {
+pub(crate) fn on_create_notebook(&mut self) {
         // Address-first, then name-first: "+ New notebook" opens the
         // account picker (used/new pills + balances) so recovering a used
         // address is a visible choice; the naming dialog follows the pick.
@@ -255,10 +255,10 @@ pub(crate) fn on_create_notebook(&mut self, w: &AppWindow) {
         }
         println!("cb: create-notebook picker open");
         self.view.account_picker.nb_create_name = "".into();
-        self.show_notebook_picker(w, 0, "notebook");
+        self.show_notebook_picker(0, "notebook");
     }
 
-pub(crate) fn on_nb_rename_start(&mut self, _w: &AppWindow, index: i32, _display: SharedString) {
+pub(crate) fn on_nb_rename_start(&mut self, index: i32, _display: String) {
         // Prefill the RAW local name (the display name may be the address
         // short form, which must not become a name by accident).
         let raw = self
@@ -271,7 +271,7 @@ pub(crate) fn on_nb_rename_start(&mut self, _w: &AppWindow, index: i32, _display
         self.view.ui.nb_rename_index = index;
     }
 
-pub(crate) fn on_nb_archive(&mut self, w: &AppWindow, index: i32, archived: bool) {
+pub(crate) fn on_nb_archive(&mut self, index: i32, archived: bool) {
         let index = index.max(0) as u32;
         if self.notebooks.is_none() {
             return;
@@ -297,6 +297,6 @@ pub(crate) fn on_nb_archive(&mut self, w: &AppWindow, index: i32, archived: bool
             println!("cb: archive-notebook index={index} archived={archived}");
         }
         self.view.ui.status = "".into();
-        self.update_notebook_list(w);
+        self.update_notebook_list();
     }
 }

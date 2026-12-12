@@ -115,14 +115,14 @@ fn new_style_compose_object_is_read_field_by_field_never_the_legacy_key() {
 fn fee_and_gift_overrides_apply_this_note_and_are_gone_on_the_next_compose() {
     let (mut st, app) = funded_stub("override");
     st.sync_in(&app);
-    st.pick_contact_core(&app, "self");
+    st.pick_contact_core("self");
     st.sync_out(&app);
     assert_eq!(app.global::<Compose>().get_fee_tier(), 1, "default tier is normal");
     assert!(!app.global::<Compose>().get_ov_fee());
     assert!(!app.global::<Compose>().get_has_overrides());
 
     st.sync_in(&app);
-    st.on_set_fee_tier(&app, 2); // "fast" — a per-note override
+    st.on_set_fee_tier(2); // "fast" — a per-note override
     st.sync_out(&app);
     assert_eq!(app.global::<Compose>().get_fee_tier(), 2);
     assert!(app.global::<Compose>().get_ov_fee(), "the fee pill/card row must show the quiet override marker");
@@ -131,7 +131,7 @@ fn fee_and_gift_overrides_apply_this_note_and_are_gone_on_the_next_compose() {
     // A self-note has no gift field in the UI, but the override plumbing
     // itself doesn't care — this proves it independently of `Ui.directed`.
     st.sync_in(&app);
-    st.on_set_compose_gift(&app, "5000".into());
+    st.on_set_compose_gift("5000".into());
     st.sync_out(&app);
     assert_eq!(app.global::<Compose>().get_gift_sats().as_str(), "5000");
     assert!(app.global::<Compose>().get_ov_gift());
@@ -139,7 +139,7 @@ fn fee_and_gift_overrides_apply_this_note_and_are_gone_on_the_next_compose() {
     // A fresh compose session (picking a recipient again) must NOT carry
     // either override forward — they die with the note they were made for.
     st.sync_in(&app);
-    st.pick_contact_core(&app, "self");
+    st.pick_contact_core("self");
     st.sync_out(&app);
     assert_eq!(app.global::<Compose>().get_fee_tier(), 1, "the next note starts from the Settings default again");
     assert_eq!(app.global::<Compose>().get_gift_sats().as_str(), "330", "gift resets to the dust default too");
@@ -155,7 +155,7 @@ fn quantum_toggle_off_is_session_only_never_sticky_across_composes() {
     let (mut st, app) = funded_stub("pq-sticky");
     let r = app_core::notes_core::bundle::Identity::from_app_seed(&[9u8; 32]).unwrap().address(Network::Regtest);
     st.sync_in(&app);
-    st.on_pick_contact(&app, r.clone().into());
+    st.on_pick_contact(r.clone().into());
     st.sync_out(&app);
     app.global::<Compose>().set_compose_private(true);
     let kp = app_core::notes_core::pq::MlKemKeypair::generate(app_core::notes_core::pq::MlKemAlg::MlKem768).unwrap();
@@ -169,7 +169,7 @@ fn quantum_toggle_off_is_session_only_never_sticky_across_composes() {
     // key added mid-session to the SAME already-cached address).
     st.pq_recipient_cache = None;
     st.sync_in(&app);
-    st.refresh_compose_pq(&app);
+    st.refresh_compose_pq();
     st.sync_out(&app);
     assert!(app.global::<Compose>().get_pq_mlkem_enabled(), "ML-KEM defaults ON once a key is available");
 
@@ -178,14 +178,14 @@ fn quantum_toggle_off_is_session_only_never_sticky_across_composes() {
     // sticky opt-out flag, same as the production Switch's wiring).
     app.global::<Compose>().set_pq_mlkem_enabled(false);
     st.sync_in(&app);
-    st.on_pq_mlkem_toggled(&app, false); // per-note opt-out
+    st.on_pq_mlkem_toggled(false); // per-note opt-out
     st.sync_out(&app);
     assert!(st.pq_mlkem_user_off);
     assert!(app.global::<Compose>().get_ov_quantum());
 
     // Fresh compose, same recipient: must NOT inherit the opt-out.
     st.sync_in(&app);
-    st.on_pick_contact(&app, r.into());
+    st.on_pick_contact(r.into());
     st.sync_out(&app);
     assert!(
         !st.pq_mlkem_user_off,
@@ -211,19 +211,19 @@ fn settings_gift_default_refuses_below_dust_accepts_dust() {
     let app = AppWindow::new().expect("AppWindow");
 
     st.sync_in(&app);
-    st.on_set_compose_default_gift(&app, "329".into());
+    st.on_set_compose_default_gift("329".into());
     st.sync_out(&app);
     assert_eq!(st.compose_defaults.gift_sats, 330, "a below-dust value must never be saved");
     assert!(!app.global::<Settings>().get_compose_default_gift_error().is_empty());
 
     st.sync_in(&app);
-    st.on_set_compose_default_gift(&app, "330".into());
+    st.on_set_compose_default_gift("330".into());
     st.sync_out(&app);
     assert_eq!(st.compose_defaults.gift_sats, 330);
     assert!(app.global::<Settings>().get_compose_default_gift_error().is_empty());
 
     st.sync_in(&app);
-    st.on_set_compose_default_gift(&app, "5000".into());
+    st.on_set_compose_default_gift("5000".into());
     st.sync_out(&app);
     assert_eq!(st.compose_defaults.gift_sats, 5_000);
 }
@@ -232,18 +232,18 @@ fn settings_gift_default_refuses_below_dust_accepts_dust() {
 fn compose_gift_sheet_refuses_below_dust_and_disables_sign_accepts_dust() {
     let (mut st, app) = funded_stub("giftgate");
     st.sync_in(&app);
-    st.pick_contact_core(&app, "self");
+    st.pick_contact_core("self");
     st.sync_out(&app);
     // Turn this into a directed note so the gift field is meaningful.
     let r = app_core::notes_core::bundle::Identity::from_app_seed(&[11u8; 32]).unwrap().address(Network::Regtest);
     st.sync_in(&app);
-    st.on_pick_contact(&app, r.into());
+    st.on_pick_contact(r.into());
     st.sync_out(&app);
     assert_eq!(app.global::<Compose>().get_gift_sats().as_str(), "330");
     assert!(app.global::<Compose>().get_gift_valid());
 
     st.sync_in(&app);
-    st.on_set_compose_gift(&app, "150".into());
+    st.on_set_compose_gift("150".into());
     st.sync_out(&app);
     assert_eq!(
         app.global::<Compose>().get_gift_sats().as_str(),
@@ -254,7 +254,7 @@ fn compose_gift_sheet_refuses_below_dust_and_disables_sign_accepts_dust() {
     assert!(!app.global::<Compose>().get_gift_error().is_empty());
 
     st.sync_in(&app);
-    st.on_set_compose_gift(&app, "330".into());
+    st.on_set_compose_gift("330".into());
     st.sync_out(&app);
     assert!(app.global::<Compose>().get_gift_valid());
     assert!(app.global::<Compose>().get_gift_error().is_empty());
@@ -263,7 +263,7 @@ fn compose_gift_sheet_refuses_below_dust_and_disables_sign_accepts_dust() {
     assert!(!app.global::<Compose>().get_ov_gift());
 
     st.sync_in(&app);
-    st.on_set_compose_gift(&app, "888".into());
+    st.on_set_compose_gift("888".into());
     st.sync_out(&app);
     assert_eq!(app.global::<Compose>().get_gift_sats().as_str(), "888");
     assert!(app.global::<Compose>().get_gift_valid());
@@ -279,14 +279,14 @@ fn compose_gift_sheet_refuses_below_dust_and_disables_sign_accepts_dust() {
 fn reset_overrides_restores_every_field_and_clears_the_card_flags() {
     let (mut st, app) = funded_stub("reset");
     st.sync_in(&app);
-    st.pick_contact_core(&app, "self");
+    st.pick_contact_core("self");
     st.sync_out(&app);
 
     st.sync_in(&app);
-    st.on_set_compose_visibility(&app, false); // override to Public
+    st.on_set_compose_visibility(false); // override to Public
     st.sync_out(&app);
     st.sync_in(&app);
-    st.on_set_fee_tier(&app, 0); // override to economy
+    st.on_set_fee_tier(0); // override to economy
     st.sync_out(&app);
     assert!(app.global::<Compose>().get_ov_visibility());
     assert!(app.global::<Compose>().get_ov_fee());
@@ -295,7 +295,7 @@ fn reset_overrides_restores_every_field_and_clears_the_card_flags() {
     assert_eq!(app.global::<Compose>().get_fee_tier(), 0);
 
     st.sync_in(&app);
-    st.on_compose_reset_overrides(&app);
+    st.on_compose_reset_overrides();
     st.sync_out(&app);
     assert!(!app.global::<Compose>().get_has_overrides());
     assert!(!app.global::<Compose>().get_ov_visibility());
@@ -314,15 +314,15 @@ fn quantum_pill_states_single_recipient_keyed_and_unkeyed() {
     let (mut st, app) = funded_stub("pillsingle");
     let r = app_core::notes_core::bundle::Identity::from_app_seed(&[21u8; 32]).unwrap().address(Network::Regtest);
     st.sync_in(&app);
-    st.on_pick_contact(&app, r.clone().into());
+    st.on_pick_contact(r.clone().into());
     st.sync_out(&app);
     app.global::<Compose>().set_compose_private(true);
     st.sync_in(&app);
-    st.refresh_compose_pq(&app);
+    st.refresh_compose_pq();
     st.sync_out(&app);
 
     st.sync_in(&app);
-    let (label, muted, eligible) = st.pq_pill_state(&app);
+    let (label, muted, eligible) = st.pq_pill_state();
     st.sync_out(&app);
     assert_eq!(label, "no PQ key");
     assert!(muted);
@@ -336,10 +336,10 @@ fn quantum_pill_states_single_recipient_keyed_and_unkeyed() {
     // comment for why this (not a production bug) is needed here.
     st.pq_recipient_cache = None;
     st.sync_in(&app);
-    st.refresh_compose_pq(&app);
+    st.refresh_compose_pq();
     st.sync_out(&app);
     st.sync_in(&app);
-    let (label, muted, eligible) = st.pq_pill_state(&app);
+    let (label, muted, eligible) = st.pq_pill_state();
     st.sync_out(&app);
     assert_eq!(label, "PQ 768", "defaults ON once a key is available");
     assert!(!muted);
@@ -347,10 +347,10 @@ fn quantum_pill_states_single_recipient_keyed_and_unkeyed() {
 
     app.global::<Compose>().set_pq_mlkem_enabled(false); // mirrors the Switch's two-way binding
     st.sync_in(&app);
-    st.on_pq_mlkem_toggled(&app, false);
+    st.on_pq_mlkem_toggled(false);
     st.sync_out(&app);
     st.sync_in(&app);
-    let (label, muted, eligible) = st.pq_pill_state(&app);
+    let (label, muted, eligible) = st.pq_pill_state();
     st.sync_out(&app);
     assert_eq!(label, "PQ off");
     assert!(!muted);
@@ -362,14 +362,14 @@ fn quantum_pill_not_eligible_for_a_public_note() {
     let (mut st, app) = funded_stub("pillpublic");
     let r = app_core::notes_core::bundle::Identity::from_app_seed(&[22u8; 32]).unwrap().address(Network::Regtest);
     st.sync_in(&app);
-    st.on_pick_contact(&app, r.into());
+    st.on_pick_contact(r.into());
     st.sync_out(&app);
     app.global::<Compose>().set_compose_private(false); // public — PQ can't apply
     st.sync_in(&app);
-    st.refresh_compose_pq(&app);
+    st.refresh_compose_pq();
     st.sync_out(&app);
     st.sync_in(&app);
-    let (_label, muted, eligible) = st.pq_pill_state(&app);
+    let (_label, muted, eligible) = st.pq_pill_state();
     st.sync_out(&app);
     assert!(muted);
     assert!(!eligible, "a public note must not offer a live PQ pill at all");
@@ -382,21 +382,21 @@ fn quantum_pill_states_multi_recipient_partial_then_full_keying() {
     let r2 = app_core::notes_core::bundle::Identity::from_app_seed(&[32u8; 32]).unwrap().address(Network::Regtest);
     app.global::<Ui>().set_pick_mode("compose".into());
     st.sync_in(&app);
-    st.on_pick_contact(&app, r1.clone().into());
+    st.on_pick_contact(r1.clone().into());
     st.sync_out(&app);
     st.sync_in(&app);
-    st.on_add_recipient_open(&app);
+    st.on_add_recipient_open();
     st.sync_out(&app);
     st.sync_in(&app);
-    st.on_pick_contact(&app, r2.clone().into());
+    st.on_pick_contact(r2.clone().into());
     st.sync_out(&app);
     app.global::<Compose>().set_compose_private(true);
     st.sync_in(&app);
-    st.refresh_compose_pq(&app);
+    st.refresh_compose_pq();
     st.sync_out(&app);
 
     st.sync_in(&app);
-    let (label, muted, eligible) = st.pq_pill_state(&app);
+    let (label, muted, eligible) = st.pq_pill_state();
     st.sync_out(&app);
     assert_eq!(label, "no PQ key · 0 of 2");
     assert!(muted);
@@ -407,10 +407,10 @@ fn quantum_pill_states_multi_recipient_partial_then_full_keying() {
     let c1 = st.contacts.iter_mut().find(|c| c.address == r1).unwrap();
     app_core::pqkeys::set_contact_pq_key(c1, &armor1).unwrap();
     st.sync_in(&app);
-    st.refresh_compose_pq(&app);
+    st.refresh_compose_pq();
     st.sync_out(&app);
     st.sync_in(&app);
-    let (label, muted, eligible) = st.pq_pill_state(&app);
+    let (label, muted, eligible) = st.pq_pill_state();
     st.sync_out(&app);
     assert_eq!(label, "no PQ key · 1 of 2");
     assert!(muted);
@@ -421,10 +421,10 @@ fn quantum_pill_states_multi_recipient_partial_then_full_keying() {
     let c2 = st.contacts.iter_mut().find(|c| c.address == r2).unwrap();
     app_core::pqkeys::set_contact_pq_key(c2, &armor2).unwrap();
     st.sync_in(&app);
-    st.refresh_compose_pq(&app);
+    st.refresh_compose_pq();
     st.sync_out(&app);
     st.sync_in(&app);
-    let (label, muted, eligible) = st.pq_pill_state(&app);
+    let (label, muted, eligible) = st.pq_pill_state();
     st.sync_out(&app);
     assert_eq!(label, "PQ 768+1024", "both recipients keyed — mixed levels joined");
     assert!(!muted);
@@ -447,13 +447,13 @@ fn quantum_pill_states_multi_recipient_partial_then_full_keying() {
 fn card_visibility_row_on_vs_off_text() {
     let (mut st, app) = funded_stub("card-visibility");
     st.sync_in(&app);
-    st.pick_contact_core(&app, "self");
+    st.pick_contact_core("self");
     st.sync_out(&app);
 
     assert_eq!(app.global::<Compose>().get_card_visibility_value().as_str(), "Private");
 
     st.sync_in(&app);
-    st.on_set_compose_visibility(&app, false);
+    st.on_set_compose_visibility(false);
     st.sync_out(&app);
     assert_eq!(app.global::<Compose>().get_card_visibility_value().as_str(), "Public");
 }
@@ -462,14 +462,14 @@ fn card_visibility_row_on_vs_off_text() {
 fn card_passphrase_row_on_vs_off_text() {
     let (mut st, app) = funded_stub("card-passphrase");
     st.sync_in(&app);
-    st.pick_contact_core(&app, "self");
+    st.pick_contact_core("self");
     st.sync_out(&app);
 
     assert_eq!(app.global::<Compose>().get_card_passphrase_value().as_str(), "None");
 
     app.global::<Compose>().set_pq_passphrase_enabled(true); // mirrors the sheet's Switch
     st.sync_in(&app);
-    st.on_set_passphrase_enabled(&app, true);
+    st.on_set_passphrase_enabled(true);
     st.sync_out(&app);
     assert_eq!(
         app.global::<Compose>().get_card_passphrase_value().as_str(),
@@ -479,7 +479,7 @@ fn card_passphrase_row_on_vs_off_text() {
 
     app.global::<Compose>().set_pq_passphrase_enabled(false);
     st.sync_in(&app);
-    st.on_set_passphrase_enabled(&app, false);
+    st.on_set_passphrase_enabled(false);
     st.sync_out(&app);
     assert_eq!(app.global::<Compose>().get_card_passphrase_value().as_str(), "None");
 }
@@ -489,14 +489,14 @@ fn card_quantum_row_on_off_and_no_key_text() {
     let (mut st, app) = funded_stub("card-quantum");
     let r = app_core::notes_core::bundle::Identity::from_app_seed(&[41u8; 32]).unwrap().address(Network::Regtest);
     st.sync_in(&app);
-    st.on_pick_contact(&app, r.clone().into());
+    st.on_pick_contact(r.clone().into());
     st.sync_out(&app);
     app.global::<Compose>().set_compose_private(true);
     st.sync_in(&app);
-    st.refresh_compose_pq(&app);
+    st.refresh_compose_pq();
     st.sync_out(&app);
     st.sync_in(&app);
-    st.refresh_compose_pills(&app); // card-quantum-* is set here, not by refresh_compose_pq
+    st.refresh_compose_pills(); // card-quantum-* is set here, not by refresh_compose_pq
     st.sync_out(&app);
 
     // No key on file: grey "no PQ key".
@@ -516,10 +516,10 @@ fn card_quantum_row_on_off_and_no_key_text() {
     app_core::pqkeys::set_contact_pq_key(contact, &armor).unwrap();
     st.pq_recipient_cache = None; // see the sibling tests' comment on this cache
     st.sync_in(&app);
-    st.refresh_compose_pq(&app);
+    st.refresh_compose_pq();
     st.sync_out(&app);
     st.sync_in(&app);
-    st.refresh_compose_pills(&app);
+    st.refresh_compose_pills();
     st.sync_out(&app);
     let (val, muted) = (
         app.global::<Compose>().get_card_quantum_value().to_string(),
@@ -531,7 +531,7 @@ fn card_quantum_row_on_off_and_no_key_text() {
     // Turned off for this note: "None", not muted.
     app.global::<Compose>().set_pq_mlkem_enabled(false);
     st.sync_in(&app);
-    st.on_pq_mlkem_toggled(&app, false);
+    st.on_pq_mlkem_toggled(false);
     st.sync_out(&app);
     let (val, muted) = (
         app.global::<Compose>().get_card_quantum_value().to_string(),
@@ -556,11 +556,11 @@ fn fee_pill_shows_effective_rate_not_tier_name() {
 
     let (mut st, app) = funded_stub("fee-pill");
     st.sync_in(&app);
-    st.pick_contact_core(&app, "self");
+    st.pick_contact_core("self");
     st.sync_out(&app);
     app.global::<Compose>().set_compose_text("fee pill test".into());
     st.sync_in(&app);
-    st.refresh_compose(&app);
+    st.refresh_compose();
     st.sync_out(&app);
 
     // "normal" tier's live rate is whatever `st.fees.hour` resolved to
@@ -577,7 +577,7 @@ fn fee_pill_shows_effective_rate_not_tier_name() {
 
     // A custom rate — the pill tracks it exactly, formatted per the rule.
     st.sync_in(&app);
-    st.on_set_fee_rate(&app, "2.5".into());
+    st.on_set_fee_rate("2.5".into());
     st.sync_out(&app);
     assert_eq!(app.global::<Compose>().get_pill_fee().as_str(), "2.5 sat/vB");
     assert!(app.global::<Compose>().get_ov_fee(), "a custom rate is a per-note override — accent tint stays");
@@ -613,21 +613,21 @@ fn usd_suffix_hides_on_no_price_and_never_shows_zero_or_negative() {
 fn override_then_revert_to_default_clears_tint_and_reset_row() {
     let (mut st, app) = funded_stub("revert");
     st.sync_in(&app);
-    st.pick_contact_core(&app, "self");
+    st.pick_contact_core("self");
     st.sync_out(&app);
     assert!(!app.global::<Compose>().get_has_overrides());
 
     // Passphrase: the exact repro from the coordinator's report.
     app.global::<Compose>().set_pq_passphrase_enabled(true);
     st.sync_in(&app);
-    st.on_set_passphrase_enabled(&app, true);
+    st.on_set_passphrase_enabled(true);
     st.sync_out(&app);
     assert!(app.global::<Compose>().get_ov_passphrase(), "on IS an override — off is the only default");
     assert!(app.global::<Compose>().get_has_overrides(), "the reset row must show while an override exists");
 
     app.global::<Compose>().set_pq_passphrase_enabled(false);
     st.sync_in(&app);
-    st.on_set_passphrase_enabled(&app, false);
+    st.on_set_passphrase_enabled(false);
     st.sync_out(&app);
     assert!(!app.global::<Compose>().get_ov_passphrase(), "back at the default (off) — no tint");
     assert!(!app.global::<Compose>().get_has_overrides(), "no override left — the reset row must not show");
@@ -636,26 +636,26 @@ fn override_then_revert_to_default_clears_tint_and_reset_row() {
     // Settings default) — not via reset, via the SAME picker tap a real
     // change of mind would use.
     st.sync_in(&app);
-    st.on_set_fee_tier(&app, 2);
+    st.on_set_fee_tier(2);
     st.sync_out(&app);
     assert!(app.global::<Compose>().get_ov_fee());
     assert!(app.global::<Compose>().get_has_overrides());
 
     st.sync_in(&app);
-    st.on_set_fee_tier(&app, 1);
+    st.on_set_fee_tier(1);
     st.sync_out(&app);
     assert!(!app.global::<Compose>().get_ov_fee(), "tier 1 (normal) is the default — no tint");
     assert!(!app.global::<Compose>().get_has_overrides());
 
     // Visibility: Public, then back to Private (the default).
     st.sync_in(&app);
-    st.on_set_compose_visibility(&app, false);
+    st.on_set_compose_visibility(false);
     st.sync_out(&app);
     assert!(app.global::<Compose>().get_ov_visibility());
     assert!(app.global::<Compose>().get_has_overrides());
 
     st.sync_in(&app);
-    st.on_set_compose_visibility(&app, true);
+    st.on_set_compose_visibility(true);
     st.sync_out(&app);
     assert!(!app.global::<Compose>().get_ov_visibility(), "private is the default — no tint");
     assert!(!app.global::<Compose>().get_has_overrides());
@@ -673,26 +673,26 @@ fn override_then_revert_to_default_clears_tint_and_reset_row() {
 fn fee_promoted_via_checkbox_updates_default_and_next_compose_starts_untinted() {
     let (mut st, app) = funded_stub("promote-fee");
     st.sync_in(&app);
-    st.pick_contact_core(&app, "self");
+    st.pick_contact_core("self");
     st.sync_out(&app);
     assert_eq!(st.compose_defaults.fee_tier, 1, "starts at the plain default (normal)");
 
     // Override this note to "fast" — same as any per-note fee-sheet edit.
     st.sync_in(&app);
-    st.on_set_fee_tier(&app, 2);
+    st.on_set_fee_tier(2);
     st.sync_out(&app);
     assert!(app.global::<Compose>().get_ov_fee());
 
     // Open the fee sheet and check "Make this my default" (unchecked by
     // default on every sheet open — `on_compose_card_row` resets it).
     st.sync_in(&app);
-    st.on_compose_card_row(&app, "fee".into());
+    st.on_compose_card_row("fee".into());
     st.sync_out(&app);
     assert!(!app.global::<Compose>().get_promote_default(), "unchecked every time a sheet opens");
     app.global::<Compose>().set_promote_default(true);
 
     st.sync_in(&app);
-    st.on_compose_sheet_done(&app);
+    st.on_compose_sheet_done();
     st.sync_out(&app);
 
     // The SAME handler/log line the Settings row uses ran: config.json (the
@@ -712,7 +712,7 @@ fn fee_promoted_via_checkbox_updates_default_and_next_compose_starts_untinted() 
 
     // A fresh compose session must start with the promoted default, untinted.
     st.sync_in(&app);
-    st.pick_contact_core(&app, "self");
+    st.pick_contact_core("self");
     st.sync_out(&app);
     assert_eq!(app.global::<Compose>().get_fee_tier(), 2, "the next note starts from the newly promoted default");
     assert!(!app.global::<Compose>().get_ov_fee());
@@ -723,11 +723,11 @@ fn fee_promoted_via_checkbox_updates_default_and_next_compose_starts_untinted() 
 fn gift_promotion_below_dust_is_refused_and_default_unchanged() {
     let (mut st, app) = funded_stub("promote-gift");
     st.sync_in(&app);
-    st.pick_contact_core(&app, "self");
+    st.pick_contact_core("self");
     st.sync_out(&app);
     let r = app_core::notes_core::bundle::Identity::from_app_seed(&[22u8; 32]).unwrap().address(Network::Regtest);
     st.sync_in(&app);
-    st.on_pick_contact(&app, r.into());
+    st.on_pick_contact(r.into());
     st.sync_out(&app);
     assert_eq!(st.compose_defaults.gift_sats, 330);
 
@@ -737,13 +737,13 @@ fn gift_promotion_below_dust_is_refused_and_default_unchanged() {
     app.global::<Compose>().set_gift_sats("329".into());
 
     st.sync_in(&app);
-    st.on_compose_card_row(&app, "gift".into());
+    st.on_compose_card_row("gift".into());
     st.sync_out(&app);
     assert!(!app.global::<Compose>().get_promote_default());
     app.global::<Compose>().set_promote_default(true);
 
     st.sync_in(&app);
-    st.on_compose_sheet_done(&app);
+    st.on_compose_sheet_done();
     st.sync_out(&app);
 
     // Refused: the Settings default must not move, the sheet stays open

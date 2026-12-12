@@ -4,7 +4,7 @@
 use crate::*;
 
 impl State {
-pub(crate) fn on_regenerate_words(&mut self, w: &AppWindow) {
+pub(crate) fn on_regenerate_words(&mut self) {
         let count = self
             .pending_mnemonic
             .as_ref()
@@ -18,14 +18,14 @@ pub(crate) fn on_regenerate_words(&mut self, w: &AppWindow) {
                     println!("cb-test: words={phrase}");
                 }
                 println!("cb: regenerate-words count={count}");
-                set_backup_words(w, &mut self.view, &phrase);
+                set_backup_words(&mut self.view, &phrase);
                 self.pending_mnemonic = Some(phrase);
             }
             Err(e) => self.view.ui.status = format!("{e}").into(),
         }
     }
 
-pub(crate) fn on_backup_continue(&mut self, _w: &AppWindow) {
+pub(crate) fn on_backup_continue(&mut self) {
         let Some(phrase) = self.pending_mnemonic.clone() else { return };
         let count = phrase.split(' ').count();
         let mut idx = [0u8; 3];
@@ -94,7 +94,7 @@ pub(crate) fn quiz_picks(idx: [u8; 3], count: usize) -> Vec<usize> {
 /// 1..rows down the left column since 2026-09-05. It was row-major until
 /// 2026-09-10, so a pasted phrase listed its words in a different order from
 /// the one the user was looking at (Sal, iOS pass).
-pub(crate) fn set_backup_words(_w: &AppWindow, v: &mut graffito_shell::Views, phrase: &str) {
+pub(crate) fn set_backup_words(v: &mut graffito_shell::Views, phrase: &str) {
     v.ui.backup_words = word_grid(phrase).into();
     v.ui.backup_word_list = phrase.split(' ').filter(|s| !s.is_empty()).map(String::from).collect::<graffito_shell::SecretList>();
 }

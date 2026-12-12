@@ -47,7 +47,7 @@ fn self_note_kem_compose_reaches_confirm_with_layered_label_then_cancels() {
     // the exact do_pq_generate flow ui_flow_quantum_key.rs proves.
     app.global::<QuantumKeys>().set_pq_gen_extra("selfpq kem compose harness entropy".into());
     st.sync_in(&app);
-    st.do_pq_generate(&app);
+    st.do_pq_generate();
     st.sync_out(&app);
     let kp_alg = st.pq_imported.as_ref().expect("generate populated State.pq_imported").alg();
 
@@ -55,12 +55,12 @@ fn self_note_kem_compose_reaches_confirm_with_layered_label_then_cancels() {
     // Switch (`checked <=> Compose.pq-mlkem-enabled`, `toggled =>
     // Compose.pq-mlkem-toggled(self.checked)`).
     st.sync_in(&app);
-    st.pick_contact_core(&app, "self");
+    st.pick_contact_core("self");
     st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::Compose);
     app.global::<Compose>().set_pq_mlkem_enabled(true);
     st.sync_in(&app);
-    st.on_pq_mlkem_toggled(&app, true);
+    st.on_pq_mlkem_toggled(true);
     st.sync_out(&app);
     assert!(
         app.global::<Compose>().get_pq_mlkem_available(),
@@ -70,7 +70,7 @@ fn self_note_kem_compose_reaches_confirm_with_layered_label_then_cancels() {
     // The Mac suite's exact typed note body for this leg.
     app.global::<Compose>().set_compose_text("mac note locked to my quantum key".into());
     st.sync_in(&app);
-    st.refresh_compose(&app);
+    st.refresh_compose();
     st.sync_out(&app);
     assert!(
         app.global::<Ui>().get_spend_enough(),
@@ -94,7 +94,7 @@ fn self_note_kem_compose_reaches_confirm_with_layered_label_then_cancels() {
     assert!(app.global::<Ui>().get_pq_quantum_resistant(), "a self-note is always quantum-resistant");
 
     st.sync_in(&app);
-    st.on_compose_send(&app);
+    st.on_compose_send();
     st.sync_out(&app);
     assert_eq!(
         app.global::<Ui>().get_screen(),
@@ -105,7 +105,7 @@ fn self_note_kem_compose_reaches_confirm_with_layered_label_then_cancels() {
     assert!(st.store.as_ref().unwrap().notes.is_empty(), "Stage A must not have recorded anything yet");
 
     st.sync_in(&app);
-    st.on_confirm_cancel(&app);
+    st.on_confirm_cancel();
     st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::Compose, "cancel returns to compose");
     assert!(st.store.as_ref().unwrap().notes.is_empty(), "a cancelled Sign must record nothing");

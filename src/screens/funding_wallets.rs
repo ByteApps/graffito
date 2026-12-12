@@ -13,7 +13,7 @@ pub(crate) fn load_funding_wallets(dir: &std::path::Path) -> Vec<FundingWallet> 
 
 impl State {
 /// Populate the saved-wallet manager list (screen 15).
-pub(crate) fn refresh_funding_list(&mut self, _w: &AppWindow) {
+pub(crate) fn refresh_funding_list(&mut self) {
     let st = self;
     let active = st.active_funding_id.clone();
     // Independent-expand rework (2026-07-18): each row carries its OWN
@@ -74,7 +74,7 @@ pub(crate) fn refresh_funding_list(&mut self, _w: &AppWindow) {
 /// `stay_on_payfrom` below is effectively always false now — kept rather
 /// than removed since this function's other callers still rely on the rest
 /// of its behavior unchanged.
-pub(crate) fn activate_funding_wallet(&mut self, w: &AppWindow, id: &str) {
+pub(crate) fn activate_funding_wallet(&mut self, id: &str) {
     let st = self;
     // funding-unification UI rework: tapping a wallet row on the Pay-from
     // screen (20) selects + expands it IN PLACE — it must not navigate away
@@ -137,12 +137,12 @@ pub(crate) fn activate_funding_wallet(&mut self, w: &AppWindow, id: &str) {
                 st.view.compose.pay_from_label = label.clone().into();
                 st.view.ui.pay_from_balance = format!("{} sats", commas(st.funding_wallets[idx].balance)).into();
                 println!("cb: pay-from wallet:{label}");
-                st.refresh_compose(w);
+                st.refresh_compose();
             } else if st.view.ui.funding_return == Route::Sweep {
                 // Came from the sweep screen — return there, funding armed.
                 st.view.sweep.sweep_fund_external = true;
                 st.view.ui.screen = Route::Sweep;
-                st.update_sweep_screen(w);
+                st.update_sweep_screen();
             } else {
                 st.view.ui.fund_external = true;
                 st.view.ui.spend_from_wallet = false;
@@ -153,7 +153,7 @@ pub(crate) fn activate_funding_wallet(&mut self, w: &AppWindow, id: &str) {
                 println!("cb: pay-from wallet:{label}");
                 st.view.ui.spend_expanded = true;
                 st.view.ui.screen = Route::Compose;
-                st.refresh_compose(w);
+                st.refresh_compose();
             }
         }
         Err(e) => {
@@ -167,7 +167,7 @@ pub(crate) fn activate_funding_wallet(&mut self, w: &AppWindow, id: &str) {
 /// decode it, save every supported descriptor as a funding wallet, and show the
 /// manager list. Returns true if the input was a UR (handled — possibly with an
 /// error message); false to fall through to plain descriptor handling.
-pub(crate) fn try_import_ur_account(&mut self, w: &AppWindow, text: &str) -> bool {
+pub(crate) fn try_import_ur_account(&mut self, text: &str) -> bool {
     let st = self;
     let t = text.trim();
     if !t.to_lowercase().starts_with("ur:") {
@@ -188,7 +188,7 @@ pub(crate) fn try_import_ur_account(&mut self, w: &AppWindow, text: &str) -> boo
     match app_core::ur_account::descriptors_from_ur(&ty, &bytes, net) {
         Ok(descs) if !descs.is_empty() => {
             let ds: Vec<String> = descs.iter().map(|d| d.descriptor.clone()).collect();
-            let added = st.save_funding_descriptors(w, &ds);
+            let added = st.save_funding_descriptors(&ds);
             st.view.ui.status = format!("imported {added} account(s) from {ty}").into();
             true
         }
@@ -207,7 +207,7 @@ pub(crate) fn try_import_ur_account(&mut self, w: &AppWindow, text: &str) -> boo
 /// the manager list, and show it. Returns how many NEW wallets were added.
 /// Shared by UR account import and multi-descriptor wallet files — the user
 /// then picks which one to use from the list.
-pub(crate) fn save_funding_descriptors(&mut self, w: &AppWindow, descriptors: &[String]) -> usize {
+pub(crate) fn save_funding_descriptors(&mut self, descriptors: &[String]) -> usize {
     let st = self;
     let net = st.network;
     let mut added = 0;
@@ -222,14 +222,14 @@ pub(crate) fn save_funding_descriptors(&mut self, w: &AppWindow, descriptors: &[
     if added > 0 {
         st.save_funding_wallets();
     }
-    st.refresh_funding_list(w);
+    st.refresh_funding_list();
     st.view.ui.screen = Route::FundingWallets;
     added
 }
 }
 
 impl State {
-pub(crate) fn on_add_funding_wallet(&mut self, _w: &AppWindow) {
+pub(crate) fn on_add_funding_wallet(&mut self) {
         self.view.ui.status = "".into();
         self.view.funding_wallet_screen.funding_descriptor = "".into();
         self.view.funding_wallet_screen.funding_feedback = "".into();
@@ -237,11 +237,11 @@ pub(crate) fn on_add_funding_wallet(&mut self, _w: &AppWindow) {
         self.view.ui.screen = Route::FundingWallet;
     }
 
-pub(crate) fn on_use_funding_wallet(&mut self, w: &AppWindow, id: SharedString) {
-        self.activate_funding_wallet(w, id.as_str());
+pub(crate) fn on_use_funding_wallet(&mut self, id: String) {
+        self.activate_funding_wallet(id.as_str());
     }
 
-pub(crate) fn on_remove_funding_wallet(&mut self, w: &AppWindow, id: SharedString) {
+pub(crate) fn on_remove_funding_wallet(&mut self, id: String) {
         println!("cb: remove-funding-wallet");
         self.funding_wallets.retain(|fw| fw.id != id.as_str());
         if self.active_funding_id.as_deref() == Some(id.as_str()) {
@@ -250,10 +250,10 @@ pub(crate) fn on_remove_funding_wallet(&mut self, w: &AppWindow, id: SharedStrin
             self.funding_coins.clear();
         }
         self.save_funding_wallets();
-        self.refresh_funding_list(w);
+        self.refresh_funding_list();
     }
 
-pub(crate) fn on_refresh_funding_wallet(&mut self, w: &AppWindow, id: SharedString) {
+pub(crate) fn on_refresh_funding_wallet(&mut self, id: String) {
         let net = self.network;
         let Some(idx) = self.funding_wallets.iter().position(|fw| fw.id == id.as_str()) else { return };
         let descriptor = self.funding_wallets[idx].descriptor.clone();
@@ -274,10 +274,10 @@ pub(crate) fn on_refresh_funding_wallet(&mut self, w: &AppWindow, id: SharedStri
             }
         }
         self.view.ui.status = "".into();
-        self.refresh_funding_list(w);
+        self.refresh_funding_list();
     }
 
-pub(crate) fn on_fund_rename_start(&mut self, _w: &AppWindow, id: SharedString, label: SharedString) {
+pub(crate) fn on_fund_rename_start(&mut self, id: String, label: String) {
         self.view.modals.fund_rename_input = label.into();
         self.view.ui.fund_rename_id = id.into();
     }

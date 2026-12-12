@@ -6,11 +6,11 @@ use crate::*;
 impl State {
 /// Watch mode bump, step 1: fetch the pending tx from the node (chain-
 /// recovered records carry no fee/vsize/raw hex), price it, open the dialog.
-pub(crate) fn watch_bump_open(&mut self, w: &AppWindow, ref_id: String, is_note: bool) {
+pub(crate) fn watch_bump_open(&mut self, ref_id: String, is_note: bool) {
     let st = self;
     // The bump dialog prices the replacement off `st.fees.fastest` below —
     // lazily (re)fetch first (network-efficiency, 2026-07-23).
-    st.refresh_fees_price(w);
+    st.refresh_fees_price();
     let Some(base) = st.base_url() else {
         st.view.ui.status = "no Bitcoin node — set one in Settings".into();
         return;
@@ -92,7 +92,7 @@ pub(crate) fn watch_bump_open(&mut self, w: &AppWindow, ref_id: String, is_note:
 
 /// Watch mode bump, step 2: rebuild the replacement PSBT (same in/outs, fee
 /// delta out of our own output) and open the external-sign screen.
-pub(crate) fn watch_bump_confirm(&mut self, w: &AppWindow, new_rate: f64) {
+pub(crate) fn watch_bump_confirm(&mut self, new_rate: f64) {
     let st = self;
     let Some(wb) = st.watch_bump.take() else {
         st.view.modals.bump_error = "bump context lost — reopen the dialog".into();
@@ -155,7 +155,7 @@ pub(crate) fn watch_bump_confirm(&mut self, w: &AppWindow, new_rate: f64) {
                 change_spent: Vec::new(),
             });
             println!("cb: watch-bump-build ref={} txid={} fee={}", wb.ref_id, built.txid, built.fee);
-            st.show_psbt_sign_screen(w, built, cost);
+            st.show_psbt_sign_screen(built, cost);
         }
         Err(e) => {
             st.view.modals.bump_error = format!("{e}").into();
@@ -166,7 +166,7 @@ pub(crate) fn watch_bump_confirm(&mut self, w: &AppWindow, new_rate: f64) {
 
 /// Build the unified activity list (note txs + sweep/consolidate),
 /// actionable (pending) first, then newest.
-pub(crate) fn update_activity(&mut self, _w: &AppWindow) {
+pub(crate) fn update_activity(&mut self) {
     let st = self;
     let net = st.network;
     let exb = st.explorer_base();
@@ -289,14 +289,14 @@ pub(crate) fn update_activity(&mut self, _w: &AppWindow) {
 }
 
 impl State {
-pub(crate) fn on_act_bump_open(&mut self, w: &AppWindow, ref_id: SharedString, is_note: bool) {
+pub(crate) fn on_act_bump_open(&mut self, ref_id: String, is_note: bool) {
         // The bump dialog prices off `st.fees.fastest` — lazily (re)fetch
         // before either branch below reads it (network-efficiency,
         // 2026-07-23). `watch_bump_open` also calls this — the 60s cache
         // makes the second call here-or-there free either way.
-        self.refresh_fees_price(w);
+        self.refresh_fees_price();
         if self.ident.as_ref().map(|i| i.is_watch()).unwrap_or(false) {
-            self.watch_bump_open(w, ref_id.to_string(), is_note);
+            self.watch_bump_open(ref_id.to_string(), is_note);
             return;
         }
         let Some(store) = &self.store else { return };

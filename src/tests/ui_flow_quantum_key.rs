@@ -60,7 +60,7 @@ fn generate_flow_produces_a_key_and_logs_ok() {
     assert!(st.pq_imported.is_none());
 
     st.sync_in(&app);
-    st.do_pq_generate(&app);
+    st.do_pq_generate();
     st.sync_out(&app);
 
     // Full-chain assertions:
@@ -84,7 +84,7 @@ fn generate_flow_produces_a_key_and_logs_ok() {
     let fp1 = app_core::pqkeys::fingerprint(kp);
     app.global::<QuantumKeys>().set_pq_gen_extra("dice 4 2 6 1 3 5 harness entropy".into());
     st.sync_in(&app);
-    st.do_pq_generate(&app);
+    st.do_pq_generate();
     st.sync_out(&app);
     let fp2 = app_core::pqkeys::fingerprint(st.pq_imported.as_ref().unwrap());
     assert_ne!(fp1, fp2, "two generates with identical entropy must differ (fresh TRNG)");
@@ -119,7 +119,7 @@ fn import_flow_stores_a_pasted_native_key() {
     app.global::<QuantumKeys>().set_pq_import_text(armor.clone().into());
 
     st.sync_in(&app);
-    st.do_pq_import(&app);
+    st.do_pq_import();
     st.sync_out(&app);
 
     assert!(app.global::<QuantumKeys>().get_pq_import_error().as_str().is_empty(), "import should not error");
@@ -134,7 +134,7 @@ fn import_flow_stores_a_pasted_native_key() {
     // Garbage paste surfaces an error and leaves the key intact.
     app.global::<QuantumKeys>().set_pq_import_text("not a quantum key".into());
     st.sync_in(&app);
-    st.do_pq_import(&app);
+    st.do_pq_import();
     st.sync_out(&app);
     assert!(!app.global::<QuantumKeys>().get_pq_import_error().as_str().is_empty(), "garbage import must error");
     assert!(st.pq_imported.is_some(), "a failed import must not drop the existing key");
@@ -166,7 +166,7 @@ fn replace_guard_decision_gates_an_existing_key() {
     // No key yet -> the guard would run the action directly.
     assert!(st.pq_imported.is_none());
     st.sync_in(&app);
-    st.do_pq_generate(&app);
+    st.do_pq_generate();
     st.sync_out(&app);
     assert!(st.pq_imported.is_some());
 

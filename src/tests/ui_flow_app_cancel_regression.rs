@@ -52,19 +52,19 @@ fn back_from_confirm_leaves_zero_trace_then_resign_reaches_confirm_again() {
 
     // "home: Compose note" -> "contacts: Self card" -> type the draft.
     st.sync_in(&app);
-    st.pick_contact_core(&app, "self");
+    st.pick_contact_core("self");
     st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::Compose);
     app.global::<Compose>()
         .set_compose_text("cancel-regression: this draft must survive a cancel".into());
     st.sync_in(&app);
-    st.refresh_compose(&app);
+    st.refresh_compose();
     st.sync_out(&app);
     assert!(app.global::<Ui>().get_spend_enough(), "the staged coin must cover the note + fee");
 
     // Sign + review -> universal confirm screen (Stage A only).
     st.sync_in(&app);
-    st.on_compose_send(&app);
+    st.on_compose_send();
     st.sync_out(&app);
     assert_eq!(
         app.global::<Ui>().get_screen(),
@@ -77,7 +77,7 @@ fn back_from_confirm_leaves_zero_trace_then_resign_reaches_confirm_again() {
 
     // Header back chevron -> on_confirm_cancel: zero trace.
     st.sync_in(&app);
-    st.on_confirm_cancel(&app);
+    st.on_confirm_cancel();
     st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::Compose, "cancel returns to compose");
     assert!(st.pending_broadcast.is_none(), "cancel must drop the staged confirm");
@@ -92,7 +92,7 @@ fn back_from_confirm_leaves_zero_trace_then_resign_reaches_confirm_again() {
     // still record nothing (this test stops here — no broadcast; see the
     // header note on why).
     st.sync_in(&app);
-    st.on_compose_send(&app);
+    st.on_compose_send();
     st.sync_out(&app);
     assert_eq!(
         app.global::<Ui>().get_screen(),
