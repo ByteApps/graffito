@@ -226,7 +226,7 @@ pub(crate) fn ensure_pq_imported_loaded(&mut self) {
 }
 
 impl State {
-pub(crate) fn on_pq_set_level(&mut self, level: SharedString) {
+pub(crate) fn on_pq_set_level(&mut self, level: String) {
         let Some(level) = pq_level_from_str(level.as_str()) else { return };
         self.pq_level = level;
         self.save_config();

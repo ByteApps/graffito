@@ -399,20 +399,20 @@ pub(crate) fn note_subdust_fold_warn(v: &mut graffito_shell::Views, change: u64,
 /// so every exit path is covered for free. `#[cfg(debug_assertions)]`
 /// throughout — never in a release build.
 #[cfg(debug_assertions)]
-struct ComposeRefreshTimer {
+struct ComposeRefreshStopwatch {
     start: std::time::Instant,
     from: &'static str,
 }
 
 #[cfg(debug_assertions)]
-impl ComposeRefreshTimer {
+impl ComposeRefreshStopwatch {
     fn new(from: &'static str) -> Self {
         Self { start: std::time::Instant::now(), from }
     }
 }
 
 #[cfg(debug_assertions)]
-impl Drop for ComposeRefreshTimer {
+impl Drop for ComposeRefreshStopwatch {
     fn drop(&mut self) {
         println!("cb: compose-refresh ms={} from={}", self.start.elapsed().as_millis(), self.from);
     }
@@ -648,7 +648,7 @@ pub(crate) fn on_compose_card_toggle(&mut self) {
 
 /// A gear-card row tap (also reached directly from the matching status
 /// pill): close the card and open that row's per-note sheet.
-pub(crate) fn on_compose_card_row(&mut self, key: SharedString) {
+pub(crate) fn on_compose_card_row(&mut self, key: String) {
     println!("cb: compose-card row={key}");
     self.view.compose.card_open = false;
     self.view.compose.sheet_kind = key.to_string();
@@ -2071,7 +2071,7 @@ pub(crate) fn refresh_compose(&mut self) {
 /// `"other"`, …).
 pub(crate) fn refresh_compose_from(&mut self, from: &'static str) {
     #[cfg(debug_assertions)]
-    let _t = ComposeRefreshTimer::new(from);
+    let _t = ComposeRefreshStopwatch::new(from);
     self.refresh_compose_inner();
 }
 
@@ -2969,7 +2969,7 @@ pub(crate) fn on_set_fee_tier(&mut self, tier: i32) {
     /// (the compose.slint pill row already lets a tap set tier 3, but the
     /// rate itself only used to fire the generic `Ui.compose-changed()`
     /// with no override marker; the sheet routes here instead).
-    pub(crate) fn on_set_fee_rate(&mut self, t: SharedString) {
+    pub(crate) fn on_set_fee_rate(&mut self, t: String) {
         self.view.compose.fee_tier = 3;
         self.view.compose.rate_text = t.to_string();
         println!("cb: fee-tier 3 rate={t}");
@@ -2997,7 +2997,7 @@ pub(crate) fn on_set_fee_tier(&mut self, tier: i32) {
     /// Gift sheet: the hard dust gate (330 sats) — refuses to KEEP a lower
     /// value rather than silently clamping it, so the user sees why (mirrors
     /// `on_set_compose_default_gift`'s Settings-side refusal exactly).
-    pub(crate) fn on_set_compose_gift(&mut self, t: SharedString) {
+    pub(crate) fn on_set_compose_gift(&mut self, t: String) {
         match t.trim().parse::<u64>() {
             Ok(n) if n >= DUST_SATS => {
                 self.view.compose.gift_sats = n.to_string().into();
@@ -3052,7 +3052,7 @@ pub(crate) fn on_add_recipient_open(&mut self) {
         self.view.ui.screen = Route::Contacts;
     }
 
-pub(crate) fn on_remove_chip(&mut self, addr: SharedString) {
+pub(crate) fn on_remove_chip(&mut self, addr: String) {
         let a = addr.to_string();
         self.to_addresses_extra.retain(|x| x != &a);
         println!("cb: remove-chip n={}", self.to_addresses_extra.len() + 1);
@@ -3091,7 +3091,7 @@ pub(crate) fn on_pq_generate_passphrase(&mut self) {
         show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });
     }
 
-pub(crate) fn on_pq_passphrase_changed(&mut self, text: SharedString) {
+pub(crate) fn on_pq_passphrase_changed(&mut self, text: String) {
         let text = text.to_string();
         self.pq_passphrase_verified = self.pq_passphrase_generated.as_deref() == Some(text.as_str());
         // `cb: pq-passphrase` is a log CONTRACT (grepped as the LAST len=
@@ -3122,7 +3122,7 @@ pub(crate) fn on_pq_mlkem_toggled(&mut self, on: bool) {
     /// "Unlock cost" pills: which Argon2id preset seals the passphrase layer
     /// of the note being composed. The caption spells out what the reader
     /// (and an attacker, per guess) pays.
-    pub(crate) fn on_pq_pw_cost_changed(&mut self, cost: SharedString) {
+    pub(crate) fn on_pq_pw_cost_changed(&mut self, cost: String) {
         use app_core::notes_core::pq::PwCost;
         if let Some(c) = PwCost::parse(&cost) {
             self.pq_pw_cost = c;
@@ -4349,7 +4349,7 @@ pub(crate) fn on_compose_send_mixed(&mut self) {
         note_subdust_fold_warn(&mut self.view, built_change, built_fee, vsize as u64, rate);
     }
 
-pub(crate) fn on_set_compose_locktime(&mut self, mode: SharedString, height: SharedString) {
+pub(crate) fn on_set_compose_locktime(&mut self, mode: String, height: String) {
         let Some(policy) = parse_locktime_mode(mode.as_str(), height.as_str()) else {
             println!("cb: compose-locktime err=range");
             self.view.ui.status = "locktime must be a block height below 500000000".into();

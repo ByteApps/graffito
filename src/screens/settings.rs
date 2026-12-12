@@ -17,8 +17,8 @@ use crate::*;
 pub(crate) fn fill_node(
     presets: Vec<(&'static str, Option<&'static str>)>,
     cur: Option<&str>,
-) -> (Vec<SharedString>, i32, SharedString, SharedString) {
-    let mut opts: Vec<SharedString> = presets.iter().map(|(l, _)| (*l).into()).collect();
+) -> (Vec<String>, i32, String, String) {
+    let mut opts: Vec<String> = presets.iter().map(|(l, _)| (*l).into()).collect();
     let core_row = presets.len();
     let electrum_row = presets.len() + 1;
     let custom_row = presets.len() + 2;
@@ -617,8 +617,8 @@ pub(crate) fn load_backend_settings(&mut self) {
     fn fill(
         presets: Vec<(&'static str, Option<&'static str>)>,
         cur: Option<&str>,
-    ) -> (Vec<SharedString>, i32, SharedString) {
-        let mut opts: Vec<SharedString> = presets.iter().map(|(l, _)| (*l).into()).collect();
+    ) -> (Vec<String>, i32, String) {
+        let mut opts: Vec<String> = presets.iter().map(|(l, _)| (*l).into()).collect();
         opts.push("Custom…".into());
         let idx = presets
             .iter()
@@ -825,7 +825,7 @@ pub(crate) fn update_compose_defaults_ui(&mut self) {
     self.view.settings.compose_default_pq_mlkem = if d.pq_mlkem_off { "off" } else { "on" }.into();
 }
 
-pub(crate) fn on_set_compose_default_visibility(&mut self, v: SharedString) {
+pub(crate) fn on_set_compose_default_visibility(&mut self, v: String) {
     let private = v.as_str() != "public";
     self.compose_defaults.visibility_private = private;
     self.save_config();
@@ -833,7 +833,7 @@ pub(crate) fn on_set_compose_default_visibility(&mut self, v: SharedString) {
     self.update_compose_defaults_ui();
 }
 
-pub(crate) fn on_set_compose_default_fee(&mut self, tier: SharedString, rate: SharedString) {
+pub(crate) fn on_set_compose_default_fee(&mut self, tier: String, rate: String) {
     let idx = fee_tier_index(tier.as_str());
     self.compose_defaults.fee_tier = idx;
     if idx == 3 {
@@ -851,7 +851,7 @@ pub(crate) fn on_set_compose_default_fee(&mut self, tier: SharedString, rate: Sh
 /// Settings row: refuses (never saves) a gift below the 330-sat taproot
 /// dust limit — this is the HARD gate half of the plan's dust rule (the
 /// other half is the compose sheet's own refusal, `on_set_compose_gift`).
-pub(crate) fn on_set_compose_default_gift(&mut self, t: SharedString) {
+pub(crate) fn on_set_compose_default_gift(&mut self, t: String) {
     match t.trim().parse::<u64>() {
         Ok(n) if n >= DUST_SATS => {
             self.compose_defaults.gift_sats = n;
@@ -869,7 +869,7 @@ pub(crate) fn on_set_compose_default_gift(&mut self, t: SharedString) {
     self.update_compose_defaults_ui();
 }
 
-pub(crate) fn on_set_compose_default_payfrom(&mut self, kind: SharedString) {
+pub(crate) fn on_set_compose_default_payfrom(&mut self, kind: String) {
     let kind = kind.to_string();
     self.compose_defaults.pay_from = kind.clone();
     self.save_config();
@@ -877,7 +877,7 @@ pub(crate) fn on_set_compose_default_payfrom(&mut self, kind: SharedString) {
     self.update_compose_defaults_ui();
 }
 
-pub(crate) fn on_set_compose_default_coins(&mut self, kind: SharedString) {
+pub(crate) fn on_set_compose_default_coins(&mut self, kind: String) {
     let kind = kind.to_string();
     self.compose_defaults.coins = kind.clone();
     self.save_config();
@@ -885,7 +885,7 @@ pub(crate) fn on_set_compose_default_coins(&mut self, kind: SharedString) {
     self.update_compose_defaults_ui();
 }
 
-pub(crate) fn on_set_compose_default_pq_mlkem(&mut self, v: SharedString) {
+pub(crate) fn on_set_compose_default_pq_mlkem(&mut self, v: String) {
     let off = v.as_str() == "off";
     self.compose_defaults.pq_mlkem_off = off;
     self.save_config();
@@ -1130,7 +1130,7 @@ pub(crate) fn on_spending_sweep_here(&mut self) {
         self.set_sweep_dest(d.address);
     }
 
-pub(crate) fn on_open_info(&mut self, kind: slint::SharedString) {
+pub(crate) fn on_open_info(&mut self, kind: String) {
         let (title, body): (&str, String) = match kind.as_str() {
             "about" => ("About", about_body()),
             "privacy" => ("Privacy", PRIVACY.to_string()),
@@ -1160,7 +1160,7 @@ pub(crate) fn on_open_account_picker(&mut self) {
         show_account_picker(&mut self.view, &material, self.network, page, Some(self.account));
     }
 
-pub(crate) fn on_set_network(&mut self, net: SharedString) {
+pub(crate) fn on_set_network(&mut self, net: String) {
         let Some(n) = Network::from_str_opt(net.as_str()) else { return };
         if n == self.network {
             return;
@@ -1207,7 +1207,7 @@ pub(crate) fn on_set_network(&mut self, net: SharedString) {
         self.view.settings.settings_network = self.network.as_str().into();
     }
 
-pub(crate) fn on_set_chunk(&mut self, t: SharedString) {
+pub(crate) fn on_set_chunk(&mut self, t: String) {
         match t.trim().parse::<usize>() {
             Ok(n) if (20..=100_000).contains(&n) => {
                 if let Some(store) = &mut self.store {
@@ -1230,7 +1230,7 @@ pub(crate) fn on_set_chunk(&mut self, t: SharedString) {
         }
     }
 
-pub(crate) fn on_set_locktime(&mut self, mode: SharedString, height: SharedString) {
+pub(crate) fn on_set_locktime(&mut self, mode: String, height: String) {
         let policy = parse_locktime_mode(mode.as_str(), height.as_str());
         let Some(policy) = policy else {
             println!("cb: set-locktime err=range");
@@ -1276,7 +1276,7 @@ pub(crate) fn on_set_node_preset(&mut self, i: i32) {
         self.refresh_node_health();
     }
 
-pub(crate) fn on_set_node_address(&mut self, t: SharedString) {
+pub(crate) fn on_set_node_address(&mut self, t: String) {
         let net = self.network.as_str().to_string();
         match compose_core_url(t.trim(), self.network) {
             Ok((v, inline_creds)) => {
@@ -1317,7 +1317,7 @@ pub(crate) fn on_set_node_address(&mut self, t: SharedString) {
 /// The "Electrum server" row's field (plans/PLAN-graffito-electrum.md): store
 /// `electrum+tcp://host:port`, redisplay it canonically, then check the
 /// server (version, tip, and that it indexes THIS network's chain).
-pub(crate) fn on_set_node_electrum_address(&mut self, t: SharedString) {
+pub(crate) fn on_set_node_electrum_address(&mut self, t: String) {
         let net = self.network.as_str().to_string();
         match compose_electrum_url(t.trim(), self.network) {
             Ok(v) => {
@@ -1335,7 +1335,7 @@ pub(crate) fn on_set_node_electrum_address(&mut self, t: SharedString) {
         self.refresh_node_health();
     }
 
-pub(crate) fn on_set_node_custom(&mut self, t: SharedString) {
+pub(crate) fn on_set_node_custom(&mut self, t: String) {
         let net = self.network.as_str().to_string();
         // Strip any inline `user:pass@` userinfo BEFORE it ever reaches
         // config.json or this `cb:` log line (plan §2.4 — "the stored node
@@ -1376,7 +1376,7 @@ pub(crate) fn on_set_node_custom(&mut self, t: SharedString) {
         self.refresh_node_health();
     }
 
-pub(crate) fn on_set_node_core_creds(&mut self, user: SharedString, pass: SharedString) {
+pub(crate) fn on_set_node_core_creds(&mut self, user: String, pass: String) {
         let net = self.network.as_str().to_string();
         let user = user.trim().to_string();
         let pass = pass.to_string();
@@ -1465,7 +1465,7 @@ pub(crate) fn on_set_explorer_preset(&mut self, i: i32) {
         self.view.ui.status = "".into();
     }
 
-pub(crate) fn on_set_explorer_custom(&mut self, t: SharedString) {
+pub(crate) fn on_set_explorer_custom(&mut self, t: String) {
         let net = self.network.as_str().to_string();
         let v = t.trim().to_string();
         if v.is_empty() {

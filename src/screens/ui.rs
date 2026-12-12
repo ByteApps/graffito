@@ -133,7 +133,7 @@ pub(crate) fn apply_unlock_result(&mut self, r: Result<Option<String>, String>) 
     }
 }
 
-pub(crate) fn on_copy_text(&mut self, kind: SharedString, text: &str) {
+pub(crate) fn on_copy_text(&mut self, kind: String, text: &str) {
         // The recovery phrase goes through the concealed / local-only /
         // expiring clipboard path, like private keys; other kinds are not
         // secret.
@@ -157,7 +157,7 @@ pub(crate) fn on_copy_text(&mut self, kind: SharedString, text: &str) {
         show_toast(&mut self.view, msg);
     }
 
-pub(crate) fn on_set_coins_segment(&mut self, seg: SharedString) {
+pub(crate) fn on_set_coins_segment(&mut self, seg: String) {
         self.view.ui.coins_segment = seg.clone().into();
         if seg.as_str() == "spending" && self.spending_capable && !self.spending_scanned {
             self.spending_refresh_async();
@@ -172,7 +172,7 @@ pub(crate) fn on_open_activity(&mut self) {
         self.view.ui.screen = Route::Activity;
     }
 
-pub(crate) fn on_act_retry(&mut self, ref_id: SharedString, is_note: bool) {
+pub(crate) fn on_act_retry(&mut self, ref_id: String, is_note: bool) {
         if self.act_pending_ref.is_some() || self.wallet_tx_busy || self.pending_broadcast.is_some() {
             return;
         }
@@ -222,7 +222,7 @@ pub(crate) fn on_act_retry(&mut self, ref_id: SharedString, is_note: bool) {
         });
     }
 
-pub(crate) fn on_act_explorer(&mut self, url: SharedString) {
+pub(crate) fn on_act_explorer(&mut self, url: String) {
         if url.is_empty() {
             return;
         }
@@ -234,7 +234,7 @@ pub(crate) fn on_consolidate_open(&mut self) {
         self.open_notebook_consolidate();
     }
 
-pub(crate) fn on_start_rename(&mut self, addr: SharedString, name: SharedString, synced: bool) {
+pub(crate) fn on_start_rename(&mut self, addr: String, name: String, synced: bool) {
         println!("cb: rename-start addr={addr}");
         self.view.ui.status = "".into();
         self.view.ui.rename_address = addr.clone().into();
@@ -254,7 +254,7 @@ pub(crate) fn on_cancel_rename(&mut self) {
         self.view.modals.rename_pq_error = "".into();
     }
 
-pub(crate) fn on_contact_pq_set(&mut self, input: SharedString) {
+pub(crate) fn on_contact_pq_set(&mut self, input: String) {
         let addr = self.view.ui.rename_address.to_string();
         if addr.is_empty() {
             return;
@@ -340,7 +340,7 @@ pub(crate) fn on_toggle_fund_external(&mut self, on: bool) {
         }
     }
 
-pub(crate) fn on_set_pay_from(&mut self, kind: SharedString) {
+pub(crate) fn on_set_pay_from(&mut self, kind: String) {
         println!("cb: pay-from {kind}");
         self.payfrom_manual = true; // explicit pick — CHANGE 5 stops re-defaulting it
         self.apply_pay_from(kind.as_str());
@@ -360,7 +360,7 @@ pub(crate) fn on_fund_rename_cancel(&mut self) {
         self.view.ui.fund_rename_id = "".into();
     }
 
-pub(crate) fn on_funding_import_ur(&mut self, text: SharedString) {
+pub(crate) fn on_funding_import_ur(&mut self, text: String) {
         self.try_import_ur_account(text.as_str());
     }
 
@@ -387,7 +387,7 @@ pub(crate) fn on_psbt_copy(&mut self) {
         show_toast(&mut self.view, if ok { "PSBT copied" } else { "Copy failed" });
     }
 
-pub(crate) fn on_psbt_loaded(&mut self, text: SharedString) {
+pub(crate) fn on_psbt_loaded(&mut self, text: String) {
         self.load_signed_psbt(text.as_bytes());
     }
 
@@ -510,7 +510,7 @@ pub(crate) fn on_pq_imported_hide_private(&mut self) {
         self.view.modals.pq_imported_private_qr = Default::default();
     }
 
-pub(crate) fn on_copy_value(&mut self, value: SharedString) {
+pub(crate) fn on_copy_value(&mut self, value: String) {
         let ok = platform::set_clipboard_text(value.as_str());
         println!("cb: copy-value len={}", value.len());
         show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });

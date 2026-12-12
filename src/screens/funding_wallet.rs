@@ -35,7 +35,7 @@ pub(crate) fn log_funding_refresh(&self) {
 }
 
 impl State {
-pub(crate) fn on_funding_changed(&mut self, text: SharedString) {
+pub(crate) fn on_funding_changed(&mut self, text: String) {
         let net = self.network;
         let t = text.trim();
         if t.is_empty() {

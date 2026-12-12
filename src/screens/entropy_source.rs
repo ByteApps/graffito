@@ -4,7 +4,7 @@
 use crate::*;
 
 impl State {
-pub(crate) fn on_pick_entropy_source(&mut self, kind: SharedString) {
+pub(crate) fn on_pick_entropy_source(&mut self, kind: String) {
         let words = self.new_word_count;
         println!("cb: entropy-source {kind} words={words}");
         match kind.as_str() {

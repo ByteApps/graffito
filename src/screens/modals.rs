@@ -4,7 +4,7 @@
 use crate::*;
 
 impl State {
-pub(crate) fn on_act_bump_rate_changed(&mut self, rate_s: SharedString) {
+pub(crate) fn on_act_bump_rate_changed(&mut self, rate_s: String) {
         let ref_id = self.view.ui.bump_ref.to_string();
         let is_note = self.view.ui.bump_is_note;
         if let Some(wb) =
@@ -201,7 +201,7 @@ pub(crate) fn on_act_bump_confirm(&mut self) {
         }
     }
 
-pub(crate) fn on_save_rename(&mut self, name: SharedString) {
+pub(crate) fn on_save_rename(&mut self, name: String) {
         let addr = self.view.ui.rename_address.to_string();
         let synced = self.view.modals.rename_synced;
         self.name_contact(&addr, name.trim(), synced);
@@ -226,7 +226,7 @@ pub(crate) fn on_contact_pq_file(&mut self) {
         }
     }
 
-pub(crate) fn on_remove_contact(&mut self, addr: SharedString) {
+pub(crate) fn on_remove_contact(&mut self, addr: String) {
         self.remove_contact(addr.as_str());
         self.save_contacts();
         println!("cb: remove-contact addr={addr}");
@@ -238,7 +238,7 @@ pub(crate) fn on_remove_contact(&mut self, addr: SharedString) {
         self.update_home();
     }
 
-pub(crate) fn on_fund_rename_save(&mut self, text: SharedString) {
+pub(crate) fn on_fund_rename_save(&mut self, text: String) {
         let id = self.view.ui.fund_rename_id.to_string();
         let name = text.trim();
         if !name.is_empty() {
@@ -362,7 +362,7 @@ pub(crate) fn on_pq_imported_copy_private(&mut self) {
         show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });
     }
 
-pub(crate) fn on_nb_rename_save(&mut self, name: SharedString) {
+pub(crate) fn on_nb_rename_save(&mut self, name: String) {
         let sel = self.view.ui.nb_rename_index;
         if sel < 0 {
             return;

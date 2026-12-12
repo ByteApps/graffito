@@ -237,11 +237,11 @@ pub(crate) fn on_add_funding_wallet(&mut self) {
         self.view.ui.screen = Route::FundingWallet;
     }
 
-pub(crate) fn on_use_funding_wallet(&mut self, id: SharedString) {
+pub(crate) fn on_use_funding_wallet(&mut self, id: String) {
         self.activate_funding_wallet(id.as_str());
     }
 
-pub(crate) fn on_remove_funding_wallet(&mut self, id: SharedString) {
+pub(crate) fn on_remove_funding_wallet(&mut self, id: String) {
         println!("cb: remove-funding-wallet");
         self.funding_wallets.retain(|fw| fw.id != id.as_str());
         if self.active_funding_id.as_deref() == Some(id.as_str()) {
@@ -253,7 +253,7 @@ pub(crate) fn on_remove_funding_wallet(&mut self, id: SharedString) {
         self.refresh_funding_list();
     }
 
-pub(crate) fn on_refresh_funding_wallet(&mut self, id: SharedString) {
+pub(crate) fn on_refresh_funding_wallet(&mut self, id: String) {
         let net = self.network;
         let Some(idx) = self.funding_wallets.iter().position(|fw| fw.id == id.as_str()) else { return };
         let descriptor = self.funding_wallets[idx].descriptor.clone();
@@ -277,7 +277,7 @@ pub(crate) fn on_refresh_funding_wallet(&mut self, id: SharedString) {
         self.refresh_funding_list();
     }
 
-pub(crate) fn on_fund_rename_start(&mut self, id: SharedString, label: SharedString) {
+pub(crate) fn on_fund_rename_start(&mut self, id: String, label: String) {
         self.view.modals.fund_rename_input = label.into();
         self.view.ui.fund_rename_id = id.into();
     }

@@ -258,7 +258,7 @@ pub(crate) fn on_create_notebook(&mut self) {
         self.show_notebook_picker(0, "notebook");
     }
 
-pub(crate) fn on_nb_rename_start(&mut self, index: i32, _display: SharedString) {
+pub(crate) fn on_nb_rename_start(&mut self, index: i32, _display: String) {
         // Prefill the RAW local name (the display name may be the address
         // short form, which must not become a name by accident).
         let raw = self

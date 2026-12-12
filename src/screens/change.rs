@@ -103,7 +103,7 @@ pub(crate) fn update_change_label(&mut self) {
 }
 
 impl State {
-pub(crate) fn on_change_pick(&mut self, choice: SharedString) {
+pub(crate) fn on_change_pick(&mut self, choice: String) {
         println!("cb: change-pick {choice}");
         self.change_choice = choice.to_string();
         self.view.ui.change_choice = choice.clone().into();

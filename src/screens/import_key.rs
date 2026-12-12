@@ -4,7 +4,7 @@
 use crate::*;
 
 impl State {
-pub(crate) fn on_import_changed(&mut self, text: SharedString) {
+pub(crate) fn on_import_changed(&mut self, text: String) {
         let t = text.trim().to_string();
         if t.is_empty() {
             self.view.import_key.import_feedback = "".into();
@@ -48,7 +48,7 @@ pub(crate) fn on_import_changed(&mut self, text: SharedString) {
         self.view.import_key.import_feedback = fb.into();
     }
 
-pub(crate) fn on_import_confirm(&mut self, text: SharedString) {
+pub(crate) fn on_import_confirm(&mut self, text: String) {
         // Sal 2026-07-22: a SEED (hierarchical: mnemonic/xprv) no longer
         // branches into the account picker — it activates account 0 directly,
         // auto-creates its first notebook, and lands on the notebook LIST.

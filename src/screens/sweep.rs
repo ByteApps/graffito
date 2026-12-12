@@ -719,7 +719,7 @@ pub(crate) fn on_sweep_send(&mut self) {
         }
     }
 
-pub(crate) fn on_set_sweep_locktime(&mut self, mode: SharedString, height: SharedString) {
+pub(crate) fn on_set_sweep_locktime(&mut self, mode: String, height: String) {
         let Some(policy) = parse_locktime_mode(mode.as_str(), height.as_str()) else {
             println!("cb: sweep-locktime err=range");
             self.view.ui.status = "locktime must be a block height below 500000000".into();

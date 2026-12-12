@@ -75,7 +75,7 @@ pub(crate) fn private_nb_rows(&self) -> Vec<graffito_shell::NbPickRow> {
 }
 
 impl State {
-pub(crate) fn on_private_select(&mut self, fmt: SharedString) {
+pub(crate) fn on_private_select(&mut self, fmt: String) {
         let fmt = fmt.as_str();
         if fmt == "hex" || fmt == "wif" {
             let Some(v) = self.derive_leaf_value(fmt) else { return };
@@ -137,7 +137,7 @@ pub(crate) fn on_private_pick_notebook(&mut self, index: i32) {
         self.view.private_keys.reveal_private_value = v.into();
     }
 
-pub(crate) fn on_copy_secret(&mut self, value: SharedString) {
+pub(crate) fn on_copy_secret(&mut self, value: String) {
         let ok = platform::set_clipboard_secret(value.as_str());
         println!("cb: copy-secret len={}", value.len());
         show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });

@@ -4,7 +4,7 @@
 use crate::*;
 
 impl State {
-pub(crate) fn on_quiz_submit(&mut self, answer: SharedString) {
+pub(crate) fn on_quiz_submit(&mut self, answer: String) {
         let Some(phrase) = self.pending_mnemonic.clone() else { return };
         let words: Vec<&str> = phrase.split(' ').collect();
         let expect: Vec<&str> = self.quiz_indices.iter().map(|i| words[*i]).collect();

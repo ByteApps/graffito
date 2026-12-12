@@ -289,7 +289,7 @@ pub(crate) fn update_activity(&mut self) {
 }
 
 impl State {
-pub(crate) fn on_act_bump_open(&mut self, ref_id: SharedString, is_note: bool) {
+pub(crate) fn on_act_bump_open(&mut self, ref_id: String, is_note: bool) {
         // The bump dialog prices off `st.fees.fastest` — lazily (re)fetch
         // before either branch below reads it (network-efficiency,
         // 2026-07-23). `watch_bump_open` also calls this — the 60s cache

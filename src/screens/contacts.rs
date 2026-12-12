@@ -342,7 +342,7 @@ pub(crate) fn on_sync_contacts_now(&mut self) {
         self.sync_contacts_now();
     }
 
-pub(crate) fn on_pick_contact(&mut self, addr: SharedString) {
+pub(crate) fn on_pick_contact(&mut self, addr: String) {
         // Sweep mode: the picker chooses the sweep DESTINATION, then opens
         // the compose-like sweep screen (16) instead of compose.
         if self.view.ui.pick_mode.as_str() == "sweep" {
@@ -378,7 +378,7 @@ pub(crate) fn on_pick_contact(&mut self, addr: SharedString) {
         self.pick_contact_core(addr.as_str());
     }
 
-pub(crate) fn on_confirm_remove(&mut self, addr: SharedString, name: SharedString) {
+pub(crate) fn on_confirm_remove(&mut self, addr: String, name: String) {
         println!("cb: confirm-remove addr={addr}");
         self.view.modals.confirm_remove_name = name.into();
         self.view.ui.confirm_remove_address = addr.into();

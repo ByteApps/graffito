@@ -83,6 +83,10 @@ mod preview_gate_contract;
 /// through `State.view` (plans: native-UI M1) — see the file header.
 mod shell_view_contract;
 
+/// Source contract: `State` and `src/screens/` name no toolkit type, so the
+/// state machine can move into `graffito-shell` unchanged.
+mod toolkit_free_contract;
+
 #[path = "core_rpc_settings.rs"]
 mod core_rpc_settings_tests;
 mod ui_flow_quantum_key;

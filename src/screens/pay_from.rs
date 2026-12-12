@@ -4,7 +4,7 @@
 use crate::*;
 
 impl State {
-pub(crate) fn on_toggle_coin(&mut self, source: SharedString, outpoint: SharedString) {
+pub(crate) fn on_toggle_coin(&mut self, source: String, outpoint: String) {
         let source = source.to_string();
         let op = outpoint.as_str();
         if let Some((txid, vout)) = op.rsplit_once(':') {
@@ -56,7 +56,7 @@ pub(crate) fn on_set_coin_strategy(&mut self, strategy: i32) {
         self.refresh_compose();
     }
 
-pub(crate) fn on_payfrom_expand(&mut self, source: SharedString) {
+pub(crate) fn on_payfrom_expand(&mut self, source: String) {
         let key = source.to_string();
         match key.as_str() {
             "notebook" => {

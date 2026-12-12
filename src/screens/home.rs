@@ -161,7 +161,7 @@ pub(crate) fn update_home_notes(&mut self) {
 }
 
 impl State {
-pub(crate) fn on_open_note(&mut self, id: SharedString) {
+pub(crate) fn on_open_note(&mut self, id: String) {
         let Some(store) = &self.store else { return };
         if let Some(n) = store.notes.iter().find(|n| n.note_id.as_str() == id.as_str()) {
             println!("cb: open-note id={} status={:?} decrypted={}", n.note_id, n.status, n.text.is_some());
@@ -225,7 +225,7 @@ pub(crate) fn on_open_note(&mut self, id: SharedString) {
         }
     }
 
-pub(crate) fn on_open_note_web_url(&mut self, url: SharedString) {
+pub(crate) fn on_open_note_web_url(&mut self, url: String) {
         if url.is_empty() {
             return;
         }
@@ -242,7 +242,7 @@ pub(crate) fn on_compose_open(&mut self) {
         self.view.ui.screen = Route::Contacts;
     }
 
-pub(crate) fn on_toggle_sender(&mut self, key: SharedString, excluded: bool) {
+pub(crate) fn on_toggle_sender(&mut self, key: String, excluded: bool) {
         let Some(store) = self.store.as_mut() else { return };
         store.set_excluded(key.as_str(), excluded);
         let hidden = store.excluded_senders.len();
