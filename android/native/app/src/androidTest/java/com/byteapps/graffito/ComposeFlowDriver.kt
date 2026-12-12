@@ -85,7 +85,7 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
                 val words = args["words"]?.toInt() ?: 24
                 if (words == 24) rule.onNodeWithTag(id) else {
                     if (rule.onAllNodesWithTag(id).fetchSemanticsNodes().size < 3) {
-                        rule.onNodeWithText("More options").performScrollTo().performClick()
+                        rule.onNodeWithText("More options").performClick()
                         rule.onNodeWithText("12 or 18 words").performClick()
                     }
                     rule.onAllNodesWithTag(id).filterToOne(hasText("$words words"))
@@ -113,7 +113,7 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
             }
         } catch (e: Exception) {}
         val n = target(id, args)
-        try { n.performScrollTo() } catch (e: Exception) { /* not in a scroll container */ }
+        try { n.performScrollTo() } catch (e: Throwable) { /* not in a scroll container */ }
         n.performClick()
         idle()
     }
@@ -121,7 +121,7 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
     override fun typeText(id: String, text: String) {
         ensure()
         val n = rule.onNodeWithTag(id)
-        try { n.performScrollTo() } catch (e: Exception) {}
+        try { n.performScrollTo() } catch (e: Throwable) {}
         n.performTextInput(text)
         idle()
     }

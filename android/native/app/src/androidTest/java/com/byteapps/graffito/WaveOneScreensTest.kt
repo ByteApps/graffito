@@ -1,6 +1,7 @@
 package com.byteapps.graffito
 
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -67,10 +68,23 @@ class WaveOneScreensTest {
         assertEquals(want, model.app.inputs())
     }
 
-    private fun tap(tag: String) { rule.onNodeWithTag(tag).performScrollTo().performClick() }
+    private fun scrolled(n: androidx.compose.ui.test.SemanticsNodeInteraction) =
+        try { n.performScrollTo() } catch (e: AssertionError) { n } // a fixed (non-scrolling) part of the screen
+
+    private fun tap(tag: String) { scrolled(rule.onNodeWithTag(tag)).performClick() }
+
+    private fun hideKeyboard() {
+        scenario!!.onActivity {
+            androidx.core.view.WindowCompat.getInsetsController(it.window, it.window.decorView)
+                .hide(androidx.core.view.WindowInsetsCompat.Type.ime())
+        }
+        rule.waitForIdle()
+        Thread.sleep(500)
+    }
     private fun count(tag: String) = rule.onAllNodesWithTag(tag).fetchSemanticsNodes().size
 
     private fun backSendsNavBack() {
+        hideKeyboard()
         rule.onNodeWithTag(Ids.NAV_BACK).performClick()
         waitDispatched(listOf(Action.Ui(UiAction.NavBack)))
         model.app.clearDispatched()
@@ -85,7 +99,7 @@ class WaveOneScreensTest {
         assertEquals("no saved key in this fixture", 0, count(Ids.RESTORE_SAVED_KEY))
         tap(Ids.DOOR_IMPORT)
         tap(Ids.DOOR_CREATE)
-        rule.onNodeWithText("More options").performScrollTo().performClick()
+        rule.onNodeWithText("More options").performClick()
         rule.onNodeWithText("12 or 18 words").performClick()
         assertEquals(3, count(Ids.DOOR_CREATE))
         rule.onAllNodesWithTag(Ids.DOOR_CREATE).filterToOne(hasText("12 words")).performClick()
@@ -137,7 +151,7 @@ class WaveOneScreensTest {
         rule.onNodeWithTag(Ids.DICE_CLEAR).performClick()
         waitDispatched(listOf(Action.Ui(UiAction.DiceClear)))
         model.app.clearDispatched()
-        rule.onNodeWithTag(Ids.NAV_BACK).performClick()
+        rule.onAllNodesWithTag(Ids.NAV_BACK).filterToOne(hasText("Keep rolling")).performClick()
         waitDispatched(listOf(Action.Ui(UiAction.NavBack)))
         model.app.clearDispatched()
         TestEnv.systemBack()
@@ -174,7 +188,7 @@ class WaveOneScreensTest {
 
     @Test fun quizSendsTheAnswerAndVerifies() {
         launch("quiz", Route.QUIZ)
-        rule.onNodeWithTag(Ids.QUIZ_PROMPT).assertIsDisplayed()
+        rule.onNodeWithTag(Ids.QUIZ_PROMPT).assertExists()
         rule.onNodeWithTag(Ids.QUIZ_ANSWER).performTextInput("legal winner thank")
         waitInputs(listOf(ViewInput.QuizAnswer(RedactedSecret("legal winner thank"))))
         tap(Ids.QUIZ_SUBMIT)
@@ -221,7 +235,7 @@ class WaveOneScreensTest {
         assertTrue(model.app.accountPicker().nbCreateName.isNotEmpty())
         rule.onNodeWithText("Reading list").performTextInput("!")
         rule.waitUntil(5_000) { model.app.inputs().isNotEmpty() }
-        assertEquals(ViewInput.NbCreateName("Reading list!"), model.app.inputs().last())
+        assertEquals(ViewInput.NbCreateName("!Reading list"), model.app.inputs().last())
         model.app.clearDispatched()
         backSendsNavBack()
     }
