@@ -20,3 +20,29 @@ extension View {
         #endif
     }
 }
+
+extension View {
+    /// Marks the root of a screen: id `screen.<route>`, children stay
+    /// accessible. In fixture mode the accessibility value carries the
+    /// read-out (route and dispatched actions) for UI tests.
+    func screenRoot(_ route: Route, readout: String?) -> some View {
+        accessibilityElement(children: .contain)
+            .accessibilityValue(readout ?? "")
+            .driverID(route.screenID, value: readout)
+    }
+}
+
+extension View {
+    /// Test aid: in macOS Debug builds, publishes this view's text to the
+    /// driver's `texts` command (SwiftUI does not expose its accessibility
+    /// tree in-process, and texts have no ids). Nothing elsewhere.
+    @ViewBuilder
+    func driverText(_ text: String) -> some View {
+        #if os(macOS) && DEBUG
+        self.onAppear { DriverRegistry.texts.insert(text) }
+            .onChange(of: text) { _, new in DriverRegistry.texts.insert(new) }
+        #else
+        self
+        #endif
+    }
+}

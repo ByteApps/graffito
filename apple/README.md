@@ -1,19 +1,102 @@
 # Graffito for Apple platforms (native SwiftUI)
 
 One SwiftUI multiplatform app (iOS 26 + macOS 26) on top of the Rust core,
-bridged with UniFFI. This is the M0 spike: it proves the bridge end to end.
-See `docs/plans/native-ui-migration.md`. The root `project.yml` belongs to the
-Slint app and is unrelated.
+bridged with UniFFI. This is Wave 0 ("Skeleton") of the native-UI migration
+(`docs/plans/native-ui-migration.md`): the bridge, navigation, screenshot and
+test pipeline end to end, with two real screens (`info`, `terms`). The root
+`project.yml` belongs to the Slint app and is unrelated.
 
 ```
 apple/
-  project.yml            xcodegen spec (target Graffito, GraffitoUITests)
-  Graffito/              SwiftUI app + @Observable model implementing AppListener
-  GraffitoUITests/       XCUITest: tap, type a mnemonic, assert the bridge answers
+  project.yml            xcodegen spec (targets Graffito, GraffitoTests, GraffitoUITests)
+  Graffito/
+    GraffitoApp.swift    @main; WindowGroup (+ Settings scene on macOS)
+    AppModel.swift       @Observable model: one GraffitoApp, AppListener, LaunchConfig
+    Navigation.swift     Route -> slug / screen id / section (tab) mapping
+    RootView_iOS.swift   tab bar + NavigationStack per tab, terms cover
+    RootView_macOS.swift NavigationSplitView, terms sheet, Settings scene
+    Theme.swift          Bitcoin orange, primary (glass prominent) button
+    DriverID.swift       the one way to set an accessibility id
+    Screens/             InfoScreen, TermsScreen, PlaceholderScreen, RoutedScreen
+    DriverServer.swift   macOS Debug test host (socket)
+  GraffitoTests/         unit tests on the bridge, model, ids, flow specs
+  GraffitoUITests/       iOS XCUITest: F14 tour, info, terms, screenshots
   GraffitoKit/
-    Sources/             generated Swift bindings (committed)
+    Sources/             generated Swift bindings (committed, never edited)
     GraffitoFFI.xcframework/   generated static libs + headers (git-ignored)
 ```
+
+## How the skeleton works
+
+- **Model.** `AppModel` (main actor, `@Observable`) owns one `GraffitoApp`
+  and subscribes with an `AppListener`. Rust calls it from its own thread;
+  `changed(sections)` hops to the main actor and re-pulls only the named
+  sections (Wave 0 reads `ui`, `info`, `terms`). Screens read value-type
+  views from the model and send `model.dispatch(Action)`. The contract
+  version is asserted at start-up.
+- **Navigation is the shell's.** The one current screen is `model.route`.
+  The containers derive everything from it and keep no stack of their own:
+  iOS puts the route in one of three tabs (Notes, Wallet, Settings; the
+  six setup routes use a tab-less full-screen flow), shows the section root,
+  and pushes the route when it is not a root (path = `[route]` or `[]`). A
+  user pop (back button or swipe) is translated into `.ui(.navBack)`; if the
+  shell does not move, the stack snaps back. Tab taps send the existing
+  open-actions (`ui.open-notebooks`, `settings.open-coins`,
+  `notebooks.settings-open`). macOS: sidebar selection is derived from the
+  route, selecting sends the matching open-action, the detail column renders
+  the route; Settings (Cmd+,) is a `Settings` scene with an About tab.
+- **Placement.** info: pushed from Settings (iOS), detail column and the
+  Settings About tab (macOS). terms: full-screen cover in first-run accept
+  mode (`UiView.termsAcceptMode`) and pushed when re-viewed (iOS); sheet
+  (macOS).
+- **Look.** iOS/macOS 26 SDK (Xcode 27.2): `Tab`, `tabBarMinimizeBehavior`,
+  `.buttonStyle(.glassProminent)` (the primary action, tinted `#F7931A`) and
+  the system glass bars compile and are used with no availability gate (the
+  deployment target is 26.0). `glassEffect` is not used: nothing in Wave 0 is
+  a custom floating control. Light and dark follow the system; text uses
+  Dynamic Type styles; targets are at least 44 pt.
+- **Identifiers.** Set only through `.driverID("<id>")` (`DriverID.swift`),
+  screen roots through `.screenRoot(route)` (`screen.<route>`). A unit test
+  (`NativeSkeletonTests`) scans the app sources and fails on any literal not
+  in `accessibilityIds()` or any non-literal use outside `DriverID.swift`.
+- **Secrets.** Screen code never names the raw wire types (existing test).
+
+## Running a fixture
+
+With a test-hooks bridge (`GRAFFITO_FFI_DIR=apple/GraffitoKit/test-hooks`,
+built by `scripts/ensure-apple-hooks.sh`) the app serves a fixture instead of
+a real identity:
+
+```sh
+GRAFFITO_FIXTURE=info  GRAFFITO_KEYCHAIN_MEMORY=1 .../Graffito   # or -GRAFFITO_FIXTURE info
+GRAFFITO_FIXTURE=terms GRAFFITO_TERMS_ACCEPT_MODE=1 ...           # first-run accept mode
+```
+
+A normal launch (hooks-off bridge) ignores both variables. In fixture mode
+the screen root's accessibility value reads
+`route=<slug>;dispatched=<action>|...`, which the iOS UI tests use; on macOS
+the driver has `route`, `dispatched`, `load_fixture` (`name`), `appearance`
+(`light|dark|system`) and `texts` commands (all require hooks; `load_fixture`
+also needs fixture mode). SwiftUI previews may call
+`GraffitoApp.newFixture(name:)` directly.
+
+## What is placeholder
+
+Every route except `info` and `terms` renders `PlaceholderScreen`: the route
+name, the `screen.<route>` id and nothing else. The Mac sidebar has no notes
+list column yet, Compose is pushed rather than a sheet, the iOS tab bar has
+no ids (there are none in the generated list), and the Mac Settings scene's
+General tab is a stub.
+
+## Contract changes wanted (additive, not made here)
+
+- A fixture `terms-accept` (or a way to set `terms_accept_mode`): no fixture
+  shows the first-run accept button, so tests force it with
+  `GRAFFITO_TERMS_ACCEPT_MODE=1` (a presentation override in fixture mode).
+- A tab/section action (for example `UiAction::SelectTab(Notes|Wallet|Settings)`):
+  the tab bar currently reuses `ui.open-notebooks`, `settings.open-coins` and
+  `notebooks.settings-open`, the last of which is only meaningful from the
+  notebooks screen.
 
 ## Build and test
 
@@ -44,7 +127,7 @@ when `GRAFFITO_DRIVER_SOCKET=<path>` is set: the app then becomes an
 accessory app (never activated, so it cannot take focus), parks its window in
 the bottom-right corner, and listens on that Unix socket (mode 0600) for
 line-delimited JSON. Commands: `ping`, `tree`, `tap` (`id`), `type` (`id`,
-`text`), `value` (`id`), `screenshot` (`path`), `axdump`, `quit`. `ping` also reports `hooks` (whether the bridge was built with `test-hooks`, see `docs/native-verify.md`). Taps are
+`text`), `value` (`id`), `screenshot` (`path`), `axdump`, `route`, `dispatched`, `load_fixture`, `appearance`, `texts`, `quit`. A screenshot targets the terms sheet while it is up. `ping` also reports `hooks` (whether the bridge was built with `test-hooks`, see `docs/native-verify.md`). Taps are
 synthesised `NSEvent`s handed to the app's own `NSWindow.sendEvent`; typing
 makes the field editor first responder inside the window and inserts text;
 screenshots are `cacheDisplay` of the window's own views. Nothing is posted to
@@ -64,8 +147,8 @@ does not expose its accessibility tree in-process without an assistive client
 Use `.driverID(id, value: ...)` on labels so `value` can read them.
 
 ```sh
-python3 scripts/mac_driver.py /tmp/g1.sock tap id=incrementButton
-bash scripts/tests/mac-driver-test.sh   # builds, runs two instances, asserts
+python3 scripts/mac_driver.py /tmp/g1.sock tap id=ui.nav-back
+bash scripts/tests/mac-driver-test.sh   # builds, runs two instances, F14 tour + info + terms, safety checks
 ```
 
 Debug macOS builds turn the app sandbox off so the socket can live anywhere;

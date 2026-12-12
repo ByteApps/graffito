@@ -7,6 +7,8 @@ import Darwin
 @MainActor
 enum DriverRegistry {
     static var entries: [String: (frame: CGRect, value: String?)] = [:]
+    /// Texts shown (see `.driverText`), for the `texts` command.
+    static var texts: Set<String> = []
     static func record(_ id: String, frame: CGRect, value: String?) {
         entries[id] = (frame, value)
     }
@@ -172,6 +174,39 @@ enum DriverServer {
             }
             dump(cv, 0)
             return ["ok": true, "lines": lines]
+        case "route":
+            guard testHooksEnabled() else { return ["ok": false, "error": "test hooks disabled"] }
+            let m = AppModel.shared
+            return ["ok": true, "route": m.route.slug, "fixture": m.fixtureName ?? "",
+                    "accept_mode": m.ui.termsAcceptMode]
+        case "dispatched":
+            guard testHooksEnabled() else { return ["ok": false, "error": "test hooks disabled"] }
+            return ["ok": true, "actions": AppModel.shared.dispatchedDescriptions]
+        case "load_fixture":
+            guard testHooksEnabled() else { return ["ok": false, "error": "test hooks disabled"] }
+            guard let name = req["name"] as? String else { return ["ok": false, "error": "name required"] }
+            do { try AppModel.shared.loadFixture(name) } catch { return ["ok": false, "error": "\(error)"] }
+            return ["ok": true, "route": AppModel.shared.route.slug]
+        case "appearance":
+            switch req["value"] as? String {
+            case "light": NSApp.appearance = NSAppearance(named: .aqua)
+            case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+            case "system": NSApp.appearance = nil
+            default: return ["ok": false, "error": "value must be light, dark or system"]
+            }
+            return ["ok": true]
+        case "texts":
+            // Every label/value the accessibility tree exposes, id or not.
+            guard let w = mainWindow(), let cv = w.contentView else { return ["ok": false] }
+            var out: [String] = []
+            func walk(_ o: Any, _ d: Int) {
+                guard d < 40, out.count < 600, let ax = o as? NSAccessibilityProtocol else { return }
+                if let l = ax.accessibilityLabel(), !l.isEmpty { out.append(l) }
+                if let v = ax.accessibilityValue() as? String, !v.isEmpty { out.append(v) }
+                for c in ax.accessibilityChildren() ?? [] { walk(c, d + 1) }
+            }
+            walk(cv, 0)
+            return ["ok": true, "texts": out + DriverRegistry.texts.sorted()]
         case "quit":
             return ["ok": true, "quitting": true]
         default:
@@ -203,8 +238,10 @@ enum DriverServer {
 
     @MainActor
     private static func mainWindow() -> NSWindow? {
-        NSApp.windows.first { $0.contentView != nil && $0.canBecomeKey }
-            ?? NSApp.windows.first { $0.contentView != nil }
+        let w = NSApp.windows.first { $0.contentView != nil && $0.canBecomeKey && !$0.isSheet }
+            ?? NSApp.windows.first { $0.contentView != nil && !$0.isSheet }
+        // A sheet (the terms sheet) is its own window: it is the target while up.
+        return w?.attachedSheet ?? w
     }
 
     @MainActor
