@@ -1,7 +1,6 @@
 package com.byteapps.graffito
 
 import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -89,7 +88,10 @@ class WaveOneScreensTest {
         waitDispatched(listOf(Action.Ui(UiAction.NavBack)))
         model.app.clearDispatched()
         TestEnv.systemBack()
-        waitDispatched(listOf(Action.Ui(UiAction.NavBack)))
+        // A focused text field may spend the first system back on closing the keyboard.
+        val want = listOf(Action.Ui(UiAction.NavBack))
+        try { rule.waitUntil(2_500) { model.app.dispatched() == want } } catch (e: Throwable) { TestEnv.systemBack() }
+        waitDispatched(want)
     }
 
     @Test fun onboardingOffersTheDoorsAndDispatchesThem() {
@@ -188,7 +190,7 @@ class WaveOneScreensTest {
 
     @Test fun quizSendsTheAnswerAndVerifies() {
         launch("quiz", Route.QUIZ)
-        rule.onNodeWithTag(Ids.QUIZ_PROMPT).assertExists()
+        assertEquals(1, count(Ids.QUIZ_PROMPT))
         rule.onNodeWithTag(Ids.QUIZ_ANSWER).performTextInput("legal winner thank")
         waitInputs(listOf(ViewInput.QuizAnswer(RedactedSecret("legal winner thank"))))
         tap(Ids.QUIZ_SUBMIT)
