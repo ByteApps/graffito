@@ -37,17 +37,22 @@ pub(crate) fn post(weak: &slint::Weak<AppWindow>, job: impl FnOnce(&AppWindow, &
     let _ = weak.upgrade_in_event_loop(|w| w.global::<Ui>().invoke_apply_pending());
 }
 
-/// The latest `net-busy` value a [`NetOpGuard`] wants shown, not yet applied:
-/// 0 = none pending, 1 = false, 2 = true. Deliberately NOT a [`QUEUE`] job —
-/// the guard is dropped on worker threads in every async path, and putting
-/// its transitions in the shared FIFO would hand them to whichever `State`
-/// (or test drain) pops next. [`State::apply_pending`] consumes it.
-static NET_BUSY_PENDING: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// "A [`NetOpGuard`] transition is waiting to be shown": a dirty flag, not a
+/// value. The value itself is read from the authoritative [`NET_OPS`] counter
+/// when [`State::apply_pending`] runs, so two worker threads storing in a
+/// different order than their counter updates cannot leave the dot wrong.
+/// Deliberately NOT a [`QUEUE`] job — the guard is dropped on worker threads
+/// in every async path, and putting its transitions in the shared FIFO would
+/// hand them to whichever `State` (or test drain) pops next.
+static NET_BUSY_PENDING: AtomicBool = AtomicBool::new(false);
 
-/// Record the new busy state and schedule the shared `Ui::apply-pending`
+/// True while a retry timer for a busy-`State` apply is already scheduled.
+static RETRY_SCHEDULED: AtomicBool = AtomicBool::new(false);
+
+/// Mark the busy state dirty and schedule the shared `Ui::apply-pending`
 /// trampoline (same `Weak` + `upgrade_in_event_loop` pattern as [`post`]).
-fn set_net_busy(weak: &slint::Weak<AppWindow>, busy: bool) {
-    NET_BUSY_PENDING.store(if busy { 2 } else { 1 }, Ordering::SeqCst);
+fn set_net_busy(weak: &slint::Weak<AppWindow>, _busy: bool) {
+    NET_BUSY_PENDING.store(true, Ordering::SeqCst);
     let _ = weak.clone().upgrade_in_event_loop(|w| w.global::<Ui>().invoke_apply_pending());
 }
 
@@ -58,6 +63,38 @@ fn take_all() -> Vec<Job> {
     std::mem::take(&mut *QUEUE.lock().expect("pending queue mutex"))
 }
 
+/// True when there is something for [`State::apply_pending`] to do.
+fn work_pending() -> bool {
+    NET_BUSY_PENDING.load(Ordering::SeqCst) || !QUEUE.lock().expect("pending queue mutex").is_empty()
+}
+
+/// The `Ui::apply-pending` callback body. Unlike the `cb!` wrapper it uses
+/// `try_borrow_mut`: a handler parked in a nested modal loop (a native file
+/// dialog) still holds the `State` borrow, and a worker-thread net-busy
+/// transition must not panic there. On failure NOTHING is consumed — jobs
+/// stay in [`QUEUE`], [`NET_BUSY_PENDING`] stays set — and a ~50 ms
+/// single-shot timer retries (one at a time, so no hot spin and no pile-up).
+pub(crate) fn apply_pending_try(st: &std::rc::Rc<std::cell::RefCell<State>>, weak: &slint::Weak<AppWindow>) {
+    let Some(w) = weak.upgrade() else { return };
+    match st.try_borrow_mut() {
+        Ok(mut s) => {
+            s.sync_in(&w);
+            s.apply_pending(&w);
+            s.sync_out(&w);
+        }
+        Err(_) => {
+            if work_pending() && !RETRY_SCHEDULED.swap(true, Ordering::SeqCst) {
+                let st = st.clone();
+                let weak = weak.clone();
+                slint::Timer::single_shot(std::time::Duration::from_millis(50), move || {
+                    RETRY_SCHEDULED.store(false, Ordering::SeqCst);
+                    apply_pending_try(&st, &weak);
+                });
+            }
+        }
+    }
+}
+
 impl State {
 /// The ONE `Ui::apply-pending` trampoline target (U5): runs every job
 /// queued by [`post`] since the last call, in FIFO arrival order. Takes
@@ -65,13 +102,10 @@ impl State {
 /// lock released — a job may itself post another job (e.g. re-arming a
 /// scan), which must never deadlock against this same lock.
 pub(crate) fn apply_pending(&mut self, w: &AppWindow) {
-    match NET_BUSY_PENDING.swap(0, Ordering::SeqCst) {
-        0 => {}
-        busy => {
-            self.sync_in(w);
-            self.view.ui.net_busy = busy == 2;
-            self.sync_out(w);
-        }
+    if NET_BUSY_PENDING.swap(false, Ordering::SeqCst) {
+        self.sync_in(w);
+        self.view.ui.net_busy = NET_OPS.load(Ordering::SeqCst) > 0;
+        self.sync_out(w);
     }
     for job in take_all() {
         self.sync_in(w);
@@ -2871,6 +2905,51 @@ mod tests {
         assert_eq!(*order.lock().expect("order mutex"), vec![0, 1, 2]);
         // apply_pending must leave the queue empty behind it.
         assert!(QUEUE.lock().expect("pending queue mutex").is_empty());
+    }
+
+
+    /// Retry path: with the `State` borrowed (a handler parked in a nested
+    /// modal loop), `apply_pending_try` must not panic, must leave the job
+    /// queued and the net-busy flag set, and must run both once the borrow
+    /// is released.
+    #[test]
+    fn apply_pending_try_survives_held_borrow_and_retries() {
+        let _queue_lock = QUEUE_TEST_LOCK.lock().expect("queue test lock");
+        i_slint_backend_testing::init_no_event_loop();
+        let app = AppWindow::new().expect("AppWindow");
+        let weak = app.as_weak();
+        let st = std::rc::Rc::new(std::cell::RefCell::new(State::test_stub(
+            Network::Regtest,
+            HashMap::new(),
+            HashMap::new(),
+            HashMap::new(),
+            HashMap::new(),
+        )));
+        let ran = std::sync::Arc::new(AtomicBool::new(false));
+        let r = ran.clone();
+        post(&weak, move |_w, _st| r.store(true, Ordering::SeqCst));
+        NET_BUSY_PENDING.store(true, Ordering::SeqCst);
+
+        {
+            let _held = st.borrow_mut();
+            apply_pending_try(&st, &weak); // must not panic
+            assert!(!ran.load(Ordering::SeqCst));
+            assert_eq!(QUEUE.lock().expect("pending queue mutex").len(), 1);
+            assert!(NET_BUSY_PENDING.load(Ordering::SeqCst));
+            assert!(RETRY_SCHEDULED.load(Ordering::SeqCst));
+        }
+
+        // Borrow released: the 50 ms retry timer applies everything.
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(60));
+        slint::platform::update_timers_and_animations();
+        assert!(ran.load(Ordering::SeqCst));
+        assert!(QUEUE.lock().expect("pending queue mutex").is_empty());
+        assert!(!NET_BUSY_PENDING.load(Ordering::SeqCst));
+        assert!(!RETRY_SCHEDULED.load(Ordering::SeqCst));
+        assert_eq!(
+            shell_sync::pull_all(&app).ui.net_busy,
+            NET_OPS.load(Ordering::SeqCst) > 0
+        );
     }
 
     const GATE_TEST_MNEMONIC: &str = "abandon abandon abandon abandon abandon abandon abandon \

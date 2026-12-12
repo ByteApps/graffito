@@ -6,3 +6,4 @@ license = "Apache-2.0"
 description = "Toolkit-free view state, routes and actions for Graffito front ends"
 
 [dependencies]
+zeroize = "1"

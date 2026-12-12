@@ -7,11 +7,13 @@
 pub mod action;
 pub mod items;
 pub mod route;
+pub mod secret;
 pub mod view;
 
 pub use action::{ModalsAction, TermsAction, UiAction};
 pub use items::*;
 pub use route::{NavStack, Route};
+pub use secret::{Secret, SecretList};
 pub use view::{InfoView, ModalsView, TermsView, UiView, Views, IMAGE_PROPS_NOT_IN_VIEW};
 
 #[cfg(test)]

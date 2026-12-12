@@ -308,7 +308,7 @@ pub(crate) fn pull_all(w: &AppWindow) -> Views {
         v.ui.apple_platform = g.get_apple_platform();
         v.ui.desktop_platform = g.get_desktop_platform();
         v.ui.biometric_name = g.get_biometric_name().to_string();
-        v.ui.backup_words = g.get_backup_words().to_string();
+        v.ui.backup_words = g.get_backup_words().as_str().into();
         v.ui.backup_word_list = g
             .get_backup_word_list()
             .iter()
@@ -434,7 +434,7 @@ pub(crate) fn pull_all(w: &AppWindow) -> Views {
         v.modals.rename_pq_input = g.get_rename_pq_input().to_string();
         v.modals.rename_pq_error = g.get_rename_pq_error().to_string();
         v.modals.confirm_remove_name = g.get_confirm_remove_name().to_string();
-        v.modals.pq_imported_private_value = g.get_pq_imported_private_value().to_string();
+        v.modals.pq_imported_private_value = g.get_pq_imported_private_value().as_str().into();
         v.modals.bump_kind = g.get_bump_kind().to_string();
         v.modals.bump_current = g.get_bump_current().to_string();
         v.modals.bump_min = g.get_bump_min().to_string();
@@ -616,7 +616,7 @@ fn push_notes(g: &Ui<'_>, prev: &[sh::NoteItem], next: &[sh::NoteItem]) {
 }
 
 /// Set exactly the properties whose value differs between `prev` and `next`.
-pub(crate) fn push(w: &AppWindow, prev: &Views, next: &Views) {
+pub(crate) fn push(w: &AppWindow, prev: &mut Views, next: &Views) {
     if prev == next {
         return;
     }
@@ -624,54 +624,71 @@ pub(crate) fn push(w: &AppWindow, prev: &Views, next: &Views) {
         let g = w.global::<Ui>();
         if prev.ui.screen != next.ui.screen {
             g.set_screen(screen_from_route(next.ui.screen));
+            prev.ui.screen = next.ui.screen;
         }
         if prev.ui.status != next.ui.status {
             g.set_status(next.ui.status.as_str().into());
+            prev.ui.status = next.ui.status.clone();
         }
         if prev.ui.net_busy != next.ui.net_busy {
             g.set_net_busy(next.ui.net_busy);
+            prev.ui.net_busy = next.ui.net_busy;
         }
         if prev.ui.wallet_scan_busy != next.ui.wallet_scan_busy {
             g.set_wallet_scan_busy(next.ui.wallet_scan_busy);
+            prev.ui.wallet_scan_busy = next.ui.wallet_scan_busy;
         }
         if prev.ui.toast_text != next.ui.toast_text {
             g.set_toast_text(next.ui.toast_text.as_str().into());
+            prev.ui.toast_text = next.ui.toast_text.clone();
         }
         if prev.ui.toast_open != next.ui.toast_open {
             g.set_toast_open(next.ui.toast_open);
+            prev.ui.toast_open = next.ui.toast_open;
         }
         if prev.ui.toast_nonce != next.ui.toast_nonce {
             g.set_toast_nonce(next.ui.toast_nonce);
+            prev.ui.toast_nonce = next.ui.toast_nonce;
         }
         if prev.ui.toast_ticks != next.ui.toast_ticks {
             g.set_toast_ticks(next.ui.toast_ticks);
+            prev.ui.toast_ticks = next.ui.toast_ticks;
         }
         if prev.ui.safe_top != next.ui.safe_top {
             g.set_safe_top(next.ui.safe_top);
+            prev.ui.safe_top = next.ui.safe_top;
         }
         if prev.ui.safe_bottom != next.ui.safe_bottom {
             g.set_safe_bottom(next.ui.safe_bottom);
+            prev.ui.safe_bottom = next.ui.safe_bottom;
         }
         if prev.ui.icloud_backup != next.ui.icloud_backup {
             g.set_icloud_backup(next.ui.icloud_backup);
+            prev.ui.icloud_backup = next.ui.icloud_backup;
         }
         if prev.ui.icloud_enabled != next.ui.icloud_enabled {
             g.set_icloud_enabled(next.ui.icloud_enabled);
+            prev.ui.icloud_enabled = next.ui.icloud_enabled;
         }
         if prev.ui.terms_accept_mode != next.ui.terms_accept_mode {
             g.set_terms_accept_mode(next.ui.terms_accept_mode);
+            prev.ui.terms_accept_mode = next.ui.terms_accept_mode;
         }
         if prev.ui.apple_platform != next.ui.apple_platform {
             g.set_apple_platform(next.ui.apple_platform);
+            prev.ui.apple_platform = next.ui.apple_platform;
         }
         if prev.ui.desktop_platform != next.ui.desktop_platform {
             g.set_desktop_platform(next.ui.desktop_platform);
+            prev.ui.desktop_platform = next.ui.desktop_platform;
         }
         if prev.ui.biometric_name != next.ui.biometric_name {
             g.set_biometric_name(next.ui.biometric_name.as_str().into());
+            prev.ui.biometric_name = next.ui.biometric_name.clone();
         }
         if prev.ui.backup_words != next.ui.backup_words {
             g.set_backup_words(next.ui.backup_words.as_str().into());
+            prev.ui.backup_words = next.ui.backup_words.clone();
         }
         if prev.ui.backup_word_list != next.ui.backup_word_list {
             g.set_backup_word_list(model_of(
@@ -680,83 +697,109 @@ pub(crate) fn push(w: &AppWindow, prev: &Views, next: &Views) {
                     .iter()
                     .map(|s| SharedString::from(s.as_str())),
             ));
+            prev.ui.backup_word_list = next.ui.backup_word_list.clone();
         }
         if prev.ui.address != next.ui.address {
             g.set_address(next.ui.address.as_str().into());
+            prev.ui.address = next.ui.address.clone();
         }
         if prev.ui.notes != next.ui.notes {
             push_notes(&g, &prev.ui.notes, &next.ui.notes);
+            prev.ui.notes = next.ui.notes.clone();
         }
         if prev.ui.note_view_id != next.ui.note_view_id {
             g.set_note_view_id(next.ui.note_view_id.as_str().into());
+            prev.ui.note_view_id = next.ui.note_view_id.clone();
         }
         if prev.ui.note_locked != next.ui.note_locked {
             g.set_note_locked(next.ui.note_locked);
+            prev.ui.note_locked = next.ui.note_locked;
         }
         if prev.ui.note_unlock_show_button != next.ui.note_unlock_show_button {
             g.set_note_unlock_show_button(next.ui.note_unlock_show_button);
+            prev.ui.note_unlock_show_button = next.ui.note_unlock_show_button;
         }
         if prev.ui.note_unlock_caption != next.ui.note_unlock_caption {
             g.set_note_unlock_caption(next.ui.note_unlock_caption.as_str().into());
+            prev.ui.note_unlock_caption = next.ui.note_unlock_caption.clone();
         }
         if prev.ui.to_label != next.ui.to_label {
             g.set_to_label(next.ui.to_label.as_str().into());
+            prev.ui.to_label = next.ui.to_label.clone();
         }
         if prev.ui.picking_extra != next.ui.picking_extra {
             g.set_picking_extra(next.ui.picking_extra);
+            prev.ui.picking_extra = next.ui.picking_extra;
         }
         if prev.ui.cost_fold != next.ui.cost_fold {
             g.set_cost_fold(next.ui.cost_fold.as_str().into());
+            prev.ui.cost_fold = next.ui.cost_fold.clone();
         }
         if prev.ui.cost_total != next.ui.cost_total {
             g.set_cost_total(next.ui.cost_total.as_str().into());
+            prev.ui.cost_total = next.ui.cost_total.clone();
         }
         if prev.ui.compose_stage != next.ui.compose_stage {
             g.set_compose_stage(next.ui.compose_stage.as_str().into());
+            prev.ui.compose_stage = next.ui.compose_stage.clone();
         }
         if prev.ui.directed != next.ui.directed {
             g.set_directed(next.ui.directed);
+            prev.ui.directed = next.ui.directed;
         }
         if prev.ui.pq_quantum_resistant != next.ui.pq_quantum_resistant {
             g.set_pq_quantum_resistant(next.ui.pq_quantum_resistant);
+            prev.ui.pq_quantum_resistant = next.ui.pq_quantum_resistant;
         }
         if prev.ui.show_oversize_modal != next.ui.show_oversize_modal {
             g.set_show_oversize_modal(next.ui.show_oversize_modal);
+            prev.ui.show_oversize_modal = next.ui.show_oversize_modal;
         }
         if prev.ui.change_address != next.ui.change_address {
             g.set_change_address(next.ui.change_address.as_str().into());
+            prev.ui.change_address = next.ui.change_address.clone();
         }
         if prev.ui.change_expanded != next.ui.change_expanded {
             g.set_change_expanded(next.ui.change_expanded);
+            prev.ui.change_expanded = next.ui.change_expanded;
         }
         if prev.ui.change_amount != next.ui.change_amount {
             g.set_change_amount(next.ui.change_amount.as_str().into());
+            prev.ui.change_amount = next.ui.change_amount.clone();
         }
         if prev.ui.spend_coins != next.ui.spend_coins {
             g.set_spend_coins(model_of(
                 next.ui.spend_coins.iter().map(spend_coin_to_slint),
             ));
+            prev.ui.spend_coins = next.ui.spend_coins.clone();
         }
         if prev.ui.spend_title != next.ui.spend_title {
             g.set_spend_title(next.ui.spend_title.as_str().into());
+            prev.ui.spend_title = next.ui.spend_title.clone();
         }
         if prev.ui.spend_expanded != next.ui.spend_expanded {
             g.set_spend_expanded(next.ui.spend_expanded);
+            prev.ui.spend_expanded = next.ui.spend_expanded;
         }
         if prev.ui.spend_enough != next.ui.spend_enough {
             g.set_spend_enough(next.ui.spend_enough);
+            prev.ui.spend_enough = next.ui.spend_enough;
         }
         if prev.ui.fund_external != next.ui.fund_external {
             g.set_fund_external(next.ui.fund_external);
+            prev.ui.fund_external = next.ui.fund_external;
         }
         if prev.ui.funding_ready != next.ui.funding_ready {
             g.set_funding_ready(next.ui.funding_ready);
+            prev.ui.funding_ready = next.ui.funding_ready;
         }
         if prev.ui.psbt_signed != next.ui.psbt_signed {
             g.set_psbt_signed(next.ui.psbt_signed);
+            prev.ui.psbt_signed = next.ui.psbt_signed;
         }
         if prev.ui.confirm_warn != next.ui.confirm_warn {
             g.set_confirm_warn(next.ui.confirm_warn.as_str().into());
+            prev.ui.confirm_warn = next.ui.confirm_warn.clone();
         }
         if prev.ui.funding_wallets != next.ui.funding_wallets {
             g.set_funding_wallets(model_of(
@@ -765,75 +808,99 @@ pub(crate) fn push(w: &AppWindow, prev: &Views, next: &Views) {
                     .iter()
                     .map(funding_wallet_row_to_slint),
             ));
+            prev.ui.funding_wallets = next.ui.funding_wallets.clone();
         }
         if prev.ui.fund_rename_id != next.ui.fund_rename_id {
             g.set_fund_rename_id(next.ui.fund_rename_id.as_str().into());
+            prev.ui.fund_rename_id = next.ui.fund_rename_id.clone();
         }
         if prev.ui.spending_capable != next.ui.spending_capable {
             g.set_spending_capable(next.ui.spending_capable);
+            prev.ui.spending_capable = next.ui.spending_capable;
         }
         if prev.ui.spending_enabled != next.ui.spending_enabled {
             g.set_spending_enabled(next.ui.spending_enabled);
+            prev.ui.spending_enabled = next.ui.spending_enabled;
         }
         if prev.ui.spending_balance_line != next.ui.spending_balance_line {
             g.set_spending_balance_line(next.ui.spending_balance_line.as_str().into());
+            prev.ui.spending_balance_line = next.ui.spending_balance_line.clone();
         }
         if prev.ui.coins_segment != next.ui.coins_segment {
             g.set_coins_segment(next.ui.coins_segment.as_str().into());
+            prev.ui.coins_segment = next.ui.coins_segment.clone();
         }
         if prev.ui.pay_from != next.ui.pay_from {
             g.set_pay_from(next.ui.pay_from.as_str().into());
+            prev.ui.pay_from = next.ui.pay_from.clone();
         }
         if prev.ui.payfrom_expanded != next.ui.payfrom_expanded {
             g.set_payfrom_expanded(next.ui.payfrom_expanded);
+            prev.ui.payfrom_expanded = next.ui.payfrom_expanded;
         }
         if prev.ui.pay_from_balance != next.ui.pay_from_balance {
             g.set_pay_from_balance(next.ui.pay_from_balance.as_str().into());
+            prev.ui.pay_from_balance = next.ui.pay_from_balance.clone();
         }
         if prev.ui.spend_from_wallet != next.ui.spend_from_wallet {
             g.set_spend_from_wallet(next.ui.spend_from_wallet);
+            prev.ui.spend_from_wallet = next.ui.spend_from_wallet;
         }
         if prev.ui.payfrom_expanded_source != next.ui.payfrom_expanded_source {
             g.set_payfrom_expanded_source(next.ui.payfrom_expanded_source.as_str().into());
+            prev.ui.payfrom_expanded_source = next.ui.payfrom_expanded_source.clone();
         }
         if prev.ui.payfrom_selected_line != next.ui.payfrom_selected_line {
             g.set_payfrom_selected_line(next.ui.payfrom_selected_line.as_str().into());
+            prev.ui.payfrom_selected_line = next.ui.payfrom_selected_line.clone();
         }
         if prev.ui.mixed_linkage_hint != next.ui.mixed_linkage_hint {
             g.set_mixed_linkage_hint(next.ui.mixed_linkage_hint);
+            prev.ui.mixed_linkage_hint = next.ui.mixed_linkage_hint;
         }
         if prev.ui.change_dest_label != next.ui.change_dest_label {
             g.set_change_dest_label(next.ui.change_dest_label.as_str().into());
+            prev.ui.change_dest_label = next.ui.change_dest_label.clone();
         }
         if prev.ui.change_choice != next.ui.change_choice {
             g.set_change_choice(next.ui.change_choice.as_str().into());
+            prev.ui.change_choice = next.ui.change_choice.clone();
         }
         if prev.ui.scanning != next.ui.scanning {
             g.set_scanning(next.ui.scanning);
+            prev.ui.scanning = next.ui.scanning;
         }
         if prev.ui.contacts != next.ui.contacts {
             g.set_contacts(model_of(next.ui.contacts.iter().map(contact_item_to_slint)));
+            prev.ui.contacts = next.ui.contacts.clone();
         }
         if prev.ui.contact_input != next.ui.contact_input {
             g.set_contact_input(next.ui.contact_input.as_str().into());
+            prev.ui.contact_input = next.ui.contact_input.clone();
         }
         if prev.ui.rename_address != next.ui.rename_address {
             g.set_rename_address(next.ui.rename_address.as_str().into());
+            prev.ui.rename_address = next.ui.rename_address.clone();
         }
         if prev.ui.rename_pq_display != next.ui.rename_pq_display {
             g.set_rename_pq_display(next.ui.rename_pq_display.as_str().into());
+            prev.ui.rename_pq_display = next.ui.rename_pq_display.clone();
         }
         if prev.ui.confirm_remove_address != next.ui.confirm_remove_address {
             g.set_confirm_remove_address(next.ui.confirm_remove_address.as_str().into());
+            prev.ui.confirm_remove_address = next.ui.confirm_remove_address.clone();
         }
         if prev.ui.watch_only != next.ui.watch_only {
             g.set_watch_only(next.ui.watch_only);
+            prev.ui.watch_only = next.ui.watch_only;
         }
         if prev.ui.show_reset_confirm != next.ui.show_reset_confirm {
             g.set_show_reset_confirm(next.ui.show_reset_confirm);
+            prev.ui.show_reset_confirm = next.ui.show_reset_confirm;
         }
         if prev.ui.qr_zoom_open != next.ui.qr_zoom_open {
             g.set_qr_zoom_open(next.ui.qr_zoom_open);
+            prev.ui.qr_zoom_open = next.ui.qr_zoom_open;
         }
         if prev.ui.node_options != next.ui.node_options {
             g.set_node_options(model_of(
@@ -842,196 +909,256 @@ pub(crate) fn push(w: &AppWindow, prev: &Views, next: &Views) {
                     .iter()
                     .map(|s| SharedString::from(s.as_str())),
             ));
+            prev.ui.node_options = next.ui.node_options.clone();
         }
         if prev.ui.node_index != next.ui.node_index {
             g.set_node_index(next.ui.node_index);
+            prev.ui.node_index = next.ui.node_index;
         }
         if prev.ui.node_address_text != next.ui.node_address_text {
             g.set_node_address_text(next.ui.node_address_text.as_str().into());
+            prev.ui.node_address_text = next.ui.node_address_text.clone();
         }
         if prev.ui.node_is_core != next.ui.node_is_core {
             g.set_node_is_core(next.ui.node_is_core);
+            prev.ui.node_is_core = next.ui.node_is_core;
         }
         if prev.ui.node_is_electrum != next.ui.node_is_electrum {
             g.set_node_is_electrum(next.ui.node_is_electrum);
+            prev.ui.node_is_electrum = next.ui.node_is_electrum;
         }
         if prev.ui.node_backend_label != next.ui.node_backend_label {
             g.set_node_backend_label(next.ui.node_backend_label.as_str().into());
+            prev.ui.node_backend_label = next.ui.node_backend_label.clone();
         }
         if prev.ui.node_health_warn != next.ui.node_health_warn {
             g.set_node_health_warn(next.ui.node_health_warn);
+            prev.ui.node_health_warn = next.ui.node_health_warn;
         }
         if prev.ui.reveal_fingerprint != next.ui.reveal_fingerprint {
             g.set_reveal_fingerprint(next.ui.reveal_fingerprint.as_str().into());
+            prev.ui.reveal_fingerprint = next.ui.reveal_fingerprint.clone();
         }
         if prev.ui.reveal_public_hint != next.ui.reveal_public_hint {
             g.set_reveal_public_hint(next.ui.reveal_public_hint.as_str().into());
+            prev.ui.reveal_public_hint = next.ui.reveal_public_hint.clone();
         }
         if prev.ui.reveal_private_format != next.ui.reveal_private_format {
             g.set_reveal_private_format(next.ui.reveal_private_format.as_str().into());
+            prev.ui.reveal_private_format = next.ui.reveal_private_format.clone();
         }
         if prev.ui.pq_show_backup_confirm != next.ui.pq_show_backup_confirm {
             g.set_pq_show_backup_confirm(next.ui.pq_show_backup_confirm);
+            prev.ui.pq_show_backup_confirm = next.ui.pq_show_backup_confirm;
         }
         if prev.ui.pq_import_fp != next.ui.pq_import_fp {
             g.set_pq_import_fp(next.ui.pq_import_fp.as_str().into());
+            prev.ui.pq_import_fp = next.ui.pq_import_fp.clone();
         }
         if prev.ui.pq_import_source != next.ui.pq_import_source {
             g.set_pq_import_source(next.ui.pq_import_source.as_str().into());
+            prev.ui.pq_import_source = next.ui.pq_import_source.clone();
         }
         if prev.ui.pq_show_replace_confirm != next.ui.pq_show_replace_confirm {
             g.set_pq_show_replace_confirm(next.ui.pq_show_replace_confirm);
+            prev.ui.pq_show_replace_confirm = next.ui.pq_show_replace_confirm;
         }
         if prev.ui.pq_show_export_private_confirm != next.ui.pq_show_export_private_confirm {
             g.set_pq_show_export_private_confirm(next.ui.pq_show_export_private_confirm);
+            prev.ui.pq_show_export_private_confirm = next.ui.pq_show_export_private_confirm;
         }
         if prev.ui.coins != next.ui.coins {
             g.set_coins(model_of(next.ui.coins.iter().map(coin_item_to_slint)));
+            prev.ui.coins = next.ui.coins.clone();
         }
         if prev.ui.coins_summary != next.ui.coins_summary {
             g.set_coins_summary(next.ui.coins_summary.as_str().into());
+            prev.ui.coins_summary = next.ui.coins_summary.clone();
         }
         if prev.ui.activity != next.ui.activity {
             g.set_activity(model_of(
                 next.ui.activity.iter().map(activity_item_to_slint),
             ));
+            prev.ui.activity = next.ui.activity.clone();
         }
         if prev.ui.show_bump_dialog != next.ui.show_bump_dialog {
             g.set_show_bump_dialog(next.ui.show_bump_dialog);
+            prev.ui.show_bump_dialog = next.ui.show_bump_dialog;
         }
         if prev.ui.bump_ref != next.ui.bump_ref {
             g.set_bump_ref(next.ui.bump_ref.as_str().into());
+            prev.ui.bump_ref = next.ui.bump_ref.clone();
         }
         if prev.ui.bump_is_note != next.ui.bump_is_note {
             g.set_bump_is_note(next.ui.bump_is_note);
+            prev.ui.bump_is_note = next.ui.bump_is_note;
         }
         if prev.ui.sweep_dest != next.ui.sweep_dest {
             g.set_sweep_dest(next.ui.sweep_dest.as_str().into());
+            prev.ui.sweep_dest = next.ui.sweep_dest.clone();
         }
         if prev.ui.sweep_rate != next.ui.sweep_rate {
             g.set_sweep_rate(next.ui.sweep_rate.as_str().into());
+            prev.ui.sweep_rate = next.ui.sweep_rate.clone();
         }
         if prev.ui.pick_mode != next.ui.pick_mode {
             g.set_pick_mode(next.ui.pick_mode.as_str().into());
+            prev.ui.pick_mode = next.ui.pick_mode.clone();
         }
         if prev.ui.sweep_kind != next.ui.sweep_kind {
             g.set_sweep_kind(next.ui.sweep_kind.as_str().into());
+            prev.ui.sweep_kind = next.ui.sweep_kind.clone();
         }
         if prev.ui.funding_return != next.ui.funding_return {
             g.set_funding_return(screen_from_route(next.ui.funding_return));
+            prev.ui.funding_return = next.ui.funding_return;
         }
         if prev.ui.compose_return != next.ui.compose_return {
             g.set_compose_return(screen_from_route(next.ui.compose_return));
+            prev.ui.compose_return = next.ui.compose_return;
         }
         if prev.ui.new_word_count != next.ui.new_word_count {
             g.set_new_word_count(next.ui.new_word_count);
+            prev.ui.new_word_count = next.ui.new_word_count;
         }
         if prev.ui.dice_count != next.ui.dice_count {
             g.set_dice_count(next.ui.dice_count);
+            prev.ui.dice_count = next.ui.dice_count;
         }
         if prev.ui.dice_hash != next.ui.dice_hash {
             g.set_dice_hash(next.ui.dice_hash.as_str().into());
+            prev.ui.dice_hash = next.ui.dice_hash.clone();
         }
         if prev.ui.show_dice_clear_confirm != next.ui.show_dice_clear_confirm {
             g.set_show_dice_clear_confirm(next.ui.show_dice_clear_confirm);
+            prev.ui.show_dice_clear_confirm = next.ui.show_dice_clear_confirm;
         }
         if prev.ui.return_screen != next.ui.return_screen {
             g.set_return_screen(screen_from_route(next.ui.return_screen));
+            prev.ui.return_screen = next.ui.return_screen;
         }
         if prev.ui.notebooks != next.ui.notebooks {
             g.set_notebooks(model_of(
                 next.ui.notebooks.iter().map(notebook_item_to_slint),
             ));
+            prev.ui.notebooks = next.ui.notebooks.clone();
         }
         if prev.ui.nb_rename_index != next.ui.nb_rename_index {
             g.set_nb_rename_index(next.ui.nb_rename_index);
+            prev.ui.nb_rename_index = next.ui.nb_rename_index;
         }
         if prev.ui.senders != next.ui.senders {
             g.set_senders(model_of(next.ui.senders.iter().map(sender_item_to_slint)));
+            prev.ui.senders = next.ui.senders.clone();
         }
         if prev.ui.focus_back_scope_nonce != next.ui.focus_back_scope_nonce {
             g.set_focus_back_scope_nonce(next.ui.focus_back_scope_nonce);
+            prev.ui.focus_back_scope_nonce = next.ui.focus_back_scope_nonce;
         }
         if prev.ui.nav_back_nonce != next.ui.nav_back_nonce {
             g.set_nav_back_nonce(next.ui.nav_back_nonce);
+            prev.ui.nav_back_nonce = next.ui.nav_back_nonce;
         }
     }
     {
         let g = w.global::<Modals>();
         if prev.modals.ready != next.modals.ready {
             g.set_ready(next.modals.ready);
+            prev.modals.ready = next.modals.ready;
         }
         if prev.modals.oversize_offer_bump != next.modals.oversize_offer_bump {
             g.set_oversize_offer_bump(next.modals.oversize_offer_bump);
+            prev.modals.oversize_offer_bump = next.modals.oversize_offer_bump;
         }
         if prev.modals.oversize_message != next.modals.oversize_message {
             g.set_oversize_message(next.modals.oversize_message.as_str().into());
+            prev.modals.oversize_message = next.modals.oversize_message.clone();
         }
         if prev.modals.fund_rename_input != next.modals.fund_rename_input {
             g.set_fund_rename_input(next.modals.fund_rename_input.as_str().into());
+            prev.modals.fund_rename_input = next.modals.fund_rename_input.clone();
         }
         if prev.modals.scan_progress != next.modals.scan_progress {
             g.set_scan_progress(next.modals.scan_progress);
+            prev.modals.scan_progress = next.modals.scan_progress;
         }
         if prev.modals.scan_hint != next.modals.scan_hint {
             g.set_scan_hint(next.modals.scan_hint.as_str().into());
+            prev.modals.scan_hint = next.modals.scan_hint.clone();
         }
         if prev.modals.rename_input != next.modals.rename_input {
             g.set_rename_input(next.modals.rename_input.as_str().into());
+            prev.modals.rename_input = next.modals.rename_input.clone();
         }
         if prev.modals.rename_synced != next.modals.rename_synced {
             g.set_rename_synced(next.modals.rename_synced);
+            prev.modals.rename_synced = next.modals.rename_synced;
         }
         if prev.modals.rename_pq_input != next.modals.rename_pq_input {
             g.set_rename_pq_input(next.modals.rename_pq_input.as_str().into());
+            prev.modals.rename_pq_input = next.modals.rename_pq_input.clone();
         }
         if prev.modals.rename_pq_error != next.modals.rename_pq_error {
             g.set_rename_pq_error(next.modals.rename_pq_error.as_str().into());
+            prev.modals.rename_pq_error = next.modals.rename_pq_error.clone();
         }
         if prev.modals.confirm_remove_name != next.modals.confirm_remove_name {
             g.set_confirm_remove_name(next.modals.confirm_remove_name.as_str().into());
+            prev.modals.confirm_remove_name = next.modals.confirm_remove_name.clone();
         }
         if prev.modals.pq_imported_private_value != next.modals.pq_imported_private_value {
             g.set_pq_imported_private_value(next.modals.pq_imported_private_value.as_str().into());
+            prev.modals.pq_imported_private_value = next.modals.pq_imported_private_value.clone();
         }
         if prev.modals.bump_kind != next.modals.bump_kind {
             g.set_bump_kind(next.modals.bump_kind.as_str().into());
+            prev.modals.bump_kind = next.modals.bump_kind.clone();
         }
         if prev.modals.bump_current != next.modals.bump_current {
             g.set_bump_current(next.modals.bump_current.as_str().into());
+            prev.modals.bump_current = next.modals.bump_current.clone();
         }
         if prev.modals.bump_min != next.modals.bump_min {
             g.set_bump_min(next.modals.bump_min.as_str().into());
+            prev.modals.bump_min = next.modals.bump_min.clone();
         }
         if prev.modals.bump_error != next.modals.bump_error {
             g.set_bump_error(next.modals.bump_error.as_str().into());
+            prev.modals.bump_error = next.modals.bump_error.clone();
         }
         if prev.modals.bump_new_fee != next.modals.bump_new_fee {
             g.set_bump_new_fee(next.modals.bump_new_fee.as_str().into());
+            prev.modals.bump_new_fee = next.modals.bump_new_fee.clone();
         }
         if prev.modals.bump_rate != next.modals.bump_rate {
             g.set_bump_rate(next.modals.bump_rate.as_str().into());
+            prev.modals.bump_rate = next.modals.bump_rate.clone();
         }
         if prev.modals.nb_rename_input != next.modals.nb_rename_input {
             g.set_nb_rename_input(next.modals.nb_rename_input.as_str().into());
+            prev.modals.nb_rename_input = next.modals.nb_rename_input.clone();
         }
     }
     {
         let g = w.global::<Info>();
         if prev.info.info_title != next.info.info_title {
             g.set_info_title(next.info.info_title.as_str().into());
+            prev.info.info_title = next.info.info_title.clone();
         }
         if prev.info.info_body != next.info.info_body {
             g.set_info_body(next.info.info_body.as_str().into());
+            prev.info.info_body = next.info.info_body.clone();
         }
         if prev.info.info_show_slint != next.info.info_show_slint {
             g.set_info_show_slint(next.info.info_show_slint);
+            prev.info.info_show_slint = next.info.info_show_slint;
         }
     }
     {
         let g = w.global::<Terms>();
         if prev.terms.disclaimer_body != next.terms.disclaimer_body {
             g.set_disclaimer_body(next.terms.disclaimer_body.as_str().into());
+            prev.terms.disclaimer_body = next.terms.disclaimer_body.clone();
         }
     }
 }
@@ -1249,11 +1376,11 @@ mod tests {
         v.ui.apple_platform = !v.ui.apple_platform;
         v.ui.desktop_platform = !v.ui.desktop_platform;
         v.ui.biometric_name = "biometric_name-v".to_string();
-        v.ui.backup_words = "backup_words-v".to_string();
+        v.ui.backup_words = "backup_words-v".into();
         v.ui.backup_word_list = vec![
             "backup_word_list-a".to_string(),
             "backup_word_list-b".to_string(),
-        ];
+        ].into();
         v.ui.address = "address-v".to_string();
         v.ui.notes = fill_note_item();
         v.ui.note_view_id = "note_view_id-v".to_string();
@@ -1351,7 +1478,7 @@ mod tests {
         v.modals.rename_pq_input = "rename_pq_input-v".to_string();
         v.modals.rename_pq_error = "rename_pq_error-v".to_string();
         v.modals.confirm_remove_name = "confirm_remove_name-v".to_string();
-        v.modals.pq_imported_private_value = "pq_imported_private_value-v".to_string();
+        v.modals.pq_imported_private_value = "pq_imported_private_value-v".into();
         v.modals.bump_kind = "bump_kind-v".to_string();
         v.modals.bump_current = "bump_current-v".to_string();
         v.modals.bump_min = "bump_min-v".to_string();
@@ -1379,11 +1506,16 @@ mod tests {
         let w = AppWindow::new().expect("AppWindow");
         let v = filled();
         assert_ne!(v, Views::default());
-        push(&w, &Views::default(), &v);
+        let mut prev = Views::default();
+        push(&w, &mut prev, &v);
         assert_eq!(pull_all(&w), v);
+        // `push` records everything it wrote, so no field is left stale.
+        assert_eq!(prev, v);
         // Pushing the same state again is a no-op; pushing back restores defaults.
-        push(&w, &v, &v);
-        push(&w, &v, &Views::default());
+        push(&w, &mut prev, &v);
+        let mut same = v.clone();
+        push(&w, &mut same, &Views::default());
+        assert_eq!(same, Views::default());
         assert_eq!(pull_all(&w), Views::default());
     }
 
@@ -1423,7 +1555,7 @@ mod tests {
         };
         let mut a = Views::default();
         a.ui.notes = vec![row("1"), row("2")];
-        push(&w, &Views::default(), &a);
+        push(&w, &mut Views::default(), &a);
         let model = w.global::<Ui>().get_notes();
         let ptr = |m: &ModelRc<NoteItem>| {
             m.as_any()
@@ -1434,13 +1566,16 @@ mod tests {
         assert!(before.is_some());
         let mut b = a.clone();
         b.ui.notes.push(row("3"));
-        push(&w, &a, &b);
+        let mut a = a;
+        push(&w, &mut a, &b);
+        assert_eq!(a, b);
         let after = w.global::<Ui>().get_notes();
         assert_eq!(ptr(&after), before, "append must reuse the same VecModel");
         assert_eq!(after.row_count(), 3);
         let mut c = b.clone();
         c.ui.notes = vec![row("9")];
-        push(&w, &b, &c);
+        let mut b = b;
+        push(&w, &mut b, &c);
         assert_eq!(pull_all(&w).ui.notes, c.ui.notes);
         assert_eq!(
             ptr(&w.global::<Ui>().get_notes()),

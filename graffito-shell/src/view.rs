@@ -4,6 +4,7 @@
 
 use crate::items::*;
 use crate::route::Route;
+use crate::secret::{Secret, SecretList};
 
 /// View state of the Slint `Ui` global.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,9 +42,9 @@ pub struct UiView {
     /// `in`.
     pub biometric_name: String,
     /// `in`.
-    pub backup_words: String,
+    pub backup_words: Secret,
     /// `in`.
-    pub backup_word_list: Vec<String>,
+    pub backup_word_list: SecretList,
     /// `in`.
     pub address: String,
     /// `in`.
@@ -355,7 +356,7 @@ pub struct ModalsView {
     /// `in`.
     pub confirm_remove_name: String,
     /// `in`.
-    pub pq_imported_private_value: String,
+    pub pq_imported_private_value: Secret,
     /// `in`.
     pub bump_kind: String,
     /// `in`.
