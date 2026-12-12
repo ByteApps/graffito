@@ -6,6 +6,7 @@
 
 pub mod action;
 pub mod back;
+pub mod fixture;
 pub mod items;
 pub mod qr;
 pub mod route;
@@ -14,6 +15,7 @@ pub mod view;
 
 pub use back::{back_step, BackOp, BackStep, UiPatch};
 pub use action::*;
+pub use fixture::{fixture, fixture_names, open_modals};
 pub use items::*;
 pub use route::{NavStack, Route};
 pub use qr::{qr_matrix, secret_qr_matrix, QrMatrix, SecretQrMatrix};

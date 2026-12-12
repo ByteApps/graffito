@@ -1,0 +1,159 @@
+//! Snapshot contract for the named fixtures. Each fixture state is stored as
+//! its `{:#?}` dump in `tests/snapshots/fixture/<name>.snap`; any difference
+//! fails the test. Secrets print redacted in `Debug`, QR matrices as a size
+//! plus a hash. Regenerate after an intended change with
+//! `UPDATE_SNAPSHOTS=1 cargo test -p graffito-shell --test fixture_snapshots`.
+
+use graffito_shell::fixture::{route_name, MODALS, SCREENS};
+use graffito_shell::{fixture, fixture_names, open_modals, Route};
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+fn snap_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots/fixture")
+}
+
+fn render(name: &str) -> String {
+    let v = fixture(name).unwrap_or_else(|| panic!("fixture {name} must load"));
+    format!("{v:#?}\n")
+}
+
+#[test]
+fn snapshots_match() {
+    let update = std::env::var_os("UPDATE_SNAPSHOTS").is_some();
+    let dir = snap_dir();
+    let mut bad = Vec::new();
+    for name in fixture_names() {
+        let path = dir.join(format!("{name}.snap"));
+        let got = render(name);
+        if update {
+            std::fs::create_dir_all(&dir).unwrap();
+            if std::fs::read_to_string(&path).ok().as_deref() != Some(got.as_str()) {
+                std::fs::write(&path, &got).unwrap();
+            }
+            continue;
+        }
+        match std::fs::read_to_string(&path) {
+            Ok(want) if want == got => {}
+            Ok(want) => {
+                let line = want.lines().zip(got.lines()).position(|(a, b)| a != b).map(|i| i + 1).unwrap_or_else(|| want.lines().count().min(got.lines().count()) + 1);
+                bad.push(format!("{name}: differs from tests/snapshots/fixture/{name}.snap (first difference at line {line})"));
+            }
+            Err(_) => bad.push(format!("{name}: missing snapshot tests/snapshots/fixture/{name}.snap")),
+        }
+    }
+    if update {
+        // Drop snapshots of fixtures that no longer exist.
+        let names: HashSet<String> = fixture_names().iter().map(|n| format!("{n}.snap")).collect();
+        for e in std::fs::read_dir(&dir).unwrap().flatten() {
+            if !names.contains(e.file_name().to_string_lossy().as_ref()) {
+                std::fs::remove_file(e.path()).unwrap();
+            }
+        }
+        return;
+    }
+    assert!(bad.is_empty(), "fixture snapshots out of date (UPDATE_SNAPSHOTS=1 regenerates):\n{}", bad.join("\n"));
+}
+
+#[test]
+fn no_stray_snapshot_files() {
+    let names: HashSet<String> = fixture_names().iter().map(|n| format!("{n}.snap")).collect();
+    for e in std::fs::read_dir(snap_dir()).expect("snapshot dir").flatten() {
+        let f = e.file_name().to_string_lossy().to_string();
+        assert!(names.contains(&f), "stray snapshot file {f}");
+    }
+}
+
+#[test]
+fn names_are_unique_and_all_load() {
+    let names = fixture_names();
+    let set: HashSet<&&str> = names.iter().collect();
+    assert_eq!(set.len(), names.len(), "duplicate fixture name");
+    assert_eq!(names.len(), SCREENS.len() + MODALS.len());
+    for n in names {
+        assert!(fixture(n).is_some(), "{n} must load");
+    }
+    assert!(fixture("no-such-fixture").is_none());
+}
+
+#[test]
+fn every_route_has_a_fixture_named_after_it() {
+    // Exhaustive match: adding a Route variant breaks this until it is listed.
+    fn all(r: Route) -> Route {
+        match r {
+            Route::Onboarding | Route::ImportKey | Route::BackupWords | Route::Quiz | Route::Home | Route::Note
+            | Route::Compose | Route::Contacts | Route::Settings | Route::AccountPicker | Route::Coins
+            | Route::Activity | Route::FundingWallet | Route::ExportPsbt | Route::ImportSignedPsbt
+            | Route::FundingWallets | Route::Sweep | Route::Notebooks | Route::PublicKeys | Route::PrivateKeys
+            | Route::PayFrom | Route::Change | Route::Terms | Route::Info | Route::Confirm
+            | Route::EntropySource | Route::Dice | Route::QuantumKeys => r,
+        }
+    }
+    assert_eq!(SCREENS.len(), 28);
+    let mut seen = HashSet::new();
+    for (r, name) in SCREENS {
+        assert!(seen.insert(all(r)), "route listed twice: {name}");
+        assert_eq!(route_name(r), name);
+        let v = fixture(name).unwrap();
+        assert_eq!(v.ui.screen, r, "fixture {name} must show its own route");
+        assert!(open_modals(&v).is_empty(), "screen fixture {name} must have no modal open");
+    }
+}
+
+#[test]
+fn every_modal_has_a_fixture_that_opens_exactly_it() {
+    for name in MODALS {
+        let v = fixture(name).unwrap_or_else(|| panic!("{name} missing"));
+        assert_eq!(open_modals(&v), vec![name], "{name} must open exactly its own modal");
+    }
+}
+
+/// The modals ui/app.slint can draw (its `if …: XxxModal { }` lines) all have
+/// a fixture, so a new modal in the UI fails here until it gets one.
+#[test]
+fn every_modal_in_the_ui_has_a_fixture() {
+    let src = std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ui/app.slint")).expect("ui/app.slint");
+    let mut found = 0;
+    for line in src.lines() {
+        let l = line.trim();
+        let Some(rest) = l.strip_suffix(": Modal { }").or_else(|| l.split(": ").nth(1).and_then(|r| r.strip_suffix(" { }")).filter(|r| r.ends_with("Modal"))) else {
+            continue;
+        };
+        let comp = rest.rsplit(' ').next().unwrap().trim_end_matches(':');
+        let comp = comp.strip_suffix("Modal").unwrap_or(comp);
+        if comp.is_empty() {
+            continue;
+        }
+        let mut kebab = String::from("modal");
+        for c in comp.chars() {
+            if c.is_ascii_uppercase() {
+                kebab.push('-');
+                kebab.push(c.to_ascii_lowercase());
+            } else {
+                kebab.push(c);
+            }
+        }
+        assert!(MODALS.contains(&kebab.as_str()), "ui/app.slint draws {comp}Modal but there is no fixture {kebab}");
+        found += 1;
+    }
+    assert!(found >= 15, "expected to find the modals in ui/app.slint, found {found}");
+}
+
+#[test]
+fn fixtures_are_deterministic() {
+    for n in fixture_names() {
+        assert_eq!(render(n), render(n));
+    }
+}
+
+/// No complete mainnet address (`bc1…`, 42 or more characters) in any fixture.
+#[test]
+fn fixtures_hold_no_full_mainnet_address() {
+    for n in fixture_names() {
+        let dump = format!("{:#?}", fixture(n).unwrap());
+        for (i, _) in dump.match_indices("bc1") {
+            let run = dump[i..].chars().take_while(|c| c.is_ascii_alphanumeric()).count();
+            assert!(run < 42, "{n}: full mainnet-shaped address");
+        }
+    }
+}
