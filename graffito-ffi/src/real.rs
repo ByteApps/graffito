@@ -4,8 +4,8 @@
 //! driver that runs the state machine is `graffito_shell::app::driver`.
 //! Surface and rules: `docs/plans/native-ui-contracts.md`, "Real mode".
 
-use graffito_shell::{FileFilters, Host, Secret};
-use std::path::{Path, PathBuf};
+use graffito_shell::{FileFilters, Host, PickedFile, Secret};
+use std::path::Path;
 use std::sync::Arc;
 
 /// One entry of a file picker's filter list.
@@ -14,6 +14,21 @@ pub struct FileFilter {
     pub label: String,
     /// Extensions without the dot; empty means any file.
     pub extensions: Vec<String>,
+}
+
+/// A file the user picked, as content (no path crosses the bridge).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PickedContent {
+    /// The file's display name.
+    pub name: String,
+    pub data: Vec<u8>,
+}
+
+/// A key file the user picked: the text is a redacting `Secret`.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PickedSecret {
+    pub name: String,
+    pub text: Secret,
 }
 
 /// Start-up configuration of a real (non-fixture) app.
@@ -49,10 +64,20 @@ pub trait PlatformHost: Send + Sync {
     /// clipboard path (`UIPasteboard` local-only + expiry, Android
     /// `EXTRA_IS_SENSITIVE`). `false` when the OS refused.
     fn set_clipboard_secret(&self, text: Secret) -> bool;
-    /// Ask the user to pick a file to read; the path, or `None` if cancelled.
-    fn pick_file(&self, filters: Vec<FileFilter>) -> Option<String>;
-    /// Ask where to save a file named `name`; the path, or `None` if cancelled.
-    fn save_file(&self, name: String) -> Option<String>;
+    /// Ask the user to pick a file and return its CONTENT (public or binary
+    /// material: a PSBT, a descriptor, a contact's public key). `None` =
+    /// cancelled. The shell never sees a path.
+    fn pick_file(&self, filters: Vec<FileFilter>) -> Option<PickedContent>;
+    /// As `pick_file`, for a file that holds key material (key import, a
+    /// quantum key file): the text comes back as a redacting `Secret`.
+    fn pick_secret_file(&self, filters: Vec<FileFilter>) -> Option<PickedSecret>;
+    /// Ask where to save `data` as `suggested_name` and write it. `true` =
+    /// saved; `false` = cancelled or failed (the host reports a failure
+    /// itself).
+    fn save_file(&self, suggested_name: String, data: Vec<u8>) -> bool;
+    /// As `save_file`, for key material (a private-key export): the content
+    /// is a redacting `Secret`. The host must not leave a temp copy.
+    fn save_secret_file(&self, suggested_name: String, data: Secret) -> bool;
     /// Open `url` in the system browser. `false` when it could not be opened.
     fn open_url(&self, url: String) -> bool;
     /// The marketing version of the bundle, if it has one.
@@ -61,10 +86,12 @@ pub trait PlatformHost: Send + Sync {
     fn build_number(&self) -> Option<String>;
     /// Columns of the recovery-word grid (3 on desktop, 2 on phones).
     fn word_columns(&self) -> i32;
-    /// Ask the user to prove presence (LocalAuthentication, BiometricPrompt).
-    /// Declared because the plan requires it; the shell has no call site yet
-    /// (it authenticates inside the keychain calls, which prompt on their own
-    /// worker thread), so nothing calls this today.
+    /// Ask the user to prove presence (BiometricPrompt, LocalAuthentication).
+    /// Android: the keychain's gated reads (restore saved key, reveal) call
+    /// this through a hook installed by `new_real`, from a shell worker
+    /// thread, instead of the `NativeActivity` path the bridge never has.
+    /// Apple: no call site (LocalAuthentication runs inside the keychain
+    /// call itself).
     fn authenticate(&self, reason: String) -> bool;
     /// Hide the window from screenshots, recording and the task switcher
     /// while a secret is on screen (`FLAG_SECURE`, `sharingType = none`).
@@ -90,18 +117,32 @@ impl Host for FfiHost {
     fn set_clipboard_secret(&self, text: &str) -> bool {
         self.0.set_clipboard_secret(Secret::from(text))
     }
-    fn pick_file(&self, filters: FileFilters<'_>) -> Option<PathBuf> {
-        let filters = filters
+    fn pick_file(&self, filters: FileFilters<'_>, secret: bool) -> Result<Option<PickedFile>, String> {
+        let filters: Vec<FileFilter> = filters
             .iter()
             .map(|(label, exts)| FileFilter {
                 label: (*label).to_owned(),
                 extensions: exts.iter().map(|e| (*e).to_owned()).collect(),
             })
             .collect();
-        self.0.pick_file(filters).map(PathBuf::from)
+        if secret {
+            Ok(self.0.pick_secret_file(filters).map(|p| PickedFile {
+                name: p.name,
+                data: zeroize::Zeroizing::new(p.text.as_str().as_bytes().to_vec()),
+            }))
+        } else {
+            Ok(self.0.pick_file(filters).map(|p| PickedFile { name: p.name, data: zeroize::Zeroizing::new(p.data) }))
+        }
     }
-    fn save_file(&self, name: &str) -> Option<PathBuf> {
-        self.0.save_file(name.to_owned()).map(PathBuf::from)
+    fn save_file(&self, suggested_name: &str, data: &[u8], secret: bool) -> Result<bool, String> {
+        if secret {
+            let text = zeroize::Zeroizing::new(
+                String::from_utf8(data.to_vec()).map_err(|_| "key export is not text".to_string())?,
+            );
+            Ok(self.0.save_secret_file(suggested_name.to_owned(), Secret::from(text.as_str())))
+        } else {
+            Ok(self.0.save_file(suggested_name.to_owned(), data.to_vec()))
+        }
     }
     fn open_url(&self, url: &str) -> bool {
         self.0.open_url(url.to_owned())

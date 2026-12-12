@@ -203,20 +203,30 @@ same handlers the Slint app runs) behind the same getters.
 GraffitoApp::new_real(config: AppConfig, host: Arc<dyn PlatformHost>) -> Result<Arc<GraffitoApp>, GraffitoError>
 record AppConfig { data_dir: String, network: Option<String> }
 record FileFilter { label: String, extensions: Vec<String> }
+record PickedContent { name: String, data: Vec<u8> }
+record PickedSecret  { name: String, text: Secret }
 trait PlatformHost {               // implemented in Swift / Kotlin
     fn clipboard_text() -> Option<Secret>;
     fn set_clipboard_text(text: String) -> bool;
     fn set_clipboard_secret(text: Secret) -> bool;
-    fn pick_file(filters: Vec<FileFilter>) -> Option<String>;
-    fn save_file(name: String) -> Option<String>;
+    fn pick_file(filters: Vec<FileFilter>) -> Option<PickedContent>;        // public / binary
+    fn pick_secret_file(filters: Vec<FileFilter>) -> Option<PickedSecret>;  // key material
+    fn save_file(suggested_name: String, data: Vec<u8>) -> bool;
+    fn save_secret_file(suggested_name: String, data: Secret) -> bool;
     fn open_url(url: String) -> bool;
     fn app_version() -> Option<String>;
     fn build_number() -> Option<String>;
     fn word_columns() -> i32;
-    fn authenticate(reason: String) -> bool;   // declared, no shell call site yet
+    fn authenticate(reason: String) -> bool;   // Android keychain gate hook; no Apple call site
     fn set_secure_screen(on: bool);            // from UiAction::SecureScreenChanged
 }
-GraffitoError::AlreadyRunning, GraffitoError::NotFixtureMode   // new variants
+GraffitoError::AlreadyRunning, NotFixtureMode, UnknownNetwork { name }   // new variants
+ViewSection::Failed                                                       // new last variant
+
+GraffitoApp::set_input(input: ViewInput)   // UI-written view fields, see below
+GraffitoApp::inputs() / clear_inputs()     // fixture mode: the recorded log
+GraffitoApp::shutdown()                    // idempotent, any thread, never blocks
+GraffitoApp::is_alive() -> bool
 ```
 
 - **Threading.** One shell-owned thread owns `State`; there is no lock on it.
@@ -230,6 +240,40 @@ GraffitoError::AlreadyRunning, GraffitoError::NotFixtureMode   // new variants
   views stay readable meanwhile, so the UI thread can present the prompt.
   The pending queue is process-wide, so only one real app can exist at a
   time (`AlreadyRunning`); dropping the app frees the slot.
+- **Files are content, not paths.** The shell never sees a path the host
+  returned: `pick_file` returns the bytes and a display name, `save_file`
+  takes the bytes. Key material (a key-file import, a private-key export)
+  uses the `_secret_` variants so it crosses as a redacting `Secret`; the
+  host must not leave a temp copy. `save_*` returns `false` for both
+  "cancelled" and "failed"; the host reports a failure itself. The Slint
+  app's host does the file read and write itself with the same messages as
+  before.
+- **UI-written inputs (`ViewInput`).** Slint reads some view fields back from
+  its widgets before every handler (`sync_in`: text being typed, toggles,
+  selections, expanded flags). A native front end sends each change as a
+  `ViewInput` (one typed variant per field; the secret ones are `Secret`). It
+  rides the same channel as `dispatch`, so order between them is kept, and is
+  applied before the next handler. Listeners are not told about the field the
+  UI just wrote (no echo loop); the getters see it at once. Fields the shell
+  itself writes (busy flags, toasts, derived labels, lists) are not inputs;
+  `graffito_shell::input::NOT_UI_WRITTEN` lists them with the reason, and a
+  test fails if `sync_in` reads a field that is in neither list. Fixture mode
+  records inputs (`inputs()`), like `dispatched()`.
+- **Failure and shutdown.** A panic in a handler or a listener is caught and
+  logged; the shell thread carries on. A panic that escapes (boot, start-up)
+  marks the app failed: listeners hear `ViewSection::Failed` (a late
+  subscriber too), `is_alive()` is false, `dispatch` and `set_input` are
+  dropped with a log line, and the dead app KEEPS the one-app-per-process slot
+  until `shutdown()`. `shutdown()` (and dropping the app) only signals and
+  returns, so it is safe on the UI thread even while the shell thread is
+  parked in a host call; the slot frees when that thread actually exits, so a
+  `new_real` right after may still see `AlreadyRunning`: retry.
+- **Stale workers.** Every real app has an epoch; a job a worker posts after
+  its app is gone is dropped unrun by the next app.
+- **Network.** `AppConfig.network` is validated: lower-case `mainnet`,
+  `testnet4` (or `testnet`), `signet`, `regtest`, else
+  `UnknownNetwork`. In the shell each source (config value, `APP_NETWORK`,
+  saved `config.json`) is parsed before falling to the next.
 - **Launch path.** `new_real` returns at once and makes no keychain call on
   the caller's thread. Boot, the saved-key probe (or the opted-in unlock)
   and the iCloud stamp run on shell worker threads after it returns; views
@@ -239,6 +283,16 @@ GraffitoError::AlreadyRunning, GraffitoError::NotFixtureMode   // new variants
   (`clipboard_text` can be pasted into the import field). Key storage,
   data-directory protection, backup exclusion and the iCloud contacts blob
   stay in Rust (`graffito_platform`) and are not on `PlatformHost`.
+- **iCloud contacts.** The key-value change observer moved to
+  `graffito_platform::data_protection` and the driver registers it (once per
+  process) and posts `apply_icloud_contacts_merge`; the Slint app uses the
+  same code. Unproven on a device.
+- **Android restore.** `keychain::load_secret_gated` (the restore door, the
+  reveal paths) needs an Activity the bridge never registers. On Android
+  `new_real` installs a user-presence hook that calls
+  `PlatformHost::authenticate(reason)` from the shell worker thread instead;
+  unset in the Slint app. It compiles for the Android target but CANNOT be
+  proven without a device: nothing here has run a BiometricPrompt.
 - **Not carried over yet.** Camera scans: the native layer decodes frames and
   dispatches the result (`ImportChanged`, `PsbtLoaded`, ...); the `*Scan`
   actions and `BackLogged` are no-ops. Safe-area and type-scale values are
@@ -277,3 +331,4 @@ One line per contract change, newest last: date, what, the version after it.
 - 2026-12-11: before the freeze (version stays 1, nothing merged): `Section` renamed `ViewSection` (it shadowed SwiftUI's `Section`); `open_modals()` returns `Vec<Modal>` (new `Modal` enum) instead of `Vec<String>`; `dispatched()` log is bounded (256) and fixture-only, plus `clear_dispatched()`; secrets are `RedactedSecret*` wrappers on the foreign side.
 - 2026-12-12: additive (version stays 1): accessibility identifier list (`graffito_shell::ids`, `accessibility_ids()` on the bridge, `ids.txt` snapshot) and the flow specs F1 to F14 with the AppDriver (`graffito-shell/flows/*.json`, new crate `graffito-flows`, `flows-summary.txt`); Swift and Kotlin bindings and the golden dump regenerated for the new function.
 - 2026-12-12: additive (version stays 1): real mode. `GraffitoApp::new_real`, `AppConfig`, `FileFilter`, `PlatformHost` (foreign trait), `GraffitoError::{AlreadyRunning, NotFixtureMode}`; `Host::set_secure_screen` (default no-op) in the shell; bindings and golden dump regenerated.
+- 2026-12-12: additive (version stays 1): real mode, review round: `ViewInput` + `set_input`/`inputs`/`clear_inputs`, `shutdown`/`is_alive`, `ViewSection::Failed`, `GraffitoError::UnknownNetwork`, content-based file methods on `PlatformHost` (`pick_file`/`save_file` changed from paths before any app used them; `pick_secret_file`, `save_secret_file`, `PickedContent`, `PickedSecret` added).

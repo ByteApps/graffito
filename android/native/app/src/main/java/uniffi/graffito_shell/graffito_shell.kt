@@ -11326,6 +11326,2805 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
 
 
 
+/**
+ * A change the UI made to one view field. Applied in order with
+ * dispatched actions; does not by itself notify listeners.
+ */
+sealed class ViewInput {
+    
+    data class Screen(
+        val v1: uniffi.graffito_shell.Route) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class Status(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class IcloudBackup(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class NoteViewId(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class PickingExtra(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ShowOversizeModal(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ChangeAddress(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ChangeExpanded(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class SpendExpanded(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class FundExternal(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class FundRenameId(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class SpendingEnabled(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class CoinsSegment(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class PayFrom(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class PayfromExpanded(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class SpendFromWallet(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class PayfromExpandedSource(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ChangeChoice(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class Scanning(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ContactInput(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class RenameAddress(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ConfirmRemoveAddress(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ShowResetConfirm(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class QrZoomOpen(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class NodeIndex(
+        val v1: kotlin.Int) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class NodeAddressText(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class PqShowBackupConfirm(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class PqShowReplaceConfirm(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class PqShowExportPrivateConfirm(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ShowBumpDialog(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class BumpRef(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class BumpIsNote(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class SweepDest(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class SweepRate(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class PickMode(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class SweepKind(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class FundingReturn(
+        val v1: uniffi.graffito_shell.Route) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ComposeReturn(
+        val v1: uniffi.graffito_shell.Route) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class NewWordCount(
+        val v1: kotlin.Int) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ShowDiceClearConfirm(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ReturnScreen(
+        val v1: uniffi.graffito_shell.Route) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class NbRenameIndex(
+        val v1: kotlin.Int) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class FundRenameInput(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class RenameInput(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class RenameSynced(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class RenamePqInput(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class BumpRate(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class NbRenameInput(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class SettingsComposeOnly(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class SettingsScrollY(
+        val v1: kotlin.Float) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ChunkText(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ChunkCustom(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class LocktimeMode(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class LocktimeText(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class NodeCustomText(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class NodeAddressDirty(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class NodeCustomDirty(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ExplorerCustomDirty(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class NodeCoreUser(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class NodeCorePass(
+        val v1: uniffi.graffito_shell.Secret) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class NodeCoreSaveCreds(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ExplorerIndex(
+        val v1: kotlin.Int) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ExplorerCustomText(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ComposeDefaultVisibility(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ComposeDefaultFeeTier(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ComposeDefaultFeeRate(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ComposeDefaultGift(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ComposeDefaultPayfrom(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ComposeDefaultCoins(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ComposeDefaultPqMlkem(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class AdvancedExpanded(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class EntropySalt(
+        val v1: uniffi.graffito_shell.Secret) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class SeedFromDice(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ImportText(
+        val v1: uniffi.graffito_shell.Secret) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class QuizAnswer(
+        val v1: uniffi.graffito_shell.Secret) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class NotebookTitle(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class FilterExpanded(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class NoteUnlockPassphrase(
+        val v1: uniffi.graffito_shell.Secret) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ComposeText(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ComposePrivate(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class RateText(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class FeeTier(
+        val v1: kotlin.Int) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class GiftSats(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class GiftExpanded(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ComposeLocktimeMode(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ComposeLocktimeHeight(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ComposeLocktimeExpanded(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class PqExpanded(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class PqPassphraseEnabled(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class PqPassphraseText(
+        val v1: uniffi.graffito_shell.Secret) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class PqMlkemEnabled(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class PqPwCost(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class SheetKind(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class CardOpen(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class PromoteDefault(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class CoinStrategy(
+        val v1: kotlin.Int) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class NbExpanded(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class SpExpanded(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class SweepTier(
+        val v1: kotlin.Int) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class SweepRateText(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class SweepInputsExpanded(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class SweepFundExternal(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class SweepLocktimeMode(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class SweepLocktimeHeight(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class SweepLocktimeExpanded(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class SweepDestNote(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class FundingDescriptor(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class AccountPage(
+        val v1: kotlin.Int) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class AccountPickMode(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class NbCreateName(
+        val v1: kotlin.String) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class RevealShowSeedqr(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class RevealNbIndex(
+        val v1: kotlin.Int) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class PqImportText(
+        val v1: uniffi.graffito_shell.Secret) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class PqGenExtra(
+        val v1: uniffi.graffito_shell.Secret) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+    data class ShowArchived(
+        val v1: kotlin.Boolean) : ViewInput()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeViewInput : FfiConverterRustBuffer<ViewInput>{
+    override fun read(buf: ByteBuffer): ViewInput {
+        return when(buf.getInt()) {
+            1 -> ViewInput.Screen(
+                FfiConverterTypeRoute.read(buf),
+                )
+            2 -> ViewInput.Status(
+                FfiConverterString.read(buf),
+                )
+            3 -> ViewInput.IcloudBackup(
+                FfiConverterBoolean.read(buf),
+                )
+            4 -> ViewInput.NoteViewId(
+                FfiConverterString.read(buf),
+                )
+            5 -> ViewInput.PickingExtra(
+                FfiConverterBoolean.read(buf),
+                )
+            6 -> ViewInput.ShowOversizeModal(
+                FfiConverterBoolean.read(buf),
+                )
+            7 -> ViewInput.ChangeAddress(
+                FfiConverterString.read(buf),
+                )
+            8 -> ViewInput.ChangeExpanded(
+                FfiConverterBoolean.read(buf),
+                )
+            9 -> ViewInput.SpendExpanded(
+                FfiConverterBoolean.read(buf),
+                )
+            10 -> ViewInput.FundExternal(
+                FfiConverterBoolean.read(buf),
+                )
+            11 -> ViewInput.FundRenameId(
+                FfiConverterString.read(buf),
+                )
+            12 -> ViewInput.SpendingEnabled(
+                FfiConverterBoolean.read(buf),
+                )
+            13 -> ViewInput.CoinsSegment(
+                FfiConverterString.read(buf),
+                )
+            14 -> ViewInput.PayFrom(
+                FfiConverterString.read(buf),
+                )
+            15 -> ViewInput.PayfromExpanded(
+                FfiConverterBoolean.read(buf),
+                )
+            16 -> ViewInput.SpendFromWallet(
+                FfiConverterBoolean.read(buf),
+                )
+            17 -> ViewInput.PayfromExpandedSource(
+                FfiConverterString.read(buf),
+                )
+            18 -> ViewInput.ChangeChoice(
+                FfiConverterString.read(buf),
+                )
+            19 -> ViewInput.Scanning(
+                FfiConverterBoolean.read(buf),
+                )
+            20 -> ViewInput.ContactInput(
+                FfiConverterString.read(buf),
+                )
+            21 -> ViewInput.RenameAddress(
+                FfiConverterString.read(buf),
+                )
+            22 -> ViewInput.ConfirmRemoveAddress(
+                FfiConverterString.read(buf),
+                )
+            23 -> ViewInput.ShowResetConfirm(
+                FfiConverterBoolean.read(buf),
+                )
+            24 -> ViewInput.QrZoomOpen(
+                FfiConverterBoolean.read(buf),
+                )
+            25 -> ViewInput.NodeIndex(
+                FfiConverterInt.read(buf),
+                )
+            26 -> ViewInput.NodeAddressText(
+                FfiConverterString.read(buf),
+                )
+            27 -> ViewInput.PqShowBackupConfirm(
+                FfiConverterBoolean.read(buf),
+                )
+            28 -> ViewInput.PqShowReplaceConfirm(
+                FfiConverterBoolean.read(buf),
+                )
+            29 -> ViewInput.PqShowExportPrivateConfirm(
+                FfiConverterBoolean.read(buf),
+                )
+            30 -> ViewInput.ShowBumpDialog(
+                FfiConverterBoolean.read(buf),
+                )
+            31 -> ViewInput.BumpRef(
+                FfiConverterString.read(buf),
+                )
+            32 -> ViewInput.BumpIsNote(
+                FfiConverterBoolean.read(buf),
+                )
+            33 -> ViewInput.SweepDest(
+                FfiConverterString.read(buf),
+                )
+            34 -> ViewInput.SweepRate(
+                FfiConverterString.read(buf),
+                )
+            35 -> ViewInput.PickMode(
+                FfiConverterString.read(buf),
+                )
+            36 -> ViewInput.SweepKind(
+                FfiConverterString.read(buf),
+                )
+            37 -> ViewInput.FundingReturn(
+                FfiConverterTypeRoute.read(buf),
+                )
+            38 -> ViewInput.ComposeReturn(
+                FfiConverterTypeRoute.read(buf),
+                )
+            39 -> ViewInput.NewWordCount(
+                FfiConverterInt.read(buf),
+                )
+            40 -> ViewInput.ShowDiceClearConfirm(
+                FfiConverterBoolean.read(buf),
+                )
+            41 -> ViewInput.ReturnScreen(
+                FfiConverterTypeRoute.read(buf),
+                )
+            42 -> ViewInput.NbRenameIndex(
+                FfiConverterInt.read(buf),
+                )
+            43 -> ViewInput.FundRenameInput(
+                FfiConverterString.read(buf),
+                )
+            44 -> ViewInput.RenameInput(
+                FfiConverterString.read(buf),
+                )
+            45 -> ViewInput.RenameSynced(
+                FfiConverterBoolean.read(buf),
+                )
+            46 -> ViewInput.RenamePqInput(
+                FfiConverterString.read(buf),
+                )
+            47 -> ViewInput.BumpRate(
+                FfiConverterString.read(buf),
+                )
+            48 -> ViewInput.NbRenameInput(
+                FfiConverterString.read(buf),
+                )
+            49 -> ViewInput.SettingsComposeOnly(
+                FfiConverterBoolean.read(buf),
+                )
+            50 -> ViewInput.SettingsScrollY(
+                FfiConverterFloat.read(buf),
+                )
+            51 -> ViewInput.ChunkText(
+                FfiConverterString.read(buf),
+                )
+            52 -> ViewInput.ChunkCustom(
+                FfiConverterBoolean.read(buf),
+                )
+            53 -> ViewInput.LocktimeMode(
+                FfiConverterString.read(buf),
+                )
+            54 -> ViewInput.LocktimeText(
+                FfiConverterString.read(buf),
+                )
+            55 -> ViewInput.NodeCustomText(
+                FfiConverterString.read(buf),
+                )
+            56 -> ViewInput.NodeAddressDirty(
+                FfiConverterBoolean.read(buf),
+                )
+            57 -> ViewInput.NodeCustomDirty(
+                FfiConverterBoolean.read(buf),
+                )
+            58 -> ViewInput.ExplorerCustomDirty(
+                FfiConverterBoolean.read(buf),
+                )
+            59 -> ViewInput.NodeCoreUser(
+                FfiConverterString.read(buf),
+                )
+            60 -> ViewInput.NodeCorePass(
+                FfiConverterTypeSecret.read(buf),
+                )
+            61 -> ViewInput.NodeCoreSaveCreds(
+                FfiConverterBoolean.read(buf),
+                )
+            62 -> ViewInput.ExplorerIndex(
+                FfiConverterInt.read(buf),
+                )
+            63 -> ViewInput.ExplorerCustomText(
+                FfiConverterString.read(buf),
+                )
+            64 -> ViewInput.ComposeDefaultVisibility(
+                FfiConverterString.read(buf),
+                )
+            65 -> ViewInput.ComposeDefaultFeeTier(
+                FfiConverterString.read(buf),
+                )
+            66 -> ViewInput.ComposeDefaultFeeRate(
+                FfiConverterString.read(buf),
+                )
+            67 -> ViewInput.ComposeDefaultGift(
+                FfiConverterString.read(buf),
+                )
+            68 -> ViewInput.ComposeDefaultPayfrom(
+                FfiConverterString.read(buf),
+                )
+            69 -> ViewInput.ComposeDefaultCoins(
+                FfiConverterString.read(buf),
+                )
+            70 -> ViewInput.ComposeDefaultPqMlkem(
+                FfiConverterString.read(buf),
+                )
+            71 -> ViewInput.AdvancedExpanded(
+                FfiConverterBoolean.read(buf),
+                )
+            72 -> ViewInput.EntropySalt(
+                FfiConverterTypeSecret.read(buf),
+                )
+            73 -> ViewInput.SeedFromDice(
+                FfiConverterBoolean.read(buf),
+                )
+            74 -> ViewInput.ImportText(
+                FfiConverterTypeSecret.read(buf),
+                )
+            75 -> ViewInput.QuizAnswer(
+                FfiConverterTypeSecret.read(buf),
+                )
+            76 -> ViewInput.NotebookTitle(
+                FfiConverterString.read(buf),
+                )
+            77 -> ViewInput.FilterExpanded(
+                FfiConverterBoolean.read(buf),
+                )
+            78 -> ViewInput.NoteUnlockPassphrase(
+                FfiConverterTypeSecret.read(buf),
+                )
+            79 -> ViewInput.ComposeText(
+                FfiConverterString.read(buf),
+                )
+            80 -> ViewInput.ComposePrivate(
+                FfiConverterBoolean.read(buf),
+                )
+            81 -> ViewInput.RateText(
+                FfiConverterString.read(buf),
+                )
+            82 -> ViewInput.FeeTier(
+                FfiConverterInt.read(buf),
+                )
+            83 -> ViewInput.GiftSats(
+                FfiConverterString.read(buf),
+                )
+            84 -> ViewInput.GiftExpanded(
+                FfiConverterBoolean.read(buf),
+                )
+            85 -> ViewInput.ComposeLocktimeMode(
+                FfiConverterString.read(buf),
+                )
+            86 -> ViewInput.ComposeLocktimeHeight(
+                FfiConverterString.read(buf),
+                )
+            87 -> ViewInput.ComposeLocktimeExpanded(
+                FfiConverterBoolean.read(buf),
+                )
+            88 -> ViewInput.PqExpanded(
+                FfiConverterBoolean.read(buf),
+                )
+            89 -> ViewInput.PqPassphraseEnabled(
+                FfiConverterBoolean.read(buf),
+                )
+            90 -> ViewInput.PqPassphraseText(
+                FfiConverterTypeSecret.read(buf),
+                )
+            91 -> ViewInput.PqMlkemEnabled(
+                FfiConverterBoolean.read(buf),
+                )
+            92 -> ViewInput.PqPwCost(
+                FfiConverterString.read(buf),
+                )
+            93 -> ViewInput.SheetKind(
+                FfiConverterString.read(buf),
+                )
+            94 -> ViewInput.CardOpen(
+                FfiConverterBoolean.read(buf),
+                )
+            95 -> ViewInput.PromoteDefault(
+                FfiConverterBoolean.read(buf),
+                )
+            96 -> ViewInput.CoinStrategy(
+                FfiConverterInt.read(buf),
+                )
+            97 -> ViewInput.NbExpanded(
+                FfiConverterBoolean.read(buf),
+                )
+            98 -> ViewInput.SpExpanded(
+                FfiConverterBoolean.read(buf),
+                )
+            99 -> ViewInput.SweepTier(
+                FfiConverterInt.read(buf),
+                )
+            100 -> ViewInput.SweepRateText(
+                FfiConverterString.read(buf),
+                )
+            101 -> ViewInput.SweepInputsExpanded(
+                FfiConverterBoolean.read(buf),
+                )
+            102 -> ViewInput.SweepFundExternal(
+                FfiConverterBoolean.read(buf),
+                )
+            103 -> ViewInput.SweepLocktimeMode(
+                FfiConverterString.read(buf),
+                )
+            104 -> ViewInput.SweepLocktimeHeight(
+                FfiConverterString.read(buf),
+                )
+            105 -> ViewInput.SweepLocktimeExpanded(
+                FfiConverterBoolean.read(buf),
+                )
+            106 -> ViewInput.SweepDestNote(
+                FfiConverterString.read(buf),
+                )
+            107 -> ViewInput.FundingDescriptor(
+                FfiConverterString.read(buf),
+                )
+            108 -> ViewInput.AccountPage(
+                FfiConverterInt.read(buf),
+                )
+            109 -> ViewInput.AccountPickMode(
+                FfiConverterString.read(buf),
+                )
+            110 -> ViewInput.NbCreateName(
+                FfiConverterString.read(buf),
+                )
+            111 -> ViewInput.RevealShowSeedqr(
+                FfiConverterBoolean.read(buf),
+                )
+            112 -> ViewInput.RevealNbIndex(
+                FfiConverterInt.read(buf),
+                )
+            113 -> ViewInput.PqImportText(
+                FfiConverterTypeSecret.read(buf),
+                )
+            114 -> ViewInput.PqGenExtra(
+                FfiConverterTypeSecret.read(buf),
+                )
+            115 -> ViewInput.ShowArchived(
+                FfiConverterBoolean.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: ViewInput): ULong = when(value) {
+        is ViewInput.Screen -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeRoute.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.Status -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.IcloudBackup -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.NoteViewId -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.PickingExtra -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ShowOversizeModal -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ChangeAddress -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ChangeExpanded -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.SpendExpanded -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.FundExternal -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.FundRenameId -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.SpendingEnabled -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.CoinsSegment -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.PayFrom -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.PayfromExpanded -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.SpendFromWallet -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.PayfromExpandedSource -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ChangeChoice -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.Scanning -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ContactInput -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.RenameAddress -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ConfirmRemoveAddress -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ShowResetConfirm -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.QrZoomOpen -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.NodeIndex -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterInt.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.NodeAddressText -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.PqShowBackupConfirm -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.PqShowReplaceConfirm -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.PqShowExportPrivateConfirm -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ShowBumpDialog -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.BumpRef -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.BumpIsNote -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.SweepDest -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.SweepRate -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.PickMode -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.SweepKind -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.FundingReturn -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeRoute.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ComposeReturn -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeRoute.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.NewWordCount -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterInt.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ShowDiceClearConfirm -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ReturnScreen -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeRoute.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.NbRenameIndex -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterInt.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.FundRenameInput -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.RenameInput -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.RenameSynced -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.RenamePqInput -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.BumpRate -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.NbRenameInput -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.SettingsComposeOnly -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.SettingsScrollY -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterFloat.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ChunkText -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ChunkCustom -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.LocktimeMode -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.LocktimeText -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.NodeCustomText -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.NodeAddressDirty -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.NodeCustomDirty -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ExplorerCustomDirty -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.NodeCoreUser -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.NodeCorePass -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeSecret.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.NodeCoreSaveCreds -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ExplorerIndex -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterInt.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ExplorerCustomText -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ComposeDefaultVisibility -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ComposeDefaultFeeTier -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ComposeDefaultFeeRate -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ComposeDefaultGift -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ComposeDefaultPayfrom -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ComposeDefaultCoins -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ComposeDefaultPqMlkem -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.AdvancedExpanded -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.EntropySalt -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeSecret.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.SeedFromDice -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ImportText -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeSecret.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.QuizAnswer -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeSecret.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.NotebookTitle -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.FilterExpanded -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.NoteUnlockPassphrase -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeSecret.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ComposeText -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ComposePrivate -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.RateText -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.FeeTier -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterInt.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.GiftSats -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.GiftExpanded -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ComposeLocktimeMode -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ComposeLocktimeHeight -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ComposeLocktimeExpanded -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.PqExpanded -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.PqPassphraseEnabled -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.PqPassphraseText -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeSecret.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.PqMlkemEnabled -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.PqPwCost -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.SheetKind -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.CardOpen -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.PromoteDefault -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.CoinStrategy -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterInt.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.NbExpanded -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.SpExpanded -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.SweepTier -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterInt.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.SweepRateText -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.SweepInputsExpanded -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.SweepFundExternal -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.SweepLocktimeMode -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.SweepLocktimeHeight -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.SweepLocktimeExpanded -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.SweepDestNote -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.FundingDescriptor -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.AccountPage -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterInt.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.AccountPickMode -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.NbCreateName -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.RevealShowSeedqr -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.RevealNbIndex -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterInt.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.PqImportText -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeSecret.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.PqGenExtra -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeSecret.allocationSize(value.v1)
+            )
+        }
+        is ViewInput.ShowArchived -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
+    }
+
+    override fun write(value: ViewInput, buf: ByteBuffer) {
+        when(value) {
+            is ViewInput.Screen -> {
+                buf.putInt(1)
+                FfiConverterTypeRoute.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.Status -> {
+                buf.putInt(2)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.IcloudBackup -> {
+                buf.putInt(3)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.NoteViewId -> {
+                buf.putInt(4)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.PickingExtra -> {
+                buf.putInt(5)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ShowOversizeModal -> {
+                buf.putInt(6)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ChangeAddress -> {
+                buf.putInt(7)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ChangeExpanded -> {
+                buf.putInt(8)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.SpendExpanded -> {
+                buf.putInt(9)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.FundExternal -> {
+                buf.putInt(10)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.FundRenameId -> {
+                buf.putInt(11)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.SpendingEnabled -> {
+                buf.putInt(12)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.CoinsSegment -> {
+                buf.putInt(13)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.PayFrom -> {
+                buf.putInt(14)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.PayfromExpanded -> {
+                buf.putInt(15)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.SpendFromWallet -> {
+                buf.putInt(16)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.PayfromExpandedSource -> {
+                buf.putInt(17)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ChangeChoice -> {
+                buf.putInt(18)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.Scanning -> {
+                buf.putInt(19)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ContactInput -> {
+                buf.putInt(20)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.RenameAddress -> {
+                buf.putInt(21)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ConfirmRemoveAddress -> {
+                buf.putInt(22)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ShowResetConfirm -> {
+                buf.putInt(23)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.QrZoomOpen -> {
+                buf.putInt(24)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.NodeIndex -> {
+                buf.putInt(25)
+                FfiConverterInt.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.NodeAddressText -> {
+                buf.putInt(26)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.PqShowBackupConfirm -> {
+                buf.putInt(27)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.PqShowReplaceConfirm -> {
+                buf.putInt(28)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.PqShowExportPrivateConfirm -> {
+                buf.putInt(29)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ShowBumpDialog -> {
+                buf.putInt(30)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.BumpRef -> {
+                buf.putInt(31)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.BumpIsNote -> {
+                buf.putInt(32)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.SweepDest -> {
+                buf.putInt(33)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.SweepRate -> {
+                buf.putInt(34)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.PickMode -> {
+                buf.putInt(35)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.SweepKind -> {
+                buf.putInt(36)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.FundingReturn -> {
+                buf.putInt(37)
+                FfiConverterTypeRoute.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ComposeReturn -> {
+                buf.putInt(38)
+                FfiConverterTypeRoute.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.NewWordCount -> {
+                buf.putInt(39)
+                FfiConverterInt.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ShowDiceClearConfirm -> {
+                buf.putInt(40)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ReturnScreen -> {
+                buf.putInt(41)
+                FfiConverterTypeRoute.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.NbRenameIndex -> {
+                buf.putInt(42)
+                FfiConverterInt.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.FundRenameInput -> {
+                buf.putInt(43)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.RenameInput -> {
+                buf.putInt(44)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.RenameSynced -> {
+                buf.putInt(45)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.RenamePqInput -> {
+                buf.putInt(46)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.BumpRate -> {
+                buf.putInt(47)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.NbRenameInput -> {
+                buf.putInt(48)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.SettingsComposeOnly -> {
+                buf.putInt(49)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.SettingsScrollY -> {
+                buf.putInt(50)
+                FfiConverterFloat.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ChunkText -> {
+                buf.putInt(51)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ChunkCustom -> {
+                buf.putInt(52)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.LocktimeMode -> {
+                buf.putInt(53)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.LocktimeText -> {
+                buf.putInt(54)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.NodeCustomText -> {
+                buf.putInt(55)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.NodeAddressDirty -> {
+                buf.putInt(56)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.NodeCustomDirty -> {
+                buf.putInt(57)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ExplorerCustomDirty -> {
+                buf.putInt(58)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.NodeCoreUser -> {
+                buf.putInt(59)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.NodeCorePass -> {
+                buf.putInt(60)
+                FfiConverterTypeSecret.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.NodeCoreSaveCreds -> {
+                buf.putInt(61)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ExplorerIndex -> {
+                buf.putInt(62)
+                FfiConverterInt.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ExplorerCustomText -> {
+                buf.putInt(63)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ComposeDefaultVisibility -> {
+                buf.putInt(64)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ComposeDefaultFeeTier -> {
+                buf.putInt(65)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ComposeDefaultFeeRate -> {
+                buf.putInt(66)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ComposeDefaultGift -> {
+                buf.putInt(67)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ComposeDefaultPayfrom -> {
+                buf.putInt(68)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ComposeDefaultCoins -> {
+                buf.putInt(69)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ComposeDefaultPqMlkem -> {
+                buf.putInt(70)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.AdvancedExpanded -> {
+                buf.putInt(71)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.EntropySalt -> {
+                buf.putInt(72)
+                FfiConverterTypeSecret.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.SeedFromDice -> {
+                buf.putInt(73)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ImportText -> {
+                buf.putInt(74)
+                FfiConverterTypeSecret.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.QuizAnswer -> {
+                buf.putInt(75)
+                FfiConverterTypeSecret.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.NotebookTitle -> {
+                buf.putInt(76)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.FilterExpanded -> {
+                buf.putInt(77)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.NoteUnlockPassphrase -> {
+                buf.putInt(78)
+                FfiConverterTypeSecret.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ComposeText -> {
+                buf.putInt(79)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ComposePrivate -> {
+                buf.putInt(80)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.RateText -> {
+                buf.putInt(81)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.FeeTier -> {
+                buf.putInt(82)
+                FfiConverterInt.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.GiftSats -> {
+                buf.putInt(83)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.GiftExpanded -> {
+                buf.putInt(84)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ComposeLocktimeMode -> {
+                buf.putInt(85)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ComposeLocktimeHeight -> {
+                buf.putInt(86)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ComposeLocktimeExpanded -> {
+                buf.putInt(87)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.PqExpanded -> {
+                buf.putInt(88)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.PqPassphraseEnabled -> {
+                buf.putInt(89)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.PqPassphraseText -> {
+                buf.putInt(90)
+                FfiConverterTypeSecret.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.PqMlkemEnabled -> {
+                buf.putInt(91)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.PqPwCost -> {
+                buf.putInt(92)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.SheetKind -> {
+                buf.putInt(93)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.CardOpen -> {
+                buf.putInt(94)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.PromoteDefault -> {
+                buf.putInt(95)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.CoinStrategy -> {
+                buf.putInt(96)
+                FfiConverterInt.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.NbExpanded -> {
+                buf.putInt(97)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.SpExpanded -> {
+                buf.putInt(98)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.SweepTier -> {
+                buf.putInt(99)
+                FfiConverterInt.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.SweepRateText -> {
+                buf.putInt(100)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.SweepInputsExpanded -> {
+                buf.putInt(101)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.SweepFundExternal -> {
+                buf.putInt(102)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.SweepLocktimeMode -> {
+                buf.putInt(103)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.SweepLocktimeHeight -> {
+                buf.putInt(104)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.SweepLocktimeExpanded -> {
+                buf.putInt(105)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.SweepDestNote -> {
+                buf.putInt(106)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.FundingDescriptor -> {
+                buf.putInt(107)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.AccountPage -> {
+                buf.putInt(108)
+                FfiConverterInt.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.AccountPickMode -> {
+                buf.putInt(109)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.NbCreateName -> {
+                buf.putInt(110)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.RevealShowSeedqr -> {
+                buf.putInt(111)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.RevealNbIndex -> {
+                buf.putInt(112)
+                FfiConverterInt.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.PqImportText -> {
+                buf.putInt(113)
+                FfiConverterTypeSecret.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.PqGenExtra -> {
+                buf.putInt(114)
+                FfiConverterTypeSecret.write(value.v1, buf)
+                Unit
+            }
+            is ViewInput.ShowArchived -> {
+                buf.putInt(115)
+                FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
 
 /**
  * @suppress

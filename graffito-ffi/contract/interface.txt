@@ -240,6 +240,12 @@ record PayFromView
   sp_panel_coins: Vec<SpendCoin>
   sp_panel_title: String
   payfrom_required_line: String
+record PickedContent
+  name: String
+  data: Vec<u8>
+record PickedSecret
+  name: String
+  text: Secret
 record PrivateKeysView
   reveal_has_recovery: bool
   reveal_has_xprv: bool
@@ -573,6 +579,7 @@ error GraffitoError
   UnknownFixture(name: String)
   AlreadyRunning
   NotFixtureMode
+  UnknownNetwork(name: String)
 enum HomeAction
   OpenNote(String)
   OpenNoteWebUrl(String)
@@ -766,6 +773,122 @@ enum UiAction
   NavBack
   BackLogged(bool, Route)
   SecureScreenChanged(bool)
+enum ViewInput
+  Screen(Route)
+  Status(String)
+  IcloudBackup(bool)
+  NoteViewId(String)
+  PickingExtra(bool)
+  ShowOversizeModal(bool)
+  ChangeAddress(String)
+  ChangeExpanded(bool)
+  SpendExpanded(bool)
+  FundExternal(bool)
+  FundRenameId(String)
+  SpendingEnabled(bool)
+  CoinsSegment(String)
+  PayFrom(String)
+  PayfromExpanded(bool)
+  SpendFromWallet(bool)
+  PayfromExpandedSource(String)
+  ChangeChoice(String)
+  Scanning(bool)
+  ContactInput(String)
+  RenameAddress(String)
+  ConfirmRemoveAddress(String)
+  ShowResetConfirm(bool)
+  QrZoomOpen(bool)
+  NodeIndex(i32)
+  NodeAddressText(String)
+  PqShowBackupConfirm(bool)
+  PqShowReplaceConfirm(bool)
+  PqShowExportPrivateConfirm(bool)
+  ShowBumpDialog(bool)
+  BumpRef(String)
+  BumpIsNote(bool)
+  SweepDest(String)
+  SweepRate(String)
+  PickMode(String)
+  SweepKind(String)
+  FundingReturn(Route)
+  ComposeReturn(Route)
+  NewWordCount(i32)
+  ShowDiceClearConfirm(bool)
+  ReturnScreen(Route)
+  NbRenameIndex(i32)
+  FundRenameInput(String)
+  RenameInput(String)
+  RenameSynced(bool)
+  RenamePqInput(String)
+  BumpRate(String)
+  NbRenameInput(String)
+  SettingsComposeOnly(bool)
+  SettingsScrollY(f32)
+  ChunkText(String)
+  ChunkCustom(bool)
+  LocktimeMode(String)
+  LocktimeText(String)
+  NodeCustomText(String)
+  NodeAddressDirty(bool)
+  NodeCustomDirty(bool)
+  ExplorerCustomDirty(bool)
+  NodeCoreUser(String)
+  NodeCorePass(Secret)
+  NodeCoreSaveCreds(bool)
+  ExplorerIndex(i32)
+  ExplorerCustomText(String)
+  ComposeDefaultVisibility(String)
+  ComposeDefaultFeeTier(String)
+  ComposeDefaultFeeRate(String)
+  ComposeDefaultGift(String)
+  ComposeDefaultPayfrom(String)
+  ComposeDefaultCoins(String)
+  ComposeDefaultPqMlkem(String)
+  AdvancedExpanded(bool)
+  EntropySalt(Secret)
+  SeedFromDice(bool)
+  ImportText(Secret)
+  QuizAnswer(Secret)
+  NotebookTitle(String)
+  FilterExpanded(bool)
+  NoteUnlockPassphrase(Secret)
+  ComposeText(String)
+  ComposePrivate(bool)
+  RateText(String)
+  FeeTier(i32)
+  GiftSats(String)
+  GiftExpanded(bool)
+  ComposeLocktimeMode(String)
+  ComposeLocktimeHeight(String)
+  ComposeLocktimeExpanded(bool)
+  PqExpanded(bool)
+  PqPassphraseEnabled(bool)
+  PqPassphraseText(Secret)
+  PqMlkemEnabled(bool)
+  PqPwCost(String)
+  SheetKind(String)
+  CardOpen(bool)
+  PromoteDefault(bool)
+  CoinStrategy(i32)
+  NbExpanded(bool)
+  SpExpanded(bool)
+  SweepTier(i32)
+  SweepRateText(String)
+  SweepInputsExpanded(bool)
+  SweepFundExternal(bool)
+  SweepLocktimeMode(String)
+  SweepLocktimeHeight(String)
+  SweepLocktimeExpanded(bool)
+  SweepDestNote(String)
+  FundingDescriptor(String)
+  AccountPage(i32)
+  AccountPickMode(String)
+  NbCreateName(String)
+  RevealShowSeedqr(bool)
+  RevealNbIndex(i32)
+  PqImportText(Secret)
+  PqGenExtra(Secret)
+  ShowArchived(bool)
 enum ViewSection
   Ui
   Modals
@@ -797,6 +920,7 @@ enum ViewSection
   FundingWallets
   ImportSignedPsbt
   Notebooks
+  Failed
 custom QrMatrix = QrMatrixData
 custom Secret = SecretText
 custom SecretList = SecretTextList
@@ -814,6 +938,7 @@ object GraffitoApp
   method backup_words() -> BackupWordsView
   method change() -> ChangeView
   method clear_dispatched()
+  method clear_inputs()
   method coins() -> CoinsView
   method compose() -> ComposeView
   method confirm() -> ConfirmView
@@ -831,6 +956,8 @@ object GraffitoApp
   method import_key() -> ImportKeyView
   method import_signed_psbt() -> ImportSignedPsbtView
   method info() -> InfoView
+  method inputs() -> Vec<ViewInput>
+  method is_alive() -> bool
   method load_fixture(name: String) throws GraffitoError
   method modals() -> ModalsView
   method note() -> NoteView
@@ -843,7 +970,9 @@ object GraffitoApp
   method quantum_keys() -> QuantumKeysView
   method quiz() -> QuizView
   method route() -> Route
+  method set_input(input: ViewInput)
   method settings() -> SettingsView
+  method shutdown()
   method subscribe(listener: AppListener)
   method subscribe_demo(listener: DemoListener)
   method sweep() -> SweepView
@@ -853,8 +982,10 @@ trait PlatformHost
   method clipboard_text() -> Option<Secret>
   method set_clipboard_text(text: String) -> bool
   method set_clipboard_secret(text: Secret) -> bool
-  method pick_file(filters: Vec<FileFilter>) -> Option<String>
-  method save_file(name: String) -> Option<String>
+  method pick_file(filters: Vec<FileFilter>) -> Option<PickedContent>
+  method pick_secret_file(filters: Vec<FileFilter>) -> Option<PickedSecret>
+  method save_file(suggested_name: String, data: Vec<u8>) -> bool
+  method save_secret_file(suggested_name: String, data: Secret) -> bool
   method open_url(url: String) -> bool
   method app_version() -> Option<String>
   method build_number() -> Option<String>

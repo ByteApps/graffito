@@ -592,6 +592,24 @@ fileprivate struct FfiConverterString: FfiConverter {
     }
 }
 
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterData: FfiConverterRustBuffer {
+    typealias SwiftType = Data
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Data {
+        let len: Int32 = try readInt(&buf)
+        return Data(try readBytes(&buf, count: Int(len)))
+    }
+
+    public static func write(_ value: Data, into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        writeBytes(&buf, value)
+    }
+}
+
 
 
 
@@ -1032,6 +1050,11 @@ public protocol GraffitoAppProtocol: AnyObject, Sendable {
      */
     func clearDispatched() 
     
+    /**
+     * Forget every recorded input (wipes secret payloads).
+     */
+    func clearInputs() 
+    
     func coins()  -> CoinsView
     
     func compose()  -> ComposeView
@@ -1082,6 +1105,20 @@ public protocol GraffitoAppProtocol: AnyObject, Sendable {
     func info()  -> InfoView
     
     /**
+     * The last `DISPATCH_LOG_CAP` inputs passed to `set_input`, oldest
+     * first (test surface; fixture apps only, like `dispatched`).
+     */
+    func inputs()  -> [ViewInput]
+    
+    /**
+     * False once a real app's shell thread has failed or been shut down
+     * (listeners got `ViewSection::Failed` on failure); a dead app drops
+     * `dispatch` and `set_input`, loudly in the log. Always true in
+     * fixture mode.
+     */
+    func isAlive()  -> Bool
+    
+    /**
      * Switch to another fixture. The log of dispatched actions is kept (and a
      * non-recording app stays non-recording).
      * Listeners hear about exactly the sections whose view differs.
@@ -1116,7 +1153,26 @@ public protocol GraffitoAppProtocol: AnyObject, Sendable {
      */
     func route()  -> Route
     
+    /**
+     * The UI changed one of the view fields it owns (text being typed, a
+     * toggle, a selection). Real mode: queued on the same channel as
+     * `dispatch`, so order between the two is kept, and applied before the
+     * next handler; listeners are not told about the field you just wrote.
+     * Fixture mode: recorded (see `inputs`).
+     */
+    func setInput(input: ViewInput) 
+    
     func settings()  -> SettingsView
+    
+    /**
+     * Real mode: stop the shell thread. Idempotent, safe from any thread
+     * including the UI thread: it signals and returns, it never waits. The
+     * one-app-per-process slot frees when the shell thread actually exits
+     * (after a handler parked in a host call returns), so a `new_real` made
+     * right after may still get `AlreadyRunning`; retry. Dropping the app
+     * does the same. A no-op in fixture mode.
+     */
+    func shutdown() 
     
     /**
      * Register a listener. Several are allowed.
@@ -1214,7 +1270,9 @@ public static func newFixture(name: String)throws  -> GraffitoApp  {
      * A real app: runs the shell's state machine in `config.data_dir`.
      * Returns at once. Boot, the keychain probe or unlock, and every
      * network sync run on shell threads after this returns, never on the
-     * caller's: the launch path makes no keychain call. Views are the
+     * caller's: the launch path makes no keychain call. Stop it with
+     * `shutdown()` (or by dropping it): never blocks, so it is safe on the UI
+     * thread; the process slot frees a moment later. Views are the
      * defaults until the first `changed`. `dispatch` queues and returns;
      * results arrive through `changed`. Fails with `AlreadyRunning` while
      * another real app is alive in the process.
@@ -1273,6 +1331,17 @@ open func change() -> ChangeView  {
 open func clearDispatched()  {try! rustCall() {
         uniffiCallStatus in
     uniffi_graffito_ffi_fn_method_graffitoapp_clear_dispatched(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * Forget every recorded input (wipes secret payloads).
+     */
+open func clearInputs()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_clear_inputs(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 }
@@ -1447,6 +1516,34 @@ open func info() -> InfoView  {
 }
     
     /**
+     * The last `DISPATCH_LOG_CAP` inputs passed to `set_input`, oldest
+     * first (test surface; fixture apps only, like `dispatched`).
+     */
+open func inputs() -> [ViewInput]  {
+    return try!  FfiConverterSequenceTypeViewInput.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_inputs(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * False once a real app's shell thread has failed or been shut down
+     * (listeners got `ViewSection::Failed` on failure); a dead app drops
+     * `dispatch` and `set_input`, loudly in the log. Always true in
+     * fixture mode.
+     */
+open func isAlive() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_is_alive(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * Switch to another fixture. The log of dispatched actions is kept (and a
      * non-recording app stays non-recording).
      * Listeners hear about exactly the sections whose view differs.
@@ -1565,6 +1662,22 @@ open func route() -> Route  {
 })
 }
     
+    /**
+     * The UI changed one of the view fields it owns (text being typed, a
+     * toggle, a selection). Real mode: queued on the same channel as
+     * `dispatch`, so order between the two is kept, and applied before the
+     * next handler; listeners are not told about the field you just wrote.
+     * Fixture mode: recorded (see `inputs`).
+     */
+open func setInput(input: ViewInput)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_set_input(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeViewInput_lower(input),uniffiCallStatus
+    )
+}
+}
+    
 open func settings() -> SettingsView  {
     return try!  FfiConverterTypeSettingsView_lift(try! rustCall() {
         uniffiCallStatus in
@@ -1572,6 +1685,22 @@ open func settings() -> SettingsView  {
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
+}
+    
+    /**
+     * Real mode: stop the shell thread. Idempotent, safe from any thread
+     * including the UI thread: it signals and returns, it never waits. The
+     * one-app-per-process slot frees when the shell thread actually exits
+     * (after a handler parked in a host call returns), so a `new_real` made
+     * right after may still get `AlreadyRunning`; retry. Dropping the app
+     * does the same. A no-op in fixture mode.
+     */
+open func shutdown()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_shutdown(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
 }
     
     /**
@@ -1705,14 +1834,30 @@ public protocol PlatformHost: AnyObject, Sendable {
     func setClipboardSecret(text: Secret)  -> Bool
     
     /**
-     * Ask the user to pick a file to read; the path, or `None` if cancelled.
+     * Ask the user to pick a file and return its CONTENT (public or binary
+     * material: a PSBT, a descriptor, a contact's public key). `None` =
+     * cancelled. The shell never sees a path.
      */
-    func pickFile(filters: [FileFilter])  -> String?
+    func pickFile(filters: [FileFilter])  -> PickedContent?
     
     /**
-     * Ask where to save a file named `name`; the path, or `None` if cancelled.
+     * As `pick_file`, for a file that holds key material (key import, a
+     * quantum key file): the text comes back as a redacting `Secret`.
      */
-    func saveFile(name: String)  -> String?
+    func pickSecretFile(filters: [FileFilter])  -> PickedSecret?
+    
+    /**
+     * Ask where to save `data` as `suggested_name` and write it. `true` =
+     * saved; `false` = cancelled or failed (the host reports a failure
+     * itself).
+     */
+    func saveFile(suggestedName: String, data: Data)  -> Bool
+    
+    /**
+     * As `save_file`, for key material (a private-key export): the content
+     * is a redacting `Secret`. The host must not leave a temp copy.
+     */
+    func saveSecretFile(suggestedName: String, data: Secret)  -> Bool
     
     /**
      * Open `url` in the system browser. `false` when it could not be opened.
@@ -1735,10 +1880,12 @@ public protocol PlatformHost: AnyObject, Sendable {
     func wordColumns()  -> Int32
     
     /**
-     * Ask the user to prove presence (LocalAuthentication, BiometricPrompt).
-     * Declared because the plan requires it; the shell has no call site yet
-     * (it authenticates inside the keychain calls, which prompt on their own
-     * worker thread), so nothing calls this today.
+     * Ask the user to prove presence (BiometricPrompt, LocalAuthentication).
+     * Android: the keychain's gated reads (restore saved key, reveal) call
+     * this through a hook installed by `new_real`, from a shell worker
+     * thread, instead of the `NativeActivity` path the bridge never has.
+     * Apple: no call site (LocalAuthentication runs inside the keychain
+     * call itself).
      */
     func authenticate(reason: String)  -> Bool
     
@@ -1857,10 +2004,12 @@ open func setClipboardSecret(text: Secret) -> Bool  {
 }
     
     /**
-     * Ask the user to pick a file to read; the path, or `None` if cancelled.
+     * Ask the user to pick a file and return its CONTENT (public or binary
+     * material: a PSBT, a descriptor, a contact's public key). `None` =
+     * cancelled. The shell never sees a path.
      */
-open func pickFile(filters: [FileFilter]) -> String?  {
-    return try!  FfiConverterOptionString.lift(try! rustCall() {
+open func pickFile(filters: [FileFilter]) -> PickedContent?  {
+    return try!  FfiConverterOptionTypePickedContent.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_graffito_ffi_fn_method_platformhost_pick_file(
             self.uniffiCloneHandle(),
@@ -1870,14 +2019,46 @@ open func pickFile(filters: [FileFilter]) -> String?  {
 }
     
     /**
-     * Ask where to save a file named `name`; the path, or `None` if cancelled.
+     * As `pick_file`, for a file that holds key material (key import, a
+     * quantum key file): the text comes back as a redacting `Secret`.
      */
-open func saveFile(name: String) -> String?  {
-    return try!  FfiConverterOptionString.lift(try! rustCall() {
+open func pickSecretFile(filters: [FileFilter]) -> PickedSecret?  {
+    return try!  FfiConverterOptionTypePickedSecret.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_platformhost_pick_secret_file(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceTypeFileFilter.lower(filters),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Ask where to save `data` as `suggested_name` and write it. `true` =
+     * saved; `false` = cancelled or failed (the host reports a failure
+     * itself).
+     */
+open func saveFile(suggestedName: String, data: Data) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_graffito_ffi_fn_method_platformhost_save_file(
             self.uniffiCloneHandle(),
-        FfiConverterString.lower(name),uniffiCallStatus
+        FfiConverterString.lower(suggestedName),
+        FfiConverterData.lower(data),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * As `save_file`, for key material (a private-key export): the content
+     * is a redacting `Secret`. The host must not leave a temp copy.
+     */
+open func saveSecretFile(suggestedName: String, data: Secret) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_platformhost_save_secret_file(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(suggestedName),
+        FfiConverterTypeSecret_lower(data),uniffiCallStatus
     )
 })
 }
@@ -1932,10 +2113,12 @@ open func wordColumns() -> Int32  {
 }
     
     /**
-     * Ask the user to prove presence (LocalAuthentication, BiometricPrompt).
-     * Declared because the plan requires it; the shell has no call site yet
-     * (it authenticates inside the keychain calls, which prompt on their own
-     * worker thread), so nothing calls this today.
+     * Ask the user to prove presence (BiometricPrompt, LocalAuthentication).
+     * Android: the keychain's gated reads (restore saved key, reveal) call
+     * this through a hook installed by `new_real`, from a shell worker
+     * thread, instead of the `NativeActivity` path the bridge never has.
+     * Apple: no call site (LocalAuthentication runs inside the keychain
+     * call itself).
      */
 open func authenticate(reason: String) -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
@@ -2072,8 +2255,8 @@ fileprivate struct UniffiCallbackInterfacePlatformHost {
         ) in
             nonisolated(unsafe) let filters = filters
 
-            let makeCall: @Sendable () throws -> String? = {
-                () throws -> String? in
+            let makeCall: @Sendable () throws -> PickedContent? = {
+                () throws -> PickedContent? in
                 guard let uniffiObj = try? FfiConverterTypePlatformHost.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
                 }
@@ -2083,7 +2266,33 @@ fileprivate struct UniffiCallbackInterfacePlatformHost {
             }
 
             
-            let writeReturn = { uniffiOutReturn.pointee = FfiConverterOptionString.lower($0) }
+            let writeReturn = { uniffiOutReturn.pointee = FfiConverterOptionTypePickedContent.lower($0) }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        pickSecretFile: { (
+            uniffiHandle: UInt64,
+            filters: RustBuffer,
+            uniffiOutReturn: UnsafeMutablePointer<RustBuffer>,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            nonisolated(unsafe) let filters = filters
+
+            let makeCall: @Sendable () throws -> PickedSecret? = {
+                () throws -> PickedSecret? in
+                guard let uniffiObj = try? FfiConverterTypePlatformHost.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.pickSecretFile(
+                     filters: try FfiConverterSequenceTypeFileFilter.lift(filters)
+                )
+            }
+
+            
+            let writeReturn = { uniffiOutReturn.pointee = FfiConverterOptionTypePickedSecret.lower($0) }
             uniffiTraitInterfaceCall(
                 callStatus: uniffiCallStatus,
                 makeCall: makeCall,
@@ -2092,24 +2301,56 @@ fileprivate struct UniffiCallbackInterfacePlatformHost {
         },
         saveFile: { (
             uniffiHandle: UInt64,
-            name: RustBuffer,
-            uniffiOutReturn: UnsafeMutablePointer<RustBuffer>,
+            suggestedName: RustBuffer,
+            data: RustBuffer,
+            uniffiOutReturn: UnsafeMutablePointer<Int8>,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            nonisolated(unsafe) let name = name
+            nonisolated(unsafe) let suggestedName = suggestedName
+            nonisolated(unsafe) let data = data
 
-            let makeCall: @Sendable () throws -> String? = {
-                () throws -> String? in
+            let makeCall: @Sendable () throws -> Bool = {
+                () throws -> Bool in
                 guard let uniffiObj = try? FfiConverterTypePlatformHost.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
                 }
                 return uniffiObj.saveFile(
-                     name: try FfiConverterString.lift(name)
+                     suggestedName: try FfiConverterString.lift(suggestedName),
+                     data: try FfiConverterData.lift(data)
                 )
             }
 
             
-            let writeReturn = { uniffiOutReturn.pointee = FfiConverterOptionString.lower($0) }
+            let writeReturn = { uniffiOutReturn.pointee = FfiConverterBool.lower($0) }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        saveSecretFile: { (
+            uniffiHandle: UInt64,
+            suggestedName: RustBuffer,
+            data: RustBuffer,
+            uniffiOutReturn: UnsafeMutablePointer<Int8>,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            nonisolated(unsafe) let suggestedName = suggestedName
+            nonisolated(unsafe) let data = data
+
+            let makeCall: @Sendable () throws -> Bool = {
+                () throws -> Bool in
+                guard let uniffiObj = try? FfiConverterTypePlatformHost.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.saveSecretFile(
+                     suggestedName: try FfiConverterString.lift(suggestedName),
+                     data: try FfiConverterTypeSecret_lift(data)
+                )
+            }
+
+            
+            let writeReturn = { uniffiOutReturn.pointee = FfiConverterBool.lower($0) }
             uniffiTraitInterfaceCall(
                 callStatus: uniffiCallStatus,
                 makeCall: makeCall,
@@ -2536,6 +2777,126 @@ public func FfiConverterTypeFileFilter_lift(_ buf: RustBuffer) throws -> FileFil
 
 
 /**
+ * A file the user picked, as content (no path crosses the bridge).
+ */
+public struct PickedContent: Equatable, Hashable {
+    /**
+     * The file's display name.
+     */
+    public var name: String
+    public var data: Data
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The file's display name.
+         */name: String, data: Data) {
+        self.name = name
+        self.data = data
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PickedContent: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePickedContent: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PickedContent {
+        return
+            try PickedContent(
+                name: FfiConverterString.read(from: &buf), 
+                data: FfiConverterData.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PickedContent, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterData.write(value.data, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePickedContent_lift(_ buf: RustBuffer) throws -> PickedContent {
+    return try FfiConverterTypePickedContent.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypePickedContent_lower(_ value: PickedContent) -> RustBuffer {
+    return FfiConverterTypePickedContent.lower(value)
+}
+
+
+/**
+ * A key file the user picked: the text is a redacting `Secret`.
+ */
+public struct PickedSecret: Equatable, Hashable {
+    public var name: String
+    public var text: Secret
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(name: String, text: Secret) {
+        self.name = name
+        self.text = text
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PickedSecret: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePickedSecret: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PickedSecret {
+        return
+            try PickedSecret(
+                name: FfiConverterString.read(from: &buf), 
+                text: FfiConverterTypeSecret.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PickedSecret, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterTypeSecret.write(value.text, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePickedSecret_lift(_ buf: RustBuffer) throws -> PickedSecret {
+    return try FfiConverterTypePickedSecret.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypePickedSecret_lower(_ value: PickedSecret) -> RustBuffer {
+    return FfiConverterTypePickedSecret.lower(value)
+}
+
+
+/**
  * Where the keystore backend keeps things, for the host's tests.
  */
 public struct StorageProbe: Equatable, Hashable {
@@ -2709,6 +3070,12 @@ enum GraffitoError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError 
      * `load_fixture` on a real app.
      */
     case NotFixtureMode
+    /**
+     * `AppConfig.network` is not one of `mainnet`, `testnet4` (or
+     * `testnet`), `signet`, `regtest`. Names are lower case and exact.
+     */
+    case UnknownNetwork(name: String
+    )
 
     
 
@@ -2743,6 +3110,9 @@ public struct FfiConverterTypeGraffitoError: FfiConverterRustBuffer {
             )
         case 2: return .AlreadyRunning
         case 3: return .NotFixtureMode
+        case 4: return .UnknownNetwork(
+            name: try FfiConverterString.read(from: &buf)
+            )
 
          default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -2767,6 +3137,11 @@ public struct FfiConverterTypeGraffitoError: FfiConverterRustBuffer {
         case .NotFixtureMode:
             writeInt(&buf, Int32(3))
         
+        
+        case let .UnknownNetwork(name):
+            writeInt(&buf, Int32(4))
+            FfiConverterString.write(name, into: &buf)
+            
         }
     }
 }
@@ -2823,6 +3198,11 @@ public enum ViewSection: Equatable, Hashable {
     case fundingWallets
     case importSignedPsbt
     case notebooks
+    /**
+     * Real mode: the shell thread died (a panic outside a handler). Sent once;
+     * afterwards `is_alive()` is false and `dispatch` is dropped. Not a view.
+     */
+    case failed
 
 
 
@@ -2903,6 +3283,8 @@ public struct FfiConverterTypeViewSection: FfiConverterRustBuffer {
         case 29: return .importSignedPsbt
         
         case 30: return .notebooks
+        
+        case 31: return .failed
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -3031,6 +3413,10 @@ public struct FfiConverterTypeViewSection: FfiConverterRustBuffer {
         case .notebooks:
             writeInt(&buf, Int32(30))
         
+        
+        case .failed:
+            writeInt(&buf, Int32(31))
+        
         }
     }
 }
@@ -3070,6 +3456,54 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterString.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypePickedContent: FfiConverterRustBuffer {
+    typealias SwiftType = PickedContent?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypePickedContent.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypePickedContent.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypePickedSecret: FfiConverterRustBuffer {
+    typealias SwiftType = PickedSecret?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypePickedSecret.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypePickedSecret.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -3247,6 +3681,31 @@ fileprivate struct FfiConverterSequenceTypeModal: FfiConverterRustBuffer {
         return seq
     }
 }
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeViewInput: FfiConverterRustBuffer {
+    typealias SwiftType = [ViewInput]
+
+    public static func write(_ value: [ViewInput], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeViewInput.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ViewInput] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ViewInput]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeViewInput.read(from: &buf))
+        }
+        return seq
+    }
+}
 /**
  * The accessibility identifiers every front end sets and every flow spec
  * names (sorted; `<n>` / `<key>` mark row patterns). Generated from the
@@ -3387,6 +3846,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_clear_dispatched() != 8824) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_clear_inputs() != 10253) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_coins() != 14187) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3438,6 +3900,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_info() != 35056) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_inputs() != 6537) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_is_alive() != 5711) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_load_fixture() != 32520) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3474,7 +3942,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_route() != 54586) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_set_input() != 36385) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_settings() != 50783) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_shutdown() != 15525) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_subscribe() != 40418) {
@@ -3501,28 +3975,34 @@ private let initializationResult: InitializationResult = {
     if (uniffi_graffito_ffi_checksum_method_platformhost_set_clipboard_secret() != 56764) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_graffito_ffi_checksum_method_platformhost_pick_file() != 35087) {
+    if (uniffi_graffito_ffi_checksum_method_platformhost_pick_file() != 47549) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_graffito_ffi_checksum_method_platformhost_save_file() != 40751) {
+    if (uniffi_graffito_ffi_checksum_method_platformhost_pick_secret_file() != 39265) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_graffito_ffi_checksum_method_platformhost_open_url() != 46185) {
+    if (uniffi_graffito_ffi_checksum_method_platformhost_save_file() != 8353) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_graffito_ffi_checksum_method_platformhost_app_version() != 53442) {
+    if (uniffi_graffito_ffi_checksum_method_platformhost_save_secret_file() != 39746) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_graffito_ffi_checksum_method_platformhost_build_number() != 1566) {
+    if (uniffi_graffito_ffi_checksum_method_platformhost_open_url() != 55568) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_graffito_ffi_checksum_method_platformhost_word_columns() != 59917) {
+    if (uniffi_graffito_ffi_checksum_method_platformhost_app_version() != 19483) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_graffito_ffi_checksum_method_platformhost_authenticate() != 53685) {
+    if (uniffi_graffito_ffi_checksum_method_platformhost_build_number() != 39224) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_graffito_ffi_checksum_method_platformhost_set_secure_screen() != 14314) {
+    if (uniffi_graffito_ffi_checksum_method_platformhost_word_columns() != 34221) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_platformhost_authenticate() != 56366) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_platformhost_set_secure_screen() != 25024) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_constructor_graffitoapp_new() != 31223) {
@@ -3531,7 +4011,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_graffito_ffi_checksum_constructor_graffitoapp_new_fixture() != 33674) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_graffito_ffi_checksum_constructor_graffitoapp_new_real() != 58791) {
+    if (uniffi_graffito_ffi_checksum_constructor_graffitoapp_new_real() != 55838) {
         return InitializationResult.apiChecksumMismatch
     }
 
