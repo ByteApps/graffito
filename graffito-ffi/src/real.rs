@@ -114,17 +114,14 @@ pub(crate) fn clamp_word_columns(raw: i32) -> i32 {
 
 impl Host for FfiHost {
     fn clipboard_text(&self) -> Option<zeroize::Zeroizing<String>> {
-        let _busy = self.1.enter();
         // One copy out of the redacting `Secret`, into a buffer that wipes
         // itself when the handler drops it.
         self.0.clipboard_text().map(|s| zeroize::Zeroizing::new(s.as_str().to_owned()))
     }
     fn set_clipboard_text(&self, text: &str) -> bool {
-        let _busy = self.1.enter();
         self.0.set_clipboard_text(text.to_owned())
     }
     fn set_clipboard_secret(&self, text: &str) -> bool {
-        let _busy = self.1.enter();
         self.0.set_clipboard_secret(Secret::from(text))
     }
     fn pick_file(&self, filters: FileFilters<'_>, secret: bool) -> Result<Option<PickedFile>, String> {
@@ -157,7 +154,6 @@ impl Host for FfiHost {
         }
     }
     fn open_url(&self, url: &str) -> bool {
-        let _busy = self.1.enter();
         self.0.open_url(url.to_owned())
     }
     fn app_version(&self) -> Option<String> {

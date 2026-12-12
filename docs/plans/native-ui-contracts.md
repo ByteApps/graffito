@@ -274,7 +274,7 @@ GraffitoApp::is_alive() -> bool
   slot frees promptly.
 - **Back while a host call is open.** `NavBack` dispatched while the shell
   thread is inside a host call that waits on a person (`pick_file`,
-  `save_file`, clipboard, `open_url`, `authenticate`) is dropped, silently,
+  `save_file`, `authenticate`) is dropped, silently,
   like the Slint app drops it when a native dialog is up. Every other action
   stays queued, in order.
 - **Toast.** `toast_open` closes by itself 1.5 s after the last toast
@@ -303,8 +303,10 @@ GraffitoApp::is_alive() -> bool
   a handler that was parked in a host call when `shutdown()` ran.
 - **NavBack and host calls.** The actor decides, not `dispatch`: a `NavBack`
   carries the count of host calls entered when it was dispatched, and is
-  dropped if any call was entered since (or one is open). A call that is only
-  queued ahead of it counts once it runs.
+  dropped if a blocking user dialog was presented since (or one is open):
+  `pick_file`, `pick_secret_file`, `save_file`, `save_secret_file`,
+  `authenticate`. Clipboard, `open_url`, `set_secure_screen` and the version
+  getters do not count, so Copy then Back still navigates.
 - **Late subscribers.** In real mode `subscribe` registers and replays on the
   shell thread, in order with publishes: the listener first hears every
   section that differs from the default views (so a UI that subscribes after

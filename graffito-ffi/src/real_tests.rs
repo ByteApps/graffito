@@ -799,3 +799,22 @@ fn an_input_cannot_overwrite_a_shell_write_the_ui_has_not_seen() {
     f.wait("marker 2", |a| a.ui().dice_count == 2);
     assert!(!f.heard(ViewSection::Compose), "an accepted input echoed");
 }
+
+#[test]
+fn a_copy_queued_ahead_of_nav_back_does_not_drop_it() {
+    let f = Fixture::start(true, false);
+    with_key_at_notebooks(&f);
+    f.app.dispatch(Action::Ui(UiAction::SelectTab(ShellTab::Settings)));
+    f.wait("settings", |a| a.route() == Route::Settings);
+    let (entered_tx, entered_rx) = channel();
+    let (release_tx, release_rx) = channel();
+    *f.host.gate.lock().unwrap() = Some((entered_tx, release_rx));
+    f.app.dispatch(Action::Ui(UiAction::SecureScreenChanged(true)));
+    entered_rx.recv_timeout(Duration::from_secs(30)).expect("gate never entered");
+    // A copy (clipboard host call, no dialog), then Back.
+    f.app.dispatch(Action::Ui(UiAction::CopyValue("x".into())));
+    f.app.dispatch(Action::Ui(UiAction::NavBack));
+    release_tx.send(()).unwrap();
+    f.wait("Back navigated after the copy", |a| a.route() == Route::Notebooks);
+    assert_eq!(f.host.count("set_clipboard_text:x"), 1);
+}
