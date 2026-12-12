@@ -128,7 +128,7 @@ object Flows {
 
     /** `ImportKey` or `IMPORT_KEY` to `import-key`. */
     fun kebab(name: String): String =
-        if ('_' in name) name.lowercase().replace('_', '-')
+        if (name == name.uppercase()) name.lowercase().replace('_', '-')
         else name.fold("") { acc, c -> if (c.isUpperCase() && acc.isNotEmpty() && acc.last().isLowerCase()) "$acc-${c.lowercaseChar()}" else acc + c.lowercaseChar() }
 
     fun run(flow: FlowSpec, d: AppDriver, vars: Map<String, String> = emptyMap()): FlowReport {

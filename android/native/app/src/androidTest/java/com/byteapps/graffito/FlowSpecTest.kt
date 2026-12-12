@@ -62,6 +62,7 @@ class FlowSpecTest {
         assertTrue(Flows.isKnown(listOf("home.note-row.<n>.text"), "home.note-row.7.text"))
         assertTrue(!Flows.isKnown(listOf("home.note-row.<n>.text"), "home.note-row.x.text"))
         assertEquals("import-key", Flows.kebab("IMPORT_KEY"))
+        assertEquals("home", Flows.kebab("HOME"))
     }
 
     @Test
