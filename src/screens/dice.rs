@@ -11,7 +11,7 @@ impl State {
 /// the seed entropy, but the user is staring at it, and being able to compare
 /// it to `shasum -a 256` is the entire reason this mode exists. It is never
 /// written to a log.
-pub(crate) fn update_dice_ui(&mut self, w: &AppWindow) {
+pub(crate) fn update_dice_ui(&mut self, _w: &AppWindow) {
     let s = self;
     use app_core::identity::{dice_face_counts, dice_entropy, dice_min_rolls};
     let rolls: &str = &s.dice_rolls;
@@ -20,9 +20,9 @@ pub(crate) fn update_dice_ui(&mut self, w: &AppWindow) {
     let hex_all = dice_entropy(rolls).map(hex::encode).unwrap_or_default();
     let (a, b) = hex_all.split_at(hex_all.len().min(32));
     s.view.ui.dice_count = count as i32;
-    w.global::<Dice>().set_dice_needed(need as i32);
+    s.view.dice.dice_needed = need as i32;
     s.view.ui.dice_hash = a.into();
-    w.global::<Dice>().set_dice_hash2(b.into());
+    s.view.dice.dice_hash2 = b.into();
 
     // Distribution sanity, same spirit as the reference implementations: a
     // face appearing far more than its 1/6 share usually means a loaded die or
@@ -32,12 +32,12 @@ pub(crate) fn update_dice_ui(&mut self, w: &AppWindow) {
     // sequence.
     let counts = dice_face_counts(rolls);
     let skewed = count >= 20 && counts.iter().any(|&c| c * 10 > count * 3);
-    w.global::<Dice>().set_dice_warning(if skewed {
+    s.view.dice.dice_warning = if skewed {
         "One number is coming up more than 30% of the time — if that's a real die, keep rolling.".into()
     } else {
         "".into()
-    });
-    w.global::<Dice>().set_dice_ready(count >= need);
+    };
+    s.view.dice.dice_ready = count >= need;
 }
 }
 

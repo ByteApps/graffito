@@ -1,23 +1,33 @@
 //! Sync adapter between `graffito-shell`'s plain-Rust view structs and the
-//! Slint globals `Ui`, `Modals`, `Info` and `Terms`.
+//! Slint globals (all 30 of `ui/globals.slint`).
 //!
 //! * [`pull_all`] reads every non-image property into a [`Views`].
 //! * [`pull_inout`] reads only the `in-out` properties (the UI can write
 //!   those, so they must be re-read before Rust looks at them).
 //! * [`push`] writes only the properties that differ between two [`Views`].
 //!
-//! Image properties (`Ui.qr-zoom-image`, `Modals.camera-frame`,
-//! `Modals.pq-imported-private-qr`) stay Slint-only; see
-//! `graffito_shell::IMAGE_PROPS_NOT_IN_VIEW`.
+//! QR `image` properties are carried as `QrMatrix` / `SecretQrMatrix` and
+//! painted by `crate::qr::matrix_to_image` on push; a pull cannot recover a
+//! matrix from pixels, so pulls leave those fields as they are (default in
+//! `pull_all`). `Ui.qr-zoom-image` (only assigned inside Slint) and
+//! `Modals.camera-frame` (camera pixels) stay Slint-only; see
+//! `graffito_shell::IMAGE_PROPS_NOT_IN_VIEW`. `out` properties (computed in
+//! Slint) and `Compose.pq-status-chip` (a binding Rust never sets) are not
+//! mirrored.
 //!
 //! The per-field code below is deliberately flat and repetitive: a new Slint
 //! property is one line in each of `pull_all`, (`pull_inout`, `copy_inout`
 //! when `in-out`) and `push`, plus the field in `graffito-shell`'s view. The
 //! round-trip test fails if one is missed.
 
+use crate::qr::matrix_to_image;
 use crate::{
-    ActivityItem, AppWindow, CoinItem, ContactItem, FundingWalletRow, Info, Modals, NoteItem,
-    NotebookItem, Screen, SenderItem, SpendCoin, Terms, Ui,
+    AccountItem, AccountPicker, Activity, ActivityItem, AppWindow, BackupWords, Change, CoinItem,
+    Coins, Compose, Confirm, ContactItem, Dice, ExportPsbt,
+    FundingWalletRow, FundingWalletScreen, Home, ImportKey, Info,
+    Modals, NbPickRow, Note, NoteItem, NotebookItem, Notebooks, Onboarding, PayFrom, PrivateKeys,
+    PsbtRow, PublicKeys, QuantumKeys, Quiz, RevealRow, Screen, SenderItem, Settings, SpendCoin,
+    SpendingCoinItem, Sweep, Terms, Ui,
 };
 use graffito_shell as sh;
 use graffito_shell::{Route, Views};
@@ -287,7 +297,106 @@ fn activity_item_to_slint(i: &sh::ActivityItem) -> ActivityItem {
     }
 }
 
-/// Read every non-image property of the four globals.
+fn qr_to_image(m: &sh::QrMatrix) -> slint::Image {
+    matrix_to_image(m)
+}
+
+fn secret_qr_to_image(m: &sh::SecretQrMatrix) -> slint::Image {
+    matrix_to_image(m.as_matrix())
+}
+
+fn nb_pick_row_from_slint(i: NbPickRow) -> sh::NbPickRow {
+    sh::NbPickRow { index: i.index, name: i.name.to_string(), addr: i.addr.to_string() }
+}
+
+fn nb_pick_row_to_slint(i: &sh::NbPickRow) -> NbPickRow {
+    NbPickRow { index: i.index, name: i.name.as_str().into(), addr: i.addr.as_str().into() }
+}
+
+fn account_item_from_slint(i: AccountItem) -> sh::AccountItem {
+    sh::AccountItem {
+        index: i.index,
+        address: i.address.to_string(),
+        active: i.active,
+        pill: i.pill.to_string(),
+        balance: i.balance.to_string(),
+    }
+}
+
+fn account_item_to_slint(i: &sh::AccountItem) -> AccountItem {
+    AccountItem {
+        index: i.index,
+        address: i.address.as_str().into(),
+        active: i.active,
+        pill: i.pill.as_str().into(),
+        balance: i.balance.as_str().into(),
+    }
+}
+
+fn spending_coin_item_from_slint(i: SpendingCoinItem) -> sh::SpendingCoinItem {
+    sh::SpendingCoinItem {
+        address: i.address.to_string(),
+        value: i.value.to_string(),
+        status: i.status.to_string(),
+    }
+}
+
+fn spending_coin_item_to_slint(i: &sh::SpendingCoinItem) -> SpendingCoinItem {
+    SpendingCoinItem {
+        address: i.address.as_str().into(),
+        value: i.value.as_str().into(),
+        status: i.status.as_str().into(),
+    }
+}
+
+fn psbt_row_from_slint(i: PsbtRow) -> sh::PsbtRow {
+    sh::PsbtRow {
+        title: i.title.to_string(),
+        subtitle: i.subtitle.to_string(),
+        amount: i.amount.to_string(),
+        kind: i.kind.to_string(),
+        detail: i.detail.to_string(),
+    }
+}
+
+fn psbt_row_to_slint(i: &sh::PsbtRow) -> PsbtRow {
+    PsbtRow {
+        title: i.title.as_str().into(),
+        subtitle: i.subtitle.as_str().into(),
+        amount: i.amount.as_str().into(),
+        kind: i.kind.as_str().into(),
+        detail: i.detail.as_str().into(),
+    }
+}
+
+fn reveal_row_to_slint(i: &sh::RevealRow) -> RevealRow {
+    RevealRow {
+        label: i.label.as_str().into(),
+        value: i.value.as_str().into(),
+        qr: matrix_to_image(&i.qr),
+        expanded: i.expanded,
+    }
+}
+
+/// Rows read back from Slint carry no matrix (pixels cannot be turned back
+/// into modules), so each row keeps the matrix of the previous row at the
+/// same index when its label and value are unchanged. `expanded` is the one
+/// field Slint itself writes (rows toggle their own flag).
+fn reveal_rows_from_slint(m: &ModelRc<RevealRow>, old: &[sh::RevealRow]) -> Vec<sh::RevealRow> {
+    m.iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let (label, value) = (r.label.to_string(), r.value.to_string());
+            let qr = match old.get(i) {
+                Some(o) if o.label == label && o.value == value => o.qr.clone(),
+                _ => sh::QrMatrix::default(),
+            };
+            sh::RevealRow { label, value, qr, expanded: r.expanded }
+        })
+        .collect()
+}
+
+/// Read every property of every global (QR matrices stay at their defaults).
 pub(crate) fn pull_all(w: &AppWindow) -> Views {
     let mut v = Views::default();
     {
@@ -408,7 +517,7 @@ pub(crate) fn pull_all(w: &AppWindow) -> Views {
         v.ui.compose_return = route_from_screen(g.get_compose_return());
         v.ui.new_word_count = g.get_new_word_count();
         v.ui.dice_count = g.get_dice_count();
-        v.ui.dice_hash = g.get_dice_hash().to_string();
+        v.ui.dice_hash = g.get_dice_hash().as_str().into();
         v.ui.show_dice_clear_confirm = g.get_show_dice_clear_confirm();
         v.ui.return_screen = route_from_screen(g.get_return_screen());
         v.ui.notebooks = g
@@ -452,6 +561,305 @@ pub(crate) fn pull_all(w: &AppWindow) -> Views {
     {
         let g = w.global::<Terms>();
         v.terms.disclaimer_body = g.get_disclaimer_body().to_string();
+    }
+    {
+        let g = w.global::<Settings>();
+        v.settings.settings_compose_only = g.get_settings_compose_only();
+        v.settings.settings_scroll_y = g.get_settings_scroll_y();
+        v.settings.spending_address = g.get_spending_address().to_string();
+        v.settings.settings_network = g.get_settings_network().to_string();
+        v.settings.settings_identity = g.get_settings_identity().to_string();
+        v.settings.key_protection_degraded = g.get_key_protection_degraded();
+        v.settings.settings_hierarchical = g.get_settings_hierarchical();
+        v.settings.chunk_text = g.get_chunk_text().to_string();
+        v.settings.chunk_custom = g.get_chunk_custom();
+        v.settings.locktime_mode = g.get_locktime_mode().to_string();
+        v.settings.locktime_text = g.get_locktime_text().to_string();
+        v.settings.locktime_effective = g.get_locktime_effective().to_string();
+        v.settings.node_custom_text = g.get_node_custom_text().to_string();
+        v.settings.node_address_dirty = g.get_node_address_dirty();
+        v.settings.node_custom_dirty = g.get_node_custom_dirty();
+        v.settings.explorer_custom_dirty = g.get_explorer_custom_dirty();
+        v.settings.node_core_user = g.get_node_core_user().to_string();
+        v.settings.node_core_pass = g.get_node_core_pass().as_str().into();
+        v.settings.node_core_save_creds = g.get_node_core_save_creds();
+        v.settings.node_health_text = g.get_node_health_text().to_string();
+        v.settings.explorer_options = g.get_explorer_options()
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        v.settings.explorer_index = g.get_explorer_index();
+        v.settings.explorer_custom_text = g.get_explorer_custom_text().to_string();
+        v.settings.reveal_can_public = g.get_reveal_can_public();
+        v.settings.coins_summary_settings = g.get_coins_summary_settings().to_string();
+        v.settings.compose_default_visibility = g.get_compose_default_visibility().to_string();
+        v.settings.compose_default_fee_tier = g.get_compose_default_fee_tier().to_string();
+        v.settings.compose_default_fee_rate = g.get_compose_default_fee_rate().to_string();
+        v.settings.compose_default_gift = g.get_compose_default_gift().to_string();
+        v.settings.compose_default_gift_error = g.get_compose_default_gift_error().to_string();
+        v.settings.compose_default_payfrom = g.get_compose_default_payfrom().to_string();
+        v.settings.compose_default_coins = g.get_compose_default_coins().to_string();
+        v.settings.compose_default_pq_mlkem = g.get_compose_default_pq_mlkem().to_string();
+    }
+    {
+        let g = w.global::<BackupWords>();
+        v.backup_words.advanced_expanded = g.get_advanced_expanded();
+        v.backup_words.entropy_salt = g.get_entropy_salt().as_str().into();
+        v.backup_words.seed_from_dice = g.get_seed_from_dice();
+    }
+    {
+        let g = w.global::<ImportKey>();
+        v.import_key.import_text = g.get_import_text().as_str().into();
+        v.import_key.import_feedback = g.get_import_feedback().to_string();
+        v.import_key.import_feedback_ok = g.get_import_feedback_ok();
+        v.import_key.import_suggestions = g.get_import_suggestions().as_str().into();
+    }
+    {
+        let g = w.global::<Quiz>();
+        v.quiz.quiz_prompt = g.get_quiz_prompt().to_string();
+        v.quiz.quiz_answer = g.get_quiz_answer().as_str().into();
+    }
+    {
+        let g = w.global::<Home>();
+        v.home.balance_line = g.get_balance_line().to_string();
+        v.home.notebook_title = g.get_notebook_title().to_string();
+        v.home.filter_expanded = g.get_filter_expanded();
+        v.home.hidden_senders_label = g.get_hidden_senders_label().to_string();
+        v.home.notes_total = g.get_notes_total();
+        v.home.notes_more = g.get_notes_more();
+    }
+    {
+        let g = w.global::<Note>();
+        v.note.note_detail = g.get_note_detail().to_string();
+        v.note.note_web_url = g.get_note_web_url().to_string();
+        v.note.note_pending = g.get_note_pending();
+        v.note.note_txid = g.get_note_txid().to_string();
+        v.note.note_reply_address = g.get_note_reply_address().to_string();
+        v.note.note_reply_set = g.get_note_reply_set()
+            .iter()
+            .map(contact_item_from_slint)
+            .collect();
+        v.note.note_unlock_needs_password = g.get_note_unlock_needs_password();
+        v.note.note_unlock_passphrase = g.get_note_unlock_passphrase().as_str().into();
+        v.note.note_unlock_busy = g.get_note_unlock_busy();
+    }
+    {
+        let g = w.global::<Compose>();
+        v.compose.to_chips = g.get_to_chips()
+            .iter()
+            .map(contact_item_from_slint)
+            .collect();
+        v.compose.compose_text = g.get_compose_text().to_string();
+        v.compose.compose_private = g.get_compose_private();
+        v.compose.rate_text = g.get_rate_text().to_string();
+        v.compose.fee_tier = g.get_fee_tier();
+        v.compose.cost_line = g.get_cost_line().to_string();
+        v.compose.cost_size = g.get_cost_size().to_string();
+        v.compose.cost_fee = g.get_cost_fee().to_string();
+        v.compose.cost_gift = g.get_cost_gift().to_string();
+        v.compose.cost_dust = g.get_cost_dust().to_string();
+        v.compose.compose_sending = g.get_compose_sending();
+        v.compose.gift_sats = g.get_gift_sats().to_string();
+        v.compose.gift_expanded = g.get_gift_expanded();
+        v.compose.compose_locktime_mode = g.get_compose_locktime_mode().to_string();
+        v.compose.compose_locktime_height = g.get_compose_locktime_height().to_string();
+        v.compose.compose_locktime_effective = g.get_compose_locktime_effective().to_string();
+        v.compose.compose_locktime_expanded = g.get_compose_locktime_expanded();
+        v.compose.compose_locktime_warn = g.get_compose_locktime_warn().to_string();
+        v.compose.pq_expanded = g.get_pq_expanded();
+        v.compose.pq_passphrase_enabled = g.get_pq_passphrase_enabled();
+        v.compose.pq_passphrase_text = g.get_pq_passphrase_text().as_str().into();
+        v.compose.pq_passphrase_verified = g.get_pq_passphrase_verified();
+        v.compose.pq_passphrase_strength_line = g.get_pq_passphrase_strength_line().to_string();
+        v.compose.pq_passphrase_weak = g.get_pq_passphrase_weak();
+        v.compose.pq_mlkem_enabled = g.get_pq_mlkem_enabled();
+        v.compose.pq_mlkem_available = g.get_pq_mlkem_available();
+        v.compose.pq_mlkem_caption = g.get_pq_mlkem_caption().to_string();
+        v.compose.pq_security_label = g.get_pq_security_label().to_string();
+        v.compose.pq_pw_cost = g.get_pq_pw_cost().to_string();
+        v.compose.pq_pw_cost_caption = g.get_pq_pw_cost_caption().to_string();
+        v.compose.pay_from_label = g.get_pay_from_label().to_string();
+        v.compose.payfrom_source_label = g.get_payfrom_source_label().to_string();
+        v.compose.sheet_kind = g.get_sheet_kind().to_string();
+        v.compose.card_open = g.get_card_open();
+        v.compose.promote_default = g.get_promote_default();
+        v.compose.ov_visibility = g.get_ov_visibility();
+        v.compose.ov_fee = g.get_ov_fee();
+        v.compose.ov_gift = g.get_ov_gift();
+        v.compose.ov_payfrom = g.get_ov_payfrom();
+        v.compose.ov_change = g.get_ov_change();
+        v.compose.ov_passphrase = g.get_ov_passphrase();
+        v.compose.ov_quantum = g.get_ov_quantum();
+        v.compose.has_overrides = g.get_has_overrides();
+        v.compose.pill_visibility = g.get_pill_visibility().to_string();
+        v.compose.pill_fee = g.get_pill_fee().to_string();
+        v.compose.pill_gift = g.get_pill_gift().to_string();
+        v.compose.pill_payfrom = g.get_pill_payfrom().to_string();
+        v.compose.pill_passphrase = g.get_pill_passphrase().to_string();
+        v.compose.pill_passphrase_on = g.get_pill_passphrase_on();
+        v.compose.pill_quantum = g.get_pill_quantum().to_string();
+        v.compose.pill_quantum_muted = g.get_pill_quantum_muted();
+        v.compose.pill_quantum_tappable = g.get_pill_quantum_tappable();
+        v.compose.card_visibility_value = g.get_card_visibility_value().to_string();
+        v.compose.card_passphrase_value = g.get_card_passphrase_value().to_string();
+        v.compose.card_quantum_value = g.get_card_quantum_value().to_string();
+        v.compose.card_quantum_muted = g.get_card_quantum_muted();
+        v.compose.card_fee_value = g.get_card_fee_value().to_string();
+        v.compose.gift_error = g.get_gift_error().to_string();
+        v.compose.gift_valid = g.get_gift_valid();
+    }
+    {
+        let g = w.global::<Change>();
+        v.change.change_error = g.get_change_error().to_string();
+        v.change.change_default_choice = g.get_change_default_choice().to_string();
+        v.change.change_default_reason = g.get_change_default_reason().to_string();
+        v.change.change_notebook_line = g.get_change_notebook_line().to_string();
+        v.change.change_spending_line = g.get_change_spending_line().to_string();
+    }
+    {
+        let g = w.global::<PayFrom>();
+        v.pay_from.coin_strategy = g.get_coin_strategy();
+        v.pay_from.spending_summary = g.get_spending_summary().to_string();
+        v.pay_from.funding_notebook_balance = g.get_funding_notebook_balance().to_string();
+        v.pay_from.nb_expanded = g.get_nb_expanded();
+        v.pay_from.sp_expanded = g.get_sp_expanded();
+        v.pay_from.nb_panel_coins = g.get_nb_panel_coins()
+            .iter()
+            .map(spend_coin_from_slint)
+            .collect();
+        v.pay_from.nb_panel_title = g.get_nb_panel_title().to_string();
+        v.pay_from.sp_panel_coins = g.get_sp_panel_coins()
+            .iter()
+            .map(spend_coin_from_slint)
+            .collect();
+        v.pay_from.sp_panel_title = g.get_sp_panel_title().to_string();
+        v.pay_from.payfrom_required_line = g.get_payfrom_required_line().to_string();
+    }
+    {
+        let g = w.global::<Sweep>();
+        v.sweep.funding_summary = g.get_funding_summary().to_string();
+        v.sweep.sweep_to_label = g.get_sweep_to_label().to_string();
+        v.sweep.sweep_tier = g.get_sweep_tier();
+        v.sweep.sweep_rate_text = g.get_sweep_rate_text().to_string();
+        v.sweep.sweep_cost_line = g.get_sweep_cost_line().to_string();
+        v.sweep.sweep_inputs_title = g.get_sweep_inputs_title().to_string();
+        v.sweep.sweep_inputs_expanded = g.get_sweep_inputs_expanded();
+        v.sweep.sweep_coins = g.get_sweep_coins()
+            .iter()
+            .map(spend_coin_from_slint)
+            .collect();
+        v.sweep.sweep_fund_external = g.get_sweep_fund_external();
+        v.sweep.sweep_locktime_mode = g.get_sweep_locktime_mode().to_string();
+        v.sweep.sweep_locktime_height = g.get_sweep_locktime_height().to_string();
+        v.sweep.sweep_locktime_effective = g.get_sweep_locktime_effective().to_string();
+        v.sweep.sweep_locktime_expanded = g.get_sweep_locktime_expanded();
+        v.sweep.sweep_locktime_warn = g.get_sweep_locktime_warn().to_string();
+        v.sweep.sweep_dest_note = g.get_sweep_dest_note().to_string();
+    }
+    {
+        let g = w.global::<FundingWalletScreen>();
+        v.funding_wallet_screen.funding_descriptor = g.get_funding_descriptor().to_string();
+        v.funding_wallet_screen.funding_feedback = g.get_funding_feedback().to_string();
+        v.funding_wallet_screen.funding_valid = g.get_funding_valid();
+    }
+    {
+        let g = w.global::<ExportPsbt>();
+        v.export_psbt.psbt_frame_label = g.get_psbt_frame_label().to_string();
+        v.export_psbt.psbt_cost_line = g.get_psbt_cost_line().to_string();
+    }
+    {
+        let g = w.global::<Confirm>();
+        v.confirm.confirm_inputs = g.get_confirm_inputs()
+            .iter()
+            .map(psbt_row_from_slint)
+            .collect();
+        v.confirm.confirm_outputs = g.get_confirm_outputs()
+            .iter()
+            .map(psbt_row_from_slint)
+            .collect();
+        v.confirm.confirm_note = g.get_confirm_note().to_string();
+        v.confirm.confirm_fee_line = g.get_confirm_fee_line().to_string();
+        v.confirm.confirm_locktime_line = g.get_confirm_locktime_line().to_string();
+        v.confirm.confirm_txid = g.get_confirm_txid().to_string();
+        v.confirm.confirm_context = g.get_confirm_context().to_string();
+        v.confirm.wallet_tx_busy = g.get_wallet_tx_busy();
+    }
+    {
+        let g = w.global::<Coins>();
+        v.coins.spending_coins_list = g.get_spending_coins_list()
+            .iter()
+            .map(spending_coin_item_from_slint)
+            .collect();
+    }
+    {
+        let g = w.global::<AccountPicker>();
+        v.account_picker.accounts = g.get_accounts()
+            .iter()
+            .map(account_item_from_slint)
+            .collect();
+        v.account_picker.account_page = g.get_account_page();
+        v.account_picker.account_pick_mode = g.get_account_pick_mode().to_string();
+        v.account_picker.nb_create_name = g.get_nb_create_name().to_string();
+    }
+    {
+        let g = w.global::<PublicKeys>();
+        v.public_keys.reveal_public_rows = reveal_rows_from_slint(&g.get_reveal_public_rows(), &[]);
+    }
+    {
+        let g = w.global::<PrivateKeys>();
+        v.private_keys.reveal_has_recovery = g.get_reveal_has_recovery();
+        v.private_keys.reveal_has_xprv = g.get_reveal_has_xprv();
+        v.private_keys.reveal_has_hex = g.get_reveal_has_hex();
+        v.private_keys.reveal_has_wif = g.get_reveal_has_wif();
+        v.private_keys.reveal_private_value = g.get_reveal_private_value().as_str().into();
+        v.private_keys.reveal_words_col1 = g.get_reveal_words_col1().as_str().into();
+        v.private_keys.reveal_words_col2 = g.get_reveal_words_col2().as_str().into();
+        v.private_keys.reveal_word_list = g.get_reveal_word_list()
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        v.private_keys.reveal_show_seedqr = g.get_reveal_show_seedqr();
+        v.private_keys.reveal_nb_rows = g.get_reveal_nb_rows()
+            .iter()
+            .map(nb_pick_row_from_slint)
+            .collect();
+        v.private_keys.reveal_nb_index = g.get_reveal_nb_index();
+    }
+    {
+        let g = w.global::<QuantumKeys>();
+        v.quantum_keys.pq_key_level = g.get_pq_key_level().to_string();
+        v.quantum_keys.pq_key_fingerprint = g.get_pq_key_fingerprint().to_string();
+        v.quantum_keys.pq_desc_512 = g.get_pq_desc_512().to_string();
+        v.quantum_keys.pq_desc_768 = g.get_pq_desc_768().to_string();
+        v.quantum_keys.pq_desc_1024 = g.get_pq_desc_1024().to_string();
+        v.quantum_keys.pq_import_text = g.get_pq_import_text().as_str().into();
+        v.quantum_keys.pq_import_error = g.get_pq_import_error().to_string();
+        v.quantum_keys.pq_gen_extra = g.get_pq_gen_extra().as_str().into();
+    }
+    {
+        let g = w.global::<Activity>();
+        v.activity.activity_summary = g.get_activity_summary().to_string();
+    }
+    {
+        let g = w.global::<Onboarding>();
+        v.onboarding.saved_key_present = g.get_saved_key_present();
+    }
+    {
+        let g = w.global::<Dice>();
+        v.dice.dice_needed = g.get_dice_needed();
+        v.dice.dice_hash2 = g.get_dice_hash2().as_str().into();
+        v.dice.dice_ready = g.get_dice_ready();
+        v.dice.dice_warning = g.get_dice_warning().to_string();
+    }
+    {
+        let g = w.global::<Notebooks>();
+        v.notebooks.archived_notebooks = g.get_archived_notebooks()
+            .iter()
+            .map(notebook_item_from_slint)
+            .collect();
+        v.notebooks.show_archived = g.get_show_archived();
+        v.notebooks.archived_toggle_label = g.get_archived_toggle_label().to_string();
+        v.notebooks.can_create_notebook = g.get_can_create_notebook();
     }
     v
 }
@@ -527,6 +935,131 @@ pub(crate) fn pull_inout(w: &AppWindow, v: &mut Views) {
         v.modals.bump_rate = g.get_bump_rate().to_string();
         v.modals.nb_rename_input = g.get_nb_rename_input().to_string();
     }
+    {
+        let g = w.global::<Settings>();
+        v.settings.settings_compose_only = g.get_settings_compose_only();
+        v.settings.settings_scroll_y = g.get_settings_scroll_y();
+        v.settings.chunk_text = g.get_chunk_text().to_string();
+        v.settings.chunk_custom = g.get_chunk_custom();
+        v.settings.locktime_mode = g.get_locktime_mode().to_string();
+        v.settings.locktime_text = g.get_locktime_text().to_string();
+        v.settings.locktime_effective = g.get_locktime_effective().to_string();
+        v.settings.node_custom_text = g.get_node_custom_text().to_string();
+        v.settings.node_address_dirty = g.get_node_address_dirty();
+        v.settings.node_custom_dirty = g.get_node_custom_dirty();
+        v.settings.explorer_custom_dirty = g.get_explorer_custom_dirty();
+        v.settings.node_core_user = g.get_node_core_user().to_string();
+        v.settings.node_core_pass = g.get_node_core_pass().as_str().into();
+        v.settings.node_core_save_creds = g.get_node_core_save_creds();
+        v.settings.explorer_index = g.get_explorer_index();
+        v.settings.explorer_custom_text = g.get_explorer_custom_text().to_string();
+        v.settings.compose_default_visibility = g.get_compose_default_visibility().to_string();
+        v.settings.compose_default_fee_tier = g.get_compose_default_fee_tier().to_string();
+        v.settings.compose_default_fee_rate = g.get_compose_default_fee_rate().to_string();
+        v.settings.compose_default_gift = g.get_compose_default_gift().to_string();
+        v.settings.compose_default_payfrom = g.get_compose_default_payfrom().to_string();
+        v.settings.compose_default_coins = g.get_compose_default_coins().to_string();
+        v.settings.compose_default_pq_mlkem = g.get_compose_default_pq_mlkem().to_string();
+    }
+    {
+        let g = w.global::<BackupWords>();
+        v.backup_words.advanced_expanded = g.get_advanced_expanded();
+        v.backup_words.entropy_salt = g.get_entropy_salt().as_str().into();
+        v.backup_words.seed_from_dice = g.get_seed_from_dice();
+    }
+    {
+        let g = w.global::<ImportKey>();
+        v.import_key.import_text = g.get_import_text().as_str().into();
+    }
+    {
+        let g = w.global::<Quiz>();
+        v.quiz.quiz_answer = g.get_quiz_answer().as_str().into();
+    }
+    {
+        let g = w.global::<Home>();
+        v.home.notebook_title = g.get_notebook_title().to_string();
+        v.home.filter_expanded = g.get_filter_expanded();
+        v.home.hidden_senders_label = g.get_hidden_senders_label().to_string();
+    }
+    {
+        let g = w.global::<Note>();
+        v.note.note_unlock_passphrase = g.get_note_unlock_passphrase().as_str().into();
+    }
+    {
+        let g = w.global::<Compose>();
+        v.compose.compose_text = g.get_compose_text().to_string();
+        v.compose.compose_private = g.get_compose_private();
+        v.compose.rate_text = g.get_rate_text().to_string();
+        v.compose.fee_tier = g.get_fee_tier();
+        v.compose.gift_sats = g.get_gift_sats().to_string();
+        v.compose.gift_expanded = g.get_gift_expanded();
+        v.compose.compose_locktime_mode = g.get_compose_locktime_mode().to_string();
+        v.compose.compose_locktime_height = g.get_compose_locktime_height().to_string();
+        v.compose.compose_locktime_expanded = g.get_compose_locktime_expanded();
+        v.compose.pq_expanded = g.get_pq_expanded();
+        v.compose.pq_passphrase_enabled = g.get_pq_passphrase_enabled();
+        v.compose.pq_passphrase_text = g.get_pq_passphrase_text().as_str().into();
+        v.compose.pq_mlkem_enabled = g.get_pq_mlkem_enabled();
+        v.compose.pq_pw_cost = g.get_pq_pw_cost().to_string();
+        v.compose.sheet_kind = g.get_sheet_kind().to_string();
+        v.compose.card_open = g.get_card_open();
+        v.compose.promote_default = g.get_promote_default();
+    }
+    {
+        let g = w.global::<PayFrom>();
+        v.pay_from.coin_strategy = g.get_coin_strategy();
+        v.pay_from.nb_expanded = g.get_nb_expanded();
+        v.pay_from.sp_expanded = g.get_sp_expanded();
+    }
+    {
+        let g = w.global::<Sweep>();
+        v.sweep.sweep_tier = g.get_sweep_tier();
+        v.sweep.sweep_rate_text = g.get_sweep_rate_text().to_string();
+        v.sweep.sweep_inputs_expanded = g.get_sweep_inputs_expanded();
+        v.sweep.sweep_fund_external = g.get_sweep_fund_external();
+        v.sweep.sweep_locktime_mode = g.get_sweep_locktime_mode().to_string();
+        v.sweep.sweep_locktime_height = g.get_sweep_locktime_height().to_string();
+        v.sweep.sweep_locktime_expanded = g.get_sweep_locktime_expanded();
+        v.sweep.sweep_dest_note = g.get_sweep_dest_note().to_string();
+    }
+    {
+        let g = w.global::<FundingWalletScreen>();
+        v.funding_wallet_screen.funding_descriptor = g.get_funding_descriptor().to_string();
+    }
+    {
+        let g = w.global::<Confirm>();
+        v.confirm.wallet_tx_busy = g.get_wallet_tx_busy();
+    }
+    {
+        let g = w.global::<AccountPicker>();
+        v.account_picker.account_page = g.get_account_page();
+        v.account_picker.account_pick_mode = g.get_account_pick_mode().to_string();
+        v.account_picker.nb_create_name = g.get_nb_create_name().to_string();
+    }
+    {
+        let g = w.global::<PublicKeys>();
+        v.public_keys.reveal_public_rows = reveal_rows_from_slint(&g.get_reveal_public_rows(), &v.public_keys.reveal_public_rows);
+    }
+    {
+        let g = w.global::<PrivateKeys>();
+        v.private_keys.reveal_show_seedqr = g.get_reveal_show_seedqr();
+        v.private_keys.reveal_nb_index = g.get_reveal_nb_index();
+    }
+    {
+        let g = w.global::<QuantumKeys>();
+        v.quantum_keys.pq_import_text = g.get_pq_import_text().as_str().into();
+        v.quantum_keys.pq_gen_extra = g.get_pq_gen_extra().as_str().into();
+    }
+    {
+        let g = w.global::<Notebooks>();
+        v.notebooks.archived_notebooks = g.get_archived_notebooks()
+            .iter()
+            .map(notebook_item_from_slint)
+            .collect();
+        v.notebooks.show_archived = g.get_show_archived();
+        v.notebooks.archived_toggle_label = g.get_archived_toggle_label().to_string();
+        v.notebooks.can_create_notebook = g.get_can_create_notebook();
+    }
 }
 
 /// Copy the `in-out` fields of `src` into `dst` (same field set as
@@ -591,6 +1124,80 @@ pub(crate) fn copy_inout(src: &Views, dst: &mut Views) {
     dst.modals.rename_pq_input = src.modals.rename_pq_input.clone();
     dst.modals.bump_rate = src.modals.bump_rate.clone();
     dst.modals.nb_rename_input = src.modals.nb_rename_input.clone();
+    dst.settings.settings_compose_only = src.settings.settings_compose_only.clone();
+    dst.settings.settings_scroll_y = src.settings.settings_scroll_y.clone();
+    dst.settings.chunk_text = src.settings.chunk_text.clone();
+    dst.settings.chunk_custom = src.settings.chunk_custom.clone();
+    dst.settings.locktime_mode = src.settings.locktime_mode.clone();
+    dst.settings.locktime_text = src.settings.locktime_text.clone();
+    dst.settings.locktime_effective = src.settings.locktime_effective.clone();
+    dst.settings.node_custom_text = src.settings.node_custom_text.clone();
+    dst.settings.node_address_dirty = src.settings.node_address_dirty.clone();
+    dst.settings.node_custom_dirty = src.settings.node_custom_dirty.clone();
+    dst.settings.explorer_custom_dirty = src.settings.explorer_custom_dirty.clone();
+    dst.settings.node_core_user = src.settings.node_core_user.clone();
+    dst.settings.node_core_pass = src.settings.node_core_pass.clone();
+    dst.settings.node_core_save_creds = src.settings.node_core_save_creds.clone();
+    dst.settings.explorer_index = src.settings.explorer_index.clone();
+    dst.settings.explorer_custom_text = src.settings.explorer_custom_text.clone();
+    dst.settings.compose_default_visibility = src.settings.compose_default_visibility.clone();
+    dst.settings.compose_default_fee_tier = src.settings.compose_default_fee_tier.clone();
+    dst.settings.compose_default_fee_rate = src.settings.compose_default_fee_rate.clone();
+    dst.settings.compose_default_gift = src.settings.compose_default_gift.clone();
+    dst.settings.compose_default_payfrom = src.settings.compose_default_payfrom.clone();
+    dst.settings.compose_default_coins = src.settings.compose_default_coins.clone();
+    dst.settings.compose_default_pq_mlkem = src.settings.compose_default_pq_mlkem.clone();
+    dst.backup_words.advanced_expanded = src.backup_words.advanced_expanded.clone();
+    dst.backup_words.entropy_salt = src.backup_words.entropy_salt.clone();
+    dst.backup_words.seed_from_dice = src.backup_words.seed_from_dice.clone();
+    dst.import_key.import_text = src.import_key.import_text.clone();
+    dst.quiz.quiz_answer = src.quiz.quiz_answer.clone();
+    dst.home.notebook_title = src.home.notebook_title.clone();
+    dst.home.filter_expanded = src.home.filter_expanded.clone();
+    dst.home.hidden_senders_label = src.home.hidden_senders_label.clone();
+    dst.note.note_unlock_passphrase = src.note.note_unlock_passphrase.clone();
+    dst.compose.compose_text = src.compose.compose_text.clone();
+    dst.compose.compose_private = src.compose.compose_private.clone();
+    dst.compose.rate_text = src.compose.rate_text.clone();
+    dst.compose.fee_tier = src.compose.fee_tier.clone();
+    dst.compose.gift_sats = src.compose.gift_sats.clone();
+    dst.compose.gift_expanded = src.compose.gift_expanded.clone();
+    dst.compose.compose_locktime_mode = src.compose.compose_locktime_mode.clone();
+    dst.compose.compose_locktime_height = src.compose.compose_locktime_height.clone();
+    dst.compose.compose_locktime_expanded = src.compose.compose_locktime_expanded.clone();
+    dst.compose.pq_expanded = src.compose.pq_expanded.clone();
+    dst.compose.pq_passphrase_enabled = src.compose.pq_passphrase_enabled.clone();
+    dst.compose.pq_passphrase_text = src.compose.pq_passphrase_text.clone();
+    dst.compose.pq_mlkem_enabled = src.compose.pq_mlkem_enabled.clone();
+    dst.compose.pq_pw_cost = src.compose.pq_pw_cost.clone();
+    dst.compose.sheet_kind = src.compose.sheet_kind.clone();
+    dst.compose.card_open = src.compose.card_open.clone();
+    dst.compose.promote_default = src.compose.promote_default.clone();
+    dst.pay_from.coin_strategy = src.pay_from.coin_strategy.clone();
+    dst.pay_from.nb_expanded = src.pay_from.nb_expanded.clone();
+    dst.pay_from.sp_expanded = src.pay_from.sp_expanded.clone();
+    dst.sweep.sweep_tier = src.sweep.sweep_tier.clone();
+    dst.sweep.sweep_rate_text = src.sweep.sweep_rate_text.clone();
+    dst.sweep.sweep_inputs_expanded = src.sweep.sweep_inputs_expanded.clone();
+    dst.sweep.sweep_fund_external = src.sweep.sweep_fund_external.clone();
+    dst.sweep.sweep_locktime_mode = src.sweep.sweep_locktime_mode.clone();
+    dst.sweep.sweep_locktime_height = src.sweep.sweep_locktime_height.clone();
+    dst.sweep.sweep_locktime_expanded = src.sweep.sweep_locktime_expanded.clone();
+    dst.sweep.sweep_dest_note = src.sweep.sweep_dest_note.clone();
+    dst.funding_wallet_screen.funding_descriptor = src.funding_wallet_screen.funding_descriptor.clone();
+    dst.confirm.wallet_tx_busy = src.confirm.wallet_tx_busy.clone();
+    dst.account_picker.account_page = src.account_picker.account_page.clone();
+    dst.account_picker.account_pick_mode = src.account_picker.account_pick_mode.clone();
+    dst.account_picker.nb_create_name = src.account_picker.nb_create_name.clone();
+    dst.public_keys.reveal_public_rows = src.public_keys.reveal_public_rows.clone();
+    dst.private_keys.reveal_show_seedqr = src.private_keys.reveal_show_seedqr.clone();
+    dst.private_keys.reveal_nb_index = src.private_keys.reveal_nb_index.clone();
+    dst.quantum_keys.pq_import_text = src.quantum_keys.pq_import_text.clone();
+    dst.quantum_keys.pq_gen_extra = src.quantum_keys.pq_gen_extra.clone();
+    dst.notebooks.archived_notebooks = src.notebooks.archived_notebooks.clone();
+    dst.notebooks.show_archived = src.notebooks.show_archived.clone();
+    dst.notebooks.archived_toggle_label = src.notebooks.archived_toggle_label.clone();
+    dst.notebooks.can_create_notebook = src.notebooks.can_create_notebook.clone();
 }
 
 /// `Ui.notes` is backed by one long-lived `VecModel` so a load-more only
@@ -1110,6 +1717,10 @@ pub(crate) fn push(w: &AppWindow, prev: &mut Views, next: &Views) {
             g.set_pq_imported_private_value(next.modals.pq_imported_private_value.as_str().into());
             prev.modals.pq_imported_private_value = next.modals.pq_imported_private_value.clone();
         }
+        if prev.modals.pq_imported_private_qr != next.modals.pq_imported_private_qr {
+            g.set_pq_imported_private_qr(secret_qr_to_image(&next.modals.pq_imported_private_qr));
+            prev.modals.pq_imported_private_qr = next.modals.pq_imported_private_qr.clone();
+        }
         if prev.modals.bump_kind != next.modals.bump_kind {
             g.set_bump_kind(next.modals.bump_kind.as_str().into());
             prev.modals.bump_kind = next.modals.bump_kind.clone();
@@ -1159,6 +1770,880 @@ pub(crate) fn push(w: &AppWindow, prev: &mut Views, next: &Views) {
         if prev.terms.disclaimer_body != next.terms.disclaimer_body {
             g.set_disclaimer_body(next.terms.disclaimer_body.as_str().into());
             prev.terms.disclaimer_body = next.terms.disclaimer_body.clone();
+        }
+    }
+    {
+        let g = w.global::<Settings>();
+        if prev.settings.settings_compose_only != next.settings.settings_compose_only {
+            g.set_settings_compose_only(next.settings.settings_compose_only);
+            prev.settings.settings_compose_only = next.settings.settings_compose_only;
+        }
+        if prev.settings.settings_scroll_y != next.settings.settings_scroll_y {
+            g.set_settings_scroll_y(next.settings.settings_scroll_y);
+            prev.settings.settings_scroll_y = next.settings.settings_scroll_y;
+        }
+        if prev.settings.spending_address != next.settings.spending_address {
+            g.set_spending_address(next.settings.spending_address.as_str().into());
+            prev.settings.spending_address = next.settings.spending_address.clone();
+        }
+        if prev.settings.spending_qr != next.settings.spending_qr {
+            g.set_spending_qr(qr_to_image(&next.settings.spending_qr));
+            prev.settings.spending_qr = next.settings.spending_qr.clone();
+        }
+        if prev.settings.settings_network != next.settings.settings_network {
+            g.set_settings_network(next.settings.settings_network.as_str().into());
+            prev.settings.settings_network = next.settings.settings_network.clone();
+        }
+        if prev.settings.settings_identity != next.settings.settings_identity {
+            g.set_settings_identity(next.settings.settings_identity.as_str().into());
+            prev.settings.settings_identity = next.settings.settings_identity.clone();
+        }
+        if prev.settings.key_protection_degraded != next.settings.key_protection_degraded {
+            g.set_key_protection_degraded(next.settings.key_protection_degraded);
+            prev.settings.key_protection_degraded = next.settings.key_protection_degraded;
+        }
+        if prev.settings.settings_hierarchical != next.settings.settings_hierarchical {
+            g.set_settings_hierarchical(next.settings.settings_hierarchical);
+            prev.settings.settings_hierarchical = next.settings.settings_hierarchical;
+        }
+        if prev.settings.chunk_text != next.settings.chunk_text {
+            g.set_chunk_text(next.settings.chunk_text.as_str().into());
+            prev.settings.chunk_text = next.settings.chunk_text.clone();
+        }
+        if prev.settings.chunk_custom != next.settings.chunk_custom {
+            g.set_chunk_custom(next.settings.chunk_custom);
+            prev.settings.chunk_custom = next.settings.chunk_custom;
+        }
+        if prev.settings.locktime_mode != next.settings.locktime_mode {
+            g.set_locktime_mode(next.settings.locktime_mode.as_str().into());
+            prev.settings.locktime_mode = next.settings.locktime_mode.clone();
+        }
+        if prev.settings.locktime_text != next.settings.locktime_text {
+            g.set_locktime_text(next.settings.locktime_text.as_str().into());
+            prev.settings.locktime_text = next.settings.locktime_text.clone();
+        }
+        if prev.settings.locktime_effective != next.settings.locktime_effective {
+            g.set_locktime_effective(next.settings.locktime_effective.as_str().into());
+            prev.settings.locktime_effective = next.settings.locktime_effective.clone();
+        }
+        if prev.settings.node_custom_text != next.settings.node_custom_text {
+            g.set_node_custom_text(next.settings.node_custom_text.as_str().into());
+            prev.settings.node_custom_text = next.settings.node_custom_text.clone();
+        }
+        if prev.settings.node_address_dirty != next.settings.node_address_dirty {
+            g.set_node_address_dirty(next.settings.node_address_dirty);
+            prev.settings.node_address_dirty = next.settings.node_address_dirty;
+        }
+        if prev.settings.node_custom_dirty != next.settings.node_custom_dirty {
+            g.set_node_custom_dirty(next.settings.node_custom_dirty);
+            prev.settings.node_custom_dirty = next.settings.node_custom_dirty;
+        }
+        if prev.settings.explorer_custom_dirty != next.settings.explorer_custom_dirty {
+            g.set_explorer_custom_dirty(next.settings.explorer_custom_dirty);
+            prev.settings.explorer_custom_dirty = next.settings.explorer_custom_dirty;
+        }
+        if prev.settings.node_core_user != next.settings.node_core_user {
+            g.set_node_core_user(next.settings.node_core_user.as_str().into());
+            prev.settings.node_core_user = next.settings.node_core_user.clone();
+        }
+        if prev.settings.node_core_pass != next.settings.node_core_pass {
+            g.set_node_core_pass(next.settings.node_core_pass.as_str().into());
+            prev.settings.node_core_pass = next.settings.node_core_pass.clone();
+        }
+        if prev.settings.node_core_save_creds != next.settings.node_core_save_creds {
+            g.set_node_core_save_creds(next.settings.node_core_save_creds);
+            prev.settings.node_core_save_creds = next.settings.node_core_save_creds;
+        }
+        if prev.settings.node_health_text != next.settings.node_health_text {
+            g.set_node_health_text(next.settings.node_health_text.as_str().into());
+            prev.settings.node_health_text = next.settings.node_health_text.clone();
+        }
+        if prev.settings.explorer_options != next.settings.explorer_options {
+            g.set_explorer_options(model_of(
+                next.settings.explorer_options
+                    .iter()
+                    .map(|s| SharedString::from(s.as_str())),
+            ));
+            prev.settings.explorer_options = next.settings.explorer_options.clone();
+        }
+        if prev.settings.explorer_index != next.settings.explorer_index {
+            g.set_explorer_index(next.settings.explorer_index);
+            prev.settings.explorer_index = next.settings.explorer_index;
+        }
+        if prev.settings.explorer_custom_text != next.settings.explorer_custom_text {
+            g.set_explorer_custom_text(next.settings.explorer_custom_text.as_str().into());
+            prev.settings.explorer_custom_text = next.settings.explorer_custom_text.clone();
+        }
+        if prev.settings.reveal_can_public != next.settings.reveal_can_public {
+            g.set_reveal_can_public(next.settings.reveal_can_public);
+            prev.settings.reveal_can_public = next.settings.reveal_can_public;
+        }
+        if prev.settings.coins_summary_settings != next.settings.coins_summary_settings {
+            g.set_coins_summary_settings(next.settings.coins_summary_settings.as_str().into());
+            prev.settings.coins_summary_settings = next.settings.coins_summary_settings.clone();
+        }
+        if prev.settings.compose_default_visibility != next.settings.compose_default_visibility {
+            g.set_compose_default_visibility(next.settings.compose_default_visibility.as_str().into());
+            prev.settings.compose_default_visibility = next.settings.compose_default_visibility.clone();
+        }
+        if prev.settings.compose_default_fee_tier != next.settings.compose_default_fee_tier {
+            g.set_compose_default_fee_tier(next.settings.compose_default_fee_tier.as_str().into());
+            prev.settings.compose_default_fee_tier = next.settings.compose_default_fee_tier.clone();
+        }
+        if prev.settings.compose_default_fee_rate != next.settings.compose_default_fee_rate {
+            g.set_compose_default_fee_rate(next.settings.compose_default_fee_rate.as_str().into());
+            prev.settings.compose_default_fee_rate = next.settings.compose_default_fee_rate.clone();
+        }
+        if prev.settings.compose_default_gift != next.settings.compose_default_gift {
+            g.set_compose_default_gift(next.settings.compose_default_gift.as_str().into());
+            prev.settings.compose_default_gift = next.settings.compose_default_gift.clone();
+        }
+        if prev.settings.compose_default_gift_error != next.settings.compose_default_gift_error {
+            g.set_compose_default_gift_error(next.settings.compose_default_gift_error.as_str().into());
+            prev.settings.compose_default_gift_error = next.settings.compose_default_gift_error.clone();
+        }
+        if prev.settings.compose_default_payfrom != next.settings.compose_default_payfrom {
+            g.set_compose_default_payfrom(next.settings.compose_default_payfrom.as_str().into());
+            prev.settings.compose_default_payfrom = next.settings.compose_default_payfrom.clone();
+        }
+        if prev.settings.compose_default_coins != next.settings.compose_default_coins {
+            g.set_compose_default_coins(next.settings.compose_default_coins.as_str().into());
+            prev.settings.compose_default_coins = next.settings.compose_default_coins.clone();
+        }
+        if prev.settings.compose_default_pq_mlkem != next.settings.compose_default_pq_mlkem {
+            g.set_compose_default_pq_mlkem(next.settings.compose_default_pq_mlkem.as_str().into());
+            prev.settings.compose_default_pq_mlkem = next.settings.compose_default_pq_mlkem.clone();
+        }
+    }
+    {
+        let g = w.global::<BackupWords>();
+        if prev.backup_words.advanced_expanded != next.backup_words.advanced_expanded {
+            g.set_advanced_expanded(next.backup_words.advanced_expanded);
+            prev.backup_words.advanced_expanded = next.backup_words.advanced_expanded;
+        }
+        if prev.backup_words.entropy_salt != next.backup_words.entropy_salt {
+            g.set_entropy_salt(next.backup_words.entropy_salt.as_str().into());
+            prev.backup_words.entropy_salt = next.backup_words.entropy_salt.clone();
+        }
+        if prev.backup_words.seed_from_dice != next.backup_words.seed_from_dice {
+            g.set_seed_from_dice(next.backup_words.seed_from_dice);
+            prev.backup_words.seed_from_dice = next.backup_words.seed_from_dice;
+        }
+    }
+    {
+        let g = w.global::<ImportKey>();
+        if prev.import_key.import_text != next.import_key.import_text {
+            g.set_import_text(next.import_key.import_text.as_str().into());
+            prev.import_key.import_text = next.import_key.import_text.clone();
+        }
+        if prev.import_key.import_feedback != next.import_key.import_feedback {
+            g.set_import_feedback(next.import_key.import_feedback.as_str().into());
+            prev.import_key.import_feedback = next.import_key.import_feedback.clone();
+        }
+        if prev.import_key.import_feedback_ok != next.import_key.import_feedback_ok {
+            g.set_import_feedback_ok(next.import_key.import_feedback_ok);
+            prev.import_key.import_feedback_ok = next.import_key.import_feedback_ok;
+        }
+        if prev.import_key.import_suggestions != next.import_key.import_suggestions {
+            g.set_import_suggestions(next.import_key.import_suggestions.as_str().into());
+            prev.import_key.import_suggestions = next.import_key.import_suggestions.clone();
+        }
+    }
+    {
+        let g = w.global::<Quiz>();
+        if prev.quiz.quiz_prompt != next.quiz.quiz_prompt {
+            g.set_quiz_prompt(next.quiz.quiz_prompt.as_str().into());
+            prev.quiz.quiz_prompt = next.quiz.quiz_prompt.clone();
+        }
+        if prev.quiz.quiz_answer != next.quiz.quiz_answer {
+            g.set_quiz_answer(next.quiz.quiz_answer.as_str().into());
+            prev.quiz.quiz_answer = next.quiz.quiz_answer.clone();
+        }
+    }
+    {
+        let g = w.global::<Home>();
+        if prev.home.address_qr != next.home.address_qr {
+            g.set_address_qr(qr_to_image(&next.home.address_qr));
+            prev.home.address_qr = next.home.address_qr.clone();
+        }
+        if prev.home.balance_line != next.home.balance_line {
+            g.set_balance_line(next.home.balance_line.as_str().into());
+            prev.home.balance_line = next.home.balance_line.clone();
+        }
+        if prev.home.notebook_title != next.home.notebook_title {
+            g.set_notebook_title(next.home.notebook_title.as_str().into());
+            prev.home.notebook_title = next.home.notebook_title.clone();
+        }
+        if prev.home.filter_expanded != next.home.filter_expanded {
+            g.set_filter_expanded(next.home.filter_expanded);
+            prev.home.filter_expanded = next.home.filter_expanded;
+        }
+        if prev.home.hidden_senders_label != next.home.hidden_senders_label {
+            g.set_hidden_senders_label(next.home.hidden_senders_label.as_str().into());
+            prev.home.hidden_senders_label = next.home.hidden_senders_label.clone();
+        }
+        if prev.home.notes_total != next.home.notes_total {
+            g.set_notes_total(next.home.notes_total);
+            prev.home.notes_total = next.home.notes_total;
+        }
+        if prev.home.notes_more != next.home.notes_more {
+            g.set_notes_more(next.home.notes_more);
+            prev.home.notes_more = next.home.notes_more;
+        }
+    }
+    {
+        let g = w.global::<Note>();
+        if prev.note.note_detail != next.note.note_detail {
+            g.set_note_detail(next.note.note_detail.as_str().into());
+            prev.note.note_detail = next.note.note_detail.clone();
+        }
+        if prev.note.note_web_url != next.note.note_web_url {
+            g.set_note_web_url(next.note.note_web_url.as_str().into());
+            prev.note.note_web_url = next.note.note_web_url.clone();
+        }
+        if prev.note.note_pending != next.note.note_pending {
+            g.set_note_pending(next.note.note_pending);
+            prev.note.note_pending = next.note.note_pending;
+        }
+        if prev.note.note_txid != next.note.note_txid {
+            g.set_note_txid(next.note.note_txid.as_str().into());
+            prev.note.note_txid = next.note.note_txid.clone();
+        }
+        if prev.note.note_reply_address != next.note.note_reply_address {
+            g.set_note_reply_address(next.note.note_reply_address.as_str().into());
+            prev.note.note_reply_address = next.note.note_reply_address.clone();
+        }
+        if prev.note.note_reply_set != next.note.note_reply_set {
+            g.set_note_reply_set(model_of(next.note.note_reply_set.iter().map(contact_item_to_slint)));
+            prev.note.note_reply_set = next.note.note_reply_set.clone();
+        }
+        if prev.note.note_unlock_needs_password != next.note.note_unlock_needs_password {
+            g.set_note_unlock_needs_password(next.note.note_unlock_needs_password);
+            prev.note.note_unlock_needs_password = next.note.note_unlock_needs_password;
+        }
+        if prev.note.note_unlock_passphrase != next.note.note_unlock_passphrase {
+            g.set_note_unlock_passphrase(next.note.note_unlock_passphrase.as_str().into());
+            prev.note.note_unlock_passphrase = next.note.note_unlock_passphrase.clone();
+        }
+        if prev.note.note_unlock_busy != next.note.note_unlock_busy {
+            g.set_note_unlock_busy(next.note.note_unlock_busy);
+            prev.note.note_unlock_busy = next.note.note_unlock_busy;
+        }
+    }
+    {
+        let g = w.global::<Compose>();
+        if prev.compose.to_chips != next.compose.to_chips {
+            g.set_to_chips(model_of(next.compose.to_chips.iter().map(contact_item_to_slint)));
+            prev.compose.to_chips = next.compose.to_chips.clone();
+        }
+        if prev.compose.compose_text != next.compose.compose_text {
+            g.set_compose_text(next.compose.compose_text.as_str().into());
+            prev.compose.compose_text = next.compose.compose_text.clone();
+        }
+        if prev.compose.compose_private != next.compose.compose_private {
+            g.set_compose_private(next.compose.compose_private);
+            prev.compose.compose_private = next.compose.compose_private;
+        }
+        if prev.compose.rate_text != next.compose.rate_text {
+            g.set_rate_text(next.compose.rate_text.as_str().into());
+            prev.compose.rate_text = next.compose.rate_text.clone();
+        }
+        if prev.compose.fee_tier != next.compose.fee_tier {
+            g.set_fee_tier(next.compose.fee_tier);
+            prev.compose.fee_tier = next.compose.fee_tier;
+        }
+        if prev.compose.cost_line != next.compose.cost_line {
+            g.set_cost_line(next.compose.cost_line.as_str().into());
+            prev.compose.cost_line = next.compose.cost_line.clone();
+        }
+        if prev.compose.cost_size != next.compose.cost_size {
+            g.set_cost_size(next.compose.cost_size.as_str().into());
+            prev.compose.cost_size = next.compose.cost_size.clone();
+        }
+        if prev.compose.cost_fee != next.compose.cost_fee {
+            g.set_cost_fee(next.compose.cost_fee.as_str().into());
+            prev.compose.cost_fee = next.compose.cost_fee.clone();
+        }
+        if prev.compose.cost_gift != next.compose.cost_gift {
+            g.set_cost_gift(next.compose.cost_gift.as_str().into());
+            prev.compose.cost_gift = next.compose.cost_gift.clone();
+        }
+        if prev.compose.cost_dust != next.compose.cost_dust {
+            g.set_cost_dust(next.compose.cost_dust.as_str().into());
+            prev.compose.cost_dust = next.compose.cost_dust.clone();
+        }
+        if prev.compose.compose_sending != next.compose.compose_sending {
+            g.set_compose_sending(next.compose.compose_sending);
+            prev.compose.compose_sending = next.compose.compose_sending;
+        }
+        if prev.compose.gift_sats != next.compose.gift_sats {
+            g.set_gift_sats(next.compose.gift_sats.as_str().into());
+            prev.compose.gift_sats = next.compose.gift_sats.clone();
+        }
+        if prev.compose.gift_expanded != next.compose.gift_expanded {
+            g.set_gift_expanded(next.compose.gift_expanded);
+            prev.compose.gift_expanded = next.compose.gift_expanded;
+        }
+        if prev.compose.compose_locktime_mode != next.compose.compose_locktime_mode {
+            g.set_compose_locktime_mode(next.compose.compose_locktime_mode.as_str().into());
+            prev.compose.compose_locktime_mode = next.compose.compose_locktime_mode.clone();
+        }
+        if prev.compose.compose_locktime_height != next.compose.compose_locktime_height {
+            g.set_compose_locktime_height(next.compose.compose_locktime_height.as_str().into());
+            prev.compose.compose_locktime_height = next.compose.compose_locktime_height.clone();
+        }
+        if prev.compose.compose_locktime_effective != next.compose.compose_locktime_effective {
+            g.set_compose_locktime_effective(next.compose.compose_locktime_effective.as_str().into());
+            prev.compose.compose_locktime_effective = next.compose.compose_locktime_effective.clone();
+        }
+        if prev.compose.compose_locktime_expanded != next.compose.compose_locktime_expanded {
+            g.set_compose_locktime_expanded(next.compose.compose_locktime_expanded);
+            prev.compose.compose_locktime_expanded = next.compose.compose_locktime_expanded;
+        }
+        if prev.compose.compose_locktime_warn != next.compose.compose_locktime_warn {
+            g.set_compose_locktime_warn(next.compose.compose_locktime_warn.as_str().into());
+            prev.compose.compose_locktime_warn = next.compose.compose_locktime_warn.clone();
+        }
+        if prev.compose.pq_expanded != next.compose.pq_expanded {
+            g.set_pq_expanded(next.compose.pq_expanded);
+            prev.compose.pq_expanded = next.compose.pq_expanded;
+        }
+        if prev.compose.pq_passphrase_enabled != next.compose.pq_passphrase_enabled {
+            g.set_pq_passphrase_enabled(next.compose.pq_passphrase_enabled);
+            prev.compose.pq_passphrase_enabled = next.compose.pq_passphrase_enabled;
+        }
+        if prev.compose.pq_passphrase_text != next.compose.pq_passphrase_text {
+            g.set_pq_passphrase_text(next.compose.pq_passphrase_text.as_str().into());
+            prev.compose.pq_passphrase_text = next.compose.pq_passphrase_text.clone();
+        }
+        if prev.compose.pq_passphrase_verified != next.compose.pq_passphrase_verified {
+            g.set_pq_passphrase_verified(next.compose.pq_passphrase_verified);
+            prev.compose.pq_passphrase_verified = next.compose.pq_passphrase_verified;
+        }
+        if prev.compose.pq_passphrase_strength_line != next.compose.pq_passphrase_strength_line {
+            g.set_pq_passphrase_strength_line(next.compose.pq_passphrase_strength_line.as_str().into());
+            prev.compose.pq_passphrase_strength_line = next.compose.pq_passphrase_strength_line.clone();
+        }
+        if prev.compose.pq_passphrase_weak != next.compose.pq_passphrase_weak {
+            g.set_pq_passphrase_weak(next.compose.pq_passphrase_weak);
+            prev.compose.pq_passphrase_weak = next.compose.pq_passphrase_weak;
+        }
+        if prev.compose.pq_mlkem_enabled != next.compose.pq_mlkem_enabled {
+            g.set_pq_mlkem_enabled(next.compose.pq_mlkem_enabled);
+            prev.compose.pq_mlkem_enabled = next.compose.pq_mlkem_enabled;
+        }
+        if prev.compose.pq_mlkem_available != next.compose.pq_mlkem_available {
+            g.set_pq_mlkem_available(next.compose.pq_mlkem_available);
+            prev.compose.pq_mlkem_available = next.compose.pq_mlkem_available;
+        }
+        if prev.compose.pq_mlkem_caption != next.compose.pq_mlkem_caption {
+            g.set_pq_mlkem_caption(next.compose.pq_mlkem_caption.as_str().into());
+            prev.compose.pq_mlkem_caption = next.compose.pq_mlkem_caption.clone();
+        }
+        if prev.compose.pq_security_label != next.compose.pq_security_label {
+            g.set_pq_security_label(next.compose.pq_security_label.as_str().into());
+            prev.compose.pq_security_label = next.compose.pq_security_label.clone();
+        }
+        if prev.compose.pq_pw_cost != next.compose.pq_pw_cost {
+            g.set_pq_pw_cost(next.compose.pq_pw_cost.as_str().into());
+            prev.compose.pq_pw_cost = next.compose.pq_pw_cost.clone();
+        }
+        if prev.compose.pq_pw_cost_caption != next.compose.pq_pw_cost_caption {
+            g.set_pq_pw_cost_caption(next.compose.pq_pw_cost_caption.as_str().into());
+            prev.compose.pq_pw_cost_caption = next.compose.pq_pw_cost_caption.clone();
+        }
+        if prev.compose.pay_from_label != next.compose.pay_from_label {
+            g.set_pay_from_label(next.compose.pay_from_label.as_str().into());
+            prev.compose.pay_from_label = next.compose.pay_from_label.clone();
+        }
+        if prev.compose.payfrom_source_label != next.compose.payfrom_source_label {
+            g.set_payfrom_source_label(next.compose.payfrom_source_label.as_str().into());
+            prev.compose.payfrom_source_label = next.compose.payfrom_source_label.clone();
+        }
+        if prev.compose.sheet_kind != next.compose.sheet_kind {
+            g.set_sheet_kind(next.compose.sheet_kind.as_str().into());
+            prev.compose.sheet_kind = next.compose.sheet_kind.clone();
+        }
+        if prev.compose.card_open != next.compose.card_open {
+            g.set_card_open(next.compose.card_open);
+            prev.compose.card_open = next.compose.card_open;
+        }
+        if prev.compose.promote_default != next.compose.promote_default {
+            g.set_promote_default(next.compose.promote_default);
+            prev.compose.promote_default = next.compose.promote_default;
+        }
+        if prev.compose.ov_visibility != next.compose.ov_visibility {
+            g.set_ov_visibility(next.compose.ov_visibility);
+            prev.compose.ov_visibility = next.compose.ov_visibility;
+        }
+        if prev.compose.ov_fee != next.compose.ov_fee {
+            g.set_ov_fee(next.compose.ov_fee);
+            prev.compose.ov_fee = next.compose.ov_fee;
+        }
+        if prev.compose.ov_gift != next.compose.ov_gift {
+            g.set_ov_gift(next.compose.ov_gift);
+            prev.compose.ov_gift = next.compose.ov_gift;
+        }
+        if prev.compose.ov_payfrom != next.compose.ov_payfrom {
+            g.set_ov_payfrom(next.compose.ov_payfrom);
+            prev.compose.ov_payfrom = next.compose.ov_payfrom;
+        }
+        if prev.compose.ov_change != next.compose.ov_change {
+            g.set_ov_change(next.compose.ov_change);
+            prev.compose.ov_change = next.compose.ov_change;
+        }
+        if prev.compose.ov_passphrase != next.compose.ov_passphrase {
+            g.set_ov_passphrase(next.compose.ov_passphrase);
+            prev.compose.ov_passphrase = next.compose.ov_passphrase;
+        }
+        if prev.compose.ov_quantum != next.compose.ov_quantum {
+            g.set_ov_quantum(next.compose.ov_quantum);
+            prev.compose.ov_quantum = next.compose.ov_quantum;
+        }
+        if prev.compose.has_overrides != next.compose.has_overrides {
+            g.set_has_overrides(next.compose.has_overrides);
+            prev.compose.has_overrides = next.compose.has_overrides;
+        }
+        if prev.compose.pill_visibility != next.compose.pill_visibility {
+            g.set_pill_visibility(next.compose.pill_visibility.as_str().into());
+            prev.compose.pill_visibility = next.compose.pill_visibility.clone();
+        }
+        if prev.compose.pill_fee != next.compose.pill_fee {
+            g.set_pill_fee(next.compose.pill_fee.as_str().into());
+            prev.compose.pill_fee = next.compose.pill_fee.clone();
+        }
+        if prev.compose.pill_gift != next.compose.pill_gift {
+            g.set_pill_gift(next.compose.pill_gift.as_str().into());
+            prev.compose.pill_gift = next.compose.pill_gift.clone();
+        }
+        if prev.compose.pill_payfrom != next.compose.pill_payfrom {
+            g.set_pill_payfrom(next.compose.pill_payfrom.as_str().into());
+            prev.compose.pill_payfrom = next.compose.pill_payfrom.clone();
+        }
+        if prev.compose.pill_passphrase != next.compose.pill_passphrase {
+            g.set_pill_passphrase(next.compose.pill_passphrase.as_str().into());
+            prev.compose.pill_passphrase = next.compose.pill_passphrase.clone();
+        }
+        if prev.compose.pill_passphrase_on != next.compose.pill_passphrase_on {
+            g.set_pill_passphrase_on(next.compose.pill_passphrase_on);
+            prev.compose.pill_passphrase_on = next.compose.pill_passphrase_on;
+        }
+        if prev.compose.pill_quantum != next.compose.pill_quantum {
+            g.set_pill_quantum(next.compose.pill_quantum.as_str().into());
+            prev.compose.pill_quantum = next.compose.pill_quantum.clone();
+        }
+        if prev.compose.pill_quantum_muted != next.compose.pill_quantum_muted {
+            g.set_pill_quantum_muted(next.compose.pill_quantum_muted);
+            prev.compose.pill_quantum_muted = next.compose.pill_quantum_muted;
+        }
+        if prev.compose.pill_quantum_tappable != next.compose.pill_quantum_tappable {
+            g.set_pill_quantum_tappable(next.compose.pill_quantum_tappable);
+            prev.compose.pill_quantum_tappable = next.compose.pill_quantum_tappable;
+        }
+        if prev.compose.card_visibility_value != next.compose.card_visibility_value {
+            g.set_card_visibility_value(next.compose.card_visibility_value.as_str().into());
+            prev.compose.card_visibility_value = next.compose.card_visibility_value.clone();
+        }
+        if prev.compose.card_passphrase_value != next.compose.card_passphrase_value {
+            g.set_card_passphrase_value(next.compose.card_passphrase_value.as_str().into());
+            prev.compose.card_passphrase_value = next.compose.card_passphrase_value.clone();
+        }
+        if prev.compose.card_quantum_value != next.compose.card_quantum_value {
+            g.set_card_quantum_value(next.compose.card_quantum_value.as_str().into());
+            prev.compose.card_quantum_value = next.compose.card_quantum_value.clone();
+        }
+        if prev.compose.card_quantum_muted != next.compose.card_quantum_muted {
+            g.set_card_quantum_muted(next.compose.card_quantum_muted);
+            prev.compose.card_quantum_muted = next.compose.card_quantum_muted;
+        }
+        if prev.compose.card_fee_value != next.compose.card_fee_value {
+            g.set_card_fee_value(next.compose.card_fee_value.as_str().into());
+            prev.compose.card_fee_value = next.compose.card_fee_value.clone();
+        }
+        if prev.compose.gift_error != next.compose.gift_error {
+            g.set_gift_error(next.compose.gift_error.as_str().into());
+            prev.compose.gift_error = next.compose.gift_error.clone();
+        }
+        if prev.compose.gift_valid != next.compose.gift_valid {
+            g.set_gift_valid(next.compose.gift_valid);
+            prev.compose.gift_valid = next.compose.gift_valid;
+        }
+    }
+    {
+        let g = w.global::<Change>();
+        if prev.change.change_error != next.change.change_error {
+            g.set_change_error(next.change.change_error.as_str().into());
+            prev.change.change_error = next.change.change_error.clone();
+        }
+        if prev.change.change_default_choice != next.change.change_default_choice {
+            g.set_change_default_choice(next.change.change_default_choice.as_str().into());
+            prev.change.change_default_choice = next.change.change_default_choice.clone();
+        }
+        if prev.change.change_default_reason != next.change.change_default_reason {
+            g.set_change_default_reason(next.change.change_default_reason.as_str().into());
+            prev.change.change_default_reason = next.change.change_default_reason.clone();
+        }
+        if prev.change.change_notebook_line != next.change.change_notebook_line {
+            g.set_change_notebook_line(next.change.change_notebook_line.as_str().into());
+            prev.change.change_notebook_line = next.change.change_notebook_line.clone();
+        }
+        if prev.change.change_spending_line != next.change.change_spending_line {
+            g.set_change_spending_line(next.change.change_spending_line.as_str().into());
+            prev.change.change_spending_line = next.change.change_spending_line.clone();
+        }
+    }
+    {
+        let g = w.global::<PayFrom>();
+        if prev.pay_from.coin_strategy != next.pay_from.coin_strategy {
+            g.set_coin_strategy(next.pay_from.coin_strategy);
+            prev.pay_from.coin_strategy = next.pay_from.coin_strategy;
+        }
+        if prev.pay_from.spending_summary != next.pay_from.spending_summary {
+            g.set_spending_summary(next.pay_from.spending_summary.as_str().into());
+            prev.pay_from.spending_summary = next.pay_from.spending_summary.clone();
+        }
+        if prev.pay_from.funding_notebook_balance != next.pay_from.funding_notebook_balance {
+            g.set_funding_notebook_balance(next.pay_from.funding_notebook_balance.as_str().into());
+            prev.pay_from.funding_notebook_balance = next.pay_from.funding_notebook_balance.clone();
+        }
+        if prev.pay_from.nb_expanded != next.pay_from.nb_expanded {
+            g.set_nb_expanded(next.pay_from.nb_expanded);
+            prev.pay_from.nb_expanded = next.pay_from.nb_expanded;
+        }
+        if prev.pay_from.sp_expanded != next.pay_from.sp_expanded {
+            g.set_sp_expanded(next.pay_from.sp_expanded);
+            prev.pay_from.sp_expanded = next.pay_from.sp_expanded;
+        }
+        if prev.pay_from.nb_panel_coins != next.pay_from.nb_panel_coins {
+            g.set_nb_panel_coins(model_of(next.pay_from.nb_panel_coins.iter().map(spend_coin_to_slint)));
+            prev.pay_from.nb_panel_coins = next.pay_from.nb_panel_coins.clone();
+        }
+        if prev.pay_from.nb_panel_title != next.pay_from.nb_panel_title {
+            g.set_nb_panel_title(next.pay_from.nb_panel_title.as_str().into());
+            prev.pay_from.nb_panel_title = next.pay_from.nb_panel_title.clone();
+        }
+        if prev.pay_from.sp_panel_coins != next.pay_from.sp_panel_coins {
+            g.set_sp_panel_coins(model_of(next.pay_from.sp_panel_coins.iter().map(spend_coin_to_slint)));
+            prev.pay_from.sp_panel_coins = next.pay_from.sp_panel_coins.clone();
+        }
+        if prev.pay_from.sp_panel_title != next.pay_from.sp_panel_title {
+            g.set_sp_panel_title(next.pay_from.sp_panel_title.as_str().into());
+            prev.pay_from.sp_panel_title = next.pay_from.sp_panel_title.clone();
+        }
+        if prev.pay_from.payfrom_required_line != next.pay_from.payfrom_required_line {
+            g.set_payfrom_required_line(next.pay_from.payfrom_required_line.as_str().into());
+            prev.pay_from.payfrom_required_line = next.pay_from.payfrom_required_line.clone();
+        }
+    }
+    {
+        let g = w.global::<Sweep>();
+        if prev.sweep.funding_summary != next.sweep.funding_summary {
+            g.set_funding_summary(next.sweep.funding_summary.as_str().into());
+            prev.sweep.funding_summary = next.sweep.funding_summary.clone();
+        }
+        if prev.sweep.sweep_to_label != next.sweep.sweep_to_label {
+            g.set_sweep_to_label(next.sweep.sweep_to_label.as_str().into());
+            prev.sweep.sweep_to_label = next.sweep.sweep_to_label.clone();
+        }
+        if prev.sweep.sweep_tier != next.sweep.sweep_tier {
+            g.set_sweep_tier(next.sweep.sweep_tier);
+            prev.sweep.sweep_tier = next.sweep.sweep_tier;
+        }
+        if prev.sweep.sweep_rate_text != next.sweep.sweep_rate_text {
+            g.set_sweep_rate_text(next.sweep.sweep_rate_text.as_str().into());
+            prev.sweep.sweep_rate_text = next.sweep.sweep_rate_text.clone();
+        }
+        if prev.sweep.sweep_cost_line != next.sweep.sweep_cost_line {
+            g.set_sweep_cost_line(next.sweep.sweep_cost_line.as_str().into());
+            prev.sweep.sweep_cost_line = next.sweep.sweep_cost_line.clone();
+        }
+        if prev.sweep.sweep_inputs_title != next.sweep.sweep_inputs_title {
+            g.set_sweep_inputs_title(next.sweep.sweep_inputs_title.as_str().into());
+            prev.sweep.sweep_inputs_title = next.sweep.sweep_inputs_title.clone();
+        }
+        if prev.sweep.sweep_inputs_expanded != next.sweep.sweep_inputs_expanded {
+            g.set_sweep_inputs_expanded(next.sweep.sweep_inputs_expanded);
+            prev.sweep.sweep_inputs_expanded = next.sweep.sweep_inputs_expanded;
+        }
+        if prev.sweep.sweep_coins != next.sweep.sweep_coins {
+            g.set_sweep_coins(model_of(next.sweep.sweep_coins.iter().map(spend_coin_to_slint)));
+            prev.sweep.sweep_coins = next.sweep.sweep_coins.clone();
+        }
+        if prev.sweep.sweep_fund_external != next.sweep.sweep_fund_external {
+            g.set_sweep_fund_external(next.sweep.sweep_fund_external);
+            prev.sweep.sweep_fund_external = next.sweep.sweep_fund_external;
+        }
+        if prev.sweep.sweep_locktime_mode != next.sweep.sweep_locktime_mode {
+            g.set_sweep_locktime_mode(next.sweep.sweep_locktime_mode.as_str().into());
+            prev.sweep.sweep_locktime_mode = next.sweep.sweep_locktime_mode.clone();
+        }
+        if prev.sweep.sweep_locktime_height != next.sweep.sweep_locktime_height {
+            g.set_sweep_locktime_height(next.sweep.sweep_locktime_height.as_str().into());
+            prev.sweep.sweep_locktime_height = next.sweep.sweep_locktime_height.clone();
+        }
+        if prev.sweep.sweep_locktime_effective != next.sweep.sweep_locktime_effective {
+            g.set_sweep_locktime_effective(next.sweep.sweep_locktime_effective.as_str().into());
+            prev.sweep.sweep_locktime_effective = next.sweep.sweep_locktime_effective.clone();
+        }
+        if prev.sweep.sweep_locktime_expanded != next.sweep.sweep_locktime_expanded {
+            g.set_sweep_locktime_expanded(next.sweep.sweep_locktime_expanded);
+            prev.sweep.sweep_locktime_expanded = next.sweep.sweep_locktime_expanded;
+        }
+        if prev.sweep.sweep_locktime_warn != next.sweep.sweep_locktime_warn {
+            g.set_sweep_locktime_warn(next.sweep.sweep_locktime_warn.as_str().into());
+            prev.sweep.sweep_locktime_warn = next.sweep.sweep_locktime_warn.clone();
+        }
+        if prev.sweep.sweep_dest_note != next.sweep.sweep_dest_note {
+            g.set_sweep_dest_note(next.sweep.sweep_dest_note.as_str().into());
+            prev.sweep.sweep_dest_note = next.sweep.sweep_dest_note.clone();
+        }
+    }
+    {
+        let g = w.global::<FundingWalletScreen>();
+        if prev.funding_wallet_screen.funding_descriptor != next.funding_wallet_screen.funding_descriptor {
+            g.set_funding_descriptor(next.funding_wallet_screen.funding_descriptor.as_str().into());
+            prev.funding_wallet_screen.funding_descriptor = next.funding_wallet_screen.funding_descriptor.clone();
+        }
+        if prev.funding_wallet_screen.funding_feedback != next.funding_wallet_screen.funding_feedback {
+            g.set_funding_feedback(next.funding_wallet_screen.funding_feedback.as_str().into());
+            prev.funding_wallet_screen.funding_feedback = next.funding_wallet_screen.funding_feedback.clone();
+        }
+        if prev.funding_wallet_screen.funding_valid != next.funding_wallet_screen.funding_valid {
+            g.set_funding_valid(next.funding_wallet_screen.funding_valid);
+            prev.funding_wallet_screen.funding_valid = next.funding_wallet_screen.funding_valid;
+        }
+    }
+    {
+        let g = w.global::<ExportPsbt>();
+        if prev.export_psbt.psbt_qr != next.export_psbt.psbt_qr {
+            g.set_psbt_qr(qr_to_image(&next.export_psbt.psbt_qr));
+            prev.export_psbt.psbt_qr = next.export_psbt.psbt_qr.clone();
+        }
+        if prev.export_psbt.psbt_frame_label != next.export_psbt.psbt_frame_label {
+            g.set_psbt_frame_label(next.export_psbt.psbt_frame_label.as_str().into());
+            prev.export_psbt.psbt_frame_label = next.export_psbt.psbt_frame_label.clone();
+        }
+        if prev.export_psbt.psbt_cost_line != next.export_psbt.psbt_cost_line {
+            g.set_psbt_cost_line(next.export_psbt.psbt_cost_line.as_str().into());
+            prev.export_psbt.psbt_cost_line = next.export_psbt.psbt_cost_line.clone();
+        }
+    }
+    {
+        let g = w.global::<Confirm>();
+        if prev.confirm.confirm_inputs != next.confirm.confirm_inputs {
+            g.set_confirm_inputs(model_of(next.confirm.confirm_inputs.iter().map(psbt_row_to_slint)));
+            prev.confirm.confirm_inputs = next.confirm.confirm_inputs.clone();
+        }
+        if prev.confirm.confirm_outputs != next.confirm.confirm_outputs {
+            g.set_confirm_outputs(model_of(next.confirm.confirm_outputs.iter().map(psbt_row_to_slint)));
+            prev.confirm.confirm_outputs = next.confirm.confirm_outputs.clone();
+        }
+        if prev.confirm.confirm_note != next.confirm.confirm_note {
+            g.set_confirm_note(next.confirm.confirm_note.as_str().into());
+            prev.confirm.confirm_note = next.confirm.confirm_note.clone();
+        }
+        if prev.confirm.confirm_fee_line != next.confirm.confirm_fee_line {
+            g.set_confirm_fee_line(next.confirm.confirm_fee_line.as_str().into());
+            prev.confirm.confirm_fee_line = next.confirm.confirm_fee_line.clone();
+        }
+        if prev.confirm.confirm_locktime_line != next.confirm.confirm_locktime_line {
+            g.set_confirm_locktime_line(next.confirm.confirm_locktime_line.as_str().into());
+            prev.confirm.confirm_locktime_line = next.confirm.confirm_locktime_line.clone();
+        }
+        if prev.confirm.confirm_txid != next.confirm.confirm_txid {
+            g.set_confirm_txid(next.confirm.confirm_txid.as_str().into());
+            prev.confirm.confirm_txid = next.confirm.confirm_txid.clone();
+        }
+        if prev.confirm.confirm_context != next.confirm.confirm_context {
+            g.set_confirm_context(next.confirm.confirm_context.as_str().into());
+            prev.confirm.confirm_context = next.confirm.confirm_context.clone();
+        }
+        if prev.confirm.wallet_tx_busy != next.confirm.wallet_tx_busy {
+            g.set_wallet_tx_busy(next.confirm.wallet_tx_busy);
+            prev.confirm.wallet_tx_busy = next.confirm.wallet_tx_busy;
+        }
+    }
+    {
+        let g = w.global::<Coins>();
+        if prev.coins.spending_coins_list != next.coins.spending_coins_list {
+            g.set_spending_coins_list(model_of(next.coins.spending_coins_list.iter().map(spending_coin_item_to_slint)));
+            prev.coins.spending_coins_list = next.coins.spending_coins_list.clone();
+        }
+    }
+    {
+        let g = w.global::<AccountPicker>();
+        if prev.account_picker.accounts != next.account_picker.accounts {
+            g.set_accounts(model_of(next.account_picker.accounts.iter().map(account_item_to_slint)));
+            prev.account_picker.accounts = next.account_picker.accounts.clone();
+        }
+        if prev.account_picker.account_page != next.account_picker.account_page {
+            g.set_account_page(next.account_picker.account_page);
+            prev.account_picker.account_page = next.account_picker.account_page;
+        }
+        if prev.account_picker.account_pick_mode != next.account_picker.account_pick_mode {
+            g.set_account_pick_mode(next.account_picker.account_pick_mode.as_str().into());
+            prev.account_picker.account_pick_mode = next.account_picker.account_pick_mode.clone();
+        }
+        if prev.account_picker.nb_create_name != next.account_picker.nb_create_name {
+            g.set_nb_create_name(next.account_picker.nb_create_name.as_str().into());
+            prev.account_picker.nb_create_name = next.account_picker.nb_create_name.clone();
+        }
+    }
+    {
+        let g = w.global::<PublicKeys>();
+        if prev.public_keys.reveal_public_rows != next.public_keys.reveal_public_rows {
+            g.set_reveal_public_rows(model_of(next.public_keys.reveal_public_rows.iter().map(reveal_row_to_slint)));
+            prev.public_keys.reveal_public_rows = next.public_keys.reveal_public_rows.clone();
+        }
+    }
+    {
+        let g = w.global::<PrivateKeys>();
+        if prev.private_keys.reveal_has_recovery != next.private_keys.reveal_has_recovery {
+            g.set_reveal_has_recovery(next.private_keys.reveal_has_recovery);
+            prev.private_keys.reveal_has_recovery = next.private_keys.reveal_has_recovery;
+        }
+        if prev.private_keys.reveal_has_xprv != next.private_keys.reveal_has_xprv {
+            g.set_reveal_has_xprv(next.private_keys.reveal_has_xprv);
+            prev.private_keys.reveal_has_xprv = next.private_keys.reveal_has_xprv;
+        }
+        if prev.private_keys.reveal_has_hex != next.private_keys.reveal_has_hex {
+            g.set_reveal_has_hex(next.private_keys.reveal_has_hex);
+            prev.private_keys.reveal_has_hex = next.private_keys.reveal_has_hex;
+        }
+        if prev.private_keys.reveal_has_wif != next.private_keys.reveal_has_wif {
+            g.set_reveal_has_wif(next.private_keys.reveal_has_wif);
+            prev.private_keys.reveal_has_wif = next.private_keys.reveal_has_wif;
+        }
+        if prev.private_keys.reveal_private_value != next.private_keys.reveal_private_value {
+            g.set_reveal_private_value(next.private_keys.reveal_private_value.as_str().into());
+            prev.private_keys.reveal_private_value = next.private_keys.reveal_private_value.clone();
+        }
+        if prev.private_keys.reveal_private_qr != next.private_keys.reveal_private_qr {
+            g.set_reveal_private_qr(secret_qr_to_image(&next.private_keys.reveal_private_qr));
+            prev.private_keys.reveal_private_qr = next.private_keys.reveal_private_qr.clone();
+        }
+        if prev.private_keys.reveal_words_col1 != next.private_keys.reveal_words_col1 {
+            g.set_reveal_words_col1(next.private_keys.reveal_words_col1.as_str().into());
+            prev.private_keys.reveal_words_col1 = next.private_keys.reveal_words_col1.clone();
+        }
+        if prev.private_keys.reveal_words_col2 != next.private_keys.reveal_words_col2 {
+            g.set_reveal_words_col2(next.private_keys.reveal_words_col2.as_str().into());
+            prev.private_keys.reveal_words_col2 = next.private_keys.reveal_words_col2.clone();
+        }
+        if prev.private_keys.reveal_word_list != next.private_keys.reveal_word_list {
+            g.set_reveal_word_list(model_of(
+                next.private_keys.reveal_word_list
+                    .iter()
+                    .map(|s| SharedString::from(s.as_str())),
+            ));
+            prev.private_keys.reveal_word_list = next.private_keys.reveal_word_list.clone();
+        }
+        if prev.private_keys.reveal_show_seedqr != next.private_keys.reveal_show_seedqr {
+            g.set_reveal_show_seedqr(next.private_keys.reveal_show_seedqr);
+            prev.private_keys.reveal_show_seedqr = next.private_keys.reveal_show_seedqr;
+        }
+        if prev.private_keys.reveal_seedqr_image != next.private_keys.reveal_seedqr_image {
+            g.set_reveal_seedqr_image(secret_qr_to_image(&next.private_keys.reveal_seedqr_image));
+            prev.private_keys.reveal_seedqr_image = next.private_keys.reveal_seedqr_image.clone();
+        }
+        if prev.private_keys.reveal_nb_rows != next.private_keys.reveal_nb_rows {
+            g.set_reveal_nb_rows(model_of(next.private_keys.reveal_nb_rows.iter().map(nb_pick_row_to_slint)));
+            prev.private_keys.reveal_nb_rows = next.private_keys.reveal_nb_rows.clone();
+        }
+        if prev.private_keys.reveal_nb_index != next.private_keys.reveal_nb_index {
+            g.set_reveal_nb_index(next.private_keys.reveal_nb_index);
+            prev.private_keys.reveal_nb_index = next.private_keys.reveal_nb_index;
+        }
+    }
+    {
+        let g = w.global::<QuantumKeys>();
+        if prev.quantum_keys.pq_key_level != next.quantum_keys.pq_key_level {
+            g.set_pq_key_level(next.quantum_keys.pq_key_level.as_str().into());
+            prev.quantum_keys.pq_key_level = next.quantum_keys.pq_key_level.clone();
+        }
+        if prev.quantum_keys.pq_key_fingerprint != next.quantum_keys.pq_key_fingerprint {
+            g.set_pq_key_fingerprint(next.quantum_keys.pq_key_fingerprint.as_str().into());
+            prev.quantum_keys.pq_key_fingerprint = next.quantum_keys.pq_key_fingerprint.clone();
+        }
+        if prev.quantum_keys.pq_desc_512 != next.quantum_keys.pq_desc_512 {
+            g.set_pq_desc_512(next.quantum_keys.pq_desc_512.as_str().into());
+            prev.quantum_keys.pq_desc_512 = next.quantum_keys.pq_desc_512.clone();
+        }
+        if prev.quantum_keys.pq_desc_768 != next.quantum_keys.pq_desc_768 {
+            g.set_pq_desc_768(next.quantum_keys.pq_desc_768.as_str().into());
+            prev.quantum_keys.pq_desc_768 = next.quantum_keys.pq_desc_768.clone();
+        }
+        if prev.quantum_keys.pq_desc_1024 != next.quantum_keys.pq_desc_1024 {
+            g.set_pq_desc_1024(next.quantum_keys.pq_desc_1024.as_str().into());
+            prev.quantum_keys.pq_desc_1024 = next.quantum_keys.pq_desc_1024.clone();
+        }
+        if prev.quantum_keys.pq_import_text != next.quantum_keys.pq_import_text {
+            g.set_pq_import_text(next.quantum_keys.pq_import_text.as_str().into());
+            prev.quantum_keys.pq_import_text = next.quantum_keys.pq_import_text.clone();
+        }
+        if prev.quantum_keys.pq_import_error != next.quantum_keys.pq_import_error {
+            g.set_pq_import_error(next.quantum_keys.pq_import_error.as_str().into());
+            prev.quantum_keys.pq_import_error = next.quantum_keys.pq_import_error.clone();
+        }
+        if prev.quantum_keys.pq_gen_extra != next.quantum_keys.pq_gen_extra {
+            g.set_pq_gen_extra(next.quantum_keys.pq_gen_extra.as_str().into());
+            prev.quantum_keys.pq_gen_extra = next.quantum_keys.pq_gen_extra.clone();
+        }
+        if prev.quantum_keys.pq_imported_public_qr != next.quantum_keys.pq_imported_public_qr {
+            g.set_pq_imported_public_qr(qr_to_image(&next.quantum_keys.pq_imported_public_qr));
+            prev.quantum_keys.pq_imported_public_qr = next.quantum_keys.pq_imported_public_qr.clone();
+        }
+    }
+    {
+        let g = w.global::<Activity>();
+        if prev.activity.activity_summary != next.activity.activity_summary {
+            g.set_activity_summary(next.activity.activity_summary.as_str().into());
+            prev.activity.activity_summary = next.activity.activity_summary.clone();
+        }
+    }
+    {
+        let g = w.global::<Onboarding>();
+        if prev.onboarding.saved_key_present != next.onboarding.saved_key_present {
+            g.set_saved_key_present(next.onboarding.saved_key_present);
+            prev.onboarding.saved_key_present = next.onboarding.saved_key_present;
+        }
+    }
+    {
+        let g = w.global::<Dice>();
+        if prev.dice.dice_needed != next.dice.dice_needed {
+            g.set_dice_needed(next.dice.dice_needed);
+            prev.dice.dice_needed = next.dice.dice_needed;
+        }
+        if prev.dice.dice_hash2 != next.dice.dice_hash2 {
+            g.set_dice_hash2(next.dice.dice_hash2.as_str().into());
+            prev.dice.dice_hash2 = next.dice.dice_hash2.clone();
+        }
+        if prev.dice.dice_ready != next.dice.dice_ready {
+            g.set_dice_ready(next.dice.dice_ready);
+            prev.dice.dice_ready = next.dice.dice_ready;
+        }
+        if prev.dice.dice_warning != next.dice.dice_warning {
+            g.set_dice_warning(next.dice.dice_warning.as_str().into());
+            prev.dice.dice_warning = next.dice.dice_warning.clone();
+        }
+    }
+    {
+        let g = w.global::<Notebooks>();
+        if prev.notebooks.archived_notebooks != next.notebooks.archived_notebooks {
+            g.set_archived_notebooks(model_of(next.notebooks.archived_notebooks.iter().map(notebook_item_to_slint)));
+            prev.notebooks.archived_notebooks = next.notebooks.archived_notebooks.clone();
+        }
+        if prev.notebooks.show_archived != next.notebooks.show_archived {
+            g.set_show_archived(next.notebooks.show_archived);
+            prev.notebooks.show_archived = next.notebooks.show_archived;
+        }
+        if prev.notebooks.archived_toggle_label != next.notebooks.archived_toggle_label {
+            g.set_archived_toggle_label(next.notebooks.archived_toggle_label.as_str().into());
+            prev.notebooks.archived_toggle_label = next.notebooks.archived_toggle_label.clone();
+        }
+        if prev.notebooks.can_create_notebook != next.notebooks.can_create_notebook {
+            g.set_can_create_notebook(next.notebooks.can_create_notebook);
+            prev.notebooks.can_create_notebook = next.notebooks.can_create_notebook;
         }
     }
 }
@@ -1357,6 +2842,74 @@ mod tests {
         ]
     }
 
+    fn fill_qr(k: u32) -> sh::QrMatrix {
+        let w = 21 + k;
+        sh::QrMatrix::new(w, (0..w * w).map(|i| (i * (k + 2) + i / w) % 3 == 0).collect())
+    }
+
+    fn fill_secret_qr(k: u32) -> sh::SecretQrMatrix {
+        let m = fill_qr(k);
+        sh::SecretQrMatrix::new(m.width(), m.modules().to_vec())
+    }
+
+    fn fill_reveal_row() -> Vec<sh::RevealRow> {
+        vec![
+            sh::RevealRow { label: "label-1".into(), value: "value-1".into(), qr: fill_qr(1), expanded: true },
+            sh::RevealRow { label: "label-2".into(), value: "value-2".into(), qr: fill_qr(2), expanded: false },
+        ]
+    }
+
+    fn fill_nb_pick_row() -> Vec<sh::NbPickRow> {
+        vec![
+            sh::NbPickRow { index: 3, name: "name-1".into(), addr: "addr-1".into() },
+            sh::NbPickRow { index: 5, name: "name-2".into(), addr: "addr-2".into() },
+        ]
+    }
+
+    fn fill_account_item() -> Vec<sh::AccountItem> {
+        vec![
+            sh::AccountItem { index: 2, address: "address-1".into(), active: true, pill: "pill-1".into(), balance: "balance-1".into() },
+            sh::AccountItem { index: 6, address: "address-2".into(), active: false, pill: "pill-2".into(), balance: "balance-2".into() },
+        ]
+    }
+
+    fn fill_spending_coin_item() -> Vec<sh::SpendingCoinItem> {
+        vec![
+            sh::SpendingCoinItem { address: "address-1".into(), value: "value-1".into(), status: "status-1".into() },
+            sh::SpendingCoinItem { address: "address-2".into(), value: "value-2".into(), status: "status-2".into() },
+        ]
+    }
+
+    fn fill_psbt_row() -> Vec<sh::PsbtRow> {
+        vec![
+            sh::PsbtRow { title: "title-1".into(), subtitle: "subtitle-1".into(), amount: "amount-1".into(), kind: "kind-1".into(), detail: "detail-1".into() },
+            sh::PsbtRow { title: "title-2".into(), subtitle: "subtitle-2".into(), amount: "amount-2".into(), kind: "kind-2".into(), detail: "detail-2".into() },
+        ]
+    }
+
+    /// A view with every QR matrix reset: pulls cannot recover matrices.
+    fn strip_qr(mut v: Views) -> Views {
+        v.modals.pq_imported_private_qr = Default::default();
+        v.settings.spending_qr = Default::default();
+        v.home.address_qr = Default::default();
+        v.export_psbt.psbt_qr = Default::default();
+        v.private_keys.reveal_private_qr = Default::default();
+        v.private_keys.reveal_seedqr_image = Default::default();
+        v.quantum_keys.pq_imported_public_qr = Default::default();
+        for r in v.public_keys.reveal_public_rows.iter_mut() {
+            r.qr = Default::default();
+        }
+        v
+    }
+
+    /// Image painted for `m` (width 0 when empty).
+    fn painted(g: &slint::Image) -> (u32, Vec<u8>) {
+        match g.to_rgb8() {
+            Some(b) => (b.width(), b.as_bytes().to_vec()),
+            None => (0, Vec::new()),
+        }
+    }
+
     /// A `Views` with a non-default value in every field.
     fn filled() -> Views {
         let mut v = Views::default();
@@ -1459,7 +3012,7 @@ mod tests {
         v.ui.compose_return = next_route(v.ui.compose_return);
         v.ui.new_word_count = v.ui.new_word_count + 102;
         v.ui.dice_count = v.ui.dice_count + 103;
-        v.ui.dice_hash = "dice_hash-v".to_string();
+        v.ui.dice_hash = "dice_hash-v".into();
         v.ui.show_dice_clear_confirm = !v.ui.show_dice_clear_confirm;
         v.ui.return_screen = next_route(v.ui.return_screen);
         v.ui.notebooks = fill_notebook_item();
@@ -1490,7 +3043,257 @@ mod tests {
         v.info.info_body = "info_body-v".to_string();
         v.info.info_show_slint = !v.info.info_show_slint;
         v.terms.disclaimer_body = "disclaimer_body-v".to_string();
+        v.modals.pq_imported_private_qr = fill_secret_qr(3);
+        v.settings.settings_compose_only = !v.settings.settings_compose_only;
+        v.settings.settings_scroll_y = v.settings.settings_scroll_y + 2.5;
+        v.settings.spending_address = "spending_address-v".to_string();
+        v.settings.spending_qr = fill_qr(4);
+        v.settings.settings_network = "settings_network-v".to_string();
+        v.settings.settings_identity = "settings_identity-v".to_string();
+        v.settings.key_protection_degraded = !v.settings.key_protection_degraded;
+        v.settings.settings_hierarchical = !v.settings.settings_hierarchical;
+        v.settings.chunk_text = "chunk_text-v".to_string();
+        v.settings.chunk_custom = !v.settings.chunk_custom;
+        v.settings.locktime_mode = "locktime_mode-v".to_string();
+        v.settings.locktime_text = "locktime_text-v".to_string();
+        v.settings.locktime_effective = "locktime_effective-v".to_string();
+        v.settings.node_custom_text = "node_custom_text-v".to_string();
+        v.settings.node_address_dirty = !v.settings.node_address_dirty;
+        v.settings.node_custom_dirty = !v.settings.node_custom_dirty;
+        v.settings.explorer_custom_dirty = !v.settings.explorer_custom_dirty;
+        v.settings.node_core_user = "node_core_user-v".to_string();
+        v.settings.node_core_pass = "node_core_pass-v".into();
+        v.settings.node_core_save_creds = !v.settings.node_core_save_creds;
+        v.settings.node_health_text = "node_health_text-v".to_string();
+        v.settings.explorer_options = vec!["explorer_options-a".to_string(), "explorer_options-b".to_string()];
+        v.settings.explorer_index = v.settings.explorer_index + 29;
+        v.settings.explorer_custom_text = "explorer_custom_text-v".to_string();
+        v.settings.reveal_can_public = !v.settings.reveal_can_public;
+        v.settings.coins_summary_settings = "coins_summary_settings-v".to_string();
+        v.settings.compose_default_visibility = "compose_default_visibility-v".to_string();
+        v.settings.compose_default_fee_tier = "compose_default_fee_tier-v".to_string();
+        v.settings.compose_default_fee_rate = "compose_default_fee_rate-v".to_string();
+        v.settings.compose_default_gift = "compose_default_gift-v".to_string();
+        v.settings.compose_default_gift_error = "compose_default_gift_error-v".to_string();
+        v.settings.compose_default_payfrom = "compose_default_payfrom-v".to_string();
+        v.settings.compose_default_coins = "compose_default_coins-v".to_string();
+        v.settings.compose_default_pq_mlkem = "compose_default_pq_mlkem-v".to_string();
+        v.backup_words.advanced_expanded = !v.backup_words.advanced_expanded;
+        v.backup_words.entropy_salt = "entropy_salt-v".into();
+        v.backup_words.seed_from_dice = !v.backup_words.seed_from_dice;
+        v.import_key.import_text = "import_text-v".into();
+        v.import_key.import_feedback = "import_feedback-v".to_string();
+        v.import_key.import_feedback_ok = !v.import_key.import_feedback_ok;
+        v.import_key.import_suggestions = "import_suggestions-v".into();
+        v.quiz.quiz_prompt = "quiz_prompt-v".to_string();
+        v.quiz.quiz_answer = "quiz_answer-v".into();
+        v.home.address_qr = fill_qr(1);
+        v.home.balance_line = "balance_line-v".to_string();
+        v.home.notebook_title = "notebook_title-v".to_string();
+        v.home.filter_expanded = !v.home.filter_expanded;
+        v.home.hidden_senders_label = "hidden_senders_label-v".to_string();
+        v.home.notes_total = v.home.notes_total + 12;
+        v.home.notes_more = v.home.notes_more + 13;
+        v.note.note_detail = "note_detail-v".to_string();
+        v.note.note_web_url = "note_web_url-v".to_string();
+        v.note.note_pending = !v.note.note_pending;
+        v.note.note_txid = "note_txid-v".to_string();
+        v.note.note_reply_address = "note_reply_address-v".to_string();
+        v.note.note_reply_set = fill_contact_item();
+        v.note.note_unlock_needs_password = !v.note.note_unlock_needs_password;
+        v.note.note_unlock_passphrase = "note_unlock_passphrase-v".into();
+        v.note.note_unlock_busy = !v.note.note_unlock_busy;
+        v.compose.to_chips = fill_contact_item();
+        v.compose.compose_text = "compose_text-v".to_string();
+        v.compose.compose_private = !v.compose.compose_private;
+        v.compose.rate_text = "rate_text-v".to_string();
+        v.compose.fee_tier = v.compose.fee_tier + 11;
+        v.compose.cost_line = "cost_line-v".to_string();
+        v.compose.cost_size = "cost_size-v".to_string();
+        v.compose.cost_fee = "cost_fee-v".to_string();
+        v.compose.cost_gift = "cost_gift-v".to_string();
+        v.compose.cost_dust = "cost_dust-v".to_string();
+        v.compose.compose_sending = !v.compose.compose_sending;
+        v.compose.gift_sats = "gift_sats-v".to_string();
+        v.compose.gift_expanded = !v.compose.gift_expanded;
+        v.compose.compose_locktime_mode = "compose_locktime_mode-v".to_string();
+        v.compose.compose_locktime_height = "compose_locktime_height-v".to_string();
+        v.compose.compose_locktime_effective = "compose_locktime_effective-v".to_string();
+        v.compose.compose_locktime_expanded = !v.compose.compose_locktime_expanded;
+        v.compose.compose_locktime_warn = "compose_locktime_warn-v".to_string();
+        v.compose.pq_expanded = !v.compose.pq_expanded;
+        v.compose.pq_passphrase_enabled = !v.compose.pq_passphrase_enabled;
+        v.compose.pq_passphrase_text = "pq_passphrase_text-v".into();
+        v.compose.pq_passphrase_verified = !v.compose.pq_passphrase_verified;
+        v.compose.pq_passphrase_strength_line = "pq_passphrase_strength_line-v".to_string();
+        v.compose.pq_passphrase_weak = !v.compose.pq_passphrase_weak;
+        v.compose.pq_mlkem_enabled = !v.compose.pq_mlkem_enabled;
+        v.compose.pq_mlkem_available = !v.compose.pq_mlkem_available;
+        v.compose.pq_mlkem_caption = "pq_mlkem_caption-v".to_string();
+        v.compose.pq_security_label = "pq_security_label-v".to_string();
+        v.compose.pq_pw_cost = "pq_pw_cost-v".to_string();
+        v.compose.pq_pw_cost_caption = "pq_pw_cost_caption-v".to_string();
+        v.compose.pay_from_label = "pay_from_label-v".to_string();
+        v.compose.payfrom_source_label = "payfrom_source_label-v".to_string();
+        v.compose.sheet_kind = "sheet_kind-v".to_string();
+        v.compose.card_open = !v.compose.card_open;
+        v.compose.promote_default = !v.compose.promote_default;
+        v.compose.ov_visibility = !v.compose.ov_visibility;
+        v.compose.ov_fee = !v.compose.ov_fee;
+        v.compose.ov_gift = !v.compose.ov_gift;
+        v.compose.ov_payfrom = !v.compose.ov_payfrom;
+        v.compose.ov_change = !v.compose.ov_change;
+        v.compose.ov_passphrase = !v.compose.ov_passphrase;
+        v.compose.ov_quantum = !v.compose.ov_quantum;
+        v.compose.has_overrides = !v.compose.has_overrides;
+        v.compose.pill_visibility = "pill_visibility-v".to_string();
+        v.compose.pill_fee = "pill_fee-v".to_string();
+        v.compose.pill_gift = "pill_gift-v".to_string();
+        v.compose.pill_payfrom = "pill_payfrom-v".to_string();
+        v.compose.pill_passphrase = "pill_passphrase-v".to_string();
+        v.compose.pill_passphrase_on = !v.compose.pill_passphrase_on;
+        v.compose.pill_quantum = "pill_quantum-v".to_string();
+        v.compose.pill_quantum_muted = !v.compose.pill_quantum_muted;
+        v.compose.pill_quantum_tappable = !v.compose.pill_quantum_tappable;
+        v.compose.card_visibility_value = "card_visibility_value-v".to_string();
+        v.compose.card_passphrase_value = "card_passphrase_value-v".to_string();
+        v.compose.card_quantum_value = "card_quantum_value-v".to_string();
+        v.compose.card_quantum_muted = !v.compose.card_quantum_muted;
+        v.compose.card_fee_value = "card_fee_value-v".to_string();
+        v.compose.gift_error = "gift_error-v".to_string();
+        v.compose.gift_valid = !v.compose.gift_valid;
+        v.change.change_error = "change_error-v".to_string();
+        v.change.change_default_choice = "change_default_choice-v".to_string();
+        v.change.change_default_reason = "change_default_reason-v".to_string();
+        v.change.change_notebook_line = "change_notebook_line-v".to_string();
+        v.change.change_spending_line = "change_spending_line-v".to_string();
+        v.pay_from.coin_strategy = v.pay_from.coin_strategy + 7;
+        v.pay_from.spending_summary = "spending_summary-v".to_string();
+        v.pay_from.funding_notebook_balance = "funding_notebook_balance-v".to_string();
+        v.pay_from.nb_expanded = !v.pay_from.nb_expanded;
+        v.pay_from.sp_expanded = !v.pay_from.sp_expanded;
+        v.pay_from.nb_panel_coins = fill_spend_coin();
+        v.pay_from.nb_panel_title = "nb_panel_title-v".to_string();
+        v.pay_from.sp_panel_coins = fill_spend_coin();
+        v.pay_from.sp_panel_title = "sp_panel_title-v".to_string();
+        v.pay_from.payfrom_required_line = "payfrom_required_line-v".to_string();
+        v.sweep.funding_summary = "funding_summary-v".to_string();
+        v.sweep.sweep_to_label = "sweep_to_label-v".to_string();
+        v.sweep.sweep_tier = v.sweep.sweep_tier + 9;
+        v.sweep.sweep_rate_text = "sweep_rate_text-v".to_string();
+        v.sweep.sweep_cost_line = "sweep_cost_line-v".to_string();
+        v.sweep.sweep_inputs_title = "sweep_inputs_title-v".to_string();
+        v.sweep.sweep_inputs_expanded = !v.sweep.sweep_inputs_expanded;
+        v.sweep.sweep_coins = fill_spend_coin();
+        v.sweep.sweep_fund_external = !v.sweep.sweep_fund_external;
+        v.sweep.sweep_locktime_mode = "sweep_locktime_mode-v".to_string();
+        v.sweep.sweep_locktime_height = "sweep_locktime_height-v".to_string();
+        v.sweep.sweep_locktime_effective = "sweep_locktime_effective-v".to_string();
+        v.sweep.sweep_locktime_expanded = !v.sweep.sweep_locktime_expanded;
+        v.sweep.sweep_locktime_warn = "sweep_locktime_warn-v".to_string();
+        v.sweep.sweep_dest_note = "sweep_dest_note-v".to_string();
+        v.funding_wallet_screen.funding_descriptor = "funding_descriptor-v".to_string();
+        v.funding_wallet_screen.funding_feedback = "funding_feedback-v".to_string();
+        v.funding_wallet_screen.funding_valid = !v.funding_wallet_screen.funding_valid;
+        v.export_psbt.psbt_qr = fill_qr(1);
+        v.export_psbt.psbt_frame_label = "psbt_frame_label-v".to_string();
+        v.export_psbt.psbt_cost_line = "psbt_cost_line-v".to_string();
+        v.confirm.confirm_inputs = fill_psbt_row();
+        v.confirm.confirm_outputs = fill_psbt_row();
+        v.confirm.confirm_note = "confirm_note-v".to_string();
+        v.confirm.confirm_fee_line = "confirm_fee_line-v".to_string();
+        v.confirm.confirm_locktime_line = "confirm_locktime_line-v".to_string();
+        v.confirm.confirm_txid = "confirm_txid-v".to_string();
+        v.confirm.confirm_context = "confirm_context-v".to_string();
+        v.confirm.wallet_tx_busy = !v.confirm.wallet_tx_busy;
+        v.coins.spending_coins_list = fill_spending_coin_item();
+        v.account_picker.accounts = fill_account_item();
+        v.account_picker.account_page = v.account_picker.account_page + 8;
+        v.account_picker.account_pick_mode = "account_pick_mode-v".to_string();
+        v.account_picker.nb_create_name = "nb_create_name-v".to_string();
+        v.public_keys.reveal_public_rows = fill_reveal_row();
+        v.private_keys.reveal_has_recovery = !v.private_keys.reveal_has_recovery;
+        v.private_keys.reveal_has_xprv = !v.private_keys.reveal_has_xprv;
+        v.private_keys.reveal_has_hex = !v.private_keys.reveal_has_hex;
+        v.private_keys.reveal_has_wif = !v.private_keys.reveal_has_wif;
+        v.private_keys.reveal_private_value = "reveal_private_value-v".into();
+        v.private_keys.reveal_private_qr = fill_secret_qr(1);
+        v.private_keys.reveal_words_col1 = "reveal_words_col1-v".into();
+        v.private_keys.reveal_words_col2 = "reveal_words_col2-v".into();
+        v.private_keys.reveal_word_list = vec!["reveal_word_list-a".to_string(), "reveal_word_list-b".to_string()].into();
+        v.private_keys.reveal_show_seedqr = !v.private_keys.reveal_show_seedqr;
+        v.private_keys.reveal_seedqr_image = fill_secret_qr(1);
+        v.private_keys.reveal_nb_rows = fill_nb_pick_row();
+        v.private_keys.reveal_nb_index = v.private_keys.reveal_nb_index + 19;
+        v.quantum_keys.pq_key_level = "pq_key_level-v".to_string();
+        v.quantum_keys.pq_key_fingerprint = "pq_key_fingerprint-v".to_string();
+        v.quantum_keys.pq_desc_512 = "pq_desc_512-v".to_string();
+        v.quantum_keys.pq_desc_768 = "pq_desc_768-v".to_string();
+        v.quantum_keys.pq_desc_1024 = "pq_desc_1024-v".to_string();
+        v.quantum_keys.pq_import_text = "pq_import_text-v".into();
+        v.quantum_keys.pq_import_error = "pq_import_error-v".to_string();
+        v.quantum_keys.pq_gen_extra = "pq_gen_extra-v".into();
+        v.quantum_keys.pq_imported_public_qr = fill_qr(4);
+        v.activity.activity_summary = "activity_summary-v".to_string();
+        v.onboarding.saved_key_present = !v.onboarding.saved_key_present;
+        v.dice.dice_needed = v.dice.dice_needed + 7;
+        v.dice.dice_hash2 = "dice_hash2-v".into();
+        v.dice.dice_ready = !v.dice.dice_ready;
+        v.dice.dice_warning = "dice_warning-v".to_string();
+        v.notebooks.archived_notebooks = fill_notebook_item();
+        v.notebooks.show_archived = !v.notebooks.show_archived;
+        v.notebooks.archived_toggle_label = "archived_toggle_label-v".to_string();
+        v.notebooks.can_create_notebook = !v.notebooks.can_create_notebook;
         v
+    }
+
+    #[test]
+    fn pushed_qr_matrices_paint_the_images() {
+        i_slint_backend_testing::init_no_event_loop();
+        let w = AppWindow::new().expect("AppWindow");
+        let v = filled();
+        push(&w, &mut Views::default(), &v);
+        let paint = |m: &sh::QrMatrix| painted(&matrix_to_image(m));
+        assert_eq!(painted(&w.global::<Settings>().get_spending_qr()), paint(&v.settings.spending_qr));
+        assert_eq!(painted(&w.global::<Home>().get_address_qr()), paint(&v.home.address_qr));
+        assert_eq!(painted(&w.global::<ExportPsbt>().get_psbt_qr()), paint(&v.export_psbt.psbt_qr));
+        assert_eq!(
+            painted(&w.global::<QuantumKeys>().get_pq_imported_public_qr()),
+            paint(&v.quantum_keys.pq_imported_public_qr)
+        );
+        let pk = w.global::<PrivateKeys>();
+        assert_eq!(painted(&pk.get_reveal_private_qr()), paint(v.private_keys.reveal_private_qr.as_matrix()));
+        assert_eq!(painted(&pk.get_reveal_seedqr_image()), paint(v.private_keys.reveal_seedqr_image.as_matrix()));
+        assert_eq!(
+            painted(&w.global::<Modals>().get_pq_imported_private_qr()),
+            paint(v.modals.pq_imported_private_qr.as_matrix())
+        );
+        let rows = w.global::<PublicKeys>().get_reveal_public_rows();
+        assert_eq!(rows.row_count(), v.public_keys.reveal_public_rows.len());
+        for (i, r) in v.public_keys.reveal_public_rows.iter().enumerate() {
+            assert_eq!(painted(&rows.row_data(i).unwrap().qr), paint(&r.qr));
+        }
+        // An empty matrix is the empty image.
+        assert_eq!(painted(&matrix_to_image(&sh::QrMatrix::default())).0, 0);
+    }
+
+    #[test]
+    fn public_rows_keep_their_matrix_across_a_slint_toggle() {
+        i_slint_backend_testing::init_no_event_loop();
+        let w = AppWindow::new().expect("AppWindow");
+        let mut v = Views::default();
+        v.public_keys.reveal_public_rows = fill_reveal_row();
+        push(&w, &mut Views::default(), &v);
+        // Slint toggles a row's own `expanded` flag.
+        let m = w.global::<PublicKeys>().get_reveal_public_rows();
+        let mut row = m.row_data(1).unwrap();
+        row.expanded = true;
+        m.set_row_data(1, row);
+        let mut pulled = v.clone();
+        pull_inout(&w, &mut pulled);
+        assert!(pulled.public_keys.reveal_public_rows[1].expanded);
+        assert_eq!(pulled.public_keys.reveal_public_rows[0].qr, v.public_keys.reveal_public_rows[0].qr);
+        assert_eq!(pulled.public_keys.reveal_public_rows[1].qr, v.public_keys.reveal_public_rows[1].qr);
     }
 
     #[test]
@@ -1508,7 +3311,7 @@ mod tests {
         assert_ne!(v, Views::default());
         let mut prev = Views::default();
         push(&w, &mut prev, &v);
-        assert_eq!(pull_all(&w), v);
+        assert_eq!(pull_all(&w), strip_qr(v.clone()));
         // `push` records everything it wrote, so no field is left stale.
         assert_eq!(prev, v);
         // Pushing the same state again is a no-op; pushing back restores defaults.

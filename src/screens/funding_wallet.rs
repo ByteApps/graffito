@@ -8,9 +8,9 @@ impl State {
 /// derivation only — callers that need fresh chain data call
 /// [`refresh_async`]/[`spending_refresh_async`] first (the funding-refresh
 /// callback does both).
-pub(crate) fn update_funding_screen_ui(&self, w: &AppWindow) {
+pub(crate) fn update_funding_screen_ui(&mut self, _w: &AppWindow) {
     let st = self;
-    w.global::<PayFrom>().set_funding_notebook_balance(st.balance_text_for("notebook").into());
+    st.view.pay_from.funding_notebook_balance = st.balance_text_for("notebook").into();
 }
 
 /// `cb: funding-refresh` — logged whenever a background scan the funding
@@ -35,39 +35,40 @@ pub(crate) fn log_funding_refresh(&self) {
 }
 
 impl State {
-pub(crate) fn on_funding_changed(&mut self, w: &AppWindow, text: SharedString) {
+pub(crate) fn on_funding_changed(&mut self, _w: &AppWindow, text: SharedString) {
         let net = self.network;
         let t = text.trim();
         if t.is_empty() {
-            w.global::<FundingWalletScreen>().set_funding_feedback("".into());
-            w.global::<FundingWalletScreen>().set_funding_valid(false);
+            self.view.funding_wallet_screen.funding_feedback = "".into();
+            self.view.funding_wallet_screen.funding_valid = false;
             return;
         }
         if t.to_lowercase().starts_with("ur:") {
-            w.global::<FundingWalletScreen>().set_funding_feedback("Hardware-wallet export (UR) — press Save & use to import.".into());
-            w.global::<FundingWalletScreen>().set_funding_valid(true);
+            self.view.funding_wallet_screen.funding_feedback = "Hardware-wallet export (UR) — press Save & use to import.".into();
+            self.view.funding_wallet_screen.funding_valid = true;
             return;
         }
         match FundingSource::parse(&extract_descriptor(t), net) {
             Ok(src) => {
                 let a0 = src.derive(0, 0).map(|d| d.address).unwrap_or_default();
-                w.global::<FundingWalletScreen>().set_funding_feedback(format!("{} wallet · first address\n{a0}", src.kind.label()).into());
-                w.global::<FundingWalletScreen>().set_funding_valid(true);
+                self.view.funding_wallet_screen.funding_feedback = format!("{} wallet · first address\n{a0}", src.kind.label()).into();
+                self.view.funding_wallet_screen.funding_valid = true;
             }
             Err(e) => {
-                w.global::<FundingWalletScreen>().set_funding_feedback(format!("{e}").into());
-                w.global::<FundingWalletScreen>().set_funding_valid(false);
+                self.view.funding_wallet_screen.funding_feedback = format!("{e}").into();
+                self.view.funding_wallet_screen.funding_valid = false;
             }
         }
     }
 
 pub(crate) fn on_funding_use(&mut self, w: &AppWindow) {
         // A UR hardware-wallet export imports its account(s) into the list.
-        if self.try_import_ur_account(w, &w.global::<FundingWalletScreen>().get_funding_descriptor()) {
+        let descriptor = self.view.funding_wallet_screen.funding_descriptor.clone();
+        if self.try_import_ur_account(w, &descriptor) {
             return;
         }
         // Otherwise: validate the descriptor, save to the list if new, activate.
-        let input = extract_descriptor(&w.global::<FundingWalletScreen>().get_funding_descriptor());
+        let input = extract_descriptor(&self.view.funding_wallet_screen.funding_descriptor);
         let net = self.network;
         let wallet = match FundingWallet::create(&input, "", net) {
             Ok(fw) => fw,
@@ -99,7 +100,7 @@ pub(crate) fn on_funding_file(&mut self, w: &AppWindow) {
                         self.view.ui.status = format!("imported {added} wallet(self) from file — pick one").into();
                     } else {
                         let d = descs.into_iter().next().unwrap_or_default();
-                        w.global::<FundingWalletScreen>().set_funding_descriptor(d.clone().into());
+                        self.view.funding_wallet_screen.funding_descriptor = d.clone().into();
                         // U4: direct call — on_funding_changed is a method
                         // now, so invoking it via Slint would re-enter this
                         // same &mut self borrow synchronously.

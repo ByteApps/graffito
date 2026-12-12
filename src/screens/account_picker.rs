@@ -9,12 +9,12 @@ pub(crate) fn account_rows(
     network: Network,
     page: u32,
     active: Option<u32>,
-) -> Vec<AccountItem> {
+) -> Vec<graffito_shell::AccountItem> {
     let Ok(material) = parse_key_material(material_str, network) else { return vec![] };
     (page * 5..page * 5 + 5)
         .filter_map(|i| {
             let ident = realize(&material, network, i, 0).ok()?;
-            Some(AccountItem {
+            Some(graffito_shell::AccountItem {
                 index: i as i32,
                 address: ident.address.into(),
                 active: active == Some(i),
@@ -25,9 +25,9 @@ pub(crate) fn account_rows(
         .collect()
 }
 
-pub(crate) fn show_account_picker(w: &AppWindow, v: &mut graffito_shell::Views, material: &str, network: Network, page: u32, active: Option<u32>) {
-    w.global::<AccountPicker>().set_account_page(page as i32);
-    w.global::<AccountPicker>().set_accounts(VecModel::from_slice(&account_rows(material, network, page, active)));
+pub(crate) fn show_account_picker(_w: &AppWindow, v: &mut graffito_shell::Views, material: &str, network: Network, page: u32, active: Option<u32>) {
+    v.account_picker.account_page = page as i32;
+    v.account_picker.accounts = account_rows(material, network, page, active);
     v.ui.screen = Route::AccountPicker;
 }
 
@@ -35,7 +35,7 @@ impl State {
 /// One picker page: 5 NOTEBOOK ADDRESSES — receive-chain indexes `0/i`
 /// of the ACTIVE account (create-notebook / consolidate-destination
 /// rows).
-pub(crate) fn index_rows(&self, page: u32) -> Vec<AccountItem> {
+pub(crate) fn index_rows(&self, page: u32) -> Vec<graffito_shell::AccountItem> {
     let st = self;
     let Some(material_str) = st.material.as_deref() else { return vec![] };
     let Ok(material) = parse_key_material(material_str, st.network) else { return vec![] };
@@ -43,7 +43,7 @@ pub(crate) fn index_rows(&self, page: u32) -> Vec<AccountItem> {
     (page * 5..page * 5 + 5)
         .filter_map(|i| {
             let ident = realize(&material, st.network, st.account, i).ok()?;
-            Some(AccountItem {
+            Some(graffito_shell::AccountItem {
                 index: i as i32,
                 address: ident.address.into(),
                 active: active == Some(i),
@@ -57,8 +57,8 @@ pub(crate) fn index_rows(&self, page: u32) -> Vec<AccountItem> {
 
 impl State {
 pub(crate) fn on_accounts_page(&mut self, w: &AppWindow, delta: i32) {
-        let page = (w.global::<AccountPicker>().get_account_page() + delta).max(0) as u32;
-        let mode = w.global::<AccountPicker>().get_account_pick_mode();
+        let page = (self.view.account_picker.account_page + delta).max(0) as u32;
+        let mode = self.view.account_picker.account_pick_mode.clone();
         if mode == "notebook" || mode == "wconsol" {
             self.show_notebook_picker(w, page, mode.as_str());
             return;
@@ -74,7 +74,7 @@ pub(crate) fn on_accounts_page(&mut self, w: &AppWindow, delta: i32) {
     }
 
 pub(crate) fn on_pick_account(&mut self, w: &AppWindow, idx: i32) {
-        if w.global::<AccountPicker>().get_account_pick_mode() == "wconsol" {
+        if self.view.account_picker.account_pick_mode == "wconsol" {
             if self.wallet_tx_busy || self.pending_broadcast.is_some() {
                 return;
             }
@@ -127,7 +127,7 @@ pub(crate) fn on_pick_account(&mut self, w: &AppWindow, idx: i32) {
             self.build_wconsol_confirm(w, wc);
             return;
         }
-        if w.global::<AccountPicker>().get_account_pick_mode() == "notebook" {
+        if self.view.account_picker.account_pick_mode == "notebook" {
             // Create flow: the inline name field is already filled (or
             // left empty, taking the default "Notebook <index+1>") —
             // tapping an address creates right away.
@@ -135,7 +135,7 @@ pub(crate) fn on_pick_account(&mut self, w: &AppWindow, idx: i32) {
             if self.notebooks.as_ref().and_then(|ix| ix.get(self.account, index)).is_some() {
                 return; // row is disabled in the UI; never re-add
             }
-            let name = w.global::<AccountPicker>().get_nb_create_name().trim().to_string();
+            let name = self.view.account_picker.nb_create_name.trim().to_string();
             println!("cb: create-notebook index={index}");
             let Some(material) = self.material.as_ref().map(|z| String::from(z.as_str())) else {
                 return;
@@ -152,8 +152,8 @@ pub(crate) fn on_pick_account(&mut self, w: &AppWindow, idx: i32) {
                             println!("cb: rename-notebook index={index}");
                         }
                     }
-                    w.global::<AccountPicker>().set_account_pick_mode("switch".into());
-                    w.global::<AccountPicker>().set_nb_create_name("".into());
+                    self.view.account_picker.account_pick_mode = "switch".into();
+                    self.view.account_picker.nb_create_name = "".into();
                     self.view.ui.status = "".into();
                     self.update_notebook_list(w);
                     self.view.ui.screen = Route::Notebooks;

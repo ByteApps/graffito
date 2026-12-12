@@ -10,7 +10,7 @@ pub(crate) fn on_regenerate_words(&mut self, w: &AppWindow) {
             .as_ref()
             .map(|m| m.split(' ').count())
             .unwrap_or(12);
-        let salt = w.global::<BackupWords>().get_entropy_salt().to_string();
+        let salt = self.view.backup_words.entropy_salt.as_str().to_string();
         match generate_mnemonic_with_salt(count, &salt) {
             Ok(m) => {
                 let phrase = m.to_string();
@@ -25,7 +25,7 @@ pub(crate) fn on_regenerate_words(&mut self, w: &AppWindow) {
         }
     }
 
-pub(crate) fn on_backup_continue(&mut self, w: &AppWindow) {
+pub(crate) fn on_backup_continue(&mut self, _w: &AppWindow) {
         let Some(phrase) = self.pending_mnemonic.clone() else { return };
         let count = phrase.split(' ').count();
         let mut idx = [0u8; 3];
@@ -41,17 +41,15 @@ pub(crate) fn on_backup_continue(&mut self, w: &AppWindow) {
         if crate::screens::backup_words::test_hooks_show_words() {
             println!("cb-test: quiz={} {} {}", picks[0] + 1, picks[1] + 1, picks[2] + 1);
         }
-        w.global::<Quiz>().set_quiz_prompt(
-            format!(
+        self.view.quiz.quiz_prompt = format!(
                 "Type words #{}, #{} and #{} (space separated):",
                 picks[0] + 1,
                 picks[1] + 1,
                 picks[2] + 1
             )
-            .into(),
-        );
+            .into();
         self.quiz_indices = picks;
-        w.global::<Quiz>().set_quiz_answer("".into());
+        self.view.quiz.quiz_answer = "".into();
         self.view.ui.screen = Route::Quiz;
     }
 }

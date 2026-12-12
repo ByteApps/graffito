@@ -87,7 +87,9 @@ fn multi_recipient_mlkem_needs_every_recipients_key_and_lists_both_levels() {
     // Only recipient 1 has a key yet: the ALL-OR-NOTHING rule must keep the
     // layer unavailable, never partially on.
     give_contact_a_key(&mut st, &r1, MlKemAlg::MlKem768);
+    st.sync_in(&app);
     let (flags, _, _) = st.refresh_compose_pq(&app);
+    st.sync_out(&app);
     assert_eq!(flags, 0, "ML-KEM must stay OFF until every recipient has a key");
     assert!(!app.global::<Compose>().get_pq_mlkem_available());
     assert!(
@@ -99,7 +101,9 @@ fn multi_recipient_mlkem_needs_every_recipients_key_and_lists_both_levels() {
     // Recipient 2 gets a DIFFERENT level (1024 vs Bob's — er, recipient 1's
     // — 768): mixed levels across recipients are allowed.
     give_contact_a_key(&mut st, &r2, MlKemAlg::MlKem1024);
+    st.sync_in(&app);
     let (_flags, _alg, _multi_algs) = st.refresh_compose_pq(&app);
+    st.sync_out(&app);
     assert!(
         app.global::<Compose>().get_pq_mlkem_available(),
         "every recipient now has a key — the layer must become available"

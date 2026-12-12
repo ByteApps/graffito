@@ -4,11 +4,11 @@
 use crate::*;
 
 impl State {
-pub(crate) fn on_import_changed(&mut self, w: &AppWindow, text: SharedString) {
+pub(crate) fn on_import_changed(&mut self, _w: &AppWindow, text: SharedString) {
         let t = text.trim().to_string();
         if t.is_empty() {
-            w.global::<ImportKey>().set_import_feedback("".into());
-            w.global::<ImportKey>().set_import_suggestions("".into());
+            self.view.import_key.import_feedback = "".into();
+            self.view.import_key.import_suggestions = "".into();
             return;
         }
         // Word autocomplete for the mnemonic path.
@@ -24,7 +24,7 @@ pub(crate) fn on_import_changed(&mut self, w: &AppWindow, text: SharedString) {
         } else {
             String::new()
         };
-        w.global::<ImportKey>().set_import_suggestions(sugg.into());
+        self.view.import_key.import_suggestions = sugg.into();
         let (fb, ok) = match parse_key_material(&t, self.network) {
             Ok(m) if is_hierarchical(&t, self.network) => {
                 (format!("{} OK — you'll choose an account next", m.kind()), true)
@@ -44,8 +44,8 @@ pub(crate) fn on_import_changed(&mut self, w: &AppWindow, text: SharedString) {
             },
             Err(e) => (format!("{e}"), false),
         };
-        w.global::<ImportKey>().set_import_feedback_ok(ok);
-        w.global::<ImportKey>().set_import_feedback(fb.into());
+        self.view.import_key.import_feedback_ok = ok;
+        self.view.import_key.import_feedback = fb.into();
     }
 
 pub(crate) fn on_import_confirm(&mut self, w: &AppWindow, text: SharedString) {
@@ -61,7 +61,7 @@ pub(crate) fn on_import_confirm(&mut self, w: &AppWindow, text: SharedString) {
         match self.activate(text.trim(), true) {
             Ok(()) => {
                 println!("cb: import ok");
-                w.global::<ImportKey>().set_import_text("".into());
+                self.view.import_key.import_text = "".into();
                 if hierarchical {
                     self.ensure_first_onboarded_notebook();
                     self.update_notebook_list(w);
@@ -76,8 +76,8 @@ pub(crate) fn on_import_confirm(&mut self, w: &AppWindow, text: SharedString) {
             }
             Err(e) => {
                 println!("cb: import err={e}");
-                w.global::<ImportKey>().set_import_feedback_ok(false);
-                w.global::<ImportKey>().set_import_feedback(e.to_string().into());
+                self.view.import_key.import_feedback_ok = false;
+                self.view.import_key.import_feedback = e.to_string().into();
             }
         }
     }
@@ -85,14 +85,16 @@ pub(crate) fn on_import_confirm(&mut self, w: &AppWindow, text: SharedString) {
 pub(crate) fn on_paste_import(&mut self, w: &AppWindow) {
         match platform::clipboard_text() {
             Some(text) => {
+                // The view is pushed when this handler returns; the deferred
+                // invoke then runs against the pushed text.
+                self.view.import_key.import_text = text.as_str().into();
                 let _ = w.as_weak().upgrade_in_event_loop(move |w| {
-                    w.global::<ImportKey>().set_import_text(text.clone().into());
                     w.global::<ImportKey>().invoke_import_changed(text.into());
                 });
             }
             None => {
-                w.global::<ImportKey>().set_import_feedback_ok(false);
-                w.global::<ImportKey>().set_import_feedback("clipboard empty".into());
+                self.view.import_key.import_feedback_ok = false;
+                self.view.import_key.import_feedback = "clipboard empty".into();
             }
         }
     }
@@ -102,12 +104,18 @@ pub(crate) fn on_import_file(&mut self, w: &AppWindow) {
             match std::fs::read_to_string(&path) {
                 Ok(text) => {
                     println!("cb: import-file len={}", text.trim().len());
-                    w.global::<ImportKey>().set_import_text(text.trim().into());
-                    w.global::<ImportKey>().invoke_import_changed(text.trim().into());
+                    self.view.import_key.import_text = text.trim().into();
+                    // Deferred like the paste path: `import-changed` is
+                    // itself a State-borrowing handler, so invoking it from
+                    // inside this one would re-borrow State and panic.
+                    let text: String = text.trim().into();
+                    let _ = w.as_weak().upgrade_in_event_loop(move |w| {
+                        w.global::<ImportKey>().invoke_import_changed(text.into());
+                    });
                 }
                 Err(e) => {
-                    w.global::<ImportKey>().set_import_feedback_ok(false);
-                    w.global::<ImportKey>().set_import_feedback(format!("file: {e}").into());
+                    self.view.import_key.import_feedback_ok = false;
+                    self.view.import_key.import_feedback = format!("file: {e}").into();
                 }
             }
         }

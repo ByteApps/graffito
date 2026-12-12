@@ -1,6 +1,7 @@
 //! One enum per Slint global that has callbacks: one variant per callback
-//! (CamelCase of the Slint name; arguments in declaration order). Not wired
-//! to anything yet.
+//! (CamelCase of the Slint name; arguments in declaration order), plus the
+//! top-level [`Action`]. Payloads that can carry key material, a passphrase
+//! or typed seed text are [`Secret`] (zeroized on drop, redacted `Debug`).
 
 use crate::route::Route;
 use crate::secret::Secret;
@@ -150,5 +151,587 @@ mod tests {
         let d = format!("{a:?}");
         assert!(!d.contains("abandon") && !d.contains("zoo"), "{d}");
         assert!(d.contains("backup-words"));
+    }
+}
+
+/// Callbacks of the Slint `Settings` global.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SettingsAction {
+    /// Slint callback `open-pq-keys`.
+    OpenPqKeys,
+    /// "about" | "privacy" | "help" | "faq" | "terms"
+    OpenInfo(String),
+    /// Settings → About & help → opens the GitHub repo
+    OpenSource,
+    /// settings → destination picker
+    SweepOpen,
+    /// Slint callback `open-coins`.
+    OpenCoins,
+    /// Settings toggle
+    SetSpendingEnabled(bool),
+    /// manual refresh (Settings card + Coins segment)
+    SpendingRefresh,
+    /// Settings card "Sweep notebook funds here"
+    SpendingSweepHere,
+    /// Slint callback `set-network`.
+    SetNetwork(String),
+    /// Slint callback `open-account-picker`.
+    OpenAccountPicker,
+    /// Slint callback `set-chunk`.
+    SetChunk(String),
+    /// (mode, custom-height)
+    SetLocktime(String, String),
+    /// Slint callback `set-node-preset`.
+    SetNodePreset(i32),
+    /// Slint callback `set-node-custom`.
+    SetNodeCustom(String),
+    /// Slint callback `set-node-address`.
+    SetNodeAddress(String),
+    /// Slint callback `set-node-electrum-address`.
+    SetNodeElectrumAddress(String),
+    /// Slint callback `set-node-core-creds`.
+    SetNodeCoreCreds(String, Secret),
+    /// Slint callback `set-node-core-save-creds`.
+    SetNodeCoreSaveCreds(bool),
+    /// Slint callback `set-explorer-preset`.
+    SetExplorerPreset(i32),
+    /// Slint callback `set-explorer-custom`.
+    SetExplorerCustom(String),
+    /// Settings entry: derive from cached material, no auth, -> screen 18
+    RevealPublic,
+    /// Settings entry: FRESH biometric, only navigates (-> screen 19) on success
+    RevealPrivate,
+    /// Slint callback `set-compose-default-visibility`.
+    SetComposeDefaultVisibility(String),
+    /// (tier, rate)
+    SetComposeDefaultFee(String, String),
+    /// Slint callback `set-compose-default-gift`.
+    SetComposeDefaultGift(String),
+    /// Slint callback `set-compose-default-payfrom`.
+    SetComposeDefaultPayfrom(String),
+    /// Slint callback `set-compose-default-coins`.
+    SetComposeDefaultCoins(String),
+    /// Slint callback `set-compose-default-pq-mlkem`.
+    SetComposeDefaultPqMlkem(String),
+}
+
+/// Callbacks of the Slint `BackupWords` global.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BackupWordsAction {
+    /// Slint callback `backup-continue`.
+    BackupContinue,
+    /// Slint callback `regenerate-words`.
+    RegenerateWords,
+}
+
+/// Callbacks of the Slint `ImportKey` global.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ImportKeyAction {
+    /// Slint callback `import-changed`.
+    ImportChanged(Secret),
+    /// Slint callback `import-confirm`.
+    ImportConfirm(Secret),
+    /// Slint callback `import-scan`.
+    ImportScan,
+    /// Slint callback `import-file`.
+    ImportFile,
+    /// Slint callback `paste-import`.
+    PasteImport,
+}
+
+/// Callbacks of the Slint `Quiz` global.
+#[derive(Clone, Debug, PartialEq)]
+pub enum QuizAction {
+    /// Slint callback `quiz-submit`.
+    QuizSubmit(Secret),
+}
+
+/// Callbacks of the Slint `Home` global.
+#[derive(Clone, Debug, PartialEq)]
+pub enum HomeAction {
+    /// Slint callback `open-note`.
+    OpenNote(String),
+    /// Slint callback `open-note-web-url`.
+    OpenNoteWebUrl(String),
+    /// Slint callback `compose-open`.
+    ComposeOpen,
+    /// Slint callback `toggle-sender`.
+    ToggleSender(String, bool),
+}
+
+/// Callbacks of the Slint `Note` global.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NoteAction {
+    /// Slint callback `unlock-note`.
+    UnlockNote,
+    /// Slint callback `open-note-web`.
+    OpenNoteWeb,
+    /// Slint callback `reply-to-note`.
+    ReplyToNote,
+    /// Slint callback `reply-all-to-note`.
+    ReplyAllToNote,
+}
+
+/// Callbacks of the Slint `Compose` global.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ComposeAction {
+    /// Slint callback `pq-generate-passphrase`.
+    PqGeneratePassphrase,
+    /// Slint callback `pq-passphrase-copy`.
+    PqPassphraseCopy,
+    /// Slint callback `pq-passphrase-changed`.
+    PqPassphraseChanged(Secret),
+    /// Slint callback `pq-mlkem-toggled`.
+    PqMlkemToggled(bool),
+    /// Slint callback `pq-pw-cost-changed`.
+    PqPwCostChanged(String),
+    /// Slint callback `pq-panel-toggled`.
+    PqPanelToggled(bool),
+    /// compose "+ Add recipient" → picker
+    AddRecipientOpen,
+    /// compose To-chip's × button
+    RemoveChip(String),
+    /// Slint callback `set-fee-tier`.
+    SetFeeTier(i32),
+    /// Slint callback `compose-send`.
+    ComposeSend,
+    /// build the unsigned PSBT → export screen
+    FundBuild,
+    /// compose picker "spending" primary action
+    SpendingComposeSend,
+    /// compose row → screen 20
+    OpenFundingScreen,
+    /// compose → screen 21
+    ChangeOpen,
+    /// Slint callback `compose-send-mixed`.
+    ComposeSendMixed,
+    /// Slint callback `set-compose-locktime`.
+    SetComposeLocktime(String, String),
+    /// Slint callback `sheet-done`.
+    SheetDone,
+    /// Slint callback `card-toggle`.
+    CardToggle,
+    /// opens the sheet for this row's key
+    CardRow(String),
+    /// Slint callback `compose-reset-overrides`.
+    ComposeResetOverrides,
+    /// → Settings, scrolled to Compose defaults
+    ComposeEditDefaults,
+    /// Slint callback `set-compose-visibility`.
+    SetComposeVisibility(bool),
+    /// sheet's custom sat/vB field
+    SetFeeRate(String),
+    /// Slint callback `set-compose-gift`.
+    SetComposeGift(String),
+    /// Slint callback `set-passphrase-enabled`.
+    SetPassphraseEnabled(bool),
+    /// Slint callback `compose-defaults-return`.
+    ComposeDefaultsReturn,
+}
+
+/// Callbacks of the Slint `Change` global.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ChangeAction {
+    /// Slint callback `change-scan`.
+    ChangeScan,
+    /// screen 21 row tap: an explicit choice
+    ChangePick(String),
+}
+
+/// Callbacks of the Slint `PayFrom` global.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PayFromAction {
+    /// Slint callback `toggle-coin`.
+    ToggleCoin(String, String),
+    /// Slint callback `set-coin-strategy`.
+    SetCoinStrategy(i32),
+    /// screen 20 header ↻ — async re-scan
+    FundingRefresh,
+    /// Slint callback `payfrom-expand`.
+    PayfromExpand(String),
+}
+
+/// Callbacks of the Slint `Sweep` global.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SweepAction {
+    /// Slint callback `set-sweep-tier`.
+    SetSweepTier(i32),
+    /// Slint callback `sweep-rate-changed`.
+    SweepRateChanged,
+    /// Slint callback `toggle-sweep-fund-external`.
+    ToggleSweepFundExternal(bool),
+    /// screen 15 primary action
+    SweepSend,
+    /// Slint callback `set-sweep-locktime`.
+    SetSweepLocktime(String, String),
+}
+
+/// Callbacks of the Slint `FundingWalletScreen` global.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FundingWalletScreenAction {
+    /// Slint callback `funding-changed`.
+    FundingChanged(String),
+    /// scan a descriptor/xpub/UR-account QR
+    FundingScan,
+    /// load a descriptor from file
+    FundingFile,
+    /// accept the source, scan its coins, back to compose
+    FundingUse,
+}
+
+/// Callbacks of the Slint `ExportPsbt` global.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ExportPsbtAction {
+    /// export the .psbt file
+    PsbtSave,
+    /// export → import screen
+    PsbtGotoImport,
+}
+
+/// Callbacks of the Slint `Confirm` global.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ConfirmAction {
+    /// universal confirm screen (26) — Broadcast tap
+    ConfirmBroadcast,
+}
+
+/// Callbacks of the Slint `Coins` global.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CoinsAction {
+    /// manual gap-20 deep scan (existing-funds discovery)
+    SpendingScanDeep,
+    /// Slint callback `consolidate-wallet-open`.
+    ConsolidateWalletOpen,
+    /// Slint callback `spending-consolidate-open`.
+    SpendingConsolidateOpen,
+}
+
+/// Callbacks of the Slint `AccountPicker` global.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AccountPickerAction {
+    /// Slint callback `accounts-page`.
+    AccountsPage(i32),
+    /// Slint callback `pick-account`.
+    PickAccount(i32),
+}
+
+/// Callbacks of the Slint `PrivateKeys` global.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PrivateKeysAction {
+    /// pick which single format is shown: recovery | xprv | hex | wif
+    PrivateSelect(String),
+    /// hex/WIF only: re-derive for a different notebook, no re-auth
+    PrivatePickNotebook(i32),
+    /// Slint callback `copy-secret`.
+    CopySecret(Secret),
+}
+
+/// Callbacks of the Slint `QuantumKeys` global.
+#[derive(Clone, Debug, PartialEq)]
+pub enum QuantumKeysAction {
+    /// Slint callback `pq-set-level`.
+    PqSetLevel(String),
+    /// Slint callback `pq-copy-public`.
+    PqCopyPublic,
+    /// Slint callback `pq-save-public`.
+    PqSavePublic,
+    /// Slint callback `pq-import-paste`.
+    PqImportPaste,
+    /// Slint callback `pq-import-file`.
+    PqImportFile,
+    /// Slint callback `pq-import-submit`.
+    PqImportSubmit,
+    /// Slint callback `pq-import-remove`.
+    PqImportRemove,
+    /// Slint callback `pq-generate`.
+    PqGenerate,
+    /// Slint callback `pq-imported-copy-public`.
+    PqImportedCopyPublic,
+}
+
+/// Callbacks of the Slint `Activity` global.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ActivityAction {
+    /// Slint callback `act-bump-open`.
+    ActBumpOpen(String, bool),
+}
+
+/// Callbacks of the Slint `Onboarding` global.
+#[derive(Clone, Debug, PartialEq)]
+pub enum OnboardingAction {
+    /// Slint callback `restore-saved-key`.
+    RestoreSavedKey,
+    /// Slint callback `door-import`.
+    DoorImport,
+    /// Slint callback `door-create`.
+    DoorCreate(i32),
+}
+
+/// Callbacks of the Slint `Dice` global.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DiceAction {
+    /// Slint callback `dice-undo`.
+    DiceUndo,
+    /// Slint callback `dice-continue`.
+    DiceContinue,
+}
+
+/// Callbacks of the Slint `EntropySource` global.
+#[derive(Clone, Debug, PartialEq)]
+pub enum EntropySourceAction {
+    /// Slint callback `pick-entropy-source`.
+    PickEntropySource(String),
+}
+
+/// Callbacks of the Slint `Contacts` global.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ContactsAction {
+    /// Slint callback `sync-contacts-now`.
+    SyncContactsNow,
+    /// Slint callback `pick-contact`.
+    PickContact(String),
+    /// Slint callback `contact-scan`.
+    ContactScan,
+    /// Slint callback `confirm-remove`.
+    ConfirmRemove(String, String),
+}
+
+/// Callbacks of the Slint `FundingWallets` global.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FundingWalletsAction {
+    /// list → add-wallet entry screen
+    AddFundingWallet,
+    /// pick a saved wallet (scans it)
+    UseFundingWallet(String),
+    /// Slint callback `remove-funding-wallet`.
+    RemoveFundingWallet(String),
+    /// Slint callback `refresh-funding-wallet`.
+    RefreshFundingWallet(String),
+    /// (id, current-label)
+    FundRenameStart(String, String),
+}
+
+/// Callbacks of the Slint `ImportSignedPsbt` global.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ImportSignedPsbtAction {
+    /// Slint callback `psbt-import-file`.
+    PsbtImportFile,
+    /// Slint callback `psbt-import-scan`.
+    PsbtImportScan,
+}
+
+/// Callbacks of the Slint `Notebooks` global.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NotebooksAction {
+    /// Slint callback `settings-open`.
+    SettingsOpen,
+    /// Slint callback `open-notebook`.
+    OpenNotebook(i32),
+    /// Slint callback `create-notebook`.
+    CreateNotebook,
+    /// Slint callback `nb-rename-start`.
+    NbRenameStart(i32, String),
+    /// Slint callback `nb-archive`.
+    NbArchive(i32, bool),
+}
+
+/// Every action of every global.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    Ui(UiAction),
+    Modals(ModalsAction),
+    Terms(TermsAction),
+    Settings(SettingsAction),
+    BackupWords(BackupWordsAction),
+    ImportKey(ImportKeyAction),
+    Quiz(QuizAction),
+    Home(HomeAction),
+    Note(NoteAction),
+    Compose(ComposeAction),
+    Change(ChangeAction),
+    PayFrom(PayFromAction),
+    Sweep(SweepAction),
+    FundingWalletScreen(FundingWalletScreenAction),
+    ExportPsbt(ExportPsbtAction),
+    Confirm(ConfirmAction),
+    Coins(CoinsAction),
+    AccountPicker(AccountPickerAction),
+    PrivateKeys(PrivateKeysAction),
+    QuantumKeys(QuantumKeysAction),
+    Activity(ActivityAction),
+    Onboarding(OnboardingAction),
+    Dice(DiceAction),
+    EntropySource(EntropySourceAction),
+    Contacts(ContactsAction),
+    FundingWallets(FundingWalletsAction),
+    ImportSignedPsbt(ImportSignedPsbtAction),
+    Notebooks(NotebooksAction),
+}
+
+impl From<UiAction> for Action {
+    fn from(a: UiAction) -> Self {
+        Action::Ui(a)
+    }
+}
+
+impl From<ModalsAction> for Action {
+    fn from(a: ModalsAction) -> Self {
+        Action::Modals(a)
+    }
+}
+
+impl From<TermsAction> for Action {
+    fn from(a: TermsAction) -> Self {
+        Action::Terms(a)
+    }
+}
+
+impl From<SettingsAction> for Action {
+    fn from(a: SettingsAction) -> Self {
+        Action::Settings(a)
+    }
+}
+
+impl From<BackupWordsAction> for Action {
+    fn from(a: BackupWordsAction) -> Self {
+        Action::BackupWords(a)
+    }
+}
+
+impl From<ImportKeyAction> for Action {
+    fn from(a: ImportKeyAction) -> Self {
+        Action::ImportKey(a)
+    }
+}
+
+impl From<QuizAction> for Action {
+    fn from(a: QuizAction) -> Self {
+        Action::Quiz(a)
+    }
+}
+
+impl From<HomeAction> for Action {
+    fn from(a: HomeAction) -> Self {
+        Action::Home(a)
+    }
+}
+
+impl From<NoteAction> for Action {
+    fn from(a: NoteAction) -> Self {
+        Action::Note(a)
+    }
+}
+
+impl From<ComposeAction> for Action {
+    fn from(a: ComposeAction) -> Self {
+        Action::Compose(a)
+    }
+}
+
+impl From<ChangeAction> for Action {
+    fn from(a: ChangeAction) -> Self {
+        Action::Change(a)
+    }
+}
+
+impl From<PayFromAction> for Action {
+    fn from(a: PayFromAction) -> Self {
+        Action::PayFrom(a)
+    }
+}
+
+impl From<SweepAction> for Action {
+    fn from(a: SweepAction) -> Self {
+        Action::Sweep(a)
+    }
+}
+
+impl From<FundingWalletScreenAction> for Action {
+    fn from(a: FundingWalletScreenAction) -> Self {
+        Action::FundingWalletScreen(a)
+    }
+}
+
+impl From<ExportPsbtAction> for Action {
+    fn from(a: ExportPsbtAction) -> Self {
+        Action::ExportPsbt(a)
+    }
+}
+
+impl From<ConfirmAction> for Action {
+    fn from(a: ConfirmAction) -> Self {
+        Action::Confirm(a)
+    }
+}
+
+impl From<CoinsAction> for Action {
+    fn from(a: CoinsAction) -> Self {
+        Action::Coins(a)
+    }
+}
+
+impl From<AccountPickerAction> for Action {
+    fn from(a: AccountPickerAction) -> Self {
+        Action::AccountPicker(a)
+    }
+}
+
+impl From<PrivateKeysAction> for Action {
+    fn from(a: PrivateKeysAction) -> Self {
+        Action::PrivateKeys(a)
+    }
+}
+
+impl From<QuantumKeysAction> for Action {
+    fn from(a: QuantumKeysAction) -> Self {
+        Action::QuantumKeys(a)
+    }
+}
+
+impl From<ActivityAction> for Action {
+    fn from(a: ActivityAction) -> Self {
+        Action::Activity(a)
+    }
+}
+
+impl From<OnboardingAction> for Action {
+    fn from(a: OnboardingAction) -> Self {
+        Action::Onboarding(a)
+    }
+}
+
+impl From<DiceAction> for Action {
+    fn from(a: DiceAction) -> Self {
+        Action::Dice(a)
+    }
+}
+
+impl From<EntropySourceAction> for Action {
+    fn from(a: EntropySourceAction) -> Self {
+        Action::EntropySource(a)
+    }
+}
+
+impl From<ContactsAction> for Action {
+    fn from(a: ContactsAction) -> Self {
+        Action::Contacts(a)
+    }
+}
+
+impl From<FundingWalletsAction> for Action {
+    fn from(a: FundingWalletsAction) -> Self {
+        Action::FundingWallets(a)
+    }
+}
+
+impl From<ImportSignedPsbtAction> for Action {
+    fn from(a: ImportSignedPsbtAction) -> Self {
+        Action::ImportSignedPsbt(a)
+    }
+}
+
+impl From<NotebooksAction> for Action {
+    fn from(a: NotebooksAction) -> Self {
+        Action::Notebooks(a)
     }
 }

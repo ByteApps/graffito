@@ -1,0 +1,118 @@
+//! View state of the Slint `Settings` global (generated layout, hand-maintained).
+
+use crate::secret::{Secret};
+use crate::qr::{QrMatrix};
+
+/// View state of the Slint `Settings` global.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SettingsView {
+    /// `in-out`.
+    pub settings_compose_only: bool,
+    /// `in-out`.
+    pub settings_scroll_y: f32,
+    /// `in`.
+    pub spending_address: String,
+    /// `in`.
+    pub spending_qr: QrMatrix,
+    /// `in`.
+    pub settings_network: String,
+    /// `in`.
+    pub settings_identity: String,
+    /// `in`.
+    pub key_protection_degraded: bool,
+    /// `in`.
+    pub settings_hierarchical: bool,
+    /// `in-out`.
+    pub chunk_text: String,
+    /// `in-out`.
+    pub chunk_custom: bool,
+    /// `in-out`.
+    pub locktime_mode: String,
+    /// `in-out`.
+    pub locktime_text: String,
+    /// `in-out`.
+    pub locktime_effective: String,
+    /// `in-out`.
+    pub node_custom_text: String,
+    /// `in-out`.
+    pub node_address_dirty: bool,
+    /// `in-out`.
+    pub node_custom_dirty: bool,
+    /// `in-out`.
+    pub explorer_custom_dirty: bool,
+    /// `in-out`.
+    pub node_core_user: String,
+    /// `in-out`.
+    pub node_core_pass: Secret,
+    /// `in-out`.
+    pub node_core_save_creds: bool,
+    /// `in`.
+    pub node_health_text: String,
+    /// `in`.
+    pub explorer_options: Vec<String>,
+    /// `in-out`.
+    pub explorer_index: i32,
+    /// `in-out`.
+    pub explorer_custom_text: String,
+    /// `in`.
+    pub reveal_can_public: bool,
+    /// `in`.
+    pub coins_summary_settings: String,
+    /// `in-out`.
+    pub compose_default_visibility: String,
+    /// `in-out`.
+    pub compose_default_fee_tier: String,
+    /// `in-out`.
+    pub compose_default_fee_rate: String,
+    /// `in-out`.
+    pub compose_default_gift: String,
+    /// `in`.
+    pub compose_default_gift_error: String,
+    /// `in-out`.
+    pub compose_default_payfrom: String,
+    /// `in-out`.
+    pub compose_default_coins: String,
+    /// `in-out`.
+    pub compose_default_pq_mlkem: String,
+}
+
+impl Default for SettingsView {
+    fn default() -> Self {
+        Self {
+            settings_compose_only: false,
+            settings_scroll_y: 0.0,
+            spending_address: Default::default(),
+            spending_qr: Default::default(),
+            settings_network: Default::default(),
+            settings_identity: Default::default(),
+            key_protection_degraded: Default::default(),
+            settings_hierarchical: Default::default(),
+            chunk_text: Default::default(),
+            chunk_custom: Default::default(),
+            locktime_mode: "tip".into(),
+            locktime_text: Default::default(),
+            locktime_effective: Default::default(),
+            node_custom_text: Default::default(),
+            node_address_dirty: false,
+            node_custom_dirty: false,
+            explorer_custom_dirty: false,
+            node_core_user: Default::default(),
+            node_core_pass: Default::default(),
+            node_core_save_creds: Default::default(),
+            node_health_text: Default::default(),
+            explorer_options: Default::default(),
+            explorer_index: Default::default(),
+            explorer_custom_text: Default::default(),
+            reveal_can_public: Default::default(),
+            coins_summary_settings: Default::default(),
+            compose_default_visibility: "private".into(),
+            compose_default_fee_tier: "normal".into(),
+            compose_default_fee_rate: Default::default(),
+            compose_default_gift: "330".into(),
+            compose_default_gift_error: Default::default(),
+            compose_default_payfrom: "notebook".into(),
+            compose_default_coins: "fewest".into(),
+            compose_default_pq_mlkem: "on".into(),
+        }
+    }
+}

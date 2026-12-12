@@ -1,5 +1,5 @@
 //! Plain-Rust mirrors of the Slint model-element structs in `ui/types.slint`
-//! that the `Ui` and `Modals` globals use. Field names are the snake_case of
+//! that the globals use. Field names are the snake_case of
 //! the Slint names.
 
 /// Mirror of Slint `NoteItem`.
@@ -95,4 +95,49 @@ pub struct ActivityItem {
     pub funded: String,
     pub busy: bool,
     pub bumpable: bool,
+}
+
+/// Mirror of Slint `RevealRow`. `qr` is the row's public QR code.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RevealRow {
+    pub label: String,
+    pub value: String,
+    pub qr: crate::qr::QrMatrix,
+    pub expanded: bool,
+}
+
+/// Mirror of Slint `NbPickRow`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NbPickRow {
+    pub index: i32,
+    pub name: String,
+    pub addr: String,
+}
+
+/// Mirror of Slint `AccountItem`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AccountItem {
+    pub index: i32,
+    pub address: String,
+    pub active: bool,
+    pub pill: String,
+    pub balance: String,
+}
+
+/// Mirror of Slint `SpendingCoinItem`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SpendingCoinItem {
+    pub address: String,
+    pub value: String,
+    pub status: String,
+}
+
+/// Mirror of Slint `PsbtRow`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PsbtRow {
+    pub title: String,
+    pub subtitle: String,
+    pub amount: String,
+    pub kind: String,
+    pub detail: String,
 }

@@ -134,21 +134,21 @@ pub(crate) fn open_notebook_consolidate(&mut self, w: &AppWindow) {
     println!("cb: consolidate-open coins={spendable}");
     st.view.ui.sweep_kind = "consolidate".into();
     st.view.ui.sweep_dest = addr.clone().into();
-    w.global::<Sweep>().set_sweep_dest_note("".into());
+    st.view.sweep.sweep_dest_note = "".into();
     let nb_name = st
         .ident
         .as_ref()
         .map(|i| st.notebook_display_name(i.index))
         .unwrap_or_else(|| "this notebook".into());
-    w.global::<Sweep>().set_sweep_to_label(format!("Consolidate within {nb_name} · {}", addr_short(&addr)).into());
-    w.global::<Sweep>().set_sweep_tier(1);
+    st.view.sweep.sweep_to_label = format!("Consolidate within {nb_name} · {}", addr_short(&addr)).into();
+    st.view.sweep.sweep_tier = 1;
     let rate = st.fees.as_ref().map(|f| f.hour).unwrap_or(1.0).max(1.0);
-    w.global::<Sweep>().set_sweep_rate_text(format!("{rate}").into());
-    w.global::<Sweep>().set_sweep_fund_external(false);
-    w.global::<Sweep>().set_sweep_inputs_expanded(false);
+    st.view.sweep.sweep_rate_text = format!("{rate}").into();
+    st.view.sweep.sweep_fund_external = false;
+    st.view.sweep.sweep_inputs_expanded = false;
     // A fresh consolidate session — same reset rule as `set_sweep_dest`.
     st.reset_tx_lock_time_override();
-    w.global::<Sweep>().set_sweep_locktime_expanded(false);
+    st.view.sweep.sweep_locktime_expanded = false;
     st.refresh_sweep_locktime_panel(w);
     st.view.ui.status = "".into();
     st.update_sweep_screen(w);
@@ -167,7 +167,7 @@ pub(crate) fn open_notebook_consolidate(&mut self, w: &AppWindow) {
 /// count below (they don't belong to any one notebook). The wallet Sweep
 /// consumes them (unit 6) — this list is display-only for that; compose /
 /// pay-from and watch-only still don't consume them (later units).
-pub(crate) fn update_wallet_coins(&mut self, w: &AppWindow) {
+pub(crate) fn update_wallet_coins(&mut self, _w: &AppWindow) {
     let st = self;
     let mut coins: Vec<graffito_shell::CoinItem> = Vec::new();
     let mut spendable: u64 = 0;
@@ -219,9 +219,7 @@ pub(crate) fn update_wallet_coins(&mut self, w: &AppWindow) {
         None
     };
     st.view.ui.coins_summary = app_core::mixed::coins_summary_line(n, spendable, notebooks, None).into();
-    w.global::<Settings>().set_coins_summary_settings(
-        app_core::mixed::coins_summary_line(n, spendable, notebooks, spending_state).into(),
-    );
+    st.view.settings.coins_summary_settings = app_core::mixed::coins_summary_line(n, spendable, notebooks, spending_state).into();
 }
 
 /// Stage A for a single-notebook consolidate (screen 16, `sweep-kind ==
@@ -330,7 +328,7 @@ pub(crate) fn build_wconsol_confirm(&mut self, w: &AppWindow, wc: WConsol) {
     // as the old `on_wallet_consolidate` modal handler did unconditionally
     // at its top, so a later "Change account…" open isn't left in
     // "wconsol" mode.
-    w.global::<AccountPicker>().set_account_pick_mode("switch".into());
+    s.view.account_picker.account_pick_mode = "switch".into();
     if s.ident.as_ref().map(|i| i.is_watch()).unwrap_or(false) {
         // Watch: ONE external-sign PSBT over every source notebook's
         // coins — each input's key origin carries its own receive index,
@@ -685,7 +683,7 @@ pub(crate) fn on_consolidate_wallet_open(&mut self, w: &AppWindow) {
             fee: 0,
             vsize: 0,
         });
-        w.global::<AccountPicker>().set_nb_create_name("".into());
+        self.view.account_picker.nb_create_name = "".into();
         self.show_notebook_picker(w, 0, "wconsol");
     }
 }

@@ -51,7 +51,7 @@ pub(crate) fn on_set_coin_strategy(&mut self, w: &AppWindow, strategy: i32) {
         // Re-applies the suggestion (clears any manual override).
         self.consolidate_coins = strategy == 1;
         self.coins_overridden = false;
-        w.global::<PayFrom>().set_coin_strategy(strategy);
+        self.view.pay_from.coin_strategy = strategy;
         println!("cb: coin-strategy {}", if strategy == 1 { "consolidate" } else { "fewest" });
         self.refresh_compose(w);
     }
@@ -61,12 +61,12 @@ pub(crate) fn on_payfrom_expand(&mut self, w: &AppWindow, source: SharedString) 
         match key.as_str() {
             "notebook" => {
                 self.nb_expanded = !self.nb_expanded;
-                w.global::<PayFrom>().set_nb_expanded(self.nb_expanded);
+                self.view.pay_from.nb_expanded = self.nb_expanded;
                 println!("cb: payfrom expand wallet=notebook expanded={}", self.nb_expanded);
             }
             "spending" => {
                 self.sp_expanded = !self.sp_expanded;
-                w.global::<PayFrom>().set_sp_expanded(self.sp_expanded);
+                self.view.pay_from.sp_expanded = self.sp_expanded;
                 println!("cb: payfrom expand wallet=spending expanded={}", self.sp_expanded);
                 if self.sp_expanded && !self.spending_scanned {
                     self.spending_refresh_async(w);

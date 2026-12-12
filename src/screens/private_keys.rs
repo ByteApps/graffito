@@ -16,26 +16,25 @@ impl State {
 /// — the only place a freshly-authenticated secret is held; dropping it
 /// zeroizes via `Zeroizing`). Values otherwise live only in these props, so
 /// clearing them is the wipe.
-pub(crate) fn clear_reveal(&mut self, w: &AppWindow) {
+pub(crate) fn clear_reveal(&mut self, _w: &AppWindow) {
     let s = self;
-    let empty: Vec<RevealRow> = Vec::new();
-    w.global::<PublicKeys>().set_reveal_public_rows(VecModel::from_slice(&empty));
+    s.view.public_keys.reveal_public_rows = Vec::new();
     s.view.ui.reveal_public_hint = "".into();
     s.view.ui.reveal_fingerprint = "".into();
-    w.global::<PrivateKeys>().set_reveal_has_recovery(false);
-    w.global::<PrivateKeys>().set_reveal_has_xprv(false);
-    w.global::<PrivateKeys>().set_reveal_has_hex(false);
-    w.global::<PrivateKeys>().set_reveal_has_wif(false);
+    s.view.private_keys.reveal_has_recovery = false;
+    s.view.private_keys.reveal_has_xprv = false;
+    s.view.private_keys.reveal_has_hex = false;
+    s.view.private_keys.reveal_has_wif = false;
     s.view.ui.reveal_private_format = "".into();
-    w.global::<PrivateKeys>().set_reveal_private_value("".into());
-    w.global::<PrivateKeys>().set_reveal_private_qr(slint::Image::default());
-    w.global::<PrivateKeys>().set_reveal_words_col1("".into());
-    w.global::<PrivateKeys>().set_reveal_word_list(slint::ModelRc::new(slint::VecModel::<slint::SharedString>::default()));
-    w.global::<PrivateKeys>().set_reveal_words_col2("".into());
-    w.global::<PrivateKeys>().set_reveal_show_seedqr(false);
-    w.global::<PrivateKeys>().set_reveal_seedqr_image(slint::Image::default());
-    w.global::<PrivateKeys>().set_reveal_nb_rows(VecModel::from_slice(&Vec::<NbPickRow>::new()));
-    w.global::<PrivateKeys>().set_reveal_nb_index(0);
+    s.view.private_keys.reveal_private_value = "".into();
+    s.view.private_keys.reveal_private_qr = Default::default();
+    s.view.private_keys.reveal_words_col1 = "".into();
+    s.view.private_keys.reveal_word_list = Default::default();
+    s.view.private_keys.reveal_words_col2 = "".into();
+    s.view.private_keys.reveal_show_seedqr = false;
+    s.view.private_keys.reveal_seedqr_image = Default::default();
+    s.view.private_keys.reveal_nb_rows = Vec::new();
+    s.view.private_keys.reveal_nb_index = 0;
     s.reveal_formats = None;
 }
 
@@ -44,7 +43,7 @@ pub(crate) fn clear_reveal(&mut self, w: &AppWindow) {
 /// falls back to the short address when unnamed (`notebook_display_name`),
 /// `addr` is always the short address so an unnamed row isn't just a
 /// duplicate string.
-pub(crate) fn private_nb_rows(&self) -> Vec<NbPickRow> {
+pub(crate) fn private_nb_rows(&self) -> Vec<graffito_shell::NbPickRow> {
     let st = self;
     let Some(ix) = &st.notebooks else { return Vec::new() };
     ix.books(st.account)
@@ -65,7 +64,7 @@ pub(crate) fn private_nb_rows(&self) -> Vec<NbPickRow> {
             } else {
                 m.name.clone()
             };
-            NbPickRow {
+            graffito_shell::NbPickRow {
                 index: m.index as i32,
                 name: name.into(),
                 addr: addr.into(),
@@ -80,15 +79,15 @@ pub(crate) fn on_private_select(&mut self, w: &AppWindow, fmt: SharedString) {
         let fmt = fmt.as_str();
         if fmt == "hex" || fmt == "wif" {
             let Some(v) = self.derive_leaf_value(w, fmt) else { return };
-            w.global::<PrivateKeys>().set_reveal_show_seedqr(false);
-            w.global::<PrivateKeys>().set_reveal_private_qr(qr::qr_image(&v).unwrap_or_default());
-            w.global::<PrivateKeys>().set_reveal_private_value(v.into());
+            self.view.private_keys.reveal_show_seedqr = false;
+            self.view.private_keys.reveal_private_qr = qr::secret_qr_matrix(&v);
+            self.view.private_keys.reveal_private_value = v.into();
             self.view.ui.reveal_private_format = fmt.into();
             println!("cb: private-select fmt={fmt}");
             return;
         }
         let Some(f) = self.reveal_formats.as_ref() else { return };
-        w.global::<PrivateKeys>().set_reveal_show_seedqr(false);
+        self.view.private_keys.reveal_show_seedqr = false;
         match fmt {
             "recovery" => {
                 let Some(words) = f.mnemonic.as_ref().map(|z| z.as_str().to_string()) else {
@@ -102,22 +101,22 @@ pub(crate) fn on_private_select(&mut self, w: &AppWindow, fmt: SharedString) {
                         .collect::<Vec<_>>()
                         .join("\n")
                 };
-                w.global::<PrivateKeys>().set_reveal_words_col1(col(0..half).into());
-                w.global::<PrivateKeys>().set_reveal_words_col2(col(half..list.len()).into());
-                set_reveal_word_list(w, &words);
+                self.view.private_keys.reveal_words_col1 = col(0..half).into();
+                self.view.private_keys.reveal_words_col2 = col(half..list.len()).into();
+                set_reveal_word_list(&mut self.view.private_keys, &words);
                 if let Ok(m) = bip39::Mnemonic::parse(&words) {
                     let digits = app_core::seedqr::encode_standard(&m);
-                    w.global::<PrivateKeys>().set_reveal_seedqr_image(qr::qr_image(&digits).unwrap_or_default());
+                    self.view.private_keys.reveal_seedqr_image = qr::secret_qr_matrix(&digits);
                 }
-                w.global::<PrivateKeys>().set_reveal_private_value(words.into());
-                w.global::<PrivateKeys>().set_reveal_private_qr(slint::Image::default());
+                self.view.private_keys.reveal_private_value = words.into();
+                self.view.private_keys.reveal_private_qr = Default::default();
             }
             "xprv" => {
                 let Some(v) = f.account_xprv.as_ref().map(|z| z.as_str().to_string()) else {
                     return;
                 };
-                w.global::<PrivateKeys>().set_reveal_private_qr(qr::qr_image(&v).unwrap_or_default());
-                w.global::<PrivateKeys>().set_reveal_private_value(v.into());
+                self.view.private_keys.reveal_private_qr = qr::secret_qr_matrix(&v);
+                self.view.private_keys.reveal_private_value = v.into();
             }
             // hex/wif are handled above (picker-aware, returns early).
             _ => return,
@@ -127,15 +126,15 @@ pub(crate) fn on_private_select(&mut self, w: &AppWindow, fmt: SharedString) {
     }
 
 pub(crate) fn on_private_pick_notebook(&mut self, w: &AppWindow, index: i32) {
-        w.global::<PrivateKeys>().set_reveal_nb_index(index);
+        self.view.private_keys.reveal_nb_index = index;
         println!("cb: private-pick-notebook index={index}");
         let fmt = self.view.ui.reveal_private_format.to_string();
         if fmt != "hex" && fmt != "wif" {
             return;
         }
         let Some(v) = self.derive_leaf_value(w, &fmt) else { return };
-        w.global::<PrivateKeys>().set_reveal_private_qr(qr::qr_image(&v).unwrap_or_default());
-        w.global::<PrivateKeys>().set_reveal_private_value(v.into());
+        self.view.private_keys.reveal_private_qr = qr::secret_qr_matrix(&v);
+        self.view.private_keys.reveal_private_value = v.into();
     }
 
 pub(crate) fn on_copy_secret(&mut self, _w: &AppWindow, value: SharedString) {
@@ -146,7 +145,6 @@ pub(crate) fn on_copy_secret(&mut self, _w: &AppWindow, value: SharedString) {
 }
 
 /// The reveal's word cells (WordGrid) from a space-separated phrase.
-pub(crate) fn set_reveal_word_list(w: &AppWindow, phrase: &str) {
-    let cells: Vec<slint::SharedString> = phrase.split_whitespace().map(Into::into).collect();
-    w.global::<PrivateKeys>().set_reveal_word_list(slint::ModelRc::new(slint::VecModel::from(cells)));
+pub(crate) fn set_reveal_word_list(v: &mut graffito_shell::PrivateKeysView, phrase: &str) {
+    v.reveal_word_list = phrase.split_whitespace().map(String::from).collect();
 }

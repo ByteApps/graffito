@@ -9,7 +9,7 @@ impl State {
 /// `app_core::mixed::resolve_change_default` (Sal's rule: spending wallet
 /// enabled + participating wins, else a single participating external
 /// wallet, else the notebook).
-pub(crate) fn update_change_label(&mut self, w: &AppWindow) {
+pub(crate) fn update_change_label(&mut self, _w: &AppWindow) {
     let st = self;
     let sources: std::collections::HashSet<&str> =
         st.mixed_selected.iter().map(|(s, _, _)| s.as_str()).collect();
@@ -43,7 +43,7 @@ pub(crate) fn update_change_label(&mut self, w: &AppWindow) {
         app_core::mixed::ChangeDefault::Notebook => "notebook".to_string(),
         app_core::mixed::ChangeDefault::Wallet(id) => format!("wallet:{id}"),
     };
-    w.global::<Change>().set_change_default_choice(default_str.clone().into());
+    st.view.change.change_default_choice = default_str.clone().into();
     let default_reason = match &default {
         app_core::mixed::ChangeDefault::Spending => "the spending wallet is paying".to_string(),
         app_core::mixed::ChangeDefault::Notebook => "no spending wallet enabled".to_string(),
@@ -57,9 +57,9 @@ pub(crate) fn update_change_label(&mut self, w: &AppWindow) {
             format!("{label} is paying")
         }
     };
-    w.global::<Change>().set_change_default_reason(default_reason.into());
+    st.view.change.change_default_reason = default_reason.into();
     let notebook_line = addr_short(&st.ident.as_ref().map(|i| i.address.clone()).unwrap_or_default());
-    w.global::<Change>().set_change_notebook_line(notebook_line.into());
+    st.view.change.change_notebook_line = notebook_line.into();
     let spending_line = if st.spending_capable && spending_enabled {
         if let (Some(src), Some(store)) = (st.spending_source.as_ref(), st.store.as_ref()) {
             src.derive(1, store.spending.next_change)
@@ -72,7 +72,7 @@ pub(crate) fn update_change_label(&mut self, w: &AppWindow) {
     } else {
         String::new()
     };
-    w.global::<Change>().set_change_spending_line(spending_line.into());
+    st.view.change.change_spending_line = spending_line.into();
     // An explicit pick this session (including "custom") always wins; the
     // default only applies while `change_choice` is unset.
     let choice = if st.change_choice.is_empty() { default_str } else { st.change_choice.clone() };
@@ -109,7 +109,7 @@ pub(crate) fn on_change_pick(&mut self, w: &AppWindow, choice: SharedString) {
         self.view.ui.change_choice = choice.clone().into();
         if choice.as_str() != "custom" {
             self.view.ui.change_address = "".into();
-            w.global::<Change>().set_change_error("".into());
+            self.view.change.change_error = "".into();
         }
         // Change has no Settings default — `update_change_label` computes
         // the app's own resolved default (spending/notebook/wallet:<id>)
@@ -117,7 +117,7 @@ pub(crate) fn on_change_pick(&mut self, w: &AppWindow, choice: SharedString) {
         // comparison; "custom" never matches (an explicit address is
         // always a deviation from any resolved default).
         self.update_change_label(w);
-        let is_default = choice.as_str() == w.global::<Change>().get_change_default_choice().as_str();
+        let is_default = choice.as_str() == self.view.change.change_default_choice.as_str();
         self.set_compose_override(w, "change", choice.as_str(), is_default);
         self.refresh_compose(w);
         if choice.as_str() != "custom" {

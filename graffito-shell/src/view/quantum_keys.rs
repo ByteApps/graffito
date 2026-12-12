@@ -1,0 +1,43 @@
+//! View state of the Slint `QuantumKeys` global (generated layout, hand-maintained).
+
+use crate::secret::{Secret};
+use crate::qr::{QrMatrix};
+
+/// View state of the Slint `QuantumKeys` global.
+#[derive(Clone, Debug, PartialEq)]
+pub struct QuantumKeysView {
+    /// `in`.
+    pub pq_key_level: String,
+    /// `in`.
+    pub pq_key_fingerprint: String,
+    /// `in`.
+    pub pq_desc_512: String,
+    /// `in`.
+    pub pq_desc_768: String,
+    /// `in`.
+    pub pq_desc_1024: String,
+    /// `in-out`.
+    pub pq_import_text: Secret,
+    /// `in`.
+    pub pq_import_error: String,
+    /// `in-out`.
+    pub pq_gen_extra: Secret,
+    /// `in`.
+    pub pq_imported_public_qr: QrMatrix,
+}
+
+impl Default for QuantumKeysView {
+    fn default() -> Self {
+        Self {
+            pq_key_level: "768".into(),
+            pq_key_fingerprint: Default::default(),
+            pq_desc_512: Default::default(),
+            pq_desc_768: Default::default(),
+            pq_desc_1024: Default::default(),
+            pq_import_text: Default::default(),
+            pq_import_error: Default::default(),
+            pq_gen_extra: Default::default(),
+            pq_imported_public_qr: Default::default(),
+        }
+    }
+}

@@ -317,15 +317,15 @@ pub(crate) fn pick_contact_core(&mut self, w: &AppWindow, addr: &str) {
     // the screen it was set on (see `reset_tx_lock_time_override`'s doc
     // comment).
     st.reset_tx_lock_time_override();
-    w.global::<Compose>().set_compose_locktime_expanded(false);
+    st.view.compose.compose_locktime_expanded = false;
     st.refresh_compose_locktime_panel(w);
     // Post-quantum layers: a fresh compose session starts fresh too — a
     // passphrase or ML-KEM choice from a PRIOR note must never leak into
     // this one, same rule as every other field reset above.
-    w.global::<Compose>().set_pq_expanded(false);
-    w.global::<Compose>().set_pq_passphrase_enabled(false);
-    w.global::<Compose>().set_pq_passphrase_text("".into());
-    w.global::<Compose>().set_pq_mlkem_enabled(false);
+    st.view.compose.pq_expanded = false;
+    st.view.compose.pq_passphrase_enabled = false;
+    st.view.compose.pq_passphrase_text = "".into();
+    st.view.compose.pq_mlkem_enabled = false;
     st.pq_passphrase_verified = false;
     st.pq_passphrase_generated = None;
     st.pq_recipient_cache = None;

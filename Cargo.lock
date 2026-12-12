@@ -3063,6 +3063,7 @@ dependencies = [
 name = "graffito-shell"
 version = "0.1.0"
 dependencies = [
+ "qrcode",
  "zeroize",
 ]
 
