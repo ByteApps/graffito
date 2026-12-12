@@ -34,7 +34,8 @@ pub fn matrix_to_image(m: &QrMatrix) -> slint::Image {
     slint::Image::from_rgb8(buf)
 }
 
-/// String → Image (render fixture only; the app paths hold matrices).
+/// String → Image (test helper; the app paths hold matrices).
+#[cfg(test)]
 pub fn qr_image(data: &str) -> Option<slint::Image> {
     let m = qr_matrix(data);
     if m.is_empty() {

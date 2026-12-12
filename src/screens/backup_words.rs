@@ -103,7 +103,7 @@ pub(crate) fn word_grid(phrase: &str) -> String {
     word_grid_cols(phrase, crate::platform::word_columns() as usize)
 }
 
-fn word_grid_cols(phrase: &str, cols: usize) -> String {
+pub(crate) fn word_grid_cols(phrase: &str, cols: usize) -> String {
     // Longest BIP-39 word is 8 chars; the wider pad is the desktop look.
     let pad = if cols == 2 { 8 } else { 9 };
     let words: Vec<&str> = phrase.split(' ').filter(|s| !s.is_empty()).collect();

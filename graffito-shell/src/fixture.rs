@@ -1,0 +1,634 @@
+//! Named, deterministic fixture states: complete [`Views`] values a front end
+//! can load by name to show a screen or a modal with realistic content,
+//! without any wallet, network, clock or randomness.
+//!
+//! Everything is INVENTED. Addresses are regtest-shaped (`bcrt1p…`) and were
+//! derived once from the public all-"abandon" BIP-39 test vector; txids come
+//! from a fixed splitmix64 expansion; names are placeholders. Recovery-phrase
+//! fixtures are the public test vector or obviously fake word lists.
+//!
+//! Names: one per [`Route`] (the kebab-case screen name, e.g. `quantum-keys`)
+//! and one per modal (`modal-<kebab-name>`). [`fixture_names`] lists them.
+
+use crate::items::*;
+use crate::qr::{qr_matrix, secret_qr_matrix};
+use crate::route::Route;
+use crate::view::Views;
+
+/// Every route with its fixture name (the names `--render` has always used).
+pub const SCREENS: [(Route, &str); 28] = [
+    (Route::Onboarding, "onboarding"),
+    (Route::ImportKey, "import-key"),
+    (Route::BackupWords, "backup-words"),
+    (Route::Quiz, "quiz"),
+    (Route::Home, "home"),
+    (Route::Note, "note"),
+    (Route::Compose, "compose"),
+    (Route::Contacts, "contacts"),
+    (Route::Settings, "settings"),
+    (Route::AccountPicker, "account-picker"),
+    (Route::Coins, "coins"),
+    (Route::Activity, "activity"),
+    (Route::FundingWallet, "funding-wallet"),
+    (Route::ExportPsbt, "export-psbt"),
+    (Route::ImportSignedPsbt, "import-signed-psbt"),
+    (Route::FundingWallets, "funding-wallets"),
+    (Route::Sweep, "sweep"),
+    (Route::Notebooks, "notebooks"),
+    (Route::PublicKeys, "public-keys"),
+    (Route::PrivateKeys, "private-keys"),
+    (Route::PayFrom, "pay-from"),
+    (Route::Change, "change"),
+    (Route::Terms, "terms"),
+    (Route::Info, "info"),
+    (Route::Confirm, "confirm"),
+    (Route::EntropySource, "entropy-source"),
+    (Route::Dice, "dice"),
+    (Route::QuantumKeys, "quantum-keys"),
+];
+
+/// Every modal fixture name, in the order `ui/app.slint` stacks them, plus
+/// the revealed state of the private-key modal and the splash cover.
+pub const MODALS: [&str; 16] = [
+    "modal-scanning",
+    "modal-fund-rename",
+    "modal-rename-address",
+    "modal-nb-rename",
+    "modal-confirm-remove-address",
+    "modal-dice-clear-confirm",
+    "modal-pq-backup-confirm",
+    "modal-pq-replace-confirm",
+    "modal-pq-export-private-confirm",
+    "modal-pq-imported-private",
+    "modal-reset-confirm",
+    "modal-oversize",
+    "modal-bump-dialog",
+    "modal-qr-zoom",
+    "modal-toast",
+    "modal-splash",
+];
+
+/// The kebab-case fixture name of a route.
+pub fn route_name(r: Route) -> &'static str {
+    SCREENS.iter().find(|(x, _)| *x == r).map(|(_, n)| *n).unwrap_or("?")
+}
+
+/// Route of a screen fixture name.
+pub fn route_by_name(name: &str) -> Option<Route> {
+    SCREENS.iter().find(|(_, n)| *n == name).map(|(r, _)| *r)
+}
+
+/// All fixture names: the 28 screens, then the modals.
+pub fn fixture_names() -> &'static [&'static str] {
+    &NAMES
+}
+
+const NAMES: [&str; 44] = [
+    "onboarding", "import-key", "backup-words", "quiz", "home", "note", "compose", "contacts",
+    "settings", "account-picker", "coins", "activity", "funding-wallet", "export-psbt",
+    "import-signed-psbt", "funding-wallets", "sweep", "notebooks", "public-keys", "private-keys",
+    "pay-from", "change", "terms", "info", "confirm", "entropy-source", "dice", "quantum-keys",
+    "modal-scanning", "modal-fund-rename", "modal-rename-address", "modal-nb-rename",
+    "modal-confirm-remove-address", "modal-dice-clear-confirm", "modal-pq-backup-confirm",
+    "modal-pq-replace-confirm", "modal-pq-export-private-confirm", "modal-pq-imported-private",
+    "modal-reset-confirm", "modal-oversize", "modal-bump-dialog", "modal-qr-zoom", "modal-toast",
+    "modal-splash",
+];
+
+/// Which modals `ui/app.slint` would draw for these views, by fixture name.
+/// Mirrors its `if …: …Modal { }` conditions (the private-key reveal is a
+/// state of the export-private modal and reports as its own name).
+pub fn open_modals(v: &Views) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    let u = &v.ui;
+    if u.scanning {
+        out.push("modal-scanning");
+    }
+    if !u.fund_rename_id.is_empty() {
+        out.push("modal-fund-rename");
+    }
+    if !u.rename_address.is_empty() {
+        out.push("modal-rename-address");
+    }
+    if u.nb_rename_index >= 0 {
+        out.push("modal-nb-rename");
+    }
+    if !u.confirm_remove_address.is_empty() {
+        out.push("modal-confirm-remove-address");
+    }
+    if u.show_dice_clear_confirm {
+        out.push("modal-dice-clear-confirm");
+    }
+    if u.pq_show_backup_confirm {
+        out.push("modal-pq-backup-confirm");
+    }
+    if u.pq_show_replace_confirm {
+        out.push("modal-pq-replace-confirm");
+    }
+    if u.pq_show_export_private_confirm {
+        out.push(if v.modals.pq_imported_private_value.is_empty() {
+            "modal-pq-export-private-confirm"
+        } else {
+            "modal-pq-imported-private"
+        });
+    }
+    if u.show_reset_confirm {
+        out.push("modal-reset-confirm");
+    }
+    if u.show_oversize_modal {
+        out.push("modal-oversize");
+    }
+    if u.show_bump_dialog {
+        out.push("modal-bump-dialog");
+    }
+    if u.qr_zoom_open {
+        out.push("modal-qr-zoom");
+    }
+    if u.toast_open {
+        out.push("modal-toast");
+    }
+    if !v.modals.ready {
+        out.push("modal-splash");
+    }
+    out
+}
+
+/// The fixture called `name`, or `None` for an unknown name.
+pub fn fixture(name: &str) -> Option<Views> {
+    if let Some(route) = route_by_name(name) {
+        let mut v = base();
+        v.ui.screen = route;
+        return Some(v);
+    }
+    modal(name)
+}
+
+// ---- invented data -------------------------------------------------------
+
+/// Regtest receive addresses of the public test vector (account 0, indices
+/// 0..=4) and of accounts 1 and 2 (index 0): the notebook and two senders.
+const A0: &str = "bcrt1p8wpt9v4frpf3tkn0srd97pksgsxc5hs52lafxwru9kgeephvs7rqjeprhg";
+const A1: &str = "bcrt1p90h6z3p36n9hrzy7580h5l429uwchyg8uc9sz4jwzhdtuhqdl5eqkcyx0f";
+const A2: &str = "bcrt1p40qqa84kpphe5vtcwd8zv7v6w7p62cmupf6f60mf8pxdkcv2455qgtw98j";
+const A3: &str = "bcrt1p5z45vylh6vue39806mze8wl7z360ynn0uhxd8cnr5p4swe6n5gts4pf74z";
+const A4: &str = "bcrt1p759ss4nwlk93nmljrpp24mqdtcc5e4f6u3nyteq2577m68ryas0qzc3amn";
+const SENDER_A: &str = "bcrt1p7d86ep54kqwzyke26cz6uux398tmweaf0valsqtc3aukp22wvzsq7aanpq";
+const SENDER_B: &str = "bcrt1pvw5tlt0sh8fljfxp7mzrsa7vcqwm32dnu3n38wag59xre8sglfaq6wkmn0";
+
+/// Account xpub and `tr()` descriptor of account 0 of the public test vector
+/// on regtest.
+const XPUB: &str = "tpubDDfvzhdVV4unsoKt5aE6dcsNsfeWbTgmLZPi8LQDYU2xixrYemMfWJ3BaVneH3u7DBQePdTwhpybaKRU95pi6PMUtLPBJLVQRpzEnjfjZzX";
+const DESCRIPTOR: &str = "tr([73c5da0a/86'/1'/0']tpubDDfvzhdVV4unsoKt5aE6dcsNsfeWbTgmLZPi8LQDYU2xixrYemMfWJ3BaVneH3u7DBQePdTwhpybaKRU95pi6PMUtLPBJLVQRpzEnjfjZzX/<0;1>/*)";
+
+/// The terms text (the app pins that its own copy is identical).
+pub const DISCLAIMER: &str = "Graffito is free software provided \"as is\", without warranty of any kind. You alone control your keys and funds. The authors accept no liability for any loss of funds or data — from lost or leaked keys, fees, failed or malformed transactions, or bugs. Bitcoin transactions are irreversible and on-chain data is public and permanent. This is a hot wallet: keep only small, note-fee amounts here and use it at your own risk.";
+
+/// The About screen body. The version line is a fixed placeholder: a front
+/// end that wants the real one overwrites `info.info_body` (the app does).
+pub const ABOUT_BODY: &str = "Graffito writes short personal notes onto the Bitcoin blockchain, signed by keys that never leave your device. Notes can be public, or private — encrypted so only you (or a chosen recipient) can read them. Read them back on any device from your key alone.\n\nVersion 0.1.0\n\nCompanion & viewer:\nbyteapps.com/graffito/companion";
+
+/// Public BIP-39 test phrase for the backup screens' word grid.
+const BACKUP_PHRASE: &str = "legal winner thank year wave sausage worth useful dawn absorb pledge yellow";
+/// Mixed word lengths on purpose: the reveal grid must keep its columns
+/// aligned whatever the words are.
+const REVEAL_PHRASE: &str = "upset around cover chalk relief live multiply pool define police crouch exile";
+
+/// Obviously-fake but txid-shaped 64-hex string, fixed per `seed`.
+fn txid(seed: u64) -> String {
+    let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(0xD1B5_4A32_D192_ED03);
+    let mut s = String::with_capacity(64);
+    for _ in 0..4 {
+        x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = x;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        s.push_str(&format!("{z:016x}"));
+    }
+    s
+}
+
+fn short_txid(t: &str) -> String {
+    format!("{}…{}", &t[..8], &t[t.len() - 4..])
+}
+
+fn addr_short(a: &str) -> String {
+    format!("{}…{}", &a[..9], &a[a.len() - 4..])
+}
+
+fn commas(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The desktop (3-column, column-major) numbered word grid.
+fn word_grid(phrase: &str) -> String {
+    let cols = 3usize;
+    let pad = 9usize;
+    let words: Vec<&str> = phrase.split(' ').filter(|s| !s.is_empty()).collect();
+    let rows = words.len().div_ceil(cols);
+    let mut out = String::new();
+    for r in 0..rows {
+        for c in 0..cols {
+            let i = c * rows + r;
+            if i >= words.len() {
+                continue;
+            }
+            let last_in_row = c == cols - 1 || i + rows >= words.len();
+            if last_in_row {
+                out.push_str(&format!("{:>2}. {}\n", i + 1, words[i]));
+            } else {
+                out.push_str(&format!("{:>2}. {:<pad$} ", i + 1, words[i], pad = pad));
+            }
+        }
+    }
+    out
+}
+
+fn note(id: &str, title: &str, meta: &str, badge: &str, private: bool, locked: bool) -> NoteItem {
+    NoteItem {
+        id: id.into(),
+        title: title.into(),
+        meta: meta.into(),
+        badge: badge.into(),
+        web_url: String::new(),
+        private,
+        locked,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn activity_row(
+    txid: &str,
+    is_note: bool,
+    kind: &str,
+    title: &str,
+    fee_line: &str,
+    status: &str,
+    pending: bool,
+    replaced: &str,
+    notebook: &str,
+    funded: &str,
+) -> ActivityItem {
+    ActivityItem {
+        ref_id: txid.into(),
+        is_note,
+        kind: kind.into(),
+        title: title.into(),
+        txid: txid.into(),
+        fee_line: fee_line.into(),
+        status: status.into(),
+        explorer: format!("https://explorer.invalid/regtest/tx/{txid}"),
+        pending,
+        replaced: replaced.into(),
+        notebook: notebook.into(),
+        funded: funded.into(),
+        busy: false,
+        bumpable: true,
+    }
+}
+
+/// The shared content every screen fixture shows (route left at the
+/// default; callers set it). This is the content the design-preview harness
+/// has always rendered, so renders do not change.
+fn base() -> Views {
+    let mut v = Views::default();
+    v.modals.ready = true;
+    let (a0, a1, a2, a3, a4) = (A0, A1, A2, A3, A4);
+
+    // ---- terms / info ----
+    v.terms.disclaimer_body = DISCLAIMER.into();
+    v.info.info_title = "About".into();
+    v.info.info_body = ABOUT_BODY.into();
+    v.info.info_show_slint = true;
+
+    // ---- compose / funding / export / confirm ----
+    v.ui.directed = true;
+    v.compose.gift_sats = "330".into();
+    v.ui.backup_words = word_grid(BACKUP_PHRASE).into();
+    v.ui.backup_word_list = BACKUP_PHRASE.split(' ').map(String::from).collect();
+    v.private_keys.reveal_word_list = REVEAL_PHRASE.split_whitespace().map(String::from).collect();
+    v.ui.reveal_private_format = "recovery".into();
+    v.ui.fund_external = true;
+    v.ui.funding_ready = true;
+    v.sweep.funding_summary = "taproot · bcrt1p2caq…6hrewe · 2 coins · 220,000 sats".into();
+    v.ui.change_amount = "Change to funding wallet".into();
+    v.funding_wallet_screen.funding_descriptor = "tr([a1b2c3d4/86h/1h/0h]tpub…/<0;1>/*)".into();
+    v.funding_wallet_screen.funding_feedback = "Taproot wallet · fingerprint a1b2c3d4 · first address\nbcrt1p2caqg0ht8m7dykfrx2lnrcc85kxs09m3vgur9fl6emljxktnu7es6hrewe".into();
+    v.funding_wallet_screen.funding_valid = true;
+    v.ui.to_label = "bcrt1pxs94vakt8gnq…rqmeyu58".into();
+    v.compose.compose_text = "Happy birthday! Paid from cold storage.".into();
+    v.compose.rate_text = "2".into();
+    // Worst case on purpose: EVERY row of the structured cost card populated,
+    // including the dust-rule fold split.
+    v.compose.cost_line = String::new();
+    v.compose.cost_size = "1 chunk · ~180 vB".into();
+    v.compose.cost_fee = "~360 sats (~$0.26)".into();
+    v.compose.cost_gift = "+330 sats".into();
+    v.compose.cost_dust = "+330 sats".into();
+    v.ui.cost_fold = "+227 sats".into();
+    v.ui.cost_total = "~587 sats".into();
+
+    v.ui.spend_coins = vec![
+        SpendCoin { outpoint: "aa:0".into(), value: "200,000".into(), confirmed: true, selected: true, txid_short: "aaaa…aaaa".into(), explorer: String::new(), tag: String::new() },
+        SpendCoin { outpoint: "bb:1".into(), value: "20,000".into(), confirmed: false, selected: false, txid_short: "bbbb…bbbb".into(), explorer: String::new(), tag: String::new() },
+    ];
+    v.ui.spend_title = "Spending 1 coin · 200,000 sats".into();
+    v.ui.spend_expanded = true;
+
+    v.export_psbt.psbt_qr = qr_matrix("UR:CRYPTO-PSBT/1-1/HKADCSJNCPFGAXHDMOCKPREVIEWFRAME");
+    v.export_psbt.psbt_cost_line = "fee 360 sats · 1 input · 180 vB".into();
+    v.export_psbt.psbt_frame_label = "frame 1 / 1".into();
+
+    v.ui.psbt_signed = true;
+    v.confirm.confirm_note = "Happy birthday! Paid from cold storage.".into();
+    v.confirm.confirm_fee_line = "360 sats · 2.0 sat/vB".into();
+    v.confirm.confirm_locktime_line = "Locktime 146209 · block height".into();
+    v.ui.confirm_warn = String::new();
+    v.confirm.confirm_txid = "aaaaaaaabbbbbbbbccccccccddddddddaaaaaaaabbbbbbbbccccccccdddddddd".into();
+    v.confirm.confirm_context = "Directed note · regtest".into();
+    v.confirm.confirm_inputs = vec![PsbtRow {
+        title: "bcrt1p2caqg0ht8m7dykfrx2lnrcc85kx…".into(),
+        subtitle: "aaaaaaaa…aaaaaaaa : 0".into(),
+        amount: "200,000".into(),
+        kind: "input".into(),
+        detail: String::new(),
+    }];
+    v.confirm.confirm_outputs = vec![
+        PsbtRow {
+            title: "PNTE100 note from android, yeah!!".into(),
+            subtitle: "OP_RETURN · PNTE note · public · 159 bytes".into(),
+            amount: String::new(),
+            kind: "note".into(),
+            detail: "504e5445313030206e6f74652066726f6d20616e64726f69642c20796561682121".into(),
+        },
+        PsbtRow { title: "bcrt1pxs94vakt8gnqrwhuxdscwkx5e…".into(), subtitle: "directed recipient".into(), amount: "330".into(), kind: "recipient".into(), detail: String::new() },
+        PsbtRow { title: "bcrt1p8wpt9v4frpf3tkn0srd97pks…".into(), subtitle: "your notebook (keeps the note yours)".into(), amount: "330".into(), kind: "self".into(), detail: String::new() },
+        PsbtRow { title: "bcrt1p2caqg0ht8m7dykfrx2lnrcc…".into(), subtitle: "change back to the funding wallet".into(), amount: "198,980".into(), kind: "change".into(), detail: String::new() },
+    ];
+
+    let fw = |id: &str, label: &str, meta: &str, active: bool, change: &str| FundingWalletRow {
+        id: id.into(),
+        label: label.into(),
+        meta: meta.into(),
+        active,
+        change_addr: change.into(),
+        coins: Vec::new(),
+        coin_title: String::new(),
+        expanded: false,
+    };
+    v.ui.funding_wallets = vec![
+        fw("aa", "Signer · bc1p5cyxnux…", "taproot · 220,000 sats · 2 coins", true, "bc1p3qkhfe…uhk7"),
+        fw("bb", "Sparrow hot wallet", "segwit · 45,000 sats · 1 coin", false, "bc1qm34ls…dqfw"),
+        fw("cc", "segwit · tb1qr8k2p9…", "segwit · tap to scan for funds", false, ""),
+    ];
+
+    // ---- notebooks ----
+    v.ui.notebooks = vec![
+        NotebookItem {
+            index: 0,
+            name: "Daily notes".into(),
+            snippet: "Mempool looks quiet, sending the batch now.".into(),
+            meta: format!("{} · {} sats · 6 notes", addr_short(a0), commas(184_220)),
+            unread: String::new(),
+            active: true,
+        },
+        NotebookItem {
+            index: 1,
+            name: "Receipts".into(),
+            snippet: "Invoice 0042 settled, thanks!".into(),
+            meta: format!("{} · {} sats · 3 notes", addr_short(a1), commas(52_000)),
+            unread: "2 new".into(),
+            active: false,
+        },
+        NotebookItem {
+            index: 2,
+            name: "Travel log".into(),
+            snippet: "(encrypted)".into(),
+            meta: format!("{} · {} sats · 1 note", addr_short(a2), commas(9_870)),
+            unread: String::new(),
+            active: false,
+        },
+    ];
+    v.notebooks.archived_notebooks = vec![NotebookItem {
+        index: 3,
+        name: "Old experiments".into(),
+        snippet: "Scratch test, ignore.".into(),
+        meta: format!("{} · {} sats · 2 notes", addr_short(a3), commas(0)),
+        unread: String::new(),
+        active: false,
+    }];
+    v.notebooks.archived_toggle_label = "Archived (1)".into();
+    v.notebooks.can_create_notebook = true;
+
+    // ---- home ----
+    v.home.notebook_title = "Daily notes".into();
+    v.ui.address = a0.into();
+    v.home.address_qr = qr_matrix(&a0.to_uppercase());
+    v.home.balance_line = format!("{} sats · block {}", commas(184_220), commas(214_562));
+    let t = |n: u64| txid(100 + n);
+    v.ui.notes = vec![
+        note(&t(1), "Testing the mempool path before the weekend.", "public", "pending", false, false),
+        note(&t(2), "Invoice 0042 settled, thanks! Receipt is in the shared folder.", "sent private", "pending", true, false),
+        note(&t(3), "Bring the spare hardware wallet on Thursday, and the cable that fits it.", "received private · block 214,540", "confirmed", true, false),
+        note(&t(4), "(locked — tap to unlock)", "received private · block 214,511", "confirmed", true, true),
+        note(
+            &t(5),
+            "Meeting notes: agreed to move the next review to the 14th. Open items are the fee policy for batched notes, the archive format for old notebooks, and who writes up the recovery drill. Nothing blocking.",
+            "public · block 214,498",
+            "confirmed",
+            false,
+            false,
+        ),
+        note(&t(6), "gm", "received · block 214,470", "confirmed", false, false),
+        note(&t(7), "Reminder to self: rotate the backup drive.", "private · block 214,402", "confirmed", true, false),
+    ];
+    v.home.notes_total = 7;
+    v.home.notes_more = 0;
+    v.ui.senders = vec![
+        SenderItem { key: a0.into(), label: "Self · Daily notes".into(), sub: "4 notes".into(), excluded: false },
+        SenderItem { key: SENDER_A.into(), label: "Contact A".into(), sub: "2 notes".into(), excluded: false },
+        SenderItem { key: SENDER_B.into(), label: addr_short(SENDER_B), sub: "1 note".into(), excluded: false },
+    ];
+    v.home.hidden_senders_label = String::new();
+
+    // ---- note: confirmed, private, received directed ----
+    let nid = t(3);
+    v.ui.note_view_id = nid.clone();
+    v.note.note_detail = format!(
+        "Bring the spare hardware wallet on Thursday, and the cable that fits it.\n\nid: {}…\nkind: received · directed · private\ntxids: {nid}\nheight: 214540\nfrom: {SENDER_A}\nto: {a0}\n",
+        &nid[..8]
+    );
+    v.note.note_txid = nid.clone();
+    v.note.note_web_url = format!("https://explorer.invalid/regtest/tx/{nid}");
+    v.note.note_pending = false;
+    v.note.note_reply_address = SENDER_A.into();
+
+    // ---- activity ----
+    let (t1, t2, t3, t4, t5, t6) = (txid(201), txid(202), txid(203), txid(204), txid(205), txid(206));
+    v.ui.activity = vec![
+        activity_row(&t1, true, "Note · private · sent", "Invoice 0042 settled, thanks! Receipt is in the shared folder.", "2.0 sat/vB · 396 sats", "pending", true, "", "Daily notes", ""),
+        activity_row(&t2, true, "Note · public", "Testing the mempool path before the weekend.", "2.0 sat/vB · 312 sats", "pending", true, "replaced 1×", "Daily notes", "spending wallet"),
+        activity_row(&t3, false, "Sweep", "To bcrt1qvzy4…f7ku · 61,500 sats", "2.0 sat/vB · 280 sats", "pending", true, "", "Daily notes", ""),
+        activity_row(&t4, true, "Note · private · received", "Bring the spare hardware wallet on Thursday, and the cable that fits it.", "2.0 sat/vB · 354 sats", "confirmed", false, "", "Daily notes", ""),
+        activity_row(&t5, false, "Consolidate", "Consolidate · 118,430 sats arrived here", "2.0 sat/vB · 520 sats", "confirmed", false, "", "Receipts", ""),
+        activity_row(&t6, true, "Note · public", "Meeting notes: agreed to move the next review to the 14th.", "2.0 sat/vB · 298 sats", "confirmed", false, "", "Daily notes", "Signer wallet"),
+    ];
+    v.activity.activity_summary = "6 transactions · 3 pending".into();
+
+    // ---- coins ----
+    let c = |seed: u64, vout: u32| format!("{}:{vout}", short_txid(&txid(seed)));
+    let coin = |o: String, val: u64, st: &str, nb: &str| CoinItem { outpoint: o, value: commas(val), status: st.into(), notebook: nb.into() };
+    v.ui.coins = vec![
+        coin(c(301, 0), 120_000, "confirmed", "Daily notes"),
+        coin(c(302, 1), 64_220, "confirmed", "Daily notes"),
+        coin(c(303, 0), 52_000, "confirmed", "Receipts"),
+        coin(c(304, 2), 9_870, "unconfirmed", "Travel log"),
+        coin(c(305, 1), 41_300, "confirmed", "change"),
+    ];
+    let total: u64 = 120_000 + 64_220 + 52_000 + 9_870 + 41_300;
+    v.ui.coins_summary = format!("5 coins · {} sats · 3 notebooks", commas(total));
+
+    // ---- account picker (notebook flow, one full page) ----
+    v.account_picker.account_pick_mode = "notebook".into();
+    v.account_picker.nb_create_name = "Reading list".into();
+    v.account_picker.account_page = 0;
+    let acc = |i: i32, address: &str, active: bool, pill: &str, bal: &str| AccountItem { index: i, address: address.into(), active, pill: pill.into(), balance: bal.into() };
+    v.account_picker.accounts = vec![
+        acc(0, a0, true, "notebook", "184,220 sats"),
+        acc(1, a1, false, "notebook", "52,000 sats"),
+        acc(2, a2, false, "used", "0 sats"),
+        acc(3, a3, false, "used", "9,870 sats"),
+        acc(4, a4, false, "new", ""),
+    ];
+
+    // ---- public keys: the public test vector's real derivation ----
+    v.public_keys.reveal_public_rows = vec![
+        RevealRow { label: "Account xpub".into(), value: XPUB.into(), qr: qr_matrix(XPUB), expanded: true },
+        RevealRow { label: "Descriptor (tr)".into(), value: DESCRIPTOR.into(), qr: qr_matrix(DESCRIPTOR), expanded: false },
+    ];
+    v.ui.reveal_fingerprint = "73c5da0a · account 0".into();
+    v
+}
+
+// ---- modals ----------------------------------------------------------------
+
+/// A modal fixture: the underlying screen's fixture with one modal open.
+fn modal(name: &str) -> Option<Views> {
+    let mut v = base();
+    let screen = |v: &mut Views, r: Route| v.ui.screen = r;
+    match name {
+        "modal-scanning" => {
+            screen(&mut v, Route::Contacts);
+            v.ui.scanning = true;
+            v.modals.scan_progress = 0.4;
+            v.modals.scan_hint = "Point the QR code at the camera".into();
+        }
+        "modal-fund-rename" => {
+            screen(&mut v, Route::FundingWallets);
+            v.ui.fund_rename_id = "aa".into();
+            v.modals.fund_rename_input = "Signer".into();
+        }
+        "modal-rename-address" => {
+            screen(&mut v, Route::Contacts);
+            v.ui.contacts = fixture_contacts();
+            v.ui.rename_address = SENDER_A.into();
+            v.modals.rename_input = "Contact A".into();
+            v.modals.rename_synced = true;
+            v.modals.rename_pq_input = String::new();
+        }
+        "modal-nb-rename" => {
+            screen(&mut v, Route::Notebooks);
+            v.ui.nb_rename_index = 1;
+            v.modals.nb_rename_input = "Receipts".into();
+        }
+        "modal-confirm-remove-address" => {
+            screen(&mut v, Route::Contacts);
+            v.ui.contacts = fixture_contacts();
+            v.ui.confirm_remove_address = SENDER_A.into();
+            v.modals.confirm_remove_name = "Contact A".into();
+        }
+        "modal-dice-clear-confirm" => {
+            screen(&mut v, Route::Dice);
+            v.ui.dice_count = 40;
+            v.ui.show_dice_clear_confirm = true;
+        }
+        "modal-pq-backup-confirm" => {
+            screen(&mut v, Route::QuantumKeys);
+            v.ui.pq_show_backup_confirm = true;
+        }
+        "modal-pq-replace-confirm" => {
+            screen(&mut v, Route::QuantumKeys);
+            v.ui.pq_import_fp = "a1b2c3d4".into();
+            v.ui.pq_import_source = "Imported key".into();
+            v.ui.pq_show_replace_confirm = true;
+        }
+        "modal-pq-export-private-confirm" => {
+            screen(&mut v, Route::QuantumKeys);
+            v.ui.pq_show_export_private_confirm = true;
+        }
+        "modal-pq-imported-private" => {
+            screen(&mut v, Route::QuantumKeys);
+            v.ui.pq_show_export_private_confirm = true;
+            // Obviously fake stand-in, not a key.
+            let fake = "FIXTURE-NOT-A-KEY-mlkem-private-placeholder";
+            v.modals.pq_imported_private_value = fake.into();
+            v.modals.pq_imported_private_qr = secret_qr_matrix(fake);
+        }
+        "modal-reset-confirm" => {
+            screen(&mut v, Route::Settings);
+            v.ui.show_reset_confirm = true;
+        }
+        "modal-oversize" => {
+            screen(&mut v, Route::Compose);
+            v.ui.show_oversize_modal = true;
+            v.modals.oversize_offer_bump = true;
+            v.modals.oversize_message = "Too large to broadcast as a standard transaction (412 vB over the 400 vB limit).".into();
+        }
+        "modal-bump-dialog" => {
+            screen(&mut v, Route::Activity);
+            v.ui.show_bump_dialog = true;
+            v.ui.bump_ref = txid(201);
+            v.ui.bump_is_note = true;
+            v.modals.bump_kind = "Speed up note".into();
+            v.modals.bump_current = "Current fee: 396 sats (2.0 sat/vB)".into();
+            v.modals.bump_min = "Minimum new fee: 402 sats".into();
+            v.modals.bump_rate = "3".into();
+            v.modals.bump_new_fee = "New fee: 594 sats".into();
+            v.modals.bump_error = String::new();
+        }
+        "modal-qr-zoom" => {
+            screen(&mut v, Route::Home);
+            // The enlarged image itself (`Ui.qr-zoom-image`) is set inside
+            // the toolkit from the tapped QR, so it is not part of the views.
+            v.ui.qr_zoom_open = true;
+        }
+        "modal-toast" => {
+            screen(&mut v, Route::Home);
+            v.ui.toast_text = "Copied".into();
+            v.ui.toast_open = true;
+            v.ui.toast_nonce = 1;
+            v.ui.toast_ticks = 6;
+        }
+        "modal-splash" => {
+            screen(&mut v, Route::Home);
+            v.modals.ready = false;
+        }
+        _ => return None,
+    }
+    Some(v)
+}
+
+fn fixture_contacts() -> Vec<ContactItem> {
+    vec![
+        ContactItem { address: SENDER_A.into(), name: "Contact A".into(), synced: true, sync_status: 0, pq: false },
+        ContactItem { address: SENDER_B.into(), name: String::new(), synced: false, sync_status: 0, pq: true },
+    ]
+}

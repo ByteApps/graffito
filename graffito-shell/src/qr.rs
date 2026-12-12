@@ -11,10 +11,23 @@
 use zeroize::Zeroize;
 
 /// Square QR module matrix, row-major, `true` = dark. No quiet zone.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct QrMatrix {
     width: u32,
     modules: Vec<bool>,
+}
+
+/// Compact `Debug`: the size and a FNV-1a hash of the modules, not one line
+/// per module, so snapshots of views stay readable and still change when any
+/// module does.
+impl std::fmt::Debug for QrMatrix {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for m in &self.modules {
+            h = (h ^ (*m as u64)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        write!(f, "QrMatrix({0}x{0}, fnv1a {h:016x})", self.width)
+    }
 }
 
 impl QrMatrix {

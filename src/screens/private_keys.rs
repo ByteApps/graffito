@@ -145,6 +145,6 @@ pub(crate) fn on_copy_secret(&mut self, _w: &AppWindow, value: SharedString) {
 }
 
 /// The reveal's word cells (WordGrid) from a space-separated phrase.
-pub(crate) fn set_reveal_word_list(v: &mut graffito_shell::PrivateKeysView, phrase: &str) {
+fn set_reveal_word_list(v: &mut graffito_shell::PrivateKeysView, phrase: &str) {
     v.reveal_word_list = phrase.split_whitespace().map(String::from).collect();
 }
