@@ -76,7 +76,7 @@ fn create_name_open_archive() {
     let material = st.material.as_ref().unwrap().to_string();
     st.nb_index = 1;
     st.activate(&material, false).expect("open notebook 1");
-    assert_eq!(st.ident.as_ref().unwrap().index, 1, "the active identity is now notebook 1");
+    assert_eq!(st.identity().unwrap().index, 1, "the active identity is now notebook 1");
 
     // Archive it (0 sats -> allowed). The guard reads `notebook_store(1)`,
     // which resolves to the just-activated (empty) live store.

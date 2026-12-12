@@ -26,7 +26,7 @@ uniffi_bindgen = "=0.33.0"
 uniffi_meta = "=0.33.0"
 anyhow = "1"
 zeroize = "1"
-graffito-shell = { path = "../graffito-shell", features = ["uniffi"] }
+graffito-shell = { path = "../graffito-shell", features = ["uniffi", "app"] }
 graffito-platform = { path = "../graffito-platform" }
 
 [features]

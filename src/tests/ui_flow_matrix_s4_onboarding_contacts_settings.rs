@@ -74,7 +74,7 @@ fn create_seed_backup_quiz_lands_on_notebook_list_named_notebook_1() {
     st.sync_in(&app);
     st.on_quiz_submit("definitely wrong words here".into());
     st.sync_out(&app);
-    assert!(st.ident.is_none(), "a wrong quiz answer must not activate anything");
+    assert!(st.identity().is_none(), "a wrong quiz answer must not activate anything");
     assert!(!app.global::<Ui>().get_status().is_empty(), "a mismatch must surface a status message");
 
     // Right answer → activated, landing DIRECTLY on the notebook list
@@ -88,7 +88,7 @@ fn create_seed_backup_quiz_lands_on_notebook_list_named_notebook_1() {
     st.sync_in(&app);
     st.on_quiz_submit(answer.into());
     st.sync_out(&app);
-    let ident = st.ident.as_ref().expect("quiz ok must activate");
+    let ident = st.identity().expect("quiz ok must activate");
     assert_eq!(ident.kind, "mnemonic");
     assert_eq!(st.account, 0);
     assert_eq!(

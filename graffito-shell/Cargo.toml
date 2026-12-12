@@ -11,7 +11,23 @@ zeroize = "1"
 qrcode = { version = "0.14", default-features = false }
 uniffi = { version = "0.33", optional = true }
 
+# The state machine (`app` feature): wallet, network and store logic plus the
+# key-storage crate. All toolkit-free; none of these pull in a UI toolkit.
+app-core = { path = "../app-core", optional = true }
+graffito-platform = { path = "../graffito-platform", optional = true }
+bip39 = { version = "2", optional = true }
+getrandom = { version = "0.2", optional = true }
+hex = { version = "0.4", optional = true }
+serde_json = { version = "1", optional = true }
+
 [features]
 # Derives the UniFFI traits on the shell types (used by graffito-ffi). Off by
 # default: the shell stays toolkit-free and dependency-light.
 uniffi = ["dep:uniffi"]
+# `State`, its handlers, the action dispatch and the worker-result queue
+# (`graffito_shell::app`). Off by default so the fixture/bridge consumers that
+# only want views stay light; the Slint app and graffito-ffi turn it on.
+app = ["dep:app-core", "dep:graffito-platform", "dep:bip39", "dep:getrandom", "dep:hex", "dep:serde_json"]
+# Test builds only (a dev-dependency of the Slint app): `State` never dials a
+# public node by default, so flow tests cannot queue real network scans.
+test-offline-node = ["app"]

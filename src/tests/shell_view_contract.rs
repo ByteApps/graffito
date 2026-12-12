@@ -36,7 +36,15 @@ fn globals() -> Vec<String> {
 const EXEMPT_FILES: &[&str] = &["shell_sync.rs", "preview.rs"];
 
 fn all_sources() -> Vec<(String, String)> {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    // The Slint adapter (`src/`) and the state machine it drives
+    // (`graffito-shell/src/app/`): the contract judges both.
+    let mut out = walk_sources(manifest.join("src"));
+    out.extend(walk_sources(manifest.join("graffito-shell/src/app")));
+    out
+}
+
+fn walk_sources(root: std::path::PathBuf) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut stack = vec![root.clone()];
     while let Some(dir) = stack.pop() {

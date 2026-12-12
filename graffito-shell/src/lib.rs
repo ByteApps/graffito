@@ -1,8 +1,11 @@
 //! Graffito shell: toolkit-free view state, routes and actions.
 //!
-//! No UI toolkit and no platform dependencies, so it compiles on any host.
-//! A front end mirrors [`Views`] into its widgets and turns user input into
-//! the `…Action` enums. See `docs/plans/native-ui-migration.md`.
+//! No UI toolkit, so it compiles on any host. With default features it has no
+//! platform dependencies either; the `app` feature adds the state machine
+//! ([`app::State`]) that drives these views, which depends on `app-core` and
+//! `graffito-platform` but still never on a toolkit. A front end mirrors
+//! [`Views`] into its widgets, turns user input into the `…Action` enums and
+//! provides a [`Host`] for the few things only the OS can do. See `docs/plans/native-ui-migration.md`.
 
 #[cfg(feature = "uniffi")]
 uniffi::setup_scaffolding!("graffito_shell");
@@ -14,6 +17,8 @@ uniffi::setup_scaffolding!("graffito_shell");
 pub const CONTRACT_VERSION: u32 = 1;
 
 pub mod action;
+#[cfg(feature = "app")]
+pub mod app;
 pub mod back;
 #[cfg(feature = "uniffi")]
 pub mod bridge;

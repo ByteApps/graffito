@@ -3076,7 +3076,13 @@ dependencies = [
 name = "graffito-shell"
 version = "0.1.0"
 dependencies = [
+ "app-core",
+ "bip39",
+ "getrandom 0.2.17",
+ "graffito-platform",
+ "hex",
  "qrcode",
+ "serde_json",
  "uniffi",
  "zeroize",
 ]

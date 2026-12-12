@@ -188,7 +188,7 @@ fn fixed_dice_sequence_produces_the_pinned_words_and_activates() {
     st.sync_in(&app);
     st.on_quiz_submit(answer.into());
     st.sync_out(&app);
-    let ident = st.ident.as_ref().expect("quiz ok must activate the dice-derived seed");
+    let ident = st.identity().expect("quiz ok must activate the dice-derived seed");
     assert_eq!(ident.kind, "mnemonic");
     assert_eq!(st.account, 0);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::Notebooks);

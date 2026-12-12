@@ -2,7 +2,7 @@
 // In-process UI-flow test: back navigation decided in Rust (native-ui M1b).
 // ---------------------------------------------------------------------------
 //
-// `Ui.nav-back` is registered through `dispatch::wire_nav_back` (the same
+// `Ui.nav-back` is registered through `nav_back::wire_nav_back` (the same
 // function `run()` calls); each case sets Slint state, invokes the real
 // callback through the window and asserts the verdict + resulting Slint state.
 // The branch-by-branch decision table is unit-tested in
@@ -24,7 +24,7 @@ fn rig(tag: &str) -> (Rc<RefCell<State>>, AppWindow, Arc<AtomicBool>) {
     let st = Rc::new(RefCell::new(st));
     let app = AppWindow::new().expect("AppWindow");
     let flag = Arc::new(AtomicBool::new(false));
-    dispatch::wire_nav_back(&app, &st, &flag);
+    nav_back::wire_nav_back(&app, &st, &flag);
     (st, app, flag)
 }
 

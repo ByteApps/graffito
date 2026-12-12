@@ -49,7 +49,7 @@ fn mnemonic_import_lands_on_notebook_list_no_picker_first_notebook_auto_created(
     );
     assert_eq!(st.account, 0);
     assert_eq!(st.nb_index, 0);
-    let ident = st.ident.as_ref().expect("import populated State.ident");
+    let ident = st.identity().expect("import populated State.ident");
     assert_eq!(ident.kind, "mnemonic");
     assert_eq!(ident.account, 0);
     assert_eq!(ident.index, 0);
@@ -104,11 +104,11 @@ fn mnemonic_import_lands_on_notebook_list_no_picker_first_notebook_auto_created(
 /// its condition flipped.
 #[test]
 fn spending_disabled_gate_precedes_any_scan_admission() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/pending.rs");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("graffito-shell/src/app/pending.rs");
     let src = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {path:?}: {e}"));
     let start = src
-        .find("pub(crate) fn spending_scan_async(")
-        .expect("spending_scan_async must still exist in src/pending.rs");
+        .find("pub fn spending_scan_async(")
+        .expect("spending_scan_async must still exist in graffito-shell/src/app/pending.rs");
     let body = &src[start..];
     // Bound the search to THIS function's body via brace counting, so a
     // later function's own `scan_lane_submit`-shaped text can't fool the
@@ -177,7 +177,7 @@ fn account_switch_to_fresh_account_auto_creates_its_first_notebook() {
 
     assert_eq!(st.account, 6);
     assert_eq!(st.nb_index, 0);
-    let ident = st.ident.as_ref().expect("account switch re-activated");
+    let ident = st.identity().expect("account switch re-activated");
     assert_eq!(ident.kind, "mnemonic");
     assert_eq!(ident.account, 6);
     assert_eq!(

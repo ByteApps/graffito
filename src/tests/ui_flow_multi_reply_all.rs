@@ -47,7 +47,7 @@ fn multi_note_stub(r1: &str, r2: &str) -> (State, AppWindow, String) {
         pending_spend: false,
     });
 
-    let identity = st.ident.as_ref().unwrap().full().unwrap().clone_fields();
+    let identity = st.identity().unwrap().full().unwrap().clone_fields();
     let composed = app_core::compose::compose_and_record(
         st.store.as_mut().unwrap(),
         &identity,
