@@ -10173,6 +10173,56 @@ public object FfiConverterTypeSettingsAction : FfiConverterRustBuffer<SettingsAc
 
 
 /**
+ * (Named ShellTab because a generated `Tab` would shadow SwiftUI's.)
+ * One of the three top-level sections of the native tab bar / sidebar.
+ * Not a Slint concept (the Slint app has no tab bar): `UiAction::SelectTab`
+ * navigates to the section's root screen.
+ */
+
+enum class ShellTab {
+    
+    /**
+     * The notebook list (`Route::Notebooks`).
+     */
+    NOTES,
+    /**
+     * The coins screen (`Route::Coins`).
+     */
+    WALLET,
+    /**
+     * The settings screen (`Route::Settings`).
+     */
+    SETTINGS;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeShellTab: FfiConverterRustBuffer<ShellTab> {
+    override fun read(buf: ByteBuffer) = try {
+        ShellTab.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: ShellTab) = 4UL
+
+    override fun write(value: ShellTab, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
  * Callbacks of the Slint `Sweep` global.
  */
 sealed class SweepAction {
@@ -10322,55 +10372,6 @@ public object FfiConverterTypeSweepAction : FfiConverterRustBuffer<SweepAction>{
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
-    }
-}
-
-
-
-
-
-/**
- * One of the three top-level sections of the native tab bar / sidebar.
- * Not a Slint concept (the Slint app has no tab bar): `UiAction::SelectTab`
- * navigates to the section's root screen.
- */
-
-enum class Tab {
-    
-    /**
-     * The notebook list (`Route::Notebooks`).
-     */
-    NOTES,
-    /**
-     * The coins screen (`Route::Coins`).
-     */
-    WALLET,
-    /**
-     * The settings screen (`Route::Settings`).
-     */
-    SETTINGS;
-
-    
-
-
-    companion object
-}
-
-
-/**
- * @suppress
- */
-public object FfiConverterTypeTab: FfiConverterRustBuffer<Tab> {
-    override fun read(buf: ByteBuffer) = try {
-        Tab.values()[buf.getInt() - 1]
-    } catch (e: IndexOutOfBoundsException) {
-        throw RuntimeException("invalid enum value, something is very wrong!!", e)
-    }
-
-    override fun allocationSize(value: Tab) = 4UL
-
-    override fun write(value: Tab, buf: ByteBuffer) {
-        buf.putInt(value.ordinal + 1)
     }
 }
 
@@ -10789,7 +10790,7 @@ sealed class UiAction {
      * or `NotebooksAction::SettingsOpen`.
      */
     data class SelectTab(
-        val v1: uniffi.graffito_shell.Tab) : UiAction()
+        val v1: uniffi.graffito_shell.ShellTab) : UiAction()
         
     {
         
@@ -10910,7 +10911,7 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
                 FfiConverterBoolean.read(buf),
                 )
             45 -> UiAction.SelectTab(
-                FfiConverterTypeTab.read(buf),
+                FfiConverterTypeShellTab.read(buf),
                 )
             46 -> UiAction.OpenResetConfirm
             47 -> UiAction.OpenPqExportPrivateConfirm
@@ -11207,7 +11208,7 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
-                + FfiConverterTypeTab.allocationSize(value.v1)
+                + FfiConverterTypeShellTab.allocationSize(value.v1)
             )
         }
         is UiAction.OpenResetConfirm -> {
@@ -11424,7 +11425,7 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
             }
             is UiAction.SelectTab -> {
                 buf.putInt(45)
-                FfiConverterTypeTab.write(value.v1, buf)
+                FfiConverterTypeShellTab.write(value.v1, buf)
                 Unit
             }
             is UiAction.OpenResetConfirm -> {

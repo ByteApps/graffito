@@ -6,12 +6,13 @@
 use crate::route::Route;
 use crate::secret::Secret;
 
+/// (Named ShellTab because a generated `Tab` would shadow SwiftUI's.)
 /// One of the three top-level sections of the native tab bar / sidebar.
 /// Not a Slint concept (the Slint app has no tab bar): `UiAction::SelectTab`
 /// navigates to the section's root screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
-pub enum Tab {
+pub enum ShellTab {
     /// The notebook list (`Route::Notebooks`).
     Notes,
     /// The coins screen (`Route::Coins`).
@@ -117,7 +118,7 @@ pub enum UiAction {
     /// Native tab bar / sidebar: go to a section's root. No Slint callback;
     /// runs the same handler as `OpenNotebooks`, `SettingsAction::OpenCoins`
     /// or `NotebooksAction::SettingsOpen`.
-    SelectTab(Tab),
+    SelectTab(ShellTab),
     /// Settings "Switch identity" row: open the reset-identity confirmation
     /// (sets `ui.show_reset_confirm`; Slint assigns the property directly).
     /// Cancel is `NavBack`; the confirmed step is `ModalsAction::ResetIdentity`.

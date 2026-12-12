@@ -10215,6 +10215,94 @@ public func FfiConverterTypeSettingsAction_lift(_ buf: RustBuffer) throws -> Set
 
 
 /**
+ * (Named ShellTab because a generated `Tab` would shadow SwiftUI's.)
+ * One of the three top-level sections of the native tab bar / sidebar.
+ * Not a Slint concept (the Slint app has no tab bar): `UiAction::SelectTab`
+ * navigates to the section's root screen.
+ */
+
+public enum ShellTab: Equatable, Hashable {
+    
+    /**
+     * The notebook list (`Route::Notebooks`).
+     */
+    case notes
+    /**
+     * The coins screen (`Route::Coins`).
+     */
+    case wallet
+    /**
+     * The settings screen (`Route::Settings`).
+     */
+    case settings
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ShellTab: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeShellTab: FfiConverterRustBuffer {
+    typealias SwiftType = ShellTab
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ShellTab {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .notes
+        
+        case 2: return .wallet
+        
+        case 3: return .settings
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ShellTab, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .notes:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .wallet:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .settings:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeShellTab_lift(_ buf: RustBuffer) throws -> ShellTab {
+    return try FfiConverterTypeShellTab.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeShellTab_lower(_ value: ShellTab) -> RustBuffer {
+    return FfiConverterTypeShellTab.lower(value)
+}
+
+
+
+/**
  * Callbacks of the Slint `Sweep` global.
  */
 
@@ -10325,93 +10413,6 @@ public func FfiConverterTypeSweepAction_lift(_ buf: RustBuffer) throws -> SweepA
 #endif
 @Sendable public func FfiConverterTypeSweepAction_lower(_ value: SweepAction) -> RustBuffer {
     return FfiConverterTypeSweepAction.lower(value)
-}
-
-
-
-/**
- * One of the three top-level sections of the native tab bar / sidebar.
- * Not a Slint concept (the Slint app has no tab bar): `UiAction::SelectTab`
- * navigates to the section's root screen.
- */
-
-public enum Tab: Equatable, Hashable {
-    
-    /**
-     * The notebook list (`Route::Notebooks`).
-     */
-    case notes
-    /**
-     * The coins screen (`Route::Coins`).
-     */
-    case wallet
-    /**
-     * The settings screen (`Route::Settings`).
-     */
-    case settings
-
-
-
-
-
-}
-
-#if compiler(>=6)
-extension Tab: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeTab: FfiConverterRustBuffer {
-    typealias SwiftType = Tab
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Tab {
-        let variant: Int32 = try readInt(&buf)
-        switch variant {
-        
-        case 1: return .notes
-        
-        case 2: return .wallet
-        
-        case 3: return .settings
-        
-        default: throw UniffiInternalError.unexpectedEnumCase
-        }
-    }
-
-    public static func write(_ value: Tab, into buf: inout [UInt8]) {
-        switch value {
-        
-        
-        case .notes:
-            writeInt(&buf, Int32(1))
-        
-        
-        case .wallet:
-            writeInt(&buf, Int32(2))
-        
-        
-        case .settings:
-            writeInt(&buf, Int32(3))
-        
-        }
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeTab_lift(_ buf: RustBuffer) throws -> Tab {
-    return try FfiConverterTypeTab.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-@Sendable public func FfiConverterTypeTab_lower(_ value: Tab) -> RustBuffer {
-    return FfiConverterTypeTab.lower(value)
 }
 
 
@@ -10685,7 +10686,7 @@ public enum UiAction: Equatable, Hashable {
      * runs the same handler as `OpenNotebooks`, `SettingsAction::OpenCoins`
      * or `NotebooksAction::SettingsOpen`.
      */
-    case selectTab(Tab
+    case selectTab(ShellTab
     )
     /**
      * Settings "Switch identity" row: open the reset-identity confirmation
@@ -10824,7 +10825,7 @@ public struct FfiConverterTypeUiAction: FfiConverterRustBuffer {
         case 44: return .secureScreenChanged(try FfiConverterBool.read(from: &buf)
         )
         
-        case 45: return .selectTab(try FfiConverterTypeTab.read(from: &buf)
+        case 45: return .selectTab(try FfiConverterTypeShellTab.read(from: &buf)
         )
         
         case 46: return .openResetConfirm
@@ -11037,7 +11038,7 @@ public struct FfiConverterTypeUiAction: FfiConverterRustBuffer {
         
         case let .selectTab(v1):
             writeInt(&buf, Int32(45))
-            FfiConverterTypeTab.write(v1, into: &buf)
+            FfiConverterTypeShellTab.write(v1, into: &buf)
             
         
         case .openResetConfirm:

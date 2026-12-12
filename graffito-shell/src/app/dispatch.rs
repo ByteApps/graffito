@@ -35,7 +35,7 @@
 //!   still goes through `dispatch_compose` (`ComposeAction::PqPassphraseChanged`).
 
 use crate::app::*;
-use crate::{Tab, UiAction, ModalsAction, TermsAction, SettingsAction, BackupWordsAction, ImportKeyAction, QuizAction, HomeAction, NoteAction, ComposeAction, ChangeAction, PayFromAction, SweepAction, FundingWalletScreenAction, ExportPsbtAction, ConfirmAction, CoinsAction, AccountPickerAction, PrivateKeysAction, QuantumKeysAction, ActivityAction, OnboardingAction, DiceAction, EntropySourceAction, ContactsAction, FundingWalletsAction, ImportSignedPsbtAction, NotebooksAction};
+use crate::{ShellTab, UiAction, ModalsAction, TermsAction, SettingsAction, BackupWordsAction, ImportKeyAction, QuizAction, HomeAction, NoteAction, ComposeAction, ChangeAction, PayFromAction, SweepAction, FundingWalletScreenAction, ExportPsbtAction, ConfirmAction, CoinsAction, AccountPickerAction, PrivateKeysAction, QuantumKeysAction, ActivityAction, OnboardingAction, DiceAction, EntropySourceAction, ContactsAction, FundingWalletsAction, ImportSignedPsbtAction, NotebooksAction};
 
 impl State {
     pub fn dispatch_ui(&mut self, a: UiAction) {
@@ -76,9 +76,9 @@ impl State {
             UiAction::GoHome => self.on_go_home(),
             UiAction::OpenNotebooks => self.on_open_notebooks(),
             UiAction::SelectTab(tab) => match tab {
-                Tab::Notes => self.on_open_notebooks(),
-                Tab::Wallet => self.on_open_coins(),
-                Tab::Settings => self.on_settings_open(),
+                ShellTab::Notes => self.on_open_notebooks(),
+                ShellTab::Wallet => self.on_open_coins(),
+                ShellTab::Settings => self.on_settings_open(),
             },
             UiAction::OpenResetConfirm => self.on_open_reset_confirm(),
             UiAction::OpenPqExportPrivateConfirm => self.on_open_pq_export_private_confirm(),
@@ -446,7 +446,7 @@ impl State {
 #[cfg(test)]
 mod select_tab_tests {
     use super::*;
-    use crate::{Action, Route, Tab, TestHost};
+    use crate::{Action, Route, ShellTab, TestHost};
     use app_core::notes_core::Network;
     use std::collections::HashMap;
     use std::sync::Arc;
@@ -455,7 +455,7 @@ mod select_tab_tests {
         State::stub(Arc::new(TestHost::new()), Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new())
     }
 
-    fn select(from: Route, tab: Tab) -> Route {
+    fn select(from: Route, tab: ShellTab) -> Route {
         let mut st = stub();
         st.view.ui.screen = from;
         st.dispatch_ui(UiAction::SelectTab(tab));
@@ -465,21 +465,21 @@ mod select_tab_tests {
     #[test]
     fn select_notes_lands_on_the_notebook_list() {
         for from in [Route::Home, Route::Coins, Route::Settings, Route::Notebooks] {
-            assert_eq!(select(from, Tab::Notes), Route::Notebooks, "from {from:?}");
+            assert_eq!(select(from, ShellTab::Notes), Route::Notebooks, "from {from:?}");
         }
     }
 
     #[test]
     fn select_wallet_lands_on_coins() {
         for from in [Route::Notebooks, Route::Home, Route::Settings, Route::Coins] {
-            assert_eq!(select(from, Tab::Wallet), Route::Coins, "from {from:?}");
+            assert_eq!(select(from, ShellTab::Wallet), Route::Coins, "from {from:?}");
         }
     }
 
     #[test]
     fn select_settings_lands_on_settings() {
         for from in [Route::Notebooks, Route::Home, Route::Coins] {
-            assert_eq!(select(from, Tab::Settings), Route::Settings, "from {from:?}");
+            assert_eq!(select(from, ShellTab::Settings), Route::Settings, "from {from:?}");
         }
     }
 
@@ -509,7 +509,7 @@ mod select_tab_tests {
 
     #[test]
     fn select_tab_is_a_plain_ui_action() {
-        let a: Action = UiAction::SelectTab(Tab::Wallet).into();
-        assert_eq!(a, Action::Ui(UiAction::SelectTab(Tab::Wallet)));
+        let a: Action = UiAction::SelectTab(ShellTab::Wallet).into();
+        assert_eq!(a, Action::Ui(UiAction::SelectTab(ShellTab::Wallet)));
     }
 }

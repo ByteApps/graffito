@@ -705,16 +705,16 @@ enum SettingsAction
   SetComposeDefaultPayfrom(String)
   SetComposeDefaultCoins(String)
   SetComposeDefaultPqMlkem(String)
+enum ShellTab
+  Notes
+  Wallet
+  Settings
 enum SweepAction
   SetSweepTier(i32)
   SweepRateChanged
   ToggleSweepFundExternal(bool)
   SweepSend
   SetSweepLocktime(String, String)
-enum Tab
-  Notes
-  Wallet
-  Settings
 enum TermsAction
   AcceptTerms
 enum UiAction
@@ -762,7 +762,7 @@ enum UiAction
   NavBack
   BackLogged(bool, Route)
   SecureScreenChanged(bool)
-  SelectTab(Tab)
+  SelectTab(ShellTab)
   OpenResetConfirm
   OpenPqExportPrivateConfirm
 enum ViewSection
