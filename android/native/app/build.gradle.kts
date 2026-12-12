@@ -28,6 +28,19 @@ android {
     }
 }
 
+// The androidTest SecretRedactionTest scans the app's own sources for raw
+// wire secret types; ship them (minus the one file allowed to name them) as
+// test assets.
+val copyAppSourcesForContract by tasks.registering(Copy::class) {
+    from("src/main/java/com/byteapps/graffito")
+    exclude("RedactedSecret.kt")
+    into(layout.buildDirectory.dir("generated/appSourcesForContract/app-sources"))
+}
+android.sourceSets.getByName("androidTest").assets.srcDir(layout.buildDirectory.dir("generated/appSourcesForContract").get().asFile)
+tasks.configureEach {
+    if (name.startsWith("merge") && name.endsWith("AndroidTestAssets")) dependsOn(copyAppSourcesForContract)
+}
+
 dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

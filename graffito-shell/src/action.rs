@@ -8,6 +8,7 @@ use crate::secret::Secret;
 
 /// Callbacks of the Slint `Ui` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum UiAction {
     /// Tap on a header sync button while a sync runs: shows the "Syncing with the network" toast (self-handled in Slint).
     SyncBusyToast,
@@ -103,6 +104,7 @@ pub enum UiAction {
 
 /// Callbacks of the Slint `Modals` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum ModalsAction {
     /// Slint callback `contact-pq-file`.
     ContactPqFile,
@@ -136,6 +138,7 @@ pub enum ModalsAction {
 
 /// Callbacks of the Slint `Terms` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum TermsAction {
     /// first-run disclaimer gate → proceed
     AcceptTerms,
@@ -156,6 +159,7 @@ mod tests {
 
 /// Callbacks of the Slint `Settings` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum SettingsAction {
     /// Slint callback `open-pq-keys`.
     OpenPqKeys,
@@ -217,6 +221,7 @@ pub enum SettingsAction {
 
 /// Callbacks of the Slint `BackupWords` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum BackupWordsAction {
     /// Slint callback `backup-continue`.
     BackupContinue,
@@ -226,6 +231,7 @@ pub enum BackupWordsAction {
 
 /// Callbacks of the Slint `ImportKey` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum ImportKeyAction {
     /// Slint callback `import-changed`.
     ImportChanged(Secret),
@@ -241,6 +247,7 @@ pub enum ImportKeyAction {
 
 /// Callbacks of the Slint `Quiz` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum QuizAction {
     /// Slint callback `quiz-submit`.
     QuizSubmit(Secret),
@@ -248,6 +255,7 @@ pub enum QuizAction {
 
 /// Callbacks of the Slint `Home` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum HomeAction {
     /// Slint callback `open-note`.
     OpenNote(String),
@@ -261,6 +269,7 @@ pub enum HomeAction {
 
 /// Callbacks of the Slint `Note` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum NoteAction {
     /// Slint callback `unlock-note`.
     UnlockNote,
@@ -274,6 +283,7 @@ pub enum NoteAction {
 
 /// Callbacks of the Slint `Compose` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum ComposeAction {
     /// Slint callback `pq-generate-passphrase`.
     PqGeneratePassphrase,
@@ -331,6 +341,7 @@ pub enum ComposeAction {
 
 /// Callbacks of the Slint `Change` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum ChangeAction {
     /// Slint callback `change-scan`.
     ChangeScan,
@@ -340,6 +351,7 @@ pub enum ChangeAction {
 
 /// Callbacks of the Slint `PayFrom` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum PayFromAction {
     /// Slint callback `toggle-coin`.
     ToggleCoin(String, String),
@@ -353,6 +365,7 @@ pub enum PayFromAction {
 
 /// Callbacks of the Slint `Sweep` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum SweepAction {
     /// Slint callback `set-sweep-tier`.
     SetSweepTier(i32),
@@ -368,6 +381,7 @@ pub enum SweepAction {
 
 /// Callbacks of the Slint `FundingWalletScreen` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum FundingWalletScreenAction {
     /// Slint callback `funding-changed`.
     FundingChanged(String),
@@ -381,6 +395,7 @@ pub enum FundingWalletScreenAction {
 
 /// Callbacks of the Slint `ExportPsbt` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum ExportPsbtAction {
     /// export the .psbt file
     PsbtSave,
@@ -390,6 +405,7 @@ pub enum ExportPsbtAction {
 
 /// Callbacks of the Slint `Confirm` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum ConfirmAction {
     /// universal confirm screen (26) — Broadcast tap
     ConfirmBroadcast,
@@ -397,6 +413,7 @@ pub enum ConfirmAction {
 
 /// Callbacks of the Slint `Coins` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum CoinsAction {
     /// manual gap-20 deep scan (existing-funds discovery)
     SpendingScanDeep,
@@ -408,6 +425,7 @@ pub enum CoinsAction {
 
 /// Callbacks of the Slint `AccountPicker` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum AccountPickerAction {
     /// Slint callback `accounts-page`.
     AccountsPage(i32),
@@ -417,6 +435,7 @@ pub enum AccountPickerAction {
 
 /// Callbacks of the Slint `PrivateKeys` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum PrivateKeysAction {
     /// pick which single format is shown: recovery | xprv | hex | wif
     PrivateSelect(String),
@@ -428,6 +447,7 @@ pub enum PrivateKeysAction {
 
 /// Callbacks of the Slint `QuantumKeys` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum QuantumKeysAction {
     /// Slint callback `pq-set-level`.
     PqSetLevel(String),
@@ -451,6 +471,7 @@ pub enum QuantumKeysAction {
 
 /// Callbacks of the Slint `Activity` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum ActivityAction {
     /// Slint callback `act-bump-open`.
     ActBumpOpen(String, bool),
@@ -458,6 +479,7 @@ pub enum ActivityAction {
 
 /// Callbacks of the Slint `Onboarding` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum OnboardingAction {
     /// Slint callback `restore-saved-key`.
     RestoreSavedKey,
@@ -469,6 +491,7 @@ pub enum OnboardingAction {
 
 /// Callbacks of the Slint `Dice` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum DiceAction {
     /// Slint callback `dice-undo`.
     DiceUndo,
@@ -478,6 +501,7 @@ pub enum DiceAction {
 
 /// Callbacks of the Slint `EntropySource` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum EntropySourceAction {
     /// Slint callback `pick-entropy-source`.
     PickEntropySource(String),
@@ -485,6 +509,7 @@ pub enum EntropySourceAction {
 
 /// Callbacks of the Slint `Contacts` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum ContactsAction {
     /// Slint callback `sync-contacts-now`.
     SyncContactsNow,
@@ -498,6 +523,7 @@ pub enum ContactsAction {
 
 /// Callbacks of the Slint `FundingWallets` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum FundingWalletsAction {
     /// list → add-wallet entry screen
     AddFundingWallet,
@@ -513,6 +539,7 @@ pub enum FundingWalletsAction {
 
 /// Callbacks of the Slint `ImportSignedPsbt` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum ImportSignedPsbtAction {
     /// Slint callback `psbt-import-file`.
     PsbtImportFile,
@@ -522,6 +549,7 @@ pub enum ImportSignedPsbtAction {
 
 /// Callbacks of the Slint `Notebooks` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum NotebooksAction {
     /// Slint callback `settings-open`.
     SettingsOpen,
@@ -537,6 +565,7 @@ pub enum NotebooksAction {
 
 /// Every action of every global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum Action {
     Ui(UiAction),
     Modals(ModalsAction),

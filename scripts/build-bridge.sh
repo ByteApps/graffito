@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the UniFFI bridge (graffito-ffi) for the native apps.
 #
-#   scripts/build-bridge.sh [--apple] [--android] [--check] [--test-hooks]
+#   scripts/build-bridge.sh [--apple] [--android] [--contract] [--check] [--test-hooks]
 #
 # --apple    static libs for ios-sim / ios / macOS (arm64), Swift bindings into
 #            apple/GraffitoKit/Sources, apple/GraffitoKit/GraffitoFFI.xcframework.
@@ -12,8 +12,18 @@
 # --android  cargo-ndk arm64-v8a libgraffito_ffi.so (16 KB pages) into
 #            android/native/app/src/main/jniLibs, Kotlin bindings into
 #            android/native/app/src/main/java
+# --contract regenerate the golden interface dump graffito-ffi/contract/
+#            interface.txt (every exported type, field, variant, function and
+#            method, from the library's UniFFI metadata). Alone it touches
+#            nothing else. Do this deliberately, in its own pull request:
+#            docs/plans/native-ui-contracts.md
 # --check    regenerate the bindings into a temp dir and fail if they differ
-#            from the committed ones (builds the libs, writes nothing in-tree)
+#            from the committed ones (builds the libs, writes nothing in-tree).
+#            Also fails if the golden interface dump differs.
+#            The bridge has two UniFFI components (graffito_shell: the shell
+#            types; graffito_ffi: the app object), so there are two Swift
+#            files, two C headers (one modulemap with both modules) and two
+#            Kotlin packages.
 # --test-hooks  build with graffito-ffi's `test-hooks` feature (Android: the
 #            instrumented tests need storage_probe; Apple: the test host
 #            needs GRAFFITO_KEYCHAIN_MEMORY=1 honoured, because the libs are
@@ -39,18 +49,19 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 export PATH="$HOME/.cargo/bin:$PATH"
 
-DO_APPLE=0; DO_ANDROID=0; CHECK=0; HOOKS=0
+DO_APPLE=0; DO_ANDROID=0; CHECK=0; HOOKS=0; CONTRACT=0
 for a in "$@"; do
   case "$a" in
     --apple) DO_APPLE=1 ;;
     --android) DO_ANDROID=1 ;;
     --check) CHECK=1 ;;
+    --contract) CONTRACT=1 ;;
     --test-hooks) HOOKS=1 ;;
-    -h|--help) sed -n 2,32p "$0"; exit 0 ;;
+    -h|--help) sed -n 2,42p "$0"; exit 0 ;;
     *) echo "unknown argument: $a" >&2; exit 2 ;;
   esac
 done
-if [ $DO_APPLE = 0 ] && [ $DO_ANDROID = 0 ]; then DO_APPLE=1; DO_ANDROID=1; fi
+if [ $DO_APPLE = 0 ] && [ $DO_ANDROID = 0 ] && [ $CONTRACT = 0 ]; then DO_APPLE=1; DO_ANDROID=1; fi
 
 CRATE=graffito-ffi
 LIB=libgraffito_ffi
@@ -114,9 +125,9 @@ if [ $DO_APPLE = 1 ]; then
   GEN="$TMP/swift"; mkdir -p "$GEN/sources" "$GEN/headers"
   $BINDGEN generate --library "$TD/aarch64-apple-darwin/release/$LIB.a" \
     --language swift --out-dir "$GEN/all"
-  cp "$GEN/all/graffito_ffi.swift" "$GEN/sources/"
-  cp "$GEN/all/graffito_ffiFFI.h" "$GEN/headers/"
-  cp "$GEN/all/graffito_ffiFFI.modulemap" "$GEN/headers/module.modulemap"
+  cp "$GEN/all/graffito_ffi.swift" "$GEN/all/graffito_shell.swift" "$GEN/sources/"
+  cp "$GEN/all/graffito_ffiFFI.h" "$GEN/all/graffito_shellFFI.h" "$GEN/headers/"
+  cat "$GEN/all/graffito_ffiFFI.modulemap" "$GEN/all/graffito_shellFFI.modulemap" > "$GEN/headers/module.modulemap"
 
   if [ $CHECK = 1 ]; then
     compare "$GEN/sources" "$SWIFT_SRC" "Swift"
@@ -125,7 +136,7 @@ if [ $DO_APPLE = 1 ]; then
     # default build writes them.
     if [ $HOOKS = 0 ]; then
       mkdir -p "$SWIFT_SRC"
-      cp "$GEN/sources/graffito_ffi.swift" "$SWIFT_SRC/"
+      cp "$GEN/sources/graffito_ffi.swift" "$GEN/sources/graffito_shell.swift" "$SWIFT_SRC/"
     fi
     mkdir -p "$KOUT"
     rm -rf "$KOUT/GraffitoFFI.xcframework"
@@ -186,5 +197,28 @@ if [ $DO_ANDROID = 1 ]; then
     mkdir -p "$KOTLIN_SRC"
     cp -R "$GEN"/. "$KOTLIN_SRC"/
     echo "built $SO"
+  fi
+fi
+
+# Golden interface dump (host library; the metadata is target-independent and
+# identical with or without --test-hooks).
+if [ $CONTRACT = 1 ] || [ $CHECK = 1 ]; then
+  cargo build --locked --release -p $CRATE
+  cargo build --locked --release -p $CRATE --bin contract-dump
+  GOLDEN="$ROOT/$CRATE/contract/interface.txt"
+  mkdir -p "$TMP/contract"
+  "$ROOT/target/release/contract-dump" "$ROOT/target/release/$LIB.a" > "$TMP/contract/interface.txt"
+  if [ $CHECK = 1 ]; then
+    if ! diff "$TMP/contract/interface.txt" "$GOLDEN" >/dev/null 2>&1; then
+      echo "FAIL: the bridge interface differs from the golden dump ($CRATE/contract/interface.txt)" >&2
+      diff "$TMP/contract/interface.txt" "$GOLDEN" | head -20 >&2 || true
+      echo "An intended change must be additive or bump CONTRACT_VERSION, as its own PR; regenerate with: scripts/build-bridge.sh --contract" >&2
+      exit 1
+    fi
+    echo "ok: interface dump matches committed"
+  else
+    mkdir -p "$(dirname "$GOLDEN")"
+    cp "$TMP/contract/interface.txt" "$GOLDEN"
+    echo "wrote $CRATE/contract/interface.txt"
   fi
 fi

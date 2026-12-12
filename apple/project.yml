@@ -72,6 +72,24 @@ targets:
         "CODE_SIGN_IDENTITY[sdk=macosx*]": "-"
         PRODUCT_BUNDLE_IDENTIFIER: com.byteapps.graffito.dev.uitests
         TEST_TARGET_NAME: Graffito
+  GraffitoTests:
+    type: bundle.unit-test
+    supportedDestinations: [iOS, macOS]
+    sources:
+      - path: GraffitoTests
+    dependencies:
+      - target: Graffito
+    settings:
+      base:
+        GRAFFITO_FFI_DIR: "$(SRCROOT)/GraffitoKit"
+        "GRAFFITO_FFI_SLICE[sdk=macosx*]": macos-arm64
+        "GRAFFITO_FFI_SLICE[sdk=iphonesimulator*]": ios-arm64-simulator
+        "GRAFFITO_FFI_SLICE[sdk=iphoneos*]": ios-arm64
+        SWIFT_INCLUDE_PATHS: "$(inherited) $(GRAFFITO_FFI_DIR)/GraffitoFFI.xcframework/$(GRAFFITO_FFI_SLICE)/Headers"
+        "CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]": NO
+        "CODE_SIGN_IDENTITY[sdk=macosx*]": "-"
+        PRODUCT_BUNDLE_IDENTIFIER: com.byteapps.graffito.dev.tests
+        GENERATE_INFOPLIST_FILE: YES
 schemes:
   Graffito:
     build:
@@ -79,4 +97,5 @@ schemes:
         Graffito: all
     test:
       targets:
+        - GraffitoTests
         - GraffitoUITests

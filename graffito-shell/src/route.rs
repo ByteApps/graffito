@@ -2,6 +2,7 @@
 
 /// One variant per variant of `export enum Screen` in `ui/types.slint`, same order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum Route {
     #[default]
     Onboarding,

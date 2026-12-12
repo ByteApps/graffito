@@ -13,11 +13,20 @@ crate-type = ["staticlib", "cdylib", "lib"]
 name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
 
+[[bin]]
+name = "contract-dump"
+path = "src/bin/contract-dump.rs"
+
 [dependencies]
 app-core = { path = "../app-core" }
 notes-core = { path = "../notes-core" }
 uniffi = { version = "0.33", features = ["cli"] }
+# Read the embedded metadata for the golden interface dump (bin + test only).
+uniffi_bindgen = "=0.33.0"
+uniffi_meta = "=0.33.0"
+anyhow = "1"
 zeroize = "1"
+graffito-shell = { path = "../graffito-shell", features = ["uniffi"] }
 graffito-platform = { path = "../graffito-platform" }
 
 [features]

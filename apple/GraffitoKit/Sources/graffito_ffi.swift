@@ -580,15 +580,22 @@ fileprivate struct FfiConverterString: FfiConverter {
 
 
 /**
- * Implemented in Swift / Kotlin. Called from a Rust-owned thread.
+ * Implemented in Swift / Kotlin. Called from the app's worker thread, never
+ * on the caller's stack and never with an internal lock held, so it may call
+ * straight back into the app.
  */
 public protocol AppListener: AnyObject, Sendable {
     
-    func changed() 
+    /**
+     * The views named in `sections` changed; re-read them with the getters.
+     */
+    func changed(sections: [ViewSection]) 
     
 }
 /**
- * Implemented in Swift / Kotlin. Called from a Rust-owned thread.
+ * Implemented in Swift / Kotlin. Called from the app's worker thread, never
+ * on the caller's stack and never with an internal lock held, so it may call
+ * straight back into the app.
  */
 open class AppListenerImpl: AppListener, @unchecked Sendable {
     fileprivate let handle: UInt64
@@ -643,10 +650,14 @@ open class AppListenerImpl: AppListener, @unchecked Sendable {
     
 
     
-open func changed()  {try! rustCall() {
+    /**
+     * The views named in `sections` changed; re-read them with the getters.
+     */
+open func changed(sections: [ViewSection])  {try! rustCall() {
         uniffiCallStatus in
     uniffi_graffito_ffi_fn_method_applistener_changed(
-            self.uniffiCloneHandle(),uniffiCallStatus
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceTypeViewSection.lower(sections),uniffiCallStatus
     )
 }
 }
@@ -681,9 +692,11 @@ fileprivate struct UniffiCallbackInterfaceAppListener {
         },
         changed: { (
             uniffiHandle: UInt64,
+            sections: RustBuffer,
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
+            nonisolated(unsafe) let sections = sections
 
             let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
@@ -691,6 +704,7 @@ fileprivate struct UniffiCallbackInterfaceAppListener {
                     throw UniffiInternalError.unexpectedStaleHandle
                 }
                 return uniffiObj.changed(
+                     sections: try FfiConverterSequenceTypeViewSection.lift(sections)
                 )
             }
 
@@ -781,19 +795,331 @@ public func FfiConverterTypeAppListener_lift(_ handle: UInt64) throws -> AppList
 
 
 
+/**
+ * Demo change callback. Called from the app's worker thread.
+ */
+public protocol DemoListener: AnyObject, Sendable {
+    
+    func changed() 
+    
+}
+/**
+ * Demo change callback. Called from the app's worker thread.
+ */
+open class DemoListenerImpl: DemoListener, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_graffito_ffi_fn_clone_demolistener(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_graffito_ffi_fn_free_demolistener(handle, $0) }
+    }
+
+    
+
+    
+open func changed()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_demolistener_changed(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceDemoListener {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceDemoListener = UniffiVTableCallbackInterfaceDemoListener(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeDemoListener.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface DemoListener: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeDemoListener.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface DemoListener: handle missing in uniffiClone")
+            }
+        },
+        changed: { (
+            uniffiHandle: UInt64,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+
+            let makeCall: @Sendable () throws -> () = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeDemoListener.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.changed(
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceDemoListener> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceDemoListener>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitDemoListener() {
+    uniffi_graffito_ffi_fn_init_callback_vtable_demolistener(UniffiCallbackInterfaceDemoListener.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDemoListener: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<DemoListener>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = DemoListener
+
+    public static func lift(_ handle: UInt64) throws -> DemoListener {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return DemoListenerImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: DemoListener) -> UInt64 {
+         if let rustImpl = value as? DemoListenerImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DemoListener {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: DemoListener, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDemoListener_lift(_ handle: UInt64) throws -> DemoListener {
+    return try FfiConverterTypeDemoListener.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeDemoListener_lower(_ value: DemoListener) -> UInt64 {
+    return FfiConverterTypeDemoListener.lower(value)
+}
+
+
+
+
+
+
+/**
+ * The app object. `Send + Sync`; state sits behind a mutex that is released
+ * before any listener is called.
+ */
 public protocol GraffitoAppProtocol: AnyObject, Sendable {
+    
+    func accountPicker()  -> AccountPickerView
+    
+    func activity()  -> ActivityView
+    
+    func backupWords()  -> BackupWordsView
+    
+    func change()  -> ChangeView
+    
+    /**
+     * Forget every recorded action (drops, and so wipes, their payloads).
+     */
+    func clearDispatched() 
+    
+    func coins()  -> CoinsView
+    
+    func compose()  -> ComposeView
+    
+    func confirm()  -> ConfirmView
+    
+    func contacts()  -> ContactsView
     
     func demo()  -> DemoView
     
+    func dice()  -> DiceView
+    
     /**
-     * Returns at once; actions are applied in order on one background
-     * thread, then every listener's `changed()` is called from that thread.
+     * Returns at once. Fixture mode: records the action (see `dispatched`)
+     * and applies only pure navigation, i.e. the `Set` assignments of
+     * `back_step` for `Ui(NavBack)`. Everything else is recorded only.
      */
     func dispatch(action: Action) 
     
+    /**
+     * Spike: returns at once; applied in order on the worker thread, then
+     * every demo listener is called from that thread.
+     */
+    func dispatchDemo(action: DemoAction) 
+    
+    /**
+     * The last `DISPATCH_LOG_CAP` (256) actions passed to `dispatch`, oldest
+     * first (test surface). Only apps built with `new_fixture` record; for
+     * `GraffitoApp::new()` this is always empty, so secret payloads are not
+     * retained. Secret payloads stay wipe-on-drop on the Rust side.
+     */
+    func dispatched()  -> [Action]
+    
+    func entropySource()  -> EntropySourceView
+    
+    func exportPsbt()  -> ExportPsbtView
+    
+    func fundingWalletScreen()  -> FundingWalletScreenView
+    
+    func fundingWallets()  -> FundingWalletsView
+    
+    func home()  -> HomeView
+    
+    func importKey()  -> ImportKeyView
+    
+    func importSignedPsbt()  -> ImportSignedPsbtView
+    
+    func info()  -> InfoView
+    
+    /**
+     * Switch to another fixture. The log of dispatched actions is kept (and a
+     * non-recording app stays non-recording).
+     * Listeners hear about exactly the sections whose view differs.
+     */
+    func loadFixture(name: String) throws 
+    
+    func modals()  -> ModalsView
+    
+    func note()  -> NoteView
+    
+    func notebooks()  -> NotebooksView
+    
+    func onboarding()  -> OnboardingView
+    
+    /**
+     * The modals currently open (as `ui/app.slint` would draw them).
+     */
+    func openModals()  -> [Modal]
+    
+    func payFrom()  -> PayFromView
+    
+    func privateKeys()  -> PrivateKeysView
+    
+    func publicKeys()  -> PublicKeysView
+    
+    func quantumKeys()  -> QuantumKeysView
+    
+    func quiz()  -> QuizView
+    
+    /**
+     * The current screen.
+     */
+    func route()  -> Route
+    
+    func settings()  -> SettingsView
+    
+    /**
+     * Register a listener. Several are allowed.
+     */
     func subscribe(listener: AppListener) 
     
+    func subscribeDemo(listener: DemoListener) 
+    
+    func sweep()  -> SweepView
+    
+    func terms()  -> TermsView
+    
+    func ui()  -> UiView
+    
 }
+/**
+ * The app object. `Send + Sync`; state sits behind a mutex that is released
+ * before any listener is called.
+ */
 open class GraffitoApp: GraffitoAppProtocol, @unchecked Sendable {
     fileprivate let handle: UInt64
 
@@ -833,6 +1159,9 @@ open class GraffitoApp: GraffitoAppProtocol, @unchecked Sendable {
     public func uniffiCloneHandle() -> UInt64 {
         return try! rustCall { uniffi_graffito_ffi_fn_clone_graffitoapp(self.handle, $0) }
     }
+    /**
+     * An app in the default state (the onboarding screen's defaults).
+     */
 public convenience init() {
     let handle =
         try! rustCall() {
@@ -853,7 +1182,102 @@ public convenience init() {
     }
 
     
+    /**
+     * An app serving the named fixture (fixture mode).
+     */
+public static func newFixture(name: String)throws  -> GraffitoApp  {
+    return try  FfiConverterTypeGraffitoApp_lift(try rustCallWithError(FfiConverterTypeGraffitoError_lift) {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_constructor_graffitoapp_new_fixture(
+        FfiConverterString.lower(name),uniffiCallStatus
+    )
+})
+}
+    
 
+    
+open func accountPicker() -> AccountPickerView  {
+    return try!  FfiConverterTypeAccountPickerView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_account_picker(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func activity() -> ActivityView  {
+    return try!  FfiConverterTypeActivityView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_activity(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func backupWords() -> BackupWordsView  {
+    return try!  FfiConverterTypeBackupWordsView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_backup_words(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func change() -> ChangeView  {
+    return try!  FfiConverterTypeChangeView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_change(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Forget every recorded action (drops, and so wipes, their payloads).
+     */
+open func clearDispatched()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_clear_dispatched(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+    
+open func coins() -> CoinsView  {
+    return try!  FfiConverterTypeCoinsView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_coins(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func compose() -> ComposeView  {
+    return try!  FfiConverterTypeComposeView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_compose(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func confirm() -> ConfirmView  {
+    return try!  FfiConverterTypeConfirmView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_confirm(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func contacts() -> ContactsView  {
+    return try!  FfiConverterTypeContactsView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_contacts(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
     
 open func demo() -> DemoView  {
     return try!  FfiConverterTypeDemoView_lift(try! rustCall() {
@@ -864,9 +1288,19 @@ open func demo() -> DemoView  {
 })
 }
     
+open func dice() -> DiceView  {
+    return try!  FfiConverterTypeDiceView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_dice(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
     /**
-     * Returns at once; actions are applied in order on one background
-     * thread, then every listener's `changed()` is called from that thread.
+     * Returns at once. Fixture mode: records the action (see `dispatched`)
+     * and applies only pure navigation, i.e. the `Set` assignments of
+     * `back_step` for `Ui(NavBack)`. Everything else is recorded only.
      */
 open func dispatch(action: Action)  {try! rustCall() {
         uniffiCallStatus in
@@ -877,6 +1311,237 @@ open func dispatch(action: Action)  {try! rustCall() {
 }
 }
     
+    /**
+     * Spike: returns at once; applied in order on the worker thread, then
+     * every demo listener is called from that thread.
+     */
+open func dispatchDemo(action: DemoAction)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_dispatch_demo(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeDemoAction_lower(action),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * The last `DISPATCH_LOG_CAP` (256) actions passed to `dispatch`, oldest
+     * first (test surface). Only apps built with `new_fixture` record; for
+     * `GraffitoApp::new()` this is always empty, so secret payloads are not
+     * retained. Secret payloads stay wipe-on-drop on the Rust side.
+     */
+open func dispatched() -> [Action]  {
+    return try!  FfiConverterSequenceTypeAction.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_dispatched(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func entropySource() -> EntropySourceView  {
+    return try!  FfiConverterTypeEntropySourceView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_entropy_source(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func exportPsbt() -> ExportPsbtView  {
+    return try!  FfiConverterTypeExportPsbtView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_export_psbt(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func fundingWalletScreen() -> FundingWalletScreenView  {
+    return try!  FfiConverterTypeFundingWalletScreenView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_funding_wallet_screen(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func fundingWallets() -> FundingWalletsView  {
+    return try!  FfiConverterTypeFundingWalletsView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_funding_wallets(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func home() -> HomeView  {
+    return try!  FfiConverterTypeHomeView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_home(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func importKey() -> ImportKeyView  {
+    return try!  FfiConverterTypeImportKeyView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_import_key(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func importSignedPsbt() -> ImportSignedPsbtView  {
+    return try!  FfiConverterTypeImportSignedPsbtView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_import_signed_psbt(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func info() -> InfoView  {
+    return try!  FfiConverterTypeInfoView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_info(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Switch to another fixture. The log of dispatched actions is kept (and a
+     * non-recording app stays non-recording).
+     * Listeners hear about exactly the sections whose view differs.
+     */
+open func loadFixture(name: String)throws   {try rustCallWithError(FfiConverterTypeGraffitoError_lift) {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_load_fixture(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(name),uniffiCallStatus
+    )
+}
+}
+    
+open func modals() -> ModalsView  {
+    return try!  FfiConverterTypeModalsView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_modals(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func note() -> NoteView  {
+    return try!  FfiConverterTypeNoteView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_note(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func notebooks() -> NotebooksView  {
+    return try!  FfiConverterTypeNotebooksView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_notebooks(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func onboarding() -> OnboardingView  {
+    return try!  FfiConverterTypeOnboardingView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_onboarding(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The modals currently open (as `ui/app.slint` would draw them).
+     */
+open func openModals() -> [Modal]  {
+    return try!  FfiConverterSequenceTypeModal.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_open_modals(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func payFrom() -> PayFromView  {
+    return try!  FfiConverterTypePayFromView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_pay_from(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func privateKeys() -> PrivateKeysView  {
+    return try!  FfiConverterTypePrivateKeysView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_private_keys(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func publicKeys() -> PublicKeysView  {
+    return try!  FfiConverterTypePublicKeysView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_public_keys(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func quantumKeys() -> QuantumKeysView  {
+    return try!  FfiConverterTypeQuantumKeysView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_quantum_keys(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func quiz() -> QuizView  {
+    return try!  FfiConverterTypeQuizView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_quiz(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * The current screen.
+     */
+open func route() -> Route  {
+    return try!  FfiConverterTypeRoute_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_route(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func settings() -> SettingsView  {
+    return try!  FfiConverterTypeSettingsView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_settings(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Register a listener. Several are allowed.
+     */
 open func subscribe(listener: AppListener)  {try! rustCall() {
         uniffiCallStatus in
     uniffi_graffito_ffi_fn_method_graffitoapp_subscribe(
@@ -884,6 +1549,42 @@ open func subscribe(listener: AppListener)  {try! rustCall() {
         FfiConverterTypeAppListener_lower(listener),uniffiCallStatus
     )
 }
+}
+    
+open func subscribeDemo(listener: DemoListener)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_subscribe_demo(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeDemoListener_lower(listener),uniffiCallStatus
+    )
+}
+}
+    
+open func sweep() -> SweepView  {
+    return try!  FfiConverterTypeSweepView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_sweep(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func terms() -> TermsView  {
+    return try!  FfiConverterTypeTermsView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_terms(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func ui() -> UiView  {
+    return try!  FfiConverterTypeUiView_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_ui(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
 }
     
 
@@ -1072,7 +1773,7 @@ public func FfiConverterTypeStorageProbe_lift(_ buf: RustBuffer) throws -> Stora
 
 
 
-public enum Action: Equatable, Hashable {
+public enum DemoAction: Equatable, Hashable {
     
     case increment
     /**
@@ -1089,16 +1790,16 @@ public enum Action: Equatable, Hashable {
 }
 
 #if compiler(>=6)
-extension Action: Sendable {}
+extension DemoAction: Sendable {}
 #endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public struct FfiConverterTypeAction: FfiConverterRustBuffer {
-    typealias SwiftType = Action
+public struct FfiConverterTypeDemoAction: FfiConverterRustBuffer {
+    typealias SwiftType = DemoAction
 
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Action {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DemoAction {
         let variant: Int32 = try readInt(&buf)
         switch variant {
         
@@ -1111,7 +1812,7 @@ public struct FfiConverterTypeAction: FfiConverterRustBuffer {
         }
     }
 
-    public static func write(_ value: Action, into buf: inout [UInt8]) {
+    public static func write(_ value: DemoAction, into buf: inout [UInt8]) {
         switch value {
         
         
@@ -1131,15 +1832,361 @@ public struct FfiConverterTypeAction: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeAction_lift(_ buf: RustBuffer) throws -> Action {
-    return try FfiConverterTypeAction.lift(buf)
+public func FfiConverterTypeDemoAction_lift(_ buf: RustBuffer) throws -> DemoAction {
+    return try FfiConverterTypeDemoAction.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-@Sendable public func FfiConverterTypeAction_lower(_ value: Action) -> RustBuffer {
-    return FfiConverterTypeAction.lower(value)
+@Sendable public func FfiConverterTypeDemoAction_lower(_ value: DemoAction) -> RustBuffer {
+    return FfiConverterTypeDemoAction.lower(value)
+}
+
+
+
+/**
+ * Failures of the fixture API.
+ */
+public 
+enum GraffitoError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
+
+    
+    
+    /**
+     * No fixture has this name (see `fixture_names()`).
+     */
+    case UnknownFixture(name: String
+    )
+
+    
+
+    
+
+    
+    public var errorDescription: String? {
+        String(reflecting: self)
+    }
+    
+}
+
+#if compiler(>=6)
+extension GraffitoError: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeGraffitoError: FfiConverterRustBuffer {
+    typealias SwiftType = GraffitoError
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> GraffitoError {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        
+
+        
+        case 1: return .UnknownFixture(
+            name: try FfiConverterString.read(from: &buf)
+            )
+
+         default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: GraffitoError, into buf: inout [UInt8]) {
+        switch value {
+
+        
+
+        
+        
+        case let .UnknownFixture(name):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(name, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeGraffitoError_lift(_ buf: RustBuffer) throws -> GraffitoError {
+    return try FfiConverterTypeGraffitoError.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeGraffitoError_lower(_ value: GraffitoError) -> RustBuffer {
+    return FfiConverterTypeGraffitoError.lower(value)
+}
+
+
+/**
+ * One variant per view; names the views a change touched.
+ */
+
+public enum ViewSection: Equatable, Hashable {
+    
+    case ui
+    case modals
+    case info
+    case terms
+    case settings
+    case backupWords
+    case importKey
+    case quiz
+    case home
+    case note
+    case compose
+    case change
+    case payFrom
+    case sweep
+    case fundingWalletScreen
+    case exportPsbt
+    case confirm
+    case coins
+    case accountPicker
+    case publicKeys
+    case privateKeys
+    case quantumKeys
+    case activity
+    case onboarding
+    case dice
+    case entropySource
+    case contacts
+    case fundingWallets
+    case importSignedPsbt
+    case notebooks
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ViewSection: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeViewSection: FfiConverterRustBuffer {
+    typealias SwiftType = ViewSection
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ViewSection {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .ui
+        
+        case 2: return .modals
+        
+        case 3: return .info
+        
+        case 4: return .terms
+        
+        case 5: return .settings
+        
+        case 6: return .backupWords
+        
+        case 7: return .importKey
+        
+        case 8: return .quiz
+        
+        case 9: return .home
+        
+        case 10: return .note
+        
+        case 11: return .compose
+        
+        case 12: return .change
+        
+        case 13: return .payFrom
+        
+        case 14: return .sweep
+        
+        case 15: return .fundingWalletScreen
+        
+        case 16: return .exportPsbt
+        
+        case 17: return .confirm
+        
+        case 18: return .coins
+        
+        case 19: return .accountPicker
+        
+        case 20: return .publicKeys
+        
+        case 21: return .privateKeys
+        
+        case 22: return .quantumKeys
+        
+        case 23: return .activity
+        
+        case 24: return .onboarding
+        
+        case 25: return .dice
+        
+        case 26: return .entropySource
+        
+        case 27: return .contacts
+        
+        case 28: return .fundingWallets
+        
+        case 29: return .importSignedPsbt
+        
+        case 30: return .notebooks
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ViewSection, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .ui:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .modals:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .info:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .terms:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .settings:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .backupWords:
+            writeInt(&buf, Int32(6))
+        
+        
+        case .importKey:
+            writeInt(&buf, Int32(7))
+        
+        
+        case .quiz:
+            writeInt(&buf, Int32(8))
+        
+        
+        case .home:
+            writeInt(&buf, Int32(9))
+        
+        
+        case .note:
+            writeInt(&buf, Int32(10))
+        
+        
+        case .compose:
+            writeInt(&buf, Int32(11))
+        
+        
+        case .change:
+            writeInt(&buf, Int32(12))
+        
+        
+        case .payFrom:
+            writeInt(&buf, Int32(13))
+        
+        
+        case .sweep:
+            writeInt(&buf, Int32(14))
+        
+        
+        case .fundingWalletScreen:
+            writeInt(&buf, Int32(15))
+        
+        
+        case .exportPsbt:
+            writeInt(&buf, Int32(16))
+        
+        
+        case .confirm:
+            writeInt(&buf, Int32(17))
+        
+        
+        case .coins:
+            writeInt(&buf, Int32(18))
+        
+        
+        case .accountPicker:
+            writeInt(&buf, Int32(19))
+        
+        
+        case .publicKeys:
+            writeInt(&buf, Int32(20))
+        
+        
+        case .privateKeys:
+            writeInt(&buf, Int32(21))
+        
+        
+        case .quantumKeys:
+            writeInt(&buf, Int32(22))
+        
+        
+        case .activity:
+            writeInt(&buf, Int32(23))
+        
+        
+        case .onboarding:
+            writeInt(&buf, Int32(24))
+        
+        
+        case .dice:
+            writeInt(&buf, Int32(25))
+        
+        
+        case .entropySource:
+            writeInt(&buf, Int32(26))
+        
+        
+        case .contacts:
+            writeInt(&buf, Int32(27))
+        
+        
+        case .fundingWallets:
+            writeInt(&buf, Int32(28))
+        
+        
+        case .importSignedPsbt:
+            writeInt(&buf, Int32(29))
+        
+        
+        case .notebooks:
+            writeInt(&buf, Int32(30))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeViewSection_lift(_ buf: RustBuffer) throws -> ViewSection {
+    return try FfiConverterTypeViewSection.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeViewSection_lower(_ value: ViewSection) -> RustBuffer {
+    return FfiConverterTypeViewSection.lower(value)
 }
 
 
@@ -1164,6 +2211,106 @@ fileprivate struct FfiConverterOptionTypeStorageProbe: FfiConverterRustBuffer {
         case 1: return try FfiConverterTypeStorageProbe.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
+    typealias SwiftType = [String]
+
+    public static func write(_ value: [String], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterString.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [String] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [String]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterString.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeViewSection: FfiConverterRustBuffer {
+    typealias SwiftType = [ViewSection]
+
+    public static func write(_ value: [ViewSection], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeViewSection.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ViewSection] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ViewSection]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeViewSection.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeAction: FfiConverterRustBuffer {
+    typealias SwiftType = [Action]
+
+    public static func write(_ value: [Action], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeAction.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [Action] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [Action]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeAction.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeModal: FfiConverterRustBuffer {
+    typealias SwiftType = [Modal]
+
+    public static func write(_ value: [Modal], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeModal.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [Modal] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [Modal]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeModal.read(from: &buf))
+        }
+        return seq
     }
 }
 /**
@@ -1215,6 +2362,27 @@ public func testHooksEnabled() -> Bool  {
     )
 })
 }
+/**
+ * Version of the frozen bridge contract; apps compare it at start-up.
+ */
+public func contractVersion() -> UInt32  {
+    return try!  FfiConverterUInt32.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_func_contract_version(uniffiCallStatus
+    )
+})
+}
+/**
+ * Every fixture name `GraffitoApp::new_fixture` and `load_fixture` accept:
+ * the 28 screens, then the modals.
+ */
+public func fixtureNames() -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_func_fixture_names(uniffiCallStatus
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -1243,23 +2411,148 @@ private let initializationResult: InitializationResult = {
     if (uniffi_graffito_ffi_checksum_func_test_hooks_enabled() != 45210) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_graffito_ffi_checksum_method_applistener_changed() != 21801) {
+    if (uniffi_graffito_ffi_checksum_func_contract_version() != 53584) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_graffito_ffi_checksum_method_graffitoapp_demo() != 14126) {
+    if (uniffi_graffito_ffi_checksum_func_fixture_names() != 36366) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_graffito_ffi_checksum_method_graffitoapp_dispatch() != 63670) {
+    if (uniffi_graffito_ffi_checksum_method_applistener_changed() != 42134) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_graffito_ffi_checksum_method_graffitoapp_subscribe() != 40745) {
+    if (uniffi_graffito_ffi_checksum_method_demolistener_changed() != 49120) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_graffito_ffi_checksum_constructor_graffitoapp_new() != 16582) {
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_account_picker() != 52309) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_activity() != 51063) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_backup_words() != 61944) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_change() != 4238) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_clear_dispatched() != 8824) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_coins() != 14187) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_compose() != 58898) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_confirm() != 24227) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_contacts() != 56879) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_demo() != 41213) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_dice() != 26488) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_dispatch() != 26243) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_dispatch_demo() != 64966) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_dispatched() != 8451) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_entropy_source() != 49137) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_export_psbt() != 16956) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_funding_wallet_screen() != 20304) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_funding_wallets() != 12103) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_home() != 1699) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_import_key() != 63012) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_import_signed_psbt() != 60227) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_info() != 35056) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_load_fixture() != 32520) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_modals() != 59847) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_note() != 33317) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_notebooks() != 59400) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_onboarding() != 39107) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_open_modals() != 52571) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_pay_from() != 33194) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_private_keys() != 41789) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_public_keys() != 51882) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_quantum_keys() != 64104) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_quiz() != 41583) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_route() != 54586) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_settings() != 50783) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_subscribe() != 40418) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_subscribe_demo() != 46040) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_sweep() != 53991) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_terms() != 56370) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_ui() != 42491) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_constructor_graffitoapp_new() != 31223) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_constructor_graffitoapp_new_fixture() != 33674) {
         return InitializationResult.apiChecksumMismatch
     }
 
     uniffiCallbackInitAppListener()
+    uniffiCallbackInitDemoListener()
+    uniffiEnsureGraffitoShellInitialized()
     return InitializationResult.ok
 }()
 

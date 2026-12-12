@@ -4,10 +4,22 @@
 //! A front end mirrors [`Views`] into its widgets and turns user input into
 //! the `…Action` enums. See `docs/plans/native-ui-migration.md`.
 
+#[cfg(feature = "uniffi")]
+uniffi::setup_scaffolding!("graffito_shell");
+
+/// Version of the frozen bridge contract (the views, items, routes, actions
+/// and fixture snapshots a native front end is built against). Bumped on any
+/// NON-additive change; additive changes keep it. Apps compare it at start-up.
+/// Rules and log: `docs/plans/native-ui-contracts.md`.
+pub const CONTRACT_VERSION: u32 = 1;
+
 pub mod action;
 pub mod back;
+#[cfg(feature = "uniffi")]
+pub mod bridge;
 pub mod fixture;
 pub mod items;
+pub mod modal;
 pub mod qr;
 pub mod route;
 pub mod secret;
@@ -17,6 +29,7 @@ pub use back::{back_step, BackOp, BackStep, UiPatch};
 pub use action::*;
 pub use fixture::{fixture, fixture_names, open_modals};
 pub use items::*;
+pub use modal::Modal;
 pub use route::{NavStack, Route};
 pub use qr::{qr_matrix, secret_qr_matrix, QrMatrix, SecretQrMatrix};
 pub use secret::{Secret, SecretList};

@@ -3033,12 +3033,16 @@ dependencies = [
 name = "graffito-ffi"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "app-core",
  "graffito-platform",
+ "graffito-shell",
  "jni 0.21.1",
  "ndk-context",
  "notes-core",
  "uniffi",
+ "uniffi_bindgen",
+ "uniffi_meta",
  "zeroize",
 ]
 
@@ -3064,6 +3068,7 @@ name = "graffito-shell"
 version = "0.1.0"
 dependencies = [
  "qrcode",
+ "uniffi",
  "zeroize",
 ]
 

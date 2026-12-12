@@ -5,6 +5,7 @@ use crate::items::*;
 
 /// View state of the Slint `Compose` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct ComposeView {
     /// `in`.
     pub to_chips: Vec<ContactItem>,

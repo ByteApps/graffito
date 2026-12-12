@@ -4,6 +4,7 @@ use crate::items::*;
 
 /// View state of the Slint `Sweep` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct SweepView {
     /// `in`.
     pub funding_summary: String,

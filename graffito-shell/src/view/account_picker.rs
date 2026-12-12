@@ -4,6 +4,7 @@ use crate::items::*;
 
 /// View state of the Slint `AccountPicker` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct AccountPickerView {
     /// `in`.
     pub accounts: Vec<AccountItem>,

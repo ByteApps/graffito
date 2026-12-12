@@ -63,6 +63,7 @@ pub use sweep::*;
 
 /// View state of the Slint `Ui` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct UiView {
     /// `in-out`.
     pub screen: Route,
@@ -387,6 +388,7 @@ impl Default for UiView {
 
 /// View state of the Slint `Modals` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct ModalsView {
     /// `in`.
     pub ready: bool,
@@ -459,6 +461,7 @@ impl Default for ModalsView {
 
 /// View state of the Slint `Info` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct InfoView {
     /// `in`.
     pub info_title: String,
@@ -480,6 +483,7 @@ impl Default for InfoView {
 
 /// View state of the Slint `Terms` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct TermsView {
     /// `in`.
     pub disclaimer_body: String,

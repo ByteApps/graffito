@@ -4,6 +4,7 @@ use crate::secret::{Secret};
 
 /// View state of the Slint `Quiz` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct QuizView {
     /// `in`.
     pub quiz_prompt: String,

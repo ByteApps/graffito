@@ -1,0 +1,40 @@
+# Foreign-side representation of the secret custom types. The generated wire
+# records (SecretText, SecretTextList, SecretQrData) print their contents, so
+# the views use hand-written wrappers whose description is "<redacted>".
+# The wrappers live outside the generated directories:
+#   apple/Graffito/RedactedSecret.swift
+#   android/native/app/src/main/java/com/byteapps/graffito/RedactedSecret.kt
+# See "Secrets across the bridge" in docs/plans/native-ui-contracts.md.
+
+[bindings.swift.custom_types.Secret]
+type_name = "RedactedSecret"
+into_custom = "RedactedSecret(revealing: {}.value)"
+from_custom = "SecretText(value: {}.reveal())"
+
+[bindings.swift.custom_types.SecretList]
+type_name = "RedactedSecretList"
+into_custom = "RedactedSecretList(revealing: {}.items.map { $0.value })"
+from_custom = "SecretTextList(items: {}.reveal().map { SecretText(value: $0) })"
+
+[bindings.swift.custom_types.SecretQrMatrix]
+type_name = "RedactedSecretQr"
+into_custom = "RedactedSecretQr(width: {}.width, modules: {}.modules)"
+from_custom = "SecretQrData(width: {}.width, modules: {}.reveal())"
+
+[bindings.kotlin.custom_types.Secret]
+type_name = "RedactedSecret"
+imports = ["com.byteapps.graffito.RedactedSecret", "com.byteapps.graffito.RedactedSecretList", "com.byteapps.graffito.RedactedSecretQr"]
+into_custom = "RedactedSecret({}.value)"
+from_custom = "SecretText({}.reveal())"
+
+[bindings.kotlin.custom_types.SecretList]
+type_name = "RedactedSecretList"
+imports = ["com.byteapps.graffito.RedactedSecret", "com.byteapps.graffito.RedactedSecretList", "com.byteapps.graffito.RedactedSecretQr"]
+into_custom = "RedactedSecretList({}.items.map { it.value })"
+from_custom = "SecretTextList({}.reveal().map { SecretText(it) })"
+
+[bindings.kotlin.custom_types.SecretQrMatrix]
+type_name = "RedactedSecretQr"
+imports = ["com.byteapps.graffito.RedactedSecret", "com.byteapps.graffito.RedactedSecretList", "com.byteapps.graffito.RedactedSecretQr"]
+into_custom = "RedactedSecretQr({}.width, {}.modules)"
+from_custom = "SecretQrData({}.width, {}.reveal())"

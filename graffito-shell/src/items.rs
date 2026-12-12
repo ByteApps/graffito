@@ -4,6 +4,7 @@
 
 /// Mirror of Slint `NoteItem`.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct NoteItem {
     pub id: String,
     pub title: String,
@@ -16,6 +17,7 @@ pub struct NoteItem {
 
 /// Mirror of Slint `NotebookItem`.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct NotebookItem {
     pub index: i32,
     pub name: String,
@@ -27,6 +29,7 @@ pub struct NotebookItem {
 
 /// Mirror of Slint `SenderItem`.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct SenderItem {
     pub key: String,
     pub label: String,
@@ -36,6 +39,7 @@ pub struct SenderItem {
 
 /// Mirror of Slint `ContactItem`.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct ContactItem {
     pub address: String,
     pub name: String,
@@ -46,6 +50,7 @@ pub struct ContactItem {
 
 /// Mirror of Slint `CoinItem`.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct CoinItem {
     pub outpoint: String,
     pub value: String,
@@ -55,6 +60,7 @@ pub struct CoinItem {
 
 /// Mirror of Slint `SpendCoin`.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct SpendCoin {
     pub outpoint: String,
     pub value: String,
@@ -67,6 +73,7 @@ pub struct SpendCoin {
 
 /// Mirror of Slint `FundingWalletRow`.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct FundingWalletRow {
     pub id: String,
     pub label: String,
@@ -80,6 +87,7 @@ pub struct FundingWalletRow {
 
 /// Mirror of Slint `ActivityItem`.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct ActivityItem {
     pub ref_id: String,
     pub is_note: bool,
@@ -99,6 +107,7 @@ pub struct ActivityItem {
 
 /// Mirror of Slint `RevealRow`. `qr` is the row's public QR code.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct RevealRow {
     pub label: String,
     pub value: String,
@@ -108,6 +117,7 @@ pub struct RevealRow {
 
 /// Mirror of Slint `NbPickRow`.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct NbPickRow {
     pub index: i32,
     pub name: String,
@@ -116,6 +126,7 @@ pub struct NbPickRow {
 
 /// Mirror of Slint `AccountItem`.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct AccountItem {
     pub index: i32,
     pub address: String,
@@ -126,6 +137,7 @@ pub struct AccountItem {
 
 /// Mirror of Slint `SpendingCoinItem`.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct SpendingCoinItem {
     pub address: String,
     pub value: String,
@@ -134,6 +146,7 @@ pub struct SpendingCoinItem {
 
 /// Mirror of Slint `PsbtRow`.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct PsbtRow {
     pub title: String,
     pub subtitle: String,

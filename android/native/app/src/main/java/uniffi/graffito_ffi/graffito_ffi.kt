@@ -31,6 +31,105 @@ import java.nio.charset.CodingErrorAction
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import uniffi.graffito_shell.AccountPickerView
+import uniffi.graffito_shell.Action
+import uniffi.graffito_shell.ActivityView
+import uniffi.graffito_shell.BackupWordsView
+import uniffi.graffito_shell.ChangeView
+import uniffi.graffito_shell.CoinsView
+import uniffi.graffito_shell.ComposeView
+import uniffi.graffito_shell.ConfirmView
+import uniffi.graffito_shell.ContactsView
+import uniffi.graffito_shell.DiceView
+import uniffi.graffito_shell.EntropySourceView
+import uniffi.graffito_shell.ExportPsbtView
+import uniffi.graffito_shell.FfiConverterTypeAccountPickerView
+import uniffi.graffito_shell.FfiConverterTypeAction
+import uniffi.graffito_shell.FfiConverterTypeActivityView
+import uniffi.graffito_shell.FfiConverterTypeBackupWordsView
+import uniffi.graffito_shell.FfiConverterTypeChangeView
+import uniffi.graffito_shell.FfiConverterTypeCoinsView
+import uniffi.graffito_shell.FfiConverterTypeComposeView
+import uniffi.graffito_shell.FfiConverterTypeConfirmView
+import uniffi.graffito_shell.FfiConverterTypeContactsView
+import uniffi.graffito_shell.FfiConverterTypeDiceView
+import uniffi.graffito_shell.FfiConverterTypeEntropySourceView
+import uniffi.graffito_shell.FfiConverterTypeExportPsbtView
+import uniffi.graffito_shell.FfiConverterTypeFundingWalletScreenView
+import uniffi.graffito_shell.FfiConverterTypeFundingWalletsView
+import uniffi.graffito_shell.FfiConverterTypeHomeView
+import uniffi.graffito_shell.FfiConverterTypeImportKeyView
+import uniffi.graffito_shell.FfiConverterTypeImportSignedPsbtView
+import uniffi.graffito_shell.FfiConverterTypeInfoView
+import uniffi.graffito_shell.FfiConverterTypeModal
+import uniffi.graffito_shell.FfiConverterTypeModalsView
+import uniffi.graffito_shell.FfiConverterTypeNoteView
+import uniffi.graffito_shell.FfiConverterTypeNotebooksView
+import uniffi.graffito_shell.FfiConverterTypeOnboardingView
+import uniffi.graffito_shell.FfiConverterTypePayFromView
+import uniffi.graffito_shell.FfiConverterTypePrivateKeysView
+import uniffi.graffito_shell.FfiConverterTypePublicKeysView
+import uniffi.graffito_shell.FfiConverterTypeQuantumKeysView
+import uniffi.graffito_shell.FfiConverterTypeQuizView
+import uniffi.graffito_shell.FfiConverterTypeRoute
+import uniffi.graffito_shell.FfiConverterTypeSettingsView
+import uniffi.graffito_shell.FfiConverterTypeSweepView
+import uniffi.graffito_shell.FfiConverterTypeTermsView
+import uniffi.graffito_shell.FfiConverterTypeUiView
+import uniffi.graffito_shell.FundingWalletScreenView
+import uniffi.graffito_shell.FundingWalletsView
+import uniffi.graffito_shell.HomeView
+import uniffi.graffito_shell.ImportKeyView
+import uniffi.graffito_shell.ImportSignedPsbtView
+import uniffi.graffito_shell.InfoView
+import uniffi.graffito_shell.Modal
+import uniffi.graffito_shell.ModalsView
+import uniffi.graffito_shell.NoteView
+import uniffi.graffito_shell.NotebooksView
+import uniffi.graffito_shell.OnboardingView
+import uniffi.graffito_shell.PayFromView
+import uniffi.graffito_shell.PrivateKeysView
+import uniffi.graffito_shell.PublicKeysView
+import uniffi.graffito_shell.QuantumKeysView
+import uniffi.graffito_shell.QuizView
+import uniffi.graffito_shell.Route
+import uniffi.graffito_shell.SettingsView
+import uniffi.graffito_shell.SweepView
+import uniffi.graffito_shell.TermsView
+import uniffi.graffito_shell.UiView
+import uniffi.graffito_shell.RustBuffer as RustBufferAccountPickerView
+import uniffi.graffito_shell.RustBuffer as RustBufferAction
+import uniffi.graffito_shell.RustBuffer as RustBufferActivityView
+import uniffi.graffito_shell.RustBuffer as RustBufferBackupWordsView
+import uniffi.graffito_shell.RustBuffer as RustBufferChangeView
+import uniffi.graffito_shell.RustBuffer as RustBufferCoinsView
+import uniffi.graffito_shell.RustBuffer as RustBufferComposeView
+import uniffi.graffito_shell.RustBuffer as RustBufferConfirmView
+import uniffi.graffito_shell.RustBuffer as RustBufferContactsView
+import uniffi.graffito_shell.RustBuffer as RustBufferDiceView
+import uniffi.graffito_shell.RustBuffer as RustBufferEntropySourceView
+import uniffi.graffito_shell.RustBuffer as RustBufferExportPsbtView
+import uniffi.graffito_shell.RustBuffer as RustBufferFundingWalletScreenView
+import uniffi.graffito_shell.RustBuffer as RustBufferFundingWalletsView
+import uniffi.graffito_shell.RustBuffer as RustBufferHomeView
+import uniffi.graffito_shell.RustBuffer as RustBufferImportKeyView
+import uniffi.graffito_shell.RustBuffer as RustBufferImportSignedPsbtView
+import uniffi.graffito_shell.RustBuffer as RustBufferInfoView
+import uniffi.graffito_shell.RustBuffer as RustBufferModal
+import uniffi.graffito_shell.RustBuffer as RustBufferModalsView
+import uniffi.graffito_shell.RustBuffer as RustBufferNoteView
+import uniffi.graffito_shell.RustBuffer as RustBufferNotebooksView
+import uniffi.graffito_shell.RustBuffer as RustBufferOnboardingView
+import uniffi.graffito_shell.RustBuffer as RustBufferPayFromView
+import uniffi.graffito_shell.RustBuffer as RustBufferPrivateKeysView
+import uniffi.graffito_shell.RustBuffer as RustBufferPublicKeysView
+import uniffi.graffito_shell.RustBuffer as RustBufferQuantumKeysView
+import uniffi.graffito_shell.RustBuffer as RustBufferQuizView
+import uniffi.graffito_shell.RustBuffer as RustBufferRoute
+import uniffi.graffito_shell.RustBuffer as RustBufferSettingsView
+import uniffi.graffito_shell.RustBuffer as RustBufferSweepView
+import uniffi.graffito_shell.RustBuffer as RustBufferTermsView
+import uniffi.graffito_shell.RustBuffer as RustBufferUiView
 
 // This is a helper for safely working with byte buffers returned from the Rust code.
 // A rust-owned buffer is represented by its capacity, its current length, and a
@@ -709,6 +808,9 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
     fun callback(`callbackData`: Long,`result`: UniffiForeignFutureResultVoid.UniffiByValue,)
 }
 internal interface UniffiCallbackInterfaceAppListenerMethod0 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`sections`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceDemoListenerMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 @Structure.FieldOrder("uniffiFree", "uniffiClone", "changed")
@@ -724,6 +826,25 @@ internal open class UniffiVTableCallbackInterfaceAppListener(
     ): UniffiVTableCallbackInterfaceAppListener(`uniffiFree`,`uniffiClone`,`changed`,), Structure.ByValue
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceAppListener) {
+        `uniffiFree` = other.`uniffiFree`
+        `uniffiClone` = other.`uniffiClone`
+        `changed` = other.`changed`
+    }
+
+}
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "changed")
+internal open class UniffiVTableCallbackInterfaceDemoListener(
+    @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+    @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+    @JvmField internal var `changed`: UniffiCallbackInterfaceDemoListenerMethod0? = null,
+) : Structure() {
+    class UniffiByValue(
+        `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+        `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+        `changed`: UniffiCallbackInterfaceDemoListenerMethod0? = null,
+    ): UniffiVTableCallbackInterfaceDemoListener(`uniffiFree`,`uniffiClone`,`changed`,), Structure.ByValue
+
+   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceDemoListener) {
         `uniffiFree` = other.`uniffiFree`
         `uniffiClone` = other.`uniffiClone`
         `changed` = other.`changed`
@@ -763,15 +884,97 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_graffito_ffi_checksum_func_test_hooks_enabled(
     ): Int
+    external fun uniffi_graffito_ffi_checksum_func_contract_version(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_func_fixture_names(
+    ): Int
     external fun uniffi_graffito_ffi_checksum_method_applistener_changed(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_demolistener_changed(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_account_picker(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_activity(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_backup_words(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_change(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_clear_dispatched(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_coins(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_compose(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_confirm(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_contacts(
     ): Int
     external fun uniffi_graffito_ffi_checksum_method_graffitoapp_demo(
     ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_dice(
+    ): Int
     external fun uniffi_graffito_ffi_checksum_method_graffitoapp_dispatch(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_dispatch_demo(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_dispatched(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_entropy_source(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_export_psbt(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_funding_wallet_screen(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_funding_wallets(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_home(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_import_key(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_import_signed_psbt(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_info(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_load_fixture(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_modals(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_note(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_notebooks(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_onboarding(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_open_modals(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_pay_from(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_private_keys(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_public_keys(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_quantum_keys(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_quiz(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_route(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_settings(
     ): Int
     external fun uniffi_graffito_ffi_checksum_method_graffitoapp_subscribe(
     ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_subscribe_demo(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_sweep(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_terms(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_ui(
+    ): Int
     external fun uniffi_graffito_ffi_checksum_constructor_graffitoapp_new(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_constructor_graffitoapp_new_fixture(
     ): Int
     external fun ffi_graffito_ffi_uniffi_contract_version(
     ): Int
@@ -791,6 +994,8 @@ internal object UniffiLib {
         Native.register(UniffiLib::class.java, findLibraryName(componentName = "graffito_ffi"))
         uniffiEnsureInitialized()
         uniffiCallbackInterfaceAppListener.register(this)
+        uniffiCallbackInterfaceDemoListener.register(this)
+        uniffi.graffito_shell.uniffiEnsureInitialized()
         
     }
 
@@ -801,7 +1006,15 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_graffito_ffi_fn_init_callback_vtable_applistener(`vtable`: UniffiVTableCallbackInterfaceAppListener,
     ): Unit
-    external fun uniffi_graffito_ffi_fn_method_applistener_changed(`ptr`: Long,uniffi_out_err: Pointer, 
+    external fun uniffi_graffito_ffi_fn_method_applistener_changed(`ptr`: Long,`sections`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_graffito_ffi_fn_clone_demolistener(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_graffito_ffi_fn_free_demolistener(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_graffito_ffi_fn_init_callback_vtable_demolistener(`vtable`: UniffiVTableCallbackInterfaceDemoListener,
+    ): Unit
+    external fun uniffi_graffito_ffi_fn_method_demolistener_changed(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_graffito_ffi_fn_clone_graffitoapp(`handle`: Long,uniffi_out_err: Pointer, 
     ): Long
@@ -809,12 +1022,88 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_graffito_ffi_fn_constructor_graffitoapp_new(uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_graffito_ffi_fn_constructor_graffitoapp_new_fixture(`name`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_account_picker(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferAccountPickerView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_activity(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferActivityView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_backup_words(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferBackupWordsView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_change(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferChangeView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_clear_dispatched(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_coins(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferCoinsView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_compose(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferComposeView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_confirm(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferConfirmView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_contacts(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferContactsView.ByValue
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_demo(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_graffito_ffi_fn_method_graffitoapp_dispatch(`ptr`: Long,`action`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_dice(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferDiceView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_dispatch(`ptr`: Long,`action`: RustBufferAction.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_dispatch_demo(`ptr`: Long,`action`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_dispatched(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_entropy_source(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferEntropySourceView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_export_psbt(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferExportPsbtView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_funding_wallet_screen(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferFundingWalletScreenView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_funding_wallets(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferFundingWalletsView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_home(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferHomeView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_import_key(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferImportKeyView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_import_signed_psbt(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferImportSignedPsbtView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_info(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferInfoView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_load_fixture(`ptr`: Long,`name`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_modals(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferModalsView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_note(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferNoteView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_notebooks(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferNotebooksView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_onboarding(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferOnboardingView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_open_modals(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_pay_from(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferPayFromView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_private_keys(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferPrivateKeysView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_public_keys(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferPublicKeysView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_quantum_keys(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferQuantumKeysView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_quiz(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferQuizView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_route(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferRoute.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_settings(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferSettingsView.ByValue
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_subscribe(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_subscribe_demo(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_sweep(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferSweepView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_terms(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferTermsView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_ui(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBufferUiView.ByValue
     external fun uniffi_graffito_ffi_fn_func_bridge_version(uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_graffito_ffi_fn_func_storage_probe(uniffi_out_err: Pointer, 
@@ -823,6 +1112,10 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_graffito_ffi_fn_func_test_hooks_enabled(uniffi_out_err: Pointer, 
     ): Byte
+    external fun uniffi_graffito_ffi_fn_func_contract_version(uniffi_out_err: Pointer, 
+    ): Int
+    external fun uniffi_graffito_ffi_fn_func_fixture_names(uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun ffi_graffito_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun ffi_graffito_ffi_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: Pointer, 
@@ -954,19 +1247,142 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_graffito_ffi_checksum_func_test_hooks_enabled() and 0xFFFF) != 45210) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_graffito_ffi_checksum_method_applistener_changed() and 0xFFFF) != 21801) {
+    if ((lib.uniffi_graffito_ffi_checksum_func_contract_version() and 0xFFFF) != 53584) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_demo() and 0xFFFF) != 14126) {
+    if ((lib.uniffi_graffito_ffi_checksum_func_fixture_names() and 0xFFFF) != 36366) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_dispatch() and 0xFFFF) != 63670) {
+    if ((lib.uniffi_graffito_ffi_checksum_method_applistener_changed() and 0xFFFF) != 42134) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_subscribe() and 0xFFFF) != 40745) {
+    if ((lib.uniffi_graffito_ffi_checksum_method_demolistener_changed() and 0xFFFF) != 49120) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_graffito_ffi_checksum_constructor_graffitoapp_new() and 0xFFFF) != 16582) {
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_account_picker() and 0xFFFF) != 52309) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_activity() and 0xFFFF) != 51063) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_backup_words() and 0xFFFF) != 61944) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_change() and 0xFFFF) != 4238) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_clear_dispatched() and 0xFFFF) != 8824) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_coins() and 0xFFFF) != 14187) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_compose() and 0xFFFF) != 58898) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_confirm() and 0xFFFF) != 24227) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_contacts() and 0xFFFF) != 56879) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_demo() and 0xFFFF) != 41213) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_dice() and 0xFFFF) != 26488) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_dispatch() and 0xFFFF) != 26243) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_dispatch_demo() and 0xFFFF) != 64966) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_dispatched() and 0xFFFF) != 8451) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_entropy_source() and 0xFFFF) != 49137) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_export_psbt() and 0xFFFF) != 16956) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_funding_wallet_screen() and 0xFFFF) != 20304) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_funding_wallets() and 0xFFFF) != 12103) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_home() and 0xFFFF) != 1699) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_import_key() and 0xFFFF) != 63012) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_import_signed_psbt() and 0xFFFF) != 60227) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_info() and 0xFFFF) != 35056) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_load_fixture() and 0xFFFF) != 32520) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_modals() and 0xFFFF) != 59847) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_note() and 0xFFFF) != 33317) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_notebooks() and 0xFFFF) != 59400) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_onboarding() and 0xFFFF) != 39107) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_open_modals() and 0xFFFF) != 52571) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_pay_from() and 0xFFFF) != 33194) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_private_keys() and 0xFFFF) != 41789) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_public_keys() and 0xFFFF) != 51882) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_quantum_keys() and 0xFFFF) != 64104) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_quiz() and 0xFFFF) != 41583) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_route() and 0xFFFF) != 54586) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_settings() and 0xFFFF) != 50783) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_subscribe() and 0xFFFF) != 40418) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_subscribe_demo() and 0xFFFF) != 46040) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_sweep() and 0xFFFF) != 53991) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_terms() and 0xFFFF) != 56370) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_ui() and 0xFFFF) != 42491) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_constructor_graffitoapp_new() and 0xFFFF) != 31223) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_constructor_graffitoapp_new_fixture() and 0xFFFF) != 33674) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -1357,17 +1773,24 @@ public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
 
 
 /**
- * Implemented in Swift / Kotlin. Called from a Rust-owned thread.
+ * Implemented in Swift / Kotlin. Called from the app's worker thread, never
+ * on the caller's stack and never with an internal lock held, so it may call
+ * straight back into the app.
  */
 public interface AppListener {
     
-    fun `changed`()
+    /**
+     * The views named in `sections` changed; re-read them with the getters.
+     */
+    fun `changed`(`sections`: List<ViewSection>)
     
     companion object
 }
 
 /**
- * Implemented in Swift / Kotlin. Called from a Rust-owned thread.
+ * Implemented in Swift / Kotlin. Called from the app's worker thread, never
+ * on the caller's stack and never with an internal lock held, so it may call
+ * straight back into the app.
  */
 open class AppListenerImpl: Disposable, AutoCloseable, AppListener
 {
@@ -1475,13 +1898,17 @@ open class AppListenerImpl: Disposable, AutoCloseable, AppListener
         }
     }
 
-    override fun `changed`()
+    
+    /**
+     * The views named in `sections` changed; re-read them with the getters.
+     */override fun `changed`(`sections`: List<ViewSection>)
         = 
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_graffito_ffi_fn_method_applistener_changed(
         it,
-        _status)
+        
+        FfiConverterSequenceTypeViewSection.lower(`sections`),_status)
 }
     }
     
@@ -1506,10 +1933,11 @@ open class AppListenerImpl: Disposable, AutoCloseable, AppListener
 // Put the implementation in an object so we don't pollute the top-level namespace
 internal object uniffiCallbackInterfaceAppListener {
     internal object `changed`: UniffiCallbackInterfaceAppListenerMethod0 {
-        override fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+        override fun callback(`uniffiHandle`: Long,`sections`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeAppListener.handleMap.get(uniffiHandle)
             val makeCall = { ->
                 uniffiObj.`changed`(
+                    FfiConverterSequenceTypeViewSection.lift(`sections`),
                 )
             }
             val writeReturn = { _: Unit -> Unit }
@@ -1676,21 +2104,451 @@ public object FfiConverterTypeAppListener: FfiConverter<AppListener, Long> {
 //
 
 
-public interface GraffitoAppInterface {
+/**
+ * Demo change callback. Called from the app's worker thread.
+ */
+public interface DemoListener {
     
-    fun `demo`(): DemoView
-    
-    /**
-     * Returns at once; actions are applied in order on one background
-     * thread, then every listener's `changed()` is called from that thread.
-     */
-    fun `dispatch`(`action`: Action)
-    
-    fun `subscribe`(`listener`: AppListener)
+    fun `changed`()
     
     companion object
 }
 
+/**
+ * Demo change callback. Called from the app's worker thread.
+ */
+open class DemoListenerImpl: Disposable, AutoCloseable, DemoListener
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_graffito_ffi_fn_free_demolistener(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_graffito_ffi_fn_clone_demolistener(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
+        }
+    }
+
+    override fun `changed`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_demolistener_changed(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+
+    
+
+
+    
+    
+    /**
+     * @suppress
+     */
+    companion object
+    
+}
+
+
+
+// Put the implementation in an object so we don't pollute the top-level namespace
+internal object uniffiCallbackInterfaceDemoListener {
+    internal object `changed`: UniffiCallbackInterfaceDemoListenerMethod0 {
+        override fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeDemoListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`changed`(
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+
+    internal object uniffiFree: UniffiCallbackInterfaceFree {
+        override fun callback(handle: Long) {
+            FfiConverterTypeDemoListener.handleMap.remove(handle)
+        }
+    }
+
+    internal object uniffiClone: UniffiCallbackInterfaceClone {
+        override fun callback(handle: Long): Long {
+            return FfiConverterTypeDemoListener.handleMap.clone(handle)
+        }
+    }
+
+    internal var vtable = UniffiVTableCallbackInterfaceDemoListener.UniffiByValue(
+        uniffiFree,
+        uniffiClone,
+        `changed`,
+    )
+
+    // Registers the foreign callback with the Rust side.
+    // This method is generated for each callback interface.
+    internal fun register(lib: UniffiLib) {
+        lib.uniffi_graffito_ffi_fn_init_callback_vtable_demolistener(vtable)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDemoListener: FfiConverter<DemoListener, Long> {
+    internal val handleMap = UniffiHandleMap<DemoListener>()
+
+    override fun lower(value: DemoListener): Long {
+        if (value is DemoListenerImpl) {
+             // Rust-implemented object.  Clone the handle and return it
+            return value.uniffiCloneHandle()
+         } else {
+            // Kotlin object, generate a new vtable handle and return that.
+            return handleMap.insert(value)
+         }
+    }
+
+    override fun lift(value: Long): DemoListener {
+        if ((value and 1.toLong()) == 0.toLong()) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return DemoListenerImpl(UniffiWithHandle, value)
+        } else {
+            // Kotlin-generated handle, get the object from the handle map
+            return handleMap.remove(value)
+        }
+    }
+
+    override fun read(buf: ByteBuffer): DemoListener {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: DemoListener) = 8UL
+
+    override fun write(value: DemoListener, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+/**
+ * The app object. `Send + Sync`; state sits behind a mutex that is released
+ * before any listener is called.
+ */
+public interface GraffitoAppInterface {
+    
+    fun `accountPicker`(): AccountPickerView
+    
+    fun `activity`(): ActivityView
+    
+    fun `backupWords`(): BackupWordsView
+    
+    fun `change`(): ChangeView
+    
+    /**
+     * Forget every recorded action (drops, and so wipes, their payloads).
+     */
+    fun `clearDispatched`()
+    
+    fun `coins`(): CoinsView
+    
+    fun `compose`(): ComposeView
+    
+    fun `confirm`(): ConfirmView
+    
+    fun `contacts`(): ContactsView
+    
+    fun `demo`(): DemoView
+    
+    fun `dice`(): DiceView
+    
+    /**
+     * Returns at once. Fixture mode: records the action (see `dispatched`)
+     * and applies only pure navigation, i.e. the `Set` assignments of
+     * `back_step` for `Ui(NavBack)`. Everything else is recorded only.
+     */
+    fun `dispatch`(`action`: Action)
+    
+    /**
+     * Spike: returns at once; applied in order on the worker thread, then
+     * every demo listener is called from that thread.
+     */
+    fun `dispatchDemo`(`action`: DemoAction)
+    
+    /**
+     * The last `DISPATCH_LOG_CAP` (256) actions passed to `dispatch`, oldest
+     * first (test surface). Only apps built with `new_fixture` record; for
+     * `GraffitoApp::new()` this is always empty, so secret payloads are not
+     * retained. Secret payloads stay wipe-on-drop on the Rust side.
+     */
+    fun `dispatched`(): List<Action>
+    
+    fun `entropySource`(): EntropySourceView
+    
+    fun `exportPsbt`(): ExportPsbtView
+    
+    fun `fundingWalletScreen`(): FundingWalletScreenView
+    
+    fun `fundingWallets`(): FundingWalletsView
+    
+    fun `home`(): HomeView
+    
+    fun `importKey`(): ImportKeyView
+    
+    fun `importSignedPsbt`(): ImportSignedPsbtView
+    
+    fun `info`(): InfoView
+    
+    /**
+     * Switch to another fixture. The log of dispatched actions is kept (and a
+     * non-recording app stays non-recording).
+     * Listeners hear about exactly the sections whose view differs.
+     */
+    fun `loadFixture`(`name`: kotlin.String)
+    
+    fun `modals`(): ModalsView
+    
+    fun `note`(): NoteView
+    
+    fun `notebooks`(): NotebooksView
+    
+    fun `onboarding`(): OnboardingView
+    
+    /**
+     * The modals currently open (as `ui/app.slint` would draw them).
+     */
+    fun `openModals`(): List<Modal>
+    
+    fun `payFrom`(): PayFromView
+    
+    fun `privateKeys`(): PrivateKeysView
+    
+    fun `publicKeys`(): PublicKeysView
+    
+    fun `quantumKeys`(): QuantumKeysView
+    
+    fun `quiz`(): QuizView
+    
+    /**
+     * The current screen.
+     */
+    fun `route`(): Route
+    
+    fun `settings`(): SettingsView
+    
+    /**
+     * Register a listener. Several are allowed.
+     */
+    fun `subscribe`(`listener`: AppListener)
+    
+    fun `subscribeDemo`(`listener`: DemoListener)
+    
+    fun `sweep`(): SweepView
+    
+    fun `terms`(): TermsView
+    
+    fun `ui`(): UiView
+    
+    companion object
+}
+
+/**
+ * The app object. `Send + Sync`; state sits behind a mutex that is released
+ * before any listener is called.
+ */
 open class GraffitoApp: Disposable, AutoCloseable, GraffitoAppInterface
 {
 
@@ -1715,6 +2573,9 @@ open class GraffitoApp: Disposable, AutoCloseable, GraffitoAppInterface
         this.handle = 0
         this.cleanable = null
     }
+    /**
+     * An app in the default state (the onboarding screen's defaults).
+     */
     constructor() :
         this(UniffiWithHandle, 
     uniffiRustCall() { _status ->
@@ -1805,6 +2666,125 @@ open class GraffitoApp: Disposable, AutoCloseable, GraffitoAppInterface
         }
     }
 
+    override fun `accountPicker`(): AccountPickerView {
+            return FfiConverterTypeAccountPickerView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_account_picker(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `activity`(): ActivityView {
+            return FfiConverterTypeActivityView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_activity(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `backupWords`(): BackupWordsView {
+            return FfiConverterTypeBackupWordsView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_backup_words(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `change`(): ChangeView {
+            return FfiConverterTypeChangeView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_change(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Forget every recorded action (drops, and so wipes, their payloads).
+     */override fun `clearDispatched`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_clear_dispatched(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    override fun `coins`(): CoinsView {
+            return FfiConverterTypeCoinsView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_coins(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `compose`(): ComposeView {
+            return FfiConverterTypeComposeView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_compose(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `confirm`(): ConfirmView {
+            return FfiConverterTypeConfirmView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_confirm(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `contacts`(): ContactsView {
+            return FfiConverterTypeContactsView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_contacts(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
     override fun `demo`(): DemoView {
             return FfiConverterTypeDemoView.lift(
     callWithHandle {
@@ -1818,10 +2798,24 @@ open class GraffitoApp: Disposable, AutoCloseable, GraffitoAppInterface
     }
     
 
+    override fun `dice`(): DiceView {
+            return FfiConverterTypeDiceView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_dice(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
     
     /**
-     * Returns at once; actions are applied in order on one background
-     * thread, then every listener's `changed()` is called from that thread.
+     * Returns at once. Fixture mode: records the action (see `dispatched`)
+     * and applies only pure navigation, i.e. the `Set` assignments of
+     * `back_step` for `Ui(NavBack)`. Everything else is recorded only.
      */override fun `dispatch`(`action`: Action)
         = 
     callWithHandle {
@@ -1835,7 +2829,331 @@ open class GraffitoApp: Disposable, AutoCloseable, GraffitoAppInterface
     
     
 
-    override fun `subscribe`(`listener`: AppListener)
+    
+    /**
+     * Spike: returns at once; applied in order on the worker thread, then
+     * every demo listener is called from that thread.
+     */override fun `dispatchDemo`(`action`: DemoAction)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_dispatch_demo(
+        it,
+        
+        FfiConverterTypeDemoAction.lower(`action`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * The last `DISPATCH_LOG_CAP` (256) actions passed to `dispatch`, oldest
+     * first (test surface). Only apps built with `new_fixture` record; for
+     * `GraffitoApp::new()` this is always empty, so secret payloads are not
+     * retained. Secret payloads stay wipe-on-drop on the Rust side.
+     */override fun `dispatched`(): List<Action> {
+            return FfiConverterSequenceTypeAction.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_dispatched(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `entropySource`(): EntropySourceView {
+            return FfiConverterTypeEntropySourceView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_entropy_source(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `exportPsbt`(): ExportPsbtView {
+            return FfiConverterTypeExportPsbtView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_export_psbt(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `fundingWalletScreen`(): FundingWalletScreenView {
+            return FfiConverterTypeFundingWalletScreenView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_funding_wallet_screen(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `fundingWallets`(): FundingWalletsView {
+            return FfiConverterTypeFundingWalletsView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_funding_wallets(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `home`(): HomeView {
+            return FfiConverterTypeHomeView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_home(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `importKey`(): ImportKeyView {
+            return FfiConverterTypeImportKeyView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_import_key(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `importSignedPsbt`(): ImportSignedPsbtView {
+            return FfiConverterTypeImportSignedPsbtView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_import_signed_psbt(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `info`(): InfoView {
+            return FfiConverterTypeInfoView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_info(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Switch to another fixture. The log of dispatched actions is kept (and a
+     * non-recording app stays non-recording).
+     * Listeners hear about exactly the sections whose view differs.
+     */
+    @Throws(GraffitoException::class)override fun `loadFixture`(`name`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(GraffitoException) { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_load_fixture(
+        it,
+        
+        FfiConverterString.lower(`name`),_status)
+}
+    }
+    
+    
+
+    override fun `modals`(): ModalsView {
+            return FfiConverterTypeModalsView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_modals(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `note`(): NoteView {
+            return FfiConverterTypeNoteView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_note(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `notebooks`(): NotebooksView {
+            return FfiConverterTypeNotebooksView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_notebooks(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `onboarding`(): OnboardingView {
+            return FfiConverterTypeOnboardingView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_onboarding(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The modals currently open (as `ui/app.slint` would draw them).
+     */override fun `openModals`(): List<Modal> {
+            return FfiConverterSequenceTypeModal.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_open_modals(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `payFrom`(): PayFromView {
+            return FfiConverterTypePayFromView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_pay_from(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `privateKeys`(): PrivateKeysView {
+            return FfiConverterTypePrivateKeysView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_private_keys(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `publicKeys`(): PublicKeysView {
+            return FfiConverterTypePublicKeysView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_public_keys(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `quantumKeys`(): QuantumKeysView {
+            return FfiConverterTypeQuantumKeysView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_quantum_keys(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `quiz`(): QuizView {
+            return FfiConverterTypeQuizView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_quiz(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The current screen.
+     */override fun `route`(): Route {
+            return FfiConverterTypeRoute.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_route(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `settings`(): SettingsView {
+            return FfiConverterTypeSettingsView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_settings(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Register a listener. Several are allowed.
+     */override fun `subscribe`(`listener`: AppListener)
         = 
     callWithHandle {
     uniffiRustCall() { _status ->
@@ -1848,17 +3166,83 @@ open class GraffitoApp: Disposable, AutoCloseable, GraffitoAppInterface
     
     
 
+    override fun `subscribeDemo`(`listener`: DemoListener)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_subscribe_demo(
+        it,
+        
+        FfiConverterTypeDemoListener.lower(`listener`),_status)
+}
+    }
+    
+    
+
+    override fun `sweep`(): SweepView {
+            return FfiConverterTypeSweepView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_sweep(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `terms`(): TermsView {
+            return FfiConverterTypeTermsView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_terms(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `ui`(): UiView {
+            return FfiConverterTypeUiView.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_ui(
+        it,
+        _status)
+}
+    }
+    )
+    }
     
 
     
 
+    
+
 
     
-    
+    companion object {
+        
     /**
-     * @suppress
+     * An app serving the named fixture (fixture mode).
      */
-    companion object
+    @Throws(GraffitoException::class) fun `newFixture`(`name`: kotlin.String): GraffitoApp {
+            return FfiConverterTypeGraffitoApp.lift(
+    uniffiRustCallWithError(GraffitoException) { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_constructor_graffitoapp_new_fixture(
+    
+        
+        FfiConverterString.lower(`name`),_status)
+}
+    )
+    }
+    
+
+        
+    }
     
 }
 
@@ -1986,9 +3370,9 @@ public object FfiConverterTypeStorageProbe: FfiConverterRustBuffer<StorageProbe>
 
 
 
-sealed class Action {
+sealed class DemoAction {
     
-    object Increment : Action()
+    object Increment : DemoAction()
     
     
     /**
@@ -1996,7 +3380,7 @@ sealed class Action {
      * boundary; the worker zeroizes it right after parsing.
      */
     data class SetText(
-        val `text`: kotlin.String) : Action()
+        val `text`: kotlin.String) : DemoAction()
         
     {
         
@@ -2017,25 +3401,25 @@ sealed class Action {
 /**
  * @suppress
  */
-public object FfiConverterTypeAction : FfiConverterRustBuffer<Action>{
-    override fun read(buf: ByteBuffer): Action {
+public object FfiConverterTypeDemoAction : FfiConverterRustBuffer<DemoAction>{
+    override fun read(buf: ByteBuffer): DemoAction {
         return when(buf.getInt()) {
-            1 -> Action.Increment
-            2 -> Action.SetText(
+            1 -> DemoAction.Increment
+            2 -> DemoAction.SetText(
                 FfiConverterString.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
 
-    override fun allocationSize(value: Action): ULong = when(value) {
-        is Action.Increment -> {
+    override fun allocationSize(value: DemoAction): ULong = when(value) {
+        is DemoAction.Increment -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
             )
         }
-        is Action.SetText -> {
+        is DemoAction.SetText -> {
             // Add the size for the Int that specifies the variant plus the size needed for all fields
             (
                 4UL
@@ -2044,18 +3428,151 @@ public object FfiConverterTypeAction : FfiConverterRustBuffer<Action>{
         }
     }
 
-    override fun write(value: Action, buf: ByteBuffer) {
+    override fun write(value: DemoAction, buf: ByteBuffer) {
         when(value) {
-            is Action.Increment -> {
+            is DemoAction.Increment -> {
                 buf.putInt(1)
                 Unit
             }
-            is Action.SetText -> {
+            is DemoAction.SetText -> {
                 buf.putInt(2)
                 FfiConverterString.write(value.`text`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+
+
+/**
+ * Failures of the fixture API.
+ */
+sealed class GraffitoException: kotlin.Exception() {
+    
+    /**
+     * No fixture has this name (see `fixture_names()`).
+     */
+    class UnknownFixture(
+        
+        val `name`: kotlin.String
+        ) : GraffitoException() {
+        override val message
+            get() = "name=${ `name` }"
+    }
+    
+
+    
+
+
+    companion object ErrorHandler : UniffiRustCallStatusErrorHandler<GraffitoException> {
+        override fun lift(error_buf: RustBuffer.ByValue): GraffitoException = FfiConverterTypeGraffitoError.lift(error_buf)
+    }
+
+    
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeGraffitoError : FfiConverterRustBuffer<GraffitoException> {
+    override fun read(buf: ByteBuffer): GraffitoException {
+        
+
+        return when(buf.getInt()) {
+            1 -> GraffitoException.UnknownFixture(
+                FfiConverterString.read(buf),
+                )
+            else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: GraffitoException): ULong {
+        return when(value) {
+            is GraffitoException.UnknownFixture -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterString.allocationSize(value.`name`)
+            )
+        }
+    }
+
+    override fun write(value: GraffitoException, buf: ByteBuffer) {
+        when(value) {
+            is GraffitoException.UnknownFixture -> {
+                buf.putInt(1)
+                FfiConverterString.write(value.`name`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+
+}
+
+
+
+/**
+ * One variant per view; names the views a change touched.
+ */
+
+enum class ViewSection {
+    
+    UI,
+    MODALS,
+    INFO,
+    TERMS,
+    SETTINGS,
+    BACKUP_WORDS,
+    IMPORT_KEY,
+    QUIZ,
+    HOME,
+    NOTE,
+    COMPOSE,
+    CHANGE,
+    PAY_FROM,
+    SWEEP,
+    FUNDING_WALLET_SCREEN,
+    EXPORT_PSBT,
+    CONFIRM,
+    COINS,
+    ACCOUNT_PICKER,
+    PUBLIC_KEYS,
+    PRIVATE_KEYS,
+    QUANTUM_KEYS,
+    ACTIVITY,
+    ONBOARDING,
+    DICE,
+    ENTROPY_SOURCE,
+    CONTACTS,
+    FUNDING_WALLETS,
+    IMPORT_SIGNED_PSBT,
+    NOTEBOOKS;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeViewSection: FfiConverterRustBuffer<ViewSection> {
+    override fun read(buf: ByteBuffer) = try {
+        ViewSection.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: ViewSection) = 4UL
+
+    override fun write(value: ViewSection, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
     }
 }
 
@@ -2092,6 +3609,184 @@ public object FfiConverterOptionalTypeStorageProbe: FfiConverterRustBuffer<Stora
         }
     }
 }
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.String>> {
+    override fun read(buf: ByteBuffer): List<kotlin.String> {
+        val len = buf.getInt()
+        return List<kotlin.String>(len) {
+            FfiConverterString.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.String>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterString.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.String>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterString.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeViewSection: FfiConverterRustBuffer<List<ViewSection>> {
+    override fun read(buf: ByteBuffer): List<ViewSection> {
+        val len = buf.getInt()
+        return List<ViewSection>(len) {
+            FfiConverterTypeViewSection.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ViewSection>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeViewSection.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ViewSection>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeViewSection.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeAction: FfiConverterRustBuffer<List<Action>> {
+    override fun read(buf: ByteBuffer): List<Action> {
+        val len = buf.getInt()
+        return List<Action>(len) {
+            FfiConverterTypeAction.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<Action>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeAction.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<Action>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeAction.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeModal: FfiConverterRustBuffer<List<Modal>> {
+    override fun read(buf: ByteBuffer): List<Modal> {
+        val len = buf.getInt()
+        return List<Modal>(len) {
+            FfiConverterTypeModal.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<Modal>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeModal.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<Modal>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeModal.write(it, buf)
+        }
+    }
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
         /**
          * Crate version plus the bridge name.
          */ fun `bridgeVersion`(): kotlin.String {
@@ -2146,6 +3841,33 @@ public object FfiConverterOptionalTypeStorageProbe: FfiConverterRustBuffer<Stora
             return FfiConverterBoolean.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_graffito_ffi_fn_func_test_hooks_enabled(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * Version of the frozen bridge contract; apps compare it at start-up.
+         */ fun `contractVersion`(): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_func_contract_version(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * Every fixture name `GraffitoApp::new_fixture` and `load_fixture` accept:
+         * the 28 screens, then the modals.
+         */ fun `fixtureNames`(): List<kotlin.String> {
+            return FfiConverterSequenceString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_func_fixture_names(
     
         _status)
 }

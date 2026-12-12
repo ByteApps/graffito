@@ -155,6 +155,10 @@ step_preflight() {
 # ---- 2 rust ----------------------------------------------------------------
 step_rust() {
   cargo test --locked -p notes-core -p graffito-core -p graffito-ffi
+  # graffito-shell twice: its UniFFI wire tests (bridge.rs) exist only with
+  # the `uniffi` feature, which no other test run enables for this crate.
+  cargo test --locked -p graffito-shell
+  cargo test --locked -p graffito-shell --features uniffi
   # Mirrors .github/workflows/ci.yml: every app-core test file except the two
   # node suites (core_rpc_conformance runs in the node step).
   local args=() f n
@@ -179,7 +183,10 @@ step_node() {
 }
 
 # ---- 4 bridge --------------------------------------------------------------
-BRIDGE_PATHS="apple/GraffitoKit/Sources/graffito_ffi.swift android/native/app/src/main/java/uniffi/graffito_ffi/graffito_ffi.kt"
+# Whole directories, so a new generated file (a third component, a header) is
+# covered without editing this list. The C headers and modulemap exist only
+# inside the gitignored xcframework and are produced from the same metadata.
+BRIDGE_PATHS="apple/GraffitoKit/Sources android/native/app/src/main/java/uniffi graffito-ffi/contract"
 step_bridge() {
   # Regenerate, then require the committed bindings to match. The regenerated
   # files are left in place so the developer can commit them.
@@ -224,6 +231,13 @@ step_bridge() {
   if ! git diff --exit-code --stat HEAD -- $BRIDGE_PATHS; then
     echo "FAIL: committed bindings differ from freshly generated ones."
     echo "Run scripts/build-bridge.sh and commit the regenerated files."
+    return 1
+  fi
+  # shellcheck disable=SC2086
+  if [ -n "$(git ls-files --others --exclude-standard -- $BRIDGE_PATHS)" ]; then
+    echo "FAIL: generated bridge files are not committed:"
+    # shellcheck disable=SC2086
+    git ls-files --others --exclude-standard -- $BRIDGE_PATHS
     return 1
   fi
 }

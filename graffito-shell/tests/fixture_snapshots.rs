@@ -5,7 +5,7 @@
 //! `UPDATE_SNAPSHOTS=1 cargo test -p graffito-shell --test fixture_snapshots`.
 
 use graffito_shell::fixture::{route_name, MODALS, SCREENS};
-use graffito_shell::{fixture, fixture_names, open_modals, Route};
+use graffito_shell::{fixture, fixture_names, open_modals, Modal, Route};
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -104,7 +104,7 @@ fn every_route_has_a_fixture_named_after_it() {
 fn every_modal_has_a_fixture_that_opens_exactly_it() {
     for name in MODALS {
         let v = fixture(name).unwrap_or_else(|| panic!("{name} missing"));
-        assert_eq!(open_modals(&v), vec![name], "{name} must open exactly its own modal");
+        assert_eq!(open_modals(&v), vec![Modal::from_fixture_name(name).expect("name derivable from the enum")], "{name} must open exactly its own modal");
     }
 }
 
@@ -134,6 +134,7 @@ fn every_modal_in_the_ui_has_a_fixture() {
             }
         }
         assert!(MODALS.contains(&kebab.as_str()), "ui/app.slint draws {comp}Modal but there is no fixture {kebab}");
+        assert!(Modal::from_fixture_name(&kebab).is_some(), "ui/app.slint draws {comp}Modal but graffito_shell::Modal has no variant for {kebab}");
         found += 1;
     }
     assert!(found >= 15, "expected to find the modals in ui/app.slint, found {found}");
@@ -156,4 +157,13 @@ fn fixtures_hold_no_full_mainnet_address() {
             assert!(run < 42, "{n}: full mainnet-shaped address");
         }
     }
+}
+
+/// The enum and the fixture-name list agree, and every variant is distinct.
+#[test]
+fn modal_enum_matches_the_fixture_names() {
+    let from_enum: Vec<&str> = Modal::ALL.iter().map(|m| m.fixture_name()).collect();
+    assert_eq!(from_enum, MODALS.to_vec());
+    let set: HashSet<_> = Modal::ALL.iter().collect();
+    assert_eq!(set.len(), Modal::ALL.len());
 }
