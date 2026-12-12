@@ -1,0 +1,100 @@
+package com.byteapps.graffito.ui.screens
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.byteapps.graffito.Ids
+
+/** A scrolling, keyboard-aware column for a pushed screen's content. */
+@Composable
+fun ScreenColumn(pad: PaddingValues, content: @Composable () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) { content() }
+}
+
+/**
+ * A whole-card choice (a door of the welcome and entropy screens): the card is
+ * the 48 dp-plus target, the title and explanation read as one control.
+ */
+@Composable
+fun ChoiceCard(title: String, subtitle: String, onClick: () -> Unit, tag: String, highlight: Boolean = false) {
+    val mod = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(tag)
+    val body: @Composable () -> Unit = {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                title, style = MaterialTheme.typography.titleMedium,
+                color = if (highlight) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                subtitle, style = MaterialTheme.typography.bodyMedium,
+                color = if (highlight) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+    if (highlight) {
+        Card(onClick, mod, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) { body() }
+    } else {
+        OutlinedCard(onClick, mod) { body() }
+    }
+}
+
+/** The shell's status line (`ui.status`): an error-coloured message, absent when empty. */
+@Composable
+fun StatusLine(status: String) {
+    if (status.isEmpty()) return
+    Text(
+        status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
+        modifier = Modifier.fillMaxWidth().testTag(Ids.STATUS),
+    )
+}
+
+/** Keys, addresses and hashes: monospaced, middle-truncated when [middle] is set. */
+@Composable
+fun MonoText(text: String, modifier: Modifier = Modifier, style: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodySmall, color: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified, middle: Boolean = false) {
+    if (middle) {
+        androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
+            val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val s = style.copy(fontFamily = FontFamily.Monospace)
+            val w = constraints.maxWidth
+            val shown = androidx.compose.runtime.remember(text, w, s) { middleTruncate(text, w, s, measurer) }
+            Text(shown, style = s, color = color, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
+        }
+    } else {
+        Text(text, modifier, style = style.copy(fontFamily = FontFamily.Monospace), color = color)
+    }
+}
+
+private fun middleTruncate(text: String, widthPx: Int, style: androidx.compose.ui.text.TextStyle, m: androidx.compose.ui.text.TextMeasurer): String {
+    fun fits(s: String) = m.measure(s, style, maxLines = 1, softWrap = false).size.width <= widthPx
+    if (fits(text)) return text
+    var keep = text.length / 2
+    while (keep > 1) {
+        val s = text.take(keep) + "…" + text.takeLast(keep)
+        if (fits(s)) return s
+        keep--
+    }
+    return text.take(1) + "…" + text.takeLast(1)
+}
+

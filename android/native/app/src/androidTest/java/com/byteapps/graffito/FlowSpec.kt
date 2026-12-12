@@ -71,6 +71,12 @@ interface AppDriver {
     fun textOf(id: String): String
     /** Kebab-case route name. */
     fun route(): String
+    /**
+     * The route once it is [expected], or whatever it still is after
+     * [timeoutMs]. A real app moves asynchronously (the shell thread handles
+     * the tap); a fixture app moves at once, which is the default.
+     */
+    fun awaitRoute(expected: String, timeoutMs: Long): String = route()
     /** Kebab-case modal names without the `modal-` prefix. */
     fun openModals(): List<String>
     /**
@@ -193,7 +199,7 @@ object Flows {
                     Thread.sleep(50)
                 }
             }
-            "expect_route" -> { val got = d.route(); if (got != s.route) throw DriverFailed("route: expected ${s.route}, got $got") }
+            "expect_route" -> { val got = d.awaitRoute(s.route ?: "", 8000); if (got != s.route) throw DriverFailed("route: expected ${s.route}, got $got") }
             "expect_modal" -> { val got = d.openModals(); if (s.modal !in got) throw DriverFailed("modal ${s.modal} not open (open: $got)") }
             "screenshot" -> d.screenshot(s.str("name") ?: "")
             "hook" -> { action(); d.hook(s.str("name") ?: "", s.args) }
