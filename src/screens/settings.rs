@@ -1622,7 +1622,7 @@ pub(crate) fn on_open_pq_keys(&mut self, w: &AppWindow) {
         self.view.ui.pq_show_replace_confirm = false;
         self.view.ui.pq_show_export_private_confirm = false;
         self.view.modals.pq_imported_private_value = "".into();
-        w.global::<Modals>().set_pq_imported_private_qr(slint::Image::default());
+        self.view.modals.pq_imported_private_qr = Default::default();
         self.pq_pending_replace = None;
         self.update_pq_keys_screen(w);
         self.view.ui.screen = Route::QuantumKeys;

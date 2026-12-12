@@ -509,7 +509,7 @@ pub(crate) fn on_pq_replace_confirm(&mut self, w: &AppWindow) {
 
 pub(crate) fn on_pq_imported_hide_private(&mut self, w: &AppWindow) {
         self.view.modals.pq_imported_private_value = "".into();
-        w.global::<Modals>().set_pq_imported_private_qr(slint::Image::default());
+        self.view.modals.pq_imported_private_qr = Default::default();
     }
 
 pub(crate) fn on_copy_value(&mut self, _w: &AppWindow, value: SharedString) {
