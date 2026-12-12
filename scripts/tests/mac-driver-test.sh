@@ -32,6 +32,9 @@ trap cleanup EXIT
 
 front() { lsappinfo front 2>/dev/null | head -1; }
 front_name() { lsappinfo info -only name "$(front)" 2>/dev/null | head -1; }
+# PID of the frontmost app, so the check can tell an instance this test
+# started from an unrelated app that happens to share the name.
+front_pid() { local a; a="$(front)"; lsappinfo info "${a%:}" 2>/dev/null | sed -n 's/^ *pid = \([0-9][0-9]*\).*/\1/p' | head -1; }
 mouse() { python3 - <<'PY'
 import ctypes, ctypes.util
 cg = ctypes.CDLL(ctypes.util.find_library("CoreGraphics"))
@@ -152,7 +155,7 @@ fi
 if [ -n "${SHOTS_DIR:-}" ]; then
   mkdir -p "$SHOTS_DIR" && cp "$SCRATCH/shots"/*.png "$SHOTS_DIR/"
 fi
-FRONT_AFTER="$(front)"; FRONT_AFTER_NAME="$(front_name)"; MOUSE_AFTER="$(mouse)"
+FRONT_AFTER="$(front)"; FRONT_AFTER_NAME="$(front_name)"; FRONT_AFTER_PID="$(front_pid)"; MOUSE_AFTER="$(mouse)"
 for n in 1 2; do
   [ "$(d $n ping | jget active)" = "False" ] && echo "ok   instance $n not active" || { echo "FAIL instance $n is active"; fail=1; }
 done
@@ -167,7 +170,11 @@ rm -f "$SOCKDIR"/*.sock
 echo "frontmost before: $FRONT_BEFORE_NAME ($FRONT_BEFORE)"
 echo "frontmost after:  $FRONT_AFTER_NAME ($FRONT_AFTER)"
 echo "mouse before: $MOUSE_BEFORE  after: $MOUSE_AFTER (informational)"
-case "$FRONT_AFTER_NAME" in *Graffito*) echo "FAIL Graffito became frontmost"; fail=1;; *) echo "ok   frontmost app is not Graffito";; esac
+ours=0
+for p in "${PIDS[@]:-}"; do [ -n "$p" ] && [ "$p" = "$FRONT_AFTER_PID" ] && ours=1; done
+if [ $ours = 1 ]; then echo "FAIL a test instance (pid $FRONT_AFTER_PID) became frontmost"; fail=1
+elif [ -z "$FRONT_AFTER_PID" ]; then echo "FAIL could not read the frontmost app's pid"; fail=1
+else echo "ok   frontmost app is not a test instance"; fi
 for p in "${PIDS[@]:-}"; do kill -0 "$p" 2>/dev/null && { echo "FAIL pid $p still running"; fail=1; }; done
 [ $fail = 0 ] && echo "PASS" || echo "FAILED"
 echo "scratch: $SCRATCH"
