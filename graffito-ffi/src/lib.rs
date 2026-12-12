@@ -203,20 +203,64 @@ mod tests {
         assert_eq!(app.demo().detected_format, "unrecognized");
     }
 
-    /// The default feature set must not carry the storage hooks: this is
-    /// what a store build of the bridge looks like.
-    #[cfg(not(feature = "test-hooks"))]
+    /// `test_hooks_enabled()` mirrors the Cargo feature exactly. The
+    /// guarantee about shipped artifacts is checked on the built `.so`
+    /// (marker scan in `scripts/build-bridge.sh` and the Gradle release
+    /// guard), not here.
     #[test]
-    fn default_build_has_no_test_hooks() {
-        assert!(!test_hooks_enabled());
+    fn test_hooks_flag_matches_feature() {
+        assert_eq!(test_hooks_enabled(), cfg!(feature = "test-hooks"));
+    }
+
+    /// Hooks never act on a host build, whatever the feature set.
+    #[test]
+    fn hooks_inert_on_host() {
         assert!(storage_probe().is_none());
-        assert!(!storage_round_trip("any".into()));
+        assert!(!storage_round_trip("bridge-test-host".into()));
+        assert!(!storage_round_trip("identity-key".into()));
     }
 
     #[cfg(feature = "test-hooks")]
     #[test]
-    fn test_hooks_feature_reports_enabled() {
-        assert!(test_hooks_enabled());
+    fn marker_present_with_feature() {
+        assert_eq!(&GRAFFITO_FFI_TEST_HOOKS_MARKER[..], b"graffito-ffi:test-hooks=on\0");
+    }
+
+    #[test]
+    fn round_trip_account_names() {
+        assert!(is_test_account("bridge-test-a"));
+        assert!(is_test_account("bridge-test-roundtrip-1"));
+        for bad in [
+            "", "identity-key", "identity_key", "bridge-test-", "bridge-test",
+            "bridge_test_a", "Bridge-test-a", "bridge-test-../x", "bridge-test-a/b",
+            "xbridge-test-a", "bridge-test-a b", "bridge-probe",
+        ] {
+            assert!(!is_test_account(bad), "{bad:?} must be rejected");
+        }
+    }
+}
+
+/// Present in the library only when built with `test-hooks`. `#[used]` +
+/// `#[no_mangle]` keep it through release optimisation and `strip = true`;
+/// `scripts/build-bridge.sh` and the Android release guard scan the `.so`
+/// for these bytes.
+#[cfg(feature = "test-hooks")]
+#[used]
+#[no_mangle]
+pub static GRAFFITO_FFI_TEST_HOOKS_MARKER: [u8; 27] = *b"graffito-ffi:test-hooks=on\0";
+
+/// Accounts [`storage_round_trip`] may touch: the reserved prefix
+/// `bridge-test-` plus a non-empty lowercase alphanumeric/`-` suffix. Real
+/// accounts (`identity-key`, and its `identity_key` alias on disk) never
+/// match.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn is_test_account(account: &str) -> bool {
+    match account.strip_prefix("bridge-test-") {
+        Some(rest) => {
+            !rest.is_empty()
+                && rest.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        }
+        None => false,
     }
 }
 
@@ -268,13 +312,18 @@ pub fn storage_probe() -> Option<StorageProbe> {
 /// Test-hook only: stores a fixed non-secret value under `account` through
 /// the real keystore backend's plain (non-gated, no biometric) path, loads
 /// it back, deletes it, and reports whether the value survived intact.
-/// `false` when the hooks are off or on a non-Android host.
+/// Only accounts named `bridge-test-<suffix>` are accepted, and only when no
+/// blob exists for them yet; anything else returns `false` and touches
+/// nothing. `false` when the hooks are off or on a non-Android host.
 #[uniffi::export]
 pub fn storage_round_trip(account: String) -> bool {
     #[cfg(target_os = "android")]
     {
         use graffito_platform::keychain as kc;
         if !test_hooks_enabled() {
+            return false;
+        }
+        if !is_test_account(&account) || kc::blob_path(&account).exists() {
             return false;
         }
         const VALUE: &str = "graffito-bridge-test-value";

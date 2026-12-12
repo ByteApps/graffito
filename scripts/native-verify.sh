@@ -195,7 +195,14 @@ BRIDGE_PATHS="apple/GraffitoKit/Sources/graffito_ffi.swift android/native/app/sr
 step_bridge() {
   # Regenerate, then require the committed bindings to match. The regenerated
   # files are left in place so the developer can commit them.
+  # Default mode first: build-bridge.sh fails if the .so carries the
+  # test-hooks marker, which is the store-build guarantee.
+  scripts/build-bridge.sh --android
+  if [ "$(cat android/native/app/src/main/jniLibs/.graffito-ffi-mode)" != default ]; then
+    echo "FAIL: default Android build not stamped default"; return 1
+  fi
   # --test-hooks: the Android instrumented tests need storage_probe etc.
+  # (build-bridge.sh requires the marker to be present in this mode).
   scripts/build-bridge.sh --test-hooks
   scripts/build-bridge.sh --check --test-hooks
   # shellcheck disable=SC2086

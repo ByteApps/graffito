@@ -948,7 +948,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_graffito_ffi_checksum_func_storage_probe() and 0xFFFF) != 60459) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_graffito_ffi_checksum_func_storage_round_trip() and 0xFFFF) != 53204) {
+    if ((lib.uniffi_graffito_ffi_checksum_func_storage_round_trip() and 0xFFFF) != 45398) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_graffito_ffi_checksum_func_test_hooks_enabled() and 0xFFFF) != 45210) {
@@ -2123,7 +2123,9 @@ public object FfiConverterOptionalTypeStorageProbe: FfiConverterRustBuffer<Stora
          * Test-hook only: stores a fixed non-secret value under `account` through
          * the real keystore backend's plain (non-gated, no biometric) path, loads
          * it back, deletes it, and reports whether the value survived intact.
-         * `false` when the hooks are off or on a non-Android host.
+         * Only accounts named `bridge-test-<suffix>` are accepted, and only when no
+         * blob exists for them yet; anything else returns `false` and touches
+         * nothing. `false` when the hooks are off or on a non-Android host.
          */ fun `storageRoundTrip`(`account`: kotlin.String): kotlin.Boolean {
             return FfiConverterBoolean.lift(
     uniffiRustCall() { _status ->

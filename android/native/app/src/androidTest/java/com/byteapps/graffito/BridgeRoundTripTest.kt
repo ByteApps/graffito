@@ -14,6 +14,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import org.junit.Rule
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -58,7 +59,11 @@ class BridgeRoundTripTest {
         assertEquals(ctx.filesDir.absolutePath, probe!!.dataDir)
         assertEquals(File(ctx.filesDir, "kc-bridge_probe.bin").path, probe.blobPath)
         assertEquals("graffito.bridge-probe", probe.keystoreAlias)
-        assertTrue(storageRoundTrip("bridge-roundtrip-test"))
+        assertTrue(storageRoundTrip("bridge-test-roundtrip"))
+        // The hook refuses real accounts and must leave no blob behind.
+        assertFalse(storageRoundTrip("identity-key"))
+        assertFalse(File(ctx.filesDir, "kc-identity_key.bin").exists())
+        assertFalse(File(ctx.filesDir, "kc-bridge_test_roundtrip.bin").exists())
     }
 
     private fun textOf(tag: String): String =

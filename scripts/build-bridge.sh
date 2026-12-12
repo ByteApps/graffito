@@ -14,7 +14,10 @@
 #            feature (storage_probe / storage_round_trip active; the dev
 #            spike app's instrumented tests need it). Off by default: a
 #            plain --android build, which a store build would use, has the
-#            hooks compiled out (test_hooks_enabled() == false).
+#            hooks compiled out (test_hooks_enabled() == false). After the
+#            build the .so is scanned for the hooks marker string and the
+#            script fails if its presence does not match the requested mode;
+#            jniLibs/.graffito-ffi-mode records the mode.
 # default    both platforms.
 #
 # No code signing happens here. Bash 3.2 compatible.
@@ -102,6 +105,21 @@ if [ $DO_ANDROID = 1 ]; then
   # shellcheck disable=SC2086
   cargo ndk -t arm64-v8a -o "$OUT" build --locked --release -p $CRATE $FEAT
   SO="$OUT/arm64-v8a/libgraffito_ffi.so"
+  # The built artifact must match the requested mode. The marker string is
+  # compiled in only with `test-hooks` and survives strip (see
+  # graffito-ffi/src/lib.rs), so its presence in the .so is the truth.
+  MARKER="graffito-ffi:test-hooks=on"
+  if grep -aqF "$MARKER" "$SO"; then HAS=1; else HAS=0; fi
+  if [ "$HAS" != "$HOOKS" ]; then
+    echo "FAIL: $SO test-hooks marker present=$HAS but --test-hooks=$HOOKS requested" >&2
+    rm -f "$SO"
+    exit 1
+  fi
+  if [ $CHECK = 0 ]; then
+    # Gitignored stamp (jniLibs is) recording which mode this .so was built in.
+    if [ $HOOKS = 1 ]; then MODE=test-hooks; else MODE=default; fi
+    echo "$MODE" > "$JNI/.graffito-ffi-mode"
+  fi
   # The shipped .so is stripped (profile.release), which drops the UniFFI
   # metadata. The metadata is target-independent, so bindgen reads the host
   # static lib instead.
