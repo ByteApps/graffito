@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ActivityScenario
 import com.byteapps.graffito.ui.GraffitoContent
 import com.byteapps.graffito.ui.GraffitoTheme
+import com.byteapps.graffito.ui.ScreenViews
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -130,7 +131,7 @@ class TermsAcceptScreenshotsTest {
             val d = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(d.density, look.fontScale)) {
                 GraffitoTheme(dark = look.dark, dynamic = false) {
-                    GraffitoContent(ui, emptyList(), info, terms) {}
+                    GraffitoContent(ScreenViews.of(app), {})
                 }
             }
         }

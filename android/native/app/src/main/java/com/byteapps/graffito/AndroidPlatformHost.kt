@@ -1,0 +1,356 @@
+package com.byteapps.graffito
+
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.hardware.biometrics.BiometricPrompt
+import android.net.Uri
+import android.os.Build
+import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
+import android.os.PersistableBundle
+import android.provider.OpenableColumns
+import android.util.Log
+import android.webkit.MimeTypeMap
+import java.lang.ref.WeakReference
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import uniffi.graffito_ffi.FileFilter
+import uniffi.graffito_ffi.PickedContent
+import uniffi.graffito_ffi.PickedSecret
+import uniffi.graffito_ffi.PlatformHost
+import uniffi.graffito_shell.Secret
+
+/**
+ * The Android side of the bridge's `PlatformHost` (docs/plans/native-ui-contracts.md,
+ * Contract 5). The shell calls every method from its own worker thread, never
+ * the main thread, and a call may block on a person: the file pickers and the
+ * biometric prompt are launched on the main thread through the attached
+ * [MainActivity] and the shell thread waits on a future that the activity
+ * result (or the prompt callback) completes. The host outlives the activity
+ * (rotation recreates it), so a result that arrives for a recreated activity
+ * still completes the one pending request.
+ *
+ * Logging: only method names and sizes, never clipboard text, file content,
+ * file names or the authentication reason.
+ */
+class AndroidPlatformHost(context: Context) : PlatformHost {
+    private val app = context.applicationContext
+    private val main = Handler(Looper.getMainLooper())
+
+    private var activityRef: WeakReference<Activity>? = null
+    private var launchOpen: ((Array<String>) -> Unit)? = null
+    private var launchCreate: ((String) -> Unit)? = null
+
+    /** Owns the window's FLAG_SECURE: the UI holds it while secure content is composed, the shell's callback is the second source. */
+    val secureWindow = com.byteapps.graffito.ui.SecureWindow()
+    @Volatile private var pendingOpen: CompletableFuture<Uri?>? = null
+    @Volatile private var pendingCreate: CompletableFuture<Uri?>? = null
+    @Volatile private var pendingAuth: CountDownLatch? = null
+    @Volatile private var authCancel: CancellationSignal? = null
+
+    /**
+     * Test hook (debug and androidTest builds only, set from an intent extra
+     * that is honoured only when the library has test hooks): the answer
+     * `authenticate` gives instead of showing a real prompt.
+     */
+    @Volatile var authenticateStub: Boolean? = null
+
+    // ---- activity link (main thread) -------------------------------------------
+
+    fun attach(activity: Activity, open: (Array<String>) -> Unit, create: (String) -> Unit) {
+        activityRef = WeakReference(activity)
+        launchOpen = open
+        launchCreate = create
+        secureWindow.bind(activity.window)
+    }
+
+    fun detach(activity: Activity) {
+        if (activityRef?.get() === activity) {
+            activityRef = null
+            secureWindow.bind(null)
+            launchOpen = null
+            launchCreate = null
+        }
+    }
+
+    fun onOpenResult(uri: Uri?) { pendingOpen?.complete(uri) }
+    fun onCreateResult(uri: Uri?) { pendingCreate?.complete(uri) }
+
+    /** The app is going away: release any shell thread parked in a host call. */
+    fun cancelPending() {
+        pendingOpen?.complete(null)
+        pendingCreate?.complete(null)
+        authCancel?.cancel()
+        pendingAuth?.countDown()
+    }
+
+    // ---- clipboard ---------------------------------------------------------------
+
+    /**
+     * No exception may cross the UniFFI boundary into the shell thread: any
+     * failure (including an Error) answers the contract's "cancelled" value.
+     */
+    private inline fun <T> guarded(fallback: T, body: () -> T): T = try {
+        body()
+    } catch (e: Throwable) {
+        Log.w(TAG, "host call failed: ${e.javaClass.simpleName}")
+        fallback
+    }
+
+    private fun clipboard(): ClipboardManager? = app.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+
+    override fun clipboardText(): Secret? = guarded(null) { try {
+        val clip = clipboard()?.primaryClip
+        val text = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(app)?.toString() else null
+        if (text.isNullOrEmpty()) null else Secret(text)
+    } catch (e: Exception) {
+        Log.w(TAG, "clipboard read failed: ${e.javaClass.simpleName}")
+        null
+    } }
+
+    override fun setClipboardText(text: String): Boolean = guarded(false) { putClip(text, sensitive = false) }
+
+    /**
+     * Marks the clip sensitive (`ClipDescription.EXTRA_IS_SENSITIVE`, honoured
+     * from API 33; the same key is set on older releases, where it is ignored).
+     * Like the Slint Android platform code this has no expiry: the value stays
+     * on the system clipboard until something replaces it.
+     */
+    override fun setClipboardSecret(text: Secret): Boolean = guarded(false) { putClip(text.reveal(), sensitive = true) }
+
+    private fun putClip(text: String, sensitive: Boolean): Boolean = try {
+        val clip = ClipData.newPlainText("Graffito", text)
+        if (sensitive) {
+            clip.description.extras = PersistableBundle().apply { putBoolean(EXTRA_IS_SENSITIVE, true) }
+        }
+        clipboard()?.setPrimaryClip(clip) != null
+    } catch (e: Exception) {
+        Log.w(TAG, "clipboard write failed: ${e.javaClass.simpleName}")
+        false
+    }
+
+    // ---- files (Storage Access Framework; content, never a path) -----------------
+
+    override fun pickFile(filters: List<FileFilter>): PickedContent? = guarded(null) {
+        val (name, bytes) = pick(filters) ?: return@guarded null
+        PickedContent(name, bytes)
+    }
+
+    override fun pickSecretFile(filters: List<FileFilter>): PickedSecret? = guarded(null) {
+        val (name, bytes) = pick(filters) ?: return@guarded null
+        val text = String(bytes, Charsets.UTF_8)
+        java.util.Arrays.fill(bytes, 0) // no copy of key material is kept here
+        PickedSecret(name, Secret(text))
+    }
+
+    private fun pick(filters: List<FileFilter>): Pair<String, ByteArray>? {
+        val uri = request({ pendingOpen = it }, { pendingOpen = null }) { launch ->
+            launchOpen?.invoke(mimeTypes(filters)) ?: launch()
+        } ?: return null
+        return try {
+            val resolver = app.contentResolver
+            val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            } ?: "file"
+            val bytes = resolver.openInputStream(uri)?.use { readBounded(it, MAX_FILE_BYTES + 1) } ?: return failed("could not open the file")
+            if (bytes.size > MAX_FILE_BYTES) return failed("that file is too large")
+            name to bytes
+        } catch (e: Exception) {
+            Log.w(TAG, "pick read failed: ${e.javaClass.simpleName}")
+            failed("could not read the file")
+        }
+    }
+
+    override fun saveFile(suggestedName: String, data: ByteArray): Boolean = guarded(false) { save(suggestedName, data) }
+
+    override fun saveSecretFile(suggestedName: String, data: Secret): Boolean = guarded(false) {
+        val bytes = data.reveal().toByteArray(Charsets.UTF_8)
+        try { save(suggestedName, bytes) } finally { java.util.Arrays.fill(bytes, 0) }
+    }
+
+    private fun save(name: String, data: ByteArray): Boolean {
+        val uri = request({ pendingCreate = it }, { pendingCreate = null }) { launch ->
+            launchCreate?.invoke(name) ?: launch()
+        } ?: return false
+        return try {
+            app.contentResolver.openOutputStream(uri, "wt")?.use { it.write(data) } ?: return failedBool("could not open the file")
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "save failed: ${e.javaClass.simpleName}")
+            failedBool("could not write the file")
+        }
+    }
+
+    /**
+     * Park the calling (shell) thread on a future the activity result
+     * completes. [start] runs on the main thread; when there is no attached
+     * activity nothing is launched and the call answers "cancelled".
+     */
+    private fun request(set: (CompletableFuture<Uri?>) -> Unit, clear: () -> Unit, start: (launch: () -> Unit) -> Unit): Uri? {
+        check(Looper.myLooper() != Looper.getMainLooper()) { "host calls run on the shell thread" }
+        val future = CompletableFuture<Uri?>()
+        set(future)
+        val attached = CompletableFuture<Boolean>()
+        // A runnable that is still queued when this call gives up must not launch a picker later,
+        // whose result would complete a different request: the token says whether it may still run.
+        val live = java.util.concurrent.atomic.AtomicBoolean(true)
+        main.post {
+            if (!live.get()) return@post
+            var launched = true
+            try {
+                start { launched = false }
+            } catch (e: ActivityNotFoundException) {
+                launched = false
+            } catch (e: IllegalStateException) {
+                launched = false
+            } catch (e: Throwable) {
+                Log.w(TAG, "picker launch failed: ${e.javaClass.simpleName}")
+                launched = false
+            }
+            attached.complete(launched)
+        }
+        return try {
+            if (!attached.get(5, TimeUnit.SECONDS)) null else future.get()
+        } catch (e: Throwable) {
+            null
+        } finally {
+            live.set(false)
+            clear()
+        }
+    }
+
+    private fun mimeTypes(filters: List<FileFilter>): Array<String> {
+        val map = MimeTypeMap.getSingleton()
+        val types = filters.flatMap { it.extensions }.map { map.getMimeTypeFromExtension(it.trimStart('.').lowercase()) }
+        // An extension the system does not know (.psbt, .json on some images)
+        // would hide the file in the picker: fall back to every file.
+        return if (types.isEmpty() || types.any { it == null }) arrayOf("*/*") else types.filterNotNull().distinct().toTypedArray()
+    }
+
+    /** At most [limit] bytes of [input], read in chunks (InputStream.readNBytes is API 33; minSdk is 26). */
+    private fun readBounded(input: java.io.InputStream, limit: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(64 * 1024)
+        var total = 0
+        while (total < limit) {
+            val n = input.read(buf, 0, minOf(buf.size, limit - total))
+            if (n < 0) break
+            out.write(buf, 0, n)
+            total += n
+        }
+        return out.toByteArray()
+    }
+
+    private fun failed(msg: String): Nothing? { notify(msg); return null }
+    private fun failedBool(msg: String): Boolean { notify(msg); return false }
+    private fun notify(msg: String) = main.post { android.widget.Toast.makeText(app, msg, android.widget.Toast.LENGTH_SHORT).show() }
+
+    // ---- links and about --------------------------------------------------------
+
+    override fun openUrl(url: String): Boolean = guarded(false) { try {
+        val uri = Uri.parse(url)
+        if (uri.scheme?.lowercase() !in setOf("https", "http", "mailto")) false
+        else {
+            app.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "open url failed: ${e.javaClass.simpleName}")
+        false
+    } }
+
+    @Suppress("DEPRECATION")
+    private fun packageInfo() = app.packageManager.getPackageInfo(app.packageName, 0)
+
+    override fun appVersion(): String? = try { packageInfo().versionName?.takeIf { it.isNotEmpty() } } catch (e: Throwable) { null }
+
+    @Suppress("DEPRECATION")
+    override fun buildNumber(): String? = try {
+        val p = packageInfo()
+        (if (Build.VERSION.SDK_INT >= 28) p.longVersionCode else p.versionCode.toLong()).toString()
+    } catch (e: Throwable) { null }
+
+    /** 2 on a phone-width window, 3 once there is room (the shell clamps to 2..3). */
+    override fun wordColumns(): Int = guarded(2) { if (app.resources.configuration.screenWidthDp >= 600) 3 else 2 }
+
+    // ---- authentication ----------------------------------------------------------
+
+    /**
+     * The user-presence check for the keychain's gated loads (restore, reveal).
+     * Same shape as the Slint app's `BiometricBridge`: the framework
+     * `BiometricPrompt`, title "Reveal secret", the reason as subtitle, a
+     * 60 s timeout, and denial as the default for every failure. One
+     * difference: on API 29+ the device PIN/pattern/password is accepted too
+     * (the Slint prompt only offers a Cancel button), so a phone with no
+     * biometric enrolled can still restore its key; below that the prompt
+     * keeps the Cancel button.
+     */
+    override fun authenticate(reason: String): Boolean = guarded(false) { authenticateImpl(reason) }
+
+    private fun authenticateImpl(reason: String): Boolean {
+        authenticateStub?.let { return it }
+        check(Looper.myLooper() != Looper.getMainLooper()) { "host calls run on the shell thread" }
+        if (Build.VERSION.SDK_INT < 28) return false
+        val latch = CountDownLatch(1)
+        val signal = CancellationSignal()
+        val ok = java.util.concurrent.atomic.AtomicBoolean(false)
+        pendingAuth = latch
+        authCancel = signal
+        main.post {
+            try {
+                val executor = java.util.concurrent.Executor { it.run() }
+                val builder = BiometricPrompt.Builder(activityRef?.get() ?: app)
+                    .setTitle("Reveal secret")
+                    .setSubtitle(reason)
+                val callback = object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { ok.set(true); latch.countDown() }
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) { latch.countDown() }
+                }
+                when {
+                    Build.VERSION.SDK_INT >= 30 -> builder.setAllowedAuthenticators(
+                        android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                            android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+                    )
+                    Build.VERSION.SDK_INT == 29 -> @Suppress("DEPRECATION") builder.setDeviceCredentialAllowed(true)
+                    else -> builder.setNegativeButton("Cancel", executor) { _, _ -> latch.countDown() }
+                }
+                builder.build().authenticate(signal, executor, callback)
+            } catch (e: Throwable) {
+                Log.w(TAG, "biometric prompt failed: ${e.javaClass.simpleName}")
+                latch.countDown()
+            }
+        }
+        try {
+            if (!latch.await(AUTH_TIMEOUT_MS, TimeUnit.MILLISECONDS)) { signal.cancel(); return false }
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt(); signal.cancel(); return false
+        } finally {
+            pendingAuth = null; authCancel = null
+        }
+        return ok.get()
+    }
+
+    // ---- secure screen -----------------------------------------------------------
+
+    override fun setSecureScreen(on: Boolean) = guarded(Unit) {
+        main.post { secureWindow.setShell(on) }
+        Unit
+    }
+
+    /** Whether the attached window currently carries FLAG_SECURE (tests). */
+    fun isWindowSecure(): Boolean = secureWindow.isSecure()
+
+    private companion object {
+        const val TAG = "GraffitoHost"
+        const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
+        const val MAX_FILE_BYTES = 16 * 1024 * 1024
+        const val AUTH_TIMEOUT_MS = 60_000L
+    }
+}

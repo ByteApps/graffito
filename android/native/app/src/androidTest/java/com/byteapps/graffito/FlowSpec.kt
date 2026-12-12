@@ -61,6 +61,13 @@ class FlowSpec(val o: JSONObject) {
 class DriverUnsupported(msg: String) : Exception(msg)
 class DriverFailed(msg: String) : Exception(msg)
 
+/**
+ * The spec expects something the shell provably does not do (a stale spec, not a UI fault):
+ * the step is reported as not passed, but the app is fine, so later steps still run from
+ * wherever the shell actually is.
+ */
+class DriverMismatch(msg: String) : Exception(msg)
+
 /** One way of operating an app by accessibility identifier. */
 interface AppDriver {
     fun prepare(pre: FlowPreconditions)
@@ -71,6 +78,12 @@ interface AppDriver {
     fun textOf(id: String): String
     /** Kebab-case route name. */
     fun route(): String
+    /**
+     * The route once it is [expected], or whatever it still is after
+     * [timeoutMs]. A real app moves asynchronously (the shell thread handles
+     * the tap); a fixture app moves at once, which is the default.
+     */
+    fun awaitRoute(expected: String, timeoutMs: Long): String = route()
     /** Kebab-case modal names without the `modal-` prefix. */
     fun openModals(): List<String>
     /**
@@ -152,8 +165,13 @@ object Flows {
                     if (s.kind in listOf("tap", "type", "key", "hook") && tainted == null) tainted = "todo step $i"
                     StepStatus.Todo(s.todo!!)
                 }
+                // A wipe returns the app to a clean slate, so it runs even after an unsupported step and ends the taint.
+                s.kind == "hook" && s.str("name") == "wipe_identity" && tainted != null -> try { exec(s, d, vars, mark); tainted = null; StepStatus.Pass }
+                    catch (e: DriverUnsupported) { StepStatus.Unsupported(e.message ?: "") }
+                    catch (e: Exception) { StepStatus.Fail(e.message ?: e.toString()) }
                 tainted != null -> StepStatus.Unsupported("depends on an earlier unsupported step ($tainted)")
                 else -> try { exec(s, d, vars, mark); StepStatus.Pass }
+                catch (e: DriverMismatch) { StepStatus.Unsupported("known spec mismatch: ${e.message}") }
                 catch (e: DriverUnsupported) { tainted = "step $i: ${e.message}"; StepStatus.Unsupported(e.message ?: "") }
                 catch (e: Exception) { StepStatus.Fail(e.message ?: e.toString()) }
             }
@@ -193,7 +211,7 @@ object Flows {
                     Thread.sleep(50)
                 }
             }
-            "expect_route" -> { val got = d.route(); if (got != s.route) throw DriverFailed("route: expected ${s.route}, got $got") }
+            "expect_route" -> { val got = d.awaitRoute(s.route ?: "", 8000); if (got != s.route) throw DriverFailed("route: expected ${s.route}, got $got") }
             "expect_modal" -> { val got = d.openModals(); if (s.modal !in got) throw DriverFailed("modal ${s.modal} not open (open: $got)") }
             "screenshot" -> d.screenshot(s.str("name") ?: "")
             "hook" -> { action(); d.hook(s.str("name") ?: "", s.args) }

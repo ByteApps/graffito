@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.byteapps.graffito.ui.GraffitoContent
 import com.byteapps.graffito.ui.GraffitoTheme
+import com.byteapps.graffito.ui.ScreenViews
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -30,11 +31,11 @@ class TermsAcceptModeTest {
         val sent = mutableListOf<Action>()
         rule.setContent {
             GraffitoTheme {
-                GraffitoContent(ui, emptyList(), app.info(), app.terms(), sent::add)
+                GraffitoContent(ScreenViews.of(app), sent::add)
             }
         }
         rule.onNodeWithTag(Ids.screen(Route.TERMS)).assertIsDisplayed()
-        rule.onNodeWithText("Before you begin").assertIsDisplayed()
+        rule.onNodeWithText("Before you start").assertIsDisplayed()
         rule.onNodeWithText(app.terms().disclaimerBody).assertIsDisplayed()
         // Accepting is the only way on: no back control.
         assertEquals(0, rule.onAllNodesWithTag(Ids.NAV_BACK).fetchSemanticsNodes().size)
