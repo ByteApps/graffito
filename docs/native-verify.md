@@ -27,7 +27,7 @@ go to the terminal; a failed step prints the tail of its log.
 | `node` | `regtest-node.sh start --run-id <id>`; later steps see its `CN_*` / `CORE_RPC_*` variables. Then `core_rpc_conformance` with `--test-threads=1`. The exit trap stops exactly that node. |
 | `bridge` | `build-bridge.sh --android` and `--apple` (marker must be absent in both; the Release guard must accept the xcframework), `build-bridge.sh --test-hooks` (Android and Apple, marker present; the Release guard must refuse the xcframework), then `build-bridge.sh --check --test-hooks` (see "Test hooks" below). `--check` also diffs the golden interface dump (`graffito-ffi/contract/interface.txt`, `docs/plans/native-ui-contracts.md`). |
 | `ios` | Ensures the hooks-on Apple bridge (`scripts/ensure-apple-hooks.sh`), `xcodegen generate`, `xcodebuild test` on the simulator (the `GraffitoTests` unit target holds the shell-contract smoke test `ShellContractTests`; `GraffitoUITests` the UI spike test), result bundle in the run dir, attachments exported with `xcresulttool export attachments`. |
-| `android` | Starts the AVD headless on a free even console port in 5580-5680, waits for boot, `adb reverse` of the node port if the node step ran, `connectedDebugAndroidTest` (`BridgeRoundTripTest` and the shell-contract smoke test `ShellContractSmokeTest`), copies the additional test output PNGs. Emulators already attached are never used or touched; only the one this run started is stopped (by serial, then PID). |
+| `android` | Starts the AVD headless on a free even console port in 5580-5680, waits for boot, `adb reverse` of the node port if the node step ran, `connectedDebugAndroidTest` against the hooks-on `.so` in `src/debug/jniLibs` (shell-contract and flow-spec tests, `StorageTest`, the F14 tour of all 28 screens through the real activity with `NativeFlowTest`, the info/terms screen tests, `IdentifiersTest`, and the info/terms screenshots in light, dark and the largest font scale), copies the additional test output PNGs to `shots/android` in the run directory. Emulators already attached are never used or touched; only the one this run started is stopped (by serial, then PID). |
 | `macos` | `scripts/tests/mac-driver-test.sh` (ensures the hooks-on Apple bridge, then the in-process driver; no XCUITest, no real pointer or keyboard; refuses to proceed unless the app reports test hooks enabled; asserts screenshots outside the shots directory are refused). |
 | `slint` | `scripts/render-all.sh` into `shots/slint`. |
 | `sheets` | ImageMagick contact sheets: Slint screens in pages of 8, one sheet with the iOS, macOS and Android spike screenshots side by side, and a static `index.html`. |
@@ -90,10 +90,20 @@ Checks, on the built artifact rather than the feature flag:
   no such bytes.
 - `scripts/build-bridge.sh --android [--test-hooks]` scans the built `.so`
   for the marker and fails (and deletes the `.so`) if its presence does not
-  match the requested mode. It writes `jniLibs/.graffito-ffi-mode`
-  (`default` or `test-hooks`; gitignored with the `.so`). `native-verify.sh`'s
-  bridge step also builds the default mode first and requires the marker to
-  be absent, then the `--test-hooks` mode and requires it present.
+  match the requested mode. The two modes never share outputs (as on Apple):
+  the default `.so` goes to `android/native/app/src/main/jniLibs`, the
+  `--test-hooks` one to `android/native/app/src/debug/jniLibs` (the `debug`
+  source set, so only debug and `androidTest` builds package it; a release
+  variant never sees it) built with its own cargo `--target-dir
+  target/test-hooks`. Each folder has its own gitignored stamp
+  `.graffito-ffi-mode` (`default` / `test-hooks`) and its own build lock
+  (`android-default`, `android-test-hooks`). The Kotlin bindings are
+  identical in both modes and committed: only the default build writes them.
+  `native-verify.sh`'s bridge step builds the default mode first and requires
+  the marker to be absent, then `--test-hooks` and requires it present in the
+  debug folder, while the main `.so` is unchanged (still stamped `default`,
+  0 marker hits). The `android` step always rebuilds the debug `.so` (incremental, so a
+  no-op when nothing changed) and a marker mismatch also deletes its stamp.
 - `scripts/build-bridge.sh --apple [--test-hooks]` does the same scan on the
   three static libs (ios-sim, ios, macOS) and writes
   `apple/GraffitoKit/.graffito-ffi-mode` (gitignored). The two modes never
@@ -106,9 +116,10 @@ Checks, on the built artifact rather than the feature flag:
   `xcodebuild`; the Xcode project defaults that build setting to
   `apple/GraffitoKit` (hooks-off), so a plain Debug build and every Release
   build link the default one. After a run the default xcframework is still
-  hooks-off and an unsigned Release build works without rebuilding.
-  Android is not separated: `--android --test-hooks` still overwrites
-  `jniLibs` (Gradle reads that one folder).
+  hooks-off and an unsigned Release build works without rebuilding. Android
+  is separated the same way (see above): after a full android step the main
+  `.so` has no marker and `:app:assembleRelease` (unsigned) works without a
+  rebuild.
 - Builds are serialised: each mode's build in `build-bridge.sh` takes a mkdir
   lock under `target/.locks` (`scripts/dir-lock.sh`, owner PID inside, stale
   owner taken over, wait bounded by `BUILD_LOCK_TIMEOUT` seconds, default
@@ -126,17 +137,16 @@ Checks, on the built artifact rather than the feature flag:
   `hooks: true` (the bridge's `testHooksEnabled()`) and stops otherwise, so
   the in-memory keychain switch cannot be silently ignored. Today the spike
   makes no keychain call on Apple; the assertion is for when it does.
-- Gradle: `:app:verifyNoTestHooksRelease` scans every `jniLibs/**/*.so` for
-  the marker, and the release merge, strip, package, bundle and assemble
+- Gradle: `:app:verifyNoTestHooksRelease` scans every `src/main/jniLibs/**/*.so`
+  for the marker, and the release merge, strip, package, bundle and assemble
   tasks depend on it, so a release build fails with "Release build refused"
-  if a hooks-on `.so` is in place. Debug and `androidTest` builds are not
-  guarded. After a `native-verify.sh` run the `.so` in `jniLibs` is the
-  hooks-on one: rebuild with `scripts/build-bridge.sh --android` before any
-  release build.
+  if a hooks-on `.so` has been put in the main folder (the hooks-on one lives
+  in `src/debug/jniLibs`, which no release variant reads). Debug and
+  `androidTest` builds are not guarded: they are meant to carry the hooks.
 - Unit tests (`cargo test -p graffito-ffi`, with and without
   `--features test-hooks`): `test_hooks_enabled()` equals the feature, the
   hooks are inert on a host, the account-name validation, and the marker
-  contents. The instrumented `storageMatchesSlintApp` asserts hooks are on,
+  contents. The instrumented `StorageTest.storageMatchesSlintApp` asserts hooks are on,
   a `bridge-test-` round trip works, and `storageRoundTrip("identity-key")`
   is `false` and leaves no `kc-identity_key.bin`.
 
