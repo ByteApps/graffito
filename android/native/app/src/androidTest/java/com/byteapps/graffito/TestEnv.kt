@@ -44,9 +44,16 @@ object TestEnv {
         private var previous: String? = null
         override fun before() {
             previous = getSetting("global", "hide_error_dialogs")
+            record("pre hide_error_dialogs=$previous")
             shell("settings put global hide_error_dialogs 1")
         }
         override fun after() { restoreSetting("global", "hide_error_dialogs", previous) }
+    }
+
+    /** A line in pre-settings.txt of the test output (and the log): the device state before a test changed it. */
+    fun record(line: String) {
+        android.util.Log.i("GraffitoTest", line)
+        outDir()?.let { File(it, "pre-settings.txt").appendText(line + "\n") }
     }
 
     /** A settings value as the shell prints it; null when the key is unset. */

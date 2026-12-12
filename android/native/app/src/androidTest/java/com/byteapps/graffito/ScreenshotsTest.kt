@@ -43,6 +43,7 @@ class ScreenshotsTest {
         if (saved) return
         previousNight = TestEnv.nightMode()
         previousFontScale = TestEnv.getSetting("system", "font_scale")
+        TestEnv.record("pre night=$previousNight font_scale=$previousFontScale")
         saved = true
     }
 
