@@ -7,14 +7,22 @@ extension Color {
 }
 
 extension View {
-    /// The primary action: glass prominent, orange, at least 44 pt tall.
-    /// Glass is the iOS/macOS 26 control layer (`glassProminent`), which the
-    /// deployment target (26.0) always has, so no availability gate is needed.
+    /// The primary action: a filled orange prominent button with a black
+    /// label (about 9:1 on #F7931A; white would be about 2.2:1), at least 44
+    /// pt tall. iOS uses the 26 glass-prominent style; on macOS glass does not
+    /// draw in the driver's in-process render, so it is the classic filled
+    /// prominent style there. The deployment target (26.0) needs no gate.
     func primaryButton() -> some View {
+        #if os(iOS)
         self.buttonStyle(.glassProminent)
             .tint(.bitcoinOrange)
+            .foregroundStyle(.black)
             .controlSize(.large)
             .frame(minHeight: 44)
+        #else
+        self.buttonStyle(OrangePrimaryButtonStyle())
+            .frame(minHeight: 44)
+        #endif
     }
 }
 
@@ -28,4 +36,19 @@ func linkified(_ text: String) -> AttributedString {
         out[range].link = url
     }
     return out
+}
+
+/// Filled #F7931A capsule with a black label, the same in light and dark and
+/// whether or not the window is active (macOS).
+struct OrangePrimaryButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.semibold))
+            .foregroundStyle(Color.black)
+            .padding(.horizontal, 20)
+            .frame(minHeight: 44)
+            .background(Capsule().fill(Color.bitcoinOrange))
+            .opacity(configuration.isPressed ? 0.8 : 1)
+            .contentShape(Capsule())
+    }
 }

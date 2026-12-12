@@ -10,15 +10,23 @@ struct BackButton: View {
         Button {
             model.dispatch(.ui(.navBack))
         } label: {
-            Label(title, systemImage: "chevron.backward")
-                #if os(iOS)
-                .labelStyle(.iconOnly)
+            #if os(iOS)
+            // The toolbar sizes its own glass capsule at 36 pt, so the bar's
+            // background is hidden (see `screenChrome`) and this draws a 44 pt
+            // glass circle instead.
+            Image(systemName: "chevron.backward")
                 .font(.title3.weight(.semibold))
                 .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-                #endif
+                .glassEffect(.regular.interactive(), in: Circle())
+                .contentShape(Circle())
+            #else
+            Label(title, systemImage: "chevron.backward")
+            #endif
         }
-        #if os(macOS)
+        #if os(iOS)
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        #else
         .frame(minWidth: 44, minHeight: 44)
         #endif
         .driverID("ui.nav-back")

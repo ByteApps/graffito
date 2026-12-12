@@ -23,6 +23,7 @@ struct RootView: View {
         }
         .frame(minWidth: 760, minHeight: 480)
         .tint(.bitcoinOrange)
+        .driverActiveLook()
         .sheet(isPresented: Binding(
             get: { termsSheet },
             set: { if !$0 && termsSheet { model.dispatch(.ui(.navBack)) } }
@@ -31,6 +32,7 @@ struct RootView: View {
                 .frame(minWidth: 460, idealWidth: 540, minHeight: 380, idealHeight: 460)
                 .interactiveDismissDisabled(model.ui.termsAcceptMode)
                 .tint(.bitcoinOrange)
+                .driverActiveLook()
         }
     }
 }
@@ -77,23 +79,56 @@ private enum SidebarItem: Hashable, CaseIterable {
 private struct Sidebar: View {
     let model: AppModel
 
+    /// Plain rows rather than a `List`: the sidebar is a short, fixed list,
+    /// and neither an AppKit outline view nor a scroll view in the sidebar
+    /// column is drawn by the driver's in-process render, which would leave
+    /// the screenshots without a sidebar.
     var body: some View {
-        List(selection: Binding<SidebarItem?>(
-            get: { SidebarItem(route: model.route) },
-            set: { if let item = $0, item != SidebarItem(route: model.route) { model.dispatch(item.action) } }
-        )) {
-            Section("Notes") { row(.notebooks) }
-            Section("Wallet") { row(.coins); row(.activity); row(.funding) }
+        let selected = SidebarItem(route: model.route)
+        VStack(alignment: .leading, spacing: 2) {
+            header("Notes")
+            row(.notebooks, selected)
+            header("Wallet")
+            row(.coins, selected)
+            row(.activity, selected)
+            row(.funding, selected)
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
         .safeAreaInset(edge: .bottom) {
-            SettingsLink { Label("Settings…", systemImage: "gearshape").frame(maxWidth: .infinity, alignment: .leading) }
+            SettingsLink { Label("Settings…", systemImage: "gearshape").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading) }
                 .buttonStyle(.plain)
-                .padding(10)
+                .padding(.horizontal, 12)
         }
     }
 
-    private func row(_ item: SidebarItem) -> some View {
-        Label(item.title, systemImage: item.symbol).tag(item)
+    private func header(_ title: String) -> some View {
+        Text(title)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8)
+            .padding(.top, 10)
+            .padding(.bottom, 2)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func row(_ item: SidebarItem, _ selected: SidebarItem?) -> some View {
+        Button {
+            if item != selected { model.dispatch(item.action) }
+        } label: {
+            Label {
+                Text(item.title)
+            } icon: {
+                Image(systemName: item.symbol).frame(width: 24)
+            }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .padding(.horizontal, 8)
+                .background(RoundedRectangle(cornerRadius: 10).fill(item == selected ? Color.bitcoinOrange.opacity(0.25) : .clear))
+                .contentShape(RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(item == selected ? .isSelected : [])
     }
 }
 

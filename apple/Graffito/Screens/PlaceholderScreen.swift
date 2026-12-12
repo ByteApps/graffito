@@ -27,7 +27,10 @@ extension View {
         #if os(iOS)
         self.navigationBarBackButtonHidden(true)
             .toolbar {
-                if showsBack { ToolbarItem(placement: .topBarLeading) { BackButton(model: model) } }
+                if showsBack {
+                    ToolbarItem(placement: .topBarLeading) { BackButton(model: model) }
+                        .sharedBackgroundVisibility(.hidden)
+                }
             }
         #else
         VStack(spacing: 0) {

@@ -46,3 +46,19 @@ extension View {
         #endif
     }
 }
+
+extension View {
+    /// Test aid: when the macOS driver is active the window is never key, so
+    /// controls would render in their inactive (grey) look in screenshots.
+    /// This draws them as if active. No effect elsewhere.
+    @ViewBuilder
+    func driverActiveLook() -> some View {
+        #if os(macOS) && DEBUG
+        if ProcessInfo.processInfo.environment["GRAFFITO_DRIVER_SOCKET"] != nil {
+            self.environment(\.controlActiveState, .key)
+        } else { self }
+        #else
+        self
+        #endif
+    }
+}

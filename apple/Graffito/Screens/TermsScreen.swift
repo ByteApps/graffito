@@ -38,7 +38,7 @@ struct TermsScreen: View {
                 Button {
                     model.dispatch(.terms(.acceptTerms))
                 } label: {
-                    Text("I understand and accept").frame(maxWidth: .infinity).foregroundStyle(.black)
+                    Text("I understand and accept").frame(maxWidth: .infinity)
                 }
                 .primaryButton()
                 .driverID("terms.accept-terms")

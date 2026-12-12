@@ -101,10 +101,9 @@ final class GraffitoUITests: XCTestCase {
         XCTAssertFalse(readout(el).contains("navBack"))
         let back = app.buttons["ui.nav-back"]
         XCTAssertTrue(back.waitForExistence(timeout: 5))
-        // The back control is a system toolbar button: XCUI reports its glass
-        // capsule as 36 pt tall (the content asks for 44; the bar decides).
-        XCTAssertGreaterThanOrEqual(back.frame.height, 36)
-        XCTAssertGreaterThanOrEqual(back.frame.width, 36)
+        XCTContext.runActivity(named: "back frame \(back.frame)") { _ in }
+        XCTAssertGreaterThanOrEqual(back.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(back.frame.width, 44)
         back.tap()
         expectDispatched(app, "navBack")
     }

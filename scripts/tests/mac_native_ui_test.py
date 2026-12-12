@@ -86,15 +86,16 @@ def main(review, accept, shots):
     check("info version shown", "Version 0.1.0" in alltext)
     check("info companion shown", "byteapps.com/graffito/companion" in alltext)
     check("info back control exists", wait_for(review, "ui.nav-back"))
+    for mode in ("light", "dark"):
+        send(review, {"cmd": "appearance", "value": mode})
+        time.sleep(0.5)
+        shot(review, f"info-{mode}.png")
+    send(review, {"cmd": "appearance", "value": "light"})
     before = len(send(review, {"cmd": "dispatched"}).get("actions", []))
     check("info back tap ok", send(review, {"cmd": "tap", "id": "ui.nav-back"}).get("ok") is True)
     time.sleep(0.3)
     acts = send(review, {"cmd": "dispatched"}).get("actions", [])
     check("info back dispatched navBack", len(acts) == before + 1 and "navBack" in acts[-1], str(acts))
-    for mode in ("light", "dark"):
-        send(review, {"cmd": "appearance", "value": mode})
-        time.sleep(0.4)
-        shot(review, f"info-{mode}.png")
 
     # --- terms, review mode (sheet)
     send(review, {"cmd": "appearance", "value": "light"})

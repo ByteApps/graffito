@@ -207,6 +207,16 @@ enum DriverServer {
             }
             walk(cv, 0)
             return ["ok": true, "texts": out + DriverRegistry.texts.sorted()]
+        case "viewdump":
+            guard let w = mainWindow(), let cv = w.contentView?.superview else { return ["ok": false] }
+            var lines: [String] = []
+            func dump(_ v: NSView, _ d: Int) {
+                guard d < 14, lines.count < 150 else { return }
+                lines.append(String(repeating: " ", count: d) + "\(Swift.type(of: v)) \(v.frame)")
+                for c in v.subviews { dump(c, d + 1) }
+            }
+            dump(cv, 0)
+            return ["ok": true, "lines": lines]
         case "quit":
             return ["ok": true, "quitting": true]
         default:
@@ -338,11 +348,71 @@ enum DriverServer {
             return ["ok": false, "error": "no window"]
         }
         view.cacheDisplay(in: view.bounds, to: rep)
-        guard let png = rep.representation(using: .png, properties: [:]) else {
+        let (shot, nSide) = compositeSidebars(base: rep, root: view)
+        guard let png = shot.representation(using: .png, properties: [:]) else {
             return ["ok": false, "error": "png encode failed"]
         }
         if let err = writeNoFollow(png, to: url) { return ["ok": false, "error": err] }
-        return ["ok": true, "path": url.path, "w": rep.pixelsWide, "h": rep.pixelsHigh]
+        return ["ok": true, "path": url.path, "w": shot.pixelsWide, "h": shot.pixelsHigh, "sidebars": nSide, "rect": lastSidebarRect]
+    }
+
+    /// `cacheDisplay` cannot draw a sidebar column: it sits in an
+    /// NSGlassEffectView, which only the compositor renders, so the capture
+    /// shows a blank panel. The sidebar's own hosting view draws fine on its
+    /// own, so it is rendered separately onto a window-background fill and
+    /// composited over the blank panel. (The glass material itself, the
+    /// title-bar blur and the traffic lights stay as the in-process render
+    /// draws them.)
+    @MainActor
+    static var lastSidebarRect = ""
+    @MainActor
+    private static func compositeSidebars(base rep: NSBitmapImageRep, root: NSView) -> (NSBitmapImageRep, Int) {
+        var found: [NSView] = []
+        func walk(_ v: NSView) {
+            // The sidebar column's hosting view: the first NSHostingView under
+            // a large NSGlassEffectView (class names are checked by the
+            // runtime name, as SwiftUI's own types are private).
+            let name = NSStringFromClass(Swift.type(of: v))
+            if name.contains("NSGlassEffectView"), v.frame.width > 100, v.frame.height > 300 {
+                func firstHost(_ x: NSView) -> NSView? {
+                    if NSStringFromClass(Swift.type(of: x)).contains("NSHostingView") { return x }
+                    for c in x.subviews { if let h = firstHost(c) { return h } }
+                    return nil
+                }
+                if let h = firstHost(v) { found.append(h) }
+                return
+            }
+            v.subviews.forEach(walk)
+        }
+        walk(root)
+        guard !found.isEmpty,
+              let out = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: rep.pixelsWide, pixelsHigh: rep.pixelsHigh,
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let ctx = NSGraphicsContext(bitmapImageRep: out) else { return (rep, 0) }
+        out.size = rep.size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = ctx
+        let scale = CGFloat(rep.pixelsWide) / rep.size.width
+        ctx.cgContext.scaleBy(x: scale, y: scale)
+        // Sidebar fill and content underneath, then the capture (transparent
+        // where the glass column is) over them, so the title bar controls stay.
+        for v in found {
+            let r = v.convert(v.bounds, to: root)
+            lastSidebarRect = "\(r) root=\(root.bounds)"
+            v.effectiveAppearance.performAsCurrentDrawingAppearance {
+                NSColor.windowBackgroundColor.setFill()
+                r.fill()
+            }
+            if let sub = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+                v.cacheDisplay(in: v.bounds, to: sub)
+                sub.draw(in: r, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
+            }
+        }
+        let full = NSRect(origin: .zero, size: rep.size)
+        rep.draw(in: full, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
+        NSGraphicsContext.restoreGraphicsState()
+        return (out, found.count)
     }
 
     /// Writes through descriptors, so a path swapped for a symlink after
