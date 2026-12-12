@@ -7,6 +7,8 @@ uniffi::setup_scaffolding!();
 
 mod app;
 pub use app::*;
+mod real;
+pub use real::*;
 
 /// Crate version plus the bridge name.
 #[uniffi::export]
@@ -21,6 +23,9 @@ pub fn bridge_version() -> String {
 pub fn accessibility_ids() -> Vec<String> {
     graffito_shell::accessibility_ids()
 }
+
+#[cfg(test)]
+mod real_tests;
 
 #[cfg(test)]
 mod tests {

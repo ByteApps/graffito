@@ -29,18 +29,31 @@ pub type Job = Box<dyn FnOnce(&mut State) + Send>;
 pub struct Poster {
     pub wake: Arc<dyn Fn() + Send + Sync>,
     pub attached: bool,
+    /// The driver epoch this poster belongs to. A job posted through it runs
+    /// only against a `State` whose own poster has the same epoch, so a
+    /// worker that outlives its app can never apply a result to the next
+    /// one. The Slint app (one `State` per process) keeps [`SLINT_EPOCH`].
+    pub epoch: u64,
 }
+
+/// The constant epoch of every poster that is not a native driver's.
+pub const SLINT_EPOCH: u64 = 0;
 
 impl Poster {
     /// A poster whose [`Poster::wake`] runs `wake` (from any thread).
     pub fn new(wake: Arc<dyn Fn() + Send + Sync>) -> Self {
-        Poster { wake, attached: true }
+        Poster { wake, attached: true, epoch: SLINT_EPOCH }
+    }
+
+    /// [`Poster::new`] stamped with a driver's `epoch`.
+    pub fn with_epoch(wake: Arc<dyn Fn() + Send + Sync>, epoch: u64) -> Self {
+        Poster { wake, attached: true, epoch }
     }
 
     /// A handle that wakes nothing (state built before the front end
     /// exists, and tests that never run an event loop).
     pub fn detached() -> Self {
-        Poster { wake: Arc::new(|| {}), attached: false }
+        Poster { wake: Arc::new(|| {}), attached: false, epoch: SLINT_EPOCH }
     }
 
     /// Ask the front end to run `apply_pending` on the UI thread.
@@ -67,6 +80,14 @@ pub static QUEUE: std::sync::Mutex<Vec<Job>> = std::sync::Mutex::new(Vec::new())
 /// so far (from this or any other worker) is already queued in arrival
 /// order.
 pub fn post(poster: &Poster, job: impl FnOnce(&mut State) + Send + 'static) {
+    let epoch = poster.epoch;
+    // A job from a dead epoch is dropped WITHOUT running: not even its
+    // bookkeeping (scan-gate release, busy flags) may touch a newer State.
+    let job = move |s: &mut State| {
+        if s.poster.epoch == epoch {
+            job(s)
+        }
+    };
     QUEUE.lock().expect("pending queue mutex").push(Box::new(job));
     poster.wake();
 }
@@ -118,6 +139,30 @@ pub fn drain_pending(
     for job in take_all() {
         before(self);
         job(self);
+        after(self);
+    }
+}
+
+/// [`State::drain_pending`] for the native driver ONLY: each job runs under
+/// `catch_unwind`, so one panicking job cannot discard the rest of a batch
+/// that is already off the queue. The Slint app keeps the fail-stop
+/// `drain_pending` above (a source-contract test pins that it has no
+/// `catch_unwind`).
+pub fn drain_pending_isolated(
+    &mut self,
+    before: &mut dyn FnMut(&mut State),
+    after: &mut dyn FnMut(&mut State),
+) {
+    if NET_BUSY_PENDING.swap(false, Ordering::SeqCst) {
+        before(self);
+        self.view.ui.net_busy = NET_OPS.load(Ordering::SeqCst) > 0;
+        after(self);
+    }
+    for job in take_all() {
+        before(self);
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(self))).is_err() {
+            println!("cb: pending-job-panic (batch continues)");
+        }
         after(self);
     }
 }
@@ -223,6 +268,17 @@ pub fn scan_lane_submit(key: String, job: impl FnOnce() + Send + 'static) -> boo
             spawn_scan_lane_worker(id, key, Box::new(job));
             true
         }
+    }
+}
+
+/// Drop every QUEUED scan job (the running one finishes normally). Called when
+/// a driver starts and when it exits: a dead driver's queued key must not
+/// coalesce, and so swallow, the next driver's submission.
+pub fn scan_lane_clear_queued() {
+    let mut guard = SCAN_LANE.lock().expect("scan lane mutex");
+    let (lane, jobs) = &mut *guard;
+    for id in lane.clear_queued() {
+        jobs.remove(&id);
     }
 }
 
@@ -2853,4 +2909,103 @@ pub fn update_spending_ui(&mut self) {
         .collect();
     st.view.coins.spending_coins_list = rows;
 }
+}
+
+#[cfg(test)]
+mod epoch_tests {
+    use super::*;
+
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn state(epoch: u64) -> State {
+        let mut st = State::stub(
+            Arc::new(crate::TestHost::new()),
+            Network::Regtest,
+            HashMap::new(),
+            HashMap::new(),
+            HashMap::new(),
+            HashMap::new(),
+        );
+        st.poster = Poster::with_epoch(Arc::new(|| {}), epoch);
+        st
+    }
+
+    #[test]
+    fn a_panicking_job_does_not_discard_the_rest_of_the_batch() {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = take_all();
+        let mut st = state(9);
+        let p = st.poster.clone();
+        let ran = Arc::new(AtomicBool::new(false));
+        let r = ran.clone();
+        post(&p, |_| panic!("job throws"));
+        post(&p, move |_| r.store(true, Ordering::SeqCst));
+        st.drain_pending_isolated(&mut |_| {}, &mut |_| {});
+        assert!(ran.load(Ordering::SeqCst), "the job behind the panicking one never ran");
+    }
+
+    #[test]
+    fn the_slint_drain_stays_fail_stop() {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = take_all();
+        let mut st = state(11);
+        let p = st.poster.clone();
+        post(&p, |_| panic!("job throws"));
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| st.drain_pending(&mut |_| {}, &mut |_| {})));
+        assert!(r.is_err(), "drain_pending swallowed a job panic");
+        let _ = take_all();
+    }
+
+    #[test]
+    fn a_dead_drivers_queued_scan_key_does_not_absorb_the_next_submission() {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        scan_lane_clear_queued();
+        let (hold_tx, hold_rx) = std::sync::mpsc::channel::<()>();
+        let (started_tx, started_rx) = std::sync::mpsc::channel::<()>();
+        // A runs a blocker, then queues the keyed job behind it.
+        assert!(scan_lane_submit("blocker".into(), move || {
+            started_tx.send(()).unwrap();
+            let _ = hold_rx.recv();
+        }));
+        started_rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        let a_ran = Arc::new(AtomicBool::new(false));
+        let ar = a_ran.clone();
+        assert!(scan_lane_submit("nbscan/x".into(), move || ar.store(true, Ordering::SeqCst)));
+        // Same key while queued coalesces: that is the bug's mechanism.
+        assert!(!scan_lane_submit("nbscan/x".into(), || {}));
+        // A dies.
+        scan_lane_clear_queued();
+        // B submits the same key: admitted, and it runs.
+        let (b_tx, b_rx) = std::sync::mpsc::channel::<()>();
+        assert!(scan_lane_submit("nbscan/x".into(), move || b_tx.send(()).unwrap()));
+        hold_tx.send(()).unwrap();
+        b_rx.recv_timeout(std::time::Duration::from_secs(10)).expect("B's job never ran");
+        assert!(!a_ran.load(Ordering::SeqCst), "A's cleared job ran");
+    }
+
+    #[test]
+    fn a_job_from_a_dead_epoch_is_dropped_and_leaves_the_scan_gate_alone() {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = take_all();
+        let mut st = state(7);
+        st.scan_gate.admit_notebook();
+        st.update_scan_gate();
+        assert!(st.scan_gate.busy());
+        let stale = Poster::with_epoch(Arc::new(|| {}), 3);
+        let live = st.poster.clone();
+        // The stale worker's completion would release the gate...
+        post(&stale, |s| {
+            s.scan_gate.drain_notebook();
+            s.update_scan_gate();
+        });
+        st.drain_pending(&mut |_| {}, &mut |_| {});
+        assert!(st.scan_gate.busy(), "a dead epoch's job released the live gate");
+        // ...while the same job from the live epoch does.
+        post(&live, |s| {
+            s.scan_gate.drain_notebook();
+            s.update_scan_gate();
+        });
+        st.drain_pending(&mut |_| {}, &mut |_| {});
+        assert!(!st.scan_gate.busy());
+    }
 }

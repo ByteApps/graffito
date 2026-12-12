@@ -249,6 +249,7 @@ fn describe_exception(env: &mut JNIEnv) -> String {
 // ---- public SecretStore surface (mirrors keychain/apple.rs) ----
 
 pub fn store_secret_protected(account: &str, secret: &str, _synced: bool) -> Result<(), String> {
+    crate::trace::call();
     let alias_str = alias(account);
     let blob = with_env(|env| {
         let ks = load_keystore(env)?;
@@ -265,15 +266,18 @@ pub fn store_secret_protected(account: &str, secret: &str, _synced: bool) -> Res
 
 /// Android Keystore keys are device-bound — never iCloud/Drive synced.
 pub fn is_synced(_account: &str) -> bool {
+    crate::trace::call();
     false
 }
 
 /// No iCloud on Android — the "Back up to iCloud" affordance is Apple-only.
 pub fn icloud_available() -> bool {
+    crate::trace::call();
     false
 }
 
 pub fn load_secret_protected(account: &str, _prompt: &str) -> Result<Option<String>, String> {
+    crate::trace::call();
     let path = blob_path(account);
     let blob = match std::fs::read(&path) {
         Ok(b) => b,
@@ -385,7 +389,35 @@ pub fn set_window_secure(secure: bool) -> Result<(), String> {
     })
 }
 
+/// Replaces the Activity-based [`user_presence_check`] when set: `Ok(())`
+/// means the user was verified, `Err(msg)` is shown/logged as the refusal.
+pub use crate::presence::UserPresenceHook;
+
+static PRESENCE_HOOK: crate::presence::PresenceSlot = crate::presence::PresenceSlot::new();
+
+/// Install the user-presence hook; keep the returned token and pass it to
+/// [`clear_user_presence_hook`], which clears only a hook that is still this
+/// one. The native-UI bridge has no `NativeActivity` for the JNI path below,
+/// so it installs a hook that asks the Kotlin side
+/// (`PlatformHost::authenticate`). Unset in the Slint app, which keeps the
+/// Activity path exactly as it was.
+pub fn install_user_presence_hook(hook: UserPresenceHook) -> UserPresenceHook {
+    PRESENCE_HOOK.install(hook)
+}
+
+/// Clear the hook if `token` still owns the slot.
+pub fn clear_user_presence_hook(token: &UserPresenceHook) -> bool {
+    PRESENCE_HOOK.clear_if_owner(token)
+}
+
 fn user_presence_check(reason: &str) -> Result<(), String> {
+    if let Some(hook) = PRESENCE_HOOK.get() {
+        return hook(reason);
+    }
+    user_presence_check_activity(reason)
+}
+
+fn user_presence_check_activity(reason: &str) -> Result<(), String> {
     let title = "Reveal secret";
     let negative = "Cancel";
     let outcome = with_env(|env| {
@@ -458,6 +490,7 @@ fn user_presence_check(reason: &str) -> Result<(), String> {
 /// ordering is the whole feature: checking afterwards would decrypt the seed
 /// into memory first and only then ask.
 pub fn reveal_secret(account: &str, prompt: &str) -> Result<Option<String>, String> {
+    crate::trace::call();
     user_presence_check(prompt)?;
     load_secret_protected(account, prompt)
 }
@@ -471,11 +504,13 @@ pub fn reveal_secret(account: &str, prompt: &str) -> Result<Option<String>, Stri
 /// waiting for a human, and a launch path that blocks on a prompt is what
 /// killed iOS builds 42 and 44.
 pub fn load_secret_gated(account: &str, prompt: &str) -> Result<Option<String>, String> {
+    crate::trace::call();
     user_presence_check(prompt)?;
     load_secret_protected(account, prompt)
 }
 
 pub fn delete_secret(account: &str) -> Result<(), String> {
+    crate::trace::call();
     let _ = std::fs::remove_file(blob_path(account));
     let alias_str = alias(account);
     let _ = with_env(|env| {
@@ -496,6 +531,7 @@ fn log_len(op: &str, n: usize) {
 /// blob's presence is the whole answer here — no Keystore round-trip, so no
 /// biometric prompt. Mirrors the Apple probe the launch path uses.
 pub fn identity_exists(account: &str) -> bool {
+    crate::trace::call();
     blob_path(account).exists()
 }
 
@@ -542,13 +578,16 @@ fn decode_rpc_creds(blob: &str) -> Option<(String, String)> {
 }
 
 pub fn store_rpc_creds(network: &str, user: &str, pass: &str) -> Result<(), String> {
+    crate::trace::call();
     store_secret_protected(&rpc_account(network), &encode_rpc_creds(user, pass), false)
 }
 
 pub fn load_rpc_creds(network: &str) -> Result<Option<(String, String)>, String> {
+    crate::trace::call();
     Ok(load_secret_protected(&rpc_account(network), "")?.and_then(|v| decode_rpc_creds(&v)))
 }
 
 pub fn delete_rpc_creds(network: &str) -> Result<(), String> {
+    crate::trace::call();
     delete_secret(&rpc_account(network))
 }

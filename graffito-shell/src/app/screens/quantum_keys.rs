@@ -253,30 +253,32 @@ pub fn on_pq_save_public(&mut self) {
             return;
         };
         let armor = app_core::pqkeys::export_public_armor(&kp);
-        if let Some(path) = self.host.save_file("quantum-public-key.asc") {
-            match std::fs::write(&path, armor.as_bytes()) {
-                Ok(()) => {
-                    println!("cb: pq-key-export public len={}", armor.len());
-                    self.view.ui.status = "saved public key".into();
-                }
-                Err(e) => self.view.ui.status = format!("save failed: {e}").into(),
+        match self.host.save_file("quantum-public-key.asc", armor.as_bytes(), false) {
+            Ok(true) => {
+                println!("cb: pq-key-export public len={}", armor.len());
+                self.view.ui.status = "saved public key".into();
             }
+            Ok(false) => {}
+            Err(e) => self.view.ui.status = format!("save failed: {e}").into(),
         }
     }
 
 pub fn on_pq_import_paste(&mut self) {
         match self.host.clipboard_text() {
-            Some(text) => self.view.quantum_keys.pq_import_text = text.into(),
+            Some(text) => self.view.quantum_keys.pq_import_text = crate::Secret::from(text.as_str()),
             None => self.view.quantum_keys.pq_import_error = "clipboard empty".into(),
         }
     }
 
 pub fn on_pq_import_file(&mut self) {
-        if let Some(path) = self.host.pick_file(&[("Key", &["asc", "txt", "pgp", "gpg"])]) {
-            match std::fs::read_to_string(&path) {
+        // A key file may hold the PRIVATE key: it moves as a secret.
+        match self.host.pick_file(&[("Key", &["asc", "txt", "pgp", "gpg"])], true) {
+            Ok(Some(f)) => match f.into_text() {
                 Ok(text) => self.view.quantum_keys.pq_import_text = text.trim().into(),
                 Err(e) => self.view.quantum_keys.pq_import_error = format!("file: {e}").into(),
-            }
+            },
+            Ok(None) => {}
+            Err(e) => self.view.quantum_keys.pq_import_error = format!("file: {e}").into(),
         }
     }
 

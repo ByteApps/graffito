@@ -169,3 +169,4 @@ mod poster_contract;
 mod pending_queue;
 mod backup_words_pure;
 mod adapter_only_contract;
+mod native_driver_contract;

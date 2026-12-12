@@ -1,0 +1,820 @@
+//! Real-mode tests: a recording `PlatformHost`, a temp data dir and the
+//! repo's test hooks (`APP_KEY`, `GRAFFITO_KEYCHAIN_MEMORY`), never the
+//! production keychain and never a public node (`offline`). The shell's
+//! worker queue is process-wide, so the tests take one lock and run one real
+//! app at a time. They assert on states and call counts, never on elapsed time.
+
+use super::*;
+use graffito_shell::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{channel, Sender};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
+use std::thread::{self, ThreadId};
+use std::time::{Duration, Instant};
+
+static REAL_LOCK: Mutex<()> = Mutex::new(());
+static DIRS: AtomicUsize = AtomicUsize::new(0);
+
+/// The public BIP-39 test vector. Not a real key.
+const TEST_WORDS: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+
+#[derive(Default)]
+struct RecHost {
+    calls: Mutex<Vec<String>>,
+    clipboard: Mutex<Option<String>>,
+    /// What `pick_secret_file` returns once.
+    secret_pick: Mutex<Option<PickedSecret>>,
+    /// Content handed to `save_secret_file` (for the no-temp-copy check).
+    saved_secret: Mutex<Vec<(String, String)>>,
+    /// `pick_file` announces itself on `.0` and parks until `.1` fires.
+    park: Mutex<Option<(Sender<()>, std::sync::mpsc::Receiver<()>)>>,
+    /// `set_secure_screen` (NOT a counted host call) parks the same way.
+    gate: Mutex<Option<(Sender<()>, std::sync::mpsc::Receiver<()>)>>,
+}
+
+impl RecHost {
+    fn park_now(&self) {
+        if let Some((entered, release)) = self.park.lock().unwrap().take() {
+            let _ = entered.send(());
+            let _ = release.recv();
+        }
+    }
+}
+
+impl RecHost {
+    fn rec(&self, c: impl Into<String>) {
+        self.calls.lock().unwrap().push(c.into());
+    }
+    fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+    fn count(&self, c: &str) -> usize {
+        self.calls().iter().filter(|x| x.as_str() == c).count()
+    }
+}
+
+impl PlatformHost for RecHost {
+    fn clipboard_text(&self) -> Option<Secret> {
+        self.rec("clipboard_text");
+        self.clipboard.lock().unwrap().clone().map(Secret::from)
+    }
+    fn set_clipboard_text(&self, text: String) -> bool {
+        self.rec(format!("set_clipboard_text:{text}"));
+        true
+    }
+    fn set_clipboard_secret(&self, text: Secret) -> bool {
+        // Length only: a recording host must not keep secrets either.
+        self.rec(format!("set_clipboard_secret:{}", text.len()));
+        true
+    }
+    fn pick_file(&self, filters: Vec<FileFilter>) -> Option<PickedContent> {
+        self.rec(format!("pick_file:{}", filters.len()));
+        self.park_now();
+        None
+    }
+    fn pick_secret_file(&self, filters: Vec<FileFilter>) -> Option<PickedSecret> {
+        self.rec(format!("pick_secret_file:{}", filters.len()));
+        self.secret_pick.lock().unwrap().take()
+    }
+    fn save_file(&self, suggested_name: String, data: Vec<u8>) -> bool {
+        self.rec(format!("save_file:{suggested_name}:{}", data.len()));
+        true
+    }
+    fn save_secret_file(&self, suggested_name: String, data: Secret) -> bool {
+        self.rec(format!("save_secret_file:{suggested_name}:{}", data.len()));
+        self.saved_secret.lock().unwrap().push((suggested_name, data.as_str().to_owned()));
+        self.park_now();
+        true
+    }
+    fn open_url(&self, url: String) -> bool {
+        self.rec(format!("open_url:{url}"));
+        true
+    }
+    fn app_version(&self) -> Option<String> {
+        None
+    }
+    fn build_number(&self) -> Option<String> {
+        None
+    }
+    fn word_columns(&self) -> i32 {
+        3
+    }
+    fn authenticate(&self, _reason: String) -> bool {
+        self.rec("authenticate");
+        true
+    }
+    fn set_secure_screen(&self, on: bool) {
+        self.rec(format!("set_secure_screen:{on}"));
+        if let Some((entered, release)) = self.gate.lock().unwrap().take() {
+            let _ = entered.send(());
+            let _ = release.recv();
+        }
+    }
+}
+
+/// Records every notification and where it ran; optionally calls back into
+/// the app from inside the notification.
+struct Rec {
+    log: Mutex<Vec<(ThreadId, Vec<ViewSection>)>>,
+    app: OnceLock<Weak<GraffitoApp>>,
+    reentrant: bool,
+    reentrant_done: Mutex<Sender<()>>,
+    /// Panic in the first notification (a throwing listener).
+    panic_first: std::sync::atomic::AtomicBool,
+}
+
+impl AppListener for Rec {
+    fn changed(&self, sections: Vec<ViewSection>) {
+        self.log.lock().unwrap().push((thread::current().id(), sections.clone()));
+        if self.panic_first.swap(false, Ordering::SeqCst) {
+            panic!("listener throws");
+        }
+        if self.reentrant {
+            if let Some(app) = self.app.get().and_then(|w| w.upgrade()) {
+                // Everything a screen would read, from inside the callback.
+                let _ = (app.route(), app.ui(), app.home(), app.modals(), app.notebooks(), app.open_modals());
+                let _ = app.settings();
+                // And dispatch from inside it.
+                app.dispatch(Action::Ui(UiAction::DiceClear));
+                let _ = self.reentrant_done.lock().unwrap().send(());
+            }
+        }
+    }
+}
+
+/// Start a real app, waiting for the previous one's shell thread to exit
+/// (shutdown never joins, so the slot frees a moment after a drop).
+fn start_app(
+    config: AppConfig,
+    host: Arc<RecHost>,
+    opts: RealOpts,
+) -> Result<Arc<GraffitoApp>, GraffitoError> {
+    let end = Instant::now() + Duration::from_secs(30);
+    loop {
+        match GraffitoApp::start_real(config.clone(), host.clone(), opts) {
+            Err(GraffitoError::AlreadyRunning) if Instant::now() < end => thread::sleep(Duration::from_millis(5)),
+            other => return other,
+        }
+    }
+}
+
+struct Fixture {
+    app: Arc<GraffitoApp>,
+    host: Arc<RecHost>,
+    rec: Arc<Rec>,
+    dir: std::path::PathBuf,
+    reentrant_rx: std::sync::mpsc::Receiver<()>,
+    /// Last field: fields drop in order, so the lock outlives `app`'s join.
+    _guard: MutexGuard<'static, ()>,
+}
+
+impl Fixture {
+    /// `key`: boot with `APP_KEY` (a loaded identity) or without (onboarding).
+    fn start(key: bool, reentrant: bool) -> Fixture {
+        let guard = REAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        Self::start_locked(guard, key, reentrant, false)
+    }
+
+    /// With the lock already held by the caller (`REAL_LOCK` for the whole test).
+    fn start_locked(guard: MutexGuard<'static, ()>, key: bool, reentrant: bool, panic_first: bool) -> Fixture {
+        Self::start_full(guard, key, reentrant, panic_first, None)
+    }
+
+    fn start_full(
+        guard: MutexGuard<'static, ()>,
+        key: bool,
+        reentrant: bool,
+        panic_first: bool,
+        toast_tick: Option<Duration>,
+    ) -> Fixture {
+        std::env::set_var("GRAFFITO_KEYCHAIN_MEMORY", "1");
+        if key {
+            std::env::set_var("APP_KEY", TEST_WORDS);
+        } else {
+            std::env::remove_var("APP_KEY");
+        }
+        std::env::remove_var("APP_DATA_DIR");
+        let dir = std::env::temp_dir().join(format!(
+            "graffito-ffi-real-{}-{}",
+            std::process::id(),
+            DIRS.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let host = Arc::new(RecHost::default());
+        let (dtx, reentrant_rx) = channel();
+        let rec = Arc::new(Rec {
+            log: Mutex::new(Vec::new()),
+            app: OnceLock::new(),
+            reentrant,
+            reentrant_done: Mutex::new(dtx),
+            panic_first: std::sync::atomic::AtomicBool::new(panic_first),
+        });
+        let app = start_app(
+            AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: Some("testnet4".into()) },
+            host.clone(),
+            RealOpts { offline: true, fail_boot: false, toast_tick },
+        )
+        .expect("start_real");
+        let _ = rec.app.set(Arc::downgrade(&app));
+        app.subscribe(rec.clone());
+        Fixture { app, host, rec, dir, reentrant_rx, _guard: guard }
+    }
+
+    fn wait(&self, what: &str, cond: impl Fn(&GraffitoApp) -> bool) {
+        let end = Instant::now() + Duration::from_secs(30);
+        while !cond(&self.app) {
+            assert!(Instant::now() < end, "timed out waiting for: {what}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn heard(&self, s: ViewSection) -> bool {
+        self.rec.log.lock().unwrap().iter().any(|(_, v)| v.contains(&s))
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        // `app` drops after this body, still under `_guard`, and joins the actor.
+        let _ = std::fs::remove_dir_all(&self.dir);
+        std::env::remove_var("APP_KEY");
+    }
+}
+
+#[test]
+fn boots_to_the_terms_gate_then_the_notebook_list() {
+    let f = Fixture::start(true, false);
+    f.wait("first publish (terms gate)", |a| a.route() == Route::Terms);
+    assert!(f.app.ui().terms_accept_mode);
+    assert!(f.heard(ViewSection::Ui), "listener must hear the boot publish");
+    f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
+    f.wait("notebook list after accepting terms", |a| a.route() == Route::Notebooks);
+    assert!(!f.app.ui().terms_accept_mode);
+    // The listener ran on a shell thread, never the caller's.
+    let me = thread::current().id();
+    assert!(f.rec.log.lock().unwrap().iter().all(|(t, _)| *t != me));
+}
+
+#[test]
+fn without_a_key_accepting_terms_lands_on_onboarding() {
+    let f = Fixture::start(false, false);
+    f.wait("terms gate", |a| a.route() == Route::Terms);
+    f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
+    f.wait("onboarding", |a| a.route() == Route::Onboarding);
+}
+
+#[test]
+fn navigation_changes_the_route_and_names_the_sections() {
+    let f = Fixture::start(true, false);
+    f.wait("terms", |a| a.route() == Route::Terms);
+    f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
+    f.wait("notebooks", |a| a.route() == Route::Notebooks);
+    f.rec.log.lock().unwrap().clear();
+    f.app.dispatch(Action::Notebooks(NotebooksAction::OpenNotebook(0)));
+    f.wait("home", |a| a.route() == Route::Home);
+    assert!(f.heard(ViewSection::Ui), "route is in the Ui section");
+    f.rec.log.lock().unwrap().clear();
+    f.app.dispatch(Action::Ui(UiAction::NavBack));
+    f.wait("back to the list", |a| a.route() == Route::Notebooks);
+    assert!(f.rec.log.lock().unwrap().iter().any(|(_, v)| v.contains(&ViewSection::Ui)));
+}
+
+#[test]
+fn handlers_reach_the_platform_host() {
+    let f = Fixture::start(true, false);
+    f.wait("terms", |a| a.route() == Route::Terms);
+    f.app.dispatch(Action::Ui(UiAction::CopyValue("bc1ppublicaddress".into())));
+    f.app.dispatch(Action::Ui(UiAction::ActExplorer("https://example.invalid/tx/abc".into())));
+    f.app.dispatch(Action::Ui(UiAction::CopyText("backup-words".into(), Secret::from("not a real phrase"))));
+    f.app.dispatch(Action::Ui(UiAction::SecureScreenChanged(true)));
+    f.wait("all four host calls", |_| f.host.calls().len() >= 4);
+    assert_eq!(f.host.count("set_clipboard_text:bc1ppublicaddress"), 1);
+    assert_eq!(f.host.count("open_url:https://example.invalid/tx/abc"), 1);
+    // Secrets take the secret path, and arrive as a Secret (length only here).
+    assert_eq!(f.host.count("set_clipboard_secret:17"), 1);
+    assert_eq!(f.host.count("set_secure_screen:true"), 1);
+    assert!(!format!("{:?}", f.host.calls()).contains("not a real phrase"));
+}
+
+#[test]
+fn effects_are_re_dispatched_after_the_handler() {
+    let f = Fixture::start(false, false);
+    f.wait("terms", |a| a.route() == Route::Terms);
+    f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
+    f.wait("onboarding", |a| a.route() == Route::Onboarding);
+    *f.host.clipboard.lock().unwrap() = Some(TEST_WORDS.into());
+    // PasteImport queues Effect::Invoke(ImportChanged(text)); only that
+    // second handler writes the feedback line.
+    f.app.dispatch(Action::ImportKey(ImportKeyAction::PasteImport));
+    f.wait("feedback from the invoked handler", |a| !a.import_key().import_feedback.is_empty());
+    assert_eq!(f.host.count("clipboard_text"), 1);
+    assert!(f.app.import_key().import_feedback_ok, "{}", f.app.import_key().import_feedback);
+}
+
+#[test]
+fn worker_thread_results_reach_the_listener_through_the_queue() {
+    // The boot "ready" flag is set by a timer worker that can only get to
+    // State through `post`; the saved-key probe is a keychain worker doing the
+    // same. Both are offline.
+    let f = Fixture::start(false, false);
+    graffito_platform::keychain::store_secret_protected("identity-key", TEST_WORDS, false).expect("memory keychain");
+    f.wait("ready flag posted by a worker", |a| a.modals().ready);
+    assert!(f.heard(ViewSection::Modals));
+    f.wait("probe result posted by a worker", |a| a.onboarding().saved_key_present);
+    assert!(f.heard(ViewSection::Onboarding));
+    let me = thread::current().id();
+    assert!(f.rec.log.lock().unwrap().iter().all(|(t, _)| *t != me));
+    graffito_platform::keychain::delete_secret("identity-key").expect("cleanup");
+}
+
+#[test]
+fn a_listener_may_call_getters_and_dispatch_re_entrantly() {
+    let f = Fixture::start(true, true);
+    // The boot publish already called the listener, which read every getter
+    // and dispatched from inside the callback; a lock held across it would
+    // never get here (the wait below fails by its own deadline).
+    f.reentrant_rx.recv_timeout(Duration::from_secs(30)).expect("listener never ran to completion");
+    f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
+    f.wait("notebooks", |a| a.route() == Route::Notebooks);
+    // The dispatch made from inside the listener (DiceClear) was applied.
+    assert_eq!(f.app.ui().dice_count, 0);
+}
+
+#[test]
+fn concurrent_dispatch_loses_nothing() {
+    const THREADS: usize = 8;
+    const EACH: usize = 25;
+    let f = Fixture::start(true, false);
+    f.wait("terms", |a| a.route() == Route::Terms);
+    let mut hs = Vec::new();
+    for t in 0..THREADS {
+        let app = f.app.clone();
+        hs.push(thread::spawn(move || {
+            for i in 0..EACH {
+                app.dispatch(Action::Ui(UiAction::DiceRoll(((t + i) % 6 + 1) as i32)));
+                let _ = app.ui(); // readers interleave with writers
+            }
+        }));
+    }
+    for h in hs {
+        h.join().expect("dispatcher thread panicked");
+    }
+    f.wait("every roll applied", |a| a.ui().dice_count as usize == THREADS * EACH);
+    assert_eq!(f.app.ui().dice_count as usize, THREADS * EACH);
+}
+
+/// Stops the call trace when the test ends, however it ends.
+struct StopTrace;
+impl Drop for StopTrace {
+    fn drop(&mut self) {
+        graffito_platform::trace::stop();
+    }
+}
+
+#[test]
+fn constructing_and_booting_make_no_keychain_call_on_the_callers_thread() {
+    // One lock for the whole test: the trace starts under it, so no other
+    // test (and no earlier app: its workers check liveness before touching
+    // the keychain) can record into it.
+    let guard = REAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("GRAFFITO_KEYCHAIN_MEMORY", "1");
+    graffito_platform::trace::start();
+    let _stop = StopTrace;
+    let f = Fixture::start_locked(guard, false, false, false);
+    let me = thread::current().id();
+    assert!(
+        !graffito_platform::trace::calling_threads().contains(&me),
+        "the constructor touched the keychain on the caller's thread"
+    );
+    f.wait("boot published", |a| a.route() == Route::Terms);
+    // The probe and the iCloud stamp are keychain calls: they must happen,
+    // on shell worker threads.
+    let end = Instant::now() + Duration::from_secs(30);
+    while graffito_platform::trace::calling_threads().is_empty() {
+        assert!(Instant::now() < end, "no worker ever called the keychain: the trace is blind");
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!graffito_platform::trace::calling_threads().contains(&me), "a keychain call ran on the caller's thread");
+}
+
+#[test]
+fn a_second_real_app_is_refused_and_fixture_apps_refuse_nothing() {
+    let f = Fixture::start(false, false);
+    let second = GraffitoApp::start_real(
+        AppConfig { data_dir: f.dir.to_string_lossy().into_owned(), network: None },
+        f.host.clone(),
+        RealOpts { offline: true, fail_boot: false, ..Default::default() },
+    );
+    assert!(matches!(second, Err(GraffitoError::AlreadyRunning)));
+    assert!(matches!(f.app.load_fixture("home".into()), Err(GraffitoError::NotFixtureMode)));
+    // Fixture mode is independent of the real app.
+    let fx = GraffitoApp::new_fixture("home".into()).expect("fixture");
+    assert_eq!(fx.route(), Route::Home);
+}
+
+// --- review round 2 --------------------------------------------------------
+
+fn with_key_at_notebooks(f: &Fixture) {
+    f.wait("terms", |a| a.route() == Route::Terms);
+    f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
+    f.wait("notebooks", |a| a.route() == Route::Notebooks);
+}
+
+#[test]
+fn network_names_are_validated_never_defaulted() {
+    let _g = REAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let host = Arc::new(RecHost::default());
+    for bad in ["Testnet4", "main", "testnet3", "", "MAINNET"] {
+        let r = GraffitoApp::start_real(
+            AppConfig { data_dir: "/nonexistent-never-created".into(), network: Some(bad.into()) },
+            host.clone(),
+            RealOpts { offline: true, fail_boot: false, ..Default::default() },
+        );
+        assert!(matches!(&r, Err(GraffitoError::UnknownNetwork { name }) if name == bad), "{bad:?}");
+    }
+    assert!(!std::path::Path::new("/nonexistent-never-created").exists(), "a refused config booted anyway");
+}
+
+#[test]
+fn a_throwing_listener_does_not_kill_the_actor() {
+    let guard = REAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let f = Fixture::start_locked(guard, true, false, true);
+    f.wait("terms (listener threw on the first notification)", |a| a.route() == Route::Terms);
+    f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
+    f.wait("the actor still serves actions", |a| a.route() == Route::Notebooks);
+    assert!(f.app.is_alive());
+}
+
+#[test]
+fn a_dead_actor_is_visible_and_keeps_the_slot_until_shutdown() {
+    let guard = REAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("GRAFFITO_KEYCHAIN_MEMORY", "1");
+    let host = Arc::new(RecHost::default());
+    let dir = std::env::temp_dir().join(format!("graffito-ffi-dead-{}", std::process::id()));
+    let cfg = AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: None };
+    let app = start_app(cfg.clone(), host.clone(), RealOpts { offline: true, fail_boot: true, ..Default::default() }).expect("start");
+    struct Failed(Mutex<Sender<Vec<ViewSection>>>);
+    impl AppListener for Failed {
+        fn changed(&self, s: Vec<ViewSection>) {
+            let _ = self.0.lock().unwrap().send(s);
+        }
+    }
+    // Subscribed BEFORE the failure (the seam waits): hears it from the actor.
+    let (early_tx, early_rx) = channel();
+    app.subscribe(Arc::new(Failed(Mutex::new(early_tx))));
+    let early = early_rx.recv_timeout(Duration::from_secs(30)).expect("no Failed notification");
+    assert_eq!(early, vec![ViewSection::Failed]);
+    let end = Instant::now() + Duration::from_secs(30);
+    while app.is_alive() {
+        assert!(Instant::now() < end, "the failed actor never reported");
+        thread::sleep(Duration::from_millis(5));
+    }
+    // A late subscriber still learns that it died.
+    let (tx, rx) = channel();
+    app.subscribe(Arc::new(Failed(Mutex::new(tx))));
+    let heard = rx.recv_timeout(Duration::from_secs(30)).expect("no Failed notification");
+    assert_eq!(heard, vec![ViewSection::Failed]);
+    // dispatch is refused loudly, not queued behind a dead thread.
+    app.dispatch(Action::Ui(UiAction::DiceRoll(1)));
+    assert_eq!(app.ui().dice_count, 0);
+    // The dead app still owns the slot: a replacement cannot appear under it.
+    let second = GraffitoApp::start_real(cfg.clone(), host.clone(), RealOpts { offline: true, fail_boot: false, ..Default::default() });
+    assert!(matches!(second, Err(GraffitoError::AlreadyRunning)));
+    app.shutdown();
+    app.shutdown(); // idempotent
+    let replacement = start_app(cfg, host, RealOpts { offline: true, fail_boot: false, ..Default::default() }).expect("slot freed");
+    drop(replacement);
+    drop(app);
+    drop(guard);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ui_written_inputs_are_ordered_with_actions_and_do_not_echo() {
+    let f = Fixture::start(true, false);
+    with_key_at_notebooks(&f);
+    f.rec.log.lock().unwrap().clear();
+    assert_eq!(f.app.compose().cost_size, "", "precondition: no preview yet");
+    f.app.set_input(ViewInput::ComposeText("hello preview".into()));
+    f.app.set_input(ViewInput::ComposePrivate(false));
+    // The getter sees the value at once...
+    f.wait("input applied", |a| a.compose().compose_text == "hello preview");
+    // ...a marker action proves the input was fully processed (same channel)...
+    f.app.dispatch(Action::Ui(UiAction::DiceRoll(2)));
+    f.wait("marker", |a| a.ui().dice_count == 1);
+    // ...and the listeners were not told about the field the UI just wrote.
+    assert!(!f.heard(ViewSection::Compose), "an input echoed to the listeners");
+    // Now the action that depends on it: the preview reflects the text.
+    f.app.dispatch(Action::Ui(UiAction::ComposeChanged));
+    f.wait("preview reflects the text", |a| !a.compose().cost_size.is_empty());
+    assert!(f.heard(ViewSection::Compose));
+}
+
+#[test]
+fn secret_inputs_are_redacted_and_fixture_mode_records_inputs() {
+    let fx = GraffitoApp::new_fixture("home".into()).expect("fixture");
+    fx.set_input(ViewInput::ImportText(Secret::from("abandon ability")));
+    fx.set_input(ViewInput::ComposeText("x".into()));
+    let got = fx.inputs();
+    assert_eq!(got.len(), 2);
+    assert!(!format!("{got:?}").contains("abandon"));
+    fx.clear_inputs();
+    assert!(fx.inputs().is_empty());
+}
+
+#[test]
+fn quantum_private_key_export_goes_to_the_host_as_a_secret_and_leaves_no_copy() {
+    let f = Fixture::start(true, false);
+    with_key_at_notebooks(&f);
+    f.app.dispatch(Action::Modals(ModalsAction::PqSavePrivate));
+    f.wait("host asked to save", |_| !f.host.saved_secret.lock().unwrap().is_empty());
+    let saved = f.host.saved_secret.lock().unwrap().clone();
+    assert_eq!(saved[0].0, "quantum-private-key.asc");
+    assert!(!saved[0].1.is_empty());
+    assert_eq!(f.host.count("save_file:quantum-private-key.asc:0"), 0, "key went the plain path");
+    f.wait("status line", |a| a.ui().status == "saved private key");
+    // No file anywhere under the data dir holds the key.
+    fn scan(dir: &std::path::Path, needle: &str, hits: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                scan(&p, needle, hits);
+            } else if std::fs::read(&p).map(|b| String::from_utf8_lossy(&b).contains(needle)).unwrap_or(false) {
+                hits.push(p);
+            }
+        }
+    }
+    let mut hits = Vec::new();
+    scan(&f.dir, saved[0].1.trim(), &mut hits);
+    assert!(hits.is_empty(), "key material found on disk: {hits:?}");
+}
+
+#[test]
+fn key_file_import_arrives_as_a_secret_and_never_as_a_path() {
+    let f = Fixture::start(false, false);
+    f.wait("terms", |a| a.route() == Route::Terms);
+    f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
+    f.wait("onboarding", |a| a.route() == Route::Onboarding);
+    *f.host.secret_pick.lock().unwrap() =
+        Some(PickedSecret { name: "key.txt".into(), text: Secret::from(format!("{TEST_WORDS}\n")) });
+    f.app.dispatch(Action::ImportKey(ImportKeyAction::ImportFile));
+    f.wait("import text from the picked content", |a| a.import_key().import_text.as_str() == TEST_WORDS);
+    f.wait("feedback from the re-dispatched ImportChanged", |a| !a.import_key().import_feedback.is_empty());
+    assert_eq!(f.host.count("pick_secret_file:0"), 1);
+    assert_eq!(f.host.calls().iter().filter(|c| c.starts_with("pick_file")).count(), 0);
+}
+
+#[test]
+fn dropping_the_app_while_the_actor_is_parked_in_a_host_call_does_not_block() {
+    let f = Fixture::start(false, false);
+    f.wait("terms", |a| a.route() == Route::Terms);
+    f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
+    f.wait("onboarding", |a| a.route() == Route::Onboarding);
+    let (entered_tx, entered_rx) = channel();
+    let (release_tx, release_rx) = channel();
+    *f.host.park.lock().unwrap() = Some((entered_tx, release_rx));
+    f.app.dispatch(Action::ImportSignedPsbt(ImportSignedPsbtAction::PsbtImportFile));
+    entered_rx.recv_timeout(Duration::from_secs(30)).expect("host never entered");
+    // The actor is now parked inside pick_file. Views stay readable:
+    let _ = f.app.ui();
+    // shutdown() and drop must return while it is still parked.
+    let app = f.app.clone();
+    let (done_tx, done_rx) = channel();
+    thread::spawn(move || {
+        app.shutdown();
+        app.shutdown();
+        drop(app);
+        let _ = done_tx.send(());
+    });
+    done_rx.recv_timeout(Duration::from_secs(30)).expect("shutdown blocked on the parked actor");
+    assert!(!f.app.is_alive());
+    // Let the host return; the actor exits and frees the slot.
+    release_tx.send(()).unwrap();
+}
+
+#[test]
+fn tab_selection_and_confirm_dialogs_work_through_the_driver() {
+    let f = Fixture::start(true, false);
+    with_key_at_notebooks(&f);
+    f.app.dispatch(Action::Ui(UiAction::SelectTab(ShellTab::Settings)));
+    f.wait("settings tab", |a| a.route() == Route::Settings);
+    f.app.dispatch(Action::Ui(UiAction::SelectTab(ShellTab::Wallet)));
+    f.wait("wallet tab", |a| a.route() == Route::Coins);
+    f.app.dispatch(Action::Ui(UiAction::SelectTab(ShellTab::Notes)));
+    f.wait("notes tab", |a| a.route() == Route::Notebooks);
+    assert!(f.heard(ViewSection::Ui));
+    f.app.dispatch(Action::Ui(UiAction::OpenDiceClearConfirm));
+    f.wait("dice confirm open", |a| a.ui().show_dice_clear_confirm);
+}
+
+/// Park the actor inside `pick_file`; returns the sender that releases it.
+fn park_in_host(f: &Fixture) -> Sender<()> {
+    let (entered_tx, entered_rx) = channel();
+    let (release_tx, release_rx) = channel();
+    *f.host.park.lock().unwrap() = Some((entered_tx, release_rx));
+    f.app.dispatch(Action::ImportSignedPsbt(ImportSignedPsbtAction::PsbtImportFile));
+    entered_rx.recv_timeout(Duration::from_secs(30)).expect("host never entered");
+    release_tx
+}
+
+#[test]
+fn shutdown_skips_everything_queued_behind_a_parked_host_call() {
+    let f = Fixture::start(false, false);
+    f.wait("terms", |a| a.route() == Route::Terms);
+    f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
+    f.wait("onboarding", |a| a.route() == Route::Onboarding);
+    let release = park_in_host(&f);
+    for _ in 0..5 {
+        f.app.dispatch(Action::Ui(UiAction::DiceRoll(1)));
+    }
+    f.app.set_input(ViewInput::ComposeText("late".into()));
+    f.app.shutdown();
+    release.send(()).unwrap();
+    // The slot frees promptly (the actor does not work through the queue).
+    let t0 = Instant::now();
+    let dir = std::env::temp_dir().join(format!("graffito-ffi-sd-{}", std::process::id()));
+    let again = start_app(
+        AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: None },
+        f.host.clone(),
+        RealOpts { offline: true, ..Default::default() },
+    )
+    .expect("slot freed");
+    assert!(t0.elapsed() < Duration::from_secs(10), "slot took {:?}", t0.elapsed());
+    drop(again);
+    assert_eq!(f.app.ui().dice_count, 0, "a queued action ran after shutdown");
+    assert_eq!(f.app.compose().compose_text, "", "a queued input ran after shutdown");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn nav_back_pressed_while_a_host_call_is_in_progress_is_dropped_others_stay_queued() {
+    let f = Fixture::start(true, false);
+    with_key_at_notebooks(&f);
+    f.app.dispatch(Action::Ui(UiAction::SelectTab(ShellTab::Settings)));
+    f.wait("settings", |a| a.route() == Route::Settings);
+    let release = park_in_host(&f);
+    f.app.dispatch(Action::Ui(UiAction::NavBack));
+    f.app.dispatch(Action::Ui(UiAction::DiceRoll(1)));
+    release.send(()).unwrap();
+    f.wait("the ordinary action stayed queued and ran", |a| a.ui().dice_count == 1);
+    assert_eq!(f.app.route(), Route::Settings, "NavBack from while the dialog was up was applied");
+    // Control: with no host call in progress NavBack is applied.
+    f.app.dispatch(Action::Ui(UiAction::NavBack));
+    f.wait("NavBack applied when idle", |a| a.route() == Route::Notebooks);
+}
+
+#[test]
+fn the_toast_closes_after_its_countdown_and_a_new_toast_restarts_it() {
+    let guard = REAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let f = Fixture::start_full(guard, true, false, false, Some(Duration::from_millis(150)));
+    with_key_at_notebooks(&f);
+    f.app.dispatch(Action::Ui(UiAction::CopyValue("a".into())));
+    f.wait("toast open with a full countdown", |a| a.ui().toast_open && a.ui().toast_ticks == 6);
+    // Let it run part-way down, then a new toast restarts the countdown.
+    f.wait("counting down", |a| a.ui().toast_ticks <= 4 && a.ui().toast_open);
+    f.app.dispatch(Action::Ui(UiAction::CopyValue("b".into())));
+    f.wait("restarted", |a| a.ui().toast_nonce == 2 && a.ui().toast_ticks == 6 && a.ui().toast_open);
+    // And it closes by itself, with the ticks at zero.
+    f.wait("closed", |a| !a.ui().toast_open);
+    assert!(f.app.ui().toast_ticks <= 0);
+}
+
+#[test]
+fn a_late_subscriber_hears_the_current_state_without_any_action() {
+    let guard = REAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("GRAFFITO_KEYCHAIN_MEMORY", "1");
+    std::env::remove_var("APP_KEY");
+    let host = Arc::new(RecHost::default());
+    let dir = std::env::temp_dir().join(format!("graffito-ffi-late-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let app = start_app(
+        AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: Some("testnet4".into()) },
+        host,
+        RealOpts { offline: true, ..Default::default() },
+    )
+    .unwrap();
+    // Boot fully FIRST, with nobody listening.
+    let end = Instant::now() + Duration::from_secs(30);
+    while app.route() != Route::Terms {
+        assert!(Instant::now() < end, "never booted");
+        thread::sleep(Duration::from_millis(5));
+    }
+    let (tx, rx) = channel();
+    struct L(Mutex<Sender<(ThreadId, Vec<ViewSection>)>>);
+    impl AppListener for L {
+        fn changed(&self, s: Vec<ViewSection>) {
+            let _ = self.0.lock().unwrap().send((thread::current().id(), s));
+        }
+    }
+    app.subscribe(Arc::new(L(Mutex::new(tx))));
+    let (t, heard) = rx.recv_timeout(Duration::from_secs(30)).expect("late subscriber heard nothing");
+    assert!(heard.contains(&ViewSection::Ui), "{heard:?}");
+    assert_ne!(t, thread::current().id());
+    assert_eq!(app.route(), Route::Terms);
+    drop(app);
+    drop(guard);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_sync_busy_toast_shows_in_real_mode() {
+    let f = Fixture::start(true, false);
+    with_key_at_notebooks(&f);
+    f.app.dispatch(Action::Ui(UiAction::SyncBusyToast));
+    f.wait("toast", |a| a.ui().toast_open && a.ui().toast_text == "Syncing with the network…");
+    assert_eq!(f.app.ui().toast_nonce, 1);
+}
+
+#[test]
+fn nothing_is_published_after_shutdown_even_by_a_handler_that_was_parked() {
+    let f = Fixture::start(true, false);
+    with_key_at_notebooks(&f);
+    let (entered_tx, entered_rx) = channel();
+    let (release_tx, release_rx) = channel();
+    *f.host.park.lock().unwrap() = Some((entered_tx, release_rx));
+    f.app.dispatch(Action::Modals(ModalsAction::PqSavePrivate));
+    entered_rx.recv_timeout(Duration::from_secs(30)).expect("host never entered");
+    f.app.shutdown();
+    let before = f.rec.log.lock().unwrap().len();
+    release_tx.send(()).unwrap();
+    // Wait for the shell thread to be gone (the slot frees), then compare.
+    let dir = std::env::temp_dir().join(format!("graffito-ffi-quiet-{}", std::process::id()));
+    let again = start_app(
+        AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: None },
+        f.host.clone(),
+        RealOpts { offline: true, ..Default::default() },
+    )
+    .expect("slot freed");
+    drop(again);
+    assert_eq!(f.rec.log.lock().unwrap().len(), before, "a listener was told something after shutdown");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn nav_back_is_judged_on_the_actor_against_host_calls_made_since_the_press() {
+    let f = Fixture::start(true, false);
+    with_key_at_notebooks(&f);
+    f.app.dispatch(Action::Ui(UiAction::SelectTab(ShellTab::Settings)));
+    f.wait("settings", |a| a.route() == Route::Settings);
+    // Hold the actor in a slow handler that is NOT a counted host call.
+    let (entered_tx, entered_rx) = channel();
+    let (release_tx, release_rx) = channel();
+    *f.host.gate.lock().unwrap() = Some((entered_tx, release_rx));
+    f.app.dispatch(Action::Ui(UiAction::SecureScreenChanged(true)));
+    entered_rx.recv_timeout(Duration::from_secs(30)).expect("gate never entered");
+    // Queue an action that opens a host call (returns at once), then the back
+    // press: at dispatch time no host call is open.
+    f.app.dispatch(Action::ImportSignedPsbt(ImportSignedPsbtAction::PsbtImportFile));
+    f.app.dispatch(Action::Ui(UiAction::NavBack));
+    f.app.dispatch(Action::Ui(UiAction::DiceRoll(1)));
+    release_tx.send(()).unwrap();
+    f.wait("marker", |a| a.ui().dice_count == 1);
+    assert_eq!(f.app.route(), Route::Settings, "NavBack behind a host call was applied");
+    // Control: no host call since the press, it navigates.
+    f.app.dispatch(Action::Ui(UiAction::NavBack));
+    f.wait("NavBack applied", |a| a.route() == Route::Notebooks);
+}
+
+#[test]
+fn an_input_cannot_overwrite_a_shell_write_the_ui_has_not_seen() {
+    let f = Fixture::start(true, false);
+    with_key_at_notebooks(&f);
+    *f.host.clipboard.lock().unwrap() = Some("pasted".into());
+    f.rec.log.lock().unwrap().clear();
+    // The review's sequence: the paste is queued, then the UI sends the text
+    // it had typed before it saw the paste.
+    f.app.dispatch(Action::Ui(UiAction::PasteCompose));
+    f.app.set_input(ViewInput::ComposeText("abcx".into()));
+    f.wait("compose section notified", |_| f.heard(ViewSection::Compose));
+    // Give the (rejected) input time to have been processed: a marker action.
+    f.app.dispatch(Action::Ui(UiAction::DiceRoll(1)));
+    f.wait("marker", |_| f.rec.log.lock().unwrap().iter().any(|(_, v)| v.contains(&ViewSection::Ui)));
+    // The getter returns what the shell holds (and acknowledges the read).
+    assert_eq!(f.app.compose().compose_text, "pasted");
+    // After the read, a fresh input applies, without an echo.
+    f.rec.log.lock().unwrap().clear();
+    f.app.set_input(ViewInput::ComposeText("pasted!".into()));
+    f.wait("fresh input applied", |a| a.compose().compose_text == "pasted!");
+    f.app.dispatch(Action::Ui(UiAction::DiceRoll(1)));
+    f.wait("marker 2", |a| a.ui().dice_count == 2);
+    assert!(!f.heard(ViewSection::Compose), "an accepted input echoed");
+}
+
+#[test]
+fn a_copy_queued_ahead_of_nav_back_does_not_drop_it() {
+    let f = Fixture::start(true, false);
+    with_key_at_notebooks(&f);
+    f.app.dispatch(Action::Ui(UiAction::SelectTab(ShellTab::Settings)));
+    f.wait("settings", |a| a.route() == Route::Settings);
+    let (entered_tx, entered_rx) = channel();
+    let (release_tx, release_rx) = channel();
+    *f.host.gate.lock().unwrap() = Some((entered_tx, release_rx));
+    f.app.dispatch(Action::Ui(UiAction::SecureScreenChanged(true)));
+    entered_rx.recv_timeout(Duration::from_secs(30)).expect("gate never entered");
+    // A copy (clipboard host call, no dialog), then Back.
+    f.app.dispatch(Action::Ui(UiAction::CopyValue("x".into())));
+    f.app.dispatch(Action::Ui(UiAction::NavBack));
+    release_tx.send(()).unwrap();
+    f.wait("Back navigated after the copy", |a| a.route() == Route::Notebooks);
+    assert_eq!(f.host.count("set_clipboard_text:x"), 1);
+}

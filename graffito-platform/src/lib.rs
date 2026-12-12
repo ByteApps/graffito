@@ -3,7 +3,10 @@
 //! (`android`). Moved out of the Slint app crate so the native-UI bridge
 //! (`graffito-ffi`) can use the same code, paths and Keystore aliases.
 
+pub mod data_protection;
 pub mod keychain;
+pub mod presence;
+pub mod trace;
 
 #[cfg(target_os = "android")]
 pub mod android;

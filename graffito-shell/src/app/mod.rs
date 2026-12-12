@@ -6,6 +6,7 @@
 
 pub mod boot;
 pub mod dispatch;
+pub mod driver;
 pub mod pending;
 pub mod screens;
 pub mod util;

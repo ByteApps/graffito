@@ -194,6 +194,159 @@ when the real state machine lands.
 Fast check of contracts 1 to 4: `scripts/native-verify.sh --contracts`
 (docs/native-verify.md).
 
+## Contract 5: real mode (additive)
+
+Fixture mode is unchanged. A real app runs the shell's state machine (the
+same handlers the Slint app runs) behind the same getters.
+
+```rust
+GraffitoApp::new_real(config: AppConfig, host: Arc<dyn PlatformHost>) -> Result<Arc<GraffitoApp>, GraffitoError>
+record AppConfig { data_dir: String, network: Option<String> }
+record FileFilter { label: String, extensions: Vec<String> }
+record PickedContent { name: String, data: Vec<u8> }
+record PickedSecret  { name: String, text: Secret }
+trait PlatformHost {               // implemented in Swift / Kotlin
+    fn clipboard_text() -> Option<Secret>;
+    fn set_clipboard_text(text: String) -> bool;
+    fn set_clipboard_secret(text: Secret) -> bool;
+    fn pick_file(filters: Vec<FileFilter>) -> Option<PickedContent>;        // public / binary
+    fn pick_secret_file(filters: Vec<FileFilter>) -> Option<PickedSecret>;  // key material
+    fn save_file(suggested_name: String, data: Vec<u8>) -> bool;
+    fn save_secret_file(suggested_name: String, data: Secret) -> bool;
+    fn open_url(url: String) -> bool;
+    fn app_version() -> Option<String>;
+    fn build_number() -> Option<String>;
+    fn word_columns() -> i32;
+    fn authenticate(reason: String) -> bool;   // Android keychain gate hook; no Apple call site
+    fn set_secure_screen(on: bool);            // from UiAction::SecureScreenChanged
+}
+GraffitoError::AlreadyRunning, NotFixtureMode, UnknownNetwork { name }   // new variants
+ViewSection::Failed                                                       // new last variant
+
+GraffitoApp::set_input(input: ViewInput)   // UI-written view fields, see below
+GraffitoApp::inputs() / clear_inputs()     // fixture mode: the recorded log
+GraffitoApp::shutdown()                    // idempotent, any thread, never blocks
+GraffitoApp::is_alive() -> bool
+```
+
+- **Threading.** One shell-owned thread owns `State`; there is no lock on it.
+  `dispatch` only enqueues, never runs a handler and never blocks the caller;
+  actions from any thread apply in arrival order. Worker results come back
+  through the existing pending queue and its wake closure, drain on the shell
+  thread, then `AppListener.changed` fires from that thread with no lock held,
+  so a listener may call getters and `dispatch`. Getters serve the views last
+  published and never wait for a handler. `PlatformHost` methods are called
+  from the shell thread (never the UI thread) and may block on a person;
+  views stay readable meanwhile, so the UI thread can present the prompt.
+  The pending queue is process-wide, so only one real app can exist at a
+  time (`AlreadyRunning`); dropping the app frees the slot.
+- **Files are content, not paths.** The shell never sees a path the host
+  returned: `pick_file` returns the bytes and a display name, `save_file`
+  takes the bytes. Key material (a key-file import, a private-key export)
+  uses the `_secret_` variants so it crosses as a redacting `Secret`; the
+  host must not leave a temp copy. `save_*` returns `false` for both
+  "cancelled" and "failed"; the host reports a failure itself. The Slint
+  app's host does the file read and write itself with the same messages as
+  before.
+- **UI-written inputs (`ViewInput`).** Slint reads some view fields back from
+  its widgets before every handler (`sync_in`: text being typed, toggles,
+  selections, expanded flags). A native front end sends each change as a
+  `ViewInput` (one typed variant per field; the secret ones are `Secret`). It
+  rides the same channel as `dispatch`, so order between them is kept, and is
+  applied before the next handler. Listeners are not told about the field the
+  UI just wrote (no echo loop); the getters see it at once. Fields the shell
+  itself writes (busy flags, toasts, derived labels, lists) are not inputs;
+  `graffito_shell::input::NOT_UI_WRITTEN` lists them with the reason, and a
+  test fails if `sync_in` reads a field that is in neither list. Fixture mode
+  records inputs (`inputs()`), like `dispatched()`.
+- **Failure and shutdown.** A panic in a handler or a listener is caught and
+  logged; the shell thread carries on. A panic that escapes (boot, start-up)
+  marks the app failed: listeners hear `ViewSection::Failed` (a late
+  subscriber too), `is_alive()` is false, `dispatch` and `set_input` are
+  dropped with a log line, and the dead app KEEPS the one-app-per-process slot
+  until `shutdown()`. `shutdown()` (and dropping the app) only signals and
+  returns, so it is safe on the UI thread even while the shell thread is
+  parked in a host call; the slot frees when that thread actually exits, so a
+  `new_real` right after may still see `AlreadyRunning`: retry.
+- **Shutdown stops the app.** After `shutdown()` the shell thread runs
+  nothing more: actions and inputs still queued behind a handler parked in a
+  host call are skipped when it returns, and no new host call starts, so the
+  slot frees promptly.
+- **Back while a host call is open.** `NavBack` dispatched while the shell
+  thread is inside a host call that waits on a person (`pick_file`,
+  `save_file`, `authenticate`) is dropped, silently,
+  like the Slint app drops it when a native dialog is up. Every other action
+  stays queued, in order.
+- **Toast.** `toast_open` closes by itself 1.5 s after the last toast
+  (`toast_ticks` counts 6 down every 250 ms, a new toast restarts it), the
+  same as the Slint timer. The fields are shell-written: no `ViewInput`.
+- **Clipboard.** `Host::clipboard_text` returns a wiping `Zeroizing<String>`;
+  handlers keep only what the view itself must hold.
+- **Word columns.** A host's `word_columns` is clamped to 2..=3, the range the
+  Slint host returns.
+- **Inputs vs shell writes (the UI re-reads on `changed`).** The text a field
+  shows must equal the text the shell holds; on a conflict the shell's value
+  wins. The shell remembers every UI-written field a handler (or worker job)
+  changed that the UI has not read since. A `set_input` for such a field whose
+  value differs from the shell's is REJECTED (the shell value stays) and the
+  field's section is notified, so the UI re-reads it. A read is a call to that
+  section's getter (`compose()`, `ui()`, ... ; `route()` is not one): it
+  clears the mark for the whole section. An input for a field that is not
+  marked applies as before, with no echo; one that equals the shell's value
+  applies and clears the mark. So a native text field must, on `changed`
+  naming its section, re-read the getter and replace its text, even while the
+  user is typing. Example: the UI sends `PasteCompose`, and
+  `ComposeText("abcx")` typed before it saw the paste: the shell keeps the
+  pasted text, notifies `Compose`, and the next input after the re-read
+  applies.
+- **After shutdown.** A stopped app publishes and notifies nothing, including
+  a handler that was parked in a host call when `shutdown()` ran.
+- **NavBack and host calls.** The actor decides, not `dispatch`: a `NavBack`
+  carries the count of host calls entered when it was dispatched, and is
+  dropped if a blocking user dialog was presented since (or one is open):
+  `pick_file`, `pick_secret_file`, `save_file`, `save_secret_file`,
+  `authenticate`. Clipboard, `open_url`, `set_secure_screen` and the version
+  getters do not count, so Copy then Back still navigates.
+- **Late subscribers.** In real mode `subscribe` registers and replays on the
+  shell thread, in order with publishes: the listener first hears every
+  section that differs from the default views (so a UI that subscribes after
+  boot still gets the current state), plus `Failed` on a dead app. Fixture
+  mode is unchanged (its views are set by `load_fixture`, which notifies).
+- **Busy-dot tap.** `UiAction::SyncBusyToast` shows "Syncing with the network…"
+  in real mode (Slint does it in `ui/globals.slint`; the shared dispatch stays
+  a no-op for Slint).
+- **Stale workers.** Every real app has an epoch; a job a worker posts after
+  its app is gone is dropped unrun by the next app.
+- **Network.** `AppConfig.network` is validated: lower-case `mainnet`,
+  `testnet4` (or `testnet`), `signet`, `regtest`, else
+  `UnknownNetwork`. In the shell each source (config value, `APP_NETWORK`,
+  saved `config.json`) is parsed before falling to the next.
+- **Launch path.** `new_real` returns at once and makes no keychain call on
+  the caller's thread. Boot, the saved-key probe (or the opted-in unlock)
+  and the iCloud stamp run on shell worker threads after it returns; views
+  are the defaults until the first `changed`. `network` overrides the saved
+  network; pass `None` in a store build.
+- **Secrets.** Clipboard text in and out crosses as `Secret`
+  (`clipboard_text` can be pasted into the import field). Key storage,
+  data-directory protection, backup exclusion and the iCloud contacts blob
+  stay in Rust (`graffito_platform`) and are not on `PlatformHost`.
+- **iCloud contacts.** The key-value change observer moved to
+  `graffito_platform::data_protection` and the driver registers it (once per
+  process) and posts `apply_icloud_contacts_merge`; the Slint app uses the
+  same code. Unproven on a device.
+- **Android restore.** `keychain::load_secret_gated` (the restore door, the
+  reveal paths) needs an Activity the bridge never registers. On Android
+  `new_real` installs a user-presence hook that calls
+  `PlatformHost::authenticate(reason)` from the shell worker thread instead;
+  unset in the Slint app. The hook is owned by the app that installed
+  it: shutdown or drop clears it only while it is still that app's hook, so a
+  late shutdown of an old app cannot remove a newer one's. It compiles for the Android target but CANNOT be
+  proven without a device: nothing here has run a BiometricPrompt.
+- **Not carried over yet.** Camera scans: the native layer decodes frames and
+  dispatches the result (`ImportChanged`, `PsbtLoaded`, ...); the `*Scan`
+  actions and `BackLogged` are no-ops. Safe-area and type-scale values are
+  the native layer's own. `load_fixture` on a real app is refused.
+
 ## Contract version
 
 `CONTRACT_VERSION` (`graffito-shell/src/lib.rs`), exposed as
@@ -263,5 +416,10 @@ One line per contract change, newest last: date, what, the version after it.
 - 2026-12-11: contract version 1: all 30 views, 13 item structs, `Route`, 28 per-global action enums and `Action` cross the bridge; `GraffitoApp` fixture mode, `Section`/`AppListener`, golden interface dump (version 1).
 - 2026-12-11: before the freeze (version stays 1, nothing merged): `Section` renamed `ViewSection` (it shadowed SwiftUI's `Section`); `open_modals()` returns `Vec<Modal>` (new `Modal` enum) instead of `Vec<String>`; `dispatched()` log is bounded (256) and fixture-only, plus `clear_dispatched()`; secrets are `RedactedSecret*` wrappers on the foreign side.
 - 2026-12-12: additive (version stays 1): accessibility identifier list (`graffito_shell::ids`, `accessibility_ids()` on the bridge, `ids.txt` snapshot) and the flow specs F1 to F14 with the AppDriver (`graffito-shell/flows/*.json`, new crate `graffito-flows`, `flows-summary.txt`); Swift and Kotlin bindings and the golden dump regenerated for the new function.
+- 2026-12-12: additive (version stays 1): real mode. `GraffitoApp::new_real`, `AppConfig`, `FileFilter`, `PlatformHost` (foreign trait), `GraffitoError::{AlreadyRunning, NotFixtureMode}`; `Host::set_secure_screen` (default no-op) in the shell; bindings and golden dump regenerated.
+- 2026-12-12: additive (version stays 1): real mode, review round: `ViewInput` + `set_input`/`inputs`/`clear_inputs`, `shutdown`/`is_alive`, `ViewSection::Failed`, `GraffitoError::UnknownNetwork`, content-based file methods on `PlatformHost` (`pick_file`/`save_file` changed from paths before any app used them; `pick_secret_file`, `save_secret_file`, `PickedContent`, `PickedSecret` added).
 - 2026-12-12: additive (version stays 1): fixture `terms-accept` (the first-run Terms gate; 45 fixtures, listed after the modals), `ShellTab { Notes, Wallet, Settings }` and `UiAction::SelectTab(ShellTab)` (id `ui.select-tab`; runs the notebook-list, coins and settings open handlers, so it adds no `cb:` line of its own), `UiAction::OpenResetConfirm` (`ui.open-reset-confirm`) and `UiAction::OpenPqExportPrivateConfirm` (`ui.open-pq-export-private-confirm`), native-only (no Slint callback behind them: Slint assigns `show-reset-confirm` / `pq-show-export-private-confirm` directly), `UiAction::OpenDiceClearConfirm` (`ui.open-dice-clear-confirm`) and `UiAction::OpenPqBackupConfirm` (`ui.open-pq-backup-confirm`) likewise, three flow steps de-`todo`d; Swift and Kotlin bindings, `ids.txt`, flow JSON, fixture snapshot and the golden dump regenerated.
 - 2026-12-12 (review fixes, version stays 1): `back_step` closes the quantum backup / export-private dialogs before the screen rules; `DiceClear` closes its confirmation; `SelectTab` has its own handlers (leave-screen cleanup, Wallet as a back-to-notebooks tab root, Settings with `return_screen = Notebooks`); `on_set_node_preset` records `node_index`; F11 opens the backup dialog (validator now checks modal-only controls); `State::stub` is hermetic (`force_memory_keychain`).
+- 2026-12-12: additive (version stays 1), review round 2: no wire change. Shutdown skips queued work, `NavBack` dropped during a host call, toast auto-close, clipboard text is `Zeroizing`, word columns clamped, presence hook ownership.
+- 2026-12-12: additive (version stays 1), review round 3: no wire change. Real-mode `subscribe` replays current state; `SyncBusyToast` works in real mode.
+- 2026-12-12: additive (version stays 1), review round 4: no wire change. Inputs lose to unseen shell writes (re-read on `changed`); quiet after shutdown; NavBack decided on the actor.

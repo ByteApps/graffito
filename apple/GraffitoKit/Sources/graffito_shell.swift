@@ -11093,6 +11093,1212 @@ public func FfiConverterTypeUiAction_lift(_ buf: RustBuffer) throws -> UiAction 
 }
 
 
+
+/**
+ * A change the UI made to one view field. Applied in order with
+ * dispatched actions; does not by itself notify listeners.
+ */
+
+public enum ViewInput: Equatable, Hashable {
+    
+    case screen(Route
+    )
+    case status(String
+    )
+    case icloudBackup(Bool
+    )
+    case noteViewId(String
+    )
+    case pickingExtra(Bool
+    )
+    case showOversizeModal(Bool
+    )
+    case changeAddress(String
+    )
+    case changeExpanded(Bool
+    )
+    case spendExpanded(Bool
+    )
+    case fundExternal(Bool
+    )
+    case fundRenameId(String
+    )
+    case spendingEnabled(Bool
+    )
+    case coinsSegment(String
+    )
+    case payFrom(String
+    )
+    case payfromExpanded(Bool
+    )
+    case spendFromWallet(Bool
+    )
+    case payfromExpandedSource(String
+    )
+    case changeChoice(String
+    )
+    case scanning(Bool
+    )
+    case contactInput(String
+    )
+    case renameAddress(String
+    )
+    case confirmRemoveAddress(String
+    )
+    case showResetConfirm(Bool
+    )
+    case qrZoomOpen(Bool
+    )
+    case nodeIndex(Int32
+    )
+    case nodeAddressText(String
+    )
+    case pqShowBackupConfirm(Bool
+    )
+    case pqShowReplaceConfirm(Bool
+    )
+    case pqShowExportPrivateConfirm(Bool
+    )
+    case showBumpDialog(Bool
+    )
+    case bumpRef(String
+    )
+    case bumpIsNote(Bool
+    )
+    case sweepDest(String
+    )
+    case sweepRate(String
+    )
+    case pickMode(String
+    )
+    case sweepKind(String
+    )
+    case fundingReturn(Route
+    )
+    case composeReturn(Route
+    )
+    case newWordCount(Int32
+    )
+    case showDiceClearConfirm(Bool
+    )
+    case returnScreen(Route
+    )
+    case nbRenameIndex(Int32
+    )
+    case fundRenameInput(String
+    )
+    case renameInput(String
+    )
+    case renameSynced(Bool
+    )
+    case renamePqInput(String
+    )
+    case bumpRate(String
+    )
+    case nbRenameInput(String
+    )
+    case settingsComposeOnly(Bool
+    )
+    case settingsScrollY(Float
+    )
+    case chunkText(String
+    )
+    case chunkCustom(Bool
+    )
+    case locktimeMode(String
+    )
+    case locktimeText(String
+    )
+    case nodeCustomText(String
+    )
+    case nodeAddressDirty(Bool
+    )
+    case nodeCustomDirty(Bool
+    )
+    case explorerCustomDirty(Bool
+    )
+    case nodeCoreUser(String
+    )
+    case nodeCorePass(Secret
+    )
+    case nodeCoreSaveCreds(Bool
+    )
+    case explorerIndex(Int32
+    )
+    case explorerCustomText(String
+    )
+    case composeDefaultVisibility(String
+    )
+    case composeDefaultFeeTier(String
+    )
+    case composeDefaultFeeRate(String
+    )
+    case composeDefaultGift(String
+    )
+    case composeDefaultPayfrom(String
+    )
+    case composeDefaultCoins(String
+    )
+    case composeDefaultPqMlkem(String
+    )
+    case advancedExpanded(Bool
+    )
+    case entropySalt(Secret
+    )
+    case seedFromDice(Bool
+    )
+    case importText(Secret
+    )
+    case quizAnswer(Secret
+    )
+    case notebookTitle(String
+    )
+    case filterExpanded(Bool
+    )
+    case noteUnlockPassphrase(Secret
+    )
+    case composeText(String
+    )
+    case composePrivate(Bool
+    )
+    case rateText(String
+    )
+    case feeTier(Int32
+    )
+    case giftSats(String
+    )
+    case giftExpanded(Bool
+    )
+    case composeLocktimeMode(String
+    )
+    case composeLocktimeHeight(String
+    )
+    case composeLocktimeExpanded(Bool
+    )
+    case pqExpanded(Bool
+    )
+    case pqPassphraseEnabled(Bool
+    )
+    case pqPassphraseText(Secret
+    )
+    case pqMlkemEnabled(Bool
+    )
+    case pqPwCost(String
+    )
+    case sheetKind(String
+    )
+    case cardOpen(Bool
+    )
+    case promoteDefault(Bool
+    )
+    case coinStrategy(Int32
+    )
+    case nbExpanded(Bool
+    )
+    case spExpanded(Bool
+    )
+    case sweepTier(Int32
+    )
+    case sweepRateText(String
+    )
+    case sweepInputsExpanded(Bool
+    )
+    case sweepFundExternal(Bool
+    )
+    case sweepLocktimeMode(String
+    )
+    case sweepLocktimeHeight(String
+    )
+    case sweepLocktimeExpanded(Bool
+    )
+    case sweepDestNote(String
+    )
+    case fundingDescriptor(String
+    )
+    case accountPage(Int32
+    )
+    case accountPickMode(String
+    )
+    case nbCreateName(String
+    )
+    case revealShowSeedqr(Bool
+    )
+    case revealNbIndex(Int32
+    )
+    case pqImportText(Secret
+    )
+    case pqGenExtra(Secret
+    )
+    case showArchived(Bool
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ViewInput: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeViewInput: FfiConverterRustBuffer {
+    typealias SwiftType = ViewInput
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ViewInput {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .screen(try FfiConverterTypeRoute.read(from: &buf)
+        )
+        
+        case 2: return .status(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 3: return .icloudBackup(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 4: return .noteViewId(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 5: return .pickingExtra(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 6: return .showOversizeModal(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 7: return .changeAddress(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 8: return .changeExpanded(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 9: return .spendExpanded(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 10: return .fundExternal(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 11: return .fundRenameId(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 12: return .spendingEnabled(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 13: return .coinsSegment(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 14: return .payFrom(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 15: return .payfromExpanded(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 16: return .spendFromWallet(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 17: return .payfromExpandedSource(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 18: return .changeChoice(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 19: return .scanning(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 20: return .contactInput(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 21: return .renameAddress(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 22: return .confirmRemoveAddress(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 23: return .showResetConfirm(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 24: return .qrZoomOpen(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 25: return .nodeIndex(try FfiConverterInt32.read(from: &buf)
+        )
+        
+        case 26: return .nodeAddressText(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 27: return .pqShowBackupConfirm(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 28: return .pqShowReplaceConfirm(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 29: return .pqShowExportPrivateConfirm(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 30: return .showBumpDialog(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 31: return .bumpRef(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 32: return .bumpIsNote(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 33: return .sweepDest(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 34: return .sweepRate(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 35: return .pickMode(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 36: return .sweepKind(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 37: return .fundingReturn(try FfiConverterTypeRoute.read(from: &buf)
+        )
+        
+        case 38: return .composeReturn(try FfiConverterTypeRoute.read(from: &buf)
+        )
+        
+        case 39: return .newWordCount(try FfiConverterInt32.read(from: &buf)
+        )
+        
+        case 40: return .showDiceClearConfirm(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 41: return .returnScreen(try FfiConverterTypeRoute.read(from: &buf)
+        )
+        
+        case 42: return .nbRenameIndex(try FfiConverterInt32.read(from: &buf)
+        )
+        
+        case 43: return .fundRenameInput(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 44: return .renameInput(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 45: return .renameSynced(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 46: return .renamePqInput(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 47: return .bumpRate(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 48: return .nbRenameInput(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 49: return .settingsComposeOnly(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 50: return .settingsScrollY(try FfiConverterFloat.read(from: &buf)
+        )
+        
+        case 51: return .chunkText(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 52: return .chunkCustom(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 53: return .locktimeMode(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 54: return .locktimeText(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 55: return .nodeCustomText(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 56: return .nodeAddressDirty(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 57: return .nodeCustomDirty(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 58: return .explorerCustomDirty(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 59: return .nodeCoreUser(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 60: return .nodeCorePass(try FfiConverterTypeSecret.read(from: &buf)
+        )
+        
+        case 61: return .nodeCoreSaveCreds(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 62: return .explorerIndex(try FfiConverterInt32.read(from: &buf)
+        )
+        
+        case 63: return .explorerCustomText(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 64: return .composeDefaultVisibility(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 65: return .composeDefaultFeeTier(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 66: return .composeDefaultFeeRate(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 67: return .composeDefaultGift(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 68: return .composeDefaultPayfrom(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 69: return .composeDefaultCoins(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 70: return .composeDefaultPqMlkem(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 71: return .advancedExpanded(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 72: return .entropySalt(try FfiConverterTypeSecret.read(from: &buf)
+        )
+        
+        case 73: return .seedFromDice(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 74: return .importText(try FfiConverterTypeSecret.read(from: &buf)
+        )
+        
+        case 75: return .quizAnswer(try FfiConverterTypeSecret.read(from: &buf)
+        )
+        
+        case 76: return .notebookTitle(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 77: return .filterExpanded(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 78: return .noteUnlockPassphrase(try FfiConverterTypeSecret.read(from: &buf)
+        )
+        
+        case 79: return .composeText(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 80: return .composePrivate(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 81: return .rateText(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 82: return .feeTier(try FfiConverterInt32.read(from: &buf)
+        )
+        
+        case 83: return .giftSats(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 84: return .giftExpanded(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 85: return .composeLocktimeMode(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 86: return .composeLocktimeHeight(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 87: return .composeLocktimeExpanded(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 88: return .pqExpanded(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 89: return .pqPassphraseEnabled(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 90: return .pqPassphraseText(try FfiConverterTypeSecret.read(from: &buf)
+        )
+        
+        case 91: return .pqMlkemEnabled(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 92: return .pqPwCost(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 93: return .sheetKind(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 94: return .cardOpen(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 95: return .promoteDefault(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 96: return .coinStrategy(try FfiConverterInt32.read(from: &buf)
+        )
+        
+        case 97: return .nbExpanded(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 98: return .spExpanded(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 99: return .sweepTier(try FfiConverterInt32.read(from: &buf)
+        )
+        
+        case 100: return .sweepRateText(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 101: return .sweepInputsExpanded(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 102: return .sweepFundExternal(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 103: return .sweepLocktimeMode(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 104: return .sweepLocktimeHeight(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 105: return .sweepLocktimeExpanded(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 106: return .sweepDestNote(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 107: return .fundingDescriptor(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 108: return .accountPage(try FfiConverterInt32.read(from: &buf)
+        )
+        
+        case 109: return .accountPickMode(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 110: return .nbCreateName(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 111: return .revealShowSeedqr(try FfiConverterBool.read(from: &buf)
+        )
+        
+        case 112: return .revealNbIndex(try FfiConverterInt32.read(from: &buf)
+        )
+        
+        case 113: return .pqImportText(try FfiConverterTypeSecret.read(from: &buf)
+        )
+        
+        case 114: return .pqGenExtra(try FfiConverterTypeSecret.read(from: &buf)
+        )
+        
+        case 115: return .showArchived(try FfiConverterBool.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ViewInput, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .screen(v1):
+            writeInt(&buf, Int32(1))
+            FfiConverterTypeRoute.write(v1, into: &buf)
+            
+        
+        case let .status(v1):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .icloudBackup(v1):
+            writeInt(&buf, Int32(3))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .noteViewId(v1):
+            writeInt(&buf, Int32(4))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .pickingExtra(v1):
+            writeInt(&buf, Int32(5))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .showOversizeModal(v1):
+            writeInt(&buf, Int32(6))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .changeAddress(v1):
+            writeInt(&buf, Int32(7))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .changeExpanded(v1):
+            writeInt(&buf, Int32(8))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .spendExpanded(v1):
+            writeInt(&buf, Int32(9))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .fundExternal(v1):
+            writeInt(&buf, Int32(10))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .fundRenameId(v1):
+            writeInt(&buf, Int32(11))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .spendingEnabled(v1):
+            writeInt(&buf, Int32(12))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .coinsSegment(v1):
+            writeInt(&buf, Int32(13))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .payFrom(v1):
+            writeInt(&buf, Int32(14))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .payfromExpanded(v1):
+            writeInt(&buf, Int32(15))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .spendFromWallet(v1):
+            writeInt(&buf, Int32(16))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .payfromExpandedSource(v1):
+            writeInt(&buf, Int32(17))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .changeChoice(v1):
+            writeInt(&buf, Int32(18))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .scanning(v1):
+            writeInt(&buf, Int32(19))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .contactInput(v1):
+            writeInt(&buf, Int32(20))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .renameAddress(v1):
+            writeInt(&buf, Int32(21))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .confirmRemoveAddress(v1):
+            writeInt(&buf, Int32(22))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .showResetConfirm(v1):
+            writeInt(&buf, Int32(23))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .qrZoomOpen(v1):
+            writeInt(&buf, Int32(24))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .nodeIndex(v1):
+            writeInt(&buf, Int32(25))
+            FfiConverterInt32.write(v1, into: &buf)
+            
+        
+        case let .nodeAddressText(v1):
+            writeInt(&buf, Int32(26))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .pqShowBackupConfirm(v1):
+            writeInt(&buf, Int32(27))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .pqShowReplaceConfirm(v1):
+            writeInt(&buf, Int32(28))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .pqShowExportPrivateConfirm(v1):
+            writeInt(&buf, Int32(29))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .showBumpDialog(v1):
+            writeInt(&buf, Int32(30))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .bumpRef(v1):
+            writeInt(&buf, Int32(31))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .bumpIsNote(v1):
+            writeInt(&buf, Int32(32))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .sweepDest(v1):
+            writeInt(&buf, Int32(33))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .sweepRate(v1):
+            writeInt(&buf, Int32(34))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .pickMode(v1):
+            writeInt(&buf, Int32(35))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .sweepKind(v1):
+            writeInt(&buf, Int32(36))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .fundingReturn(v1):
+            writeInt(&buf, Int32(37))
+            FfiConverterTypeRoute.write(v1, into: &buf)
+            
+        
+        case let .composeReturn(v1):
+            writeInt(&buf, Int32(38))
+            FfiConverterTypeRoute.write(v1, into: &buf)
+            
+        
+        case let .newWordCount(v1):
+            writeInt(&buf, Int32(39))
+            FfiConverterInt32.write(v1, into: &buf)
+            
+        
+        case let .showDiceClearConfirm(v1):
+            writeInt(&buf, Int32(40))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .returnScreen(v1):
+            writeInt(&buf, Int32(41))
+            FfiConverterTypeRoute.write(v1, into: &buf)
+            
+        
+        case let .nbRenameIndex(v1):
+            writeInt(&buf, Int32(42))
+            FfiConverterInt32.write(v1, into: &buf)
+            
+        
+        case let .fundRenameInput(v1):
+            writeInt(&buf, Int32(43))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .renameInput(v1):
+            writeInt(&buf, Int32(44))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .renameSynced(v1):
+            writeInt(&buf, Int32(45))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .renamePqInput(v1):
+            writeInt(&buf, Int32(46))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .bumpRate(v1):
+            writeInt(&buf, Int32(47))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .nbRenameInput(v1):
+            writeInt(&buf, Int32(48))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .settingsComposeOnly(v1):
+            writeInt(&buf, Int32(49))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .settingsScrollY(v1):
+            writeInt(&buf, Int32(50))
+            FfiConverterFloat.write(v1, into: &buf)
+            
+        
+        case let .chunkText(v1):
+            writeInt(&buf, Int32(51))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .chunkCustom(v1):
+            writeInt(&buf, Int32(52))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .locktimeMode(v1):
+            writeInt(&buf, Int32(53))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .locktimeText(v1):
+            writeInt(&buf, Int32(54))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .nodeCustomText(v1):
+            writeInt(&buf, Int32(55))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .nodeAddressDirty(v1):
+            writeInt(&buf, Int32(56))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .nodeCustomDirty(v1):
+            writeInt(&buf, Int32(57))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .explorerCustomDirty(v1):
+            writeInt(&buf, Int32(58))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .nodeCoreUser(v1):
+            writeInt(&buf, Int32(59))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .nodeCorePass(v1):
+            writeInt(&buf, Int32(60))
+            FfiConverterTypeSecret.write(v1, into: &buf)
+            
+        
+        case let .nodeCoreSaveCreds(v1):
+            writeInt(&buf, Int32(61))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .explorerIndex(v1):
+            writeInt(&buf, Int32(62))
+            FfiConverterInt32.write(v1, into: &buf)
+            
+        
+        case let .explorerCustomText(v1):
+            writeInt(&buf, Int32(63))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .composeDefaultVisibility(v1):
+            writeInt(&buf, Int32(64))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .composeDefaultFeeTier(v1):
+            writeInt(&buf, Int32(65))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .composeDefaultFeeRate(v1):
+            writeInt(&buf, Int32(66))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .composeDefaultGift(v1):
+            writeInt(&buf, Int32(67))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .composeDefaultPayfrom(v1):
+            writeInt(&buf, Int32(68))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .composeDefaultCoins(v1):
+            writeInt(&buf, Int32(69))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .composeDefaultPqMlkem(v1):
+            writeInt(&buf, Int32(70))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .advancedExpanded(v1):
+            writeInt(&buf, Int32(71))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .entropySalt(v1):
+            writeInt(&buf, Int32(72))
+            FfiConverterTypeSecret.write(v1, into: &buf)
+            
+        
+        case let .seedFromDice(v1):
+            writeInt(&buf, Int32(73))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .importText(v1):
+            writeInt(&buf, Int32(74))
+            FfiConverterTypeSecret.write(v1, into: &buf)
+            
+        
+        case let .quizAnswer(v1):
+            writeInt(&buf, Int32(75))
+            FfiConverterTypeSecret.write(v1, into: &buf)
+            
+        
+        case let .notebookTitle(v1):
+            writeInt(&buf, Int32(76))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .filterExpanded(v1):
+            writeInt(&buf, Int32(77))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .noteUnlockPassphrase(v1):
+            writeInt(&buf, Int32(78))
+            FfiConverterTypeSecret.write(v1, into: &buf)
+            
+        
+        case let .composeText(v1):
+            writeInt(&buf, Int32(79))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .composePrivate(v1):
+            writeInt(&buf, Int32(80))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .rateText(v1):
+            writeInt(&buf, Int32(81))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .feeTier(v1):
+            writeInt(&buf, Int32(82))
+            FfiConverterInt32.write(v1, into: &buf)
+            
+        
+        case let .giftSats(v1):
+            writeInt(&buf, Int32(83))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .giftExpanded(v1):
+            writeInt(&buf, Int32(84))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .composeLocktimeMode(v1):
+            writeInt(&buf, Int32(85))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .composeLocktimeHeight(v1):
+            writeInt(&buf, Int32(86))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .composeLocktimeExpanded(v1):
+            writeInt(&buf, Int32(87))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .pqExpanded(v1):
+            writeInt(&buf, Int32(88))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .pqPassphraseEnabled(v1):
+            writeInt(&buf, Int32(89))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .pqPassphraseText(v1):
+            writeInt(&buf, Int32(90))
+            FfiConverterTypeSecret.write(v1, into: &buf)
+            
+        
+        case let .pqMlkemEnabled(v1):
+            writeInt(&buf, Int32(91))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .pqPwCost(v1):
+            writeInt(&buf, Int32(92))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .sheetKind(v1):
+            writeInt(&buf, Int32(93))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .cardOpen(v1):
+            writeInt(&buf, Int32(94))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .promoteDefault(v1):
+            writeInt(&buf, Int32(95))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .coinStrategy(v1):
+            writeInt(&buf, Int32(96))
+            FfiConverterInt32.write(v1, into: &buf)
+            
+        
+        case let .nbExpanded(v1):
+            writeInt(&buf, Int32(97))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .spExpanded(v1):
+            writeInt(&buf, Int32(98))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .sweepTier(v1):
+            writeInt(&buf, Int32(99))
+            FfiConverterInt32.write(v1, into: &buf)
+            
+        
+        case let .sweepRateText(v1):
+            writeInt(&buf, Int32(100))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .sweepInputsExpanded(v1):
+            writeInt(&buf, Int32(101))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .sweepFundExternal(v1):
+            writeInt(&buf, Int32(102))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .sweepLocktimeMode(v1):
+            writeInt(&buf, Int32(103))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .sweepLocktimeHeight(v1):
+            writeInt(&buf, Int32(104))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .sweepLocktimeExpanded(v1):
+            writeInt(&buf, Int32(105))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .sweepDestNote(v1):
+            writeInt(&buf, Int32(106))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .fundingDescriptor(v1):
+            writeInt(&buf, Int32(107))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .accountPage(v1):
+            writeInt(&buf, Int32(108))
+            FfiConverterInt32.write(v1, into: &buf)
+            
+        
+        case let .accountPickMode(v1):
+            writeInt(&buf, Int32(109))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .nbCreateName(v1):
+            writeInt(&buf, Int32(110))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .revealShowSeedqr(v1):
+            writeInt(&buf, Int32(111))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        
+        case let .revealNbIndex(v1):
+            writeInt(&buf, Int32(112))
+            FfiConverterInt32.write(v1, into: &buf)
+            
+        
+        case let .pqImportText(v1):
+            writeInt(&buf, Int32(113))
+            FfiConverterTypeSecret.write(v1, into: &buf)
+            
+        
+        case let .pqGenExtra(v1):
+            writeInt(&buf, Int32(114))
+            FfiConverterTypeSecret.write(v1, into: &buf)
+            
+        
+        case let .showArchived(v1):
+            writeInt(&buf, Int32(115))
+            FfiConverterBool.write(v1, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeViewInput_lift(_ buf: RustBuffer) throws -> ViewInput {
+    return try FfiConverterTypeViewInput.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeViewInput_lower(_ value: ViewInput) -> RustBuffer {
+    return FfiConverterTypeViewInput.lower(value)
+}
+
+
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif

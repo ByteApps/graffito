@@ -85,10 +85,12 @@ pub fn on_funding_use(&mut self) {
     }
 
 pub fn on_funding_file(&mut self) {
-        if let Some(path) =
-            self.host.pick_file(&[("Descriptor / wallet export", &["txt", "json", "desc", "ur"])])
-        {
-            match std::fs::read_to_string(&path) {
+        let picked = self
+            .host
+            .pick_file(&[("Descriptor / wallet export", &["txt", "json", "desc", "ur"])], false)
+            .and_then(|f| f.map(|f| f.into_text()).transpose());
+        if let Some(read) = picked.transpose() {
+            match read {
                 Ok(content) => {
                     if self.try_import_ur_account(&content) {
                         return;

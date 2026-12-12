@@ -11,18 +11,10 @@
 //! app must run normally either way; every function here is infallible by
 //! design (`Option`/unit returns, never a panic on nil).
 
-/// The one KV entry this app ever writes: the whole device-level contacts
-/// list, JSON-encoded (`app_core::contacts::serialize_contacts_blob`).
-const CONTACTS_KEY: &str = "contacts-v1";
+// The one KV entry (`contacts-v1`) lives in `graffito_platform::data_protection`.
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod apple {
-    use super::CONTACTS_KEY;
-    use objc2_foundation::{
-        NSFileManager, NSNotificationCenter, NSString, NSUbiquitousKeyValueStore,
-        NSUbiquitousKeyValueStoreDidChangeExternallyNotification,
-    };
-
     /// `synchronize()` (best-effort — pulls in whatever iCloud has landed
     /// since last check) then read the one key. `None` covers every "no
     /// value yet" case: never written, no iCloud account, or an
@@ -30,10 +22,7 @@ mod apple {
     /// the caller, which is exactly how an absent/garbage blob is already
     /// treated (`app_core::contacts::parse_contacts_blob` is tolerant).
     pub fn load_blob() -> Option<String> {
-        let store = NSUbiquitousKeyValueStore::defaultStore();
-        store.synchronize();
-        let key = NSString::from_str(CONTACTS_KEY);
-        store.stringForKey(&key).map(|s| s.to_string())
+        graffito_platform::data_protection::icloud_load_blob()
     }
 
     /// Write the blob and kick a `synchronize()` so it starts propagating
@@ -49,11 +38,7 @@ mod apple {
     /// that a contacts push actually reached iCloud — see the sync-status
     /// UI in `lib.rs`'s `State::save_contacts`.
     pub fn save_blob(s: &str) -> bool {
-        let store = NSUbiquitousKeyValueStore::defaultStore();
-        let key = NSString::from_str(CONTACTS_KEY);
-        let value = NSString::from_str(s);
-        store.setString_forKey(Some(&value), &key);
-        store.synchronize()
+        graffito_platform::data_protection::icloud_save_blob(s)
     }
 
     /// Is this device signed into iCloud at all? Proxy:
@@ -66,7 +51,7 @@ mod apple {
     /// signed in but the write is still in flight" — see `available()`'s
     /// callers.
     pub fn available() -> bool {
-        NSFileManager::defaultManager().ubiquityIdentityToken().is_some()
+        graffito_platform::data_protection::icloud_available()
     }
 
     /// Register for `NSUbiquitousKeyValueStoreDidChangeExternallyNotification`
@@ -85,23 +70,7 @@ mod apple {
     /// registration is meant to live for the whole app session, so there's
     /// nothing to clean up on the way out.
     pub fn start_observer(cb: impl Fn() + 'static) {
-        use block2::RcBlock;
-        use core::ptr::NonNull;
-        use objc2_foundation::NSNotification;
-
-        let center = NSNotificationCenter::defaultCenter();
-        let block = RcBlock::new(move |_note: NonNull<NSNotification>| {
-            cb();
-        });
-        let observer = unsafe {
-            center.addObserverForName_object_queue_usingBlock(
-                Some(NSUbiquitousKeyValueStoreDidChangeExternallyNotification),
-                None,
-                None,
-                &block,
-            )
-        };
-        std::mem::forget(observer);
+        graffito_platform::data_protection::icloud_start_observer(cb)
     }
 }
 

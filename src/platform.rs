@@ -57,35 +57,8 @@ pub fn save_file(_name: &str) -> Option<PathBuf> {
 /// than corrupting: `Store::save` writes the temp file first and only renames
 /// on success, so a denied write leaves the previous file intact and the
 /// cache re-derives from the chain on the next scan.
-#[cfg(target_os = "ios")]
 pub fn protect_data_dir(dir: &std::path::Path) {
-    use objc2_foundation::{
-        NSDictionary, NSFileAttributeKey, NSFileManager, NSFileProtectionComplete,
-        NSFileProtectionKey, NSString,
-    };
-    let apply = |p: &std::path::Path| unsafe {
-        let attrs = NSDictionary::<NSFileAttributeKey, objc2::runtime::AnyObject>::from_slices(
-            &[NSFileProtectionKey],
-            &[(*NSFileProtectionComplete).as_ref()],
-        );
-        let path = NSString::from_str(&p.to_string_lossy());
-        if let Err(e) = NSFileManager::defaultManager().setAttributes_ofItemAtPath_error(&attrs, &path)
-        {
-            eprintln!("cb: file-protect failed err={e}");
-        }
-    };
-    apply(dir);
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for e in entries.flatten() {
-            apply(&e.path());
-        }
-    }
-}
-
-#[cfg(not(target_os = "ios"))]
-pub fn protect_data_dir(_dir: &std::path::Path) {
-    // macOS has no file Data Protection classes (FileVault is volume-level),
-    // and Android app-private storage is covered by device encryption.
+    graffito_platform::data_protection::protect_data_dir(dir)
 }
 
 /// Mark `path` excluded from backups — iCloud and, on macOS, Time Machine.
@@ -103,22 +76,9 @@ pub fn protect_data_dir(_dir: &std::path::Path) {
 /// Must be re-applied after every save: the flag lives on the file, and
 /// `Store::save`'s temp-then-rename swaps in a fresh one each time. That is
 /// what `save_store_file` in lib.rs is for.
-#[cfg(target_vendor = "apple")]
 pub fn exclude_from_backup(path: &std::path::Path) {
-    use objc2_foundation::{NSNumber, NSString, NSURL, NSURLIsExcludedFromBackupKey};
-    unsafe {
-        let s = NSString::from_str(&path.to_string_lossy());
-        let url = NSURL::fileURLWithPath(&s);
-        let yes = NSNumber::new_bool(true);
-        if let Err(e) = url.setResourceValue_forKey_error(Some(yes.as_ref()), NSURLIsExcludedFromBackupKey)
-        {
-            eprintln!("cb: backup-exclude failed err={e}");
-        }
-    }
+    graffito_platform::data_protection::exclude_from_backup(path)
 }
-
-#[cfg(not(target_vendor = "apple"))]
-pub fn exclude_from_backup(_path: &std::path::Path) {}
 
 /// Read back `NSURLIsExcludedFromBackupKey`. `None` = the attribute isn't set
 /// (or couldn't be read), which the OS treats as "include in backups".
@@ -1189,8 +1149,8 @@ mod ios_cb_log_file {
 pub struct SlintHost;
 
 impl graffito_shell::Host for SlintHost {
-    fn clipboard_text(&self) -> Option<String> {
-        clipboard_text()
+    fn clipboard_text(&self) -> Option<zeroize::Zeroizing<String>> {
+        clipboard_text().map(zeroize::Zeroizing::new)
     }
     fn set_clipboard_text(&self, text: &str) -> bool {
         set_clipboard_text(text)
@@ -1198,11 +1158,21 @@ impl graffito_shell::Host for SlintHost {
     fn set_clipboard_secret(&self, text: &str) -> bool {
         set_clipboard_secret(text)
     }
-    fn pick_file(&self, filters: graffito_shell::FileFilters<'_>) -> Option<PathBuf> {
-        pick_file(filters)
+    fn pick_file(
+        &self,
+        filters: graffito_shell::FileFilters<'_>,
+        _secret: bool,
+    ) -> Result<Option<graffito_shell::PickedFile>, String> {
+        // The desktop dialog hands back a path; the read happens here, so the
+        // handlers only ever see content (exactly the reads they used to do).
+        let Some(path) = pick_file(filters) else { return Ok(None) };
+        let data = std::fs::read(&path).map_err(|e| e.to_string())?;
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        Ok(Some(graffito_shell::PickedFile { name, data: zeroize::Zeroizing::new(data) }))
     }
-    fn save_file(&self, name: &str) -> Option<PathBuf> {
-        save_file(name)
+    fn save_file(&self, suggested_name: &str, data: &[u8], _secret: bool) -> Result<bool, String> {
+        let Some(path) = save_file(suggested_name) else { return Ok(false) };
+        std::fs::write(&path, data).map(|()| true).map_err(|e| e.to_string())
     }
     fn open_url(&self, url: &str) -> bool {
         open_url(url)

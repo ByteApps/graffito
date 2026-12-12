@@ -100,10 +100,17 @@ pub fn set_backup_words(host: &dyn crate::Host, v: &mut crate::Views, phrase: &s
 }
 
 pub fn word_grid(host: &dyn crate::Host, phrase: &str) -> String {
-    word_grid_cols(phrase, host.word_columns() as usize)
+    word_grid_cols(phrase, grid_columns(host.word_columns()))
+}
+
+/// Columns a host may ask for, as the range the Slint host returns (2 on
+/// phones, 3 on desktop); anything else, 0 and negatives included, is clamped.
+pub fn grid_columns(raw: i32) -> usize {
+    raw.clamp(2, 3) as usize
 }
 
 pub fn word_grid_cols(phrase: &str, cols: usize) -> String {
+    let cols = cols.max(1);
     // Longest BIP-39 word is 8 chars; the wider pad is the desktop look.
     let pad = if cols == 2 { 8 } else { 9 };
     let words: Vec<&str> = phrase.split(' ').filter(|s| !s.is_empty()).collect();
@@ -127,4 +134,24 @@ pub fn word_grid_cols(phrase: &str, cols: usize) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod grid_tests {
+    use super::*;
+
+    #[test]
+    fn host_column_counts_are_clamped_to_what_slint_can_return() {
+        assert_eq!(grid_columns(0), 2);
+        assert_eq!(grid_columns(-1), 2);
+        assert_eq!(grid_columns(99), 3);
+        assert_eq!(grid_columns(2), 2);
+        assert_eq!(grid_columns(3), 3);
+    }
+
+    #[test]
+    fn the_grid_itself_survives_zero_columns() {
+        let g = word_grid_cols("one two three four", 0);
+        assert!(g.contains("one") && g.contains("four"));
+    }
 }

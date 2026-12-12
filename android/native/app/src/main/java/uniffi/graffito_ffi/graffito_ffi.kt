@@ -72,10 +72,13 @@ import uniffi.graffito_shell.FfiConverterTypePublicKeysView
 import uniffi.graffito_shell.FfiConverterTypeQuantumKeysView
 import uniffi.graffito_shell.FfiConverterTypeQuizView
 import uniffi.graffito_shell.FfiConverterTypeRoute
+import uniffi.graffito_shell.FfiConverterTypeSecret
+import uniffi.graffito_shell.FfiConverterTypeSecretText
 import uniffi.graffito_shell.FfiConverterTypeSettingsView
 import uniffi.graffito_shell.FfiConverterTypeSweepView
 import uniffi.graffito_shell.FfiConverterTypeTermsView
 import uniffi.graffito_shell.FfiConverterTypeUiView
+import uniffi.graffito_shell.FfiConverterTypeViewInput
 import uniffi.graffito_shell.FundingWalletScreenView
 import uniffi.graffito_shell.FundingWalletsView
 import uniffi.graffito_shell.HomeView
@@ -93,10 +96,13 @@ import uniffi.graffito_shell.PublicKeysView
 import uniffi.graffito_shell.QuantumKeysView
 import uniffi.graffito_shell.QuizView
 import uniffi.graffito_shell.Route
+import uniffi.graffito_shell.Secret
+import uniffi.graffito_shell.SecretText
 import uniffi.graffito_shell.SettingsView
 import uniffi.graffito_shell.SweepView
 import uniffi.graffito_shell.TermsView
 import uniffi.graffito_shell.UiView
+import uniffi.graffito_shell.ViewInput
 import uniffi.graffito_shell.RustBuffer as RustBufferAccountPickerView
 import uniffi.graffito_shell.RustBuffer as RustBufferAction
 import uniffi.graffito_shell.RustBuffer as RustBufferActivityView
@@ -126,10 +132,13 @@ import uniffi.graffito_shell.RustBuffer as RustBufferPublicKeysView
 import uniffi.graffito_shell.RustBuffer as RustBufferQuantumKeysView
 import uniffi.graffito_shell.RustBuffer as RustBufferQuizView
 import uniffi.graffito_shell.RustBuffer as RustBufferRoute
+import uniffi.graffito_shell.RustBuffer as RustBufferSecret
+import uniffi.graffito_shell.RustBuffer as RustBufferSecretText
 import uniffi.graffito_shell.RustBuffer as RustBufferSettingsView
 import uniffi.graffito_shell.RustBuffer as RustBufferSweepView
 import uniffi.graffito_shell.RustBuffer as RustBufferTermsView
 import uniffi.graffito_shell.RustBuffer as RustBufferUiView
+import uniffi.graffito_shell.RustBuffer as RustBufferViewInput
 
 // This is a helper for safely working with byte buffers returned from the Rust code.
 // A rust-owned buffer is represented by its capacity, its current length, and a
@@ -813,6 +822,45 @@ internal interface UniffiCallbackInterfaceAppListenerMethod0 : com.sun.jna.Callb
 internal interface UniffiCallbackInterfaceDemoListenerMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
+internal interface UniffiCallbackInterfacePlatformHostMethod0 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfacePlatformHostMethod1 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`text`: RustBuffer.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfacePlatformHostMethod2 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`text`: RustBufferSecretText.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfacePlatformHostMethod3 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`filters`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfacePlatformHostMethod4 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`filters`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfacePlatformHostMethod5 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`suggestedName`: RustBuffer.ByValue,`data`: RustBuffer.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfacePlatformHostMethod6 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`suggestedName`: RustBuffer.ByValue,`data`: RustBufferSecretText.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfacePlatformHostMethod7 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`url`: RustBuffer.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfacePlatformHostMethod8 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfacePlatformHostMethod9 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfacePlatformHostMethod10 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: IntByReference,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfacePlatformHostMethod11 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`reason`: RustBuffer.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfacePlatformHostMethod12 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`on`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
 @Structure.FieldOrder("uniffiFree", "uniffiClone", "changed")
 internal open class UniffiVTableCallbackInterfaceAppListener(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
@@ -848,6 +896,61 @@ internal open class UniffiVTableCallbackInterfaceDemoListener(
         `uniffiFree` = other.`uniffiFree`
         `uniffiClone` = other.`uniffiClone`
         `changed` = other.`changed`
+    }
+
+}
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "clipboardText", "setClipboardText", "setClipboardSecret", "pickFile", "pickSecretFile", "saveFile", "saveSecretFile", "openUrl", "appVersion", "buildNumber", "wordColumns", "authenticate", "setSecureScreen")
+internal open class UniffiVTableCallbackInterfacePlatformHost(
+    @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+    @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+    @JvmField internal var `clipboardText`: UniffiCallbackInterfacePlatformHostMethod0? = null,
+    @JvmField internal var `setClipboardText`: UniffiCallbackInterfacePlatformHostMethod1? = null,
+    @JvmField internal var `setClipboardSecret`: UniffiCallbackInterfacePlatformHostMethod2? = null,
+    @JvmField internal var `pickFile`: UniffiCallbackInterfacePlatformHostMethod3? = null,
+    @JvmField internal var `pickSecretFile`: UniffiCallbackInterfacePlatformHostMethod4? = null,
+    @JvmField internal var `saveFile`: UniffiCallbackInterfacePlatformHostMethod5? = null,
+    @JvmField internal var `saveSecretFile`: UniffiCallbackInterfacePlatformHostMethod6? = null,
+    @JvmField internal var `openUrl`: UniffiCallbackInterfacePlatformHostMethod7? = null,
+    @JvmField internal var `appVersion`: UniffiCallbackInterfacePlatformHostMethod8? = null,
+    @JvmField internal var `buildNumber`: UniffiCallbackInterfacePlatformHostMethod9? = null,
+    @JvmField internal var `wordColumns`: UniffiCallbackInterfacePlatformHostMethod10? = null,
+    @JvmField internal var `authenticate`: UniffiCallbackInterfacePlatformHostMethod11? = null,
+    @JvmField internal var `setSecureScreen`: UniffiCallbackInterfacePlatformHostMethod12? = null,
+) : Structure() {
+    class UniffiByValue(
+        `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+        `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+        `clipboardText`: UniffiCallbackInterfacePlatformHostMethod0? = null,
+        `setClipboardText`: UniffiCallbackInterfacePlatformHostMethod1? = null,
+        `setClipboardSecret`: UniffiCallbackInterfacePlatformHostMethod2? = null,
+        `pickFile`: UniffiCallbackInterfacePlatformHostMethod3? = null,
+        `pickSecretFile`: UniffiCallbackInterfacePlatformHostMethod4? = null,
+        `saveFile`: UniffiCallbackInterfacePlatformHostMethod5? = null,
+        `saveSecretFile`: UniffiCallbackInterfacePlatformHostMethod6? = null,
+        `openUrl`: UniffiCallbackInterfacePlatformHostMethod7? = null,
+        `appVersion`: UniffiCallbackInterfacePlatformHostMethod8? = null,
+        `buildNumber`: UniffiCallbackInterfacePlatformHostMethod9? = null,
+        `wordColumns`: UniffiCallbackInterfacePlatformHostMethod10? = null,
+        `authenticate`: UniffiCallbackInterfacePlatformHostMethod11? = null,
+        `setSecureScreen`: UniffiCallbackInterfacePlatformHostMethod12? = null,
+    ): UniffiVTableCallbackInterfacePlatformHost(`uniffiFree`,`uniffiClone`,`clipboardText`,`setClipboardText`,`setClipboardSecret`,`pickFile`,`pickSecretFile`,`saveFile`,`saveSecretFile`,`openUrl`,`appVersion`,`buildNumber`,`wordColumns`,`authenticate`,`setSecureScreen`,), Structure.ByValue
+
+   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfacePlatformHost) {
+        `uniffiFree` = other.`uniffiFree`
+        `uniffiClone` = other.`uniffiClone`
+        `clipboardText` = other.`clipboardText`
+        `setClipboardText` = other.`setClipboardText`
+        `setClipboardSecret` = other.`setClipboardSecret`
+        `pickFile` = other.`pickFile`
+        `pickSecretFile` = other.`pickSecretFile`
+        `saveFile` = other.`saveFile`
+        `saveSecretFile` = other.`saveSecretFile`
+        `openUrl` = other.`openUrl`
+        `appVersion` = other.`appVersion`
+        `buildNumber` = other.`buildNumber`
+        `wordColumns` = other.`wordColumns`
+        `authenticate` = other.`authenticate`
+        `setSecureScreen` = other.`setSecureScreen`
     }
 
 }
@@ -904,6 +1007,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_graffito_ffi_checksum_method_graffitoapp_clear_dispatched(
     ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_clear_inputs(
+    ): Int
     external fun uniffi_graffito_ffi_checksum_method_graffitoapp_coins(
     ): Int
     external fun uniffi_graffito_ffi_checksum_method_graffitoapp_compose(
@@ -938,6 +1043,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_graffito_ffi_checksum_method_graffitoapp_info(
     ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_inputs(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_is_alive(
+    ): Int
     external fun uniffi_graffito_ffi_checksum_method_graffitoapp_load_fixture(
     ): Int
     external fun uniffi_graffito_ffi_checksum_method_graffitoapp_modals(
@@ -962,7 +1071,11 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_graffito_ffi_checksum_method_graffitoapp_route(
     ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_set_input(
+    ): Int
     external fun uniffi_graffito_ffi_checksum_method_graffitoapp_settings(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_shutdown(
     ): Int
     external fun uniffi_graffito_ffi_checksum_method_graffitoapp_subscribe(
     ): Int
@@ -974,9 +1087,37 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_graffito_ffi_checksum_method_graffitoapp_ui(
     ): Int
+    external fun uniffi_graffito_ffi_checksum_method_platformhost_clipboard_text(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_platformhost_set_clipboard_text(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_platformhost_set_clipboard_secret(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_platformhost_pick_file(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_platformhost_pick_secret_file(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_platformhost_save_file(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_platformhost_save_secret_file(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_platformhost_open_url(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_platformhost_app_version(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_platformhost_build_number(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_platformhost_word_columns(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_platformhost_authenticate(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_platformhost_set_secure_screen(
+    ): Int
     external fun uniffi_graffito_ffi_checksum_constructor_graffitoapp_new(
     ): Int
     external fun uniffi_graffito_ffi_checksum_constructor_graffitoapp_new_fixture(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_constructor_graffitoapp_new_real(
     ): Int
     external fun ffi_graffito_ffi_uniffi_contract_version(
     ): Int
@@ -997,6 +1138,7 @@ internal object UniffiLib {
         uniffiEnsureInitialized()
         uniffiCallbackInterfaceAppListener.register(this)
         uniffiCallbackInterfaceDemoListener.register(this)
+        uniffiCallbackInterfacePlatformHost.register(this)
         uniffi.graffito_shell.uniffiEnsureInitialized()
         
     }
@@ -1026,6 +1168,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_graffito_ffi_fn_constructor_graffitoapp_new_fixture(`name`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_graffito_ffi_fn_constructor_graffitoapp_new_real(`config`: RustBuffer.ByValue,`host`: Long,uniffi_out_err: Pointer, 
+    ): Long
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_account_picker(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBufferAccountPickerView.ByValue
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_activity(`ptr`: Long,uniffi_out_err: Pointer, 
@@ -1035,6 +1179,8 @@ internal object UniffiLib {
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_change(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBufferChangeView.ByValue
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_clear_dispatched(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_clear_inputs(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_coins(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBufferCoinsView.ByValue
@@ -1070,6 +1216,10 @@ internal object UniffiLib {
     ): RustBufferImportSignedPsbtView.ByValue
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_info(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBufferInfoView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_inputs(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_is_alive(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Byte
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_load_fixture(`ptr`: Long,`name`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_modals(`ptr`: Long,uniffi_out_err: Pointer, 
@@ -1094,8 +1244,12 @@ internal object UniffiLib {
     ): RustBufferQuizView.ByValue
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_route(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBufferRoute.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_set_input(`ptr`: Long,`input`: RustBufferViewInput.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_settings(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBufferSettingsView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_shutdown(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_subscribe(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_subscribe_demo(`ptr`: Long,`listener`: Long,uniffi_out_err: Pointer, 
@@ -1106,6 +1260,38 @@ internal object UniffiLib {
     ): RustBufferTermsView.ByValue
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_ui(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBufferUiView.ByValue
+    external fun uniffi_graffito_ffi_fn_clone_platformhost(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_graffito_ffi_fn_free_platformhost(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_graffito_ffi_fn_init_callback_vtable_platformhost(`vtable`: UniffiVTableCallbackInterfacePlatformHost,
+    ): Unit
+    external fun uniffi_graffito_ffi_fn_method_platformhost_clipboard_text(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_graffito_ffi_fn_method_platformhost_set_clipboard_text(`ptr`: Long,`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_graffito_ffi_fn_method_platformhost_set_clipboard_secret(`ptr`: Long,`text`: RustBufferSecretText.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_graffito_ffi_fn_method_platformhost_pick_file(`ptr`: Long,`filters`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_graffito_ffi_fn_method_platformhost_pick_secret_file(`ptr`: Long,`filters`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_graffito_ffi_fn_method_platformhost_save_file(`ptr`: Long,`suggestedName`: RustBuffer.ByValue,`data`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_graffito_ffi_fn_method_platformhost_save_secret_file(`ptr`: Long,`suggestedName`: RustBuffer.ByValue,`data`: RustBufferSecretText.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_graffito_ffi_fn_method_platformhost_open_url(`ptr`: Long,`url`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_graffito_ffi_fn_method_platformhost_app_version(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_graffito_ffi_fn_method_platformhost_build_number(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_graffito_ffi_fn_method_platformhost_word_columns(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Int
+    external fun uniffi_graffito_ffi_fn_method_platformhost_authenticate(`ptr`: Long,`reason`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_graffito_ffi_fn_method_platformhost_set_secure_screen(`ptr`: Long,`on`: Byte,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_graffito_ffi_fn_func_accessibility_ids(uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_graffito_ffi_fn_func_bridge_version(uniffi_out_err: Pointer, 
@@ -1281,6 +1467,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_clear_dispatched() and 0xFFFF) != 8824) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_clear_inputs() and 0xFFFF) != 10253) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_coins() and 0xFFFF) != 14187) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1332,6 +1521,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_info() and 0xFFFF) != 35056) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_inputs() and 0xFFFF) != 6537) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_is_alive() and 0xFFFF) != 5711) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_load_fixture() and 0xFFFF) != 32520) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1368,7 +1563,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_route() and 0xFFFF) != 54586) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_set_input() and 0xFFFF) != 36385) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_settings() and 0xFFFF) != 50783) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_shutdown() and 0xFFFF) != 15525) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_subscribe() and 0xFFFF) != 40418) {
@@ -1386,10 +1587,52 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_ui() and 0xFFFF) != 42491) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_graffito_ffi_checksum_method_platformhost_clipboard_text() and 0xFFFF) != 10028) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_platformhost_set_clipboard_text() and 0xFFFF) != 58124) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_platformhost_set_clipboard_secret() and 0xFFFF) != 56764) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_platformhost_pick_file() and 0xFFFF) != 47549) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_platformhost_pick_secret_file() and 0xFFFF) != 39265) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_platformhost_save_file() and 0xFFFF) != 8353) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_platformhost_save_secret_file() and 0xFFFF) != 39746) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_platformhost_open_url() and 0xFFFF) != 55568) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_platformhost_app_version() and 0xFFFF) != 19483) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_platformhost_build_number() and 0xFFFF) != 39224) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_platformhost_word_columns() and 0xFFFF) != 34221) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_platformhost_authenticate() and 0xFFFF) != 56366) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_platformhost_set_secure_screen() and 0xFFFF) != 25024) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_graffito_ffi_checksum_constructor_graffitoapp_new() and 0xFFFF) != 31223) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_graffito_ffi_checksum_constructor_graffitoapp_new_fixture() and 0xFFFF) != 33674) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_constructor_graffitoapp_new_real() and 0xFFFF) != 55838) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -1606,6 +1849,29 @@ public object FfiConverterUInt: FfiConverter<UInt, Int> {
 /**
  * @suppress
  */
+public object FfiConverterInt: FfiConverter<Int, Int> {
+    override fun lift(value: Int): Int {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Int {
+        return buf.getInt()
+    }
+
+    override fun lower(value: Int): Int {
+        return value
+    }
+
+    override fun allocationSize(value: Int) = 4UL
+
+    override fun write(value: Int, buf: ByteBuffer) {
+        buf.putInt(value)
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterBoolean: FfiConverter<Boolean, Byte> {
     override fun lift(value: Byte): Boolean {
         return value.toInt() != 0
@@ -1680,6 +1946,25 @@ public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
         val byteBuf = toUtf8(value)
         buf.putInt(byteBuf.limit())
         buf.put(byteBuf)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterByteArray: FfiConverterRustBuffer<ByteArray> {
+    override fun read(buf: ByteBuffer): ByteArray {
+        val len = buf.getInt()
+        val byteArr = ByteArray(len)
+        buf.get(byteArr)
+        return byteArr
+    }
+    override fun allocationSize(value: ByteArray): ULong {
+        return 4UL + value.size.toULong()
+    }
+    override fun write(value: ByteArray, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        buf.put(value)
     }
 }
 
@@ -2450,6 +2735,11 @@ public interface GraffitoAppInterface {
      */
     fun `clearDispatched`()
     
+    /**
+     * Forget every recorded input (wipes secret payloads).
+     */
+    fun `clearInputs`()
+    
     fun `coins`(): CoinsView
     
     fun `compose`(): ComposeView
@@ -2500,6 +2790,20 @@ public interface GraffitoAppInterface {
     fun `info`(): InfoView
     
     /**
+     * The last `DISPATCH_LOG_CAP` inputs passed to `set_input`, oldest
+     * first (test surface; fixture apps only, like `dispatched`).
+     */
+    fun `inputs`(): List<ViewInput>
+    
+    /**
+     * False once a real app's shell thread has failed or been shut down
+     * (listeners got `ViewSection::Failed` on failure); a dead app drops
+     * `dispatch` and `set_input`, loudly in the log. Always true in
+     * fixture mode.
+     */
+    fun `isAlive`(): kotlin.Boolean
+    
+    /**
      * Switch to another fixture. The log of dispatched actions is kept (and a
      * non-recording app stays non-recording).
      * Listeners hear about exactly the sections whose view differs.
@@ -2534,7 +2838,26 @@ public interface GraffitoAppInterface {
      */
     fun `route`(): Route
     
+    /**
+     * The UI changed one of the view fields it owns (text being typed, a
+     * toggle, a selection). Real mode: queued on the same channel as
+     * `dispatch`, so order between the two is kept, and applied before the
+     * next handler; listeners are not told about the field you just wrote.
+     * Fixture mode: recorded (see `inputs`).
+     */
+    fun `setInput`(`input`: ViewInput)
+    
     fun `settings`(): SettingsView
+    
+    /**
+     * Real mode: stop the shell thread. Idempotent, safe from any thread
+     * including the UI thread: it signals and returns, it never waits. The
+     * one-app-per-process slot frees when the shell thread actually exits
+     * (after a handler parked in a host call returns), so a `new_real` made
+     * right after may still get `AlreadyRunning`; retry. Dropping the app
+     * does the same. A no-op in fixture mode.
+     */
+    fun `shutdown`()
     
     /**
      * Register a listener. Several are allowed.
@@ -2733,6 +3056,21 @@ open class GraffitoApp: Disposable, AutoCloseable, GraffitoAppInterface
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_clear_dispatched(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Forget every recorded input (wipes secret payloads).
+     */override fun `clearInputs`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_clear_inputs(
         it,
         _status)
 }
@@ -2978,6 +3316,42 @@ open class GraffitoApp: Disposable, AutoCloseable, GraffitoAppInterface
 
     
     /**
+     * The last `DISPATCH_LOG_CAP` inputs passed to `set_input`, oldest
+     * first (test surface; fixture apps only, like `dispatched`).
+     */override fun `inputs`(): List<ViewInput> {
+            return FfiConverterSequenceTypeViewInput.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_inputs(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * False once a real app's shell thread has failed or been shut down
+     * (listeners got `ViewSection::Failed` on failure); a dead app drops
+     * `dispatch` and `set_input`, loudly in the log. Always true in
+     * fixture mode.
+     */override fun `isAlive`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_is_alive(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Switch to another fixture. The log of dispatched actions is kept (and a
      * non-recording app stays non-recording).
      * Listeners hear about exactly the sections whose view differs.
@@ -3144,6 +3518,26 @@ open class GraffitoApp: Disposable, AutoCloseable, GraffitoAppInterface
     }
     
 
+    
+    /**
+     * The UI changed one of the view fields it owns (text being typed, a
+     * toggle, a selection). Real mode: queued on the same channel as
+     * `dispatch`, so order between the two is kept, and applied before the
+     * next handler; listeners are not told about the field you just wrote.
+     * Fixture mode: recorded (see `inputs`).
+     */override fun `setInput`(`input`: ViewInput)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_set_input(
+        it,
+        
+        FfiConverterTypeViewInput.lower(`input`),_status)
+}
+    }
+    
+    
+
     override fun `settings`(): SettingsView {
             return FfiConverterTypeSettingsView.lift(
     callWithHandle {
@@ -3155,6 +3549,26 @@ open class GraffitoApp: Disposable, AutoCloseable, GraffitoAppInterface
     }
     )
     }
+    
+
+    
+    /**
+     * Real mode: stop the shell thread. Idempotent, safe from any thread
+     * including the UI thread: it signals and returns, it never waits. The
+     * one-app-per-process slot frees when the shell thread actually exits
+     * (after a handler parked in a host call returns), so a `new_real` made
+     * right after may still get `AlreadyRunning`; retry. Dropping the app
+     * does the same. A no-op in fixture mode.
+     */override fun `shutdown`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_shutdown(
+        it,
+        _status)
+}
+    }
+    
     
 
     
@@ -3249,6 +3663,31 @@ open class GraffitoApp: Disposable, AutoCloseable, GraffitoAppInterface
     
 
         
+    /**
+     * A real app: runs the shell's state machine in `config.data_dir`.
+     * Returns at once. Boot, the keychain probe or unlock, and every
+     * network sync run on shell threads after this returns, never on the
+     * caller's: the launch path makes no keychain call. Stop it with
+     * `shutdown()` (or by dropping it): never blocks, so it is safe on the UI
+     * thread; the process slot frees a moment later. Views are the
+     * defaults until the first `changed`. `dispatch` queues and returns;
+     * results arrive through `changed`. Fails with `AlreadyRunning` while
+     * another real app is alive in the process.
+     */
+    @Throws(GraffitoException::class) fun `newReal`(`config`: AppConfig, `host`: PlatformHost): GraffitoApp {
+            return FfiConverterTypeGraffitoApp.lift(
+    uniffiRustCallWithError(GraffitoException) { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_constructor_graffitoapp_new_real(
+    
+        
+        FfiConverterTypeAppConfig.lower(`config`),
+        FfiConverterTypePlatformHost.lower(`host`),_status)
+}
+    )
+    }
+    
+
+        
     }
     
 }
@@ -3274,6 +3713,850 @@ public object FfiConverterTypeGraffitoApp: FfiConverter<GraffitoApp, Long> {
 
     override fun write(value: GraffitoApp, buf: ByteBuffer) {
         buf.putLong(lower(value))
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+/**
+ * Services only the native UI layer can provide, implemented in Swift and
+ * Kotlin. Methods are called from the shell's own thread (never the UI
+ * thread) and block it until they return: a method may wait for a person
+ * (a file dialog, a biometric prompt) without freezing the UI, but must not
+ * wait for something that itself waits on the shell thread. Views stay
+ * readable meanwhile, so the UI thread can serve the prompt.
+ *
+ * Secret material crosses as `Secret` (redacting on both sides), never as a
+ * plain `String`. Key storage, data-at-rest protection, iCloud backup and
+ * the `cb:` log are NOT here: they stay in Rust.
+ */
+public interface PlatformHost {
+    
+    /**
+     * Current clipboard text, if any. A `Secret` because the paste target
+     * can be the import-key field.
+     */
+    fun `clipboardText`(): Secret?
+    
+    /**
+     * Copy ordinary (public) text. `false` when the OS refused.
+     */
+    fun `setClipboardText`(`text`: kotlin.String): kotlin.Boolean
+    
+    /**
+     * Copy secret material through the concealed, local-only, expiring
+     * clipboard path (`UIPasteboard` local-only + expiry, Android
+     * `EXTRA_IS_SENSITIVE`). `false` when the OS refused.
+     */
+    fun `setClipboardSecret`(`text`: Secret): kotlin.Boolean
+    
+    /**
+     * Ask the user to pick a file and return its CONTENT (public or binary
+     * material: a PSBT, a descriptor, a contact's public key). `None` =
+     * cancelled. The shell never sees a path.
+     */
+    fun `pickFile`(`filters`: List<FileFilter>): PickedContent?
+    
+    /**
+     * As `pick_file`, for a file that holds key material (key import, a
+     * quantum key file): the text comes back as a redacting `Secret`.
+     */
+    fun `pickSecretFile`(`filters`: List<FileFilter>): PickedSecret?
+    
+    /**
+     * Ask where to save `data` as `suggested_name` and write it. `true` =
+     * saved; `false` = cancelled or failed (the host reports a failure
+     * itself).
+     */
+    fun `saveFile`(`suggestedName`: kotlin.String, `data`: kotlin.ByteArray): kotlin.Boolean
+    
+    /**
+     * As `save_file`, for key material (a private-key export): the content
+     * is a redacting `Secret`. The host must not leave a temp copy.
+     */
+    fun `saveSecretFile`(`suggestedName`: kotlin.String, `data`: Secret): kotlin.Boolean
+    
+    /**
+     * Open `url` in the system browser. `false` when it could not be opened.
+     */
+    fun `openUrl`(`url`: kotlin.String): kotlin.Boolean
+    
+    /**
+     * The marketing version of the bundle, if it has one.
+     */
+    fun `appVersion`(): kotlin.String?
+    
+    /**
+     * The build number of the bundle, if it has one.
+     */
+    fun `buildNumber`(): kotlin.String?
+    
+    /**
+     * Columns of the recovery-word grid (3 on desktop, 2 on phones).
+     */
+    fun `wordColumns`(): kotlin.Int
+    
+    /**
+     * Ask the user to prove presence (BiometricPrompt, LocalAuthentication).
+     * Android: the keychain's gated reads (restore saved key, reveal) call
+     * this through a hook installed by `new_real`, from a shell worker
+     * thread, instead of the `NativeActivity` path the bridge never has.
+     * Apple: no call site (LocalAuthentication runs inside the keychain
+     * call itself).
+     */
+    fun `authenticate`(`reason`: kotlin.String): kotlin.Boolean
+    
+    /**
+     * Hide the window from screenshots, recording and the task switcher
+     * while a secret is on screen (`FLAG_SECURE`, `sharingType = none`).
+     * Called when the UI dispatches `UiAction::SecureScreenChanged`.
+     */
+    fun `setSecureScreen`(`on`: kotlin.Boolean)
+    
+    companion object
+}
+
+/**
+ * Services only the native UI layer can provide, implemented in Swift and
+ * Kotlin. Methods are called from the shell's own thread (never the UI
+ * thread) and block it until they return: a method may wait for a person
+ * (a file dialog, a biometric prompt) without freezing the UI, but must not
+ * wait for something that itself waits on the shell thread. Views stay
+ * readable meanwhile, so the UI thread can serve the prompt.
+ *
+ * Secret material crosses as `Secret` (redacting on both sides), never as a
+ * plain `String`. Key storage, data-at-rest protection, iCloud backup and
+ * the `cb:` log are NOT here: they stay in Rust.
+ */
+open class PlatformHostImpl: Disposable, AutoCloseable, PlatformHost
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_graffito_ffi_fn_free_platformhost(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_graffito_ffi_fn_clone_platformhost(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
+        }
+    }
+
+    
+    /**
+     * Current clipboard text, if any. A `Secret` because the paste target
+     * can be the import-key field.
+     */override fun `clipboardText`(): Secret? {
+            return FfiConverterOptionalTypeSecret.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_platformhost_clipboard_text(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Copy ordinary (public) text. `false` when the OS refused.
+     */override fun `setClipboardText`(`text`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_platformhost_set_clipboard_text(
+        it,
+        
+        FfiConverterString.lower(`text`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Copy secret material through the concealed, local-only, expiring
+     * clipboard path (`UIPasteboard` local-only + expiry, Android
+     * `EXTRA_IS_SENSITIVE`). `false` when the OS refused.
+     */override fun `setClipboardSecret`(`text`: Secret): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_platformhost_set_clipboard_secret(
+        it,
+        
+        FfiConverterTypeSecret.lower(`text`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Ask the user to pick a file and return its CONTENT (public or binary
+     * material: a PSBT, a descriptor, a contact's public key). `None` =
+     * cancelled. The shell never sees a path.
+     */override fun `pickFile`(`filters`: List<FileFilter>): PickedContent? {
+            return FfiConverterOptionalTypePickedContent.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_platformhost_pick_file(
+        it,
+        
+        FfiConverterSequenceTypeFileFilter.lower(`filters`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * As `pick_file`, for a file that holds key material (key import, a
+     * quantum key file): the text comes back as a redacting `Secret`.
+     */override fun `pickSecretFile`(`filters`: List<FileFilter>): PickedSecret? {
+            return FfiConverterOptionalTypePickedSecret.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_platformhost_pick_secret_file(
+        it,
+        
+        FfiConverterSequenceTypeFileFilter.lower(`filters`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Ask where to save `data` as `suggested_name` and write it. `true` =
+     * saved; `false` = cancelled or failed (the host reports a failure
+     * itself).
+     */override fun `saveFile`(`suggestedName`: kotlin.String, `data`: kotlin.ByteArray): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_platformhost_save_file(
+        it,
+        
+        FfiConverterString.lower(`suggestedName`),
+        FfiConverterByteArray.lower(`data`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * As `save_file`, for key material (a private-key export): the content
+     * is a redacting `Secret`. The host must not leave a temp copy.
+     */override fun `saveSecretFile`(`suggestedName`: kotlin.String, `data`: Secret): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_platformhost_save_secret_file(
+        it,
+        
+        FfiConverterString.lower(`suggestedName`),
+        FfiConverterTypeSecret.lower(`data`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Open `url` in the system browser. `false` when it could not be opened.
+     */override fun `openUrl`(`url`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_platformhost_open_url(
+        it,
+        
+        FfiConverterString.lower(`url`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The marketing version of the bundle, if it has one.
+     */override fun `appVersion`(): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_platformhost_app_version(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The build number of the bundle, if it has one.
+     */override fun `buildNumber`(): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_platformhost_build_number(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Columns of the recovery-word grid (3 on desktop, 2 on phones).
+     */override fun `wordColumns`(): kotlin.Int {
+            return FfiConverterInt.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_platformhost_word_columns(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Ask the user to prove presence (BiometricPrompt, LocalAuthentication).
+     * Android: the keychain's gated reads (restore saved key, reveal) call
+     * this through a hook installed by `new_real`, from a shell worker
+     * thread, instead of the `NativeActivity` path the bridge never has.
+     * Apple: no call site (LocalAuthentication runs inside the keychain
+     * call itself).
+     */override fun `authenticate`(`reason`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_platformhost_authenticate(
+        it,
+        
+        FfiConverterString.lower(`reason`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Hide the window from screenshots, recording and the task switcher
+     * while a secret is on screen (`FLAG_SECURE`, `sharingType = none`).
+     * Called when the UI dispatches `UiAction::SecureScreenChanged`.
+     */override fun `setSecureScreen`(`on`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_platformhost_set_secure_screen(
+        it,
+        
+        FfiConverterBoolean.lower(`on`),_status)
+}
+    }
+    
+    
+
+    
+
+    
+
+
+    
+    
+    /**
+     * @suppress
+     */
+    companion object
+    
+}
+
+
+
+// Put the implementation in an object so we don't pollute the top-level namespace
+internal object uniffiCallbackInterfacePlatformHost {
+    internal object `clipboardText`: UniffiCallbackInterfacePlatformHostMethod0 {
+        override fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypePlatformHost.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`clipboardText`(
+                )
+            }
+            val writeReturn = { value: Secret? -> uniffiOutReturn.setValue(FfiConverterOptionalTypeSecret.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `setClipboardText`: UniffiCallbackInterfacePlatformHostMethod1 {
+        override fun callback(`uniffiHandle`: Long,`text`: RustBuffer.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypePlatformHost.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`setClipboardText`(
+                    FfiConverterString.lift(`text`),
+                )
+            }
+            val writeReturn = { value: kotlin.Boolean -> uniffiOutReturn.setValue(FfiConverterBoolean.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `setClipboardSecret`: UniffiCallbackInterfacePlatformHostMethod2 {
+        override fun callback(`uniffiHandle`: Long,`text`: RustBufferSecretText.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypePlatformHost.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`setClipboardSecret`(
+                    FfiConverterTypeSecret.lift(`text`),
+                )
+            }
+            val writeReturn = { value: kotlin.Boolean -> uniffiOutReturn.setValue(FfiConverterBoolean.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `pickFile`: UniffiCallbackInterfacePlatformHostMethod3 {
+        override fun callback(`uniffiHandle`: Long,`filters`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypePlatformHost.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`pickFile`(
+                    FfiConverterSequenceTypeFileFilter.lift(`filters`),
+                )
+            }
+            val writeReturn = { value: PickedContent? -> uniffiOutReturn.setValue(FfiConverterOptionalTypePickedContent.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `pickSecretFile`: UniffiCallbackInterfacePlatformHostMethod4 {
+        override fun callback(`uniffiHandle`: Long,`filters`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypePlatformHost.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`pickSecretFile`(
+                    FfiConverterSequenceTypeFileFilter.lift(`filters`),
+                )
+            }
+            val writeReturn = { value: PickedSecret? -> uniffiOutReturn.setValue(FfiConverterOptionalTypePickedSecret.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `saveFile`: UniffiCallbackInterfacePlatformHostMethod5 {
+        override fun callback(`uniffiHandle`: Long,`suggestedName`: RustBuffer.ByValue,`data`: RustBuffer.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypePlatformHost.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`saveFile`(
+                    FfiConverterString.lift(`suggestedName`),
+                    FfiConverterByteArray.lift(`data`),
+                )
+            }
+            val writeReturn = { value: kotlin.Boolean -> uniffiOutReturn.setValue(FfiConverterBoolean.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `saveSecretFile`: UniffiCallbackInterfacePlatformHostMethod6 {
+        override fun callback(`uniffiHandle`: Long,`suggestedName`: RustBuffer.ByValue,`data`: RustBufferSecretText.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypePlatformHost.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`saveSecretFile`(
+                    FfiConverterString.lift(`suggestedName`),
+                    FfiConverterTypeSecret.lift(`data`),
+                )
+            }
+            val writeReturn = { value: kotlin.Boolean -> uniffiOutReturn.setValue(FfiConverterBoolean.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `openUrl`: UniffiCallbackInterfacePlatformHostMethod7 {
+        override fun callback(`uniffiHandle`: Long,`url`: RustBuffer.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypePlatformHost.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`openUrl`(
+                    FfiConverterString.lift(`url`),
+                )
+            }
+            val writeReturn = { value: kotlin.Boolean -> uniffiOutReturn.setValue(FfiConverterBoolean.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `appVersion`: UniffiCallbackInterfacePlatformHostMethod8 {
+        override fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypePlatformHost.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`appVersion`(
+                )
+            }
+            val writeReturn = { value: kotlin.String? -> uniffiOutReturn.setValue(FfiConverterOptionalString.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `buildNumber`: UniffiCallbackInterfacePlatformHostMethod9 {
+        override fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypePlatformHost.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`buildNumber`(
+                )
+            }
+            val writeReturn = { value: kotlin.String? -> uniffiOutReturn.setValue(FfiConverterOptionalString.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `wordColumns`: UniffiCallbackInterfacePlatformHostMethod10 {
+        override fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: IntByReference,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypePlatformHost.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`wordColumns`(
+                )
+            }
+            val writeReturn = { value: kotlin.Int -> uniffiOutReturn.setValue(FfiConverterInt.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `authenticate`: UniffiCallbackInterfacePlatformHostMethod11 {
+        override fun callback(`uniffiHandle`: Long,`reason`: RustBuffer.ByValue,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypePlatformHost.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`authenticate`(
+                    FfiConverterString.lift(`reason`),
+                )
+            }
+            val writeReturn = { value: kotlin.Boolean -> uniffiOutReturn.setValue(FfiConverterBoolean.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `setSecureScreen`: UniffiCallbackInterfacePlatformHostMethod12 {
+        override fun callback(`uniffiHandle`: Long,`on`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypePlatformHost.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`setSecureScreen`(
+                    FfiConverterBoolean.lift(`on`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+
+    internal object uniffiFree: UniffiCallbackInterfaceFree {
+        override fun callback(handle: Long) {
+            FfiConverterTypePlatformHost.handleMap.remove(handle)
+        }
+    }
+
+    internal object uniffiClone: UniffiCallbackInterfaceClone {
+        override fun callback(handle: Long): Long {
+            return FfiConverterTypePlatformHost.handleMap.clone(handle)
+        }
+    }
+
+    internal var vtable = UniffiVTableCallbackInterfacePlatformHost.UniffiByValue(
+        uniffiFree,
+        uniffiClone,
+        `clipboardText`,
+        `setClipboardText`,
+        `setClipboardSecret`,
+        `pickFile`,
+        `pickSecretFile`,
+        `saveFile`,
+        `saveSecretFile`,
+        `openUrl`,
+        `appVersion`,
+        `buildNumber`,
+        `wordColumns`,
+        `authenticate`,
+        `setSecureScreen`,
+    )
+
+    // Registers the foreign callback with the Rust side.
+    // This method is generated for each callback interface.
+    internal fun register(lib: UniffiLib) {
+        lib.uniffi_graffito_ffi_fn_init_callback_vtable_platformhost(vtable)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePlatformHost: FfiConverter<PlatformHost, Long> {
+    internal val handleMap = UniffiHandleMap<PlatformHost>()
+
+    override fun lower(value: PlatformHost): Long {
+        if (value is PlatformHostImpl) {
+             // Rust-implemented object.  Clone the handle and return it
+            return value.uniffiCloneHandle()
+         } else {
+            // Kotlin object, generate a new vtable handle and return that.
+            return handleMap.insert(value)
+         }
+    }
+
+    override fun lift(value: Long): PlatformHost {
+        if ((value and 1.toLong()) == 0.toLong()) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return PlatformHostImpl(UniffiWithHandle, value)
+        } else {
+            // Kotlin-generated handle, get the object from the handle map
+            return handleMap.remove(value)
+        }
+    }
+
+    override fun read(buf: ByteBuffer): PlatformHost {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: PlatformHost) = 8UL
+
+    override fun write(value: PlatformHost, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+
+
+/**
+ * Start-up configuration of a real (non-fixture) app.
+ */
+data class AppConfig (
+    /**
+     * The app's private data directory (created when missing). Required:
+     * there is no `$HOME` default on Android.
+     */
+    var `dataDir`: kotlin.String
+    , 
+    /**
+     * Overrides the saved network (`mainnet`, `testnet4`, `signet`,
+     * `regtest`) when set. Pass `None` so Settings' choice survives restarts;
+     * a first run then starts on mainnet in a release build.
+     */
+    var `network`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeAppConfig: FfiConverterRustBuffer<AppConfig> {
+    override fun read(buf: ByteBuffer): AppConfig {
+        return AppConfig(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: AppConfig) = (
+            FfiConverterString.allocationSize(value.`dataDir`) +
+            FfiConverterOptionalString.allocationSize(value.`network`)
+    )
+
+    override fun write(value: AppConfig, buf: ByteBuffer) {
+            FfiConverterString.write(value.`dataDir`, buf)
+            FfiConverterOptionalString.write(value.`network`, buf)
     }
 }
 
@@ -3317,6 +4600,135 @@ public object FfiConverterTypeDemoView: FfiConverterRustBuffer<DemoView> {
             FfiConverterUInt.write(value.`counter`, buf)
             FfiConverterUInt.write(value.`textLen`, buf)
             FfiConverterString.write(value.`detectedFormat`, buf)
+    }
+}
+
+
+
+/**
+ * One entry of a file picker's filter list.
+ */
+data class FileFilter (
+    var `label`: kotlin.String
+    , 
+    /**
+     * Extensions without the dot; empty means any file.
+     */
+    var `extensions`: List<kotlin.String>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFileFilter: FfiConverterRustBuffer<FileFilter> {
+    override fun read(buf: ByteBuffer): FileFilter {
+        return FileFilter(
+            FfiConverterString.read(buf),
+            FfiConverterSequenceString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FileFilter) = (
+            FfiConverterString.allocationSize(value.`label`) +
+            FfiConverterSequenceString.allocationSize(value.`extensions`)
+    )
+
+    override fun write(value: FileFilter, buf: ByteBuffer) {
+            FfiConverterString.write(value.`label`, buf)
+            FfiConverterSequenceString.write(value.`extensions`, buf)
+    }
+}
+
+
+
+/**
+ * A file the user picked, as content (no path crosses the bridge).
+ */
+data class PickedContent (
+    /**
+     * The file's display name.
+     */
+    var `name`: kotlin.String
+    , 
+    var `data`: kotlin.ByteArray
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePickedContent: FfiConverterRustBuffer<PickedContent> {
+    override fun read(buf: ByteBuffer): PickedContent {
+        return PickedContent(
+            FfiConverterString.read(buf),
+            FfiConverterByteArray.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PickedContent) = (
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterByteArray.allocationSize(value.`data`)
+    )
+
+    override fun write(value: PickedContent, buf: ByteBuffer) {
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterByteArray.write(value.`data`, buf)
+    }
+}
+
+
+
+/**
+ * A key file the user picked: the text is a redacting `Secret`.
+ */
+data class PickedSecret (
+    var `name`: kotlin.String
+    , 
+    var `text`: Secret
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePickedSecret: FfiConverterRustBuffer<PickedSecret> {
+    override fun read(buf: ByteBuffer): PickedSecret {
+        return PickedSecret(
+            FfiConverterString.read(buf),
+            FfiConverterTypeSecret.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PickedSecret) = (
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterTypeSecret.allocationSize(value.`text`)
+    )
+
+    override fun write(value: PickedSecret, buf: ByteBuffer) {
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterTypeSecret.write(value.`text`, buf)
     }
 }
 
@@ -3472,6 +4884,37 @@ sealed class GraffitoException: kotlin.Exception() {
             get() = "name=${ `name` }"
     }
     
+    /**
+     * Real mode only: another real app is alive in this process (the shell's
+     * worker queue is process-wide, so there can be one).
+     */
+    class AlreadyRunning(
+        ) : GraffitoException() {
+        override val message
+            get() = ""
+    }
+    
+    /**
+     * `load_fixture` on a real app.
+     */
+    class NotFixtureMode(
+        ) : GraffitoException() {
+        override val message
+            get() = ""
+    }
+    
+    /**
+     * `AppConfig.network` is not one of `mainnet`, `testnet4` (or
+     * `testnet`), `signet`, `regtest`. Names are lower case and exact.
+     */
+    class UnknownNetwork(
+        
+        val `name`: kotlin.String
+        ) : GraffitoException() {
+        override val message
+            get() = "name=${ `name` }"
+    }
+    
 
     
 
@@ -3494,6 +4937,11 @@ public object FfiConverterTypeGraffitoError : FfiConverterRustBuffer<GraffitoExc
             1 -> GraffitoException.UnknownFixture(
                 FfiConverterString.read(buf),
                 )
+            2 -> GraffitoException.AlreadyRunning()
+            3 -> GraffitoException.NotFixtureMode()
+            4 -> GraffitoException.UnknownNetwork(
+                FfiConverterString.read(buf),
+                )
             else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
         }
     }
@@ -3505,6 +4953,19 @@ public object FfiConverterTypeGraffitoError : FfiConverterRustBuffer<GraffitoExc
                 4UL
                 + FfiConverterString.allocationSize(value.`name`)
             )
+            is GraffitoException.AlreadyRunning -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
+            is GraffitoException.NotFixtureMode -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+            )
+            is GraffitoException.UnknownNetwork -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterString.allocationSize(value.`name`)
+            )
         }
     }
 
@@ -3512,6 +4973,19 @@ public object FfiConverterTypeGraffitoError : FfiConverterRustBuffer<GraffitoExc
         when(value) {
             is GraffitoException.UnknownFixture -> {
                 buf.putInt(1)
+                FfiConverterString.write(value.`name`, buf)
+                Unit
+            }
+            is GraffitoException.AlreadyRunning -> {
+                buf.putInt(2)
+                Unit
+            }
+            is GraffitoException.NotFixtureMode -> {
+                buf.putInt(3)
+                Unit
+            }
+            is GraffitoException.UnknownNetwork -> {
+                buf.putInt(4)
                 FfiConverterString.write(value.`name`, buf)
                 Unit
             }
@@ -3557,7 +5031,12 @@ enum class ViewSection {
     CONTACTS,
     FUNDING_WALLETS,
     IMPORT_SIGNED_PSBT,
-    NOTEBOOKS;
+    NOTEBOOKS,
+    /**
+     * Real mode: the shell thread died (a panic outside a handler). Sent once;
+     * afterwards `is_alive()` is false and `dispatch` is dropped. Not a view.
+     */
+    FAILED;
 
     
 
@@ -3584,6 +5063,102 @@ public object FfiConverterTypeViewSection: FfiConverterRustBuffer<ViewSection> {
 }
 
 
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?> {
+    override fun read(buf: ByteBuffer): kotlin.String? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterString.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.String?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterString.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.String?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterString.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypePickedContent: FfiConverterRustBuffer<PickedContent?> {
+    override fun read(buf: ByteBuffer): PickedContent? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypePickedContent.read(buf)
+    }
+
+    override fun allocationSize(value: PickedContent?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypePickedContent.allocationSize(value)
+        }
+    }
+
+    override fun write(value: PickedContent?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypePickedContent.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypePickedSecret: FfiConverterRustBuffer<PickedSecret?> {
+    override fun read(buf: ByteBuffer): PickedSecret? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypePickedSecret.read(buf)
+    }
+
+    override fun allocationSize(value: PickedSecret?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypePickedSecret.allocationSize(value)
+        }
+    }
+
+    override fun write(value: PickedSecret?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypePickedSecret.write(value, buf)
+        }
+    }
+}
 
 
 
@@ -3623,6 +5198,38 @@ public object FfiConverterOptionalTypeStorageProbe: FfiConverterRustBuffer<Stora
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeSecret: FfiConverterRustBuffer<Secret?> {
+    override fun read(buf: ByteBuffer): Secret? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeSecret.read(buf)
+    }
+
+    override fun allocationSize(value: Secret?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeSecret.allocationSize(value)
+        }
+    }
+
+    override fun write(value: Secret?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeSecret.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.String>> {
     override fun read(buf: ByteBuffer): List<kotlin.String> {
         val len = buf.getInt()
@@ -3641,6 +5248,34 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterString.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFileFilter: FfiConverterRustBuffer<List<FileFilter>> {
+    override fun read(buf: ByteBuffer): List<FileFilter> {
+        val len = buf.getInt()
+        return List<FileFilter>(len) {
+            FfiConverterTypeFileFilter.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FileFilter>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFileFilter.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FileFilter>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFileFilter.write(it, buf)
         }
     }
 }
@@ -3728,6 +5363,40 @@ public object FfiConverterSequenceTypeModal: FfiConverterRustBuffer<List<Modal>>
         }
     }
 }
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeViewInput: FfiConverterRustBuffer<List<ViewInput>> {
+    override fun read(buf: ByteBuffer): List<ViewInput> {
+        val len = buf.getInt()
+        return List<ViewInput>(len) {
+            FfiConverterTypeViewInput.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ViewInput>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeViewInput.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ViewInput>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeViewInput.write(it, buf)
+        }
+    }
+}
+
+
+
+
+
+
 
 
 
