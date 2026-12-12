@@ -81,7 +81,7 @@ use app_core::store::{NoteStatus, Store, DEFAULT_CHUNK};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use slint::{ComponentHandle, SharedString, VecModel};
+use slint::{ComponentHandle, SharedString};
 // Model trait methods (`row_count`, `row_data`) used through `crate::*` by the tests.
 #[cfg(test)]
 #[allow(unused_imports)]
@@ -128,10 +128,6 @@ const SCREENS: &[(Screen, &str)] = &[
 
 fn screen_name(screen: Screen) -> &'static str {
     SCREENS.iter().find(|(s, _)| *s == screen).map(|(_, n)| *n).unwrap_or("?")
-}
-
-fn screen_by_name(name: &str) -> Option<Screen> {
-    SCREENS.iter().find(|(_, n)| *n == name).map(|(s, _)| *s)
 }
 
 const KEYCHAIN_ACCOUNT: &str = "identity-key";
@@ -2358,12 +2354,12 @@ pub fn run() {
     {
         if args.get(1).map(String::as_str) == Some("--render") {
             let out_dir = args.get(2).cloned().unwrap_or_else(|| ".".into());
-            let screens: Vec<Screen> = args
+            // Any `graffito_shell::fixture_names()` entry: screens render to
+            // `screen-<name>.png`, modals to `modal-<name>.png`.
+            let screens: Vec<String> = args
                 .get(3)
-                .map(|s| s.split(',').filter_map(|n| screen_by_name(n.trim())).collect())
-                .unwrap_or_else(|| {
-                    vec![Screen::Compose, Screen::FundingWallet, Screen::ExportPsbt, Screen::Confirm]
-                });
+                .map(|s| s.split(',').map(|n| n.trim().to_string()).filter(|n| graffito_shell::fixture(n).is_some()).collect())
+                .unwrap_or_else(|| ["compose", "funding-wallet", "export-psbt", "confirm"].map(String::from).to_vec());
             render_previews(480, 900, &screens, &out_dir);
             return;
         }
@@ -3658,11 +3654,10 @@ pub fn run() {
         // Dev-only. It writes Slint directly, so it runs AFTER boot's own
         // view has been pushed (else that sync would overwrite it) and the
         // resync below then adopts it into `view`/`pushed`.
+        // Any name in `graffito_shell::fixture_names()`: a screen or a
+        // `modal-<name>`.
         if let Ok(scr) = std::env::var("CN_PREVIEW") {
-            if let Some(n) = screen_by_name(scr.trim()) {
-                preview_mock(&window);
-                edit_view(&window, |v| v.ui.screen = shell_sync::route_from_screen(n));
-            }
+            preview::apply_fixture(&window, scr.trim());
         }
         s.resync_from_window(&window);
         s.sync_in(&window);
@@ -3683,108 +3678,11 @@ fn edit_view(w: &AppWindow, f: impl FnOnce(&mut graffito_shell::Views)) {
     shell_sync::push(w, &mut before, &v);
 }
 
-/// Populate every external-funding screen with representative mock data for
-/// the `CN_PREVIEW` design harness.
-fn preview_mock(w: &AppWindow) {
-    // The render fixture has no `State`: edit a scratch copy of the live
-    // view and diff-push it, so only the changed properties are written.
-    let mut before = shell_sync::pull_all(w);
-    let mut v = before.clone();
-    // Screen 25 is content-driven, so without this it previews blank. Staged
-    // as the About entry specifically, since that is the one the Slint
-    // attribution rides on and the preview is how we check it still renders.
-    v.info.info_title = "About".into();
-    v.info.info_body = about_body().as_str().into();
-    v.info.info_show_slint = true;
-    v.ui.directed = true;
-    v.compose.gift_sats = "330".into();
-    // Through the real formatter so the phone column count previews too.
-    set_backup_words(w, &mut v, "legal winner thank year wave sausage worth useful dawn absorb pledge yellow");
-    // Mixed word lengths on purpose: the reveal grid must keep its columns
-    // aligned whatever the words are.
-    set_reveal_word_list(&mut v.private_keys, "upset around cover chalk relief live multiply pool define police crouch exile");
-    v.ui.reveal_private_format = "recovery".into();
-    v.ui.fund_external = true;
-    v.ui.funding_ready = true;
-    v.sweep.funding_summary = "taproot · bcrt1p2caq…6hrewe · 2 coins · 220,000 sats".into();
-    v.ui.change_amount = "Change to funding wallet".into();
-    v.funding_wallet_screen.funding_descriptor = "tr([a1b2c3d4/86h/1h/0h]tpub…/<0;1>/*)".into();
-    v.funding_wallet_screen.funding_feedback = "Taproot wallet · fingerprint a1b2c3d4 · first address\nbcrt1p2caqg0ht8m7dykfrx2lnrcc85kxs09m3vgur9fl6emljxktnu7es6hrewe"
-            .into();
-    v.funding_wallet_screen.funding_valid = true;
-    v.ui.to_label = "bcrt1pxs94vakt8gnq…rqmeyu58".into();
-    v.compose.compose_text = "Happy birthday! Paid from cold storage.".into();
-    v.compose.rate_text = "2".into();
-    // Worst case on purpose: EVERY row of the structured cost card
-    // populated, including the dust-rule fold split (Sal's build-17
-    // follow-up — the card replaced the long wrapped cost-line string).
-    set_cost_card(
-        w,
-        &mut v,
-        "1 chunk · ~180 vB".to_string(),
-        "~360 sats (~$0.26)".to_string(),
-        "+330 sats".to_string(),
-        "+330 sats".to_string(),
-        Some((227, 587)),
-    );
-
-    let coins = [
-        graffito_shell::SpendCoin { outpoint: "aa:0".into(), value: "200,000".into(), confirmed: true, selected: true, txid_short: "aaaa…aaaa".into(), explorer: "".into(), tag: "".into() },
-        graffito_shell::SpendCoin { outpoint: "bb:1".into(), value: "20,000".into(), confirmed: false, selected: false, txid_short: "bbbb…bbbb".into(), explorer: "".into(), tag: "".into() },
-    ];
-    v.ui.spend_coins = coins.to_vec();
-    v.ui.spend_title = "Spending 1 coin · 200,000 sats".into();
-    v.ui.spend_expanded = true;
-
-    v.export_psbt.psbt_qr = qr::qr_matrix("UR:CRYPTO-PSBT/1-1/HKADCSJNCPFGAXHDMOCKPREVIEWFRAME");
-    v.export_psbt.psbt_cost_line = "fee 360 sats · 1 input · 180 vB".into();
-    v.export_psbt.psbt_frame_label = "frame 1 / 1".into();
-
-    v.ui.psbt_signed = true;
-    v.confirm.confirm_note = "Happy birthday! Paid from cold storage.".into();
-    v.confirm.confirm_fee_line = "360 sats · 2.0 sat/vB".into();
-    v.confirm.confirm_locktime_line = "Locktime 146209 · block height".into();
-    v.ui.confirm_warn = "".into();
-    v.confirm.confirm_txid = "aaaaaaaabbbbbbbbccccccccddddddddaaaaaaaabbbbbbbbccccccccdddddddd".into();
-    v.confirm.confirm_context = "Directed note · regtest".into();
-    let ins = [graffito_shell::PsbtRow {
-        title: "bcrt1p2caqg0ht8m7dykfrx2lnrcc85kx…".into(),
-        subtitle: "aaaaaaaa…aaaaaaaa : 0".into(),
-        amount: "200,000".into(),
-        kind: "input".into(),
-        detail: "".into(),
-    }];
-    v.confirm.confirm_inputs = ins.to_vec();
-    let outs = [
-        graffito_shell::PsbtRow {
-            title: "PNTE100 note from android, yeah!!".into(),
-            subtitle: "OP_RETURN · PNTE note · public · 159 bytes".into(),
-            amount: "".into(),
-            kind: "note".into(),
-            detail: "504e5445313030206e6f74652066726f6d20616e64726f69642c20796561682121".into(),
-        },
-        graffito_shell::PsbtRow { title: "bcrt1pxs94vakt8gnqrwhuxdscwkx5e…".into(), subtitle: "directed recipient".into(), amount: "330".into(), kind: "recipient".into(), detail: "".into() },
-        graffito_shell::PsbtRow { title: "bcrt1p8wpt9v4frpf3tkn0srd97pks…".into(), subtitle: "your notebook (keeps the note yours)".into(), amount: "330".into(), kind: "self".into(), detail: "".into() },
-        graffito_shell::PsbtRow { title: "bcrt1p2caqg0ht8m7dykfrx2lnrcc…".into(), subtitle: "change back to the funding wallet".into(), amount: "198,980".into(), kind: "change".into(), detail: "".into() },
-    ];
-    v.confirm.confirm_outputs = outs.to_vec();
-
-    let wallets = [
-        graffito_shell::FundingWalletRow { id: "aa".into(), label: "Signer · bc1p5cyxnux…".into(), meta: "taproot · 220,000 sats · 2 coins".into(), active: true, change_addr: "bc1p3qkhfe…uhk7".into(), coins: Vec::new(), coin_title: "".into(), expanded: false },
-        graffito_shell::FundingWalletRow { id: "bb".into(), label: "Sparrow hot wallet".into(), meta: "segwit · 45,000 sats · 1 coin".into(), active: false, change_addr: "bc1qm34ls…dqfw".into(), coins: Vec::new(), coin_title: "".into(), expanded: false },
-        graffito_shell::FundingWalletRow { id: "cc".into(), label: "segwit · tb1qr8k2p9…".into(), meta: "segwit · tap to scan for funds".into(), active: false, change_addr: "".into(), coins: Vec::new(), coin_title: "".into(), expanded: false },
-    ];
-    v.ui.funding_wallets = wallets.to_vec();
-    shell_sync::push(w, &mut before, &v);
-    // Fixture content for the screens this function historically left empty.
-    preview::fill_fixture(w);
-}
-
 /// Render each screen to `<out_dir>/screen-<name>.png` via the software
 /// renderer, with no on-screen window — for headless design iteration.
 /// macOS-only.
 #[cfg(target_os = "macos")]
-fn render_previews(w: u32, h: u32, screens: &[Screen], out_dir: &str) {
+fn render_previews(w: u32, h: u32, screens: &[String], out_dir: &str) {
     use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType, Rgb565Pixel};
     use std::rc::Rc;
 
@@ -3814,10 +3712,9 @@ fn render_previews(w: u32, h: u32, screens: &[Screen], out_dir: &str) {
     app.global::<Metrics>().set_type_scale(platform::type_scale());
     app.global::<Metrics>().set_word_columns(platform::word_columns());
 
-    for &n in screens {
-        let name = screen_name(n);
-        preview_mock(&app);
-        edit_view(&app, |v| v.ui.screen = shell_sync::route_from_screen(n));
+    for name in screens {
+        let name = name.as_str();
+        preview::apply_fixture(&app, name);
         slint::platform::update_timers_and_animations();
         win.request_redraw();
         let mut buf = vec![Rgb565Pixel(0); (w * h) as usize];
@@ -3835,7 +3732,8 @@ fn render_previews(w: u32, h: u32, screens: &[Screen], out_dir: &str) {
             rgb.push((g << 2) | (g >> 4));
             rgb.push((b << 3) | (b >> 2));
         }
-        let path = format!("{out_dir}/screen-{name}.png");
+        let file_stem = if name.starts_with("modal-") { name.to_string() } else { format!("screen-{name}") };
+        let path = format!("{out_dir}/{file_stem}.png");
         let file = std::fs::File::create(&path).expect("create png");
         let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
         enc.set_color(png::ColorType::Rgb);
