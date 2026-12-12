@@ -5,6 +5,7 @@
 //! crate. See `docs/plans/native-ui-contracts.md`.
 
 use graffito_shell::*;
+use std::collections::VecDeque;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -42,7 +43,7 @@ pub fn fixture_names() -> Vec<String> {
 
 /// One variant per view; names the views a change touched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum Section {
+pub enum ViewSection {
     Ui,
     Modals,
     Info,
@@ -76,97 +77,97 @@ pub enum Section {
 }
 
 /// The sections whose view differs between `old` and `new`, in declaration order.
-pub fn diff_sections(old: &Views, new: &Views) -> Vec<Section> {
+pub fn diff_sections(old: &Views, new: &Views) -> Vec<ViewSection> {
     let mut out = Vec::new();
     if old.ui != new.ui {
-        out.push(Section::Ui);
+        out.push(ViewSection::Ui);
     }
     if old.modals != new.modals {
-        out.push(Section::Modals);
+        out.push(ViewSection::Modals);
     }
     if old.info != new.info {
-        out.push(Section::Info);
+        out.push(ViewSection::Info);
     }
     if old.terms != new.terms {
-        out.push(Section::Terms);
+        out.push(ViewSection::Terms);
     }
     if old.settings != new.settings {
-        out.push(Section::Settings);
+        out.push(ViewSection::Settings);
     }
     if old.backup_words != new.backup_words {
-        out.push(Section::BackupWords);
+        out.push(ViewSection::BackupWords);
     }
     if old.import_key != new.import_key {
-        out.push(Section::ImportKey);
+        out.push(ViewSection::ImportKey);
     }
     if old.quiz != new.quiz {
-        out.push(Section::Quiz);
+        out.push(ViewSection::Quiz);
     }
     if old.home != new.home {
-        out.push(Section::Home);
+        out.push(ViewSection::Home);
     }
     if old.note != new.note {
-        out.push(Section::Note);
+        out.push(ViewSection::Note);
     }
     if old.compose != new.compose {
-        out.push(Section::Compose);
+        out.push(ViewSection::Compose);
     }
     if old.change != new.change {
-        out.push(Section::Change);
+        out.push(ViewSection::Change);
     }
     if old.pay_from != new.pay_from {
-        out.push(Section::PayFrom);
+        out.push(ViewSection::PayFrom);
     }
     if old.sweep != new.sweep {
-        out.push(Section::Sweep);
+        out.push(ViewSection::Sweep);
     }
     if old.funding_wallet_screen != new.funding_wallet_screen {
-        out.push(Section::FundingWalletScreen);
+        out.push(ViewSection::FundingWalletScreen);
     }
     if old.export_psbt != new.export_psbt {
-        out.push(Section::ExportPsbt);
+        out.push(ViewSection::ExportPsbt);
     }
     if old.confirm != new.confirm {
-        out.push(Section::Confirm);
+        out.push(ViewSection::Confirm);
     }
     if old.coins != new.coins {
-        out.push(Section::Coins);
+        out.push(ViewSection::Coins);
     }
     if old.account_picker != new.account_picker {
-        out.push(Section::AccountPicker);
+        out.push(ViewSection::AccountPicker);
     }
     if old.public_keys != new.public_keys {
-        out.push(Section::PublicKeys);
+        out.push(ViewSection::PublicKeys);
     }
     if old.private_keys != new.private_keys {
-        out.push(Section::PrivateKeys);
+        out.push(ViewSection::PrivateKeys);
     }
     if old.quantum_keys != new.quantum_keys {
-        out.push(Section::QuantumKeys);
+        out.push(ViewSection::QuantumKeys);
     }
     if old.activity != new.activity {
-        out.push(Section::Activity);
+        out.push(ViewSection::Activity);
     }
     if old.onboarding != new.onboarding {
-        out.push(Section::Onboarding);
+        out.push(ViewSection::Onboarding);
     }
     if old.dice != new.dice {
-        out.push(Section::Dice);
+        out.push(ViewSection::Dice);
     }
     if old.entropy_source != new.entropy_source {
-        out.push(Section::EntropySource);
+        out.push(ViewSection::EntropySource);
     }
     if old.contacts != new.contacts {
-        out.push(Section::Contacts);
+        out.push(ViewSection::Contacts);
     }
     if old.funding_wallets != new.funding_wallets {
-        out.push(Section::FundingWallets);
+        out.push(ViewSection::FundingWallets);
     }
     if old.import_signed_psbt != new.import_signed_psbt {
-        out.push(Section::ImportSignedPsbt);
+        out.push(ViewSection::ImportSignedPsbt);
     }
     if old.notebooks != new.notebooks {
-        out.push(Section::Notebooks);
+        out.push(ViewSection::Notebooks);
     }
     out
 }
@@ -177,7 +178,7 @@ pub fn diff_sections(old: &Views, new: &Views) -> Vec<Section> {
 #[uniffi::export(with_foreign)]
 pub trait AppListener: Send + Sync {
     /// The views named in `sections` changed; re-read them with the getters.
-    fn changed(&self, sections: Vec<Section>);
+    fn changed(&self, sections: Vec<ViewSection>);
 }
 
 // --- M0 spike demo (kept; independent of the shell views) ------------------
@@ -230,9 +231,14 @@ fn detect_format(text: &str) -> String {
 
 // --- The app object ---------------------------------------------------------
 
+/// How many dispatched actions the fixture-mode log keeps (the newest).
+pub const DISPATCH_LOG_CAP: usize = 256;
+
 struct State {
     views: Views,
-    dispatched: Vec<Action>,
+    /// Only filled when `record` is set (apps built by `new_fixture`).
+    record: bool,
+    dispatched: VecDeque<Action>,
     demo: DemoView,
 }
 
@@ -244,7 +250,7 @@ struct Shared {
 }
 
 enum Job {
-    Sections(Vec<Section>),
+    Sections(Vec<ViewSection>),
     Demo(DemoAction),
 }
 
@@ -259,11 +265,12 @@ pub struct GraffitoApp {
 }
 
 impl GraffitoApp {
-    fn start(views: Views) -> Arc<Self> {
+    fn start(views: Views, record: bool) -> Arc<Self> {
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 views,
-                dispatched: Vec::new(),
+                record,
+                dispatched: VecDeque::new(),
                 demo: DemoView { counter: 0, text_len: 0, detected_format: "empty".into() },
             }),
             listeners: Mutex::new(Vec::new()),
@@ -314,17 +321,18 @@ impl GraffitoApp {
     /// An app in the default state (the onboarding screen's defaults).
     #[uniffi::constructor]
     pub fn new() -> Arc<Self> {
-        Self::start(Views::default())
+        Self::start(Views::default(), false)
     }
 
     /// An app serving the named fixture (fixture mode).
     #[uniffi::constructor]
     pub fn new_fixture(name: String) -> Result<Arc<Self>, GraffitoError> {
         let views = graffito_shell::fixture(&name).ok_or(GraffitoError::UnknownFixture { name })?;
-        Ok(Self::start(views))
+        Ok(Self::start(views, true))
     }
 
-    /// Switch to another fixture. The log of dispatched actions is kept.
+    /// Switch to another fixture. The log of dispatched actions is kept (and a
+    /// non-recording app stays non-recording).
     /// Listeners hear about exactly the sections whose view differs.
     pub fn load_fixture(&self, name: String) -> Result<(), GraffitoError> {
         let new = graffito_shell::fixture(&name).ok_or(GraffitoError::UnknownFixture { name })?;
@@ -345,10 +353,10 @@ impl GraffitoApp {
         self.shared.state.lock().unwrap().views.ui.screen
     }
 
-    /// Fixture names of the modals currently open (as `ui/app.slint` would draw them).
-    pub fn open_modals(&self) -> Vec<String> {
+    /// The modals currently open (as `ui/app.slint` would draw them).
+    pub fn open_modals(&self) -> Vec<Modal> {
         let s = self.shared.state.lock().unwrap();
-        graffito_shell::open_modals(&s.views).iter().map(|m| m.to_string()).collect()
+        graffito_shell::open_modals(&s.views)
     }
 
     /// Returns at once. Fixture mode: records the action (see `dispatched`)
@@ -377,7 +385,12 @@ impl GraffitoApp {
                 changed = diff_sections(&s.views, &next);
                 s.views = next;
             }
-            s.dispatched.push(action);
+            if s.record {
+                if s.dispatched.len() == DISPATCH_LOG_CAP {
+                    s.dispatched.pop_front();
+                }
+                s.dispatched.push_back(action);
+            }
             changed
         };
         if !changed.is_empty() {
@@ -385,10 +398,17 @@ impl GraffitoApp {
         }
     }
 
-    /// Every action passed to `dispatch`, in order (test surface; fixture
-    /// mode only). Secret payloads stay wipe-on-drop on the Rust side.
+    /// The last `DISPATCH_LOG_CAP` (256) actions passed to `dispatch`, oldest
+    /// first (test surface). Only apps built with `new_fixture` record; for
+    /// `GraffitoApp::new()` this is always empty, so secret payloads are not
+    /// retained. Secret payloads stay wipe-on-drop on the Rust side.
     pub fn dispatched(&self) -> Vec<Action> {
-        self.shared.state.lock().unwrap().dispatched.clone()
+        self.shared.state.lock().unwrap().dispatched.iter().cloned().collect()
+    }
+
+    /// Forget every recorded action (drops, and so wipes, their payloads).
+    pub fn clear_dispatched(&self) {
+        self.shared.state.lock().unwrap().dispatched.clear();
     }
 
     /// Register a listener. Several are allowed.

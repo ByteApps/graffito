@@ -579,6 +579,23 @@ enum ImportKeyAction
 enum ImportSignedPsbtAction
   PsbtImportFile
   PsbtImportScan
+enum Modal
+  Scanning
+  FundRename
+  RenameAddress
+  NbRename
+  ConfirmRemoveAddress
+  DiceClearConfirm
+  PqBackupConfirm
+  PqReplaceConfirm
+  PqExportPrivateConfirm
+  PqImportedPrivate
+  ResetConfirm
+  Oversize
+  BumpDialog
+  QrZoom
+  Toast
+  Splash
 enum ModalsAction
   ContactPqFile
   PqCopyPrivate
@@ -659,37 +676,6 @@ enum Route
   EntropySource
   Dice
   QuantumKeys
-enum Section
-  Ui
-  Modals
-  Info
-  Terms
-  Settings
-  BackupWords
-  ImportKey
-  Quiz
-  Home
-  Note
-  Compose
-  Change
-  PayFrom
-  Sweep
-  FundingWalletScreen
-  ExportPsbt
-  Confirm
-  Coins
-  AccountPicker
-  PublicKeys
-  PrivateKeys
-  QuantumKeys
-  Activity
-  Onboarding
-  Dice
-  EntropySource
-  Contacts
-  FundingWallets
-  ImportSignedPsbt
-  Notebooks
 enum SettingsAction
   OpenPqKeys
   OpenInfo(String)
@@ -772,12 +758,43 @@ enum UiAction
   NavBack
   BackLogged(bool, Route)
   SecureScreenChanged(bool)
+enum ViewSection
+  Ui
+  Modals
+  Info
+  Terms
+  Settings
+  BackupWords
+  ImportKey
+  Quiz
+  Home
+  Note
+  Compose
+  Change
+  PayFrom
+  Sweep
+  FundingWalletScreen
+  ExportPsbt
+  Confirm
+  Coins
+  AccountPicker
+  PublicKeys
+  PrivateKeys
+  QuantumKeys
+  Activity
+  Onboarding
+  Dice
+  EntropySource
+  Contacts
+  FundingWallets
+  ImportSignedPsbt
+  Notebooks
 custom QrMatrix = QrMatrixData
 custom Secret = SecretText
 custom SecretList = SecretTextList
 custom SecretQrMatrix = SecretQrData
 trait AppListener
-  method changed(sections: Vec<Section>)
+  method changed(sections: Vec<ViewSection>)
 trait DemoListener
   method changed()
 object GraffitoApp
@@ -787,6 +804,7 @@ object GraffitoApp
   method activity() -> ActivityView
   method backup_words() -> BackupWordsView
   method change() -> ChangeView
+  method clear_dispatched()
   method coins() -> CoinsView
   method compose() -> ComposeView
   method confirm() -> ConfirmView
@@ -809,7 +827,7 @@ object GraffitoApp
   method note() -> NoteView
   method notebooks() -> NotebooksView
   method onboarding() -> OnboardingView
-  method open_modals() -> Vec<String>
+  method open_modals() -> Vec<Modal>
   method pay_from() -> PayFromView
   method private_keys() -> PrivateKeysView
   method public_keys() -> PublicKeysView

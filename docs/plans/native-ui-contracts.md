@@ -13,19 +13,22 @@ Frozen:
   `Views`), every item struct (`NoteItem`, `ContactItem`, `SpendCoin`, ...),
   `Route`, and every per-global `…Action` enum plus the top-level `Action`,
   all in `graffito-shell`, with their field names, field types, variant names
-  and variant order. There is no modal enum: open modals are named by the
-  fixture names `GraffitoApp::open_modals()` returns.
+  and variant order. Open modals are the `Modal` enum (one variant per
+  modal `ui/app.slint` draws); the fixture that opens one is
+  `modal-<kebab-case variant>` (`Modal::fixture_name()`).
 - The wire types of the values with private fields: `Secret` (crosses as
   `SecretText`), `SecretList` (`SecretTextList`), `SecretQrMatrix`
   (`SecretQrData`) and `QrMatrix` (`QrMatrixData`). A front end can tell a
   secret from a plain field by TYPE: Swift and Kotlin both see `Secret`,
-  never `String`, for a recovery phrase.
+  never `String`, for a recovery phrase. On the foreign side that type is a
+  hand-written redacting wrapper, see "Secrets across the bridge".
 - The app object in `graffito-ffi`: `contract_version()`, `fixture_names()`,
   `GraffitoApp` (`new_fixture`, `load_fixture`, `route`, `open_modals`,
   `dispatch`, `dispatched`, `subscribe`, one snapshot getter per view),
-  `AppListener.changed(sections)` and the `Section` enum (one variant per
+  `AppListener.changed(sections)` and the `ViewSection` enum (one variant per
   view). Fixture mode only: the real `State` still lives in the Slint app
-  crate; `dispatch` records the action and applies only `back_step`'s pure
+  crate; `dispatch` (for apps built with `new_fixture` only; the log keeps the
+  newest 256 and `clear_dispatched()` empties it) records the action and applies only `back_step`'s pure
   assignments for `Ui(NavBack)`.
 
 Where each snapshot lives:
@@ -36,6 +39,14 @@ Where each snapshot lives:
 | Generated Swift | `apple/GraffitoKit/Sources/graffito_ffi.swift`, `graffito_shell.swift` | `scripts/build-bridge.sh --check --apple` |
 | Generated Kotlin | `android/native/app/src/main/java/uniffi/graffito_ffi/`, `uniffi/graffito_shell/` | `scripts/build-bridge.sh --check --android` |
 | Fixture views (`Debug` dumps, one per fixture) | `graffito-shell/tests/snapshots/fixture/` | `cargo test -p graffito-shell` |
+| Wire round-trips (`graffito-shell/src/bridge.rs`) | in-crate tests, feature `uniffi` only | `cargo test --locked -p graffito-shell --features uniffi` (NOT covered by the default-feature run; `scripts/native-verify.sh` runs both) |
+
+`scripts/native-verify.sh`'s bridge step ends with `git diff --exit-code HEAD`
+over `apple/GraffitoKit/Sources`, `android/native/app/src/main/java/uniffi`
+and `graffito-ffi/contract` (whole directories, plus a check for untracked
+generated files), so stale committed bindings of either component fail it.
+The C headers and modulemap are not checked in (they live inside the
+gitignored xcframework).
 
 The interface dump is text, one block per exported item, sorted by kind and
 name; fields, variants and parameters in declaration order. It is generated
@@ -81,8 +92,39 @@ lowered secret needs for the wire record, the serialised buffer handed to
 Swift/Kotlin, the `RustBuffer` a lifted argument arrives in, and every
 Swift `String` / Kotlin `String` and `List` built from it, which live until
 the foreign runtime collects them. The fixture action log (`dispatched()`)
-holds clones of what was dispatched, wiped on drop like any `Secret`.
+holds clones of what was dispatched, wiped on drop like any `Secret`; only
+apps built with `new_fixture` record, it keeps the newest 256 actions and
+`clear_dispatched()` drops them. `GraffitoApp::new()` never records.
 Fixtures contain invented data only.
+
+Foreign-side redaction. The generated wire records (`SecretText`,
+`SecretTextList`, `SecretQrData`) print their contents (Kotlin data-class
+`toString`, Swift default description). `graffito-shell/uniffi.toml` therefore
+maps the three custom types onto hand-written wrappers, so every view field
+that holds a secret is a `RedactedSecret` / `RedactedSecretList` /
+`RedactedSecretQr` (still spelled `Secret`, `SecretList`, `SecretQrMatrix` in
+view types through the generated typealiases):
+
+- Swift: `apple/Graffito/RedactedSecret.swift`; Kotlin:
+  `android/native/app/src/main/java/com/byteapps/graffito/RedactedSecret.kt`.
+  They sit outside the generated directories so `build-bridge.sh --check`
+  stays exact.
+- Protected: `"\(x)"`, `String(describing:)`, `String(reflecting:)`, `dump`
+  and `toString()` of a secret, and of any generated view struct / data class
+  that contains one, print `<redacted>`.
+- Not protected: the plain `String`, `[String]` or `[Bool]` that `reveal()`
+  returns and whatever a screen does with it (a text view, the pasteboard,
+  a log line); the Swift/Kotlin copies described above; action payloads,
+  which are plain `String`s (a passphrase typed into a field is a `String`
+  until it is sent).
+- Rule: screen code never names `SecretText`, `SecretTextList` or
+  `SecretQrData`, and calls `reveal()` only where the value is shown.
+  Enforced by `ShellContractTests.testAppSourcesNeverNameTheRawWireTypes`
+  (iOS/macOS) and `SecretRedactionTest.appSourcesNeverNameTheRawWireTypes`
+  (Android; the build copies the app sources into the test APK's assets).
+  The redaction itself: `testSecretsPrintRedacted`,
+  `testViewsContainingSecretsPrintRedacted` and the Kotlin
+  `secretsPrintRedacted`, `viewsContainingSecretsPrintRedacted`.
 
 ## Contract version
 
@@ -114,3 +156,4 @@ shows in the golden file.
 One line per contract change, newest last: date, what, the version after it.
 
 - 2026-12-11: contract version 1: all 30 views, 13 item structs, `Route`, 28 per-global action enums and `Action` cross the bridge; `GraffitoApp` fixture mode, `Section`/`AppListener`, golden interface dump (version 1).
+- 2026-12-11: before the freeze (version stays 1, nothing merged): `Section` renamed `ViewSection` (it shadowed SwiftUI's `Section`); `open_modals()` returns `Vec<Modal>` (new `Modal` enum) instead of `Vec<String>`; `dispatched()` log is bounded (256) and fixture-only, plus `clear_dispatched()`; secrets are `RedactedSecret*` wrappers on the foreign side.

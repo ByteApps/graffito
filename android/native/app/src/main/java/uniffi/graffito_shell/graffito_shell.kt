@@ -30,6 +30,9 @@ import java.nio.CharBuffer
 import java.nio.charset.CodingErrorAction
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.ConcurrentHashMap
+import com.byteapps.graffito.RedactedSecret
+import com.byteapps.graffito.RedactedSecretList
+import com.byteapps.graffito.RedactedSecretQr
 
 // This is a helper for safely working with byte buffers returned from the Rust code.
 // A rust-owned buffer is represented by its capacity, its current length, and a
@@ -8176,6 +8179,59 @@ public object FfiConverterTypeImportSignedPsbtAction: FfiConverterRustBuffer<Imp
 
 
 /**
+ * One variant per modal the UI can draw (plus the revealed state of the
+ * private-key modal and the splash cover). The fixture name of a modal is
+ * `modal-<kebab-case variant>`, see [`Modal::fixture_name`].
+ */
+
+enum class Modal {
+    
+    SCANNING,
+    FUND_RENAME,
+    RENAME_ADDRESS,
+    NB_RENAME,
+    CONFIRM_REMOVE_ADDRESS,
+    DICE_CLEAR_CONFIRM,
+    PQ_BACKUP_CONFIRM,
+    PQ_REPLACE_CONFIRM,
+    PQ_EXPORT_PRIVATE_CONFIRM,
+    PQ_IMPORTED_PRIVATE,
+    RESET_CONFIRM,
+    OVERSIZE,
+    BUMP_DIALOG,
+    QR_ZOOM,
+    TOAST,
+    SPLASH;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeModal: FfiConverterRustBuffer<Modal> {
+    override fun read(buf: ByteBuffer) = try {
+        Modal.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: Modal) = 4UL
+
+    override fun write(value: Modal, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
  * Callbacks of the Slint `Modals` global.
  */
 sealed class ModalsAction {
@@ -11723,16 +11779,118 @@ public typealias FfiConverterTypeQrMatrix = FfiConverterTypeQrMatrixData
 
 
 
-public typealias Secret = SecretText
-public typealias FfiConverterTypeSecret = FfiConverterTypeSecretText
+
+
+public typealias Secret = RedactedSecret
 
 
 
-public typealias SecretList = SecretTextList
-public typealias FfiConverterTypeSecretList = FfiConverterTypeSecretTextList
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSecret: FfiConverter<Secret, RustBuffer.ByValue> {
+    override fun lift(value: RustBuffer.ByValue): Secret {
+        val builtinValue = FfiConverterTypeSecretText.lift(value)
+        return RedactedSecret(builtinValue.value)
+    }
+
+    override fun lower(value: Secret): RustBuffer.ByValue {
+        val builtinValue = SecretText(value.reveal())
+        return FfiConverterTypeSecretText.lower(builtinValue)
+    }
+
+    override fun read(buf: ByteBuffer): Secret {
+        val builtinValue = FfiConverterTypeSecretText.read(buf)
+        return RedactedSecret(builtinValue.value)
+    }
+
+    override fun allocationSize(value: Secret): ULong {
+        val builtinValue = SecretText(value.reveal())
+        return FfiConverterTypeSecretText.allocationSize(builtinValue)
+    }
+
+    override fun write(value: Secret, buf: ByteBuffer) {
+        val builtinValue = SecretText(value.reveal())
+        FfiConverterTypeSecretText.write(builtinValue, buf)
+    }
+}
 
 
 
-public typealias SecretQrMatrix = SecretQrData
-public typealias FfiConverterTypeSecretQrMatrix = FfiConverterTypeSecretQrData
+
+
+public typealias SecretList = RedactedSecretList
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSecretList: FfiConverter<SecretList, RustBuffer.ByValue> {
+    override fun lift(value: RustBuffer.ByValue): SecretList {
+        val builtinValue = FfiConverterTypeSecretTextList.lift(value)
+        return RedactedSecretList(builtinValue.items.map { it.value })
+    }
+
+    override fun lower(value: SecretList): RustBuffer.ByValue {
+        val builtinValue = SecretTextList(value.reveal().map { SecretText(it) })
+        return FfiConverterTypeSecretTextList.lower(builtinValue)
+    }
+
+    override fun read(buf: ByteBuffer): SecretList {
+        val builtinValue = FfiConverterTypeSecretTextList.read(buf)
+        return RedactedSecretList(builtinValue.items.map { it.value })
+    }
+
+    override fun allocationSize(value: SecretList): ULong {
+        val builtinValue = SecretTextList(value.reveal().map { SecretText(it) })
+        return FfiConverterTypeSecretTextList.allocationSize(builtinValue)
+    }
+
+    override fun write(value: SecretList, buf: ByteBuffer) {
+        val builtinValue = SecretTextList(value.reveal().map { SecretText(it) })
+        FfiConverterTypeSecretTextList.write(builtinValue, buf)
+    }
+}
+
+
+
+
+
+public typealias SecretQrMatrix = RedactedSecretQr
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSecretQrMatrix: FfiConverter<SecretQrMatrix, RustBuffer.ByValue> {
+    override fun lift(value: RustBuffer.ByValue): SecretQrMatrix {
+        val builtinValue = FfiConverterTypeSecretQrData.lift(value)
+        return RedactedSecretQr(builtinValue.width, builtinValue.modules)
+    }
+
+    override fun lower(value: SecretQrMatrix): RustBuffer.ByValue {
+        val builtinValue = SecretQrData(value.width, value.reveal())
+        return FfiConverterTypeSecretQrData.lower(builtinValue)
+    }
+
+    override fun read(buf: ByteBuffer): SecretQrMatrix {
+        val builtinValue = FfiConverterTypeSecretQrData.read(buf)
+        return RedactedSecretQr(builtinValue.width, builtinValue.modules)
+    }
+
+    override fun allocationSize(value: SecretQrMatrix): ULong {
+        val builtinValue = SecretQrData(value.width, value.reveal())
+        return FfiConverterTypeSecretQrData.allocationSize(builtinValue)
+    }
+
+    override fun write(value: SecretQrMatrix, buf: ByteBuffer) {
+        val builtinValue = SecretQrData(value.width, value.reveal())
+        FfiConverterTypeSecretQrData.write(builtinValue, buf)
+    }
+}
 

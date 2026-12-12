@@ -17,7 +17,7 @@
 //!   constructor new_fixture(name: String) -> GraffitoApp throws GraffitoError
 //!   method home() -> HomeView
 //! trait AppListener
-//!   method changed(sections: Vec<Section>)
+//!   method changed(sections: Vec<ViewSection>)
 //! fn contract_version() -> u32
 //! custom Secret = SecretText
 //! ```

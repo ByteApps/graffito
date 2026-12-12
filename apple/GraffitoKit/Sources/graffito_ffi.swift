@@ -589,7 +589,7 @@ public protocol AppListener: AnyObject, Sendable {
     /**
      * The views named in `sections` changed; re-read them with the getters.
      */
-    func changed(sections: [Section]) 
+    func changed(sections: [ViewSection]) 
     
 }
 /**
@@ -653,11 +653,11 @@ open class AppListenerImpl: AppListener, @unchecked Sendable {
     /**
      * The views named in `sections` changed; re-read them with the getters.
      */
-open func changed(sections: [Section])  {try! rustCall() {
+open func changed(sections: [ViewSection])  {try! rustCall() {
         uniffiCallStatus in
     uniffi_graffito_ffi_fn_method_applistener_changed(
             self.uniffiCloneHandle(),
-        FfiConverterSequenceTypeSection.lower(sections),uniffiCallStatus
+        FfiConverterSequenceTypeViewSection.lower(sections),uniffiCallStatus
     )
 }
 }
@@ -704,7 +704,7 @@ fileprivate struct UniffiCallbackInterfaceAppListener {
                     throw UniffiInternalError.unexpectedStaleHandle
                 }
                 return uniffiObj.changed(
-                     sections: try FfiConverterSequenceTypeSection.lift(sections)
+                     sections: try FfiConverterSequenceTypeViewSection.lift(sections)
                 )
             }
 
@@ -1011,6 +1011,11 @@ public protocol GraffitoAppProtocol: AnyObject, Sendable {
     
     func change()  -> ChangeView
     
+    /**
+     * Forget every recorded action (drops, and so wipes, their payloads).
+     */
+    func clearDispatched() 
+    
     func coins()  -> CoinsView
     
     func compose()  -> ComposeView
@@ -1037,8 +1042,10 @@ public protocol GraffitoAppProtocol: AnyObject, Sendable {
     func dispatchDemo(action: DemoAction) 
     
     /**
-     * Every action passed to `dispatch`, in order (test surface; fixture
-     * mode only). Secret payloads stay wipe-on-drop on the Rust side.
+     * The last `DISPATCH_LOG_CAP` (256) actions passed to `dispatch`, oldest
+     * first (test surface). Only apps built with `new_fixture` record; for
+     * `GraffitoApp::new()` this is always empty, so secret payloads are not
+     * retained. Secret payloads stay wipe-on-drop on the Rust side.
      */
     func dispatched()  -> [Action]
     
@@ -1059,7 +1066,8 @@ public protocol GraffitoAppProtocol: AnyObject, Sendable {
     func info()  -> InfoView
     
     /**
-     * Switch to another fixture. The log of dispatched actions is kept.
+     * Switch to another fixture. The log of dispatched actions is kept (and a
+     * non-recording app stays non-recording).
      * Listeners hear about exactly the sections whose view differs.
      */
     func loadFixture(name: String) throws 
@@ -1073,9 +1081,9 @@ public protocol GraffitoAppProtocol: AnyObject, Sendable {
     func onboarding()  -> OnboardingView
     
     /**
-     * Fixture names of the modals currently open (as `ui/app.slint` would draw them).
+     * The modals currently open (as `ui/app.slint` would draw them).
      */
-    func openModals()  -> [String]
+    func openModals()  -> [Modal]
     
     func payFrom()  -> PayFromView
     
@@ -1224,6 +1232,17 @@ open func change() -> ChangeView  {
 })
 }
     
+    /**
+     * Forget every recorded action (drops, and so wipes, their payloads).
+     */
+open func clearDispatched()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_clear_dispatched(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+    
 open func coins() -> CoinsView  {
     return try!  FfiConverterTypeCoinsView_lift(try! rustCall() {
         uniffiCallStatus in
@@ -1306,8 +1325,10 @@ open func dispatchDemo(action: DemoAction)  {try! rustCall() {
 }
     
     /**
-     * Every action passed to `dispatch`, in order (test surface; fixture
-     * mode only). Secret payloads stay wipe-on-drop on the Rust side.
+     * The last `DISPATCH_LOG_CAP` (256) actions passed to `dispatch`, oldest
+     * first (test surface). Only apps built with `new_fixture` record; for
+     * `GraffitoApp::new()` this is always empty, so secret payloads are not
+     * retained. Secret payloads stay wipe-on-drop on the Rust side.
      */
 open func dispatched() -> [Action]  {
     return try!  FfiConverterSequenceTypeAction.lift(try! rustCall() {
@@ -1391,7 +1412,8 @@ open func info() -> InfoView  {
 }
     
     /**
-     * Switch to another fixture. The log of dispatched actions is kept.
+     * Switch to another fixture. The log of dispatched actions is kept (and a
+     * non-recording app stays non-recording).
      * Listeners hear about exactly the sections whose view differs.
      */
 open func loadFixture(name: String)throws   {try rustCallWithError(FfiConverterTypeGraffitoError_lift) {
@@ -1440,10 +1462,10 @@ open func onboarding() -> OnboardingView  {
 }
     
     /**
-     * Fixture names of the modals currently open (as `ui/app.slint` would draw them).
+     * The modals currently open (as `ui/app.slint` would draw them).
      */
-open func openModals() -> [String]  {
-    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+open func openModals() -> [Modal]  {
+    return try!  FfiConverterSequenceTypeModal.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_graffito_ffi_fn_method_graffitoapp_open_modals(
             self.uniffiCloneHandle(),uniffiCallStatus
@@ -1908,7 +1930,7 @@ public func FfiConverterTypeGraffitoError_lift(_ buf: RustBuffer) throws -> Graf
  * One variant per view; names the views a change touched.
  */
 
-public enum Section: Equatable, Hashable {
+public enum ViewSection: Equatable, Hashable {
     
     case ui
     case modals
@@ -1948,16 +1970,16 @@ public enum Section: Equatable, Hashable {
 }
 
 #if compiler(>=6)
-extension Section: Sendable {}
+extension ViewSection: Sendable {}
 #endif
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public struct FfiConverterTypeSection: FfiConverterRustBuffer {
-    typealias SwiftType = Section
+public struct FfiConverterTypeViewSection: FfiConverterRustBuffer {
+    typealias SwiftType = ViewSection
 
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Section {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ViewSection {
         let variant: Int32 = try readInt(&buf)
         switch variant {
         
@@ -2025,7 +2047,7 @@ public struct FfiConverterTypeSection: FfiConverterRustBuffer {
         }
     }
 
-    public static func write(_ value: Section, into buf: inout [UInt8]) {
+    public static func write(_ value: ViewSection, into buf: inout [UInt8]) {
         switch value {
         
         
@@ -2156,15 +2178,15 @@ public struct FfiConverterTypeSection: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeSection_lift(_ buf: RustBuffer) throws -> Section {
-    return try FfiConverterTypeSection.lift(buf)
+public func FfiConverterTypeViewSection_lift(_ buf: RustBuffer) throws -> ViewSection {
+    return try FfiConverterTypeViewSection.lift(buf)
 }
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-@Sendable public func FfiConverterTypeSection_lower(_ value: Section) -> RustBuffer {
-    return FfiConverterTypeSection.lower(value)
+@Sendable public func FfiConverterTypeViewSection_lower(_ value: ViewSection) -> RustBuffer {
+    return FfiConverterTypeViewSection.lower(value)
 }
 
 
@@ -2220,23 +2242,23 @@ fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-fileprivate struct FfiConverterSequenceTypeSection: FfiConverterRustBuffer {
-    typealias SwiftType = [Section]
+fileprivate struct FfiConverterSequenceTypeViewSection: FfiConverterRustBuffer {
+    typealias SwiftType = [ViewSection]
 
-    public static func write(_ value: [Section], into buf: inout [UInt8]) {
+    public static func write(_ value: [ViewSection], into buf: inout [UInt8]) {
         let len = Int32(value.count)
         writeInt(&buf, len)
         for item in value {
-            FfiConverterTypeSection.write(item, into: &buf)
+            FfiConverterTypeViewSection.write(item, into: &buf)
         }
     }
 
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [Section] {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ViewSection] {
         let len: Int32 = try readInt(&buf)
-        var seq = [Section]()
+        var seq = [ViewSection]()
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeSection.read(from: &buf))
+            seq.append(try FfiConverterTypeViewSection.read(from: &buf))
         }
         return seq
     }
@@ -2262,6 +2284,31 @@ fileprivate struct FfiConverterSequenceTypeAction: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeAction.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeModal: FfiConverterRustBuffer {
+    typealias SwiftType = [Modal]
+
+    public static func write(_ value: [Modal], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeModal.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [Modal] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [Modal]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeModal.read(from: &buf))
         }
         return seq
     }
@@ -2370,7 +2417,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_graffito_ffi_checksum_func_fixture_names() != 36366) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_graffito_ffi_checksum_method_applistener_changed() != 5756) {
+    if (uniffi_graffito_ffi_checksum_method_applistener_changed() != 42134) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_method_demolistener_changed() != 49120) {
@@ -2386,6 +2433,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_change() != 4238) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_clear_dispatched() != 8824) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_coins() != 14187) {
@@ -2412,7 +2462,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_dispatch_demo() != 64966) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_graffito_ffi_checksum_method_graffitoapp_dispatched() != 63113) {
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_dispatched() != 8451) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_entropy_source() != 49137) {
@@ -2439,7 +2489,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_info() != 35056) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_graffito_ffi_checksum_method_graffitoapp_load_fixture() != 23132) {
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_load_fixture() != 32520) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_modals() != 59847) {
@@ -2454,7 +2504,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_onboarding() != 39107) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_graffito_ffi_checksum_method_graffitoapp_open_modals() != 58566) {
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_open_modals() != 52571) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_pay_from() != 33194) {

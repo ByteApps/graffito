@@ -61,6 +61,7 @@ import uniffi.graffito_shell.FfiConverterTypeHomeView
 import uniffi.graffito_shell.FfiConverterTypeImportKeyView
 import uniffi.graffito_shell.FfiConverterTypeImportSignedPsbtView
 import uniffi.graffito_shell.FfiConverterTypeInfoView
+import uniffi.graffito_shell.FfiConverterTypeModal
 import uniffi.graffito_shell.FfiConverterTypeModalsView
 import uniffi.graffito_shell.FfiConverterTypeNoteView
 import uniffi.graffito_shell.FfiConverterTypeNotebooksView
@@ -81,6 +82,7 @@ import uniffi.graffito_shell.HomeView
 import uniffi.graffito_shell.ImportKeyView
 import uniffi.graffito_shell.ImportSignedPsbtView
 import uniffi.graffito_shell.InfoView
+import uniffi.graffito_shell.Modal
 import uniffi.graffito_shell.ModalsView
 import uniffi.graffito_shell.NoteView
 import uniffi.graffito_shell.NotebooksView
@@ -113,6 +115,7 @@ import uniffi.graffito_shell.RustBuffer as RustBufferHomeView
 import uniffi.graffito_shell.RustBuffer as RustBufferImportKeyView
 import uniffi.graffito_shell.RustBuffer as RustBufferImportSignedPsbtView
 import uniffi.graffito_shell.RustBuffer as RustBufferInfoView
+import uniffi.graffito_shell.RustBuffer as RustBufferModal
 import uniffi.graffito_shell.RustBuffer as RustBufferModalsView
 import uniffi.graffito_shell.RustBuffer as RustBufferNoteView
 import uniffi.graffito_shell.RustBuffer as RustBufferNotebooksView
@@ -897,6 +900,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_graffito_ffi_checksum_method_graffitoapp_change(
     ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_clear_dispatched(
+    ): Int
     external fun uniffi_graffito_ffi_checksum_method_graffitoapp_coins(
     ): Int
     external fun uniffi_graffito_ffi_checksum_method_graffitoapp_compose(
@@ -1027,6 +1032,8 @@ internal object UniffiLib {
     ): RustBufferBackupWordsView.ByValue
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_change(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBufferChangeView.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_clear_dispatched(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_coins(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBufferCoinsView.ByValue
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_compose(`ptr`: Long,uniffi_out_err: Pointer, 
@@ -1246,7 +1253,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_graffito_ffi_checksum_func_fixture_names() and 0xFFFF) != 36366) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_graffito_ffi_checksum_method_applistener_changed() and 0xFFFF) != 5756) {
+    if ((lib.uniffi_graffito_ffi_checksum_method_applistener_changed() and 0xFFFF) != 42134) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_graffito_ffi_checksum_method_demolistener_changed() and 0xFFFF) != 49120) {
@@ -1262,6 +1269,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_change() and 0xFFFF) != 4238) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_clear_dispatched() and 0xFFFF) != 8824) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_coins() and 0xFFFF) != 14187) {
@@ -1288,7 +1298,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_dispatch_demo() and 0xFFFF) != 64966) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_dispatched() and 0xFFFF) != 63113) {
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_dispatched() and 0xFFFF) != 8451) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_entropy_source() and 0xFFFF) != 49137) {
@@ -1315,7 +1325,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_info() and 0xFFFF) != 35056) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_load_fixture() and 0xFFFF) != 23132) {
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_load_fixture() and 0xFFFF) != 32520) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_modals() and 0xFFFF) != 59847) {
@@ -1330,7 +1340,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_onboarding() and 0xFFFF) != 39107) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_open_modals() and 0xFFFF) != 58566) {
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_open_modals() and 0xFFFF) != 52571) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_pay_from() and 0xFFFF) != 33194) {
@@ -1772,7 +1782,7 @@ public interface AppListener {
     /**
      * The views named in `sections` changed; re-read them with the getters.
      */
-    fun `changed`(`sections`: List<Section>)
+    fun `changed`(`sections`: List<ViewSection>)
     
     companion object
 }
@@ -1891,14 +1901,14 @@ open class AppListenerImpl: Disposable, AutoCloseable, AppListener
     
     /**
      * The views named in `sections` changed; re-read them with the getters.
-     */override fun `changed`(`sections`: List<Section>)
+     */override fun `changed`(`sections`: List<ViewSection>)
         = 
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_graffito_ffi_fn_method_applistener_changed(
         it,
         
-        FfiConverterSequenceTypeSection.lower(`sections`),_status)
+        FfiConverterSequenceTypeViewSection.lower(`sections`),_status)
 }
     }
     
@@ -1927,7 +1937,7 @@ internal object uniffiCallbackInterfaceAppListener {
             val uniffiObj = FfiConverterTypeAppListener.handleMap.get(uniffiHandle)
             val makeCall = { ->
                 uniffiObj.`changed`(
-                    FfiConverterSequenceTypeSection.lift(`sections`),
+                    FfiConverterSequenceTypeViewSection.lift(`sections`),
                 )
             }
             val writeReturn = { _: Unit -> Unit }
@@ -2428,6 +2438,11 @@ public interface GraffitoAppInterface {
     
     fun `change`(): ChangeView
     
+    /**
+     * Forget every recorded action (drops, and so wipes, their payloads).
+     */
+    fun `clearDispatched`()
+    
     fun `coins`(): CoinsView
     
     fun `compose`(): ComposeView
@@ -2454,8 +2469,10 @@ public interface GraffitoAppInterface {
     fun `dispatchDemo`(`action`: DemoAction)
     
     /**
-     * Every action passed to `dispatch`, in order (test surface; fixture
-     * mode only). Secret payloads stay wipe-on-drop on the Rust side.
+     * The last `DISPATCH_LOG_CAP` (256) actions passed to `dispatch`, oldest
+     * first (test surface). Only apps built with `new_fixture` record; for
+     * `GraffitoApp::new()` this is always empty, so secret payloads are not
+     * retained. Secret payloads stay wipe-on-drop on the Rust side.
      */
     fun `dispatched`(): List<Action>
     
@@ -2476,7 +2493,8 @@ public interface GraffitoAppInterface {
     fun `info`(): InfoView
     
     /**
-     * Switch to another fixture. The log of dispatched actions is kept.
+     * Switch to another fixture. The log of dispatched actions is kept (and a
+     * non-recording app stays non-recording).
      * Listeners hear about exactly the sections whose view differs.
      */
     fun `loadFixture`(`name`: kotlin.String)
@@ -2490,9 +2508,9 @@ public interface GraffitoAppInterface {
     fun `onboarding`(): OnboardingView
     
     /**
-     * Fixture names of the modals currently open (as `ui/app.slint` would draw them).
+     * The modals currently open (as `ui/app.slint` would draw them).
      */
-    fun `openModals`(): List<kotlin.String>
+    fun `openModals`(): List<Modal>
     
     fun `payFrom`(): PayFromView
     
@@ -2700,6 +2718,21 @@ open class GraffitoApp: Disposable, AutoCloseable, GraffitoAppInterface
     }
     
 
+    
+    /**
+     * Forget every recorded action (drops, and so wipes, their payloads).
+     */override fun `clearDispatched`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_clear_dispatched(
+        it,
+        _status)
+}
+    }
+    
+    
+
     override fun `coins`(): CoinsView {
             return FfiConverterTypeCoinsView.lift(
     callWithHandle {
@@ -2815,8 +2848,10 @@ open class GraffitoApp: Disposable, AutoCloseable, GraffitoAppInterface
 
     
     /**
-     * Every action passed to `dispatch`, in order (test surface; fixture
-     * mode only). Secret payloads stay wipe-on-drop on the Rust side.
+     * The last `DISPATCH_LOG_CAP` (256) actions passed to `dispatch`, oldest
+     * first (test surface). Only apps built with `new_fixture` record; for
+     * `GraffitoApp::new()` this is always empty, so secret payloads are not
+     * retained. Secret payloads stay wipe-on-drop on the Rust side.
      */override fun `dispatched`(): List<Action> {
             return FfiConverterSequenceTypeAction.lift(
     callWithHandle {
@@ -2936,7 +2971,8 @@ open class GraffitoApp: Disposable, AutoCloseable, GraffitoAppInterface
 
     
     /**
-     * Switch to another fixture. The log of dispatched actions is kept.
+     * Switch to another fixture. The log of dispatched actions is kept (and a
+     * non-recording app stays non-recording).
      * Listeners hear about exactly the sections whose view differs.
      */
     @Throws(GraffitoException::class)override fun `loadFixture`(`name`: kotlin.String)
@@ -3006,9 +3042,9 @@ open class GraffitoApp: Disposable, AutoCloseable, GraffitoAppInterface
 
     
     /**
-     * Fixture names of the modals currently open (as `ui/app.slint` would draw them).
-     */override fun `openModals`(): List<kotlin.String> {
-            return FfiConverterSequenceString.lift(
+     * The modals currently open (as `ui/app.slint` would draw them).
+     */override fun `openModals`(): List<Modal> {
+            return FfiConverterSequenceTypeModal.lift(
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_open_modals(
@@ -3483,7 +3519,7 @@ public object FfiConverterTypeGraffitoError : FfiConverterRustBuffer<GraffitoExc
  * One variant per view; names the views a change touched.
  */
 
-enum class Section {
+enum class ViewSection {
     
     UI,
     MODALS,
@@ -3526,16 +3562,16 @@ enum class Section {
 /**
  * @suppress
  */
-public object FfiConverterTypeSection: FfiConverterRustBuffer<Section> {
+public object FfiConverterTypeViewSection: FfiConverterRustBuffer<ViewSection> {
     override fun read(buf: ByteBuffer) = try {
-        Section.values()[buf.getInt() - 1]
+        ViewSection.values()[buf.getInt() - 1]
     } catch (e: IndexOutOfBoundsException) {
         throw RuntimeException("invalid enum value, something is very wrong!!", e)
     }
 
-    override fun allocationSize(value: Section) = 4UL
+    override fun allocationSize(value: ViewSection) = 4UL
 
-    override fun write(value: Section, buf: ByteBuffer) {
+    override fun write(value: ViewSection, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }
@@ -3608,24 +3644,24 @@ public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.Str
 /**
  * @suppress
  */
-public object FfiConverterSequenceTypeSection: FfiConverterRustBuffer<List<Section>> {
-    override fun read(buf: ByteBuffer): List<Section> {
+public object FfiConverterSequenceTypeViewSection: FfiConverterRustBuffer<List<ViewSection>> {
+    override fun read(buf: ByteBuffer): List<ViewSection> {
         val len = buf.getInt()
-        return List<Section>(len) {
-            FfiConverterTypeSection.read(buf)
+        return List<ViewSection>(len) {
+            FfiConverterTypeViewSection.read(buf)
         }
     }
 
-    override fun allocationSize(value: List<Section>): ULong {
+    override fun allocationSize(value: List<ViewSection>): ULong {
         val sizeForLength = 4UL
-        val sizeForItems = value.map { FfiConverterTypeSection.allocationSize(it) }.sum()
+        val sizeForItems = value.map { FfiConverterTypeViewSection.allocationSize(it) }.sum()
         return sizeForLength + sizeForItems
     }
 
-    override fun write(value: List<Section>, buf: ByteBuffer) {
+    override fun write(value: List<ViewSection>, buf: ByteBuffer) {
         buf.putInt(value.size)
         value.iterator().forEach {
-            FfiConverterTypeSection.write(it, buf)
+            FfiConverterTypeViewSection.write(it, buf)
         }
     }
 }
@@ -3657,6 +3693,36 @@ public object FfiConverterSequenceTypeAction: FfiConverterRustBuffer<List<Action
         }
     }
 }
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeModal: FfiConverterRustBuffer<List<Modal>> {
+    override fun read(buf: ByteBuffer): List<Modal> {
+        val len = buf.getInt()
+        return List<Modal>(len) {
+            FfiConverterTypeModal.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<Modal>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeModal.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<Modal>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeModal.write(it, buf)
+        }
+    }
+}
+
+
 
 
 

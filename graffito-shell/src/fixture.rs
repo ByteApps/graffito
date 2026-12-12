@@ -10,6 +10,7 @@
 //! Names: one per [`Route`] (the kebab-case screen name, e.g. `quantum-keys`)
 //! and one per modal (`modal-<kebab-name>`). [`fixture_names`] lists them.
 
+use crate::modal::Modal;
 use crate::items::*;
 use crate::qr::{qr_matrix, secret_qr_matrix};
 use crate::route::Route;
@@ -98,57 +99,57 @@ const NAMES: [&str; 44] = [
 /// Which modals `ui/app.slint` would draw for these views, by fixture name.
 /// Mirrors its `if …: …Modal { }` conditions (the private-key reveal is a
 /// state of the export-private modal and reports as its own name).
-pub fn open_modals(v: &Views) -> Vec<&'static str> {
+pub fn open_modals(v: &Views) -> Vec<Modal> {
     let mut out = Vec::new();
     let u = &v.ui;
     if u.scanning {
-        out.push("modal-scanning");
+        out.push(Modal::Scanning);
     }
     if !u.fund_rename_id.is_empty() {
-        out.push("modal-fund-rename");
+        out.push(Modal::FundRename);
     }
     if !u.rename_address.is_empty() {
-        out.push("modal-rename-address");
+        out.push(Modal::RenameAddress);
     }
     if u.nb_rename_index >= 0 {
-        out.push("modal-nb-rename");
+        out.push(Modal::NbRename);
     }
     if !u.confirm_remove_address.is_empty() {
-        out.push("modal-confirm-remove-address");
+        out.push(Modal::ConfirmRemoveAddress);
     }
     if u.show_dice_clear_confirm {
-        out.push("modal-dice-clear-confirm");
+        out.push(Modal::DiceClearConfirm);
     }
     if u.pq_show_backup_confirm {
-        out.push("modal-pq-backup-confirm");
+        out.push(Modal::PqBackupConfirm);
     }
     if u.pq_show_replace_confirm {
-        out.push("modal-pq-replace-confirm");
+        out.push(Modal::PqReplaceConfirm);
     }
     if u.pq_show_export_private_confirm {
         out.push(if v.modals.pq_imported_private_value.is_empty() {
-            "modal-pq-export-private-confirm"
+            Modal::PqExportPrivateConfirm
         } else {
-            "modal-pq-imported-private"
+            Modal::PqImportedPrivate
         });
     }
     if u.show_reset_confirm {
-        out.push("modal-reset-confirm");
+        out.push(Modal::ResetConfirm);
     }
     if u.show_oversize_modal {
-        out.push("modal-oversize");
+        out.push(Modal::Oversize);
     }
     if u.show_bump_dialog {
-        out.push("modal-bump-dialog");
+        out.push(Modal::BumpDialog);
     }
     if u.qr_zoom_open {
-        out.push("modal-qr-zoom");
+        out.push(Modal::QrZoom);
     }
     if u.toast_open {
-        out.push("modal-toast");
+        out.push(Modal::Toast);
     }
     if !v.modals.ready {
-        out.push("modal-splash");
+        out.push(Modal::Splash);
     }
     out
 }

@@ -8476,6 +8476,175 @@ public func FfiConverterTypeImportSignedPsbtAction_lift(_ buf: RustBuffer) throw
 
 
 /**
+ * One variant per modal the UI can draw (plus the revealed state of the
+ * private-key modal and the splash cover). The fixture name of a modal is
+ * `modal-<kebab-case variant>`, see [`Modal::fixture_name`].
+ */
+
+public enum Modal: Equatable, Hashable {
+    
+    case scanning
+    case fundRename
+    case renameAddress
+    case nbRename
+    case confirmRemoveAddress
+    case diceClearConfirm
+    case pqBackupConfirm
+    case pqReplaceConfirm
+    case pqExportPrivateConfirm
+    case pqImportedPrivate
+    case resetConfirm
+    case oversize
+    case bumpDialog
+    case qrZoom
+    case toast
+    case splash
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension Modal: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeModal: FfiConverterRustBuffer {
+    typealias SwiftType = Modal
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Modal {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .scanning
+        
+        case 2: return .fundRename
+        
+        case 3: return .renameAddress
+        
+        case 4: return .nbRename
+        
+        case 5: return .confirmRemoveAddress
+        
+        case 6: return .diceClearConfirm
+        
+        case 7: return .pqBackupConfirm
+        
+        case 8: return .pqReplaceConfirm
+        
+        case 9: return .pqExportPrivateConfirm
+        
+        case 10: return .pqImportedPrivate
+        
+        case 11: return .resetConfirm
+        
+        case 12: return .oversize
+        
+        case 13: return .bumpDialog
+        
+        case 14: return .qrZoom
+        
+        case 15: return .toast
+        
+        case 16: return .splash
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: Modal, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .scanning:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .fundRename:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .renameAddress:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .nbRename:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .confirmRemoveAddress:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .diceClearConfirm:
+            writeInt(&buf, Int32(6))
+        
+        
+        case .pqBackupConfirm:
+            writeInt(&buf, Int32(7))
+        
+        
+        case .pqReplaceConfirm:
+            writeInt(&buf, Int32(8))
+        
+        
+        case .pqExportPrivateConfirm:
+            writeInt(&buf, Int32(9))
+        
+        
+        case .pqImportedPrivate:
+            writeInt(&buf, Int32(10))
+        
+        
+        case .resetConfirm:
+            writeInt(&buf, Int32(11))
+        
+        
+        case .oversize:
+            writeInt(&buf, Int32(12))
+        
+        
+        case .bumpDialog:
+            writeInt(&buf, Int32(13))
+        
+        
+        case .qrZoom:
+            writeInt(&buf, Int32(14))
+        
+        
+        case .toast:
+            writeInt(&buf, Int32(15))
+        
+        
+        case .splash:
+            writeInt(&buf, Int32(16))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeModal_lift(_ buf: RustBuffer) throws -> Modal {
+    return try FfiConverterTypeModal.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeModal_lower(_ value: Modal) -> RustBuffer {
+    return FfiConverterTypeModal.lower(value)
+}
+
+
+
+/**
  * Callbacks of the Slint `Modals` global.
  */
 
@@ -11212,26 +11381,33 @@ public func FfiConverterTypeQrMatrix_lift(_ value: RustBuffer) throws -> QrMatri
 
 
 
-public typealias Secret = SecretText
+
+
+public typealias Secret = RedactedSecret
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeSecret: FfiConverter {
+
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Secret {
-        return try FfiConverterTypeSecretText.read(from: &buf)
+        let builtinValue = try FfiConverterTypeSecretText.read(from: &buf)
+        return RedactedSecret(revealing: builtinValue.value)
     }
 
     public static func write(_ value: Secret, into buf: inout [UInt8]) {
-        return FfiConverterTypeSecretText.write(value, into: &buf)
+        let builtinValue = SecretText(value: value.reveal())
+        return FfiConverterTypeSecretText.write(builtinValue, into: &buf)
     }
 
     public static func lift(_ value: RustBuffer) throws -> Secret {
-        return try FfiConverterTypeSecretText_lift(value)
+        let builtinValue = try FfiConverterTypeSecretText_lift(value)
+        return RedactedSecret(revealing: builtinValue.value)
     }
 
     public static func lower(_ value: Secret) -> RustBuffer {
-        return FfiConverterTypeSecretText_lower(value)
+        let builtinValue = SecretText(value: value.reveal())
+        return FfiConverterTypeSecretText_lower(builtinValue)
     }
 }
 
@@ -11252,26 +11428,33 @@ public func FfiConverterTypeSecret_lift(_ value: RustBuffer) throws -> Secret {
 
 
 
-public typealias SecretList = SecretTextList
+
+
+public typealias SecretList = RedactedSecretList
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeSecretList: FfiConverter {
+
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SecretList {
-        return try FfiConverterTypeSecretTextList.read(from: &buf)
+        let builtinValue = try FfiConverterTypeSecretTextList.read(from: &buf)
+        return RedactedSecretList(revealing: builtinValue.items.map { $0.value })
     }
 
     public static func write(_ value: SecretList, into buf: inout [UInt8]) {
-        return FfiConverterTypeSecretTextList.write(value, into: &buf)
+        let builtinValue = SecretTextList(items: value.reveal().map { SecretText(value: $0) })
+        return FfiConverterTypeSecretTextList.write(builtinValue, into: &buf)
     }
 
     public static func lift(_ value: RustBuffer) throws -> SecretList {
-        return try FfiConverterTypeSecretTextList_lift(value)
+        let builtinValue = try FfiConverterTypeSecretTextList_lift(value)
+        return RedactedSecretList(revealing: builtinValue.items.map { $0.value })
     }
 
     public static func lower(_ value: SecretList) -> RustBuffer {
-        return FfiConverterTypeSecretTextList_lower(value)
+        let builtinValue = SecretTextList(items: value.reveal().map { SecretText(value: $0) })
+        return FfiConverterTypeSecretTextList_lower(builtinValue)
     }
 }
 
@@ -11292,26 +11475,33 @@ public func FfiConverterTypeSecretList_lift(_ value: RustBuffer) throws -> Secre
 
 
 
-public typealias SecretQrMatrix = SecretQrData
+
+
+public typealias SecretQrMatrix = RedactedSecretQr
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
 public struct FfiConverterTypeSecretQrMatrix: FfiConverter {
+
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SecretQrMatrix {
-        return try FfiConverterTypeSecretQrData.read(from: &buf)
+        let builtinValue = try FfiConverterTypeSecretQrData.read(from: &buf)
+        return RedactedSecretQr(width: builtinValue.width, modules: builtinValue.modules)
     }
 
     public static func write(_ value: SecretQrMatrix, into buf: inout [UInt8]) {
-        return FfiConverterTypeSecretQrData.write(value, into: &buf)
+        let builtinValue = SecretQrData(width: value.width, modules: value.reveal())
+        return FfiConverterTypeSecretQrData.write(builtinValue, into: &buf)
     }
 
     public static func lift(_ value: RustBuffer) throws -> SecretQrMatrix {
-        return try FfiConverterTypeSecretQrData_lift(value)
+        let builtinValue = try FfiConverterTypeSecretQrData_lift(value)
+        return RedactedSecretQr(width: builtinValue.width, modules: builtinValue.modules)
     }
 
     public static func lower(_ value: SecretQrMatrix) -> RustBuffer {
-        return FfiConverterTypeSecretQrData_lower(value)
+        let builtinValue = SecretQrData(width: value.width, modules: value.reveal())
+        return FfiConverterTypeSecretQrData_lower(builtinValue)
     }
 }
 

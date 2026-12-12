@@ -274,19 +274,19 @@ pub extern "system" fn Java_com_byteapps_graffito_NativeBridge_nativeInit(
 #[cfg(test)]
 mod shell_tests {
     use super::*;
-    use graffito_shell::{Action, ComposeAction, HomeAction, Route, UiAction};
+    use graffito_shell::{Action, ComposeAction, HomeAction, Modal, Route, UiAction};
     use std::sync::mpsc::{channel, Sender};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    struct Collect(Mutex<Sender<Vec<Section>>>);
+    struct Collect(Mutex<Sender<Vec<ViewSection>>>);
     impl AppListener for Collect {
-        fn changed(&self, sections: Vec<Section>) {
+        fn changed(&self, sections: Vec<ViewSection>) {
             let _ = self.0.lock().unwrap().send(sections);
         }
     }
 
-    fn listen(app: &GraffitoApp) -> std::sync::mpsc::Receiver<Vec<Section>> {
+    fn listen(app: &GraffitoApp) -> std::sync::mpsc::Receiver<Vec<ViewSection>> {
         let (tx, rx) = channel();
         app.subscribe(Arc::new(Collect(Mutex::new(tx))));
         rx
@@ -380,7 +380,7 @@ mod shell_tests {
         let rx = listen(&app);
         let (a, b) = (graffito_shell::fixture("home").unwrap(), graffito_shell::fixture("compose").unwrap());
         let expected = diff_sections(&a, &b);
-        assert!(expected.contains(&Section::Ui) && !expected.is_empty());
+        assert!(expected.contains(&ViewSection::Ui) && !expected.is_empty());
         app.load_fixture("compose".into()).unwrap();
         let got = rx.recv_timeout(Duration::from_secs(5)).expect("no notification");
         assert_eq!(got, expected);
@@ -397,17 +397,17 @@ mod shell_tests {
         let mut v = base.clone();
         v.home.notes_total = 9;
         v.sweep.sweep_rate_text = "7".into();
-        assert_eq!(diff_sections(&base, &v), vec![Section::Home, Section::Sweep]);
+        assert_eq!(diff_sections(&base, &v), vec![ViewSection::Home, ViewSection::Sweep]);
     }
 
     #[test]
     fn nav_back_applies_the_pure_step_and_notifies_only_ui() {
         let app = GraffitoApp::new_fixture("modal-reset-confirm".into()).unwrap();
-        assert_eq!(app.open_modals(), vec!["modal-reset-confirm".to_string()]);
+        assert_eq!(app.open_modals(), vec![Modal::ResetConfirm]);
         let rx = listen(&app);
         app.dispatch(Action::Ui(UiAction::NavBack));
         let got = rx.recv_timeout(Duration::from_secs(5)).expect("no notification");
-        assert_eq!(got, vec![Section::Ui]);
+        assert_eq!(got, vec![ViewSection::Ui]);
         assert!(app.open_modals().is_empty());
         assert_eq!(app.dispatched(), vec![Action::Ui(UiAction::NavBack)]);
     }
@@ -419,7 +419,7 @@ mod shell_tests {
             tx: Mutex<Sender<(std::thread::ThreadId, Route, usize)>>,
         }
         impl AppListener for Reentrant {
-            fn changed(&self, _sections: Vec<Section>) {
+            fn changed(&self, _sections: Vec<ViewSection>) {
                 let app = self.app.lock().unwrap().clone().unwrap();
                 // Each of these takes the state lock (and one adds a listener):
                 // a callback made under the lock would deadlock here.
@@ -455,7 +455,7 @@ mod shell_tests {
             .map(|_| {
                 let app = Arc::clone(&app);
                 std::thread::spawn(move || {
-                    for _ in 0..50 {
+                    for _ in 0..25 {
                         app.dispatch(Action::Ui(UiAction::Refresh));
                     }
                 })
@@ -464,6 +464,34 @@ mod shell_tests {
         for h in hs {
             h.join().unwrap();
         }
-        assert_eq!(app.dispatched().len(), 400);
+        assert_eq!(app.dispatched().len(), 200);
+    }
+
+    #[test]
+    fn a_plain_app_never_records_dispatched_actions() {
+        let app = GraffitoApp::new();
+        app.dispatch(Action::Compose(ComposeAction::PqPassphraseChanged("hunter2hunter2".into())));
+        app.dispatch(Action::Ui(UiAction::NavBack));
+        assert!(app.dispatched().is_empty());
+        // load_fixture does not turn recording on.
+        app.load_fixture("home".into()).unwrap();
+        app.dispatch(Action::Ui(UiAction::Refresh));
+        assert!(app.dispatched().is_empty());
+    }
+
+    #[test]
+    fn the_dispatch_log_keeps_the_newest_256_and_can_be_cleared() {
+        let app = GraffitoApp::new_fixture("home".into()).unwrap();
+        for i in 0..(DISPATCH_LOG_CAP as i32 + 44) {
+            app.dispatch(Action::Ui(UiAction::DiceRoll(i)));
+        }
+        let log = app.dispatched();
+        assert_eq!(log.len(), DISPATCH_LOG_CAP);
+        assert_eq!(log[0], Action::Ui(UiAction::DiceRoll(44)));
+        assert_eq!(log[DISPATCH_LOG_CAP - 1], Action::Ui(UiAction::DiceRoll(DISPATCH_LOG_CAP as i32 + 43)));
+        app.clear_dispatched();
+        assert!(app.dispatched().is_empty());
+        app.dispatch(Action::Ui(UiAction::Refresh));
+        assert_eq!(app.dispatched(), vec![Action::Ui(UiAction::Refresh)]);
     }
 }
