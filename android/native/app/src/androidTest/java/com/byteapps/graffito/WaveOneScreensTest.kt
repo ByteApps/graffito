@@ -80,20 +80,25 @@ class WaveOneScreensTest {
 
     @Test fun onboardingOffersTheDoorsAndDispatchesThem() {
         launch("onboarding", Route.ONBOARDING)
-        assertEquals("one create row until More options is opened", 1, count(Ids.DOOR_CREATE))
+        rule.onNodeWithText("Write notes that live on Bitcoin.").assertIsDisplayed()
+        assertEquals("one create control until the word menu is opened", 1, count(Ids.DOOR_CREATE))
         assertEquals("no saved key in this fixture", 0, count(Ids.RESTORE_SAVED_KEY))
         tap(Ids.DOOR_IMPORT)
-        waitDispatched(listOf(Action.Onboarding(OnboardingAction.DoorImport)))
         tap(Ids.DOOR_CREATE)
         rule.onNodeWithText("More options").performScrollTo().performClick()
+        rule.onNodeWithText("12 or 18 words").performClick()
         assertEquals(3, count(Ids.DOOR_CREATE))
-        rule.onAllNodesWithTag(Ids.DOOR_CREATE).filterToOne(hasText("12-word", substring = true)).performScrollTo().performClick()
-        rule.onAllNodesWithTag(Ids.DOOR_CREATE).filterToOne(hasText("18-word", substring = true)).performScrollTo().performClick()
+        rule.onAllNodesWithTag(Ids.DOOR_CREATE).filterToOne(hasText("12 words")).performClick()
+        rule.onNodeWithText("12 or 18 words").performClick()
+        rule.onAllNodesWithTag(Ids.DOOR_CREATE).filterToOne(hasText("18 words")).performClick()
+        rule.onNodeWithText("Roll dice").performClick()
         waitDispatched(listOf(
             Action.Onboarding(OnboardingAction.DoorImport),
             Action.Onboarding(OnboardingAction.DoorCreate(24)),
             Action.Onboarding(OnboardingAction.DoorCreate(12)),
             Action.Onboarding(OnboardingAction.DoorCreate(18)),
+            Action.Onboarding(OnboardingAction.DoorCreate(24)),
+            Action.EntropySource(EntropySourceAction.PickEntropySource("dice")),
         ))
     }
 

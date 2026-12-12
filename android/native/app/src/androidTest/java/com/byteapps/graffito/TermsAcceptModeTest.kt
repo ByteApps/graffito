@@ -35,7 +35,7 @@ class TermsAcceptModeTest {
             }
         }
         rule.onNodeWithTag(Ids.screen(Route.TERMS)).assertIsDisplayed()
-        rule.onNodeWithText("Before you begin").assertIsDisplayed()
+        rule.onNodeWithText("Before you start").assertIsDisplayed()
         rule.onNodeWithText(app.terms().disclaimerBody).assertIsDisplayed()
         // Accepting is the only way on: no back control.
         assertEquals(0, rule.onAllNodesWithTag(Ids.NAV_BACK).fetchSemanticsNodes().size)

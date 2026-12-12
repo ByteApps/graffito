@@ -228,6 +228,11 @@ fun GraffitoContent(
                     onRestore = { dispatch(Action.Onboarding(OnboardingAction.RestoreSavedKey)) },
                     onImport = { dispatch(Action.Onboarding(OnboardingAction.DoorImport)) },
                     onCreate = { dispatch(Action.Onboarding(OnboardingAction.DoorCreate(it))) },
+                    // Dice: choose the 24-word seed, then the dice source, in order (no contract change).
+                    onDice = {
+                        dispatch(Action.Onboarding(OnboardingAction.DoorCreate(24)))
+                        dispatch(Action.EntropySource(EntropySourceAction.PickEntropySource("dice")))
+                    },
                 )
                 Route.ENTROPY_SOURCE -> EntropySourceScreen(
                     views.entropySource, ui.newWordCount,

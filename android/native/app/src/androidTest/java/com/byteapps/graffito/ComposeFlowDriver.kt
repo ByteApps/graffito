@@ -83,9 +83,12 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
         return when (id) {
             "onboarding.door-create" -> {
                 val words = args["words"]?.toInt() ?: 24
-                if (words == 24) byText("Create a new key") else {
-                    if (rule.onAllNodesWithTag(id).fetchSemanticsNodes().size < 3) rule.onNodeWithText("More options").performScrollTo().performClick()
-                    byText("$words-word")
+                if (words == 24) rule.onNodeWithTag(id) else {
+                    if (rule.onAllNodesWithTag(id).fetchSemanticsNodes().size < 3) {
+                        rule.onNodeWithText("More options").performScrollTo().performClick()
+                        rule.onNodeWithText("12 or 18 words").performClick()
+                    }
+                    rule.onAllNodesWithTag(id).filterToOne(hasText("$words words"))
                 }
             }
             "entropy-source.pick-entropy-source" -> byText(if (args["source"] == "dice") "Dice rolls" else "This device")

@@ -151,7 +151,7 @@ class AppViewModel(application: Application, private val options: StartOptions) 
     @Synchronized
     private fun pull(s: Set<ViewSection>) {
         val app = _app ?: return
-        if (ViewSection.FAILED in s || !app.isAlive()) {
+        if (ViewSection.FAILED in s || (isReal && !app.isAlive())) {
             _failure.value = "Graffito stopped unexpectedly."
         }
         if (ViewSection.UI in s) _ui.value = app.ui()

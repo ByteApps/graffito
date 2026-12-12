@@ -2,6 +2,20 @@ package com.byteapps.graffito.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Create
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,12 +51,13 @@ import uniffi.graffito_shell.OnboardingView
 import uniffi.graffito_shell.Route
 
 /**
- * The welcome page: a full screen with no top bar (it is the root; back leaves
- * the app). Per the UX review, "Create a new key" (24 words) and "Import a
- * key" are the two choices, a key saved on the device is offered above them,
- * and the shorter phrases sit under "More options". Dice rolls are chosen on
- * the next screen, as in the Slint app.
+ * The welcome page (the approved mockup): the app mark, name and tagline at
+ * the top; at the bottom a saved-key row when the shell found one, the
+ * primary "Create my key" (24 words), "I already have a key", and "More
+ * options" with the 12/18-word phrases and the dice. It is the root: back
+ * leaves the app.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OnboardingScreen(
     view: OnboardingView,
@@ -50,55 +65,62 @@ fun OnboardingScreen(
     onRestore: () -> Unit,
     onImport: () -> Unit,
     onCreate: (words: Int) -> Unit,
+    onDice: () -> Unit,
 ) {
     var more by remember { mutableStateOf(false) }
+    var wordsMenu by remember { mutableStateOf(false) }
     Surface(Modifier.fillMaxSize().testTag(Ids.screen(Route.ONBOARDING))) {
-        Column(
-            Modifier.safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Box(
-                Modifier.size(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary).clearAndSetSemantics { },
-                contentAlignment = Alignment.Center,
+        Column(Modifier.safeDrawingPadding().imePadding().padding(horizontal = 24.dp, vertical = 24.dp)) {
+            Column(
+                Modifier.weight(1f).verticalScroll(rememberScrollState()).fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("₿", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onPrimary)
-            }
-            Text("Graffito", style = MaterialTheme.typography.headlineLarge, textAlign = TextAlign.Center)
-            Text(
-                "Personal notes on the bitcoin blockchain — permanent, and yours.",
-                style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (view.savedKeyPresent) {
-                ChoiceCard(
-                    "Restore saved key",
-                    "A key saved on this device was found. Unlock it to pick up your notebooks where you left off — or ignore this and set up a different key below.",
-                    onRestore, Ids.RESTORE_SAVED_KEY, highlight = true,
+                Spacer(Modifier.height(48.dp))
+                Box(
+                    Modifier.size(96.dp).clip(RoundedCornerShape(32.dp)).background(MaterialTheme.colorScheme.primaryContainer)
+                        .clearAndSetSemantics { },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Create, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(48.dp))
+                }
+                Text("Graffito", style = MaterialTheme.typography.displaySmall, textAlign = TextAlign.Center)
+                Text(
+                    "Write notes that live on Bitcoin.", style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
                 )
             }
-            ChoiceCard(
-                "Create a new key",
-                "Recommended — a fresh identity with the strongest 24-word phrase (256-bit), backed up on paper. For everyone without a hardware wallet.",
-                { onCreate(24) }, Ids.DOOR_CREATE, highlight = !view.savedKeyPresent,
-            )
-            ChoiceCard(
-                "I already have a key",
-                "Any mnemonic, xprv, WIF, or 32-byte hex key — e.g. a BIP-85 child from your hardware wallet. An account xpub imports as watch-only. Type, scan, or open a file.",
-                onImport, Ids.DOOR_IMPORT,
-            )
-            TextButton(onClick = { more = !more }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(if (more) "Fewer options" else "More options")
+            Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                StatusLine(status)
+                if (view.savedKeyPresent) {
+                    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+                        Row(Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("A saved key was found on this phone", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            TextButton(onClick = onRestore, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.RESTORE_SAVED_KEY)) { Text("Use it") }
+                        }
+                    }
+                }
+                Button(onClick = { onCreate(24) }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(Ids.DOOR_CREATE)) { Text("Create my key") }
+                OutlinedButton(onClick = onImport, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(Ids.DOOR_IMPORT)) { Text("I already have a key") }
+                TextButton(onClick = { more = !more }, modifier = Modifier.heightIn(min = 48.dp)) { Text("More options") }
+                if (more) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box {
+                            FilledTonalButton(onClick = { wordsMenu = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("12 or 18 words") }
+                            DropdownMenu(expanded = wordsMenu, onDismissRequest = { wordsMenu = false }) {
+                                for (n in listOf(12, 18)) {
+                                    DropdownMenuItem(
+                                        text = { Text("$n words") },
+                                        onClick = { wordsMenu = false; onCreate(n) },
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.DOOR_CREATE),
+                                    )
+                                }
+                            }
+                        }
+                        FilledTonalButton(onClick = onDice, modifier = Modifier.heightIn(min = 48.dp)) { Text("Roll dice") }
+                    }
+                }
             }
-            if (more) {
-                ChoiceCard(
-                    "Create a new 12-word seed",
-                    "Shorter phrase (128-bit) — less to write down.",
-                    { onCreate(12) }, Ids.DOOR_CREATE,
-                )
-                ChoiceCard("Create a new 18-word seed", "In between (192-bit).", { onCreate(18) }, Ids.DOOR_CREATE)
-            }
-            StatusLine(status)
         }
     }
 }
