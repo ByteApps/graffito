@@ -40,6 +40,12 @@ impl Poster {
     pub(crate) fn weak(&self) -> &slint::Weak<AppWindow> {
         &self.0
     }
+
+    /// True when the handle reaches a live window.
+    #[cfg(test)]
+    pub(crate) fn is_attached(&self) -> bool {
+        self.0.upgrade().is_some()
+    }
 }
 
 /// The one shared FIFO queue every async worker posts a finished result

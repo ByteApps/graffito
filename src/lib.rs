@@ -2396,6 +2396,9 @@ pub fn run() {
     #[cfg(all(target_os = "macos", debug_assertions))]
     inject::maybe_install_platform();
     let window = AppWindow::new().expect("window");
+    // Workers wake the UI thread through this handle; `State` is built with a
+    // detached one because it exists before the window does.
+    st.borrow_mut().poster = pending::Poster::new(window.as_weak());
     // `view`/`pushed` start equal to the live Slint state.
     st.borrow_mut().resync_from_window(&window);
     // Start the injection listener now that there is a window to drive.
