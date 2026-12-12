@@ -1,0 +1,173 @@
+{
+  "id": "F06",
+  "title": "Private self-note with a passphrase; relaunch; unlock",
+  "preconditions": {
+    "fresh_identity": true,
+    "node": true,
+    "network": "regtest"
+  },
+  "steps": [
+    {
+      "kind": "hook",
+      "name": "accept_terms_config",
+      "args": {}
+    },
+    {
+      "kind": "hook",
+      "name": "login_test_identity",
+      "args": {
+        "format": "mnemonic"
+      }
+    },
+    {
+      "kind": "expect_route",
+      "route": "notebooks"
+    },
+    {
+      "kind": "hook",
+      "name": "node_config",
+      "args": {}
+    },
+    {
+      "kind": "tap",
+      "id": "notebooks.open-notebook",
+      "args": {
+        "index": "0"
+      }
+    },
+    {
+      "kind": "expect_route",
+      "route": "home"
+    },
+    {
+      "kind": "hook",
+      "name": "fund_from_test_wallet",
+      "args": {
+        "sats": "100000"
+      }
+    },
+    {
+      "kind": "hook",
+      "name": "mine_blocks",
+      "args": {
+        "n": "1"
+      }
+    },
+    {
+      "kind": "tap",
+      "id": "ui.refresh"
+    },
+    {
+      "kind": "expect_cb",
+      "timeout_ms": 30000,
+      "line_pattern": "refresh notes=*"
+    },
+    {
+      "kind": "expect_text",
+      "id": "home.balance",
+      "contains": "100,000 sats"
+    },
+    {
+      "kind": "tap",
+      "id": "home.compose-open"
+    },
+    {
+      "kind": "expect_route",
+      "route": "compose"
+    },
+    {
+      "kind": "tap",
+      "id": "compose.set-compose-visibility",
+      "args": {
+        "visibility": "private"
+      }
+    },
+    {
+      "kind": "tap",
+      "id": "compose.set-passphrase-enabled",
+      "args": {
+        "enabled": "true"
+      }
+    },
+    {
+      "kind": "type",
+      "id": "compose.passphrase-field",
+      "text": "regtest passphrase"
+    },
+    {
+      "kind": "type",
+      "id": "compose.text-field",
+      "text": "private regtest note"
+    },
+    {
+      "kind": "tap",
+      "id": "compose.compose-send"
+    },
+    {
+      "kind": "expect_cb",
+      "timeout_ms": 60000,
+      "line_pattern": "compose id=* txid=* fee=* vsize=* to=* private=true*broadcast=ok"
+    },
+    {
+      "kind": "hook",
+      "name": "mine_blocks",
+      "args": {
+        "n": "1"
+      }
+    },
+    {
+      "kind": "hook",
+      "name": "relaunch",
+      "args": {}
+    },
+    {
+      "kind": "hook",
+      "name": "stub_auth",
+      "args": {
+        "result": "ok"
+      }
+    },
+    {
+      "kind": "tap",
+      "id": "onboarding.restore-saved-key",
+      "todo": "whether a relaunch lands on the restore door or auto-unlocks depends on config.auto_unlock; cb: boot auto-unlock=N tells which"
+    },
+    {
+      "kind": "tap",
+      "id": "home.open-note",
+      "args": {
+        "index": "0"
+      }
+    },
+    {
+      "kind": "expect_cb",
+      "line_pattern": "open-note id=* status=* decrypted=*"
+    },
+    {
+      "kind": "expect_route",
+      "route": "note"
+    },
+    {
+      "kind": "type",
+      "id": "note.passphrase-field",
+      "text": "regtest passphrase"
+    },
+    {
+      "kind": "tap",
+      "id": "note.unlock-note"
+    },
+    {
+      "kind": "expect_cb",
+      "line_pattern": "unlock-note ok*"
+    },
+    {
+      "kind": "expect_text",
+      "id": "note.detail",
+      "equals": "private regtest note"
+    },
+    {
+      "kind": "screenshot",
+      "name": "f06-private-note-unlocked"
+    }
+  ]
+}

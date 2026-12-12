@@ -1,0 +1,77 @@
+{
+  "id": "F13",
+  "title": "Relaunch keeps state; reset wipes it",
+  "preconditions": {
+    "fresh_identity": true,
+    "node": false,
+    "network": "regtest"
+  },
+  "steps": [
+    {
+      "kind": "hook",
+      "name": "accept_terms_config",
+      "args": {}
+    },
+    {
+      "kind": "hook",
+      "name": "login_test_identity",
+      "args": {
+        "format": "mnemonic"
+      }
+    },
+    {
+      "kind": "expect_route",
+      "route": "notebooks"
+    },
+    {
+      "kind": "hook",
+      "name": "relaunch",
+      "args": {}
+    },
+    {
+      "kind": "expect_cb",
+      "line_pattern": "boot auto-unlock=*",
+      "todo": "printed only on a keychain boot (an APP_KEY boot prints nothing)"
+    },
+    {
+      "kind": "expect_route",
+      "route": "notebooks",
+      "todo": "a keychain boot lands on notebooks only with config.auto_unlock; otherwise the onboarding restore door shows (src/lib.rs boot comment), so this needs stub_auth plus a restore-saved-key tap once the boot mode is fixed"
+    },
+    {
+      "kind": "expect_text",
+      "id": "notebooks.row.0.name",
+      "equals": "Notebook 1"
+    },
+    {
+      "kind": "tap",
+      "id": "notebooks.settings-open"
+    },
+    {
+      "kind": "tap",
+      "id": "settings.open-info",
+      "todo": "the Reset identity control is a Settings row that sets Ui.show-reset-confirm; it has no action id, so its element id is not in the generated list"
+    },
+    {
+      "kind": "expect_modal",
+      "modal": "reset-confirm"
+    },
+    {
+      "kind": "tap",
+      "id": "modals.reset-identity"
+    },
+    {
+      "kind": "expect_route",
+      "route": "onboarding"
+    },
+    {
+      "kind": "hook",
+      "name": "relaunch",
+      "args": {}
+    },
+    {
+      "kind": "expect_route",
+      "route": "onboarding"
+    }
+  ]
+}

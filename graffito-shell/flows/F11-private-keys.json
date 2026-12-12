@@ -1,0 +1,122 @@
+{
+  "id": "F11",
+  "title": "Private keys behind auth (stubbed), one format at a time; quantum key generate and export",
+  "preconditions": {
+    "fresh_identity": true,
+    "node": false,
+    "network": "regtest"
+  },
+  "tables": {
+    "private_formats": [
+      {
+        "format": "hex"
+      },
+      {
+        "format": "wif"
+      },
+      {
+        "format": "xprv"
+      },
+      {
+        "format": "recovery"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "kind": "hook",
+      "name": "accept_terms_config",
+      "args": {}
+    },
+    {
+      "kind": "hook",
+      "name": "login_test_identity",
+      "args": {
+        "format": "mnemonic"
+      }
+    },
+    {
+      "kind": "expect_route",
+      "route": "notebooks"
+    },
+    {
+      "kind": "tap",
+      "id": "notebooks.settings-open"
+    },
+    {
+      "kind": "hook",
+      "name": "stub_auth",
+      "args": {
+        "result": "ok"
+      }
+    },
+    {
+      "kind": "tap",
+      "id": "settings.reveal-private"
+    },
+    {
+      "kind": "expect_route",
+      "route": "private-keys"
+    },
+    {
+      "kind": "repeat",
+      "table": "private_formats",
+      "steps": [
+        {
+          "kind": "tap",
+          "id": "private-keys.private-select",
+          "args": {
+            "format": "${format}"
+          }
+        },
+        {
+          "kind": "expect_cb",
+          "line_pattern": "private-select fmt=${format}"
+        },
+        {
+          "kind": "expect_text",
+          "id": "private-keys.value",
+          "non_empty": true
+        },
+        {
+          "kind": "screenshot",
+          "name": "f11-private-${format}"
+        }
+      ]
+    },
+    {
+      "kind": "tap",
+      "id": "ui.reveal-hide"
+    },
+    {
+      "kind": "expect_cb",
+      "line_pattern": "hide-reveal"
+    },
+    {
+      "kind": "tap",
+      "id": "settings.open-pq-keys"
+    },
+    {
+      "kind": "expect_route",
+      "route": "quantum-keys"
+    },
+    {
+      "kind": "tap",
+      "id": "quantum-keys.pq-generate"
+    },
+    {
+      "kind": "expect_text",
+      "id": "quantum-keys.public-value",
+      "non_empty": true
+    },
+    {
+      "kind": "tap",
+      "id": "modals.pq-save-private",
+      "todo": "the control that opens the export-private confirmation (Ui.pq-show-export-private-confirm) has no action id; only the confirmed save is an action"
+    },
+    {
+      "kind": "expect_modal",
+      "modal": "pq-export-private-confirm"
+    }
+  ]
+}

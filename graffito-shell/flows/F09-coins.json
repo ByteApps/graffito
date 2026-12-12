@@ -1,0 +1,176 @@
+{
+  "id": "F09",
+  "title": "Coins: consolidate; sweep to an address",
+  "preconditions": {
+    "fresh_identity": true,
+    "node": true,
+    "network": "regtest"
+  },
+  "steps": [
+    {
+      "kind": "hook",
+      "name": "accept_terms_config",
+      "args": {}
+    },
+    {
+      "kind": "hook",
+      "name": "login_test_identity",
+      "args": {
+        "format": "mnemonic"
+      }
+    },
+    {
+      "kind": "expect_route",
+      "route": "notebooks"
+    },
+    {
+      "kind": "hook",
+      "name": "node_config",
+      "args": {}
+    },
+    {
+      "kind": "tap",
+      "id": "notebooks.open-notebook",
+      "args": {
+        "index": "0"
+      }
+    },
+    {
+      "kind": "expect_route",
+      "route": "home"
+    },
+    {
+      "kind": "hook",
+      "name": "fund_from_test_wallet",
+      "args": {
+        "sats": "100000"
+      }
+    },
+    {
+      "kind": "hook",
+      "name": "mine_blocks",
+      "args": {
+        "n": "1"
+      }
+    },
+    {
+      "kind": "tap",
+      "id": "ui.refresh"
+    },
+    {
+      "kind": "expect_cb",
+      "timeout_ms": 30000,
+      "line_pattern": "refresh notes=*"
+    },
+    {
+      "kind": "expect_text",
+      "id": "home.balance",
+      "contains": "100,000 sats"
+    },
+    {
+      "kind": "hook",
+      "name": "fund_from_test_wallet",
+      "args": {
+        "sats": "50000"
+      }
+    },
+    {
+      "kind": "hook",
+      "name": "mine_blocks",
+      "args": {
+        "n": "1"
+      }
+    },
+    {
+      "kind": "tap",
+      "id": "ui.refresh"
+    },
+    {
+      "kind": "expect_cb",
+      "timeout_ms": 30000,
+      "line_pattern": "refresh notes=*"
+    },
+    {
+      "kind": "tap",
+      "id": "ui.open-notebooks"
+    },
+    {
+      "kind": "tap",
+      "id": "notebooks.settings-open"
+    },
+    {
+      "kind": "tap",
+      "id": "settings.open-coins"
+    },
+    {
+      "kind": "expect_route",
+      "route": "coins"
+    },
+    {
+      "kind": "wait_for",
+      "id": "coins.row.1",
+      "timeout_ms": 10000
+    },
+    {
+      "kind": "tap",
+      "id": "ui.consolidate-open"
+    },
+    {
+      "kind": "expect_route",
+      "route": "confirm"
+    },
+    {
+      "kind": "expect_cb",
+      "line_pattern": "confirm show kind=*"
+    },
+    {
+      "kind": "tap",
+      "id": "confirm.confirm-broadcast"
+    },
+    {
+      "kind": "expect_cb",
+      "timeout_ms": 60000,
+      "line_pattern": "consolidate txid=* value=* fee=*"
+    },
+    {
+      "kind": "hook",
+      "name": "mine_blocks",
+      "args": {
+        "n": "1"
+      }
+    },
+    {
+      "kind": "tap",
+      "id": "settings.sweep-open"
+    },
+    {
+      "kind": "expect_route",
+      "route": "sweep"
+    },
+    {
+      "kind": "hook",
+      "name": "test_material",
+      "args": {
+        "format": "address",
+        "into": "sweep.address-field"
+      }
+    },
+    {
+      "kind": "tap",
+      "id": "sweep.sweep-send"
+    },
+    {
+      "kind": "expect_route",
+      "route": "confirm"
+    },
+    {
+      "kind": "tap",
+      "id": "confirm.confirm-broadcast"
+    },
+    {
+      "kind": "expect_cb",
+      "timeout_ms": 60000,
+      "line_pattern": "sweep txid=* value=* fee=* notebooks=*"
+    }
+  ]
+}

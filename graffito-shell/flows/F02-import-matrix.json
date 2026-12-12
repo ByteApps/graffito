@@ -1,0 +1,318 @@
+{
+  "id": "F02",
+  "title": "Import matrix: mnemonic, hex, WIF, xprv, dice (mirrors ui_flow_matrix_s1 to s6)",
+  "preconditions": {
+    "fresh_identity": true,
+    "node": false,
+    "network": "regtest",
+    "note": "test_material mnemonic = \"abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about\"; hex = \"1111111111111111111111111111111111111111111111111111111111111111\"; wif and xprv are generated at run time"
+  },
+  "tables": {
+    "dice_rolls": [
+      {
+        "face": "1"
+      },
+      {
+        "face": "2"
+      },
+      {
+        "face": "3"
+      },
+      {
+        "face": "4"
+      },
+      {
+        "face": "5"
+      },
+      {
+        "face": "6"
+      },
+      {
+        "face": "1"
+      },
+      {
+        "face": "2"
+      },
+      {
+        "face": "3"
+      },
+      {
+        "face": "4"
+      },
+      {
+        "face": "5"
+      },
+      {
+        "face": "6"
+      },
+      {
+        "face": "1"
+      },
+      {
+        "face": "2"
+      },
+      {
+        "face": "3"
+      },
+      {
+        "face": "4"
+      },
+      {
+        "face": "5"
+      },
+      {
+        "face": "6"
+      },
+      {
+        "face": "1"
+      },
+      {
+        "face": "2"
+      },
+      {
+        "face": "3"
+      },
+      {
+        "face": "4"
+      },
+      {
+        "face": "5"
+      },
+      {
+        "face": "6"
+      },
+      {
+        "face": "1"
+      },
+      {
+        "face": "2"
+      },
+      {
+        "face": "3"
+      },
+      {
+        "face": "4"
+      },
+      {
+        "face": "5"
+      },
+      {
+        "face": "6"
+      },
+      {
+        "face": "1"
+      },
+      {
+        "face": "2"
+      },
+      {
+        "face": "3"
+      },
+      {
+        "face": "4"
+      },
+      {
+        "face": "5"
+      },
+      {
+        "face": "6"
+      },
+      {
+        "face": "1"
+      },
+      {
+        "face": "2"
+      },
+      {
+        "face": "3"
+      },
+      {
+        "face": "4"
+      },
+      {
+        "face": "5"
+      },
+      {
+        "face": "6"
+      },
+      {
+        "face": "1"
+      },
+      {
+        "face": "2"
+      },
+      {
+        "face": "3"
+      },
+      {
+        "face": "4"
+      },
+      {
+        "face": "5"
+      },
+      {
+        "face": "6"
+      },
+      {
+        "face": "1"
+      },
+      {
+        "face": "2"
+      }
+    ],
+    "import_formats": [
+      {
+        "format": "mnemonic",
+        "route": "notebooks"
+      },
+      {
+        "format": "hex",
+        "route": "home"
+      },
+      {
+        "format": "wif",
+        "route": "home"
+      },
+      {
+        "format": "xprv",
+        "route": "account-picker"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "kind": "hook",
+      "name": "accept_terms_config",
+      "args": {}
+    },
+    {
+      "kind": "repeat",
+      "table": "import_formats",
+      "steps": [
+        {
+          "kind": "expect_route",
+          "route": "onboarding"
+        },
+        {
+          "kind": "tap",
+          "id": "onboarding.door-import"
+        },
+        {
+          "kind": "expect_cb",
+          "line_pattern": "door=import"
+        },
+        {
+          "kind": "expect_route",
+          "route": "import-key"
+        },
+        {
+          "kind": "hook",
+          "name": "test_material",
+          "args": {
+            "format": "${format}",
+            "into": "import-key.field"
+          }
+        },
+        {
+          "kind": "tap",
+          "id": "import-key.import-confirm"
+        },
+        {
+          "kind": "expect_cb",
+          "line_pattern": "identity kind=* account=* index=* network=regtest address=*"
+        },
+        {
+          "kind": "expect_route",
+          "route": "${route}"
+        },
+        {
+          "kind": "screenshot",
+          "name": "f02-import-${format}"
+        },
+        {
+          "kind": "hook",
+          "name": "wipe_identity",
+          "args": {}
+        }
+      ]
+    },
+    {
+      "kind": "expect_route",
+      "route": "onboarding"
+    },
+    {
+      "kind": "tap",
+      "id": "onboarding.door-create",
+      "args": {
+        "words": "12"
+      }
+    },
+    {
+      "kind": "expect_route",
+      "route": "entropy-source"
+    },
+    {
+      "kind": "tap",
+      "id": "entropy-source.pick-entropy-source",
+      "args": {
+        "source": "dice"
+      }
+    },
+    {
+      "kind": "expect_route",
+      "route": "dice"
+    },
+    {
+      "kind": "repeat",
+      "table": "dice_rolls",
+      "steps": [
+        {
+          "kind": "tap",
+          "id": "dice.face.${face}"
+        }
+      ]
+    },
+    {
+      "kind": "tap",
+      "id": "dice.dice-continue"
+    },
+    {
+      "kind": "expect_cb",
+      "line_pattern": "dice-continue rolls=50 words=* entropy=*"
+    },
+    {
+      "kind": "expect_route",
+      "route": "backup-words"
+    },
+    {
+      "kind": "tap",
+      "id": "backup-words.backup-continue"
+    },
+    {
+      "kind": "expect_route",
+      "route": "quiz"
+    },
+    {
+      "kind": "hook",
+      "name": "answer_quiz",
+      "args": {
+        "into": "quiz.answer-field",
+        "prompt": "quiz.prompt",
+        "words": "backup-words.words"
+      }
+    },
+    {
+      "kind": "tap",
+      "id": "quiz.quiz-submit"
+    },
+    {
+      "kind": "expect_route",
+      "route": "notebooks"
+    },
+    {
+      "kind": "expect_text",
+      "id": "notebooks.row.0.name",
+      "equals": "Notebook 1"
+    }
+  ]
+}

@@ -41,6 +41,18 @@ tasks.configureEach {
     if (name.startsWith("merge") && name.endsWith("AndroidTestAssets")) dependsOn(copyAppSourcesForContract)
 }
 
+// The FlowSpecTest reads the flow specs and the checked-in identifier list
+// from graffito-shell as test assets.
+val copyFlowSpecsForContract by tasks.registering(Copy::class) {
+    from("../../../graffito-shell/flows") { into("flow-specs/flows") }
+    from("../../../graffito-shell/tests/snapshots/ids.txt") { into("flow-specs") }
+    into(layout.buildDirectory.dir("generated/flowSpecsForContract"))
+}
+android.sourceSets.getByName("androidTest").assets.srcDir(layout.buildDirectory.dir("generated/flowSpecsForContract").get().asFile)
+tasks.configureEach {
+    if (name.startsWith("merge") && name.endsWith("AndroidTestAssets")) dependsOn(copyFlowSpecsForContract)
+}
+
 dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

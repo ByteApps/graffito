@@ -1,0 +1,93 @@
+{
+  "id": "F12",
+  "title": "Notebooks: new, rename, switch account",
+  "preconditions": {
+    "fresh_identity": true,
+    "node": false,
+    "network": "regtest"
+  },
+  "steps": [
+    {
+      "kind": "hook",
+      "name": "accept_terms_config",
+      "args": {}
+    },
+    {
+      "kind": "hook",
+      "name": "login_test_identity",
+      "args": {
+        "format": "mnemonic"
+      }
+    },
+    {
+      "kind": "expect_route",
+      "route": "notebooks"
+    },
+    {
+      "kind": "tap",
+      "id": "notebooks.create-notebook"
+    },
+    {
+      "kind": "wait_for",
+      "id": "notebooks.row.1",
+      "timeout_ms": 10000
+    },
+    {
+      "kind": "tap",
+      "id": "notebooks.nb-rename-start",
+      "args": {
+        "index": "0"
+      }
+    },
+    {
+      "kind": "expect_modal",
+      "modal": "nb-rename"
+    },
+    {
+      "kind": "type",
+      "id": "modal.nb-rename.field",
+      "text": "Renamed"
+    },
+    {
+      "kind": "tap",
+      "id": "modals.nb-rename-save"
+    },
+    {
+      "kind": "expect_text",
+      "id": "notebooks.row.0.name",
+      "equals": "Renamed"
+    },
+    {
+      "kind": "tap",
+      "id": "notebooks.settings-open"
+    },
+    {
+      "kind": "tap",
+      "id": "settings.open-account-picker"
+    },
+    {
+      "kind": "expect_route",
+      "route": "account-picker"
+    },
+    {
+      "kind": "tap",
+      "id": "account-picker.pick-account",
+      "args": {
+        "index": "1"
+      }
+    },
+    {
+      "kind": "expect_route",
+      "route": "notebooks"
+    },
+    {
+      "kind": "expect_text",
+      "id": "notebooks.row.0.name",
+      "equals": "Notebook 1"
+    },
+    {
+      "kind": "screenshot",
+      "name": "f12-second-account"
+    }
+  ]
+}

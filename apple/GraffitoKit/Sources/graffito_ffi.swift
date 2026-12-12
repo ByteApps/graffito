@@ -2314,6 +2314,18 @@ fileprivate struct FfiConverterSequenceTypeModal: FfiConverterRustBuffer {
     }
 }
 /**
+ * The accessibility identifiers every front end sets and every flow spec
+ * names (sorted; `<n>` / `<key>` mark row patterns). Generated from the
+ * shell, see `graffito_shell::ids`.
+ */
+public func accessibilityIds() -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_func_accessibility_ids(uniffiCallStatus
+    )
+})
+}
+/**
  * Crate version plus the bridge name.
  */
 public func bridgeVersion() -> String  {
@@ -2398,6 +2410,9 @@ private let initializationResult: InitializationResult = {
     let scaffolding_contract_version = ffi_graffito_ffi_uniffi_contract_version()
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_func_accessibility_ids() != 3038) {
+        return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_func_bridge_version() != 57668) {
         return InitializationResult.apiChecksumMismatch
