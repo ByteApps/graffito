@@ -16,13 +16,23 @@ final class Wave1UITests: XCTestCase {
     // MARK: helpers
 
     @discardableResult
-    private func launch(_ fixture: String, size: String? = nil) -> XCUIApplication {
+    private func launch(_ fixture: String, size: String? = nil, env: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["GRAFFITO_FIXTURE"] = fixture
         app.launchEnvironment["GRAFFITO_KEYCHAIN_MEMORY"] = "1"
+        for (k, v) in env { app.launchEnvironment[k] = v }
         if let size { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
         app.launch()
+        skipIfRefused(app)
         return app
+    }
+
+    /// A bridge without test hooks makes the app refuse every test switch (it
+    /// would otherwise run on the real keychain and data directory). That is a
+    /// skip here, never a run.
+    private func skipIfRefused(_ app: XCUIApplication) {
+        let refused = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Test launch refused'")).firstMatch
+        if refused.waitForExistence(timeout: 3) { app.terminate(); XCTFail("hooks-off bridge: refusing a test launch") }
     }
 
     private func root(_ app: XCUIApplication, _ slug: String) -> XCUIElement {
@@ -80,6 +90,14 @@ final class Wave1UITests: XCTestCase {
         expect(app, "doorCreate(18)")
         app.buttons["Roll dice for your key"].tap()
         expect(app, "pickEntropySource(\"dice\")")
+    }
+
+    func testSavedKeyRowOffersRestore() {
+        let app = launch("onboarding", env: ["GRAFFITO_PREVIEW_SAVED_KEY": "1"])
+        _ = root(app, "onboarding")
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'A saved key was found on this'")).firstMatch.waitForExistence(timeout: 5))
+        tapID(app, "onboarding.restore-saved-key")
+        expect(app, "restoreSavedKey")
     }
 
     // MARK: entropy-source
@@ -254,6 +272,14 @@ final class Wave1UITests: XCTestCase {
                 app.terminate()
             }
         }
+        // The welcome screen with the saved-key row (test hook: no fixture has a saved key).
+        for (label, dark, size) in [("light", false, nil), ("dark", true, nil), ("ax", false, Self.largest)] as [(String, Bool, String?)] {
+            XCUIDevice.shared.appearance = dark ? .dark : .light
+            let app = launch("onboarding", size: size, env: ["GRAFFITO_PREVIEW_SAVED_KEY": "1"])
+            _ = root(app, "onboarding")
+            attach(app, "onboarding-saved-key-\(label)")
+            app.terminate()
+        }
     }
 
     // MARK: real mode (real shell, in-memory keychain, temp directory, regtest)
@@ -265,6 +291,7 @@ final class Wave1UITests: XCTestCase {
         app.launchEnvironment["APP_DATA_DIR"] = dir
         app.launchEnvironment["APP_NETWORK"] = "regtest"
         app.launch()
+        skipIfRefused(app)
         return app
     }
 
@@ -361,5 +388,25 @@ final class Wave1UITests: XCTestCase {
         field.typeText(nums.map { words[$0]! }.joined(separator: " "))
         tapID(app, "quiz.quiz-submit")
         _ = root(app, "notebooks")
+    }
+
+    // MARK: export temp copy
+
+    /// Opens the system save dialog through the hooks-only probe and closes it
+    /// the way GRAFFITO_EXPORT_ACTION says ("cancel" or "save"); the host
+    /// inspects the container's tmp around it (see the w1 report).
+    func testExportProbeDialog() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["GRAFFITO_FIXTURE"] = "onboarding"
+        app.launchEnvironment["GRAFFITO_KEYCHAIN_MEMORY"] = "1"
+        app.launchEnvironment["GRAFFITO_PREVIEW_EXPORT"] = "1"
+        app.launch()
+        skipIfRefused(app)
+        let cancel = app.buttons["Cancel"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 30), "the save dialog never appeared")
+        sleep(10)
+        attach(app, "export-dialog")
+        cancel.tap()
+        sleep(25)
     }
 }

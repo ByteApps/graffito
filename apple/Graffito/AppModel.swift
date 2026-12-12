@@ -23,6 +23,11 @@ enum LaunchMode: Equatable {
     /// nothing real. (The unit tests are hosted in the app; a launch there must
     /// never reach the production data directory or keychain.)
     case inert
+    /// Test switches were given (a fixture, the in-memory keychain, a data
+    /// directory, a network) to a bridge WITHOUT test hooks, which would ignore
+    /// them and run the real app on the real keychain and data directory.
+    /// Nothing runs; the app shows why.
+    case refused
 }
 
 /// Launch switches that only a test-hooks bridge honours. A normal launch (the
@@ -54,6 +59,10 @@ enum LaunchConfig {
             return .fixture(name)
         }
         let hosted = environment["XCTestConfigurationFilePath"] != nil
+        if !hooksEnabled {
+            let switches = ["GRAFFITO_FIXTURE", "GRAFFITO_KEYCHAIN_MEMORY", "APP_DATA_DIR", "APP_NETWORK"]
+            if switches.contains(where: { environment[$0] != nil }) || arguments.contains("-GRAFFITO_FIXTURE") { return .refused }
+        }
         if hooksEnabled {
             if environment["GRAFFITO_KEYCHAIN_MEMORY"] == "1", let dir = environment["APP_DATA_DIR"], !dir.isEmpty {
                 let net = environment["APP_NETWORK"].flatMap { $0.isEmpty ? nil : $0 }
@@ -73,6 +82,33 @@ struct NotInFixtureMode: Error {}
 /// section the model re-reads the shell's value.
 enum TextInput: CaseIterable {
     case importText, quizAnswer, entropySalt, nbCreateName
+}
+
+/// Contract 5's conflict rule for one text field, as a value type. The UI sends
+/// each edit and keeps the values the shell has not yet confirmed; when the
+/// shell reports its value (`changed`), a value in that list is an ECHO of an
+/// edit (older echoes are dropped, nothing on screen changes, the cursor stays),
+/// and anything else is a genuine rewrite by the shell, which wins.
+struct FieldSync {
+    private(set) var pending: [String] = []
+    static let limit = 64
+
+    mutating func sent(_ value: String) {
+        pending.append(value)
+        if pending.count > Self.limit { pending.removeFirst(pending.count - Self.limit) }
+    }
+
+    enum Outcome: Equatable { case echo, rewrite }
+
+    /// What the shell holds now. `.echo` leaves the field alone.
+    mutating func shell(_ value: String) -> Outcome {
+        if let i = pending.firstIndex(of: value) {
+            pending.removeFirst(i + 1)   // this and everything older is confirmed
+            return .echo
+        }
+        pending.removeAll()   // a rewrite supersedes whatever was in flight
+        return .rewrite
+    }
 }
 
 /// Bridges the Rust-owned app to SwiftUI. Owns one `GraffitoApp`. Rust calls
@@ -109,9 +145,9 @@ final class AppModel {
     let fixtureName: String?
     let version = bridgeVersion()
 
-    @ObservationIgnored private let app: GraffitoApp
+    @ObservationIgnored private var app: GraffitoApp
     @ObservationIgnored private var listener: AppListener?
-    @ObservationIgnored private var lastSent: [TextInput: String] = [:]
+    @ObservationIgnored private var sync: [TextInput: FieldSync] = [:]
     @ObservationIgnored private var lastSecure = false
     @ObservationIgnored private var stopped = false
     /// The platform host a real app was built with (kept alive with the app).
@@ -144,8 +180,28 @@ final class AppModel {
         // Real mode replays every non-default section to a late subscriber.
         app.subscribe(listener: bridge)
         if isReal { watchTermination() }
+        syncSecureScreen()
     }
-    @ObservationIgnored let isReal: Bool
+    @ObservationIgnored private(set) var isReal: Bool
+    /// Where a real start that failed can be tried again (nil otherwise).
+    @ObservationIgnored private var startConfig: AppConfig?
+    @ObservationIgnored private var starting = false
+    /// True while the failure is one a Retry can fix (the previous session of
+    /// this process was still shutting down, or the library refused to start).
+    private(set) var canRetry = false
+
+    /// Test-only: show the saved-key row of the welcome screen without a saved
+    /// key (no fixture has one). Honoured with test hooks only.
+    static var previewSavedKey: Bool {
+        testHooksEnabled() && ProcessInfo.processInfo.environment["GRAFFITO_PREVIEW_SAVED_KEY"] == "1"
+    }
+
+    /// Test-only: open the system save dialog at launch with a fixed probe
+    /// payload, so a test can look at the app's temporary directories while
+    /// the dialog is up and after it closes. Honoured with test hooks only.
+    static var previewExport: Bool {
+        testHooksEnabled() && ProcessInfo.processInfo.environment["GRAFFITO_PREVIEW_EXPORT"] == "1"
+    }
 
     private static func launch() -> AppModel {
         let env = ProcessInfo.processInfo.environment
@@ -160,18 +216,88 @@ final class AppModel {
             }
         case .inert:
             return AppModel(app: GraffitoApp())
+        case .refused:
+            let m = AppModel(app: GraffitoApp())
+            m.failure = "Test launch refused: this build has test hooks off, so the fixture, in-memory keychain and data-directory switches would be ignored and the real app would run."
+            return m
         case .real(let dataDir, let network):
-            let host = ApplePlatformHost(files: files)
-            do {
-                let app = try GraffitoApp.newReal(config: AppConfig(dataDir: dataDir, network: network), host: host)
-                return AppModel(app: app, isReal: true, host: host)
-            } catch {
-                // Not a crash: the app shows its error state (a dead model).
-                let m = AppModel(app: GraffitoApp())
-                m.failure = "Graffito could not start: \(error)"
-                return m
-            }
+            return real(config: AppConfig(dataDir: dataDir, network: network))
         }
+    }
+
+    /// A model that starts the real shell on `config` (see `startReal`).
+    static func real(config: AppConfig) -> AppModel {
+        let m = AppModel(app: GraffitoApp())
+        m.startConfig = config
+        m.startReal()
+        return m
+    }
+
+    /// Starts (or restarts) the real shell. `AlreadyRunning` means the app of a
+    /// previous session in this process is still shutting down (Contract 5): it
+    /// is retried for a bounded time (50 x 100 ms) before the error state, with a
+    /// Retry button, is shown. Two start attempts never run at once.
+    func startReal() {
+        guard let config = startConfig, !starting, !isReal, !stopped else { return }
+        starting = true
+        canRetry = false
+        failure = nil
+        // The first attempt is synchronous so a normal launch never shows an
+        // intermediate state.
+        guard let first = attemptStart(config) else { starting = false; return }
+        guard case GraffitoError.AlreadyRunning = first else { return giveUp(first) }
+        failure = "Graffito is starting\u{2026}"
+        Task { @MainActor in
+            var last = first
+            for _ in 0..<50 {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard let e = attemptStart(config) else { starting = false; return }
+                last = e
+                guard case GraffitoError.AlreadyRunning = e else { break }
+            }
+            giveUp(last)
+        }
+    }
+
+    /// nil = started.
+    private func attemptStart(_ config: AppConfig) -> Error? {
+        let host = ApplePlatformHost(files: Self.files)
+        do {
+            attach(try GraffitoApp.newReal(config: config, host: host), host: host)
+            return nil
+        } catch {
+            return error
+        }
+    }
+
+    private func giveUp(_ error: Error) {
+        starting = false
+        failure = "Graffito could not start: \(error)"
+        canRetry = true
+    }
+
+    /// Replaces the placeholder app with a running real one.
+    private func attach(_ real: GraffitoApp, host: PlatformHost) {
+        app = real
+        self.host = host
+        isReal = true
+        failure = nil
+        canRetry = false
+        pullEverything()
+        let bridge = ModelListener { [weak self] sections in
+            Task { @MainActor in self?.refresh(sections) }
+        }
+        listener = bridge
+        real.subscribe(listener: bridge)
+        watchTermination()
+    }
+
+    /// The live camera is used only by a real app that is alive, and never
+    /// under a test host (a fixture or a unit test must not raise a permission
+    /// prompt).
+    var cameraAllowed: Bool {
+        isReal && failure == nil && !stopped
+            && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
     }
 
     // MARK: sections
@@ -234,7 +360,8 @@ final class AppModel {
     func edit(_ field: TextInput, _ value: String) {
         guard !stopped else { return }
         texts[field] = value
-        lastSent[field] = value
+        sync[field, default: FieldSync()].sent(value)
+        cacheShellCopy(field, value)
         app.setInput(input: Self.input(field, value))
         dispatchCount += 1
         if field == .importText { app.dispatch(action: .importKey(.importChanged(Secret(revealing: value)))) }
@@ -249,6 +376,17 @@ final class AppModel {
         }
     }
 
+    /// Keeps the cached section view in step with what this model sent, so a
+    /// later re-read of the cache (a route change) never restores an older value.
+    private func cacheShellCopy(_ field: TextInput, _ value: String) {
+        switch field {
+        case .importText: importKey.importText = Secret(revealing: value)
+        case .quizAnswer: quiz.quizAnswer = Secret(revealing: value)
+        case .entropySalt: backupWords.entropySalt = Secret(revealing: value)
+        case .nbCreateName: accountPicker.nbCreateName = value
+        }
+    }
+
     private func shellValue(_ field: TextInput) -> String {
         switch field {
         case .importText: importKey.importText.reveal()
@@ -258,14 +396,20 @@ final class AppModel {
         }
     }
 
-    /// The shell's value wins unless it is exactly what this field last sent.
+    /// The shell's value wins unless it is an echo of something this field sent.
     private func adopt(_ field: TextInput) {
         let shell = shellValue(field)
-        if shell != lastSent[field] || texts[field] == nil { texts[field] = shell }
-        lastSent[field] = shell
+        if texts[field] == nil { texts[field] = shell; return }
+        switch sync[field, default: FieldSync()].shell(shell) {
+        case .rewrite: texts[field] = shell
+        case .echo:
+            // The shell still holds an older echo: keep the cached copy at what
+            // is on screen so a re-read of the cache cannot go backwards.
+            if shell != texts[field] { cacheShellCopy(field, texts[field] ?? shell) }
+        }
     }
 
-    private func adoptAllTexts() { for f in TextInput.allCases { adopt(f) } }
+    func adoptAllTexts() { for f in TextInput.allCases { adopt(f) } }
 
     /// UI-written flags that are not text (disclosure state).
     func setAdvancedExpanded(_ on: Bool) {
@@ -294,6 +438,14 @@ final class AppModel {
         let now = secureScreen
         guard now != lastSecure else { return }
         lastSecure = now
+        // First source: set from the route itself, on the main thread, before
+        // the secret screen's first frame. Capture protection goes on at once
+        // and comes off only on the next turn of the run loop, after the
+        // secret content has left the window.
+        if now { WindowSecureScreen.shared.set(on: true) }
+        else { DispatchQueue.main.async { if !self.secureScreen { WindowSecureScreen.shared.set(on: false) } } }
+        // Second source: the shell's callback (real mode only; a fixture would
+        // log the extra action).
         if isReal { app.dispatch(action: .ui(.secureScreenChanged(now))) }
     }
 
@@ -325,7 +477,11 @@ final class AppModel {
     /// The app object is never released from a listener or host call.
     func shutdown() {
         guard !stopped else { return }
-        if isReal && lastSecure { app.dispatch(action: .ui(.secureScreenChanged(false))) }
+        // No action goes to the shell here (it would be dropped by the shutdown):
+        // the capture block is cleared locally, and a file dialog still waiting
+        // for an answer is answered "cancelled" so the shell thread can finish.
+        WindowSecureScreen.shared.set(on: false)
+        Self.files.cancelPending()
         stopped = true
         app.shutdown()
     }

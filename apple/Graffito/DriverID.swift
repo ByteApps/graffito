@@ -50,7 +50,7 @@ extension View {
     @ViewBuilder
     func driverActiveLook() -> some View {
         #if os(macOS) && DEBUG
-        if ProcessInfo.processInfo.environment["GRAFFITO_DRIVER_SOCKET"] != nil {
+        if testHooksEnabled(), ProcessInfo.processInfo.environment["GRAFFITO_DRIVER_SOCKET"] != nil {
             self.environment(\.controlActiveState, .key)
         } else { self }
         #else

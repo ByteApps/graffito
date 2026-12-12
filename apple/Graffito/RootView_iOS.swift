@@ -23,16 +23,34 @@ struct RootView: View {
                 TabsRoot(model: model)
             }
         }
-        .tint(.bitcoinOrange)
         .fileDialogs(AppModel.files)
+        .task {
+            guard AppModel.previewExport else { return }
+            try? await Task.sleep(for: .seconds(2))
+            let files = AppModel.files
+            Task.detached {
+                let ok = files.save(suggestedName: "export-probe.txt", data: Data("EXPORT-PROBE-0123456789".utf8))
+                // What the host reads after the dialog closed: the answer and
+                // how many probe copies are still in tmp.
+                let left = FileBroker.tmpEntries().filter {
+                    FileManager.default.fileExists(atPath: FileManager.default.temporaryDirectory
+                        .appendingPathComponent($0).appendingPathComponent("export-probe.txt").path)
+                }.count
+                let report = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+                    .appendingPathComponent("export-probe-report.txt")
+                try? "answer=\(ok) leftover=\(left)".write(to: report, atomically: true, encoding: .utf8)
+            }
+        }
         .failureOverlay(model)
+        // The app-switcher snapshot of a secret screen (recovery words, private
+        // keys) is taken when the scene goes inactive: cover it then.
+        .modifier(SecureCover(active: model.secureScreen))
         .fullScreenCover(isPresented: Binding(
             get: { termsGate },
             set: { if !$0 && termsGate { model.dispatch(.ui(.navBack)) } }
         )) {
             TermsScreen(model: model, showsBack: false)
                 .interactiveDismissDisabled()
-                .tint(.bitcoinOrange)
         }
     }
 }

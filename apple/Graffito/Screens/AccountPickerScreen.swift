@@ -43,24 +43,8 @@ struct AccountPickerScreen: View {
             }
             Section {
                 ForEach(model.accountPicker.accounts, id: \.index) { a in row(a) }
-            }
-            Section {
-                HStack {
-                    Button { model.dispatch(.accountPicker(.accountsPage(-1))) } label: {
-                        Label("Previous", systemImage: "chevron.backward").frame(minHeight: 32)
-                    }
-                    .driverID("account-picker.accounts-page", variant: "prev")
-                    Spacer()
-                    Text(rangeLabel).font(.footnote).foregroundStyle(.secondary).monospacedDigit()
-                    Spacer()
-                    Button { model.dispatch(.accountPicker(.accountsPage(1))) } label: {
-                        Label("Next", systemImage: "chevron.forward").labelStyle(TrailingIconLabelStyle()).frame(minHeight: 32)
-                    }
-                    .driverID("account-picker.accounts-page", variant: "next")
-                }
-                .secondaryButton()
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets())
+            } footer: {
+                Text(rangeLabel).monospacedDigit()
             }
             Section { StatusLine(model: model) }
         }
@@ -70,6 +54,20 @@ struct AccountPickerScreen: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        // Paging is a pair of native toolbar buttons, so it is never behind a
+        // tab bar or below the fold.
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button { model.dispatch(.accountPicker(.accountsPage(-1))) } label: {
+                    Label("Previous addresses", systemImage: "chevron.backward")
+                }
+                .driverID("account-picker.accounts-page", variant: "prev")
+                Button { model.dispatch(.accountPicker(.accountsPage(1))) } label: {
+                    Label("Next addresses", systemImage: "chevron.forward")
+                }
+                .driverID("account-picker.accounts-page", variant: "next")
+            }
+        }
         .screenChrome(model: model, showsBack: showsBack)
         .screenRoot(.accountPicker, readout: model.testReadout)
     }
@@ -81,43 +79,24 @@ struct AccountPickerScreen: View {
     private func row(_ a: AccountItem) -> some View {
         let disabled = a.pill == "notebook" && mode == "notebook"
         let name = notebookRows ? "Notebook \(a.index + 1)" : "Account \(a.index)"
+        // The native list badge carries the state ("used", "new", "notebook",
+        // "current"); the balance is a line of its own under the address.
+        let badge = [a.pill.isEmpty ? nil : a.pill, a.active ? "current" : nil].compactMap { $0 }.joined(separator: " \u{b7} ")
         return Button { model.dispatch(.accountPicker(.pickAccount(a.index))) } label: {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Text(name).font(.headline)
-                    if !a.pill.isEmpty { Pill(text: a.pill, tone: a.pill == "new" ? .green : .secondary) }
-                    if a.active { Pill(text: "current", tone: .primary) }
-                    Spacer(minLength: 0)
-                    if !a.balance.isEmpty { Text(a.balance).font(.footnote).foregroundStyle(.secondary) }
-                }
+                Text(name).font(.headline)
                 MonoLine(text: a.address, style: .caption)
                     .foregroundStyle(.secondary)
+                if !a.balance.isEmpty { Text(a.balance).font(.footnote).foregroundStyle(.secondary) }
             }
             .frame(minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .badge(badge.isEmpty ? nil : Text(badge))
         .disabled(disabled)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(a.active ? .isSelected : [])
         .driverRowID("account-picker.row.<n>", Int(a.index), value: a.address)
-    }
-}
-
-private struct Pill: View {
-    let text: String
-    let tone: Color
-    var body: some View {
-        Text(text)
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(tone)
-            .padding(.horizontal, 7).padding(.vertical, 2)
-            .background(Capsule().fill(tone.opacity(0.15)))
-    }
-}
-
-private struct TrailingIconLabelStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 6) { configuration.title; configuration.icon }
     }
 }

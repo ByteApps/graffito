@@ -70,7 +70,8 @@ enum DriverServer {
     }
 
     static func startIfConfigured() {
-        guard let path = ProcessInfo.processInfo.environment["GRAFFITO_DRIVER_SOCKET"],
+        guard testHooksEnabled(),
+              let path = ProcessInfo.processInfo.environment["GRAFFITO_DRIVER_SOCKET"],
               !path.isEmpty else { return }
         // Accessory apps are not activated at launch, so the app cannot take
         // focus from whatever is frontmost.

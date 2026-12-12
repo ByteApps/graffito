@@ -70,7 +70,6 @@ struct BackupWordsScreen: View {
             .driverID("backup-words.backup-continue")
         }
         .screenChrome(model: model, showsBack: showsBack)
-        .modifier(SecureCover(active: true))
         .screenRoot(.backupWords, readout: model.testReadout)
     }
 

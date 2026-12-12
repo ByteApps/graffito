@@ -33,7 +33,6 @@ struct RootView: View {
         .frame(minWidth: 760, minHeight: 480)
         .fileDialogs(AppModel.files)
         .failureOverlay(model)
-        .tint(.bitcoinOrange)
         .driverActiveLook()
         .sheet(isPresented: Binding(
             get: { termsSheet },
@@ -42,7 +41,6 @@ struct RootView: View {
             TermsScreen(model: model, showsBack: true)
                 .frame(minWidth: 460, idealWidth: 540, minHeight: 380, idealHeight: 460)
                 .interactiveDismissDisabled(model.ui.termsAcceptMode)
-                .tint(.bitcoinOrange)
                 .driverActiveLook()
         }
     }
@@ -135,7 +133,7 @@ private struct Sidebar: View {
             }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .padding(.horizontal, 8)
-                .background(RoundedRectangle(cornerRadius: 10).fill(item == selected ? Color.bitcoinOrange.opacity(0.25) : .clear))
+                .background(RoundedRectangle(cornerRadius: 10).fill(item == selected ? Color.accentColor.opacity(0.25) : .clear))
                 .contentShape(RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
@@ -165,7 +163,6 @@ struct MacSettingsView: View {
             }
         }
         .frame(width: 520, height: 380)
-        .tint(.bitcoinOrange)
     }
 }
 #endif

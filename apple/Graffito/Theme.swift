@@ -1,8 +1,8 @@
 import SwiftUI
 
 extension Color {
-    /// Bitcoin orange #F7931A: the tint, used for the primary action and
-    /// little else.
+    /// Bitcoin orange #F7931A: used for the primary action and
+    /// nothing else; the app tint is the system accent.
     static let bitcoinOrange = Color(red: 247.0 / 255, green: 147.0 / 255, blue: 26.0 / 255)
 }
 

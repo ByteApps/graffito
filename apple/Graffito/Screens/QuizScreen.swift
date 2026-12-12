@@ -19,6 +19,7 @@ struct QuizScreen: View {
                     .driverID("quiz.prompt", value: model.quiz.quizPrompt)
                     .driverText(model.quiz.quizPrompt)
                 TextField("Your answer", text: answer, prompt: Text("word  word  word").foregroundStyle(.secondary))
+                    .labelsHidden()
                     .font(.system(.body, design: .monospaced))
                     .autocorrectionDisabled()
                     #if os(iOS)

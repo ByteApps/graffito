@@ -23,7 +23,7 @@ struct DiceScreen: View {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text("\(count)")
                             .font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit())
-                            .foregroundStyle(ready ? Color.bitcoinOrange : Color.primary)
+                            .foregroundStyle(ready ? Color.accentColor : Color.primary)
                         Text(count == 1 ? "roll" : "rolls").font(.headline).foregroundStyle(.secondary)
                     }
                     .accessibilityElement(children: .combine)
@@ -53,6 +53,7 @@ struct DiceScreen: View {
                 Text("SHA-256 of your rolls so far")
             }
             Section {
+                VStack(spacing: 10) {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
                     ForEach(1...6, id: \.self) { n in
                         Button { model.dispatch(.ui(.diceRoll(Int32(n)))) } label: {
@@ -65,8 +66,6 @@ struct DiceScreen: View {
                         .driverRowID("dice.face.<n>", n)
                     }
                 }
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets())
                 HStack(spacing: 10) {
                     Button { model.dispatch(.dice(.diceUndo)) } label: {
                         Label("Undo", systemImage: "arrow.uturn.backward").frame(maxWidth: .infinity, minHeight: 32)
@@ -75,8 +74,10 @@ struct DiceScreen: View {
                     .driverID("dice.dice-undo")
                     startOver
                 }
+                }
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
             }
             Section {
                 Text("Check it yourself: put the same digits through any SHA-256 tool. The result is the number above, and that number is your seed.")
@@ -113,11 +114,11 @@ struct DiceScreen: View {
     private var startOverButton: some View {
         let label = Label("Start over", systemImage: "arrow.counterclockwise").frame(maxWidth: .infinity, minHeight: 32)
         if count > 5 {
-            Button(role: .destructive) { model.dispatch(.ui(.openDiceClearConfirm)) } label: { label }
+            Button { model.dispatch(.ui(.openDiceClearConfirm)) } label: { label }
                 .secondaryButton()
                 .driverID("ui.open-dice-clear-confirm")
         } else {
-            Button(role: .destructive) { model.dispatch(.ui(.diceClear)) } label: { label }
+            Button { model.dispatch(.ui(.diceClear)) } label: { label }
                 .secondaryButton()
                 .driverID("ui.dice-clear")
         }
@@ -133,13 +134,28 @@ private struct ClearDialog: ViewModifier {
     let model: AppModel
     let count: Int
     @Binding var decided: Bool
+    #if os(macOS)
+    @State private var appActive = NSApp?.isActive ?? false
+    #endif
+
+    /// On a Mac a confirmation is window-modal and brings the app forward, so it
+    /// waits until the app is the active one (a person who clicked Start over
+    /// has made it so; a background or automated session is never interrupted).
+    private var allowed: Bool {
+        #if os(macOS)
+        appActive
+        #else
+        true
+        #endif
+    }
+
     private var presented: Binding<Bool> {
         Binding(
-            get: { model.ui.showDiceClearConfirm },
+            get: { model.ui.showDiceClearConfirm && allowed },
             set: { shown in
                 // Dismissed some other way than a button (tap outside, Escape):
                 // that is "Keep rolling", which is the shell's back.
-                if !shown && model.ui.showDiceClearConfirm && !decided { model.dispatch(.ui(.navBack)) }
+                if !shown && model.ui.showDiceClearConfirm && allowed && !decided { model.dispatch(.ui(.navBack)) }
                 if !shown { decided = false }
             })
     }
@@ -158,29 +174,10 @@ private struct ClearDialog: ViewModifier {
 
     func body(content: Content) -> some View {
         #if os(macOS)
-        // A sheet, not an alert: a Mac alert activates the app, a sheet on
-        // the window does not (the test driver relies on that).
-        content.sheet(isPresented: presented) {
-            VStack(spacing: 14) {
-                Text("Discard \(count) rolls?").font(.headline)
-                Text(message).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                HStack {
-                    Button("Keep rolling", role: .cancel) {
-                        decided = true
-                        model.dispatch(.ui(.navBack))
-                    }
-                    .keyboardShortcut(.cancelAction)
-                    Button("Discard", role: .destructive) {
-                        decided = true
-                        model.dispatch(.ui(.diceClear))
-                    }
-                    .driverID("ui.dice-clear", variant: "discard")
-                }
-                .controlSize(.large)
-            }
-            .padding(24)
-            .frame(width: 340)
-        }
+        content
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in appActive = true }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in appActive = false }
+            .confirmationDialog("Discard \(count) rolls?", isPresented: presented, titleVisibility: .visible) { actions } message: { Text(message) }
         #else
         content.confirmationDialog("Discard \(count) rolls?", isPresented: presented, titleVisibility: .visible) { actions } message: { Text(message) }
         #endif

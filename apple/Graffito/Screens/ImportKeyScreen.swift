@@ -3,13 +3,16 @@ import SwiftUI
 /// Import a key: one field that takes anything (a 12/18/24-word mnemonic,
 /// xprv, WIF, 32-byte hex, or an account xpub for a watch-only notebook), with
 /// Paste, Scan QR and From file beside it, and the shell's live detection
-/// saying what was recognised. The field is a native `TextEditor`; each edit
+/// saying what was recognised. The field is a native multi-line `TextField`; each edit
 /// is sent as `ViewInput.ImportText` plus `ImportChanged`, and the field takes
 /// the shell's text back whenever the shell changes it (Paste, From file).
 struct ImportKeyScreen: View {
     let model: AppModel
     var showsBack = true
     @State private var scanning = false
+    /// The sheet ended with a code or a Cancel; anything else (a swipe down)
+    /// still has to tell the shell.
+    @State private var scanSettled = false
 
     private var text: Binding<String> {
         Binding(get: { model.text(.importText) }, set: { model.edit(.importText, $0) })
@@ -22,6 +25,7 @@ struct ImportKeyScreen: View {
         .driverID("import-key.paste-import")
         Button {
             model.dispatch(.importKey(.importScan))
+            scanSettled = false
             scanning = true
         } label: {
             Label("Scan QR", systemImage: "qrcode.viewfinder").lineLimit(1).frame(maxWidth: .infinity, minHeight: 32)
@@ -36,23 +40,16 @@ struct ImportKeyScreen: View {
     var body: some View {
         Form {
             Section {
-                TextEditor(text: text)
+                // A native multi-line text field with its own prompt.
+                TextField("Key", text: text, prompt: Text("Paste or type a key"), axis: .vertical)
+                    .lineLimit(4...10)
                     .font(.system(.body, design: .monospaced))
                     .autocorrectionDisabled()
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
                     #endif
-                    .scrollContentBackground(.hidden)
-                    .frame(minHeight: 110)
-                    .overlay(alignment: .topLeading) {
-                        if text.wrappedValue.isEmpty {
-                            Text("Paste or type a key")
-                                .foregroundStyle(.tertiary)
-                                .padding(.top, 8).padding(.leading, 5)
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
-                    }
+                    .labelsHidden()
+                    .frame(minHeight: 110, alignment: .topLeading)
                     .driverID("import-key.field")
                 feedback
             } header: {
@@ -97,11 +94,15 @@ struct ImportKeyScreen: View {
             .primaryButton()
             .driverID("import-key.import-confirm")
         }
-        .sheet(isPresented: $scanning) {
-            QRScannerSheet(live: model.fixtureName == nil) { code in
+        .sheet(isPresented: $scanning, onDismiss: {
+            if !scanSettled { model.dispatch(.ui(.cancelScan)) }
+        }) {
+            QRScannerSheet(live: model.cameraAllowed) { code in
+                scanSettled = true
                 scanning = false
                 model.edit(.importText, code)
             } onCancel: {
+                scanSettled = true
                 scanning = false
                 model.dispatch(.ui(.cancelScan))
             }

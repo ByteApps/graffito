@@ -12,7 +12,7 @@ struct OnboardingScreen: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var moreOpen = false
 
-    private var saved: Bool { model.onboarding.savedKeyPresent }
+    private var saved: Bool { model.onboarding.savedKeyPresent || AppModel.previewSavedKey }
 
     private var deviceName: String {
         #if os(macOS)
@@ -30,7 +30,7 @@ struct OnboardingScreen: View {
                     .font(.system(size: 48, weight: .regular))
                     .foregroundStyle(.white)
                     .frame(width: 96, height: 96)
-                    .background(Color.bitcoinOrange, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
                     .accessibilityHidden(true)
                 Text("Graffito")
                     .font(.largeTitle.bold())
@@ -94,20 +94,26 @@ struct OnboardingScreen: View {
         }
     }
 
-    /// The mockup's saved-key row: a quiet card, key glyph, one line, "Use it".
+    /// The mockup's saved-key row, as a native grouped box with a labelled
+    /// row: key glyph and one line on the leading side, "Use it" trailing.
     private var savedKeyRow: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "key").foregroundStyle(.secondary).accessibilityHidden(true)
-            Text("A saved key was found on this \(deviceName)")
-                .font(.subheadline)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button("Use it") { model.dispatch(.onboarding(.restoreSavedKey)) }
-                .fontWeight(.semibold)
-                .frame(minHeight: 44)
-                .driverID("onboarding.restore-saved-key")
+        GroupBox {
+            let useIt = Button { model.dispatch(.onboarding(.restoreSavedKey)) } label: {
+                Text("Use it").fontWeight(.semibold).frame(minHeight: 44)
+            }
+            .contentShape(Rectangle())
+            .driverID("onboarding.restore-saved-key")
+            // At the accessibility sizes the line needs the full width, so
+            // the button drops below it instead of squeezing the text.
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                                                      : AnyLayout(HStackLayout(spacing: 12))
+            layout {
+                Label("A saved key was found on this \(deviceName)", systemImage: "key")
+                    .font(.subheadline)
+                if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                useIt
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 6)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 }

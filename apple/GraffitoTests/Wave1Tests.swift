@@ -49,13 +49,39 @@ final class Wave1Tests: XCTestCase {
 
     // MARK: launch rules
 
+    /// The exporter's `tmp/<UUID>/<name>` copy is removed; entries that were
+    /// there before, and other files, are left alone.
+    func testExportCopyCleanupRemovesOnlyTheExportersCopy() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory
+        func make(_ dir: String, _ files: [String]) throws -> URL {
+            let d = tmp.appendingPathComponent(dir, isDirectory: true)
+            try fm.createDirectory(at: d, withIntermediateDirectories: true)
+            for f in files { try Data("x".utf8).write(to: d.appendingPathComponent(f)) }
+            return d
+        }
+        let tag = UUID().uuidString
+        let old = try make("old-\(tag)", ["export-\(tag).txt"])
+        let before = FileBroker.tmpEntries()
+        let copy = try make("copy-\(tag)", ["export-\(tag).txt"])
+        let other = try make("other-\(tag)", ["different.txt"])
+        defer { for u in [old, copy, other] { try? fm.removeItem(at: u) } }
+        XCTAssertEqual(FileBroker.removeExportCopies(named: "export-\(tag).txt", before: before), 1)
+        XCTAssertFalse(fm.fileExists(atPath: copy.path))
+        XCTAssertTrue(fm.fileExists(atPath: old.path), "an entry from before the request stays")
+        XCTAssertTrue(fm.fileExists(atPath: other.path), "a directory with other contents stays")
+    }
+
     func testLaunchModeMatrix() {
         let home = "/home-x"
         let std = DataDirectory.standard(home: home)
-        // Store build: real, standard directory, no overrides, whatever the environment says.
-        XCTAssertEqual(LaunchConfig.mode(environment: ["APP_DATA_DIR": "/x", "APP_NETWORK": "regtest", "GRAFFITO_FIXTURE": "info"],
-                                         arguments: [], hooksEnabled: false, home: home),
-                       .real(dataDir: std, network: nil))
+        // Store build: real, standard directory, no overrides.
+        XCTAssertEqual(LaunchConfig.mode(environment: [:], arguments: [], hooksEnabled: false, home: home), .real(dataDir: std, network: nil))
+        // Test switches against a bridge WITHOUT hooks are refused, never run for real.
+        for env in [["APP_DATA_DIR": "/x"], ["GRAFFITO_KEYCHAIN_MEMORY": "1"], ["APP_NETWORK": "regtest"], ["GRAFFITO_FIXTURE": "info"]] {
+            XCTAssertEqual(LaunchConfig.mode(environment: env, arguments: [], hooksEnabled: false, home: home), .refused, "\(env)")
+        }
+        XCTAssertEqual(LaunchConfig.mode(environment: [:], arguments: ["-GRAFFITO_FIXTURE", "info"], hooksEnabled: false, home: home), .refused)
         // Test host without hooks: nothing real.
         XCTAssertEqual(LaunchConfig.mode(environment: ["XCTestConfigurationFilePath": "/t"], arguments: [], hooksEnabled: false, home: home), .inert)
         // Hooks: a fixture wins.
@@ -104,12 +130,72 @@ final class Wave1Tests: XCTestCase {
         XCTAssertNotEqual(shellText, "abcx")
     }
 
+    func testFieldSyncStaleEchoIsIgnoredAndRewriteIsApplied() {
+        var f = FieldSync()
+        f.sent("a"); f.sent("ab")
+        // a stale snapshot ("a") after typing "ab" is an echo: nothing changes
+        XCTAssertEqual(f.shell("a"), .echo)
+        XCTAssertEqual(f.pending, ["ab"])
+        // the third keystroke is not lost
+        f.sent("abc")
+        XCTAssertEqual(f.shell("ab"), .echo)
+        XCTAssertEqual(f.shell("abc"), .echo)
+        XCTAssertEqual(f.pending, [])
+        // anything the UI did not send is the shell rewriting the field
+        XCTAssertEqual(f.shell("pasted"), .rewrite)
+        f.sent("x")
+        XCTAssertEqual(f.shell("y"), .rewrite)
+        XCTAssertEqual(f.pending, [], "a rewrite supersedes what was in flight")
+        // a late echo after a rewrite is itself a rewrite (the shell holds it now)
+        XCTAssertEqual(f.shell("x"), .rewrite)
+    }
+
+    /// A route change re-reads every field from the model's cached section
+    /// views; those follow what the model sent, so the typed text survives.
+    func testRouteChangeKeepsTypedText() throws {
+        let model = AppModel(app: try GraffitoApp.newFixture(name: "quiz"), fixtureName: "quiz")
+        model.edit(.quizAnswer, "one")
+        model.edit(.quizAnswer, "one two")
+        model.edit(.quizAnswer, "one two three")
+        model.adoptAllTexts()   // what pullUi does when the route changes
+        XCTAssertEqual(model.text(.quizAnswer), "one two three")
+        XCTAssertEqual(model.quiz.quizAnswer.reveal(), "one two three", "the cached copy follows what was sent")
+        // a stale snapshot from the shell (an earlier keystroke) changes nothing on screen
+        model.edit(.importText, "a"); model.edit(.importText, "ab")
+        model.adoptAllTexts()
+        XCTAssertEqual(model.text(.importText), "ab")
+    }
+
     func testEveryTextFieldSendsItsOwnInput() throws {
         let model = AppModel(app: try GraffitoApp.newFixture(name: "import-key"), fixtureName: "import-key")
         for (f, v) in [(TextInput.importText, "a"), (.quizAnswer, "b"), (.entropySalt, "c"), (.nbCreateName, "d")] { model.edit(f, v) }
         XCTAssertEqual(model.inputDescriptions, ["importText(<redacted>)", "quizAnswer(<redacted>)", "entropySalt(<redacted>)", "nbCreateName(\"d\")"])
         for case .importText(let s) in model.recordedInputs { XCTAssertEqual(s.reveal(), "a") }
     }
+
+    func testShutdownSendsNothingToTheShellAndClearsTheCaptureBlock() throws {
+        let app = try GraffitoApp.newFixture(name: "backup-words")
+        let model = AppModel(app: app, fixtureName: "backup-words")
+        let before = model.dispatchedDescriptions
+        model.shutdown()
+        model.shutdown()
+        XCTAssertEqual(model.dispatchedDescriptions, before, "nothing is dispatched into a stopping shell")
+        #if os(macOS)
+        XCTAssertFalse(WindowSecureScreen.wanted)
+        #endif
+    }
+
+    #if os(macOS)
+    func testWindowsCreatedWhileSecureAreCovered() async throws {
+        WindowSecureScreen.apply(on: true)
+        defer { WindowSecureScreen.apply(on: false) }
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+        defer { w.close() }
+        w.orderFrontRegardless()
+        for _ in 0..<100 where w.sharingType != .none { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(w.sharingType, .none, "a window created after the flag went on is covered too")
+    }
+    #endif
 
     func testFailedSectionShowsAVisibleErrorState() throws {
         let model = AppModel(app: try GraffitoApp.newFixture(name: "onboarding"), fixtureName: "onboarding")
@@ -212,7 +298,9 @@ final class Wave1Tests: XCTestCase {
         XCTAssertEqual(FileTypes.saveType(for: "noext"), .data)
     }
 
-    func testFileBrokerRoundTripKeepsNoPaths() async throws {
+    /// SwiftUI sets `isPresented` false BEFORE it calls the completion; a
+    /// successful pick or save must still be reported as such.
+    func testFileBrokerAnswersFromTheCompletionNotTheBindingSetter() async throws {
         let broker = FileBroker()
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("w1-\(UUID().uuidString).txt")
         try Data("hello".utf8).write(to: url)
@@ -220,24 +308,64 @@ final class Wave1Tests: XCTestCase {
         let picked = Task.detached { broker.pick(filters: [FileFilter(label: "t", extensions: ["txt"])]) }
         for _ in 0..<200 where !broker.isOpening { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertTrue(broker.isOpening)
-        broker.importerCompleted(.success(url))
+        broker.isOpening = false                // 1. the binding goes false
+        broker.importerCompleted(.success(url)) // 2. then the completion
         let r = await picked.value
         XCTAssertEqual(r?.name, url.lastPathComponent)
         XCTAssertEqual(r?.data, Data("hello".utf8))
         XCTAssertFalse(broker.isOpening)
-        // cancelled
-        let cancelled = Task.detached { broker.pick(filters: []) }
-        for _ in 0..<200 where !broker.isOpening { try await Task.sleep(nanoseconds: 10_000_000) }
-        broker.isOpening = false
-        let none = await cancelled.value
-        XCTAssertNil(none?.data)
-        // save
+        // save, same order
         let saved = Task.detached { broker.save(suggestedName: "x.psbt", data: Data([9])) }
         for _ in 0..<200 where !broker.isSaving { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertTrue(broker.isSaving)
+        broker.isSaving = false
         broker.exporterCompleted(.success(url))
         let ok = await saved.value
         XCTAssertTrue(ok)
+    }
+
+    func testFileBrokerCancelPaths() async throws {
+        let broker = FileBroker()
+        broker.fallbackDelay = .milliseconds(100)
+        // 1. an explicit cancellation
+        let a = Task.detached { broker.pick(filters: []) }
+        for _ in 0..<200 where !broker.isOpening { try await Task.sleep(nanoseconds: 10_000_000) }
+        broker.dialogCancelled()
+        let none = await a.value
+        XCTAssertNil(none)
+        // 2. a dismissal that reports no callback is answered after the fallback delay
+        let b = Task.detached { broker.save(suggestedName: "x.txt", data: Data()) }
+        for _ in 0..<200 where !broker.isSaving { try await Task.sleep(nanoseconds: 10_000_000) }
+        broker.isSaving = false
+        let notSaved = await b.value
+        XCTAssertFalse(notSaved)
+        // 3. a vanished presenter: cancelPending answers at once
+        let c = Task.detached { broker.pick(filters: []) }
+        for _ in 0..<200 where !broker.isOpening { try await Task.sleep(nanoseconds: 10_000_000) }
+        broker.cancelPending()
+        let gone = await c.value
+        XCTAssertNil(gone)
+        XCTAssertFalse(broker.isOpening)
+        // 4. a completion that is still reading is NOT cancelled by the fallback
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("w1-\(UUID().uuidString).bin")
+        try Data([1, 2, 3]).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let d = Task.detached { broker.pick(filters: []) }
+        for _ in 0..<200 where !broker.isOpening { try await Task.sleep(nanoseconds: 10_000_000) }
+        broker.isOpening = false
+        broker.importerCompleted(.success(url))
+        let got = await d.value
+        XCTAssertEqual(got?.data, Data([1, 2, 3]))
+    }
+
+    func testPickedFilesAreCapped() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("w1-big-\(UUID().uuidString).bin")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data(count: FileTypes.maxBytes).write(to: url)
+        XCTAssertEqual(FileTypes.read(url)?.data.count, FileTypes.maxBytes)
+        try Data(count: FileTypes.maxBytes + 1).write(to: url)
+        XCTAssertNil(FileTypes.read(url), "one byte over the 16 MiB cap")
+        XCTAssertNil(FileTypes.read(url.appendingPathExtension("missing")))
     }
 
     func testSystemPasteboardRoundTripOnANamedBoard() {
@@ -258,12 +386,31 @@ final class Wave1Tests: XCTestCase {
         XCTAssertEqual(SecretClipboard.ttl, 60)
     }
 
+    #if os(macOS)
+    /// The secret is cleared after the ttl, but only if nothing was copied since.
+    func testMacSecretClipboardClearsOnlyIfStillOurs() async throws {
+        let board = NSPasteboard(name: NSPasteboard.Name("graffito.w1.ttl"))
+        var pb = SystemPasteboard(board: board)
+        pb.ttl = 0.2
+        XCTAssertTrue(pb.setSecret("first secret"))
+        try await Task.sleep(nanoseconds: 600_000_000)
+        XCTAssertNil(pb.string(), "cleared after the ttl")
+        XCTAssertTrue(pb.setSecret("second secret"))
+        XCTAssertTrue(pb.setString("something the person copied since"))
+        try await Task.sleep(nanoseconds: 600_000_000)
+        XCTAssertEqual(pb.string(), "something the person copied since", "not ours any more: left alone")
+    }
+    #endif
+
     // MARK: the real shell through the model
 
     /// Starts a real app on a temp directory with the in-memory keychain and the
     /// regtest network (no public network), through the same `newReal` path the
     /// launch uses.
     private func startReal(_ host: StubHost = StubHost()) async throws -> AppModel {
+        // A bridge without test hooks ignores the in-memory keychain switch and
+        // would run on the real keychain and data directory: never.
+        try XCTSkipUnless(testHooksEnabled(), "real-mode tests need the test-hooks bridge")
         setenv("GRAFFITO_KEYCHAIN_MEMORY", "1", 1)
         setenv("APP_NETWORK", "regtest", 1)
         unsetenv("APP_KEY")
@@ -291,6 +438,31 @@ final class Wave1Tests: XCTestCase {
     private func acceptTermsIfShown(_ m: AppModel) async throws {
         try await wait("first screen") { m.route == .terms || m.route == .onboarding }
         if m.route == .terms { m.dispatch(.terms(.acceptTerms)); try await wait("onboarding") { m.route == .onboarding } }
+    }
+
+    /// A second real start while the first app is alive waits (bounded) and then
+    /// takes over; an error it cannot fix shows the failure state with Retry,
+    /// and Retry never starts two attempts.
+    func testRealStartRetriesAlreadyRunningThenAttaches() async throws {
+        let first = try await startReal()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("graffito-w1-retry-\(UUID().uuidString)").path
+        let second = AppModel.real(config: AppConfig(dataDir: dir, network: "regtest"))
+        XCTAssertFalse(second.isReal)
+        XCTAssertNotNil(second.failure, "shows the starting state while the first app is alive")
+        XCTAssertFalse(second.canRetry)
+        second.startReal()   // a second attempt while one is running does nothing
+        first.shutdown()
+        try await wait("the second start takes over", timeout: 25) { second.isReal }
+        XCTAssertNil(second.failure)
+        second.shutdown()
+    }
+
+    func testStartErrorShowsRetry() async throws {
+        try XCTSkipUnless(testHooksEnabled(), "real-mode tests need the test-hooks bridge")
+        let m = AppModel.real(config: AppConfig(dataDir: NSTemporaryDirectory() + "graffito-w1-bad", network: "not-a-network"))
+        XCTAssertFalse(m.isReal)
+        XCTAssertNotNil(m.failure)
+        XCTAssertTrue(m.canRetry)
     }
 
     func testRealLaunchReplaysStateAndPasteLandsInTheField() async throws {

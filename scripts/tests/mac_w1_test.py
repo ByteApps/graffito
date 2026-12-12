@@ -134,21 +134,24 @@ def fixture_part(s):
         check(f"dice: face {n}", wait_for(s, f"dice.face.{n}"))
     check("dice: count reads 0", send(s, {"cmd": "value", "id": "dice.count"}).get("value") == "0")
     appearances(s, "dice")
-    # Start over first: after another tap in this window the driver's synthetic
-    # click no longer reaches this one button on macOS (observed, unexplained;
-    # the iOS UI test taps it after rolling and passes).
-    tap(s, "ui.dice-clear")
-    check("dice: start over with no rolls clears at once", wait_action(s, "diceClear"))
     tap(s, "dice.face.3")
     check("dice: face 3 dispatched", wait_action(s, "diceRoll(3)"), str(dispatched(s)))
     tap(s, "dice.dice-undo")
     check("dice: undo dispatched", wait_action(s, "diceUndo"))
+    # Start over AFTER other taps (a destructive-role Button never received the
+    # driver's click in a non-key window; the plain Button does).
+    tap(s, "ui.dice-clear")
+    check("dice: start over (no rolls) clears at once, after other taps", wait_action(s, "diceClear"))
     check("dice: continue exists", wait_for(s, "dice.dice-continue"))
     tap(s, "dice.dice-continue")
     check("dice: continue is disabled below 50 rolls", not any("diceContinue" in a for a in dispatched(s)))
     check("dice-clear-confirm fixture loads", load(s, "modal-dice-clear-confirm", "dice"))
     time.sleep(0.8)
     check("dice-clear-confirm: 40 rolls", send(s, {"cmd": "value", "id": "dice.count"}).get("value") == "40")
+    # A native confirmationDialog is window-modal and activates the app, so on a
+    # Mac it waits for an active app: an automated (inactive) session is never
+    # interrupted and takes no focus.
+    check("dice-clear-confirm: dialog waits, app stays inactive", send(s, {"cmd": "ping"}).get("active") is False)
     appearances(s, "dice-clear-confirm")
 
     # backup-words
