@@ -4,6 +4,7 @@ use crate::items::*;
 
 /// View state of the Slint `PayFrom` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct PayFromView {
     /// `in-out`.
     pub coin_strategy: i32,

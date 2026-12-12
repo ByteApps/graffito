@@ -4,6 +4,7 @@ use crate::secret::{Secret};
 
 /// View state of the Slint `ImportKey` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct ImportKeyView {
     /// `in-out`.
     pub import_text: Secret,

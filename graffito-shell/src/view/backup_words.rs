@@ -4,6 +4,7 @@ use crate::secret::{Secret};
 
 /// View state of the Slint `BackupWords` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct BackupWordsView {
     /// `in-out`.
     pub advanced_expanded: bool,

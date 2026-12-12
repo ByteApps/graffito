@@ -4,6 +4,7 @@ use crate::items::*;
 
 /// View state of the Slint `Coins` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct CoinsView {
     /// `in`.
     pub spending_coins_list: Vec<SpendingCoinItem>,

@@ -4,6 +4,7 @@ use crate::qr::{QrMatrix};
 
 /// View state of the Slint `Home` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct HomeView {
     /// `in`.
     pub address_qr: QrMatrix,

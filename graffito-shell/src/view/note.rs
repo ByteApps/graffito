@@ -5,6 +5,7 @@ use crate::items::*;
 
 /// View state of the Slint `Note` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct NoteView {
     /// `in`.
     pub note_detail: String,

@@ -2,6 +2,7 @@
 
 /// View state of the Slint `Onboarding` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct OnboardingView {
     /// `in`.
     pub saved_key_present: bool,

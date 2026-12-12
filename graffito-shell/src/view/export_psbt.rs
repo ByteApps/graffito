@@ -4,6 +4,7 @@ use crate::qr::{QrMatrix};
 
 /// View state of the Slint `ExportPsbt` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct ExportPsbtView {
     /// `in`.
     pub psbt_qr: QrMatrix,

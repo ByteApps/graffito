@@ -4,6 +4,7 @@ use crate::secret::{Secret};
 
 /// View state of the Slint `Dice` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct DiceView {
     /// `in`.
     pub dice_needed: i32,

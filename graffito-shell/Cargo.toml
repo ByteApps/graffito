@@ -9,3 +9,9 @@ description = "Toolkit-free view state, routes and actions for Graffito front en
 zeroize = "1"
 # QR encoding to modules only: no image decoding, no platform code.
 qrcode = { version = "0.14", default-features = false }
+uniffi = { version = "0.33", optional = true }
+
+[features]
+# Derives the UniFFI traits on the shell types (used by graffito-ffi). Off by
+# default: the shell stays toolkit-free and dependency-light.
+uniffi = ["dep:uniffi"]

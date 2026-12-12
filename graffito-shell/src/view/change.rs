@@ -2,6 +2,7 @@
 
 /// View state of the Slint `Change` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct ChangeView {
     /// `in`.
     pub change_error: String,

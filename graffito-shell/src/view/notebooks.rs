@@ -4,6 +4,7 @@ use crate::items::*;
 
 /// View state of the Slint `Notebooks` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct NotebooksView {
     /// `in-out`.
     pub archived_notebooks: Vec<NotebookItem>,

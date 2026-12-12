@@ -5,6 +5,7 @@ use crate::qr::{QrMatrix};
 
 /// View state of the Slint `QuantumKeys` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct QuantumKeysView {
     /// `in`.
     pub pq_key_level: String,

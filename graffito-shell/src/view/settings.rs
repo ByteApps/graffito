@@ -5,6 +5,7 @@ use crate::qr::{QrMatrix};
 
 /// View state of the Slint `Settings` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct SettingsView {
     /// `in-out`.
     pub settings_compose_only: bool,

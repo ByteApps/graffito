@@ -4,6 +4,7 @@ use crate::items::*;
 
 /// View state of the Slint `Confirm` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct ConfirmView {
     /// `in`.
     pub confirm_inputs: Vec<PsbtRow>,

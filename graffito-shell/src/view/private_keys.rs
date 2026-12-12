@@ -6,6 +6,7 @@ use crate::items::*;
 
 /// View state of the Slint `PrivateKeys` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct PrivateKeysView {
     /// `in`.
     pub reveal_has_recovery: bool,

@@ -2,6 +2,7 @@
 
 /// View state of the Slint `Activity` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct ActivityView {
     /// `in`.
     pub activity_summary: String,

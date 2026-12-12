@@ -2,6 +2,7 @@
 
 /// View state of the Slint `FundingWalletScreen` global.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct FundingWalletScreenView {
     /// `in-out`.
     pub funding_descriptor: String,
