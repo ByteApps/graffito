@@ -7,6 +7,7 @@
 pub mod action;
 pub mod back;
 pub mod items;
+pub mod qr;
 pub mod route;
 pub mod secret;
 pub mod view;
@@ -15,6 +16,7 @@ pub use back::{back_step, BackOp, BackStep, UiPatch};
 pub use action::{ModalsAction, TermsAction, UiAction};
 pub use items::*;
 pub use route::{NavStack, Route};
+pub use qr::{qr_matrix, secret_qr_matrix, QrMatrix, SecretQrMatrix};
 pub use secret::{Secret, SecretList};
 pub use view::{InfoView, ModalsView, TermsView, UiView, Views, IMAGE_PROPS_NOT_IN_VIEW};
 
@@ -51,11 +53,7 @@ mod tests {
     fn image_props_are_listed() {
         assert_eq!(
             IMAGE_PROPS_NOT_IN_VIEW,
-            &[
-                "Ui.qr-zoom-image",
-                "Modals.camera-frame",
-                "Modals.pq-imported-private-qr"
-            ]
+            &["Ui.qr-zoom-image", "Modals.camera-frame"]
         );
     }
 }

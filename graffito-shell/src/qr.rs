@@ -1,0 +1,136 @@
+//! QR codes as data: a square matrix of dark/light modules, no pixels and no
+//! toolkit. A front end turns a matrix into whatever image type it draws.
+//!
+//! An empty matrix (`width == 0`) means "no image".
+//!
+//! [`SecretQrMatrix`] is the same thing for QR codes of secret material
+//! (private-key QR, SeedQR, ML-KEM private key): zeroized on drop, and
+//! `Debug` prints only the size.
+
+use zeroize::Zeroize;
+
+/// Square QR module matrix, row-major, `true` = dark. No quiet zone.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QrMatrix {
+    width: u32,
+    modules: Vec<bool>,
+}
+
+impl QrMatrix {
+    /// `modules.len()` must equal `width * width`; otherwise the matrix is empty.
+    pub fn new(width: u32, modules: Vec<bool>) -> Self {
+        if (width as usize) * (width as usize) != modules.len() {
+            return Self::default();
+        }
+        Self { width, modules }
+    }
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+    pub fn modules(&self) -> &[bool] {
+        &self.modules
+    }
+    pub fn is_empty(&self) -> bool {
+        self.width == 0
+    }
+    /// Dark module at column `x`, row `y`.
+    pub fn is_dark(&self, x: u32, y: u32) -> bool {
+        x < self.width && y < self.width && self.modules[(y * self.width + x) as usize]
+    }
+}
+
+/// Encode `data` (as bytes, auto version, default error correction) into a
+/// matrix; empty when the data does not fit any QR version.
+pub fn qr_matrix(data: &str) -> QrMatrix {
+    let Ok(code) = qrcode::QrCode::new(data.as_bytes()) else {
+        return QrMatrix::default();
+    };
+    let width = code.width() as u32;
+    let modules = code
+        .to_colors()
+        .into_iter()
+        .map(|c| c == qrcode::Color::Dark)
+        .collect();
+    QrMatrix::new(width, modules)
+}
+
+/// [`QrMatrix`] for secret material: wiped on drop, redacted `Debug`.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct SecretQrMatrix(QrMatrix);
+
+impl SecretQrMatrix {
+    pub fn new(width: u32, modules: Vec<bool>) -> Self {
+        Self(QrMatrix::new(width, modules))
+    }
+    pub fn width(&self) -> u32 {
+        self.0.width
+    }
+    pub fn modules(&self) -> &[bool] {
+        &self.0.modules
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    pub fn is_dark(&self, x: u32, y: u32) -> bool {
+        self.0.is_dark(x, y)
+    }
+    /// Borrow as a plain matrix (e.g. to hand to an image adapter). The
+    /// borrow does not copy the modules.
+    pub fn as_matrix(&self) -> &QrMatrix {
+        &self.0
+    }
+}
+
+/// Like [`qr_matrix`], for secret data.
+pub fn secret_qr_matrix(data: &str) -> SecretQrMatrix {
+    let m = qr_matrix(data);
+    SecretQrMatrix(m)
+}
+
+impl Drop for SecretQrMatrix {
+    fn drop(&mut self) {
+        self.0.modules.zeroize();
+        self.0.width = 0;
+    }
+}
+
+impl std::fmt::Debug for SecretQrMatrix {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "<redacted qr, {}x{}>", self.0.width, self.0.width)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encodes_and_is_square() {
+        let m = qr_matrix("bc1ptest");
+        assert!(!m.is_empty());
+        assert_eq!(m.modules().len(), (m.width() * m.width()) as usize);
+        // finder pattern: top-left module is dark
+        assert!(m.is_dark(0, 0));
+        assert!(!m.is_dark(m.width(), 0));
+    }
+
+    #[test]
+    fn too_long_is_empty() {
+        assert!(qr_matrix(&"x".repeat(4000)).is_empty());
+    }
+
+    #[test]
+    fn bad_shape_is_empty() {
+        assert!(QrMatrix::new(3, vec![true; 8]).is_empty());
+    }
+
+    #[test]
+    fn secret_debug_redacts_and_equals() {
+        let s = secret_qr_matrix("abandon ability");
+        let d = format!("{s:?}");
+        assert!(d.starts_with("<redacted qr"));
+        assert!(!d.contains("true") && !d.contains("false"));
+        assert_eq!(s, s.clone());
+        assert_ne!(s, SecretQrMatrix::default());
+    }
+}

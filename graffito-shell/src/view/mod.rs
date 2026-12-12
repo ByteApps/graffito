@@ -1,10 +1,65 @@
-//! One plain struct per Slint global (`Ui`, `Modals`, `Info`, `Terms`): one field per
-//! non-image property, in declaration order. `Default` equals the Slint
+//! One plain struct per Slint global of `ui/globals.slint`: one field per
+//! property (`image` properties as QR matrices), in declaration order; the
+//! `out` properties (computed in Slint) are not mirrored. `Default` equals the Slint
 //! declared defaults.
 
 use crate::items::*;
+use crate::qr::SecretQrMatrix;
 use crate::route::Route;
 use crate::secret::{Secret, SecretList};
+
+mod account_picker;
+pub use account_picker::*;
+mod activity;
+pub use activity::*;
+mod backup_words;
+pub use backup_words::*;
+mod change;
+pub use change::*;
+mod coins;
+pub use coins::*;
+mod compose;
+pub use compose::*;
+mod confirm;
+pub use confirm::*;
+mod contacts;
+pub use contacts::*;
+mod dice;
+pub use dice::*;
+mod entropy_source;
+pub use entropy_source::*;
+mod export_psbt;
+pub use export_psbt::*;
+mod funding_wallet_screen;
+pub use funding_wallet_screen::*;
+mod funding_wallets;
+pub use funding_wallets::*;
+mod home;
+pub use home::*;
+mod import_key;
+pub use import_key::*;
+mod import_signed_psbt;
+pub use import_signed_psbt::*;
+mod note;
+pub use note::*;
+mod notebooks;
+pub use notebooks::*;
+mod onboarding;
+pub use onboarding::*;
+mod pay_from;
+pub use pay_from::*;
+mod private_keys;
+pub use private_keys::*;
+mod public_keys;
+pub use public_keys::*;
+mod quantum_keys;
+pub use quantum_keys::*;
+mod quiz;
+pub use quiz::*;
+mod settings;
+pub use settings::*;
+mod sweep;
+pub use sweep::*;
 
 /// View state of the Slint `Ui` global.
 #[derive(Clone, Debug, PartialEq)]
@@ -202,7 +257,7 @@ pub struct UiView {
     /// `in`.
     pub dice_count: i32,
     /// `in`.
-    pub dice_hash: String,
+    pub dice_hash: Secret,
     /// `in-out`.
     pub show_dice_clear_confirm: bool,
     /// `in-out`.
@@ -357,6 +412,8 @@ pub struct ModalsView {
     pub confirm_remove_name: String,
     /// `in`.
     pub pq_imported_private_value: Secret,
+    /// `in`. QR of the imported ML-KEM private key.
+    pub pq_imported_private_qr: SecretQrMatrix,
     /// `in`.
     pub bump_kind: String,
     /// `in`.
@@ -388,6 +445,7 @@ impl Default for ModalsView {
             rename_pq_error: Default::default(),
             confirm_remove_name: Default::default(),
             pq_imported_private_value: Default::default(),
+            pq_imported_private_qr: Default::default(),
             bump_kind: Default::default(),
             bump_current: Default::default(),
             bump_min: Default::default(),
@@ -435,18 +493,43 @@ impl Default for TermsView {
     }
 }
 
-/// Slint properties of type `image`: Slint-only for now, not mirrored in the views.
-pub const IMAGE_PROPS_NOT_IN_VIEW: &[&str] = &[
-    "Ui.qr-zoom-image",
-    "Modals.camera-frame",
-    "Modals.pq-imported-private-qr",
-];
+/// Slint properties of type `image` that the views do not carry.
+/// `Ui.qr-zoom-image` is only ever assigned inside Slint (`Ui.qr-zoom-image =
+/// <another QR property>`; Rust never reads or writes it); `Modals.camera-frame`
+/// is live camera pixels. Every other image property is a QR matrix in its view.
+pub const IMAGE_PROPS_NOT_IN_VIEW: &[&str] = &["Ui.qr-zoom-image", "Modals.camera-frame"];
 
-/// All four mirrored globals.
+/// Every mirrored global (all of `ui/globals.slint`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Views {
     pub ui: UiView,
     pub modals: ModalsView,
     pub info: InfoView,
     pub terms: TermsView,
+    pub settings: SettingsView,
+    pub backup_words: BackupWordsView,
+    pub import_key: ImportKeyView,
+    pub quiz: QuizView,
+    pub home: HomeView,
+    pub note: NoteView,
+    pub compose: ComposeView,
+    pub change: ChangeView,
+    pub pay_from: PayFromView,
+    pub sweep: SweepView,
+    pub funding_wallet_screen: FundingWalletScreenView,
+    pub export_psbt: ExportPsbtView,
+    pub confirm: ConfirmView,
+    pub coins: CoinsView,
+    pub account_picker: AccountPickerView,
+    pub public_keys: PublicKeysView,
+    pub private_keys: PrivateKeysView,
+    pub quantum_keys: QuantumKeysView,
+    pub activity: ActivityView,
+    pub onboarding: OnboardingView,
+    pub dice: DiceView,
+    pub entropy_source: EntropySourceView,
+    pub contacts: ContactsView,
+    pub funding_wallets: FundingWalletsView,
+    pub import_signed_psbt: ImportSignedPsbtView,
+    pub notebooks: NotebooksView,
 }
