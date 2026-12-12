@@ -86,11 +86,11 @@ class NativeScreensTest {
     @Test
     fun modalClosesThroughTheChangedCallback() {
         launch("modal-dice-clear-confirm")
-        rule.waitUntil(5_000) { model.openModals.value.isNotEmpty() }
-        assertTrue(model.openModals.value.isNotEmpty())
+        rule.waitUntil(5_000) { model.views.value!!.modals.isNotEmpty() }
+        assertTrue(model.views.value!!.modals.isNotEmpty())
         model.dispatch(Action.Ui(UiAction.NavBack))
-        rule.waitUntil(5_000) { model.openModals.value.isEmpty() }
-        assertTrue("modals: ${model.openModals.value}", model.openModals.value.isEmpty())
+        rule.waitUntil(5_000) { model.views.value!!.modals.isEmpty() }
+        assertTrue("modals: ${model.views.value!!.modals}", model.views.value!!.modals.isEmpty())
     }
 
     /** Coins and Settings are tab roots, but the shell still owns their back (-> notebook list). */
@@ -120,7 +120,7 @@ class NativeScreensTest {
     fun termsReviewShowsDisclaimerAndBackButNoAccept() {
         val want = GraffitoApp.newFixture("terms").terms()
         launch("terms")
-        assertTrue("fixture is the re-view mode", !model.ui.value.termsAcceptMode)
+        assertTrue("fixture is the re-view mode", !model.views.value!!.ui.termsAcceptMode)
         rule.onNodeWithTag(Ids.screen(Route.TERMS)).assertIsDisplayed()
         assertTrue(rule.onAllNodesWithText("Terms & disclaimer").fetchSemanticsNodes().isNotEmpty())
         assertEquals(1, rule.onAllNodesWithText(want.disclaimerBody).fetchSemanticsNodes().size)

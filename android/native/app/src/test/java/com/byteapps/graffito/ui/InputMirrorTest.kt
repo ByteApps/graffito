@@ -42,6 +42,36 @@ class InputMirrorTest {
     @Test fun flagsFollowTheSameRule() {
         val m = InputMirror(false)
         assertTrue(m.onUser(true))
-        assertEquals(false, m.onShell(false))
+        // A snapshot that still holds the old value is a stale echo, not a rewrite (see InputMirror).
+        assertNull(m.onShell(false))
+        assertNull(m.onShell(true))
+    }
+
+    @Test fun anOlderSnapshotAfterFurtherTypingIsAnEchoNotARewrite() {
+        val m = InputMirror("")
+        m.onUser("a"); m.onUser("ab")
+        assertNull("snapshot of 'a' arrives after 'ab' was typed", m.onShell("a"))
+        assertEquals("ab", m.lastSent)
+        assertNull(m.onShell("ab"))
+    }
+
+    @Test fun aThirdKeystrokeIsNotLostBehindStaleEchoes() {
+        val m = InputMirror("")
+        assertTrue(m.onUser("a")); assertTrue(m.onUser("ab"))
+        assertNull(m.onShell("a"))
+        assertTrue(m.onUser("abc"))
+        assertNull(m.onShell("ab"))
+        assertNull(m.onShell("abc"))
+        assertEquals("abc", m.lastSent)
+    }
+
+    @Test fun aGenuineShellRewriteIsAppliedAndStartsTheHistoryOver() {
+        val m = InputMirror("")
+        m.onUser("a"); m.onUser("ab")
+        assertEquals("pasted", m.onShell("pasted"))
+        assertNull("an older snapshot is now stale", m.onShell("pasted"))
+        assertTrue(m.onUser("pastedx"))
+        assertNull(m.onShell("pasted"))
+        assertEquals("pastedx", m.lastSent)
     }
 }

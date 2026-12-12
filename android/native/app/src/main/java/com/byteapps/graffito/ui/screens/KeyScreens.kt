@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -41,6 +42,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
@@ -214,11 +216,13 @@ fun BackupWordsScreen(
 
 @Composable
 private fun AdvancedEntropy(view: BackupWordsView, onAdvanced: (Boolean) -> Unit, onSalt: (String) -> Unit, onRegenerate: () -> Unit) {
-    val (expanded, setExpanded) = rememberShellFlag(view.advancedExpanded, onAdvanced)
+    val (expanded, setExpanded) = rememberShellFlag(view.advancedExpanded, onAdvanced, snapshot = view)
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { setExpanded(!expanded) },
+                Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = if (expanded) "Collapse advanced options" else "Expand advanced options") { setExpanded(!expanded) }
+                    .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Advanced", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
@@ -232,7 +236,7 @@ private fun AdvancedEntropy(view: BackupWordsView, onAdvanced: (Boolean) -> Unit
                 Row(Modifier.padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ShellTextField(
                         shellValue = view.entropySalt.reveal(), onInput = onSalt, modifier = Modifier.weight(1f),
-                        placeholder = "extra entropy (optional)", singleLine = true,
+                        placeholder = "extra entropy (optional)", singleLine = true, snapshot = view,
                         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { onRegenerate() }),
                     )
@@ -289,13 +293,13 @@ fun WordGrid(words: List<String>, wantedColumns: Int) {
 
 @Composable
 fun QuizScreen(view: QuizView, status: String, onAnswer: (String) -> Unit, onSubmit: (String) -> Unit, onBack: () -> Unit) {
-    val (answer, typed) = rememberLatestText(view.quizAnswer.reveal())
+    val (answer, typed) = rememberLatestText(view.quizAnswer.reveal(), snapshot = view)
     ScreenScaffold(Route.QUIZ, "Spot check", onBack) { pad ->
         ScreenColumn(pad) {
             Text(view.quizPrompt, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.testTag(Ids.QUIZ_PROMPT))
             ShellTextField(
                 shellValue = view.quizAnswer.reveal(), onInput = { typed(it); onAnswer(it) }, modifier = Modifier.testTag(Ids.QUIZ_ANSWER),
-                placeholder = "word  word  word", singleLine = true,
+                placeholder = "word  word  word", singleLine = true, snapshot = view, sensitiveClipboard = true,
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { onSubmit(answer) }),
             )
@@ -319,7 +323,7 @@ fun ImportKeyScreen(
     onConfirm: (String) -> Unit,
     onBack: () -> Unit,
 ) {
-    val (text, typed) = rememberLatestText(view.importText.reveal())
+    val (text, typed) = rememberLatestText(view.importText.reveal(), snapshot = view)
     ScreenScaffold(Route.IMPORT_KEY, "Import key", onBack) { pad ->
         ScreenColumn(pad) {
             Text(
@@ -328,7 +332,7 @@ fun ImportKeyScreen(
             )
             ShellTextField(
                 shellValue = view.importText.reveal(), onInput = { typed(it); onText(it) }, modifier = Modifier.testTag(Ids.IMPORT_FIELD),
-                label = "Key", minLines = 4,
+                label = "Key", minLines = 4, snapshot = view, sensitiveClipboard = true,
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
                 isError = view.importFeedback.isNotEmpty() && !view.importFeedbackOk,
                 supportingText = {
@@ -377,7 +381,7 @@ fun AccountPickerScreen(
             )
             if (mode == "notebook") {
                 ShellTextField(
-                    shellValue = view.nbCreateName, onInput = onName, singleLine = true, label = "Notebook name",
+                    shellValue = view.nbCreateName, onInput = onName, singleLine = true, label = "Notebook name", snapshot = view,
                     placeholder = "name (optional — empty = the row's name)",
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 )
@@ -426,11 +430,11 @@ private fun AccountRow(a: AccountItem, notebooks: Boolean, disabled: Boolean, on
     }
 }
 
+/** A small status label: the Material 3 [Badge] (non-interactive, so it sits inside a clickable row). */
 @Composable
 private fun Pill(label: String, primary: Boolean = false) {
-    Surface(
-        shape = MaterialTheme.shapes.small,
-        color = if (primary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+    Badge(
+        containerColor = if (primary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
         contentColor = if (primary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-    ) { Text(label, Modifier.padding(horizontal = 8.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall) }
+    ) { Text(label, Modifier.padding(horizontal = 4.dp, vertical = 1.dp), style = MaterialTheme.typography.labelSmall) }
 }

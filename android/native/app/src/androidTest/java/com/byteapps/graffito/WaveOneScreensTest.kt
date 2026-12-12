@@ -162,7 +162,7 @@ class WaveOneScreensTest {
 
     @Test fun backupWordsShowTheWordsAndDispatch() {
         launch("backup-words", Route.BACKUP_WORDS)
-        val ui = model.ui.value
+        val ui = model.views.value!!.ui
         val words = ui.backupWordList.reveal()
         assertEquals(12, words.size)
         val node = rule.onNodeWithTag(Ids.BACKUP_WORDS).fetchSemanticsNode()

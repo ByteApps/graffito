@@ -89,6 +89,19 @@ data class ScreenViews(
     val importKey: ImportKeyView,
     val accountPicker: AccountPickerView,
 ) {
+    /**
+     * These views after the UI wrote [input] to the shell. The shell does not
+     * echo a UI write, so a model keeps its own copy of the field current.
+     */
+    fun withInput(input: ViewInput): ScreenViews = when (input) {
+        is ViewInput.AdvancedExpanded -> copy(backupWords = backupWords.copy(advancedExpanded = input.v1))
+        is ViewInput.EntropySalt -> copy(backupWords = backupWords.copy(entropySalt = input.v1))
+        is ViewInput.QuizAnswer -> copy(quiz = quiz.copy(quizAnswer = input.v1))
+        is ViewInput.ImportText -> copy(importKey = importKey.copy(importText = input.v1))
+        is ViewInput.NbCreateName -> copy(accountPicker = accountPicker.copy(nbCreateName = input.v1))
+        else -> this
+    }
+
     companion object {
         /** A snapshot of an app's current views (tests and previews). */
         fun of(app: GraffitoApp) = ScreenViews(
@@ -108,22 +121,13 @@ data class ScreenViews(
 fun GraffitoRoot(model: AppViewModel) {
     val ready by model.ready.collectAsStateWithLifecycle()
     val failure by model.failure.collectAsStateWithLifecycle()
-    val ui by model.ui.collectAsStateWithLifecycle()
-    val modals by model.openModals.collectAsStateWithLifecycle()
-    val info by model.info.collectAsStateWithLifecycle()
-    val terms by model.terms.collectAsStateWithLifecycle()
-    val onboarding by model.onboarding.collectAsStateWithLifecycle()
-    val entropy by model.entropySource.collectAsStateWithLifecycle()
-    val dice by model.dice.collectAsStateWithLifecycle()
-    val backup by model.backupWords.collectAsStateWithLifecycle()
-    val quiz by model.quiz.collectAsStateWithLifecycle()
-    val import by model.importKey.collectAsStateWithLifecycle()
-    val accounts by model.accountPicker.collectAsStateWithLifecycle()
+    val views by model.views.collectAsStateWithLifecycle()
     when {
         failure != null -> FailedScreen(failure!!, onRestart = model::restart)
-        !ready -> StartingScreen()
+        !ready || views == null -> StartingScreen()
         else -> GraffitoContent(
-            ScreenViews(ui, modals, info, terms, onboarding, entropy, dice, backup, quiz, import, accounts),
+            views!!,
+            secureWindow = model.host.secureWindow,
             dispatch = model::dispatch,
             input = model::input,
             // A real app routes the flag through the shell (UiAction::SecureScreenChanged
@@ -170,6 +174,7 @@ fun GraffitoContent(
     dispatch: (Action) -> Unit,
     input: (ViewInput) -> Unit = {},
     onSecureScreen: (Boolean) -> Unit = {},
+    secureWindow: SecureWindow? = null,
 ) {
     val ui = views.ui
     val modals = views.modals
@@ -187,6 +192,16 @@ fun GraffitoContent(
     // Screens that show key material are capture-proof (the Slint app's list).
     val secure = route == Route.BACKUP_WORDS || route == Route.PRIVATE_KEYS || Modal.PQ_IMPORTED_PRIVATE in modals
     LaunchedEffect(secure) { onSecureScreen(secure) }
+    // The window flag itself does not wait for the shell: the UI holds it while any secure
+    // content is composed (see SecureWindow). Without a host-owned one (tests, previews) the
+    // content binds its own to the activity's window.
+    val ownSecure = remember { SecureWindow() }
+    val sw = secureWindow ?: ownSecure
+    if (secureWindow == null) {
+        val activity = androidx.compose.ui.platform.LocalContext.current.findActivity()
+        androidx.compose.runtime.DisposableEffect(activity) { sw.bind(activity?.window); onDispose { sw.bind(null) } }
+    }
+    if (Modal.PQ_IMPORTED_PRIVATE in modals) HoldSecure(sw)
 
     // The shell's toast (copy confirmations), and a local notice for what this
     // build cannot do yet.
@@ -213,6 +228,8 @@ fun GraffitoContent(
         ) { r ->
             val back = { dispatch(Action.Ui(UiAction.NavBack)) }
             val columns = if (LocalConfiguration.current.screenWidthDp >= 600) 3 else 2
+            // The outgoing screen stays composed through the exit transition, so it keeps the flag.
+            if (r == Route.BACKUP_WORDS || r == Route.PRIVATE_KEYS) HoldSecure(sw)
             when (r) {
                 Route.INFO -> InfoScreen(views.info, onBack = back)
                 Route.TERMS -> {
@@ -299,4 +316,10 @@ fun GraffitoContent(
             onKeep = { dispatch(Action.Ui(UiAction.NavBack)) },
         )
     }
+}
+
+private tailrec fun android.content.Context.findActivity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
