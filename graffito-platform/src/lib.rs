@@ -31,7 +31,12 @@ static FORCED_HITS: AtomicUsize = AtomicUsize::new(0);
 /// a shipped app, and a flag that could be switched back off is one a
 /// parallel test could race. Apple only (Android's backend is a private file
 /// under the app's data dir, with no shared store to protect).
+///
+/// Refuses to run where test hooks are off (a release build): there the
+/// switch must not exist, so nothing in a shipped binary can divert key
+/// storage to memory. A stub `State` therefore cannot be built in release.
 pub fn force_memory_keychain() {
+    assert!(test_hooks_enabled(), "force_memory_keychain: test hooks are off in this build");
     FORCE_MEMORY.store(true, Ordering::SeqCst);
 }
 
