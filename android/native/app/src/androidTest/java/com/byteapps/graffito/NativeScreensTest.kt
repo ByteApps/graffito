@@ -1,5 +1,6 @@
 package com.byteapps.graffito
 
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -65,6 +66,17 @@ class NativeScreensTest {
         assertEquals(0, tagged(Ids.TERMS_ACCEPT))
         rule.onNodeWithTag(Ids.NAV_BACK).performClick()
         waitDispatched(listOf(Action.Ui(UiAction.NavBack)))
+    }
+
+    @Test
+    fun infoWebAddressIsATappableLink() {
+        val want = GraffitoApp.newFixture("info").info()
+        launch("info")
+        rule.onNodeWithTag(Ids.screen(Route.INFO)).assertIsDisplayed()
+        val text = rule.onAllNodesWithText(want.infoBody).fetchSemanticsNodes().single().config
+            .getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)!!.single()
+        val links = text.getLinkAnnotations(0, text.length).map { (it.item as androidx.compose.ui.text.LinkAnnotation.Url).url }
+        assertTrue("links: $links", "https://byteapps.com/graffito/companion" in links)
     }
 
     @Test

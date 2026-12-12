@@ -57,8 +57,19 @@ class ScreenshotsTest {
         rule.waitUntil(10_000) { rule.onAllNodesWithTag(Ids.screen(route)).fetchSemanticsNodes().size == 1 && fontScaleApplied(scale) }
         assertEquals(night, isNight)
         assertEquals(scale, fontScale, 0.01f)
+        // Status/navigation bar icons follow the theme: dark icons on light.
+        rule.waitUntil(5_000) { lightBarIcons() == !night }
+        assertEquals("light status bar icons (dark-on-light) for night=$night", !night, lightBarIcons())
         rule.waitForIdle()
         TestEnv.screenshot("$fixture-$variant.png")
+    }
+
+    private fun lightBarIcons(): Boolean {
+        var v = false
+        scenario!!.onActivity {
+            v = androidx.core.view.WindowCompat.getInsetsController(it.window, it.window.decorView).isAppearanceLightStatusBars
+        }
+        return v
     }
 
     private fun fontScaleApplied(scale: Float): Boolean {

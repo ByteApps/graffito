@@ -2,7 +2,6 @@ package com.byteapps.graffito.ui
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.AccountBox
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -30,7 +29,7 @@ import uniffi.graffito_shell.UiAction
  */
 enum class Tab(val label: String, val icon: ImageVector, val tag: String, val action: Action, val routes: Set<Route>) {
     Notes("Notes", Icons.AutoMirrored.Filled.List, Ids.TAB_NOTES, Action.Ui(UiAction.OpenNotebooks), setOf(Route.NOTEBOOKS, Route.HOME)),
-    Wallet("Wallet", Icons.Filled.AccountBox, Ids.TAB_WALLET, Action.Settings(SettingsAction.OpenCoins), setOf(Route.COINS, Route.ACTIVITY)),
+    Wallet("Wallet", WalletIcon, Ids.TAB_WALLET, Action.Settings(SettingsAction.OpenCoins), setOf(Route.COINS, Route.ACTIVITY)),
     Settings("Settings", Icons.Filled.Settings, Ids.TAB_SETTINGS, Action.Notebooks(NotebooksAction.SettingsOpen), setOf(Route.SETTINGS));
 
     companion object {

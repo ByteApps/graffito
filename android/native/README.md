@@ -38,7 +38,15 @@ notebook list, onboarding and the first-run terms gate, with no modal open.
 Not built yet (placeholder): every route except `info` and `terms`; the tab
 destinations (Wallet = `Coins` through `Settings(OpenCoins)` is provisional);
 predictive-back animations (the back callback is registered, no in-app
-transition is drawn); the `infoShowSlint` attribution (no Slint is linked).
+transition is drawn).
+
+`InfoView.infoShowSlint` is read but deliberately not rendered: it gates the
+Slint app's `AboutSlint` attribution widget, and the native apps link no
+Slint, so there is nothing to attribute (decision recorded for Wave 0). Web
+addresses in the About text are tappable links in the primary colour. System
+bar icons follow the app's own light/dark theme, not the system setting at
+launch. The Wallet tab icon is a small vector in `ui/WalletIcon.kt` (no
+`material-icons-extended`).
 
 ## Run a fixture
 
