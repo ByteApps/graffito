@@ -126,6 +126,71 @@ view types through the generated typealiases):
   `testViewsContainingSecretsPrintRedacted` and the Kotlin
   `secretsPrintRedacted`, `viewsContainingSecretsPrintRedacted`.
 
+## Contract 3: accessibility identifiers
+
+The one list every platform sets on its elements and every flow names. It is
+generated, never typed per platform: `graffito-shell/src/ids.rs`.
+
+- `screen.<route>`: one per `Route` (28), kebab-case fixture name.
+- `modal.<name>`: one per `Modal` (16), kebab-case without `modal-`.
+- `<global>.<action>`: one per variant of every `…Action` enum in
+  `action.rs`, both kebab-case (`onboarding.door-create`,
+  `funding-wallet-screen.funding-use`). The enum source is parsed through
+  `include_str!`, so a new action is a new identifier by itself. A control
+  that carries a payload (`dice-roll`, `set-network`) uses the action's id;
+  a flow passes the payload as the tap step's `args`.
+- `EXTRA_IDS` in `ids.rs`: the explicit table of elements that are not
+  actions but that flows read or type into (fields, labels such as
+  `home.balance`, list rows). `<n>` is a row index and `<key>` a stable key:
+  `home.note-row.<n>.text`, `funding-wallets.row.<key>`.
+
+Exposed as `accessibility_ids()` on the bridge (additive: a new function, no
+frozen type changed). Snapshot: `graffito-shell/tests/snapshots/ids.txt`
+(sorted, one per line), checked by `cargo test -p graffito-shell --test
+ids_snapshot`; regenerate with `UPDATE_SNAPSHOTS=1`. A platform sets the id
+on the element that performs or shows it; a flow naming an id the list does
+not contain fails `graffito-flows` validation, and the Swift and Kotlin
+tests assert the bridge's list equals the checked-in one.
+
+## Contract 4: flow specs and the AppDriver
+
+F1 to F14 (`docs/plans/native-ui-migration.md`) as data:
+`graffito-shell/flows/F01-….json` to `F14-….json`. The source of truth is
+Rust, `graffito-flows/src/defs.rs`; the JSON is generated from it
+(`UPDATE_SNAPSHOTS=1 cargo test -p graffito-flows`) and a test fails on
+drift. The format, step kinds and fields are documented in
+`graffito-flows/src/model.rs`: `tap`, `type`, `key`, `wait_for`,
+`expect_text`, `expect_cb`, `expect_route`, `expect_modal`, `screenshot`,
+`hook`, `repeat` (data tables for the import matrix F2, the dice rolls and
+the 28-screen tour F14), plus `todo` on a step whose detail the source does
+not settle. Hooks (`graffito-flows/src/validate.rs`, `HOOKS`) are the test
+seams: injected scan, stubbed auth, node configuration, mine, fund from the
+test wallet, relaunch, generated test key material.
+
+`graffito-flows` validates every flow: ids against the generated list,
+routes and modals against the enums, `expect_cb` patterns against the
+`"cb: …"` strings in `src/` (a pattern is a glob over the text after `cb: `;
+`new_in_native: true` with a `reason` exempts a line the native app will add),
+hooks, placeholders and required fields.
+
+The `AppDriver` trait (Rust, `graffito-flows/src/runner.rs`), protocol
+(Swift, `apple/GraffitoTests/FlowSpec.swift`) and interface (Kotlin,
+`android/native/app/src/androidTest/.../FlowSpec.kt`) have the same methods:
+tap, type_text, key, wait_for, text_of, route, open_modals, cb_lines,
+screenshot, hook, plus `prepare` for preconditions. A runner executes a spec
+against any driver and stops at the first failing step. A driver answers
+`unsupported` for what it cannot do and every later step that reads state is
+then `unsupported` too; nothing is faked as a pass. Drivers today: the
+headless `FixtureDriver` (Rust) and its Swift/Kotlin twins over the bridge's
+fixture mode run F14 fully green; `MacSocketDriver` (Swift) speaks the Mac
+host's socket commands (tap, type, value, screenshot). The per-flow counts
+of unsupported steps in fixture mode are checked in as
+`graffito-shell/tests/snapshots/flows-summary.txt`, so progress is visible
+when the real state machine lands.
+
+Fast check of contracts 1 to 4: `scripts/native-verify.sh --contracts`
+(docs/native-verify.md).
+
 ## Contract version
 
 `CONTRACT_VERSION` (`graffito-shell/src/lib.rs`), exposed as
@@ -157,3 +222,4 @@ One line per contract change, newest last: date, what, the version after it.
 
 - 2026-12-11: contract version 1: all 30 views, 13 item structs, `Route`, 28 per-global action enums and `Action` cross the bridge; `GraffitoApp` fixture mode, `Section`/`AppListener`, golden interface dump (version 1).
 - 2026-12-11: before the freeze (version stays 1, nothing merged): `Section` renamed `ViewSection` (it shadowed SwiftUI's `Section`); `open_modals()` returns `Vec<Modal>` (new `Modal` enum) instead of `Vec<String>`; `dispatched()` log is bounded (256) and fixture-only, plus `clear_dispatched()`; secrets are `RedactedSecret*` wrappers on the foreign side.
+- 2026-12-12: additive (version stays 1): accessibility identifier list (`graffito_shell::ids`, `accessibility_ids()` on the bridge, `ids.txt` snapshot) and the flow specs F1 to F14 with the AppDriver (`graffito-shell/flows/*.json`, new crate `graffito-flows`, `flows-summary.txt`); Swift and Kotlin bindings and the golden dump regenerated for the new function.

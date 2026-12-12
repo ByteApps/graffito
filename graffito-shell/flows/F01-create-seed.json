@@ -1,0 +1,123 @@
+{
+  "id": "F01",
+  "title": "Create a 12-word seed, back up, pass the quiz, accept terms, land on notebooks",
+  "preconditions": {
+    "fresh_identity": true,
+    "node": false,
+    "network": "regtest"
+  },
+  "steps": [
+    {
+      "kind": "expect_route",
+      "route": "terms"
+    },
+    {
+      "kind": "screenshot",
+      "name": "f01-terms"
+    },
+    {
+      "kind": "tap",
+      "id": "terms.accept-terms"
+    },
+    {
+      "kind": "expect_cb",
+      "line_pattern": "accept-terms target=0"
+    },
+    {
+      "kind": "expect_route",
+      "route": "onboarding"
+    },
+    {
+      "kind": "tap",
+      "id": "onboarding.door-create",
+      "args": {
+        "words": "12"
+      }
+    },
+    {
+      "kind": "expect_cb",
+      "line_pattern": "door=create words=12"
+    },
+    {
+      "kind": "expect_route",
+      "route": "entropy-source"
+    },
+    {
+      "kind": "tap",
+      "id": "entropy-source.pick-entropy-source",
+      "args": {
+        "source": "device"
+      }
+    },
+    {
+      "kind": "expect_route",
+      "route": "backup-words"
+    },
+    {
+      "kind": "expect_text",
+      "id": "backup-words.words",
+      "non_empty": true
+    },
+    {
+      "kind": "screenshot",
+      "name": "f01-backup-words"
+    },
+    {
+      "kind": "tap",
+      "id": "backup-words.backup-continue"
+    },
+    {
+      "kind": "expect_route",
+      "route": "quiz"
+    },
+    {
+      "kind": "type",
+      "id": "quiz.answer-field",
+      "text": "definitely wrong words here"
+    },
+    {
+      "kind": "tap",
+      "id": "quiz.quiz-submit"
+    },
+    {
+      "kind": "expect_route",
+      "route": "quiz"
+    },
+    {
+      "kind": "expect_text",
+      "id": "ui.status",
+      "non_empty": true,
+      "note": "a wrong answer surfaces a status message and activates nothing"
+    },
+    {
+      "kind": "hook",
+      "name": "answer_quiz",
+      "args": {
+        "into": "quiz.answer-field",
+        "prompt": "quiz.prompt",
+        "words": "backup-words.words"
+      }
+    },
+    {
+      "kind": "tap",
+      "id": "quiz.quiz-submit"
+    },
+    {
+      "kind": "expect_cb",
+      "line_pattern": "identity kind=mnemonic account=0 *"
+    },
+    {
+      "kind": "expect_route",
+      "route": "notebooks"
+    },
+    {
+      "kind": "expect_text",
+      "id": "notebooks.row.0.name",
+      "equals": "Notebook 1"
+    },
+    {
+      "kind": "screenshot",
+      "name": "f01-notebooks"
+    }
+  ]
+}

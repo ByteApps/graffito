@@ -18,6 +18,7 @@ pub mod back;
 #[cfg(feature = "uniffi")]
 pub mod bridge;
 pub mod fixture;
+pub mod ids;
 pub mod items;
 pub mod modal;
 pub mod qr;
@@ -28,6 +29,7 @@ pub mod view;
 pub use back::{back_step, BackOp, BackStep, UiPatch};
 pub use action::*;
 pub use fixture::{fixture, fixture_names, open_modals};
+pub use ids::accessibility_ids;
 pub use items::*;
 pub use modal::Modal;
 pub use route::{NavStack, Route};

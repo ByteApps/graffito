@@ -14,6 +14,14 @@ pub fn bridge_version() -> String {
     format!("{} graffito-ffi", env!("CARGO_PKG_VERSION"))
 }
 
+/// The accessibility identifiers every front end sets and every flow spec
+/// names (sorted; `<n>` / `<key>` mark row patterns). Generated from the
+/// shell, see `graffito_shell::ids`.
+#[uniffi::export]
+pub fn accessibility_ids() -> Vec<String> {
+    graffito_shell::accessibility_ids()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -333,6 +341,12 @@ mod shell_tests {
             assert_eq!(app.open_modals(), graffito_shell::open_modals(&v), "{name}");
             assert!(app.dispatched().is_empty());
         }
+    }
+
+    #[test]
+    fn accessibility_ids_match_the_shell() {
+        assert_eq!(accessibility_ids(), graffito_shell::accessibility_ids());
+        assert!(accessibility_ids().iter().any(|i| i == "screen.home"));
     }
 
     #[test]

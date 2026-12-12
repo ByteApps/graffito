@@ -1,0 +1,117 @@
+import XCTest
+@testable import Graffito
+
+/// Flow specs (docs/plans/native-ui-contracts.md, "Contract 4"): all 14 decode,
+/// every identifier is in the list the bridge exports, every route and modal
+/// is real, and F14 (the 28-screen tour) runs through the bridge's fixture
+/// mode. Flows F1 to F13 need the real state machine: they are decoded and
+/// validated here, and the runner reports their steps as unsupported.
+final class FlowSpecTests: XCTestCase {
+    private var repo: URL {
+        URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    }
+    private func loadFlows() throws -> [FlowSpec] {
+        let dir = repo.appendingPathComponent("graffito-shell/flows")
+        let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        return try files.map { try FlowSpec.load($0) }
+    }
+
+    func testAllFourteenFlowsDecode() throws {
+        let flows = try loadFlows()
+        XCTAssertEqual(flows.map(\.id), (1...14).map { String(format: "F%02d", $0) })
+        for f in flows { XCTAssertFalse(try f.expanded().isEmpty, f.id) }
+    }
+
+    func testBridgeIdsEqualTheCheckedInList() throws {
+        let file = try String(contentsOf: repo.appendingPathComponent("graffito-shell/tests/snapshots/ids.txt"), encoding: .utf8)
+        XCTAssertEqual(accessibilityIds(), file.split(separator: "\n").map(String.init))
+    }
+
+    func testEveryIdRouteAndModalIsReal() throws {
+        let ids = accessibilityIds()
+        let names = fixtureNames()
+        let routes = Set(names.filter { !$0.hasPrefix("modal-") })
+        let modals = Set(names.filter { $0.hasPrefix("modal-") }.map { String($0.dropFirst("modal-".count)) })
+        XCTAssertEqual(routes.count, 28)
+        var problems: [String] = []
+        for f in try loadFlows() {
+            for s in try f.expanded() {
+                if let id = s.id, !Flows.isKnown(ids, id) { problems.append("\(f.id): unknown id \(id)") }
+                if s.kind == "expect_route", !routes.contains(s.route ?? "") { problems.append("\(f.id): route \(s.route ?? "nil")") }
+                if s.kind == "expect_modal", !modals.contains(s.modal ?? "") { problems.append("\(f.id): modal \(s.modal ?? "nil")") }
+                if s.kind == "expect_cb", s.linePattern?.isEmpty != false { problems.append("\(f.id): empty cb pattern") }
+            }
+        }
+        XCTAssertEqual(problems, [])
+    }
+
+    func testGlobAndPatterns() {
+        XCTAssertTrue(Flows.glob("door=create words=*", "door=create words=12"))
+        XCTAssertFalse(Flows.glob("door=import", "door=import now"))
+        XCTAssertTrue(Flows.isKnown(["home.note-row.<n>.text"], "home.note-row.7.text"))
+        XCTAssertFalse(Flows.isKnown(["home.note-row.<n>.text"], "home.note-row.x.text"))
+        XCTAssertEqual(Flows.kebab("ImportKey"), "import-key")
+    }
+
+    /// F14 through the bridge: load each screen's fixture, assert the route.
+    func testTourRunsAgainstTheBridgeFixtures() throws {
+        let flows = try loadFlows()
+        let tour = try XCTUnwrap(flows.last)
+        XCTAssertEqual(tour.id, "F14")
+        let d = BridgeFixtureDriver()
+        let r = Flows.run(tour, on: d)
+        XCTAssertNil(r.failedAt, "\(r.results.first { if case .fail = $0.status { return true }; return false } as Any)")
+        XCTAssertEqual(r.passed, 112)
+        XCTAssertEqual(d.screenshots.count, 28)
+    }
+
+    /// The other thirteen are honest: nothing passes without the state machine.
+    func testStateFlowsAreUnsupportedNotFaked() throws {
+        for f in try loadFlows().dropLast() {
+            let r = Flows.run(f, on: BridgeFixtureDriver())
+            XCTAssertNil(r.failedAt, f.id)
+            XCTAssertEqual(r.passed, 0, f.id)
+            XCTAssertEqual(r.unsupported + r.todo, r.results.count, f.id)
+        }
+    }
+}
+
+/// Headless driver over the bridge's fixture mode (same behaviour as the
+/// Rust FixtureDriver in graffito-flows).
+final class BridgeFixtureDriver: AppDriver {
+    private var app: GraffitoApp?
+    var screenshots: [String] = []
+    private func unsupported(_ what: String) throws -> Never { throw DriverError.unsupported("unsupported in fixture mode: \(what)") }
+    private func loaded() throws -> GraffitoApp {
+        guard let app else { throw DriverError.failed("no fixture loaded") }
+        return app
+    }
+    private func load(_ name: String) throws {
+        if let app { try app.loadFixture(name: name) } else { app = try GraffitoApp.newFixture(name: name) }
+    }
+    func prepare(_ pre: FlowPreconditions) throws {
+        guard let f = pre.fixture else { try unsupported("a fresh identity needs the real state machine") }
+        try load(f)
+    }
+    func tap(_ id: String, args: [String: String]) throws { try unsupported("tap \(id)") }
+    func typeText(_ id: String, _ text: String) throws { try unsupported("type into \(id)") }
+    func key(_ name: String) throws { try unsupported("key \(name)") }
+    func waitFor(_ id: String, timeoutMs: UInt64) throws {
+        let a = try loaded()
+        if id.hasPrefix("screen.") {
+            if "screen.\(Flows.kebab("\(a.route())"))" == id { return }
+            throw DriverError.failed("\(id) is not shown")
+        }
+        try unsupported("wait_for \(id)")
+    }
+    func textOf(_ id: String) throws -> String { try unsupported("text of \(id)") }
+    func route() throws -> String { Flows.kebab("\(try loaded().route())") }
+    func openModals() throws -> [String] { try loaded().openModals().map { Flows.kebab("\($0)") } }
+    func cbLines() throws -> [String] { try unsupported("cb: lines") }
+    func screenshot(_ name: String) throws { _ = try loaded(); screenshots.append(name) }
+    func hook(_ name: String, args: [String: String]) throws {
+        guard name == "load_fixture", let n = args["name"] else { try unsupported("hook \(name)") }
+        try load(n)
+    }
+}

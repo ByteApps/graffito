@@ -876,6 +876,8 @@ internal object IntegrityCheckingUniffiLib {
     }
 
     internal fun ensureInitialized() = Unit
+    external fun uniffi_graffito_ffi_checksum_func_accessibility_ids(
+    ): Int
     external fun uniffi_graffito_ffi_checksum_func_bridge_version(
     ): Int
     external fun uniffi_graffito_ffi_checksum_func_storage_probe(
@@ -1104,6 +1106,8 @@ internal object UniffiLib {
     ): RustBufferTermsView.ByValue
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_ui(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBufferUiView.ByValue
+    external fun uniffi_graffito_ffi_fn_func_accessibility_ids(uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_graffito_ffi_fn_func_bridge_version(uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_graffito_ffi_fn_func_storage_probe(uniffi_out_err: Pointer, 
@@ -1235,6 +1239,9 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
+    if ((lib.uniffi_graffito_ffi_checksum_func_accessibility_ids() and 0xFFFF) != 3038) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_graffito_ffi_checksum_func_bridge_version() and 0xFFFF) != 57668) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -3786,6 +3793,21 @@ public object FfiConverterSequenceTypeModal: FfiConverterRustBuffer<List<Modal>>
 
 
 
+
+        /**
+         * The accessibility identifiers every front end sets and every flow spec
+         * names (sorted; `<n>` / `<key>` mark row patterns). Generated from the
+         * shell, see `graffito_shell::ids`.
+         */ fun `accessibilityIds`(): List<kotlin.String> {
+            return FfiConverterSequenceString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_func_accessibility_ids(
+    
+        _status)
+}
+    )
+    }
+    
 
         /**
          * Crate version plus the bridge name.

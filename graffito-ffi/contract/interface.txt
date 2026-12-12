@@ -840,6 +840,7 @@ object GraffitoApp
   method sweep() -> SweepView
   method terms() -> TermsView
   method ui() -> UiView
+fn accessibility_ids() -> Vec<String>
 fn bridge_version() -> String
 fn contract_version() -> u32
 fn fixture_names() -> Vec<String>

@@ -3,6 +3,15 @@
 #
 #   scripts/native-verify.sh [--run-id ID] [--only step[,step...]]
 #                            [--skip step[,step...]] [--out DIR] [--keep]
+#   scripts/native-verify.sh --contracts [--run-id ID] [--out DIR]
+#
+# --contracts: the fast contract-only mode (no node, simulators, emulator or
+# app builds; about a minute warm). One step, "contracts": shell tests
+# (default features, then uniffi), the ffi contract test, fixture and
+# identifier snapshots (both run inside the shell tests), flow-spec
+# validation and the headless F14 tour (graffito-flows), the toolkit-free
+# dependency check, and scripts/build-bridge.sh --check --contract (golden
+# interface dump). Prints PASS/FAIL and the wall time.
 #
 # Steps, in order: preflight rust node bridge ios android macos slint sheets.
 # Each step logs to <run dir>/logs/<step>.log and is recorded as PASS, FAIL or
@@ -49,7 +58,7 @@ deny_vars_check() {
   fi
 }
 
-RUN_ID="" ONLY="" SKIP="" OUT="" KEEP=0
+RUN_ID="" ONLY="" SKIP="" OUT="" KEEP=0 CONTRACTS=0
 usage() { sed -n '2,/^set -uo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -58,10 +67,12 @@ while [ $# -gt 0 ]; do
     --skip) SKIP="${2:?--skip needs a value}"; shift 2 ;;
     --out) OUT="${2:?--out needs a value}"; shift 2 ;;
     --keep) KEEP=1; shift ;;
+    --contracts) CONTRACTS=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
 done
+[ "$CONTRACTS" = 1 ] && ALL_STEPS="contracts"
 [ -n "$RUN_ID" ] || RUN_ID="$(date +%Y%m%d-%H%M%S)-$$"
 case "$RUN_ID" in *[!A-Za-z0-9._-]*) echo "run id may only contain A-Za-z0-9._-" >&2; exit 2 ;; esac
 ONLY="$(echo "$ONLY" | tr ',' ' ')"; SKIP="$(echo "$SKIP" | tr ',' ' ')"
@@ -170,6 +181,18 @@ step_rust() {
     esac
   done
   cargo test --locked -p app-core --lib --bins "${args[@]}"
+}
+
+# ---- contracts (fast mode: --contracts) -----------------------------------
+step_contracts() {
+  cargo test --locked -p graffito-shell
+  cargo test --locked -p graffito-shell --features uniffi
+  cargo test --locked -p graffito-ffi
+  cargo test --locked -p graffito-flows
+  local n; n="$(cargo tree --locked -p graffito-shell | grep -ci 'slint\|uniffi' || true)"
+  echo "graffito-shell default tree: $n slint/uniffi lines"
+  [ "$n" = 0 ]
+  scripts/build-bridge.sh --check --contract
 }
 
 # ---- 3 node ----------------------------------------------------------------

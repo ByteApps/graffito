@@ -1,0 +1,155 @@
+{
+  "id": "F14",
+  "title": "The 28-screen screenshot tour",
+  "preconditions": {
+    "fixture": "home",
+    "fresh_identity": false,
+    "node": false,
+    "network": "regtest",
+    "note": "rows are generated from the Route enum; each screen is loaded as its named shell fixture"
+  },
+  "tables": {
+    "tour": [
+      {
+        "fixture": "onboarding",
+        "route": "onboarding"
+      },
+      {
+        "fixture": "import-key",
+        "route": "import-key"
+      },
+      {
+        "fixture": "backup-words",
+        "route": "backup-words"
+      },
+      {
+        "fixture": "quiz",
+        "route": "quiz"
+      },
+      {
+        "fixture": "home",
+        "route": "home"
+      },
+      {
+        "fixture": "note",
+        "route": "note"
+      },
+      {
+        "fixture": "compose",
+        "route": "compose"
+      },
+      {
+        "fixture": "contacts",
+        "route": "contacts"
+      },
+      {
+        "fixture": "settings",
+        "route": "settings"
+      },
+      {
+        "fixture": "account-picker",
+        "route": "account-picker"
+      },
+      {
+        "fixture": "coins",
+        "route": "coins"
+      },
+      {
+        "fixture": "activity",
+        "route": "activity"
+      },
+      {
+        "fixture": "funding-wallet",
+        "route": "funding-wallet"
+      },
+      {
+        "fixture": "export-psbt",
+        "route": "export-psbt"
+      },
+      {
+        "fixture": "import-signed-psbt",
+        "route": "import-signed-psbt"
+      },
+      {
+        "fixture": "funding-wallets",
+        "route": "funding-wallets"
+      },
+      {
+        "fixture": "sweep",
+        "route": "sweep"
+      },
+      {
+        "fixture": "notebooks",
+        "route": "notebooks"
+      },
+      {
+        "fixture": "public-keys",
+        "route": "public-keys"
+      },
+      {
+        "fixture": "private-keys",
+        "route": "private-keys"
+      },
+      {
+        "fixture": "pay-from",
+        "route": "pay-from"
+      },
+      {
+        "fixture": "change",
+        "route": "change"
+      },
+      {
+        "fixture": "terms",
+        "route": "terms"
+      },
+      {
+        "fixture": "info",
+        "route": "info"
+      },
+      {
+        "fixture": "confirm",
+        "route": "confirm"
+      },
+      {
+        "fixture": "entropy-source",
+        "route": "entropy-source"
+      },
+      {
+        "fixture": "dice",
+        "route": "dice"
+      },
+      {
+        "fixture": "quantum-keys",
+        "route": "quantum-keys"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "kind": "repeat",
+      "table": "tour",
+      "steps": [
+        {
+          "kind": "hook",
+          "name": "load_fixture",
+          "args": {
+            "name": "${fixture}"
+          }
+        },
+        {
+          "kind": "wait_for",
+          "id": "screen.${route}",
+          "timeout_ms": 5000
+        },
+        {
+          "kind": "expect_route",
+          "route": "${route}"
+        },
+        {
+          "kind": "screenshot",
+          "name": "tour-${route}"
+        }
+      ]
+    }
+  ]
+}

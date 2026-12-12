@@ -3047,6 +3047,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "graffito-flows"
+version = "0.1.0"
+dependencies = [
+ "graffito-shell",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "graffito-platform"
 version = "0.1.0"
 dependencies = [

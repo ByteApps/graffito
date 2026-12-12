@@ -34,6 +34,26 @@ go to the terminal; a failed step prints the tail of its log.
 
 `--keep` leaves the node and emulator running and prints how to stop them.
 
+### Fast contract mode
+
+`scripts/native-verify.sh --contracts [--run-id ID] [--out DIR]` runs the
+contract checks only and nothing else: no node, simulator, emulator or app
+build, and no preflight tool requirements beyond `cargo`. About 45 seconds
+with a warm `target/`. It is one step, `contracts`, that runs:
+
+1. `cargo test --locked -p graffito-shell`, then again with `--features uniffi`
+   (fixture snapshots, the identifier snapshot `tests/snapshots/ids.txt`,
+   the action-covers-callbacks test, the bridge wire tests);
+2. `cargo test --locked -p graffito-ffi` (golden interface dump test);
+3. `cargo test --locked -p graffito-flows` (flow JSON in sync with the Rust
+   definitions, every flow valid, F14 green headless, `flows-summary.txt`);
+4. `cargo tree -p graffito-shell | grep -ci 'slint\|uniffi'` must print 0;
+5. `scripts/build-bridge.sh --check --contract` (the golden dump).
+
+Run it before opening a screen or contract pull request; the full run still
+covers the Swift and Kotlin decoder tests (`FlowSpecTests`, `FlowSpecTest`),
+which need a simulator and an emulator.
+
 ### Test hooks
 
 The bridge's `test-hooks` Cargo feature is off by default. `scripts/build-bridge.sh
