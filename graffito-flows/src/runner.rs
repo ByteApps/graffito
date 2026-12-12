@@ -36,7 +36,9 @@ pub trait AppDriver {
     fn route(&mut self) -> DResult<String>;
     /// Kebab-case modal names, without the `modal-` prefix.
     fn open_modals(&mut self) -> DResult<Vec<String>>;
-    /// Every `cb:` line so far, in order, WITHOUT the `cb: ` prefix.
+    /// Every `cb:` line so far, in order, WITHOUT the `cb: ` prefix. The log
+    /// is CUMULATIVE across relaunches (a relaunch appends, never restarts);
+    /// the runner still resets its mark if the log comes back shorter.
     fn cb_lines(&mut self) -> DResult<Vec<String>>;
     fn screenshot(&mut self, name: &str) -> DResult<()>;
     fn hook(&mut self, name: &str, args: &Args) -> DResult<()>;
@@ -204,6 +206,9 @@ fn exec(step: &Step, d: &mut dyn AppDriver, vars: &BTreeMap<String, String>, cb_
             let deadline = Instant::now() + Duration::from_millis(step.timeout_ms.unwrap_or(5000));
             loop {
                 let lines = d.cb_lines()?;
+                if lines.len() < *cb_mark {
+                    *cb_mark = 0; // the log restarted (relaunch): read it from the top
+                }
                 if lines.iter().skip(*cb_mark).any(|l| glob_match(pat, l)) {
                     return Ok(());
                 }

@@ -44,6 +44,7 @@ jobs:
           cargo test --locked -p notes-core -p graffito-core
           cargo test --locked -p graffito-shell
           cargo test --locked -p graffito-shell --features uniffi
+          cargo test --locked -p graffito-flows
       - name: app-core (without the two node suites; the Core one runs below)
         run: |
           args=()

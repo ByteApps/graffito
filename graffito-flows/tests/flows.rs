@@ -5,7 +5,7 @@
 
 use graffito_flows::defs::{all, file_stem};
 use graffito_flows::validate::{validate, Ctx};
-use graffito_flows::{run_flow, Flow, FixtureDriver, StepStatus};
+use graffito_flows::{run_flow, DriverError, Flow, FixtureDriver, Step, StepStatus};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -103,6 +103,68 @@ fn validation_catches_a_renamed_id_a_bad_route_and_a_dead_cb() {
         s.new_in_native = Some(true);
     });
     assert!(e.iter().any(|m| m.contains("needs a reason")), "{e:?}");
+}
+
+#[test]
+fn a_wildcard_pattern_with_a_dead_literal_prefix_fails() {
+    for dead in ["refrsh-by-nobody notes=*", "refresh-coins busy extra words *"] {
+        let e = tampered(|f| {
+            let s = f.steps.iter_mut().find(|s| s.line_pattern.as_deref() == Some("compose-open")).unwrap();
+            s.line_pattern = Some(dead.into());
+        });
+        assert!(e.iter().any(|m| m.contains("no cb: line in src/")), "{dead}: {e:?}");
+    }
+    // a placeholder is one token: the label cannot hide a space
+    assert!(!graffito_flows::validate::template_admits("\u{1} busy", "a b busy"));
+    assert!(graffito_flows::validate::template_admits("\u{1} busy", "ab busy"));
+}
+
+/// Fake app whose `cb:` log RESTARTS on relaunch (the shape the runner must
+/// survive even though the contract says the log is cumulative).
+struct RestartingLog {
+    lines: Vec<String>,
+}
+impl graffito_flows::AppDriver for RestartingLog {
+    fn prepare(&mut self, _: &graffito_flows::Preconditions) -> Result<(), DriverError> {
+        Ok(())
+    }
+    fn tap(&mut self, _: &str, _: &graffito_flows::model::Args) -> Result<(), DriverError> {
+        self.lines.extend(["a".to_string(), "b".to_string(), "c".to_string()]);
+        Ok(())
+    }
+    fn type_text(&mut self, _: &str, _: &str) -> Result<(), DriverError> { Ok(()) }
+    fn key(&mut self, _: &str) -> Result<(), DriverError> { Ok(()) }
+    fn wait_for(&mut self, _: &str, _: u64) -> Result<(), DriverError> { Ok(()) }
+    fn text_of(&mut self, _: &str) -> Result<String, DriverError> { Ok(String::new()) }
+    fn route(&mut self) -> Result<String, DriverError> { Ok("home".into()) }
+    fn open_modals(&mut self) -> Result<Vec<String>, DriverError> { Ok(vec![]) }
+    fn cb_lines(&mut self) -> Result<Vec<String>, DriverError> { Ok(self.lines.clone()) }
+    fn screenshot(&mut self, _: &str) -> Result<(), DriverError> { Ok(()) }
+    fn hook(&mut self, name: &str, _: &graffito_flows::model::Args) -> Result<(), DriverError> {
+        if name == "relaunch" {
+            self.lines = vec!["boot auto-unlock=1".to_string()];
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn expect_cb_survives_a_log_that_restarts_after_relaunch() {
+    let steps = vec![
+        Step::tap("home.compose-open"),
+        Step::hook("relaunch", &[]),
+        Step::cb("boot auto-unlock=*").timeout(200),
+    ];
+    let flow = Flow {
+        id: "T".into(),
+        title: "t".into(),
+        preconditions: graffito_flows::Preconditions { fixture: None, fresh_identity: false, node: false, network: "regtest".into(), note: None },
+        tables: BTreeMap::new(),
+        steps,
+    };
+    let r = run_flow(&flow, &mut RestartingLog { lines: vec![] }, &BTreeMap::new());
+    assert_eq!(r.failed_at, None, "{:?}", r.first_failure());
+    assert_eq!(r.passed(), 3);
 }
 
 #[test]

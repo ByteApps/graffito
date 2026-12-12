@@ -77,6 +77,32 @@ class FlowSpecTest {
     }
 
     @Test
+    fun expectCbSurvivesALogThatRestarts() {
+        val f = FlowSpec.parse("""
+            {"id":"T","title":"t","preconditions":{"fresh_identity":false,"node":false,"network":"regtest"},
+             "steps":[{"kind":"tap","id":"home.compose-open"},{"kind":"hook","name":"relaunch"},
+                      {"kind":"expect_cb","line_pattern":"boot auto-unlock=*","timeout_ms":200}]}
+        """.trimIndent())
+        val d = object : AppDriver {
+            var lines = listOf<String>()
+            override fun prepare(pre: FlowPreconditions) {}
+            override fun tap(id: String, args: Map<String, String>) { lines = listOf("a", "b", "c") }
+            override fun typeText(id: String, text: String) {}
+            override fun key(name: String) {}
+            override fun waitFor(id: String, timeoutMs: Long) {}
+            override fun textOf(id: String) = ""
+            override fun route() = "home"
+            override fun openModals() = listOf<String>()
+            override fun cbLines() = lines
+            override fun screenshot(name: String) {}
+            override fun hook(name: String, args: Map<String, String>) { if (name == "relaunch") lines = listOf("boot auto-unlock=1") }
+        }
+        val r = Flows.run(f, d)
+        assertNull(r.failedAt)
+        assertEquals(3, r.passed)
+    }
+
+    @Test
     fun stateFlowsAreUnsupportedNotFaked() {
         for (f in flows().dropLast(1)) {
             val r = Flows.run(f, BridgeFixtureDriver())

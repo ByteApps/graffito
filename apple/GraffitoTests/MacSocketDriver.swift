@@ -58,7 +58,12 @@ final class MacSocketDriver: AppDriver {
         _ = try ok(["cmd": "ping"])
         if pre.fixture != nil || pre.freshIdentity { throw DriverError.unsupported("the spike app has no fixture or identity state") }
     }
-    func tap(_ id: String, args: [String: String]) throws { _ = try ok(["cmd": "tap", "id": id]) }
+    func tap(_ id: String, args: [String: String]) throws {
+        // The socket's tap carries no payload; passing a step that needs args
+        // would silently tap without them.
+        if !args.isEmpty { throw DriverError.unsupported("driver socket tap has no args (\(id) needs \(args.keys.sorted()))") }
+        _ = try ok(["cmd": "tap", "id": id])
+    }
     func typeText(_ id: String, _ text: String) throws { _ = try ok(["cmd": "type", "id": id, "text": text]) }
     func key(_ name: String) throws { throw DriverError.unsupported("driver socket has no key command") }
     func waitFor(_ id: String, timeoutMs: UInt64) throws {

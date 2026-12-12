@@ -112,7 +112,9 @@ protocol AppDriver {
     func route() throws -> String
     /// Kebab-case modal names without the `modal-` prefix.
     func openModals() throws -> [String]
-    /// Every `cb:` line so far, without the prefix.
+    /// Every `cb:` line so far, without the prefix. CUMULATIVE across
+    /// relaunches (a relaunch appends, never restarts); the runner still
+    /// resets its mark if the log comes back shorter.
     func cbLines() throws -> [String]
     func screenshot(_ name: String) throws
     func hook(_ name: String, args: [String: String]) throws
@@ -243,7 +245,9 @@ enum Flows {
             let pat = s.linePattern ?? ""
             let deadline = Date().addingTimeInterval(Double(s.timeoutMs ?? 5000) / 1000)
             while true {
-                if try d.cbLines().dropFirst(mark).contains(where: { glob(pat, $0) }) { return }
+                let lines = try d.cbLines()
+                if lines.count < mark { mark = 0 }  // the log restarted (relaunch)
+                if lines.dropFirst(mark).contains(where: { glob(pat, $0) }) { return }
                 if Date() >= deadline { throw bad("no cb: line matching \(pat) since the last action") }
                 Thread.sleep(forTimeInterval: 0.05)
             }

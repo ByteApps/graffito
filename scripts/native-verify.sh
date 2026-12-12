@@ -165,7 +165,7 @@ step_preflight() {
 
 # ---- 2 rust ----------------------------------------------------------------
 step_rust() {
-  cargo test --locked -p notes-core -p graffito-core -p graffito-ffi
+  cargo test --locked -p notes-core -p graffito-core -p graffito-ffi -p graffito-flows
   # graffito-shell twice: its UniFFI wire tests (bridge.rs) exist only with
   # the `uniffi` feature, which no other test run enables for this crate.
   cargo test --locked -p graffito-shell
@@ -189,7 +189,7 @@ step_contracts() {
   cargo test --locked -p graffito-shell --features uniffi
   cargo test --locked -p graffito-ffi
   cargo test --locked -p graffito-flows
-  local n; n="$(cargo tree --locked -p graffito-shell | grep -ci 'slint\|uniffi' || true)"
+  local n; n="$(cargo tree --locked -p graffito-shell --prefix none --format '{p}' | grep -ciE '^(slint|uniffi)' || true)"
   echo "graffito-shell default tree: $n slint/uniffi lines"
   [ "$n" = 0 ]
   scripts/build-bridge.sh --check --contract

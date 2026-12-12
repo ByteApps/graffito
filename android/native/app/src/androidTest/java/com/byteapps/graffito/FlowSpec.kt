@@ -73,7 +73,11 @@ interface AppDriver {
     fun route(): String
     /** Kebab-case modal names without the `modal-` prefix. */
     fun openModals(): List<String>
-    /** Every `cb:` line so far, without the prefix. */
+    /**
+     * Every `cb:` line so far, without the prefix. CUMULATIVE across
+     * relaunches (a relaunch appends, never restarts); the runner still
+     * resets its mark if the log comes back shorter.
+     */
     fun cbLines(): List<String>
     fun screenshot(name: String)
     fun hook(name: String, args: Map<String, String>)
@@ -182,7 +186,9 @@ object Flows {
                 val pat = s.str("line_pattern") ?: ""
                 val deadline = System.currentTimeMillis() + s.o.optLong("timeout_ms", 5000)
                 while (true) {
-                    if (d.cbLines().drop(mark[0]).any { glob(pat, it) }) return
+                    val lines = d.cbLines()
+                    if (lines.size < mark[0]) mark[0] = 0  // the log restarted (relaunch)
+                    if (lines.drop(mark[0]).any { glob(pat, it) }) return
                     if (System.currentTimeMillis() >= deadline) throw DriverFailed("no cb: line matching $pat since the last action")
                     Thread.sleep(50)
                 }

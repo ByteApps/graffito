@@ -30,11 +30,13 @@
     },
     {
       "kind": "expect_cb",
-      "line_pattern": "boot auto-unlock=*"
+      "line_pattern": "boot auto-unlock=*",
+      "todo": "printed only on a keychain boot (an APP_KEY boot prints nothing)"
     },
     {
       "kind": "expect_route",
-      "route": "notebooks"
+      "route": "notebooks",
+      "todo": "a keychain boot lands on notebooks only with config.auto_unlock; otherwise the onboarding restore door shows (src/lib.rs boot comment), so this needs stub_auth plus a restore-saved-key tap once the boot mode is fixed"
     },
     {
       "kind": "expect_text",

@@ -121,16 +121,16 @@
       "args": {}
     },
     {
-      "kind": "tap",
-      "id": "onboarding.restore-saved-key",
-      "todo": "whether a relaunch lands on the restore door or auto-unlocks depends on config.auto_unlock; cb: boot auto-unlock=N tells which"
-    },
-    {
       "kind": "hook",
       "name": "stub_auth",
       "args": {
         "result": "ok"
       }
+    },
+    {
+      "kind": "tap",
+      "id": "onboarding.restore-saved-key",
+      "todo": "whether a relaunch lands on the restore door or auto-unlocks depends on config.auto_unlock; cb: boot auto-unlock=N tells which"
     },
     {
       "kind": "tap",

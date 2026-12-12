@@ -33,6 +33,28 @@ pub const HOOKS: &[(&str, &str)] = &[
 /// Environment tokens a `type` text may use.
 pub const ENV_TOKENS: &[&str] = &["$NODE_URL", "$NODE_USER", "$NODE_PASS"];
 
+/// Labels a source template that BEGINS with a placeholder can take. Three
+/// `cb: {label} ...` lines in `src/pending.rs` print `purpose.label()`, whose
+/// only values are in `WalletStoresPurpose::label` (`src/lib.rs`). A pattern
+/// can match such a template only through one of these.
+pub const LEADING_PLACEHOLDER_LABELS: &[&str] = &["refresh-coins", "refresh-notebooks"];
+
+/// Replace a leading placeholder with each allowlisted label; other
+/// templates are kept as they are.
+pub fn expand_leading(templates: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for t in templates {
+        if let Some(rest) = t.strip_prefix('\u{1}') {
+            for l in LEADING_PLACEHOLDER_LABELS {
+                out.push(format!("{l}{rest}"));
+            }
+        } else {
+            out.push(t.clone());
+        }
+    }
+    out
+}
+
 pub struct Ctx {
     pub ids: Vec<String>,
     /// Format strings of every `cb: ` println in the app source, with each
@@ -108,8 +130,8 @@ fn extract_cb(src: &str, out: &mut Vec<String>) {
     }
 }
 
-/// Can some string match both the source template (`\u{1}` = any) and the
-/// flow pattern (`*` = any)?
+/// Can some string match both the source template (`\u{1}` = one token, no
+/// spaces) and the flow pattern (`*` = any)?
 pub fn template_admits(template: &str, pattern: &str) -> bool {
     let t: Vec<char> = template.chars().collect();
     let p: Vec<char> = pattern.chars().collect();
@@ -128,7 +150,7 @@ pub fn template_admits(template: &str, pattern: &str) -> bool {
         let pa = j < n && p[j] == '*';
         if ta {
             stack.push((i + 1, j));
-            if j < n {
+            if j < n && p[j] != ' ' {
                 stack.push((i, j + 1));
             }
         }
@@ -161,6 +183,7 @@ pub fn validate(flow: &Flow, ctx: &Ctx) -> Vec<String> {
     if steps.is_empty() {
         errs.push(format!("{}: no steps", flow.id));
     }
+    let templates = expand_leading(&ctx.cb_templates);
     let modals: Vec<String> = Modal::ALL.iter().map(|m| modal_id(*m).trim_start_matches("modal.").to_string()).collect();
     for (i, s) in steps.iter().enumerate() {
         let mut all = vec![];
@@ -232,7 +255,7 @@ pub fn validate(flow: &Flow, ctx: &Ctx) -> Vec<String> {
                     }
                 } else if s.todo.is_none()
                     && !ctx.cb_templates.is_empty()
-                    && !ctx.cb_templates.iter().any(|t| template_admits(t, p))
+                    && !templates.iter().any(|t| template_admits(t, p))
                 {
                     e(&mut errs, i, format!("no cb: line in src/ can match {p:?}"));
                 }

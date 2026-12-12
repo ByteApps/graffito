@@ -47,7 +47,8 @@ with a warm `target/`. It is one step, `contracts`, that runs:
 2. `cargo test --locked -p graffito-ffi` (golden interface dump test);
 3. `cargo test --locked -p graffito-flows` (flow JSON in sync with the Rust
    definitions, every flow valid, F14 green headless, `flows-summary.txt`);
-4. `cargo tree -p graffito-shell | grep -ci 'slint\|uniffi'` must print 0;
+4. `cargo tree -p graffito-shell --prefix none --format '{p}' | grep -ciE '^(slint|uniffi)'`
+   (package names only) must print 0;
 5. `scripts/build-bridge.sh --check --contract` (the golden dump).
 
 Run it before opening a screen or contract pull request; the full run still

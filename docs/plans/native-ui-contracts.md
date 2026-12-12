@@ -180,7 +180,10 @@ tap, type_text, key, wait_for, text_of, route, open_modals, cb_lines,
 screenshot, hook, plus `prepare` for preconditions. A runner executes a spec
 against any driver and stops at the first failing step. A driver answers
 `unsupported` for what it cannot do and every later step that reads state is
-then `unsupported` too; nothing is faked as a pass. Drivers today: the
+then `unsupported` too; nothing is faked as a pass. A driver that cannot
+deliver a step's `args` answers `unsupported` rather than dropping them.
+`cb_lines` is cumulative across relaunches (a relaunch appends to the log);
+runners also reset their mark to 0 if the log comes back shorter. Drivers today: the
 headless `FixtureDriver` (Rust) and its Swift/Kotlin twins over the bridge's
 fixture mode run F14 fully green; `MacSocketDriver` (Swift) speaks the Mac
 host's socket commands (tap, type, value, screenshot). The per-flow counts

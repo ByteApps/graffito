@@ -203,9 +203,9 @@ pub fn f06() -> Flow {
         Step::cb("compose id=* txid=* fee=* vsize=* to=* private=true*broadcast=ok").timeout(60000),
         Step::hook("mine_blocks", &[("n", "1")]),
         Step::hook("relaunch", &[]),
+        Step::hook("stub_auth", &[("result", "ok")]),
         Step::tap("onboarding.restore-saved-key")
             .todo("whether a relaunch lands on the restore door or auto-unlocks depends on config.auto_unlock; cb: boot auto-unlock=N tells which"),
-        Step::hook("stub_auth", &[("result", "ok")]),
         Step::tap_args("home.open-note", &[("index", "0")]),
         Step::cb("open-note id=* status=* decrypted=*"),
         Step::route("note"),
@@ -391,8 +391,10 @@ pub fn f13() -> Flow {
     let mut s = login();
     s.extend([
         Step::hook("relaunch", &[]),
-        Step::cb("boot auto-unlock=*"),
-        Step::route("notebooks"),
+        Step::cb("boot auto-unlock=*")
+            .todo("printed only on a keychain boot (an APP_KEY boot prints nothing)"),
+        Step::route("notebooks")
+            .todo("a keychain boot lands on notebooks only with config.auto_unlock; otherwise the onboarding restore door shows (src/lib.rs boot comment), so this needs stub_auth plus a restore-saved-key tap once the boot mode is fixed"),
         Step::text_equals("notebooks.row.0.name", "Notebook 1"),
         Step::tap("notebooks.settings-open"),
         Step::tap("settings.open-info")

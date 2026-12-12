@@ -66,6 +66,27 @@ final class FlowSpecTests: XCTestCase {
         XCTAssertEqual(d.screenshots.count, 28)
     }
 
+    /// A log that restarts after a relaunch must not hide new lines.
+    func testExpectCbSurvivesALogThatRestarts() throws {
+        let json = """
+        {"id":"T","title":"t","preconditions":{"fresh_identity":false,"node":false,"network":"regtest"},
+         "steps":[{"kind":"tap","id":"home.compose-open"},{"kind":"hook","name":"relaunch"},
+                  {"kind":"expect_cb","line_pattern":"boot auto-unlock=*","timeout_ms":200}]}
+        """
+        let f = try JSONDecoder().decode(FlowSpec.self, from: Data(json.utf8))
+        let r = Flows.run(f, on: RestartingLogDriver())
+        XCTAssertNil(r.failedAt)
+        XCTAssertEqual(r.passed, 3)
+    }
+
+    /// The driver socket's tap has no payload: a step with args must not pass.
+    func testMacSocketTapRefusesArgs() {
+        let d = MacSocketDriver(socketPath: "/nonexistent")
+        XCTAssertThrowsError(try d.tap("home.open-note", args: ["index": "0"])) { e in
+            guard case DriverError.unsupported = e else { return XCTFail("\(e)") }
+        }
+    }
+
     /// The other thirteen are honest: nothing passes without the state machine.
     func testStateFlowsAreUnsupportedNotFaked() throws {
         for f in try loadFlows().dropLast() {
@@ -114,4 +135,21 @@ final class BridgeFixtureDriver: AppDriver {
         guard name == "load_fixture", let n = args["name"] else { try unsupported("hook \(name)") }
         try load(n)
     }
+}
+
+
+/// Fake app whose `cb:` log restarts on relaunch.
+final class RestartingLogDriver: AppDriver {
+    var lines: [String] = []
+    func prepare(_ pre: FlowPreconditions) throws {}
+    func tap(_ id: String, args: [String: String]) throws { lines += ["a", "b", "c"] }
+    func typeText(_ id: String, _ text: String) throws {}
+    func key(_ name: String) throws {}
+    func waitFor(_ id: String, timeoutMs: UInt64) throws {}
+    func textOf(_ id: String) throws -> String { "" }
+    func route() throws -> String { "home" }
+    func openModals() throws -> [String] { [] }
+    func cbLines() throws -> [String] { lines }
+    func screenshot(_ name: String) throws {}
+    func hook(_ name: String, args: [String: String]) throws { if name == "relaunch" { lines = ["boot auto-unlock=1"] } }
 }
