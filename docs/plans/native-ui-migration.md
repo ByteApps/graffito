@@ -256,6 +256,28 @@ judge the result from screenshots (see the review step of the loop). No
 mock-ups come first: the first build of each wave is the mock-up, and it is
 revised until the review passes.
 
+**Approved mockup (2026-12-12).** The owner approved a clickable mockup
+with iPhone, iPad, Mac and Android boards as the design to build to. Where it
+differs from the text below, the mockup wins. Its main decisions:
+
+- iPhone and Android: a disclaimer, then a Welcome screen with "Create my
+  key", "I already have a key", a "More options" disclosure (12 or 18
+  words, roll dice) and a "Use it" row when a saved key is found; three tabs
+  (Notes, Wallet, Settings).
+- Mac and iPad: a sidebar (Notebooks; Wallet with Coins, Transactions and
+  External wallets), a notes list and a reading pane. Settings is a tabbed
+  settings window; Write and Review are sheets.
+- Note detail has no row of pill buttons. The bar carries Reply and a "more"
+  menu (Copy text, Share, and Rebroadcast only while pending). Speed up is a
+  small text button at the end of the pending status line and goes away once
+  the note confirms. A mail-style header (round initial, sender in bold, time
+  on the right, "To: My notebook" with a lock and "Private") sits above the
+  body, with hairline dividers above and below it. Android has the same
+  structure in Material 3 with an overflow menu.
+- Write shows To, the note, one cost line that expands (network fee, dust
+  added to the fee, amount kept), and a single Options row; Review states
+  the action in one sentence with transaction details collapsed.
+
 Shared across the three:
 
 - **Native controls first.** Many of the Slint app's widgets (its text
