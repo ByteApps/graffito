@@ -2,15 +2,15 @@
 
 Status: M0 follow-up. Goal: an identity created by the Slint build survives
 installing the native (Compose) build over it. This note records what the
-code does today (read from source; one item is still unmeasured, see the
-end) and what a real upgrade test must still prove.
+code does today and what a real upgrade test must still prove. Facts are
+marked MEASURED (run on an emulator) or INFERRED (read from source).
 
 ## What the Slint app uses
 
 | Item | Value | Evidence |
 | --- | --- | --- |
 | Data dir | `AndroidApp::internal_data_path()`, exported as `APP_DATA_DIR` | `src/lib.rs` `android_main` (`std::env::set_var("APP_DATA_DIR", path)`), `src/boot.rs` reads it for the note store |
-| What that path is | NativeActivity's `internalDataPath`, which the framework fills from `Context.getFilesDir()` of the Activity | android-activity 0.6 `native_activity/mod.rs` `internal_data_path` reads `ANativeActivity.internalDataPath`; the framework's `NativeActivity.onCreate` passes `getFilesDir()` there (Android framework source, from memory: not re-measured here) |
+| What that path is | NativeActivity's `internalDataPath`, which the framework fills from `Context.getFilesDir()` of the Activity | INFERRED from android-activity 0.6 `native_activity/mod.rs` (`internal_data_path` reads `ANativeActivity.internalDataPath`) and the framework passing `getFilesDir()` there. MEASURED consistency: a cargo-apk debug build of the Slint app, first launch on an emulator (API 36), wrote `config.json` and `contacts.json` (the note store lives under `APP_DATA_DIR`) into `files/` of the app's data directory (`adb shell run-as xyz.foundation.graffito.app ls -la files`; the data dir is `/data/user/0/<package>`), the same `files/` directory the native test measures as `Context.filesDir` |
 | Blob file | `<data dir>/kc-<account>.bin`, account sanitised to `[A-Za-z0-9_]` | `graffito-platform/src/keychain/android.rs` `blob_path` (line 50-56) |
 | Keystore alias | `graffito.<account>` (AndroidKeyStore, AES-GCM, not auth-bound) | same file, `alias` (line 42-43) |
 | Identity account | `identity-key`, so `kc-identity_key.bin` and alias `graffito.identity-key` | `src/lib.rs` `KEYCHAIN_ACCOUNT` |
@@ -31,21 +31,24 @@ package/user. The only context-sensitive parts are the Activity-only calls
 - The Slint app registers the same shape from `android_main` (data dir from
   `internal_data_path()`, Activity from the `AndroidApp`).
 - Debug/test-hook bridge calls `storage_probe()` and
-  `storage_round_trip(account)` (graffito-ffi, enabled by the `test-hooks`
-  feature that `scripts/build-bridge.sh --android` passes; `None`/`false`
-  otherwise) expose the resolved paths and exercise the plain store path
+  `storage_round_trip(account)` (graffito-ffi, enabled only by the
+  `test-hooks` feature, i.e. `scripts/build-bridge.sh --android --test-hooks`;
+  `None`/`false` otherwise, and `test_hooks_enabled()` reports which) expose the resolved paths and exercise the plain store path
   (`store_secret_protected(.., false)`, no biometric) against the real
   AndroidKeyStore. The instrumented test asserts
   `data_dir == context.filesDir.absolutePath`, `blob_path ==
   filesDir/kc-bridge_probe.bin`, alias `graffito.bridge-probe`, and a true
-  round trip.
+  round trip. MEASURED: `scripts/native-verify.sh --only bridge,android`
+  passes, and the JUnit report shows `storageMatchesSlintApp` run (2 tests,
+  0 skipped, 0 failures).
 
 ## Still to prove before cutover
 
-1. That the Slint build's `internal_data_path()` really is `getFilesDir()`
-   on a device: install a Slint debug APK on an emulator (`cargo apk build`,
-   cargo-apk's auto-generated debug keystore only), create an identity, and
-   `adb shell run-as <package> ls files` should show `kc-identity_key.bin`.
+1. The Slint build's blob and alias for a real identity: the debug APK
+   (measured above) writes nothing keychain-related until an identity
+   exists, so `kc-identity_key.bin` and the alias `graffito.identity-key`
+   are still INFERRED from source. Create an identity in the debug build and
+   check `run-as <package> ls files` for the blob.
 2. The upgrade itself: same `applicationId` and signing key for both builds
    (the native dev app is `com.byteapps.graffito.dev`; the Slint one is
    `xyz.foundation.graffito.app`, so for a real test build the native app
