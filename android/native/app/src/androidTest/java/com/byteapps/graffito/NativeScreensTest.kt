@@ -93,6 +93,21 @@ class NativeScreensTest {
         assertTrue("modals: ${model.openModals.value}", model.openModals.value.isEmpty())
     }
 
+    /** Coins and Settings are tab roots, but the shell still owns their back (-> notebook list). */
+    @Test
+    fun coinsTabRootLeavesSystemBackToTheShell() {
+        launch("coins")
+        TestEnv.systemBack()
+        waitDispatched(listOf(Action.Ui(UiAction.NavBack)))
+    }
+
+    @Test
+    fun settingsTabRootLeavesSystemBackToTheShell() {
+        launch("settings")
+        TestEnv.systemBack()
+        waitDispatched(listOf(Action.Ui(UiAction.NavBack)))
+    }
+
     @Test
     fun infoSystemBackSendsTheShellsBack() {
         launch("info")

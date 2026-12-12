@@ -76,9 +76,9 @@ impl State {
             UiAction::GoHome => self.on_go_home(),
             UiAction::OpenNotebooks => self.on_open_notebooks(),
             UiAction::SelectTab(tab) => match tab {
-                ShellTab::Notes => self.on_open_notebooks(),
-                ShellTab::Wallet => self.on_open_coins(),
-                ShellTab::Settings => self.on_settings_open(),
+                ShellTab::Notes => self.on_select_tab_notes(),
+                ShellTab::Wallet => self.on_select_tab_wallet(),
+                ShellTab::Settings => self.on_select_tab_settings(),
             },
             UiAction::OpenResetConfirm => self.on_open_reset_confirm(),
             UiAction::OpenPqExportPrivateConfirm => self.on_open_pq_export_private_confirm(),
@@ -457,11 +457,55 @@ mod select_tab_tests {
         State::stub(Arc::new(TestHost::new()), Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new())
     }
 
+    /// Run `Ui.nav-back` the way the Slint app does.
+    fn back(st: &mut State) -> bool {
+        st.nav_back(&std::sync::atomic::AtomicBool::new(false), &mut |_| {})
+    }
+
     fn select(from: Route, tab: ShellTab) -> Route {
         let mut st = stub();
         st.view.ui.screen = from;
         st.dispatch_ui(UiAction::SelectTab(tab));
         st.view.ui.screen
+    }
+
+    /// Contract: a stub `State` can never reach the real keychain. Runs the
+    /// handlers that call `keychain::` and then every entry point directly,
+    /// WITHOUT GRAFFITO_KEYCHAIN_MEMORY, and asserts no real-backend path ran
+    /// anywhere in this test binary (the counter is process-wide, so any other
+    /// test that escaped the in-memory backend fails this one too).
+    #[test]
+    fn a_stub_state_never_reaches_the_real_keychain() {
+        use graffito_platform::keychain;
+        assert!(
+            std::env::var("GRAFFITO_KEYCHAIN_MEMORY").is_err(),
+            "run this test with the env switch unset: the stub alone must be hermetic"
+        );
+        let mut st = stub();
+        let dir = std::env::temp_dir().join(format!("graffito-hermetic-keychain-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        st.data_dir = dir.clone(); // reset-identity saves config; keep it out of the cwd
+        assert!(graffito_platform::memory_keychain_forced());
+        // Handlers that reach keychain:: (settings entry, node handlers, reset).
+        st.dispatch_ui(UiAction::SelectTab(ShellTab::Settings));
+        st.on_set_node_preset(0);
+        st.on_reset_identity();
+        // Every entry point directly.
+        let _ = keychain::identity_exists("hermetic-probe");
+        let _ = keychain::is_synced("hermetic-probe");
+        let _ = keychain::load_secret_protected("hermetic-probe", "");
+        let _ = keychain::load_secret_gated("hermetic-probe", "");
+        let _ = keychain::reveal_secret("hermetic-probe", "");
+        keychain::store_secret_protected("hermetic-probe", "x", false).unwrap();
+        assert_eq!(keychain::load_secret_protected("hermetic-probe", "").unwrap().as_deref(), Some("x"));
+        keychain::delete_secret("hermetic-probe").unwrap();
+        keychain::store_rpc_creds("regtest", "u", "p").unwrap();
+        assert!(keychain::load_rpc_creds("regtest").unwrap().is_some());
+        keychain::delete_rpc_creds("regtest").unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(graffito_platform::real_keychain_calls(), 0, "a stub State reached the real keychain");
+        #[cfg(target_vendor = "apple")]
+        assert!(graffito_platform::forced_keychain_hits() > 0, "nothing was diverted: the probe did not run");
     }
 
     #[test]
@@ -507,6 +551,17 @@ mod select_tab_tests {
         assert!(st.view.ui.pq_show_export_private_confirm);
         assert!(crate::open_modals(&st.view).contains(&crate::Modal::PqExportPrivateConfirm));
         assert_eq!(st.view.ui.screen, Route::QuantumKeys);
+        // NavBack closes the dialog and stays on the screen.
+        assert_eq!(
+            crate::back_step(&st.view.ui),
+            crate::BackStep::Seq(vec![
+                crate::BackOp::Invoke(UiAction::PqImportedHidePrivate),
+                crate::BackOp::Set(crate::UiPatch::PqShowExportPrivateConfirm(false)),
+            ])
+        );
+        assert!(back(&mut st));
+        assert!(!st.view.ui.pq_show_export_private_confirm);
+        assert_eq!(st.view.ui.screen, Route::QuantumKeys);
     }
 
     #[test]
@@ -517,6 +572,11 @@ mod select_tab_tests {
         assert!(st.view.ui.show_dice_clear_confirm);
         assert!(crate::open_modals(&st.view).contains(&crate::Modal::DiceClearConfirm));
         assert_eq!(st.view.ui.screen, Route::Dice);
+        // Discard: the one action both clears the rolls and closes the dialog.
+        st.dice_rolls = zeroize::Zeroizing::new("123456".to_string());
+        st.dispatch_ui(UiAction::DiceClear);
+        assert!(!st.view.ui.show_dice_clear_confirm, "DiceClear must close the confirmation");
+        assert!(st.dice_rolls.is_empty());
     }
 
     #[test]
@@ -527,6 +587,94 @@ mod select_tab_tests {
         assert!(st.view.ui.pq_show_backup_confirm);
         assert!(crate::open_modals(&st.view).contains(&crate::Modal::PqBackupConfirm));
         assert_eq!(st.view.ui.screen, Route::QuantumKeys);
+        assert_eq!(
+            crate::back_step(&st.view.ui),
+            crate::BackStep::Set(vec![crate::UiPatch::PqShowBackupConfirm(false)])
+        );
+        assert!(back(&mut st));
+        assert!(!st.view.ui.pq_show_backup_confirm);
+        assert_eq!(st.view.ui.screen, Route::QuantumKeys);
+    }
+
+    #[test]
+    fn select_tab_wipes_a_private_key_reveal() {
+        let mut st = stub();
+        st.view.ui.screen = Route::PrivateKeys;
+        st.view.private_keys.reveal_private_value = "invented-secret".into();
+        st.view.private_keys.reveal_private_qr = crate::qr::secret_qr_matrix("invented-secret");
+        st.view.private_keys.reveal_word_list = ["one", "two"].iter().map(|w| w.to_string()).collect();
+        st.dispatch_ui(UiAction::SelectTab(ShellTab::Notes));
+        assert_eq!(st.view.ui.screen, Route::Notebooks);
+        assert!(st.view.private_keys.reveal_private_value.is_empty());
+        assert_eq!(st.view.private_keys.reveal_private_qr, Default::default());
+        assert!(st.view.private_keys.reveal_word_list.is_empty());
+    }
+
+    #[test]
+    fn select_tab_wipes_the_quantum_key_dialogs() {
+        for tab in [ShellTab::Notes, ShellTab::Wallet, ShellTab::Settings] {
+            let mut st = stub();
+            st.view.ui.screen = Route::QuantumKeys;
+            st.view.modals.pq_imported_private_value = "invented-armor".into();
+            st.view.modals.pq_imported_private_qr = crate::qr::secret_qr_matrix("invented-armor");
+            st.view.ui.pq_show_backup_confirm = true;
+            st.view.ui.pq_show_replace_confirm = true;
+            st.view.ui.pq_show_export_private_confirm = true;
+            st.dispatch_ui(UiAction::SelectTab(tab));
+            assert!(st.view.modals.pq_imported_private_value.is_empty(), "{tab:?}");
+            assert_eq!(st.view.modals.pq_imported_private_qr, Default::default(), "{tab:?}");
+            assert!(!st.view.ui.pq_show_backup_confirm && !st.view.ui.pq_show_replace_confirm, "{tab:?}");
+            assert!(!st.view.ui.pq_show_export_private_confirm, "{tab:?}");
+        }
+    }
+
+    /// Review sequence 1: Notebooks -> Wallet -> Settings -> back.
+    #[test]
+    fn notebooks_wallet_settings_back_lands_on_notebooks_with_settings_loaded() {
+        let mut st = stub();
+        st.view.ui.screen = Route::Notebooks;
+        st.dispatch_ui(UiAction::SelectTab(ShellTab::Wallet));
+        assert_eq!(st.view.ui.screen, Route::Coins);
+        assert!(!st.view.settings.node_core_save_creds, "precondition: settings not loaded yet");
+        st.dispatch_ui(UiAction::SelectTab(ShellTab::Settings));
+        assert_eq!(st.view.ui.screen, Route::Settings);
+        assert_eq!(st.view.ui.return_screen, Route::Notebooks, "whichever tab it came from");
+        assert!(st.view.settings.node_core_save_creds, "the Settings fields were loaded by the entry");
+        assert!(back(&mut st));
+        assert_eq!(st.view.ui.screen, Route::Notebooks);
+    }
+
+    /// Review sequence 2: fresh -> Wallet -> back (no unloaded Settings).
+    #[test]
+    fn wallet_tab_root_back_goes_to_the_notebook_list() {
+        let mut st = stub();
+        st.view.ui.screen = Route::Notebooks;
+        st.dispatch_ui(UiAction::SelectTab(ShellTab::Wallet));
+        assert_eq!(st.view.ui.screen, Route::Coins);
+        assert!(back(&mut st));
+        assert_eq!(st.view.ui.screen, Route::Notebooks);
+        assert!(!st.view.settings.node_core_save_creds, "back did not pass through Settings");
+    }
+
+    /// Coins opened from Settings (not as a tab) still goes back to Settings.
+    #[test]
+    fn coins_from_settings_still_goes_back_to_settings() {
+        let mut st = stub();
+        st.view.ui.screen = Route::Settings;
+        st.view.ui.return_screen = Route::Notebooks;
+        st.dispatch_settings(crate::SettingsAction::OpenCoins);
+        assert_eq!(st.view.ui.screen, Route::Coins);
+        assert!(back(&mut st));
+        assert_eq!(st.view.ui.screen, Route::Settings);
+    }
+
+    #[test]
+    fn set_node_preset_records_the_selected_index() {
+        let mut st = stub();
+        st.dispatch_settings(crate::SettingsAction::SetNodePreset(0));
+        assert_eq!(st.view.ui.node_index, 0);
+        st.dispatch_settings(crate::SettingsAction::SetNodePreset(2));
+        assert_eq!(st.view.ui.node_index, 2);
     }
 
     #[test]

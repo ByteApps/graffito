@@ -21,6 +21,9 @@ pub fn on_dice_roll(&mut self, face: i32) {
     }
 
 pub fn on_dice_clear(&mut self) {
+        // Slint's Discard closes the confirmation before calling this; a
+        // native front end sends only this action, so close it here too.
+        self.view.ui.show_dice_clear_confirm = false;
         self.dice_rolls = Zeroizing::new(String::new());
         println!("cb: dice-clear");
         self.update_dice_ui();
@@ -532,6 +535,43 @@ pub fn on_open_notebooks(&mut self) {
         self.view.ui.status = "".into();
         self.update_notebook_list();
         self.view.ui.screen = Route::Notebooks;
+    }
+
+/// What leaving a screen through a tab (not through its own back control)
+/// must still do: wipe revealed key material and close the dialogs that hold
+/// or guard it. Slint reaches the same state through each screen's back path
+/// (`back_step`'s `RevealHide` / `PqImportedHidePrivate` and flag patches).
+pub fn leave_screen_cleanup(&mut self) {
+        self.clear_reveal();
+        self.on_pq_imported_hide_private();
+        self.view.ui.pq_show_backup_confirm = false;
+        self.view.ui.pq_show_replace_confirm = false;
+        self.view.ui.pq_show_export_private_confirm = false;
+    }
+
+/// `UiAction::SelectTab(Notes)`.
+pub fn on_select_tab_notes(&mut self) {
+        self.leave_screen_cleanup();
+        self.on_open_notebooks();
+    }
+
+/// `UiAction::SelectTab(Wallet)`: Coins as a tab root. `return_screen` is set
+/// to `Coins`, a value Slint never leaves there, which `back_step` reads as
+/// "entered by tab": back goes to the notebook list instead of an unloaded
+/// Settings.
+pub fn on_select_tab_wallet(&mut self) {
+        self.leave_screen_cleanup();
+        self.on_open_coins();
+        self.view.ui.return_screen = Route::Coins;
+    }
+
+/// `UiAction::SelectTab(Settings)`: the normal Settings entry (fields loaded,
+/// same `cb: settings-open`), but back always lands on the notebook list
+/// whichever tab it was entered from.
+pub fn on_select_tab_settings(&mut self) {
+        self.leave_screen_cleanup();
+        self.on_settings_open();
+        self.view.ui.return_screen = Route::Notebooks;
     }
 
 pub fn on_open_reset_confirm(&mut self) {

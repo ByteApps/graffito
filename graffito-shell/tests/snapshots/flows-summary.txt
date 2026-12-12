@@ -9,8 +9,8 @@ F07 steps=33 pass=0 unsupported_in_fixture_mode=32 todo=1
 F08 steps=29 pass=0 unsupported_in_fixture_mode=29 todo=0
 F09 steps=33 pass=0 unsupported_in_fixture_mode=33 todo=0
 F10 steps=29 pass=0 unsupported_in_fixture_mode=28 todo=1
-F11 steps=32 pass=0 unsupported_in_fixture_mode=32 todo=0
+F11 steps=33 pass=0 unsupported_in_fixture_mode=33 todo=0
 F12 steps=17 pass=0 unsupported_in_fixture_mode=17 todo=0
 F13 steps=14 pass=0 unsupported_in_fixture_mode=12 todo=2
 F14 steps=112 pass=112 unsupported_in_fixture_mode=0 todo=0
-TOTAL pass=112 unsupported_in_fixture_mode=398 todo=6
+TOTAL pass=112 unsupported_in_fixture_mode=399 todo=6

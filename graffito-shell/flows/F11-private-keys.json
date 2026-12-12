@@ -111,15 +111,19 @@
     },
     {
       "kind": "tap",
-      "id": "ui.open-pq-export-private-confirm"
+      "id": "ui.open-pq-backup-confirm"
     },
     {
       "kind": "expect_modal",
-      "modal": "pq-export-private-confirm"
+      "modal": "pq-backup-confirm"
     },
     {
       "kind": "tap",
-      "id": "modals.pq-save-private"
+      "id": "modals.pq-copy-private"
+    },
+    {
+      "kind": "tap",
+      "id": "ui.nav-back"
     }
   ]
 }

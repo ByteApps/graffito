@@ -353,9 +353,12 @@ pub fn f11() -> Flow {
         Step::route("quantum-keys"),
         Step::tap("quantum-keys.pq-generate"),
         Step::text_non_empty("quantum-keys.public-value"),
-        Step::tap("ui.open-pq-export-private-confirm"),
-        Step::modal("pq-export-private-confirm"),
-        Step::tap("modals.pq-save-private"),
+        // "Backup private key…" on a generated key opens the backup dialog;
+        // Copy works on every platform (Save… is desktop-only).
+        Step::tap("ui.open-pq-backup-confirm"),
+        Step::modal("pq-backup-confirm"),
+        Step::tap("modals.pq-copy-private"),
+        Step::tap("ui.nav-back"),
     ]);
     let mut f = flow("F11", "Private keys behind auth (stubbed), one format at a time; quantum key generate and export", pre(false, true), s);
     f.tables.insert(

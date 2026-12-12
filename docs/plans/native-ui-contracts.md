@@ -219,6 +219,43 @@ shows in the golden file.
 - Renames, removals and changed meanings wait for a gap between waves; bump
   `CONTRACT_VERSION` and tell the agents building screens before it merges.
 
+### Tab selection and back (`UiAction::SelectTab`)
+
+`SelectTab(Notes | Wallet | Settings)` is the one way a tab bar or sidebar
+changes section. Each tab first runs the leave-screen cleanup (wipe a revealed
+private key, hide an imported quantum private key, close the quantum dialogs),
+then lands on the section root through the same handlers as the open actions:
+
+- Notes: `on_open_notebooks` (notebook list).
+- Wallet: `on_open_coins`, then `ui.return_screen = Coins`. Slint never leaves
+  `Coins` in `return_screen`, so `back_step` reads it as "Coins entered as a
+  tab root": back goes to the notebook list, not to a Settings that was never
+  opened. Coins opened from Settings (`SettingsAction::OpenCoins`) still goes
+  back to Settings.
+- Settings: the normal entry (fields loaded, `cb: settings-open`), then
+  `return_screen = Notebooks` whichever tab it came from, so back is the
+  notebook list.
+
+The model: the notebook list is the only back-less root (`Reject`); Coins and
+Settings entered by tab go back to it. Native UIs agree: Apple lists `coins`
+and `settings` as section roots (no back control, tab bar), Android keeps its
+`BackHandler` enabled on them and the shell sends them to the notebook list.
+`back_step` also closes the quantum backup / export-private dialogs ahead of
+the screen rules, staying on `QuantumKeys`.
+
+The native-only open-confirm actions (`OpenResetConfirm`,
+`OpenPqExportPrivateConfirm`, `OpenDiceClearConfirm`, `OpenPqBackupConfirm`)
+set the view flag Slint assigns directly; `DiceClear` also closes its dialog.
+
+### Hermetic stub state
+
+`State::stub` calls `graffito_platform::force_memory_keychain()`, which makes
+the Apple keychain backend use its in-memory store for the whole process,
+whatever `GRAFFITO_KEYCHAIN_MEMORY` says (every entry point: identity,
+RPC credentials, `is_synced`, gated and reveal reads). `real_keychain_calls()`
+counts real-backend paths; the contract test
+`a_stub_state_never_reaches_the_real_keychain` asserts it stays 0.
+
 ## Log
 
 One line per contract change, newest last: date, what, the version after it.
@@ -227,3 +264,4 @@ One line per contract change, newest last: date, what, the version after it.
 - 2026-12-11: before the freeze (version stays 1, nothing merged): `Section` renamed `ViewSection` (it shadowed SwiftUI's `Section`); `open_modals()` returns `Vec<Modal>` (new `Modal` enum) instead of `Vec<String>`; `dispatched()` log is bounded (256) and fixture-only, plus `clear_dispatched()`; secrets are `RedactedSecret*` wrappers on the foreign side.
 - 2026-12-12: additive (version stays 1): accessibility identifier list (`graffito_shell::ids`, `accessibility_ids()` on the bridge, `ids.txt` snapshot) and the flow specs F1 to F14 with the AppDriver (`graffito-shell/flows/*.json`, new crate `graffito-flows`, `flows-summary.txt`); Swift and Kotlin bindings and the golden dump regenerated for the new function.
 - 2026-12-12: additive (version stays 1): fixture `terms-accept` (the first-run Terms gate; 45 fixtures, listed after the modals), `ShellTab { Notes, Wallet, Settings }` and `UiAction::SelectTab(ShellTab)` (id `ui.select-tab`; runs the notebook-list, coins and settings open handlers, so it adds no `cb:` line of its own), `UiAction::OpenResetConfirm` (`ui.open-reset-confirm`) and `UiAction::OpenPqExportPrivateConfirm` (`ui.open-pq-export-private-confirm`), native-only (no Slint callback behind them: Slint assigns `show-reset-confirm` / `pq-show-export-private-confirm` directly), `UiAction::OpenDiceClearConfirm` (`ui.open-dice-clear-confirm`) and `UiAction::OpenPqBackupConfirm` (`ui.open-pq-backup-confirm`) likewise, three flow steps de-`todo`d; Swift and Kotlin bindings, `ids.txt`, flow JSON, fixture snapshot and the golden dump regenerated.
+- 2026-12-12 (review fixes, version stays 1): `back_step` closes the quantum backup / export-private dialogs before the screen rules; `DiceClear` closes its confirmation; `SelectTab` has its own handlers (leave-screen cleanup, Wallet as a back-to-notebooks tab root, Settings with `return_screen = Notebooks`); `on_set_node_preset` records `node_index`; F11 opens the backup dialog (validator now checks modal-only controls); `State::stub` is hermetic (`force_memory_keychain`).

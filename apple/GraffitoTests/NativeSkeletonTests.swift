@@ -60,6 +60,12 @@ final class NativeSkeletonTests: XCTestCase {
         XCTAssertEqual(Route.info.section, .settings)
         XCTAssertFalse(Route.info.isSectionRoot)
         XCTAssertTrue(Route.notebooks.isSectionRoot)
+        // Tab roots (what SelectTab lands on): no back control, as the shell
+        // sends back from Coins / Settings to the notebook list.
+        for r in [Route.notebooks, .coins, .settings] { XCTAssertTrue(r.isSectionRoot, "\(r)") }
+        XCTAssertEqual(AppSection.notes.openAction, .ui(.selectTab(.notes)))
+        XCTAssertEqual(AppSection.wallet.openAction, .ui(.selectTab(.wallet)))
+        XCTAssertEqual(AppSection.settings.openAction, .ui(.selectTab(.settings)))
     }
 
     // MARK: fixture gate
