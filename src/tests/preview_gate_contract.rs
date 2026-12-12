@@ -3,7 +3,15 @@
 //! Walks `src/` at run time so it judges the actual source.
 
 fn all_sources() -> Vec<(String, String)> {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    // The Slint adapter (`src/`) and the state machine it drives
+    // (`graffito-shell/src/app/`): the contract judges both.
+    let mut out = walk_sources(manifest.join("src"));
+    out.extend(walk_sources(manifest.join("graffito-shell/src/app")));
+    out
+}
+
+fn walk_sources(root: std::path::PathBuf) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut stack = vec![root.clone()];
     while let Some(dir) = stack.pop() {
@@ -35,7 +43,7 @@ fn cn_preview_is_read_only_behind_the_test_hooks_gate() {
             let before: Vec<&str> = src.lines().take(i).collect();
             let window = before[before.len().saturating_sub(4)..].join("\n");
             assert!(
-                file == "lib.rs" && window.contains("if test_hooks_enabled()"),
+                (file == "lib.rs" || file == "mod.rs") && window.contains("if test_hooks_enabled()"),
                 "{file}:{}: CN_PREVIEW read must sit directly behind `if test_hooks_enabled()` in preview_env",
                 i + 1
             );

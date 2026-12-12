@@ -49,7 +49,7 @@ fn self_note_kem_compose_reaches_confirm_with_layered_label_then_cancels() {
     st.sync_in(&app);
     st.do_pq_generate();
     st.sync_out(&app);
-    let kp_alg = st.pq_imported.as_ref().expect("generate populated State.pq_imported").alg();
+    let kp_alg = st.pq_imported_for_test().expect("generate populated State.pq_imported").alg();
 
     // "home: Compose note" -> "contacts: Self card", then the ML-KEM
     // Switch (`checked <=> Compose.pq-mlkem-enabled`, `toggled =>

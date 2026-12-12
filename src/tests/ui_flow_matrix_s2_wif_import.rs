@@ -44,14 +44,14 @@ fn wif_import_lands_on_home_with_pinned_address() {
         "a single-key (WIF) import lands directly on its one intrinsic notebook's home"
     );
     assert_eq!(app.global::<Ui>().get_address().as_str(), PINNED_WIF_ADDR);
-    let ident = st.ident.as_ref().expect("import populated State.ident");
+    let ident = st.identity().expect("import populated State.ident");
     assert_eq!(ident.address, PINNED_WIF_ADDR);
     assert_eq!(ident.kind, "wif");
 
     st.sync_in(&app);
     st.on_reset_identity();
     st.sync_out(&app);
-    assert!(st.ident.is_none());
+    assert!(st.identity().is_none());
     assert_eq!(
         keychain::load_secret_protected(KEYCHAIN_ACCOUNT, "").expect("keychain load"),
         None,

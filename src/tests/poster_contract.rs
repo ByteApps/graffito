@@ -2,7 +2,7 @@
 //! before the window exists, so it starts detached; `run()` must attach it,
 //! or no worker result ever reaches the screen.
 
-use crate::pending::Poster;
+use crate::pending::{slint_poster, Poster};
 use crate::AppWindow;
 use slint::ComponentHandle;
 
@@ -13,7 +13,7 @@ fn run_attaches_the_poster_right_after_creating_the_window() {
     let body = &src[run..];
     let window = body.find("AppWindow::new()").expect("run() creates the window");
     let attach = body
-        .find(".poster = pending::Poster::new(window.as_weak())")
+        .find(".poster = pending::slint_poster(window.as_weak())")
         .expect("run() must attach State.poster to the window");
     assert!(attach > window, "the poster is attached after the window exists");
     let between = &body[window..attach];
@@ -27,6 +27,6 @@ fn run_attaches_the_poster_right_after_creating_the_window() {
 fn a_poster_built_from_a_window_is_attached_and_a_detached_one_is_not() {
     i_slint_backend_testing::init_no_event_loop();
     let app = AppWindow::new().expect("window");
-    assert!(Poster::new(app.as_weak()).is_attached());
+    assert!(slint_poster(app.as_weak()).is_attached());
     assert!(!Poster::detached().is_attached());
 }

@@ -64,10 +64,10 @@ fn hex_import_lands_on_home_with_pinned_address() {
         PINNED_HEX_ADDR,
         "the fixed all-1s hex key must realize to the SAME regtest address every run"
     );
-    let ident = st.ident.as_ref().expect("import populated State.ident");
+    let ident = st.identity().expect("import populated State.ident");
     assert_eq!(ident.address, PINNED_HEX_ADDR);
     assert_eq!(ident.kind, "hex");
-    assert!(st.material.is_some(), "activate() must have stashed the material");
+    assert!(st.has_material(), "activate() must have stashed the material");
 
     // ---- copy address: the shell's own state, never the OS pasteboard ----
     // `on_copy_text` picks its toast wording from whatever
@@ -95,9 +95,9 @@ fn hex_import_lands_on_home_with_pinned_address() {
     st.sync_in(&app);
     st.on_reset_identity();
     st.sync_out(&app);
-    assert!(st.ident.is_none(), "reset must drop the identity");
+    assert!(st.identity().is_none(), "reset must drop the identity");
     assert!(st.store.is_none(), "reset must drop the store");
-    assert!(st.material.is_none(), "reset must drop the material");
+    assert!(!st.has_material(), "reset must drop the material");
     assert_eq!(
         app.global::<Ui>().get_screen(),
         Screen::Onboarding,

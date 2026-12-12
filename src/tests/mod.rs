@@ -166,3 +166,6 @@ mod ui_flow_compose_defaults;
 /// `Ui.nav-back` executes `graffito_shell::back_step` (native-ui M1b).
 mod ui_flow_nav_back;
 mod poster_contract;
+mod pending_queue;
+mod backup_words_pure;
+mod adapter_only_contract;

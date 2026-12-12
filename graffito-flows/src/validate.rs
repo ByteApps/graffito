@@ -69,10 +69,12 @@ impl Ctx {
     }
 
     /// Identifier list plus the `cb:` strings found under `<repo>/src`
-    /// (excluding `src/tests`).
+    /// (excluding `src/tests`) and under `<repo>/graffito-shell/src/app`.
     pub fn load(repo_root: &Path) -> Ctx {
         let mut c = Ctx::ids_only();
         scan(&repo_root.join("src"), &mut c.cb_templates);
+        // The state machine (and its `cb:` lines) lives in graffito-shell.
+        scan(&repo_root.join("graffito-shell/src/app"), &mut c.cb_templates);
         c.cb_templates.sort();
         c.cb_templates.dedup();
         c
