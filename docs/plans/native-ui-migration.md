@@ -258,6 +258,16 @@ revised until the review passes.
 
 Shared across the three:
 
+- **Native controls first.** Many of the Slint app's widgets (its text
+  fields, edit bubble, dropdowns, toggles, sheets, toasts) are custom only
+  because Slint had no native ones. They are not recreated. Each screen uses
+  the control the platform already provides (SwiftUI `TextField`, `Picker`,
+  `Toggle`, sheets, alerts, the system file pickers; the Material 3
+  equivalents on Android). A custom view is written only where no native
+  control exists, such as the QR code drawn from its module matrix, the dice
+  grid and the recovery-word grid. Review rejects a hand-built control that
+  the platform provides.
+
 - Bitcoin orange `#F7931A` is the tint, used for the primary action and
   little else. Light and dark both supported; today's app is dark only.
 - Addresses, txids, keys and PSBTs are monospaced and middle-truncated.
