@@ -4,6 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -249,28 +251,35 @@ private fun AdvancedEntropy(view: BackupWordsView, onAdvanced: (Boolean) -> Unit
  * way. The whole grid is one accessibility node whose text is the plain words.
  */
 @Composable
-fun WordGrid(words: List<String>, columns: Int) {
-    val rows = (words.size + columns - 1) / columns
-    Column(
+fun WordGrid(words: List<String>, wantedColumns: Int) {
+    val numStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+    val wordStyle = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold)
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    BoxWithConstraints(
         Modifier.fillMaxWidth()
             .clearAndSetSemantics { testTag = Ids.BACKUP_WORDS; text = AnnotatedString(words.joinToString(" ")) },
-        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        for (r in 0 until rows) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                for (c in 0 until columns) {
-                    val i = c * rows + r
-                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            if (i < words.size) "${i + 1}." else "", Modifier.padding(0.dp), maxLines = 1,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            if (i < words.size) words[i] else "", maxLines = 1, softWrap = false,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold,
-                        )
+        // A recovery word must never be cut short: widest number + widest word has to fit a column, else one column.
+        val numPx = measurer.measure("${words.size}.", numStyle, maxLines = 1).size.width
+        val wordPx = words.maxOfOrNull { measurer.measure(it, wordStyle, maxLines = 1).size.width } ?: 0
+        val gapPx = with(density) { (6.dp + 12.dp).toPx() }
+        fun fits(cols: Int) = (numPx + wordPx + gapPx) * cols + with(density) { 12.dp.toPx() } * (cols - 1) <= with(density) { maxWidth.toPx() }
+        val columns = (wantedColumns downTo 1).firstOrNull { fits(it) } ?: 1
+        val rows = (words.size + columns - 1) / columns
+        val numWidth = with(density) { numPx.toDp() }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (r in 0 until rows) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    for (c in 0 until columns) {
+                        val i = c * rows + r
+                        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                if (i < words.size) "${i + 1}." else "", Modifier.width(numWidth), maxLines = 1, softWrap = false,
+                                style = numStyle, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(if (i < words.size) words[i] else "", maxLines = 1, softWrap = false, style = wordStyle)
+                        }
                     }
                 }
             }
@@ -368,7 +377,7 @@ fun AccountPickerScreen(
             )
             if (mode == "notebook") {
                 ShellTextField(
-                    shellValue = view.nbCreateName, onInput = onName, singleLine = true,
+                    shellValue = view.nbCreateName, onInput = onName, singleLine = true, label = "Notebook name",
                     placeholder = "name (optional — empty = the row's name)",
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 )
@@ -405,6 +414,8 @@ private fun AccountRow(a: AccountItem, notebooks: Boolean, disabled: Boolean, on
                 Text(
                     if (notebooks) "Notebook ${a.index + 1}" else "Account ${a.index}",
                     style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+                    // A taken slot is disabled, but its name stays readable (the default disabled tint is ~2:1 on the card).
+                    color = if (disabled) MaterialTheme.colorScheme.onSurfaceVariant else androidx.compose.ui.graphics.Color.Unspecified,
                 )
                 if (a.pill.isNotEmpty()) Pill(a.pill)
                 if (a.active) Pill("current", primary = true)
