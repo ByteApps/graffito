@@ -82,6 +82,8 @@ impl State {
             },
             UiAction::OpenResetConfirm => self.on_open_reset_confirm(),
             UiAction::OpenPqExportPrivateConfirm => self.on_open_pq_export_private_confirm(),
+            UiAction::OpenDiceClearConfirm => self.on_open_dice_clear_confirm(),
+            UiAction::OpenPqBackupConfirm => self.on_open_pq_backup_confirm(),
             UiAction::NbRenameCancel => self.on_nb_rename_cancel(),
             UiAction::NotesLoadMore => self.on_notes_load_more(),
             // Hand-wired in `run()`; see the header.
@@ -504,6 +506,26 @@ mod select_tab_tests {
         st.dispatch_ui(UiAction::OpenPqExportPrivateConfirm);
         assert!(st.view.ui.pq_show_export_private_confirm);
         assert!(crate::open_modals(&st.view).contains(&crate::Modal::PqExportPrivateConfirm));
+        assert_eq!(st.view.ui.screen, Route::QuantumKeys);
+    }
+
+    #[test]
+    fn open_dice_clear_confirm_opens_the_modal() {
+        let mut st = stub();
+        st.view.ui.screen = Route::Dice;
+        st.dispatch_ui(UiAction::OpenDiceClearConfirm);
+        assert!(st.view.ui.show_dice_clear_confirm);
+        assert!(crate::open_modals(&st.view).contains(&crate::Modal::DiceClearConfirm));
+        assert_eq!(st.view.ui.screen, Route::Dice);
+    }
+
+    #[test]
+    fn open_pq_backup_confirm_opens_the_modal() {
+        let mut st = stub();
+        st.view.ui.screen = Route::QuantumKeys;
+        st.dispatch_ui(UiAction::OpenPqBackupConfirm);
+        assert!(st.view.ui.pq_show_backup_confirm);
+        assert!(crate::open_modals(&st.view).contains(&crate::Modal::PqBackupConfirm));
         assert_eq!(st.view.ui.screen, Route::QuantumKeys);
     }
 

@@ -765,6 +765,8 @@ enum UiAction
   SelectTab(ShellTab)
   OpenResetConfirm
   OpenPqExportPrivateConfirm
+  OpenDiceClearConfirm
+  OpenPqBackupConfirm
 enum ViewSection
   Ui
   Modals

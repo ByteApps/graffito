@@ -10815,6 +10815,23 @@ sealed class UiAction {
     object OpenPqExportPrivateConfirm : UiAction()
     
     
+    /**
+     * Dice screen "Clear" with more than 5 rolls: open the clear confirmation
+     * (sets `ui.show_dice_clear_confirm`; Slint assigns the property directly
+     * after its own `dice-count > 5` check, which the native UI repeats).
+     * "Keep rolling" is `NavBack`; the confirmed step is `UiAction::DiceClear`.
+     */
+    object OpenDiceClearConfirm : UiAction()
+    
+    
+    /**
+     * Quantum keys "Backup private key…": open the backup confirmation (sets
+     * `ui.pq_show_backup_confirm`; Slint assigns the property directly).
+     * Cancel is `NavBack`.
+     */
+    object OpenPqBackupConfirm : UiAction()
+    
+    
 
     
 
@@ -10915,6 +10932,8 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
                 )
             46 -> UiAction.OpenResetConfirm
             47 -> UiAction.OpenPqExportPrivateConfirm
+            48 -> UiAction.OpenDiceClearConfirm
+            49 -> UiAction.OpenPqBackupConfirm
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -11223,6 +11242,18 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
                 4UL
             )
         }
+        is UiAction.OpenDiceClearConfirm -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is UiAction.OpenPqBackupConfirm -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
     }
 
     override fun write(value: UiAction, buf: ByteBuffer) {
@@ -11434,6 +11465,14 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
             }
             is UiAction.OpenPqExportPrivateConfirm -> {
                 buf.putInt(47)
+                Unit
+            }
+            is UiAction.OpenDiceClearConfirm -> {
+                buf.putInt(48)
+                Unit
+            }
+            is UiAction.OpenPqBackupConfirm -> {
+                buf.putInt(49)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

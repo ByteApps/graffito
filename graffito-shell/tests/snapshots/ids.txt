@@ -262,8 +262,10 @@ ui.nav-back
 ui.nb-rename-cancel
 ui.notes-load-more
 ui.open-activity
+ui.open-dice-clear-confirm
 ui.open-funding
 ui.open-notebooks
+ui.open-pq-backup-confirm
 ui.open-pq-export-private-confirm
 ui.open-reset-confirm
 ui.paste-compose

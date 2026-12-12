@@ -10701,6 +10701,19 @@ public enum UiAction: Equatable, Hashable {
      * `ModalsAction::PqImportedRevealPrivate` and `PqImportedHidePrivate`.
      */
     case openPqExportPrivateConfirm
+    /**
+     * Dice screen "Clear" with more than 5 rolls: open the clear confirmation
+     * (sets `ui.show_dice_clear_confirm`; Slint assigns the property directly
+     * after its own `dice-count > 5` check, which the native UI repeats).
+     * "Keep rolling" is `NavBack`; the confirmed step is `UiAction::DiceClear`.
+     */
+    case openDiceClearConfirm
+    /**
+     * Quantum keys "Backup private key…": open the backup confirmation (sets
+     * `ui.pq_show_backup_confirm`; Slint assigns the property directly).
+     * Cancel is `NavBack`.
+     */
+    case openPqBackupConfirm
 
 
 
@@ -10831,6 +10844,10 @@ public struct FfiConverterTypeUiAction: FfiConverterRustBuffer {
         case 46: return .openResetConfirm
         
         case 47: return .openPqExportPrivateConfirm
+        
+        case 48: return .openDiceClearConfirm
+        
+        case 49: return .openPqBackupConfirm
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -11047,6 +11064,14 @@ public struct FfiConverterTypeUiAction: FfiConverterRustBuffer {
         
         case .openPqExportPrivateConfirm:
             writeInt(&buf, Int32(47))
+        
+        
+        case .openDiceClearConfirm:
+            writeInt(&buf, Int32(48))
+        
+        
+        case .openPqBackupConfirm:
+            writeInt(&buf, Int32(49))
         
         }
     }
