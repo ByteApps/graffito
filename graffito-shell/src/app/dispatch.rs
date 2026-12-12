@@ -289,6 +289,7 @@ impl State {
     pub fn dispatch_account_picker(&mut self, a: AccountPickerAction) {
         match a {
             AccountPickerAction::AccountsPage(a0) => self.on_accounts_page(a0),
+            AccountPickerAction::ShowMoreAccounts => self.on_show_more_accounts(),
             AccountPickerAction::PickAccount(a0) => self.on_pick_account(a0),
         }
     }
@@ -325,6 +326,9 @@ impl State {
         match a {
             OnboardingAction::DoorImport => self.on_door_import(),
             OnboardingAction::DoorCreate(a0) => self.on_door_create(a0),
+            OnboardingAction::DoorCreateDevice(a0) => self.on_door_create_device(a0),
+            OnboardingAction::DoorCreateDice(a0) => self.on_door_create_dice(a0),
+            OnboardingAction::DoorCreateWithSalt(a0) => self.on_door_create_with_salt(a0),
             // Hand-wired in `run()`; see the header.
             OnboardingAction::RestoreSavedKey => {}
         }

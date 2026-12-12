@@ -5,7 +5,7 @@
     "fresh_identity": true,
     "node": false,
     "network": "regtest",
-    "note": "test_material mnemonic = \"abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about\"; hex = \"1111111111111111111111111111111111111111111111111111111111111111\"; wif and xprv are generated at run time"
+    "note": "test_material mnemonic = \"abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about\"; hex = \"1111111111111111111111111111111111111111111111111111111111111111\"; wif and xprv are generated at run time (xprv is a root, depth 0, key)"
   },
   "tables": {
     "dice_rolls": [
@@ -175,7 +175,7 @@
       },
       {
         "format": "xprv",
-        "route": "account-picker"
+        "route": "notebooks"
       }
     ]
   },

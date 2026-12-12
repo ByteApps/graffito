@@ -12,6 +12,16 @@ pub fn on_quiz_submit(&mut self, answer: String) {
             answer.split_whitespace().map(|x| x.to_lowercase()).collect();
         let ok = got == expect;
         println!("cb: quiz ok={ok}");
+        // Which asked positions were wrong, 1-based; positions only, never the
+        // expected words. A short answer marks every position it lacks.
+        let wrong: Vec<i32> = self
+            .quiz_indices
+            .iter()
+            .enumerate()
+            .filter(|(k, i)| got.get(*k).map(|g| g.as_str()) != Some(words[**i]))
+            .map(|(_, i)| *i as i32 + 1)
+            .collect();
+        self.view.quiz.quiz_wrong_positions = wrong;
         if !ok {
             self.view.ui.status = "mismatch — check your written words and try again".into();
             return;
@@ -23,6 +33,8 @@ pub fn on_quiz_submit(&mut self, answer: String) {
         self.nb_index = 0;
         match self.activate(&phrase, true) {
             Ok(()) => {
+                self.view.quiz.quiz_wrong_positions = Vec::new();
+                self.view.quiz.quiz_positions = Vec::new();
                 self.pending_mnemonic = None;
                 self.view.ui.status = "".into();
                 // Onboarding unification (Sal 2026-07-21, superseding the

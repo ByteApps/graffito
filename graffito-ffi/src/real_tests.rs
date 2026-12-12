@@ -263,6 +263,119 @@ fn without_a_key_accepting_terms_lands_on_onboarding() {
     f.wait("onboarding", |a| a.route() == Route::Onboarding);
 }
 
+/// Records the route each notification carries. Read on the shell thread
+/// inside `changed`, while the actor is parked in the notification, so it is
+/// exactly the route that publish made visible.
+struct RouteTrace {
+    app: OnceLock<Weak<GraffitoApp>>,
+    seen: Mutex<Vec<Route>>,
+}
+
+impl AppListener for RouteTrace {
+    fn changed(&self, _sections: Vec<ViewSection>) {
+        if let Some(app) = self.app.get().and_then(|w| w.upgrade()) {
+            let r = app.route();
+            let mut seen = self.seen.lock().unwrap();
+            if seen.last() != Some(&r) {
+                seen.push(r);
+            }
+        }
+    }
+}
+
+fn welcome() -> (Fixture, Arc<RouteTrace>) {
+    let f = Fixture::start(false, false);
+    f.wait("terms gate", |a| a.route() == Route::Terms);
+    f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
+    f.wait("onboarding", |a| a.route() == Route::Onboarding);
+    let trace = Arc::new(RouteTrace { app: OnceLock::new(), seen: Mutex::new(Vec::new()) });
+    let _ = trace.app.set(Arc::downgrade(&f.app));
+    f.app.subscribe(trace.clone());
+    (f, trace)
+}
+
+/// The native Welcome: "Create a new key" and "Create with 12 / 18 words"
+/// reach the recovery words in ONE published step. No listener is ever told
+/// about the entropy-source route, and system back returns to Welcome.
+#[test]
+fn direct_create_publishes_no_intermediate_route_and_back_returns_to_welcome() {
+    let (f, trace) = welcome();
+    for words in [24usize, 12, 18] {
+        f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateDevice(words as i32)));
+        f.wait("recovery words", |a| a.route() == Route::BackupWords);
+        assert_eq!(f.app.ui().backup_word_list.len(), words);
+        f.app.dispatch(Action::Ui(UiAction::NavBack));
+        f.wait("welcome again", |a| a.route() == Route::Onboarding);
+    }
+    let seen = trace.seen.lock().unwrap().clone();
+    assert!(!seen.contains(&Route::EntropySource), "listener saw the entropy-source route: {seen:?}");
+    assert_eq!(
+        seen,
+        vec![
+            Route::Onboarding, // the replay on subscribe
+            Route::BackupWords,
+            Route::Onboarding,
+            Route::BackupWords,
+            Route::Onboarding,
+            Route::BackupWords,
+            Route::Onboarding
+        ]
+    );
+}
+
+#[test]
+fn direct_dice_and_own_randomness_skip_the_entropy_source_screen() {
+    let (f, trace) = welcome();
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateDice(12)));
+    f.wait("dice", |a| a.route() == Route::Dice);
+    f.app.dispatch(Action::Ui(UiAction::NavBack));
+    f.wait("welcome", |a| a.route() == Route::Onboarding);
+
+    // The salt travels as the secret input, never in the action.
+    let marker = "zq-bridge-salt-marker-5521";
+    f.app.set_input(ViewInput::EntropySalt(Secret::from(marker)));
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateWithSalt(24)));
+    f.wait("recovery words", |a| a.route() == Route::BackupWords);
+    assert_eq!(f.app.ui().backup_word_list.len(), 24);
+    assert!(!format!("{:?}", f.app.backup_words()).contains(marker), "salt shown by Debug");
+    assert!(f.host.calls().iter().all(|c| !c.contains(marker)), "salt reached the host");
+    f.app.dispatch(Action::Ui(UiAction::NavBack));
+    f.wait("welcome", |a| a.route() == Route::Onboarding);
+    let seen = trace.seen.lock().unwrap().clone();
+    assert!(!seen.contains(&Route::EntropySource), "{seen:?}");
+}
+
+/// The new quiz fields, the import readiness and the account list cross the
+/// bridge from a real shell.
+#[test]
+fn quiz_import_and_accounts_fields_cross_the_bridge_in_real_mode() {
+    let (f, _trace) = welcome();
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateDevice(12)));
+    f.wait("words", |a| a.route() == Route::BackupWords);
+    f.app.dispatch(Action::BackupWords(BackupWordsAction::BackupContinue));
+    f.wait("quiz", |a| a.route() == Route::Quiz);
+    let q = f.app.quiz();
+    assert_eq!(q.quiz_positions.len(), 3);
+    f.app.dispatch(Action::Quiz(QuizAction::QuizSubmit(Secret::from("nope nope nope"))));
+    f.wait("wrong positions", |a| a.quiz().quiz_wrong_positions == a.quiz().quiz_positions);
+
+    f.app.dispatch(Action::Ui(UiAction::NavBack));
+    f.app.dispatch(Action::Ui(UiAction::NavBack));
+    f.wait("welcome", |a| a.route() == Route::Onboarding);
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorImport));
+    f.wait("import", |a| a.route() == Route::ImportKey);
+    assert!(!f.app.import_key().import_ready);
+    f.app.dispatch(Action::ImportKey(ImportKeyAction::ImportChanged(Secret::from(TEST_WORDS))));
+    f.wait("ready", |a| a.import_key().import_ready);
+    assert_eq!(
+        f.app.import_key().import_feedback_kind,
+        ImportFeedbackKind::Valid("12-word recovery phrase".into())
+    );
+    f.app.dispatch(Action::ImportKey(ImportKeyAction::ImportChanged(Secret::from("abandon"))));
+    f.wait("invalid", |a| matches!(a.import_key().import_feedback_kind, ImportFeedbackKind::Invalid(_)));
+    assert!(!f.app.import_key().import_ready);
+}
+
 #[test]
 fn navigation_changes_the_route_and_names_the_sections() {
     let f = Fixture::start(true, false);

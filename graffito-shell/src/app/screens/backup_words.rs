@@ -48,6 +48,8 @@ pub fn on_backup_continue(&mut self) {
                 picks[2] + 1
             )
             .into();
+        self.view.quiz.quiz_positions = picks.iter().map(|i| *i as i32 + 1).collect();
+        self.view.quiz.quiz_wrong_positions = Vec::new();
         self.quiz_indices = picks;
         self.view.quiz.quiz_answer = "".into();
         self.view.ui.screen = Route::Quiz;

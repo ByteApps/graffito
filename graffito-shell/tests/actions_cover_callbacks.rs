@@ -58,6 +58,7 @@ fn variants(en: &str) -> BTreeSet<String> {
 /// Slint control exists; the shell handler reuses an existing one).
 fn native_only(global: &str) -> &'static [&'static str] {
     match global {
+        "Onboarding" => &["DoorCreateDevice", "DoorCreateDice", "DoorCreateWithSalt"],
         "Ui" => &["SelectTab", "OpenResetConfirm", "OpenPqExportPrivateConfirm", "OpenDiceClearConfirm", "OpenPqBackupConfirm"],
         _ => &[],
     }

@@ -72,10 +72,22 @@ pub const MODALS: [&str; 16] = [
 /// Extra screen-state fixtures: a named state of a route that the plain
 /// `route_name` fixture does not show. Listed after the modals so every
 /// earlier fixture keeps its position.
-pub const VARIANTS: [&str; 1] = [
+pub const VARIANTS: [&str; 7] = [
     // First-run Terms: the accept gate (`terms_accept_mode`), not the
     // read-only re-view the plain `terms` fixture shows.
     "terms-accept",
+    // Welcome with a saved key found: "Continue with saved key" is primary.
+    "onboarding-saved-key",
+    // Quiz after a failed Verify: word 7 wrong.
+    "quiz-one-wrong",
+    // Import key with a valid 12-word phrase typed (Import enabled) and with
+    // an invalid entry (message shown, Import disabled).
+    "import-key-valid",
+    "import-key-invalid",
+    // Account picker as Settings opens it ("switch"): ten rows loaded, more
+    // available; and the same while the next page is being derived.
+    "account-picker-switch",
+    "account-picker-loading",
 ];
 
 /// The kebab-case fixture name of a route.
@@ -93,7 +105,7 @@ pub fn fixture_names() -> &'static [&'static str] {
     &NAMES
 }
 
-const NAMES: [&str; 45] = [
+const NAMES: [&str; 51] = [
     "onboarding", "import-key", "backup-words", "quiz", "home", "note", "compose", "contacts",
     "settings", "account-picker", "coins", "activity", "funding-wallet", "export-psbt",
     "import-signed-psbt", "funding-wallets", "sweep", "notebooks", "public-keys", "private-keys",
@@ -102,7 +114,8 @@ const NAMES: [&str; 45] = [
     "modal-confirm-remove-address", "modal-dice-clear-confirm", "modal-pq-backup-confirm",
     "modal-pq-replace-confirm", "modal-pq-export-private-confirm", "modal-pq-imported-private",
     "modal-reset-confirm", "modal-oversize", "modal-bump-dialog", "modal-qr-zoom", "modal-toast",
-    "modal-splash", "terms-accept",
+    "modal-splash", "terms-accept", "onboarding-saved-key", "quiz-one-wrong", "import-key-valid",
+    "import-key-invalid", "account-picker-switch", "account-picker-loading",
 ];
 
 /// Which modals `ui/app.slint` would draw for these views, by fixture name.
@@ -176,7 +189,67 @@ pub fn fixture(name: &str) -> Option<Views> {
         v.ui.terms_accept_mode = true;
         return Some(v);
     }
+    if let Some(v) = variant(name) {
+        return Some(v);
+    }
     modal(name)
+}
+
+/// The screen-state variants after `terms-accept` (see [`VARIANTS`]).
+fn variant(name: &str) -> Option<Views> {
+    let mut v = base();
+    match name {
+        "onboarding-saved-key" => {
+            v.ui.screen = Route::Onboarding;
+            v.onboarding.saved_key_present = true;
+        }
+        "quiz-one-wrong" => {
+            v.ui.screen = Route::Quiz;
+            v.quiz.quiz_answer = "thank wave pledge".into();
+            v.quiz.quiz_wrong_positions = vec![7];
+            v.ui.status = "mismatch — check your written words and try again".into();
+        }
+        "import-key-valid" => {
+            v.ui.screen = Route::ImportKey;
+            v.import_key.import_text = BACKUP_PHRASE.into();
+            v.import_key.import_feedback = "mnemonic OK — opens your notebooks".into();
+            v.import_key.import_feedback_ok = true;
+            v.import_key.import_ready = true;
+            v.import_key.import_feedback_kind =
+                crate::ImportFeedbackKind::Valid("12-word recovery phrase".into());
+        }
+        "import-key-invalid" => {
+            v.ui.screen = Route::ImportKey;
+            v.import_key.import_text = "legal winner thank".into();
+            v.import_key.import_feedback = "invalid mnemonic: bad word count".into();
+            v.import_key.import_feedback_ok = false;
+            v.import_key.import_ready = false;
+            v.import_key.import_feedback_kind =
+                crate::ImportFeedbackKind::Invalid("invalid mnemonic: bad word count".into());
+        }
+        "account-picker-switch" | "account-picker-loading" => {
+            v.ui.screen = Route::AccountPicker;
+            v.account_picker.account_pick_mode = "switch".into();
+            v.account_picker.nb_create_name = String::new();
+            let addrs = [A0, A1, A2, A3, A4, A0, A1, A2, A3, A4];
+            v.account_picker.accounts = addrs
+                .iter()
+                .enumerate()
+                .map(|(i, a)| AccountItem {
+                    index: i as i32,
+                    address: (*a).into(),
+                    active: i == 1,
+                    pill: String::new(),
+                    balance: String::new(),
+                })
+                .collect();
+            v.account_picker.account_page = 1;
+            v.account_picker.accounts_can_load_more = true;
+            v.account_picker.accounts_loading = name == "account-picker-loading";
+        }
+        _ => return None,
+    }
+    Some(v)
 }
 
 // ---- invented data -------------------------------------------------------
@@ -406,6 +479,10 @@ fn base() -> Views {
         fw("cc", "segwit · tb1qr8k2p9…", "segwit · tap to scan for funds", false, ""),
     ];
 
+    // ---- quiz: words 3, 7 and 11 asked ----
+    v.quiz.quiz_prompt = "Type words #3, #7 and #11 (space separated):".into();
+    v.quiz.quiz_positions = vec![3, 7, 11];
+
     // ---- notebooks ----
     v.ui.notebooks = vec![
         NotebookItem {
@@ -516,6 +593,7 @@ fn base() -> Views {
     v.account_picker.account_pick_mode = "notebook".into();
     v.account_picker.nb_create_name = "Reading list".into();
     v.account_picker.account_page = 0;
+    v.account_picker.accounts_can_load_more = true;
     let acc = |i: i32, address: &str, active: bool, pill: &str, bal: &str| AccountItem { index: i, address: address.into(), active, pill: pill.into(), balance: bal.into() };
     v.account_picker.accounts = vec![
         acc(0, a0, true, "notebook", "184,220 sats"),

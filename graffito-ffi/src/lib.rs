@@ -287,7 +287,7 @@ pub extern "system" fn Java_com_byteapps_graffito_NativeBridge_nativeInit(
 #[cfg(test)]
 mod shell_tests {
     use super::*;
-    use graffito_shell::{Action, ComposeAction, HomeAction, Modal, Route, UiAction};
+    use graffito_shell::{AccountPickerAction, Action, ComposeAction, HomeAction, ImportFeedbackKind, Modal, OnboardingAction, Route, Secret, UiAction, ViewInput};
     use std::sync::mpsc::{channel, Sender};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
@@ -306,9 +306,52 @@ mod shell_tests {
     }
 
     #[test]
+    fn onboarding_mockup_fixtures_carry_the_new_fields_over_the_bridge() {
+        let a = GraffitoApp::new_fixture("onboarding-saved-key".into()).unwrap();
+        assert!(a.onboarding().saved_key_present);
+        assert_eq!(a.route(), Route::Onboarding);
+        assert!(!GraffitoApp::new_fixture("onboarding".into()).unwrap().onboarding().saved_key_present);
+
+        let q = GraffitoApp::new_fixture("quiz".into()).unwrap().quiz();
+        assert_eq!(q.quiz_positions, vec![3, 7, 11]);
+        assert!(!q.quiz_prompt.is_empty() && q.quiz_wrong_positions.is_empty());
+        let q = GraffitoApp::new_fixture("quiz-one-wrong".into()).unwrap().quiz();
+        assert_eq!(q.quiz_wrong_positions, vec![7]);
+        assert_eq!(q.quiz_positions, vec![3, 7, 11]);
+
+        let k = GraffitoApp::new_fixture("import-key-valid".into()).unwrap().import_key();
+        assert!(k.import_ready);
+        assert_eq!(k.import_feedback_kind, ImportFeedbackKind::Valid("12-word recovery phrase".into()));
+        let k = GraffitoApp::new_fixture("import-key-invalid".into()).unwrap().import_key();
+        assert!(!k.import_ready && matches!(k.import_feedback_kind, ImportFeedbackKind::Invalid(_)));
+        let k = GraffitoApp::new_fixture("import-key".into()).unwrap().import_key();
+        assert!(!k.import_ready && k.import_feedback_kind == ImportFeedbackKind::Empty);
+
+        let p = GraffitoApp::new_fixture("account-picker-switch".into()).unwrap().account_picker();
+        assert_eq!(p.accounts.len(), 10);
+        assert!(p.accounts_can_load_more && !p.accounts_loading);
+        let p = GraffitoApp::new_fixture("account-picker-loading".into()).unwrap().account_picker();
+        assert!(p.accounts_loading);
+    }
+
+    #[test]
+    fn new_actions_and_secret_input_are_accepted_in_fixture_mode() {
+        let a = GraffitoApp::new_fixture("onboarding".into()).unwrap();
+        a.dispatch(Action::Onboarding(OnboardingAction::DoorCreateDevice(24)));
+        a.dispatch(Action::Onboarding(OnboardingAction::DoorCreateDice(12)));
+        a.set_input(ViewInput::EntropySalt(Secret::from("invented")));
+        a.dispatch(Action::Onboarding(OnboardingAction::DoorCreateWithSalt(18)));
+        a.dispatch(Action::AccountPicker(AccountPickerAction::ShowMoreAccounts));
+        let log = a.dispatched();
+        assert_eq!(log.len(), 4);
+        assert_eq!(log[3], Action::AccountPicker(AccountPickerAction::ShowMoreAccounts));
+        assert!(!format!("{log:?}").contains("invented"));
+    }
+
+    #[test]
     fn every_fixture_loads_and_every_getter_equals_the_shell_view() {
         let names = fixture_names();
-        assert_eq!(names.len(), 45);
+        assert_eq!(names.len(), 51);
         for name in names {
             let app = GraffitoApp::new_fixture(name.clone()).unwrap_or_else(|e| panic!("{name}: {e}"));
             let v = graffito_shell::fixture(&name).unwrap();

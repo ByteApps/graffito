@@ -467,10 +467,18 @@ Views {
         import_feedback: "",
         import_feedback_ok: false,
         import_suggestions: <redacted, 0 bytes>,
+        import_ready: false,
+        import_feedback_kind: Empty,
     },
     quiz: QuizView {
-        quiz_prompt: "",
+        quiz_prompt: "Type words #3, #7 and #11 (space separated):",
         quiz_answer: <redacted, 0 bytes>,
+        quiz_positions: [
+            3,
+            7,
+            11,
+        ],
+        quiz_wrong_positions: [],
     },
     home: HomeView {
         address_qr: QrMatrix(33x33, fnv1a e6fe3370877a5c90),
@@ -690,6 +698,8 @@ Views {
         account_page: 0,
         account_pick_mode: "notebook",
         nb_create_name: "Reading list",
+        accounts_can_load_more: true,
+        accounts_loading: false,
     },
     public_keys: PublicKeysView {
         reveal_public_rows: [

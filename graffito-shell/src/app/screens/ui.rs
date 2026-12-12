@@ -63,14 +63,14 @@ pub fn on_refresh(&mut self) {
     }
 
 /// The UI-thread half of [`show_notebook_picker`]'s worker — one finished
-/// used/new probe. (account, page, screen) guards staleness (paging or
-/// switching account/screen drops it); moved verbatim out of
+/// used/new probe. (account, screen) guards staleness (switching
+/// account or screen drops it; rows are matched by index, so a page change
+/// can only miss rows no longer listed); moved verbatim out of
 /// `on_apply_pending_picker_probe` (U5), just applied to one already-owned
 /// result instead of a freshly-drained `Vec`.
 pub fn apply_picker_probe_result(&mut self, r: PickerProbeResult) {
     let s = self;
     if s.account != r.account
-        || s.view.account_picker.account_page != r.page as i32
         || s.view.ui.screen != Route::AccountPicker
     {
         println!("cb: picker-probe stale-drop");

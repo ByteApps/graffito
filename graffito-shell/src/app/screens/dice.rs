@@ -69,6 +69,10 @@ pub fn on_dice_continue(&mut self) {
                 // words screen goes to onboarding), so there is nothing to
                 // preserve them for.
                 self.dice_rolls = Zeroizing::new(String::new());
+                // The direct-from-Welcome marker has done its job.
+                if self.view.ui.return_screen == Route::Onboarding {
+                    self.view.ui.return_screen = Route::Home;
+                }
             }
             Err(e) => {
                 println!("cb: dice-continue err");

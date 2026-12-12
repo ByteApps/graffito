@@ -10,6 +10,8 @@ record AccountPickerView
   account_page: i32
   account_pick_mode: String
   nb_create_name: String
+  accounts_can_load_more: bool
+  accounts_loading: bool
 record ActivityItem
   ref_id: String
   is_note: bool
@@ -167,6 +169,8 @@ record ImportKeyView
   import_feedback: String
   import_feedback_ok: bool
   import_suggestions: Secret
+  import_ready: bool
+  import_feedback_kind: ImportFeedbackKind
 record ImportSignedPsbtView
 record InfoView
   info_title: String
@@ -284,6 +288,8 @@ record QuantumKeysView
 record QuizView
   quiz_prompt: String
   quiz_answer: Secret
+  quiz_positions: Vec<i32>
+  quiz_wrong_positions: Vec<i32>
 record RevealRow
   label: String
   value: String
@@ -478,6 +484,7 @@ record UiView
 enum AccountPickerAction
   AccountsPage(i32)
   PickAccount(i32)
+  ShowMoreAccounts
 enum Action
   Ui(UiAction)
   Modals(ModalsAction)
@@ -585,6 +592,10 @@ enum HomeAction
   OpenNoteWebUrl(String)
   ComposeOpen
   ToggleSender(String, bool)
+enum ImportFeedbackKind
+  Empty
+  Valid(String)
+  Invalid(String)
 enum ImportKeyAction
   ImportChanged(Secret)
   ImportConfirm(Secret)
@@ -641,6 +652,9 @@ enum OnboardingAction
   RestoreSavedKey
   DoorImport
   DoorCreate(i32)
+  DoorCreateDevice(i32)
+  DoorCreateDice(i32)
+  DoorCreateWithSalt(i32)
 enum PayFromAction
   ToggleCoin(String, String)
   SetCoinStrategy(i32)
