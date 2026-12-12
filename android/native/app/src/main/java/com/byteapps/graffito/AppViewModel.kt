@@ -181,6 +181,12 @@ class AppViewModel(application: Application, private val options: StartOptions) 
             quiz = pick(ViewSection.QUIZ, cur?.quiz) { app.quiz() },
             importKey = pick(ViewSection.IMPORT_KEY, cur?.importKey) { app.importKey() },
             accountPicker = pick(ViewSection.ACCOUNT_PICKER, cur?.accountPicker) { app.accountPicker() },
+            home = pick(ViewSection.HOME, cur?.home) { app.home() },
+            note = pick(ViewSection.NOTE, cur?.note) { app.note() },
+            activity = pick(ViewSection.ACTIVITY, cur?.activity) { app.activity() },
+            notebooks = pick(ViewSection.NOTEBOOKS, cur?.notebooks) { app.notebooks() },
+            publicKeys = pick(ViewSection.PUBLIC_KEYS, cur?.publicKeys) { app.publicKeys() },
+            modalsView = pick(ViewSection.MODALS, cur?.modalsView) { app.modals() },
         )
     }
 

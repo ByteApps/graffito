@@ -16,7 +16,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,11 +64,11 @@ fun ChoiceCard(title: String, subtitle: String, onClick: () -> Unit, tag: String
 
 /** The shell's status line (`ui.status`): an error-coloured message, absent when empty. */
 @Composable
-fun StatusLine(status: String) {
+fun StatusLine(status: String, modifier: Modifier = Modifier) {
     if (status.isEmpty()) return
     Text(
         status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
-        modifier = Modifier.fillMaxWidth().testTag(Ids.STATUS),
+        modifier = modifier.fillMaxWidth().testTag(Ids.STATUS),
     )
 }
 
@@ -73,12 +76,12 @@ fun StatusLine(status: String) {
 @Composable
 fun MonoText(text: String, modifier: Modifier = Modifier, style: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodySmall, color: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified, middle: Boolean = false) {
     if (middle) {
-        androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
-            val measurer = androidx.compose.ui.text.rememberTextMeasurer()
-            val density = androidx.compose.ui.platform.LocalDensity.current
-            val s = style.copy(fontFamily = FontFamily.Monospace)
-            val w = constraints.maxWidth
-            val shown = androidx.compose.runtime.remember(text, w, s) { middleTruncate(text, w, s, measurer) }
+        // No BoxWithConstraints: it subcomposes, and a ListItem or dialog may ask for intrinsic sizes.
+        val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+        val s = style.copy(fontFamily = FontFamily.Monospace)
+        var w by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0) }
+        val shown = androidx.compose.runtime.remember(text, w, s) { if (w <= 0) text else middleTruncate(text, w, s, measurer) }
+        androidx.compose.foundation.layout.Box(modifier.fillMaxWidth().onSizeChanged { w = it.width }) {
             Text(shown, style = s, color = color, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
         }
     } else {

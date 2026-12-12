@@ -36,6 +36,7 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
     private var dataDir: File? = null
     private val builtScreens = setOf(
         "terms", "info", "onboarding", "entropy-source", "dice", "backup-words", "quiz", "import-key", "account-picker",
+        "notebooks", "home", "note", "activity", "public-keys",
     )
 
     private fun unsupported(what: String): Nothing = throw DriverUnsupported("unsupported by the Compose driver: $what")
@@ -95,6 +96,7 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
             }
             "entropy-source.pick-entropy-source" -> byText(if (args["source"] == "dice") "Dice rolls" else "This device")
             "account-picker.pick-account" -> rule.onNodeWithTag(Ids.accountRow(args["index"]?.toInt() ?: 0))
+            "home.open-note" -> rule.onAllNodesWithTag(id)[args["index"]?.toInt() ?: 0]
             "account-picker.accounts-page" -> byText(if ((args["delta"]?.toInt() ?: 1) < 0) "Prev" else "Next")
             else -> rule.onNodeWithTag(id)
         }
@@ -137,7 +139,7 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
     override fun waitFor(id: String, timeoutMs: Long) {
         ensure()
         try {
-            rule.waitUntil(timeoutMs) { rule.onAllNodesWithTag(id).fetchSemanticsNodes().isNotEmpty() }
+            rule.waitUntil(timeoutMs) { rule.onAllNodesWithTag(id, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
             throw DriverFailed("$id is not shown")
         }
@@ -145,16 +147,16 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
 
     override fun textOf(id: String): String {
         ensure()
-        if (id == "backup-words.words" && rule.onAllNodesWithTag(id).fetchSemanticsNodes().isEmpty()) lastText[id]?.let { return it }
-        if (rule.onAllNodesWithTag(id).fetchSemanticsNodes().isEmpty()) {
-            try { rule.waitUntil(5_000) { rule.onAllNodesWithTag(id).fetchSemanticsNodes().isNotEmpty() } } catch (e: Throwable) {}
-            if (rule.onAllNodesWithTag(id).fetchSemanticsNodes().isEmpty()) {
+        if (id == "backup-words.words" && rule.onAllNodesWithTag(id, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) lastText[id]?.let { return it }
+        if (rule.onAllNodesWithTag(id, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) {
+            try { rule.waitUntil(5_000) { rule.onAllNodesWithTag(id, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() } } catch (e: Throwable) {}
+            if (rule.onAllNodesWithTag(id, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) {
                 // A control of a screen that is still a placeholder is not a failure of this build's screens.
                 if (id.substringBefore('.') !in builtScreens && id.substringBefore('.') != "ui") unsupported("text of $id (screen not built yet)")
                 throw DriverFailed("$id is not shown")
             }
         }
-        val text = rule.onNodeWithTag(id).fetchSemanticsNode().config
+        val text = rule.onNodeWithTag(id, useUnmergedTree = true).fetchSemanticsNode().config
             .getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text } ?: ""
         if (text.isNotEmpty()) lastText[id] = text
         return text

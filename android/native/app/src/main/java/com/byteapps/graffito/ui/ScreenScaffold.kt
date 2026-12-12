@@ -1,7 +1,8 @@
 package com.byteapps.graffito.ui
 
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.material3.TopAppBar
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.material.icons.Icons
@@ -34,25 +35,31 @@ fun ScreenScaffold(
     route: Route,
     title: String,
     onBack: (() -> Unit)?,
+    actions: @Composable RowScope.() -> Unit = {},
+    floatingActionButton: @Composable () -> Unit = {},
+    /** A small, pinned bar (a detail screen) instead of the large collapsing one. */
+    compact: Boolean = false,
     content: @Composable (PaddingValues) -> Unit,
 ) {
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val scroll = if (compact) TopAppBarDefaults.pinnedScrollBehavior() else TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val nav: @Composable () -> Unit = {
+        if (onBack != null) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag(Ids.NAV_BACK),
+            ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+        }
+    }
     Scaffold(
         modifier = Modifier.testTag(Ids.screen(route)).nestedScroll(scroll.nestedScrollConnection),
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text(title) },
-                navigationIcon = {
-                    if (onBack != null) {
-                        IconButton(
-                            onClick = onBack,
-                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag(Ids.NAV_BACK),
-                        ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
-                    }
-                },
-                scrollBehavior = scroll,
-            )
+            if (compact) {
+                TopAppBar(title = { Text(title, maxLines = 1) }, navigationIcon = nav, actions = actions, scrollBehavior = scroll)
+            } else {
+                LargeFlexibleTopAppBar(title = { Text(title) }, navigationIcon = nav, actions = actions, scrollBehavior = scroll)
+            }
         },
+        floatingActionButton = floatingActionButton,
         content = content,
     )
 }

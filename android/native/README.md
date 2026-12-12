@@ -27,7 +27,10 @@ No Navigation library: the shell owns navigation (below).
 | `ui/ScreenScaffold` | Large flexible top app bar + back control + the `screen.<route>` root tag. |
 | `ui/Theme` | `MaterialExpressiveTheme`; dynamic colour on Android 12+, otherwise hand-tuned light/dark schemes around `#F7931A`. |
 | `ui/screens/InfoScreen`, `TermsScreen` | The two real screens. |
-| `ui/screens/PlaceholderScreen` | The one generic stand-in for every other route: route name plus the `screen.<route>` tag. |
+| `ui/screens/NotebooksScreen`, `HomeScreen`, `NoteScreen`, `ActivityScreen`, `PublicKeysScreen` | Wave 2 (read path): `ListItem` lists, `PullToRefreshBox`, overflow `DropdownMenu`s, the "Show notes from" and Receive `ModalBottomSheet`s. `NoteDetail` splits the shell's detail text into body and header facts. |
+| `ui/screens/WaveTwoDialogs` | Rename notebook, Speed up (fee bump) and QR zoom dialogs. |
+| `ui/QrCode` | The one custom drawing: a QR code from the shell's module matrix. |
+| `ui/screens/PlaceholderScreen` | The one generic stand-in for every route not built yet: route name plus the `screen.<route>` tag (the Coins placeholder also offers Transactions). |
 
 Navigation: there is no Android-side back stack. `GraffitoContent` switches on
 the shell's current route (`ui.screen`) and a `BackHandler` sends
@@ -35,7 +38,7 @@ the shell's current route (`ui.screen`) and a `BackHandler` sends
 Back is left to the system (exit) only where the shell refuses it: the
 notebook list, onboarding and the first-run terms gate, with no modal open.
 
-Not built yet (placeholder): every route except `info` and `terms`;
+Not built yet (placeholder): compose, contacts, settings, coins and the other Wave 3+ routes;
 predictive-back animations (the back callback is registered, no in-app
 transition is drawn).
 
@@ -94,6 +97,7 @@ all, starting its own emulator. Instrumented tests (`app/src/androidTest`):
 - `TermsAcceptModeTest`: the first-run accept mode (the `terms-accept` fixture).
 - `IdentifiersTest`: no tag/identifier literal in the app sources outside
   `accessibilityIds()`.
+- `WaveTwoScreensTest`, `WaveTwoPendingNoteTest`, `WaveTwoScreenshotsTest`: the five Wave 2 screens and their sheets and dialogs (pending and locked note states use hand-made views).
 - `ScreenshotsTest`: info and terms in light, dark, largest font scale
   (system night mode and font scale, restored to their previous values
   afterwards, as is `hide_error_dialogs`); PNGs go to the additional test

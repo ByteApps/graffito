@@ -16,8 +16,7 @@ import org.junit.Test
  * never leaves the device, `authenticate` is a stub, and the key blob and
  * keystore alias the run creates are deleted afterwards ([RealEnv]).
  *
- * The steps after the notebook list (`notebooks.row.0.name`) belong to a
- * screen that is still a placeholder and are reported unsupported, not passed.
+ * The notebook list is a Wave 2 screen, so the steps that read it run.
  */
 class RealModeFlowTest {
     @get:Rule(order = 0) val noErrorDialogs = TestEnv.HideErrorDialogs()
@@ -57,14 +56,9 @@ class RealModeFlowTest {
     @Test
     fun f01CreateTwelveWordSeedBackUpAndQuiz() {
         val r = run("F01")
-        // Everything up to and including the quiz and the cb: identity line ran; only the
-        // notebook-list assertion of a screen that is still a placeholder (and the step that
-        // follows it) did not.
-        assertEquals("passed", 22, r.passed)
-        assertUnsupported(r, mapOf(
-            22 to "text of notebooks.row.0.name (screen not built yet)",
-            23 to "depends on an earlier unsupported step (step 22",
-        ))
+        // Every step ran, including the notebook list (`notebooks.row.0.name`) of the Wave 2 screen.
+        assertEquals("passed", 24, r.passed)
+        assertUnsupported(r, emptyMap())
     }
 
     @Test
@@ -72,11 +66,9 @@ class RealModeFlowTest {
         val r = run("F02")
         // Step 38: the spec expects account-picker after an xprv import, the shell lands on notebooks
         // (graffito-shell import_key.rs): a known stale spec, it does not stop the later steps.
-        // Step 104: the notebook-list text of a placeholder screen.
-        assertEquals("passed", 103, r.passed)
+        assertEquals("passed", 104, r.passed)
         assertUnsupported(r, mapOf(
             38 to "known spec mismatch: flow spec expects account-picker after a seed import",
-            104 to "text of notebooks.row.0.name (screen not built yet)",
         ))
     }
 }
