@@ -226,8 +226,11 @@ fn handle_conn(
         reason_phrase(status),
         body_bytes.len()
     );
+    // Record BEFORE responding: each connection has its own thread, so
+    // recording after the write let the client's NEXT request (on a new
+    // connection) be recorded first, reordering `drain_requests()`.
+    requests.lock().expect("requests mutex").push(path.clone());
     let _ = stream.write_all(response_text.as_bytes());
     let _ = stream.write_all(&body_bytes);
     let _ = stream.flush();
-    requests.lock().expect("requests mutex").push(path.clone());
 }

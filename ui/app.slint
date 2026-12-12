@@ -72,128 +72,6 @@ export component AppWindow inherits Window {
 
 
 
-
-
-
-
-
-
-
-
-    function nav-back() -> bool {
-        // Overlays first, topmost (= last window child) before the rest —
-        // back closes the same thing a tap on Cancel / the dim would.
-        if (Ui.show-dice-clear-confirm) { Ui.show-dice-clear-confirm = false; return true; }
-        if (Ui.qr-zoom-open) { Ui.qr-zoom-open = false; return true; }
-        if (Ui.show-bump-dialog) { Ui.show-bump-dialog = false; return true; }
-        if (Ui.show-oversize-modal) { Ui.show-oversize-modal = false; return true; }
-        if (Ui.show-reset-confirm) { Ui.show-reset-confirm = false; return true; }
-        if (Ui.confirm-remove-address != "") { Ui.cancel-remove(); return true; }
-        if (Ui.rename-address != "") { Ui.cancel-rename(); return true; }
-        if (Ui.fund-rename-id != "") { Ui.fund-rename-cancel(); return true; }
-        if (Ui.nb-rename-index >= 0) { Ui.nb-rename-cancel(); return true; }
-        if (Ui.scanning) { Ui.cancel-scan(); return true; }
-        // Screens: one branch per header chevron.
-        if (Ui.screen == Screen.import-key || Ui.screen == Screen.backup-words) { Ui.screen = Screen.onboarding; return true; }
-        // Entropy-source door → back to onboarding; dice entry → back to the
-        // door (so "This device" is still one tap away mid-roll).
-        if (Ui.screen == Screen.entropy-source) { Ui.screen = Screen.onboarding; return true; }
-        if (Ui.screen == Screen.dice) { Ui.screen = Screen.entropy-source; return true; }
-        if (Ui.screen == Screen.home) { Ui.open-notebooks(); return true; }
-        if (Ui.screen == Screen.quiz) { Ui.screen = Screen.backup-words; return true; }
-        if (Ui.screen == Screen.note) { Ui.go-home(); return true; }
-        if (Ui.screen == Screen.settings || Ui.screen == Screen.activity) {
-            // Back to wherever settings/activity was opened from. Compose's
-            // "Edit compose defaults…" row (compose-simplify plan) is the
-            // one caller that wants a THIRD destination: Settings itself
-            // never knows it came from Compose, so `return-screen` (set by
-            // `on_compose_edit_defaults`) carries it.
-            if (Ui.return-screen == Screen.notebooks) { Ui.open-notebooks(); }
-            else if (Ui.return-screen == Screen.compose) { Ui.screen = Screen.compose; Compose.compose-defaults-return(); }
-            else { Ui.go-home(); }
-            return true;
-        }
-        if (Ui.screen == Screen.compose) {
-            // Clear the typed address on the way back — it's saved in recents
-            // now, so leaving it in the field is redundant. Status too: its
-            // message belonged to this screen.
-            Ui.contact-input = "";
-            Ui.status = "";
-            Ui.screen = Ui.compose-return;
-            return true;
-        }
-        if (Ui.screen == Screen.contacts) {
-            if (Ui.pick-mode == "sweep") {
-                Ui.pick-mode = "compose";
-                Ui.screen = Screen.settings;
-            } else if (Ui.picking-extra) {
-                // "+ Add recipient" reopened the picker on top of compose —
-                // back returns to compose, not home.
-                Ui.picking-extra = false;
-                Ui.screen = Screen.compose;
-            } else {
-                Ui.go-home();
-            }
-            return true;
-        }
-        if (Ui.screen == Screen.account-picker) { Ui.account-cancel(); return true; }
-        if (Ui.screen == Screen.coins) { Ui.screen = Screen.settings; return true; }
-        if (Ui.screen == Screen.funding-wallet) { Ui.open-funding(); return true; }
-        if (Ui.screen == Screen.export-psbt) { Ui.screen = Ui.watch-only ? Screen.settings : Screen.compose; return true; }
-        if (Ui.screen == Screen.import-signed-psbt) { Ui.screen = Screen.export-psbt; return true; }
-        if (Ui.screen == Screen.funding-wallets) { Ui.screen = Ui.funding-return; return true; }
-        if (Ui.screen == Screen.sweep) {
-            // Clear the typed address + any stale status on the way back —
-            // success messages otherwise linger red on the picker. Sweep
-            // returns to its destination picker, consolidate to the coins.
-            Ui.contact-input = "";
-            Ui.status = "";
-            if (Ui.sweep-kind == "consolidate") {
-                Ui.screen = Screen.coins;
-            } else {
-                Ui.pick-mode = "sweep";
-                Ui.screen = Screen.contacts;
-            }
-            return true;
-        }
-        // Pay-from (screen 20): reached only from compose's compact row —
-        // back always returns to compose, draft untouched (no field wipes,
-        // unlike screen 6's own back-to-picker branch above).
-        if (Ui.screen == Screen.pay-from) { Ui.screen = Screen.compose; return true; }
-        // Change (screen 21): reached only from compose's second nav row —
-        // back returns to compose too (a sibling of the Pay-from row, not
-        // nested under screen 20).
-        if (Ui.screen == Screen.change) { Ui.screen = Screen.compose; return true; }
-        if (Ui.screen == Screen.public-keys || Ui.screen == Screen.private-keys) {
-            Ui.reveal-hide();
-            Ui.screen = Screen.settings;
-            return true;
-        }
-        if (Ui.screen == Screen.quantum-keys) {
-            Ui.pq-show-backup-confirm = false;
-            Ui.pq-show-replace-confirm = false;
-            if (Ui.pq-show-export-private-confirm) {
-                Ui.pq-imported-hide-private();
-            }
-            Ui.pq-show-export-private-confirm = false;
-            Ui.screen = Screen.settings;
-            return true;
-        }
-        // Terms & disclaimer: the first-run accept gate can't be skipped with
-        // back; the read-only re-view returns to Settings.
-        if (Ui.screen == Screen.terms) {
-            if (Ui.terms-accept-mode) { return false; }
-            Ui.screen = Screen.settings;
-            return true;
-        }
-        if (Ui.screen == Screen.info) { Ui.screen = Screen.settings; return true; } // info → Settings
-        // Universal confirm screen: back always cancels (never a bare nav —
-        // Rust's on_confirm_cancel clears the pending broadcast + props and
-        // picks the return screen), so Android back can't quit from here.
-        if (Ui.screen == Screen.confirm) { Ui.confirm-cancel(); return true; }
-        return false; // 0 onboarding / 17 notebook list: nothing to go back to
-    }
-
     back-scope := FocusScope {
         focus-on-click: false; // never steal a tap's focus from a field
         focus-on-tab-navigation: false; // no invisible Tab stop between fields
@@ -225,11 +103,11 @@ export component AppWindow inherits Window {
         changed mirror-fund-rename-id => { if (mirror-fund-rename-id == "") { self.focus(); } }
         changed mirror-nb-rename-index => { if (mirror-nb-rename-index < 0) { self.focus(); } }
         changed mirror-focus-nonce => { self.focus(); }
-        changed mirror-nav-back-nonce => { root.nav-back(); }
+        changed mirror-nav-back-nonce => { Ui.nav-back(); }
         key-pressed(event) => {
             if (event.text != Key.Back) { return reject; }
             if (!event.repeat) {
-                back-eaten = root.nav-back();
+                back-eaten = Ui.nav-back();
                 Ui.back-logged(back-eaten, Ui.screen);
             }
             return back-eaten ? accept : reject;
