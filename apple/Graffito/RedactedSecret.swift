@@ -12,7 +12,7 @@ import Foundation
 // show `<redacted>`. Not protected: the plain String returned by `reveal()`,
 // and anything a screen does with it (a Text view, a pasteboard, a log line).
 
-public struct RedactedSecret: Equatable, Hashable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+public struct RedactedSecret: Sendable, Equatable, Hashable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     private let secret: String
     public init(revealing secret: String) { self.secret = secret }
     /// The secret text. Call only where it is shown to the user.
@@ -23,7 +23,7 @@ public struct RedactedSecret: Equatable, Hashable, CustomStringConvertible, Cust
     public var customMirror: Mirror { Mirror(self, children: []) }
 }
 
-public struct RedactedSecretList: Equatable, Hashable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+public struct RedactedSecretList: Sendable, Equatable, Hashable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     private let secrets: [String]
     public init(revealing secrets: [String]) { self.secrets = secrets }
     public func reveal() -> [String] { secrets }
@@ -34,7 +34,7 @@ public struct RedactedSecretList: Equatable, Hashable, CustomStringConvertible, 
 }
 
 /// A QR code that encodes a secret. `width * width == modules.count`.
-public struct RedactedSecretQr: Equatable, Hashable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+public struct RedactedSecretQr: Sendable, Equatable, Hashable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     public let width: UInt32
     private let dark: [Bool]
     public init(width: UInt32, modules: [Bool]) { self.width = width; self.dark = modules }

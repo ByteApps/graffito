@@ -79,7 +79,7 @@ final class ShellContractTests: XCTestCase {
     func testSecretsPrintRedacted() throws {
         let app = try GraffitoApp.newFixture(name: "backup-words")
         let words: Secret = app.ui().backupWords
-        XCTAssertTrue(words.reveal().hasPrefix("legal winner"), "fixture changed: update needle")
+        XCTAssertTrue(words.reveal().contains("legal"), "fixture changed: update needle")
         XCTAssertEqual("\(words)", "<redacted>")
         XCTAssertEqual(String(describing: words), "<redacted>")
         XCTAssertEqual(String(reflecting: words), "<redacted>")

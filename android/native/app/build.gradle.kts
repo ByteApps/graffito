@@ -36,7 +36,7 @@ val copyAppSourcesForContract by tasks.registering(Copy::class) {
     exclude("RedactedSecret.kt")
     into(layout.buildDirectory.dir("generated/appSourcesForContract/app-sources"))
 }
-android.sourceSets.getByName("androidTest").assets.srcDir(layout.buildDirectory.dir("generated/appSourcesForContract"))
+android.sourceSets.getByName("androidTest").assets.srcDir(layout.buildDirectory.dir("generated/appSourcesForContract").get().asFile)
 tasks.configureEach {
     if (name.startsWith("merge") && name.endsWith("AndroidTestAssets")) dependsOn(copyAppSourcesForContract)
 }
