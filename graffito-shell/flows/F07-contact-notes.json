@@ -1,0 +1,184 @@
+{
+  "id": "F07",
+  "title": "Note to a contact; multi-recipient note; reply all",
+  "preconditions": {
+    "fresh_identity": true,
+    "node": true,
+    "network": "regtest"
+  },
+  "steps": [
+    {
+      "kind": "hook",
+      "name": "accept_terms_config",
+      "args": {}
+    },
+    {
+      "kind": "hook",
+      "name": "login_test_identity",
+      "args": {
+        "format": "mnemonic"
+      }
+    },
+    {
+      "kind": "expect_route",
+      "route": "notebooks"
+    },
+    {
+      "kind": "hook",
+      "name": "node_config",
+      "args": {}
+    },
+    {
+      "kind": "tap",
+      "id": "notebooks.open-notebook",
+      "args": {
+        "index": "0"
+      }
+    },
+    {
+      "kind": "expect_route",
+      "route": "home"
+    },
+    {
+      "kind": "hook",
+      "name": "fund_from_test_wallet",
+      "args": {
+        "sats": "100000"
+      }
+    },
+    {
+      "kind": "hook",
+      "name": "mine_blocks",
+      "args": {
+        "n": "1"
+      }
+    },
+    {
+      "kind": "tap",
+      "id": "ui.refresh"
+    },
+    {
+      "kind": "expect_cb",
+      "timeout_ms": 30000,
+      "line_pattern": "refresh notes=*"
+    },
+    {
+      "kind": "expect_text",
+      "id": "home.balance",
+      "contains": "100,000 sats"
+    },
+    {
+      "kind": "tap",
+      "id": "home.compose-open"
+    },
+    {
+      "kind": "expect_route",
+      "route": "compose"
+    },
+    {
+      "kind": "hook",
+      "name": "test_material",
+      "args": {
+        "format": "address",
+        "into": "compose.recipient-field"
+      }
+    },
+    {
+      "kind": "type",
+      "id": "compose.text-field",
+      "text": "hello contact"
+    },
+    {
+      "kind": "tap",
+      "id": "compose.compose-send"
+    },
+    {
+      "kind": "expect_cb",
+      "line_pattern": "compose-request private=* directed=true recipients=1 *"
+    },
+    {
+      "kind": "expect_cb",
+      "timeout_ms": 60000,
+      "line_pattern": "compose id=* txid=* fee=* vsize=* to=* private=* broadcast=ok"
+    },
+    {
+      "kind": "tap",
+      "id": "home.compose-open"
+    },
+    {
+      "kind": "expect_route",
+      "route": "compose"
+    },
+    {
+      "kind": "hook",
+      "name": "test_material",
+      "args": {
+        "format": "address",
+        "into": "compose.recipient-field"
+      }
+    },
+    {
+      "kind": "tap",
+      "id": "compose.add-recipient-open"
+    },
+    {
+      "kind": "hook",
+      "name": "test_material",
+      "args": {
+        "format": "address",
+        "into": "compose.recipient-field"
+      }
+    },
+    {
+      "kind": "type",
+      "id": "compose.text-field",
+      "text": "hello both"
+    },
+    {
+      "kind": "tap",
+      "id": "compose.compose-send"
+    },
+    {
+      "kind": "expect_cb",
+      "line_pattern": "compose-request private=* directed=true recipients=2 *"
+    },
+    {
+      "kind": "hook",
+      "name": "mine_blocks",
+      "args": {
+        "n": "1"
+      }
+    },
+    {
+      "kind": "hook",
+      "name": "login_test_identity",
+      "args": {
+        "format": "recipient-of-last-note"
+      },
+      "todo": "how a second test identity (a recipient of the multi-recipient note) is installed and synced is not defined by any Slint test; ui_flow_multi_reply_all builds the state in-process"
+    },
+    {
+      "kind": "tap",
+      "id": "home.open-note",
+      "args": {
+        "index": "0"
+      }
+    },
+    {
+      "kind": "expect_route",
+      "route": "note"
+    },
+    {
+      "kind": "tap",
+      "id": "note.reply-all-to-note"
+    },
+    {
+      "kind": "expect_cb",
+      "line_pattern": "reply-all to=* n=*"
+    },
+    {
+      "kind": "expect_route",
+      "route": "compose"
+    }
+  ]
+}

@@ -1,0 +1,157 @@
+{
+  "id": "F08",
+  "title": "Activity: pending, speed up (RBF), mine, confirmed",
+  "preconditions": {
+    "fresh_identity": true,
+    "node": true,
+    "network": "regtest"
+  },
+  "steps": [
+    {
+      "kind": "hook",
+      "name": "accept_terms_config",
+      "args": {}
+    },
+    {
+      "kind": "hook",
+      "name": "login_test_identity",
+      "args": {
+        "format": "mnemonic"
+      }
+    },
+    {
+      "kind": "expect_route",
+      "route": "notebooks"
+    },
+    {
+      "kind": "hook",
+      "name": "node_config",
+      "args": {}
+    },
+    {
+      "kind": "tap",
+      "id": "notebooks.open-notebook",
+      "args": {
+        "index": "0"
+      }
+    },
+    {
+      "kind": "expect_route",
+      "route": "home"
+    },
+    {
+      "kind": "hook",
+      "name": "fund_from_test_wallet",
+      "args": {
+        "sats": "100000"
+      }
+    },
+    {
+      "kind": "hook",
+      "name": "mine_blocks",
+      "args": {
+        "n": "1"
+      }
+    },
+    {
+      "kind": "tap",
+      "id": "ui.refresh"
+    },
+    {
+      "kind": "expect_cb",
+      "timeout_ms": 30000,
+      "line_pattern": "refresh notes=*"
+    },
+    {
+      "kind": "expect_text",
+      "id": "home.balance",
+      "contains": "100,000 sats"
+    },
+    {
+      "kind": "tap",
+      "id": "home.compose-open"
+    },
+    {
+      "kind": "expect_route",
+      "route": "compose"
+    },
+    {
+      "kind": "type",
+      "id": "compose.text-field",
+      "text": "speed me up"
+    },
+    {
+      "kind": "tap",
+      "id": "compose.compose-send"
+    },
+    {
+      "kind": "expect_cb",
+      "timeout_ms": 60000,
+      "line_pattern": "compose id=* txid=* fee=* vsize=* to=* private=* broadcast=ok"
+    },
+    {
+      "kind": "tap",
+      "id": "ui.open-activity"
+    },
+    {
+      "kind": "expect_cb",
+      "line_pattern": "open-activity"
+    },
+    {
+      "kind": "expect_route",
+      "route": "activity"
+    },
+    {
+      "kind": "expect_text",
+      "id": "activity.row.0.status",
+      "contains": "pending",
+      "todo": "the pending label text is not fixed by the source contract"
+    },
+    {
+      "kind": "tap",
+      "id": "activity.act-bump-open",
+      "args": {
+        "index": "0"
+      }
+    },
+    {
+      "kind": "expect_cb",
+      "line_pattern": "bump-open ref=* old=* min=*"
+    },
+    {
+      "kind": "expect_modal",
+      "modal": "bump-dialog"
+    },
+    {
+      "kind": "tap",
+      "id": "modals.act-bump-confirm"
+    },
+    {
+      "kind": "expect_cb",
+      "timeout_ms": 60000,
+      "line_pattern": "act-bump ref=* txid=* fee=* rate=* ok"
+    },
+    {
+      "kind": "hook",
+      "name": "mine_blocks",
+      "args": {
+        "n": "1"
+      }
+    },
+    {
+      "kind": "tap",
+      "id": "ui.refresh"
+    },
+    {
+      "kind": "expect_cb",
+      "timeout_ms": 30000,
+      "line_pattern": "refresh notes=*"
+    },
+    {
+      "kind": "expect_text",
+      "id": "activity.row.0.status",
+      "contains": "confirmed",
+      "todo": "the confirmed label text is not fixed by the source contract"
+    }
+  ]
+}

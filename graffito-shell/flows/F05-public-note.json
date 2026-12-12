@@ -1,0 +1,144 @@
+{
+  "id": "F05",
+  "title": "Public note: compose, confirm, broadcast, mine, note shows confirmed with the same text",
+  "preconditions": {
+    "fresh_identity": true,
+    "node": true,
+    "network": "regtest"
+  },
+  "steps": [
+    {
+      "kind": "hook",
+      "name": "accept_terms_config",
+      "args": {}
+    },
+    {
+      "kind": "hook",
+      "name": "login_test_identity",
+      "args": {
+        "format": "mnemonic"
+      }
+    },
+    {
+      "kind": "expect_route",
+      "route": "notebooks"
+    },
+    {
+      "kind": "hook",
+      "name": "node_config",
+      "args": {}
+    },
+    {
+      "kind": "tap",
+      "id": "notebooks.open-notebook",
+      "args": {
+        "index": "0"
+      }
+    },
+    {
+      "kind": "expect_route",
+      "route": "home"
+    },
+    {
+      "kind": "hook",
+      "name": "fund_from_test_wallet",
+      "args": {
+        "sats": "100000"
+      }
+    },
+    {
+      "kind": "hook",
+      "name": "mine_blocks",
+      "args": {
+        "n": "1"
+      }
+    },
+    {
+      "kind": "tap",
+      "id": "ui.refresh"
+    },
+    {
+      "kind": "expect_cb",
+      "timeout_ms": 30000,
+      "line_pattern": "refresh notes=*"
+    },
+    {
+      "kind": "expect_text",
+      "id": "home.balance",
+      "contains": "100,000 sats"
+    },
+    {
+      "kind": "tap",
+      "id": "home.compose-open"
+    },
+    {
+      "kind": "expect_cb",
+      "line_pattern": "compose-open"
+    },
+    {
+      "kind": "expect_route",
+      "route": "compose"
+    },
+    {
+      "kind": "tap",
+      "id": "compose.set-compose-visibility",
+      "args": {
+        "visibility": "public"
+      }
+    },
+    {
+      "kind": "type",
+      "id": "compose.text-field",
+      "text": "hello regtest"
+    },
+    {
+      "kind": "expect_cb",
+      "line_pattern": "compose-text len=13"
+    },
+    {
+      "kind": "tap",
+      "id": "compose.compose-send"
+    },
+    {
+      "kind": "expect_cb",
+      "timeout_ms": 60000,
+      "line_pattern": "compose id=* txid=* fee=* vsize=* to=* private=false*broadcast=ok",
+      "note": "inferred: a key-holding identity broadcasts directly; watch-only identities go through the confirm screen"
+    },
+    {
+      "kind": "hook",
+      "name": "mine_blocks",
+      "args": {
+        "n": "1"
+      }
+    },
+    {
+      "kind": "tap",
+      "id": "ui.refresh"
+    },
+    {
+      "kind": "expect_cb",
+      "timeout_ms": 30000,
+      "line_pattern": "refresh notes=*"
+    },
+    {
+      "kind": "expect_route",
+      "route": "home"
+    },
+    {
+      "kind": "expect_text",
+      "id": "home.note-row.0.text",
+      "contains": "hello regtest"
+    },
+    {
+      "kind": "expect_text",
+      "id": "home.note-row.0.status",
+      "contains": "confirmed",
+      "todo": "the status label's text (confirmed vs a badge) is not fixed by the source contract"
+    },
+    {
+      "kind": "screenshot",
+      "name": "f05-public-note-confirmed"
+    }
+  ]
+}

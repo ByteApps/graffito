@@ -1,0 +1,155 @@
+{
+  "id": "F10",
+  "title": "Funding wallet from the test wallet's descriptor; export PSBT; sign with walletprocesspsbt; import; broadcast",
+  "preconditions": {
+    "fresh_identity": true,
+    "node": true,
+    "network": "regtest"
+  },
+  "steps": [
+    {
+      "kind": "hook",
+      "name": "accept_terms_config",
+      "args": {}
+    },
+    {
+      "kind": "hook",
+      "name": "login_test_identity",
+      "args": {
+        "format": "mnemonic"
+      }
+    },
+    {
+      "kind": "expect_route",
+      "route": "notebooks"
+    },
+    {
+      "kind": "hook",
+      "name": "node_config",
+      "args": {}
+    },
+    {
+      "kind": "tap",
+      "id": "notebooks.open-notebook",
+      "args": {
+        "index": "0"
+      }
+    },
+    {
+      "kind": "expect_route",
+      "route": "home"
+    },
+    {
+      "kind": "hook",
+      "name": "fund_from_test_wallet",
+      "args": {
+        "sats": "100000"
+      }
+    },
+    {
+      "kind": "hook",
+      "name": "mine_blocks",
+      "args": {
+        "n": "1"
+      }
+    },
+    {
+      "kind": "tap",
+      "id": "ui.refresh"
+    },
+    {
+      "kind": "expect_cb",
+      "timeout_ms": 30000,
+      "line_pattern": "refresh notes=*"
+    },
+    {
+      "kind": "expect_text",
+      "id": "home.balance",
+      "contains": "100,000 sats"
+    },
+    {
+      "kind": "tap",
+      "id": "home.compose-open"
+    },
+    {
+      "kind": "expect_route",
+      "route": "compose"
+    },
+    {
+      "kind": "tap",
+      "id": "compose.open-funding-screen"
+    },
+    {
+      "kind": "hook",
+      "name": "test_material",
+      "args": {
+        "format": "descriptor",
+        "into": "funding-wallet.descriptor-field"
+      }
+    },
+    {
+      "kind": "tap",
+      "id": "funding-wallet-screen.funding-use"
+    },
+    {
+      "kind": "expect_cb",
+      "line_pattern": "funding-refresh notebook=* spending=*",
+      "todo": "which cb: line the descriptor import emits is not determined"
+    },
+    {
+      "kind": "type",
+      "id": "compose.text-field",
+      "text": "funded externally"
+    },
+    {
+      "kind": "tap",
+      "id": "compose.fund-build"
+    },
+    {
+      "kind": "expect_route",
+      "route": "export-psbt"
+    },
+    {
+      "kind": "expect_text",
+      "id": "export-psbt.base64",
+      "non_empty": true
+    },
+    {
+      "kind": "hook",
+      "name": "psbt_walletprocess",
+      "args": {
+        "deliver": "scan",
+        "psbt_of": "export-psbt.base64"
+      }
+    },
+    {
+      "kind": "tap",
+      "id": "export-psbt.psbt-goto-import"
+    },
+    {
+      "kind": "expect_route",
+      "route": "import-signed-psbt"
+    },
+    {
+      "kind": "tap",
+      "id": "import-signed-psbt.psbt-import-scan"
+    },
+    {
+      "kind": "expect_cb",
+      "line_pattern": "psbt-scan ok"
+    },
+    {
+      "kind": "expect_route",
+      "route": "confirm"
+    },
+    {
+      "kind": "tap",
+      "id": "confirm.confirm-broadcast"
+    },
+    {
+      "kind": "expect_cb",
+      "timeout_ms": 60000,
+      "line_pattern": "fund-broadcast txid=* ok"
+    }
+  ]
+}

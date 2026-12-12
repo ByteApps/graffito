@@ -1,0 +1,102 @@
+{
+  "id": "F03",
+  "title": "Settings: regtest, Core RPC node with credentials, health check",
+  "preconditions": {
+    "fresh_identity": true,
+    "node": true,
+    "network": "regtest"
+  },
+  "steps": [
+    {
+      "kind": "hook",
+      "name": "accept_terms_config",
+      "args": {}
+    },
+    {
+      "kind": "hook",
+      "name": "login_test_identity",
+      "args": {
+        "format": "mnemonic"
+      }
+    },
+    {
+      "kind": "expect_route",
+      "route": "notebooks"
+    },
+    {
+      "kind": "tap",
+      "id": "notebooks.settings-open"
+    },
+    {
+      "kind": "expect_route",
+      "route": "settings"
+    },
+    {
+      "kind": "tap",
+      "id": "settings.set-network",
+      "args": {
+        "network": "regtest"
+      }
+    },
+    {
+      "kind": "expect_text",
+      "id": "settings.network",
+      "equals": "regtest"
+    },
+    {
+      "kind": "tap",
+      "id": "settings.set-node-preset",
+      "args": {
+        "preset": "core"
+      },
+      "todo": "preset name for the Bitcoin Core dropdown row is not in the source contract (index or string)"
+    },
+    {
+      "kind": "type",
+      "id": "settings.node-address-field",
+      "text": "$NODE_URL"
+    },
+    {
+      "kind": "type",
+      "id": "settings.node-user-field",
+      "text": "$NODE_USER"
+    },
+    {
+      "kind": "type",
+      "id": "settings.node-pass-field",
+      "text": "$NODE_PASS"
+    },
+    {
+      "kind": "tap",
+      "id": "settings.set-node-core-creds"
+    },
+    {
+      "kind": "expect_cb",
+      "line_pattern": "set-node-core-creds ok user_len=* pass_len=* persist=*"
+    },
+    {
+      "kind": "tap",
+      "id": "settings.set-node-address"
+    },
+    {
+      "kind": "wait_for",
+      "id": "settings.node-health",
+      "timeout_ms": 30000
+    },
+    {
+      "kind": "expect_text",
+      "id": "settings.node-health",
+      "non_empty": true
+    },
+    {
+      "kind": "expect_text",
+      "id": "settings.node-health",
+      "contains": "TODO",
+      "todo": "the exact health text for a reachable regtest node is not fixed by a cb: line or test; read src/screens/settings.rs node health strings"
+    },
+    {
+      "kind": "screenshot",
+      "name": "f03-settings-node"
+    }
+  ]
+}
