@@ -35,8 +35,7 @@ the shell's current route (`ui.screen`) and a `BackHandler` sends
 Back is left to the system (exit) only where the shell refuses it: the
 notebook list, onboarding and the first-run terms gate, with no modal open.
 
-Not built yet (placeholder): every route except `info` and `terms`; the tab
-destinations (Wallet = `Coins` through `Settings(OpenCoins)` is provisional);
+Not built yet (placeholder): every route except `info` and `terms`;
 predictive-back animations (the back callback is registered, no in-app
 transition is drawn).
 
@@ -92,7 +91,7 @@ all, starting its own emulator. Instrumented tests (`app/src/androidTest`):
 - `NativeScreensTest`: info and terms: tags, key texts, every action control
   dispatches the expected `Action`, system back sends `NavBack`, the
   navigation bar.
-- `TermsAcceptModeTest`: the first-run accept mode (no fixture has it).
+- `TermsAcceptModeTest`: the first-run accept mode (the `terms-accept` fixture).
 - `IdentifiersTest`: no tag/identifier literal in the app sources outside
   `accessibilityIds()`.
 - `ScreenshotsTest`: info and terms in light, dark, largest font scale

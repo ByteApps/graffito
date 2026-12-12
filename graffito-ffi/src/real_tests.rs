@@ -563,3 +563,18 @@ fn dropping_the_app_while_the_actor_is_parked_in_a_host_call_does_not_block() {
     // Let the host return; the actor exits and frees the slot.
     release_tx.send(()).unwrap();
 }
+
+#[test]
+fn tab_selection_and_confirm_dialogs_work_through_the_driver() {
+    let f = Fixture::start(true, false);
+    with_key_at_notebooks(&f);
+    f.app.dispatch(Action::Ui(UiAction::SelectTab(ShellTab::Settings)));
+    f.wait("settings tab", |a| a.route() == Route::Settings);
+    f.app.dispatch(Action::Ui(UiAction::SelectTab(ShellTab::Wallet)));
+    f.wait("wallet tab", |a| a.route() == Route::Coins);
+    f.app.dispatch(Action::Ui(UiAction::SelectTab(ShellTab::Notes)));
+    f.wait("notes tab", |a| a.route() == Route::Notebooks);
+    assert!(f.heard(ViewSection::Ui));
+    f.app.dispatch(Action::Ui(UiAction::OpenDiceClearConfirm));
+    f.wait("dice confirm open", |a| a.ui().show_dice_clear_confirm);
+}

@@ -1252,6 +1252,9 @@ pub fn on_set_locktime(&mut self, mode: String, height: String) {
     }
 
 pub fn on_set_node_preset(&mut self, i: i32) {
+        // Slint assigns `Ui.node-index` before calling this; a native front
+        // end sends only the action, so record the selection here too.
+        self.view.ui.node_index = i;
         let net = self.network.as_str().to_string();
         let presets = node_presets(self.network);
         let i = i as usize;

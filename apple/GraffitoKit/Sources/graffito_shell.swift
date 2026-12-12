@@ -10215,6 +10215,94 @@ public func FfiConverterTypeSettingsAction_lift(_ buf: RustBuffer) throws -> Set
 
 
 /**
+ * (Named ShellTab because a generated `Tab` would shadow SwiftUI's.)
+ * One of the three top-level sections of the native tab bar / sidebar.
+ * Not a Slint concept (the Slint app has no tab bar): `UiAction::SelectTab`
+ * navigates to the section's root screen.
+ */
+
+public enum ShellTab: Equatable, Hashable {
+    
+    /**
+     * The notebook list (`Route::Notebooks`).
+     */
+    case notes
+    /**
+     * The coins screen (`Route::Coins`).
+     */
+    case wallet
+    /**
+     * The settings screen (`Route::Settings`).
+     */
+    case settings
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ShellTab: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeShellTab: FfiConverterRustBuffer {
+    typealias SwiftType = ShellTab
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ShellTab {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .notes
+        
+        case 2: return .wallet
+        
+        case 3: return .settings
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ShellTab, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .notes:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .wallet:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .settings:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeShellTab_lift(_ buf: RustBuffer) throws -> ShellTab {
+    return try FfiConverterTypeShellTab.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeShellTab_lower(_ value: ShellTab) -> RustBuffer {
+    return FfiConverterTypeShellTab.lower(value)
+}
+
+
+
+/**
  * Callbacks of the Slint `Sweep` global.
  */
 
@@ -10593,6 +10681,39 @@ public enum UiAction: Equatable, Hashable {
      */
     case secureScreenChanged(Bool
     )
+    /**
+     * Native tab bar / sidebar: go to a section's root. No Slint callback;
+     * runs the same handler as `OpenNotebooks`, `SettingsAction::OpenCoins`
+     * or `NotebooksAction::SettingsOpen`.
+     */
+    case selectTab(ShellTab
+    )
+    /**
+     * Settings "Switch identity" row: open the reset-identity confirmation
+     * (sets `ui.show_reset_confirm`; Slint assigns the property directly).
+     * Cancel is `NavBack`; the confirmed step is `ModalsAction::ResetIdentity`.
+     */
+    case openResetConfirm
+    /**
+     * Quantum keys "Export private key…": open the export-private warning
+     * (sets `ui.pq_show_export_private_confirm`; Slint assigns the property
+     * directly). Dismiss is `NavBack`; the steps inside are
+     * `ModalsAction::PqImportedRevealPrivate` and `PqImportedHidePrivate`.
+     */
+    case openPqExportPrivateConfirm
+    /**
+     * Dice screen "Clear" with more than 5 rolls: open the clear confirmation
+     * (sets `ui.show_dice_clear_confirm`; Slint assigns the property directly
+     * after its own `dice-count > 5` check, which the native UI repeats).
+     * "Keep rolling" is `NavBack`; the confirmed step is `UiAction::DiceClear`.
+     */
+    case openDiceClearConfirm
+    /**
+     * Quantum keys "Backup private key…": open the backup confirmation (sets
+     * `ui.pq_show_backup_confirm`; Slint assigns the property directly).
+     * Cancel is `NavBack`.
+     */
+    case openPqBackupConfirm
 
 
 
@@ -10716,6 +10837,17 @@ public struct FfiConverterTypeUiAction: FfiConverterRustBuffer {
         
         case 44: return .secureScreenChanged(try FfiConverterBool.read(from: &buf)
         )
+        
+        case 45: return .selectTab(try FfiConverterTypeShellTab.read(from: &buf)
+        )
+        
+        case 46: return .openResetConfirm
+        
+        case 47: return .openPqExportPrivateConfirm
+        
+        case 48: return .openDiceClearConfirm
+        
+        case 49: return .openPqBackupConfirm
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -10920,6 +11052,27 @@ public struct FfiConverterTypeUiAction: FfiConverterRustBuffer {
             writeInt(&buf, Int32(44))
             FfiConverterBool.write(v1, into: &buf)
             
+        
+        case let .selectTab(v1):
+            writeInt(&buf, Int32(45))
+            FfiConverterTypeShellTab.write(v1, into: &buf)
+            
+        
+        case .openResetConfirm:
+            writeInt(&buf, Int32(46))
+        
+        
+        case .openPqExportPrivateConfirm:
+            writeInt(&buf, Int32(47))
+        
+        
+        case .openDiceClearConfirm:
+            writeInt(&buf, Int32(48))
+        
+        
+        case .openPqBackupConfirm:
+            writeInt(&buf, Int32(49))
+        
         }
     }
 }

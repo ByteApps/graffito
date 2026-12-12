@@ -4,7 +4,7 @@
 //! plus a hash. Regenerate after an intended change with
 //! `UPDATE_SNAPSHOTS=1 cargo test -p graffito-shell --test fixture_snapshots`.
 
-use graffito_shell::fixture::{route_name, MODALS, SCREENS};
+use graffito_shell::fixture::{route_name, MODALS, SCREENS, VARIANTS};
 use graffito_shell::{fixture, fixture_names, open_modals, Modal, Route};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -69,7 +69,7 @@ fn names_are_unique_and_all_load() {
     let names = fixture_names();
     let set: HashSet<&&str> = names.iter().collect();
     assert_eq!(set.len(), names.len(), "duplicate fixture name");
-    assert_eq!(names.len(), SCREENS.len() + MODALS.len());
+    assert_eq!(names.len(), SCREENS.len() + MODALS.len() + VARIANTS.len());
     for n in names {
         assert!(fixture(n).is_some(), "{n} must load");
     }
@@ -166,4 +166,16 @@ fn modal_enum_matches_the_fixture_names() {
     assert_eq!(from_enum, MODALS.to_vec());
     let set: HashSet<_> = Modal::ALL.iter().collect();
     assert_eq!(set.len(), Modal::ALL.len());
+}
+
+/// `terms-accept` is the first-run gate; `terms` stays the read-only re-view.
+#[test]
+fn terms_accept_is_the_first_run_state_of_the_terms_route() {
+    assert_eq!(VARIANTS, ["terms-accept"]);
+    let accept = fixture("terms-accept").unwrap();
+    let review = fixture("terms").unwrap();
+    assert_eq!(accept.ui.screen, Route::Terms);
+    assert!(accept.ui.terms_accept_mode);
+    assert!(!review.ui.terms_accept_mode);
+    assert!(open_modals(&accept).is_empty());
 }

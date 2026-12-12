@@ -54,6 +54,15 @@ fn variants(en: &str) -> BTreeSet<String> {
     out
 }
 
+/// Variants with no Slint callback behind them: native-only actions (no
+/// Slint control exists; the shell handler reuses an existing one).
+fn native_only(global: &str) -> &'static [&'static str] {
+    match global {
+        "Ui" => &["SelectTab", "OpenResetConfirm", "OpenPqExportPrivateConfirm", "OpenDiceClearConfirm", "OpenPqBackupConfirm"],
+        _ => &[],
+    }
+}
+
 fn check(global: &str, en: &str, extra: &[&str]) {
     let cbs = callbacks(global);
     let mut vs = variants(en);
@@ -91,7 +100,7 @@ fn every_global_with_callbacks_has_a_complete_action_enum() {
             );
         } else {
             with_cbs += 1;
-            check(g, &en, &[]);
+            check(g, &en, native_only(g));
         }
     }
     assert!(with_cbs >= 26, "only {with_cbs} globals with callbacks");

@@ -112,8 +112,12 @@ fn quantum_keys_clears_confirms_and_leaves() {
     ui.set_screen(Screen::QuantumKeys);
     ui.set_pq_show_backup_confirm(true);
     ui.set_pq_show_replace_confirm(true);
+    // The backup dialog is an overlay: back closes it and stays (like its
+    // Cancel button); the next back clears the replace flag and leaves.
     assert!(ui.invoke_nav_back());
     assert!(!ui.get_pq_show_backup_confirm());
+    assert_eq!(ui.get_screen(), Screen::QuantumKeys);
+    assert!(ui.invoke_nav_back());
     assert!(!ui.get_pq_show_replace_confirm());
     assert_eq!(ui.get_screen(), Screen::Settings);
 }

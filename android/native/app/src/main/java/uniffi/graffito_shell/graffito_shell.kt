@@ -10173,6 +10173,56 @@ public object FfiConverterTypeSettingsAction : FfiConverterRustBuffer<SettingsAc
 
 
 /**
+ * (Named ShellTab because a generated `Tab` would shadow SwiftUI's.)
+ * One of the three top-level sections of the native tab bar / sidebar.
+ * Not a Slint concept (the Slint app has no tab bar): `UiAction::SelectTab`
+ * navigates to the section's root screen.
+ */
+
+enum class ShellTab {
+    
+    /**
+     * The notebook list (`Route::Notebooks`).
+     */
+    NOTES,
+    /**
+     * The coins screen (`Route::Coins`).
+     */
+    WALLET,
+    /**
+     * The settings screen (`Route::Settings`).
+     */
+    SETTINGS;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeShellTab: FfiConverterRustBuffer<ShellTab> {
+    override fun read(buf: ByteBuffer) = try {
+        ShellTab.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: ShellTab) = 4UL
+
+    override fun write(value: ShellTab, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
  * Callbacks of the Slint `Sweep` global.
  */
 sealed class SweepAction {
@@ -10734,6 +10784,54 @@ sealed class UiAction {
         companion object
     }
     
+    /**
+     * Native tab bar / sidebar: go to a section's root. No Slint callback;
+     * runs the same handler as `OpenNotebooks`, `SettingsAction::OpenCoins`
+     * or `NotebooksAction::SettingsOpen`.
+     */
+    data class SelectTab(
+        val v1: uniffi.graffito_shell.ShellTab) : UiAction()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * Settings "Switch identity" row: open the reset-identity confirmation
+     * (sets `ui.show_reset_confirm`; Slint assigns the property directly).
+     * Cancel is `NavBack`; the confirmed step is `ModalsAction::ResetIdentity`.
+     */
+    object OpenResetConfirm : UiAction()
+    
+    
+    /**
+     * Quantum keys "Export private key…": open the export-private warning
+     * (sets `ui.pq_show_export_private_confirm`; Slint assigns the property
+     * directly). Dismiss is `NavBack`; the steps inside are
+     * `ModalsAction::PqImportedRevealPrivate` and `PqImportedHidePrivate`.
+     */
+    object OpenPqExportPrivateConfirm : UiAction()
+    
+    
+    /**
+     * Dice screen "Clear" with more than 5 rolls: open the clear confirmation
+     * (sets `ui.show_dice_clear_confirm`; Slint assigns the property directly
+     * after its own `dice-count > 5` check, which the native UI repeats).
+     * "Keep rolling" is `NavBack`; the confirmed step is `UiAction::DiceClear`.
+     */
+    object OpenDiceClearConfirm : UiAction()
+    
+    
+    /**
+     * Quantum keys "Backup private key…": open the backup confirmation (sets
+     * `ui.pq_show_backup_confirm`; Slint assigns the property directly).
+     * Cancel is `NavBack`.
+     */
+    object OpenPqBackupConfirm : UiAction()
+    
+    
 
     
 
@@ -10829,6 +10927,13 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
             44 -> UiAction.SecureScreenChanged(
                 FfiConverterBoolean.read(buf),
                 )
+            45 -> UiAction.SelectTab(
+                FfiConverterTypeShellTab.read(buf),
+                )
+            46 -> UiAction.OpenResetConfirm
+            47 -> UiAction.OpenPqExportPrivateConfirm
+            48 -> UiAction.OpenDiceClearConfirm
+            49 -> UiAction.OpenPqBackupConfirm
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -11118,6 +11223,37 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
                 + FfiConverterBoolean.allocationSize(value.v1)
             )
         }
+        is UiAction.SelectTab -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeShellTab.allocationSize(value.v1)
+            )
+        }
+        is UiAction.OpenResetConfirm -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is UiAction.OpenPqExportPrivateConfirm -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is UiAction.OpenDiceClearConfirm -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is UiAction.OpenPqBackupConfirm -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
     }
 
     override fun write(value: UiAction, buf: ByteBuffer) {
@@ -11316,6 +11452,27 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
             is UiAction.SecureScreenChanged -> {
                 buf.putInt(44)
                 FfiConverterBoolean.write(value.v1, buf)
+                Unit
+            }
+            is UiAction.SelectTab -> {
+                buf.putInt(45)
+                FfiConverterTypeShellTab.write(value.v1, buf)
+                Unit
+            }
+            is UiAction.OpenResetConfirm -> {
+                buf.putInt(46)
+                Unit
+            }
+            is UiAction.OpenPqExportPrivateConfirm -> {
+                buf.putInt(47)
+                Unit
+            }
+            is UiAction.OpenDiceClearConfirm -> {
+                buf.putInt(48)
+                Unit
+            }
+            is UiAction.OpenPqBackupConfirm -> {
+                buf.putInt(49)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

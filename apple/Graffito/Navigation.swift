@@ -83,15 +83,13 @@ enum AppSection: Hashable, CaseIterable {
         }
     }
 
-    /// The action that takes the shell to this section's root. The shell has
-    /// no "select tab" action, so these are the existing open-* actions (see
-    /// the contract request in apple/README.md).
+    /// The action that takes the shell to this section's root.
     var openAction: Action? {
         switch self {
         case .flow: nil
-        case .notes: .ui(.openNotebooks)
-        case .wallet: .settings(.openCoins)
-        case .settings: .notebooks(.settingsOpen)
+        case .notes: .ui(.selectTab(.notes))
+        case .wallet: .ui(.selectTab(.wallet))
+        case .settings: .ui(.selectTab(.settings))
         }
     }
 }
