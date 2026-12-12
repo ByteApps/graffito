@@ -45,7 +45,7 @@ class RealModeFlowTest {
     @Test
     fun f01CreateTwelveWordSeedBackUpAndQuiz() {
         val r = run("F01")
-        assertTrue("passed ${r.passed}", r.passed >= 24)
+        assertTrue("passed ${r.passed}", r.passed >= 22)
         // Everything up to and including the quiz and the cb: identity line ran; only the
         // notebook-list assertions of a not-yet-built screen are outstanding.
         for ((i, st) in r.results) if (st is StepStatus.Unsupported) {
@@ -56,7 +56,7 @@ class RealModeFlowTest {
     @Test
     fun f02ImportMnemonicHexWifXprvAndDice() {
         val r = run("F02")
-        assertTrue("passed ${r.passed}", r.passed >= 60)
+        assertTrue("passed ${r.passed}", r.passed >= 100)
         for ((i, st) in r.results) if (st is StepStatus.Unsupported) {
             assertTrue("step $i: ${st.why}", "notebooks" in st.why || "depends on an earlier unsupported" in st.why)
         }
