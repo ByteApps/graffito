@@ -554,6 +554,12 @@ export global ImportKey {
     in property <string> import-feedback;
     in property <bool> import-feedback-ok;
     in property <string> import-suggestions;
+    // Contract additions (onboarding mockup): ready to import, and the
+    // structured feedback: kind is "empty" | "valid" | "invalid", detail is
+    // the human label (valid) or the message (invalid).
+    in property <bool> import-ready;
+    in property <string> import-feedback-kind;
+    in property <string> import-feedback-detail;
     callback import-changed(string);
     callback import-confirm(string);
     callback import-scan();
@@ -564,6 +570,10 @@ export global ImportKey {
 export global Quiz {
     in property <string> quiz-prompt;
     in-out property <string> quiz-answer;
+    // The asked word numbers (1-based) and, after a failed verify, which of
+    // them were wrong.
+    in property <[int]> quiz-positions;
+    in property <[int]> quiz-wrong-positions;
     callback quiz-submit(string);
 }
 
@@ -967,6 +977,10 @@ export global AccountPicker {
     // the notebook right away — rows already added are disabled).
     in-out property <string> account-pick-mode: "switch";
     in-out property <string> nb-create-name;
+    // Cumulative list: "Show more accounts" appends the next page.
+    in property <bool> accounts-can-load-more;
+    in property <bool> accounts-loading;
+    callback show-more-accounts();
 }
 
 export global PublicKeys {

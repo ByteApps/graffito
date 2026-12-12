@@ -297,6 +297,23 @@ fn activity_item_to_slint(i: &sh::ActivityItem) -> ActivityItem {
     }
 }
 
+/// Shell `ImportFeedbackKind` to the Slint pair (kind, detail).
+fn import_kind_to_slint(k: &sh::ImportFeedbackKind) -> (&'static str, String) {
+    match k {
+        sh::ImportFeedbackKind::Empty => ("empty", String::new()),
+        sh::ImportFeedbackKind::Valid(l) => ("valid", l.clone()),
+        sh::ImportFeedbackKind::Invalid(m) => ("invalid", m.clone()),
+    }
+}
+
+fn import_kind_from_slint(kind: &str, detail: &str) -> sh::ImportFeedbackKind {
+    match kind {
+        "valid" => sh::ImportFeedbackKind::Valid(detail.to_string()),
+        "invalid" => sh::ImportFeedbackKind::Invalid(detail.to_string()),
+        _ => sh::ImportFeedbackKind::Empty,
+    }
+}
+
 fn qr_to_image(m: &sh::QrMatrix) -> slint::Image {
     matrix_to_image(m)
 }
@@ -613,11 +630,16 @@ pub(crate) fn pull_all(w: &AppWindow) -> Views {
         v.import_key.import_feedback = g.get_import_feedback().to_string();
         v.import_key.import_feedback_ok = g.get_import_feedback_ok();
         v.import_key.import_suggestions = g.get_import_suggestions().as_str().into();
+        v.import_key.import_ready = g.get_import_ready();
+        v.import_key.import_feedback_kind =
+            import_kind_from_slint(g.get_import_feedback_kind().as_str(), g.get_import_feedback_detail().as_str());
     }
     {
         let g = w.global::<Quiz>();
         v.quiz.quiz_prompt = g.get_quiz_prompt().to_string();
         v.quiz.quiz_answer = g.get_quiz_answer().as_str().into();
+        v.quiz.quiz_positions = g.get_quiz_positions().iter().collect();
+        v.quiz.quiz_wrong_positions = g.get_quiz_wrong_positions().iter().collect();
     }
     {
         let g = w.global::<Home>();
@@ -800,6 +822,8 @@ pub(crate) fn pull_all(w: &AppWindow) -> Views {
         v.account_picker.account_page = g.get_account_page();
         v.account_picker.account_pick_mode = g.get_account_pick_mode().to_string();
         v.account_picker.nb_create_name = g.get_nb_create_name().to_string();
+        v.account_picker.accounts_can_load_more = g.get_accounts_can_load_more();
+        v.account_picker.accounts_loading = g.get_accounts_loading();
     }
     {
         let g = w.global::<PublicKeys>();
@@ -1948,6 +1972,16 @@ pub(crate) fn push(w: &AppWindow, prev: &mut Views, next: &Views) {
             g.set_import_suggestions(next.import_key.import_suggestions.as_str().into());
             prev.import_key.import_suggestions = next.import_key.import_suggestions.clone();
         }
+        if prev.import_key.import_ready != next.import_key.import_ready {
+            g.set_import_ready(next.import_key.import_ready);
+            prev.import_key.import_ready = next.import_key.import_ready;
+        }
+        if prev.import_key.import_feedback_kind != next.import_key.import_feedback_kind {
+            let (k, d) = import_kind_to_slint(&next.import_key.import_feedback_kind);
+            g.set_import_feedback_kind(k.into());
+            g.set_import_feedback_detail(d.into());
+            prev.import_key.import_feedback_kind = next.import_key.import_feedback_kind.clone();
+        }
     }
     {
         let g = w.global::<Quiz>();
@@ -1958,6 +1992,14 @@ pub(crate) fn push(w: &AppWindow, prev: &mut Views, next: &Views) {
         if prev.quiz.quiz_answer != next.quiz.quiz_answer {
             g.set_quiz_answer(next.quiz.quiz_answer.as_str().into());
             prev.quiz.quiz_answer = next.quiz.quiz_answer.clone();
+        }
+        if prev.quiz.quiz_positions != next.quiz.quiz_positions {
+            g.set_quiz_positions(model_of(next.quiz.quiz_positions.iter().copied()));
+            prev.quiz.quiz_positions = next.quiz.quiz_positions.clone();
+        }
+        if prev.quiz.quiz_wrong_positions != next.quiz.quiz_wrong_positions {
+            g.set_quiz_wrong_positions(model_of(next.quiz.quiz_wrong_positions.iter().copied()));
+            prev.quiz.quiz_wrong_positions = next.quiz.quiz_wrong_positions.clone();
         }
     }
     {
@@ -2487,6 +2529,14 @@ pub(crate) fn push(w: &AppWindow, prev: &mut Views, next: &Views) {
         if prev.account_picker.nb_create_name != next.account_picker.nb_create_name {
             g.set_nb_create_name(next.account_picker.nb_create_name.as_str().into());
             prev.account_picker.nb_create_name = next.account_picker.nb_create_name.clone();
+        }
+        if prev.account_picker.accounts_can_load_more != next.account_picker.accounts_can_load_more {
+            g.set_accounts_can_load_more(next.account_picker.accounts_can_load_more);
+            prev.account_picker.accounts_can_load_more = next.account_picker.accounts_can_load_more;
+        }
+        if prev.account_picker.accounts_loading != next.account_picker.accounts_loading {
+            g.set_accounts_loading(next.account_picker.accounts_loading);
+            prev.account_picker.accounts_loading = next.account_picker.accounts_loading;
         }
     }
     {
@@ -3087,6 +3137,12 @@ mod tests {
         v.import_key.import_suggestions = "import_suggestions-v".into();
         v.quiz.quiz_prompt = "quiz_prompt-v".to_string();
         v.quiz.quiz_answer = "quiz_answer-v".into();
+        v.quiz.quiz_positions = vec![3, 7, 11];
+        v.quiz.quiz_wrong_positions = vec![7];
+        v.import_key.import_ready = !v.import_key.import_ready;
+        v.import_key.import_feedback_kind = sh::ImportFeedbackKind::Valid("12-word recovery phrase".into());
+        v.account_picker.accounts_can_load_more = !v.account_picker.accounts_can_load_more;
+        v.account_picker.accounts_loading = !v.account_picker.accounts_loading;
         v.home.address_qr = fill_qr(1);
         v.home.balance_line = "balance_line-v".to_string();
         v.home.notebook_title = "notebook_title-v".to_string();

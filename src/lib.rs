@@ -1179,6 +1179,7 @@ pub fn run() {
 
     cb!(AccountPicker, on_accounts_page, |w, s, delta: i32| { s.dispatch_account_picker(AccountPickerAction::AccountsPage(delta)) });
 
+    cb!(AccountPicker, on_show_more_accounts, |w, s| { s.dispatch_account_picker(AccountPickerAction::ShowMoreAccounts) });
     cb!(AccountPicker, on_pick_account, |w, s, idx: i32| { s.dispatch_account_picker(AccountPickerAction::PickAccount(idx)) });
 
     cb!(Ui, on_account_cancel, |w, s| { s.dispatch_ui(UiAction::AccountCancel) });
