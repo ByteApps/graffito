@@ -11,7 +11,7 @@ impl State {
 /// the seed entropy, but the user is staring at it, and being able to compare
 /// it to `shasum -a 256` is the entire reason this mode exists. It is never
 /// written to a log.
-pub(crate) fn update_dice_ui(&mut self, _w: &AppWindow) {
+pub(crate) fn update_dice_ui(&mut self) {
     let s = self;
     use app_core::identity::{dice_face_counts, dice_entropy, dice_min_rolls};
     let rolls: &str = &s.dice_rolls;
@@ -42,12 +42,12 @@ pub(crate) fn update_dice_ui(&mut self, _w: &AppWindow) {
 }
 
 impl State {
-pub(crate) fn on_dice_undo(&mut self, w: &AppWindow) {
+pub(crate) fn on_dice_undo(&mut self) {
         self.dice_rolls.pop();
-        self.update_dice_ui(w);
+        self.update_dice_ui();
     }
 
-pub(crate) fn on_dice_continue(&mut self, w: &AppWindow) {
+pub(crate) fn on_dice_continue(&mut self) {
         let words = self.new_word_count;
         let rolls = self.dice_rolls.clone();
         match app_core::identity::mnemonic_from_dice(&rolls, words) {
@@ -61,7 +61,7 @@ pub(crate) fn on_dice_continue(&mut self, w: &AppWindow) {
                         &app_core::identity::dice_entropy(&rolls).unwrap_or([0u8; 32])[..4]
                     )
                 );
-                self.stage_new_mnemonic(w, m.to_string());
+                self.stage_new_mnemonic(m.to_string());
                 // The rolls ARE the seed, so drop them the moment the mnemonic
                 // exists — holding them for the rest of the session would keep
                 // a second copy of the secret in memory for no reason. Nothing

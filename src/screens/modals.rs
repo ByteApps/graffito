@@ -4,7 +4,7 @@
 use crate::*;
 
 impl State {
-pub(crate) fn on_act_bump_rate_changed(&mut self, _w: &AppWindow, rate_s: SharedString) {
+pub(crate) fn on_act_bump_rate_changed(&mut self, rate_s: SharedString) {
         let ref_id = self.view.ui.bump_ref.to_string();
         let is_note = self.view.ui.bump_is_note;
         if let Some(wb) =
@@ -26,7 +26,7 @@ pub(crate) fn on_act_bump_rate_changed(&mut self, _w: &AppWindow, rate_s: Shared
         }
     }
 
-pub(crate) fn on_act_bump_confirm(&mut self, w: &AppWindow) {
+pub(crate) fn on_act_bump_confirm(&mut self) {
         if self.act_pending_ref.is_some() || self.wallet_tx_busy || self.pending_broadcast.is_some() {
             return;
         }
@@ -42,7 +42,7 @@ pub(crate) fn on_act_bump_confirm(&mut self, w: &AppWindow) {
             return;
         }
         if self.ident.as_ref().map(|i| i.is_watch()).unwrap_or(false) {
-            self.watch_bump_confirm(w, new_rate);
+            self.watch_bump_confirm(new_rate);
             return;
         }
         // CHANGE 2 defense-in-depth (see on_act_bump_open).
@@ -192,7 +192,7 @@ pub(crate) fn on_act_bump_confirm(&mut self, w: &AppWindow) {
                     return_screen: Screen::Activity, // overwritten by show_confirm
                     payload: PendingPayload::Bump { ref_id: ref_id.clone(), fee, new_rate, bumped },
                 };
-                self.show_confirm(w, pending, ctx);
+                self.show_confirm(pending, ctx);
             }
             Err(e) => {
                 println!("cb: act-bump ref={ref_id} err={e}");
@@ -201,7 +201,7 @@ pub(crate) fn on_act_bump_confirm(&mut self, w: &AppWindow) {
         }
     }
 
-pub(crate) fn on_save_rename(&mut self, w: &AppWindow, name: SharedString) {
+pub(crate) fn on_save_rename(&mut self, name: SharedString) {
         let addr = self.view.ui.rename_address.to_string();
         let synced = self.view.modals.rename_synced;
         self.name_contact(&addr, name.trim(), synced);
@@ -214,10 +214,10 @@ pub(crate) fn on_save_rename(&mut self, w: &AppWindow, name: SharedString) {
         self.view.modals.rename_pq_input = "".into();
         self.view.ui.rename_pq_display = "".into();
         self.view.modals.rename_pq_error = "".into();
-        self.update_home(w);
+        self.update_home();
     }
 
-pub(crate) fn on_contact_pq_file(&mut self, _w: &AppWindow) {
+pub(crate) fn on_contact_pq_file(&mut self) {
         if let Some(path) = platform::pick_file(&[("Key", &["asc", "txt", "pgp", "gpg"])]) {
             match std::fs::read_to_string(&path) {
                 Ok(text) => self.view.modals.rename_pq_input = text.trim().into(),
@@ -226,7 +226,7 @@ pub(crate) fn on_contact_pq_file(&mut self, _w: &AppWindow) {
         }
     }
 
-pub(crate) fn on_remove_contact(&mut self, w: &AppWindow, addr: SharedString) {
+pub(crate) fn on_remove_contact(&mut self, addr: SharedString) {
         self.remove_contact(addr.as_str());
         self.save_contacts();
         println!("cb: remove-contact addr={addr}");
@@ -235,10 +235,10 @@ pub(crate) fn on_remove_contact(&mut self, w: &AppWindow, addr: SharedString) {
         if self.view.ui.rename_address == addr.as_str() {
             self.view.ui.rename_address = "".into();
         }
-        self.update_home(w);
+        self.update_home();
     }
 
-pub(crate) fn on_fund_rename_save(&mut self, w: &AppWindow, text: SharedString) {
+pub(crate) fn on_fund_rename_save(&mut self, text: SharedString) {
         let id = self.view.ui.fund_rename_id.to_string();
         let name = text.trim();
         if !name.is_empty() {
@@ -248,10 +248,10 @@ pub(crate) fn on_fund_rename_save(&mut self, w: &AppWindow, text: SharedString) 
             self.save_funding_wallets();
         }
         self.view.ui.fund_rename_id = "".into();
-        self.refresh_funding_list(w);
+        self.refresh_funding_list();
     }
 
-pub(crate) fn on_reset_identity(&mut self, w: &AppWindow) {
+pub(crate) fn on_reset_identity(&mut self) {
         println!("cb: reset-identity");
         let _ = keychain::delete_secret(KEYCHAIN_ACCOUNT);
         // Privacy: local stores cache decrypted note text — delete them.
@@ -289,13 +289,13 @@ pub(crate) fn on_reset_identity(&mut self, w: &AppWindow) {
         self.view.onboarding.saved_key_present = false;
         self.save_config();
         self.view.ui.show_reset_confirm = false;
-        self.clear_reveal(w);
+        self.clear_reveal();
         self.view.ui.status = "".into();
         self.view.import_key.import_text = "".into();
         self.view.ui.screen = Route::Onboarding;
     }
 
-pub(crate) fn on_oversize_bump(&mut self, w: &AppWindow) {
+pub(crate) fn on_oversize_bump(&mut self) {
         if let Some(store) = &mut self.store {
             store.chunk_size = DEFAULT_CHUNK;
         }
@@ -304,10 +304,10 @@ pub(crate) fn on_oversize_bump(&mut self, w: &AppWindow) {
         self.view.settings.chunk_text = DEFAULT_CHUNK.to_string().into();
         self.view.settings.chunk_custom = false;
         self.view.ui.show_oversize_modal = false;
-        self.refresh_compose(w);
+        self.refresh_compose();
     }
 
-pub(crate) fn on_pq_copy_private(&mut self, _w: &AppWindow) {
+pub(crate) fn on_pq_copy_private(&mut self) {
         let Some(kp) = self.ident.as_ref().and_then(|i| {
             app_core::pqkeys::receive_keypair(i, app_core::pqkeys::pq_alg(self.pq_level))
         }) else {
@@ -320,7 +320,7 @@ pub(crate) fn on_pq_copy_private(&mut self, _w: &AppWindow) {
         show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });
     }
 
-pub(crate) fn on_pq_save_private(&mut self, _w: &AppWindow) {
+pub(crate) fn on_pq_save_private(&mut self) {
         let Some(kp) = self.ident.as_ref().and_then(|i| {
             app_core::pqkeys::receive_keypair(i, app_core::pqkeys::pq_alg(self.pq_level))
         }) else {
@@ -339,12 +339,12 @@ pub(crate) fn on_pq_save_private(&mut self, _w: &AppWindow) {
         }
     }
 
-pub(crate) fn on_pq_replace_cancel(&mut self, _w: &AppWindow) {
+pub(crate) fn on_pq_replace_cancel(&mut self) {
         self.pq_pending_replace = None;
         self.view.ui.pq_show_replace_confirm = false;
     }
 
-pub(crate) fn on_pq_imported_reveal_private(&mut self, _w: &AppWindow) {
+pub(crate) fn on_pq_imported_reveal_private(&mut self) {
         let Some(kp) = self.pq_imported.as_ref() else { return };
         let armor = app_core::pqkeys::export_private_armor(kp);
         self.view.modals.pq_imported_private_qr = qr::secret_qr_matrix(&armor);
@@ -352,7 +352,7 @@ pub(crate) fn on_pq_imported_reveal_private(&mut self, _w: &AppWindow) {
         println!("cb: pq-key-export private-reveal");
     }
 
-pub(crate) fn on_pq_imported_copy_private(&mut self, _w: &AppWindow) {
+pub(crate) fn on_pq_imported_copy_private(&mut self) {
         let armor = zeroize::Zeroizing::new(self.view.modals.pq_imported_private_value.as_str().to_string());
         if armor.is_empty() {
             return;
@@ -362,7 +362,7 @@ pub(crate) fn on_pq_imported_copy_private(&mut self, _w: &AppWindow) {
         show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });
     }
 
-pub(crate) fn on_nb_rename_save(&mut self, w: &AppWindow, name: SharedString) {
+pub(crate) fn on_nb_rename_save(&mut self, name: SharedString) {
         let sel = self.view.ui.nb_rename_index;
         if sel < 0 {
             return;
@@ -376,7 +376,7 @@ pub(crate) fn on_nb_rename_save(&mut self, w: &AppWindow, name: SharedString) {
             self.save_notebooks();
             println!("cb: rename-notebook index={index}");
         }
-        self.update_notebook_list(w);
+        self.update_notebook_list();
         if self.ident.as_ref().map(|i| i.index) == Some(index) {
             self.view.home.notebook_title = self.notebook_display_name(index).into();
         }

@@ -17,6 +17,7 @@ pub mod action;
 pub mod back;
 #[cfg(feature = "uniffi")]
 pub mod bridge;
+pub mod effect;
 pub mod fixture;
 pub mod items;
 pub mod modal;
@@ -27,6 +28,7 @@ pub mod view;
 
 pub use back::{back_step, BackOp, BackStep, UiPatch};
 pub use action::*;
+pub use effect::Effect;
 pub use fixture::{fixture, fixture_names, open_modals};
 pub use items::*;
 pub use modal::Modal;

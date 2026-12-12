@@ -4,7 +4,7 @@
 use crate::*;
 
 impl State {
-pub(crate) fn on_import_changed(&mut self, _w: &AppWindow, text: SharedString) {
+pub(crate) fn on_import_changed(&mut self, text: SharedString) {
         let t = text.trim().to_string();
         if t.is_empty() {
             self.view.import_key.import_feedback = "".into();
@@ -48,7 +48,7 @@ pub(crate) fn on_import_changed(&mut self, _w: &AppWindow, text: SharedString) {
         self.view.import_key.import_feedback = fb.into();
     }
 
-pub(crate) fn on_import_confirm(&mut self, w: &AppWindow, text: SharedString) {
+pub(crate) fn on_import_confirm(&mut self, text: SharedString) {
         // Sal 2026-07-22: a SEED (hierarchical: mnemonic/xprv) no longer
         // branches into the account picker — it activates account 0 directly,
         // auto-creates its first notebook, and lands on the notebook LIST.
@@ -64,14 +64,14 @@ pub(crate) fn on_import_confirm(&mut self, w: &AppWindow, text: SharedString) {
                 self.view.import_key.import_text = "".into();
                 if hierarchical {
                     self.ensure_first_onboarded_notebook();
-                    self.update_notebook_list(w);
+                    self.update_notebook_list();
                     self.view.ui.screen = Route::Notebooks;
-                    self.refresh_async(w);
-                    self.spending_refresh_async(w);
+                    self.refresh_async();
+                    self.spending_refresh_async();
                 } else {
                     self.view.ui.screen = Route::Home;
-                    self.update_home(w);
-                    self.refresh_async(w);
+                    self.update_home();
+                    self.refresh_async();
                 }
             }
             Err(e) => {
@@ -82,15 +82,15 @@ pub(crate) fn on_import_confirm(&mut self, w: &AppWindow, text: SharedString) {
         }
     }
 
-pub(crate) fn on_paste_import(&mut self, w: &AppWindow) {
+pub(crate) fn on_paste_import(&mut self) {
         match platform::clipboard_text() {
             Some(text) => {
                 // The view is pushed when this handler returns; the deferred
                 // invoke then runs against the pushed text.
                 self.view.import_key.import_text = text.as_str().into();
-                let _ = w.as_weak().upgrade_in_event_loop(move |w| {
-                    w.global::<ImportKey>().invoke_import_changed(text.into());
-                });
+                self.effects.push(graffito_shell::Effect::Invoke(
+                    graffito_shell::ImportKeyAction::ImportChanged(graffito_shell::Secret::from(text.as_str())).into(),
+                ));
             }
             None => {
                 self.view.import_key.import_feedback_ok = false;
@@ -99,7 +99,7 @@ pub(crate) fn on_paste_import(&mut self, w: &AppWindow) {
         }
     }
 
-pub(crate) fn on_import_file(&mut self, w: &AppWindow) {
+pub(crate) fn on_import_file(&mut self) {
         if let Some(path) = platform::pick_file(&[]) {
             match std::fs::read_to_string(&path) {
                 Ok(text) => {
@@ -109,9 +109,9 @@ pub(crate) fn on_import_file(&mut self, w: &AppWindow) {
                     // itself a State-borrowing handler, so invoking it from
                     // inside this one would re-borrow State and panic.
                     let text: String = text.trim().into();
-                    let _ = w.as_weak().upgrade_in_event_loop(move |w| {
-                        w.global::<ImportKey>().invoke_import_changed(text.into());
-                    });
+                    self.effects.push(graffito_shell::Effect::Invoke(
+                        graffito_shell::ImportKeyAction::ImportChanged(graffito_shell::Secret::from(text.as_str())).into(),
+                    ));
                 }
                 Err(e) => {
                     self.view.import_key.import_feedback_ok = false;

@@ -2,7 +2,7 @@
 //! plans/PLAN-graffito-app-arch.md). U5 replaced the 17 former per-kind result
 //! queues + 13 per-kind Slint callbacks + the hand-drains that applied
 //! them with ONE generic trampoline: every worker thread now
-//! boxes an `FnOnce(&AppWindow, &mut State)` closure over its own single
+//! boxes an `FnOnce(&mut State)` closure over its own single
 //! result and hands it to [`post`], which pushes it onto [`QUEUE`] and
 //! schedules the ONE `Ui::apply-pending` callback. [`State::apply_pending`]
 //! drains the whole queue and runs every job in push (== completion)
@@ -17,7 +17,30 @@ use crate::*;
 /// because nothing it captures ever crosses threads un-`Send` (`State`
 /// itself is only ever touched from the UI thread, as the `&mut State`
 /// parameter [`State::apply_pending`] hands each job when it finally runs).
-pub(crate) type Job = Box<dyn FnOnce(&AppWindow, &mut State) + Send>;
+pub(crate) type Job = Box<dyn FnOnce(&mut State) + Send>;
+
+/// The handle a handler hands to its worker threads so the finished result
+/// can come back through [`post`]. Opaque to handlers: they only clone it
+/// from `State::poster` and pass it to [`post`] / [`NetOpGuard::new`]; the
+/// toolkit handle inside is the adapter's business.
+#[derive(Clone)]
+pub(crate) struct Poster(slint::Weak<AppWindow>);
+
+impl Poster {
+    pub(crate) fn new(weak: slint::Weak<AppWindow>) -> Self {
+        Poster(weak)
+    }
+
+    /// A handle that never reaches a window (state built before the window
+    /// exists, and in tests that never run an event loop).
+    pub(crate) fn detached() -> Self {
+        Poster(slint::Weak::default())
+    }
+
+    pub(crate) fn weak(&self) -> &slint::Weak<AppWindow> {
+        &self.0
+    }
+}
 
 /// The one shared FIFO queue every async worker posts a finished result
 /// onto — see [`post`] / [`State::apply_pending`].
@@ -31,10 +54,16 @@ pub(crate) static QUEUE: std::sync::Mutex<Vec<Job>> = std::sync::Mutex::new(Vec:
 /// invoke, so by the time the UI thread's callback runs, every job posted
 /// so far (from this or any other worker) is already queued in arrival
 /// order.
-pub(crate) fn post(weak: &slint::Weak<AppWindow>, job: impl FnOnce(&AppWindow, &mut State) + Send + 'static) {
+pub(crate) fn post(poster: &Poster, job: impl FnOnce(&mut State) + Send + 'static) {
     QUEUE.lock().expect("pending queue mutex").push(Box::new(job));
-    let weak = weak.clone();
+    let weak = poster.weak().clone();
     let _ = weak.upgrade_in_event_loop(|w| w.global::<Ui>().invoke_apply_pending());
+}
+
+/// [`post`] for adapter code that holds the window's `Weak` rather than a
+/// [`Poster`] (the scan workers wired in `run()`).
+pub(crate) fn post_via(weak: &slint::Weak<AppWindow>, job: impl FnOnce(&mut State) + Send + 'static) {
+    post(&Poster::new(weak.clone()), job)
 }
 
 /// "A [`NetOpGuard`] transition is waiting to be shown": a dirty flag, not a
@@ -51,9 +80,9 @@ static RETRY_SCHEDULED: AtomicBool = AtomicBool::new(false);
 
 /// Mark the busy state dirty and schedule the shared `Ui::apply-pending`
 /// trampoline (same `Weak` + `upgrade_in_event_loop` pattern as [`post`]).
-fn set_net_busy(weak: &slint::Weak<AppWindow>, _busy: bool) {
+fn set_net_busy(poster: &Poster, _busy: bool) {
     NET_BUSY_PENDING.store(true, Ordering::SeqCst);
-    let _ = weak.clone().upgrade_in_event_loop(|w| w.global::<Ui>().invoke_apply_pending());
+    let _ = poster.weak().clone().upgrade_in_event_loop(|w| w.global::<Ui>().invoke_apply_pending());
 }
 
 /// Take every job currently queued, leaving [`QUEUE`] empty — called only
@@ -109,7 +138,7 @@ pub(crate) fn apply_pending(&mut self, w: &AppWindow) {
     }
     for job in take_all() {
         self.sync_in(w);
-        job(w, self);
+        job(self);
         self.sync_out(w);
     }
 }
@@ -132,11 +161,11 @@ pub(crate) static NET_OPS: AtomicUsize = AtomicUsize::new(0);
 /// 0→1 and →0 transitions (counts only, matching the `cb:` log contract —
 /// never per-request).
 pub(crate) struct NetOpGuard {
-    pub(crate) weak: slint::Weak<AppWindow>,
+    pub(crate) weak: Poster,
 }
 
 impl NetOpGuard {
-    pub(crate) fn new(weak: slint::Weak<AppWindow>) -> Self {
+    pub(crate) fn new(weak: Poster) -> Self {
         let prev = NET_OPS.fetch_add(1, Ordering::SeqCst);
         if prev == 0 {
             println!("cb: net-ops n=1");
@@ -805,7 +834,7 @@ impl State {
 /// refresh, spending-wallet scan, or the wallet-wide stores refresh). The
 /// Sign buttons on compose and screen 16 read it — see the field docs on
 /// `State.scan_gate`. Call after every counter/flag change.
-pub(crate) fn update_scan_gate(&mut self, _w: &AppWindow) {
+pub(crate) fn update_scan_gate(&mut self) {
     let st = self;
     let busy = st.scan_gate.busy();
     if busy != st.view.ui.wallet_scan_busy {
@@ -881,7 +910,7 @@ pub(crate) fn apply_bundle_to_notebook_file(&self, material: &app_core::identity
 /// `wstores/<fp8>/<network>/<account>`, behind the existing
 /// `scan_gate.wallet_stores_busy()` early-return above (kept as-is).
 /// Gate-flag + status only set when [`scan_lane_submit`] returns `true`.
-pub(crate) fn wallet_stores_refresh_async(&mut self, w: &AppWindow, purpose: WalletStoresPurpose) {
+pub(crate) fn wallet_stores_refresh_async(&mut self, purpose: WalletStoresPurpose) {
     let st = self;
     let label = purpose.label();
     if st.scan_gate.wallet_stores_busy() {
@@ -949,7 +978,7 @@ pub(crate) fn wallet_stores_refresh_async(&mut self, w: &AppWindow, purpose: Wal
     let key = format!("wstores/{fp8}/{}/{account}", network.as_str());
     let creds = st.core_rpc_creds_for(&base, network);
     let core_watch = st.core_rpc_watch.clone();
-    let weak = w.as_weak();
+    let weak = st.poster.clone();
     let job = move || {
         let _net_guard = NetOpGuard::new(weak.clone());
         let client = match open_client_watched(&base, network, creds, &core_watch) {
@@ -978,7 +1007,7 @@ pub(crate) fn wallet_stores_refresh_async(&mut self, w: &AppWindow, purpose: Wal
                     results,
                     change: Err(msg),
                 };
-                post(&weak, move |w, st| st.apply_wallet_stores_refresh_result(w, r));
+                post(&weak, move |st| st.apply_wallet_stores_refresh_result(r));
                 return;
             }
         };
@@ -1025,11 +1054,11 @@ pub(crate) fn wallet_stores_refresh_async(&mut self, w: &AppWindow, purpose: Wal
             results,
             change,
         };
-        post(&weak, move |w, st| st.apply_wallet_stores_refresh_result(w, r));
+        post(&weak, move |st| st.apply_wallet_stores_refresh_result(r));
     };
     if scan_lane_submit(key, job) {
         st.scan_gate.set_wallet_stores(true);
-        st.update_scan_gate(w);
+        st.update_scan_gate();
         st.view.ui.status = "syncing…".into();
     }
 }
@@ -1042,16 +1071,16 @@ pub(crate) fn wallet_stores_refresh_async(&mut self, w: &AppWindow, purpose: Wal
 /// one already-owned result; the trailing `update_activity` used to run
 /// once per drained batch, now once per posted result (same effect: this
 /// queue only ever carries one item per fetch).
-pub(crate) fn apply_rebroadcast_fetch_result(&mut self, w: &AppWindow, r: RebroadcastFetchResult) {
+pub(crate) fn apply_rebroadcast_fetch_result(&mut self, r: RebroadcastFetchResult) {
     let st = self;
     st.act_pending_ref = None;
     if st.ident.as_ref().map(|i| i.address.as_str()) != Some(r.identity_addr.as_str()) {
         println!("cb: rebroadcast-fetch stale-drop");
-        st.update_activity(w);
+        st.update_activity();
         return;
     }
     match r.result {
-        Ok(raw) if !raw.is_empty() => st.enter_rebroadcast_confirm(w, r.ref_id, r.is_note, raw),
+        Ok(raw) if !raw.is_empty() => st.enter_rebroadcast_confirm(r.ref_id, r.is_note, raw),
         Ok(_) => {
             println!("cb: act-retry ref={} err=nothing-to-rebroadcast", r.ref_id);
             st.view.ui.status = "nothing to rebroadcast".into();
@@ -1061,12 +1090,12 @@ pub(crate) fn apply_rebroadcast_fetch_result(&mut self, w: &AppWindow, r: Rebroa
             st.view.ui.status = format!("couldn't rebroadcast: {}", friendly_net_err(&e)).into();
         }
     }
-    st.update_activity(w);
+    st.update_activity();
 }
 
 /// Moved out of `apply_act_retry_results` (U5) — same body, applied to one
 /// already-owned result.
-pub(crate) fn apply_act_retry_result(&mut self, w: &AppWindow, r: ActRetryResult) {
+pub(crate) fn apply_act_retry_result(&mut self, r: ActRetryResult) {
     let st = self;
     st.act_pending_ref = None;
     match r.result {
@@ -1082,12 +1111,12 @@ pub(crate) fn apply_act_retry_result(&mut self, w: &AppWindow, r: ActRetryResult
             show_toast(&mut st.view, "Rebroadcast failed");
         }
     }
-    st.update_activity(w);
+    st.update_activity();
 }
 
 /// Moved out of `apply_act_bump_results` (U5) — same body, applied to one
 /// already-owned result.
-pub(crate) fn apply_act_bump_result(&mut self, w: &AppWindow, r: ActBumpResult) {
+pub(crate) fn apply_act_bump_result(&mut self, r: ActBumpResult) {
     let st = self;
     st.act_pending_ref = None;
     match r.result {
@@ -1107,11 +1136,11 @@ pub(crate) fn apply_act_bump_result(&mut self, w: &AppWindow, r: ActBumpResult) 
             show_toast(&mut st.view, "Speed-up broadcast failed");
         }
     }
-    st.update_activity(w);
-    st.update_home(w);
+    st.update_activity();
+    st.update_home();
 }
 
-pub(crate) fn apply_sweep_broadcast_result(&mut self, w: &AppWindow, r: SweepBroadcastResult) {
+pub(crate) fn apply_sweep_broadcast_result(&mut self, r: SweepBroadcastResult) {
     let st = self;
     let snap = r.snap;
     if st.ident.as_ref().map(|i| i.address.as_str()) != Some(snap.identity_addr.as_str()) {
@@ -1179,8 +1208,8 @@ pub(crate) fn apply_sweep_broadcast_result(&mut self, w: &AppWindow, r: SweepBro
                 st.spending_coins.retain(|c| {
                     !snap.spending_spent.iter().any(|(t, v)| t == &c.txid && *v == c.vout)
                 });
-                st.update_spending_ui(w);
-                st.spending_refresh_async(w);
+                st.update_spending_ui();
+                st.spending_refresh_async();
             }
             // Taproot CHANGE-chain coins (unit 6): same treatment as the
             // spending-wallet coins above — pruned from the runtime cache
@@ -1207,7 +1236,7 @@ pub(crate) fn apply_sweep_broadcast_result(&mut self, w: &AppWindow, r: SweepBro
                     &snap.dest[..14.min(snap.dest.len())]
                 )
                 .into();
-            st.update_notebook_list(w);
+            st.update_notebook_list();
             st.view.ui.screen = Route::Notebooks; // wallet-level flow → the list
         }
         Err(e) => {
@@ -1218,7 +1247,7 @@ pub(crate) fn apply_sweep_broadcast_result(&mut self, w: &AppWindow, r: SweepBro
     }
 }
 
-pub(crate) fn apply_consolidate_broadcast_result(&mut self, w: &AppWindow, r: ConsolidateBroadcastResult) {
+pub(crate) fn apply_consolidate_broadcast_result(&mut self, r: ConsolidateBroadcastResult) {
     let st = self;
     let snap = r.snap;
     if st.ident.as_ref().map(|i| i.address.as_str()) != Some(snap.identity_addr.as_str()) {
@@ -1248,7 +1277,7 @@ pub(crate) fn apply_consolidate_broadcast_result(&mut self, w: &AppWindow, r: Co
             println!("cb: consolidate txid={txid} value={} fee={}", snap.value, snap.fee);
             st.view.ui.status = format!("consolidating: {}…", &txid[..12.min(txid.len())]).into();
             st.view.ui.screen = Route::Home; // done — home, like the PSBT flow
-            st.update_home(w);
+            st.update_home();
         }
         Err(e) => {
             println!("cb: consolidate broadcast err={e}");
@@ -1259,7 +1288,7 @@ pub(crate) fn apply_consolidate_broadcast_result(&mut self, w: &AppWindow, r: Co
     }
 }
 
-pub(crate) fn apply_wconsol_broadcast_result(&mut self, w: &AppWindow, r: WConsolBroadcastResult) {
+pub(crate) fn apply_wconsol_broadcast_result(&mut self, r: WConsolBroadcastResult) {
     let st = self;
     let snap = r.snap;
     if st.notebooks_fp8.as_deref() != Some(snap.fp8.as_str())
@@ -1337,7 +1366,7 @@ pub(crate) fn apply_wconsol_broadcast_result(&mut self, w: &AppWindow, r: WConso
             if let Some(m) = material_str {
                 let _ = st.activate(&m, false);
             }
-            st.update_notebook_list(w);
+            st.update_notebook_list();
             println!(
                 "cb: wallet-consolidate txid={txid} coins={} notebooks={} value={} fee={}",
                 snap.all_inputs.len(),
@@ -1361,7 +1390,7 @@ pub(crate) fn apply_wconsol_broadcast_result(&mut self, w: &AppWindow, r: WConso
     }
 }
 
-pub(crate) fn apply_psbt_broadcast_result(&mut self, w: &AppWindow, r: PsbtBroadcastResult) {
+pub(crate) fn apply_psbt_broadcast_result(&mut self, r: PsbtBroadcastResult) {
     let st = self;
     let snap = r.snap;
     if st.ident.as_ref().map(|i| i.address.as_str()) != Some(snap.identity_addr.as_str()) {
@@ -1419,12 +1448,12 @@ pub(crate) fn apply_psbt_broadcast_result(&mut self, w: &AppWindow, r: PsbtBroad
             st.view.ui.fund_external = false;
             st.view.ui.psbt_signed = false;
             if wallet_flow {
-                st.refresh(w); // active store first — the list rows read disk + memory
-                st.update_notebook_list(w);
+                st.refresh(); // active store first — the list rows read disk + memory
+                st.update_notebook_list();
                 st.view.ui.screen = Route::Notebooks;
             } else {
                 st.view.ui.screen = Route::Home;
-                st.refresh(w);
+                st.refresh();
             }
         }
         Err(e) => {
@@ -1434,7 +1463,7 @@ pub(crate) fn apply_psbt_broadcast_result(&mut self, w: &AppWindow, r: PsbtBroad
     }
 }
 
-pub(crate) fn apply_spending_consolidate_result(&mut self, w: &AppWindow, r: SpendingConsolidateResult) {
+pub(crate) fn apply_spending_consolidate_result(&mut self, r: SpendingConsolidateResult) {
     let st = self;
     let snap = r.snap;
     if st.notebooks_fp8.as_deref() != Some(snap.fp8.as_str())
@@ -1496,8 +1525,8 @@ pub(crate) fn apply_spending_consolidate_result(&mut self, w: &AppWindow, r: Spe
                 }
             }
             st.save_store();
-            st.update_spending_ui(w);
-            st.spending_refresh_async(w); // authoritative reconciliation
+            st.update_spending_ui();
+            st.spending_refresh_async(); // authoritative reconciliation
             println!(
                 "cb: spending-consolidate txid={txid} coins={} value={} fee={}",
                 snap.spent.len(),
@@ -1507,7 +1536,7 @@ pub(crate) fn apply_spending_consolidate_result(&mut self, w: &AppWindow, r: Spe
             // Coins-management op, like notebook consolidate — stays on the
             // Coins screen (spending segment), not a money-flow "go home".
             show_toast(&mut st.view, &format!("Consolidated · {}…", &txid[..8.min(txid.len())]));
-            st.update_wallet_coins(w);
+            st.update_wallet_coins();
         }
         Err(e) => {
             println!("cb: spending-consolidate broadcast err={e}");
@@ -1528,12 +1557,12 @@ pub(crate) fn apply_spending_consolidate_result(&mut self, w: &AppWindow, r: Spe
 /// so this runs once per landed broadcast instead — same end state
 /// (idempotent to call more than once), since in practice only one
 /// broadcast is ever in flight at a time.
-pub(crate) fn clear_wallet_tx_busy(&mut self, _w: &AppWindow) {
+pub(crate) fn clear_wallet_tx_busy(&mut self) {
     self.wallet_tx_busy = false;
     self.view.confirm.wallet_tx_busy = false;
 }
 
-pub(crate) fn apply_notebook_compose_result(&mut self, w: &AppWindow, r: NotebookComposeResult) {
+pub(crate) fn apply_notebook_compose_result(&mut self, r: NotebookComposeResult) {
     let st = self;
     match r.result {
         Ok(txid) => {
@@ -1555,12 +1584,12 @@ pub(crate) fn apply_notebook_compose_result(&mut self, w: &AppWindow, r: Noteboo
             st.change_choice.clear();
             st.view.ui.change_choice = "".into();
             st.view.ui.screen = Route::Home;
-            st.refresh_async(w);
+            st.refresh_async();
         }
         Err(e) => {
             println!("cb: compose broadcast err={e}");
             st.view.ui.return_screen = Route::Home;
-            st.update_activity(w);
+            st.update_activity();
             let base = st.base_url().unwrap_or_default();
             st.view.ui.status = format!(
                     "broadcast failed: {} — note saved, retry from here",
@@ -1573,7 +1602,7 @@ pub(crate) fn apply_notebook_compose_result(&mut self, w: &AppWindow, r: Noteboo
     }
 }
 
-pub(crate) fn apply_spending_compose_result(&mut self, w: &AppWindow, r: SpendingComposeResult) {
+pub(crate) fn apply_spending_compose_result(&mut self, r: SpendingComposeResult) {
     let st = self;
     match r.result {
         Ok(_echo) => {
@@ -1583,8 +1612,8 @@ pub(crate) fn apply_spending_compose_result(&mut self, w: &AppWindow, r: Spendin
             st.spending_coins.retain(|c| {
                 !r.spent_outpoints.iter().any(|(t, v)| t == &c.txid && *v == c.vout)
             });
-            st.update_spending_ui(w);
-            st.spending_refresh_async(w);
+            st.update_spending_ui();
+            st.spending_refresh_async();
             if r.built_change > 0 {
                 if let Ok(change_addr) = r.source.derive(1, r.change_index) {
                     if let Some(store) = st.store.as_mut() {
@@ -1668,7 +1697,7 @@ pub(crate) fn apply_spending_compose_result(&mut self, w: &AppWindow, r: Spendin
             st.change_choice.clear();
             st.view.ui.change_choice = "".into();
             st.view.ui.screen = Route::Home;
-            st.refresh_async(w);
+            st.refresh_async();
         }
         // Universal confirm screen (2026-07-17): nothing was recorded, so
         // this is still safe to retry — but the retry point is compose
@@ -1683,7 +1712,7 @@ pub(crate) fn apply_spending_compose_result(&mut self, w: &AppWindow, r: Spendin
     }
 }
 
-pub(crate) fn apply_mixed_compose_result(&mut self, w: &AppWindow, r: MixedComposeResult) {
+pub(crate) fn apply_mixed_compose_result(&mut self, r: MixedComposeResult) {
     let st = self;
     match r.result {
         Ok(_echo) => {
@@ -1759,7 +1788,7 @@ pub(crate) fn apply_mixed_compose_result(&mut self, w: &AppWindow, r: MixedCompo
                 st.spending_coins.retain(|c| {
                     !r.spent_spending.iter().any(|(t, v)| t == &c.txid && *v == c.vout)
                 });
-                st.update_spending_ui(w);
+                st.update_spending_ui();
             }
             // Taproot CHANGE-chain coins (unit 5): same treatment as the
             // spending-wallet coins above — pruned from the runtime cache so
@@ -1785,9 +1814,9 @@ pub(crate) fn apply_mixed_compose_result(&mut self, w: &AppWindow, r: MixedCompo
                         st.save_spending();
                     }
                 }
-                st.spending_refresh_async(w);
+                st.spending_refresh_async();
             } else if !r.spent_spending.is_empty() {
-                st.spending_refresh_async(w);
+                st.spending_refresh_async();
             }
             println!(
                 "cb: compose id={} txid={} fee={} vsize={} to={} private={} funded=mixed{}{} broadcast=ok",
@@ -1808,7 +1837,7 @@ pub(crate) fn apply_mixed_compose_result(&mut self, w: &AppWindow, r: MixedCompo
             st.change_choice.clear();
             st.view.ui.change_choice = "".into();
             st.view.ui.screen = Route::Home;
-            st.refresh_async(w);
+            st.refresh_async();
         }
         Err(e) => {
             let base = st.base_url().unwrap_or_default();
@@ -1827,11 +1856,11 @@ pub(crate) fn apply_mixed_compose_result(&mut self, w: &AppWindow, r: MixedCompo
 /// [`State::clear_wallet_tx_busy`] too, alongside the (now largely
 /// vestigial) compose flags, so a failed spending/mixed attempt leaves
 /// screen 26's Broadcast button tappable again.
-pub(crate) fn clear_compose_busy(&mut self, w: &AppWindow) {
+pub(crate) fn clear_compose_busy(&mut self) {
     self.compose_busy = false;
     self.view.compose.compose_sending = false;
     self.view.ui.compose_stage = "".into();
-    self.clear_wallet_tx_busy(w);
+    self.clear_wallet_tx_busy();
 }
 
 /// Kick off receive-chain notebook gap discovery on a worker thread when
@@ -1848,7 +1877,7 @@ pub(crate) fn clear_compose_busy(&mut self, w: &AppWindow) {
 /// coalesced submission leaves the flag set so the NEXT natural kick
 /// (another refresh) retries — matching the pre-queue "no node configured
 /// → stays pending" behavior above.
-pub(crate) fn maybe_start_discovery(&mut self, w: &AppWindow) {
+pub(crate) fn maybe_start_discovery(&mut self) {
     let st = self;
     if !st.discovery_pending {
         return;
@@ -1867,7 +1896,7 @@ pub(crate) fn maybe_start_discovery(&mut self, w: &AppWindow) {
     let key = format!("discovery/{fp8}/{account}");
     let creds = st.core_rpc_creds_for(&base, network);
     let core_watch = st.core_rpc_watch.clone();
-    let weak = w.as_weak();
+    let weak = st.poster.clone();
     let job = move || {
         let _net_guard = NetOpGuard::new(weak.clone());
         let found = parse_key_material(&material_str, network)
@@ -1893,7 +1922,7 @@ pub(crate) fn maybe_start_discovery(&mut self, w: &AppWindow) {
             .unwrap_or_default();
         drop(material_str); // Zeroizing — wiped as soon as the walk is done
         let r = DiscoveryResult { fp8, network, account, found };
-        post(&weak, move |w, st| st.apply_discovery_result(w, r));
+        post(&weak, move |st| st.apply_discovery_result(r));
     };
     if scan_lane_submit(key, job) {
         st.discovery_pending = false;
@@ -1905,7 +1934,7 @@ pub(crate) fn maybe_start_discovery(&mut self, w: &AppWindow) {
 /// (an identity switch mid-probe drops the result); moved verbatim out of
 /// `on_apply_pending_discovery` (U5), just applied to one already-owned
 /// result instead of a freshly-drained `Vec`.
-pub(crate) fn apply_discovery_result(&mut self, w: &AppWindow, r: DiscoveryResult) {
+pub(crate) fn apply_discovery_result(&mut self, r: DiscoveryResult) {
     let st = self;
     if st.notebooks_fp8.as_deref() != Some(r.fp8.as_str())
         || st.network != r.network
@@ -1923,7 +1952,7 @@ pub(crate) fn apply_discovery_result(&mut self, w: &AppWindow, r: DiscoveryResul
     }
     println!("cb: notebook-discovery found={} added={added}", r.found.len());
     if added > 0 {
-        st.update_notebook_list(w);
+        st.update_notebook_list();
     }
 }
 
@@ -1946,12 +1975,12 @@ pub(crate) fn apply_discovery_result(&mut self, w: &AppWindow, r: DiscoveryResul
 /// counter is safe because we're on the UI thread and the eventual
 /// result apply only ever runs as a LATER event-loop callback — the
 /// increment always precedes whatever decrement it pairs with.
-pub(crate) fn refresh_async(&mut self, w: &AppWindow) {
+pub(crate) fn refresh_async(&mut self) {
     let st = self;
     if st.ident.is_none() || st.store.is_none() {
         return;
     }
-    st.maybe_start_discovery(w);
+    st.maybe_start_discovery();
     let Some(base) = st.base_url() else {
         st.view.ui.status = "no Bitcoin node for this network — set one in Settings".into();
         return;
@@ -2006,7 +2035,7 @@ pub(crate) fn refresh_async(&mut self, w: &AppWindow) {
     let key = format!("nbscan/{address}");
     let creds = st.core_rpc_creds_for(&base, network);
     let core_watch = st.core_rpc_watch.clone();
-    let weak = w.as_weak();
+    let weak = st.poster.clone();
     let job = move || {
         let _net_guard = NetOpGuard::new(weak.clone());
         let client = match open_client_watched(&base, network, creds, &core_watch) {
@@ -2022,7 +2051,7 @@ pub(crate) fn refresh_async(&mut self, w: &AppWindow) {
                     paths: 0,
                     pages: 0,
                 };
-                post(&weak, move |w, st| st.apply_refresh_result(w, r));
+                post(&weak, move |st| st.apply_refresh_result(r));
                 return;
             }
         };
@@ -2071,7 +2100,7 @@ pub(crate) fn refresh_async(&mut self, w: &AppWindow) {
                 paths: client.transport.request_count(),
                 pages: 0,
             };
-            post(&weak, move |w, st| st.apply_refresh_result(w, r));
+            post(&weak, move |st| st.apply_refresh_result(r));
             return;
         }
         // U1 streaming: page through history via `scan_history` instead of
@@ -2099,7 +2128,7 @@ pub(crate) fn refresh_async(&mut self, w: &AppWindow) {
             let n = page_num;
             let page_bundle = page.clone();
             let addr = address_for_pages.clone();
-            post(&weak_for_pages, move |w, st| st.apply_refresh_page(w, addr, n, page_bundle));
+            post(&weak_for_pages, move |st| st.apply_refresh_page(addr, n, page_bundle));
         };
         let bundle = client.scan_history(&address, &cursor, &mut on_page).map_err(|e| format!("{e}"));
         let pages = page_num;
@@ -2124,12 +2153,12 @@ pub(crate) fn refresh_async(&mut self, w: &AppWindow) {
             paths,
             pages,
         };
-        post(&weak, move |w, st| st.apply_refresh_result(w, r));
+        post(&weak, move |st| st.apply_refresh_result(r));
     };
     if scan_lane_submit(key, job) {
         st.view.ui.status = "syncing…".into();
         st.scan_gate.admit_notebook();
-        st.update_scan_gate(w);
+        st.update_scan_gate();
     }
 }
 
@@ -2142,7 +2171,7 @@ pub(crate) fn refresh_async(&mut self, w: &AppWindow) {
 /// synchronous [`refresh`] does for the active notebook. Callers are
 /// responsible for their own staleness guard before calling this (it
 /// assumes `st.ident`/`st.store` are the right ones for `bundle`).
-pub(crate) fn apply_active_bundle(&mut self, w: &AppWindow, bundle: Result<app_core::notes_core::bundle::SyncBundle, String>, statuses: &[(String, Option<bool>)], dropped_lookup: &HashMap<String, TxLookupStatus>, dropped_unspent: &HashMap<(String, u32), bool>, // Fresh `/address/:a` stats to stamp as the store's scan fingerprint on
+pub(crate) fn apply_active_bundle(&mut self, bundle: Result<app_core::notes_core::bundle::SyncBundle, String>, statuses: &[(String, Option<bool>)], dropped_lookup: &HashMap<String, TxLookupStatus>, dropped_unspent: &HashMap<(String, u32), bool>, // Fresh `/address/:a` stats to stamp as the store's scan fingerprint on
     // a successful apply (429-politeness short-circuit, 2026-07-20).
     // `None` = leave the existing stamp alone (stats endpoint failed, or a
     // path that doesn't pre-check yet — the wallet-wide refresh).
@@ -2232,7 +2261,7 @@ pub(crate) fn apply_active_bundle(&mut self, w: &AppWindow, bundle: Result<app_c
             st.view.ui.status = "couldn't reach the network — tap refresh to retry".into();
         }
     }
-    st.update_home(w);
+    st.update_home();
 }
 
 /// U1 streaming (`plans/PLAN-graffito-history-scaling.md`): the UI-thread
@@ -2255,7 +2284,6 @@ pub(crate) fn apply_active_bundle(&mut self, w: &AppWindow, bundle: Result<app_c
 /// notes list (`update_home_notes`), not the whole screen.
 pub(crate) fn apply_refresh_page(
     &mut self,
-    w: &AppWindow,
     address: String,
     page_num: u32,
     bundle: app_core::notes_core::bundle::SyncBundle,
@@ -2302,19 +2330,19 @@ pub(crate) fn apply_refresh_page(
     // Folded into the terminal `cb: refresh … new=` line by apply_refresh_result.
     st.scan_partial_new += page_stats.notes_new;
     println!("cb: refresh page={page_num} txs={n} address={}", &address[..12.min(address.len())]);
-    st.update_home_notes(w);
+    st.update_home_notes();
 }
 
 /// The UI-thread half of [`refresh_async`]: identical bookkeeping to the
 /// synchronous [`refresh`], fed from the worker's result. Moved out of
 /// `apply_refresh_results` (U5) — same body, applied to one already-owned
 /// result instead of a freshly-drained `Vec`.
-pub(crate) fn apply_refresh_result(&mut self, w: &AppWindow, r: RefreshResult) {
+pub(crate) fn apply_refresh_result(&mut self, r: RefreshResult) {
     let st = self;
     // Releases its scan-gate slot BEFORE the staleness guard, or a
     // stale-dropped scan would wedge the gate.
     st.scan_gate.drain_notebook();
-    st.update_scan_gate(w);
+    st.update_scan_gate();
     if st.ident.as_ref().map(|i| i.address.as_str()) != Some(r.address.as_str()) {
         println!("cb: refresh stale-drop address={}", &r.address[..12.min(r.address.len())]);
         return;
@@ -2336,10 +2364,10 @@ pub(crate) fn apply_refresh_result(&mut self, w: &AppWindow, r: RefreshResult) {
         );
         st.last_scan_paths = Some((r.paths, r.pages));
         st.view.ui.status = "up to date".into();
-        st.update_home(w);
+        st.update_home();
         return;
     };
-    st.apply_active_bundle(w, bundle, &r.statuses, &r.dropped_lookup, &r.dropped_unspent, r.new_stats);
+    st.apply_active_bundle(bundle, &r.statuses, &r.dropped_lookup, &r.dropped_unspent, r.new_stats);
     // U7 (`plans/PLAN-graffito-history-scaling.md`): right after the
     // `cb: refresh notes=…` line `apply_active_bundle` just printed (never
     // touch that line's wording/count) — a regression back to O(N) request
@@ -2356,12 +2384,12 @@ pub(crate) fn apply_refresh_result(&mut self, w: &AppWindow, r: RefreshResult) {
     );
     st.last_scan_paths = Some((r.paths, r.pages));
     if st.view.ui.screen == Route::PayFrom {
-        st.update_funding_screen_ui(w);
+        st.update_funding_screen_ui();
         st.log_funding_refresh();
         // A landed notebook rescan must repaint the (now possibly
         // independently expanded) Notebook panel, not just the row's
         // summary balance — independent-expand rework, 2026-07-18.
-        st.update_payfrom_panels(w);
+        st.update_payfrom_panels();
     }
     if st.view.ui.screen == Route::Compose {
         st.view.ui.pay_from_balance = st.balance_text_for(st.view.ui.pay_from.as_str()).into();
@@ -2378,10 +2406,10 @@ pub(crate) fn apply_refresh_result(&mut self, w: &AppWindow, r: RefreshResult) {
 /// handlers' `scanned + 1` — unconditionally, even if its own fetch failed
 /// (that failure already surfaced via `apply_active_bundle`'s status/err
 /// line and the plain `cb: refresh err=…`).
-pub(crate) fn apply_wallet_stores_refresh_result(&mut self, w: &AppWindow, r: WalletStoresRefreshResult) {
+pub(crate) fn apply_wallet_stores_refresh_result(&mut self, r: WalletStoresRefreshResult) {
     let st = self;
     st.scan_gate.set_wallet_stores(false);
-    st.update_scan_gate(w);
+    st.update_scan_gate();
     let label = r.purpose.label();
     if st.notebooks_fp8.as_deref() != Some(r.fp8.as_str())
         || st.network != r.network
@@ -2426,7 +2454,7 @@ pub(crate) fn apply_wallet_stores_refresh_result(&mut self, w: &AppWindow, r: Wa
             && r.current_address.is_some()
             && now_active_addr.as_deref() == r.current_address.as_deref();
         if is_live_current {
-            st.apply_active_bundle(w, nr.bundle.clone(), &r.current_statuses, &r.current_dropped_lookup, &r.current_dropped_unspent, // The wallet-wide refresh doesn't stats-pre-check (yet)
+            st.apply_active_bundle(nr.bundle.clone(), &r.current_statuses, &r.current_dropped_lookup, &r.current_dropped_unspent, // The wallet-wide refresh doesn't stats-pre-check (yet)
                 // — leave the store's fingerprint stamp alone.
                 None, );
         } else if let (Ok(bundle), Some(material)) = (&nr.bundle, &material) {
@@ -2442,26 +2470,26 @@ pub(crate) fn apply_wallet_stores_refresh_result(&mut self, w: &AppWindow, r: Wa
     // scan off — `update_wallet_coins` is a pure re-derive from `st`
     // (no side effects), and the change coins it now folds in just
     // landed above.
-    st.update_wallet_coins(w);
+    st.update_wallet_coins();
     match r.purpose {
         WalletStoresPurpose::Coins => {
             if st.spending_capable
                 && st.store.as_ref().map(|s| s.spending.enabled).unwrap_or(false)
             {
-                st.spending_refresh_async(w);
+                st.spending_refresh_async();
             }
-            st.refresh_compose(w);
+            st.refresh_compose();
         }
-        WalletStoresPurpose::Notebooks => st.update_notebook_list(w),
+        WalletStoresPurpose::Notebooks => st.update_notebook_list(),
     }
 }
 
-pub(crate) fn refresh(&mut self, w: &AppWindow) {
+pub(crate) fn refresh(&mut self) {
     let st = self;
     if st.ident.is_none() || st.store.is_none() {
         return;
     }
-    st.maybe_start_discovery(w);
+    st.maybe_start_discovery();
     let Some(base) = st.base_url() else {
         st.view.ui.status = "no Bitcoin node for this network — set one in Settings".into();
         return;
@@ -2472,7 +2500,7 @@ pub(crate) fn refresh(&mut self, w: &AppWindow) {
         Err(e) => {
             println!("cb: refresh err={e}");
             st.view.ui.status = "couldn't reach the network — tap refresh to retry".into();
-            st.update_home(w);
+            st.update_home();
             return;
         }
     };
@@ -2547,7 +2575,7 @@ pub(crate) fn refresh(&mut self, w: &AppWindow) {
             st.view.ui.status = "couldn't reach the network — tap refresh to retry".into();
         }
     }
-    st.update_home(w);
+    st.update_home();
 }
 
 /// Network-efficiency (2026-07-23): `st.fees`/`st.usd` are read ONLY by the
@@ -2564,7 +2592,7 @@ pub(crate) fn refresh(&mut self, w: &AppWindow) {
 /// `NetOpGuard`). A failed/offline fetch just leaves `st.fees`/`st.usd`
 /// whatever they were (the cost lines already `unwrap_or` a default rate /
 /// hide the USD suffix) — never errors the screen.
-pub(crate) fn refresh_fees_price(&mut self, _w: &AppWindow) {
+pub(crate) fn refresh_fees_price(&mut self) {
     let st = self;
     if let Some(t) = st.fees_fetched_at {
         if t.elapsed() < std::time::Duration::from_secs(60) {
@@ -2616,9 +2644,9 @@ pub(crate) fn refresh_fees_price(&mut self, _w: &AppWindow) {
 /// the UI thread yet); the lane additionally serializes/coalesces at
 /// admission time the same way every other scan class does. Gate-counter
 /// increment + status only fire when [`scan_lane_submit`] returns `true`.
-pub(crate) fn spending_refresh_async(&mut self, w: &AppWindow) {
+pub(crate) fn spending_refresh_async(&mut self) {
     let st = self;
-    st.spending_scan_async(w, SPENDING_GAP_SHALLOW);
+    st.spending_scan_async(SPENDING_GAP_SHALLOW);
 }
 
 /// Manual "Scan for existing funds…" deep scan (network-efficiency
@@ -2629,13 +2657,13 @@ pub(crate) fn spending_refresh_async(&mut self, w: &AppWindow) {
 /// funds sitting beyond that reach. This is the on-demand full gap-20
 /// discovery pass for that case: same worker-thread / scan-lane / gate /
 /// apply path as [`spending_refresh_async`], only the gap differs.
-pub(crate) fn spending_scan_deep_async(&mut self, w: &AppWindow) {
+pub(crate) fn spending_scan_deep_async(&mut self) {
     let st = self;
     println!("cb: spending-scan-deep");
-    st.spending_scan_async(w, SPENDING_GAP_DEEP);
+    st.spending_scan_async(SPENDING_GAP_DEEP);
 }
 
-pub(crate) fn spending_scan_async(&mut self, w: &AppWindow, gap: u32) {
+pub(crate) fn spending_scan_async(&mut self, gap: u32) {
     let st = self;
     if !st.spending_capable {
         return;
@@ -2673,7 +2701,7 @@ pub(crate) fn spending_scan_async(&mut self, w: &AppWindow, gap: u32) {
     let key = format!("spscan/{fp8}/{}/{account}", network.as_str());
     let creds = st.core_rpc_creds_for(&base, network);
     let core_watch = st.core_rpc_watch.clone();
-    let weak = w.as_weak();
+    let weak = st.poster.clone();
     let job = move || {
         let _net_guard = NetOpGuard::new(weak.clone());
         let material_parsed = parse_key_material(&material, network);
@@ -2694,12 +2722,12 @@ pub(crate) fn spending_scan_async(&mut self, w: &AppWindow, gap: u32) {
         });
         drop(material); // Zeroizing — wiped as soon as the scan is done
         let r = SpendingRefreshResult { fp8, network, account, scan };
-        post(&weak, move |w, st| st.apply_spending_refresh_result(w, r));
+        post(&weak, move |st| st.apply_spending_refresh_result(r));
     };
     if scan_lane_submit(key, job) {
         st.view.ui.status = "scanning spending wallet…".into();
         st.scan_gate.admit_spending();
-        st.update_scan_gate(w);
+        st.update_scan_gate();
     }
 }
 
@@ -2724,12 +2752,12 @@ pub(crate) fn ensure_spending_source(&mut self) {
 /// The UI-thread half of [`spending_refresh_async`]: cache the coins +
 /// source, log the result, and repaint every screen that shows the
 /// spending wallet (Settings card, compose picker, Coins segment).
-pub(crate) fn apply_spending_refresh_result(&mut self, w: &AppWindow, r: SpendingRefreshResult) {
+pub(crate) fn apply_spending_refresh_result(&mut self, r: SpendingRefreshResult) {
     let st = self;
     // Release the scan-gate slot BEFORE the staleness guard — a
     // stale-dropped scan must not wedge the gate closed.
     st.scan_gate.drain_spending();
-    st.update_scan_gate(w);
+    st.update_scan_gate();
     if st.notebooks_fp8.as_deref() != Some(r.fp8.as_str())
         || st.network != r.network
         || st.account != r.account
@@ -2768,22 +2796,22 @@ pub(crate) fn apply_spending_refresh_result(&mut self, w: &AppWindow, r: Spendin
             st.view.ui.status = format!("spending wallet scan failed: {}", friendly_net_err(&e)).into();
         }
     }
-    st.update_spending_ui(w);
+    st.update_spending_ui();
     if st.view.ui.screen == Route::Sweep && st.view.ui.sweep_kind.clone() == "sweep" {
         // A wallet-sweep preview computed before the scan landed shows
         // notebook coins only (Sal 2026-07-17) — recompute it so the
         // spending coins join the inputs summary and fee preview.
-        st.update_sweep_screen(w);
+        st.update_sweep_screen();
     }
     if st.view.ui.screen == Route::Compose {
         // CHANGE 5: a user already sitting on compose when the scan
         // lands sees the default upgrade to "spending" too — but only
         // absent an explicit pick this session (payfrom_manual).
         if !st.payfrom_manual && st.view.ui.pay_from.clone() != "spending" {
-            st.resolve_payfrom_default(w);
+            st.resolve_payfrom_default();
         }
         if st.view.ui.pay_from.clone() == "spending" {
-            st.refresh_compose(w);
+            st.refresh_compose();
         }
     }
     if st.view.ui.screen == Route::PayFrom {
@@ -2794,8 +2822,8 @@ pub(crate) fn apply_spending_refresh_result(&mut self, w: &AppWindow, r: Spendin
         // legacy singular `spend-coins`/`spend-title` — those stay
         // driven by whichever source is `payfrom_active_source`), or the
         // panel shows stale "0 coins" under a since-scanned wallet.
-        st.refresh_compose(w);
-        st.update_payfrom_panels(w);
+        st.refresh_compose();
+        st.update_payfrom_panels();
     }
 }
 
@@ -2804,7 +2832,7 @@ pub(crate) fn apply_spending_refresh_result(&mut self, w: &AppWindow, r: Spendin
 /// subtitle, and the Coins screen's "spending" segment rows. Cheap local
 /// derivation only — no chain call (callers that need fresh data call
 /// [`spending_refresh_async`] first).
-pub(crate) fn update_spending_ui(&mut self, _w: &AppWindow) {
+pub(crate) fn update_spending_ui(&mut self) {
     let st = self;
     st.view.ui.spending_capable = st.spending_capable;
     let enabled = st.store.as_ref().map(|s| s.spending.enabled).unwrap_or(false);
@@ -2884,7 +2912,7 @@ mod tests {
             let o = order.clone();
             let w = weak.clone();
             std::thread::spawn(move || {
-                post(&w, move |_w, _st| {
+                post_via(&w, move |_st| {
                     o.lock().expect("order mutex").push(tag);
                 });
             })
@@ -2926,7 +2954,7 @@ mod tests {
         )));
         let ran = std::sync::Arc::new(AtomicBool::new(false));
         let r = ran.clone();
-        post(&weak, move |_w, _st| r.store(true, Ordering::SeqCst));
+        post_via(&weak, move |_st| r.store(true, Ordering::SeqCst));
         NET_BUSY_PENDING.store(true, Ordering::SeqCst);
 
         {
@@ -2984,7 +3012,7 @@ mod tests {
         // `apply_refresh_page`/`apply_refresh_result` without going
         // through the scan lane itself.
         st.scan_gate.admit_notebook();
-        st.update_scan_gate(&app);
+        st.update_scan_gate();
         assert!(st.scan_gate.busy(), "an admitted scan must read busy");
 
         for page_num in 1..=3u32 {
@@ -2994,15 +3022,14 @@ mod tests {
                 ..Default::default()
             };
             let addr = address.clone();
-            post(&weak, move |w, st| st.apply_refresh_page(w, addr, page_num, page));
+            post_via(&weak, move |st| st.apply_refresh_page(addr, page_num, page));
             st.apply_pending(&app);
             assert!(st.scan_gate.busy(), "gate must still be busy after partial {page_num}");
         }
 
         let addr = address.clone();
-        post(&weak, move |w, st| {
+        post_via(&weak, move |st| {
             st.apply_refresh_result(
-                w,
                 RefreshResult {
                     address: addr,
                     bundle: Some(Ok(app_core::notes_core::bundle::SyncBundle {

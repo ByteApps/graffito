@@ -49,7 +49,7 @@ fn compose_est_predicts_fold_then_confirm_explains_it() {
 
     let app = AppWindow::new().expect("AppWindow");
     st.sync_in(&app);
-    st.pick_contact_core(&app, "self");
+    st.pick_contact_core("self");
     st.sync_out(&app);
     assert_eq!(app.global::<Compose>().get_rate_text().as_str(), "1", "no fees fetched: falls back to 1 sat/vB");
 
@@ -58,7 +58,7 @@ fn compose_est_predicts_fold_then_confirm_explains_it() {
     assert_eq!(st.compose_fold_shown, 0, "baseline: nothing folded yet");
     app.global::<Compose>().set_compose_text("subdust fold warn leg".into());
     st.sync_in(&app);
-    st.refresh_compose(&app);
+    st.refresh_compose();
     st.sync_out(&app);
     assert!(
         st.compose_fold_shown > 0,
@@ -70,7 +70,7 @@ fn compose_est_predicts_fold_then_confirm_explains_it() {
     // synchronously right after `show_confirm` in `on_compose_send`'s
     // success arm and appends the fold explanation to Ui.confirm-warn.
     st.sync_in(&app);
-    st.on_compose_send(&app);
+    st.on_compose_send();
     st.sync_out(&app);
     assert_eq!(
         app.global::<Ui>().get_screen(),
@@ -86,7 +86,7 @@ fn compose_est_predicts_fold_then_confirm_explains_it() {
 
     // No need to broadcast — cancel, same as the Mac leg.
     st.sync_in(&app);
-    st.on_confirm_cancel(&app);
+    st.on_confirm_cancel();
     st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::Compose);
     assert!(st.store.as_ref().unwrap().notes.is_empty());

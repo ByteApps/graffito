@@ -50,13 +50,13 @@ fn recipient_addrs() -> (String, String) {
 fn pick_two_recipients(st: &mut State, app: &AppWindow, r1: &str, r2: &str) {
     app.global::<Ui>().set_pick_mode("compose".into());
     st.sync_in(&app);
-    st.on_pick_contact(app, r1.to_string().into());
+    st.on_pick_contact(r1.to_string().into());
     st.sync_out(&app);
     st.sync_in(&app);
-    st.on_add_recipient_open(app);
+    st.on_add_recipient_open();
     st.sync_out(&app);
     st.sync_in(&app);
-    st.on_pick_contact(app, r2.to_string().into());
+    st.on_pick_contact(r2.to_string().into());
     st.sync_out(&app);
 }
 
@@ -88,7 +88,7 @@ fn multi_recipient_mlkem_needs_every_recipients_key_and_lists_both_levels() {
     // layer unavailable, never partially on.
     give_contact_a_key(&mut st, &r1, MlKemAlg::MlKem768);
     st.sync_in(&app);
-    let (flags, _, _) = st.refresh_compose_pq(&app);
+    let (flags, _, _) = st.refresh_compose_pq();
     st.sync_out(&app);
     assert_eq!(flags, 0, "ML-KEM must stay OFF until every recipient has a key");
     assert!(!app.global::<Compose>().get_pq_mlkem_available());
@@ -102,7 +102,7 @@ fn multi_recipient_mlkem_needs_every_recipients_key_and_lists_both_levels() {
     // — 768): mixed levels across recipients are allowed.
     give_contact_a_key(&mut st, &r2, MlKemAlg::MlKem1024);
     st.sync_in(&app);
-    let (_flags, _alg, _multi_algs) = st.refresh_compose_pq(&app);
+    let (_flags, _alg, _multi_algs) = st.refresh_compose_pq();
     st.sync_out(&app);
     assert!(
         app.global::<Compose>().get_pq_mlkem_available(),
@@ -117,12 +117,12 @@ fn multi_recipient_mlkem_needs_every_recipients_key_and_lists_both_levels() {
 
     app.global::<Compose>().set_compose_text("multi pq gating test".into());
     st.sync_in(&app);
-    st.refresh_compose(&app);
+    st.refresh_compose();
     st.sync_out(&app);
     assert!(app.global::<Ui>().get_spend_enough());
 
     st.sync_in(&app);
-    st.on_compose_send(&app);
+    st.on_compose_send();
     st.sync_out(&app);
     assert_eq!(
         app.global::<Ui>().get_screen(),
@@ -133,7 +133,7 @@ fn multi_recipient_mlkem_needs_every_recipients_key_and_lists_both_levels() {
     assert!(st.store.as_ref().unwrap().notes.is_empty(), "Stage A must not have recorded anything yet");
 
     st.sync_in(&app);
-    st.on_confirm_cancel(&app);
+    st.on_confirm_cancel();
     st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::Compose, "cancel returns to compose");
 }
@@ -149,7 +149,7 @@ fn multi_recipient_mlkem_log_line_lists_algs_in_recipient_order() {
     give_contact_a_key(&mut st, &r1, MlKemAlg::MlKem768);
     give_contact_a_key(&mut st, &r2, MlKemAlg::MlKem1024);
     st.sync_in(&app);
-    st.refresh_compose_pq(&app);
+    st.refresh_compose_pq();
     st.sync_out(&app);
     assert!(app.global::<Compose>().get_pq_mlkem_enabled());
 

@@ -4,7 +4,7 @@
 use crate::*;
 
 impl State {
-pub(crate) fn on_quiz_submit(&mut self, w: &AppWindow, answer: SharedString) {
+pub(crate) fn on_quiz_submit(&mut self, answer: SharedString) {
         let Some(phrase) = self.pending_mnemonic.clone() else { return };
         let words: Vec<&str> = phrase.split(' ').collect();
         let expect: Vec<&str> = self.quiz_indices.iter().map(|i| words[*i]).collect();
@@ -33,10 +33,10 @@ pub(crate) fn on_quiz_submit(&mut self, w: &AppWindow, answer: SharedString) {
                 // notebooks are added from the list later; unwanted ones
                 // archive.
                 self.ensure_first_onboarded_notebook();
-                self.update_notebook_list(w);
+                self.update_notebook_list();
                 self.view.ui.screen = Route::Notebooks;
-                self.refresh_async(w);
-                self.spending_refresh_async(w); // CHANGE 5
+                self.refresh_async();
+                self.spending_refresh_async(); // CHANGE 5
             }
             Err(e) => self.view.ui.status = e.to_string().into(),
         }

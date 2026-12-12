@@ -75,7 +75,7 @@ impl State {
 /// `ensure_pq_imported_loaded`). A watch-only identity (no leaf secret)
 /// gets a blank fingerprint; the card itself is hidden in that case
 /// (`!root.watch-only` in app.slint), so this is just defense in depth.
-pub(crate) fn update_pq_keys_screen(&mut self, _w: &AppWindow) {
+pub(crate) fn update_pq_keys_screen(&mut self) {
     let st = self;
     st.view.quantum_keys.pq_key_level = pq_level_str(st.pq_level).into();
     let fingerprint = st
@@ -110,7 +110,7 @@ pub(crate) fn update_pq_keys_screen(&mut self, _w: &AppWindow) {
 /// in-memory state. Called directly when no key exists yet, or from
 /// `on_pq_replace_confirm` once the replace guard is confirmed — never
 /// called while a key exists without that confirm having fired first.
-pub(crate) fn do_pq_generate(&mut self, w: &AppWindow) {
+pub(crate) fn do_pq_generate(&mut self) {
     let s = self;
     // Same level as the notebook's derived key — the screen has ONE
     // Parameter level picker for both keys.
@@ -132,7 +132,7 @@ pub(crate) fn do_pq_generate(&mut self, w: &AppWindow) {
             s.view.quantum_keys.pq_gen_extra = "".into();
             s.view.ui.pq_import_source = "Generated on this device".into();
             s.pq_imported = Some(kp);
-            s.update_pq_keys_screen(w);
+            s.update_pq_keys_screen();
         }
         Err(e) => {
             println!("cb: pq-key-generate err={e}");
@@ -146,7 +146,7 @@ pub(crate) fn do_pq_generate(&mut self, w: &AppWindow) {
 /// `pq-imported` Keychain slot [`do_pq_generate`] writes. Same calling
 /// convention: direct when no key exists yet, or from
 /// `on_pq_replace_confirm` after the replace guard fires.
-pub(crate) fn do_pq_import(&mut self, w: &AppWindow) {
+pub(crate) fn do_pq_import(&mut self) {
     let s = self;
     let text = s.view.quantum_keys.pq_import_text.as_str().to_string();
     s.view.quantum_keys.pq_import_error = "".into();
@@ -173,7 +173,7 @@ pub(crate) fn do_pq_import(&mut self, w: &AppWindow) {
             s.view.quantum_keys.pq_import_text = "".into();
             s.view.ui.pq_import_source = pq_import_source_label(&imported.source).into();
             s.pq_imported = Some(kp);
-            s.update_pq_keys_screen(w);
+            s.update_pq_keys_screen();
         }
         Err(e) => {
             println!("cb: pq-key-import err={e}");
@@ -186,7 +186,7 @@ pub(crate) fn do_pq_import(&mut self, w: &AppWindow) {
 /// the session-cached material (no re-auth) — shared by `private-select`
 /// (switching format pills) and `private-pick-notebook` (switching
 /// notebooks), so whichever changes last always shows the right value.
-pub(crate) fn derive_leaf_value(&self, _w: &AppWindow, which: &str) -> Option<String> {
+pub(crate) fn derive_leaf_value(&self, which: &str) -> Option<String> {
     let s = self;
     let material = s.material.as_ref().map(|z| String::from(z.as_str()))?;
     let index = s.view.private_keys.reveal_nb_index as u32;
@@ -226,15 +226,15 @@ pub(crate) fn ensure_pq_imported_loaded(&mut self) {
 }
 
 impl State {
-pub(crate) fn on_pq_set_level(&mut self, w: &AppWindow, level: SharedString) {
+pub(crate) fn on_pq_set_level(&mut self, level: SharedString) {
         let Some(level) = pq_level_from_str(level.as_str()) else { return };
         self.pq_level = level;
         self.save_config();
         println!("cb: pq-key level={}", pq_level_str(level));
-        self.update_pq_keys_screen(w);
+        self.update_pq_keys_screen();
     }
 
-pub(crate) fn on_pq_copy_public(&mut self, _w: &AppWindow) {
+pub(crate) fn on_pq_copy_public(&mut self) {
         let Some(kp) = self.ident.as_ref().and_then(|i| {
             app_core::pqkeys::receive_keypair(i, app_core::pqkeys::pq_alg(self.pq_level))
         }) else {
@@ -246,7 +246,7 @@ pub(crate) fn on_pq_copy_public(&mut self, _w: &AppWindow) {
         show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });
     }
 
-pub(crate) fn on_pq_save_public(&mut self, _w: &AppWindow) {
+pub(crate) fn on_pq_save_public(&mut self) {
         let Some(kp) = self.ident.as_ref().and_then(|i| {
             app_core::pqkeys::receive_keypair(i, app_core::pqkeys::pq_alg(self.pq_level))
         }) else {
@@ -264,14 +264,14 @@ pub(crate) fn on_pq_save_public(&mut self, _w: &AppWindow) {
         }
     }
 
-pub(crate) fn on_pq_import_paste(&mut self, _w: &AppWindow) {
+pub(crate) fn on_pq_import_paste(&mut self) {
         match platform::clipboard_text() {
             Some(text) => self.view.quantum_keys.pq_import_text = text.into(),
             None => self.view.quantum_keys.pq_import_error = "clipboard empty".into(),
         }
     }
 
-pub(crate) fn on_pq_import_file(&mut self, _w: &AppWindow) {
+pub(crate) fn on_pq_import_file(&mut self) {
         if let Some(path) = platform::pick_file(&[("Key", &["asc", "txt", "pgp", "gpg"])]) {
             match std::fs::read_to_string(&path) {
                 Ok(text) => self.view.quantum_keys.pq_import_text = text.trim().into(),
@@ -280,34 +280,34 @@ pub(crate) fn on_pq_import_file(&mut self, _w: &AppWindow) {
         }
     }
 
-pub(crate) fn on_pq_generate(&mut self, w: &AppWindow) {
+pub(crate) fn on_pq_generate(&mut self) {
         if self.pq_imported.is_some() {
             self.pq_pending_replace = Some(PqReplaceKind::Generate);
             self.view.ui.pq_show_replace_confirm = true;
             return;
         }
-        self.do_pq_generate(w);
+        self.do_pq_generate();
     }
 
-pub(crate) fn on_pq_import_submit(&mut self, w: &AppWindow) {
+pub(crate) fn on_pq_import_submit(&mut self) {
         if self.pq_imported.is_some() {
             self.pq_pending_replace = Some(PqReplaceKind::Import);
             self.view.ui.pq_show_replace_confirm = true;
             return;
         }
-        self.do_pq_import(w);
+        self.do_pq_import();
     }
 
-pub(crate) fn on_pq_import_remove(&mut self, w: &AppWindow) {
+pub(crate) fn on_pq_import_remove(&mut self) {
         let _ = keychain::delete_secret(PQ_IMPORTED_ACCOUNT);
         self.pq_imported = None;
         self.view.ui.pq_import_source = "".into();
         self.view.quantum_keys.pq_import_error = "".into();
         println!("cb: pq-key-remove");
-        self.update_pq_keys_screen(w);
+        self.update_pq_keys_screen();
     }
 
-pub(crate) fn on_pq_imported_copy_public(&mut self, _w: &AppWindow) {
+pub(crate) fn on_pq_imported_copy_public(&mut self) {
         let Some(kp) = self.pq_imported.as_ref() else { return };
         let armor = app_core::notes_core::pq::export_public(kp.alg(), kp.ek());
         let ok = platform::set_clipboard_text(&armor);

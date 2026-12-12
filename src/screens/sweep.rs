@@ -6,7 +6,7 @@ use crate::*;
 impl State {
 /// The sweep screen's fee rate: tier pill (economy/hour/fastest) or the
 /// custom sat/vB field — the compose mapping, mirrored.
-pub(crate) fn resolve_sweep_rate(&self, _w: &AppWindow) -> f64 {
+pub(crate) fn resolve_sweep_rate(&self) -> f64 {
     let st = self;
     let f = st.fees.clone().unwrap_or_default();
     match st.view.sweep.sweep_tier {
@@ -20,10 +20,10 @@ pub(crate) fn resolve_sweep_rate(&self, _w: &AppWindow) -> f64 {
 /// Refresh the sweep screen (16): read-only inputs list (a sweep spends
 /// every spendable coin), inputs title, and the live cost line for the
 /// current fee tier / funding mode.
-pub(crate) fn update_sweep_screen(&mut self, w: &AppWindow) {
+pub(crate) fn update_sweep_screen(&mut self) {
     let st = self;
     // Same freshness rule as `refresh_compose`'s locktime-panel repaint.
-    st.refresh_sweep_locktime_panel(w);
+    st.refresh_sweep_locktime_panel();
     let net = st.network;
     let Some(store) = st.store.as_ref() else { return };
     let exb = st.explorer_base();
@@ -101,7 +101,7 @@ pub(crate) fn update_sweep_screen(&mut self, w: &AppWindow) {
         st.view.sweep.sweep_cost_line = "nothing to sweep — no spendable coins".into();
         return;
     }
-    let rate = st.resolve_sweep_rate(w);
+    let rate = st.resolve_sweep_rate();
     if rate <= 0.0 {
         st.view.sweep.sweep_cost_line = "enter a fee rate".into();
         return;
@@ -171,12 +171,12 @@ pub(crate) fn update_sweep_screen(&mut self, w: &AppWindow) {
 /// label (notebook name → contact name → bare address), the on-chain
 /// linkage caveat when the destination is one of OUR notebooks (and no
 /// contacts pollution for those), fee tier defaults, screen 16.
-pub(crate) fn set_sweep_dest(&mut self, w: &AppWindow, a: String) {
+pub(crate) fn set_sweep_dest(&mut self, a: String) {
     let st = self;
     // Lands on the sweep/consolidate screen (16), which shows fee tiers —
     // lazily (re)fetch before `update_sweep_screen` below reads `st.fees`
     // (network-efficiency, 2026-07-23).
-    st.refresh_fees_price(w);
+    st.refresh_fees_price();
     let own_index = st.nb_addrs.iter().find(|(_, ad, _)| *ad == a).map(|(idx, ..)| *idx);
     match own_index {
         Some(acct) => {
@@ -193,7 +193,7 @@ pub(crate) fn set_sweep_dest(&mut self, w: &AppWindow, a: String) {
             println!("cb: sweep-pick to={a}");
             st.touch_contact(&a);
             st.save_contacts();
-            st.refresh_contacts(w);
+            st.refresh_contacts();
             let name = st
                 .contacts
                 .iter()
@@ -219,15 +219,15 @@ pub(crate) fn set_sweep_dest(&mut self, w: &AppWindow, a: String) {
     // comment).
     st.reset_tx_lock_time_override();
     st.view.sweep.sweep_locktime_expanded = false;
-    st.refresh_sweep_locktime_panel(w);
+    st.refresh_sweep_locktime_panel();
     st.view.ui.status = "".into();
-    st.update_sweep_screen(w);
+    st.update_sweep_screen();
     st.view.ui.screen = Route::Sweep;
 }
 
 /// Same as [`refresh_compose_locktime_panel`], for the sweep/consolidate
 /// (screen 16) panel.
-pub(crate) fn refresh_sweep_locktime_panel(&mut self, _w: &AppWindow) {
+pub(crate) fn refresh_sweep_locktime_panel(&mut self) {
     let st = self;
     let policy = st.tx_lock_time_override.unwrap_or(st.lock_time_policy);
     let tip = st.store.as_ref().map(|s| s.tip_height);
@@ -250,7 +250,7 @@ pub(crate) fn refresh_sweep_locktime_panel(&mut self, _w: &AppWindow) {
 /// sweep doesn't cry wolf on every tap. Stage B
 /// (`on_confirm_broadcast`/`PendingPayload::Sweep`) is the pre-existing
 /// `SWEEP_BROADCAST_RESULTS` thread-spawn, moved verbatim.
-pub(crate) fn build_sweep_confirm(&mut self, w: &AppWindow, dest: String, rate: f64) {
+pub(crate) fn build_sweep_confirm(&mut self, dest: String, rate: f64) {
     let s = self;
     let net = s.network;
     if s.ident.as_ref().map(|i| i.is_watch()).unwrap_or(false) {
@@ -528,7 +528,7 @@ pub(crate) fn build_sweep_confirm(&mut self, w: &AppWindow, dest: String, rate: 
                 return_screen: Screen::Sweep, // overwritten by show_confirm
                 payload: PendingPayload::Sweep { snap },
             };
-            s.show_confirm(w, pending, ctx);
+            s.show_confirm(pending, ctx);
         }
         Err(e) => s.view.ui.status = format!("sweep: {e}").into(),
     }
@@ -536,7 +536,7 @@ pub(crate) fn build_sweep_confirm(&mut self, w: &AppWindow, dest: String, rate: 
 }
 
 impl State {
-pub(crate) fn on_set_sweep_tier(&mut self, w: &AppWindow, tier: i32) {
+pub(crate) fn on_set_sweep_tier(&mut self, tier: i32) {
         self.view.sweep.sweep_tier = tier;
         let f = self.fees.clone().unwrap_or_default();
         let rate = match tier {
@@ -549,27 +549,27 @@ pub(crate) fn on_set_sweep_tier(&mut self, w: &AppWindow, tier: i32) {
             self.view.sweep.sweep_rate_text = format!("{rate}").into();
         }
         println!("cb: sweep-tier {tier} rate={rate}");
-        self.update_sweep_screen(w);
+        self.update_sweep_screen();
     }
 
-pub(crate) fn on_sweep_rate_changed(&mut self, w: &AppWindow) {
-        self.update_sweep_screen(w);
+pub(crate) fn on_sweep_rate_changed(&mut self) {
+        self.update_sweep_screen();
     }
 
-pub(crate) fn on_toggle_sweep_fund_external(&mut self, w: &AppWindow, on: bool) {
+pub(crate) fn on_toggle_sweep_fund_external(&mut self, on: bool) {
         println!("cb: sweep-fund-external {on}");
         self.view.ui.status = "".into();
         if on && self.funding.is_none() {
             // No funding wallet active yet — pick one; Back returns here.
             self.view.ui.funding_return = Route::Sweep;
-            self.refresh_funding_list(w);
+            self.refresh_funding_list();
             self.view.ui.screen = Route::FundingWallets;
             return;
         }
-        self.update_sweep_screen(w);
+        self.update_sweep_screen();
     }
 
-pub(crate) fn on_sweep_send(&mut self, w: &AppWindow) {
+pub(crate) fn on_sweep_send(&mut self) {
         // Scan-freshness gate (belt to the UI button's braces — an e2e tap
         // or a race can land on a just-disabled button): never build a
         // sweep/consolidate off a coin cache a scan is about to replace.
@@ -584,7 +584,7 @@ pub(crate) fn on_sweep_send(&mut self, w: &AppWindow) {
             self.view.ui.status = format!("not a valid {} address", net.as_str()).into();
             return;
         };
-        let rate = self.resolve_sweep_rate(w);
+        let rate = self.resolve_sweep_rate();
         if rate <= 0.0 {
             self.view.ui.status = "enter a fee rate".into();
             return;
@@ -692,7 +692,7 @@ pub(crate) fn on_sweep_send(&mut self, w: &AppWindow) {
                         fund_coins.len(),
                         if change_spent.is_empty() { String::new() } else { format!(" change={}", change_spent.len()) }
                     );
-                    self.show_psbt_sign_screen(w, built, cost);
+                    self.show_psbt_sign_screen(built, cost);
                 }
                 Err(e) => self.view.ui.status = format!("{e}").into(),
             }
@@ -701,7 +701,7 @@ pub(crate) fn on_sweep_send(&mut self, w: &AppWindow) {
         let consolidate = self.view.ui.sweep_kind.as_str() == "consolidate";
         if self.ident.as_ref().map(|i| i.is_watch()).unwrap_or(false) {
             let kind = if consolidate { "consolidate" } else { "sweep" };
-            self.watch_spend_build(w, kind, dest, recipient.spk.clone(), rate);
+            self.watch_spend_build(kind, dest, recipient.spk.clone(), rate);
             return;
         }
         // Keyed, self-paid: build + sign now (stage A) and hand off to the
@@ -713,13 +713,13 @@ pub(crate) fn on_sweep_send(&mut self, w: &AppWindow) {
             return;
         }
         if consolidate {
-            self.build_consolidate_confirm(w, rate);
+            self.build_consolidate_confirm(rate);
         } else {
-            self.build_sweep_confirm(w, dest, rate);
+            self.build_sweep_confirm(dest, rate);
         }
     }
 
-pub(crate) fn on_set_sweep_locktime(&mut self, w: &AppWindow, mode: SharedString, height: SharedString) {
+pub(crate) fn on_set_sweep_locktime(&mut self, mode: SharedString, height: SharedString) {
         let Some(policy) = parse_locktime_mode(mode.as_str(), height.as_str()) else {
             println!("cb: sweep-locktime err=range");
             self.view.ui.status = "locktime must be a block height below 500000000".into();
@@ -728,7 +728,7 @@ pub(crate) fn on_set_sweep_locktime(&mut self, w: &AppWindow, mode: SharedString
         self.tx_lock_time_override = Some(policy);
         let effective = self.effective_lock_time();
         println!("cb: sweep-locktime {} effective={effective} ok", policy.as_str());
-        self.refresh_sweep_locktime_panel(w);
+        self.refresh_sweep_locktime_panel();
         self.view.ui.status = "".into();
     }
 }

@@ -9,7 +9,7 @@ impl State {
 /// `app_core::mixed::resolve_change_default` (Sal's rule: spending wallet
 /// enabled + participating wins, else a single participating external
 /// wallet, else the notebook).
-pub(crate) fn update_change_label(&mut self, _w: &AppWindow) {
+pub(crate) fn update_change_label(&mut self) {
     let st = self;
     let sources: std::collections::HashSet<&str> =
         st.mixed_selected.iter().map(|(s, _, _)| s.as_str()).collect();
@@ -103,7 +103,7 @@ pub(crate) fn update_change_label(&mut self, _w: &AppWindow) {
 }
 
 impl State {
-pub(crate) fn on_change_pick(&mut self, w: &AppWindow, choice: SharedString) {
+pub(crate) fn on_change_pick(&mut self, choice: SharedString) {
         println!("cb: change-pick {choice}");
         self.change_choice = choice.to_string();
         self.view.ui.change_choice = choice.clone().into();
@@ -116,10 +116,10 @@ pub(crate) fn on_change_pick(&mut self, w: &AppWindow, choice: SharedString) {
         // fresh for the CURRENT selection, so it must run before this
         // comparison; "custom" never matches (an explicit address is
         // always a deviation from any resolved default).
-        self.update_change_label(w);
+        self.update_change_label();
         let is_default = choice.as_str() == self.view.change.change_default_choice.as_str();
-        self.set_compose_override(w, "change", choice.as_str(), is_default);
-        self.refresh_compose(w);
+        self.set_compose_override("change", choice.as_str(), is_default);
+        self.refresh_compose();
         if choice.as_str() != "custom" {
             self.view.ui.screen = Route::Compose;
         }

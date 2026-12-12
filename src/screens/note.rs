@@ -27,7 +27,7 @@ use crate::*;
 ///   which is why this case is checked FIRST (among directed notes) and
 ///   short-circuits past the password branch even when `FLAG_PW` is also
 ///   set.
-pub(crate) fn refresh_note_unlock_ui(_w: &AppWindow, v: &mut graffito_shell::Views, n: &app_core::store::NoteRecord) {
+pub(crate) fn refresh_note_unlock_ui(v: &mut graffito_shell::Views, n: &app_core::store::NoteRecord) {
     use app_core::notes_core::envelope::{FLAG_MLKEM, FLAG_PW};
 
     // Multi-recipient pq notes (plans/PLAN-graffito-multi-pq.md) populate
@@ -143,7 +143,7 @@ pub(crate) fn sender_label(&self, key: &str) -> String {
 }
 
 impl State {
-pub(crate) fn on_unlock_note(&mut self, w: &AppWindow) {
+pub(crate) fn on_unlock_note(&mut self) {
         // User-initiated tap — the LAUNCH-PATH rule's other sanctioned door
         // (besides opening the Quantum keys screen, and — since
         // plans/PLAN-graffito-self-pw.md — the Security panel's own header tap)
@@ -223,12 +223,12 @@ pub(crate) fn on_unlock_note(&mut self, w: &AppWindow) {
             Ok(_text) => {
                 println!("cb: unlock-note ok");
                 self.save_store();
-                self.update_home(w);
+                self.update_home();
                 // U4: was `w.global::<Home>().invoke_open_note(...)` — that
                 // re-enters the SAME `&mut self` borrow now that on_open_note
                 // is a method rather than a fresh `st.borrow_mut()`, so call
                 // it directly instead of round-tripping through Slint.
-                self.on_open_note(w, note_id.into());
+                self.on_open_note(note_id.into());
             }
             Err(e) => {
                 println!("cb: unlock-note err={e}");
@@ -237,7 +237,7 @@ pub(crate) fn on_unlock_note(&mut self, w: &AppWindow) {
         }
     }
 
-pub(crate) fn on_open_note_web(&mut self, _w: &AppWindow) {
+pub(crate) fn on_open_note_web(&mut self) {
         let url = self.view.note.note_web_url.to_string();
         if url.is_empty() {
             return;
@@ -246,26 +246,26 @@ pub(crate) fn on_open_note_web(&mut self, _w: &AppWindow) {
         let _ = platform::open_url(&url);
     }
 
-pub(crate) fn on_reply_to_note(&mut self, w: &AppWindow) {
+pub(crate) fn on_reply_to_note(&mut self) {
         let addr = self.view.note.note_reply_address.to_string();
         if addr.is_empty() {
             return;
         }
         println!("cb: reply to={addr}");
         self.view.ui.compose_return = Route::Note;
-        self.pick_contact_core(w, &addr);
+        self.pick_contact_core(&addr);
     }
 
-pub(crate) fn on_reply_all_to_note(&mut self, w: &AppWindow) {
+pub(crate) fn on_reply_all_to_note(&mut self) {
         let addrs: Vec<String> = self.view.note.note_reply_set.iter().map(|c| c.address.to_string()).collect();
         let Some((first, rest)) = addrs.split_first() else { return };
         println!("cb: reply-all to={} n={}", addrs.join(","), addrs.len());
         self.view.ui.compose_return = Route::Note;
         // pick_contact_core resets the compose session (clearing any prior
         // to_addresses_extra) before we seed the rest as extra chips.
-        self.pick_contact_core(w, first);
+        self.pick_contact_core(first);
         self.to_addresses_extra = rest.to_vec();
-        self.refresh_to_chips(w);
-        self.refresh_compose(w);
+        self.refresh_to_chips();
+        self.refresh_compose();
     }
 }

@@ -4,7 +4,7 @@
 use crate::*;
 
 impl State {
-pub(crate) fn on_pick_entropy_source(&mut self, w: &AppWindow, kind: SharedString) {
+pub(crate) fn on_pick_entropy_source(&mut self, kind: SharedString) {
         let words = self.new_word_count;
         println!("cb: entropy-source {kind} words={words}");
         match kind.as_str() {
@@ -16,13 +16,13 @@ pub(crate) fn on_pick_entropy_source(&mut self, w: &AppWindow, kind: SharedStrin
                 // `door_create` (a genuinely new seed) or via "Start over",
                 // which now confirms.
                 self.view.backup_words.seed_from_dice = true;
-                self.update_dice_ui(w);
+                self.update_dice_ui();
                 self.view.ui.screen = Route::Dice;
             }
             _ => match generate_mnemonic(words) {
                 Ok(m) => {
                     self.view.backup_words.seed_from_dice = false;
-                    self.stage_new_mnemonic(w, m.to_string());
+                    self.stage_new_mnemonic(m.to_string());
                 }
                 Err(e) => self.view.ui.status = format!("{e}").into(),
             },

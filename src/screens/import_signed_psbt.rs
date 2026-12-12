@@ -7,7 +7,7 @@ impl State {
 /// Import a signed PSBT (from file bytes, a base64/hex string, or a UR string),
 /// validate it against the tx we built, render the Sparrow-style confirmation,
 /// and advance to the review screen.
-pub(crate) fn load_signed_psbt(&mut self, w: &AppWindow, data: &[u8]) {
+pub(crate) fn load_signed_psbt(&mut self, data: &[u8]) {
     let st = self;
     let psbt: Result<bitcoin::Psbt, String> = if data.starts_with(b"psbt\xff") {
         bitcoin::Psbt::deserialize(data).map_err(|e| e.to_string())
@@ -29,17 +29,17 @@ pub(crate) fn load_signed_psbt(&mut self, w: &AppWindow, data: &[u8]) {
         }
     };
     match psbt {
-        Ok(p) => st.set_confirm_from_psbt(w, p),
+        Ok(p) => st.set_confirm_from_psbt(p),
         Err(e) => st.view.ui.status = format!("import: {e}").into(),
     }
 }
 }
 
 impl State {
-pub(crate) fn on_psbt_import_file(&mut self, w: &AppWindow) {
+pub(crate) fn on_psbt_import_file(&mut self) {
         if let Some(path) = platform::pick_file(&[("PSBT", &["psbt", "txt"])]) {
             match std::fs::read(&path) {
-                Ok(bytes) => self.load_signed_psbt(w, &bytes),
+                Ok(bytes) => self.load_signed_psbt(&bytes),
                 Err(e) => self.view.ui.status = format!("read failed: {e}").into(),
             }
         }
