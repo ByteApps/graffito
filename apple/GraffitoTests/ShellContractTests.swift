@@ -36,7 +36,7 @@ final class ShellContractTests: XCTestCase {
     /// A secret field has its own type; a plain field stays a String.
     func testSecretIsADistinctType() throws {
         let app = try GraffitoApp.newFixture(name: "backup-words")
-        let words: Secret = app.backupWords().backupWords
+        let words: Secret = app.ui().backupWords
         XCTAssertFalse(words.value.isEmpty)
         let plain: String = app.home().notebookTitle
         XCTAssertFalse(plain.isEmpty)

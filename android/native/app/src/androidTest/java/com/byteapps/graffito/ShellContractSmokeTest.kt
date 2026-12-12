@@ -60,7 +60,7 @@ class ShellContractSmokeTest {
     @Test
     fun secretIsADistinctType() {
         val app = GraffitoApp.newFixture("backup-words")
-        val words: Secret = app.backupWords().backupWords
+        val words: Secret = app.ui().backupWords
         assertTrue(words.value.isNotEmpty())
         val plain: String = app.home().notebookTitle
         assertTrue(plain.isNotEmpty())
