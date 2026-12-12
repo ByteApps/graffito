@@ -140,8 +140,15 @@ pub(crate) fn apply_unlock_result(&mut self, w: &AppWindow, r: Result<Option<Str
     }
 }
 
-pub(crate) fn on_copy_text(&mut self, _w: &AppWindow, kind: SharedString, text: SharedString) {
-        let ok = platform::set_clipboard_text(text.as_str());
+pub(crate) fn on_copy_text(&mut self, _w: &AppWindow, kind: SharedString, text: &str) {
+        // The recovery phrase goes through the concealed / local-only /
+        // expiring clipboard path, like private keys; other kinds are not
+        // secret.
+        let ok = if kind.as_str() == "backup-words" {
+            platform::set_clipboard_secret(text)
+        } else {
+            platform::set_clipboard_text(text)
+        };
         println!("cb: copy kind={kind} len={} ok={ok}", text.len());
         let msg = if ok {
             match kind.as_str() {

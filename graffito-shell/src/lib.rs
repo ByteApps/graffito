@@ -5,11 +5,13 @@
 //! the `…Action` enums. See `docs/plans/native-ui-migration.md`.
 
 pub mod action;
+pub mod back;
 pub mod items;
 pub mod route;
 pub mod secret;
 pub mod view;
 
+pub use back::{back_step, BackOp, BackStep, UiPatch};
 pub use action::{ModalsAction, TermsAction, UiAction};
 pub use items::*;
 pub use route::{NavStack, Route};

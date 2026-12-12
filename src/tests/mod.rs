@@ -155,3 +155,6 @@ mod ui_flow_matrix_s6_dice;
 /// reset, and the quantum status-pill states for keyed/unkeyed/partially-
 /// keyed recipients.
 mod ui_flow_compose_defaults;
+
+/// `Ui.nav-back` executes `graffito_shell::back_step` (native-ui M1b).
+mod ui_flow_nav_back;
