@@ -1,0 +1,137 @@
+package com.byteapps.graffito
+
+import android.system.Os
+import android.system.OsConstants
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import java.io.FileDescriptor
+import java.io.FileInputStream
+import java.math.BigInteger
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * Real-mode test plumbing (test hooks only). A real app writes its key to the
+ * app's REAL AndroidKeyStore and `filesDir/kc-identity_key.bin` (the Slint
+ * app's paths; the bridge has no in-memory keychain on Android), so these
+ * tests run only in the dev test app, refuse to start over an existing key,
+ * keep the notes store in a private directory of their own, and delete the
+ * blob and the keystore alias afterwards.
+ */
+object RealEnv {
+    private val ctx get() = InstrumentationRegistry.getInstrumentation().targetContext
+    private const val ALIAS = "graffito.identity-key"
+
+    val blob: File get() = File(ctx.filesDir, "kc-identity_key.bin")
+
+    /** A fresh private data directory for one test run (not `filesDir` itself, so no real notes are touched). */
+    fun newDataDir(): File = File(ctx.filesDir, "w1-test-${System.nanoTime()}").also { it.mkdirs() }
+
+    /**
+     * Written by a run once it has checked that no key exists, and removed when the run
+     * ends. A key is wiped only while this marker exists, i.e. only a key this run created;
+     * a key with no marker (a developer's own) is never touched.
+     */
+    private val marker: File get() = File(ctx.filesDir, "w1-test-run.marker")
+
+    /**
+     * Refuse to run over a key this run did not create, then claim the run. A marker left by
+     * a killed run is cleaned together with the blob only when the blob was written after that
+     * marker and within [STALE_WINDOW_MS] of it; anything else is refused, never deleted.
+     */
+    fun requireNoKey() {
+        if (blob.exists()) {
+            val stale = marker.exists() && blob.lastModified() >= marker.lastModified() &&
+                blob.lastModified() - marker.lastModified() <= STALE_WINDOW_MS
+            check(stale) { "refusing to run a real-mode test: ${blob.name} already exists (not created by a test run)" }
+            wipeKey()
+        }
+        marker.writeText("run")
+    }
+
+    /** True while a run owns the key slot (tests). */
+    fun runOwnsKey(): Boolean = marker.exists()
+
+    /** The run ends: nothing it created is left and the claim is released. */
+    fun endRun() {
+        wipeKey()
+        marker.delete()
+    }
+
+    /** Remove the identity this run created: the blob and the keystore entry. No marker, no wipe. */
+    fun wipeKey() {
+        if (!marker.exists()) return
+        blob.delete()
+        try {
+            val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            if (ks.containsAlias(ALIAS)) ks.deleteEntry(ALIAS)
+        } catch (e: Exception) {
+            android.util.Log.w("GraffitoTest", "keystore wipe: ${e.javaClass.simpleName}")
+        }
+    }
+
+    private const val STALE_WINDOW_MS = 2 * 60 * 60 * 1000L
+
+    fun deleteTree(d: File) { d.deleteRecursively() }
+
+    fun acceptTerms(dir: File) {
+        File(dir, "config.json").writeText("""{"terms_accepted":true}""")
+    }
+
+    // ---- the shell's `cb:` lines: native stdout/stderr through a pipe -------------
+
+    private val lines = CopyOnWriteArrayList<String>()
+    private var saved1: FileDescriptor? = null
+    private var saved2: FileDescriptor? = null
+    private var reader: Thread? = null
+
+    /** Redirect fd 1 and 2 (where the Rust core prints `cb:` lines) into a pipe a thread drains. Idempotent. */
+    @Synchronized fun startCapture() {
+        if (reader != null) return
+        val (r, w) = Os.pipe().let { it[0] to it[1] }
+        saved1 = Os.dup(FileDescriptor.out)
+        saved2 = Os.dup(FileDescriptor.err)
+        Os.dup2(w, OsConstants.STDOUT_FILENO)
+        Os.dup2(w, OsConstants.STDERR_FILENO)
+        reader = Thread({
+            FileInputStream(r).bufferedReader().useLines { seq ->
+                for (l in seq) if (l.startsWith("cb: ")) lines += l.removePrefix("cb: ")
+            }
+        }, "cb-capture").apply { isDaemon = true; start() }
+    }
+
+    fun cbLines(): List<String> = lines.toList()
+
+    // ---- public test material (invented keys; nothing here is a real wallet) ------
+
+    const val ABANDON = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+    private val key32 = ByteArray(32) { 0x11 }
+
+    fun material(format: String): String = when (format) {
+        "mnemonic" -> ABANDON
+        "hex" -> key32.joinToString("") { "%02x".format(it) }
+        // Regtest WIF: 0xEF, the 32 key bytes, 0x01 (compressed).
+        "wif" -> base58check(byteArrayOf(0xEF.toByte()) + key32 + byteArrayOf(1))
+        // A master tprv: version 0x04358394, depth 0, no parent, index 0, chain code 0x22.., 0x00 + key.
+        "xprv" -> base58check(
+            byteArrayOf(0x04, 0x35, 0x83.toByte(), 0x94.toByte(), 0, 0, 0, 0, 0, 0, 0, 0, 0) +
+                ByteArray(32) { 0x22 } + byteArrayOf(0) + key32,
+        )
+        else -> error("unknown material format $format")
+    }
+
+    private const val B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+    private fun base58check(payload: ByteArray): String {
+        val sha = MessageDigest.getInstance("SHA-256")
+        val sum = sha.digest(sha.digest(payload)).copyOf(4)
+        val data = payload + sum
+        var n = BigInteger(1, data)
+        val sb = StringBuilder()
+        val base = BigInteger.valueOf(58)
+        while (n.signum() > 0) { val (q, r) = n.divideAndRemainder(base); sb.append(B58[r.toInt()]); n = q }
+        for (b in data) { if (b.toInt() == 0) sb.append('1') else break }
+        return sb.reverse().toString()
+    }
+}

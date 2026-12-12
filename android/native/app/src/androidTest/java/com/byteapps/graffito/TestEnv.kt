@@ -14,6 +14,10 @@ object TestEnv {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             .apply { if (fixture != null) putExtra(EXTRA_FIXTURE, fixture) }
 
+    /** A real (non-fixture) app in a private data dir on regtest; `authenticate` answers [auth] without a prompt. */
+    fun realIntent(dataDir: String, auth: Boolean = true): Intent =
+        intent(null).putExtra(EXTRA_DATA_DIR, dataDir).putExtra(EXTRA_NETWORK, "regtest").putExtra(EXTRA_AUTH, auth)
+
     /** Where AGP pulls files from after the run (additionalTestOutput). */
     private fun outDir(): File? =
         InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.let { File(it).apply { mkdirs() } }

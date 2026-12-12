@@ -34,6 +34,17 @@ go to the terminal; a failed step prints the tail of its log.
 
 `--keep` leaves the node and emulator running and prints how to stop them.
 
+### Design review
+
+After a run that produced screenshots, run the `design-reviewer` subagent
+(`.claude/agents/design-reviewer.md`) on the run directory: it reads
+`sheets/` and `shots/<platform>/` and returns a review classed blocker, fix
+or note, covering platform fidelity, ergonomics, ease of use and
+intuitiveness (rubric: `docs/plans/native-ui-migration.md`, "Verification
+loop", step 10). Save it as `review.md` in the run directory. Fix blockers
+and fixes and run the loop again; UI work is done at zero blockers and zero
+open fixes. The script does not call the subagent itself.
+
 ### Fast contract mode
 
 `scripts/native-verify.sh --contracts [--run-id ID] [--out DIR]` runs the
@@ -185,7 +196,8 @@ The conformance suite took about 100 s here, not the 5 minutes estimated.
 
 - The apps are the bridge spike: no real flows (F1-F14), no 28-screen tour on
   the native platforms, no light/dark or large-text passes.
-- No regression comparison against approved screenshots, no review rubric.
+- No regression comparison against approved screenshots. The design review
+  is a manual step after the run (see "Design review"), not part of the script.
 - No second Android pass on the 16 KB page-size AVD.
 - The node is exercised only by the Rust conformance suite; the native apps do
   not talk to it yet (the Android `adb reverse` is set up but unused).

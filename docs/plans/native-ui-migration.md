@@ -256,7 +256,39 @@ judge the result from screenshots (see the review step of the loop). No
 mock-ups come first: the first build of each wave is the mock-up, and it is
 revised until the review passes.
 
+**Approved mockup (2026-12-12).** The owner approved a clickable mockup
+with iPhone, iPad, Mac and Android boards as the design to build to. Where it
+differs from the text below, the mockup wins. Its main decisions:
+
+- iPhone and Android: a disclaimer, then a Welcome screen with "Create my
+  key", "I already have a key", a "More options" disclosure (12 or 18
+  words, roll dice) and a "Use it" row when a saved key is found; three tabs
+  (Notes, Wallet, Settings).
+- Mac and iPad: a sidebar (Notebooks; Wallet with Coins, Transactions and
+  External wallets), a notes list and a reading pane. Settings is a tabbed
+  settings window; Write and Review are sheets.
+- Note detail has no row of pill buttons. The bar carries Reply and a "more"
+  menu (Copy text, Share, and Rebroadcast only while pending). Speed up is a
+  small text button at the end of the pending status line and goes away once
+  the note confirms. A mail-style header (round initial, sender in bold, time
+  on the right, "To: My notebook" with a lock and "Private") sits above the
+  body, with hairline dividers above and below it. Android has the same
+  structure in Material 3 with an overflow menu.
+- Write shows To, the note, one cost line that expands (network fee, dust
+  added to the fee, amount kept), and a single Options row; Review states
+  the action in one sentence with transaction details collapsed.
+
 Shared across the three:
+
+- **Native controls first.** Many of the Slint app's widgets (its text
+  fields, edit bubble, dropdowns, toggles, sheets, toasts) are custom only
+  because Slint had no native ones. They are not recreated. Each screen uses
+  the control the platform already provides (SwiftUI `TextField`, `Picker`,
+  `Toggle`, sheets, alerts, the system file pickers; the Material 3
+  equivalents on Android). A custom view is written only where no native
+  control exists, such as the QR code drawn from its module matrix, the dice
+  grid and the recovery-word grid. Review rejects a hand-built control that
+  the platform provides.
 
 - Bitcoin orange `#F7931A` is the tint, used for the primary action and
   little else. Light and dark both supported; today's app is dark only.
@@ -627,16 +659,25 @@ build and test logs in files and only verdict lines on the terminal.
    set from the same fixture.
 9. **Contact sheet.** ImageMagick builds one image per screen, Slint, iOS,
    macOS, Android side by side, and an `index.html` over all 28.
-10. **Review.** I open every sheet and write `review.md` in the run
-    directory, one entry per screen and platform, against this rubric:
-    content parity with the Slint screen (every value and control present or
-    listed as moved); hierarchy and one clear primary action; nothing
-    clipped, truncated or overlapping, including at the largest text size;
-    contrast in light and dark; target sizes; safe areas and edge to edge;
-    platform idiom (glass only on the control layer; expressive components
-    used as intended); empty, loading and error states. A finding is a
-    blocker, a fix or a note. Blockers and fixes go back into the code and
-    the loop runs again. A wave is done at zero blockers and zero open fixes.
+10. **Review.** I run the `design-reviewer` subagent
+    (`.claude/agents/design-reviewer.md`) on the run directory and save its
+    review as `review.md` there, one entry per screen and platform, against
+    this rubric: content parity with the Slint screen (every value and
+    control present or listed as moved); hierarchy and one clear primary
+    action; nothing clipped, truncated or overlapping, including at the
+    largest text size; contrast in light and dark; target sizes; safe areas
+    and edge to edge; platform idiom (glass only on the control layer;
+    expressive components used as intended); empty, loading and error
+    states; ergonomics (thumb reach, placement next to what a control acts
+    on, keyboard and input, primary action reachable without scrolling);
+    ease of use (tap and decision counts for the six common tasks against
+    the UX review's targets, defaults, confirmation and undo, feedback); and
+    intuitiveness (a first-time user knows what each screen is for and what
+    to do next, discoverability, predictable navigation, plain language). I
+    read the sheets myself as well and add anything it missed. A finding is
+    a blocker, a fix or a note. Blockers and fixes go back into the code and
+    the loop runs again. A wave is done at zero blockers and zero open
+    fixes. No UI change set is reported done before its review passes.
 11. **Regression.** Once a screen passes review its screenshots are the
     approved set for that platform. Later runs compare against them with
     `magick compare` and a small tolerance, and list every changed screen for

@@ -1,49 +1,159 @@
 package com.byteapps.graffito
 
+import android.app.Application
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import uniffi.graffito_ffi.AppConfig
 import uniffi.graffito_ffi.AppListener
 import uniffi.graffito_ffi.GraffitoApp
+import uniffi.graffito_ffi.GraffitoException
 import uniffi.graffito_ffi.ViewSection
 import uniffi.graffito_ffi.testHooksEnabled
+import com.byteapps.graffito.ui.ScreenViews
+import uniffi.graffito_shell.AccountPickerView
 import uniffi.graffito_shell.Action
+import uniffi.graffito_shell.BackupWordsView
+import uniffi.graffito_shell.DiceView
+import uniffi.graffito_shell.EntropySourceView
+import uniffi.graffito_shell.ImportKeyView
 import uniffi.graffito_shell.InfoView
 import uniffi.graffito_shell.Modal
+import uniffi.graffito_shell.OnboardingView
+import uniffi.graffito_shell.QuizView
 import uniffi.graffito_shell.TermsView
 import uniffi.graffito_shell.UiView
+import uniffi.graffito_shell.ViewInput
+
+/**
+ * How the view model starts its app. [fixture] and the test-hook fields are
+ * honoured only when the library was built with test hooks.
+ */
+data class StartOptions(
+    val fixture: String? = null,
+    /** Test hook: app data directory for a real app (default: the app's `filesDir`, the Slint app's directory). */
+    val dataDir: String? = null,
+    /** Test hook: network override for a real app (`regtest`, ...). `null` keeps the saved/default network. */
+    val network: String? = null,
+    /** Test hook: the answer `PlatformHost.authenticate` gives instead of showing a prompt. */
+    val authAnswer: Boolean? = null,
+)
 
 /**
  * Owns the one Rust-owned [GraffitoApp] and publishes its views as value
- * types. Rust calls [changed] on its own worker thread (never with a lock
- * held); only the sections named are re-read. Reads and publishes happen
- * under one monitor so snapshots cannot land out of order.
+ * types. Rust calls [changed] on its own thread (never with a lock held);
+ * only the sections named are re-read, so a text field re-reads its section
+ * on every `changed` (Contract 5's input conflict rule). Reads and publishes
+ * happen under one monitor so snapshots cannot land out of order.
  *
- * [fixture]: start on `GraffitoApp.newFixture(name)` instead of the real
- * state machine. Honoured only when the library was built with test hooks;
- * ignored (a normal app) otherwise.
+ * Fixture mode ([StartOptions.fixture], test hooks only): the app is created
+ * at once on a named fixture. Real mode: `GraffitoApp.newReal` runs off the
+ * main thread (it may have to wait for the previous app's slot to free),
+ * the views are null until [ready] flips, and nothing here touches the
+ * keychain or shows a prompt. [shutdown] is called from [onCleared], i.e. when
+ * the activity is finished, never on a configuration change (the view model
+ * survives rotation).
  */
-class AppViewModel(fixture: String?) : ViewModel(), AppListener {
-    val app: GraffitoApp = createApp(fixture)
+class AppViewModel(application: Application, private val options: StartOptions) : ViewModel(), AppListener {
+    val host = AndroidPlatformHost(application)
+    private val dataDir = options.dataDir?.takeIf { testHooksEnabled() } ?: application.filesDir.absolutePath
 
-    private val _ui = MutableStateFlow(app.ui())
-    private val _modals = MutableStateFlow(app.openModals())
-    private val _info = MutableStateFlow(app.info())
-    private val _terms = MutableStateFlow(app.terms())
+    @Volatile private var _app: GraffitoApp? = null
+    val app: GraffitoApp get() = checkNotNull(_app) { "the app is not started yet" }
+    val isReal: Boolean = !(options.fixture != null && testHooksEnabled())
 
-    /** The shell's UI state; `screen` is the current route. */
-    val ui: StateFlow<UiView> = _ui
-    val openModals: StateFlow<List<Modal>> = _modals
-    val info: StateFlow<InfoView> = _info
-    val terms: StateFlow<TermsView> = _terms
+    private val _ready = MutableStateFlow(false)
+    private val _failure = MutableStateFlow<String?>(null)
+
+    /** True once the app exists and the first views are published. */
+    val ready: StateFlow<Boolean> = _ready
+
+    /** A message when the app could not start or died (`ViewSection.FAILED`, `isAlive == false`). */
+    val failure: StateFlow<String?> = _failure
+
+    // One snapshot of every view; null until the app exists and has been read once
+    // (no fixture app is built for defaults: release code has no fixtures).
+    private val _views = MutableStateFlow<ScreenViews?>(null)
+
+    /** The shell's current views as value types; `ui.screen` is the current route. */
+    val views: StateFlow<ScreenViews?> = _views
+
+    // Start guard: one loop at a time, and nothing created after onCleared() survives.
+    private val lock = Any()
+    private var generation = 0
+    private var cleared = false
+    private var startJob: Job? = null
 
     init {
+        if (testHooksEnabled()) host.authenticateStub = options.authAnswer
+        if (!isReal) {
+            attach(GraffitoApp.newFixture(options.fixture!!))
+        } else {
+            start()
+        }
+    }
+
+    private fun start() {
+        val gen = synchronized(lock) {
+            if (cleared) return
+            startJob?.cancel()
+            ++generation
+        }
+        startJob = viewModelScope.launch(Dispatchers.Default) {
+            // The previous app's slot frees when its shell thread exits; a
+            // restart or a quick relaunch may see AlreadyRunning for a moment.
+            var tries = 0
+            while (true) {
+                try {
+                    val app = GraffitoApp.newReal(AppConfig(dataDir, options.network.takeIf { testHooksEnabled() }), host)
+                    attachIfCurrent(app, gen)
+                    return@launch
+                } catch (e: GraffitoException.AlreadyRunning) {
+                    if (++tries > 100) { _failure.value = "Another Graffito session is still shutting down."; return@launch }
+                    delay(100)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "newReal failed: ${e.javaClass.simpleName}")
+                    _failure.value = "Graffito could not start (${e.javaClass.simpleName})."
+                    return@launch
+                }
+            }
+        }
+    }
+
+    /**
+     * An app finished starting: keep it only if this model is still alive and
+     * this is the latest start; otherwise stop it at once so it never holds
+     * the one-app-per-process slot.
+     */
+    private fun attachIfCurrent(app: GraffitoApp, gen: Int) {
+        // The check and the assignment are one step under the lock that onCleared() takes, so
+        // either this sees the model cleared, or onCleared() sees the app and shuts it down.
+        val keep = synchronized(lock) { (!cleared && gen == generation).also { if (it) _app = app } }
+        if (!keep) {
+            runCatching { app.shutdown() }; runCatching { app.close() }
+            return
+        }
+        attach(app)
+    }
+
+    private fun attach(app: GraffitoApp) {
+        _app = app
         // Subscribe first, then re-pull, so a change between the initial
-        // reads and the subscription is not lost.
+        // reads and the subscription is not lost. A real app also replays its
+        // current state to a late subscriber.
         app.subscribe(this)
-        pull(ViewSection.values().toSet())
+        pull(ALL_VIEWS)
+        _ready.value = true
     }
 
     @Synchronized
@@ -51,44 +161,82 @@ class AppViewModel(fixture: String?) : ViewModel(), AppListener {
 
     @Synchronized
     private fun pull(s: Set<ViewSection>) {
-        if (ViewSection.UI in s) _ui.value = app.ui()
+        val app = _app ?: return
+        if (ViewSection.FAILED in s || (isReal && !app.isAlive())) {
+            _failure.value = "Graffito stopped unexpectedly."
+        }
+        val cur = _views.value
+        fun <T> pick(section: ViewSection, old: T?, read: () -> T): T = if (section in s || old == null) read() else old
         // The shell derives the open modals from flags on the UI view and may
         // report only Ui, so a Ui change refreshes them too.
-        if (ViewSection.UI in s || ViewSection.MODALS in s) _modals.value = app.openModals()
-        if (ViewSection.INFO in s) _info.value = app.info()
-        if (ViewSection.TERMS in s) _terms.value = app.terms()
+        _views.value = ScreenViews(
+            ui = pick(ViewSection.UI, cur?.ui) { app.ui() },
+            modals = if (ViewSection.UI in s || ViewSection.MODALS in s || cur == null) app.openModals() else cur.modals,
+            info = pick(ViewSection.INFO, cur?.info) { app.info() },
+            terms = pick(ViewSection.TERMS, cur?.terms) { app.terms() },
+            onboarding = pick(ViewSection.ONBOARDING, cur?.onboarding) { app.onboarding() },
+            entropySource = pick(ViewSection.ENTROPY_SOURCE, cur?.entropySource) { app.entropySource() },
+            dice = pick(ViewSection.DICE, cur?.dice) { app.dice() },
+            backupWords = pick(ViewSection.BACKUP_WORDS, cur?.backupWords) { app.backupWords() },
+            quiz = pick(ViewSection.QUIZ, cur?.quiz) { app.quiz() },
+            importKey = pick(ViewSection.IMPORT_KEY, cur?.importKey) { app.importKey() },
+            accountPicker = pick(ViewSection.ACCOUNT_PICKER, cur?.accountPicker) { app.accountPicker() },
+        )
     }
 
-    /** Send a user action to the shell. Returns at once. */
-    fun dispatch(action: Action) = app.dispatch(action)
+    /** Send a user action to the shell. Returns at once; dropped before the app is up. */
+    fun dispatch(action: Action) { _app?.dispatch(action) }
+
+    /** Send a UI-written view field (a text being typed, a toggle). Returns at once. */
+    @Synchronized
+    fun input(input: ViewInput) {
+        val app = _app ?: return
+        // The shell does not echo a UI write, so this model's own copy of the
+        // field changes with it: a recreated composition (rotation, a theme
+        // switch) then shows what the shell holds. Done under the same monitor
+        // as pull(), before the call, so a later shell rewrite always wins.
+        _views.value = _views.value?.withInput(input)
+        app.setInput(input)
+    }
 
     /** Fixture mode only (test hooks): replace the state with a named fixture. */
     @Synchronized
     fun loadFixture(name: String) {
         check(testHooksEnabled()) { "fixtures need a test-hooks build" }
         app.loadFixture(name)
-        pull(ViewSection.values().toSet())
+        pull(ALL_VIEWS)
+    }
+
+    /** After a failure: stop the dead app (it keeps the one-app slot until then) and start again. */
+    fun restart() {
+        if (!isReal || startJob?.isActive == true) return
+        shutdown()
+        _failure.value = null
+        _ready.value = false
+        start()
+    }
+
+    private fun shutdown() {
+        host.cancelPending()
+        _app?.let { runCatching { it.shutdown() }; runCatching { it.close() } }
+        _app = null
     }
 
     override fun onCleared() {
-        app.close()
+        synchronized(lock) { cleared = true; generation++ }
+        startJob?.cancel()
+        shutdown()
     }
 
-    class Factory(private val fixture: String?) : ViewModelProvider.Factory {
+    class Factory(private val application: Application, private val options: StartOptions) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T = AppViewModel(fixture) as T
+        override fun <T : ViewModel> create(modelClass: Class<T>): T = AppViewModel(application, options) as T
     }
 
     private companion object {
-        fun createApp(fixture: String?): GraffitoApp {
-            if (fixture != null && testHooksEnabled()) {
-                try {
-                    return GraffitoApp.newFixture(fixture)
-                } catch (e: Exception) {
-                    Log.e("Graffito", "unknown fixture $fixture; starting normally", e)
-                }
-            }
-            return GraffitoApp()
-        }
+        const val TAG = "Graffito"
+
+        /** Every section that is a view (FAILED is a signal, not a view). */
+        val ALL_VIEWS: Set<ViewSection> = ViewSection.values().toSet() - ViewSection.FAILED
     }
 }
