@@ -761,6 +761,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_graffito_ffi_checksum_func_storage_round_trip(
     ): Int
+    external fun uniffi_graffito_ffi_checksum_func_test_hooks_enabled(
+    ): Int
     external fun uniffi_graffito_ffi_checksum_method_applistener_changed(
     ): Int
     external fun uniffi_graffito_ffi_checksum_method_graffitoapp_demo(
@@ -818,6 +820,8 @@ internal object UniffiLib {
     external fun uniffi_graffito_ffi_fn_func_storage_probe(uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_graffito_ffi_fn_func_storage_round_trip(`account`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_graffito_ffi_fn_func_test_hooks_enabled(uniffi_out_err: Pointer, 
     ): Byte
     external fun ffi_graffito_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -941,10 +945,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_graffito_ffi_checksum_func_bridge_version() and 0xFFFF) != 57668) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_graffito_ffi_checksum_func_storage_probe() and 0xFFFF) != 20708) {
+    if ((lib.uniffi_graffito_ffi_checksum_func_storage_probe() and 0xFFFF) != 60459) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_graffito_ffi_checksum_func_storage_round_trip() and 0xFFFF) != 53204) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_func_test_hooks_enabled() and 0xFFFF) != 45210) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_graffito_ffi_checksum_method_applistener_changed() and 0xFFFF) != 21801) {
@@ -2099,8 +2106,8 @@ public object FfiConverterOptionalTypeStorageProbe: FfiConverterRustBuffer<Stora
     
 
         /**
-         * Test-hook only (debug build or the `test-hooks` feature): `None`
-         * elsewhere, including non-Android hosts and store builds.
+         * Test-hook only (the `test-hooks` feature): `None` elsewhere, including
+         * non-Android hosts and default builds.
          */ fun `storageProbe`(): StorageProbe? {
             return FfiConverterOptionalTypeStorageProbe.lift(
     uniffiRustCall() { _status ->
@@ -2124,6 +2131,21 @@ public object FfiConverterOptionalTypeStorageProbe: FfiConverterRustBuffer<Stora
     
         
         FfiConverterString.lower(`account`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Whether this build of the bridge was compiled with the `test-hooks`
+         * feature. Only that feature counts (not debug assertions), so a default
+         * `scripts/build-bridge.sh --android` build reports `false`.
+         */ fun `testHooksEnabled`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_func_test_hooks_enabled(
+    
+        _status)
 }
     )
     }

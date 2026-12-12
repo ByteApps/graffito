@@ -1177,8 +1177,8 @@ public func bridgeVersion() -> String  {
 })
 }
 /**
- * Test-hook only (debug build or the `test-hooks` feature): `None`
- * elsewhere, including non-Android hosts and store builds.
+ * Test-hook only (the `test-hooks` feature): `None` elsewhere, including
+ * non-Android hosts and default builds.
  */
 public func storageProbe() -> StorageProbe?  {
     return try!  FfiConverterOptionTypeStorageProbe.lift(try! rustCall() {
@@ -1201,6 +1201,18 @@ public func storageRoundTrip(account: String) -> Bool  {
     )
 })
 }
+/**
+ * Whether this build of the bridge was compiled with the `test-hooks`
+ * feature. Only that feature counts (not debug assertions), so a default
+ * `scripts/build-bridge.sh --android` build reports `false`.
+ */
+public func testHooksEnabled() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_func_test_hooks_enabled(uniffiCallStatus
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -1220,10 +1232,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_graffito_ffi_checksum_func_bridge_version() != 57668) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_graffito_ffi_checksum_func_storage_probe() != 20708) {
+    if (uniffi_graffito_ffi_checksum_func_storage_probe() != 60459) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_func_storage_round_trip() != 53204) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_func_test_hooks_enabled() != 45210) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_method_applistener_changed() != 21801) {
