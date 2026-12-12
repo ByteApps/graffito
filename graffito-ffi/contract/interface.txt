@@ -27,6 +27,9 @@ record ActivityItem
   bumpable: bool
 record ActivityView
   activity_summary: String
+record AppConfig
+  data_dir: String
+  network: Option<String>
 record BackupWordsView
   advanced_expanded: bool
   entropy_salt: Secret
@@ -134,6 +137,9 @@ record ExportPsbtView
   psbt_qr: QrMatrix
   psbt_frame_label: String
   psbt_cost_line: String
+record FileFilter
+  label: String
+  extensions: Vec<String>
 record FundingWalletRow
   id: String
   label: String
@@ -565,6 +571,8 @@ enum FundingWalletsAction
   FundRenameStart(String, String)
 error GraffitoError
   UnknownFixture(name: String)
+  AlreadyRunning
+  NotFixtureMode
 enum HomeAction
   OpenNote(String)
   OpenNoteWebUrl(String)
@@ -800,6 +808,7 @@ trait DemoListener
 object GraffitoApp
   constructor new() -> GraffitoApp
   constructor new_fixture(name: String) -> GraffitoApp throws GraffitoError
+  constructor new_real(config: AppConfig, host: PlatformHost) -> GraffitoApp throws GraffitoError
   method account_picker() -> AccountPickerView
   method activity() -> ActivityView
   method backup_words() -> BackupWordsView
@@ -840,6 +849,18 @@ object GraffitoApp
   method sweep() -> SweepView
   method terms() -> TermsView
   method ui() -> UiView
+trait PlatformHost
+  method clipboard_text() -> Option<Secret>
+  method set_clipboard_text(text: String) -> bool
+  method set_clipboard_secret(text: Secret) -> bool
+  method pick_file(filters: Vec<FileFilter>) -> Option<String>
+  method save_file(name: String) -> Option<String>
+  method open_url(url: String) -> bool
+  method app_version() -> Option<String>
+  method build_number() -> Option<String>
+  method word_columns() -> i32
+  method authenticate(reason: String) -> bool
+  method set_secure_screen(on: bool)
 fn accessibility_ids() -> Vec<String>
 fn bridge_version() -> String
 fn contract_version() -> u32

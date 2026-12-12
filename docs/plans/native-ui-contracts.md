@@ -194,6 +194,56 @@ when the real state machine lands.
 Fast check of contracts 1 to 4: `scripts/native-verify.sh --contracts`
 (docs/native-verify.md).
 
+## Contract 5: real mode (additive)
+
+Fixture mode is unchanged. A real app runs the shell's state machine (the
+same handlers the Slint app runs) behind the same getters.
+
+```rust
+GraffitoApp::new_real(config: AppConfig, host: Arc<dyn PlatformHost>) -> Result<Arc<GraffitoApp>, GraffitoError>
+record AppConfig { data_dir: String, network: Option<String> }
+record FileFilter { label: String, extensions: Vec<String> }
+trait PlatformHost {               // implemented in Swift / Kotlin
+    fn clipboard_text() -> Option<Secret>;
+    fn set_clipboard_text(text: String) -> bool;
+    fn set_clipboard_secret(text: Secret) -> bool;
+    fn pick_file(filters: Vec<FileFilter>) -> Option<String>;
+    fn save_file(name: String) -> Option<String>;
+    fn open_url(url: String) -> bool;
+    fn app_version() -> Option<String>;
+    fn build_number() -> Option<String>;
+    fn word_columns() -> i32;
+    fn authenticate(reason: String) -> bool;   // declared, no shell call site yet
+    fn set_secure_screen(on: bool);            // from UiAction::SecureScreenChanged
+}
+GraffitoError::AlreadyRunning, GraffitoError::NotFixtureMode   // new variants
+```
+
+- **Threading.** One shell-owned thread owns `State`; there is no lock on it.
+  `dispatch` only enqueues, never runs a handler and never blocks the caller;
+  actions from any thread apply in arrival order. Worker results come back
+  through the existing pending queue and its wake closure, drain on the shell
+  thread, then `AppListener.changed` fires from that thread with no lock held,
+  so a listener may call getters and `dispatch`. Getters serve the views last
+  published and never wait for a handler. `PlatformHost` methods are called
+  from the shell thread (never the UI thread) and may block on a person;
+  views stay readable meanwhile, so the UI thread can present the prompt.
+  The pending queue is process-wide, so only one real app can exist at a
+  time (`AlreadyRunning`); dropping the app frees the slot.
+- **Launch path.** `new_real` returns at once and makes no keychain call on
+  the caller's thread. Boot, the saved-key probe (or the opted-in unlock)
+  and the iCloud stamp run on shell worker threads after it returns; views
+  are the defaults until the first `changed`. `network` overrides the saved
+  network; pass `None` in a store build.
+- **Secrets.** Clipboard text in and out crosses as `Secret`
+  (`clipboard_text` can be pasted into the import field). Key storage,
+  data-directory protection, backup exclusion and the iCloud contacts blob
+  stay in Rust (`graffito_platform`) and are not on `PlatformHost`.
+- **Not carried over yet.** Camera scans: the native layer decodes frames and
+  dispatches the result (`ImportChanged`, `PsbtLoaded`, ...); the `*Scan`
+  actions and `BackLogged` are no-ops. Safe-area and type-scale values are
+  the native layer's own. `load_fixture` on a real app is refused.
+
 ## Contract version
 
 `CONTRACT_VERSION` (`graffito-shell/src/lib.rs`), exposed as
@@ -226,3 +276,4 @@ One line per contract change, newest last: date, what, the version after it.
 - 2026-12-11: contract version 1: all 30 views, 13 item structs, `Route`, 28 per-global action enums and `Action` cross the bridge; `GraffitoApp` fixture mode, `Section`/`AppListener`, golden interface dump (version 1).
 - 2026-12-11: before the freeze (version stays 1, nothing merged): `Section` renamed `ViewSection` (it shadowed SwiftUI's `Section`); `open_modals()` returns `Vec<Modal>` (new `Modal` enum) instead of `Vec<String>`; `dispatched()` log is bounded (256) and fixture-only, plus `clear_dispatched()`; secrets are `RedactedSecret*` wrappers on the foreign side.
 - 2026-12-12: additive (version stays 1): accessibility identifier list (`graffito_shell::ids`, `accessibility_ids()` on the bridge, `ids.txt` snapshot) and the flow specs F1 to F14 with the AppDriver (`graffito-shell/flows/*.json`, new crate `graffito-flows`, `flows-summary.txt`); Swift and Kotlin bindings and the golden dump regenerated for the new function.
+- 2026-12-12: additive (version stays 1): real mode. `GraffitoApp::new_real`, `AppConfig`, `FileFilter`, `PlatformHost` (foreign trait), `GraffitoError::{AlreadyRunning, NotFixtureMode}`; `Host::set_secure_screen` (default no-op) in the shell; bindings and golden dump regenerated.

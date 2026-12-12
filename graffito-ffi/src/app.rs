@@ -1,14 +1,17 @@
 //! The shell contract over UniFFI: the app object serving fixtures, one
 //! snapshot getter per view, the action log and the change listener.
 //!
-//! FIXTURE MODE ONLY for now: the real app state still lives in the Slint app
-//! crate. See `docs/plans/native-ui-contracts.md`.
+//! Two modes. Fixture mode (`new`, `new_fixture`) serves canned views.
+//! Real mode (`new_real`) runs the shell's state machine on its own thread
+//! through `graffito_shell::app::driver`; the getters then serve the views
+//! that thread last published. See `docs/plans/native-ui-contracts.md`.
 
 use graffito_shell::*;
 use std::collections::VecDeque;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use crate::real::{AppConfig, FfiHost, PlatformHost};
 use zeroize::Zeroize;
 
 /// Failures of the fixture API.
@@ -16,12 +19,19 @@ use zeroize::Zeroize;
 pub enum GraffitoError {
     /// No fixture has this name (see `fixture_names()`).
     UnknownFixture { name: String },
+    /// Real mode only: another real app is alive in this process (the shell's
+    /// worker queue is process-wide, so there can be one).
+    AlreadyRunning,
+    /// `load_fixture` on a real app.
+    NotFixtureMode,
 }
 
 impl std::fmt::Display for GraffitoError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             GraffitoError::UnknownFixture { name } => write!(f, "unknown fixture: {name}"),
+            GraffitoError::AlreadyRunning => f.write_str("a real app is already running in this process"),
+            GraffitoError::NotFixtureMode => f.write_str("not a fixture-mode app"),
         }
     }
 }
@@ -262,11 +272,17 @@ pub struct GraffitoApp {
     /// Feeds the one worker thread, which applies demo actions and fires
     /// listeners in order. It exits when this sender is dropped with the app.
     tx: Mutex<Sender<Job>>,
+    /// Real mode: the shell driver. `None` in fixture mode.
+    real: Option<graffito_shell::app::driver::Driver>,
 }
 
 impl GraffitoApp {
     fn start(views: Views, record: bool) -> Arc<Self> {
-        let shared = Arc::new(Shared {
+        Self::start_with(Self::new_shared(views, record), None)
+    }
+
+    fn new_shared(views: Views, record: bool) -> Arc<Shared> {
+        Arc::new(Shared {
             state: Mutex::new(State {
                 views,
                 record,
@@ -275,7 +291,10 @@ impl GraffitoApp {
             }),
             listeners: Mutex::new(Vec::new()),
             demo_listeners: Mutex::new(Vec::new()),
-        });
+        })
+    }
+
+    fn start_with(shared: Arc<Shared>, real: Option<graffito_shell::app::driver::Driver>) -> Arc<Self> {
         let (tx, rx) = channel::<Job>();
         let w = Arc::clone(&shared);
         thread::spawn(move || {
@@ -308,7 +327,41 @@ impl GraffitoApp {
                 }
             }
         });
-        Arc::new(Self { shared, tx: Mutex::new(tx) })
+        Arc::new(Self { shared, tx: Mutex::new(tx), real })
+    }
+
+    /// Real mode with a handle on the process-wide test seams. `new_real`
+    /// is this with the production options.
+    pub(crate) fn start_real(
+        config: AppConfig,
+        host: Arc<dyn PlatformHost>,
+        offline: bool,
+    ) -> Result<Arc<Self>, GraffitoError> {
+        use graffito_shell::app::boot::BootOptions;
+        use graffito_shell::app::driver::{Driver, DriverError, DriverOptions};
+        let shared = Self::new_shared(Views::default(), false);
+        let mirror = Arc::clone(&shared);
+        // Runs on the shell thread with no lock held: mirror the published
+        // views for the getters, then tell the listeners which sections moved.
+        let on_change: graffito_shell::app::driver::OnChange = Arc::new(move |old, new| {
+            mirror.state.lock().unwrap().views = new.clone();
+            let sections = diff_sections(old, new);
+            if sections.is_empty() {
+                return;
+            }
+            let listeners: Vec<_> = mirror.listeners.lock().unwrap().clone();
+            for l in listeners {
+                l.changed(sections.clone());
+            }
+        });
+        let opts = DriverOptions {
+            boot: BootOptions { data_dir: Some(config.data_dir.into()), network: config.network },
+            offline,
+        };
+        let driver = Driver::start(Arc::new(FfiHost(host)), opts, on_change).map_err(|e| match e {
+            DriverError::AlreadyRunning => GraffitoError::AlreadyRunning,
+        })?;
+        Ok(Self::start_with(shared, Some(driver)))
     }
 
     fn send(&self, job: Job) {
@@ -331,10 +384,25 @@ impl GraffitoApp {
         Ok(Self::start(views, true))
     }
 
+    /// A real app: runs the shell's state machine in `config.data_dir`.
+    /// Returns at once. Boot, the keychain probe or unlock, and every
+    /// network sync run on shell threads after this returns, never on the
+    /// caller's: the launch path makes no keychain call. Views are the
+    /// defaults until the first `changed`. `dispatch` queues and returns;
+    /// results arrive through `changed`. Fails with `AlreadyRunning` while
+    /// another real app is alive in the process.
+    #[uniffi::constructor]
+    pub fn new_real(config: AppConfig, host: Arc<dyn PlatformHost>) -> Result<Arc<Self>, GraffitoError> {
+        Self::start_real(config, host, false)
+    }
+
     /// Switch to another fixture. The log of dispatched actions is kept (and a
     /// non-recording app stays non-recording).
     /// Listeners hear about exactly the sections whose view differs.
     pub fn load_fixture(&self, name: String) -> Result<(), GraffitoError> {
+        if self.real.is_some() {
+            return Err(GraffitoError::NotFixtureMode);
+        }
         let new = graffito_shell::fixture(&name).ok_or(GraffitoError::UnknownFixture { name })?;
         let changed = {
             let mut s = self.shared.state.lock().unwrap();
@@ -363,6 +431,10 @@ impl GraffitoApp {
     /// and applies only pure navigation, i.e. the `Set` assignments of
     /// `back_step` for `Ui(NavBack)`. Everything else is recorded only.
     pub fn dispatch(&self, action: Action) {
+        if let Some(real) = &self.real {
+            real.dispatch(action);
+            return;
+        }
         let changed = {
             let mut s = self.shared.state.lock().unwrap();
             let mut changed = Vec::new();
