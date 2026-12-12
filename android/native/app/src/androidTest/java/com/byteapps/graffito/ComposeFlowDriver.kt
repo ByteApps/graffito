@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import java.io.File
 
@@ -123,7 +124,8 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
         ensure()
         val n = rule.onNodeWithTag(id)
         try { n.performScrollTo() } catch (e: Throwable) {}
-        n.performTextInput(text)
+        // A flow "type" sets the field's text (the spec retypes over a wrong answer), it does not append.
+        n.performTextReplacement(text)
         idle()
     }
 

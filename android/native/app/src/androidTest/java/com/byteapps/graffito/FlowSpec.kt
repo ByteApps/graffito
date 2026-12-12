@@ -158,6 +158,10 @@ object Flows {
                     if (s.kind in listOf("tap", "type", "key", "hook") && tainted == null) tainted = "todo step $i"
                     StepStatus.Todo(s.todo!!)
                 }
+                // A wipe returns the app to a clean slate, so it runs even after an unsupported step and ends the taint.
+                s.kind == "hook" && s.str("name") == "wipe_identity" && tainted != null -> try { exec(s, d, vars, mark); tainted = null; StepStatus.Pass }
+                    catch (e: DriverUnsupported) { StepStatus.Unsupported(e.message ?: "") }
+                    catch (e: Exception) { StepStatus.Fail(e.message ?: e.toString()) }
                 tainted != null -> StepStatus.Unsupported("depends on an earlier unsupported step ($tainted)")
                 else -> try { exec(s, d, vars, mark); StepStatus.Pass }
                 catch (e: DriverUnsupported) { tainted = "step $i: ${e.message}"; StepStatus.Unsupported(e.message ?: "") }
