@@ -13,7 +13,7 @@ pub mod secret;
 pub mod view;
 
 pub use back::{back_step, BackOp, BackStep, UiPatch};
-pub use action::{ModalsAction, TermsAction, UiAction};
+pub use action::*;
 pub use items::*;
 pub use route::{NavStack, Route};
 pub use qr::{qr_matrix, secret_qr_matrix, QrMatrix, SecretQrMatrix};

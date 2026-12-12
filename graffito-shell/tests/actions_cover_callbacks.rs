@@ -1,5 +1,5 @@
-//! Every callback of the Slint globals `Ui`, `Modals` and `Terms` has a
-//! variant in the matching action enum, and no variant is orphaned. A new
+//! Every callback of every Slint global of `ui/globals.slint` has a variant
+//! in the matching action enum, and no variant is orphaned. A new
 //! `callback foo-bar(...)` in `ui/globals.slint` fails this test until
 //! `UiAction::FooBar` (etc.) exists.
 
@@ -67,17 +67,48 @@ fn check(global: &str, en: &str, extra: &[&str]) {
     assert!(orphan.is_empty(), "{en} variants with no {global} callback: {orphan:?}");
 }
 
-#[test]
-fn ui_callbacks_have_actions() {
-    check("Ui", "UiAction", &[]);
+/// Every `export global` name in `ui/globals.slint`.
+fn all_globals() -> Vec<String> {
+    GLOBALS
+        .lines()
+        .filter_map(|l| l.strip_prefix("export global "))
+        .filter_map(|r| r.split_whitespace().next())
+        .map(str::to_string)
+        .collect()
 }
 
 #[test]
-fn modals_callbacks_have_actions() {
-    check("Modals", "ModalsAction", &[]);
+fn every_global_with_callbacks_has_a_complete_action_enum() {
+    let globals = all_globals();
+    assert!(globals.len() >= 30, "parsed {} globals", globals.len());
+    let mut with_cbs = 0;
+    for g in &globals {
+        let en = format!("{g}Action");
+        if callbacks(g).is_empty() {
+            assert!(
+                !ACTIONS.contains(&format!("pub enum {en} {{")),
+                "{en} exists but {g} has no callbacks"
+            );
+        } else {
+            with_cbs += 1;
+            check(g, &en, &[]);
+        }
+    }
+    assert!(with_cbs >= 26, "only {with_cbs} globals with callbacks");
 }
 
 #[test]
-fn terms_callbacks_have_actions() {
-    check("Terms", "TermsAction", &[]);
+fn top_level_action_wraps_every_action_enum() {
+    let top = variants("Action");
+    let expected: BTreeSet<String> = all_globals()
+        .into_iter()
+        .filter(|g| !callbacks(g).is_empty())
+        .collect();
+    assert_eq!(top, expected, "Action variants vs globals with callbacks");
+    for g in &expected {
+        assert!(
+            ACTIONS.contains(&format!("pub enum {g}Action {{")),
+            "Action::{g} wraps a missing {g}Action"
+        );
+    }
 }

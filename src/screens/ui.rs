@@ -507,7 +507,7 @@ pub(crate) fn on_pq_replace_confirm(&mut self, w: &AppWindow) {
         }
     }
 
-pub(crate) fn on_pq_imported_hide_private(&mut self, w: &AppWindow) {
+pub(crate) fn on_pq_imported_hide_private(&mut self, _w: &AppWindow) {
         self.view.modals.pq_imported_private_value = "".into();
         self.view.modals.pq_imported_private_qr = Default::default();
     }
