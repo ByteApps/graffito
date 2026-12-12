@@ -25,7 +25,7 @@ go to the terminal; a failed step prints the tail of its log.
 | `preflight` | Tool presence and versions. Refuses to run (names only, never values) if any `ANDROID_UPLOAD_*`, `APP_STORE_CONNECT_*`, `ASC_*`, `FASTLANE_*`, `MATCH_*`, `GH_TOKEN` or `GITHUB_TOKEN` is set. Greps this script and the scripts it calls for signing/upload references outside comments. A failed preflight skips everything after it. |
 | `rust` | `cargo test --locked` for `notes-core`, `graffito-core`, `graffito-ffi`; then `app-core` with every test file except the two node suites, built the way `ci.yml` does. |
 | `node` | `regtest-node.sh start --run-id <id>`; later steps see its `CN_*` / `CORE_RPC_*` variables. Then `core_rpc_conformance` with `--test-threads=1`. The exit trap stops exactly that node. |
-| `bridge` | `build-bridge.sh`, then `build-bridge.sh --check`. |
+| `bridge` | `build-bridge.sh --test-hooks`, then `build-bridge.sh --check --test-hooks` (see "Test hooks" below). |
 | `ios` | `xcodegen generate`, `xcodebuild test` on the simulator, result bundle in the run dir, attachments exported with `xcresulttool export attachments`. |
 | `android` | Starts the AVD headless on a free even console port in 5580-5680, waits for boot, `adb reverse` of the node port if the node step ran, `connectedDebugAndroidTest`, copies the additional test output PNGs. Emulators already attached are never used or touched; only the one this run started is stopped (by serial, then PID). |
 | `macos` | `scripts/tests/mac-driver-test.sh` (in-process driver; no XCUITest, no real pointer or keyboard). |
@@ -33,6 +33,29 @@ go to the terminal; a failed step prints the tail of its log.
 | `sheets` | ImageMagick contact sheets: Slint screens in pages of 8, one sheet with the iOS, macOS and Android spike screenshots side by side, and a static `index.html`. |
 
 `--keep` leaves the node and emulator running and prints how to stop them.
+
+### Test hooks
+
+The bridge's `test-hooks` Cargo feature is off by default. `scripts/build-bridge.sh
+--android` (what a store build would call) builds the `.so` without it;
+`--test-hooks` is an explicit opt-in, which `native-verify.sh`'s bridge step
+passes because the Android instrumented test needs it. What the feature turns
+on:
+
+- `graffito-ffi`: `storage_probe()` and `storage_round_trip()` do real work on
+  Android (without the feature they return `None` / `false` on every host);
+  `test_hooks_enabled()` reports `true`.
+- `graffito-platform` (`ui-test-hooks`, which `test-hooks` forwards to): its
+  `test_hooks_enabled()` gate, which on Apple lets `GRAFFITO_KEYCHAIN_MEMORY=1`
+  divert key storage to memory. On Android that gate has no other effect. The
+  Apple static libs and xcframework are built from the default feature set,
+  so a shipped Apple build never honours that variable (debug builds, such as
+  the test host, still do through `debug_assertions`).
+
+Checks: the default-feature unit test `default_build_has_no_test_hooks`
+(`cargo test -p graffito-ffi`, run by the `rust` step) asserts
+`test_hooks_enabled()` is false and both hooks are inert; the instrumented
+test `storageMatchesSlintApp` asserts it is true in the test build.
 
 ### Environment overrides
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the UniFFI bridge (graffito-ffi) for the native apps.
 #
-#   scripts/build-bridge.sh [--apple] [--android] [--check]
+#   scripts/build-bridge.sh [--apple] [--android] [--check] [--test-hooks]
 #
 # --apple    static libs for ios-sim / ios / macOS (arm64), Swift bindings into
 #            apple/GraffitoKit/Sources, apple/GraffitoKit/GraffitoFFI.xcframework
@@ -10,6 +10,11 @@
 #            android/native/app/src/main/java
 # --check    regenerate the bindings into a temp dir and fail if they differ
 #            from the committed ones (builds the libs, writes nothing in-tree)
+# --test-hooks  with --android: build the .so with graffito-ffi's `test-hooks`
+#            feature (storage_probe / storage_round_trip active; the dev
+#            spike app's instrumented tests need it). Off by default: a
+#            plain --android build, which a store build would use, has the
+#            hooks compiled out (test_hooks_enabled() == false).
 # default    both platforms.
 #
 # No code signing happens here. Bash 3.2 compatible.
@@ -19,13 +24,14 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 export PATH="$HOME/.cargo/bin:$PATH"
 
-DO_APPLE=0; DO_ANDROID=0; CHECK=0
+DO_APPLE=0; DO_ANDROID=0; CHECK=0; HOOKS=0
 for a in "$@"; do
   case "$a" in
     --apple) DO_APPLE=1 ;;
     --android) DO_ANDROID=1 ;;
     --check) CHECK=1 ;;
-    -h|--help) sed -n 2,16p "$0"; exit 0 ;;
+    --test-hooks) HOOKS=1 ;;
+    -h|--help) sed -n 2,22p "$0"; exit 0 ;;
     *) echo "unknown argument: $a" >&2; exit 2 ;;
   esac
 done
@@ -91,9 +97,10 @@ if [ $DO_ANDROID = 1 ]; then
   # Target-specific so host build scripts (macOS ld) do not see the flag.
   export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
   OUT="$JNI"; [ $CHECK = 1 ] && OUT="$TMP/jni"
-  # test-hooks: the spike app is a dev build; its instrumented test needs
-  # storage_probe / storage_round_trip (a store build must not enable it).
-  cargo ndk -t arm64-v8a -o "$OUT" build --locked --release -p $CRATE --features test-hooks
+  # Hooks only on explicit opt-in (--test-hooks); never by default.
+  FEAT=""; [ $HOOKS = 1 ] && FEAT="--features test-hooks"
+  # shellcheck disable=SC2086
+  cargo ndk -t arm64-v8a -o "$OUT" build --locked --release -p $CRATE $FEAT
   SO="$OUT/arm64-v8a/libgraffito_ffi.so"
   # The shipped .so is stripped (profile.release), which drops the UniFFI
   # metadata. The metadata is target-independent, so bindgen reads the host

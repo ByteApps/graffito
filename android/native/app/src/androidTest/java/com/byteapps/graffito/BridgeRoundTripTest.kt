@@ -19,6 +19,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.graffito_ffi.storageProbe
 import uniffi.graffito_ffi.storageRoundTrip
+import uniffi.graffito_ffi.testHooksEnabled
 
 class BridgeRoundTripTest {
     @get:Rule
@@ -51,6 +52,7 @@ class BridgeRoundTripTest {
     @Test
     fun storageMatchesSlintApp() {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        assertTrue("test build must have the test-hooks feature", testHooksEnabled())
         val probe = storageProbe()
         assertNotNull("storage_probe unavailable (test-hooks build?)", probe)
         assertEquals(ctx.filesDir.absolutePath, probe!!.dataDir)

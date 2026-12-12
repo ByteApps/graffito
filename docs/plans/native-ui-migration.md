@@ -517,6 +517,26 @@ overturn any line of it; nothing is built yet.
 **M1. Shell extraction, first slice.** Crate scaffolding, threading model,
 navigation stack, the `Ui`, `Info`, `Terms` and `Modals` globals.
 
+M1 findings (platform storage):
+
+- `graffito-platform` now holds the keychain/Keystore code (moved out of the
+  Slint crate, unchanged) and the Android `HostHandles { activity, data_dir }`
+  registered through `android::set_host`. The Slint app and `graffito-ffi`
+  share it, so paths and aliases cannot drift.
+- The native app registers the host from JNI:
+  `Java_com_byteapps_graffito_NativeBridge_nativeInit` (called from
+  `GraffitoApplication.onCreate`) initialises `ndk_context` and registers
+  `getFilesDir()` with no Activity. Biometric and secure-window paths stay
+  unavailable until the native UI registers an Activity.
+- `storage_probe` / `storage_round_trip` exist only with the `test-hooks`
+  feature, opted into with `scripts/build-bridge.sh --test-hooks`; the default
+  build is hook-free, asserted by a unit test and by the instrumented test.
+  See `docs/native-verify.md`, "Test hooks".
+- Before cutover, still to run: the upgrade-in-place test (Slint build with an
+  identity, native build installed over it with the same applicationId and
+  signing key, identity loads through the bridge). See
+  `docs/plans/native-ui-android-storage.md`.
+
 **M2. Contracts first** (Sal, 2026-12-11). Before any screen wave, the three
 things every platform builds against are written for all 28 screens, tested
 and frozen, so separate agents can build iOS, Mac and Android screens at the

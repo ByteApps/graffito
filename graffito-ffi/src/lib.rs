@@ -202,6 +202,22 @@ mod tests {
         wait(&app, Action::SetText { text: "hello".into() });
         assert_eq!(app.demo().detected_format, "unrecognized");
     }
+
+    /// The default feature set must not carry the storage hooks: this is
+    /// what a store build of the bridge looks like.
+    #[cfg(not(feature = "test-hooks"))]
+    #[test]
+    fn default_build_has_no_test_hooks() {
+        assert!(!test_hooks_enabled());
+        assert!(storage_probe().is_none());
+        assert!(!storage_round_trip("any".into()));
+    }
+
+    #[cfg(feature = "test-hooks")]
+    #[test]
+    fn test_hooks_feature_reports_enabled() {
+        assert!(test_hooks_enabled());
+    }
 }
 
 // --- Platform storage (Android keystore through graffito-platform) ---------
@@ -220,13 +236,21 @@ pub struct StorageProbe {
 /// Account used by [`storage_probe`]; never a real identity account.
 const PROBE_ACCOUNT: &str = "bridge-probe";
 
-/// Test-hook only (debug build or the `test-hooks` feature): `None`
-/// elsewhere, including non-Android hosts and store builds.
+/// Whether this build of the bridge was compiled with the `test-hooks`
+/// feature. Only that feature counts (not debug assertions), so a default
+/// `scripts/build-bridge.sh --android` build reports `false`.
+#[uniffi::export]
+pub fn test_hooks_enabled() -> bool {
+    cfg!(feature = "test-hooks")
+}
+
+/// Test-hook only (the `test-hooks` feature): `None` elsewhere, including
+/// non-Android hosts and default builds.
 #[uniffi::export]
 pub fn storage_probe() -> Option<StorageProbe> {
     #[cfg(target_os = "android")]
     {
-        if graffito_platform::test_hooks_enabled() {
+        if test_hooks_enabled() {
             let data_dir = graffito_platform::android::data_dir()?;
             return Some(StorageProbe {
                 data_dir: data_dir.to_string_lossy().into_owned(),
@@ -250,7 +274,7 @@ pub fn storage_round_trip(account: String) -> bool {
     #[cfg(target_os = "android")]
     {
         use graffito_platform::keychain as kc;
-        if !graffito_platform::test_hooks_enabled() {
+        if !test_hooks_enabled() {
             return false;
         }
         const VALUE: &str = "graffito-bridge-test-value";

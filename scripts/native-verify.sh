@@ -195,8 +195,9 @@ BRIDGE_PATHS="apple/GraffitoKit/Sources/graffito_ffi.swift android/native/app/sr
 step_bridge() {
   # Regenerate, then require the committed bindings to match. The regenerated
   # files are left in place so the developer can commit them.
-  scripts/build-bridge.sh
-  scripts/build-bridge.sh --check
+  # --test-hooks: the Android instrumented tests need storage_probe etc.
+  scripts/build-bridge.sh --test-hooks
+  scripts/build-bridge.sh --check --test-hooks
   # shellcheck disable=SC2086
   if ! git diff --exit-code --stat HEAD -- $BRIDGE_PATHS; then
     echo "FAIL: committed bindings differ from freshly generated ones."
