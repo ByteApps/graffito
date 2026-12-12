@@ -28,6 +28,17 @@ struct RecHost {
     saved_secret: Mutex<Vec<(String, String)>>,
     /// `pick_file` announces itself on `.0` and parks until `.1` fires.
     park: Mutex<Option<(Sender<()>, std::sync::mpsc::Receiver<()>)>>,
+    /// `set_secure_screen` (NOT a counted host call) parks the same way.
+    gate: Mutex<Option<(Sender<()>, std::sync::mpsc::Receiver<()>)>>,
+}
+
+impl RecHost {
+    fn park_now(&self) {
+        if let Some((entered, release)) = self.park.lock().unwrap().take() {
+            let _ = entered.send(());
+            let _ = release.recv();
+        }
+    }
 }
 
 impl RecHost {
@@ -58,10 +69,7 @@ impl PlatformHost for RecHost {
     }
     fn pick_file(&self, filters: Vec<FileFilter>) -> Option<PickedContent> {
         self.rec(format!("pick_file:{}", filters.len()));
-        if let Some((entered, release)) = self.park.lock().unwrap().take() {
-            let _ = entered.send(());
-            let _ = release.recv();
-        }
+        self.park_now();
         None
     }
     fn pick_secret_file(&self, filters: Vec<FileFilter>) -> Option<PickedSecret> {
@@ -75,6 +83,7 @@ impl PlatformHost for RecHost {
     fn save_secret_file(&self, suggested_name: String, data: Secret) -> bool {
         self.rec(format!("save_secret_file:{suggested_name}:{}", data.len()));
         self.saved_secret.lock().unwrap().push((suggested_name, data.as_str().to_owned()));
+        self.park_now();
         true
     }
     fn open_url(&self, url: String) -> bool {
@@ -96,6 +105,10 @@ impl PlatformHost for RecHost {
     }
     fn set_secure_screen(&self, on: bool) {
         self.rec(format!("set_secure_screen:{on}"));
+        if let Some((entered, release)) = self.gate.lock().unwrap().take() {
+            let _ = entered.send(());
+            let _ = release.recv();
+        }
     }
 }
 
@@ -710,4 +723,79 @@ fn the_sync_busy_toast_shows_in_real_mode() {
     f.app.dispatch(Action::Ui(UiAction::SyncBusyToast));
     f.wait("toast", |a| a.ui().toast_open && a.ui().toast_text == "Syncing with the network…");
     assert_eq!(f.app.ui().toast_nonce, 1);
+}
+
+#[test]
+fn nothing_is_published_after_shutdown_even_by_a_handler_that_was_parked() {
+    let f = Fixture::start(true, false);
+    with_key_at_notebooks(&f);
+    let (entered_tx, entered_rx) = channel();
+    let (release_tx, release_rx) = channel();
+    *f.host.park.lock().unwrap() = Some((entered_tx, release_rx));
+    f.app.dispatch(Action::Modals(ModalsAction::PqSavePrivate));
+    entered_rx.recv_timeout(Duration::from_secs(30)).expect("host never entered");
+    f.app.shutdown();
+    let before = f.rec.log.lock().unwrap().len();
+    release_tx.send(()).unwrap();
+    // Wait for the shell thread to be gone (the slot frees), then compare.
+    let dir = std::env::temp_dir().join(format!("graffito-ffi-quiet-{}", std::process::id()));
+    let again = start_app(
+        AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: None },
+        f.host.clone(),
+        RealOpts { offline: true, ..Default::default() },
+    )
+    .expect("slot freed");
+    drop(again);
+    assert_eq!(f.rec.log.lock().unwrap().len(), before, "a listener was told something after shutdown");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn nav_back_is_judged_on_the_actor_against_host_calls_made_since_the_press() {
+    let f = Fixture::start(true, false);
+    with_key_at_notebooks(&f);
+    f.app.dispatch(Action::Ui(UiAction::SelectTab(ShellTab::Settings)));
+    f.wait("settings", |a| a.route() == Route::Settings);
+    // Hold the actor in a slow handler that is NOT a counted host call.
+    let (entered_tx, entered_rx) = channel();
+    let (release_tx, release_rx) = channel();
+    *f.host.gate.lock().unwrap() = Some((entered_tx, release_rx));
+    f.app.dispatch(Action::Ui(UiAction::SecureScreenChanged(true)));
+    entered_rx.recv_timeout(Duration::from_secs(30)).expect("gate never entered");
+    // Queue an action that opens a host call (returns at once), then the back
+    // press: at dispatch time no host call is open.
+    f.app.dispatch(Action::ImportSignedPsbt(ImportSignedPsbtAction::PsbtImportFile));
+    f.app.dispatch(Action::Ui(UiAction::NavBack));
+    f.app.dispatch(Action::Ui(UiAction::DiceRoll(1)));
+    release_tx.send(()).unwrap();
+    f.wait("marker", |a| a.ui().dice_count == 1);
+    assert_eq!(f.app.route(), Route::Settings, "NavBack behind a host call was applied");
+    // Control: no host call since the press, it navigates.
+    f.app.dispatch(Action::Ui(UiAction::NavBack));
+    f.wait("NavBack applied", |a| a.route() == Route::Notebooks);
+}
+
+#[test]
+fn an_input_cannot_overwrite_a_shell_write_the_ui_has_not_seen() {
+    let f = Fixture::start(true, false);
+    with_key_at_notebooks(&f);
+    *f.host.clipboard.lock().unwrap() = Some("pasted".into());
+    f.rec.log.lock().unwrap().clear();
+    // The review's sequence: the paste is queued, then the UI sends the text
+    // it had typed before it saw the paste.
+    f.app.dispatch(Action::Ui(UiAction::PasteCompose));
+    f.app.set_input(ViewInput::ComposeText("abcx".into()));
+    f.wait("compose section notified", |_| f.heard(ViewSection::Compose));
+    // Give the (rejected) input time to have been processed: a marker action.
+    f.app.dispatch(Action::Ui(UiAction::DiceRoll(1)));
+    f.wait("marker", |_| f.rec.log.lock().unwrap().iter().any(|(_, v)| v.contains(&ViewSection::Ui)));
+    // The getter returns what the shell holds (and acknowledges the read).
+    assert_eq!(f.app.compose().compose_text, "pasted");
+    // After the read, a fresh input applies, without an echo.
+    f.rec.log.lock().unwrap().clear();
+    f.app.set_input(ViewInput::ComposeText("pasted!".into()));
+    f.wait("fresh input applied", |a| a.compose().compose_text == "pasted!");
+    f.app.dispatch(Action::Ui(UiAction::DiceRoll(1)));
+    f.wait("marker 2", |a| a.ui().dice_count == 2);
+    assert!(!f.heard(ViewSection::Compose), "an accepted input echoed");
 }

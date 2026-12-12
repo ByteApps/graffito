@@ -284,6 +284,27 @@ GraffitoApp::is_alive() -> bool
   handlers keep only what the view itself must hold.
 - **Word columns.** A host's `word_columns` is clamped to 2..=3, the range the
   Slint host returns.
+- **Inputs vs shell writes (the UI re-reads on `changed`).** The text a field
+  shows must equal the text the shell holds; on a conflict the shell's value
+  wins. The shell remembers every UI-written field a handler (or worker job)
+  changed that the UI has not read since. A `set_input` for such a field whose
+  value differs from the shell's is REJECTED (the shell value stays) and the
+  field's section is notified, so the UI re-reads it. A read is a call to that
+  section's getter (`compose()`, `ui()`, ... ; `route()` is not one): it
+  clears the mark for the whole section. An input for a field that is not
+  marked applies as before, with no echo; one that equals the shell's value
+  applies and clears the mark. So a native text field must, on `changed`
+  naming its section, re-read the getter and replace its text, even while the
+  user is typing. Example: the UI sends `PasteCompose`, and
+  `ComposeText("abcx")` typed before it saw the paste: the shell keeps the
+  pasted text, notifies `Compose`, and the next input after the re-read
+  applies.
+- **After shutdown.** A stopped app publishes and notifies nothing, including
+  a handler that was parked in a host call when `shutdown()` ran.
+- **NavBack and host calls.** The actor decides, not `dispatch`: a `NavBack`
+  carries the count of host calls entered when it was dispatched, and is
+  dropped if any call was entered since (or one is open). A call that is only
+  queued ahead of it counts once it runs.
 - **Late subscribers.** In real mode `subscribe` registers and replays on the
   shell thread, in order with publishes: the listener first hears every
   section that differs from the default views (so a UI that subscribes after
@@ -399,3 +420,4 @@ One line per contract change, newest last: date, what, the version after it.
 - 2026-12-12 (review fixes, version stays 1): `back_step` closes the quantum backup / export-private dialogs before the screen rules; `DiceClear` closes its confirmation; `SelectTab` has its own handlers (leave-screen cleanup, Wallet as a back-to-notebooks tab root, Settings with `return_screen = Notebooks`); `on_set_node_preset` records `node_index`; F11 opens the backup dialog (validator now checks modal-only controls); `State::stub` is hermetic (`force_memory_keychain`).
 - 2026-12-12: additive (version stays 1), review round 2: no wire change. Shutdown skips queued work, `NavBack` dropped during a host call, toast auto-close, clipboard text is `Zeroizing`, word columns clamped, presence hook ownership.
 - 2026-12-12: additive (version stays 1), review round 3: no wire change. Real-mode `subscribe` replays current state; `SyncBusyToast` works in real mode.
+- 2026-12-12: additive (version stays 1), review round 4: no wire change. Inputs lose to unseen shell writes (re-read on `changed`); quiet after shutdown; NavBack decided on the actor.

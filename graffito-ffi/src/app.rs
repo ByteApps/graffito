@@ -460,6 +460,14 @@ impl GraffitoApp {
         Ok(app)
     }
 
+    /// The UI read `section`: a shell write it had not seen is now seen (done
+    /// under the views lock, so it cannot overtake an unpublished write).
+    fn ack(&self, section: &str) {
+        if let Some(real) = &self.real {
+            real.ack_section(section);
+        }
+    }
+
     fn send(&self, job: Job) {
         let _ = self.tx.lock().unwrap().send(job);
     }
@@ -665,11 +673,17 @@ impl GraffitoApp {
     }
 
     pub fn ui(&self) -> UiView {
-        self.shared.state.lock().unwrap().views.ui.clone()
+        let st = self.shared.state.lock().unwrap();
+        let v = st.views.ui.clone();
+        self.ack("ui");
+        v
     }
 
     pub fn modals(&self) -> ModalsView {
-        self.shared.state.lock().unwrap().views.modals.clone()
+        let st = self.shared.state.lock().unwrap();
+        let v = st.views.modals.clone();
+        self.ack("modals");
+        v
     }
 
     pub fn info(&self) -> InfoView {
@@ -681,31 +695,52 @@ impl GraffitoApp {
     }
 
     pub fn settings(&self) -> SettingsView {
-        self.shared.state.lock().unwrap().views.settings.clone()
+        let st = self.shared.state.lock().unwrap();
+        let v = st.views.settings.clone();
+        self.ack("settings");
+        v
     }
 
     pub fn backup_words(&self) -> BackupWordsView {
-        self.shared.state.lock().unwrap().views.backup_words.clone()
+        let st = self.shared.state.lock().unwrap();
+        let v = st.views.backup_words.clone();
+        self.ack("backup_words");
+        v
     }
 
     pub fn import_key(&self) -> ImportKeyView {
-        self.shared.state.lock().unwrap().views.import_key.clone()
+        let st = self.shared.state.lock().unwrap();
+        let v = st.views.import_key.clone();
+        self.ack("import_key");
+        v
     }
 
     pub fn quiz(&self) -> QuizView {
-        self.shared.state.lock().unwrap().views.quiz.clone()
+        let st = self.shared.state.lock().unwrap();
+        let v = st.views.quiz.clone();
+        self.ack("quiz");
+        v
     }
 
     pub fn home(&self) -> HomeView {
-        self.shared.state.lock().unwrap().views.home.clone()
+        let st = self.shared.state.lock().unwrap();
+        let v = st.views.home.clone();
+        self.ack("home");
+        v
     }
 
     pub fn note(&self) -> NoteView {
-        self.shared.state.lock().unwrap().views.note.clone()
+        let st = self.shared.state.lock().unwrap();
+        let v = st.views.note.clone();
+        self.ack("note");
+        v
     }
 
     pub fn compose(&self) -> ComposeView {
-        self.shared.state.lock().unwrap().views.compose.clone()
+        let st = self.shared.state.lock().unwrap();
+        let v = st.views.compose.clone();
+        self.ack("compose");
+        v
     }
 
     pub fn change(&self) -> ChangeView {
@@ -713,7 +748,10 @@ impl GraffitoApp {
     }
 
     pub fn pay_from(&self) -> PayFromView {
-        self.shared.state.lock().unwrap().views.pay_from.clone()
+        let st = self.shared.state.lock().unwrap();
+        let v = st.views.pay_from.clone();
+        self.ack("pay_from");
+        v
     }
 
     pub fn sweep(&self) -> SweepView {

@@ -33,6 +33,25 @@ macro_rules! view_inputs {
                 }
             }
 
+            /// `section.field` of this input's variant.
+            pub fn field(&self) -> &'static str {
+                match self {
+                    $(ViewInput::$var(_) => concat!(stringify!($sec), ".", stringify!($field)),)*
+                }
+            }
+
+            /// The value the view holds NOW in this input's field.
+            pub fn current_in(&self, v: &Views) -> ViewInput {
+                match self {
+                    $(ViewInput::$var(_) => ViewInput::$var(v.$sec.$field.clone()),)*
+                }
+            }
+
+            /// Every UI-written field's current value, in declaration order.
+            pub fn snapshot(v: &Views) -> Vec<ViewInput> {
+                vec![$(ViewInput::$var(v.$sec.$field.clone()),)*]
+            }
+
             /// `section.field` of every variant, in declaration order.
             pub const FIELDS: &'static [&'static str] =
                 &[$(concat!(stringify!($sec), ".", stringify!($field)),)*];

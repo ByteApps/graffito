@@ -118,18 +118,27 @@ pub struct DriverOptions {
 /// when its `State` is borrowed by a handler parked in a native dialog
 /// (`src/nav_back.rs`): no retry, no log. Every other action stays queued.
 #[derive(Clone, Debug, Default)]
-pub struct HostBusy(Arc<std::sync::atomic::AtomicUsize>);
+pub struct HostBusy {
+    busy: Arc<std::sync::atomic::AtomicUsize>,
+    /// How many blocking host calls have been entered so far, ever.
+    entered: Arc<AtomicU64>,
+}
 
 /// Ends the busy window when dropped.
 pub struct HostBusyGuard(Arc<std::sync::atomic::AtomicUsize>);
 
 impl HostBusy {
     pub fn enter(&self) -> HostBusyGuard {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        HostBusyGuard(self.0.clone())
+        self.entered.fetch_add(1, Ordering::SeqCst);
+        self.busy.fetch_add(1, Ordering::SeqCst);
+        HostBusyGuard(self.busy.clone())
     }
     pub fn is_busy(&self) -> bool {
-        self.0.load(Ordering::SeqCst) > 0
+        self.busy.load(Ordering::SeqCst) > 0
+    }
+    /// Host calls entered so far (a stamp for "did one start since?").
+    pub fn entered(&self) -> u64 {
+        self.entered.load(Ordering::SeqCst)
     }
 }
 
@@ -150,7 +159,8 @@ pub const TOAST_TICKS: i32 = 6;
 static EPOCH: AtomicU64 = AtomicU64::new(1);
 
 enum Msg {
-    Action(Action),
+    /// The action and, for `NavBack`, the host-call counter at dispatch.
+    Action(Action, u64),
     Input(ViewInput),
     Drain,
     /// Run a closure on the actor between steps, with the last published
@@ -158,6 +168,10 @@ enum Msg {
     Call(ActorCall),
     Stop,
 }
+
+/// Fields (`section.field`) a handler wrote since the UI last read their
+/// section; see [`Driver::ack_section`].
+pub type DirtyFields = Arc<Mutex<std::collections::HashSet<&'static str>>>;
 
 /// See [`Msg::Call`].
 pub type ActorCall = Box<dyn FnOnce(&Views, bool) + Send>;
@@ -205,6 +219,8 @@ pub struct Driver {
     alive: Arc<AtomicBool>,
     failed: Arc<AtomicBool>,
     host_busy: HostBusy,
+    /// UI-written fields a handler wrote that the UI has not read since.
+    dirty: DirtyFields,
     /// Dropping this wakes the auto-refresh ticker so it exits.
     _ticker_stop: Mutex<Option<Sender<()>>>,
 }
@@ -228,6 +244,9 @@ impl Driver {
         let _ = take_all();
         scan_lane_clear_queued();
         let host_busy = opts.host_busy.clone();
+        let dirty: DirtyFields = Arc::default();
+        let dirty_a = dirty.clone();
+        let busy_a = host_busy.clone();
         let (tx, rx) = channel::<Msg>();
         let (ticker_stop, ticker_rx) = channel::<()>();
         let snapshot = Arc::new(Mutex::new(Arc::new(Views::default())));
@@ -252,7 +271,7 @@ impl Driver {
             .spawn(move || {
                 let _live = LiveGuard;
                 let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    actor(&rx, host, opts, poster, alive_a.clone(), &snap, &on_change, ticker_rx, &wake_queued)
+                    actor(&rx, host, opts, poster, alive_a.clone(), &snap, &on_change, ticker_rx, &wake_queued, dirty_a, busy_a)
                 }));
                 alive_a.store(false, Ordering::SeqCst);
                 if run.is_err() {
@@ -277,7 +296,7 @@ impl Driver {
                 // `_live` frees the process-wide slot here.
             })
             .expect("spawn graffito-shell");
-        Ok(Driver { tx, snapshot, alive, failed, host_busy, _ticker_stop: Mutex::new(Some(ticker_stop)) })
+        Ok(Driver { tx, snapshot, alive, failed, host_busy, dirty, _ticker_stop: Mutex::new(Some(ticker_stop)) })
     }
 
     /// Queue `action`; returns at once. Safe from any thread. After a
@@ -289,11 +308,14 @@ impl Driver {
             return;
         }
         if self.host_busy.is_busy() && matches!(action, Action::Ui(crate::UiAction::NavBack)) {
-            // Slint drops the press when a handler is parked in a native
-            // dialog (src/nav_back.rs); so do we, silently.
+            // Fast path. Slint drops the press when a handler is parked in a
+            // native dialog (src/nav_back.rs); so do we, silently. The actor
+            // decides again, with the stamp below, for a host call that
+            // starts AFTER this dispatch but before the NavBack runs.
             return;
         }
-        let _ = self.tx.send(Msg::Action(action));
+        let stamp = self.host_busy.entered();
+        let _ = self.tx.send(Msg::Action(action, stamp));
     }
 
     /// Run `f` on the actor, in channel order, with the last published views
@@ -314,6 +336,13 @@ impl Driver {
             return;
         }
         let _ = self.tx.send(Msg::Input(input));
+    }
+
+    /// The UI read `section` (the getter): its fields are no longer "written
+    /// by the shell, not yet seen", so the next input for them applies.
+    pub fn ack_section(&self, section: &str) {
+        let prefix = format!("{section}.");
+        self.dirty.lock().unwrap().retain(|f| !f.starts_with(&prefix));
     }
 
     /// True until the actor has failed or been shut down.
@@ -361,6 +390,8 @@ fn actor(
     on_change: &OnChange,
     ticker_rx: std::sync::mpsc::Receiver<()>,
     wake_queued: &Arc<AtomicBool>,
+    dirty: DirtyFields,
+    host_busy: HostBusy,
 ) {
     if opts.fail_boot {
         // Give a test time to subscribe before the failure.
@@ -371,6 +402,8 @@ fn actor(
     st.offline_default_node = opts.offline;
     st.poster = poster.clone();
     let mut ctx = Ctx {
+        dirty,
+        host_busy,
         toast_tick: opts.toast_tick.unwrap_or(TOAST_TICK),
         toast_seen: 0,
         toast_gen: Arc::new(AtomicU64::new(0)),
@@ -382,7 +415,7 @@ fn actor(
     };
     startup(&mut st, &ctx);
     let mut published = Arc::new(Views::default());
-    publish(&mut st, snap, &mut published, on_change);
+    publish(&mut st, snap, &mut published, on_change, &ctx.alive);
     spawn_ticker(&ctx, ticker_rx);
     for msg in rx {
         // A stopped app runs nothing more: queued actions and inputs behind a
@@ -397,8 +430,39 @@ fn actor(
                     eprintln!("cb: actor-call-panic (actor kept)");
                 }
             }
-            Msg::Action(a) => step(&mut st, &mut ctx, snap, &mut published, on_change, Some(a)),
+            Msg::Action(a, stamp) => {
+                // NavBack is decided HERE, on the actor: a host call entered
+                // since the press was dispatched (or still open) means the
+                // press belonged to a dialog; Slint drops those too.
+                if matches!(a, Action::Ui(crate::UiAction::NavBack))
+                    && (ctx.host_busy.entered() != stamp || ctx.host_busy.is_busy())
+                {
+                    continue;
+                }
+                step(&mut st, &mut ctx, snap, &mut published, on_change, Some(a))
+            }
             Msg::Input(i) => {
+                let field = i.field();
+                let current = i.current_in(&st.view);
+                let was_dirty = ctx.dirty.lock().unwrap().contains(field);
+                if was_dirty && current != i {
+                    // A handler wrote this field and the UI has not read it
+                    // since: the shell's value wins and the UI is told to
+                    // re-read. (`stale` differs from `published` in exactly
+                    // this field, so the diff names its section.)
+                    let mut stale = (*published).clone();
+                    i.apply(&mut stale);
+                    let (old, new) = (Arc::new(stale), published.clone());
+                    if ctx.alive.load(Ordering::SeqCst)
+                        && std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| on_change(&old, &new))).is_err()
+                    {
+                        eprintln!("cb: on-change-panic (actor kept)");
+                    }
+                    continue;
+                }
+                if was_dirty {
+                    ctx.dirty.lock().unwrap().remove(field); // converged
+                }
                 // Apply to the live view AND to the last published one, so
                 // the diff sees no change in the field the UI just wrote (no
                 // echo loop); the getters still see the new value.
@@ -408,10 +472,12 @@ fn actor(
                 published = Arc::new(seen);
                 *snap.lock().unwrap() = published.clone();
                 let v = published.clone();
-                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| on_change(&v, &v))).is_err() {
+                if ctx.alive.load(Ordering::SeqCst)
+                    && std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| on_change(&v, &v))).is_err()
+                {
                     eprintln!("cb: on-change-panic (actor kept)");
                 }
-                publish(&mut st, snap, &mut published, on_change);
+                publish(&mut st, snap, &mut published, on_change, &ctx.alive);
             }
             Msg::Drain => {
                 wake_queued.store(false, Ordering::SeqCst);
@@ -424,6 +490,8 @@ fn actor(
 
 /// Per-actor context the hand-wired actions need.
 struct Ctx {
+    dirty: DirtyFields,
+    host_busy: HostBusy,
     toast_tick: Duration,
     /// Last `toast_nonce` seen, to notice a new toast.
     toast_seen: i32,
@@ -524,6 +592,7 @@ fn step(
     on_change: &OnChange,
     action: Option<Action>,
 ) {
+    let before = ViewInput::snapshot(&st.view);
     let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         match action {
             Some(a) => st.dispatch_action(a, ctx),
@@ -537,7 +606,7 @@ fn step(
     // The view the handler produced is visible BEFORE its effects run, like a
     // deferred event-loop invoke.
     arm_toast(st, ctx);
-    publish(st, snap, published, on_change);
+    publish(st, snap, published, on_change, &ctx.alive);
     let mut n = 0;
     while !st.effects.is_empty() && n < MAX_EFFECT_STEPS {
         n += 1;
@@ -556,7 +625,16 @@ fn step(
             }
         }
         arm_toast(st, ctx);
-        publish(st, snap, published, on_change);
+        publish(st, snap, published, on_change, &ctx.alive);
+    }
+    // After the publish (so a getter that acks cannot do so before the new
+    // value is readable): note which UI-written fields the shell changed.
+    let after = ViewInput::snapshot(&st.view);
+    let mut dirty = ctx.dirty.lock().unwrap();
+    for (b, a) in before.iter().zip(after.iter()) {
+        if b != a {
+            dirty.insert(a.field());
+        }
     }
 }
 
@@ -567,7 +645,7 @@ fn step(
 /// shell-written: no `ViewInput`.
 fn arm_toast(st: &mut State, ctx: &mut Ctx) {
     let nonce = st.view.ui.toast_nonce;
-    if nonce == ctx.toast_seen {
+    if nonce == ctx.toast_seen || !ctx.alive.load(Ordering::SeqCst) {
         return;
     }
     ctx.toast_seen = nonce;
@@ -601,8 +679,16 @@ fn arm_toast(st: &mut State, ctx: &mut Ctx) {
 
 /// Publish `st.view` when it differs from the last snapshot, then notify.
 /// The snapshot lock is released before `on_change` runs.
-fn publish(st: &mut State, snap: &Arc<Mutex<Arc<Views>>>, published: &mut Arc<Views>, on_change: &OnChange) {
-    if st.view == **published {
+fn publish(
+    st: &mut State,
+    snap: &Arc<Mutex<Arc<Views>>>,
+    published: &mut Arc<Views>,
+    on_change: &OnChange,
+    alive: &AtomicBool,
+) {
+    // A stopped app says nothing more, even a handler that was parked in a
+    // host call when it was shut down.
+    if !alive.load(Ordering::SeqCst) || st.view == **published {
         return;
     }
     let new = Arc::new(st.view.clone());
