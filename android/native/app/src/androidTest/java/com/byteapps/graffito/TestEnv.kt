@@ -1,6 +1,5 @@
 package com.byteapps.graffito
 
-import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.graphics.Bitmap
 import androidx.test.platform.app.InstrumentationRegistry
@@ -31,9 +30,19 @@ object TestEnv {
         File(dir, name).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    /** The system back gesture/button, as the accessibility global action. */
+    /** The system back button as a key event, injected like a real press. */
     fun systemBack() {
-        check(inst.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)) { "back refused" }
+        inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+    }
+
+    /**
+     * A system "X isn't responding" dialog (the emulator's Google Play
+     * services does this on a freshly wiped image) takes focus: it covers
+     * the screenshots and swallows back. Suppress those dialogs for a test.
+     */
+    class HideErrorDialogs : org.junit.rules.ExternalResource() {
+        override fun before() { shell("settings put global hide_error_dialogs 1") }
+        override fun after() { shell("settings put global hide_error_dialogs 0") }
     }
 
     fun shell(cmd: String): String {

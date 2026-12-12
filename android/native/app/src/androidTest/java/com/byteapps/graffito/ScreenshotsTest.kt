@@ -31,7 +31,8 @@ import uniffi.graffito_shell.Route
  * variants. Files land in the additionalTestOutput directory.
  */
 class ScreenshotsTest {
-    @get:Rule val rule = createEmptyComposeRule()
+    @get:Rule(order = 0) val noErrorDialogs = TestEnv.HideErrorDialogs()
+    @get:Rule(order = 1) val rule = createEmptyComposeRule()
     private var scenario: ActivityScenario<MainActivity>? = null
 
     @After fun restore() {

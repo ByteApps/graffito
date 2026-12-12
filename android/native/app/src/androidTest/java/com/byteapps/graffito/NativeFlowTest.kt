@@ -15,7 +15,8 @@ import org.junit.Test
  * real screens, the other 26 are the generic placeholder.
  */
 class NativeFlowTest {
-    @get:Rule val rule = createEmptyComposeRule()
+    @get:Rule(order = 0) val noErrorDialogs = TestEnv.HideErrorDialogs()
+    @get:Rule(order = 1) val rule = createEmptyComposeRule()
 
     private fun f14(): FlowSpec {
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
