@@ -55,7 +55,7 @@ use std::rc::Rc;
 
 use app_core::bitcoin;
 use app_core::chain::{
-    default_base, explorer_presets, explorer_tx_url, node_backend_label, node_presets,
+    explorer_presets, explorer_tx_url, node_backend_label, node_presets,
     scan_change_chain, scan_change_chain_watch, AddrStats, AnyTransport, ChainClient, ChangeCoin,
     NodeStatus, Transport, TxLookupStatus,
 };
@@ -1114,7 +1114,25 @@ impl State {
         self.node_urls
             .get(self.network.as_str())
             .cloned()
-            .or_else(|| default_base(self.network).map(String::from))
+            .or_else(|| Self::default_node_base(self.network))
+    }
+
+    /// The network-default node base. Unit tests never dial a public node:
+    /// a flow test that switches to signet/mainnet (Settings pills) and
+    /// activates would otherwise queue a REAL scan on the process-global
+    /// `SCAN_LANE`, which (offline or sandboxed) blocks for the transport's
+    /// 30 s timeouts and starves every later test that waits for the lane to
+    /// go idle. Tests that want a node set `node_urls` explicitly.
+    fn default_node_base(network: Network) -> Option<String> {
+        #[cfg(test)]
+        {
+            let _ = network;
+            None
+        }
+        #[cfg(not(test))]
+        {
+            app_core::chain::default_base(network).map(String::from)
+        }
     }
 
     /// The custom block-explorer base for this network (Settings), or None for
