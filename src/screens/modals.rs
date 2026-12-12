@@ -189,7 +189,7 @@ pub(crate) fn on_act_bump_confirm(&mut self) {
                     txid,
                     vsize,
                     context: format!("Speed-up · {}", net.as_str()),
-                    return_screen: Screen::Activity, // overwritten by show_confirm
+                    return_screen: Route::Activity, // overwritten by show_confirm
                     payload: PendingPayload::Bump { ref_id: ref_id.clone(), fee, new_rate, bumped },
                 };
                 self.show_confirm(pending, ctx);

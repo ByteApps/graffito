@@ -13,9 +13,9 @@ use crate::*;
 /// Save failures stay swallowed, exactly as every call site already did:
 /// the store is a chain-derived cache, and a failed write leaves the previous
 /// file intact (temp-then-rename).
-pub(crate) fn save_store_file(store: &app_core::store::Store, path: &std::path::Path) {
+pub(crate) fn save_store_file(host: &dyn graffito_shell::Host, store: &app_core::store::Store, path: &std::path::Path) {
     if store.save(path).is_ok() {
-        platform::exclude_from_backup(path);
+        host.exclude_from_backup(path);
     }
 }
 

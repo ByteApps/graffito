@@ -866,7 +866,7 @@ struct PendingBroadcast {
     /// deliberately doesn't, like the human note-kind label) and just
     /// carried through by `show_confirm`.
     context: String,
-    return_screen: Screen,
+    return_screen: Route,
     payload: PendingPayload,
 }
 
@@ -1176,7 +1176,7 @@ impl State {
 
     fn save_store(&self) {
         if let (Some(s), Some(p)) = (&self.store, self.store_path()) {
-            save_store_file(s, &p);
+            save_store_file(&*self.host, s, &p);
         }
     }
 
@@ -1222,12 +1222,12 @@ impl State {
         // iCloud gets ONLY the opt-in subset (synced==true contacts + all tombstones).
         let synced = state.synced_only();
         let blob = app_core::contacts::serialize_contacts_blob(&synced);
-        let status = if icloud::load_blob().as_deref() != Some(blob.as_str()) {
-            let accepted = icloud::save_blob(&blob);
+        let status = if self.host.icloud_load_blob().as_deref() != Some(blob.as_str()) {
+            let accepted = self.host.icloud_save_blob(&blob);
             println!("cb: icloud-contacts synced n={}", synced.contacts.len());
-            accepted || icloud::available()
+            accepted || self.host.icloud_available()
         } else {
-            icloud::available()
+            self.host.icloud_available()
         };
         self.last_sync.set(if status { SyncStatus::Ok } else { SyncStatus::Failed });
     }
@@ -2392,7 +2392,7 @@ pub fn run() {
         }
     }
 
-    let st = boot::boot();
+    let st = boot::boot(Arc::new(platform::SlintHost));
     // Debug-only, macOS-only UI injection channel (src/inject.rs): install
     // a non-activating winit backend BEFORE the window exists, only when
     // GRAFFITO_INJECT_PORT is set — every other launch is untouched.

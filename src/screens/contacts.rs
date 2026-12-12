@@ -142,7 +142,7 @@ pub(crate) fn apply_icloud_contacts_merge(&mut self) {
     let st = self;
     let local = st.contact_state();
     let mut incoming =
-        app_core::contacts::parse_contacts_blob(icloud::load_blob().as_deref().unwrap_or(""));
+        app_core::contacts::parse_contacts_blob(st.host.icloud_load_blob().as_deref().unwrap_or(""));
     mark_incoming_synced(&mut incoming);
     let merged = app_core::contacts::merge_state(&local, &incoming, now_ms());
     if merged.contacts != st.contacts || merged.tombstones != st.tombstones {
@@ -169,7 +169,7 @@ pub(crate) fn pull_icloud_contacts_on_open(&mut self) {
     let st = self;
     let local = st.contact_state();
     let mut incoming =
-        app_core::contacts::parse_contacts_blob(icloud::load_blob().as_deref().unwrap_or(""));
+        app_core::contacts::parse_contacts_blob(st.host.icloud_load_blob().as_deref().unwrap_or(""));
     mark_incoming_synced(&mut incoming);
     let merged = app_core::contacts::merge_state(&local, &incoming, now_ms());
     if merged.contacts != st.contacts || merged.tombstones != st.tombstones {
@@ -194,13 +194,13 @@ pub(crate) fn pull_icloud_contacts_on_open(&mut self) {
 /// `save_contacts`'s normal change-gated push, used everywhere else to
 /// avoid needless sync churn between two devices that just merged the
 /// same result. Stamps `last_sync` from the push's own outcome (falling
-/// back to `icloud::available()`, same rule `save_contacts` uses) and
+/// back to `st.host.icloud_available()`, same rule `save_contacts` uses) and
 /// refreshes the picker so every synced row's icon updates immediately.
 pub(crate) fn sync_contacts_now(&mut self) {
     let st = self;
     let local = st.contact_state();
     let mut incoming =
-        app_core::contacts::parse_contacts_blob(icloud::load_blob().as_deref().unwrap_or(""));
+        app_core::contacts::parse_contacts_blob(st.host.icloud_load_blob().as_deref().unwrap_or(""));
     mark_incoming_synced(&mut incoming);
     let merged = app_core::contacts::merge_state(&local, &incoming, now_ms());
     if merged.contacts != st.contacts || merged.tombstones != st.tombstones {
@@ -213,8 +213,8 @@ pub(crate) fn sync_contacts_now(&mut self) {
     }
     let synced = state.synced_only();
     let blob = app_core::contacts::serialize_contacts_blob(&synced);
-    let accepted = icloud::save_blob(&blob);
-    let ok = accepted || icloud::available();
+    let accepted = st.host.icloud_save_blob(&blob);
+    let ok = accepted || st.host.icloud_available();
     st.last_sync.set(if ok { SyncStatus::Ok } else { SyncStatus::Failed });
     println!(
         "cb: icloud-contacts sync-now status={} n={}",

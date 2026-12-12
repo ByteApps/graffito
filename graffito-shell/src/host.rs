@@ -7,7 +7,7 @@
 //! system browser, bundle metadata). Key storage is NOT here: it is the
 //! toolkit-free `graffito-platform` crate, called directly.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// What a file picker should offer: `(label, extensions)` pairs. Empty = any.
@@ -36,6 +36,21 @@ pub trait Host: Send + Sync {
     fn build_number(&self) -> Option<String>;
     /// Columns for the recovery-word grid on this platform.
     fn word_columns(&self) -> i32;
+    /// The iCloud key-value blob holding the synced contacts, if any.
+    /// Apple platforms only; `None` elsewhere.
+    fn icloud_load_blob(&self) -> Option<String>;
+    /// Write the iCloud contacts blob. `false` when the store did not take it.
+    fn icloud_save_blob(&self, blob: &str) -> bool;
+    /// Whether iCloud key-value sync is available on this device.
+    fn icloud_available(&self) -> bool;
+    /// Mirror `cb:` output to a file the harness can re-read (debug iOS
+    /// only; a no-op everywhere else). Called once, before the first `cb:`.
+    fn install_cb_log_file(&self);
+    /// Apply data-at-rest protection to the app data directory.
+    fn protect_data_dir(&self, dir: &Path);
+    /// Mark `path` as excluded from device backups (the flag dies with each
+    /// temp-then-rename save, so every store write re-applies it).
+    fn exclude_from_backup(&self, path: &Path);
 }
 
 /// One call a [`TestHost`] recorded.
@@ -51,6 +66,12 @@ pub enum HostCall {
     AppVersion,
     BuildNumber,
     WordColumns,
+    IcloudLoadBlob,
+    IcloudSaveBlob(usize),
+    IcloudAvailable,
+    InstallCbLogFile,
+    ProtectDataDir,
+    ExcludeFromBackup,
 }
 
 /// A [`Host`] that touches no OS state and records what was asked of it.
@@ -118,6 +139,27 @@ impl Host for TestHost {
     fn word_columns(&self) -> i32 {
         self.rec(HostCall::WordColumns);
         3
+    }
+    fn icloud_load_blob(&self) -> Option<String> {
+        self.rec(HostCall::IcloudLoadBlob);
+        None
+    }
+    fn icloud_save_blob(&self, blob: &str) -> bool {
+        self.rec(HostCall::IcloudSaveBlob(blob.len()));
+        false
+    }
+    fn icloud_available(&self) -> bool {
+        self.rec(HostCall::IcloudAvailable);
+        false
+    }
+    fn install_cb_log_file(&self) {
+        self.rec(HostCall::InstallCbLogFile);
+    }
+    fn protect_data_dir(&self, _dir: &Path) {
+        self.rec(HostCall::ProtectDataDir);
+    }
+    fn exclude_from_backup(&self, _path: &Path) {
+        self.rec(HostCall::ExcludeFromBackup);
     }
 }
 

@@ -6,13 +6,13 @@
 
 use crate::*;
 
-pub(crate) fn boot() -> Rc<RefCell<State>> {
+pub(crate) fn boot(host: Arc<dyn graffito_shell::Host>) -> Rc<RefCell<State>> {
     // Tee `cb:` output to a file in the app container so the cross-device
     // harness has a RECONNECTABLE log channel on a physical iPhone (the
     // devicectl --console stream dies with the wireless link and cannot be
     // re-attached). Debug iOS builds only; a no-op everywhere else. Must run
     // before the first `cb:` line below.
-    platform::install_ios_cb_log_file();
+    host.install_cb_log_file();
     let data_dir = std::env::var("APP_DATA_DIR").map(PathBuf::from).unwrap_or_else(|_| {
         PathBuf::from(std::env::var("HOME").expect("HOME"))
             .join("Library/Application Support/Graffito")
@@ -23,12 +23,12 @@ pub(crate) fn boot() -> Rc<RefCell<State>> {
     // temp-then-rename churn that follows. Then re-assert backup exclusion on
     // the store files — the flag dies with the inode each save replaces, and
     // a build that predates `save_store_file` left them all enrolled.
-    platform::protect_data_dir(&data_dir);
+    host.protect_data_dir(&data_dir);
     if let Ok(entries) = std::fs::read_dir(&data_dir) {
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
             if name.starts_with("store-") && name.ends_with(".json") {
-                platform::exclude_from_backup(&e.path());
+                host.exclude_from_backup(&e.path());
             }
         }
     }
@@ -160,7 +160,7 @@ pub(crate) fn boot() -> Rc<RefCell<State>> {
         pushed: Default::default(),
         effects: Vec::new(),
         poster: crate::pending::Poster::detached(),
-        host: Arc::new(crate::platform::SlintHost),
+        host: host.clone(),
         fees: None,
         usd: None,
         fees_fetched_at: None,
@@ -276,7 +276,7 @@ pub(crate) fn boot() -> Rc<RefCell<State>> {
         // flagged synced locally after the merge.
         let local = s.contact_state();
         let mut incoming = app_core::contacts::parse_contacts_blob(
-            icloud::load_blob().as_deref().unwrap_or(""),
+            s.host.icloud_load_blob().as_deref().unwrap_or(""),
         );
         mark_incoming_synced(&mut incoming);
         let merged = app_core::contacts::merge_state(&local, &incoming, now_ms());
@@ -304,7 +304,7 @@ pub(crate) fn boot() -> Rc<RefCell<State>> {
         // the `Unknown` `Cell` default. `save_contacts` above already set a
         // (numerically identical) value when it ran, but this covers the
         // "nothing changed, no write happened" boot path too.
-        s.last_sync.set(if icloud::available() { SyncStatus::Ok } else { SyncStatus::Failed });
+        s.last_sync.set(if s.host.icloud_available() { SyncStatus::Ok } else { SyncStatus::Failed });
     }
     st
 }

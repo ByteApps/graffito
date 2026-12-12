@@ -295,7 +295,7 @@ pub(crate) fn build_consolidate_confirm(&mut self, rate: f64) {
                 txid: tx.txid_hex.clone(),
                 vsize: tx.vsize,
                 context: format!("Consolidate · {}", net.as_str()),
-                return_screen: Screen::Sweep, // overwritten by show_confirm
+                return_screen: Route::Sweep, // overwritten by show_confirm
                 payload: PendingPayload::Consolidate { snap },
             };
             s.show_confirm(pending, ctx);
@@ -528,7 +528,7 @@ pub(crate) fn build_wconsol_confirm(&mut self, wc: WConsol) {
             "Consolidate wallet · {} — One transaction spends every notebook's coins — all their addresses become publicly linked on-chain.",
             net.as_str()
         ),
-        return_screen: Screen::AccountPicker, // overwritten by show_confirm
+        return_screen: Route::AccountPicker, // overwritten by show_confirm
         payload: PendingPayload::WConsol { snap },
     };
     s.show_confirm(pending, ctx);
@@ -636,7 +636,7 @@ pub(crate) fn on_spending_consolidate_open(&mut self) {
                     txid: tx.txid_hex.clone(),
                     vsize: tx.vsize,
                     context: format!("Consolidate spending coins · {}", net.as_str()),
-                    return_screen: Screen::Coins, // overwritten by show_confirm
+                    return_screen: Route::Coins, // overwritten by show_confirm
                     payload: PendingPayload::SpendingConsolidate { snap },
                 };
                 self.show_confirm(pending, ctx);

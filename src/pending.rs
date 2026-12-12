@@ -908,7 +908,7 @@ pub(crate) fn apply_bundle_to_notebook_file(&self, material: &app_core::identity
     };
     if applied.is_ok() {
         if let Some((_, _, fp8)) = st.nb_addrs.iter().find(|(a, ..)| *a == index) {
-            save_store_file(&store, &st.store_path_for(fp8));
+            save_store_file(&*st.host, &store, &st.store_path_for(fp8));
         }
         true
     } else {
@@ -1192,7 +1192,7 @@ pub(crate) fn apply_sweep_broadcast_result(&mut self, r: SweepBroadcastResult) {
                 } else if let Some(mut store) = st.notebook_store(*index) {
                     mark(&mut store);
                     if let Some((_, _, fp8)) = st.nb_addrs.iter().find(|(a, ..)| *a == *index) {
-                        save_store_file(&store, &st.store_path_for(fp8));
+                        save_store_file(&*st.host, &store, &st.store_path_for(fp8));
                     }
                 }
             }
@@ -1368,7 +1368,7 @@ pub(crate) fn apply_wconsol_broadcast_result(&mut self, r: WConsolBroadcastResul
                     pending_spend: false,
                 });
                 if let Some((_, _, fp8)) = st.nb_addrs.iter().find(|(a, ..)| *a == snap.dest_index) {
-                    save_store_file(&dstore, &st.store_path_for(fp8));
+                    save_store_file(&*st.host, &dstore, &st.store_path_for(fp8));
                 }
             }
             for (index, coins) in &snap.source_locks {
@@ -1382,7 +1382,7 @@ pub(crate) fn apply_wconsol_broadcast_result(&mut self, r: WConsolBroadcastResul
                     }
                 }
                 if let Some((_, _, fp8)) = st.nb_addrs.iter().find(|(a, ..)| *a == *index) {
-                    save_store_file(&store, &st.store_path_for(fp8));
+                    save_store_file(&*st.host, &store, &st.store_path_for(fp8));
                 }
             }
             // Reload the active store from disk (it may be source and/or

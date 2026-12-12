@@ -3634,7 +3634,7 @@ pub(crate) fn on_compose_send(&mut self) {
                     txid: composed.tx.txid_hex.clone(),
                     vsize: composed.tx.vsize,
                     context: note_context(to.is_some(), private, net),
-                    return_screen: Screen::Compose, // overwritten by show_confirm
+                    return_screen: Route::Compose, // overwritten by show_confirm
                     payload: PendingPayload::Compose {
                         composed,
                         text: text.clone(),
@@ -3882,7 +3882,7 @@ pub(crate) fn on_spending_compose_send(&mut self) {
             txid,
             vsize,
             context: note_context(to.is_some(), private, net),
-            return_screen: Screen::Compose, // overwritten by show_confirm
+            return_screen: Route::Compose, // overwritten by show_confirm
             payload: PendingPayload::ComposeSpending {
                 text: text.clone(),
                 private,
@@ -4326,7 +4326,7 @@ pub(crate) fn on_compose_send_mixed(&mut self) {
             txid,
             vsize,
             context: note_context(to.is_some(), private, net),
-            return_screen: Screen::Compose, // overwritten by show_confirm
+            return_screen: Route::Compose, // overwritten by show_confirm
             payload: PendingPayload::ComposeMixed {
                 text: text.clone(),
                 private,

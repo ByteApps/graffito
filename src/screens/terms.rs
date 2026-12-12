@@ -11,9 +11,9 @@ pub(crate) fn on_accept_terms(&mut self) {
         // NOT part of U2's log-contract change (only `cb: sys-back` is) —
         // `target_screen` is the real Screen value passed to the window.
         let target = if self.material.is_some() { 17 } else { 0 };
-        let target_screen = if self.material.is_some() { Screen::Notebooks } else { Screen::Onboarding };
+        let target_screen = if self.material.is_some() { Route::Notebooks } else { Route::Onboarding };
         self.view.ui.terms_accept_mode = false;
-        self.view.ui.screen = shell_sync::route_from_screen(target_screen);
+        self.view.ui.screen = target_screen;
         println!("cb: accept-terms target={target}");
     }
 }

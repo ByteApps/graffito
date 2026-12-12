@@ -166,7 +166,7 @@ pub(crate) fn on_set_coins_segment(&mut self, seg: String) {
 
 pub(crate) fn on_open_activity(&mut self) {
         println!("cb: open-activity");
-        self.view.ui.return_screen = shell_sync::route_from_screen(if self.view.ui.screen == Route::Notebooks { Screen::Notebooks } else { Screen::Home });
+        self.view.ui.return_screen = if self.view.ui.screen == Route::Notebooks { Route::Notebooks } else { Route::Home };
         self.update_activity();
         self.view.ui.status = "".into();
         self.view.ui.screen = Route::Activity;
@@ -444,7 +444,7 @@ pub(crate) fn on_confirm_cancel(&mut self) {
         }
         let kind = self.pending_broadcast.as_ref().map(|p| p.kind).unwrap_or("?");
         println!("cb: confirm cancel kind={kind}");
-        let return_screen = self.pending_broadcast.take().map(|p| p.return_screen).unwrap_or(Screen::Home);
+        let return_screen = self.pending_broadcast.take().map(|p| p.return_screen).unwrap_or(Route::Home);
         self.view.ui.confirm_warn = "".into();
         self.view.confirm.confirm_txid = "".into();
         self.view.confirm.confirm_context = "".into();
@@ -461,7 +461,7 @@ pub(crate) fn on_confirm_cancel(&mut self) {
             self.signed_psbt = None;
             self.view.ui.psbt_signed = false;
         }
-        self.view.ui.screen = shell_sync::route_from_screen(return_screen);
+        self.view.ui.screen = return_screen;
     }
 
 pub(crate) fn on_account_cancel(&mut self) {

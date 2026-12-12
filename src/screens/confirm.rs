@@ -208,7 +208,7 @@ pub(crate) fn record_watch_spend(&mut self, ws: &WatchSpend, txid: &str, raw: &s
                 } else if let Some(mut store) = st.notebook_store(*index) {
                     lock(&mut store, *index);
                     if let Some((_, _, fp8)) = st.nb_addrs.iter().find(|(a, ..)| *a == *index) {
-                        save_store_file(&store, &st.store_path_for(fp8));
+                        save_store_file(&*st.host, &store, &st.store_path_for(fp8));
                     }
                 }
             }
@@ -251,7 +251,7 @@ pub(crate) fn record_watch_spend(&mut self, ws: &WatchSpend, txid: &str, raw: &s
                             pending_spend: false,
                         });
                         if let Some((_, _, fp8)) = st.nb_addrs.iter().find(|(a, ..)| *a == dest) {
-                            save_store_file(&dstore, &st.store_path_for(fp8));
+                            save_store_file(&*st.host, &dstore, &st.store_path_for(fp8));
                         }
                     }
                 }
@@ -502,7 +502,7 @@ pub(crate) fn show_confirm(&mut self, pending: PendingBroadcast, ctx: app_core::
         sum.lock_time,
         i32::from(sum.warn.is_some()),
     );
-    let return_screen = shell_sync::screen_from_route(st.view.ui.screen);
+    let return_screen = st.view.ui.screen;
     st.view.ui.status = "".into();
     st.pending_broadcast = Some(PendingBroadcast { return_screen, ..pending });
     st.view.ui.screen = Route::Confirm;
@@ -539,7 +539,7 @@ pub(crate) fn enter_rebroadcast_confirm(&mut self, ref_id: String, is_note: bool
         txid,
         vsize,
         context: format!("Rebroadcast · {}", net.as_str()),
-        return_screen: Screen::Activity, // overwritten by show_confirm
+        return_screen: Route::Activity, // overwritten by show_confirm
         payload: PendingPayload::Rebroadcast { ref_id },
     };
     st.show_confirm(pending, ctx);
@@ -679,7 +679,7 @@ pub(crate) fn set_confirm_from_psbt(&mut self, psbt: bitcoin::Psbt) {
         txid,
         vsize,
         context,
-        return_screen: Screen::ImportSignedPsbt, // overwritten by show_confirm
+        return_screen: Route::ImportSignedPsbt, // overwritten by show_confirm
         payload: PendingPayload::Psbt,
     };
     st.show_confirm(pending, confirm_ctx);
@@ -899,7 +899,7 @@ pub(crate) fn on_confirm_broadcast(&mut self) {
                 };
                 let net = self.network;
                 self.pending_broadcast = None;
-                self.view.ui.screen = shell_sync::route_from_screen(pending.return_screen);
+                self.view.ui.screen = pending.return_screen;
                 self.wallet_tx_busy = true;
                 self.view.confirm.wallet_tx_busy = true;
                 let raw = pending.raw_hex.clone();
@@ -924,7 +924,7 @@ pub(crate) fn on_confirm_broadcast(&mut self) {
                 };
                 let net = self.network;
                 self.pending_broadcast = None;
-                self.view.ui.screen = shell_sync::route_from_screen(pending.return_screen);
+                self.view.ui.screen = pending.return_screen;
                 self.wallet_tx_busy = true;
                 self.view.confirm.wallet_tx_busy = true;
                 let raw = pending.raw_hex.clone();
@@ -949,7 +949,7 @@ pub(crate) fn on_confirm_broadcast(&mut self) {
                 };
                 let net = snap.network;
                 self.pending_broadcast = None;
-                self.view.ui.screen = shell_sync::route_from_screen(pending.return_screen);
+                self.view.ui.screen = pending.return_screen;
                 self.wallet_tx_busy = true;
                 self.view.confirm.wallet_tx_busy = true;
                 let raw = pending.raw_hex.clone();
@@ -974,7 +974,7 @@ pub(crate) fn on_confirm_broadcast(&mut self) {
                 };
                 let net = self.network;
                 self.pending_broadcast = None;
-                self.view.ui.screen = shell_sync::route_from_screen(pending.return_screen);
+                self.view.ui.screen = pending.return_screen;
                 self.wallet_tx_busy = true;
                 self.view.confirm.wallet_tx_busy = true;
                 let raw = pending.raw_hex.clone();
@@ -1028,7 +1028,7 @@ pub(crate) fn on_confirm_broadcast(&mut self) {
                 }
                 self.save_store();
                 self.pending_broadcast = None;
-                self.view.ui.screen = shell_sync::route_from_screen(pending.return_screen);
+                self.view.ui.screen = pending.return_screen;
                 self.act_pending_ref = Some(renamed_note_id.clone().unwrap_or_else(|| ref_id.clone()));
                 self.update_activity();
                 let raw = pending.raw_hex.clone();
@@ -1051,7 +1051,7 @@ pub(crate) fn on_confirm_broadcast(&mut self) {
                 };
                 let net = self.network;
                 self.pending_broadcast = None;
-                self.view.ui.screen = shell_sync::route_from_screen(pending.return_screen);
+                self.view.ui.screen = pending.return_screen;
                 self.act_pending_ref = Some(ref_id.clone());
                 self.update_activity();
                 let raw = pending.raw_hex.clone();

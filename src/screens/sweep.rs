@@ -525,7 +525,7 @@ pub(crate) fn build_sweep_confirm(&mut self, dest: String, rate: f64) {
                 txid: tx.txid_hex.clone(),
                 vsize: tx.vsize,
                 context: format!("Sweep to {}… · {}", &dest[..14.min(dest.len())], net.as_str()),
-                return_screen: Screen::Sweep, // overwritten by show_confirm
+                return_screen: Route::Sweep, // overwritten by show_confirm
                 payload: PendingPayload::Sweep { snap },
             };
             s.show_confirm(pending, ctx);

@@ -1216,4 +1216,22 @@ impl graffito_shell::Host for SlintHost {
     fn word_columns(&self) -> i32 {
         word_columns()
     }
+    fn icloud_load_blob(&self) -> Option<String> {
+        crate::icloud::load_blob()
+    }
+    fn icloud_save_blob(&self, blob: &str) -> bool {
+        crate::icloud::save_blob(blob)
+    }
+    fn icloud_available(&self) -> bool {
+        crate::icloud::available()
+    }
+    fn install_cb_log_file(&self) {
+        install_ios_cb_log_file()
+    }
+    fn protect_data_dir(&self, dir: &std::path::Path) {
+        protect_data_dir(dir)
+    }
+    fn exclude_from_backup(&self, path: &std::path::Path) {
+        exclude_from_backup(path)
+    }
 }
