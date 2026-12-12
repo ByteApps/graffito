@@ -28,12 +28,40 @@ object RealEnv {
     /** A fresh private data directory for one test run (not `filesDir` itself, so no real notes are touched). */
     fun newDataDir(): File = File(ctx.filesDir, "w1-test-${System.nanoTime()}").also { it.mkdirs() }
 
+    /**
+     * Written by a run once it has checked that no key exists, and removed when the run
+     * ends. A key is wiped only while this marker exists, i.e. only a key this run created;
+     * a key with no marker (a developer's own) is never touched.
+     */
+    private val marker: File get() = File(ctx.filesDir, "w1-test-run.marker")
+
+    /**
+     * Refuse to run over a key this run did not create, then claim the run. A marker left by
+     * a killed run is cleaned together with the blob only when the blob was written after that
+     * marker and within [STALE_WINDOW_MS] of it; anything else is refused, never deleted.
+     */
     fun requireNoKey() {
-        check(!blob.exists()) { "refusing to run a real-mode test: ${blob.name} already exists (not created by a test run)" }
+        if (blob.exists()) {
+            val stale = marker.exists() && blob.lastModified() >= marker.lastModified() &&
+                blob.lastModified() - marker.lastModified() <= STALE_WINDOW_MS
+            check(stale) { "refusing to run a real-mode test: ${blob.name} already exists (not created by a test run)" }
+            wipeKey()
+        }
+        marker.writeText("run")
     }
 
-    /** Remove the identity the test created: the blob and the keystore entry. */
+    /** True while a run owns the key slot (tests). */
+    fun runOwnsKey(): Boolean = marker.exists()
+
+    /** The run ends: nothing it created is left and the claim is released. */
+    fun endRun() {
+        wipeKey()
+        marker.delete()
+    }
+
+    /** Remove the identity this run created: the blob and the keystore entry. No marker, no wipe. */
     fun wipeKey() {
+        if (!marker.exists()) return
         blob.delete()
         try {
             val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -42,6 +70,8 @@ object RealEnv {
             android.util.Log.w("GraffitoTest", "keystore wipe: ${e.javaClass.simpleName}")
         }
     }
+
+    private const val STALE_WINDOW_MS = 2 * 60 * 60 * 1000L
 
     fun deleteTree(d: File) { d.deleteRecursively() }
 

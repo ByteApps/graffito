@@ -50,8 +50,9 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
         if (fixture == null) {
             if (!pre.freshIdentity) unsupported("preconditions other than a fixture or a fresh identity")
             if (pre.o.optBoolean("node")) unsupported("a funded node (no public network in these tests)")
-            real = true
+            // The guard first: `real` (which makes close() wipe the key) is set only once it has passed.
             RealEnv.requireNoKey()
+            real = true
             RealEnv.startCapture()
             dataDir = RealEnv.newDataDir()
             return
@@ -73,7 +74,7 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
 
     fun close() {
         scenario?.close(); scenario = null; model = null
-        if (real) { RealEnv.wipeKey(); dataDir?.let { RealEnv.deleteTree(it) } }
+        if (real) { RealEnv.endRun(); dataDir?.let { RealEnv.deleteTree(it) } }
     }
 
     private fun idle() { rule.waitForIdle() }
@@ -170,7 +171,7 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
         while (route() != expected && System.currentTimeMillis() < end) Thread.sleep(50)
         // F02 expects the account picker after an xprv import; the real shell activates account 0 and lands on
         // the notebook list instead (graffito-shell import_key.rs, "Sal 2026-07-22"). A stale spec, not a screen fault.
-        if (expected == "account-picker" && route() == "notebooks") unsupported("flow spec expects account-picker after a seed import, the shell lands on notebooks")
+        if (expected == "account-picker" && route() == "notebooks") throw DriverMismatch("flow spec expects account-picker after a seed import, the shell lands on notebooks")
         return route()
     }
 

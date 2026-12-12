@@ -61,6 +61,13 @@ class FlowSpec(val o: JSONObject) {
 class DriverUnsupported(msg: String) : Exception(msg)
 class DriverFailed(msg: String) : Exception(msg)
 
+/**
+ * The spec expects something the shell provably does not do (a stale spec, not a UI fault):
+ * the step is reported as not passed, but the app is fine, so later steps still run from
+ * wherever the shell actually is.
+ */
+class DriverMismatch(msg: String) : Exception(msg)
+
 /** One way of operating an app by accessibility identifier. */
 interface AppDriver {
     fun prepare(pre: FlowPreconditions)
@@ -164,6 +171,7 @@ object Flows {
                     catch (e: Exception) { StepStatus.Fail(e.message ?: e.toString()) }
                 tainted != null -> StepStatus.Unsupported("depends on an earlier unsupported step ($tainted)")
                 else -> try { exec(s, d, vars, mark); StepStatus.Pass }
+                catch (e: DriverMismatch) { StepStatus.Unsupported("known spec mismatch: ${e.message}") }
                 catch (e: DriverUnsupported) { tainted = "step $i: ${e.message}"; StepStatus.Unsupported(e.message ?: "") }
                 catch (e: Exception) { StepStatus.Fail(e.message ?: e.toString()) }
             }
