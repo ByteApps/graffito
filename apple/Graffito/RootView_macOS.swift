@@ -11,17 +11,28 @@ struct RootView: View {
     private var termsSheet: Bool { model.route == .terms }
 
     var body: some View {
-        NavigationSplitView {
-            Sidebar(model: model)
-                .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 320)
-        } detail: {
-            if termsSheet {
-                Color.clear
-            } else {
+        Group {
+            if model.route.section == .flow && !termsSheet {
+                // Setup (no key yet): the sidebar has nothing to show, so the
+                // flow gets the whole window.
                 RoutedScreen(model: model, route: model.route, showsBack: model.route.showsBack)
+                    .background(.background)
+            } else {
+                NavigationSplitView {
+                    Sidebar(model: model)
+                        .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 320)
+                } detail: {
+                    if termsSheet {
+                        Color.clear
+                    } else {
+                        RoutedScreen(model: model, route: model.route, showsBack: model.route.showsBack)
+                    }
+                }
             }
         }
         .frame(minWidth: 760, minHeight: 480)
+        .fileDialogs(AppModel.files)
+        .failureOverlay(model)
         .tint(.bitcoinOrange)
         .driverActiveLook()
         .sheet(isPresented: Binding(

@@ -24,6 +24,8 @@ struct RootView: View {
             }
         }
         .tint(.bitcoinOrange)
+        .fileDialogs(AppModel.files)
+        .failureOverlay(model)
         .fullScreenCover(isPresented: Binding(
             get: { termsGate },
             set: { if !$0 && termsGate { model.dispatch(.ui(.navBack)) } }

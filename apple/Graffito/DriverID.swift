@@ -4,9 +4,14 @@ extension View {
     /// Sets the accessibility identifier. In macOS Debug builds it also records
     /// the view's frame for the in-process test driver (a fallback to walking
     /// the accessibility tree); everywhere else it is only the identifier.
-    func driverID(_ id: String, value: String? = nil) -> some View {
+    ///
+    /// `variant` tells apart several controls that send the same action with
+    /// different arguments (the entropy source rows): the identifier stays the
+    /// generated one, and the Mac driver registers it as `<id>|<variant>`.
+    func driverID(_ id: String, value: String? = nil, variant: String? = nil) -> some View {
         #if os(macOS) && DEBUG
-        return accessibilityIdentifier(id).background(DriverIDProbe(id: id, value: value).id(id))
+        let key = variant.map { "\(id)|\($0)" } ?? id
+        return accessibilityIdentifier(id).background(DriverIDProbe(id: key, value: value).id(key))
         #else
         return accessibilityIdentifier(id)
         #endif
@@ -87,3 +92,12 @@ private struct DriverTextProbe: View {
     }
 }
 #endif
+
+extension View {
+    /// An id for one of a list: `template` is a generated id with `<n>` (for
+    /// example "dice.face.<n>"), replaced by `n`. The tests check each template
+    /// against `accessibilityIds()`.
+    func driverRowID(_ template: String, _ n: Int, value: String? = nil) -> some View {
+        driverID(template.replacingOccurrences(of: "<n>", with: "\(n)"), value: value)
+    }
+}

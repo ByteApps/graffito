@@ -91,7 +91,7 @@ final class NativeSkeletonTests: XCTestCase {
         model.dispatch(.ui(.navBack))
         model.dispatch(.terms(.acceptTerms))
         XCTAssertEqual(app.dispatched(), [.ui(.navBack), .terms(.acceptTerms)])
-        XCTAssertEqual(model.testReadout, "route=info;dispatched=\(model.dispatchedDescriptions.joined(separator: "|"))")
+        XCTAssertEqual(model.testReadout, "route=info;dispatched=\(model.dispatchedDescriptions.joined(separator: "|"));inputs=")
         XCTAssertNil(AppModel(app: try GraffitoApp.newFixture(name: "info")).testReadout)
     }
 
