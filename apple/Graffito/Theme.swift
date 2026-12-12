@@ -26,6 +26,14 @@ extension View {
     }
 }
 
+extension View {
+    /// Every button that is not the primary action: bordered, tinted with the
+    /// label colour, so the orange stays on the primary action.
+    func secondaryButton() -> some View {
+        self.buttonStyle(.bordered).tint(.primary).foregroundStyle(.primary)
+    }
+}
+
 /// Wraps URLs in a plain text in links, so "byteapps.com/..." is tappable.
 /// The text itself is never changed.
 func linkified(_ text: String) -> AttributedString {
@@ -51,6 +59,7 @@ func secureLink(_ url: URL) -> URL {
 /// Filled #F7931A capsule with a black label, the same in light and dark and
 /// whether or not the window is active (macOS).
 struct OrangePrimaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.body.weight(.semibold))
@@ -58,7 +67,7 @@ struct OrangePrimaryButtonStyle: ButtonStyle {
             .padding(.horizontal, 20)
             .frame(minHeight: 44)
             .background(Capsule().fill(Color.bitcoinOrange))
-            .opacity(configuration.isPressed ? 0.8 : 1)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.4)
             .contentShape(Capsule())
     }
 }

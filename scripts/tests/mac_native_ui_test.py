@@ -127,7 +127,9 @@ def main(review, accept, shots):
     check("placement: place leaves every window frame alone once parked",
           [x["frame"] for x in before_w["windows"]] == [x["frame"] for x in w["windows"]], f"{before_w['windows']} -> {w['windows']}")
     sheets = [x for x in w["windows"] if x["sheet"]]
-    parents = [x for x in w["windows"] if not x["sheet"]]
+    # AppKit's own text-input window (TUINSWindow) is never visible; it is
+    # not a parent.
+    parents = [x for x in w["windows"] if not x["sheet"] and x["visible"]]
     check("placement: sheet still attached to its parent", all(x.get("attached") for x in sheets), str(sheets))
     check("placement: one sheet and one parent", len(sheets) == 1 and len(parents) == 1, str(w))
     if len(sheets) == 1 and len(parents) == 1:
