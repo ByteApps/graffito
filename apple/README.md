@@ -44,10 +44,10 @@ apple/
   asynchronously), `AppModel.userPopped(from:)` bumps `navResync`, which the
   stack reads and is keyed on, so it is rebuilt from the route. That logic is
   unit-tested (`testUserPopResyncsOnlyWhenTheShellStaysPut`); the swipe
-  gesture itself and the visual snap-back are not driven by any test. Tab taps send the existing
-  open-actions (`ui.open-notebooks`, `settings.open-coins`,
-  `notebooks.settings-open`). macOS: sidebar selection is derived from the
-  route, selecting sends the matching open-action, the detail column renders
+  gesture itself and the visual snap-back are not driven by any test. Tab taps send
+  `ui.select-tab` (`.ui(.selectTab(.notes | .wallet | .settings))`). macOS: sidebar
+  selection is derived from the route, the Notebooks and Coins rows send
+  `ui.select-tab` and the others their open-actions, the detail column renders
   the route; Settings (Cmd+,) is a `Settings` scene with an About tab.
 - **Placement.** info: pushed from Settings (iOS), detail column and the
   Settings About tab (macOS). terms: full-screen cover in first-run accept
@@ -74,10 +74,10 @@ a real identity:
 
 ```sh
 GRAFFITO_FIXTURE=info  GRAFFITO_KEYCHAIN_MEMORY=1 .../Graffito   # or -GRAFFITO_FIXTURE info
-GRAFFITO_FIXTURE=terms GRAFFITO_TERMS_ACCEPT_MODE=1 ...           # first-run accept mode
+GRAFFITO_FIXTURE=terms-accept ...                                 # first-run accept mode
 ```
 
-A normal launch (hooks-off bridge) ignores both variables. In fixture mode
+A normal launch (hooks-off bridge) ignores the fixture variable. In fixture mode
 the screen root's accessibility value reads
 `route=<slug>;dispatched=<action>|...`, which the iOS UI tests use; on macOS
 the driver has `route`, `dispatched`, `load_fixture` (`name`), `appearance`
@@ -92,16 +92,6 @@ name, the `screen.<route>` id and nothing else. The Mac sidebar has no notes
 list column yet, Compose is pushed rather than a sheet, the iOS tab bar has
 no ids (there are none in the generated list), and the Mac Settings scene's
 General tab is a stub.
-
-## Contract changes wanted (additive, not made here)
-
-- A fixture `terms-accept` (or a way to set `terms_accept_mode`): no fixture
-  shows the first-run accept button, so tests force it with
-  `GRAFFITO_TERMS_ACCEPT_MODE=1` (a presentation override in fixture mode).
-- A tab/section action (for example `UiAction::SelectTab(Notes|Wallet|Settings)`):
-  the tab bar currently reuses `ui.open-notebooks`, `settings.open-coins` and
-  `notebooks.settings-open`, the last of which is only meaningful from the
-  notebooks screen.
 
 ## Build and test
 

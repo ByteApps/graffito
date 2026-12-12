@@ -6,6 +6,21 @@
 use crate::route::Route;
 use crate::secret::Secret;
 
+/// (Named ShellTab because a generated `Tab` would shadow SwiftUI's.)
+/// One of the three top-level sections of the native tab bar / sidebar.
+/// Not a Slint concept (the Slint app has no tab bar): `UiAction::SelectTab`
+/// navigates to the section's root screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum ShellTab {
+    /// The notebook list (`Route::Notebooks`).
+    Notes,
+    /// The coins screen (`Route::Coins`).
+    Wallet,
+    /// The settings screen (`Route::Settings`).
+    Settings,
+}
+
 /// Callbacks of the Slint `Ui` global.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
@@ -100,6 +115,28 @@ pub enum UiAction {
     BackLogged(bool, Route),
     /// A secret is (true) or is no longer (false) on screen; block or allow screenshots.
     SecureScreenChanged(bool),
+    /// Native tab bar / sidebar: go to a section's root. No Slint callback;
+    /// runs the same handler as `OpenNotebooks`, `SettingsAction::OpenCoins`
+    /// or `NotebooksAction::SettingsOpen`.
+    SelectTab(ShellTab),
+    /// Settings "Switch identity" row: open the reset-identity confirmation
+    /// (sets `ui.show_reset_confirm`; Slint assigns the property directly).
+    /// Cancel is `NavBack`; the confirmed step is `ModalsAction::ResetIdentity`.
+    OpenResetConfirm,
+    /// Quantum keys "Export private key…": open the export-private warning
+    /// (sets `ui.pq_show_export_private_confirm`; Slint assigns the property
+    /// directly). Dismiss is `NavBack`; the steps inside are
+    /// `ModalsAction::PqImportedRevealPrivate` and `PqImportedHidePrivate`.
+    OpenPqExportPrivateConfirm,
+    /// Dice screen "Clear" with more than 5 rolls: open the clear confirmation
+    /// (sets `ui.show_dice_clear_confirm`; Slint assigns the property directly
+    /// after its own `dice-count > 5` check, which the native UI repeats).
+    /// "Keep rolling" is `NavBack`; the confirmed step is `UiAction::DiceClear`.
+    OpenDiceClearConfirm,
+    /// Quantum keys "Backup private key…": open the backup confirmation (sets
+    /// `ui.pq_show_backup_confirm`; Slint assigns the property directly).
+    /// Cancel is `NavBack`.
+    OpenPqBackupConfirm,
 }
 
 /// Callbacks of the Slint `Modals` global.

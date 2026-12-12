@@ -25,13 +25,6 @@ enum LaunchConfig {
         if let i = arguments.firstIndex(of: "-GRAFFITO_FIXTURE"), i + 1 < arguments.count { return arguments[i + 1] }
         return nil
     }
-
-    /// Test-only: show the terms screen in its first-run accept mode, which no
-    /// fixture sets (see the contract request in apple/README.md). Honoured in
-    /// fixture mode only.
-    static func forceTermsAcceptMode(environment: [String: String], fixture: String?) -> Bool {
-        fixture != nil && environment["GRAFFITO_TERMS_ACCEPT_MODE"] == "1"
-    }
 }
 
 struct NotInFixtureMode: Error {}
@@ -58,18 +51,14 @@ final class AppModel {
     let version = bridgeVersion()
 
     @ObservationIgnored private let app: GraffitoApp
-    @ObservationIgnored private let forceTermsAcceptMode: Bool
     @ObservationIgnored private var listener: AppListener?
 
-    init(app: GraffitoApp, fixtureName: String? = nil, forceTermsAcceptMode: Bool = false) {
+    init(app: GraffitoApp, fixtureName: String? = nil) {
         assertContractVersion()
         self.app = app
         self.fixtureName = fixtureName
-        self.forceTermsAcceptMode = forceTermsAcceptMode
         route = app.route()
-        var u = app.ui()
-        if forceTermsAcceptMode { u.termsAcceptMode = true }
-        ui = u
+        ui = app.ui()
         info = app.info()
         terms = app.terms()
         let bridge = ModelListener { [weak self] sections in
@@ -85,9 +74,7 @@ final class AppModel {
             environment: env, arguments: ProcessInfo.processInfo.arguments, hooksEnabled: testHooksEnabled())
         guard let name else { return AppModel(app: GraffitoApp()) }
         do {
-            return try AppModel(
-                app: GraffitoApp.newFixture(name: name), fixtureName: name,
-                forceTermsAcceptMode: LaunchConfig.forceTermsAcceptMode(environment: env, fixture: name))
+            return try AppModel(app: GraffitoApp.newFixture(name: name), fixtureName: name)
         } catch {
             fatalError("unknown fixture \(name): \(error)")
         }
@@ -107,9 +94,7 @@ final class AppModel {
     }
 
     private func pullUi() {
-        var u = app.ui()
-        if forceTermsAcceptMode { u.termsAcceptMode = true }
-        ui = u
+        ui = app.ui()
         route = app.route()
     }
 

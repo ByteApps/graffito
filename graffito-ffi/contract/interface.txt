@@ -705,6 +705,10 @@ enum SettingsAction
   SetComposeDefaultPayfrom(String)
   SetComposeDefaultCoins(String)
   SetComposeDefaultPqMlkem(String)
+enum ShellTab
+  Notes
+  Wallet
+  Settings
 enum SweepAction
   SetSweepTier(i32)
   SweepRateChanged
@@ -758,6 +762,11 @@ enum UiAction
   NavBack
   BackLogged(bool, Route)
   SecureScreenChanged(bool)
+  SelectTab(ShellTab)
+  OpenResetConfirm
+  OpenPqExportPrivateConfirm
+  OpenDiceClearConfirm
+  OpenPqBackupConfirm
 enum ViewSection
   Ui
   Modals

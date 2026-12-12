@@ -43,7 +43,8 @@ class FlowSpecTest {
     fun everyIdRouteAndModalIsReal() {
         val ids = accessibilityIds()
         val names = fixtureNames()
-        val routes = names.filter { !it.startsWith("modal-") }.toSet()
+        // "terms-accept" is a state of the terms route, not a route of its own.
+        val routes = names.filter { !it.startsWith("modal-") && it != "terms-accept" }.toSet()
         val modals = names.filter { it.startsWith("modal-") }.map { it.removePrefix("modal-") }.toSet()
         assertEquals(28, routes.size)
         val problems = mutableListOf<String>()

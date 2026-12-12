@@ -17,17 +17,16 @@ import uniffi.graffito_shell.Route
 import uniffi.graffito_shell.TermsAction
 
 /**
- * Terms in first-run accept mode. No bridge fixture is in accept mode, so
- * this drives the stateless [GraffitoContent] with the `terms` fixture's
- * views and `termsAcceptMode = true`, and a recording dispatch.
+ * Terms in first-run accept mode: the stateless [GraffitoContent] with the
+ * `terms-accept` fixture's views and a recording dispatch.
  */
 class TermsAcceptModeTest {
     @get:Rule val rule = createComposeRule()
 
     @Test
     fun acceptScreenShowsGateAndSendsAcceptTermsOnly() {
-        val app = GraffitoApp.newFixture("terms")
-        val ui = app.ui().copy(termsAcceptMode = true)
+        val app = GraffitoApp.newFixture("terms-accept")
+        val ui = app.ui()
         val sent = mutableListOf<Action>()
         rule.setContent {
             GraffitoTheme {

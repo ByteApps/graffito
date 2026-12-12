@@ -104,8 +104,7 @@
     {
       "kind": "expect_text",
       "id": "activity.row.0.status",
-      "contains": "pending",
-      "todo": "the pending label text is not fixed by the source contract"
+      "contains": "pending"
     },
     {
       "kind": "tap",
@@ -150,8 +149,7 @@
     {
       "kind": "expect_text",
       "id": "activity.row.0.status",
-      "contains": "confirmed",
-      "todo": "the confirmed label text is not fixed by the source contract"
+      "contains": "confirmed"
     }
   ]
 }

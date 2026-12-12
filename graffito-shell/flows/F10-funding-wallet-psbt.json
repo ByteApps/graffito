@@ -94,7 +94,7 @@
     {
       "kind": "expect_cb",
       "line_pattern": "funding-refresh notebook=* spending=*",
-      "todo": "which cb: line the descriptor import emits is not determined"
+      "todo": "the descriptor import (on_funding_use) prints no cb: line; funding-refresh is logged only when the refresh control's scan lands, so this step needs a refresh tap or a different observable"
     },
     {
       "kind": "type",

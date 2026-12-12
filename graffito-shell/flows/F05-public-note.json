@@ -133,8 +133,7 @@
     {
       "kind": "expect_text",
       "id": "home.note-row.0.status",
-      "contains": "confirmed",
-      "todo": "the status label's text (confirmed vs a badge) is not fixed by the source contract"
+      "contains": "confirmed"
     },
     {
       "kind": "screenshot",

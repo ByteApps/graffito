@@ -268,5 +268,39 @@ pub fn validate(flow: &Flow, ctx: &Ctx) -> Vec<String> {
             e(&mut errs, i, "empty todo".into());
         }
     }
+    // A tap on a control that only exists inside one modal must follow an
+    // `expect_modal` for it (the F11 bug: a Save tap aimed at the wrong
+    // dialog). The "open modal" is the last `expect_modal`, forgotten again
+    // by a back tap or a route check.
+    let mut open: Option<&str> = None;
+    for (i, s) in steps.iter().enumerate() {
+        match s.kind.as_str() {
+            "expect_modal" => open = s.modal.as_deref(),
+            "expect_route" => open = None,
+            "tap" => {
+                let id = s.id.as_deref().unwrap_or("");
+                if id == "ui.nav-back" {
+                    open = None;
+                } else if let Some((_, allowed)) = MODAL_ONLY_CONTROLS.iter().find(|(c, _)| *c == id) {
+                    if !open.is_some_and(|m| allowed.contains(&m)) {
+                        e(&mut errs, i, format!("{id} lives in modal {allowed:?}, open modal is {open:?}"));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
     errs
 }
+
+/// Controls that exist only inside particular modals (`ui/modals.slint`):
+/// tapping one while another modal is open (or none) is a flow bug.
+pub const MODAL_ONLY_CONTROLS: &[(&str, &[&str])] = &[
+    ("modals.pq-copy-private", &["pq-backup-confirm"]),
+    ("modals.pq-save-private", &["pq-backup-confirm"]),
+    ("modals.pq-imported-reveal-private", &["pq-export-private-confirm"]),
+    ("modals.pq-imported-copy-private", &["pq-export-private-confirm", "pq-imported-private"]),
+    ("modals.pq-replace-cancel", &["pq-replace-confirm"]),
+    ("ui.pq-replace-confirm", &["pq-replace-confirm"]),
+    ("modals.reset-identity", &["reset-confirm"]),
+];

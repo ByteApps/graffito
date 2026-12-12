@@ -1385,6 +1385,10 @@ impl State {
         core_rpc_save_creds: HashMap<String, bool>,
         core_rpc_session_creds: HashMap<String, (String, Zeroizing<String>)>,
     ) -> State {
+        // Hermetic by construction: a stub State (headless tests) must never
+        // reach the developer's real keychain, whichever handler a test runs
+        // and whether or not GRAFFITO_KEYCHAIN_MEMORY is set.
+        graffito_platform::force_memory_keychain();
         State {
             data_dir: PathBuf::new(),
             network,

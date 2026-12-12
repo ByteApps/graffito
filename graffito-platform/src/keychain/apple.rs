@@ -35,7 +35,18 @@ static MEM_KEYCHAIN: LazyLock<Mutex<StdHashMap<String, String>>> =
     LazyLock::new(|| Mutex::new(StdHashMap::new()));
 
 fn mem_keychain_enabled() -> bool {
-    crate::test_hooks_enabled() && std::env::var("GRAFFITO_KEYCHAIN_MEMORY").as_deref() == Ok("1")
+    let env = crate::test_hooks_enabled() && std::env::var("GRAFFITO_KEYCHAIN_MEMORY").as_deref() == Ok("1");
+    if env {
+        return true;
+    }
+    // A stub `State` forces the in-memory backend process-wide (see
+    // `crate::force_memory_keychain`), so headless handler tests never need
+    // the env switch to stay off the real keychain.
+    if crate::memory_keychain_forced() {
+        crate::note_forced_keychain_hit();
+        return true;
+    }
+    false
 }
 
 use security_framework_sys::item::{
@@ -354,6 +365,7 @@ pub fn identity_exists(account: &str) -> bool {
     if mem_keychain_enabled() {
         return MEM_KEYCHAIN.lock().unwrap().contains_key(account);
     }
+    crate::note_real_keychain_call();
     item_exists(account) || item_exists(&staging_account(account))
 }
 
@@ -388,6 +400,7 @@ pub fn store_secret_protected(account: &str, secret: &str, synced: bool) -> Resu
         MEM_KEYCHAIN.lock().unwrap().insert(account.to_string(), secret.to_string());
         return Ok(());
     }
+    crate::note_real_keychain_call();
     let staging = staging_account(account);
     // Debris from an earlier interrupted write whose primary was since
     // restored — the live item wins, so clear the way.
@@ -455,6 +468,12 @@ pub fn icloud_available() -> bool {
 
 /// Does an iCloud-synced item exist for this account?
 pub fn is_synced(account: &str) -> bool {
+    // Nothing is iCloud-synced in the forced in-memory backend.
+    if crate::memory_keychain_forced() {
+        crate::note_forced_keychain_hit();
+        return false;
+    }
+    crate::note_real_keychain_call();
     KEYCHAIN_DOMAINS.iter().any(|&dp| is_synced_in(account, dp))
 }
 
@@ -579,6 +598,7 @@ pub fn load_secret_protected(account: &str, prompt: &str) -> Result<Option<Strin
     if mem_keychain_enabled() {
         return Ok(MEM_KEYCHAIN.lock().unwrap().get(account).cloned());
     }
+    crate::note_real_keychain_call();
     if let Some(secret) = read_account(account, prompt)? {
         return Ok(Some(secret));
     }
@@ -681,6 +701,7 @@ pub fn delete_secret(account: &str) -> Result<(), String> {
         MEM_KEYCHAIN.lock().unwrap().remove(account);
         return Ok(());
     }
+    crate::note_real_keychain_call();
     let live = purge_account(account);
     let staged = purge_account(&staging_account(account));
     // No key left, so "your key isn't protected" would be a lie. The next
@@ -969,6 +990,7 @@ pub fn store_rpc_creds(network: &str, user: &str, pass: &str) -> Result<(), Stri
         MEM_KEYCHAIN.lock().unwrap().insert(account, encode_rpc_creds(user, pass));
         return Ok(());
     }
+    crate::note_real_keychain_call();
     let staging = rpc_staging_account(network);
     let value = encode_rpc_creds(user, pass);
 
@@ -1006,6 +1028,7 @@ pub fn load_rpc_creds(network: &str) -> Result<Option<(String, String)>, String>
     if mem_keychain_enabled() {
         return Ok(MEM_KEYCHAIN.lock().unwrap().get(&account).and_then(|v| decode_rpc_creds(v)));
     }
+    crate::note_real_keychain_call();
     if let Some(v) = rpc_read_item(&account)? {
         return Ok(decode_rpc_creds(&v));
     }
@@ -1027,6 +1050,7 @@ pub fn delete_rpc_creds(network: &str) -> Result<(), String> {
         MEM_KEYCHAIN.lock().unwrap().remove(&rpc_account(network));
         return Ok(());
     }
+    crate::note_real_keychain_call();
     let live = rpc_delete_account(&rpc_account(network));
     let staged = rpc_delete_account(&rpc_staging_account(network));
     live.and(staged)

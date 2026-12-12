@@ -2,7 +2,7 @@
 """Native macOS UI checks through the in-app driver socket (no pointer, no
 keyboard, no focus). Drives two running Debug instances:
   review   started with GRAFFITO_FIXTURE=info (tour, info, terms review)
-  accept   started with GRAFFITO_FIXTURE=terms GRAFFITO_TERMS_ACCEPT_MODE=1
+  accept   started with GRAFFITO_FIXTURE=terms-accept
 usage: mac_native_ui_test.py REVIEW_SOCKET ACCEPT_SOCKET SHOTS_DIR
 SHOTS_DIR is the directory the apps were told to write screenshots to
 (GRAFFITO_DRIVER_SHOTS); files are written there by relative name.

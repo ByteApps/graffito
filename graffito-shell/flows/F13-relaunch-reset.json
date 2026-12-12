@@ -49,8 +49,7 @@
     },
     {
       "kind": "tap",
-      "id": "settings.open-info",
-      "todo": "the Reset identity control is a Settings row that sets Ui.show-reset-confirm; it has no action id, so its element id is not in the generated list"
+      "id": "ui.open-reset-confirm"
     },
     {
       "kind": "expect_modal",

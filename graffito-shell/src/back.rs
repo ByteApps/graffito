@@ -94,6 +94,18 @@ pub fn back_step(ui: &UiView) -> BackStep {
     if ui.show_reset_confirm {
         return Set(vec![P::ShowResetConfirm(false)]);
     }
+    // The quantum-keys dialogs: back closes the dialog and stays on the
+    // screen, like their own Cancel buttons (the export one also wipes a
+    // revealed private key).
+    if ui.pq_show_backup_confirm {
+        return Set(vec![P::PqShowBackupConfirm(false)]);
+    }
+    if ui.pq_show_export_private_confirm {
+        return Seq(vec![
+            BackOp::Invoke(UiAction::PqImportedHidePrivate),
+            BackOp::Set(P::PqShowExportPrivateConfirm(false)),
+        ]);
+    }
     if !ui.confirm_remove_address.is_empty() {
         return Invoke(UiAction::CancelRemove);
     }
@@ -154,7 +166,10 @@ pub fn back_step(ui: &UiView) -> BackStep {
         return Invoke(UiAction::AccountCancel);
     }
     if s == Route::Coins {
-        return go(Route::Settings);
+        // `return_screen == Coins` marks Coins entered as the Wallet tab's
+        // root (`on_select_tab_wallet`; Slint never leaves that value there):
+        // back goes to the notebook list, not to a Settings nobody opened.
+        return if ui.return_screen == Route::Coins { Invoke(UiAction::OpenNotebooks) } else { go(Route::Settings) };
     }
     if s == Route::FundingWallet {
         return Invoke(UiAction::OpenFunding);
@@ -188,13 +203,9 @@ pub fn back_step(ui: &UiView) -> BackStep {
         return Seq(vec![BackOp::Invoke(UiAction::RevealHide), BackOp::Set(P::Screen(Route::Settings))]);
     }
     if s == Route::QuantumKeys {
-        let mut v = vec![BackOp::Set(P::PqShowBackupConfirm(false)), BackOp::Set(P::PqShowReplaceConfirm(false))];
-        if ui.pq_show_export_private_confirm {
-            v.push(BackOp::Invoke(UiAction::PqImportedHidePrivate));
-        }
-        v.push(BackOp::Set(P::PqShowExportPrivateConfirm(false)));
-        v.push(BackOp::Set(P::Screen(Route::Settings)));
-        return Seq(v);
+        // (the backup / export dialogs are overlays above; only the replace
+        // dialog's flag can still be set here)
+        return Seq(vec![BackOp::Set(P::PqShowReplaceConfirm(false)), BackOp::Set(P::Screen(Route::Settings))]);
     }
     if s == Route::Terms {
         if ui.terms_accept_mode {
@@ -369,20 +380,20 @@ mod tests {
     }
 
     #[test]
-    fn quantum_keys_with_and_without_export_confirm() {
+    fn quantum_keys_dialogs_close_and_stay_on_the_screen() {
         let mut u = at(Route::QuantumKeys);
-        let base = |hide: bool| {
-            let mut v = vec![BackOp::Set(P::PqShowBackupConfirm(false)), BackOp::Set(P::PqShowReplaceConfirm(false))];
-            if hide {
-                v.push(BackOp::Invoke(UiAction::PqImportedHidePrivate));
-            }
-            v.push(BackOp::Set(P::PqShowExportPrivateConfirm(false)));
-            v.push(BackOp::Set(P::Screen(Route::Settings)));
-            Seq(v)
-        };
-        assert_eq!(back_step(&u), base(false));
+        assert_eq!(
+            back_step(&u),
+            Seq(vec![BackOp::Set(P::PqShowReplaceConfirm(false)), BackOp::Set(P::Screen(Route::Settings))])
+        );
+        u.pq_show_backup_confirm = true;
+        assert_eq!(back_step(&u), set(vec![P::PqShowBackupConfirm(false)]));
+        u.pq_show_backup_confirm = false;
         u.pq_show_export_private_confirm = true;
-        assert_eq!(back_step(&u), base(true));
+        assert_eq!(
+            back_step(&u),
+            Seq(vec![BackOp::Invoke(UiAction::PqImportedHidePrivate), BackOp::Set(P::PqShowExportPrivateConfirm(false))])
+        );
     }
 
     #[test]

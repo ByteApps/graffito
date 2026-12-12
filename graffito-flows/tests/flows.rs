@@ -207,3 +207,26 @@ fn no_flow_fails_headless_and_the_summary_matches() {
     let want = std::fs::read_to_string(&p).expect("flows-summary.txt");
     assert_eq!(want, out, "flows-summary.txt out of date (UPDATE_SNAPSHOTS=1 regenerates)");
 }
+
+/// F11's old bug: the Save tap sat under the export-private modal, but the
+/// control lives in the backup modal. The validator now knows which modal a
+/// few controls belong to.
+#[test]
+fn a_tap_on_a_modal_only_control_needs_its_modal_open() {
+    use graffito_flows::model::Step;
+    let e = tampered(|f| {
+        f.steps = vec![
+            Step::modal("pq-export-private-confirm"),
+            Step::tap("modals.pq-save-private"),
+        ];
+    });
+    assert!(e.iter().any(|m| m.contains("lives in modal")), "{e:?}");
+    let e = tampered(|f| {
+        f.steps = vec![Step::tap("modals.pq-save-private")];
+    });
+    assert!(e.iter().any(|m| m.contains("lives in modal")), "{e:?}");
+    let e = tampered(|f| {
+        f.steps = vec![Step::modal("pq-backup-confirm"), Step::tap("modals.pq-save-private")];
+    });
+    assert!(!e.iter().any(|m| m.contains("lives in modal")), "{e:?}");
+}
