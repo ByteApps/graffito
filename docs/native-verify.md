@@ -25,7 +25,7 @@ go to the terminal; a failed step prints the tail of its log.
 | `preflight` | Tool presence and versions. Refuses to run (names only, never values) if any `ANDROID_UPLOAD_*`, `APP_STORE_CONNECT_*`, `ASC_*`, `FASTLANE_*`, `MATCH_*`, `GH_TOKEN` or `GITHUB_TOKEN` is set. Greps this script and the scripts it calls for signing/upload references outside comments. A failed preflight skips everything after it. |
 | `rust` | `cargo test --locked` for `notes-core`, `graffito-core`, `graffito-ffi`; then `app-core` with every test file except the two node suites, built the way `ci.yml` does. |
 | `node` | `regtest-node.sh start --run-id <id>`; later steps see its `CN_*` / `CORE_RPC_*` variables. Then `core_rpc_conformance` with `--test-threads=1`. The exit trap stops exactly that node. |
-| `bridge` | `build-bridge.sh`, then `build-bridge.sh --check`. |
+| `bridge` | `build-bridge.sh --android` (marker must be absent), `build-bridge.sh --test-hooks` (marker present), then `build-bridge.sh --check --test-hooks` (see "Test hooks" below). |
 | `ios` | `xcodegen generate`, `xcodebuild test` on the simulator, result bundle in the run dir, attachments exported with `xcresulttool export attachments`. |
 | `android` | Starts the AVD headless on a free even console port in 5580-5680, waits for boot, `adb reverse` of the node port if the node step ran, `connectedDebugAndroidTest`, copies the additional test output PNGs. Emulators already attached are never used or touched; only the one this run started is stopped (by serial, then PID). |
 | `macos` | `scripts/tests/mac-driver-test.sh` (in-process driver; no XCUITest, no real pointer or keyboard). |
@@ -33,6 +33,56 @@ go to the terminal; a failed step prints the tail of its log.
 | `sheets` | ImageMagick contact sheets: Slint screens in pages of 8, one sheet with the iOS, macOS and Android spike screenshots side by side, and a static `index.html`. |
 
 `--keep` leaves the node and emulator running and prints how to stop them.
+
+### Test hooks
+
+The bridge's `test-hooks` Cargo feature is off by default. `scripts/build-bridge.sh
+--android` (what a store build would call) builds the `.so` without it;
+`--test-hooks` is an explicit opt-in, which `native-verify.sh`'s bridge step
+passes because the Android instrumented test needs it. What the feature turns
+on:
+
+- `graffito-ffi`: `storage_probe()` and `storage_round_trip()` do real work on
+  Android (without the feature they return `None` / `false` on every host);
+  `test_hooks_enabled()` reports `true`.
+- `graffito-platform` (`ui-test-hooks`, which `test-hooks` forwards to): its
+  `test_hooks_enabled()` gate, which on Apple lets `GRAFFITO_KEYCHAIN_MEMORY=1`
+  divert key storage to memory. On Android that gate has no other effect. The
+  Apple static libs and xcframework are built from the default feature set,
+  so a shipped Apple build never honours that variable (debug builds, such as
+  the test host, still do through `debug_assertions`).
+
+`storage_round_trip(account)` only accepts accounts named `bridge-test-<suffix>`
+(lowercase alphanumerics and `-`) and refuses when a blob already exists at
+that account's path, so it can never overwrite or delete a real key such as
+`identity-key` (whose blob `kc-identity_key.bin` is the same file as
+`identity_key`). Everything else returns `false` without touching storage.
+
+Checks, on the built artifact rather than the feature flag:
+
+- Marker: with `test-hooks` the library carries the exported static
+  `GRAFFITO_FFI_TEST_HOOKS_MARKER` (the bytes `graffito-ffi:test-hooks=on`),
+  kept through release optimisation and `strip = true`. A default build has
+  no such bytes.
+- `scripts/build-bridge.sh --android [--test-hooks]` scans the built `.so`
+  for the marker and fails (and deletes the `.so`) if its presence does not
+  match the requested mode. It writes `jniLibs/.graffito-ffi-mode`
+  (`default` or `test-hooks`; gitignored with the `.so`). `native-verify.sh`'s
+  bridge step also builds the default mode first and requires the marker to
+  be absent, then the `--test-hooks` mode and requires it present.
+- Gradle: `:app:verifyNoTestHooksRelease` scans every `jniLibs/**/*.so` for
+  the marker, and the release merge, strip, package, bundle and assemble
+  tasks depend on it, so a release build fails with "Release build refused"
+  if a hooks-on `.so` is in place. Debug and `androidTest` builds are not
+  guarded. After a `native-verify.sh` run the `.so` in `jniLibs` is the
+  hooks-on one: rebuild with `scripts/build-bridge.sh --android` before any
+  release build.
+- Unit tests (`cargo test -p graffito-ffi`, with and without
+  `--features test-hooks`): `test_hooks_enabled()` equals the feature, the
+  hooks are inert on a host, the account-name validation, and the marker
+  contents. The instrumented `storageMatchesSlintApp` asserts hooks are on,
+  a `bridge-test-` round trip works, and `storageRoundTrip("identity-key")`
+  is `false` and leaves no `kc-identity_key.bin`.
 
 ### Environment overrides
 

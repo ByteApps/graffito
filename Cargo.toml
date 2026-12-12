@@ -9,7 +9,7 @@ description = "Native Mac/iOS/Android peer for Graffito (PNTE protocol)"
 # notes-core (FROZEN PNTE protocol) and graffito-core (shared UI-free policy)
 # moved here from ByteApps/prime-graffito on 2026-09-02 when the Prime app
 # was shelved; that app now pins them as git dependencies of THIS repo.
-members = ["app-core", "notes-core", "graffito-core", "graffito-ffi", "graffito-shell"]
+members = ["app-core", "notes-core", "graffito-core", "graffito-ffi", "graffito-shell", "graffito-platform"]
 
 # The code lives in a lib so BOTH the desktop/iOS bin (fn main) and the
 # Android cdylib (android_main, loaded by NativeActivity) can share it.
@@ -27,10 +27,12 @@ path = "src/main.rs"
 # UI automation only: lets APP_TEST_SHOW_WORDS print the recovery words in
 # a non-debug build (src/screens/backup_words.rs). Never enable for a store
 # build.
-ui-test-hooks = []
+ui-test-hooks = ["graffito-platform/ui-test-hooks"]
 
 [dependencies]
 app-core = { path = "app-core" }
+# Key storage + Android host handles, shared with the native-UI bridge.
+graffito-platform = { path = "graffito-platform" }
 # Toolkit-free view state / routes / actions; shell_sync.rs mirrors it into Slint.
 graffito-shell = { path = "graffito-shell" }
 # PNG encode for `--render` snapshots (macOS dev tool).

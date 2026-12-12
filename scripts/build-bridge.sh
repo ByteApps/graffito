@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the UniFFI bridge (graffito-ffi) for the native apps.
 #
-#   scripts/build-bridge.sh [--apple] [--android] [--check]
+#   scripts/build-bridge.sh [--apple] [--android] [--check] [--test-hooks]
 #
 # --apple    static libs for ios-sim / ios / macOS (arm64), Swift bindings into
 #            apple/GraffitoKit/Sources, apple/GraffitoKit/GraffitoFFI.xcframework
@@ -10,6 +10,14 @@
 #            android/native/app/src/main/java
 # --check    regenerate the bindings into a temp dir and fail if they differ
 #            from the committed ones (builds the libs, writes nothing in-tree)
+# --test-hooks  with --android: build the .so with graffito-ffi's `test-hooks`
+#            feature (storage_probe / storage_round_trip active; the dev
+#            spike app's instrumented tests need it). Off by default: a
+#            plain --android build, which a store build would use, has the
+#            hooks compiled out (test_hooks_enabled() == false). After the
+#            build the .so is scanned for the hooks marker string and the
+#            script fails if its presence does not match the requested mode;
+#            jniLibs/.graffito-ffi-mode records the mode.
 # default    both platforms.
 #
 # No code signing happens here. Bash 3.2 compatible.
@@ -19,13 +27,14 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 export PATH="$HOME/.cargo/bin:$PATH"
 
-DO_APPLE=0; DO_ANDROID=0; CHECK=0
+DO_APPLE=0; DO_ANDROID=0; CHECK=0; HOOKS=0
 for a in "$@"; do
   case "$a" in
     --apple) DO_APPLE=1 ;;
     --android) DO_ANDROID=1 ;;
     --check) CHECK=1 ;;
-    -h|--help) sed -n 2,16p "$0"; exit 0 ;;
+    --test-hooks) HOOKS=1 ;;
+    -h|--help) sed -n 2,22p "$0"; exit 0 ;;
     *) echo "unknown argument: $a" >&2; exit 2 ;;
   esac
 done
@@ -91,8 +100,26 @@ if [ $DO_ANDROID = 1 ]; then
   # Target-specific so host build scripts (macOS ld) do not see the flag.
   export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
   OUT="$JNI"; [ $CHECK = 1 ] && OUT="$TMP/jni"
-  cargo ndk -t arm64-v8a -o "$OUT" build --locked --release -p $CRATE
+  # Hooks only on explicit opt-in (--test-hooks); never by default.
+  FEAT=""; [ $HOOKS = 1 ] && FEAT="--features test-hooks"
+  # shellcheck disable=SC2086
+  cargo ndk -t arm64-v8a -o "$OUT" build --locked --release -p $CRATE $FEAT
   SO="$OUT/arm64-v8a/libgraffito_ffi.so"
+  # The built artifact must match the requested mode. The marker string is
+  # compiled in only with `test-hooks` and survives strip (see
+  # graffito-ffi/src/lib.rs), so its presence in the .so is the truth.
+  MARKER="graffito-ffi:test-hooks=on"
+  if grep -aqF "$MARKER" "$SO"; then HAS=1; else HAS=0; fi
+  if [ "$HAS" != "$HOOKS" ]; then
+    echo "FAIL: $SO test-hooks marker present=$HAS but --test-hooks=$HOOKS requested" >&2
+    rm -f "$SO"
+    exit 1
+  fi
+  if [ $CHECK = 0 ]; then
+    # Gitignored stamp (jniLibs is) recording which mode this .so was built in.
+    if [ $HOOKS = 1 ]; then MODE=test-hooks; else MODE=default; fi
+    echo "$MODE" > "$JNI/.graffito-ffi-mode"
+  fi
   # The shipped .so is stripped (profile.release), which drops the UniFFI
   # metadata. The metadata is target-independent, so bindgen reads the host
   # static lib instead.

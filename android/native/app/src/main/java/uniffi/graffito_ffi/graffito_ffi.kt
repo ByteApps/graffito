@@ -757,6 +757,12 @@ internal object IntegrityCheckingUniffiLib {
     internal fun ensureInitialized() = Unit
     external fun uniffi_graffito_ffi_checksum_func_bridge_version(
     ): Int
+    external fun uniffi_graffito_ffi_checksum_func_storage_probe(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_func_storage_round_trip(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_func_test_hooks_enabled(
+    ): Int
     external fun uniffi_graffito_ffi_checksum_method_applistener_changed(
     ): Int
     external fun uniffi_graffito_ffi_checksum_method_graffitoapp_demo(
@@ -811,6 +817,12 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_graffito_ffi_fn_func_bridge_version(uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_graffito_ffi_fn_func_storage_probe(uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_graffito_ffi_fn_func_storage_round_trip(`account`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_graffito_ffi_fn_func_test_hooks_enabled(uniffi_out_err: Pointer, 
+    ): Byte
     external fun ffi_graffito_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun ffi_graffito_ffi_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: Pointer, 
@@ -931,6 +943,15 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_graffito_ffi_checksum_func_bridge_version() and 0xFFFF) != 57668) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_func_storage_probe() and 0xFFFF) != 60459) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_func_storage_round_trip() and 0xFFFF) != 45398) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_func_test_hooks_enabled() and 0xFFFF) != 45210) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_graffito_ffi_checksum_method_applistener_changed() and 0xFFFF) != 21801) {
@@ -1156,6 +1177,29 @@ public object FfiConverterUInt: FfiConverter<UInt, Int> {
 
     override fun write(value: UInt, buf: ByteBuffer) {
         buf.putInt(value.toInt())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterBoolean: FfiConverter<Boolean, Byte> {
+    override fun lift(value: Byte): Boolean {
+        return value.toInt() != 0
+    }
+
+    override fun read(buf: ByteBuffer): Boolean {
+        return lift(buf.get())
+    }
+
+    override fun lower(value: Boolean): Byte {
+        return if (value) 1.toByte() else 0.toByte()
+    }
+
+    override fun allocationSize(value: Boolean) = 1UL
+
+    override fun write(value: Boolean, buf: ByteBuffer) {
+        buf.put(lower(value))
     }
 }
 
@@ -1887,6 +1931,61 @@ public object FfiConverterTypeDemoView: FfiConverterRustBuffer<DemoView> {
 
 
 
+/**
+ * Where the keystore backend keeps things, for the host's tests.
+ */
+data class StorageProbe (
+    /**
+     * App-private data directory the backend is registered with.
+     */
+    var `dataDir`: kotlin.String
+    , 
+    /**
+     * Wrapped-blob path for the probe account.
+     */
+    var `blobPath`: kotlin.String
+    , 
+    /**
+     * AndroidKeyStore alias for the probe account.
+     */
+    var `keystoreAlias`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeStorageProbe: FfiConverterRustBuffer<StorageProbe> {
+    override fun read(buf: ByteBuffer): StorageProbe {
+        return StorageProbe(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: StorageProbe) = (
+            FfiConverterString.allocationSize(value.`dataDir`) +
+            FfiConverterString.allocationSize(value.`blobPath`) +
+            FfiConverterString.allocationSize(value.`keystoreAlias`)
+    )
+
+    override fun write(value: StorageProbe, buf: ByteBuffer) {
+            FfiConverterString.write(value.`dataDir`, buf)
+            FfiConverterString.write(value.`blobPath`, buf)
+            FfiConverterString.write(value.`keystoreAlias`, buf)
+    }
+}
+
+
+
 sealed class Action {
     
     object Increment : Action()
@@ -1961,12 +2060,92 @@ public object FfiConverterTypeAction : FfiConverterRustBuffer<Action>{
 }
 
 
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeStorageProbe: FfiConverterRustBuffer<StorageProbe?> {
+    override fun read(buf: ByteBuffer): StorageProbe? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeStorageProbe.read(buf)
+    }
+
+    override fun allocationSize(value: StorageProbe?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeStorageProbe.allocationSize(value)
+        }
+    }
+
+    override fun write(value: StorageProbe?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeStorageProbe.write(value, buf)
+        }
+    }
+}
         /**
          * Crate version plus the bridge name.
          */ fun `bridgeVersion`(): kotlin.String {
             return FfiConverterString.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_graffito_ffi_fn_func_bridge_version(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * Test-hook only (the `test-hooks` feature): `None` elsewhere, including
+         * non-Android hosts and default builds.
+         */ fun `storageProbe`(): StorageProbe? {
+            return FfiConverterOptionalTypeStorageProbe.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_func_storage_probe(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * Test-hook only: stores a fixed non-secret value under `account` through
+         * the real keystore backend's plain (non-gated, no biometric) path, loads
+         * it back, deletes it, and reports whether the value survived intact.
+         * Only accounts named `bridge-test-<suffix>` are accepted, and only when no
+         * blob exists for them yet; anything else returns `false` and touches
+         * nothing. `false` when the hooks are off or on a non-Android host.
+         */ fun `storageRoundTrip`(`account`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_func_storage_round_trip(
+    
+        
+        FfiConverterString.lower(`account`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Whether this build of the bridge was compiled with the `test-hooks`
+         * feature. Only that feature counts (not debug assertions), so a default
+         * `scripts/build-bridge.sh --android` build reports `false`.
+         */ fun `testHooksEnabled`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_func_test_hooks_enabled(
     
         _status)
 }
