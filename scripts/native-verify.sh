@@ -233,6 +233,16 @@ step_bridge() {
   # to apple/GraffitoKit/test-hooks (and target/test-hooks); the default
   # xcframework stays hooks-off.
   scripts/build-bridge.sh --test-hooks
+  # The Android hooks-on .so lives in src/debug/jniLibs (debug and androidTest
+  # builds only); the main one, which release builds package, stays hooks-off.
+  if [ "$(cat android/native/app/src/debug/jniLibs/.graffito-ffi-mode)" != test-hooks ] \
+    || ! grep -aqF "graffito-ffi:test-hooks=on" android/native/app/src/debug/jniLibs/arm64-v8a/libgraffito_ffi.so; then
+    echo "FAIL: hooks Android build missing or not stamped test-hooks"; return 1
+  fi
+  if [ "$(cat android/native/app/src/main/jniLibs/.graffito-ffi-mode)" != default ] \
+    || grep -aqF "graffito-ffi:test-hooks=on" android/native/app/src/main/jniLibs/arm64-v8a/libgraffito_ffi.so; then
+    echo "FAIL: hooks build changed the default Android .so"; return 1
+  fi
   if [ "$(cat apple/GraffitoKit/test-hooks/.graffito-ffi-mode)" != test-hooks ]; then
     echo "FAIL: hooks Apple build not stamped test-hooks"; return 1
   fi
@@ -339,6 +349,10 @@ step_android() {
   if [ -n "$NODE_PORT" ]; then adb -s "$serial" reverse "tcp:$NODE_PORT" "tcp:$NODE_PORT"; fi
   # A stale screenshot baked into the AVD image makes the test's open() fail with EEXIST.
   adb -s "$serial" shell rm -rf /sdcard/Android/media/com.byteapps.graffito.dev || true
+  # The instrumented tests need the hooks-on .so (src/debug/jniLibs). Always
+  # rebuild it (cargo is incremental, a no-op when nothing changed) so it
+  # cannot be stale after a Rust change. The main .so is untouched.
+  scripts/build-bridge.sh --android --test-hooks || return 1
   local rc=0
   ( cd android/native && ANDROID_SERIAL="$serial" ./gradlew --console=plain :app:connectedDebugAndroidTest ) || rc=$?
   rm -rf "$OUT/shots/android"; mkdir -p "$OUT/shots/android"

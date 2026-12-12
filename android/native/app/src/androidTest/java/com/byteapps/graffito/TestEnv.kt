@@ -1,0 +1,75 @@
+package com.byteapps.graffito
+
+import android.content.Intent
+import android.graphics.Bitmap
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+
+/** Shared helpers of the instrumented UI tests. */
+object TestEnv {
+    private val inst get() = InstrumentationRegistry.getInstrumentation()
+
+    fun intent(fixture: String?): Intent =
+        Intent(inst.targetContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            .apply { if (fixture != null) putExtra(EXTRA_FIXTURE, fixture) }
+
+    /** Where AGP pulls files from after the run (additionalTestOutput). */
+    private fun outDir(): File? =
+        InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.let { File(it).apply { mkdirs() } }
+
+    /** Whole display (system bars included), as a user sees it. */
+    fun screenshot(name: String) {
+        val dir = outDir() ?: return
+        val bmp = inst.uiAutomation.takeScreenshot() ?: return
+        File(dir, name).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    fun saveBitmap(name: String, bmp: Bitmap) {
+        val dir = outDir() ?: return
+        File(dir, name).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    /** The system back button as a key event, injected like a real press. */
+    fun systemBack() {
+        inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+    }
+
+    /**
+     * A system "X isn't responding" dialog (the emulator's Google Play
+     * services does this on a freshly wiped image) takes focus: it covers
+     * the screenshots and swallows back. Suppress those dialogs for a test.
+     */
+    class HideErrorDialogs : org.junit.rules.ExternalResource() {
+        private var previous: String? = null
+        override fun before() {
+            previous = getSetting("global", "hide_error_dialogs")
+            record("pre hide_error_dialogs=$previous")
+            shell("settings put global hide_error_dialogs 1")
+        }
+        override fun after() { restoreSetting("global", "hide_error_dialogs", previous) }
+    }
+
+    /** A line in pre-settings.txt of the test output (and the log): the device state before a test changed it. */
+    fun record(line: String) {
+        android.util.Log.i("GraffitoTest", line)
+        outDir()?.let { File(it, "pre-settings.txt").appendText(line + "\n") }
+    }
+
+    /** A settings value as the shell prints it; null when the key is unset. */
+    fun getSetting(namespace: String, key: String): String? =
+        shell("settings get $namespace $key").trim().takeIf { it.isNotEmpty() && it != "null" }
+
+    /** Put the value back, or delete the key if it was unset. */
+    fun restoreSetting(namespace: String, key: String, value: String?) {
+        if (value == null) shell("settings delete $namespace $key") else shell("settings put $namespace $key $value")
+    }
+
+    /** `cmd uimode night` prints "Night mode: auto|yes|no". */
+    fun nightMode(): String = shell("cmd uimode night").substringAfter(':').trim().ifEmpty { "auto" }
+
+    fun shell(cmd: String): String {
+        val pfd = inst.uiAutomation.executeShellCommand(cmd)
+        return android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd).bufferedReader().use { it.readText() }
+    }
+}

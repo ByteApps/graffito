@@ -1,44 +1,103 @@
-# Graffito native Android (M0 spike)
+# Graffito native Android
 
 Jetpack Compose app over the UniFFI bridge (`graffito-ffi`). It mirrors the
-SwiftUI spike in `apple/`. `../play` is the shipping Slint packaging and is
-untouched.
+SwiftUI app in `apple/`. `../play` is the shipping Slint packaging and is
+untouched. Plan: `docs/plans/native-ui-migration.md`; this is Wave 0
+("Skeleton"): the shell wiring, navigation, test pipeline, and the two real
+screens `info` and `terms`.
 
-The spike uses application id `com.byteapps.graffito.dev`; the namespace is
-`com.byteapps.graffito`. ABI: arm64-v8a only. Build tools: AGP 9.5.3, Gradle
-9.9.4, Kotlin 2.5.0, Compose BOM 2026.12.00 (versions in
-`gradle/libs.versions.toml`).
+Application id `com.byteapps.graffito.dev`; namespace `com.byteapps.graffito`.
+ABI: arm64-v8a only. Build tools: AGP 9.5.3, Gradle 9.9.4, Kotlin 2.5.0,
+Compose BOM 2026.12.00 (Material 3 1.5.0, Compose UI/Foundation 1.13.1),
+`material-icons-core` from the BOM (versions in `gradle/libs.versions.toml`).
+No Navigation library: the shell owns navigation (below).
 
-## Prerequisites
+## How it is organised
 
-- JDK 21, Android SDK with platform 37.1 (Compose 1.13 compiles against it; targetSdk is 36), build-tools 36.1.0, NDK 28.2.13676358
-- Rust with `cargo-ndk` and the `aarch64-linux-android` target
-- `ANDROID_HOME` and `ANDROID_NDK_HOME` set (no `local.properties` needed)
-- An arm64 emulator or device (AVD `Pixel_6_API_36` works)
+`app/src/main/java/com/byteapps/graffito/`
+
+| File | Role |
+|---|---|
+| `GraffitoApplication`, `NativeBridge` | Load the library, `nativeInit` (storage), assert the contract version. Unchanged from the spike. |
+| `AppViewModel` | Owns the one `GraffitoApp`. An `AppListener`: `changed(sections)` runs on a Rust worker thread, re-pulls only those sections (`ui`, `modals`, `info`, `terms` so far) into `StateFlow`s under one monitor. `dispatch(action)` forwards to the shell. |
+| `MainActivity` | Edge to edge; hosts `GraffitoRoot`. Reads the `fixture` intent extra (below). |
+| `Ids` | The test tags, as typed helpers/constants. Every one is from `accessibilityIds()`. |
+| `ui/GraffitoRoot` | `GraffitoRoot(model)` collects the flows; `GraffitoContent(views, dispatch)` is stateless (tests and previews drive it). Renders `ui.screen`; system back becomes the shell's `NavBack`. |
+| `ui/Navigation` | Three-item navigation bar (`ShortNavigationBar`): Notes, Wallet, Settings. |
+| `ui/ScreenScaffold` | Large flexible top app bar + back control + the `screen.<route>` root tag. |
+| `ui/Theme` | `MaterialExpressiveTheme`; dynamic colour on Android 12+, otherwise hand-tuned light/dark schemes around `#F7931A`. |
+| `ui/screens/InfoScreen`, `TermsScreen` | The two real screens. |
+| `ui/screens/PlaceholderScreen` | The one generic stand-in for every other route: route name plus the `screen.<route>` tag. |
+
+Navigation: there is no Android-side back stack. `GraffitoContent` switches on
+the shell's current route (`ui.screen`) and a `BackHandler` sends
+`Action.Ui(UiAction.NavBack)`; the shell's `back_step` decides what back does.
+Back is left to the system (exit) only where the shell refuses it: the
+notebook list, onboarding and the first-run terms gate, with no modal open.
+
+Not built yet (placeholder): every route except `info` and `terms`; the tab
+destinations (Wallet = `Coins` through `Settings(OpenCoins)` is provisional);
+predictive-back animations (the back callback is registered, no in-app
+transition is drawn).
+
+`InfoView.infoShowSlint` is read but deliberately not rendered: it gates the
+Slint app's `AboutSlint` attribution widget, and the native apps link no
+Slint, so there is nothing to attribute (decision recorded for Wave 0). Web
+addresses in the About text are tappable links in the primary colour. System
+bar icons follow the app's own light/dark theme, not the system setting at
+launch. The Wallet tab icon is a small vector in `ui/WalletIcon.kt` (no
+`material-icons-extended`).
+
+## Run a fixture
+
+Fixture mode starts the activity on `GraffitoApp.newFixture(name)`; it is
+honoured only when the library was built with test hooks and ignored
+otherwise (the debug build carries the hooks `.so`, a release build never):
+
+    adb -s <serial> shell am start -n com.byteapps.graffito.dev/com.byteapps.graffito.MainActivity --es fixture info
+
+Names: `fixtureNames()` (the 28 routes and the `modal-*` ones). Compose
+previews are not provided: the arm64 library cannot load in the layout
+renderer; `GraffitoContent` takes plain views, so a preview can construct them
+by hand.
 
 ## Build the bridge
 
 From the repository root:
 
-    scripts/build-bridge.sh --android   # jniLibs/arm64-v8a/libgraffito_ffi.so + Kotlin bindings
-    scripts/build-bridge.sh --check     # bindings in git match the Rust source
+    scripts/build-bridge.sh --android                # main/jniLibs: hooks OFF (release uses this)
+    scripts/build-bridge.sh --android --test-hooks   # debug/jniLibs: hooks ON (debug + androidTest only)
+    scripts/build-bridge.sh --check                  # bindings in git match the Rust source
 
-The `.so` is gitignored; the generated bindings
-(`app/src/main/java/uniffi/graffito_ffi/graffito_ffi.kt`) are committed.
+After any Rust change, a debug build needs the hooks-on library rebuilt:
+`scripts/build-bridge.sh --android --test-hooks` (the verify script's android
+step does this itself on every run). Gradle never rebuilds the `.so`.
 
-## Build and run
+Both `.so` folders are gitignored; the generated bindings
+(`app/src/main/java/uniffi/`) are committed and never edited. Details and the
+release guard: `docs/native-verify.md`, "Test hooks".
+
+## Build and test
 
     cd android/native
     ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
-    ./gradlew :app:installDebug          # to the attached device
+    ANDROID_SERIAL=<serial> ./gradlew :app:connectedDebugAndroidTest
+    ./gradlew :app:assembleRelease    # unsigned; no signing config exists here
 
-## Test
+Normally `scripts/native-verify.sh --only preflight,bridge,android` does it
+all, starting its own emulator. Instrumented tests (`app/src/androidTest`):
 
-Start an emulator (headless is fine), then:
-
-    ANDROID_SERIAL=emulator-5580 ./gradlew :app:connectedDebugAndroidTest
-
-`BridgeRoundTripTest` taps Increment, types the BIP-39 test vector and
-asserts the counter and the "mnemonic" format label. It also saves a
-screenshot; with `android.enableAdditionalTestOutput=true` AGP pulls it into
-`app/build/outputs/connected_android_test_additional_output/`.
+- `NativeFlowTest`: flow F14 (all 28 screens) through the real activity via
+  `ComposeFlowDriver`, the `AppDriver` over Compose UI test.
+- `NativeScreensTest`: info and terms: tags, key texts, every action control
+  dispatches the expected `Action`, system back sends `NavBack`, the
+  navigation bar.
+- `TermsAcceptModeTest`: the first-run accept mode (no fixture has it).
+- `IdentifiersTest`: no tag/identifier literal in the app sources outside
+  `accessibilityIds()`.
+- `ScreenshotsTest`: info and terms in light, dark, largest font scale
+  (system night mode and font scale, restored to their previous values
+  afterwards, as is `hide_error_dialogs`); PNGs go to the additional test
+  output (`app/build/outputs/connected_android_test_additional_output/`).
+- `FlowSpecTest`, `ShellContractSmokeTest`, `SecretRedactionTest`,
+  `StorageTest`: bridge contract tests, no UI.
