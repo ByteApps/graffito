@@ -68,8 +68,8 @@ private enum SidebarItem: Hashable, CaseIterable {
     }
     var action: Action {
         switch self {
-        case .notebooks: .ui(.openNotebooks)
-        case .coins: .settings(.openCoins)
+        case .notebooks: .ui(.selectTab(.notes))
+        case .coins: .ui(.selectTab(.wallet))
         case .activity: .ui(.openActivity)
         case .funding: .ui(.openFunding)
         }

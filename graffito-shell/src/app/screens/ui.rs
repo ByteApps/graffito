@@ -534,6 +534,14 @@ pub fn on_open_notebooks(&mut self) {
         self.view.ui.screen = Route::Notebooks;
     }
 
+pub fn on_open_reset_confirm(&mut self) {
+        self.view.ui.show_reset_confirm = true;
+    }
+
+pub fn on_open_pq_export_private_confirm(&mut self) {
+        self.view.ui.pq_show_export_private_confirm = true;
+    }
+
 pub fn on_nb_rename_cancel(&mut self) {
         self.view.ui.nb_rename_index = -1;
         self.view.modals.nb_rename_input = "".into();

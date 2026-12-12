@@ -6,6 +6,20 @@
 use crate::route::Route;
 use crate::secret::Secret;
 
+/// One of the three top-level sections of the native tab bar / sidebar.
+/// Not a Slint concept (the Slint app has no tab bar): `UiAction::SelectTab`
+/// navigates to the section's root screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum Tab {
+    /// The notebook list (`Route::Notebooks`).
+    Notes,
+    /// The coins screen (`Route::Coins`).
+    Wallet,
+    /// The settings screen (`Route::Settings`).
+    Settings,
+}
+
 /// Callbacks of the Slint `Ui` global.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
@@ -100,6 +114,19 @@ pub enum UiAction {
     BackLogged(bool, Route),
     /// A secret is (true) or is no longer (false) on screen; block or allow screenshots.
     SecureScreenChanged(bool),
+    /// Native tab bar / sidebar: go to a section's root. No Slint callback;
+    /// runs the same handler as `OpenNotebooks`, `SettingsAction::OpenCoins`
+    /// or `NotebooksAction::SettingsOpen`.
+    SelectTab(Tab),
+    /// Settings "Switch identity" row: open the reset-identity confirmation
+    /// (sets `ui.show_reset_confirm`; Slint assigns the property directly).
+    /// Cancel is `NavBack`; the confirmed step is `ModalsAction::ResetIdentity`.
+    OpenResetConfirm,
+    /// Quantum keys "Export private key…": open the export-private warning
+    /// (sets `ui.pq_show_export_private_confirm`; Slint assigns the property
+    /// directly). Dismiss is `NavBack`; the steps inside are
+    /// `ModalsAction::PqImportedRevealPrivate` and `PqImportedHidePrivate`.
+    OpenPqExportPrivateConfirm,
 }
 
 /// Callbacks of the Slint `Modals` global.

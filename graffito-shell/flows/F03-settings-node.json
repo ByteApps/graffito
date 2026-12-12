@@ -47,9 +47,8 @@
       "kind": "tap",
       "id": "settings.set-node-preset",
       "args": {
-        "preset": "core"
-      },
-      "todo": "preset name for the Bitcoin Core dropdown row is not in the source contract (index or string)"
+        "index": "0"
+      }
     },
     {
       "kind": "type",
@@ -92,7 +91,7 @@
       "kind": "expect_text",
       "id": "settings.node-health",
       "contains": "TODO",
-      "todo": "the exact health text for a reachable regtest node is not fixed by a cb: line or test; read src/screens/settings.rs node health strings"
+      "todo": "format_node_status (settings.rs): all-clear is \"connected · tip N\", otherwise a joined list of warnings (no txindex, pruned, IBD, rescanning); which one a given node yields is a property of the node, so pin the test node's configuration first"
     },
     {
       "kind": "screenshot",

@@ -69,7 +69,7 @@ launch() { # n [extra env...]
 # Instance 1: fixture mode on info (tour, info, terms review). Instance 2:
 # fixture terms in first-run accept mode.
 launch 1 GRAFFITO_FIXTURE=info
-launch 2 GRAFFITO_FIXTURE=terms GRAFFITO_TERMS_ACCEPT_MODE=1
+launch 2 GRAFFITO_FIXTURE=terms-accept
 for n in 1 2; do
   ok=0
   for _ in $(seq 1 100); do

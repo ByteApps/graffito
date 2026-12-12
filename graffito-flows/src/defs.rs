@@ -140,8 +140,9 @@ pub fn f03() -> Flow {
         Step::route("settings"),
         Step::tap_args("settings.set-network", &[("network", "regtest")]),
         Step::text_equals("settings.network", "regtest"),
-        Step::tap_args("settings.set-node-preset", &[("preset", "core")])
-            .todo("preset name for the Bitcoin Core dropdown row is not in the source contract (index or string)"),
+        // The preset is an index into `<network presets…>, "Bitcoin Core", ...`;
+        // regtest has no Esplora presets, so Bitcoin Core is index 0.
+        Step::tap_args("settings.set-node-preset", &[("index", "0")]),
         Step::type_text("settings.node-address-field", "$NODE_URL"),
         Step::type_text("settings.node-user-field", "$NODE_USER"),
         Step::type_text("settings.node-pass-field", "$NODE_PASS"),
@@ -151,7 +152,7 @@ pub fn f03() -> Flow {
         Step::wait_for("settings.node-health", 30000),
         Step::text_non_empty("settings.node-health"),
         Step::text_contains("settings.node-health", "TODO")
-            .todo("the exact health text for a reachable regtest node is not fixed by a cb: line or test; read src/screens/settings.rs node health strings"),
+            .todo("format_node_status (settings.rs): all-clear is \"connected · tip N\", otherwise a joined list of warnings (no txindex, pruned, IBD, rescanning); which one a given node yields is a property of the node, so pin the test node's configuration first"),
         Step::shot("f03-settings-node"),
     ]);
     flow("F03", "Settings: regtest, Core RPC node with credentials, health check", pre(true, true), s)
@@ -183,8 +184,7 @@ pub fn f05() -> Flow {
         Step::cb("refresh notes=*").timeout(30000),
         Step::route("home"),
         Step::text_contains("home.note-row.0.text", "hello regtest"),
-        Step::text_contains("home.note-row.0.status", "confirmed")
-            .todo("the status label's text (confirmed vs a badge) is not fixed by the source contract"),
+        Step::text_contains("home.note-row.0.status", "confirmed"),
         Step::shot("f05-public-note-confirmed"),
     ]);
     flow("F05", "Public note: compose, confirm, broadcast, mine, note shows confirmed with the same text", pre(true, true), s)
@@ -262,8 +262,7 @@ pub fn f08() -> Flow {
         Step::tap("ui.open-activity"),
         Step::cb("open-activity"),
         Step::route("activity"),
-        Step::text_contains("activity.row.0.status", "pending")
-            .todo("the pending label text is not fixed by the source contract"),
+        Step::text_contains("activity.row.0.status", "pending"),
         Step::tap_args("activity.act-bump-open", &[("index", "0")]),
         Step::cb("bump-open ref=* old=* min=*"),
         Step::modal("bump-dialog"),
@@ -272,8 +271,7 @@ pub fn f08() -> Flow {
         Step::hook("mine_blocks", &[("n", "1")]),
         Step::tap("ui.refresh"),
         Step::cb("refresh notes=*").timeout(30000),
-        Step::text_contains("activity.row.0.status", "confirmed")
-            .todo("the confirmed label text is not fixed by the source contract"),
+        Step::text_contains("activity.row.0.status", "confirmed"),
     ]);
     flow("F08", "Activity: pending, speed up (RBF), mine, confirmed", pre(true, true), s)
 }
@@ -317,7 +315,8 @@ pub fn f10() -> Flow {
         Step::tap("compose.open-funding-screen"),
         Step::hook("test_material", &[("format", "descriptor"), ("into", "funding-wallet.descriptor-field")]),
         Step::tap("funding-wallet-screen.funding-use"),
-        Step::cb("funding-refresh notebook=* spending=*").todo("which cb: line the descriptor import emits is not determined"),
+        Step::cb("funding-refresh notebook=* spending=*")
+            .todo("the descriptor import (on_funding_use) prints no cb: line; funding-refresh is logged only when the refresh control's scan lands, so this step needs a refresh tap or a different observable"),
         Step::type_text("compose.text-field", "funded externally"),
         Step::tap("compose.fund-build"),
         Step::route("export-psbt"),
@@ -354,9 +353,9 @@ pub fn f11() -> Flow {
         Step::route("quantum-keys"),
         Step::tap("quantum-keys.pq-generate"),
         Step::text_non_empty("quantum-keys.public-value"),
-        Step::tap("modals.pq-save-private")
-            .todo("the control that opens the export-private confirmation (Ui.pq-show-export-private-confirm) has no action id; only the confirmed save is an action"),
+        Step::tap("ui.open-pq-export-private-confirm"),
         Step::modal("pq-export-private-confirm"),
+        Step::tap("modals.pq-save-private"),
     ]);
     let mut f = flow("F11", "Private keys behind auth (stubbed), one format at a time; quantum key generate and export", pre(false, true), s);
     f.tables.insert(
@@ -397,8 +396,7 @@ pub fn f13() -> Flow {
             .todo("a keychain boot lands on notebooks only with config.auto_unlock; otherwise the onboarding restore door shows (src/lib.rs boot comment), so this needs stub_auth plus a restore-saved-key tap once the boot mode is fixed"),
         Step::text_equals("notebooks.row.0.name", "Notebook 1"),
         Step::tap("notebooks.settings-open"),
-        Step::tap("settings.open-info")
-            .todo("the Reset identity control is a Settings row that sets Ui.show-reset-confirm; it has no action id, so its element id is not in the generated list"),
+        Step::tap("ui.open-reset-confirm"),
         Step::modal("reset-confirm"),
         Step::tap("modals.reset-identity"),
         Step::route("onboarding"),

@@ -111,12 +111,15 @@
     },
     {
       "kind": "tap",
-      "id": "modals.pq-save-private",
-      "todo": "the control that opens the export-private confirmation (Ui.pq-show-export-private-confirm) has no action id; only the confirmed save is an action"
+      "id": "ui.open-pq-export-private-confirm"
     },
     {
       "kind": "expect_modal",
       "modal": "pq-export-private-confirm"
+    },
+    {
+      "kind": "tap",
+      "id": "modals.pq-save-private"
     }
   ]
 }

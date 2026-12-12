@@ -17,11 +17,10 @@ final class GraffitoUITests: XCTestCase {
     override func tearDown() { XCUIDevice.shared.appearance = .light }
 
     @discardableResult
-    private func launch(_ fixture: String, acceptMode: Bool = false, size: String? = nil) -> XCUIApplication {
+    private func launch(_ fixture: String, size: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["GRAFFITO_FIXTURE"] = fixture
         app.launchEnvironment["GRAFFITO_KEYCHAIN_MEMORY"] = "1"
-        if acceptMode { app.launchEnvironment["GRAFFITO_TERMS_ACCEPT_MODE"] = "1" }
         if let size { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
         app.launch()
         return app
@@ -127,7 +126,7 @@ final class GraffitoUITests: XCTestCase {
     }
 
     func testTermsAcceptModeHasAcceptButtonAndNoBack() throws {
-        let app = launch("terms", acceptMode: true)
+        let app = launch("terms-accept")
         let el = root(app, "terms")
         XCTAssertTrue(app.staticTexts["Before you begin"].waitForExistence(timeout: 5))
         XCTAssertTrue(staticText(app, containing: "free software provided").exists)
@@ -146,12 +145,11 @@ final class GraffitoUITests: XCTestCase {
     private static let largest = "UICTContentSizeCategoryAccessibilityXXXL"
 
     func testScreenshotsInfoAndTerms() throws {
-        for (fixture, accept) in [("info", false), ("terms", true), ("terms", false)] {
-            let name = fixture == "terms" ? (accept ? "terms-accept" : "terms-review") : fixture
+        for (fixture, name) in [("info", "info"), ("terms-accept", "terms-accept"), ("terms", "terms-review")] {
             for (label, dark, size) in [("light", false, nil), ("dark", true, nil), ("ax", false, Self.largest)] as [(String, Bool, String?)] {
                 XCUIDevice.shared.appearance = dark ? .dark : .light
-                let app = launch(fixture, acceptMode: accept, size: size)
-                _ = root(app, fixture)
+                let app = launch(fixture, size: size)
+                _ = root(app, fixture == "info" ? "info" : "terms")
                 attach(app, "\(name)-\(label)")
                 app.terminate()
             }

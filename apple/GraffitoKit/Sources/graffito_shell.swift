@@ -10330,6 +10330,93 @@ public func FfiConverterTypeSweepAction_lift(_ buf: RustBuffer) throws -> SweepA
 
 
 /**
+ * One of the three top-level sections of the native tab bar / sidebar.
+ * Not a Slint concept (the Slint app has no tab bar): `UiAction::SelectTab`
+ * navigates to the section's root screen.
+ */
+
+public enum Tab: Equatable, Hashable {
+    
+    /**
+     * The notebook list (`Route::Notebooks`).
+     */
+    case notes
+    /**
+     * The coins screen (`Route::Coins`).
+     */
+    case wallet
+    /**
+     * The settings screen (`Route::Settings`).
+     */
+    case settings
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension Tab: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTab: FfiConverterRustBuffer {
+    typealias SwiftType = Tab
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Tab {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .notes
+        
+        case 2: return .wallet
+        
+        case 3: return .settings
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: Tab, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .notes:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .wallet:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .settings:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTab_lift(_ buf: RustBuffer) throws -> Tab {
+    return try FfiConverterTypeTab.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeTab_lower(_ value: Tab) -> RustBuffer {
+    return FfiConverterTypeTab.lower(value)
+}
+
+
+
+/**
  * Callbacks of the Slint `Terms` global.
  */
 
@@ -10593,6 +10680,26 @@ public enum UiAction: Equatable, Hashable {
      */
     case secureScreenChanged(Bool
     )
+    /**
+     * Native tab bar / sidebar: go to a section's root. No Slint callback;
+     * runs the same handler as `OpenNotebooks`, `SettingsAction::OpenCoins`
+     * or `NotebooksAction::SettingsOpen`.
+     */
+    case selectTab(Tab
+    )
+    /**
+     * Settings "Switch identity" row: open the reset-identity confirmation
+     * (sets `ui.show_reset_confirm`; Slint assigns the property directly).
+     * Cancel is `NavBack`; the confirmed step is `ModalsAction::ResetIdentity`.
+     */
+    case openResetConfirm
+    /**
+     * Quantum keys "Export private key…": open the export-private warning
+     * (sets `ui.pq_show_export_private_confirm`; Slint assigns the property
+     * directly). Dismiss is `NavBack`; the steps inside are
+     * `ModalsAction::PqImportedRevealPrivate` and `PqImportedHidePrivate`.
+     */
+    case openPqExportPrivateConfirm
 
 
 
@@ -10716,6 +10823,13 @@ public struct FfiConverterTypeUiAction: FfiConverterRustBuffer {
         
         case 44: return .secureScreenChanged(try FfiConverterBool.read(from: &buf)
         )
+        
+        case 45: return .selectTab(try FfiConverterTypeTab.read(from: &buf)
+        )
+        
+        case 46: return .openResetConfirm
+        
+        case 47: return .openPqExportPrivateConfirm
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -10920,6 +11034,19 @@ public struct FfiConverterTypeUiAction: FfiConverterRustBuffer {
             writeInt(&buf, Int32(44))
             FfiConverterBool.write(v1, into: &buf)
             
+        
+        case let .selectTab(v1):
+            writeInt(&buf, Int32(45))
+            FfiConverterTypeTab.write(v1, into: &buf)
+            
+        
+        case .openResetConfirm:
+            writeInt(&buf, Int32(46))
+        
+        
+        case .openPqExportPrivateConfirm:
+            writeInt(&buf, Int32(47))
+        
         }
     }
 }

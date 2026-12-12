@@ -40,14 +40,14 @@ final class NativeSkeletonTests: XCTestCase {
 
     func testEveryRouteHasAGeneratedScreenID() throws {
         let ids = Set(accessibilityIds())
-        let slugs = Set(fixtureNames().filter { !$0.hasPrefix("modal-") })
+        let slugs = Set(fixtureNames().filter { !$0.hasPrefix("modal-") && $0 != "terms-accept" })
         XCTAssertEqual(slugs.count, 28)
         for r in allRoutes { XCTAssertTrue(ids.contains(r.screenID), r.screenID); XCTAssertTrue(slugs.contains(r.slug), r.slug) }
         XCTAssertEqual(Set(allRoutes.map(\.slug)), slugs)
     }
 
     private var allRoutes: [Route] {
-        fixtureNames().filter { !$0.hasPrefix("modal-") }.compactMap { name in
+        fixtureNames().filter { !$0.hasPrefix("modal-") && $0 != "terms-accept" }.compactMap { name in
             (try? GraffitoApp.newFixture(name: name))?.route()
         }
     }
@@ -71,8 +71,6 @@ final class NativeSkeletonTests: XCTestCase {
         XCTAssertEqual(LaunchConfig.fixtureName(environment: [:], arguments: ["x", "-GRAFFITO_FIXTURE", "terms"], hooksEnabled: true), "terms")
         XCTAssertNil(LaunchConfig.fixtureName(environment: [:], arguments: ["-GRAFFITO_FIXTURE", "terms"], hooksEnabled: false))
         XCTAssertNil(LaunchConfig.fixtureName(environment: [:], arguments: [], hooksEnabled: true))
-        XCTAssertFalse(LaunchConfig.forceTermsAcceptMode(environment: ["GRAFFITO_TERMS_ACCEPT_MODE": "1"], fixture: nil))
-        XCTAssertTrue(LaunchConfig.forceTermsAcceptMode(environment: ["GRAFFITO_TERMS_ACCEPT_MODE": "1"], fixture: "terms"))
     }
 
     // MARK: model
@@ -91,13 +89,16 @@ final class NativeSkeletonTests: XCTestCase {
         XCTAssertNil(AppModel(app: try GraffitoApp.newFixture(name: "info")).testReadout)
     }
 
-    func testModelFollowsAFixtureLoadAndForcedAcceptMode() throws {
-        let model = AppModel(app: try GraffitoApp.newFixture(name: "home"), fixtureName: "home", forceTermsAcceptMode: true)
+    func testModelFollowsAFixtureLoadAndTheTermsAcceptFixture() throws {
+        let model = AppModel(app: try GraffitoApp.newFixture(name: "home"), fixtureName: "home")
         XCTAssertEqual(model.route, .home)
-        try model.loadFixture("terms")
+        try model.loadFixture("terms-accept")
         XCTAssertEqual(model.route, .terms)
         XCTAssertTrue(model.ui.termsAcceptMode)
         XCTAssertFalse(model.terms.disclaimerBody.isEmpty)
+        try model.loadFixture("terms")
+        XCTAssertEqual(model.route, .terms)
+        XCTAssertFalse(model.ui.termsAcceptMode)
         let plain = AppModel(app: try GraffitoApp.newFixture(name: "terms"))
         XCTAssertFalse(plain.ui.termsAcceptMode)
         XCTAssertThrowsError(try plain.loadFixture("info"))

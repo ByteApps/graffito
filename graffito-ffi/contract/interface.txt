@@ -711,6 +711,10 @@ enum SweepAction
   ToggleSweepFundExternal(bool)
   SweepSend
   SetSweepLocktime(String, String)
+enum Tab
+  Notes
+  Wallet
+  Settings
 enum TermsAction
   AcceptTerms
 enum UiAction
@@ -758,6 +762,9 @@ enum UiAction
   NavBack
   BackLogged(bool, Route)
   SecureScreenChanged(bool)
+  SelectTab(Tab)
+  OpenResetConfirm
+  OpenPqExportPrivateConfirm
 enum ViewSection
   Ui
   Modals

@@ -69,6 +69,15 @@ pub const MODALS: [&str; 16] = [
     "modal-splash",
 ];
 
+/// Extra screen-state fixtures: a named state of a route that the plain
+/// `route_name` fixture does not show. Listed after the modals so every
+/// earlier fixture keeps its position.
+pub const VARIANTS: [&str; 1] = [
+    // First-run Terms: the accept gate (`terms_accept_mode`), not the
+    // read-only re-view the plain `terms` fixture shows.
+    "terms-accept",
+];
+
 /// The kebab-case fixture name of a route.
 pub fn route_name(r: Route) -> &'static str {
     SCREENS.iter().find(|(x, _)| *x == r).map(|(_, n)| *n).unwrap_or("?")
@@ -79,12 +88,12 @@ pub fn route_by_name(name: &str) -> Option<Route> {
     SCREENS.iter().find(|(_, n)| *n == name).map(|(r, _)| *r)
 }
 
-/// All fixture names: the 28 screens, then the modals.
+/// All fixture names: the 28 screens, then the modals, then [`VARIANTS`].
 pub fn fixture_names() -> &'static [&'static str] {
     &NAMES
 }
 
-const NAMES: [&str; 44] = [
+const NAMES: [&str; 45] = [
     "onboarding", "import-key", "backup-words", "quiz", "home", "note", "compose", "contacts",
     "settings", "account-picker", "coins", "activity", "funding-wallet", "export-psbt",
     "import-signed-psbt", "funding-wallets", "sweep", "notebooks", "public-keys", "private-keys",
@@ -93,7 +102,7 @@ const NAMES: [&str; 44] = [
     "modal-confirm-remove-address", "modal-dice-clear-confirm", "modal-pq-backup-confirm",
     "modal-pq-replace-confirm", "modal-pq-export-private-confirm", "modal-pq-imported-private",
     "modal-reset-confirm", "modal-oversize", "modal-bump-dialog", "modal-qr-zoom", "modal-toast",
-    "modal-splash",
+    "modal-splash", "terms-accept",
 ];
 
 /// Which modals `ui/app.slint` would draw for these views, by fixture name.
@@ -159,6 +168,12 @@ pub fn fixture(name: &str) -> Option<Views> {
     if let Some(route) = route_by_name(name) {
         let mut v = base();
         v.ui.screen = route;
+        return Some(v);
+    }
+    if name == "terms-accept" {
+        let mut v = base();
+        v.ui.screen = Route::Terms;
+        v.ui.terms_accept_mode = true;
         return Some(v);
     }
     modal(name)
