@@ -1,0 +1,830 @@
+contract_version 1
+record AccountItem
+  index: i32
+  address: String
+  active: bool
+  pill: String
+  balance: String
+record AccountPickerView
+  accounts: Vec<AccountItem>
+  account_page: i32
+  account_pick_mode: String
+  nb_create_name: String
+record ActivityItem
+  ref_id: String
+  is_note: bool
+  kind: String
+  title: String
+  txid: String
+  fee_line: String
+  status: String
+  explorer: String
+  pending: bool
+  replaced: String
+  notebook: String
+  funded: String
+  busy: bool
+  bumpable: bool
+record ActivityView
+  activity_summary: String
+record BackupWordsView
+  advanced_expanded: bool
+  entropy_salt: Secret
+  seed_from_dice: bool
+record ChangeView
+  change_error: String
+  change_default_choice: String
+  change_default_reason: String
+  change_notebook_line: String
+  change_spending_line: String
+record CoinItem
+  outpoint: String
+  value: String
+  status: String
+  notebook: String
+record CoinsView
+  spending_coins_list: Vec<SpendingCoinItem>
+record ComposeView
+  to_chips: Vec<ContactItem>
+  compose_text: String
+  compose_private: bool
+  rate_text: String
+  fee_tier: i32
+  cost_line: String
+  cost_size: String
+  cost_fee: String
+  cost_gift: String
+  cost_dust: String
+  compose_sending: bool
+  gift_sats: String
+  gift_expanded: bool
+  compose_locktime_mode: String
+  compose_locktime_height: String
+  compose_locktime_effective: String
+  compose_locktime_expanded: bool
+  compose_locktime_warn: String
+  pq_expanded: bool
+  pq_passphrase_enabled: bool
+  pq_passphrase_text: Secret
+  pq_passphrase_verified: bool
+  pq_passphrase_strength_line: String
+  pq_passphrase_weak: bool
+  pq_mlkem_enabled: bool
+  pq_mlkem_available: bool
+  pq_mlkem_caption: String
+  pq_security_label: String
+  pq_pw_cost: String
+  pq_pw_cost_caption: String
+  pay_from_label: String
+  payfrom_source_label: String
+  sheet_kind: String
+  card_open: bool
+  promote_default: bool
+  ov_visibility: bool
+  ov_fee: bool
+  ov_gift: bool
+  ov_payfrom: bool
+  ov_change: bool
+  ov_passphrase: bool
+  ov_quantum: bool
+  has_overrides: bool
+  pill_visibility: String
+  pill_fee: String
+  pill_gift: String
+  pill_payfrom: String
+  pill_passphrase: String
+  pill_passphrase_on: bool
+  pill_quantum: String
+  pill_quantum_muted: bool
+  pill_quantum_tappable: bool
+  card_visibility_value: String
+  card_passphrase_value: String
+  card_quantum_value: String
+  card_quantum_muted: bool
+  card_fee_value: String
+  gift_error: String
+  gift_valid: bool
+record ConfirmView
+  confirm_inputs: Vec<PsbtRow>
+  confirm_outputs: Vec<PsbtRow>
+  confirm_note: String
+  confirm_fee_line: String
+  confirm_locktime_line: String
+  confirm_txid: String
+  confirm_context: String
+  wallet_tx_busy: bool
+record ContactItem
+  address: String
+  name: String
+  synced: bool
+  sync_status: i32
+  pq: bool
+record ContactsView
+record DemoView
+  counter: u32
+  text_len: u32
+  detected_format: String
+record DiceView
+  dice_needed: i32
+  dice_hash2: Secret
+  dice_ready: bool
+  dice_warning: String
+record EntropySourceView
+record ExportPsbtView
+  psbt_qr: QrMatrix
+  psbt_frame_label: String
+  psbt_cost_line: String
+record FundingWalletRow
+  id: String
+  label: String
+  meta: String
+  active: bool
+  change_addr: String
+  coins: Vec<SpendCoin>
+  coin_title: String
+  expanded: bool
+record FundingWalletScreenView
+  funding_descriptor: String
+  funding_feedback: String
+  funding_valid: bool
+record FundingWalletsView
+record HomeView
+  address_qr: QrMatrix
+  balance_line: String
+  notebook_title: String
+  filter_expanded: bool
+  hidden_senders_label: String
+  notes_total: i32
+  notes_more: i32
+record ImportKeyView
+  import_text: Secret
+  import_feedback: String
+  import_feedback_ok: bool
+  import_suggestions: Secret
+record ImportSignedPsbtView
+record InfoView
+  info_title: String
+  info_body: String
+  info_show_slint: bool
+record ModalsView
+  ready: bool
+  oversize_offer_bump: bool
+  oversize_message: String
+  fund_rename_input: String
+  scan_progress: f32
+  scan_hint: String
+  rename_input: String
+  rename_synced: bool
+  rename_pq_input: String
+  rename_pq_error: String
+  confirm_remove_name: String
+  pq_imported_private_value: Secret
+  pq_imported_private_qr: SecretQrMatrix
+  bump_kind: String
+  bump_current: String
+  bump_min: String
+  bump_error: String
+  bump_new_fee: String
+  bump_rate: String
+  nb_rename_input: String
+record NbPickRow
+  index: i32
+  name: String
+  addr: String
+record NoteItem
+  id: String
+  title: String
+  meta: String
+  badge: String
+  web_url: String
+  private: bool
+  locked: bool
+record NoteView
+  note_detail: String
+  note_web_url: String
+  note_pending: bool
+  note_txid: String
+  note_reply_address: String
+  note_reply_set: Vec<ContactItem>
+  note_unlock_needs_password: bool
+  note_unlock_passphrase: Secret
+  note_unlock_busy: bool
+record NotebookItem
+  index: i32
+  name: String
+  snippet: String
+  meta: String
+  unread: String
+  active: bool
+record NotebooksView
+  archived_notebooks: Vec<NotebookItem>
+  show_archived: bool
+  archived_toggle_label: String
+  can_create_notebook: bool
+record OnboardingView
+  saved_key_present: bool
+record PayFromView
+  coin_strategy: i32
+  spending_summary: String
+  funding_notebook_balance: String
+  nb_expanded: bool
+  sp_expanded: bool
+  nb_panel_coins: Vec<SpendCoin>
+  nb_panel_title: String
+  sp_panel_coins: Vec<SpendCoin>
+  sp_panel_title: String
+  payfrom_required_line: String
+record PrivateKeysView
+  reveal_has_recovery: bool
+  reveal_has_xprv: bool
+  reveal_has_hex: bool
+  reveal_has_wif: bool
+  reveal_private_value: Secret
+  reveal_private_qr: SecretQrMatrix
+  reveal_words_col1: Secret
+  reveal_words_col2: Secret
+  reveal_word_list: SecretList
+  reveal_show_seedqr: bool
+  reveal_seedqr_image: SecretQrMatrix
+  reveal_nb_rows: Vec<NbPickRow>
+  reveal_nb_index: i32
+record PsbtRow
+  title: String
+  subtitle: String
+  amount: String
+  kind: String
+  detail: String
+record PublicKeysView
+  reveal_public_rows: Vec<RevealRow>
+record QrMatrixData
+  width: u32
+  modules: Vec<bool>
+record QuantumKeysView
+  pq_key_level: String
+  pq_key_fingerprint: String
+  pq_desc_512: String
+  pq_desc_768: String
+  pq_desc_1024: String
+  pq_import_text: Secret
+  pq_import_error: String
+  pq_gen_extra: Secret
+  pq_imported_public_qr: QrMatrix
+record QuizView
+  quiz_prompt: String
+  quiz_answer: Secret
+record RevealRow
+  label: String
+  value: String
+  qr: QrMatrix
+  expanded: bool
+record SecretQrData
+  width: u32
+  modules: Vec<bool>
+record SecretText
+  value: String
+record SecretTextList
+  items: Vec<SecretText>
+record SenderItem
+  key: String
+  label: String
+  sub: String
+  excluded: bool
+record SettingsView
+  settings_compose_only: bool
+  settings_scroll_y: f32
+  spending_address: String
+  spending_qr: QrMatrix
+  settings_network: String
+  settings_identity: String
+  key_protection_degraded: bool
+  settings_hierarchical: bool
+  chunk_text: String
+  chunk_custom: bool
+  locktime_mode: String
+  locktime_text: String
+  locktime_effective: String
+  node_custom_text: String
+  node_address_dirty: bool
+  node_custom_dirty: bool
+  explorer_custom_dirty: bool
+  node_core_user: String
+  node_core_pass: Secret
+  node_core_save_creds: bool
+  node_health_text: String
+  explorer_options: Vec<String>
+  explorer_index: i32
+  explorer_custom_text: String
+  reveal_can_public: bool
+  coins_summary_settings: String
+  compose_default_visibility: String
+  compose_default_fee_tier: String
+  compose_default_fee_rate: String
+  compose_default_gift: String
+  compose_default_gift_error: String
+  compose_default_payfrom: String
+  compose_default_coins: String
+  compose_default_pq_mlkem: String
+record SpendCoin
+  outpoint: String
+  value: String
+  confirmed: bool
+  selected: bool
+  txid_short: String
+  explorer: String
+  tag: String
+record SpendingCoinItem
+  address: String
+  value: String
+  status: String
+record StorageProbe
+  data_dir: String
+  blob_path: String
+  keystore_alias: String
+record SweepView
+  funding_summary: String
+  sweep_to_label: String
+  sweep_tier: i32
+  sweep_rate_text: String
+  sweep_cost_line: String
+  sweep_inputs_title: String
+  sweep_inputs_expanded: bool
+  sweep_coins: Vec<SpendCoin>
+  sweep_fund_external: bool
+  sweep_locktime_mode: String
+  sweep_locktime_height: String
+  sweep_locktime_effective: String
+  sweep_locktime_expanded: bool
+  sweep_locktime_warn: String
+  sweep_dest_note: String
+record TermsView
+  disclaimer_body: String
+record UiView
+  screen: Route
+  status: String
+  net_busy: bool
+  wallet_scan_busy: bool
+  toast_text: String
+  toast_open: bool
+  toast_nonce: i32
+  toast_ticks: i32
+  safe_top: f32
+  safe_bottom: f32
+  icloud_backup: bool
+  icloud_enabled: bool
+  terms_accept_mode: bool
+  apple_platform: bool
+  desktop_platform: bool
+  biometric_name: String
+  backup_words: Secret
+  backup_word_list: SecretList
+  address: String
+  notes: Vec<NoteItem>
+  note_view_id: String
+  note_locked: bool
+  note_unlock_show_button: bool
+  note_unlock_caption: String
+  to_label: String
+  picking_extra: bool
+  cost_fold: String
+  cost_total: String
+  compose_stage: String
+  directed: bool
+  pq_quantum_resistant: bool
+  show_oversize_modal: bool
+  change_address: String
+  change_expanded: bool
+  change_amount: String
+  spend_coins: Vec<SpendCoin>
+  spend_title: String
+  spend_expanded: bool
+  spend_enough: bool
+  fund_external: bool
+  funding_ready: bool
+  psbt_signed: bool
+  confirm_warn: String
+  funding_wallets: Vec<FundingWalletRow>
+  fund_rename_id: String
+  spending_capable: bool
+  spending_enabled: bool
+  spending_balance_line: String
+  coins_segment: String
+  pay_from: String
+  payfrom_expanded: bool
+  pay_from_balance: String
+  spend_from_wallet: bool
+  payfrom_expanded_source: String
+  payfrom_selected_line: String
+  mixed_linkage_hint: bool
+  change_dest_label: String
+  change_choice: String
+  scanning: bool
+  contacts: Vec<ContactItem>
+  contact_input: String
+  rename_address: String
+  rename_pq_display: String
+  confirm_remove_address: String
+  watch_only: bool
+  show_reset_confirm: bool
+  qr_zoom_open: bool
+  node_options: Vec<String>
+  node_index: i32
+  node_address_text: String
+  node_is_core: bool
+  node_is_electrum: bool
+  node_backend_label: String
+  node_health_warn: bool
+  reveal_fingerprint: String
+  reveal_public_hint: String
+  reveal_private_format: String
+  pq_show_backup_confirm: bool
+  pq_import_fp: String
+  pq_import_source: String
+  pq_show_replace_confirm: bool
+  pq_show_export_private_confirm: bool
+  coins: Vec<CoinItem>
+  coins_summary: String
+  activity: Vec<ActivityItem>
+  show_bump_dialog: bool
+  bump_ref: String
+  bump_is_note: bool
+  sweep_dest: String
+  sweep_rate: String
+  pick_mode: String
+  sweep_kind: String
+  funding_return: Route
+  compose_return: Route
+  new_word_count: i32
+  dice_count: i32
+  dice_hash: Secret
+  show_dice_clear_confirm: bool
+  return_screen: Route
+  notebooks: Vec<NotebookItem>
+  nb_rename_index: i32
+  senders: Vec<SenderItem>
+  focus_back_scope_nonce: i32
+  nav_back_nonce: i32
+enum AccountPickerAction
+  AccountsPage(i32)
+  PickAccount(i32)
+enum Action
+  Ui(UiAction)
+  Modals(ModalsAction)
+  Terms(TermsAction)
+  Settings(SettingsAction)
+  BackupWords(BackupWordsAction)
+  ImportKey(ImportKeyAction)
+  Quiz(QuizAction)
+  Home(HomeAction)
+  Note(NoteAction)
+  Compose(ComposeAction)
+  Change(ChangeAction)
+  PayFrom(PayFromAction)
+  Sweep(SweepAction)
+  FundingWalletScreen(FundingWalletScreenAction)
+  ExportPsbt(ExportPsbtAction)
+  Confirm(ConfirmAction)
+  Coins(CoinsAction)
+  AccountPicker(AccountPickerAction)
+  PrivateKeys(PrivateKeysAction)
+  QuantumKeys(QuantumKeysAction)
+  Activity(ActivityAction)
+  Onboarding(OnboardingAction)
+  Dice(DiceAction)
+  EntropySource(EntropySourceAction)
+  Contacts(ContactsAction)
+  FundingWallets(FundingWalletsAction)
+  ImportSignedPsbt(ImportSignedPsbtAction)
+  Notebooks(NotebooksAction)
+enum ActivityAction
+  ActBumpOpen(String, bool)
+enum BackupWordsAction
+  BackupContinue
+  RegenerateWords
+enum ChangeAction
+  ChangeScan
+  ChangePick(String)
+enum CoinsAction
+  SpendingScanDeep
+  ConsolidateWalletOpen
+  SpendingConsolidateOpen
+enum ComposeAction
+  PqGeneratePassphrase
+  PqPassphraseCopy
+  PqPassphraseChanged(Secret)
+  PqMlkemToggled(bool)
+  PqPwCostChanged(String)
+  PqPanelToggled(bool)
+  AddRecipientOpen
+  RemoveChip(String)
+  SetFeeTier(i32)
+  ComposeSend
+  FundBuild
+  SpendingComposeSend
+  OpenFundingScreen
+  ChangeOpen
+  ComposeSendMixed
+  SetComposeLocktime(String, String)
+  SheetDone
+  CardToggle
+  CardRow(String)
+  ComposeResetOverrides
+  ComposeEditDefaults
+  SetComposeVisibility(bool)
+  SetFeeRate(String)
+  SetComposeGift(String)
+  SetPassphraseEnabled(bool)
+  ComposeDefaultsReturn
+enum ConfirmAction
+  ConfirmBroadcast
+enum ContactsAction
+  SyncContactsNow
+  PickContact(String)
+  ContactScan
+  ConfirmRemove(String, String)
+enum DemoAction
+  Increment
+  SetText(text: String)
+enum DiceAction
+  DiceUndo
+  DiceContinue
+enum EntropySourceAction
+  PickEntropySource(String)
+enum ExportPsbtAction
+  PsbtSave
+  PsbtGotoImport
+enum FundingWalletScreenAction
+  FundingChanged(String)
+  FundingScan
+  FundingFile
+  FundingUse
+enum FundingWalletsAction
+  AddFundingWallet
+  UseFundingWallet(String)
+  RemoveFundingWallet(String)
+  RefreshFundingWallet(String)
+  FundRenameStart(String, String)
+error GraffitoError
+  UnknownFixture(name: String)
+enum HomeAction
+  OpenNote(String)
+  OpenNoteWebUrl(String)
+  ComposeOpen
+  ToggleSender(String, bool)
+enum ImportKeyAction
+  ImportChanged(Secret)
+  ImportConfirm(Secret)
+  ImportScan
+  ImportFile
+  PasteImport
+enum ImportSignedPsbtAction
+  PsbtImportFile
+  PsbtImportScan
+enum ModalsAction
+  ContactPqFile
+  PqCopyPrivate
+  PqSavePrivate
+  PqReplaceCancel
+  PqImportedRevealPrivate
+  PqImportedCopyPrivate
+  ActBumpRateChanged(String)
+  ActBumpConfirm
+  SaveRename(String)
+  RemoveContact(String)
+  FundRenameSave(String)
+  ResetIdentity
+  OversizeBump
+  NbRenameSave(String)
+enum NoteAction
+  UnlockNote
+  OpenNoteWeb
+  ReplyToNote
+  ReplyAllToNote
+enum NotebooksAction
+  SettingsOpen
+  OpenNotebook(i32)
+  CreateNotebook
+  NbRenameStart(i32, String)
+  NbArchive(i32, bool)
+enum OnboardingAction
+  RestoreSavedKey
+  DoorImport
+  DoorCreate(i32)
+enum PayFromAction
+  ToggleCoin(String, String)
+  SetCoinStrategy(i32)
+  FundingRefresh
+  PayfromExpand(String)
+enum PrivateKeysAction
+  PrivateSelect(String)
+  PrivatePickNotebook(i32)
+  CopySecret(Secret)
+enum QuantumKeysAction
+  PqSetLevel(String)
+  PqCopyPublic
+  PqSavePublic
+  PqImportPaste
+  PqImportFile
+  PqImportSubmit
+  PqImportRemove
+  PqGenerate
+  PqImportedCopyPublic
+enum QuizAction
+  QuizSubmit(Secret)
+enum Route
+  Onboarding
+  ImportKey
+  BackupWords
+  Quiz
+  Home
+  Note
+  Compose
+  Contacts
+  Settings
+  AccountPicker
+  Coins
+  Activity
+  FundingWallet
+  ExportPsbt
+  ImportSignedPsbt
+  FundingWallets
+  Sweep
+  Notebooks
+  PublicKeys
+  PrivateKeys
+  PayFrom
+  Change
+  Terms
+  Info
+  Confirm
+  EntropySource
+  Dice
+  QuantumKeys
+enum Section
+  Ui
+  Modals
+  Info
+  Terms
+  Settings
+  BackupWords
+  ImportKey
+  Quiz
+  Home
+  Note
+  Compose
+  Change
+  PayFrom
+  Sweep
+  FundingWalletScreen
+  ExportPsbt
+  Confirm
+  Coins
+  AccountPicker
+  PublicKeys
+  PrivateKeys
+  QuantumKeys
+  Activity
+  Onboarding
+  Dice
+  EntropySource
+  Contacts
+  FundingWallets
+  ImportSignedPsbt
+  Notebooks
+enum SettingsAction
+  OpenPqKeys
+  OpenInfo(String)
+  OpenSource
+  SweepOpen
+  OpenCoins
+  SetSpendingEnabled(bool)
+  SpendingRefresh
+  SpendingSweepHere
+  SetNetwork(String)
+  OpenAccountPicker
+  SetChunk(String)
+  SetLocktime(String, String)
+  SetNodePreset(i32)
+  SetNodeCustom(String)
+  SetNodeAddress(String)
+  SetNodeElectrumAddress(String)
+  SetNodeCoreCreds(String, Secret)
+  SetNodeCoreSaveCreds(bool)
+  SetExplorerPreset(i32)
+  SetExplorerCustom(String)
+  RevealPublic
+  RevealPrivate
+  SetComposeDefaultVisibility(String)
+  SetComposeDefaultFee(String, String)
+  SetComposeDefaultGift(String)
+  SetComposeDefaultPayfrom(String)
+  SetComposeDefaultCoins(String)
+  SetComposeDefaultPqMlkem(String)
+enum SweepAction
+  SetSweepTier(i32)
+  SweepRateChanged
+  ToggleSweepFundExternal(bool)
+  SweepSend
+  SetSweepLocktime(String, String)
+enum TermsAction
+  AcceptTerms
+enum UiAction
+  SyncBusyToast
+  NotesLoadMore
+  CancelScan
+  ContactPqSet(String)
+  ContactPqRemove
+  PqReplaceConfirm
+  PqImportedHidePrivate
+  DiceRoll(i32)
+  DiceClear
+  SetIcloudBackup(bool)
+  Refresh
+  RefreshNotebooks
+  CopyText(String, Secret)
+  ConsolidateOpen
+  OpenActivity
+  ActRetry(String, bool)
+  ActExplorer(String)
+  StartRename(String, String, bool)
+  CancelRename
+  CancelRemove
+  ComposeChanged
+  PasteCompose
+  RefreshCoins
+  ToggleFundExternal(bool)
+  OpenFunding
+  FundRenameCancel
+  FundingImportUr(String)
+  FundingClear
+  SetPayFrom(String)
+  SetCoinsSegment(String)
+  PsbtCopy
+  PsbtLoaded(String)
+  PsbtBroadcast
+  ConfirmCancel
+  AccountCancel
+  RevealHide
+  CopyValue(String)
+  GoHome
+  ApplyPending
+  OpenNotebooks
+  NbRenameCancel
+  NavBack
+  BackLogged(bool, Route)
+  SecureScreenChanged(bool)
+custom QrMatrix = QrMatrixData
+custom Secret = SecretText
+custom SecretList = SecretTextList
+custom SecretQrMatrix = SecretQrData
+trait AppListener
+  method changed(sections: Vec<Section>)
+trait DemoListener
+  method changed()
+object GraffitoApp
+  constructor new() -> GraffitoApp
+  constructor new_fixture(name: String) -> GraffitoApp throws GraffitoError
+  method account_picker() -> AccountPickerView
+  method activity() -> ActivityView
+  method backup_words() -> BackupWordsView
+  method change() -> ChangeView
+  method coins() -> CoinsView
+  method compose() -> ComposeView
+  method confirm() -> ConfirmView
+  method contacts() -> ContactsView
+  method demo() -> DemoView
+  method dice() -> DiceView
+  method dispatch(action: Action)
+  method dispatch_demo(action: DemoAction)
+  method dispatched() -> Vec<Action>
+  method entropy_source() -> EntropySourceView
+  method export_psbt() -> ExportPsbtView
+  method funding_wallet_screen() -> FundingWalletScreenView
+  method funding_wallets() -> FundingWalletsView
+  method home() -> HomeView
+  method import_key() -> ImportKeyView
+  method import_signed_psbt() -> ImportSignedPsbtView
+  method info() -> InfoView
+  method load_fixture(name: String) throws GraffitoError
+  method modals() -> ModalsView
+  method note() -> NoteView
+  method notebooks() -> NotebooksView
+  method onboarding() -> OnboardingView
+  method open_modals() -> Vec<String>
+  method pay_from() -> PayFromView
+  method private_keys() -> PrivateKeysView
+  method public_keys() -> PublicKeysView
+  method quantum_keys() -> QuantumKeysView
+  method quiz() -> QuizView
+  method route() -> Route
+  method settings() -> SettingsView
+  method subscribe(listener: AppListener)
+  method subscribe_demo(listener: DemoListener)
+  method sweep() -> SweepView
+  method terms() -> TermsView
+  method ui() -> UiView
+fn bridge_version() -> String
+fn contract_version() -> u32
+fn fixture_names() -> Vec<String>
+fn storage_probe() -> Option<StorageProbe>
+fn storage_round_trip(account: String) -> bool
+fn test_hooks_enabled() -> bool

@@ -1,12 +1,12 @@
-//! UniFFI bridge (M0 spike). Small and coarse on purpose: one app object,
-//! one `dispatch(Action)`, one change callback, snapshot getters.
-
-use std::sync::mpsc::{channel, Sender};
-use std::sync::{Arc, Mutex};
-use std::thread;
-use zeroize::Zeroize;
+//! UniFFI bridge. One app object (`app.rs`), one `dispatch(Action)`, one
+//! change callback, one snapshot getter per shell view. The shell types
+//! themselves cross as UniFFI types (graffito-shell, feature `uniffi`).
+//! Contract: `docs/plans/native-ui-contracts.md`.
 
 uniffi::setup_scaffolding!();
+
+mod app;
+pub use app::*;
 
 /// Crate version plus the bridge name.
 #[uniffi::export]
@@ -14,138 +14,25 @@ pub fn bridge_version() -> String {
     format!("{} graffito-ffi", env!("CARGO_PKG_VERSION"))
 }
 
-#[derive(Clone, uniffi::Enum)]
-pub enum Action {
-    Increment,
-    /// May carry secret key material. UniFFI needs a plain `String` at the
-    /// boundary; the worker zeroizes it right after parsing.
-    SetText { text: String },
-}
-
-/// Redacting `Debug`: never prints the text, only its length.
-impl std::fmt::Debug for Action {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Action::Increment => f.write_str("Increment"),
-            Action::SetText { text } => write!(f, "SetText {{ text: <redacted, {} bytes> }}", text.len()),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct DemoView {
-    pub counter: u32,
-    pub text_len: u32,
-    pub detected_format: String,
-}
-
-/// Implemented in Swift / Kotlin. Called from a Rust-owned thread.
-#[uniffi::export(with_foreign)]
-pub trait AppListener: Send + Sync {
-    fn changed(&self);
-}
-
-#[derive(Default)]
-struct State {
-    counter: u32,
-    text_len: u32,
-    detected_format: String,
-}
-
-#[derive(uniffi::Object)]
-pub struct GraffitoApp {
-    state: Arc<Mutex<State>>,
-    listeners: Arc<Mutex<Vec<Arc<dyn AppListener>>>>,
-    /// Feeds the one worker thread, which applies actions in order. The
-    /// worker exits when this sender is dropped with the app.
-    tx: Sender<Action>,
-}
-
-/// Label the import text using app-core's real parser. The text is never
-/// logged or stored. Mnemonic checks are network-independent; xprv is tried
-/// on mainnet then testnet.
-fn detect_format(text: &str) -> String {
-    use notes_core::Network;
-    for net in [Network::Mainnet, Network::Testnet4] {
-        if let Ok(km) = app_core::identity::parse_key_material(text, net) {
-            return km.kind().to_string();
-        }
-    }
-    if text.trim().is_empty() { "empty" } else { "unrecognized" }.to_string()
-}
-
-#[uniffi::export]
-impl GraffitoApp {
-    #[uniffi::constructor]
-    pub fn new() -> Arc<Self> {
-        let state = Arc::new(Mutex::new(State {
-            detected_format: "empty".into(),
-            ..State::default()
-        }));
-        let listeners: Arc<Mutex<Vec<Arc<dyn AppListener>>>> = Arc::new(Mutex::new(Vec::new()));
-        let (tx, rx) = channel::<Action>();
-        let (w_state, w_listeners) = (Arc::clone(&state), Arc::clone(&listeners));
-        thread::spawn(move || {
-            // Ends when every sender is dropped (the GraffitoApp is gone).
-            for action in rx {
-                match action {
-                    Action::Increment => w_state.lock().unwrap().counter += 1,
-                    Action::SetText { mut text } => {
-                        // Parse before taking the lock, then wipe the text.
-                        let len = text.chars().count() as u32;
-                        let fmt = detect_format(&text);
-                        text.zeroize();
-                        let mut s = w_state.lock().unwrap();
-                        s.text_len = len;
-                        s.detected_format = fmt;
-                    }
-                }
-                let snapshot: Vec<_> = w_listeners.lock().unwrap().clone();
-                for l in snapshot {
-                    l.changed();
-                }
-            }
-        });
-        Arc::new(Self { state, listeners, tx })
-    }
-
-    /// Returns at once; actions are applied in order on one background
-    /// thread, then every listener's `changed()` is called from that thread.
-    pub fn dispatch(&self, action: Action) {
-        let _ = self.tx.send(action);
-    }
-
-    pub fn subscribe(&self, listener: Arc<dyn AppListener>) {
-        self.listeners.lock().unwrap().push(listener);
-    }
-
-    pub fn demo(&self) -> DemoView {
-        let s = self.state.lock().unwrap();
-        DemoView {
-            counter: s.counter,
-            text_len: s.text_len,
-            detected_format: s.detected_format.clone(),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::mpsc::{channel, Sender};
+    use std::sync::{Arc, Mutex};
+    use std::thread;
     use std::time::Duration;
 
     struct Probe(Mutex<Sender<std::thread::ThreadId>>);
-    impl AppListener for Probe {
+    impl DemoListener for Probe {
         fn changed(&self) {
             let _ = self.0.lock().unwrap().send(thread::current().id());
         }
     }
 
-    fn wait(app: &GraffitoApp, action: Action) {
+    fn wait(app: &GraffitoApp, action: DemoAction) {
         let (tx, rx) = channel();
-        app.subscribe(Arc::new(Probe(Mutex::new(tx))));
-        app.dispatch(action);
+        app.subscribe_demo(Arc::new(Probe(Mutex::new(tx))));
+        app.dispatch_demo(action);
         let tid = rx.recv_timeout(Duration::from_secs(5)).expect("changed not called");
         assert_ne!(tid, thread::current().id(), "callback must come from a Rust thread");
     }
@@ -154,11 +41,11 @@ mod tests {
     fn actions_apply_in_order() {
         let app = GraffitoApp::new();
         let (tx, rx) = channel();
-        app.subscribe(Arc::new(Probe(Mutex::new(tx))));
+        app.subscribe_demo(Arc::new(Probe(Mutex::new(tx))));
         for n in 1..=200usize {
-            app.dispatch(Action::SetText { text: "a".repeat(n) });
+            app.dispatch_demo(DemoAction::SetText { text: "a".repeat(n) });
         }
-        app.dispatch(Action::SetText { text: "hello".into() });
+        app.dispatch_demo(DemoAction::SetText { text: "hello".into() });
         for _ in 0..201 {
             rx.recv_timeout(Duration::from_secs(30)).expect("missing notification");
         }
@@ -169,7 +56,7 @@ mod tests {
 
     #[test]
     fn debug_redacts_text() {
-        let a = Action::SetText { text: "secretwords".into() };
+        let a = DemoAction::SetText { text: "secretwords".into() };
         let s = format!("{a:?}");
         assert!(!s.contains("secretwords") && s.contains("11"));
     }
@@ -182,7 +69,7 @@ mod tests {
     #[test]
     fn increment_notifies_listener() {
         let app = GraffitoApp::new();
-        wait(&app, Action::Increment);
+        wait(&app, DemoAction::Increment);
         assert_eq!(app.demo().counter, 1);
     }
 
@@ -190,7 +77,7 @@ mod tests {
     fn mnemonic_is_detected() {
         let app = GraffitoApp::new();
         let words = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
-        wait(&app, Action::SetText { text: words.into() });
+        wait(&app, DemoAction::SetText { text: words.into() });
         let d = app.demo();
         assert_eq!(d.detected_format, "mnemonic");
         assert_eq!(d.text_len, words.len() as u32);
@@ -199,7 +86,7 @@ mod tests {
     #[test]
     fn junk_is_unrecognized() {
         let app = GraffitoApp::new();
-        wait(&app, Action::SetText { text: "hello".into() });
+        wait(&app, DemoAction::SetText { text: "hello".into() });
         assert_eq!(app.demo().detected_format, "unrecognized");
     }
 
@@ -381,5 +268,202 @@ pub extern "system" fn Java_com_byteapps_graffito_NativeBridge_nativeInit(
             activity: std::ptr::null_mut(),
             data_dir: dir.into(),
         });
+    }
+}
+
+#[cfg(test)]
+mod shell_tests {
+    use super::*;
+    use graffito_shell::{Action, ComposeAction, HomeAction, Route, UiAction};
+    use std::sync::mpsc::{channel, Sender};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    struct Collect(Mutex<Sender<Vec<Section>>>);
+    impl AppListener for Collect {
+        fn changed(&self, sections: Vec<Section>) {
+            let _ = self.0.lock().unwrap().send(sections);
+        }
+    }
+
+    fn listen(app: &GraffitoApp) -> std::sync::mpsc::Receiver<Vec<Section>> {
+        let (tx, rx) = channel();
+        app.subscribe(Arc::new(Collect(Mutex::new(tx))));
+        rx
+    }
+
+    #[test]
+    fn every_fixture_loads_and_every_getter_equals_the_shell_view() {
+        let names = fixture_names();
+        assert_eq!(names.len(), 44);
+        for name in names {
+            let app = GraffitoApp::new_fixture(name.clone()).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let v = graffito_shell::fixture(&name).unwrap();
+            assert_eq!(app.ui(), v.ui, "{name}: ui");
+            assert_eq!(app.modals(), v.modals, "{name}: modals");
+            assert_eq!(app.info(), v.info, "{name}: info");
+            assert_eq!(app.terms(), v.terms, "{name}: terms");
+            assert_eq!(app.settings(), v.settings, "{name}: settings");
+            assert_eq!(app.backup_words(), v.backup_words, "{name}: backup_words");
+            assert_eq!(app.import_key(), v.import_key, "{name}: import_key");
+            assert_eq!(app.quiz(), v.quiz, "{name}: quiz");
+            assert_eq!(app.home(), v.home, "{name}: home");
+            assert_eq!(app.note(), v.note, "{name}: note");
+            assert_eq!(app.compose(), v.compose, "{name}: compose");
+            assert_eq!(app.change(), v.change, "{name}: change");
+            assert_eq!(app.pay_from(), v.pay_from, "{name}: pay_from");
+            assert_eq!(app.sweep(), v.sweep, "{name}: sweep");
+            assert_eq!(app.funding_wallet_screen(), v.funding_wallet_screen, "{name}: funding_wallet_screen");
+            assert_eq!(app.export_psbt(), v.export_psbt, "{name}: export_psbt");
+            assert_eq!(app.confirm(), v.confirm, "{name}: confirm");
+            assert_eq!(app.coins(), v.coins, "{name}: coins");
+            assert_eq!(app.account_picker(), v.account_picker, "{name}: account_picker");
+            assert_eq!(app.public_keys(), v.public_keys, "{name}: public_keys");
+            assert_eq!(app.private_keys(), v.private_keys, "{name}: private_keys");
+            assert_eq!(app.quantum_keys(), v.quantum_keys, "{name}: quantum_keys");
+            assert_eq!(app.activity(), v.activity, "{name}: activity");
+            assert_eq!(app.onboarding(), v.onboarding, "{name}: onboarding");
+            assert_eq!(app.dice(), v.dice, "{name}: dice");
+            assert_eq!(app.entropy_source(), v.entropy_source, "{name}: entropy_source");
+            assert_eq!(app.contacts(), v.contacts, "{name}: contacts");
+            assert_eq!(app.funding_wallets(), v.funding_wallets, "{name}: funding_wallets");
+            assert_eq!(app.import_signed_psbt(), v.import_signed_psbt, "{name}: import_signed_psbt");
+            assert_eq!(app.notebooks(), v.notebooks, "{name}: notebooks");
+            assert_eq!(app.route(), v.ui.screen);
+            assert_eq!(app.open_modals(), graffito_shell::open_modals(&v), "{name}");
+            assert!(app.dispatched().is_empty());
+        }
+    }
+
+    #[test]
+    fn fixture_names_match_the_shell() {
+        assert_eq!(fixture_names(), graffito_shell::fixture_names().to_vec());
+    }
+
+    #[test]
+    fn unknown_fixture_is_an_error() {
+        assert_eq!(
+            GraffitoApp::new_fixture("nope".into()).err(),
+            Some(GraffitoError::UnknownFixture { name: "nope".into() })
+        );
+        let app = GraffitoApp::new_fixture("home".into()).unwrap();
+        assert_eq!(app.load_fixture("nope".into()), Err(GraffitoError::UnknownFixture { name: "nope".into() }));
+        assert_eq!(app.route(), Route::Home, "a failed load changes nothing");
+    }
+
+    #[test]
+    fn contract_version_is_the_shell_constant() {
+        assert_eq!(contract_version(), graffito_shell::CONTRACT_VERSION);
+        assert_eq!(contract_version(), 1);
+    }
+
+    #[test]
+    fn dispatch_records_in_order() {
+        let app = GraffitoApp::new_fixture("home".into()).unwrap();
+        let sent = vec![
+            Action::Home(HomeAction::ComposeOpen),
+            Action::Compose(ComposeAction::SetFeeTier(2)),
+            Action::Home(HomeAction::OpenNote("n1".into())),
+            Action::Ui(UiAction::CopyText("backup-words".into(), "abandon ability".into())),
+        ];
+        for a in &sent {
+            app.dispatch(a.clone());
+        }
+        assert_eq!(app.dispatched(), sent);
+        // Recording alone changes no view.
+        assert_eq!(app.route(), Route::Home);
+    }
+
+    #[test]
+    fn load_fixture_notifies_exactly_the_changed_sections() {
+        let app = GraffitoApp::new_fixture("home".into()).unwrap();
+        let rx = listen(&app);
+        let (a, b) = (graffito_shell::fixture("home").unwrap(), graffito_shell::fixture("compose").unwrap());
+        let expected = diff_sections(&a, &b);
+        assert!(expected.contains(&Section::Ui) && !expected.is_empty());
+        app.load_fixture("compose".into()).unwrap();
+        let got = rx.recv_timeout(Duration::from_secs(5)).expect("no notification");
+        assert_eq!(got, expected);
+        assert_eq!(app.route(), Route::Compose);
+        // Loading the same fixture again changes nothing: no notification.
+        app.load_fixture("compose".into()).unwrap();
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+    }
+
+    #[test]
+    fn sections_cover_every_view_and_only_differing_ones() {
+        let base = graffito_shell::Views::default();
+        assert!(diff_sections(&base, &base).is_empty());
+        let mut v = base.clone();
+        v.home.notes_total = 9;
+        v.sweep.sweep_rate_text = "7".into();
+        assert_eq!(diff_sections(&base, &v), vec![Section::Home, Section::Sweep]);
+    }
+
+    #[test]
+    fn nav_back_applies_the_pure_step_and_notifies_only_ui() {
+        let app = GraffitoApp::new_fixture("modal-reset-confirm".into()).unwrap();
+        assert_eq!(app.open_modals(), vec!["modal-reset-confirm".to_string()]);
+        let rx = listen(&app);
+        app.dispatch(Action::Ui(UiAction::NavBack));
+        let got = rx.recv_timeout(Duration::from_secs(5)).expect("no notification");
+        assert_eq!(got, vec![Section::Ui]);
+        assert!(app.open_modals().is_empty());
+        assert_eq!(app.dispatched(), vec![Action::Ui(UiAction::NavBack)]);
+    }
+
+    #[test]
+    fn listener_runs_off_the_callers_stack_and_may_call_back_in() {
+        struct Reentrant {
+            app: Mutex<Option<Arc<GraffitoApp>>>,
+            tx: Mutex<Sender<(std::thread::ThreadId, Route, usize)>>,
+        }
+        impl AppListener for Reentrant {
+            fn changed(&self, _sections: Vec<Section>) {
+                let app = self.app.lock().unwrap().clone().unwrap();
+                // Each of these takes the state lock (and one adds a listener):
+                // a callback made under the lock would deadlock here.
+                let route = app.route();
+                app.dispatch(Action::Ui(UiAction::Refresh));
+                app.subscribe(Arc::new(Collect(Mutex::new(channel().0))));
+                let n = app.dispatched().len();
+                let _ = self.tx.lock().unwrap().send((std::thread::current().id(), route, n));
+            }
+        }
+        let app = GraffitoApp::new_fixture("home".into()).unwrap();
+        let (tx, rx) = channel();
+        let l = Arc::new(Reentrant { app: Mutex::new(Some(Arc::clone(&app))), tx: Mutex::new(tx) });
+        app.subscribe(l.clone());
+        app.load_fixture("settings".into()).unwrap();
+        let (tid, route, n) = rx.recv_timeout(Duration::from_secs(5)).expect("listener deadlocked or never called");
+        assert_ne!(tid, std::thread::current().id());
+        assert_eq!(route, Route::Settings);
+        assert_eq!(n, 1);
+        *l.app.lock().unwrap() = None; // break the Arc cycle
+    }
+
+    #[test]
+    fn app_is_send_and_sync() {
+        fn is<T: Send + Sync>() {}
+        is::<GraffitoApp>();
+    }
+
+    #[test]
+    fn dispatch_from_many_threads_loses_nothing() {
+        let app = GraffitoApp::new_fixture("home".into()).unwrap();
+        let hs: Vec<_> = (0..8)
+            .map(|_| {
+                let app = Arc::clone(&app);
+                std::thread::spawn(move || {
+                    for _ in 0..50 {
+                        app.dispatch(Action::Ui(UiAction::Refresh));
+                    }
+                })
+            })
+            .collect();
+        for h in hs {
+            h.join().unwrap();
+        }
+        assert_eq!(app.dispatched().len(), 400);
     }
 }
