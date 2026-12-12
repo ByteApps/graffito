@@ -141,7 +141,7 @@ class AppViewModel(application: Application, private val options: StartOptions) 
         // reads and the subscription is not lost. A real app also replays its
         // current state to a late subscriber.
         app.subscribe(this)
-        pull(ViewSection.values().toSet())
+        pull(ALL_VIEWS)
         _ready.value = true
     }
 
@@ -180,7 +180,7 @@ class AppViewModel(application: Application, private val options: StartOptions) 
     fun loadFixture(name: String) {
         check(testHooksEnabled()) { "fixtures need a test-hooks build" }
         app.loadFixture(name)
-        pull(ViewSection.values().toSet())
+        pull(ALL_VIEWS)
     }
 
     /** After a failure: stop the dead app (it keeps the one-app slot until then) and start again. */
@@ -207,5 +207,8 @@ class AppViewModel(application: Application, private val options: StartOptions) 
 
     private companion object {
         const val TAG = "Graffito"
+
+        /** Every section that is a view (FAILED is a signal, not a view). */
+        val ALL_VIEWS: Set<ViewSection> = ViewSection.values().toSet() - ViewSection.FAILED
     }
 }
