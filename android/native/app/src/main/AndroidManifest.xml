@@ -4,6 +4,7 @@
         android:name=".GraffitoApplication"
         android:label="Graffito (dev)"
         android:allowBackup="false"
+        android:enableOnBackInvokedCallback="true"
         android:theme="@style/Theme.Graffito">
         <activity
             android:name=".MainActivity"

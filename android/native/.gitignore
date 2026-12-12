@@ -1,0 +1,5 @@
+# Hooks-on bridge for debug/androidTest (scripts/build-bridge.sh --android --test-hooks).
+/app/src/debug/jniLibs/
+/app/build/
+/build/
+/.gradle/

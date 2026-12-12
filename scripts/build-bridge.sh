@@ -11,7 +11,11 @@
 #            GraffitoFFI.xcframework (Swift sources are shared, not rewritten)
 # --android  cargo-ndk arm64-v8a libgraffito_ffi.so (16 KB pages) into
 #            android/native/app/src/main/jniLibs, Kotlin bindings into
-#            android/native/app/src/main/java
+#            android/native/app/src/main/java. With --test-hooks the hooks-on
+#            .so goes to its own cargo --target-dir target/test-hooks and to
+#            android/native/app/src/debug/jniLibs (the debug source set:
+#            used by debug/androidTest builds only, never by release); the
+#            main jniLibs and the committed Kotlin bindings are not touched
 # --contract regenerate the golden interface dump graffito-ffi/contract/
 #            interface.txt (every exported type, field, variant, function and
 #            method, from the library's UniFFI metadata). Alone it touches
@@ -37,7 +41,8 @@
 #            apple/GraffitoKit/test-hooks/.graffito-ffi-mode record the mode.
 #            scripts/check-release-no-hooks.sh (an Xcode build phase) fails
 #            a Release configuration that would link a hooks-on library.
-#            Android still shares jniLibs between the two modes.
+#            Android keeps the modes apart the same way: main/jniLibs
+#            (default) vs debug/jniLibs (hooks), each with its own stamp.
 # Each build is serialised by a lock under target/.locks (scripts/dir-lock.sh;
 # BUILD_LOCK_TIMEOUT seconds, default 1800).
 # default    both platforms.
@@ -68,6 +73,7 @@ LIB=libgraffito_ffi
 KIT="$ROOT/apple/GraffitoKit"
 SWIFT_SRC="$KIT/Sources"
 JNI="$ROOT/android/native/app/src/main/jniLibs"
+JNI_HOOKS="$ROOT/android/native/app/src/debug/jniLibs"
 KOTLIN_SRC="$ROOT/android/native/app/src/main/java"
 BINDGEN="cargo run --locked -q -p $CRATE --bin uniffi-bindgen --"
 
@@ -153,7 +159,7 @@ if [ $DO_APPLE = 1 ]; then
 fi
 
 if [ $DO_ANDROID = 1 ]; then
-  take_lock android
+  if [ $HOOKS = 1 ]; then take_lock android-test-hooks; else take_lock android-default; fi
   export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
   if [ -z "${ANDROID_NDK_HOME:-}" ]; then
     ANDROID_NDK_HOME="$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort | tail -1)"
@@ -162,11 +168,13 @@ if [ $DO_ANDROID = 1 ]; then
   # 16 KB page size (Android 15+ devices; required by Play for new targets).
   # Target-specific so host build scripts (macOS ld) do not see the flag.
   export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
-  OUT="$JNI"; [ $CHECK = 1 ] && OUT="$TMP/jni"
-  # Hooks only on explicit opt-in (--test-hooks); never by default.
-  FEAT=""; [ $HOOKS = 1 ] && FEAT="--features test-hooks"
+  OUT="$JNI"; [ $HOOKS = 1 ] && OUT="$JNI_HOOKS"; [ $CHECK = 1 ] && OUT="$TMP/jni"
+  # Hooks only on explicit opt-in (--test-hooks); never by default. The
+  # hooks-on build has its own cargo target dir, like the Apple one.
+  FEAT=""; ATD="target"
+  if [ $HOOKS = 1 ]; then FEAT="--features test-hooks"; ATD="target/test-hooks"; fi
   # shellcheck disable=SC2086
-  cargo ndk -t arm64-v8a -o "$OUT" build --locked --release -p $CRATE $FEAT
+  cargo ndk -t arm64-v8a -o "$OUT" build --locked --release -p $CRATE --target-dir "$ATD" $FEAT
   SO="$OUT/arm64-v8a/libgraffito_ffi.so"
   # The built artifact must match the requested mode. The marker string is
   # compiled in only with `test-hooks` and survives strip (see
@@ -181,7 +189,7 @@ if [ $DO_ANDROID = 1 ]; then
   if [ $CHECK = 0 ]; then
     # Gitignored stamp (jniLibs is) recording which mode this .so was built in.
     if [ $HOOKS = 1 ]; then MODE=test-hooks; else MODE=default; fi
-    echo "$MODE" > "$JNI/.graffito-ffi-mode"
+    echo "$MODE" > "$OUT/.graffito-ffi-mode"
   fi
   # The shipped .so is stripped (profile.release), which drops the UniFFI
   # metadata. The metadata is target-independent, so bindgen reads the host
@@ -194,8 +202,12 @@ if [ $DO_ANDROID = 1 ]; then
   if [ $CHECK = 1 ]; then
     compare "$GEN/uniffi" "$KOTLIN_SRC/uniffi" "Kotlin"
   else
-    mkdir -p "$KOTLIN_SRC"
-    cp -R "$GEN"/. "$KOTLIN_SRC"/
+    # The Kotlin bindings are identical in both modes and committed: only
+    # the default build writes them.
+    if [ $HOOKS = 0 ]; then
+      mkdir -p "$KOTLIN_SRC"
+      cp -R "$GEN"/. "$KOTLIN_SRC"/
+    fi
     echo "built $SO"
   fi
 fi

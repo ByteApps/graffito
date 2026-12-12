@@ -1,0 +1,118 @@
+package com.byteapps.graffito
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ActivityScenario
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import uniffi.graffito_ffi.GraffitoApp
+import uniffi.graffito_shell.Action
+import uniffi.graffito_shell.NotebooksAction
+import uniffi.graffito_shell.Route
+import uniffi.graffito_shell.SettingsAction
+import uniffi.graffito_shell.UiAction
+
+/**
+ * The two real Wave 0 screens (info, terms) in the real activity, started on
+ * their bridge fixtures through the `fixture` intent extra, plus the
+ * navigation bar on a placeholder route. Shell actions are read back from
+ * `dispatched()`.
+ */
+class NativeScreensTest {
+    @get:Rule val rule = createEmptyComposeRule()
+    private var scenario: ActivityScenario<MainActivity>? = null
+    private lateinit var model: AppViewModel
+
+    @After fun tearDown() { scenario?.close() }
+
+    private fun launch(fixture: String) {
+        scenario = ActivityScenario.launch<MainActivity>(TestEnv.intent(fixture)).also { s ->
+            s.onActivity { model = it.model }
+        }
+        model.app.clearDispatched()
+    }
+
+    private fun waitDispatched(want: List<Action>) {
+        rule.waitUntil(5_000) { model.app.dispatched() == want }
+        assertEquals(want, model.app.dispatched())
+    }
+
+    private fun tagged(tag: String) = rule.onAllNodesWithTag(tag).fetchSemanticsNodes().size
+
+    @Test
+    fun fixtureExtraStartsOnThatFixture() {
+        launch("info")
+        assertEquals(Route.INFO, model.app.route())
+        rule.onNodeWithTag(Ids.screen(Route.INFO)).assertIsDisplayed()
+    }
+
+    @Test
+    fun infoShowsTitleAndBodyAndSendsBack() {
+        val want = GraffitoApp.newFixture("info").info()
+        launch("info")
+        rule.onNodeWithTag(Ids.screen(Route.INFO)).assertIsDisplayed()
+        // The large app bar draws the title in its expanded and collapsed slots.
+        assertTrue(rule.onAllNodesWithText(want.infoTitle).fetchSemanticsNodes().isNotEmpty())
+        assertEquals(1, rule.onAllNodesWithText(want.infoBody).fetchSemanticsNodes().size)
+        assertEquals(0, tagged(Ids.TERMS_ACCEPT))
+        rule.onNodeWithTag(Ids.NAV_BACK).performClick()
+        waitDispatched(listOf(Action.Ui(UiAction.NavBack)))
+    }
+
+    @Test
+    fun infoSystemBackSendsTheShellsBack() {
+        launch("info")
+        rule.onNodeWithTag(Ids.screen(Route.INFO)).assertIsDisplayed()
+        TestEnv.systemBack()
+        waitDispatched(listOf(Action.Ui(UiAction.NavBack)))
+    }
+
+    @Test
+    fun termsReviewShowsDisclaimerAndBackButNoAccept() {
+        val want = GraffitoApp.newFixture("terms").terms()
+        launch("terms")
+        assertTrue("fixture is the re-view mode", !model.ui.value.termsAcceptMode)
+        rule.onNodeWithTag(Ids.screen(Route.TERMS)).assertIsDisplayed()
+        assertTrue(rule.onAllNodesWithText("Terms & disclaimer").fetchSemanticsNodes().isNotEmpty())
+        assertEquals(1, rule.onAllNodesWithText(want.disclaimerBody).fetchSemanticsNodes().size)
+        assertEquals(0, tagged(Ids.TERMS_ACCEPT))
+        rule.onNodeWithTag(Ids.NAV_BACK).performClick()
+        waitDispatched(listOf(Action.Ui(UiAction.NavBack)))
+    }
+
+    @Test
+    fun termsReviewSystemBackSendsTheShellsBack() {
+        launch("terms")
+        rule.onNodeWithTag(Ids.screen(Route.TERMS)).assertIsDisplayed()
+        TestEnv.systemBack()
+        waitDispatched(listOf(Action.Ui(UiAction.NavBack)))
+    }
+
+    @Test
+    fun navigationBarOnATopLevelRouteSendsTheTabActions() {
+        launch("notebooks")
+        rule.onNodeWithTag(Ids.screen(Route.NOTEBOOKS)).assertIsDisplayed()
+        // Notes is the selected tab: no action. The others send theirs.
+        rule.onNodeWithTag(Ids.TAB_NOTES).performClick()
+        rule.onNodeWithTag(Ids.TAB_WALLET).performClick()
+        rule.onNodeWithTag(Ids.TAB_SETTINGS).performClick()
+        waitDispatched(listOf(
+            Action.Settings(SettingsAction.OpenCoins),
+            Action.Notebooks(NotebooksAction.SettingsOpen),
+        ))
+    }
+
+    @Test
+    fun pushedRoutesHaveNoNavigationBar() {
+        launch("info")
+        rule.onNodeWithTag(Ids.screen(Route.INFO)).assertIsDisplayed()
+        assertEquals(0, tagged(Ids.TAB_NOTES))
+    }
+}
