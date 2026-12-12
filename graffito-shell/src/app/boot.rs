@@ -6,16 +6,38 @@
 
 use crate::app::*;
 
+/// What a front end can pin instead of the process environment. The Slint
+/// app passes the default (environment, then `config.json`, then the
+/// build-type default); the native bridge passes its own data directory.
+#[derive(Clone, Debug, Default)]
+pub struct BootOptions {
+    /// Replaces `APP_DATA_DIR` and the macOS default. Required on platforms
+    /// without `$HOME` (Android).
+    pub data_dir: Option<PathBuf>,
+    /// Replaces `APP_NETWORK` and the saved `config.json` network when set.
+    pub network: Option<String>,
+}
+
+/// [`boot_state`] in the shape the Slint adapter holds it.
 pub fn boot(host: Arc<dyn crate::Host>) -> Rc<RefCell<State>> {
+    Rc::new(RefCell::new(boot_state(host, BootOptions::default())))
+}
+
+/// Everything `run()` does before it builds a window, returning the plain
+/// `State` (which is `Send`; the Slint adapter wraps it in `Rc<RefCell>`).
+/// Touches no keychain.
+pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
     // Tee `cb:` output to a file in the app container so the cross-device
     // harness has a RECONNECTABLE log channel on a physical iPhone (the
     // devicectl --console stream dies with the wireless link and cannot be
     // re-attached). Debug iOS builds only; a no-op everywhere else. Must run
     // before the first `cb:` line below.
     host.install_cb_log_file();
-    let data_dir = std::env::var("APP_DATA_DIR").map(PathBuf::from).unwrap_or_else(|_| {
-        PathBuf::from(std::env::var("HOME").expect("HOME"))
-            .join("Library/Application Support/Graffito")
+    let data_dir = opts.data_dir.clone().unwrap_or_else(|| {
+        std::env::var("APP_DATA_DIR").map(PathBuf::from).unwrap_or_else(|_| {
+            PathBuf::from(std::env::var("HOME").expect("HOME"))
+                .join("Library/Application Support/Graffito")
+        })
     });
     let _ = std::fs::create_dir_all(&data_dir);
     // Data-at-rest (audit M1). Directory first: every file created inside
@@ -36,8 +58,10 @@ pub fn boot(host: Arc<dyn crate::Host>) -> Rc<RefCell<State>> {
         .ok()
         .and_then(|c| serde_json::from_str(&c).ok())
         .unwrap_or(serde_json::Value::Null);
-    let network = std::env::var("APP_NETWORK")
-        .ok()
+    let network = opts
+        .network
+        .clone()
+        .or_else(|| std::env::var("APP_NETWORK").ok())
         .or_else(|| config.get("network").and_then(|v| v.as_str()).map(String::from))
         .and_then(|s| Network::from_str_opt(&s))
         // First-run default only (APP_NETWORK env + a saved config.json network
@@ -141,7 +165,7 @@ pub fn boot(host: Arc<dyn crate::Host>) -> Rc<RefCell<State>> {
     let contacts_json_existed = data_dir.join("contacts.json").exists();
     let initial_state = load_or_migrate_contacts(&data_dir);
 
-    let st = Rc::new(RefCell::new(State {
+    let mut st = State {
         data_dir,
         network,
         account,
@@ -242,7 +266,7 @@ pub fn boot(host: Arc<dyn crate::Host>) -> Rc<RefCell<State>> {
         // Real value stamped right below, before the window is shown —
         // see the sync-status init just after this block.
         last_sync: std::cell::Cell::new(SyncStatus::Unknown),
-    }));
+    };
     // U11 defense-in-depth, continued: `node_urls` above was already
     // cleaned of inline creds before `State` was built, but the ON-DISK
     // config.json still has the old (credential-carrying) text until it's
@@ -250,7 +274,7 @@ pub fn boot(host: Arc<dyn crate::Host>) -> Rc<RefCell<State>> {
     // call, so it's safe on the launch path; the Keychain side
     // (`flush_core_rpc_migration`) is deliberately NOT called here.
     if core_rpc_migrated {
-        st.borrow().save_config();
+        st.save_config();
         println!("cb: core-rpc-migrate config-resaved");
     } else if compose_defaults_migrated {
         // No prior "compose" object (every pre-2026-09-07 config, or one
@@ -258,7 +282,7 @@ pub fn boot(host: Arc<dyn crate::Host>) -> Rc<RefCell<State>> {
         // `pq_mlkem_off`) — resave now so the next boot reads the migrated
         // object directly rather than re-deriving it from the removed key
         // every time (config_payload never writes "pq_mlkem_off" again).
-        st.borrow().save_config();
+        st.save_config();
         println!("cb: compose-defaults-migrate config-resaved");
     }
     // Contacts boot sequence (iCloud-contacts feature): persist a fresh
@@ -269,7 +293,7 @@ pub fn boot(host: Arc<dyn crate::Host>) -> Rc<RefCell<State>> {
     // Tombstone-aware (contacts-tombstones feature): a deletion synced from
     // the other device while this one was closed is applied right here.
     {
-        let mut s = st.borrow_mut();
+        let s = &mut st;
         // Read the OTHER device's blob and merge BEFORE any save, so a fresh
         // migration's (all-unsynced) synced_only push can never clobber an
         // existing cloud blob before we've merged it in. Every incoming

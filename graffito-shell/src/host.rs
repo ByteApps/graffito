@@ -51,6 +51,11 @@ pub trait Host: Send + Sync {
     /// Mark `path` as excluded from device backups (the flag dies with each
     /// temp-then-rename save, so every store write re-applies it).
     fn exclude_from_backup(&self, path: &Path);
+    /// Hide (or stop hiding) the window from screenshots, screen recording
+    /// and the task-switcher thumbnail while a secret is on screen. The
+    /// native bridge routes `UiAction::SecureScreenChanged` here; the Slint
+    /// app applies it to its own window and never calls this. Default: no-op.
+    fn set_secure_screen(&self, _on: bool) {}
 }
 
 /// One call a [`TestHost`] recorded.
