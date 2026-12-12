@@ -17,15 +17,15 @@ enum DriverRegistry {
 /// NSWindow.sendEvent and never posts to the system event stream.
 enum DriverServer {
     /// Directory screenshots may be written into, fixed at launch:
-    /// GRAFFITO_DRIVER_SHOTS, else the socket's parent directory. Symlinks
-    /// are resolved once here.
+    /// GRAFFITO_DRIVER_SHOTS, else a dedicated `<socket path>.shots` directory
+    /// (created 0700); never the socket's parent, which may be a shared temp
+    /// directory. Symlinks are resolved once here.
     nonisolated(unsafe) static var shotsDir = ""
 
     static func resolveShotsDir(socketPath: String) -> String {
         let env = ProcessInfo.processInfo.environment
         var dir = env["GRAFFITO_DRIVER_SHOTS"] ?? ""
-        if dir.isEmpty { dir = (socketPath as NSString).deletingLastPathComponent }
-        if dir.isEmpty { dir = "." }
+        if dir.isEmpty { dir = socketPath + ".shots" }
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true,
                                                  attributes: [.posixPermissions: 0o700])
         guard let rp = realpath(dir, nil) else { fatalError("driver: shots dir unusable: \(dir)") }
@@ -304,10 +304,46 @@ enum DriverServer {
         guard let png = rep.representation(using: .png, properties: [:]) else {
             return ["ok": false, "error": "png encode failed"]
         }
-        do { try png.write(to: url) } catch {
-            return ["ok": false, "error": "\(error)"]
-        }
+        if let err = writeNoFollow(png, to: url) { return ["ok": false, "error": err] }
         return ["ok": true, "path": url.path, "w": rep.pixelsWide, "h": rep.pixelsHigh]
+    }
+
+    /// Writes through descriptors, so a path swapped for a symlink after
+    /// `shotURL` checked it cannot redirect the write: the parent directory is
+    /// opened (no symlink at its last component) and its real path re-checked
+    /// against the fixed directory, then the leaf is opened relative to that
+    /// descriptor with O_NOFOLLOW and must be a regular file. Returns an error
+    /// message, or nil on success.
+    private static func writeNoFollow(_ data: Data, to url: URL) -> String? {
+        let parent = url.deletingLastPathComponent().path
+        let leaf = url.lastPathComponent
+        let dfd = open(parent, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        guard dfd >= 0 else { return "cannot open screenshot directory" }
+        defer { close(dfd) }
+        var buf = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard fcntl(dfd, F_GETPATH, &buf) == 0 else { return "cannot resolve screenshot directory" }
+        let real = String(cString: buf)
+        guard real == shotsDir || real.hasPrefix(shotsDir + "/") else {
+            return "path outside the screenshot directory"
+        }
+        let fd = openat(dfd, leaf, O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0o600)
+        guard fd >= 0 else { return "cannot open screenshot file (errno \(errno))" }
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
+            return "screenshot target is not a regular file"
+        }
+        guard ftruncate(fd, 0) == 0 else { return "cannot truncate screenshot file" }
+        var off = 0
+        let ok: Bool = data.withUnsafeBytes { raw in
+            while off < raw.count {
+                let n = write(fd, raw.baseAddress! + off, raw.count - off)
+                if n < 0 { if errno == EINTR { continue }; return false }
+                off += n
+            }
+            return true
+        }
+        return ok ? nil : "write failed (errno \(errno))"
     }
 
     /// Park the window in the bottom-right corner of the main screen, ordered

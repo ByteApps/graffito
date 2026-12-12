@@ -75,14 +75,29 @@ Checks, on the built artifact rather than the feature flag:
   be absent, then the `--test-hooks` mode and requires it present.
 - `scripts/build-bridge.sh --apple [--test-hooks]` does the same scan on the
   three static libs (ios-sim, ios, macOS) and writes
-  `apple/GraffitoKit/.graffito-ffi-mode` (gitignored). `native-verify.sh`
-  builds the default mode first (marker absent), then `--test-hooks`
-  (present) and uses that build for the ios and macos steps; after a run the
-  xcframework is the hooks-on one.
+  `apple/GraffitoKit/.graffito-ffi-mode` (gitignored). The two modes never
+  share outputs: `--test-hooks` uses cargo `--target-dir target/test-hooks`
+  and writes `apple/GraffitoKit/test-hooks/GraffitoFFI.xcframework` with its
+  own stamp (gitignored); the default build keeps `apple/GraffitoKit/` and is
+  never replaced by a test build. `native-verify.sh` builds the default mode
+  first (marker absent), then `--test-hooks` (present). The ios and macos
+  steps pass `GRAFFITO_FFI_DIR=<repo>/apple/GraffitoKit/test-hooks` to
+  `xcodebuild`; the Xcode project defaults that build setting to
+  `apple/GraffitoKit` (hooks-off), so a plain Debug build and every Release
+  build link the default one. After a run the default xcframework is still
+  hooks-off and an unsigned Release build works without rebuilding.
+  Android is not separated: `--android --test-hooks` still overwrites
+  `jniLibs` (Gradle reads that one folder).
+- Builds are serialised: each mode's build in `build-bridge.sh` takes a mkdir
+  lock under `target/.locks` (`scripts/dir-lock.sh`, owner PID inside, stale
+  owner taken over, wait bounded by `BUILD_LOCK_TIMEOUT` seconds, default
+  1800), so overlapping runs cannot rebuild the same outputs at once.
 - Xcode: the `Graffito` target has a pre-build script
   (`scripts/check-release-no-hooks.sh`, wired in `apple/project.yml`) that
-  fails any Release configuration whose xcframework carries the marker
-  ("Release build refused"); Debug is not checked. Demonstrate with an
+  fails any Release configuration whose xcframework (the folder
+  `GRAFFITO_FFI_DIR` selects) carries the marker ("Release build refused");
+  only configurations named `Debug*` are skipped, any other name, including
+  an empty one, is scanned. Demonstrate with an
   unsigned build (`CODE_SIGNING_ALLOWED=NO`, `ARCHS=arm64` since the libs are
   arm64 only): Release fails against the hooks-on xcframework and passes
   against the default one, Debug passes against either.

@@ -4,7 +4,11 @@
 #   scripts/build-bridge.sh [--apple] [--android] [--check] [--test-hooks]
 #
 # --apple    static libs for ios-sim / ios / macOS (arm64), Swift bindings into
-#            apple/GraffitoKit/Sources, apple/GraffitoKit/GraffitoFFI.xcframework
+#            apple/GraffitoKit/Sources, apple/GraffitoKit/GraffitoFFI.xcframework.
+#            With --test-hooks everything goes to separate places so the two
+#            modes never overwrite each other: cargo --target-dir
+#            target/test-hooks and apple/GraffitoKit/test-hooks/
+#            GraffitoFFI.xcframework (Swift sources are shared, not rewritten)
 # --android  cargo-ndk arm64-v8a libgraffito_ffi.so (16 KB pages) into
 #            android/native/app/src/main/jniLibs, Kotlin bindings into
 #            android/native/app/src/main/java
@@ -18,10 +22,14 @@
 #            (test_hooks_enabled() == false). After the build the .so / the
 #            Apple static libs are scanned for the hooks marker string and
 #            the script fails if its presence does not match the requested
-#            mode; jniLibs/.graffito-ffi-mode and
-#            apple/GraffitoKit/.graffito-ffi-mode record the mode.
+#            mode; jniLibs/.graffito-ffi-mode,
+#            apple/GraffitoKit/.graffito-ffi-mode and
+#            apple/GraffitoKit/test-hooks/.graffito-ffi-mode record the mode.
 #            scripts/check-release-no-hooks.sh (an Xcode build phase) fails
 #            a Release configuration that would link a hooks-on library.
+#            Android still shares jniLibs between the two modes.
+# Each build is serialised by a lock under target/.locks (scripts/dir-lock.sh;
+# BUILD_LOCK_TIMEOUT seconds, default 1800).
 # default    both platforms.
 #
 # No code signing happens here. Bash 3.2 compatible.
@@ -38,7 +46,7 @@ for a in "$@"; do
     --android) DO_ANDROID=1 ;;
     --check) CHECK=1 ;;
     --test-hooks) HOOKS=1 ;;
-    -h|--help) sed -n 2,22p "$0"; exit 0 ;;
+    -h|--help) sed -n 2,32p "$0"; exit 0 ;;
     *) echo "unknown argument: $a" >&2; exit 2 ;;
   esac
 done
@@ -52,8 +60,21 @@ JNI="$ROOT/android/native/app/src/main/jniLibs"
 KOTLIN_SRC="$ROOT/android/native/app/src/main/java"
 BINDGEN="cargo run --locked -q -p $CRATE --bin uniffi-bindgen --"
 
+# shellcheck source=dir-lock.sh
+. "$ROOT/scripts/dir-lock.sh"
+LOCKS="$ROOT/target/.locks"
+HELD=""
+take_lock() { # name
+  acquire_dir_lock "$LOCKS/$1" "$1" || exit 1
+  HELD="$HELD $LOCKS/$1"
+}
+
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+cleanup() {
+  rm -rf "$TMP"
+  for l in $HELD; do release_dir_lock "$l"; done
+}
+trap cleanup EXIT
 
 compare() { # generated-dir committed-dir label
   if ! diff -r "$1" "$2" >/dev/null 2>&1; then
@@ -66,17 +87,24 @@ compare() { # generated-dir committed-dir label
 
 if [ $DO_APPLE = 1 ]; then
   TARGETS="aarch64-apple-ios-sim aarch64-apple-ios aarch64-apple-darwin"
-  AFEAT=""; [ $HOOKS = 1 ] && AFEAT="--features test-hooks"
+  # The hooks-on build has its own cargo target dir and xcframework folder.
+  if [ $HOOKS = 1 ]; then
+    take_lock apple-test-hooks
+    AFEAT="--features test-hooks"; TD="target/test-hooks"; KOUT="$KIT/test-hooks"; AMODE=test-hooks
+  else
+    take_lock apple-default
+    AFEAT=""; TD="target"; KOUT="$KIT"; AMODE=default
+  fi
   for t in $TARGETS; do
     # shellcheck disable=SC2086
-    cargo build --locked --release -p $CRATE --target "$t" $AFEAT
+    cargo build --locked --release -p $CRATE --target "$t" --target-dir "$TD" $AFEAT
   done
   # The built libs must match the requested mode (marker as for Android).
   for t in $TARGETS; do
-    if grep -aqF "graffito-ffi:test-hooks=on" "target/$t/release/$LIB.a"; then HAS=1; else HAS=0; fi
+    if grep -aqF "graffito-ffi:test-hooks=on" "$TD/$t/release/$LIB.a"; then HAS=1; else HAS=0; fi
     if [ "$HAS" != "$HOOKS" ]; then
-      echo "FAIL: target/$t/release/$LIB.a test-hooks marker present=$HAS but --test-hooks=$HOOKS requested" >&2
-      rm -f "target/$t/release/$LIB.a"
+      echo "FAIL: $TD/$t/release/$LIB.a test-hooks marker present=$HAS but --test-hooks=$HOOKS requested" >&2
+      rm -f "$TD/$t/release/$LIB.a"
       exit 1
     fi
   done
@@ -84,7 +112,7 @@ if [ $DO_APPLE = 1 ]; then
 
   # Library mode reads the UniFFI metadata embedded in the static lib.
   GEN="$TMP/swift"; mkdir -p "$GEN/sources" "$GEN/headers"
-  $BINDGEN generate --library "target/aarch64-apple-darwin/release/$LIB.a" \
+  $BINDGEN generate --library "$TD/aarch64-apple-darwin/release/$LIB.a" \
     --language swift --out-dir "$GEN/all"
   cp "$GEN/all/graffito_ffi.swift" "$GEN/sources/"
   cp "$GEN/all/graffito_ffiFFI.h" "$GEN/headers/"
@@ -93,22 +121,28 @@ if [ $DO_APPLE = 1 ]; then
   if [ $CHECK = 1 ]; then
     compare "$GEN/sources" "$SWIFT_SRC" "Swift"
   else
-    mkdir -p "$SWIFT_SRC"
-    cp "$GEN/sources/graffito_ffi.swift" "$SWIFT_SRC/"
-    rm -rf "$KIT/GraffitoFFI.xcframework"
+    # The Swift bindings are identical in both modes and committed: only the
+    # default build writes them.
+    if [ $HOOKS = 0 ]; then
+      mkdir -p "$SWIFT_SRC"
+      cp "$GEN/sources/graffito_ffi.swift" "$SWIFT_SRC/"
+    fi
+    mkdir -p "$KOUT"
+    rm -rf "$KOUT/GraffitoFFI.xcframework"
     ARGS=""
     for t in $TARGETS; do
-      ARGS="$ARGS -library target/$t/release/$LIB.a -headers $GEN/headers"
+      ARGS="$ARGS -library $TD/$t/release/$LIB.a -headers $GEN/headers"
     done
     # shellcheck disable=SC2086
-    xcodebuild -create-xcframework $ARGS -output "$KIT/GraffitoFFI.xcframework" >/dev/null
+    xcodebuild -create-xcframework $ARGS -output "$KOUT/GraffitoFFI.xcframework" >/dev/null
     # Gitignored stamp next to the xcframework: which mode it was built in.
-    if [ $HOOKS = 1 ]; then echo test-hooks > "$KIT/.graffito-ffi-mode"; else echo default > "$KIT/.graffito-ffi-mode"; fi
-    echo "built $KIT/GraffitoFFI.xcframework"
+    echo "$AMODE" > "$KOUT/.graffito-ffi-mode"
+    echo "built $KOUT/GraffitoFFI.xcframework"
   fi
 fi
 
 if [ $DO_ANDROID = 1 ]; then
+  take_lock android
   export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
   if [ -z "${ANDROID_NDK_HOME:-}" ]; then
     ANDROID_NDK_HOME="$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort | tail -1)"

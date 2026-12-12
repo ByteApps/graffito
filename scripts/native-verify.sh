@@ -33,7 +33,7 @@ ALL_STEPS="preflight rust node bridge ios android macos slint sheets"
 # selfcheck-allow: the deny-lists themselves
 DENY_VARS='^(ANDROID_UPLOAD_.*|APP_STORE_CONNECT_.*|ASC_.*|FASTLANE_.*|MATCH_.*|GH_TOKEN|GITHUB_TOKEN)$' # selfcheck-allow
 DENY_WORDS='signing\.env|\.\./private|appstore/|fastlane|archive-upload|play-release|testflight|ANDROID_UPLOAD|APP_STORE_CONNECT' # selfcheck-allow
-CALLED_SCRIPTS="scripts/native-verify.sh scripts/port-locks.sh scripts/regtest-node.sh scripts/build-bridge.sh scripts/check-release-no-hooks.sh scripts/ensure-apple-hooks.sh scripts/render-all.sh scripts/tests/mac-driver-test.sh scripts/mac_driver.py"
+CALLED_SCRIPTS="scripts/native-verify.sh scripts/port-locks.sh scripts/dir-lock.sh scripts/regtest-node.sh scripts/build-bridge.sh scripts/check-release-no-hooks.sh scripts/ensure-apple-hooks.sh scripts/render-all.sh scripts/tests/mac-driver-test.sh scripts/mac_driver.py"
 
 # Runs before any step, whatever --only/--skip say; names only, never values.
 deny_vars_check() {
@@ -190,7 +190,8 @@ step_bridge() {
   if [ "$(cat apple/GraffitoKit/.graffito-ffi-mode)" != default ]; then
     echo "FAIL: default Apple build not stamped default"; return 1
   fi
-  # Release guard accepts the default xcframework.
+  # Release guard accepts the default xcframework. An empty or unknown
+  # configuration name is scanned too (fails closed).
   scripts/check-release-no-hooks.sh Release apple/GraffitoKit/GraffitoFFI.xcframework
   if [ "$(cat android/native/app/src/main/jniLibs/.graffito-ffi-mode)" != default ]; then
     echo "FAIL: default Android build not stamped default"; return 1
@@ -198,16 +199,26 @@ step_bridge() {
   # --test-hooks: the Android instrumented tests need storage_probe etc.
   # (build-bridge.sh requires the marker to be present in this mode). The
   # Apple libs get it too: the macOS/iOS test hosts need the in-memory
-  # keychain switch honoured, and the ios/macos steps use this build.
+  # keychain switch honoured, and the ios/macos steps use this build. It goes
+  # to apple/GraffitoKit/test-hooks (and target/test-hooks); the default
+  # xcframework stays hooks-off.
   scripts/build-bridge.sh --test-hooks
-  if [ "$(cat apple/GraffitoKit/.graffito-ffi-mode)" != test-hooks ]; then
+  if [ "$(cat apple/GraffitoKit/test-hooks/.graffito-ffi-mode)" != test-hooks ]; then
     echo "FAIL: hooks Apple build not stamped test-hooks"; return 1
   fi
-  # ...and the Release guard must refuse it, while Debug is not checked.
-  if scripts/check-release-no-hooks.sh Release apple/GraffitoKit/GraffitoFFI.xcframework; then
+  if [ "$(cat apple/GraffitoKit/.graffito-ffi-mode)" != default ]; then
+    echo "FAIL: hooks build changed the default Apple stamp"; return 1
+  fi
+  scripts/check-release-no-hooks.sh Release apple/GraffitoKit/GraffitoFFI.xcframework
+  # ...and the Release guard must refuse the hooks-on one, while Debug and
+  # a missing configuration name behave as documented.
+  if scripts/check-release-no-hooks.sh Release apple/GraffitoKit/test-hooks/GraffitoFFI.xcframework; then
     echo "FAIL: Release guard accepted a hooks-on xcframework"; return 1
   fi
-  scripts/check-release-no-hooks.sh Debug apple/GraffitoKit/GraffitoFFI.xcframework
+  if scripts/check-release-no-hooks.sh "" apple/GraffitoKit/test-hooks/GraffitoFFI.xcframework; then
+    echo "FAIL: guard accepted a hooks-on xcframework with an empty configuration"; return 1
+  fi
+  scripts/check-release-no-hooks.sh Debug apple/GraffitoKit/test-hooks/GraffitoFFI.xcframework
   scripts/build-bridge.sh --check --test-hooks
   # shellcheck disable=SC2086
   if ! git diff --exit-code --stat HEAD -- $BRIDGE_PATHS; then
@@ -220,6 +231,7 @@ step_bridge() {
 # ---- 5 ios -----------------------------------------------------------------
 step_ios() {
   scripts/ensure-apple-hooks.sh
+  local hooks_dir; hooks_dir="$(scripts/ensure-apple-hooks.sh --print-dir)"
   local dev="${NATIVE_VERIFY_IOS_DEVICE:-iPhone 18 Pro}"
   ( cd apple && xcodegen generate )
   rm -rf "$OUT/ios.xcresult" "$OUT/shots/ios"; mkdir -p "$OUT/shots/ios"
@@ -227,6 +239,7 @@ step_ios() {
   xcodebuild test -scheme Graffito -project apple/Graffito.xcodeproj \
     -destination "platform=iOS Simulator,name=$dev" \
     -resultBundlePath "$OUT/ios.xcresult" CODE_SIGNING_ALLOWED=NO \
+    GRAFFITO_FFI_DIR="$hooks_dir" \
     -derivedDataPath "$OUT/dd-ios" || rc=$?
   [ -d "$OUT/ios.xcresult" ] && xcrun xcresulttool export attachments \
     --path "$OUT/ios.xcresult" --output-path "$OUT/shots/ios" || true

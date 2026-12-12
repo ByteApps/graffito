@@ -8,7 +8,8 @@
 # The app must report hooks enabled (a test-hooks bridge, so that
 # GRAFFITO_KEYCHAIN_MEMORY=1 is honoured); the test refuses to go on otherwise.
 # Screenshots are only written under GRAFFITO_DRIVER_SHOTS ($SCRATCH/shots),
-# and paths outside it are asserted to be refused.
+# or, when unset, the dedicated <socket>.shots directory (never the socket's
+# parent); paths outside it are asserted to be refused.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 DRV="$ROOT/scripts/mac_driver.py"
@@ -45,11 +46,12 @@ PY
 }
 
 echo "== bridge (test-hooks) =="
-"$ROOT/scripts/ensure-apple-hooks.sh" >"$SCRATCH/bridge.log" 2>&1 || { echo "FAIL bridge (see $SCRATCH/bridge.log)"; exit 1; }
+"$ROOT/scripts/ensure-apple-hooks.sh" >"$SCRATCH/bridge.log" 2>&1 &&
+  HOOKS_DIR="$("$ROOT/scripts/ensure-apple-hooks.sh" --print-dir)" || { echo "FAIL bridge (see $SCRATCH/bridge.log)"; exit 1; }
 echo "== build (Debug, ad hoc) =="
 ( cd "$ROOT/apple" && xcodegen generate >"$SCRATCH/xcodegen.log" 2>&1 &&
   xcodebuild build -scheme Graffito -destination 'platform=macOS' -configuration Debug \
-    -derivedDataPath "$DD" CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= \
+    -derivedDataPath "$DD" GRAFFITO_FFI_DIR="$HOOKS_DIR" CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= \
     >"$SCRATCH/build.log" 2>&1 ) || { echo "FAIL build (see $SCRATCH/build.log)"; exit 1; }
 BIN="$DD/Build/Products/Debug/Graffito.app/Contents/MacOS/Graffito"
 [ -x "$BIN" ] || { echo "FAIL no binary at $BIN"; exit 1; }
@@ -133,6 +135,27 @@ for _ in $(seq 1 50); do kill -0 "$P3" 2>/dev/null || break; sleep 0.2; done
 if kill -0 "$P3" 2>/dev/null; then echo "FAIL instance 3 kept running against a non-socket path"; kill "$P3"; fail=1
 else echo "ok   instance 3 refused to start on a non-socket path"; fi
 check "non-socket file untouched" "$(cat "$SOCKDIR/notasocket" 2>/dev/null)" "keep"
+
+# Without GRAFFITO_DRIVER_SHOTS the directory is <socket>.shots (0700), not the
+# socket's parent: a screenshot next to the socket must be refused.
+mkdir -p "$SCRATCH/data4"
+GRAFFITO_DRIVER_SOCKET="$SOCKDIR/4.sock" GRAFFITO_RUN_ID="${RP}run4" GRAFFITO_KEYCHAIN_MEMORY=1 \
+  APP_DATA_DIR="$SCRATCH/data4" "$BIN" >"$SCRATCH/app4.log" 2>&1 &
+PIDS[4]=$!
+ok=0; for _ in $(seq 1 100); do python3 "$DRV" "$SOCKDIR/4.sock" ping >/dev/null 2>&1 && { ok=1; break; }; sleep 0.2; done
+if [ $ok = 1 ]; then
+  SOCKDIR_REAL="$(cd "$SOCKDIR" && pwd -P)"
+  check "default shots dir" "$(d 4 ping | jget shots_dir)" "$SOCKDIR_REAL/4.sock.shots"
+  check "default shots dir mode" "$(stat -f %Lp "$SOCKDIR/4.sock.shots" 2>/dev/null)" "700"
+  check "default dir: in-dir screenshot" "$(d 4 screenshot path=in.png 2>/dev/null | jget ok)" "True"
+  check "default dir: sibling of socket refused" "$(d 4 screenshot "path=$SOCKDIR/sibling.png" 2>/dev/null | jget ok)" "False"
+  [ ! -e "$SOCKDIR/sibling.png" ] && echo "ok   not written: $SOCKDIR/sibling.png" || { echo "FAIL written: $SOCKDIR/sibling.png"; fail=1; }
+  d 4 quit >/dev/null 2>&1
+  for _ in $(seq 1 25); do kill -0 "${PIDS[4]}" 2>/dev/null || break; sleep 0.2; done
+  kill -0 "${PIDS[4]}" 2>/dev/null && kill "${PIDS[4]}"
+else
+  echo "FAIL instance 4 never answered ping"; fail=1; kill "${PIDS[4]}" 2>/dev/null
+fi
 
 if [ -n "${SHOTS_DIR:-}" ]; then
   mkdir -p "$SHOTS_DIR" && cp "$SCRATCH/shots/shot1.png" "$SCRATCH/shots/shot2.png" "$SHOTS_DIR/"

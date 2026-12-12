@@ -2,14 +2,14 @@
 # Xcode build phase: a Release configuration must not link a bridge library
 # built with the `test-hooks` feature (it would honour GRAFFITO_KEYCHAIN_MEMORY
 # and other test switches in a shipped app). Scans every slice of the
-# xcframework for the hooks marker; Debug configurations are not checked.
+# xcframework for the hooks marker. Only configurations named Debug* are
+# skipped; every other name, including an empty one, is scanned.
 # Usage: check-release-no-hooks.sh <configuration> <xcframework-dir>
 set -u
 CONFIG="${1:-}"; XCF="${2:-}"
 MARKER="graffito-ffi:test-hooks=on"
 case "$CONFIG" in
-  Release*) ;;
-  *) echo "check-release-no-hooks: $CONFIG: not checked"; exit 0 ;;
+  Debug*) echo "check-release-no-hooks: $CONFIG: not checked"; exit 0 ;;
 esac
 [ -d "$XCF" ] || { echo "error: check-release-no-hooks: no xcframework at $XCF" >&2; exit 1; }
 n=0
