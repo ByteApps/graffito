@@ -22,7 +22,6 @@ struct RootView: View {
             }
         }
         .frame(minWidth: 760, minHeight: 480)
-        .tint(.bitcoinOrange)
         .driverActiveLook()
         .sheet(isPresented: Binding(
             get: { termsSheet },
@@ -31,7 +30,6 @@ struct RootView: View {
             TermsScreen(model: model, showsBack: true)
                 .frame(minWidth: 460, idealWidth: 540, minHeight: 380, idealHeight: 460)
                 .interactiveDismissDisabled(model.ui.termsAcceptMode)
-                .tint(.bitcoinOrange)
                 .driverActiveLook()
         }
     }
@@ -154,7 +152,6 @@ struct MacSettingsView: View {
             }
         }
         .frame(width: 520, height: 380)
-        .tint(.bitcoinOrange)
     }
 }
 #endif

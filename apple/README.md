@@ -50,7 +50,8 @@ apple/
   mode (`UiView.termsAcceptMode`) and pushed when re-viewed (iOS); sheet
   (macOS).
 - **Look.** iOS/macOS 26 SDK (Xcode 27.2): `Tab`, `tabBarMinimizeBehavior`,
-  `.buttonStyle(.glassProminent)` (the primary action, tinted `#F7931A`) and
+  `.buttonStyle(.glassProminent)` (the iOS primary action, `#F7931A` fill, black
+  label; macOS uses a custom filled-capsule style because glass does not draw in the driver's render; the orange is not the global tint, so links and back stay high contrast), a 44 pt `glassEffect` back circle and
   the system glass bars compile and are used with no availability gate (the
   deployment target is 26.0). `glassEffect` is not used: nothing in Wave 0 is
   a custom floating control. Light and dark follow the system; text uses
@@ -130,7 +131,7 @@ line-delimited JSON. Commands: `ping`, `tree`, `tap` (`id`), `type` (`id`,
 `text`), `value` (`id`), `screenshot` (`path`), `axdump`, `route`, `dispatched`, `load_fixture`, `appearance`, `texts`, `quit`. A screenshot targets the terms sheet while it is up. `ping` also reports `hooks` (whether the bridge was built with `test-hooks`, see `docs/native-verify.md`). Taps are
 synthesised `NSEvent`s handed to the app's own `NSWindow.sendEvent`; typing
 makes the field editor first responder inside the window and inserts text;
-screenshots are `cacheDisplay` of the window's own views. Nothing is posted to
+screenshots are `cacheDisplay` of the window's own views (the sidebar column, which AppKit draws only in the compositor, is rendered separately and composited; the title bar and traffic lights look inactive, since the window is never key). Nothing is posted to
 the system event stream, so the real pointer, keyboard and focus are untouched.
 
 Files: `screenshot` writes only inside one directory fixed at launch

@@ -349,7 +349,9 @@ enum DriverServer {
         }
         view.cacheDisplay(in: view.bounds, to: rep)
         let (shot, nSide) = compositeSidebars(base: rep, root: view)
-        guard let png = shot.representation(using: .png, properties: [:]) else {
+        // Tag the capture sRGB so pixel values match the design colours.
+        let srgb = shot.converting(to: .sRGB, renderingIntent: .default) ?? shot
+        guard let png = srgb.representation(using: .png, properties: [:]) else {
             return ["ok": false, "error": "png encode failed"]
         }
         if let err = writeNoFollow(png, to: url) { return ["ok": false, "error": err] }

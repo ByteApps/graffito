@@ -12,6 +12,14 @@ struct TermsScreen: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
+                #if os(macOS)
+                if !acceptMode {
+                    Text("Terms & disclaimer").font(.title2.bold())
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityAddTraits(.isHeader)
+                        .driverText("Terms & disclaimer")
+                }
+                #endif
                 if acceptMode {
                     Image(systemName: "bitcoinsign.circle.fill")
                         .font(.system(size: 52))
@@ -43,6 +51,7 @@ struct TermsScreen: View {
                 .primaryButton()
                 .driverID("terms.accept-terms")
                 .padding()
+                .background(.bar)
             }
         }
         .navigationTitle(acceptMode ? "" : "Terms & disclaimer")
