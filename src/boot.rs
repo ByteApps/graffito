@@ -158,6 +158,8 @@ pub(crate) fn boot() -> Rc<RefCell<State>> {
         home_notes_shown: NOTES_WINDOW,
         view: Default::default(),
         pushed: Default::default(),
+        effects: Vec::new(),
+        poster: crate::pending::Poster::detached(),
         fees: None,
         usd: None,
         fees_fetched_at: None,

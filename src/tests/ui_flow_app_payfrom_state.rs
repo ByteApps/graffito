@@ -67,14 +67,14 @@ fn one_cross_wallet_verdict_across_the_four_shapes() {
     st.spending_scanned = true;
 
     let app = AppWindow::new().expect("AppWindow");
-    st.pick_contact_core(&app, "self"); // fresh compose session; M4 default picks spending (balance > 0)
+    st.pick_contact_core("self"); // fresh compose session; M4 default picks spending (balance > 0)
     app.global::<Compose>().set_compose_text("payfrom state leg".into());
-    st.refresh_compose(&app);
+    st.refresh_compose();
 
     // Add the notebook coin too — the mixed shape the Mac leg's earlier
     // (unported) legs left standing before this one starts.
-    st.on_toggle_coin(&app, "notebook".into(), format!("{NB_TXID}:0").into());
-    let pf = st.payfrom_state(&app);
+    st.on_toggle_coin("notebook".into(), format!("{NB_TXID}:0").into());
+    let pf = st.payfrom_state();
     assert!(pf.shape == PayfromShape::Mixed, "expected Mixed shape");
     assert_eq!(pf.source_label, "2 wallets");
     assert_eq!(pf.selected, 80_000);
@@ -82,8 +82,8 @@ fn one_cross_wallet_verdict_across_the_four_shapes() {
 
     // STATE A: deselect the notebook coin -> spending-only, still enough=1
     // (never a per-panel red just because notebook's share left).
-    st.on_toggle_coin(&app, "notebook".into(), format!("{NB_TXID}:0").into());
-    let pf = st.payfrom_state(&app);
+    st.on_toggle_coin("notebook".into(), format!("{NB_TXID}:0").into());
+    let pf = st.payfrom_state();
     assert!(pf.shape == PayfromShape::Spending, "expected Spending shape");
     assert_eq!(pf.source_label, "Spending wallet");
     assert_eq!(pf.selected, 30_000);
@@ -92,8 +92,8 @@ fn one_cross_wallet_verdict_across_the_four_shapes() {
     // Genuine insufficiency: deselect the spending coin too -> nothing
     // selected anywhere. `required` must STILL be numeric (the blank-
     // Required defect Sal hit), never blank just because nothing is picked.
-    st.on_toggle_coin(&app, "spending".into(), format!("{SP_TXID}:0").into());
-    let pf = st.payfrom_state(&app);
+    st.on_toggle_coin("spending".into(), format!("{SP_TXID}:0").into());
+    let pf = st.payfrom_state();
     assert!(pf.shape == PayfromShape::Empty, "expected Empty shape");
     assert_eq!(pf.selected, 0);
     assert!(!pf.enough);
@@ -101,16 +101,16 @@ fn one_cross_wallet_verdict_across_the_four_shapes() {
 
     // STATE B: reselect notebook only -> enough=1 again (the warning state
     // clears, not just doesn't get worse).
-    st.on_toggle_coin(&app, "notebook".into(), format!("{NB_TXID}:0").into());
-    let pf = st.payfrom_state(&app);
+    st.on_toggle_coin("notebook".into(), format!("{NB_TXID}:0").into());
+    let pf = st.payfrom_state();
     assert!(pf.shape == PayfromShape::Notebook, "expected Notebook shape");
     assert_eq!(pf.source_label, "Notebook");
     assert_eq!(pf.selected, 50_000);
     assert!(pf.enough, "state B: notebook-only selection must be enough=1");
 
     // Restore: reselect spending too -> mixed, sufficient again.
-    st.on_toggle_coin(&app, "spending".into(), format!("{SP_TXID}:0").into());
-    let pf = st.payfrom_state(&app);
+    st.on_toggle_coin("spending".into(), format!("{SP_TXID}:0").into());
+    let pf = st.payfrom_state();
     assert!(pf.shape == PayfromShape::Mixed, "expected Mixed shape");
     assert_eq!(pf.source_label, "2 wallets");
     assert_eq!(pf.selected, 80_000);

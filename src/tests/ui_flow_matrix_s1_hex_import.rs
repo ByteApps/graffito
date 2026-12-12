@@ -45,7 +45,7 @@ fn hex_import_lands_on_home_with_pinned_address() {
     // The editor + Import tap, driven as the real handler chain does:
     // `on_import_confirm` is what `ImportKey.import-confirm` invokes.
     st.sync_in(&app);
-    st.on_import_confirm(&app, HEX_KEY.into());
+    st.on_import_confirm(HEX_KEY.into());
     st.sync_out(&app);
 
     assert_eq!(
@@ -82,7 +82,7 @@ fn hex_import_lands_on_home_with_pinned_address() {
     let addr = app.global::<Ui>().get_address();
     let clipboard_ok = platform::set_clipboard_text(addr.as_str());
     st.sync_in(&app);
-    st.on_copy_text(&app, "address".into(), addr.as_str());
+    st.on_copy_text("address".into(), addr.as_str());
     st.sync_out(&app);
     assert!(app.global::<Ui>().get_toast_open(), "copying must open the toast");
     assert_eq!(
@@ -93,7 +93,7 @@ fn hex_import_lands_on_home_with_pinned_address() {
 
     // ---- reset: keychain + on-disk stores wiped ----
     st.sync_in(&app);
-    st.on_reset_identity(&app);
+    st.on_reset_identity();
     st.sync_out(&app);
     assert!(st.ident.is_none(), "reset must drop the identity");
     assert!(st.store.is_none(), "reset must drop the store");

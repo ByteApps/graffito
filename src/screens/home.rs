@@ -13,7 +13,7 @@ pub(crate) const NOTES_WINDOW: usize = 200;
 pub(crate) const NOTES_WINDOW_STEP: usize = 100;
 
 impl State {
-pub(crate) fn go_home_or_list(&mut self, w: &AppWindow) {
+pub(crate) fn go_home_or_list(&mut self) {
     let st = self;
     let listed = st
         .ident
@@ -21,20 +21,20 @@ pub(crate) fn go_home_or_list(&mut self, w: &AppWindow) {
         .and_then(|i| st.notebooks.as_ref().map(|ix| ix.get(i.account, i.index).is_some()))
         .unwrap_or(false);
     if listed {
-        st.update_home(w);
+        st.update_home();
         st.view.ui.screen = Route::Home;
     } else {
-        st.update_notebook_list(w);
+        st.update_notebook_list();
         st.view.ui.screen = Route::Notebooks;
     }
 }
 
-pub(crate) fn update_home(&mut self, w: &AppWindow) {
+pub(crate) fn update_home(&mut self) {
     let st = self;
     if st.ident.is_none() || st.store.is_none() {
         return;
     }
-    st.update_identity_flags(w);
+    st.update_identity_flags();
     let Some(ident) = &st.ident else { return };
     let Some(store) = &st.store else { return };
     st.view.home.notebook_title = st.notebook_display_name(ident.index).into();
@@ -65,12 +65,12 @@ pub(crate) fn update_home(&mut self, w: &AppWindow) {
             n => format!("{n} senders hidden"),
         }
         .into();
-    st.update_home_notes(w);
-    st.refresh_contacts(w);
-    st.update_settings_identity(w);
-    st.load_backend_settings(w);
-    st.update_wallet_coins(w);
-    st.update_spending_ui(w);
+    st.update_home_notes();
+    st.refresh_contacts();
+    st.update_settings_identity();
+    st.load_backend_settings();
+    st.update_wallet_coins();
+    st.update_spending_ui();
 }
 
 /// The notes-list half of `update_home`, carved out so it can also be
@@ -93,7 +93,7 @@ pub(crate) fn update_home(&mut self, w: &AppWindow) {
 /// `extend()`-ed in — no reset, so already-painted rows never flash or lose
 /// the Flickable's scroll position. Anything else (content genuinely
 /// changed, or the window shrank) falls back to a full `set_vec()` replace.
-pub(crate) fn update_home_notes(&mut self, _w: &AppWindow) {
+pub(crate) fn update_home_notes(&mut self) {
     let st = self;
     let Some(ident) = &st.ident else { return };
     let Some(store) = &st.store else { return };
@@ -161,7 +161,7 @@ pub(crate) fn update_home_notes(&mut self, _w: &AppWindow) {
 }
 
 impl State {
-pub(crate) fn on_open_note(&mut self, w: &AppWindow, id: SharedString) {
+pub(crate) fn on_open_note(&mut self, id: String) {
         let Some(store) = &self.store else { return };
         if let Some(n) = store.notes.iter().find(|n| n.note_id.as_str() == id.as_str()) {
             println!("cb: open-note id={} status={:?} decrypted={}", n.note_id, n.status, n.text.is_some());
@@ -177,7 +177,7 @@ pub(crate) fn on_open_note(&mut self, w: &AppWindow, id: SharedString) {
             self.view.ui.note_view_id = n.note_id.clone().into();
             self.view.note.note_pending = n.status == NoteStatus::Pending && n.raw_hex.is_some();
             self.view.note.note_txid = n.txids.last().cloned().unwrap_or_default().into();
-            refresh_note_unlock_ui(w, &mut self.view, n);
+            refresh_note_unlock_ui(&mut self.view, n);
             // Reply-all set ({sender} ∪ recipients minus me) — meaningful
             // for both a received note (sender + other recipients) and an
             // OWN directed note (a shortcut to write the same people again;
@@ -225,7 +225,7 @@ pub(crate) fn on_open_note(&mut self, w: &AppWindow, id: SharedString) {
         }
     }
 
-pub(crate) fn on_open_note_web_url(&mut self, _w: &AppWindow, url: SharedString) {
+pub(crate) fn on_open_note_web_url(&mut self, url: String) {
         if url.is_empty() {
             return;
         }
@@ -233,22 +233,22 @@ pub(crate) fn on_open_note_web_url(&mut self, _w: &AppWindow, url: SharedString)
         let _ = platform::open_url(url.as_str());
     }
 
-pub(crate) fn on_compose_open(&mut self, w: &AppWindow) {
+pub(crate) fn on_compose_open(&mut self) {
         println!("cb: compose-open");
         self.view.ui.pick_mode = "compose".into();
-        self.pull_icloud_contacts_on_open(w);
+        self.pull_icloud_contacts_on_open();
         self.view.ui.contact_input = "".into();
         self.view.ui.status = "".into();
         self.view.ui.screen = Route::Contacts;
     }
 
-pub(crate) fn on_toggle_sender(&mut self, w: &AppWindow, key: SharedString, excluded: bool) {
+pub(crate) fn on_toggle_sender(&mut self, key: String, excluded: bool) {
         let Some(store) = self.store.as_mut() else { return };
         store.set_excluded(key.as_str(), excluded);
         let hidden = store.excluded_senders.len();
         println!("cb: toggle-sender excluded={excluded} hidden={hidden}");
         self.save_store();
-        self.update_home(w);
+        self.update_home();
     }
 
 /// `Ui.notes-load-more()` — the footer row's tap, and the Flickable's
@@ -257,8 +257,8 @@ pub(crate) fn on_toggle_sender(&mut self, w: &AppWindow, key: SharedString, excl
 /// `update_home_notes`) and repaints just the notes list — no cb: line
 /// (not part of the UI suites' log contract; the row-count/pill change
 /// is the observable).
-pub(crate) fn on_notes_load_more(&mut self, w: &AppWindow) {
+pub(crate) fn on_notes_load_more(&mut self) {
     self.home_notes_shown = self.home_notes_shown.saturating_add(NOTES_WINDOW_STEP);
-    self.update_home_notes(w);
+    self.update_home_notes();
 }
 }

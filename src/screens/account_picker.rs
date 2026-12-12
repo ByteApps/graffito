@@ -25,7 +25,7 @@ pub(crate) fn account_rows(
         .collect()
 }
 
-pub(crate) fn show_account_picker(_w: &AppWindow, v: &mut graffito_shell::Views, material: &str, network: Network, page: u32, active: Option<u32>) {
+pub(crate) fn show_account_picker(v: &mut graffito_shell::Views, material: &str, network: Network, page: u32, active: Option<u32>) {
     v.account_picker.account_page = page as i32;
     v.account_picker.accounts = account_rows(material, network, page, active);
     v.ui.screen = Route::AccountPicker;
@@ -56,11 +56,11 @@ pub(crate) fn index_rows(&self, page: u32) -> Vec<graffito_shell::AccountItem> {
 }
 
 impl State {
-pub(crate) fn on_accounts_page(&mut self, w: &AppWindow, delta: i32) {
+pub(crate) fn on_accounts_page(&mut self, delta: i32) {
         let page = (self.view.account_picker.account_page + delta).max(0) as u32;
         let mode = self.view.account_picker.account_pick_mode.clone();
         if mode == "notebook" || mode == "wconsol" {
-            self.show_notebook_picker(w, page, mode.as_str());
+            self.show_notebook_picker(page, mode.as_str());
             return;
         }
         let material = self
@@ -70,10 +70,10 @@ pub(crate) fn on_accounts_page(&mut self, w: &AppWindow, delta: i32) {
             .map(|z| String::from(z.as_str()));
         let Some(material) = material else { return };
         let active = if self.pending_import.is_some() { None } else { Some(self.account) };
-        show_account_picker(w, &mut self.view, &material, self.network, page, active);
+        show_account_picker(&mut self.view, &material, self.network, page, active);
     }
 
-pub(crate) fn on_pick_account(&mut self, w: &AppWindow, idx: i32) {
+pub(crate) fn on_pick_account(&mut self, idx: i32) {
         if self.view.account_picker.account_pick_mode == "wconsol" {
             if self.wallet_tx_busy || self.pending_broadcast.is_some() {
                 return;
@@ -124,7 +124,7 @@ pub(crate) fn on_pick_account(&mut self, w: &AppWindow, idx: i32) {
             wc.rate = rate;
             wc.fee = fee;
             wc.vsize = vsize as u64;
-            self.build_wconsol_confirm(w, wc);
+            self.build_wconsol_confirm(wc);
             return;
         }
         if self.view.account_picker.account_pick_mode == "notebook" {
@@ -155,7 +155,7 @@ pub(crate) fn on_pick_account(&mut self, w: &AppWindow, idx: i32) {
                     self.view.account_picker.account_pick_mode = "switch".into();
                     self.view.account_picker.nb_create_name = "".into();
                     self.view.ui.status = "".into();
-                    self.update_notebook_list(w);
+                    self.update_notebook_list();
                     self.view.ui.screen = Route::Notebooks;
                 }
                 Err(e) => self.view.ui.status = e.to_string().into(),
@@ -189,10 +189,10 @@ pub(crate) fn on_pick_account(&mut self, w: &AppWindow, idx: i32) {
                     self.ensure_first_onboarded_notebook();
                 }
                 self.view.ui.status = "".into();
-                self.update_notebook_list(w);
+                self.update_notebook_list();
                 self.view.ui.screen = Route::Notebooks;
-                self.refresh_async(w);
-                self.spending_refresh_async(w);
+                self.refresh_async();
+                self.spending_refresh_async();
             }
             Err(e) => self.view.ui.status = e.to_string().into(),
         }

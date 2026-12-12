@@ -35,7 +35,7 @@ fn wif_import_lands_on_home_with_pinned_address() {
     let app = AppWindow::new().expect("AppWindow");
 
     st.sync_in(&app);
-    st.on_import_confirm(&app, PINNED_WIF.into());
+    st.on_import_confirm(PINNED_WIF.into());
     st.sync_out(&app);
 
     assert_eq!(
@@ -49,7 +49,7 @@ fn wif_import_lands_on_home_with_pinned_address() {
     assert_eq!(ident.kind, "wif");
 
     st.sync_in(&app);
-    st.on_reset_identity(&app);
+    st.on_reset_identity();
     st.sync_out(&app);
     assert!(st.ident.is_none());
     assert_eq!(

@@ -28,7 +28,7 @@ pub(crate) fn apply_fixture(w: &AppWindow, name: &str) -> bool {
     }
     if platform::word_columns() != 3 {
         let phrase = v.ui.backup_word_list.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(" ");
-        set_backup_words(w, &mut v, &phrase);
+        set_backup_words(&mut v, &phrase);
     }
     shell_sync::push(w, &mut before, &v);
     true

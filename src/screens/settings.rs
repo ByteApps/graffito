@@ -17,8 +17,8 @@ use crate::*;
 pub(crate) fn fill_node(
     presets: Vec<(&'static str, Option<&'static str>)>,
     cur: Option<&str>,
-) -> (Vec<SharedString>, i32, SharedString, SharedString) {
-    let mut opts: Vec<SharedString> = presets.iter().map(|(l, _)| (*l).into()).collect();
+) -> (Vec<String>, i32, String, String) {
+    let mut opts: Vec<String> = presets.iter().map(|(l, _)| (*l).into()).collect();
     let core_row = presets.len();
     let electrum_row = presets.len() + 1;
     let custom_row = presets.len() + 2;
@@ -612,13 +612,13 @@ impl State {
 /// The value is matched against the network's presets; a non-preset value
 /// selects the trailing "Custom…" row and prefills its text field. An absent
 /// entry (None) matches the first preset (mempool.space, the network default).
-pub(crate) fn load_backend_settings(&mut self, _w: &AppWindow) {
+pub(crate) fn load_backend_settings(&mut self) {
     let st = self;
     fn fill(
         presets: Vec<(&'static str, Option<&'static str>)>,
         cur: Option<&str>,
-    ) -> (Vec<SharedString>, i32, SharedString) {
-        let mut opts: Vec<SharedString> = presets.iter().map(|(l, _)| (*l).into()).collect();
+    ) -> (Vec<String>, i32, String) {
+        let mut opts: Vec<String> = presets.iter().map(|(l, _)| (*l).into()).collect();
         opts.push("Custom…".into());
         let idx = presets
             .iter()
@@ -656,7 +656,7 @@ pub(crate) fn load_backend_settings(&mut self, _w: &AppWindow) {
 /// "Settings opened" lazy-load point the plan's §2.4 asks for
 /// (`plans/PLAN-graffito-app-core-rpc.md`), not something that runs on boot or
 /// on every scan.
-pub(crate) fn update_node_backend_ui(&mut self, _w: &AppWindow) {
+pub(crate) fn update_node_backend_ui(&mut self) {
     let st = self;
     let base = st.base_url();
     let is_core = base.as_deref().is_some_and(|b| b.starts_with("bitcoind+"));
@@ -736,10 +736,10 @@ pub(crate) fn update_node_backend_ui(&mut self, _w: &AppWindow) {
 /// credential still on it (see `migrate_inline_node_creds`) gets that
 /// credential routed to the Keychain/session slot here, never on the
 /// launch path.
-pub(crate) fn refresh_node_health(&mut self, w: &AppWindow) {
+pub(crate) fn refresh_node_health(&mut self) {
     let st = self;
     st.flush_core_rpc_migration();
-    st.update_node_backend_ui(w);
+    st.update_node_backend_ui();
     let Some(base) = st.base_url() else { return };
     let network = st.network;
     if base.starts_with("electrum+") {
@@ -747,7 +747,7 @@ pub(crate) fn refresh_node_health(&mut self, w: &AppWindow) {
         // tip, and refuse a server indexing another chain (genesis check).
         st.view.settings.node_health_text = "checking server…".into();
         st.view.ui.node_health_warn = false;
-        let weak = w.as_weak();
+        let weak = st.poster.clone();
         let expected = expected_genesis_hex(network);
         std::thread::spawn(move || {
             let _net_guard = NetOpGuard::new(weak.clone());
@@ -762,7 +762,7 @@ pub(crate) fn refresh_node_health(&mut self, w: &AppWindow) {
                 Err(e) => (format!("couldn't reach the server — {e}"), true),
             };
             let r = NodeHealthResult { network, base: base.clone(), text: text.into(), warn };
-            post(&weak, move |w, st| st.apply_node_health_result(w, r));
+            post(&weak, move |st| st.apply_node_health_result(r));
         });
         return;
     }
@@ -782,7 +782,7 @@ pub(crate) fn refresh_node_health(&mut self, w: &AppWindow) {
     }
     st.view.settings.node_health_text = "checking node…".into();
     st.view.ui.node_health_warn = false;
-    let weak = w.as_weak();
+    let weak = st.poster.clone();
     std::thread::spawn(move || {
         let _net_guard = NetOpGuard::new(weak.clone());
         let (text, warn) = match open_client(&base, network, creds) {
@@ -806,7 +806,7 @@ pub(crate) fn refresh_node_health(&mut self, w: &AppWindow) {
             Err(e) => (format!("couldn't reach the node — {e}"), true),
         };
         let r = NodeHealthResult { network, base: base.clone(), text: text.into(), warn };
-        post(&weak, move |w, st| st.apply_node_health_result(w, r));
+        post(&weak, move |st| st.apply_node_health_result(r));
     });
 }
 
@@ -814,7 +814,7 @@ pub(crate) fn refresh_node_health(&mut self, w: &AppWindow) {
 /// repaint every row from `st.compose_defaults` — called from
 /// `update_settings_identity` (Settings open) and after every
 /// `on_set_compose_default_*` handler so a save is reflected immediately.
-pub(crate) fn update_compose_defaults_ui(&mut self, _w: &AppWindow) {
+pub(crate) fn update_compose_defaults_ui(&mut self) {
     let d = &self.compose_defaults;
     self.view.settings.compose_default_visibility = if d.visibility_private { "private" } else { "public" }.into();
     self.view.settings.compose_default_fee_tier = fee_tier_name(d.fee_tier).into();
@@ -825,15 +825,15 @@ pub(crate) fn update_compose_defaults_ui(&mut self, _w: &AppWindow) {
     self.view.settings.compose_default_pq_mlkem = if d.pq_mlkem_off { "off" } else { "on" }.into();
 }
 
-pub(crate) fn on_set_compose_default_visibility(&mut self, w: &AppWindow, v: SharedString) {
+pub(crate) fn on_set_compose_default_visibility(&mut self, v: String) {
     let private = v.as_str() != "public";
     self.compose_defaults.visibility_private = private;
     self.save_config();
     println!("cb: set-compose-default visibility={}", if private { "private" } else { "public" });
-    self.update_compose_defaults_ui(w);
+    self.update_compose_defaults_ui();
 }
 
-pub(crate) fn on_set_compose_default_fee(&mut self, w: &AppWindow, tier: SharedString, rate: SharedString) {
+pub(crate) fn on_set_compose_default_fee(&mut self, tier: String, rate: String) {
     let idx = fee_tier_index(tier.as_str());
     self.compose_defaults.fee_tier = idx;
     if idx == 3 {
@@ -845,13 +845,13 @@ pub(crate) fn on_set_compose_default_fee(&mut self, w: &AppWindow, tier: SharedS
     } else {
         println!("cb: set-compose-default fee={}", fee_tier_name(idx));
     }
-    self.update_compose_defaults_ui(w);
+    self.update_compose_defaults_ui();
 }
 
 /// Settings row: refuses (never saves) a gift below the 330-sat taproot
 /// dust limit — this is the HARD gate half of the plan's dust rule (the
 /// other half is the compose sheet's own refusal, `on_set_compose_gift`).
-pub(crate) fn on_set_compose_default_gift(&mut self, w: &AppWindow, t: SharedString) {
+pub(crate) fn on_set_compose_default_gift(&mut self, t: String) {
     match t.trim().parse::<u64>() {
         Ok(n) if n >= DUST_SATS => {
             self.compose_defaults.gift_sats = n;
@@ -866,36 +866,36 @@ pub(crate) fn on_set_compose_default_gift(&mut self, w: &AppWindow, t: SharedStr
     }
     // Always redisplay the STORED value (not necessarily what was just
     // typed) — a refused entry must not silently masquerade as saved.
-    self.update_compose_defaults_ui(w);
+    self.update_compose_defaults_ui();
 }
 
-pub(crate) fn on_set_compose_default_payfrom(&mut self, w: &AppWindow, kind: SharedString) {
+pub(crate) fn on_set_compose_default_payfrom(&mut self, kind: String) {
     let kind = kind.to_string();
     self.compose_defaults.pay_from = kind.clone();
     self.save_config();
     println!("cb: set-compose-default pay-from={kind}");
-    self.update_compose_defaults_ui(w);
+    self.update_compose_defaults_ui();
 }
 
-pub(crate) fn on_set_compose_default_coins(&mut self, w: &AppWindow, kind: SharedString) {
+pub(crate) fn on_set_compose_default_coins(&mut self, kind: String) {
     let kind = kind.to_string();
     self.compose_defaults.coins = kind.clone();
     self.save_config();
     println!("cb: set-compose-default coins={kind}");
-    self.update_compose_defaults_ui(w);
+    self.update_compose_defaults_ui();
 }
 
-pub(crate) fn on_set_compose_default_pq_mlkem(&mut self, w: &AppWindow, v: SharedString) {
+pub(crate) fn on_set_compose_default_pq_mlkem(&mut self, v: String) {
     let off = v.as_str() == "off";
     self.compose_defaults.pq_mlkem_off = off;
     self.save_config();
     println!("cb: set-compose-default pq={}", if off { "off" } else { "on" });
-    self.update_compose_defaults_ui(w);
+    self.update_compose_defaults_ui();
 }
 
-pub(crate) fn update_settings_identity(&mut self, w: &AppWindow) {
+pub(crate) fn update_settings_identity(&mut self) {
     let st = self;
-    st.update_compose_defaults_ui(w);
+    st.update_compose_defaults_ui();
     let policy = st.lock_time_policy;
     st.view.settings.locktime_mode = policy.as_str().into();
     st.view.settings.locktime_text = st.lock_time().to_string().into();
@@ -903,7 +903,7 @@ pub(crate) fn update_settings_identity(&mut self, w: &AppWindow) {
     st.view.settings.settings_network = st.network.as_str().into();
     // Runs on every activate, including the import paths that never paint
     // home — see `update_identity_flags`.
-    st.update_identity_flags(w);
+    st.update_identity_flags();
     // Audit M2: surface a key-protection downgrade instead of letting it pass
     // silently. Recomputed here because this runs after every activate /
     // identity change, which is exactly when the answer can change.
@@ -958,7 +958,7 @@ pub(crate) fn update_settings_identity(&mut self, w: &AppWindow) {
 /// that has no private key. The Rust callbacks gate on `AppIdentity::full()`
 /// so nothing could actually be signed, but the affordances should not have
 /// been there. Boot was always fine — it calls `update_home` before landing.
-pub(crate) fn update_identity_flags(&mut self, _w: &AppWindow) {
+pub(crate) fn update_identity_flags(&mut self) {
     let st = self;
     let Some(ident) = &st.ident else { return };
     st.view.ui.watch_only = ident.is_watch();
@@ -1057,44 +1057,44 @@ pub(crate) fn flush_core_rpc_migration(&mut self) {
 }
 
 impl State {
-pub(crate) fn on_set_spending_enabled(&mut self, w: &AppWindow, on: bool) {
+pub(crate) fn on_set_spending_enabled(&mut self, on: bool) {
         println!("cb: set-spending enabled={on}");
         if let Some(store) = self.store.as_mut() {
             store.spending_set_enabled(on);
         }
         self.save_spending();
-        self.update_spending_ui(w);
+        self.update_spending_ui();
         if on && !self.spending_scanned {
-            self.spending_refresh_async(w);
+            self.spending_refresh_async();
         }
     }
 
-pub(crate) fn on_spending_refresh(&mut self, w: &AppWindow) {
-        self.spending_refresh_async(w);
+pub(crate) fn on_spending_refresh(&mut self) {
+        self.spending_refresh_async();
     }
 
-pub(crate) fn on_open_coins(&mut self, w: &AppWindow) {
+pub(crate) fn on_open_coins(&mut self) {
         println!("cb: open-coins");
-        self.update_home(w);
-        self.update_spending_ui(w);
+        self.update_home();
+        self.update_spending_ui();
         if self.view.ui.coins_segment.clone() == "spending" && self.spending_capable && !self.spending_scanned {
-            self.spending_refresh_async(w);
+            self.spending_refresh_async();
         }
         self.view.ui.status = "".into();
         self.view.ui.screen = Route::Coins;
     }
 
-pub(crate) fn on_open_source(&mut self, _w: &AppWindow) {
+pub(crate) fn on_open_source(&mut self) {
         println!("cb: open-source");
         let _ = platform::open_url(SOURCE_URL);
     }
 
-pub(crate) fn on_sweep_open(&mut self, w: &AppWindow) {
+pub(crate) fn on_sweep_open(&mut self) {
         println!("cb: sweep-open");
         // The send-to picker's sweep entry lands on screen 16 (fee tiers
         // shown) once a destination is picked — lazily (re)fetch here so
         // it's ready by then (network-efficiency, 2026-07-23).
-        self.refresh_fees_price(w);
+        self.refresh_fees_price();
         self.pending_spending_sweep_index = None; // a fresh manual pick, not the spending-wallet shortcut
         // A wallet sweep's inputs include spending-wallet coins — ALWAYS kick
         // a fresh scan here (not just when never-scanned). A prior scan can be
@@ -1106,17 +1106,17 @@ pub(crate) fn on_sweep_open(&mut self, w: &AppWindow) {
         if self.spending_capable
             && self.store.as_ref().map(|st| st.spending.enabled).unwrap_or(false)
         {
-            self.spending_refresh_async(w);
+            self.spending_refresh_async();
         }
         self.view.ui.sweep_kind = "sweep".into();
         self.view.ui.pick_mode = "sweep".into();
-        self.pull_icloud_contacts_on_open(w);
+        self.pull_icloud_contacts_on_open();
         self.view.ui.contact_input = "".into();
         self.view.ui.status = "".into();
         self.view.ui.screen = Route::Contacts;
     }
 
-pub(crate) fn on_spending_sweep_here(&mut self, w: &AppWindow) {
+pub(crate) fn on_spending_sweep_here(&mut self) {
         self.ensure_spending_source();
         let Some(src) = self.spending_source.clone() else {
             self.view.ui.status = "spending wallet unavailable for this identity".into();
@@ -1127,10 +1127,10 @@ pub(crate) fn on_spending_sweep_here(&mut self, w: &AppWindow) {
         self.pending_spending_sweep_index = Some(idx);
         self.view.ui.sweep_kind = "sweep".into();
         self.view.ui.pick_mode = "sweep".into();
-        self.set_sweep_dest(w, d.address);
+        self.set_sweep_dest(d.address);
     }
 
-pub(crate) fn on_open_info(&mut self, _w: &AppWindow, kind: slint::SharedString) {
+pub(crate) fn on_open_info(&mut self, kind: String) {
         let (title, body): (&str, String) = match kind.as_str() {
             "about" => ("About", about_body()),
             "privacy" => ("Privacy", PRIVACY.to_string()),
@@ -1152,15 +1152,15 @@ pub(crate) fn on_open_info(&mut self, _w: &AppWindow, kind: slint::SharedString)
         println!("cb: open-info {kind}");
     }
 
-pub(crate) fn on_open_account_picker(&mut self, w: &AppWindow) {
+pub(crate) fn on_open_account_picker(&mut self) {
         let Some(material) = self.material.as_ref().map(|z| String::from(z.as_str())) else { return };
         println!("cb: account-picker open");
         let page = self.account / 5;
         self.view.account_picker.account_pick_mode = "switch".into();
-        show_account_picker(w, &mut self.view, &material, self.network, page, Some(self.account));
+        show_account_picker(&mut self.view, &material, self.network, page, Some(self.account));
     }
 
-pub(crate) fn on_set_network(&mut self, w: &AppWindow, net: SharedString) {
+pub(crate) fn on_set_network(&mut self, net: String) {
         let Some(n) = Network::from_str_opt(net.as_str()) else { return };
         if n == self.network {
             return;
@@ -1196,10 +1196,10 @@ pub(crate) fn on_set_network(&mut self, w: &AppWindow, net: SharedString) {
                     if empty {
                         self.ensure_first_onboarded_notebook();
                     }
-                    self.update_home(w);
-                    self.update_notebook_list(w);
-                    self.refresh_async(w);
-                    self.spending_refresh_async(w); // CHANGE 5
+                    self.update_home();
+                    self.update_notebook_list();
+                    self.refresh_async();
+                    self.spending_refresh_async(); // CHANGE 5
                 }
                 Err(e) => self.view.ui.status = format!("network switch: {e}").into(),
             }
@@ -1207,7 +1207,7 @@ pub(crate) fn on_set_network(&mut self, w: &AppWindow, net: SharedString) {
         self.view.settings.settings_network = self.network.as_str().into();
     }
 
-pub(crate) fn on_set_chunk(&mut self, _w: &AppWindow, t: SharedString) {
+pub(crate) fn on_set_chunk(&mut self, t: String) {
         match t.trim().parse::<usize>() {
             Ok(n) if (20..=100_000).contains(&n) => {
                 if let Some(store) = &mut self.store {
@@ -1230,7 +1230,7 @@ pub(crate) fn on_set_chunk(&mut self, _w: &AppWindow, t: SharedString) {
         }
     }
 
-pub(crate) fn on_set_locktime(&mut self, _w: &AppWindow, mode: SharedString, height: SharedString) {
+pub(crate) fn on_set_locktime(&mut self, mode: String, height: String) {
         let policy = parse_locktime_mode(mode.as_str(), height.as_str());
         let Some(policy) = policy else {
             println!("cb: set-locktime err=range");
@@ -1251,7 +1251,7 @@ pub(crate) fn on_set_locktime(&mut self, _w: &AppWindow, mode: SharedString, hei
         self.view.ui.status = "".into();
     }
 
-pub(crate) fn on_set_node_preset(&mut self, w: &AppWindow, i: i32) {
+pub(crate) fn on_set_node_preset(&mut self, i: i32) {
         let net = self.network.as_str().to_string();
         let presets = node_presets(self.network);
         let i = i as usize;
@@ -1273,10 +1273,10 @@ pub(crate) fn on_set_node_preset(&mut self, w: &AppWindow, i: i32) {
         // Every preset is Esplora — this both clears a previously-active
         // Core node's credential fields/health line and is a no-op (no
         // network call) whenever the picker was already on Esplora.
-        self.refresh_node_health(w);
+        self.refresh_node_health();
     }
 
-pub(crate) fn on_set_node_address(&mut self, w: &AppWindow, t: SharedString) {
+pub(crate) fn on_set_node_address(&mut self, t: String) {
         let net = self.network.as_str().to_string();
         match compose_core_url(t.trim(), self.network) {
             Ok((v, inline_creds)) => {
@@ -1311,13 +1311,13 @@ pub(crate) fn on_set_node_address(&mut self, w: &AppWindow, t: SharedString) {
                 self.view.ui.status = format!("Bitcoin node address: {msg}").into();
             }
         }
-        self.refresh_node_health(w);
+        self.refresh_node_health();
     }
 
 /// The "Electrum server" row's field (plans/PLAN-graffito-electrum.md): store
 /// `electrum+tcp://host:port`, redisplay it canonically, then check the
 /// server (version, tip, and that it indexes THIS network's chain).
-pub(crate) fn on_set_node_electrum_address(&mut self, w: &AppWindow, t: SharedString) {
+pub(crate) fn on_set_node_electrum_address(&mut self, t: String) {
         let net = self.network.as_str().to_string();
         match compose_electrum_url(t.trim(), self.network) {
             Ok(v) => {
@@ -1332,10 +1332,10 @@ pub(crate) fn on_set_node_electrum_address(&mut self, w: &AppWindow, t: SharedSt
                 self.view.ui.status = format!("Electrum server: {msg}").into();
             }
         }
-        self.refresh_node_health(w);
+        self.refresh_node_health();
     }
 
-pub(crate) fn on_set_node_custom(&mut self, w: &AppWindow, t: SharedString) {
+pub(crate) fn on_set_node_custom(&mut self, t: String) {
         let net = self.network.as_str().to_string();
         // Strip any inline `user:pass@` userinfo BEFORE it ever reaches
         // config.json or this `cb:` log line (plan §2.4 — "the stored node
@@ -1373,10 +1373,10 @@ pub(crate) fn on_set_node_custom(&mut self, w: &AppWindow, t: SharedString) {
             }
         }
         self.view.ui.status = "".into();
-        self.refresh_node_health(w);
+        self.refresh_node_health();
     }
 
-pub(crate) fn on_set_node_core_creds(&mut self, w: &AppWindow, user: SharedString, pass: SharedString) {
+pub(crate) fn on_set_node_core_creds(&mut self, user: String, pass: String) {
         let net = self.network.as_str().to_string();
         let user = user.trim().to_string();
         let pass = pass.to_string();
@@ -1399,7 +1399,7 @@ pub(crate) fn on_set_node_core_creds(&mut self, w: &AppWindow, user: SharedStrin
             Err(e) => println!("cb: set-node-core-creds err={e}"),
         }
         self.view.ui.status = if result.is_ok() { "".into() } else { "couldn't save RPC credentials".into() };
-        self.refresh_node_health(w);
+        self.refresh_node_health();
         if result.is_err() {
             // A FAILED save stored nothing, so the refresh above resolves
             // this network's credentials as absent and empties the fields —
@@ -1412,7 +1412,7 @@ pub(crate) fn on_set_node_core_creds(&mut self, w: &AppWindow, user: SharedStrin
         }
     }
 
-pub(crate) fn on_set_node_core_save_creds(&mut self, w: &AppWindow, enabled: bool) {
+pub(crate) fn on_set_node_core_save_creds(&mut self, enabled: bool) {
         let net = self.network.as_str().to_string();
         let net_key = net.clone();
         let user = self.view.settings.node_core_user.to_string();
@@ -1443,11 +1443,11 @@ pub(crate) fn on_set_node_core_save_creds(&mut self, w: &AppWindow, enabled: boo
                 println!("cb: set-node-core-save-creds {enabled} err={e}");
             }
         }
-        self.update_node_backend_ui(w);
-        self.refresh_node_health(w);
+        self.update_node_backend_ui();
+        self.refresh_node_health();
     }
 
-pub(crate) fn on_set_explorer_preset(&mut self, w: &AppWindow, i: i32) {
+pub(crate) fn on_set_explorer_preset(&mut self, i: i32) {
         let net = self.network.as_str().to_string();
         let presets = explorer_presets(self.network);
         let i = i as usize;
@@ -1457,7 +1457,7 @@ pub(crate) fn on_set_explorer_preset(&mut self, w: &AppWindow, i: i32) {
                 None => { self.explorers.remove(&net); }
             }
             self.save_config();
-            self.update_activity(w); // refresh live Explorer links
+            self.update_activity(); // refresh live Explorer links
             println!("cb: set-explorer-preset {}", presets[i].0);
         } else {
             println!("cb: set-explorer-preset custom");
@@ -1465,7 +1465,7 @@ pub(crate) fn on_set_explorer_preset(&mut self, w: &AppWindow, i: i32) {
         self.view.ui.status = "".into();
     }
 
-pub(crate) fn on_set_explorer_custom(&mut self, w: &AppWindow, t: SharedString) {
+pub(crate) fn on_set_explorer_custom(&mut self, t: String) {
         let net = self.network.as_str().to_string();
         let v = t.trim().to_string();
         if v.is_empty() {
@@ -1474,12 +1474,12 @@ pub(crate) fn on_set_explorer_custom(&mut self, w: &AppWindow, t: SharedString) 
             self.explorers.insert(net, v.clone());
         }
         self.save_config();
-        self.update_activity(w); // refresh live Explorer links
+        self.update_activity(); // refresh live Explorer links
         println!("cb: set-explorer-custom {}", if v.is_empty() { "default" } else { &v });
         self.view.ui.status = "".into();
     }
 
-pub(crate) fn on_reveal_public(&mut self, _w: &AppWindow) {
+pub(crate) fn on_reveal_public(&mut self) {
         let material = crate::app_key_env()
             .or_else(|| self.material.as_ref().map(|z| String::from(z.as_str())));
         let Some(material) = material else {
@@ -1544,16 +1544,16 @@ pub(crate) fn on_reveal_public(&mut self, _w: &AppWindow) {
     /// responding") the moment anything was touched while the prompt was up
     /// (Sal's Pixel, 2026-09-05). On Apple the system prompt is modal, so this
     /// only matters for the watchdog — but one shape for all platforms.
-    pub(crate) fn on_reveal_private(&mut self, w: &AppWindow) {
+    pub(crate) fn on_reveal_private(&mut self) {
         self.view.ui.status = "".into();
-        let weak = w.as_weak();
+        let weak = self.poster.clone();
         std::thread::spawn(move || {
             let r = keychain::reveal_secret(KEYCHAIN_ACCOUNT, "reveal your keys");
-            post(&weak, move |w, st| st.apply_reveal_private(w, r));
+            post(&weak, move |st| st.apply_reveal_private(r));
         });
     }
 
-    pub(crate) fn apply_reveal_private(&mut self, _w: &AppWindow, r: Result<Option<String>, String>) {
+    pub(crate) fn apply_reveal_private(&mut self, r: Result<Option<String>, String>) {
         match r {
             Ok(Some(secret)) => {
                 match app_core::keyexport::export_formats(&secret, self.network, self.account, self.nb_index)
@@ -1609,7 +1609,7 @@ pub(crate) fn on_reveal_public(&mut self, _w: &AppWindow) {
         }
     }
 
-pub(crate) fn on_open_pq_keys(&mut self, w: &AppWindow) {
+pub(crate) fn on_open_pq_keys(&mut self) {
         // User-initiated — the LAUNCH-PATH rule's other sanctioned door for
         // loading an imported ML-KEM secret from the Keychain this session
         // (a no-op once already cached).
@@ -1624,7 +1624,7 @@ pub(crate) fn on_open_pq_keys(&mut self, w: &AppWindow) {
         self.view.modals.pq_imported_private_value = "".into();
         self.view.modals.pq_imported_private_qr = Default::default();
         self.pq_pending_replace = None;
-        self.update_pq_keys_screen(w);
+        self.update_pq_keys_screen();
         self.view.ui.screen = Route::QuantumKeys;
         // Log-contract landing signal (graffito-app-selfpq.sh) — emitted
         // LAST, after ensure_pq_imported_loaded (which blocks on a

@@ -97,7 +97,7 @@ fn thousand_notes_window_and_load_more() {
 
     let app = AppWindow::new().expect("AppWindow");
     st.sync_in(&app);
-    st.update_home(&app);
+    st.update_home();
     st.sync_out(&app);
 
     assert_eq!(
@@ -124,7 +124,7 @@ fn thousand_notes_window_and_load_more() {
     // APPEND: every already-shown row stays exactly where it was.
     let before: Vec<SharedString> = (0..200).map(|i| notes.row_data(i).unwrap().id).collect();
     st.sync_in(&app);
-    st.on_notes_load_more(&app);
+    st.on_notes_load_more();
     st.sync_out(&app);
     let notes = app.global::<Ui>().get_notes();
     assert_eq!(notes.row_count(), 300, "one load-more reveals exactly NOTES_WINDOW_STEP more rows");
@@ -147,7 +147,7 @@ fn short_list_reports_no_more_rows() {
     }
     let app = AppWindow::new().expect("AppWindow");
     st.sync_in(&app);
-    st.update_home(&app);
+    st.update_home();
     st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_notes().row_count(), 30, "every note fits inside one window");
     assert_eq!(app.global::<Home>().get_notes_total(), 30);
@@ -174,7 +174,7 @@ fn hidden_sender_excludes_from_the_total() {
     }
     let app = AppWindow::new().expect("AppWindow");
     st.sync_in(&app);
-    st.update_home(&app);
+    st.update_home();
     st.sync_out(&app);
     assert_eq!(app.global::<Home>().get_notes_total(), 1010, "baseline: every note counted");
 
@@ -183,7 +183,7 @@ fn hidden_sender_excludes_from_the_total() {
     // update_home — exercised directly here).
     st.store.as_mut().unwrap().set_excluded(sender_addr, true);
     st.sync_in(&app);
-    st.update_home(&app);
+    st.update_home();
     st.sync_out(&app);
     assert_eq!(
         app.global::<Home>().get_notes_total(),
@@ -210,13 +210,13 @@ fn switching_notebooks_resets_the_window() {
 
     let app = AppWindow::new().expect("AppWindow");
     st.sync_in(&app);
-    st.update_home(&app);
+    st.update_home();
     st.sync_out(&app);
     st.sync_in(&app);
-    st.on_notes_load_more(&app);
+    st.on_notes_load_more();
     st.sync_out(&app);
     st.sync_in(&app);
-    st.on_notes_load_more(&app);
+    st.on_notes_load_more();
     st.sync_out(&app);
     assert_eq!(
         app.global::<Ui>().get_notes().row_count(),
@@ -234,7 +234,7 @@ fn switching_notebooks_resets_the_window() {
     st.nb_index = 1;
     st.activate(&material, false).expect("open notebook 1");
     st.sync_in(&app);
-    st.update_home(&app);
+    st.update_home();
     st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_notes().row_count(), 0, "fresh notebook has no notes");
 
@@ -244,7 +244,7 @@ fn switching_notebooks_resets_the_window() {
     st.nb_index = 0;
     st.activate(&material, false).expect("reopen notebook 0");
     st.sync_in(&app);
-    st.update_home(&app);
+    st.update_home();
     st.sync_out(&app);
     assert_eq!(
         app.global::<Ui>().get_notes().row_count(),

@@ -65,27 +65,27 @@ fn deselect_spending_last_signs_via_notebook_branch_no_bail() {
 
     let app = AppWindow::new().expect("AppWindow");
     st.sync_in(&app);
-    st.pick_contact_core(&app, "self");
+    st.pick_contact_core("self");
     st.sync_out(&app);
     app.global::<Compose>().set_compose_text("dispatch follows the verdict".into());
     st.sync_in(&app);
-    st.refresh_compose(&app);
+    st.refresh_compose();
     st.sync_out(&app);
 
     // Reach the restored MIXED selection (both sources selected) — the
     // starting point the Mac leg's own chained state was in.
     st.sync_in(&app);
-    st.on_toggle_coin(&app, "notebook".into(), format!("{NB_TXID}:0").into());
+    st.on_toggle_coin("notebook".into(), format!("{NB_TXID}:0").into());
     st.sync_out(&app);
-    assert!(st.payfrom_state(&app).shape == PayfromShape::Mixed, "setup: mixed before the poison sequence");
+    assert!(st.payfrom_state().shape == PayfromShape::Mixed, "setup: mixed before the poison sequence");
 
     // The poison sequence: deselect the spending coin LAST — a tap ON the
     // spending source, whose OLD bug promoted it as the active source even
     // though the resulting selection is notebook-only.
     st.sync_in(&app);
-    st.on_toggle_coin(&app, "spending".into(), format!("{SP_TXID}:0").into());
+    st.on_toggle_coin("spending".into(), format!("{SP_TXID}:0").into());
     st.sync_out(&app);
-    let pf = st.payfrom_state(&app);
+    let pf = st.payfrom_state();
     assert!(pf.shape == PayfromShape::Notebook, "Sal sequence: notebook-only after deselect-spending-last");
 
     // `sync_and_finalize_payfrom` (run inside `on_toggle_coin`'s
@@ -101,7 +101,7 @@ fn deselect_spending_last_signs_via_notebook_branch_no_bail() {
     // Sign -> must run the NOTEBOOK branch (`on_compose_send`) and reach
     // the confirm screen — never bail red despite the green verdict.
     st.sync_in(&app);
-    st.on_compose_send(&app);
+    st.on_compose_send();
     st.sync_out(&app);
     assert_eq!(
         app.global::<Ui>().get_screen(),
@@ -118,7 +118,7 @@ fn deselect_spending_last_signs_via_notebook_branch_no_bail() {
     // Cancel the confirm — zero trace, proven separately by the
     // cancel-regression leg; this test just needs to stop cleanly.
     st.sync_in(&app);
-    st.on_confirm_cancel(&app);
+    st.on_confirm_cancel();
     st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::Compose);
     assert!(st.store.as_ref().unwrap().notes.is_empty());
