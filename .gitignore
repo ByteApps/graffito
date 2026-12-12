@@ -74,6 +74,7 @@ __pycache__/
 
 # Native bridge binaries (regenerate with scripts/build-bridge.sh)
 /apple/GraffitoKit/GraffitoFFI.xcframework/
+/apple/GraffitoKit/.graffito-ffi-mode
 /android/native/app/src/main/jniLibs/
 
 # Gradle outputs for the native Android project

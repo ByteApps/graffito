@@ -3,8 +3,9 @@
 //! `cb:` log-contract line (grep targets for the M7 UI e2e).
 //!
 //! Env overrides for tests: APP_DATA_DIR, APP_KEY (bypasses keychain),
-//! APP_NETWORK. The ones that touch secrets (APP_KEY,
-//! GRAFFITO_KEYCHAIN_MEMORY, APP_TEST_SHOW_WORDS) work only when
+//! APP_NETWORK, CN_PREVIEW (design-fixture boot). The ones that touch
+//! secrets or bypass normal boot (APP_KEY, GRAFFITO_KEYCHAIN_MEMORY,
+//! APP_TEST_SHOW_WORDS, CN_PREVIEW) work only when
 //! [`test_hooks_enabled`]; a shipped release build ignores them.
 
 mod boot;
@@ -26,7 +27,7 @@ mod util;
 /// Whether the test-only environment switches that touch secrets are
 /// honoured: debug builds, or a build with the `ui-test-hooks` feature
 /// (UI automation only, never a store build). In a release build APP_KEY,
-/// GRAFFITO_KEYCHAIN_MEMORY and APP_TEST_SHOW_WORDS are ignored, so
+/// GRAFFITO_KEYCHAIN_MEMORY, APP_TEST_SHOW_WORDS and CN_PREVIEW are ignored, so
 /// whoever can set the app's environment can't swap in a different key,
 /// divert key storage to memory, or print the recovery words.
 pub(crate) fn test_hooks_enabled() -> bool {
@@ -38,6 +39,16 @@ pub(crate) fn test_hooks_enabled() -> bool {
 pub(crate) fn app_key_env() -> Option<String> {
     if test_hooks_enabled() {
         std::env::var("APP_KEY").ok()
+    } else {
+        None
+    }
+}
+
+/// CN_PREVIEW (design-preview harness: boot into a fixture screen), only
+/// when [`test_hooks_enabled`].
+pub(crate) fn preview_env() -> Option<String> {
+    if test_hooks_enabled() {
+        std::env::var("CN_PREVIEW").ok()
     } else {
         None
     }
@@ -3656,7 +3667,8 @@ pub fn run() {
         // resync below then adopts it into `view`/`pushed`.
         // Any name in `graffito_shell::fixture_names()`: a screen or a
         // `modal-<name>`.
-        if let Ok(scr) = std::env::var("CN_PREVIEW") {
+        // Gated like APP_KEY: ignored in a release build without ui-test-hooks.
+        if let Some(scr) = preview_env() {
             preview::apply_fixture(&window, scr.trim());
         }
         s.resync_from_window(&window);

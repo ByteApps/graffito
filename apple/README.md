@@ -37,11 +37,18 @@ when `GRAFFITO_DRIVER_SOCKET=<path>` is set: the app then becomes an
 accessory app (never activated, so it cannot take focus), parks its window in
 the bottom-right corner, and listens on that Unix socket (mode 0600) for
 line-delimited JSON. Commands: `ping`, `tree`, `tap` (`id`), `type` (`id`,
-`text`), `value` (`id`), `screenshot` (`path`), `axdump`, `quit`. Taps are
+`text`), `value` (`id`), `screenshot` (`path`), `axdump`, `quit`. `ping` also reports `hooks` (whether the bridge was built with `test-hooks`, see `docs/native-verify.md`). Taps are
 synthesised `NSEvent`s handed to the app's own `NSWindow.sendEvent`; typing
 makes the field editor first responder inside the window and inserts text;
 screenshots are `cacheDisplay` of the window's own views. Nothing is posted to
 the system event stream, so the real pointer, keyboard and focus are untouched.
+
+Files: `screenshot` writes only inside one directory fixed at launch
+(`GRAFFITO_DRIVER_SHOTS`, else the socket's parent directory). A relative
+`path` is taken inside it; an absolute one must resolve inside it; any `..`
+component, an empty path, or a symlink that leaves it is refused. At startup
+a stale socket at `GRAFFITO_DRIVER_SOCKET` is removed only if `lstat` says it
+is a socket; anything else makes the app exit and is left alone.
 
 Elements are found by `.driverID("id")` (in `DriverID.swift`), which sets the
 accessibility identifier and records the view's frame for the driver. SwiftUI

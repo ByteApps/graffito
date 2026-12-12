@@ -5,6 +5,10 @@
 # Env: SCRATCH (default: a fresh temp dir), KEEP=1 to keep it, RUN_ID (prefixes
 # the instances' run ids), SHOTS_DIR (copy the screenshots there),
 # DERIVED_DATA (default $SCRATCH/derived).
+# The app must report hooks enabled (a test-hooks bridge, so that
+# GRAFFITO_KEYCHAIN_MEMORY=1 is honoured); the test refuses to go on otherwise.
+# Screenshots are only written under GRAFFITO_DRIVER_SHOTS ($SCRATCH/shots),
+# and paths outside it are asserted to be refused.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 DRV="$ROOT/scripts/mac_driver.py"
@@ -40,6 +44,8 @@ print("%.0f,%.0f" % (p.x, p.y))
 PY
 }
 
+echo "== bridge (test-hooks) =="
+"$ROOT/scripts/ensure-apple-hooks.sh" >"$SCRATCH/bridge.log" 2>&1 || { echo "FAIL bridge (see $SCRATCH/bridge.log)"; exit 1; }
 echo "== build (Debug, ad hoc) =="
 ( cd "$ROOT/apple" && xcodegen generate >"$SCRATCH/xcodegen.log" 2>&1 &&
   xcodebuild build -scheme Graffito -destination 'platform=macOS' -configuration Debug \
@@ -53,7 +59,7 @@ FRONT_BEFORE="$(front)"; FRONT_BEFORE_NAME="$(front_name)"; MOUSE_BEFORE="$(mous
 launch() { # n
   local n=$1
   mkdir -p "$SCRATCH/data$n"
-  GRAFFITO_DRIVER_SOCKET="$SOCKDIR/$n.sock" GRAFFITO_RUN_ID="${RP}run$n" \
+  GRAFFITO_DRIVER_SHOTS="$SCRATCH/shots" GRAFFITO_DRIVER_SOCKET="$SOCKDIR/$n.sock" GRAFFITO_RUN_ID="${RP}run$n" \
     GRAFFITO_KEYCHAIN_MEMORY=1 APP_DATA_DIR="$SCRATCH/data$n" \
     "$BIN" >"$SCRATCH/app$n.log" 2>&1 &
   PIDS[$n]=$!
@@ -78,6 +84,14 @@ done
 d() { python3 "$DRV" "$SOCKDIR/$1.sock" "${@:2}"; }
 jget() { python3 -c 'import json,sys; print(json.loads(sys.stdin.read()).get(sys.argv[1],""))' "$1"; }
 
+# The in-memory keychain switch must not be silently ignored.
+for n in 1 2; do
+  if [ "$(d $n ping | jget hooks)" != "True" ]; then
+    echo "FAIL instance $n reports test hooks disabled; GRAFFITO_KEYCHAIN_MEMORY would be ignored. Refusing to proceed."
+    exit 1
+  fi
+done
+echo "ok   instances report test hooks enabled"
 check "run ids differ" "$(d 1 ping | jget run_id)/$(d 2 ping | jget run_id)" "${RP}run1/${RP}run2"
 d 1 tree | head -c 1500; echo
 NTAP1=3; NTAP2=5
@@ -95,14 +109,33 @@ case "$F1" in *[Mm]nemonic*) echo "ok   format label 1 reports a mnemonic";; *) 
 case "$F2" in *[Mm]nemonic*) echo "FAIL instance 2 saw the mnemonic"; fail=1;; *) echo "ok   instance 2 unaffected";; esac
 check "field 1 text" "$(d 1 value id=importField | jget value)" "$MN"
 
-d 1 screenshot path="$SCRATCH/shot1.png" >/dev/null; d 2 screenshot path="$SCRATCH/shot2.png" >/dev/null
+d 1 screenshot path=shot1.png >/dev/null; d 2 screenshot path="$SCRATCH/shots/shot2.png" >/dev/null
+SCRATCH_REAL="$(cd "$SCRATCH" && pwd -P)"
 for n in 1 2; do
-  [ "$(wc -c <"$SCRATCH/shot$n.png" 2>/dev/null || echo 0)" -gt 2000 ] && echo "ok   screenshot $n $SCRATCH/shot$n.png" \
+  [ "$(wc -c <"$SCRATCH/shots/shot$n.png" 2>/dev/null || echo 0)" -gt 2000 ] && echo "ok   screenshot $n $SCRATCH/shots/shot$n.png" \
     || { echo "FAIL screenshot $n"; fail=1; }
 done
+# Paths outside the shots directory must be refused and write nothing.
+ln -s "$SCRATCH_REAL" "$SCRATCH/shots/escape" 2>/dev/null || true
+for bad in "$SCRATCH/outside.png" "/tmp/graffito-outside-$$.png" "../up.png" "sub/../../up.png" "escape/viaLink.png" ""; do
+  r="$(d 1 screenshot "path=$bad" 2>/dev/null | jget ok)"
+  check "refused: '$bad'" "$r" "False"
+done
+for f in "$SCRATCH/outside.png" "/tmp/graffito-outside-$$.png" "$SCRATCH/up.png" "$SCRATCH/viaLink.png" "$SCRATCH/shots/up.png"; do
+  [ ! -e "$f" ] && echo "ok   not written: $f" || { echo "FAIL written: $f"; fail=1; rm -f "$f"; }
+done
+# A non-socket at GRAFFITO_DRIVER_SOCKET must survive startup (the app refuses).
+echo keep > "$SOCKDIR/notasocket"
+mkdir -p "$SCRATCH/data3"
+GRAFFITO_DRIVER_SHOTS="$SCRATCH/shots" GRAFFITO_DRIVER_SOCKET="$SOCKDIR/notasocket" APP_DATA_DIR="$SCRATCH/data3" "$BIN" >"$SCRATCH/app3.log" 2>&1 &
+P3=$!; PIDS[3]=$P3
+for _ in $(seq 1 50); do kill -0 "$P3" 2>/dev/null || break; sleep 0.2; done
+if kill -0 "$P3" 2>/dev/null; then echo "FAIL instance 3 kept running against a non-socket path"; kill "$P3"; fail=1
+else echo "ok   instance 3 refused to start on a non-socket path"; fi
+check "non-socket file untouched" "$(cat "$SOCKDIR/notasocket" 2>/dev/null)" "keep"
 
 if [ -n "${SHOTS_DIR:-}" ]; then
-  mkdir -p "$SHOTS_DIR" && cp "$SCRATCH/shot1.png" "$SCRATCH/shot2.png" "$SHOTS_DIR/"
+  mkdir -p "$SHOTS_DIR" && cp "$SCRATCH/shots/shot1.png" "$SCRATCH/shots/shot2.png" "$SHOTS_DIR/"
 fi
 FRONT_AFTER="$(front)"; FRONT_AFTER_NAME="$(front_name)"; MOUSE_AFTER="$(mouse)"
 for n in 1 2; do

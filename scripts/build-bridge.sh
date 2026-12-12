@@ -10,14 +10,18 @@
 #            android/native/app/src/main/java
 # --check    regenerate the bindings into a temp dir and fail if they differ
 #            from the committed ones (builds the libs, writes nothing in-tree)
-# --test-hooks  with --android: build the .so with graffito-ffi's `test-hooks`
-#            feature (storage_probe / storage_round_trip active; the dev
-#            spike app's instrumented tests need it). Off by default: a
-#            plain --android build, which a store build would use, has the
-#            hooks compiled out (test_hooks_enabled() == false). After the
-#            build the .so is scanned for the hooks marker string and the
-#            script fails if its presence does not match the requested mode;
-#            jniLibs/.graffito-ffi-mode records the mode.
+# --test-hooks  build with graffito-ffi's `test-hooks` feature (Android: the
+#            instrumented tests need storage_probe; Apple: the test host
+#            needs GRAFFITO_KEYCHAIN_MEMORY=1 honoured, because the libs are
+#            always release builds). Off by default: a plain build, which a
+#            store build would use, has the hooks compiled out
+#            (test_hooks_enabled() == false). After the build the .so / the
+#            Apple static libs are scanned for the hooks marker string and
+#            the script fails if its presence does not match the requested
+#            mode; jniLibs/.graffito-ffi-mode and
+#            apple/GraffitoKit/.graffito-ffi-mode record the mode.
+#            scripts/check-release-no-hooks.sh (an Xcode build phase) fails
+#            a Release configuration that would link a hooks-on library.
 # default    both platforms.
 #
 # No code signing happens here. Bash 3.2 compatible.
@@ -62,9 +66,21 @@ compare() { # generated-dir committed-dir label
 
 if [ $DO_APPLE = 1 ]; then
   TARGETS="aarch64-apple-ios-sim aarch64-apple-ios aarch64-apple-darwin"
+  AFEAT=""; [ $HOOKS = 1 ] && AFEAT="--features test-hooks"
   for t in $TARGETS; do
-    cargo build --locked --release -p $CRATE --target "$t"
+    # shellcheck disable=SC2086
+    cargo build --locked --release -p $CRATE --target "$t" $AFEAT
   done
+  # The built libs must match the requested mode (marker as for Android).
+  for t in $TARGETS; do
+    if grep -aqF "graffito-ffi:test-hooks=on" "target/$t/release/$LIB.a"; then HAS=1; else HAS=0; fi
+    if [ "$HAS" != "$HOOKS" ]; then
+      echo "FAIL: target/$t/release/$LIB.a test-hooks marker present=$HAS but --test-hooks=$HOOKS requested" >&2
+      rm -f "target/$t/release/$LIB.a"
+      exit 1
+    fi
+  done
+  echo "ok: Apple libs marker matches mode (hooks=$HOOKS)"
 
   # Library mode reads the UniFFI metadata embedded in the static lib.
   GEN="$TMP/swift"; mkdir -p "$GEN/sources" "$GEN/headers"
@@ -86,6 +102,8 @@ if [ $DO_APPLE = 1 ]; then
     done
     # shellcheck disable=SC2086
     xcodebuild -create-xcframework $ARGS -output "$KIT/GraffitoFFI.xcframework" >/dev/null
+    # Gitignored stamp next to the xcframework: which mode it was built in.
+    if [ $HOOKS = 1 ]; then echo test-hooks > "$KIT/.graffito-ffi-mode"; else echo default > "$KIT/.graffito-ffi-mode"; fi
     echo "built $KIT/GraffitoFFI.xcframework"
   fi
 fi

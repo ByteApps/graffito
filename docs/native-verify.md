@@ -25,10 +25,10 @@ go to the terminal; a failed step prints the tail of its log.
 | `preflight` | Tool presence and versions. Refuses to run (names only, never values) if any `ANDROID_UPLOAD_*`, `APP_STORE_CONNECT_*`, `ASC_*`, `FASTLANE_*`, `MATCH_*`, `GH_TOKEN` or `GITHUB_TOKEN` is set. Greps this script and the scripts it calls for signing/upload references outside comments. A failed preflight skips everything after it. |
 | `rust` | `cargo test --locked` for `notes-core`, `graffito-core`, `graffito-ffi`; then `app-core` with every test file except the two node suites, built the way `ci.yml` does. |
 | `node` | `regtest-node.sh start --run-id <id>`; later steps see its `CN_*` / `CORE_RPC_*` variables. Then `core_rpc_conformance` with `--test-threads=1`. The exit trap stops exactly that node. |
-| `bridge` | `build-bridge.sh --android` (marker must be absent), `build-bridge.sh --test-hooks` (marker present), then `build-bridge.sh --check --test-hooks` (see "Test hooks" below). |
-| `ios` | `xcodegen generate`, `xcodebuild test` on the simulator, result bundle in the run dir, attachments exported with `xcresulttool export attachments`. |
+| `bridge` | `build-bridge.sh --android` and `--apple` (marker must be absent in both; the Release guard must accept the xcframework), `build-bridge.sh --test-hooks` (Android and Apple, marker present; the Release guard must refuse the xcframework), then `build-bridge.sh --check --test-hooks` (see "Test hooks" below). |
+| `ios` | Ensures the hooks-on Apple bridge (`scripts/ensure-apple-hooks.sh`), `xcodegen generate`, `xcodebuild test` on the simulator, result bundle in the run dir, attachments exported with `xcresulttool export attachments`. |
 | `android` | Starts the AVD headless on a free even console port in 5580-5680, waits for boot, `adb reverse` of the node port if the node step ran, `connectedDebugAndroidTest`, copies the additional test output PNGs. Emulators already attached are never used or touched; only the one this run started is stopped (by serial, then PID). |
-| `macos` | `scripts/tests/mac-driver-test.sh` (in-process driver; no XCUITest, no real pointer or keyboard). |
+| `macos` | `scripts/tests/mac-driver-test.sh` (ensures the hooks-on Apple bridge, then the in-process driver; no XCUITest, no real pointer or keyboard; refuses to proceed unless the app reports test hooks enabled; asserts screenshots outside the shots directory are refused). |
 | `slint` | `scripts/render-all.sh` into `shots/slint`. |
 | `sheets` | ImageMagick contact sheets: Slint screens in pages of 8, one sheet with the iOS, macOS and Android spike screenshots side by side, and a static `index.html`. |
 
@@ -47,10 +47,13 @@ on:
   `test_hooks_enabled()` reports `true`.
 - `graffito-platform` (`ui-test-hooks`, which `test-hooks` forwards to): its
   `test_hooks_enabled()` gate, which on Apple lets `GRAFFITO_KEYCHAIN_MEMORY=1`
-  divert key storage to memory. On Android that gate has no other effect. The
-  Apple static libs and xcframework are built from the default feature set,
-  so a shipped Apple build never honours that variable (debug builds, such as
-  the test host, still do through `debug_assertions`).
+  divert key storage to memory (and `APP_KEY`, `APP_TEST_SHOW_WORDS` and
+  `CN_PREVIEW` in the Slint app). On Android that gate has no other effect.
+  The Apple static libs are always `--release` builds, so `debug_assertions`
+  is off in them and the gate is true only with the feature: the Debug test
+  host honours `GRAFFITO_KEYCHAIN_MEMORY` only when the libs were built with
+  `scripts/build-bridge.sh --apple --test-hooks`. The default Apple build
+  (store builds) has the hooks compiled out.
 
 `storage_round_trip(account)` only accepts accounts named `bridge-test-<suffix>`
 (lowercase alphanumerics and `-`) and refuses when a blob already exists at
@@ -70,6 +73,23 @@ Checks, on the built artifact rather than the feature flag:
   (`default` or `test-hooks`; gitignored with the `.so`). `native-verify.sh`'s
   bridge step also builds the default mode first and requires the marker to
   be absent, then the `--test-hooks` mode and requires it present.
+- `scripts/build-bridge.sh --apple [--test-hooks]` does the same scan on the
+  three static libs (ios-sim, ios, macOS) and writes
+  `apple/GraffitoKit/.graffito-ffi-mode` (gitignored). `native-verify.sh`
+  builds the default mode first (marker absent), then `--test-hooks`
+  (present) and uses that build for the ios and macos steps; after a run the
+  xcframework is the hooks-on one.
+- Xcode: the `Graffito` target has a pre-build script
+  (`scripts/check-release-no-hooks.sh`, wired in `apple/project.yml`) that
+  fails any Release configuration whose xcframework carries the marker
+  ("Release build refused"); Debug is not checked. Demonstrate with an
+  unsigned build (`CODE_SIGNING_ALLOWED=NO`, `ARCHS=arm64` since the libs are
+  arm64 only): Release fails against the hooks-on xcframework and passes
+  against the default one, Debug passes against either.
+- Test host: `mac-driver-test.sh` asserts the app's `ping` reports
+  `hooks: true` (the bridge's `testHooksEnabled()`) and stops otherwise, so
+  the in-memory keychain switch cannot be silently ignored. Today the spike
+  makes no keychain call on Apple; the assertion is for when it does.
 - Gradle: `:app:verifyNoTestHooksRelease` scans every `jniLibs/**/*.so` for
   the marker, and the release merge, strip, package, bundle and assemble
   tasks depend on it, so a release build fails with "Release build refused"
