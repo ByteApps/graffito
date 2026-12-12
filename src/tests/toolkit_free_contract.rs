@@ -1,11 +1,11 @@
 //! Source contract: the state machine names no toolkit type.
 //!
-//! `State` and every handler under `src/screens/` must compile without
-//! `slint::`, `AppWindow`, `SharedString`, `ModelRc`, `VecModel` or `Timer`,
-//! so the next slice can move them into `graffito-shell` unchanged. What a
-//! handler needs from the front end goes through `State.view` (data) and
-//! `State.effects` (requests); the Slint conversions live in `shell_sync.rs`,
-//! `effects.rs`, `pending.rs` and `run()`.
+//! `State` and every handler now live in `graffito-shell/src/app/`, which
+//! must compile without `slint::`, `AppWindow`, `SharedString`, `ModelRc`,
+//! `VecModel` or `Timer`. What a handler needs from the front end goes
+//! through `State.view` (data), `State.effects` (requests) and `State.host`
+//! (platform services); the Slint conversions live in `shell_sync.rs`,
+//! `effects.rs`, `pending.rs` and `run()` of THIS crate.
 //!
 //! Walks the SOURCE at run time (like `shell_view_contract.rs`), so the
 //! verdict reflects the actual files, mutation included. Comments are
@@ -58,7 +58,7 @@ fn violations(src: &str) -> Vec<(usize, &'static str)> {
 
 /// The text of `struct State { … }` (brace-matched) in `lib.rs`.
 fn state_definition(lib: &str) -> String {
-    let start = lib.find("\nstruct State {").expect("struct State in lib.rs") + 1;
+    let start = lib.find("\npub struct State {").expect("struct State in graffito-shell app/mod.rs") + 1;
     let mut depth = 0usize;
     for (i, c) in lib[start..].char_indices() {
         match c {
@@ -79,17 +79,25 @@ fn allowed(file: &str, token: &str) -> bool {
     ALLOWLIST.iter().any(|(f, t, _)| *f == file && *t == token)
 }
 
+const SHELL_APP: &str = "graffito-shell/src/app";
+
+/// Every `.rs` file of the state machine: `(path under app/, text)`.
 fn screens() -> Vec<(String, String)> {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/screens");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(SHELL_APP);
     let mut out = Vec::new();
-    for entry in std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("read_dir({dir:?}): {e}")) {
-        let path = entry.expect("dir entry").path();
-        if path.extension().and_then(|e| e.to_str()) == Some("rs") {
-            let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {path:?}: {e}"));
-            out.push((path.file_name().expect("name").to_string_lossy().to_string(), text));
+    let mut stack = vec![root.clone()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("read_dir({dir:?}): {e}")) {
+            let path = entry.expect("dir entry").path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+                let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {path:?}: {e}"));
+                out.push((path.strip_prefix(&root).expect("under root").to_string_lossy().to_string(), text));
+            }
         }
     }
-    assert!(out.len() >= 25, "expected the screen files, found {}", out.len());
+    assert!(out.len() >= 30, "expected the state-machine files, found {}", out.len());
     out
 }
 
@@ -99,7 +107,7 @@ fn screens_name_no_toolkit_type() {
     for (file, text) in screens() {
         for (line, token) in violations(&text) {
             if !allowed(&file, token) {
-                bad.push(format!("src/screens/{file}:{line}: `{token}`"));
+                bad.push(format!("{SHELL_APP}/{file}:{line}: `{token}`"));
             }
         }
     }
@@ -108,9 +116,10 @@ fn screens_name_no_toolkit_type() {
 
 #[test]
 fn state_definition_names_no_toolkit_type() {
-    let lib = include_str!("../lib.rs");
-    let def = state_definition(lib);
-    assert!(def.contains("pub(crate) view:") && def.contains("effects:"), "parsed the wrong block");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(SHELL_APP).join("mod.rs");
+    let lib = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {path:?}: {e}"));
+    let def = state_definition(&lib);
+    assert!(def.contains("pub view:") && def.contains("effects:"), "parsed the wrong block");
     let bad: Vec<_> = violations(&def).into_iter().filter(|(_, t)| !allowed("State", t)).collect();
     assert!(bad.is_empty(), "toolkit types in `struct State`: {bad:?}");
 }
@@ -133,6 +142,6 @@ fn scanner_flags_code_and_ignores_comments() {
         assert!(violations(&format!("fn f() {{}}\n#[cfg(test)]\nmod t {{ use {t}; }}\n")).is_empty(), "{t} after cfg(test)");
     }
     assert!(violations("let u = \"http://x\"; let w: slint::Foo;").len() == 1, "`//` inside a string is not a comment");
-    let def = state_definition("x\nstruct State {\n    a: Vec<u8>,\n    b: slint::Timer,\n}\nfn after() {}");
+    let def = state_definition("x\npub struct State {\n    a: Vec<u8>,\n    b: slint::Timer,\n}\nfn after() {}");
     assert_eq!(violations(&def).len(), 2, "slint:: and Timer on one line: {def}");
 }

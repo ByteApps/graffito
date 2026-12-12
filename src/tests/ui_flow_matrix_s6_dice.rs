@@ -51,7 +51,7 @@ fn create_door_opens_entropy_source_and_dice_door_is_reachable() {
     st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::Dice);
     assert!(app.global::<BackupWords>().get_seed_from_dice(), "the dice door must flag seed_from_dice");
-    assert_eq!(st.dice_rolls.as_str(), "", "the dice door must NOT reset an in-progress sequence");
+    assert_eq!(st.dice_rolls_for_test(), "", "the dice door must NOT reset an in-progress sequence");
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn continue_is_inert_below_the_roll_threshold() {
          (clicked handler: if Dice.dice-ready then Dice.dice-continue()) — \
          at 12 of 50 rolls the button must be a no-op"
     );
-    assert!(st.pending_mnemonic.is_none(), "an inert Continue must stage nothing");
+    assert!(st.pending_mnemonic_for_test().is_none(), "an inert Continue must stage nothing");
 }
 
 #[test]
@@ -100,7 +100,7 @@ fn discarding_rolls_asks_first_and_cancelling_keeps_them() {
         st.on_dice_roll(c.to_digit(10).unwrap() as i32);
         st.sync_out(&app);
     }
-    assert_eq!(st.dice_rolls.len(), 12);
+    assert_eq!(st.dice_rolls_for_test().len(), 12);
 
     // "Start over": `ui/screens/dice.slint` — `if (Ui.dice-count > 5) {
     // Ui.show-dice-clear-confirm = true; }`. 12 > 5, so the confirm
@@ -115,7 +115,7 @@ fn discarding_rolls_asks_first_and_cancelling_keeps_them() {
     // `on_dice_clear` never runs.
     app.global::<Ui>().set_show_dice_clear_confirm(false);
     assert!(!app.global::<Ui>().get_show_dice_clear_confirm());
-    assert_eq!(st.dice_rolls.len(), 12, "cancelling ('Keep rolling') must keep every roll");
+    assert_eq!(st.dice_rolls_for_test().len(), 12, "cancelling ('Keep rolling') must keep every roll");
 
     // Confirming the OTHER way (Clear) is what would actually wipe them —
     // proven separately so "cancel keeps them" isn't just "nothing ever
@@ -123,7 +123,7 @@ fn discarding_rolls_asks_first_and_cancelling_keeps_them() {
     st.sync_in(&app);
     st.on_dice_clear();
     st.sync_out(&app);
-    assert_eq!(st.dice_rolls.len(), 0, "on_dice_clear is the ONLY thing that wipes the sequence");
+    assert_eq!(st.dice_rolls_for_test().len(), 0, "on_dice_clear is the ONLY thing that wipes the sequence");
 }
 
 #[test]
@@ -154,19 +154,19 @@ fn fixed_dice_sequence_produces_the_pinned_words_and_activates() {
         st.on_dice_roll(c.to_digit(10).unwrap() as i32);
         st.sync_out(&app);
     }
-    assert_eq!(st.dice_rolls.len(), 100);
+    assert_eq!(st.dice_rolls_for_test().len(), 100);
     assert!(app.global::<Dice>().get_dice_ready());
     let entropy_prefix = hex::encode(
-        &app_core::identity::dice_entropy(&st.dice_rolls).expect("dice_entropy")[..4],
+        &app_core::identity::dice_entropy(st.dice_rolls_for_test()).expect("dice_entropy")[..4],
     );
     assert_eq!(entropy_prefix, "0b729af1", "entropy = sha256 of the ascii digits, pinned prefix");
 
     st.sync_in(&app);
     st.on_dice_continue();
     st.sync_out(&app);
-    assert_eq!(st.dice_rolls.len(), 0, "the rolls (the seed itself) must be dropped once staged");
+    assert_eq!(st.dice_rolls_for_test().len(), 0, "the rolls (the seed itself) must be dropped once staged");
     assert_eq!(
-        st.pending_mnemonic.as_deref(),
+        st.pending_mnemonic_for_test(),
         Some(DICE_100_W12),
         "the fixed roll sequence must produce the SAME pinned words every run"
     );
@@ -188,7 +188,7 @@ fn fixed_dice_sequence_produces_the_pinned_words_and_activates() {
     st.sync_in(&app);
     st.on_quiz_submit(answer.into());
     st.sync_out(&app);
-    let ident = st.ident.as_ref().expect("quiz ok must activate the dice-derived seed");
+    let ident = st.identity().expect("quiz ok must activate the dice-derived seed");
     assert_eq!(ident.kind, "mnemonic");
     assert_eq!(st.account, 0);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::Notebooks);

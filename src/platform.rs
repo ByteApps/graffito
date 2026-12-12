@@ -1182,3 +1182,56 @@ mod ios_cb_log_file {
         });
     }
 }
+
+/// The Slint app's [`graffito_shell::Host`]: forwards to the per-OS
+/// functions above, unchanged. Zero-sized; the same calls on the same
+/// threads as before the trait existed.
+pub struct SlintHost;
+
+impl graffito_shell::Host for SlintHost {
+    fn clipboard_text(&self) -> Option<String> {
+        clipboard_text()
+    }
+    fn set_clipboard_text(&self, text: &str) -> bool {
+        set_clipboard_text(text)
+    }
+    fn set_clipboard_secret(&self, text: &str) -> bool {
+        set_clipboard_secret(text)
+    }
+    fn pick_file(&self, filters: graffito_shell::FileFilters<'_>) -> Option<PathBuf> {
+        pick_file(filters)
+    }
+    fn save_file(&self, name: &str) -> Option<PathBuf> {
+        save_file(name)
+    }
+    fn open_url(&self, url: &str) -> bool {
+        open_url(url)
+    }
+    fn app_version(&self) -> Option<String> {
+        app_version()
+    }
+    fn build_number(&self) -> Option<String> {
+        build_number()
+    }
+    fn word_columns(&self) -> i32 {
+        word_columns()
+    }
+    fn icloud_load_blob(&self) -> Option<String> {
+        crate::icloud::load_blob()
+    }
+    fn icloud_save_blob(&self, blob: &str) -> bool {
+        crate::icloud::save_blob(blob)
+    }
+    fn icloud_available(&self) -> bool {
+        crate::icloud::available()
+    }
+    fn install_cb_log_file(&self) {
+        install_ios_cb_log_file()
+    }
+    fn protect_data_dir(&self, dir: &std::path::Path) {
+        protect_data_dir(dir)
+    }
+    fn exclude_from_backup(&self, path: &std::path::Path) {
+        exclude_from_backup(path)
+    }
+}

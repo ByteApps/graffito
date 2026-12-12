@@ -4,8 +4,9 @@
 //! (`qr_matrix`); this file only paints a matrix.
 
 use graffito_shell::QrMatrix;
+#[cfg(test)]
+use graffito_shell::qr_matrix;
 
-pub use graffito_shell::{qr_matrix, secret_qr_matrix};
 
 /// Paint a matrix: 2 embedded quiet modules, not the spec's 4: every QR in
 /// this UI sits on a white card whose padding supplies the rest — 4 embedded

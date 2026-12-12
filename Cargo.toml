@@ -34,7 +34,7 @@ app-core = { path = "app-core" }
 # Key storage + Android host handles, shared with the native-UI bridge.
 graffito-platform = { path = "graffito-platform" }
 # Toolkit-free view state / routes / actions; shell_sync.rs mirrors it into Slint.
-graffito-shell = { path = "graffito-shell" }
+graffito-shell = { path = "graffito-shell", features = ["app"] }
 # PNG encode for `--render` snapshots (macOS dev tool).
 png = "0.17"
 # QR out: rendered into a slint Image.

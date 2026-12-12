@@ -212,7 +212,7 @@ fn thousand_tx_history_streams_then_scales_incrementally() {
     let _ = std::fs::create_dir_all(&dir);
     st.data_dir = dir;
     st.activate(MNEMONIC, false).expect("activate");
-    assert_eq!(st.ident.as_ref().unwrap().address, address, "sanity: identity address matches the scenario payee");
+    assert_eq!(st.identity().unwrap().address, address, "sanity: identity address matches the scenario payee");
     // A fresh multi-notebook mnemonic import flags gap discovery, which
     // `refresh_async` would ALSO kick off (a separate worker probing OTHER
     // receive indexes) — this test's path-count assertions are about the
