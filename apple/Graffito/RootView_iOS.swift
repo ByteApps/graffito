@@ -23,12 +23,14 @@ struct RootView: View {
                 TabsRoot(model: model)
             }
         }
+        .tint(.bitcoinOrange)
         .fullScreenCover(isPresented: Binding(
             get: { termsGate },
             set: { if !$0 && termsGate { model.dispatch(.ui(.navBack)) } }
         )) {
             TermsScreen(model: model, showsBack: false)
                 .interactiveDismissDisabled()
+                .tint(.bitcoinOrange)
         }
     }
 }

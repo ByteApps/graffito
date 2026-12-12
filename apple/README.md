@@ -51,7 +51,7 @@ apple/
   (macOS).
 - **Look.** iOS/macOS 26 SDK (Xcode 27.2): `Tab`, `tabBarMinimizeBehavior`,
   `.buttonStyle(.glassProminent)` (the iOS primary action, `#F7931A` fill, black
-  label; macOS uses a custom filled-capsule style because glass does not draw in the driver's render; the orange is not the global tint, so links and back stay high contrast), a 44 pt `glassEffect` back circle and
+  label; macOS uses a custom filled-capsule style because glass does not draw in the driver's render), a 44 pt `glassEffect` back circle and
   the system glass bars compile and are used with no availability gate (the
   deployment target is 26.0). `glassEffect` is not used: nothing in Wave 0 is
   a custom floating control. Light and dark follow the system; text uses
