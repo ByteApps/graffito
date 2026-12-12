@@ -509,6 +509,30 @@ fileprivate struct FfiConverterUInt32: FfiConverterPrimitive {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterBool : FfiConverter {
+    typealias FfiType = Int8
+    typealias SwiftType = Bool
+
+    public static func lift(_ value: Int8) throws -> Bool {
+        return value != 0
+    }
+
+    public static func lower(_ value: Bool) -> Int8 {
+        return value ? 1 : 0
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Bool {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: Bool, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterString: FfiConverter {
     typealias SwiftType = String
     typealias FfiType = RustBuffer
@@ -968,6 +992,85 @@ public func FfiConverterTypeDemoView_lift(_ buf: RustBuffer) throws -> DemoView 
 }
 
 
+/**
+ * Where the keystore backend keeps things, for the host's tests.
+ */
+public struct StorageProbe: Equatable, Hashable {
+    /**
+     * App-private data directory the backend is registered with.
+     */
+    public var dataDir: String
+    /**
+     * Wrapped-blob path for the probe account.
+     */
+    public var blobPath: String
+    /**
+     * AndroidKeyStore alias for the probe account.
+     */
+    public var keystoreAlias: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * App-private data directory the backend is registered with.
+         */dataDir: String, 
+        /**
+         * Wrapped-blob path for the probe account.
+         */blobPath: String, 
+        /**
+         * AndroidKeyStore alias for the probe account.
+         */keystoreAlias: String) {
+        self.dataDir = dataDir
+        self.blobPath = blobPath
+        self.keystoreAlias = keystoreAlias
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension StorageProbe: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeStorageProbe: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> StorageProbe {
+        return
+            try StorageProbe(
+                dataDir: FfiConverterString.read(from: &buf), 
+                blobPath: FfiConverterString.read(from: &buf), 
+                keystoreAlias: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: StorageProbe, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.dataDir, into: &buf)
+        FfiConverterString.write(value.blobPath, into: &buf)
+        FfiConverterString.write(value.keystoreAlias, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeStorageProbe_lift(_ buf: RustBuffer) throws -> StorageProbe {
+    return try FfiConverterTypeStorageProbe.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeStorageProbe_lower(_ value: StorageProbe) -> RustBuffer {
+    return FfiConverterTypeStorageProbe.lower(value)
+}
+
+
 
 public enum Action: Equatable, Hashable {
     
@@ -1039,6 +1142,30 @@ public func FfiConverterTypeAction_lift(_ buf: RustBuffer) throws -> Action {
     return FfiConverterTypeAction.lower(value)
 }
 
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeStorageProbe: FfiConverterRustBuffer {
+    typealias SwiftType = StorageProbe?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeStorageProbe.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeStorageProbe.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
 /**
  * Crate version plus the bridge name.
  */
@@ -1046,6 +1173,45 @@ public func bridgeVersion() -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_graffito_ffi_fn_func_bridge_version(uniffiCallStatus
+    )
+})
+}
+/**
+ * Test-hook only (the `test-hooks` feature): `None` elsewhere, including
+ * non-Android hosts and default builds.
+ */
+public func storageProbe() -> StorageProbe?  {
+    return try!  FfiConverterOptionTypeStorageProbe.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_func_storage_probe(uniffiCallStatus
+    )
+})
+}
+/**
+ * Test-hook only: stores a fixed non-secret value under `account` through
+ * the real keystore backend's plain (non-gated, no biometric) path, loads
+ * it back, deletes it, and reports whether the value survived intact.
+ * Only accounts named `bridge-test-<suffix>` are accepted, and only when no
+ * blob exists for them yet; anything else returns `false` and touches
+ * nothing. `false` when the hooks are off or on a non-Android host.
+ */
+public func storageRoundTrip(account: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_func_storage_round_trip(
+        FfiConverterString.lower(account),uniffiCallStatus
+    )
+})
+}
+/**
+ * Whether this build of the bridge was compiled with the `test-hooks`
+ * feature. Only that feature counts (not debug assertions), so a default
+ * `scripts/build-bridge.sh --android` build reports `false`.
+ */
+public func testHooksEnabled() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_func_test_hooks_enabled(uniffiCallStatus
     )
 })
 }
@@ -1066,6 +1232,15 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.contractVersionMismatch
     }
     if (uniffi_graffito_ffi_checksum_func_bridge_version() != 57668) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_func_storage_probe() != 60459) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_func_storage_round_trip() != 45398) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_func_test_hooks_enabled() != 45210) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_method_applistener_changed() != 21801) {

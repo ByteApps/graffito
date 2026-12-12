@@ -14,7 +14,7 @@ mod editops;
 mod icloud;
 #[cfg(all(target_os = "macos", debug_assertions))]
 mod inject;
-mod keychain;
+pub(crate) use graffito_platform::keychain;
 mod pending;
 mod platform;
 mod preview;
@@ -30,7 +30,7 @@ mod util;
 /// whoever can set the app's environment can't swap in a different key,
 /// divert key storage to memory, or print the recovery words.
 pub(crate) fn test_hooks_enabled() -> bool {
-    cfg!(debug_assertions) || cfg!(feature = "ui-test-hooks")
+    graffito_platform::test_hooks_enabled()
 }
 
 /// APP_KEY (key material for automation and dev), only when
@@ -3876,6 +3876,13 @@ fn android_main(app: slint::android::AndroidApp) {
     if let Some(path) = app.internal_data_path() {
         std::env::set_var("APP_DATA_DIR", path);
     }
+    // Same values the keystore backend always read (internal data path via
+    // APP_DATA_DIR, the Activity from the AndroidApp); registered again on
+    // every run because the Activity is recreated with a new AndroidApp.
+    graffito_platform::android::set_host(graffito_platform::android::HostHandles {
+        activity: app.activity_as_ptr().cast(),
+        data_dir: app.internal_data_path().unwrap_or_default(),
+    });
     // Keep the CURRENT handle for safe-area insets (see `android_app`);
     // AndroidApp is a cheap clonable handle.
     *ANDROID_APP.write().expect("android app lock") = Some(app.clone());
