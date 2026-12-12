@@ -40,7 +40,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: notes-core and graffito-core
-        run: cargo test --locked -p notes-core -p graffito-core
+        run: |
+          cargo test --locked -p notes-core -p graffito-core
+          cargo test --locked -p graffito-shell
+          cargo test --locked -p graffito-shell --features uniffi
       - name: app-core (without the two node suites; the Core one runs below)
         run: |
           args=()
