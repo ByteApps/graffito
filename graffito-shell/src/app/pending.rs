@@ -138,8 +138,28 @@ pub fn drain_pending(
     }
     for job in take_all() {
         before(self);
-        // One panicking job must not discard the rest of the batch (the jobs
-        // are already taken off the queue).
+        job(self);
+        after(self);
+    }
+}
+
+/// [`State::drain_pending`] for the native driver ONLY: each job runs under
+/// `catch_unwind`, so one panicking job cannot discard the rest of a batch
+/// that is already off the queue. The Slint app keeps the fail-stop
+/// `drain_pending` above (a source-contract test pins that it has no
+/// `catch_unwind`).
+pub fn drain_pending_isolated(
+    &mut self,
+    before: &mut dyn FnMut(&mut State),
+    after: &mut dyn FnMut(&mut State),
+) {
+    if NET_BUSY_PENDING.swap(false, Ordering::SeqCst) {
+        before(self);
+        self.view.ui.net_busy = NET_OPS.load(Ordering::SeqCst) > 0;
+        after(self);
+    }
+    for job in take_all() {
+        before(self);
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(self))).is_err() {
             println!("cb: pending-job-panic (batch continues)");
         }
@@ -2920,8 +2940,20 @@ mod epoch_tests {
         let r = ran.clone();
         post(&p, |_| panic!("job throws"));
         post(&p, move |_| r.store(true, Ordering::SeqCst));
-        st.drain_pending(&mut |_| {}, &mut |_| {});
+        st.drain_pending_isolated(&mut |_| {}, &mut |_| {});
         assert!(ran.load(Ordering::SeqCst), "the job behind the panicking one never ran");
+    }
+
+    #[test]
+    fn the_slint_drain_stays_fail_stop() {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = take_all();
+        let mut st = state(11);
+        let p = st.poster.clone();
+        post(&p, |_| panic!("job throws"));
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| st.drain_pending(&mut |_| {}, &mut |_| {})));
+        assert!(r.is_err(), "drain_pending swallowed a job panic");
+        let _ = take_all();
     }
 
     #[test]

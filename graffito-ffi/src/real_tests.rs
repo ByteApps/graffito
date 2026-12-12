@@ -665,3 +665,49 @@ fn the_toast_closes_after_its_countdown_and_a_new_toast_restarts_it() {
     f.wait("closed", |a| !a.ui().toast_open);
     assert!(f.app.ui().toast_ticks <= 0);
 }
+
+#[test]
+fn a_late_subscriber_hears_the_current_state_without_any_action() {
+    let guard = REAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("GRAFFITO_KEYCHAIN_MEMORY", "1");
+    std::env::remove_var("APP_KEY");
+    let host = Arc::new(RecHost::default());
+    let dir = std::env::temp_dir().join(format!("graffito-ffi-late-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let app = start_app(
+        AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: Some("testnet4".into()) },
+        host,
+        RealOpts { offline: true, ..Default::default() },
+    )
+    .unwrap();
+    // Boot fully FIRST, with nobody listening.
+    let end = Instant::now() + Duration::from_secs(30);
+    while app.route() != Route::Terms {
+        assert!(Instant::now() < end, "never booted");
+        thread::sleep(Duration::from_millis(5));
+    }
+    let (tx, rx) = channel();
+    struct L(Mutex<Sender<(ThreadId, Vec<ViewSection>)>>);
+    impl AppListener for L {
+        fn changed(&self, s: Vec<ViewSection>) {
+            let _ = self.0.lock().unwrap().send((thread::current().id(), s));
+        }
+    }
+    app.subscribe(Arc::new(L(Mutex::new(tx))));
+    let (t, heard) = rx.recv_timeout(Duration::from_secs(30)).expect("late subscriber heard nothing");
+    assert!(heard.contains(&ViewSection::Ui), "{heard:?}");
+    assert_ne!(t, thread::current().id());
+    assert_eq!(app.route(), Route::Terms);
+    drop(app);
+    drop(guard);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_sync_busy_toast_shows_in_real_mode() {
+    let f = Fixture::start(true, false);
+    with_key_at_notebooks(&f);
+    f.app.dispatch(Action::Ui(UiAction::SyncBusyToast));
+    f.wait("toast", |a| a.ui().toast_open && a.ui().toast_text == "Syncing with the network…");
+    assert_eq!(f.app.ui().toast_nonce, 1);
+}

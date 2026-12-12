@@ -284,6 +284,14 @@ GraffitoApp::is_alive() -> bool
   handlers keep only what the view itself must hold.
 - **Word columns.** A host's `word_columns` is clamped to 2..=3, the range the
   Slint host returns.
+- **Late subscribers.** In real mode `subscribe` registers and replays on the
+  shell thread, in order with publishes: the listener first hears every
+  section that differs from the default views (so a UI that subscribes after
+  boot still gets the current state), plus `Failed` on a dead app. Fixture
+  mode is unchanged (its views are set by `load_fixture`, which notifies).
+- **Busy-dot tap.** `UiAction::SyncBusyToast` shows "Syncing with the network…"
+  in real mode (Slint does it in `ui/globals.slint`; the shared dispatch stays
+  a no-op for Slint).
 - **Stale workers.** Every real app has an epoch; a job a worker posts after
   its app is gone is dropped unrun by the next app.
 - **Network.** `AppConfig.network` is validated: lower-case `mainnet`,
@@ -390,3 +398,4 @@ One line per contract change, newest last: date, what, the version after it.
 - 2026-12-12: additive (version stays 1): fixture `terms-accept` (the first-run Terms gate; 45 fixtures, listed after the modals), `ShellTab { Notes, Wallet, Settings }` and `UiAction::SelectTab(ShellTab)` (id `ui.select-tab`; runs the notebook-list, coins and settings open handlers, so it adds no `cb:` line of its own), `UiAction::OpenResetConfirm` (`ui.open-reset-confirm`) and `UiAction::OpenPqExportPrivateConfirm` (`ui.open-pq-export-private-confirm`), native-only (no Slint callback behind them: Slint assigns `show-reset-confirm` / `pq-show-export-private-confirm` directly), `UiAction::OpenDiceClearConfirm` (`ui.open-dice-clear-confirm`) and `UiAction::OpenPqBackupConfirm` (`ui.open-pq-backup-confirm`) likewise, three flow steps de-`todo`d; Swift and Kotlin bindings, `ids.txt`, flow JSON, fixture snapshot and the golden dump regenerated.
 - 2026-12-12 (review fixes, version stays 1): `back_step` closes the quantum backup / export-private dialogs before the screen rules; `DiceClear` closes its confirmation; `SelectTab` has its own handlers (leave-screen cleanup, Wallet as a back-to-notebooks tab root, Settings with `return_screen = Notebooks`); `on_set_node_preset` records `node_index`; F11 opens the backup dialog (validator now checks modal-only controls); `State::stub` is hermetic (`force_memory_keychain`).
 - 2026-12-12: additive (version stays 1), review round 2: no wire change. Shutdown skips queued work, `NavBack` dropped during a host call, toast auto-close, clipboard text is `Zeroizing`, word columns clamped, presence hook ownership.
+- 2026-12-12: additive (version stays 1), review round 3: no wire change. Real-mode `subscribe` replays current state; `SyncBusyToast` works in real mode.

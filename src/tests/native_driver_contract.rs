@@ -80,3 +80,15 @@ fn run_and_driver_startup_contain_the_same_steps() {
     assert!(run.contains("cb: auto-refresh") && include_str!("../../graffito-shell/src/app/driver.rs").contains("cb: auto-refresh"));
     assert!(run.contains("cb: restore-saved-key") && include_str!("../../graffito-shell/src/app/driver.rs").contains("cb: restore-saved-key"));
 }
+
+#[test]
+fn the_slint_drain_path_has_no_catch_unwind() {
+    let src = include_str!("../../graffito-shell/src/app/pending.rs");
+    let a = src.find("pub fn drain_pending(").expect("drain_pending");
+    let b = src.find("/// [`State::drain_pending`] for the native driver").expect("isolated drain doc");
+    assert!(a < b);
+    assert!(!src[a..b].contains("catch_unwind"), "Slint's drain_pending must stay fail-stop");
+    // Slint's apply-pending path uses the plain one.
+    let lib = include_str!("../lib.rs");
+    assert!(!lib.contains("drain_pending_isolated"), "the Slint adapter must not use the isolated drain");
+}

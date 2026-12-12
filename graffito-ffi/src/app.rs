@@ -634,6 +634,29 @@ impl GraffitoApp {
 
     /// Register a listener. Several are allowed.
     pub fn subscribe(&self, listener: Arc<dyn AppListener>) {
+        // Real mode: register and replay ON the shell thread, in channel
+        // order, so the replay cannot interleave out of order with a publish
+        // (a publish before it is in the replayed views, one after it is
+        // notified normally). No lock is held while the listener runs.
+        if let Some(real) = &self.real {
+            let shared = Arc::clone(&self.shared);
+            let l = listener.clone();
+            let queued = real.call_on_actor(Box::new(move |views, failed| {
+                shared.listeners.lock().unwrap().push(l.clone());
+                let mut sections = diff_sections(&Views::default(), views);
+                if failed {
+                    sections.push(ViewSection::Failed);
+                }
+                if !sections.is_empty()
+                    && std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| l.changed(sections))).is_err()
+                {
+                    eprintln!("cb: listener-panic (ignored)");
+                }
+            }));
+            if queued {
+                return;
+            }
+        }
         self.shared.listeners.lock().unwrap().push(listener.clone());
         // A late subscriber to a dead app still learns it is dead.
         if self.real.as_ref().is_some_and(|r| r.has_failed()) {

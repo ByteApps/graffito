@@ -153,8 +153,14 @@ enum Msg {
     Action(Action),
     Input(ViewInput),
     Drain,
+    /// Run a closure on the actor between steps, with the last published
+    /// views and whether the actor has failed. Ordered with everything else.
+    Call(ActorCall),
     Stop,
 }
+
+/// See [`Msg::Call`].
+pub type ActorCall = Box<dyn FnOnce(&Views, bool) + Send>;
 
 static LIVE: AtomicBool = AtomicBool::new(false);
 
@@ -257,8 +263,14 @@ impl Driver {
                     failed_a.store(true, Ordering::SeqCst);
                     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| on_failed()));
                     for msg in rx {
-                        if matches!(msg, Msg::Stop) {
-                            break;
+                        match msg {
+                            Msg::Stop => break,
+                            Msg::Call(f) => {
+                                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                    f(&Views::default(), true)
+                                }));
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -282,6 +294,16 @@ impl Driver {
             return;
         }
         let _ = self.tx.send(Msg::Action(action));
+    }
+
+    /// Run `f` on the actor, in channel order, with the last published views
+    /// and whether the actor has failed. `false` (not queued) when the driver
+    /// is not alive.
+    pub fn call_on_actor(&self, f: ActorCall) -> bool {
+        if !self.is_alive() {
+            return false;
+        }
+        self.tx.send(Msg::Call(f)).is_ok()
     }
 
     /// Queue a UI-written field value, ordered with [`Driver::dispatch`]. The
@@ -370,6 +392,11 @@ fn actor(
         }
         match msg {
             Msg::Stop => break,
+            Msg::Call(f) => {
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&published, false))).is_err() {
+                    eprintln!("cb: actor-call-panic (actor kept)");
+                }
+            }
             Msg::Action(a) => step(&mut st, &mut ctx, snap, &mut published, on_change, Some(a)),
             Msg::Input(i) => {
                 // Apply to the live view AND to the last published one, so
@@ -500,7 +527,7 @@ fn step(
     let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         match action {
             Some(a) => st.dispatch_action(a, ctx),
-            None => st.drain_pending(&mut |_| {}, &mut |_| {}),
+            None => st.drain_pending_isolated(&mut |_| {}, &mut |_| {}),
         }
     }));
     if run.is_err() {
@@ -703,8 +730,12 @@ impl State {
                 self.on_compose_changed();
                 ctx.debounce_refresh(&ctx.gen_edit, "edit");
             }
+            // Slint's default handler in ui/globals.slint (`sync-busy-toast`);
+            // the shared dispatch leaves it a no-op there, so only the driver
+            // shows it.
+            Action::Ui(UiAction::SyncBusyToast) => show_toast(&mut self.view, "Syncing with the network…"),
             Action::Ui(UiAction::SecureScreenChanged(on)) => self.host.set_secure_screen(on),
-            Action::Ui(UiAction::ApplyPending) => self.drain_pending(&mut |_| {}, &mut |_| {}),
+            Action::Ui(UiAction::ApplyPending) => self.drain_pending_isolated(&mut |_| {}, &mut |_| {}),
             Action::Ui(u) => self.dispatch_ui(u),
             Action::Compose(ComposeAction::PqPassphraseChanged(t)) => {
                 self.dispatch_compose(ComposeAction::PqPassphraseChanged(t));
