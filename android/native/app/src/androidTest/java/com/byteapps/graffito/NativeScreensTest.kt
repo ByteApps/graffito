@@ -79,6 +79,21 @@ class NativeScreensTest {
         assertTrue("links: $links", "https://byteapps.com/graffito/companion" in links)
     }
 
+    /**
+     * The open-modals flow must follow changes that arrive through the
+     * listener's changed(sections) callback (the shell reports a back that
+     * closes a modal as a Ui change), not only a fixture load.
+     */
+    @Test
+    fun modalClosesThroughTheChangedCallback() {
+        launch("modal-dice-clear-confirm")
+        rule.waitUntil(5_000) { model.openModals.value.isNotEmpty() }
+        assertTrue(model.openModals.value.isNotEmpty())
+        model.dispatch(Action.Ui(UiAction.NavBack))
+        rule.waitUntil(5_000) { model.openModals.value.isEmpty() }
+        assertTrue("modals: ${model.openModals.value}", model.openModals.value.isEmpty())
+    }
+
     @Test
     fun infoSystemBackSendsTheShellsBack() {
         launch("info")

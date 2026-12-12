@@ -52,7 +52,9 @@ class AppViewModel(fixture: String?) : ViewModel(), AppListener {
     @Synchronized
     private fun pull(s: Set<ViewSection>) {
         if (ViewSection.UI in s) _ui.value = app.ui()
-        if (ViewSection.MODALS in s) _modals.value = app.openModals()
+        // The shell derives the open modals from flags on the UI view and may
+        // report only Ui, so a Ui change refreshes them too.
+        if (ViewSection.UI in s || ViewSection.MODALS in s) _modals.value = app.openModals()
         if (ViewSection.INFO in s) _info.value = app.info()
         if (ViewSection.TERMS in s) _terms.value = app.terms()
     }

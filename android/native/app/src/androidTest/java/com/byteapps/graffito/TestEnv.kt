@@ -41,9 +41,25 @@ object TestEnv {
      * the screenshots and swallows back. Suppress those dialogs for a test.
      */
     class HideErrorDialogs : org.junit.rules.ExternalResource() {
-        override fun before() { shell("settings put global hide_error_dialogs 1") }
-        override fun after() { shell("settings put global hide_error_dialogs 0") }
+        private var previous: String? = null
+        override fun before() {
+            previous = getSetting("global", "hide_error_dialogs")
+            shell("settings put global hide_error_dialogs 1")
+        }
+        override fun after() { restoreSetting("global", "hide_error_dialogs", previous) }
     }
+
+    /** A settings value as the shell prints it; null when the key is unset. */
+    fun getSetting(namespace: String, key: String): String? =
+        shell("settings get $namespace $key").trim().takeIf { it.isNotEmpty() && it != "null" }
+
+    /** Put the value back, or delete the key if it was unset. */
+    fun restoreSetting(namespace: String, key: String, value: String?) {
+        if (value == null) shell("settings delete $namespace $key") else shell("settings put $namespace $key $value")
+    }
+
+    /** `cmd uimode night` prints "Night mode: auto|yes|no". */
+    fun nightMode(): String = shell("cmd uimode night").substringAfter(':').trim().ifEmpty { "auto" }
 
     fun shell(cmd: String): String {
         val pfd = inst.uiAutomation.executeShellCommand(cmd)

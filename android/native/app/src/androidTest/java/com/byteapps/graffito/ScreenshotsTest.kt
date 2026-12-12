@@ -35,27 +35,45 @@ class ScreenshotsTest {
     @get:Rule(order = 1) val rule = createEmptyComposeRule()
     private var scenario: ActivityScenario<MainActivity>? = null
 
-    @After fun restore() {
-        scenario?.close()
-        TestEnv.shell("cmd uimode night auto")
-        TestEnv.shell("settings put system font_scale 1.0")
+    private var previousNight: String? = null
+    private var previousFontScale: String? = null
+    private var saved = false
+
+    private fun saveSettings() {
+        if (saved) return
+        previousNight = TestEnv.nightMode()
+        previousFontScale = TestEnv.getSetting("system", "font_scale")
+        saved = true
     }
 
+    /** Back to whatever the device had before this test, not fixed defaults. */
+    @After fun restore() {
+        scenario?.close()
+        if (!saved) return
+        previousNight?.let { TestEnv.shell("cmd uimode night $it") }
+        TestEnv.restoreSetting("system", "font_scale", previousFontScale)
+    }
+
+    private fun isNight(a: MainActivity) =
+        (a.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+
     private fun shoot(fixture: String, route: Route, variant: String, night: Boolean, scale: Float) {
+        saveSettings()
         scenario?.close()
         TestEnv.shell("cmd uimode night ${if (night) "yes" else "no"}")
         TestEnv.shell("settings put system font_scale $scale")
         scenario = ActivityScenario.launch<MainActivity>(TestEnv.intent(fixture))
-        // The settings reached the activity's configuration.
-        var fontScale = 0f
-        var isNight = false
-        scenario!!.onActivity {
-            fontScale = it.resources.configuration.fontScale
-            isNight = (it.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
-                android.content.res.Configuration.UI_MODE_NIGHT_YES
+        // Wait until the screen is up AND the activity's configuration has the
+        // requested night mode and font scale, then read them (after the wait).
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithTag(Ids.screen(route)).fetchSemanticsNodes().size == 1 &&
+                configMatches(night, scale)
         }
-        rule.waitUntil(10_000) { rule.onAllNodesWithTag(Ids.screen(route)).fetchSemanticsNodes().size == 1 && fontScaleApplied(scale) }
-        assertEquals(night, isNight)
+        var fontScale = 0f
+        var nowNight = false
+        scenario!!.onActivity { fontScale = it.resources.configuration.fontScale; nowNight = isNight(it) }
+        assertEquals(night, nowNight)
         assertEquals(scale, fontScale, 0.01f)
         // Status/navigation bar icons follow the theme: dark icons on light.
         rule.waitUntil(5_000) { lightBarIcons() == !night }
@@ -67,18 +85,20 @@ class ScreenshotsTest {
         TestEnv.screenshot("$fixture-$variant.png")
     }
 
+    private fun configMatches(night: Boolean, scale: Float): Boolean {
+        var ok = false
+        scenario!!.onActivity {
+            ok = Math.abs(it.resources.configuration.fontScale - scale) < 0.01f && isNight(it) == night
+        }
+        return ok
+    }
+
     private fun lightBarIcons(): Boolean {
         var v = false
         scenario!!.onActivity {
             v = androidx.core.view.WindowCompat.getInsetsController(it.window, it.window.decorView).isAppearanceLightStatusBars
         }
         return v
-    }
-
-    private fun fontScaleApplied(scale: Float): Boolean {
-        var ok = false
-        scenario!!.onActivity { ok = Math.abs(it.resources.configuration.fontScale - scale) < 0.01f }
-        return ok
     }
 
     @Test

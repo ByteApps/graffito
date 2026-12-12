@@ -349,11 +349,10 @@ step_android() {
   if [ -n "$NODE_PORT" ]; then adb -s "$serial" reverse "tcp:$NODE_PORT" "tcp:$NODE_PORT"; fi
   # A stale screenshot baked into the AVD image makes the test's open() fail with EEXIST.
   adb -s "$serial" shell rm -rf /sdcard/Android/media/com.byteapps.graffito.dev || true
-  # The instrumented tests need the hooks-on .so (src/debug/jniLibs); build
-  # it when missing (the bridge step normally has). The main .so is untouched.
-  if [ "$(cat android/native/app/src/debug/jniLibs/.graffito-ffi-mode 2>/dev/null)" != test-hooks ]; then
-    scripts/build-bridge.sh --android --test-hooks || return 1
-  fi
+  # The instrumented tests need the hooks-on .so (src/debug/jniLibs). Always
+  # rebuild it (cargo is incremental, a no-op when nothing changed) so it
+  # cannot be stale after a Rust change. The main .so is untouched.
+  scripts/build-bridge.sh --android --test-hooks || return 1
   local rc=0
   ( cd android/native && ANDROID_SERIAL="$serial" ./gradlew --console=plain :app:connectedDebugAndroidTest ) || rc=$?
   rm -rf "$OUT/shots/android"; mkdir -p "$OUT/shots/android"

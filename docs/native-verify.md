@@ -102,8 +102,8 @@ Checks, on the built artifact rather than the feature flag:
   `native-verify.sh`'s bridge step builds the default mode first and requires
   the marker to be absent, then `--test-hooks` and requires it present in the
   debug folder, while the main `.so` is unchanged (still stamped `default`,
-  0 marker hits). The `android` step builds the debug `.so` itself if it is
-  missing.
+  0 marker hits). The `android` step always rebuilds the debug `.so` (incremental, so a
+  no-op when nothing changed) and a marker mismatch also deletes its stamp.
 - `scripts/build-bridge.sh --apple [--test-hooks]` does the same scan on the
   three static libs (ios-sim, ios, macOS) and writes
   `apple/GraffitoKit/.graffito-ffi-mode` (gitignored). The two modes never

@@ -183,7 +183,8 @@ if [ $DO_ANDROID = 1 ]; then
   if grep -aqF "$MARKER" "$SO"; then HAS=1; else HAS=0; fi
   if [ "$HAS" != "$HOOKS" ]; then
     echo "FAIL: $SO test-hooks marker present=$HAS but --test-hooks=$HOOKS requested" >&2
-    rm -f "$SO"
+    # Remove the stamp too, so a deleted .so is never left looking built.
+    rm -f "$SO"; [ $CHECK = 0 ] && rm -f "$OUT/.graffito-ffi-mode"
     exit 1
   fi
   if [ $CHECK = 0 ]; then

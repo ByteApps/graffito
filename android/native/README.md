@@ -69,6 +69,10 @@ From the repository root:
     scripts/build-bridge.sh --android --test-hooks   # debug/jniLibs: hooks ON (debug + androidTest only)
     scripts/build-bridge.sh --check                  # bindings in git match the Rust source
 
+After any Rust change, a debug build needs the hooks-on library rebuilt:
+`scripts/build-bridge.sh --android --test-hooks` (the verify script's android
+step does this itself on every run). Gradle never rebuilds the `.so`.
+
 Both `.so` folders are gitignored; the generated bindings
 (`app/src/main/java/uniffi/`) are committed and never edited. Details and the
 release guard: `docs/native-verify.md`, "Test hooks".
@@ -92,7 +96,8 @@ all, starting its own emulator. Instrumented tests (`app/src/androidTest`):
 - `IdentifiersTest`: no tag/identifier literal in the app sources outside
   `accessibilityIds()`.
 - `ScreenshotsTest`: info and terms in light, dark, largest font scale
-  (system settings, restored afterwards); PNGs go to the additional test
+  (system night mode and font scale, restored to their previous values
+  afterwards, as is `hide_error_dialogs`); PNGs go to the additional test
   output (`app/build/outputs/connected_android_test_additional_output/`).
 - `FlowSpecTest`, `ShellContractSmokeTest`, `SecretRedactionTest`,
   `StorageTest`: bridge contract tests, no UI.
