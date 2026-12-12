@@ -54,7 +54,7 @@ pub(crate) fn watch_wallet_coins(&self) -> Vec<WatchCoin> {
 /// (13) — wallet-level, like the keyed sweep (rev-3 follow-up 1). The
 /// signed PSBT comes back through the same import paths external funding
 /// uses.
-pub(crate) fn watch_spend_build(&mut self, w: &AppWindow, kind: &'static str, dest: String, dest_spk: Vec<u8>, rate: f64) {
+pub(crate) fn watch_spend_build(&mut self, kind: &'static str, dest: String, dest_spk: Vec<u8>, rate: f64) {
     let st = self;
     let Some(src) = st.ident.as_ref().and_then(|i| i.watch_source()).cloned() else { return };
     let coins = st.watch_wallet_coins();
@@ -107,7 +107,7 @@ pub(crate) fn watch_spend_build(&mut self, w: &AppWindow, kind: &'static str, de
                 coins.len(),
                 if change_spent.is_empty() { String::new() } else { format!(" change={}", change_spent.len()) }
             );
-            st.show_psbt_sign_screen(w, built, cost);
+            st.show_psbt_sign_screen(built, cost);
         }
         Err(e) => st.view.ui.status = format!("{e}").into(),
     }
@@ -116,11 +116,11 @@ pub(crate) fn watch_spend_build(&mut self, w: &AppWindow, kind: &'static str, de
 /// The per-notebook self-consolidate flow (screen 16, kind
 /// "consolidate") — still the watch-only path, where signing happens on
 /// an external wallet and one notebook is all there is.
-pub(crate) fn open_notebook_consolidate(&mut self, w: &AppWindow) {
+pub(crate) fn open_notebook_consolidate(&mut self) {
     let st = self;
     // Lands on screen 16 (fee tiers shown) — see the matching comment in
     // `set_sweep_dest` (network-efficiency, 2026-07-23).
-    st.refresh_fees_price(w);
+    st.refresh_fees_price();
     let spendable = st
         .store
         .as_ref()
@@ -149,9 +149,9 @@ pub(crate) fn open_notebook_consolidate(&mut self, w: &AppWindow) {
     // A fresh consolidate session — same reset rule as `set_sweep_dest`.
     st.reset_tx_lock_time_override();
     st.view.sweep.sweep_locktime_expanded = false;
-    st.refresh_sweep_locktime_panel(w);
+    st.refresh_sweep_locktime_panel();
     st.view.ui.status = "".into();
-    st.update_sweep_screen(w);
+    st.update_sweep_screen();
     st.view.ui.screen = Route::Sweep;
 }
 
@@ -167,7 +167,7 @@ pub(crate) fn open_notebook_consolidate(&mut self, w: &AppWindow) {
 /// count below (they don't belong to any one notebook). The wallet Sweep
 /// consumes them (unit 6) — this list is display-only for that; compose /
 /// pay-from and watch-only still don't consume them (later units).
-pub(crate) fn update_wallet_coins(&mut self, _w: &AppWindow) {
+pub(crate) fn update_wallet_coins(&mut self) {
     let st = self;
     let mut coins: Vec<graffito_shell::CoinItem> = Vec::new();
     let mut spendable: u64 = 0;
@@ -230,7 +230,7 @@ pub(crate) fn update_wallet_coins(&mut self, _w: &AppWindow) {
 /// `ConfirmCtx.recipient` is needed. Stage B
 /// (`on_confirm_broadcast`/`PendingPayload::Consolidate`) is the
 /// pre-existing thread-spawn, moved verbatim.
-pub(crate) fn build_consolidate_confirm(&mut self, w: &AppWindow, rate: f64) {
+pub(crate) fn build_consolidate_confirm(&mut self, rate: f64) {
     let s = self;
     let net = s.network;
     if s.ident.as_ref().map(|i| i.is_watch()).unwrap_or(false) {
@@ -298,7 +298,7 @@ pub(crate) fn build_consolidate_confirm(&mut self, w: &AppWindow, rate: f64) {
                 return_screen: Screen::Sweep, // overwritten by show_confirm
                 payload: PendingPayload::Consolidate { snap },
             };
-            s.show_confirm(w, pending, ctx);
+            s.show_confirm(pending, ctx);
         }
         Err(e) => s.view.ui.status = format!("consolidate: {e}").into(),
     }
@@ -321,7 +321,7 @@ pub(crate) fn build_consolidate_confirm(&mut self, w: &AppWindow, rate: f64) {
 /// sweep/consolidate (16) — nothing resets the per-tx override before it
 /// runs, so consulting it here could silently leak a stale override from
 /// an earlier, unrelated compose/sweep session with no UI indication.
-pub(crate) fn build_wconsol_confirm(&mut self, w: &AppWindow, wc: WConsol) {
+pub(crate) fn build_wconsol_confirm(&mut self, wc: WConsol) {
     let s = self;
     // The picker's own job is done the moment a destination is picked —
     // reset its mode now (regardless of watch/keyed outcome below), same
@@ -392,7 +392,7 @@ pub(crate) fn build_wconsol_confirm(&mut self, w: &AppWindow, wc: WConsol) {
                     wc.sources.len(),
                     built.fee
                 );
-                s.show_psbt_sign_screen(w, built, cost);
+                s.show_psbt_sign_screen(built, cost);
             }
             Err(e) => s.view.ui.status = format!("{e}").into(),
         }
@@ -531,22 +531,22 @@ pub(crate) fn build_wconsol_confirm(&mut self, w: &AppWindow, wc: WConsol) {
         return_screen: Screen::AccountPicker, // overwritten by show_confirm
         payload: PendingPayload::WConsol { snap },
     };
-    s.show_confirm(w, pending, ctx);
+    s.show_confirm(pending, ctx);
 }
 }
 
 impl State {
-pub(crate) fn on_spending_scan_deep(&mut self, w: &AppWindow) {
-        self.spending_scan_deep_async(w);
+pub(crate) fn on_spending_scan_deep(&mut self) {
+        self.spending_scan_deep_async();
     }
 
-pub(crate) fn on_spending_consolidate_open(&mut self, w: &AppWindow) {
+pub(crate) fn on_spending_consolidate_open(&mut self) {
         if self.wallet_tx_busy || self.pending_broadcast.is_some() {
             return;
         }
         // The fee rate used to build this tx comes from `s.fees.hour`
         // below — lazily (re)fetch first (network-efficiency, 2026-07-23).
-        self.refresh_fees_price(w);
+        self.refresh_fees_price();
         self.ensure_spending_source();
         let Some(src) = self.spending_source.clone() else {
             self.view.ui.status = "spending wallet unavailable for this identity".into();
@@ -639,17 +639,17 @@ pub(crate) fn on_spending_consolidate_open(&mut self, w: &AppWindow) {
                     return_screen: Screen::Coins, // overwritten by show_confirm
                     payload: PendingPayload::SpendingConsolidate { snap },
                 };
-                self.show_confirm(w, pending, ctx);
+                self.show_confirm(pending, ctx);
             }
             Err(e) => self.view.ui.status = format!("{e}").into(),
         }
     }
 
-pub(crate) fn on_consolidate_wallet_open(&mut self, w: &AppWindow) {
+pub(crate) fn on_consolidate_wallet_open(&mut self) {
         // The destination-pick handler prices the tx off `s.fees.hour`
         // shortly after this opens the account picker — lazily (re)fetch
         // now so it's ready (network-efficiency, 2026-07-23).
-        self.refresh_fees_price(w);
+        self.refresh_fees_price();
         // Keyed AND watch identities take the same wallet-level flow
         // (rev-3 follow-up 1): snapshot every active notebook's coins,
         // pick the destination notebook, confirm. Watch identities sign
@@ -684,6 +684,6 @@ pub(crate) fn on_consolidate_wallet_open(&mut self, w: &AppWindow) {
             vsize: 0,
         });
         self.view.account_picker.nb_create_name = "".into();
-        self.show_notebook_picker(w, 0, "wconsol");
+        self.show_notebook_picker(0, "wconsol");
     }
 }

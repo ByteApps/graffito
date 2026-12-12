@@ -45,13 +45,13 @@ fn create_seed_backup_quiz_lands_on_notebook_list_named_notebook_1() {
     // Door: "Create a new 12-word seed" → the entropy-source screen (dice
     // feature, 2026-08-02) — picking "This device" generates immediately.
     st.sync_in(&app);
-    st.on_door_create(&app, 12);
+    st.on_door_create(12);
     st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::EntropySource);
     assert_eq!(st.new_word_count, 12);
 
     st.sync_in(&app);
-    st.on_pick_entropy_source(&app, "device".into());
+    st.on_pick_entropy_source("device".into());
     st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::BackupWords);
     assert!(!app.global::<BackupWords>().get_seed_from_dice());
@@ -62,7 +62,7 @@ fn create_seed_backup_quiz_lands_on_notebook_list_named_notebook_1() {
     // straight off State (the shell's own record of what it asked) rather
     // than grepping the `cb-test: quiz=` log line the Mac suite needs.
     st.sync_in(&app);
-    st.on_backup_continue(&app);
+    st.on_backup_continue();
     st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_screen(), Screen::Quiz);
     assert_eq!(st.quiz_indices.len(), 3);
@@ -72,7 +72,7 @@ fn create_seed_backup_quiz_lands_on_notebook_list_named_notebook_1() {
 
     // Wrong answer: stays on the quiz, no identity yet.
     st.sync_in(&app);
-    st.on_quiz_submit(&app, "definitely wrong words here".into());
+    st.on_quiz_submit("definitely wrong words here".into());
     st.sync_out(&app);
     assert!(st.ident.is_none(), "a wrong quiz answer must not activate anything");
     assert!(!app.global::<Ui>().get_status().is_empty(), "a mismatch must surface a status message");
@@ -86,7 +86,7 @@ fn create_seed_backup_quiz_lands_on_notebook_list_named_notebook_1() {
     // user would see too until Settings points at one (S4's Mac leg does
     // that next, via `set_node_via_settings`). Not this leg's contract.
     st.sync_in(&app);
-    st.on_quiz_submit(&app, answer.into());
+    st.on_quiz_submit(answer.into());
     st.sync_out(&app);
     let ident = st.ident.as_ref().expect("quiz ok must activate");
     assert_eq!(ident.kind, "mnemonic");
@@ -135,13 +135,13 @@ fn contact_rename_via_dialog_and_remove_via_confirmation() {
 
     // Pencil tap opens the rename dialog, seeded from the contact.
     st.sync_in(&app);
-    st.on_start_rename(&app, addr.clone().into(), "friend".into(), false);
+    st.on_start_rename(addr.clone().into(), "friend".into(), false);
     st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_rename_address().as_str(), addr);
     assert_eq!(app.global::<Modals>().get_rename_input().as_str(), "friend");
 
     st.sync_in(&app);
-    st.on_save_rename(&app, "matrix friend".into());
+    st.on_save_rename("matrix friend".into());
     st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_rename_address().as_str(), "", "the dialog closes on save");
     let renamed = st.contacts.iter().find(|c| c.address == addr).expect("contact still present");
@@ -149,14 +149,14 @@ fn contact_rename_via_dialog_and_remove_via_confirmation() {
 
     // × tap stages the confirm dialog (does NOT remove yet).
     st.sync_in(&app);
-    st.on_confirm_remove(&app, addr.clone().into(), "matrix friend".into());
+    st.on_confirm_remove(addr.clone().into(), "matrix friend".into());
     st.sync_out(&app);
     assert_eq!(app.global::<Ui>().get_confirm_remove_address().as_str(), addr);
     assert_eq!(st.contacts.len(), 1, "staging the confirm dialog must not remove anything yet");
 
     // Remove (confirm modal) → the actual removal + a tombstone.
     st.sync_in(&app);
-    st.on_remove_contact(&app, addr.clone().into());
+    st.on_remove_contact(addr.clone().into());
     st.sync_out(&app);
     assert!(st.contacts.iter().all(|c| c.address != addr), "the contact must be gone");
     assert_eq!(app.global::<Ui>().get_confirm_remove_address().as_str(), "");
@@ -173,7 +173,7 @@ fn settings_pills_chunk_and_network_round_trip_into_config() {
 
     // Chunk pill: 80 (compat).
     st.sync_in(&app);
-    st.on_set_chunk(&app, "80".into());
+    st.on_set_chunk("80".into());
     st.sync_out(&app);
     assert_eq!(st.chunk, Some(80));
     assert_eq!(st.store.as_ref().unwrap().chunk_size, 80);
@@ -185,7 +185,7 @@ fn settings_pills_chunk_and_network_round_trip_into_config() {
 
     // Network pill: signet, then back to regtest.
     st.sync_in(&app);
-    st.on_set_network(&app, "signet".into());
+    st.on_set_network("signet".into());
     st.sync_out(&app);
     assert_eq!(st.network, Network::Signet);
     assert_eq!(app.global::<Settings>().get_settings_network().as_str(), "signet");
@@ -195,7 +195,7 @@ fn settings_pills_chunk_and_network_round_trip_into_config() {
     assert_eq!(cfg["network"], serde_json::json!("signet"));
 
     st.sync_in(&app);
-    st.on_set_network(&app, "regtest".into());
+    st.on_set_network("regtest".into());
     st.sync_out(&app);
     assert_eq!(st.network, Network::Regtest);
     assert_eq!(app.global::<Settings>().get_settings_network().as_str(), "regtest");

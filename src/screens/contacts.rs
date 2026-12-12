@@ -85,7 +85,7 @@ impl State {
 /// address prefix and an address-parse filter can't tell them apart (only
 /// the explicit `Contact::network` tag can) — while the underlying synced
 /// list still carries every network's contacts together.
-pub(crate) fn refresh_contacts(&mut self, _w: &AppWindow) {
+pub(crate) fn refresh_contacts(&mut self) {
     let st = self;
     let net = st.network.as_str();
     // Global (not per-contact): one `synchronize()` call covers the whole
@@ -138,7 +138,7 @@ pub(crate) fn contact_pq_display_for(&self, addr: &str) -> String {
 /// persists + re-syncs only if that actually changed anything, and
 /// refreshes the picker so a change made on the other device (including a
 /// DELETION) shows up here without a restart.
-pub(crate) fn apply_icloud_contacts_merge(&mut self, w: &AppWindow) {
+pub(crate) fn apply_icloud_contacts_merge(&mut self) {
     let st = self;
     let local = st.contact_state();
     let mut incoming =
@@ -154,7 +154,7 @@ pub(crate) fn apply_icloud_contacts_merge(&mut self, w: &AppWindow) {
             st.tombstones.len()
         );
         st.save_contacts();
-        st.refresh_contacts(w);
+        st.refresh_contacts();
     }
 }
 
@@ -165,7 +165,7 @@ pub(crate) fn apply_icloud_contacts_merge(&mut self, w: &AppWindow) {
 /// `synchronize()` (a local-cache sync, not a blocking network round trip),
 /// so this is cheap enough to call directly on the UI thread. Every
 /// incoming contact is synced by definition — mark it before merging.
-pub(crate) fn pull_icloud_contacts_on_open(&mut self, w: &AppWindow) {
+pub(crate) fn pull_icloud_contacts_on_open(&mut self) {
     let st = self;
     let local = st.contact_state();
     let mut incoming =
@@ -182,7 +182,7 @@ pub(crate) fn pull_icloud_contacts_on_open(&mut self, w: &AppWindow) {
         );
         st.save_contacts();
     }
-    st.refresh_contacts(w);
+    st.refresh_contacts();
 }
 
 /// Manual "Sync now" — the send-to picker header button (sync-status UI,
@@ -196,7 +196,7 @@ pub(crate) fn pull_icloud_contacts_on_open(&mut self, w: &AppWindow) {
 /// same result. Stamps `last_sync` from the push's own outcome (falling
 /// back to `icloud::available()`, same rule `save_contacts` uses) and
 /// refreshes the picker so every synced row's icon updates immediately.
-pub(crate) fn sync_contacts_now(&mut self, w: &AppWindow) {
+pub(crate) fn sync_contacts_now(&mut self) {
     let st = self;
     let local = st.contact_state();
     let mut incoming =
@@ -221,7 +221,7 @@ pub(crate) fn sync_contacts_now(&mut self, w: &AppWindow) {
         if ok { "ok" } else { "failed" },
         synced.contacts.len()
     );
-    st.refresh_contacts(w);
+    st.refresh_contacts();
 }
 
 /// The ONE sanctioned recipient-setting path for normal (non-sweep) compose:
@@ -231,12 +231,12 @@ pub(crate) fn sync_contacts_now(&mut self, w: &AppWindow) {
 /// selection, change choice, gift amount, pay-from default), and lands on
 /// screen 6. Shared by the normal contact picker (`on_pick_contact`) and
 /// Reply (`on_reply_to_note`) so both go through identical logic.
-pub(crate) fn pick_contact_core(&mut self, w: &AppWindow, addr: &str) {
+pub(crate) fn pick_contact_core(&mut self, addr: &str) {
     let st = self;
     // Lands on compose (screen 6), which shows fee tiers + the USD cost
     // line — lazily (re)fetch before the cost-line math below reads
     // `st.fees`/`st.usd` (network-efficiency, 2026-07-23).
-    st.refresh_fees_price(w);
+    st.refresh_fees_price();
     if addr == "self" {
         st.to_address = None;
         // Uniform To section (Sal, 2026-07-19): the row shows just the
@@ -262,7 +262,7 @@ pub(crate) fn pick_contact_core(&mut self, w: &AppWindow, addr: &str) {
         st.save_contacts();
         // Rebuild the recents now so the address is in the list when the
         // user presses Back from compose.
-        st.refresh_contacts(w);
+        st.refresh_contacts();
         // Show the contact's name when it has one — same resolution the
         // extra-recipient chips use (a raw address next to a named chip
         // read as inconsistent; Sal 2026-07-19). The address stays
@@ -284,7 +284,7 @@ pub(crate) fn pick_contact_core(&mut self, w: &AppWindow, addr: &str) {
     // it used to persist across composes; `apply_compose_defaults`
     // re-stamps it from the default every time). Pay-from is resolved
     // separately below since "ask" needs the live balance heuristic.
-    st.apply_compose_defaults(w);
+    st.apply_compose_defaults();
     st.view.ui.change_address = "".into();
     st.view.ui.change_expanded = false;
     st.view.ui.spend_expanded = false;
@@ -311,14 +311,14 @@ pub(crate) fn pick_contact_core(&mut self, w: &AppWindow, addr: &str) {
     st.to_addresses_extra.clear();
     st.picking_extra = false;
     st.view.ui.picking_extra = false;
-    st.refresh_to_chips(w);
-    st.apply_compose_default_payfrom(w);
+    st.refresh_to_chips();
+    st.apply_compose_default_payfrom();
     // A fresh compose session — the locktime override never survives past
     // the screen it was set on (see `reset_tx_lock_time_override`'s doc
     // comment).
     st.reset_tx_lock_time_override();
     st.view.compose.compose_locktime_expanded = false;
-    st.refresh_compose_locktime_panel(w);
+    st.refresh_compose_locktime_panel();
     // Post-quantum layers: a fresh compose session starts fresh too — a
     // passphrase or ML-KEM choice from a PRIOR note must never leak into
     // this one, same rule as every other field reset above.
@@ -330,19 +330,19 @@ pub(crate) fn pick_contact_core(&mut self, w: &AppWindow, addr: &str) {
     st.pq_passphrase_generated = None;
     st.pq_recipient_cache = None;
     st.view.ui.screen = Route::Compose;
-    st.refresh_compose(w);
+    st.refresh_compose();
     // Logged once per fresh compose session, after every default has
     // settled (plans/PLAN-graffito-compose-simplify.md).
-    println!("cb: compose-effective {}", st.compose_effective_log(w));
+    println!("cb: compose-effective {}", st.compose_effective_log());
 }
 }
 
 impl State {
-pub(crate) fn on_sync_contacts_now(&mut self, w: &AppWindow) {
-        self.sync_contacts_now(w);
+pub(crate) fn on_sync_contacts_now(&mut self) {
+        self.sync_contacts_now();
     }
 
-pub(crate) fn on_pick_contact(&mut self, w: &AppWindow, addr: SharedString) {
+pub(crate) fn on_pick_contact(&mut self, addr: String) {
         // Sweep mode: the picker chooses the sweep DESTINATION, then opens
         // the compose-like sweep screen (16) instead of compose.
         if self.view.ui.pick_mode.as_str() == "sweep" {
@@ -365,20 +365,20 @@ pub(crate) fn on_pick_contact(&mut self, w: &AppWindow, addr: SharedString) {
             // set before (including the spending-wallet shortcut) — don't
             // mark a stale index used for an address the user didn't pick.
             self.pending_spending_sweep_index = None;
-            self.set_sweep_dest(w, a);
+            self.set_sweep_dest(a);
             return;
         }
         // Multi-select: the picker was reopened via compose's "+ Add
         // recipient" — append instead of replacing the primary recipient.
         if self.picking_extra {
-            self.add_recipient_chip(w, addr.as_str());
+            self.add_recipient_chip(addr.as_str());
             return;
         }
         self.view.ui.compose_return = Route::Contacts;
-        self.pick_contact_core(w, addr.as_str());
+        self.pick_contact_core(addr.as_str());
     }
 
-pub(crate) fn on_confirm_remove(&mut self, _w: &AppWindow, addr: SharedString, name: SharedString) {
+pub(crate) fn on_confirm_remove(&mut self, addr: String, name: String) {
         println!("cb: confirm-remove addr={addr}");
         self.view.modals.confirm_remove_name = name.into();
         self.view.ui.confirm_remove_address = addr.into();

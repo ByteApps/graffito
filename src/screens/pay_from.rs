@@ -4,7 +4,7 @@
 use crate::*;
 
 impl State {
-pub(crate) fn on_toggle_coin(&mut self, w: &AppWindow, source: SharedString, outpoint: SharedString) {
+pub(crate) fn on_toggle_coin(&mut self, source: String, outpoint: String) {
         let source = source.to_string();
         let op = outpoint.as_str();
         if let Some((txid, vout)) = op.rsplit_once(':') {
@@ -34,29 +34,29 @@ pub(crate) fn on_toggle_coin(&mut self, w: &AppWindow, source: SharedString, out
                 if source == "notebook" || source == "spending" {
                     self.selected_coins = coins.clone();
                     self.coins_overridden = true;
-                    self.apply_pay_from(w, source.as_str());
+                    self.apply_pay_from(source.as_str());
                 } else if let Some(id) = source.strip_prefix("wallet:") {
-                    self.promote_wallet_active(w, id);
+                    self.promote_wallet_active(id);
                 }
                 println!("cb: toggle-coin selected={}", coins.len());
-                self.refresh_compose(w);
-                self.update_payfrom_panels(w);
-                self.refresh_funding_list(w);
+                self.refresh_compose();
+                self.update_payfrom_panels();
+                self.refresh_funding_list();
             }
         }
     }
 
-pub(crate) fn on_set_coin_strategy(&mut self, w: &AppWindow, strategy: i32) {
+pub(crate) fn on_set_coin_strategy(&mut self, strategy: i32) {
         // 0 = fewest coins (largest-first), 1 = consolidate (smallest-first).
         // Re-applies the suggestion (clears any manual override).
         self.consolidate_coins = strategy == 1;
         self.coins_overridden = false;
         self.view.pay_from.coin_strategy = strategy;
         println!("cb: coin-strategy {}", if strategy == 1 { "consolidate" } else { "fewest" });
-        self.refresh_compose(w);
+        self.refresh_compose();
     }
 
-pub(crate) fn on_payfrom_expand(&mut self, w: &AppWindow, source: SharedString) {
+pub(crate) fn on_payfrom_expand(&mut self, source: String) {
         let key = source.to_string();
         match key.as_str() {
             "notebook" => {
@@ -69,7 +69,7 @@ pub(crate) fn on_payfrom_expand(&mut self, w: &AppWindow, source: SharedString) 
                 self.view.pay_from.sp_expanded = self.sp_expanded;
                 println!("cb: payfrom expand wallet=spending expanded={}", self.sp_expanded);
                 if self.sp_expanded && !self.spending_scanned {
-                    self.spending_refresh_async(w);
+                    self.spending_refresh_async();
                 }
             }
             _ => {
@@ -79,19 +79,19 @@ pub(crate) fn on_payfrom_expand(&mut self, w: &AppWindow, source: SharedString) 
                 println!("cb: payfrom expand wallet={key} expanded={}", !collapsing);
                 if !collapsing {
                     if let Some(id) = key.strip_prefix("wallet:") {
-                        self.payfrom_scan_wallet_for_display(w, id);
+                        self.payfrom_scan_wallet_for_display(id);
                     }
                 }
             }
         }
-        self.update_payfrom_panels(w);
-        self.refresh_funding_list(w);
+        self.update_payfrom_panels();
+        self.refresh_funding_list();
     }
 
-pub(crate) fn on_funding_refresh(&mut self, w: &AppWindow) {
-        self.refresh_async(w);
+pub(crate) fn on_funding_refresh(&mut self) {
+        self.refresh_async();
         if self.spending_capable && self.store.as_ref().map(|st| st.spending.enabled).unwrap_or(false) {
-            self.spending_refresh_async(w);
+            self.spending_refresh_async();
         }
     }
 }

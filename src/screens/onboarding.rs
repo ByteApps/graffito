@@ -11,7 +11,7 @@ use crate::*;
 /// read itself runs on a WORKER thread (see the door wiring in `run()`):
 /// it waits for a human at a biometric prompt, and on Android the native
 /// thread it would otherwise block is the one that drains touch input.
-pub(crate) fn apply_restore_result(_window: &AppWindow, v: &mut graffito_shell::Views, r: Result<Option<String>, String>) -> Option<String> {
+pub(crate) fn apply_restore_result(v: &mut graffito_shell::Views, r: Result<Option<String>, String>) -> Option<String> {
     // The caller used `load_secret_gated`, NOT `load_secret_protected`: a
     // synced item has no ACL to prompt on, so the restore door read the seed
     // silently — most visibly on a fresh install, where tapping Restore on an
@@ -45,7 +45,7 @@ impl State {
 /// Activate a just-unlocked saved identity and land on the notebook list.
 /// Restoring IS the opt-in for automatic unlock: from here on launches unlock
 /// on their own (still deferred past the first frame).
-pub(crate) fn activate_restored(&mut self, window: &AppWindow, material: String, onboarding: bool) {
+pub(crate) fn activate_restored(&mut self, material: String, onboarding: bool) {
     let s = self;
     match s.activate(&material, false) {
         Ok(()) => {
@@ -89,12 +89,12 @@ pub(crate) fn activate_restored(&mut self, window: &AppWindow, material: String,
                 }
             }
             println!("cb: unlock ok auto-unlock=1");
-            s.update_home(window);
-            s.update_notebook_list(window);
+            s.update_home();
+            s.update_notebook_list();
             s.view.ui.status = "".into();
             s.view.ui.screen = Route::Notebooks;
-            s.refresh_async(window);
-            s.spending_refresh_async(window);
+            s.refresh_async();
+            s.spending_refresh_async();
         }
         Err(e) => {
             println!("cb: unlock activate-err={e}");
@@ -115,14 +115,14 @@ pub(crate) fn activate_restored(&mut self, window: &AppWindow, material: String,
 /// phrase: render the numbered grid, stash it as pending, default the iCloud
 /// backup, and open the write-it-down screen. Factored out when dice landed so
 /// the two paths can never drift on the iCloud default or the grid format.
-pub(crate) fn stage_new_mnemonic(&mut self, w: &AppWindow, phrase: String) {
+pub(crate) fn stage_new_mnemonic(&mut self, phrase: String) {
     let s = self;
     if crate::screens::backup_words::test_hooks_show_words() {
         // TEST ONLY (env-gated): lets the UI e2e complete the backup quiz.
         // Never set outside automation.
         println!("cb-test: words={phrase}");
     }
-    set_backup_words(w, &mut s.view, &phrase);
+    set_backup_words(&mut s.view, &phrase);
     s.pending_mnemonic = Some(phrase);
     // New key on an online device → default the iCloud backup ON when iCloud
     // is available (the user can still turn it off).
@@ -148,7 +148,7 @@ pub(crate) fn ensure_first_onboarded_notebook(&mut self) {
 }
 
 impl State {
-pub(crate) fn on_door_import(&mut self, _w: &AppWindow) {
+pub(crate) fn on_door_import(&mut self) {
         println!("cb: door=import");
         self.view.import_key.import_feedback = "".into();
         // Default the iCloud backup ON for the imported key when iCloud is
@@ -160,7 +160,7 @@ pub(crate) fn on_door_import(&mut self, _w: &AppWindow) {
         self.view.ui.screen = Route::ImportKey;
     }
 
-pub(crate) fn on_door_create(&mut self, _w: &AppWindow, words: i32) {
+pub(crate) fn on_door_create(&mut self, words: i32) {
         println!("cb: door=create words={words}");
         self.new_word_count = words as usize;
         self.dice_rolls = Zeroizing::new(String::new());

@@ -462,7 +462,7 @@ pub(crate) fn stored_record_expected_change(&self, ref_id: &str, is_note: bool) 
 /// itself (the paranoid byte-truth rule); `ctx` only supplies lookups. On a
 /// decode error, sets `status` and does NOT navigate — the caller stays
 /// wherever it was (compose/sign/etc).
-pub(crate) fn show_confirm(&mut self, _w: &AppWindow, pending: PendingBroadcast, ctx: app_core::confirm::ConfirmCtx) {
+pub(crate) fn show_confirm(&mut self, pending: PendingBroadcast, ctx: app_core::confirm::ConfirmCtx) {
     let st = self;
     let sum = match app_core::confirm::summarize_signed_tx(&pending.raw_hex, &ctx) {
         Ok(s) => s,
@@ -514,7 +514,7 @@ pub(crate) fn show_confirm(&mut self, _w: &AppWindow, pending: PendingBroadcast,
 /// to the universal confirm screen. Stage B
 /// (`on_confirm_broadcast`/`PendingPayload::Rebroadcast`) is the
 /// pre-existing broadcast thread-spawn, moved verbatim.
-pub(crate) fn enter_rebroadcast_confirm(&mut self, w: &AppWindow, ref_id: String, is_note: bool, raw_hex: String) {
+pub(crate) fn enter_rebroadcast_confirm(&mut self, ref_id: String, is_note: bool, raw_hex: String) {
     let st = self;
     let net = st.network;
     let (txid, vsize) = decode_txid_vsize(&raw_hex).unwrap_or_default();
@@ -542,7 +542,7 @@ pub(crate) fn enter_rebroadcast_confirm(&mut self, w: &AppWindow, ref_id: String
         return_screen: Screen::Activity, // overwritten by show_confirm
         payload: PendingPayload::Rebroadcast { ref_id },
     };
-    st.show_confirm(w, pending, ctx);
+    st.show_confirm(pending, ctx);
 }
 
 /// Validate + summarize a signed PSBT into the confirmation screen.
@@ -552,7 +552,7 @@ pub(crate) fn enter_rebroadcast_confirm(&mut self, w: &AppWindow, ref_id: String
 /// `built_psbt`/`watch_note`/`watch_spend` are left exactly as before: they
 /// already carry everything `on_psbt_broadcast`'s stage-B needs, untouched
 /// by the confirm screen's navigation.
-pub(crate) fn set_confirm_from_psbt(&mut self, w: &AppWindow, psbt: bitcoin::Psbt) {
+pub(crate) fn set_confirm_from_psbt(&mut self, psbt: bitcoin::Psbt) {
     let st = self;
     let Some(built) = st.built_psbt.as_ref() else {
         st.view.ui.status = "build a transaction first".into();
@@ -682,12 +682,12 @@ pub(crate) fn set_confirm_from_psbt(&mut self, w: &AppWindow, psbt: bitcoin::Psb
         return_screen: Screen::ImportSignedPsbt, // overwritten by show_confirm
         payload: PendingPayload::Psbt,
     };
-    st.show_confirm(w, pending, confirm_ctx);
+    st.show_confirm(pending, confirm_ctx);
 }
 }
 
 impl State {
-pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
+pub(crate) fn on_confirm_broadcast(&mut self) {
         if self.wallet_tx_busy {
             return;
         }
@@ -704,7 +704,7 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
                 // `drop(s); w.global::<Ui>().invoke_psbt_broadcast();` —
                 // sequential method calls on the same `&mut self` need no
                 // drop; that dance was only ever for the shared RefCell.
-                self.on_psbt_broadcast(w);
+                self.on_psbt_broadcast();
             }
             PendingPayload::Compose { composed, text, private, change_to, created_at, to } => {
                 let Some(base) = self.base_url() else {
@@ -754,16 +754,16 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
                 let pq_flags = composed.pq_flags;
                 let raw = pending.raw_hex.clone();
                 let creds = self.core_rpc_creds_for(&base, net);
-                let weak = w.as_weak();
+                let weak = self.poster.clone();
                 std::thread::spawn(move || {
                     let _net_guard = NetOpGuard::new(weak.clone());
                     let result = open_client(&base, net, creds)
                         .map_err(|e| e.to_string())
                         .and_then(|client| client.broadcast(&raw).map_err(|e| format!("{e}")));
                     let r = NotebookComposeResult { note_id, fee, vsize, to, private, pq_flags, result };
-                    post(&weak, move |w, st| {
-                        st.clear_compose_busy(w);
-                        st.apply_notebook_compose_result(w, r);
+                    post(&weak, move |st| {
+                        st.clear_compose_busy();
+                        st.apply_notebook_compose_result(r);
                     });
                 });
             }
@@ -792,7 +792,7 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
                 let txid = pending.txid.clone();
                 let vsize = pending.vsize;
                 let creds = self.core_rpc_creds_for(&base, net);
-                let weak = w.as_weak();
+                let weak = self.poster.clone();
                 std::thread::spawn(move || {
                     let _net_guard = NetOpGuard::new(weak.clone());
                     let result = open_client(&base, net, creds)
@@ -815,9 +815,9 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
                         source,
                         result,
                     };
-                    post(&weak, move |w, st| {
-                        st.clear_compose_busy(w);
-                        st.apply_spending_compose_result(w, r);
+                    post(&weak, move |st| {
+                        st.clear_compose_busy();
+                        st.apply_spending_compose_result(r);
                     });
                 });
             }
@@ -850,7 +850,7 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
                 let txid = pending.txid.clone();
                 let vsize = pending.vsize;
                 let creds = self.core_rpc_creds_for(&base, net);
-                let weak = w.as_weak();
+                let weak = self.poster.clone();
                 std::thread::spawn(move || {
                     let _net_guard = NetOpGuard::new(weak.clone());
                     let result = open_client(&base, net, creds)
@@ -877,9 +877,9 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
                         spending_source,
                         result,
                     };
-                    post(&weak, move |w, st| {
-                        st.clear_compose_busy(w);
-                        st.apply_mixed_compose_result(w, r);
+                    post(&weak, move |st| {
+                        st.clear_compose_busy();
+                        st.apply_mixed_compose_result(r);
                     });
                 });
             }
@@ -904,16 +904,16 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
                 self.view.confirm.wallet_tx_busy = true;
                 let raw = pending.raw_hex.clone();
                 let creds = self.core_rpc_creds_for(&base, net);
-                let weak = w.as_weak();
+                let weak = self.poster.clone();
                 std::thread::spawn(move || {
                     let _net_guard = NetOpGuard::new(weak.clone());
                     let result = open_client(&base, net, creds)
                         .map_err(|e| e.to_string())
                         .and_then(|client| client.broadcast(&raw).map_err(|e| format!("{e}")));
                     let r = SweepBroadcastResult { snap, result };
-                    post(&weak, move |w, st| {
-                        st.clear_wallet_tx_busy(w);
-                        st.apply_sweep_broadcast_result(w, r);
+                    post(&weak, move |st| {
+                        st.clear_wallet_tx_busy();
+                        st.apply_sweep_broadcast_result(r);
                     });
                 });
             }
@@ -929,16 +929,16 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
                 self.view.confirm.wallet_tx_busy = true;
                 let raw = pending.raw_hex.clone();
                 let creds = self.core_rpc_creds_for(&base, net);
-                let weak = w.as_weak();
+                let weak = self.poster.clone();
                 std::thread::spawn(move || {
                     let _net_guard = NetOpGuard::new(weak.clone());
                     let result = open_client(&base, net, creds)
                         .map_err(|e| e.to_string())
                         .and_then(|client| client.broadcast(&raw).map_err(|e| format!("{e}")));
                     let r = ConsolidateBroadcastResult { snap, result };
-                    post(&weak, move |w, st| {
-                        st.clear_wallet_tx_busy(w);
-                        st.apply_consolidate_broadcast_result(w, r);
+                    post(&weak, move |st| {
+                        st.clear_wallet_tx_busy();
+                        st.apply_consolidate_broadcast_result(r);
                     });
                 });
             }
@@ -954,16 +954,16 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
                 self.view.confirm.wallet_tx_busy = true;
                 let raw = pending.raw_hex.clone();
                 let creds = self.core_rpc_creds_for(&base, net);
-                let weak = w.as_weak();
+                let weak = self.poster.clone();
                 std::thread::spawn(move || {
                     let _net_guard = NetOpGuard::new(weak.clone());
                     let result = open_client(&base, net, creds)
                         .map_err(|e| e.to_string())
                         .and_then(|client| client.broadcast(&raw).map_err(|e| format!("{e}")));
                     let r = WConsolBroadcastResult { snap, result };
-                    post(&weak, move |w, st| {
-                        st.clear_wallet_tx_busy(w);
-                        st.apply_wconsol_broadcast_result(w, r);
+                    post(&weak, move |st| {
+                        st.clear_wallet_tx_busy();
+                        st.apply_wconsol_broadcast_result(r);
                     });
                 });
             }
@@ -979,16 +979,16 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
                 self.view.confirm.wallet_tx_busy = true;
                 let raw = pending.raw_hex.clone();
                 let creds = self.core_rpc_creds_for(&base, net);
-                let weak = w.as_weak();
+                let weak = self.poster.clone();
                 std::thread::spawn(move || {
                     let _net_guard = NetOpGuard::new(weak.clone());
                     let result = open_client(&base, net, creds)
                         .map_err(|e| e.to_string())
                         .and_then(|client| client.broadcast(&raw).map_err(|e| format!("{e}")));
                     let r = SpendingConsolidateResult { snap, result };
-                    post(&weak, move |w, st| {
-                        st.clear_wallet_tx_busy(w);
-                        st.apply_spending_consolidate_result(w, r);
+                    post(&weak, move |st| {
+                        st.clear_wallet_tx_busy();
+                        st.apply_spending_consolidate_result(r);
                     });
                 });
             }
@@ -1030,18 +1030,18 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
                 self.pending_broadcast = None;
                 self.view.ui.screen = shell_sync::route_from_screen(pending.return_screen);
                 self.act_pending_ref = Some(renamed_note_id.clone().unwrap_or_else(|| ref_id.clone()));
-                self.update_activity(w);
+                self.update_activity();
                 let raw = pending.raw_hex.clone();
                 let txid = pending.txid.clone();
                 let creds = self.core_rpc_creds_for(&base, net);
-                let weak = w.as_weak();
+                let weak = self.poster.clone();
                 std::thread::spawn(move || {
                     let _net_guard = NetOpGuard::new(weak.clone());
                     let result = open_client(&base, net, creds)
                         .map_err(|e| e.to_string())
                         .and_then(|client| client.broadcast(&raw).map_err(|e| format!("{e}")));
                     let r = ActBumpResult { ref_id, txid, fee, new_rate, result };
-                    post(&weak, move |w, st| st.apply_act_bump_result(w, r));
+                    post(&weak, move |st| st.apply_act_bump_result(r));
                 });
             }
             PendingPayload::Rebroadcast { ref_id } => {
@@ -1053,17 +1053,17 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
                 self.pending_broadcast = None;
                 self.view.ui.screen = shell_sync::route_from_screen(pending.return_screen);
                 self.act_pending_ref = Some(ref_id.clone());
-                self.update_activity(w);
+                self.update_activity();
                 let raw = pending.raw_hex.clone();
                 let creds = self.core_rpc_creds_for(&base, net);
-                let weak = w.as_weak();
+                let weak = self.poster.clone();
                 std::thread::spawn(move || {
                     let _net_guard = NetOpGuard::new(weak.clone());
                     let result = open_client(&base, net, creds)
                         .map_err(|e| e.to_string())
                         .and_then(|client| client.broadcast(&raw).map_err(|e| format!("{e}")));
                     let r = ActRetryResult { ref_id, result };
-                    post(&weak, move |w, st| st.apply_act_retry_result(w, r));
+                    post(&weak, move |st| st.apply_act_retry_result(r));
                 });
             }
         }

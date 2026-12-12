@@ -63,7 +63,7 @@ fn picker_multi_select_appends_second_recipient_as_a_chip() {
     // pick_contact_core since picking_extra is false.
     app.global::<Ui>().set_pick_mode("compose".into());
     st.sync_in(&app);
-    st.on_pick_contact(&app, r1.clone().into());
+    st.on_pick_contact(r1.clone().into());
     st.sync_out(&app);
     assert_eq!(st.to_address.as_deref(), Some(r1.as_str()), "primary recipient picked");
     assert!(st.to_addresses_extra.is_empty(), "no chips yet");
@@ -73,7 +73,7 @@ fn picker_multi_select_appends_second_recipient_as_a_chip() {
     // "+ Add recipient" -> reopens the picker in its add-only sub-mode: the
     // add-mode/pick-mode transition the leg's header calls out.
     st.sync_in(&app);
-    st.on_add_recipient_open(&app);
+    st.on_add_recipient_open();
     st.sync_out(&app);
     assert!(st.picking_extra, "add-recipient-open must enter add-mode");
     assert!(app.global::<Ui>().get_picking_extra(), "the shell's picking-extra must mirror State (drives the picker's \"Add recipient\" header + hides the Self card)");
@@ -84,7 +84,7 @@ fn picker_multi_select_appends_second_recipient_as_a_chip() {
     // add_recipient_chip (NOT pick_contact_core — which would REPLACE the
     // primary instead of appending).
     st.sync_in(&app);
-    st.on_pick_contact(&app, r2.clone().into());
+    st.on_pick_contact(r2.clone().into());
     st.sync_out(&app);
     assert_eq!(st.to_address.as_deref(), Some(r1.as_str()), "the primary recipient must be untouched by the second pick");
     assert_eq!(st.to_addresses_extra, vec![r2.clone()], "the second pick must append as an extra chip, not replace");

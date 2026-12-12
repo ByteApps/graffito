@@ -16,7 +16,7 @@ impl State {
 /// — the only place a freshly-authenticated secret is held; dropping it
 /// zeroizes via `Zeroizing`). Values otherwise live only in these props, so
 /// clearing them is the wipe.
-pub(crate) fn clear_reveal(&mut self, _w: &AppWindow) {
+pub(crate) fn clear_reveal(&mut self) {
     let s = self;
     s.view.public_keys.reveal_public_rows = Vec::new();
     s.view.ui.reveal_public_hint = "".into();
@@ -75,10 +75,10 @@ pub(crate) fn private_nb_rows(&self) -> Vec<graffito_shell::NbPickRow> {
 }
 
 impl State {
-pub(crate) fn on_private_select(&mut self, w: &AppWindow, fmt: SharedString) {
+pub(crate) fn on_private_select(&mut self, fmt: String) {
         let fmt = fmt.as_str();
         if fmt == "hex" || fmt == "wif" {
-            let Some(v) = self.derive_leaf_value(w, fmt) else { return };
+            let Some(v) = self.derive_leaf_value(fmt) else { return };
             self.view.private_keys.reveal_show_seedqr = false;
             self.view.private_keys.reveal_private_qr = qr::secret_qr_matrix(&v);
             self.view.private_keys.reveal_private_value = v.into();
@@ -125,19 +125,19 @@ pub(crate) fn on_private_select(&mut self, w: &AppWindow, fmt: SharedString) {
         println!("cb: private-select fmt={fmt}");
     }
 
-pub(crate) fn on_private_pick_notebook(&mut self, w: &AppWindow, index: i32) {
+pub(crate) fn on_private_pick_notebook(&mut self, index: i32) {
         self.view.private_keys.reveal_nb_index = index;
         println!("cb: private-pick-notebook index={index}");
         let fmt = self.view.ui.reveal_private_format.to_string();
         if fmt != "hex" && fmt != "wif" {
             return;
         }
-        let Some(v) = self.derive_leaf_value(w, &fmt) else { return };
+        let Some(v) = self.derive_leaf_value(&fmt) else { return };
         self.view.private_keys.reveal_private_qr = qr::secret_qr_matrix(&v);
         self.view.private_keys.reveal_private_value = v.into();
     }
 
-pub(crate) fn on_copy_secret(&mut self, _w: &AppWindow, value: SharedString) {
+pub(crate) fn on_copy_secret(&mut self, value: String) {
         let ok = platform::set_clipboard_secret(value.as_str());
         println!("cb: copy-secret len={}", value.len());
         show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });
