@@ -105,7 +105,13 @@ pub(crate) fn on_import_file(&mut self, w: &AppWindow) {
                 Ok(text) => {
                     println!("cb: import-file len={}", text.trim().len());
                     self.view.import_key.import_text = text.trim().into();
-                    w.global::<ImportKey>().invoke_import_changed(text.trim().into());
+                    // Deferred like the paste path: `import-changed` is
+                    // itself a State-borrowing handler, so invoking it from
+                    // inside this one would re-borrow State and panic.
+                    let text: String = text.trim().into();
+                    let _ = w.as_weak().upgrade_in_event_loop(move |w| {
+                        w.global::<ImportKey>().invoke_import_changed(text.into());
+                    });
                 }
                 Err(e) => {
                     self.view.import_key.import_feedback_ok = false;

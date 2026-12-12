@@ -4,8 +4,9 @@
 //! An empty matrix (`width == 0`) means "no image".
 //!
 //! [`SecretQrMatrix`] is the same thing for QR codes of secret material
-//! (private-key QR, SeedQR, ML-KEM private key): zeroized on drop, and
-//! `Debug` prints only the size.
+//! (private-key QR, SeedQR, ML-KEM private key): its own copy of the modules
+//! is zeroized on drop, and `Debug` prints only the size. Copies made by the
+//! encoder or by a front end's image are outside its reach.
 
 use zeroize::Zeroize;
 
@@ -81,10 +82,18 @@ impl SecretQrMatrix {
     }
 }
 
-/// Like [`qr_matrix`], for secret data.
+/// Like [`qr_matrix`], for secret data. The intermediate colour buffer is
+/// wiped here; the `qrcode` encoder's own internal buffers cannot be reached
+/// and are freed unwiped, as is any pixel copy a front end makes.
 pub fn secret_qr_matrix(data: &str) -> SecretQrMatrix {
-    let m = qr_matrix(data);
-    SecretQrMatrix(m)
+    let Ok(code) = qrcode::QrCode::new(data.as_bytes()) else {
+        return SecretQrMatrix::default();
+    };
+    let width = code.width() as u32;
+    let mut colors: Vec<bool> = code.to_colors().into_iter().map(|c| c == qrcode::Color::Dark).collect();
+    let m = SecretQrMatrix(QrMatrix::new(width, colors.clone()));
+    colors.zeroize();
+    m
 }
 
 impl Drop for SecretQrMatrix {
