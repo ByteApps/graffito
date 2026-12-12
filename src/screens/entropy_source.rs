@@ -15,13 +15,13 @@ pub(crate) fn on_pick_entropy_source(&mut self, w: &AppWindow, kind: SharedStrin
                 // no warning and no undo. A fresh sequence starts at
                 // `door_create` (a genuinely new seed) or via "Start over",
                 // which now confirms.
-                w.global::<BackupWords>().set_seed_from_dice(true);
+                self.view.backup_words.seed_from_dice = true;
                 self.update_dice_ui(w);
                 self.view.ui.screen = Route::Dice;
             }
             _ => match generate_mnemonic(words) {
                 Ok(m) => {
-                    w.global::<BackupWords>().set_seed_from_dice(false);
+                    self.view.backup_words.seed_from_dice = false;
                     self.stage_new_mnemonic(w, m.to_string());
                 }
                 Err(e) => self.view.ui.status = format!("{e}").into(),

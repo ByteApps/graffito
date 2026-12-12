@@ -18,7 +18,7 @@ pub use items::*;
 pub use route::{NavStack, Route};
 pub use qr::{qr_matrix, secret_qr_matrix, QrMatrix, SecretQrMatrix};
 pub use secret::{Secret, SecretList};
-pub use view::{InfoView, ModalsView, TermsView, UiView, Views, IMAGE_PROPS_NOT_IN_VIEW};
+pub use view::*;
 
 #[cfg(test)]
 mod tests {

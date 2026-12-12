@@ -6,13 +6,13 @@ use crate::*;
 impl State {
 /// The sweep screen's fee rate: tier pill (economy/hour/fastest) or the
 /// custom sat/vB field — the compose mapping, mirrored.
-pub(crate) fn resolve_sweep_rate(&self, w: &AppWindow) -> f64 {
+pub(crate) fn resolve_sweep_rate(&self, _w: &AppWindow) -> f64 {
     let st = self;
     let f = st.fees.clone().unwrap_or_default();
-    match w.global::<Sweep>().get_sweep_tier() {
+    match st.view.sweep.sweep_tier {
         0 => f.economy.max(1.0),
         2 => f.fastest.max(1.0),
-        3 => w.global::<Sweep>().get_sweep_rate_text().trim().parse().unwrap_or(0.0),
+        3 => st.view.sweep.sweep_rate_text.trim().parse().unwrap_or(0.0),
         _ => f.hour.max(1.0),
     }
 }
@@ -63,9 +63,9 @@ pub(crate) fn update_sweep_screen(&mut self, w: &AppWindow) {
     let total = nb_total + sp_total;
     let n = spendable.len();
     let sp_n = spending_rows.len();
-    let mut rows: Vec<SpendCoin> = spendable
+    let mut rows: Vec<graffito_shell::SpendCoin> = spendable
         .iter()
-        .map(|u| SpendCoin {
+        .map(|u| graffito_shell::SpendCoin {
             outpoint: format!("{}:{}", u.txid, u.vout).into(),
             value: u.value.to_string().into(),
             confirmed: u.height.is_some(),
@@ -75,7 +75,7 @@ pub(crate) fn update_sweep_screen(&mut self, w: &AppWindow) {
             tag: "".into(),
         })
         .collect();
-    rows.extend(spending_rows.iter().map(|c| SpendCoin {
+    rows.extend(spending_rows.iter().map(|c| graffito_shell::SpendCoin {
         outpoint: format!("{}:{}", c.txid, c.vout).into(),
         value: c.value.to_string().into(),
         confirmed: c.confirmed,
@@ -85,10 +85,9 @@ pub(crate) fn update_sweep_screen(&mut self, w: &AppWindow) {
         tag: "".into(),
     }));
     rows.sort_by_key(|r| r.value.parse::<u64>().unwrap_or(0));
-    w.global::<Sweep>().set_sweep_coins(VecModel::from_slice(&rows));
+    st.view.sweep.sweep_coins = rows;
     let plural = if n == 1 { "" } else { "s" };
-    w.global::<Sweep>().set_sweep_inputs_title(
-        if sp_n > 0 {
+    st.view.sweep.sweep_inputs_title = if sp_n > 0 {
             format!(
                 "Inputs · {n} notebook coin{plural} + {sp_n} spending coin{} · {total} sats (all)",
                 if sp_n == 1 { "" } else { "s" }
@@ -96,16 +95,15 @@ pub(crate) fn update_sweep_screen(&mut self, w: &AppWindow) {
         } else {
             format!("Inputs · {n} coin{plural} · {total} sats (all)")
         }
-        .into(),
-    );
+        .into();
 
     if n == 0 && sp_n == 0 {
-        w.global::<Sweep>().set_sweep_cost_line("nothing to sweep — no spendable coins".into());
+        st.view.sweep.sweep_cost_line = "nothing to sweep — no spendable coins".into();
         return;
     }
     let rate = st.resolve_sweep_rate(w);
     if rate <= 0.0 {
-        w.global::<Sweep>().set_sweep_cost_line("enter a fee rate".into());
+        st.view.sweep.sweep_cost_line = "enter a fee rate".into();
         return;
     }
     let dest_spk_len = st
@@ -115,9 +113,9 @@ pub(crate) fn update_sweep_screen(&mut self, w: &AppWindow) {
         .clone()
         .parse_dest_len(net)
         .unwrap_or(34);
-    if w.global::<Sweep>().get_sweep_fund_external() {
+    if st.view.sweep.sweep_fund_external {
         if st.funding.is_none() || st.funding_coins.is_empty() {
-            w.global::<Sweep>().set_sweep_cost_line(format!("sweeps {total} sats in full — pick a funding wallet for the fee").into());
+            st.view.sweep.sweep_cost_line = format!("sweeps {total} sats in full — pick a funding wallet for the fee").into();
             return;
         }
         // notes inputs (taproot) + funding inputs + dest + funding change.
@@ -133,18 +131,14 @@ pub(crate) fn update_sweep_screen(&mut self, w: &AppWindow) {
         let fee = (vsize as f64 * rate).ceil() as u64;
         let funding_total: u64 = st.funding_coins.iter().map(|c| c.value).sum();
         if funding_total < fee {
-            w.global::<Sweep>().set_sweep_cost_line(
-                format!("funding wallet holds {funding_total} sats — fee needs ~{fee}").into(),
-            );
+            st.view.sweep.sweep_cost_line = format!("funding wallet holds {funding_total} sats — fee needs ~{fee}").into();
             return;
         }
-        w.global::<Sweep>().set_sweep_cost_line(
-            format!(
+        st.view.sweep.sweep_cost_line = format!(
                 "destination receives {total} sats in full · fee ~{fee} sats from the funding wallet ({} sats change back)",
                 funding_total.saturating_sub(fee)
             )
-            .into(),
-        );
+            .into();
     } else {
         // CHANGE 2: with spending coins riding along, size via
         // notes-core's mixed estimator (byte-exact — the same function
@@ -161,7 +155,7 @@ pub(crate) fn update_sweep_screen(&mut self, w: &AppWindow) {
         };
         let fee = (vsize as f64 * rate).ceil() as u64;
         if total <= fee {
-            w.global::<Sweep>().set_sweep_cost_line(format!("balance {total} sats can't cover the ~{fee} sat fee").into());
+            st.view.sweep.sweep_cost_line = format!("balance {total} sats can't cover the ~{fee} sat fee").into();
             return;
         }
         let line = if st.view.ui.sweep_kind.as_str() == "consolidate" {
@@ -169,7 +163,7 @@ pub(crate) fn update_sweep_screen(&mut self, w: &AppWindow) {
         } else {
             format!("sweeps {total} sats · fee ~{fee} sats · destination receives {}", total - fee)
         };
-        w.global::<Sweep>().set_sweep_cost_line(line.into());
+        st.view.sweep.sweep_cost_line = line.into();
     }
 }
 
@@ -187,17 +181,13 @@ pub(crate) fn set_sweep_dest(&mut self, w: &AppWindow, a: String) {
     match own_index {
         Some(acct) => {
             println!("cb: sweep-pick to={a} (notebook {acct})");
-            w.global::<Sweep>().set_sweep_to_label(
-                format!(
+            st.view.sweep.sweep_to_label = format!(
                     "Everything to: {} · {}",
                     st.notebook_display_name(acct),
                     addr_short(&a)
                 )
-                .into(),
-            );
-            w.global::<Sweep>().set_sweep_dest_note(
-                "Heads up: sweeping between your own notebooks publicly links their addresses on-chain.".into(),
-            );
+                .into();
+            st.view.sweep.sweep_dest_note = "Heads up: sweeping between your own notebooks publicly links their addresses on-chain.".into();
         }
         None => {
             println!("cb: sweep-pick to={a}");
@@ -210,27 +200,25 @@ pub(crate) fn set_sweep_dest(&mut self, w: &AppWindow, a: String) {
                 .find(|c| c.address == a)
                 .map(|c| c.name.clone())
                 .filter(|n| !n.is_empty());
-            w.global::<Sweep>().set_sweep_to_label(
-                match &name {
+            st.view.sweep.sweep_to_label = match &name {
                     Some(n) => format!("Everything to: {n} · {a}"),
                     None => format!("Everything to: {a}"),
                 }
-                .into(),
-            );
-            w.global::<Sweep>().set_sweep_dest_note("".into());
+                .into();
+            st.view.sweep.sweep_dest_note = "".into();
         }
     }
     st.view.ui.sweep_dest = a.into();
-    w.global::<Sweep>().set_sweep_tier(1);
+    st.view.sweep.sweep_tier = 1;
     let rate = st.fees.as_ref().map(|f| f.hour).unwrap_or(1.0).max(1.0);
-    w.global::<Sweep>().set_sweep_rate_text(format!("{rate}").into());
-    w.global::<Sweep>().set_sweep_fund_external(false);
-    w.global::<Sweep>().set_sweep_inputs_expanded(false);
+    st.view.sweep.sweep_rate_text = format!("{rate}").into();
+    st.view.sweep.sweep_fund_external = false;
+    st.view.sweep.sweep_inputs_expanded = false;
     // A fresh sweep session — the locktime override never survives past
     // the screen it was set on (see `reset_tx_lock_time_override`'s doc
     // comment).
     st.reset_tx_lock_time_override();
-    w.global::<Sweep>().set_sweep_locktime_expanded(false);
+    st.view.sweep.sweep_locktime_expanded = false;
     st.refresh_sweep_locktime_panel(w);
     st.view.ui.status = "".into();
     st.update_sweep_screen(w);
@@ -239,15 +227,15 @@ pub(crate) fn set_sweep_dest(&mut self, w: &AppWindow, a: String) {
 
 /// Same as [`refresh_compose_locktime_panel`], for the sweep/consolidate
 /// (screen 16) panel.
-pub(crate) fn refresh_sweep_locktime_panel(&self, w: &AppWindow) {
+pub(crate) fn refresh_sweep_locktime_panel(&mut self, _w: &AppWindow) {
     let st = self;
     let policy = st.tx_lock_time_override.unwrap_or(st.lock_time_policy);
     let tip = st.store.as_ref().map(|s| s.tip_height);
     let (mode, height, effective, warn) = locktime_panel_values(policy, tip);
-    w.global::<Sweep>().set_sweep_locktime_mode(mode.into());
-    w.global::<Sweep>().set_sweep_locktime_height(height.into());
-    w.global::<Sweep>().set_sweep_locktime_effective(effective.into());
-    w.global::<Sweep>().set_sweep_locktime_warn(warn.into());
+    st.view.sweep.sweep_locktime_mode = mode.into();
+    st.view.sweep.sweep_locktime_height = height.into();
+    st.view.sweep.sweep_locktime_effective = effective.into();
+    st.view.sweep.sweep_locktime_warn = warn.into();
 }
 
 /// Stage A for a wallet-level sweep (screen 16, `sweep-kind == "sweep"`,
@@ -549,7 +537,7 @@ pub(crate) fn build_sweep_confirm(&mut self, w: &AppWindow, dest: String, rate: 
 
 impl State {
 pub(crate) fn on_set_sweep_tier(&mut self, w: &AppWindow, tier: i32) {
-        w.global::<Sweep>().set_sweep_tier(tier);
+        self.view.sweep.sweep_tier = tier;
         let f = self.fees.clone().unwrap_or_default();
         let rate = match tier {
             0 => f.economy,
@@ -558,7 +546,7 @@ pub(crate) fn on_set_sweep_tier(&mut self, w: &AppWindow, tier: i32) {
         }
         .max(1.0);
         if tier != 3 {
-            w.global::<Sweep>().set_sweep_rate_text(format!("{rate}").into());
+            self.view.sweep.sweep_rate_text = format!("{rate}").into();
         }
         println!("cb: sweep-tier {tier} rate={rate}");
         self.update_sweep_screen(w);
@@ -601,7 +589,7 @@ pub(crate) fn on_sweep_send(&mut self, w: &AppWindow) {
             self.view.ui.status = "enter a fee rate".into();
             return;
         }
-        if w.global::<Sweep>().get_sweep_fund_external() {
+        if self.view.sweep.sweep_fund_external {
             // Fee from the funding wallet: the FULL balance rides to the
             // destination, funding change returns to the funding wallet.
             let Some(fund_src) = self.funding.clone() else {

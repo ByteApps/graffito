@@ -29,9 +29,9 @@ pub(crate) fn show_notebook_picker(&mut self, w: &AppWindow, page: u32, mode: &s
             to_probe.push((index, row.address.to_string()));
         }
     }
-    w.global::<AccountPicker>().set_account_page(page as i32);
-    w.global::<AccountPicker>().set_accounts(VecModel::from_slice(&rows));
-    w.global::<AccountPicker>().set_account_pick_mode(mode.into());
+    st.view.account_picker.account_page = page as i32;
+    st.view.account_picker.accounts = rows;
+    st.view.account_picker.account_pick_mode = mode.into();
     st.view.ui.screen = Route::AccountPicker;
 
     // Probe used/new on a worker thread; results fill the pills in via the
@@ -95,15 +95,13 @@ pub(crate) fn ensure_notebook(&mut self, index: u32) {
 /// Build the notebook-list rows (screen 17) from the index plus each
 /// notebook's store on disk. Snippet and unread respect that notebook's
 /// sender filter, so the row preview matches what opening it reveals.
-pub(crate) fn update_notebook_list(&mut self, w: &AppWindow) {
+pub(crate) fn update_notebook_list(&mut self, _w: &AppWindow) {
     let st = self;
     let Some(ix) = &st.notebooks else { return };
-    w.global::<Notebooks>().set_can_create_notebook(
-        st.material
+    st.view.notebooks.can_create_notebook = st.material
             .as_deref()
             .map(|m| is_multi_notebook(m, st.network))
-            .unwrap_or(false),
-    );
+            .unwrap_or(false);
     let mut active_rows: Vec<graffito_shell::NotebookItem> = Vec::new();
     let mut archived_rows: Vec<graffito_shell::NotebookItem> = Vec::new();
     for meta in ix.books(st.account) {
@@ -158,9 +156,9 @@ pub(crate) fn update_notebook_list(&mut self, w: &AppWindow) {
     st.view.ui.notebooks = active_rows;
     // `Notebooks.archived-notebooks` is not part of the shell views: build the
     // Slint rows for it from the shell rows.
-    let archived_slint: Vec<NotebookItem> = archived_rows
+    let archived_slint: Vec<graffito_shell::NotebookItem> = archived_rows
         .iter()
-        .map(|r| NotebookItem {
+        .map(|r| graffito_shell::NotebookItem {
             index: r.index,
             name: r.name.as_str().into(),
             snippet: r.snippet.as_str().into(),
@@ -169,15 +167,13 @@ pub(crate) fn update_notebook_list(&mut self, w: &AppWindow) {
             active: r.active,
         })
         .collect();
-    w.global::<Notebooks>().set_archived_notebooks(VecModel::from_slice(&archived_slint));
-    w.global::<Notebooks>().set_archived_toggle_label(
-        if archived_rows.is_empty() {
+    st.view.notebooks.archived_notebooks = archived_slint;
+    st.view.notebooks.archived_toggle_label = if archived_rows.is_empty() {
             String::new()
         } else {
             format!("Archived ({})", archived_rows.len())
         }
-        .into(),
-    );
+        .into();
 }
 }
 
@@ -200,7 +196,7 @@ pub(crate) fn on_settings_open(&mut self, w: &AppWindow) {
 /// Notebooks/Home for the normal one, exactly as before.
 pub(crate) fn open_settings_screen(&mut self, w: &AppWindow, subset_compose: bool) {
         self.view.ui.return_screen = shell_sync::route_from_screen(if self.view.ui.screen == Route::Notebooks { Screen::Notebooks } else { Screen::Home });
-        w.global::<Settings>().set_settings_compose_only(subset_compose);
+        self.view.settings.settings_compose_only = subset_compose;
         if subset_compose {
             println!("cb: settings-open subset=compose");
         } else {
@@ -208,7 +204,7 @@ pub(crate) fn open_settings_screen(&mut self, w: &AppWindow, subset_compose: boo
         }
         self.clear_reveal(w);
         self.view.ui.status = "".into();
-        w.global::<Settings>().set_chunk_custom(false);
+        self.view.settings.chunk_custom = false;
         self.load_backend_settings(w);
         self.refresh_node_health(w);
         // Settings shows identity/network/note-size fields that used to be set
@@ -225,7 +221,7 @@ pub(crate) fn open_settings_screen(&mut self, w: &AppWindow, subset_compose: boo
         }
         // Fresh entry from the list starts at the top; returning from a Settings
         // sub-screen (via nav-back, which doesn't call this) keeps its position.
-        w.global::<Settings>().set_settings_scroll_y(0.0);
+        self.view.settings.settings_scroll_y = 0.0;
         self.view.ui.screen = Route::Settings;
     }
 
@@ -258,7 +254,7 @@ pub(crate) fn on_create_notebook(&mut self, w: &AppWindow) {
             return; // button is hidden; a stray call must not add phantom rows
         }
         println!("cb: create-notebook picker open");
-        w.global::<AccountPicker>().set_nb_create_name("".into());
+        self.view.account_picker.nb_create_name = "".into();
         self.show_notebook_picker(w, 0, "notebook");
     }
 

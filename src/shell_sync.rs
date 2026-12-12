@@ -23,8 +23,8 @@
 use crate::qr::matrix_to_image;
 use crate::{
     AccountItem, AccountPicker, Activity, ActivityItem, AppWindow, BackupWords, Change, CoinItem,
-    Coins, Compose, Confirm, Contacts, ContactItem, Dice, EntropySource, ExportPsbt,
-    FundingWalletRow, FundingWalletScreen, FundingWallets, Home, ImportKey, ImportSignedPsbt, Info,
+    Coins, Compose, Confirm, ContactItem, Dice, ExportPsbt,
+    FundingWalletRow, FundingWalletScreen, Home, ImportKey, Info,
     Modals, NbPickRow, Note, NoteItem, NotebookItem, Notebooks, Onboarding, PayFrom, PrivateKeys,
     PsbtRow, PublicKeys, QuantumKeys, Quiz, RevealRow, Screen, SenderItem, Settings, SpendCoin,
     SpendingCoinItem, Sweep, Terms, Ui,

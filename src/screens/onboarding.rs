@@ -11,7 +11,7 @@ use crate::*;
 /// read itself runs on a WORKER thread (see the door wiring in `run()`):
 /// it waits for a human at a biometric prompt, and on Android the native
 /// thread it would otherwise block is the one that drains touch input.
-pub(crate) fn apply_restore_result(window: &AppWindow, v: &mut graffito_shell::Views, r: Result<Option<String>, String>) -> Option<String> {
+pub(crate) fn apply_restore_result(_window: &AppWindow, v: &mut graffito_shell::Views, r: Result<Option<String>, String>) -> Option<String> {
     // The caller used `load_secret_gated`, NOT `load_secret_protected`: a
     // synced item has no ACL to prompt on, so the restore door read the seed
     // silently — most visibly on a fresh install, where tapping Restore on an
@@ -25,7 +25,7 @@ pub(crate) fn apply_restore_result(window: &AppWindow, v: &mut graffito_shell::V
             // Probed present but gone by the time we read it (deleted from
             // another device, or an iCloud item that vanished).
             println!("cb: unlock none");
-            window.global::<Onboarding>().set_saved_key_present(false);
+            v.onboarding.saved_key_present = false;
             None
         }
         Err(e) if e == "cancelled" => {
@@ -148,9 +148,9 @@ pub(crate) fn ensure_first_onboarded_notebook(&mut self) {
 }
 
 impl State {
-pub(crate) fn on_door_import(&mut self, w: &AppWindow) {
+pub(crate) fn on_door_import(&mut self, _w: &AppWindow) {
         println!("cb: door=import");
-        w.global::<ImportKey>().set_import_feedback("".into());
+        self.view.import_key.import_feedback = "".into();
         // Default the iCloud backup ON for the imported key when iCloud is
         // available (parity with create; the toggle stays user-overridable).
         let avail = keychain::icloud_available();
@@ -160,12 +160,12 @@ pub(crate) fn on_door_import(&mut self, w: &AppWindow) {
         self.view.ui.screen = Route::ImportKey;
     }
 
-pub(crate) fn on_door_create(&mut self, w: &AppWindow, words: i32) {
+pub(crate) fn on_door_create(&mut self, _w: &AppWindow, words: i32) {
         println!("cb: door=create words={words}");
         self.new_word_count = words as usize;
         self.dice_rolls = Zeroizing::new(String::new());
         self.view.ui.new_word_count = words;
-        w.global::<BackupWords>().set_seed_from_dice(false);
+        self.view.backup_words.seed_from_dice = false;
         self.view.ui.screen = Route::EntropySource;
     }
 }

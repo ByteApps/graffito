@@ -134,13 +134,13 @@ pub(crate) fn activate_funding_wallet(&mut self, w: &AppWindow, id: &str) {
                 st.view.ui.spend_from_wallet = false;
                 let label = st.funding_wallets[idx].label.clone();
                 st.view.ui.pay_from = format!("wallet:{id}").into();
-                w.global::<Compose>().set_pay_from_label(label.clone().into());
+                st.view.compose.pay_from_label = label.clone().into();
                 st.view.ui.pay_from_balance = format!("{} sats", commas(st.funding_wallets[idx].balance)).into();
                 println!("cb: pay-from wallet:{label}");
                 st.refresh_compose(w);
             } else if st.view.ui.funding_return == Route::Sweep {
                 // Came from the sweep screen — return there, funding armed.
-                w.global::<Sweep>().set_sweep_fund_external(true);
+                st.view.sweep.sweep_fund_external = true;
                 st.view.ui.screen = Route::Sweep;
                 st.update_sweep_screen(w);
             } else {
@@ -148,7 +148,7 @@ pub(crate) fn activate_funding_wallet(&mut self, w: &AppWindow, id: &str) {
                 st.view.ui.spend_from_wallet = false;
                 let label = st.funding_wallets[idx].label.clone();
                 st.view.ui.pay_from = format!("wallet:{id}").into();
-                w.global::<Compose>().set_pay_from_label(label.clone().into());
+                st.view.compose.pay_from_label = label.clone().into();
                 st.view.ui.pay_from_balance = format!("{} sats", commas(st.funding_wallets[idx].balance)).into();
                 println!("cb: pay-from wallet:{label}");
                 st.view.ui.spend_expanded = true;
@@ -229,11 +229,11 @@ pub(crate) fn save_funding_descriptors(&mut self, w: &AppWindow, descriptors: &[
 }
 
 impl State {
-pub(crate) fn on_add_funding_wallet(&mut self, w: &AppWindow) {
+pub(crate) fn on_add_funding_wallet(&mut self, _w: &AppWindow) {
         self.view.ui.status = "".into();
-        w.global::<FundingWalletScreen>().set_funding_descriptor("".into());
-        w.global::<FundingWalletScreen>().set_funding_feedback("".into());
-        w.global::<FundingWalletScreen>().set_funding_valid(false);
+        self.view.funding_wallet_screen.funding_descriptor = "".into();
+        self.view.funding_wallet_screen.funding_feedback = "".into();
+        self.view.funding_wallet_screen.funding_valid = false;
         self.view.ui.screen = Route::FundingWallet;
     }
 

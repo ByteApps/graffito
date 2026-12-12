@@ -612,7 +612,7 @@ impl State {
 /// The value is matched against the network's presets; a non-preset value
 /// selects the trailing "Custom…" row and prefills its text field. An absent
 /// entry (None) matches the first preset (mempool.space, the network default).
-pub(crate) fn load_backend_settings(&mut self, w: &AppWindow) {
+pub(crate) fn load_backend_settings(&mut self, _w: &AppWindow) {
     let st = self;
     fn fill(
         presets: Vec<(&'static str, Option<&'static str>)>,
@@ -637,14 +637,14 @@ pub(crate) fn load_backend_settings(&mut self, w: &AppWindow) {
         fill_node(node_presets(net), st.node_urls.get(net.as_str()).map(String::as_str));
     st.view.ui.node_options = n_opts.iter().map(|o| o.to_string()).collect();
     st.view.ui.node_index = n_idx;
-    w.global::<Settings>().set_node_custom_text(n_custom);
+    st.view.settings.node_custom_text = n_custom.to_string();
     st.view.ui.node_address_text = n_core_addr.into();
 
     let (e_opts, e_idx, e_custom) =
         fill(explorer_presets(net), st.explorers.get(net.as_str()).map(String::as_str));
-    w.global::<Settings>().set_explorer_options(VecModel::from_slice(&e_opts));
-    w.global::<Settings>().set_explorer_index(e_idx);
-    w.global::<Settings>().set_explorer_custom_text(e_custom);
+    st.view.settings.explorer_options = e_opts.iter().map(|o| o.to_string()).collect();
+    st.view.settings.explorer_index = e_idx;
+    st.view.settings.explorer_custom_text = e_custom.to_string();
 }
 
 /// Populate the Bitcoin Core section of the node card (backend label + RPC
@@ -656,7 +656,7 @@ pub(crate) fn load_backend_settings(&mut self, w: &AppWindow) {
 /// "Settings opened" lazy-load point the plan's §2.4 asks for
 /// (`plans/PLAN-graffito-app-core-rpc.md`), not something that runs on boot or
 /// on every scan.
-pub(crate) fn update_node_backend_ui(&mut self, w: &AppWindow) {
+pub(crate) fn update_node_backend_ui(&mut self, _w: &AppWindow) {
     let st = self;
     let base = st.base_url();
     let is_core = base.as_deref().is_some_and(|b| b.starts_with("bitcoind+"));
@@ -668,7 +668,7 @@ pub(crate) fn update_node_backend_ui(&mut self, w: &AppWindow) {
     // the early return) — the user may flip it before ever pointing at a
     // Core node.
     let persist = st.core_rpc_should_persist(st.network);
-    w.global::<Settings>().set_node_core_save_creds(persist);
+    st.view.settings.node_core_save_creds = persist;
     if !is_core {
         // Only the HEALTH line is about the active backend. The credential
         // fields are NOT: U12 reveals them as soon as "Bitcoin Core" is
@@ -679,7 +679,7 @@ pub(crate) fn update_node_backend_ui(&mut self, w: &AppWindow) {
         // most visibly the "Save credentials" button (Sal 2026-08-01):
         // it saves, then refreshes health, and the refresh emptied both
         // fields even though the save had succeeded.
-        w.global::<Settings>().set_node_health_text("".into());
+        st.view.settings.node_health_text = "".into();
         st.view.ui.node_health_warn = false;
     }
     // Credentials are per-NETWORK and independent of which backend is
@@ -691,20 +691,20 @@ pub(crate) fn update_node_backend_ui(&mut self, w: &AppWindow) {
     if persist {
         match keychain::load_rpc_creds(st.network.as_str()) {
             Ok(Some((user, pass))) => {
-                w.global::<Settings>().set_node_core_user(user.into());
-                w.global::<Settings>().set_node_core_pass(pass.into());
+                st.view.settings.node_core_user = user.into();
+                st.view.settings.node_core_pass = pass.into();
             }
             Ok(None) => {
-                w.global::<Settings>().set_node_core_user("".into());
-                w.global::<Settings>().set_node_core_pass("".into());
+                st.view.settings.node_core_user = "".into();
+                st.view.settings.node_core_pass = "".into();
             }
             Err(e) => {
                 // Never expected — this item carries no ACL — but degrade to
                 // blank fields rather than propagate a Keychain error into
                 // Settings; the user can just retype credentials.
                 println!("cb: rpc-creds load err={e}");
-                w.global::<Settings>().set_node_core_user("".into());
-                w.global::<Settings>().set_node_core_pass("".into());
+                st.view.settings.node_core_user = "".into();
+                st.view.settings.node_core_pass = "".into();
             }
         }
     } else {
@@ -713,12 +713,12 @@ pub(crate) fn update_node_backend_ui(&mut self, w: &AppWindow) {
         // was typed yet since launch).
         match st.core_rpc_session_creds.get(st.network.as_str()) {
             Some((user, pass)) => {
-                w.global::<Settings>().set_node_core_user(user.clone().into());
-                w.global::<Settings>().set_node_core_pass(pass.to_string().into());
+                st.view.settings.node_core_user = user.clone().into();
+                st.view.settings.node_core_pass = pass.to_string().into();
             }
             None => {
-                w.global::<Settings>().set_node_core_user("".into());
-                w.global::<Settings>().set_node_core_pass("".into());
+                st.view.settings.node_core_user = "".into();
+                st.view.settings.node_core_pass = "".into();
             }
         }
     }
@@ -745,7 +745,7 @@ pub(crate) fn refresh_node_health(&mut self, w: &AppWindow) {
     if base.starts_with("electrum+") {
         // No credentials to wait for: dial the server, read its version and
         // tip, and refuse a server indexing another chain (genesis check).
-        w.global::<Settings>().set_node_health_text("checking server…".into());
+        st.view.settings.node_health_text = "checking server…".into();
         st.view.ui.node_health_warn = false;
         let weak = w.as_weak();
         let expected = expected_genesis_hex(network);
@@ -776,11 +776,11 @@ pub(crate) fn refresh_node_health(&mut self, w: &AppWindow) {
     // pre-existing ON-but-never-saved case identically.
     let creds = st.core_rpc_creds_for(&base, network);
     if creds.is_none() {
-        w.global::<Settings>().set_node_health_text("enter RPC credentials to connect".into());
+        st.view.settings.node_health_text = "enter RPC credentials to connect".into();
         st.view.ui.node_health_warn = true;
         return;
     }
-    w.global::<Settings>().set_node_health_text("checking node…".into());
+    st.view.settings.node_health_text = "checking node…".into();
     st.view.ui.node_health_warn = false;
     let weak = w.as_weak();
     std::thread::spawn(move || {
@@ -814,17 +814,15 @@ pub(crate) fn refresh_node_health(&mut self, w: &AppWindow) {
 /// repaint every row from `st.compose_defaults` — called from
 /// `update_settings_identity` (Settings open) and after every
 /// `on_set_compose_default_*` handler so a save is reflected immediately.
-pub(crate) fn update_compose_defaults_ui(&self, w: &AppWindow) {
+pub(crate) fn update_compose_defaults_ui(&mut self, _w: &AppWindow) {
     let d = &self.compose_defaults;
-    w.global::<Settings>()
-        .set_compose_default_visibility(if d.visibility_private { "private" } else { "public" }.into());
-    w.global::<Settings>().set_compose_default_fee_tier(fee_tier_name(d.fee_tier).into());
-    w.global::<Settings>().set_compose_default_fee_rate(d.fee_rate.clone().into());
-    w.global::<Settings>().set_compose_default_gift(d.gift_sats.to_string().into());
-    w.global::<Settings>().set_compose_default_payfrom(d.pay_from.clone().into());
-    w.global::<Settings>().set_compose_default_coins(d.coins.clone().into());
-    w.global::<Settings>()
-        .set_compose_default_pq_mlkem(if d.pq_mlkem_off { "off" } else { "on" }.into());
+    self.view.settings.compose_default_visibility = if d.visibility_private { "private" } else { "public" }.into();
+    self.view.settings.compose_default_fee_tier = fee_tier_name(d.fee_tier).into();
+    self.view.settings.compose_default_fee_rate = d.fee_rate.clone().into();
+    self.view.settings.compose_default_gift = d.gift_sats.to_string().into();
+    self.view.settings.compose_default_payfrom = d.pay_from.clone().into();
+    self.view.settings.compose_default_coins = d.coins.clone().into();
+    self.view.settings.compose_default_pq_mlkem = if d.pq_mlkem_off { "off" } else { "on" }.into();
 }
 
 pub(crate) fn on_set_compose_default_visibility(&mut self, w: &AppWindow, v: SharedString) {
@@ -859,13 +857,11 @@ pub(crate) fn on_set_compose_default_gift(&mut self, w: &AppWindow, t: SharedStr
             self.compose_defaults.gift_sats = n;
             self.save_config();
             println!("cb: set-compose-default gift={n}");
-            w.global::<Settings>().set_compose_default_gift_error("".into());
+            self.view.settings.compose_default_gift_error = "".into();
         }
         _ => {
             println!("cb: set-compose-default gift=err below-dust");
-            w.global::<Settings>().set_compose_default_gift_error(
-                format!("below dust ({DUST_SATS} sats) — the network would reject the note").into(),
-            );
+            self.view.settings.compose_default_gift_error = format!("below dust ({DUST_SATS} sats) — the network would reject the note").into();
         }
     }
     // Always redisplay the STORED value (not necessarily what was just
@@ -901,25 +897,21 @@ pub(crate) fn update_settings_identity(&mut self, w: &AppWindow) {
     let st = self;
     st.update_compose_defaults_ui(w);
     let policy = st.lock_time_policy;
-    w.global::<Settings>().set_locktime_mode(policy.as_str().into());
-    w.global::<Settings>().set_locktime_text(st.lock_time().to_string().into());
-    w.global::<Settings>().set_locktime_effective(
-        locktime_caption(policy, st.store.as_ref().map(|s| s.tip_height)).into(),
-    );
-    w.global::<Settings>().set_settings_network(st.network.as_str().into());
+    st.view.settings.locktime_mode = policy.as_str().into();
+    st.view.settings.locktime_text = st.lock_time().to_string().into();
+    st.view.settings.locktime_effective = locktime_caption(policy, st.store.as_ref().map(|s| s.tip_height)).into();
+    st.view.settings.settings_network = st.network.as_str().into();
     // Runs on every activate, including the import paths that never paint
     // home — see `update_identity_flags`.
     st.update_identity_flags(w);
     // Audit M2: surface a key-protection downgrade instead of letting it pass
     // silently. Recomputed here because this runs after every activate /
     // identity change, which is exactly when the answer can change.
-    w.global::<Settings>().set_key_protection_degraded(st.ident.is_some() && keychain::protection_degraded());
-    w.global::<Settings>().set_settings_hierarchical(
-        st.material
+    st.view.settings.key_protection_degraded = st.ident.is_some() && keychain::protection_degraded();
+    st.view.settings.settings_hierarchical = st.material
             .as_deref()
             .map(|m| is_hierarchical(m, st.network))
-            .unwrap_or(false),
-    );
+            .unwrap_or(false);
     if let Some(i) = &st.ident {
         let (active_n, archived_n) = st
             .notebooks
@@ -936,8 +928,7 @@ pub(crate) fn update_settings_identity(&mut self, w: &AppWindow) {
         } else {
             String::new()
         };
-        w.global::<Settings>().set_settings_identity(
-            format!(
+        st.view.settings.settings_identity = format!(
                 "{}{} · {}{acct_part} · {} notebook{}{}",
                 i.kind,
                 if i.is_watch() { " · watch-only" } else { "" },
@@ -946,11 +937,10 @@ pub(crate) fn update_settings_identity(&mut self, w: &AppWindow) {
                 if active_n == 1 { "" } else { "s" },
                 if archived_n > 0 { format!(" ({archived_n} archived)") } else { String::new() }
             )
-            .into(),
-        );
+            .into();
     }
     if let Some(store) = &st.store {
-        w.global::<Settings>().set_chunk_text(store.chunk_size.to_string().into());
+        st.view.settings.chunk_text = store.chunk_size.to_string().into();
     }
 }
 
@@ -968,14 +958,14 @@ pub(crate) fn update_settings_identity(&mut self, w: &AppWindow) {
 /// that has no private key. The Rust callbacks gate on `AppIdentity::full()`
 /// so nothing could actually be signed, but the affordances should not have
 /// been there. Boot was always fine — it calls `update_home` before landing.
-pub(crate) fn update_identity_flags(&mut self, w: &AppWindow) {
+pub(crate) fn update_identity_flags(&mut self, _w: &AppWindow) {
     let st = self;
     let Some(ident) = &st.ident else { return };
     st.view.ui.watch_only = ident.is_watch();
     // Single-key imports (wif/hex) have no account-level public material —
     // no xpub/descriptor to export — so hide the "Public keys" entry rather
     // than route to a dead-end hint (mirrors hiding Private for watch-only).
-    w.global::<Settings>().set_reveal_can_public(!matches!(ident.kind, "wif" | "hex"));
+    st.view.settings.reveal_can_public = !matches!(ident.kind, "wif" | "hex");
 }
 
 /// Source Bitcoin Core RPC credentials for a `bitcoind+` base, honoring the
@@ -1166,7 +1156,7 @@ pub(crate) fn on_open_account_picker(&mut self, w: &AppWindow) {
         let Some(material) = self.material.as_ref().map(|z| String::from(z.as_str())) else { return };
         println!("cb: account-picker open");
         let page = self.account / 5;
-        w.global::<AccountPicker>().set_account_pick_mode("switch".into());
+        self.view.account_picker.account_pick_mode = "switch".into();
         show_account_picker(w, &mut self.view, &material, self.network, page, Some(self.account));
     }
 
@@ -1214,10 +1204,10 @@ pub(crate) fn on_set_network(&mut self, w: &AppWindow, net: SharedString) {
                 Err(e) => self.view.ui.status = format!("network switch: {e}").into(),
             }
         }
-        w.global::<Settings>().set_settings_network(self.network.as_str().into());
+        self.view.settings.settings_network = self.network.as_str().into();
     }
 
-pub(crate) fn on_set_chunk(&mut self, w: &AppWindow, t: SharedString) {
+pub(crate) fn on_set_chunk(&mut self, _w: &AppWindow, t: SharedString) {
         match t.trim().parse::<usize>() {
             Ok(n) if (20..=100_000).contains(&n) => {
                 if let Some(store) = &mut self.store {
@@ -1227,9 +1217,9 @@ pub(crate) fn on_set_chunk(&mut self, w: &AppWindow, t: SharedString) {
                 self.chunk = Some(n); // device-level: every notebook, on activate
                 self.save_config();
                 println!("cb: set-chunk-size {n} ok");
-                w.global::<Settings>().set_chunk_text(n.to_string().into());
+                self.view.settings.chunk_text = n.to_string().into();
                 if n == 100_000 || n == 80 {
-                    w.global::<Settings>().set_chunk_custom(false);
+                    self.view.settings.chunk_custom = false;
                 }
                 self.view.ui.status = "".into();
             }
@@ -1240,7 +1230,7 @@ pub(crate) fn on_set_chunk(&mut self, w: &AppWindow, t: SharedString) {
         }
     }
 
-pub(crate) fn on_set_locktime(&mut self, w: &AppWindow, mode: SharedString, height: SharedString) {
+pub(crate) fn on_set_locktime(&mut self, _w: &AppWindow, mode: SharedString, height: SharedString) {
         let policy = parse_locktime_mode(mode.as_str(), height.as_str());
         let Some(policy) = policy else {
             println!("cb: set-locktime err=range");
@@ -1255,9 +1245,9 @@ pub(crate) fn on_set_locktime(&mut self, w: &AppWindow, mode: SharedString, heig
         self.save_config();
         let effective = self.lock_time();
         println!("cb: set-locktime {} effective={effective} ok", policy.as_str());
-        w.global::<Settings>().set_locktime_mode(policy.as_str().into());
-        w.global::<Settings>().set_locktime_text(effective.to_string().into());
-        w.global::<Settings>().set_locktime_effective(locktime_caption(policy, self.store.as_ref().map(|st| st.tip_height)).into());
+        self.view.settings.locktime_mode = policy.as_str().into();
+        self.view.settings.locktime_text = effective.to_string().into();
+        self.view.settings.locktime_effective = locktime_caption(policy, self.store.as_ref().map(|st| st.tip_height)).into();
         self.view.ui.status = "".into();
     }
 
@@ -1417,16 +1407,16 @@ pub(crate) fn on_set_node_core_creds(&mut self, w: &AppWindow, user: SharedStrin
             // it back so they can fix the cause and press Save again
             // (reproducible on any unsigned dev build, where SecItemAdd
             // returns -34018).
-            w.global::<Settings>().set_node_core_user(user.as_str().into());
-            w.global::<Settings>().set_node_core_pass(pass.as_str().into());
+            self.view.settings.node_core_user = user.as_str().into();
+            self.view.settings.node_core_pass = pass.as_str().into();
         }
     }
 
 pub(crate) fn on_set_node_core_save_creds(&mut self, w: &AppWindow, enabled: bool) {
         let net = self.network.as_str().to_string();
         let net_key = net.clone();
-        let user = w.global::<Settings>().get_node_core_user().to_string();
-        let pass = w.global::<Settings>().get_node_core_pass().to_string();
+        let user = self.view.settings.node_core_user.to_string();
+        let pass = self.view.settings.node_core_pass.as_str().to_string();
         let result = apply_core_rpc_persist_toggle(
             enabled,
             &user,
@@ -1449,7 +1439,7 @@ pub(crate) fn on_set_node_core_save_creds(&mut self, w: &AppWindow, enabled: boo
                 println!("cb: set-node-core-save-creds {enabled} ok");
             }
             Err(e) => {
-                w.global::<Settings>().set_node_core_save_creds(!enabled);
+                self.view.settings.node_core_save_creds = !enabled;
                 println!("cb: set-node-core-save-creds {enabled} err={e}");
             }
         }
@@ -1489,11 +1479,11 @@ pub(crate) fn on_set_explorer_custom(&mut self, w: &AppWindow, t: SharedString) 
         self.view.ui.status = "".into();
     }
 
-pub(crate) fn on_reveal_public(&mut self, w: &AppWindow) {
+pub(crate) fn on_reveal_public(&mut self, _w: &AppWindow) {
         let material = crate::app_key_env()
             .or_else(|| self.material.as_ref().map(|z| String::from(z.as_str())));
         let Some(material) = material else {
-            w.global::<PublicKeys>().set_reveal_public_rows(VecModel::from_slice(&Vec::<RevealRow>::new()));
+            self.view.public_keys.reveal_public_rows = Vec::new();
             self.view.ui.reveal_fingerprint = "".into();
             self.view.ui.reveal_public_hint = "No key material cached this session — open Private keys once (it re-authenticates), or restart the app."
                     .into();
@@ -1503,20 +1493,20 @@ pub(crate) fn on_reveal_public(&mut self, w: &AppWindow) {
         };
         match app_core::keyexport::export_formats(&material, self.network, self.account, self.nb_index) {
             Ok(f) => {
-                let mut rows: Vec<RevealRow> = Vec::new();
+                let mut rows: Vec<graffito_shell::RevealRow> = Vec::new();
                 if let Some(v) = f.account_xpub.as_deref() {
-                    rows.push(RevealRow {
+                    rows.push(graffito_shell::RevealRow {
                         label: "Account xpub".into(),
                         value: v.into(),
-                        qr: qr::qr_image(v).unwrap_or_default(),
+                        qr: qr::qr_matrix(v),
                         expanded: false,
                     });
                 }
                 if let Some(v) = f.descriptor.as_deref() {
-                    rows.push(RevealRow {
+                    rows.push(graffito_shell::RevealRow {
                         label: "Descriptor (tr)".into(),
                         value: v.into(),
-                        qr: qr::qr_image(v).unwrap_or_default(),
+                        qr: qr::qr_matrix(v),
                         expanded: false,
                     });
                 }
@@ -1526,18 +1516,19 @@ pub(crate) fn on_reveal_public(&mut self, w: &AppWindow) {
                 };
                 println!("cb: reveal-public ok rows={}", rows.len());
                 self.view.ui.reveal_fingerprint = fp_line.into();
-                w.global::<PublicKeys>().set_reveal_public_rows(VecModel::from_slice(&rows));
+                let no_rows = rows.is_empty();
+                self.view.public_keys.reveal_public_rows = rows;
                 // A single hex/WIF key import has a leaf key but no account
                 // node — legitimately nothing public to export. Explain the
                 // empty screen instead of leaving it blank.
-                self.view.ui.reveal_public_hint = if rows.is_empty() {
+                self.view.ui.reveal_public_hint = if no_rows {
                     "This key has no account-level public material — a single hex/WIF import can't yield a watch-only xpub or descriptor.".into()
                 } else {
                     "".into()
                 };
             }
             Err(e) => {
-                w.global::<PublicKeys>().set_reveal_public_rows(VecModel::from_slice(&Vec::<RevealRow>::new()));
+                self.view.public_keys.reveal_public_rows = Vec::new();
                 self.view.ui.reveal_public_hint = format!("Couldn't derive public keys: {e}").into();
                 println!("cb: reveal-public err");
             }
@@ -1562,7 +1553,7 @@ pub(crate) fn on_reveal_public(&mut self, w: &AppWindow) {
         });
     }
 
-    pub(crate) fn apply_reveal_private(&mut self, w: &AppWindow, r: Result<Option<String>, String>) {
+    pub(crate) fn apply_reveal_private(&mut self, _w: &AppWindow, r: Result<Option<String>, String>) {
         match r {
             Ok(Some(secret)) => {
                 match app_core::keyexport::export_formats(&secret, self.network, self.account, self.nb_index)
@@ -1573,25 +1564,25 @@ pub(crate) fn on_reveal_public(&mut self, w: &AppWindow) {
                             None => format!("account {}", self.account),
                         };
                         self.view.ui.reveal_fingerprint = fp_line.into();
-                        w.global::<PrivateKeys>().set_reveal_has_recovery(f.mnemonic.is_some());
-                        w.global::<PrivateKeys>().set_reveal_has_xprv(f.account_xprv.is_some());
-                        w.global::<PrivateKeys>().set_reveal_has_hex(f.leaf_hex.is_some());
-                        w.global::<PrivateKeys>().set_reveal_has_wif(f.leaf_wif.is_some());
+                        self.view.private_keys.reveal_has_recovery = f.mnemonic.is_some();
+                        self.view.private_keys.reveal_has_xprv = f.account_xprv.is_some();
+                        self.view.private_keys.reveal_has_hex = f.leaf_hex.is_some();
+                        self.view.private_keys.reveal_has_wif = f.leaf_wif.is_some();
                         // Nothing selected yet — the screen shows only the
                         // pills until one is tapped.
                         self.view.ui.reveal_private_format = "".into();
-                        w.global::<PrivateKeys>().set_reveal_private_value("".into());
-                        w.global::<PrivateKeys>().set_reveal_private_qr(slint::Image::default());
-                        w.global::<PrivateKeys>().set_reveal_words_col1("".into());
-                        w.global::<PrivateKeys>().set_reveal_word_list(slint::ModelRc::new(slint::VecModel::<slint::SharedString>::default()));
-                        w.global::<PrivateKeys>().set_reveal_words_col2("".into());
-                        w.global::<PrivateKeys>().set_reveal_show_seedqr(false);
-                        w.global::<PrivateKeys>().set_reveal_seedqr_image(slint::Image::default());
+                        self.view.private_keys.reveal_private_value = "".into();
+                        self.view.private_keys.reveal_private_qr = Default::default();
+                        self.view.private_keys.reveal_words_col1 = "".into();
+                        self.view.private_keys.reveal_word_list = Default::default();
+                        self.view.private_keys.reveal_words_col2 = "".into();
+                        self.view.private_keys.reveal_show_seedqr = false;
+                        self.view.private_keys.reveal_seedqr_image = Default::default();
                         // Hex/WIF picker: the active account's notebooks,
                         // defaulting to the active notebook. Hidden in the UI
                         // for recovery/xprv, but harmless to populate always.
-                        w.global::<PrivateKeys>().set_reveal_nb_rows(VecModel::from_slice(&self.private_nb_rows()));
-                        w.global::<PrivateKeys>().set_reveal_nb_index(self.nb_index as i32);
+                        self.view.private_keys.reveal_nb_rows = self.private_nb_rows();
+                        self.view.private_keys.reveal_nb_index = self.nb_index as i32;
                         println!("cb: reveal-private ok");
                         self.reveal_formats = Some(f);
                         self.view.ui.status = "".into();
@@ -1623,11 +1614,11 @@ pub(crate) fn on_open_pq_keys(&mut self, w: &AppWindow) {
         // loading an imported ML-KEM secret from the Keychain this session
         // (a no-op once already cached).
         self.ensure_pq_imported_loaded();
-        w.global::<QuantumKeys>().set_pq_import_text("".into());
-        w.global::<QuantumKeys>().set_pq_import_error("".into());
+        self.view.quantum_keys.pq_import_text = "".into();
+        self.view.quantum_keys.pq_import_error = "".into();
         self.view.ui.pq_import_source = "".into();
         self.view.ui.pq_show_backup_confirm = false;
-        w.global::<QuantumKeys>().set_pq_gen_extra("".into());
+        self.view.quantum_keys.pq_gen_extra = "".into();
         self.view.ui.pq_show_replace_confirm = false;
         self.view.ui.pq_show_export_private_confirm = false;
         self.view.modals.pq_imported_private_value = "".into();

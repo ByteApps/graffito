@@ -462,7 +462,7 @@ pub(crate) fn stored_record_expected_change(&self, ref_id: &str, is_note: bool) 
 /// itself (the paranoid byte-truth rule); `ctx` only supplies lookups. On a
 /// decode error, sets `status` and does NOT navigate — the caller stays
 /// wherever it was (compose/sign/etc).
-pub(crate) fn show_confirm(&mut self, w: &AppWindow, pending: PendingBroadcast, ctx: app_core::confirm::ConfirmCtx) {
+pub(crate) fn show_confirm(&mut self, _w: &AppWindow, pending: PendingBroadcast, ctx: app_core::confirm::ConfirmCtx) {
     let st = self;
     let sum = match app_core::confirm::summarize_signed_tx(&pending.raw_hex, &ctx) {
         Ok(s) => s,
@@ -472,9 +472,9 @@ pub(crate) fn show_confirm(&mut self, w: &AppWindow, pending: PendingBroadcast, 
             return;
         }
     };
-    let to_rows = |rows: &[app_core::confirm::SummaryRow]| -> Vec<PsbtRow> {
+    let to_rows = |rows: &[app_core::confirm::SummaryRow]| -> Vec<graffito_shell::PsbtRow> {
         rows.iter()
-            .map(|r| PsbtRow {
+            .map(|r| graffito_shell::PsbtRow {
                 title: r.title.clone().into(),
                 subtitle: r.subtitle.clone().into(),
                 amount: r.amount.clone().into(),
@@ -483,14 +483,14 @@ pub(crate) fn show_confirm(&mut self, w: &AppWindow, pending: PendingBroadcast, 
             })
             .collect()
     };
-    w.global::<Confirm>().set_confirm_inputs(VecModel::from_slice(&to_rows(&sum.inputs)));
-    w.global::<Confirm>().set_confirm_outputs(VecModel::from_slice(&to_rows(&sum.outputs)));
-    w.global::<Confirm>().set_confirm_note(ctx.note_preview.clone().unwrap_or_default().into());
-    w.global::<Confirm>().set_confirm_fee_line(sum.fee_line.clone().into());
-    w.global::<Confirm>().set_confirm_locktime_line(sum.lock_time_line.clone().into());
+    st.view.confirm.confirm_inputs = to_rows(&sum.inputs);
+    st.view.confirm.confirm_outputs = to_rows(&sum.outputs);
+    st.view.confirm.confirm_note = ctx.note_preview.clone().unwrap_or_default().into();
+    st.view.confirm.confirm_fee_line = sum.fee_line.clone().into();
+    st.view.confirm.confirm_locktime_line = sum.lock_time_line.clone().into();
     st.view.ui.confirm_warn = sum.warn.clone().unwrap_or_default().into();
-    w.global::<Confirm>().set_confirm_txid(sum.txid.clone().into());
-    w.global::<Confirm>().set_confirm_context(pending.context.clone().into());
+    st.view.confirm.confirm_txid = sum.txid.clone().into();
+    st.view.confirm.confirm_context = pending.context.clone().into();
     println!(
         "cb: confirm show kind={} txid={} fee={} vsize={} inputs={} outputs={} lock_time={} warn={}",
         pending.kind,
@@ -747,7 +747,7 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
                 self.save_contacts();
                 self.pending_broadcast = None;
                 self.wallet_tx_busy = true;
-                w.global::<Confirm>().set_wallet_tx_busy(true);
+                self.view.confirm.wallet_tx_busy = true;
                 let note_id = composed.note_id.clone();
                 let fee = composed.tx.fee;
                 let vsize = composed.tx.vsize;
@@ -787,7 +787,7 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
                 let net = self.network;
                 self.pending_broadcast = None;
                 self.wallet_tx_busy = true;
-                w.global::<Confirm>().set_wallet_tx_busy(true);
+                self.view.confirm.wallet_tx_busy = true;
                 let raw = pending.raw_hex.clone();
                 let txid = pending.txid.clone();
                 let vsize = pending.vsize;
@@ -845,7 +845,7 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
                 let net = self.network;
                 self.pending_broadcast = None;
                 self.wallet_tx_busy = true;
-                w.global::<Confirm>().set_wallet_tx_busy(true);
+                self.view.confirm.wallet_tx_busy = true;
                 let raw = pending.raw_hex.clone();
                 let txid = pending.txid.clone();
                 let vsize = pending.vsize;
@@ -901,7 +901,7 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
                 self.pending_broadcast = None;
                 self.view.ui.screen = shell_sync::route_from_screen(pending.return_screen);
                 self.wallet_tx_busy = true;
-                w.global::<Confirm>().set_wallet_tx_busy(true);
+                self.view.confirm.wallet_tx_busy = true;
                 let raw = pending.raw_hex.clone();
                 let creds = self.core_rpc_creds_for(&base, net);
                 let weak = w.as_weak();
@@ -926,7 +926,7 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
                 self.pending_broadcast = None;
                 self.view.ui.screen = shell_sync::route_from_screen(pending.return_screen);
                 self.wallet_tx_busy = true;
-                w.global::<Confirm>().set_wallet_tx_busy(true);
+                self.view.confirm.wallet_tx_busy = true;
                 let raw = pending.raw_hex.clone();
                 let creds = self.core_rpc_creds_for(&base, net);
                 let weak = w.as_weak();
@@ -951,7 +951,7 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
                 self.pending_broadcast = None;
                 self.view.ui.screen = shell_sync::route_from_screen(pending.return_screen);
                 self.wallet_tx_busy = true;
-                w.global::<Confirm>().set_wallet_tx_busy(true);
+                self.view.confirm.wallet_tx_busy = true;
                 let raw = pending.raw_hex.clone();
                 let creds = self.core_rpc_creds_for(&base, net);
                 let weak = w.as_weak();
@@ -976,7 +976,7 @@ pub(crate) fn on_confirm_broadcast(&mut self, w: &AppWindow) {
                 self.pending_broadcast = None;
                 self.view.ui.screen = shell_sync::route_from_screen(pending.return_screen);
                 self.wallet_tx_busy = true;
-                w.global::<Confirm>().set_wallet_tx_busy(true);
+                self.view.confirm.wallet_tx_busy = true;
                 let raw = pending.raw_hex.clone();
                 let creds = self.core_rpc_creds_for(&base, net);
                 let weak = w.as_weak();

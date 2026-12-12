@@ -37,15 +37,14 @@ pub(crate) fn update_home(&mut self, w: &AppWindow) {
     st.update_identity_flags(w);
     let Some(ident) = &st.ident else { return };
     let Some(store) = &st.store else { return };
-    w.global::<Home>().set_notebook_title(st.notebook_display_name(ident.index).into());
+    st.view.home.notebook_title = st.notebook_display_name(ident.index).into();
     st.view.ui.address = ident.address.as_str().into();
-    if let Some(img) = qr::qr_image(&ident.address.to_uppercase()) {
-        w.global::<Home>().set_address_qr(img);
+    let address_qr = qr::qr_matrix(&ident.address.to_uppercase());
+    if !address_qr.is_empty() {
+        st.view.home.address_qr = address_qr;
     }
-    w.global::<Home>().set_balance_line(
-        format!("{} sats · block {}", commas(store.balance()), commas(store.tip_height))
-            .into(),
-    );
+    st.view.home.balance_line = format!("{} sats · block {}", commas(store.balance()), commas(store.tip_height))
+            .into();
     // Sender filter: the checklist model + the "hidden" pill, then the
     // notes list itself filtered through the persisted exclusion set.
     let senders: Vec<graffito_shell::SenderItem> = store
@@ -60,14 +59,12 @@ pub(crate) fn update_home(&mut self, w: &AppWindow) {
         .collect();
     let hidden = senders.iter().filter(|s| s.excluded).count();
     st.view.ui.senders = senders.clone();
-    w.global::<Home>().set_hidden_senders_label(
-        match hidden {
+    st.view.home.hidden_senders_label = match hidden {
             0 => String::new(),
             1 => "1 sender hidden".into(),
             n => format!("{n} senders hidden"),
         }
-        .into(),
-    );
+        .into();
     st.update_home_notes(w);
     st.refresh_contacts(w);
     st.update_settings_identity(w);
@@ -96,7 +93,7 @@ pub(crate) fn update_home(&mut self, w: &AppWindow) {
 /// `extend()`-ed in — no reset, so already-painted rows never flash or lose
 /// the Flickable's scroll position. Anything else (content genuinely
 /// changed, or the window shrank) falls back to a full `set_vec()` replace.
-pub(crate) fn update_home_notes(&mut self, w: &AppWindow) {
+pub(crate) fn update_home_notes(&mut self, _w: &AppWindow) {
     let st = self;
     let Some(ident) = &st.ident else { return };
     let Some(store) = &st.store else { return };
@@ -158,8 +155,8 @@ pub(crate) fn update_home_notes(&mut self, w: &AppWindow) {
     // `shell_sync::push_notes` appends to the retained model when `window`
     // extends the rows already published (no reset, no scroll jump).
     st.view.ui.notes = window.to_vec();
-    w.global::<Home>().set_notes_total(total as i32);
-    w.global::<Home>().set_notes_more((total - shown) as i32);
+    st.view.home.notes_total = total as i32;
+    st.view.home.notes_more = (total - shown) as i32;
 }
 }
 
@@ -176,10 +173,10 @@ pub(crate) fn on_open_note(&mut self, w: &AppWindow, id: SharedString) {
             // "Copy text" button (copies this whole block) and the
             // dedicated "Copy txid" button (`note-txid`, set below).
             let detail = format_note_detail(n, watch, None);
-            w.global::<Note>().set_note_detail(detail.into());
+            self.view.note.note_detail = detail.into();
             self.view.ui.note_view_id = n.note_id.clone().into();
-            w.global::<Note>().set_note_pending(n.status == NoteStatus::Pending && n.raw_hex.is_some());
-            w.global::<Note>().set_note_txid(n.txids.last().cloned().unwrap_or_default().into());
+            self.view.note.note_pending = n.status == NoteStatus::Pending && n.raw_hex.is_some();
+            self.view.note.note_txid = n.txids.last().cloned().unwrap_or_default().into();
             refresh_note_unlock_ui(w, &mut self.view, n);
             // Reply-all set ({sender} ∪ recipients minus me) — meaningful
             // for both a received note (sender + other recipients) and an
@@ -198,8 +195,8 @@ pub(crate) fn on_open_note(&mut self, w: &AppWindow, id: SharedString) {
             } else {
                 String::new()
             };
-            w.global::<Note>().set_note_reply_address(reply_addr.into());
-            let reply_rows: Vec<ContactItem> = full_set
+            self.view.note.note_reply_address = reply_addr.into();
+            let reply_rows: Vec<graffito_shell::ContactItem> = full_set
                 .iter()
                 .map(|a| {
                     let name = self
@@ -208,10 +205,10 @@ pub(crate) fn on_open_note(&mut self, w: &AppWindow, id: SharedString) {
                         .find(|c| &c.address == a && !c.name.is_empty())
                         .map(|c| c.name.clone())
                         .unwrap_or_default();
-                    ContactItem { address: a.clone().into(), name: name.into(), synced: false, sync_status: 0, pq: false }
+                    graffito_shell::ContactItem { address: a.clone().into(), name: name.into(), synced: false, sync_status: 0, pq: false }
                 })
                 .collect();
-            w.global::<Note>().set_note_reply_set(VecModel::from_slice(&reply_rows));
+            self.view.note.note_reply_set = reply_rows;
             let web = match self.network {
                 Network::Regtest => String::new(),
                 net => {
@@ -223,7 +220,7 @@ pub(crate) fn on_open_note(&mut self, w: &AppWindow, id: SharedString) {
                     )
                 }
             };
-            w.global::<Note>().set_note_web_url(web.into());
+            self.view.note.note_web_url = web.into();
             self.view.ui.screen = Route::Note;
         }
     }

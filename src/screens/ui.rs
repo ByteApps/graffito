@@ -26,7 +26,7 @@ pub(crate) fn on_dice_clear(&mut self, w: &AppWindow) {
         self.update_dice_ui(w);
     }
 
-pub(crate) fn on_set_icloud_backup(&mut self, w: &AppWindow, enabled: bool) {
+pub(crate) fn on_set_icloud_backup(&mut self, _w: &AppWindow, enabled: bool) {
         self.icloud_backup = enabled;
         println!("cb: set-icloud-backup {enabled}");
         if let Some(material) = self.material.clone() {
@@ -34,7 +34,7 @@ pub(crate) fn on_set_icloud_backup(&mut self, w: &AppWindow, enabled: bool) {
                 Ok(()) => {
                     // Re-stored under a new sync mode — still a saved key.
                     self.saved_key_present = true;
-                    w.global::<Onboarding>().set_saved_key_present(true);
+                    self.view.onboarding.saved_key_present = true;
                     self.view.ui.status = if enabled { "iCloud backup on" } else { "iCloud backup off" }.into();
                 }
                 Err(e) => {
@@ -48,9 +48,10 @@ pub(crate) fn on_set_icloud_backup(&mut self, w: &AppWindow, enabled: bool) {
 
 pub(crate) fn on_paste_compose(&mut self, w: &AppWindow) {
         if let Some(text) = platform::clipboard_text() {
-            let combined = format!("{}{}", w.global::<Compose>().get_compose_text(), text);
+            let combined = format!("{}{}", self.view.compose.compose_text, text);
+            // Pushed when this handler returns; the deferred invoke runs after.
+            self.view.compose.compose_text = combined;
             let _ = w.as_weak().upgrade_in_event_loop(move |w| {
-                w.global::<Compose>().set_compose_text(combined.clone().into());
                 w.global::<Ui>().invoke_compose_changed();
             });
         }
@@ -65,25 +66,19 @@ pub(crate) fn on_refresh(&mut self, w: &AppWindow) {
 /// switching account/screen drops it); moved verbatim out of
 /// `on_apply_pending_picker_probe` (U5), just applied to one already-owned
 /// result instead of a freshly-drained `Vec`.
-pub(crate) fn apply_picker_probe_result(&mut self, w: &AppWindow, r: PickerProbeResult) {
+pub(crate) fn apply_picker_probe_result(&mut self, _w: &AppWindow, r: PickerProbeResult) {
     let s = self;
     if s.account != r.account
-        || w.global::<AccountPicker>().get_account_page() != r.page as i32
+        || s.view.account_picker.account_page != r.page as i32
         || s.view.ui.screen != Route::AccountPicker
     {
         println!("cb: picker-probe stale-drop");
         return;
     }
-    let model = w.global::<AccountPicker>().get_accounts();
-    for i in 0..model.row_count() {
-        if let Some(mut row) = model.row_data(i) {
-            if let Some((_, pill, bal)) =
-                r.rows.iter().find(|(idx, ..)| *idx == row.index as u32)
-            {
-                row.pill = (*pill).into();
-                row.balance = bal.clone().into();
-                model.set_row_data(i, row);
-            }
+    for row in s.view.account_picker.accounts.iter_mut() {
+        if let Some((_, pill, bal)) = r.rows.iter().find(|(idx, ..)| *idx == row.index as u32) {
+            row.pill = (*pill).into();
+            row.balance = bal.clone().into();
         }
     }
 }
@@ -91,13 +86,13 @@ pub(crate) fn apply_picker_probe_result(&mut self, w: &AppWindow, r: PickerProbe
 /// The UI-thread half of [`refresh_node_health`] — one finished Bitcoin
 /// Core preflight check. Moved out of `on_apply_pending_node_health` (U5)
 /// — same body, applied to one already-owned result.
-pub(crate) fn apply_node_health_result(&mut self, w: &AppWindow, r: NodeHealthResult) {
+pub(crate) fn apply_node_health_result(&mut self, _w: &AppWindow, r: NodeHealthResult) {
     let s = self;
     if s.network != r.network || s.base_url().as_deref() != Some(r.base.as_str()) {
         println!("cb: node-health stale-drop");
         return;
     }
-    w.global::<Settings>().set_node_health_text(r.text);
+    s.view.settings.node_health_text = r.text.to_string();
     s.view.ui.node_health_warn = r.warn;
 }
 
@@ -114,7 +109,7 @@ pub(crate) fn apply_unlock_result(&mut self, w: &AppWindow, r: Result<Option<Str
         Ok(None) => {
             println!("cb: unlock none");
             s.saved_key_present = false;
-            w.global::<Onboarding>().set_saved_key_present(false);
+            s.view.onboarding.saved_key_present = false;
         }
         // Both failure branches REVEAL the door. The auto-unlock branch
         // never runs the `identity_exists` probe (it went straight for the
@@ -128,13 +123,13 @@ pub(crate) fn apply_unlock_result(&mut self, w: &AppWindow, r: Result<Option<Str
             // timed-out prompt is one tap from retrying.
             println!("cb: unlock cancelled");
             s.saved_key_present = true;
-            w.global::<Onboarding>().set_saved_key_present(true);
+            s.view.onboarding.saved_key_present = true;
             s.view.ui.status = "unlock cancelled — tap Restore to try again".into();
         }
         Err(e) => {
             println!("cb: unlock err={e}");
             s.saved_key_present = true;
-            w.global::<Onboarding>().set_saved_key_present(true);
+            s.view.onboarding.saved_key_present = true;
             s.view.ui.status = format!("keychain: {e}").into();
         }
     }
@@ -313,7 +308,7 @@ pub(crate) fn on_cancel_remove(&mut self, _w: &AppWindow) {
         self.view.ui.confirm_remove_address = "".into();
     }
 
-pub(crate) fn on_compose_changed(&mut self, w: &AppWindow) {
+pub(crate) fn on_compose_changed(&mut self, _w: &AppWindow) {
         // Debug-only per-edit trace (Android input-watchdog investigation,
         // 2026-09-15) — cheap (a char count), so it stays synchronous even
         // though the actual `refresh_compose()` this used to call directly
@@ -321,7 +316,7 @@ pub(crate) fn on_compose_changed(&mut self, w: &AppWindow) {
         // which calls this method for the synchronous bit, then restarts a
         // single-shot timer for the coalesced refresh).
         #[cfg(debug_assertions)]
-        println!("cb: compose-text len={}", w.global::<Compose>().get_compose_text().chars().count());
+        println!("cb: compose-text len={}", self.view.compose.compose_text.chars().count());
     }
 
 pub(crate) fn on_refresh_coins(&mut self, w: &AppWindow) {
@@ -376,9 +371,9 @@ pub(crate) fn on_funding_clear(&mut self, w: &AppWindow) {
         self.funding_coins.clear();
         self.built_psbt = None;
         self.signed_psbt = None;
-        w.global::<FundingWalletScreen>().set_funding_descriptor("".into());
-        w.global::<FundingWalletScreen>().set_funding_feedback("".into());
-        w.global::<FundingWalletScreen>().set_funding_valid(false);
+        self.view.funding_wallet_screen.funding_descriptor = "".into();
+        self.view.funding_wallet_screen.funding_feedback = "".into();
+        self.view.funding_wallet_screen.funding_valid = false;
         self.refresh_compose(w);
     }
 
@@ -425,7 +420,7 @@ pub(crate) fn on_psbt_broadcast(&mut self, w: &AppWindow) {
             vsize,
         };
         self.wallet_tx_busy = true;
-        w.global::<Confirm>().set_wallet_tx_busy(true);
+        self.view.confirm.wallet_tx_busy = true;
         let creds = self.core_rpc_creds_for(&base, net);
         let weak = w.as_weak();
         std::thread::spawn(move || {
@@ -441,7 +436,7 @@ pub(crate) fn on_psbt_broadcast(&mut self, w: &AppWindow) {
         });
     }
 
-pub(crate) fn on_confirm_cancel(&mut self, w: &AppWindow) {
+pub(crate) fn on_confirm_cancel(&mut self, _w: &AppWindow) {
         // Busy-guard: a broadcast already in flight can't be canceled out
         // from under itself (mirrors the Broadcast-tap guard above) — the
         // psbt kind in particular delegates to on_psbt_broadcast's own
@@ -453,11 +448,11 @@ pub(crate) fn on_confirm_cancel(&mut self, w: &AppWindow) {
         println!("cb: confirm cancel kind={kind}");
         let return_screen = self.pending_broadcast.take().map(|p| p.return_screen).unwrap_or(Screen::Home);
         self.view.ui.confirm_warn = "".into();
-        w.global::<Confirm>().set_confirm_txid("".into());
-        w.global::<Confirm>().set_confirm_context("".into());
-        w.global::<Confirm>().set_confirm_note("".into());
-        w.global::<Confirm>().set_confirm_inputs(VecModel::<PsbtRow>::from_slice(&[]));
-        w.global::<Confirm>().set_confirm_outputs(VecModel::<PsbtRow>::from_slice(&[]));
+        self.view.confirm.confirm_txid = "".into();
+        self.view.confirm.confirm_context = "".into();
+        self.view.confirm.confirm_note = "".into();
+        self.view.confirm.confirm_inputs = Vec::new();
+        self.view.confirm.confirm_outputs = Vec::new();
         self.view.ui.status = "".into();
         if kind == "psbt" {
             // Zero-trace for the PSBT path means discarding the loaded
@@ -472,19 +467,19 @@ pub(crate) fn on_confirm_cancel(&mut self, w: &AppWindow) {
     }
 
 pub(crate) fn on_account_cancel(&mut self, w: &AppWindow) {
-        if w.global::<AccountPicker>().get_account_pick_mode() == "wconsol" {
+        if self.view.account_picker.account_pick_mode == "wconsol" {
             // Abandon wallet consolidate: back to settings, untouched.
-            w.global::<AccountPicker>().set_account_pick_mode("switch".into());
-            w.global::<AccountPicker>().set_nb_create_name("".into());
+            self.view.account_picker.account_pick_mode = "switch".into();
+            self.view.account_picker.nb_create_name = "".into();
             self.wconsol = None;
             self.view.ui.status = "".into();
             self.view.ui.screen = Route::Settings;
             return;
         }
-        if w.global::<AccountPicker>().get_account_pick_mode() == "notebook" {
+        if self.view.account_picker.account_pick_mode == "notebook" {
             // Abandon create → back to the notebook list, untouched.
-            w.global::<AccountPicker>().set_account_pick_mode("switch".into());
-            w.global::<AccountPicker>().set_nb_create_name("".into());
+            self.view.account_picker.account_pick_mode = "switch".into();
+            self.view.account_picker.nb_create_name = "".into();
             self.view.ui.status = "".into();
             self.update_notebook_list(w);
             self.view.ui.screen = Route::Notebooks;

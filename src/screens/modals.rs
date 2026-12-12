@@ -286,12 +286,12 @@ pub(crate) fn on_reset_identity(&mut self, w: &AppWindow) {
         // door pointing at an item we just deleted.
         self.auto_unlock = false;
         self.saved_key_present = false;
-        w.global::<Onboarding>().set_saved_key_present(false);
+        self.view.onboarding.saved_key_present = false;
         self.save_config();
         self.view.ui.show_reset_confirm = false;
         self.clear_reveal(w);
         self.view.ui.status = "".into();
-        w.global::<ImportKey>().set_import_text("".into());
+        self.view.import_key.import_text = "".into();
         self.view.ui.screen = Route::Onboarding;
     }
 
@@ -301,8 +301,8 @@ pub(crate) fn on_oversize_bump(&mut self, w: &AppWindow) {
         }
         self.save_store();
         println!("cb: set-chunk-size {DEFAULT_CHUNK} ok (oversize-bump)");
-        w.global::<Settings>().set_chunk_text(DEFAULT_CHUNK.to_string().into());
-        w.global::<Settings>().set_chunk_custom(false);
+        self.view.settings.chunk_text = DEFAULT_CHUNK.to_string().into();
+        self.view.settings.chunk_custom = false;
         self.view.ui.show_oversize_modal = false;
         self.refresh_compose(w);
     }
@@ -344,10 +344,10 @@ pub(crate) fn on_pq_replace_cancel(&mut self, _w: &AppWindow) {
         self.view.ui.pq_show_replace_confirm = false;
     }
 
-pub(crate) fn on_pq_imported_reveal_private(&mut self, w: &AppWindow) {
+pub(crate) fn on_pq_imported_reveal_private(&mut self, _w: &AppWindow) {
         let Some(kp) = self.pq_imported.as_ref() else { return };
         let armor = app_core::pqkeys::export_private_armor(kp);
-        w.global::<Modals>().set_pq_imported_private_qr(qr::qr_image(&armor).unwrap_or_default());
+        self.view.modals.pq_imported_private_qr = qr::secret_qr_matrix(&armor);
         self.view.modals.pq_imported_private_value = armor.into();
         println!("cb: pq-key-export private-reveal");
     }
@@ -378,7 +378,7 @@ pub(crate) fn on_nb_rename_save(&mut self, w: &AppWindow, name: SharedString) {
         }
         self.update_notebook_list(w);
         if self.ident.as_ref().map(|i| i.index) == Some(index) {
-            w.global::<Home>().set_notebook_title(self.notebook_display_name(index).into());
+            self.view.home.notebook_title = self.notebook_display_name(index).into();
         }
     }
 }

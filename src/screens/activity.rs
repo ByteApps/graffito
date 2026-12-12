@@ -166,7 +166,7 @@ pub(crate) fn watch_bump_confirm(&mut self, w: &AppWindow, new_rate: f64) {
 
 /// Build the unified activity list (note txs + sweep/consolidate),
 /// actionable (pending) first, then newest.
-pub(crate) fn update_activity(&mut self, w: &AppWindow) {
+pub(crate) fn update_activity(&mut self, _w: &AppWindow) {
     let st = self;
     let net = st.network;
     let exb = st.explorer_base();
@@ -278,14 +278,12 @@ pub(crate) fn update_activity(&mut self, w: &AppWindow) {
     items.sort_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)));
     let list: Vec<graffito_shell::ActivityItem> = items.into_iter().map(|(_, _, it)| it).collect();
     let pending = list.iter().filter(|i| i.pending).count();
-    w.global::<Activity>().set_activity_summary(
-        if list.is_empty() {
+    st.view.activity.activity_summary = if list.is_empty() {
             "No transactions yet.".to_string()
         } else {
             format!("{} transaction{} · {pending} pending", list.len(), if list.len() == 1 { "" } else { "s" })
         }
-        .into(),
-    );
+        .into();
     st.view.ui.activity = list;
 }
 }

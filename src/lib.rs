@@ -81,7 +81,11 @@ use app_core::store::{NoteStatus, Store, DEFAULT_CHUNK};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use slint::{ComponentHandle, Model, SharedString, VecModel};
+use slint::{ComponentHandle, SharedString, VecModel};
+// Model trait methods (`row_count`, `row_data`) used through `crate::*` by the tests.
+#[cfg(test)]
+#[allow(unused_imports)]
+use slint::Model;
 use zeroize::{Zeroize, Zeroizing};
 
 slint::include_modules!();
@@ -2418,9 +2422,9 @@ pub fn run() {
             let rel = if (ratio - 1.0).abs() < 0.01 { "the baseline".to_string() } else { format!("{ratio:.2}× the 768 size") };
             format!("{} On-chain: +{bytes} bytes in every note sealed to this key ({rel}).", level.describe())
         };
-        window.global::<QuantumKeys>().set_pq_desc_512(card(MlKemLevel::MlKem512, MlKemAlg::MlKem512).into());
-        window.global::<QuantumKeys>().set_pq_desc_768(card(MlKemLevel::MlKem768, MlKemAlg::MlKem768).into());
-        window.global::<QuantumKeys>().set_pq_desc_1024(card(MlKemLevel::MlKem1024, MlKemAlg::MlKem1024).into());
+        st.borrow_mut().view.quantum_keys.pq_desc_512 = card(MlKemLevel::MlKem512, MlKemAlg::MlKem512);
+        st.borrow_mut().view.quantum_keys.pq_desc_768 = card(MlKemLevel::MlKem768, MlKemAlg::MlKem768);
+        st.borrow_mut().view.quantum_keys.pq_desc_1024 = card(MlKemLevel::MlKem1024, MlKemAlg::MlKem1024);
     }
 
     // EditOps global wiring — src/editops.rs (U4, plans/PLAN-graffito-app-arch.md).
@@ -2555,7 +2559,7 @@ pub fn run() {
                     let found = keychain::identity_exists(KEYCHAIN_ACCOUNT);
                     println!("cb: probe saved-key={}", u8::from(found));
                     // Window-only: no State borrow crosses the thread.
-                    let _ = weak.upgrade_in_event_loop(move |w| w.global::<Onboarding>().set_saved_key_present(found));
+                    post(&weak, move |_w, s| s.view.onboarding.saved_key_present = found);
                 });
             });
         }
@@ -2738,12 +2742,12 @@ pub fn run() {
                     s.view.ui.scanning = false;
                     if !text.is_empty() {
                         println!("cb: import-scan ok len={}", text.len());
-                        w.global::<ImportKey>().set_import_text(text.clone().into());
+                        s.view.import_key.import_text = text.as_str().into();
                         // The callback re-enters State, so it runs after this job (borrow) ends.
                         let _ = w.as_weak().upgrade_in_event_loop(move |w| w.global::<ImportKey>().invoke_import_changed(text.into()));
                     } else {
-                        w.global::<ImportKey>().set_import_feedback_ok(false);
-                        w.global::<ImportKey>().set_import_feedback("scan: no QR seen".into());
+                        s.view.import_key.import_feedback_ok = false;
+                        s.view.import_key.import_feedback = "scan: no QR seen".into();
                     }
                 });
             });
@@ -3005,7 +3009,7 @@ pub fn run() {
                         Some(Ok(desc)) => {
                             println!("cb: funding-scan ok");
                             let t: SharedString = extract_descriptor(&desc).into();
-                            w.global::<FundingWalletScreen>().set_funding_descriptor(t.clone());
+                            s.view.funding_wallet_screen.funding_descriptor = t.to_string();
                             let _ = w.as_weak().upgrade_in_event_loop(move |w| w.global::<FundingWalletScreen>().invoke_funding_changed(t));
                         }
                         None => s.view.ui.status = "scan: no complete QR seen".into(),
@@ -3693,26 +3697,24 @@ fn preview_mock(w: &AppWindow) {
     v.info.info_body = about_body().as_str().into();
     v.info.info_show_slint = true;
     v.ui.directed = true;
-    w.global::<Compose>().set_gift_sats("330".into());
+    v.compose.gift_sats = "330".into();
     // Through the real formatter so the phone column count previews too.
     set_backup_words(w, &mut v, "legal winner thank year wave sausage worth useful dawn absorb pledge yellow");
     // Mixed word lengths on purpose: the reveal grid must keep its columns
     // aligned whatever the words are.
-    set_reveal_word_list(w, "upset around cover chalk relief live multiply pool define police crouch exile");
+    set_reveal_word_list(&mut v.private_keys, "upset around cover chalk relief live multiply pool define police crouch exile");
     v.ui.reveal_private_format = "recovery".into();
     v.ui.fund_external = true;
     v.ui.funding_ready = true;
-    w.global::<Sweep>().set_funding_summary("taproot · bcrt1p2caq…6hrewe · 2 coins · 220,000 sats".into());
+    v.sweep.funding_summary = "taproot · bcrt1p2caq…6hrewe · 2 coins · 220,000 sats".into();
     v.ui.change_amount = "Change to funding wallet".into();
-    w.global::<FundingWalletScreen>().set_funding_descriptor("tr([a1b2c3d4/86h/1h/0h]tpub…/<0;1>/*)".into());
-    w.global::<FundingWalletScreen>().set_funding_feedback(
-        "Taproot wallet · fingerprint a1b2c3d4 · first address\nbcrt1p2caqg0ht8m7dykfrx2lnrcc85kxs09m3vgur9fl6emljxktnu7es6hrewe"
-            .into(),
-    );
-    w.global::<FundingWalletScreen>().set_funding_valid(true);
+    v.funding_wallet_screen.funding_descriptor = "tr([a1b2c3d4/86h/1h/0h]tpub…/<0;1>/*)".into();
+    v.funding_wallet_screen.funding_feedback = "Taproot wallet · fingerprint a1b2c3d4 · first address\nbcrt1p2caqg0ht8m7dykfrx2lnrcc85kxs09m3vgur9fl6emljxktnu7es6hrewe"
+            .into();
+    v.funding_wallet_screen.funding_valid = true;
     v.ui.to_label = "bcrt1pxs94vakt8gnq…rqmeyu58".into();
-    w.global::<Compose>().set_compose_text("Happy birthday! Paid from cold storage.".into());
-    w.global::<Compose>().set_rate_text("2".into());
+    v.compose.compose_text = "Happy birthday! Paid from cold storage.".into();
+    v.compose.rate_text = "2".into();
     // Worst case on purpose: EVERY row of the structured cost card
     // populated, including the dust-rule fold split (Sal's build-17
     // follow-up — the card replaced the long wrapped cost-line string).
@@ -3734,38 +3736,38 @@ fn preview_mock(w: &AppWindow) {
     v.ui.spend_title = "Spending 1 coin · 200,000 sats".into();
     v.ui.spend_expanded = true;
 
-    w.global::<ExportPsbt>().set_psbt_qr(qr::qr_image("UR:CRYPTO-PSBT/1-1/HKADCSJNCPFGAXHDMOCKPREVIEWFRAME").unwrap_or_default());
-    w.global::<ExportPsbt>().set_psbt_cost_line("fee 360 sats · 1 input · 180 vB".into());
-    w.global::<ExportPsbt>().set_psbt_frame_label("frame 1 / 1".into());
+    v.export_psbt.psbt_qr = qr::qr_matrix("UR:CRYPTO-PSBT/1-1/HKADCSJNCPFGAXHDMOCKPREVIEWFRAME");
+    v.export_psbt.psbt_cost_line = "fee 360 sats · 1 input · 180 vB".into();
+    v.export_psbt.psbt_frame_label = "frame 1 / 1".into();
 
     v.ui.psbt_signed = true;
-    w.global::<Confirm>().set_confirm_note("Happy birthday! Paid from cold storage.".into());
-    w.global::<Confirm>().set_confirm_fee_line("360 sats · 2.0 sat/vB".into());
-    w.global::<Confirm>().set_confirm_locktime_line("Locktime 146209 · block height".into());
+    v.confirm.confirm_note = "Happy birthday! Paid from cold storage.".into();
+    v.confirm.confirm_fee_line = "360 sats · 2.0 sat/vB".into();
+    v.confirm.confirm_locktime_line = "Locktime 146209 · block height".into();
     v.ui.confirm_warn = "".into();
-    w.global::<Confirm>().set_confirm_txid("aaaaaaaabbbbbbbbccccccccddddddddaaaaaaaabbbbbbbbccccccccdddddddd".into());
-    w.global::<Confirm>().set_confirm_context("Directed note · regtest".into());
-    let ins = [PsbtRow {
+    v.confirm.confirm_txid = "aaaaaaaabbbbbbbbccccccccddddddddaaaaaaaabbbbbbbbccccccccdddddddd".into();
+    v.confirm.confirm_context = "Directed note · regtest".into();
+    let ins = [graffito_shell::PsbtRow {
         title: "bcrt1p2caqg0ht8m7dykfrx2lnrcc85kx…".into(),
         subtitle: "aaaaaaaa…aaaaaaaa : 0".into(),
         amount: "200,000".into(),
         kind: "input".into(),
         detail: "".into(),
     }];
-    w.global::<Confirm>().set_confirm_inputs(VecModel::from_slice(&ins));
+    v.confirm.confirm_inputs = ins.to_vec();
     let outs = [
-        PsbtRow {
+        graffito_shell::PsbtRow {
             title: "PNTE100 note from android, yeah!!".into(),
             subtitle: "OP_RETURN · PNTE note · public · 159 bytes".into(),
             amount: "".into(),
             kind: "note".into(),
             detail: "504e5445313030206e6f74652066726f6d20616e64726f69642c20796561682121".into(),
         },
-        PsbtRow { title: "bcrt1pxs94vakt8gnqrwhuxdscwkx5e…".into(), subtitle: "directed recipient".into(), amount: "330".into(), kind: "recipient".into(), detail: "".into() },
-        PsbtRow { title: "bcrt1p8wpt9v4frpf3tkn0srd97pks…".into(), subtitle: "your notebook (keeps the note yours)".into(), amount: "330".into(), kind: "self".into(), detail: "".into() },
-        PsbtRow { title: "bcrt1p2caqg0ht8m7dykfrx2lnrcc…".into(), subtitle: "change back to the funding wallet".into(), amount: "198,980".into(), kind: "change".into(), detail: "".into() },
+        graffito_shell::PsbtRow { title: "bcrt1pxs94vakt8gnqrwhuxdscwkx5e…".into(), subtitle: "directed recipient".into(), amount: "330".into(), kind: "recipient".into(), detail: "".into() },
+        graffito_shell::PsbtRow { title: "bcrt1p8wpt9v4frpf3tkn0srd97pks…".into(), subtitle: "your notebook (keeps the note yours)".into(), amount: "330".into(), kind: "self".into(), detail: "".into() },
+        graffito_shell::PsbtRow { title: "bcrt1p2caqg0ht8m7dykfrx2lnrcc…".into(), subtitle: "change back to the funding wallet".into(), amount: "198,980".into(), kind: "change".into(), detail: "".into() },
     ];
-    w.global::<Confirm>().set_confirm_outputs(VecModel::from_slice(&outs));
+    v.confirm.confirm_outputs = outs.to_vec();
 
     let wallets = [
         graffito_shell::FundingWalletRow { id: "aa".into(), label: "Signer · bc1p5cyxnux…".into(), meta: "taproot · 220,000 sats · 2 coins".into(), active: true, change_addr: "bc1p3qkhfe…uhk7".into(), coins: Vec::new(), coin_title: "".into(), expanded: false },

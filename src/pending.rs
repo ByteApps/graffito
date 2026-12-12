@@ -1415,7 +1415,7 @@ pub(crate) fn apply_psbt_broadcast_result(&mut self, w: &AppWindow, r: PsbtBroad
             st.built_psbt = None;
             st.signed_psbt = None;
             st.ur_frames.clear();
-            w.global::<Compose>().set_compose_text("".into());
+            st.view.compose.compose_text = "".into();
             st.view.ui.fund_external = false;
             st.view.ui.psbt_signed = false;
             if wallet_flow {
@@ -1528,9 +1528,9 @@ pub(crate) fn apply_spending_consolidate_result(&mut self, w: &AppWindow, r: Spe
 /// so this runs once per landed broadcast instead — same end state
 /// (idempotent to call more than once), since in practice only one
 /// broadcast is ever in flight at a time.
-pub(crate) fn clear_wallet_tx_busy(&mut self, w: &AppWindow) {
+pub(crate) fn clear_wallet_tx_busy(&mut self, _w: &AppWindow) {
     self.wallet_tx_busy = false;
-    w.global::<Confirm>().set_wallet_tx_busy(false);
+    self.view.confirm.wallet_tx_busy = false;
 }
 
 pub(crate) fn apply_notebook_compose_result(&mut self, w: &AppWindow, r: NotebookComposeResult) {
@@ -1545,7 +1545,7 @@ pub(crate) fn apply_notebook_compose_result(&mut self, w: &AppWindow, r: Noteboo
                 println!("cb: pq-compose flags={}", r.pq_flags);
             }
             st.view.ui.status = format!("broadcast {}…", &txid[..12.min(txid.len())]).into();
-            w.global::<Compose>().set_compose_text("".into());
+            st.view.compose.compose_text = "".into();
             st.view.ui.change_address = "".into();
             st.view.ui.change_expanded = false;
             st.view.ui.spend_expanded = false;
@@ -1657,7 +1657,7 @@ pub(crate) fn apply_spending_compose_result(&mut self, w: &AppWindow, r: Spendin
                 if r.recipients.len() > 1 { format!(" recipients={}", r.recipients.len()) } else { String::new() }
             );
             st.view.ui.status = format!("broadcast {}…", &r.txid[..12.min(r.txid.len())]).into();
-            w.global::<Compose>().set_compose_text("".into());
+            st.view.compose.compose_text = "".into();
             st.view.ui.change_address = "".into();
             st.view.ui.change_expanded = false;
             st.view.ui.spend_expanded = false;
@@ -1797,7 +1797,7 @@ pub(crate) fn apply_mixed_compose_result(&mut self, w: &AppWindow, r: MixedCompo
                 if r.recipients.len() > 1 { format!(" recipients={}", r.recipients.len()) } else { String::new() }
             );
             st.view.ui.status = format!("broadcast {}…", &r.txid[..12.min(r.txid.len())]).into();
-            w.global::<Compose>().set_compose_text("".into());
+            st.view.compose.compose_text = "".into();
             st.view.ui.change_address = "".into();
             st.view.ui.change_expanded = false;
             st.view.ui.spend_expanded = false;
@@ -1829,7 +1829,7 @@ pub(crate) fn apply_mixed_compose_result(&mut self, w: &AppWindow, r: MixedCompo
 /// screen 26's Broadcast button tappable again.
 pub(crate) fn clear_compose_busy(&mut self, w: &AppWindow) {
     self.compose_busy = false;
-    w.global::<Compose>().set_compose_sending(false);
+    self.view.compose.compose_sending = false;
     self.view.ui.compose_stage = "".into();
     self.clear_wallet_tx_busy(w);
 }
@@ -2804,48 +2804,47 @@ pub(crate) fn apply_spending_refresh_result(&mut self, w: &AppWindow, r: Spendin
 /// subtitle, and the Coins screen's "spending" segment rows. Cheap local
 /// derivation only — no chain call (callers that need fresh data call
 /// [`spending_refresh_async`] first).
-pub(crate) fn update_spending_ui(&mut self, w: &AppWindow) {
+pub(crate) fn update_spending_ui(&mut self, _w: &AppWindow) {
     let st = self;
     st.view.ui.spending_capable = st.spending_capable;
     let enabled = st.store.as_ref().map(|s| s.spending.enabled).unwrap_or(false);
     st.view.ui.spending_enabled = enabled;
     if !st.spending_capable {
-        w.global::<PayFrom>().set_spending_summary("".into());
+        st.view.pay_from.spending_summary = "".into();
         st.view.ui.spending_balance_line = "".into();
-        w.global::<Settings>().set_spending_address("".into());
-        w.global::<Settings>().set_spending_qr(slint::Image::default());
-        let empty: Vec<SpendingCoinItem> = Vec::new();
-        w.global::<Coins>().set_spending_coins_list(VecModel::from_slice(&empty));
+        st.view.settings.spending_address = "".into();
+        st.view.settings.spending_qr = Default::default();
+        st.view.coins.spending_coins_list = Vec::new();
         return;
     }
     let n = st.spending_coins.len();
     let total: u64 = st.spending_coins.iter().map(|c| c.value).sum();
     if !st.spending_scanned {
-        w.global::<PayFrom>().set_spending_summary(if enabled { "tap to scan…".to_string() } else { String::new() }.into());
+        st.view.pay_from.spending_summary = if enabled { "tap to scan…".to_string() } else { String::new() }.into();
         st.view.ui.spending_balance_line = "not scanned yet — tap refresh".into();
     } else {
         let line = format!("{} sats · {n} coin{}", commas(total), if n == 1 { "" } else { "s" });
-        w.global::<PayFrom>().set_spending_summary(line.clone().into());
+        st.view.pay_from.spending_summary = line.clone().into();
         st.view.ui.spending_balance_line = line.into();
     }
     if let (Some(src), Some(store)) = (st.spending_source.as_ref(), st.store.as_ref()) {
         if let Ok(d) = src.derive(0, store.spending.next_receive) {
-            w.global::<Settings>().set_spending_address(d.address.clone().into());
-            w.global::<Settings>().set_spending_qr(qr::qr_image(&d.address.to_uppercase()).unwrap_or_default());
+            st.view.settings.spending_address = d.address.clone().into();
+            st.view.settings.spending_qr = qr::qr_matrix(&d.address.to_uppercase());
         }
     }
     let exb = st.explorer_base();
     let _ = exb; // per-coin explorer link not shown here — status is enough
-    let rows: Vec<SpendingCoinItem> = st
+    let rows: Vec<graffito_shell::SpendingCoinItem> = st
         .spending_coins
         .iter()
-        .map(|c| SpendingCoinItem {
+        .map(|c| graffito_shell::SpendingCoinItem {
             address: short_addr(&c.address).into(),
             value: c.value.to_string().into(),
             status: if c.confirmed { "confirmed" } else { "unconfirmed" }.into(),
         })
         .collect();
-    w.global::<Coins>().set_spending_coins_list(VecModel::from_slice(&rows));
+    st.view.coins.spending_coins_list = rows;
 }
 }
 

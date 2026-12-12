@@ -121,7 +121,9 @@ fn fee_and_gift_overrides_apply_this_note_and_are_gone_on_the_next_compose() {
     assert!(!app.global::<Compose>().get_ov_fee());
     assert!(!app.global::<Compose>().get_has_overrides());
 
+    st.sync_in(&app);
     st.on_set_fee_tier(&app, 2); // "fast" — a per-note override
+    st.sync_out(&app);
     assert_eq!(app.global::<Compose>().get_fee_tier(), 2);
     assert!(app.global::<Compose>().get_ov_fee(), "the fee pill/card row must show the quiet override marker");
     assert!(app.global::<Compose>().get_has_overrides());
@@ -175,7 +177,9 @@ fn quantum_toggle_off_is_session_only_never_sticky_across_composes() {
     // firing `toggled` — mirror that (the handler itself only tracks the
     // sticky opt-out flag, same as the production Switch's wiring).
     app.global::<Compose>().set_pq_mlkem_enabled(false);
+    st.sync_in(&app);
     st.on_pq_mlkem_toggled(&app, false); // per-note opt-out
+    st.sync_out(&app);
     assert!(st.pq_mlkem_user_off);
     assert!(app.global::<Compose>().get_ov_quantum());
 
@@ -278,8 +282,12 @@ fn reset_overrides_restores_every_field_and_clears_the_card_flags() {
     st.pick_contact_core(&app, "self");
     st.sync_out(&app);
 
+    st.sync_in(&app);
     st.on_set_compose_visibility(&app, false); // override to Public
+    st.sync_out(&app);
+    st.sync_in(&app);
     st.on_set_fee_tier(&app, 0); // override to economy
+    st.sync_out(&app);
     assert!(app.global::<Compose>().get_ov_visibility());
     assert!(app.global::<Compose>().get_ov_fee());
     assert!(app.global::<Compose>().get_has_overrides());
@@ -313,7 +321,9 @@ fn quantum_pill_states_single_recipient_keyed_and_unkeyed() {
     st.refresh_compose_pq(&app);
     st.sync_out(&app);
 
+    st.sync_in(&app);
     let (label, muted, eligible) = st.pq_pill_state(&app);
+    st.sync_out(&app);
     assert_eq!(label, "no PQ key");
     assert!(muted);
     assert!(eligible, "PQ still applies to this note — the sheet explains the missing key");
@@ -328,7 +338,9 @@ fn quantum_pill_states_single_recipient_keyed_and_unkeyed() {
     st.sync_in(&app);
     st.refresh_compose_pq(&app);
     st.sync_out(&app);
+    st.sync_in(&app);
     let (label, muted, eligible) = st.pq_pill_state(&app);
+    st.sync_out(&app);
     assert_eq!(label, "PQ 768", "defaults ON once a key is available");
     assert!(!muted);
     assert!(eligible);
@@ -337,7 +349,9 @@ fn quantum_pill_states_single_recipient_keyed_and_unkeyed() {
     st.sync_in(&app);
     st.on_pq_mlkem_toggled(&app, false);
     st.sync_out(&app);
+    st.sync_in(&app);
     let (label, muted, eligible) = st.pq_pill_state(&app);
+    st.sync_out(&app);
     assert_eq!(label, "PQ off");
     assert!(!muted);
     assert!(eligible);
@@ -354,7 +368,9 @@ fn quantum_pill_not_eligible_for_a_public_note() {
     st.sync_in(&app);
     st.refresh_compose_pq(&app);
     st.sync_out(&app);
+    st.sync_in(&app);
     let (_label, muted, eligible) = st.pq_pill_state(&app);
+    st.sync_out(&app);
     assert!(muted);
     assert!(!eligible, "a public note must not offer a live PQ pill at all");
 }
@@ -379,7 +395,9 @@ fn quantum_pill_states_multi_recipient_partial_then_full_keying() {
     st.refresh_compose_pq(&app);
     st.sync_out(&app);
 
+    st.sync_in(&app);
     let (label, muted, eligible) = st.pq_pill_state(&app);
+    st.sync_out(&app);
     assert_eq!(label, "no PQ key · 0 of 2");
     assert!(muted);
     assert!(eligible);
@@ -391,7 +409,9 @@ fn quantum_pill_states_multi_recipient_partial_then_full_keying() {
     st.sync_in(&app);
     st.refresh_compose_pq(&app);
     st.sync_out(&app);
+    st.sync_in(&app);
     let (label, muted, eligible) = st.pq_pill_state(&app);
+    st.sync_out(&app);
     assert_eq!(label, "no PQ key · 1 of 2");
     assert!(muted);
     assert!(eligible);
@@ -403,7 +423,9 @@ fn quantum_pill_states_multi_recipient_partial_then_full_keying() {
     st.sync_in(&app);
     st.refresh_compose_pq(&app);
     st.sync_out(&app);
+    st.sync_in(&app);
     let (label, muted, eligible) = st.pq_pill_state(&app);
+    st.sync_out(&app);
     assert_eq!(label, "PQ 768+1024", "both recipients keyed — mixed levels joined");
     assert!(!muted);
     assert!(eligible);
@@ -473,7 +495,9 @@ fn card_quantum_row_on_off_and_no_key_text() {
     st.sync_in(&app);
     st.refresh_compose_pq(&app);
     st.sync_out(&app);
+    st.sync_in(&app);
     st.refresh_compose_pills(&app); // card-quantum-* is set here, not by refresh_compose_pq
+    st.sync_out(&app);
 
     // No key on file: grey "no PQ key".
     let (val, muted) = (

@@ -27,7 +27,7 @@ use crate::*;
 ///   which is why this case is checked FIRST (among directed notes) and
 ///   short-circuits past the password branch even when `FLAG_PW` is also
 ///   set.
-pub(crate) fn refresh_note_unlock_ui(w: &AppWindow, v: &mut graffito_shell::Views, n: &app_core::store::NoteRecord) {
+pub(crate) fn refresh_note_unlock_ui(_w: &AppWindow, v: &mut graffito_shell::Views, n: &app_core::store::NoteRecord) {
     use app_core::notes_core::envelope::{FLAG_MLKEM, FLAG_PW};
 
     // Multi-recipient pq notes (plans/PLAN-graffito-multi-pq.md) populate
@@ -39,12 +39,12 @@ pub(crate) fn refresh_note_unlock_ui(w: &AppWindow, v: &mut graffito_shell::View
     // not the locked-body shape).
     let locked = n.locked.is_some() || n.locked_multi.is_some();
     v.ui.note_locked = locked;
-    w.global::<Note>().set_note_unlock_busy(false);
+    v.note.note_unlock_busy = false;
     v.ui.note_unlock_show_button = false;
     if !locked {
-        w.global::<Note>().set_note_unlock_needs_password(false);
+        v.note.note_unlock_needs_password = false;
         v.ui.note_unlock_caption = "".into();
-        w.global::<Note>().set_note_unlock_passphrase("".into());
+        v.note.note_unlock_passphrase = "".into();
         return;
     }
     let is_self =
@@ -52,7 +52,7 @@ pub(crate) fn refresh_note_unlock_ui(w: &AppWindow, v: &mut graffito_shell::View
     if is_self {
         let needs_password = n.pq_flags & FLAG_PW != 0;
         let needs_mlkem = n.pq_flags & FLAG_MLKEM != 0;
-        w.global::<Note>().set_note_unlock_needs_password(needs_password);
+        v.note.note_unlock_needs_password = needs_password;
         v.ui.note_unlock_caption = if needs_mlkem && needs_password {
                 "Also needs your quantum key to reopen — you'll be asked if it isn't \
                  loaded. Losing either the password or the key loses this note forever."
@@ -66,21 +66,21 @@ pub(crate) fn refresh_note_unlock_ui(w: &AppWindow, v: &mut graffito_shell::View
             }
             .into();
         v.ui.note_unlock_show_button = true;
-        w.global::<Note>().set_note_unlock_passphrase("".into());
+        v.note.note_unlock_passphrase = "".into();
         return;
     }
     let sender_kem_locked = !n.received && (n.pq_flags & FLAG_MLKEM != 0);
     if sender_kem_locked {
-        w.global::<Note>().set_note_unlock_needs_password(false);
+        v.note.note_unlock_needs_password = false;
         v.ui.note_unlock_caption = "Can't re-read this note — it's sealed to the recipient's key.".into();
     } else if n.pq_flags & FLAG_PW != 0 {
-        w.global::<Note>().set_note_unlock_needs_password(true);
+        v.note.note_unlock_needs_password = true;
         v.ui.note_unlock_caption = "".into();
     } else {
-        w.global::<Note>().set_note_unlock_needs_password(false);
+        v.note.note_unlock_needs_password = false;
         v.ui.note_unlock_caption = "Sealed to a quantum key this device doesn't hold.".into();
     }
-    w.global::<Note>().set_note_unlock_passphrase("".into());
+    v.note.note_unlock_passphrase = "".into();
 }
 
 /// Build screen 5's detail text block for note `n` — shared by
@@ -157,8 +157,8 @@ pub(crate) fn on_unlock_note(&mut self, w: &AppWindow) {
             return;
         };
         let identity = identity.clone_fields();
-        let password = w.global::<Note>().get_note_unlock_passphrase().to_string();
-        w.global::<Note>().set_note_unlock_busy(true);
+        let password = self.view.note.note_unlock_passphrase.as_str().to_string();
+        self.view.note.note_unlock_busy = true;
 
         // A SELF-note's locked body goes through the VIEW-ONLY path
         // (plans/PLAN-graffito-self-pw.md): `unlock_note`/`unlock_sent` refuse it
@@ -188,7 +188,7 @@ pub(crate) fn on_unlock_note(&mut self, w: &AppWindow) {
                 ),
                 None => Err(app_core::Error::Store("no store".into())),
             };
-            w.global::<Note>().set_note_unlock_busy(false);
+            self.view.note.note_unlock_busy = false;
             match result {
                 Ok(text) => {
                     println!("cb: unlock-note ok view-only");
@@ -197,13 +197,13 @@ pub(crate) fn on_unlock_note(&mut self, w: &AppWindow) {
                         self.store.as_ref().and_then(|store| store.notes.iter().find(|n| n.note_id == note_id))
                     {
                         let detail = format_note_detail(n, watch, Some(text.as_str()));
-                        w.global::<Note>().set_note_detail(detail.into());
+                        self.view.note.note_detail = detail.into();
                     }
                     self.view.ui.note_locked = false;
-                    w.global::<Note>().set_note_unlock_needs_password(false);
+                    self.view.note.note_unlock_needs_password = false;
                     self.view.ui.note_unlock_show_button = false;
                     self.view.ui.note_unlock_caption = "".into();
-                    w.global::<Note>().set_note_unlock_passphrase("".into());
+                    self.view.note.note_unlock_passphrase = "".into();
                 }
                 Err(e) => {
                     println!("cb: unlock-note err={e}");
@@ -218,7 +218,7 @@ pub(crate) fn on_unlock_note(&mut self, w: &AppWindow) {
             Some(store) => store.unlock_note(&note_id, &identity, &secrets, Some(password.as_str())),
             None => Err(app_core::Error::Store("no store".into())),
         };
-        w.global::<Note>().set_note_unlock_busy(false);
+        self.view.note.note_unlock_busy = false;
         match result {
             Ok(_text) => {
                 println!("cb: unlock-note ok");
@@ -237,8 +237,8 @@ pub(crate) fn on_unlock_note(&mut self, w: &AppWindow) {
         }
     }
 
-pub(crate) fn on_open_note_web(&mut self, w: &AppWindow) {
-        let url = w.global::<Note>().get_note_web_url().to_string();
+pub(crate) fn on_open_note_web(&mut self, _w: &AppWindow) {
+        let url = self.view.note.note_web_url.to_string();
         if url.is_empty() {
             return;
         }
@@ -247,7 +247,7 @@ pub(crate) fn on_open_note_web(&mut self, w: &AppWindow) {
     }
 
 pub(crate) fn on_reply_to_note(&mut self, w: &AppWindow) {
-        let addr = w.global::<Note>().get_note_reply_address().to_string();
+        let addr = self.view.note.note_reply_address.to_string();
         if addr.is_empty() {
             return;
         }
@@ -257,7 +257,7 @@ pub(crate) fn on_reply_to_note(&mut self, w: &AppWindow) {
     }
 
 pub(crate) fn on_reply_all_to_note(&mut self, w: &AppWindow) {
-        let addrs: Vec<String> = w.global::<Note>().get_note_reply_set().iter().map(|c| c.address.to_string()).collect();
+        let addrs: Vec<String> = self.view.note.note_reply_set.iter().map(|c| c.address.to_string()).collect();
         let Some((first, rest)) = addrs.split_first() else { return };
         println!("cb: reply-all to={} n={}", addrs.join(","), addrs.len());
         self.view.ui.compose_return = Route::Note;

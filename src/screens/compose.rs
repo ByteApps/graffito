@@ -316,7 +316,7 @@ pub(crate) enum PayfromShape {
 /// Clears `cost_line`: the plain accent text only renders while the card
 /// is empty (error/status messaging goes through [`set_cost_status`]).
 pub(crate) fn set_cost_card(
-    w: &AppWindow,
+    _w: &AppWindow,
     v: &mut graffito_shell::Views,
     size: String,
     fee: String,
@@ -324,11 +324,11 @@ pub(crate) fn set_cost_card(
     dust: String,
     fold_total: Option<(u64, u64)>,
 ) {
-    w.global::<Compose>().set_cost_line("".into());
-    w.global::<Compose>().set_cost_size(size.into());
-    w.global::<Compose>().set_cost_fee(fee.into());
-    w.global::<Compose>().set_cost_gift(gift.into());
-    w.global::<Compose>().set_cost_dust(dust.into());
+    v.compose.cost_line = "".into();
+    v.compose.cost_size = size.into();
+    v.compose.cost_fee = fee.into();
+    v.compose.cost_gift = gift.into();
+    v.compose.cost_dust = dust.into();
     match fold_total {
         Some((folded, total)) => {
             v.ui.cost_fold = format!("+{} sats", commas(folded)).into();
@@ -345,14 +345,14 @@ pub(crate) fn set_cost_card(
 /// "~N sats fee minimum", "funded from the external wallet"): plain
 /// accent `cost_line` text, structured card hidden — these render exactly
 /// as they did before the card existed.
-pub(crate) fn set_cost_status(w: &AppWindow, v: &mut graffito_shell::Views, text: String) {
-    w.global::<Compose>().set_cost_size("".into());
-    w.global::<Compose>().set_cost_fee("".into());
-    w.global::<Compose>().set_cost_gift("".into());
-    w.global::<Compose>().set_cost_dust("".into());
+pub(crate) fn set_cost_status(_w: &AppWindow, v: &mut graffito_shell::Views, text: String) {
+    v.compose.cost_size = "".into();
+    v.compose.cost_fee = "".into();
+    v.compose.cost_gift = "".into();
+    v.compose.cost_dust = "".into();
     v.ui.cost_fold = "".into();
     v.ui.cost_total = "".into();
-    w.global::<Compose>().set_cost_line(text.into());
+    v.compose.cost_line = text.into();
 }
 
 /// The tx builders fold sub-dust change into the fee (notes-core rule: a
@@ -436,9 +436,9 @@ pub(crate) fn active_funding_pill(&self) -> Option<String> {
 /// lookup does. Called whenever the extra-recipient list changes: a fresh
 /// primary pick (cleared), `on_add_chip` (appended), `on_remove_chip`
 /// (removed).
-pub(crate) fn refresh_to_chips(&self, w: &AppWindow) {
+pub(crate) fn refresh_to_chips(&mut self, _w: &AppWindow) {
     let st = self;
-    let rows: Vec<ContactItem> = st
+    let rows: Vec<graffito_shell::ContactItem> = st
         .to_addresses_extra
         .iter()
         .map(|a| {
@@ -448,10 +448,10 @@ pub(crate) fn refresh_to_chips(&self, w: &AppWindow) {
                 .find(|c| &c.address == a && !c.name.is_empty())
                 .map(|c| c.name.clone())
                 .unwrap_or_default();
-            ContactItem { address: a.clone().into(), name: name.into(), synced: false, sync_status: 0, pq: false }
+            graffito_shell::ContactItem { address: a.clone().into(), name: name.into(), synced: false, sync_status: 0, pq: false }
         })
         .collect();
-    w.global::<Compose>().set_to_chips(VecModel::from_slice(&rows));
+    st.view.compose.to_chips = rows;
 }
 
 /// Multi-select: append `addr` to `st.to_addresses_extra` (validated,
@@ -490,7 +490,7 @@ pub(crate) fn add_recipient_chip(&mut self, w: &AppWindow, addr: &str) {
     // (notes-core's `Error::RecipientNotTaproot`, surfaced when Sign is
     // tapped) — checked proactively here too, before it's even added as a
     // chip, since private+non-taproot is knowable immediately.
-    if w.global::<Compose>().get_compose_private() && parsed.p2tr_x.is_none() {
+    if st.view.compose.compose_private && parsed.p2tr_x.is_none() {
         println!("cb: add-chip err=not-taproot");
         st.view.ui.status = "private directed notes need a taproot (bc1p…) recipient".into();
         return;
@@ -559,7 +559,7 @@ pub(crate) fn apply_compose_defaults(&mut self, w: &AppWindow) {
     let st = self;
     let d = st.compose_defaults.clone();
     let watch = st.ident.as_ref().map(|i| i.is_watch()).unwrap_or(false);
-    w.global::<Compose>().set_compose_private(d.visibility_private && !watch);
+    st.view.compose.compose_private = d.visibility_private && !watch;
     let f = st.fees.clone().unwrap_or_default();
     let rate = match d.fee_tier {
         0 => f.economy,
@@ -568,14 +568,14 @@ pub(crate) fn apply_compose_defaults(&mut self, w: &AppWindow) {
         _ => f.hour,
     }
     .max(1.0);
-    w.global::<Compose>().set_fee_tier(d.fee_tier);
-    w.global::<Compose>().set_rate_text(format!("{rate}").into());
-    w.global::<Compose>().set_gift_sats(d.gift_sats.to_string().into());
-    w.global::<Compose>().set_gift_error("".into());
-    w.global::<Compose>().set_gift_valid(true);
+    st.view.compose.fee_tier = d.fee_tier;
+    st.view.compose.rate_text = format!("{rate}").into();
+    st.view.compose.gift_sats = d.gift_sats.to_string().into();
+    st.view.compose.gift_error = "".into();
+    st.view.compose.gift_valid = true;
     st.consolidate_coins = d.coins == "consolidate";
     st.coins_overridden = false;
-    w.global::<PayFrom>().set_coin_strategy(if st.consolidate_coins { 1 } else { 0 });
+    st.view.pay_from.coin_strategy = if st.consolidate_coins { 1 } else { 0 };
     // The ML-KEM hybrid's per-session sticky opt-out (`pq_mlkem_user_off`,
     // read by `refresh_compose_pq`) re-stamps from the DEFAULT every time —
     // this is the fix for the plan's called-out bug ("the ML-KEM switch
@@ -583,8 +583,8 @@ pub(crate) fn apply_compose_defaults(&mut self, w: &AppWindow) {
     // can change it for THIS note, but the next note always starts here.
     st.pq_mlkem_user_off = d.pq_mlkem_off;
     st.compose_overrides.clear();
-    w.global::<Compose>().set_sheet_kind("".into());
-    w.global::<Compose>().set_card_open(false);
+    st.view.compose.sheet_kind = "".into();
+    st.view.compose.card_open = false;
     st.refresh_compose_override_flags(w);
 }
 
@@ -610,7 +610,7 @@ pub(crate) fn apply_compose_default_payfrom(&mut self, w: &AppWindow) {
         }
         "ask" => {
             st.resolve_payfrom_default(w);
-            w.global::<Compose>().set_sheet_kind("payfrom".into());
+            st.view.compose.sheet_kind = "payfrom".into();
         }
         _ => {
             st.resolve_payfrom_default(w);
@@ -622,15 +622,15 @@ pub(crate) fn apply_compose_default_payfrom(&mut self, w: &AppWindow) {
 /// (`pick_contact_core`'s tail), after every default has settled: the
 /// exact policy this note starts from, for a suite to assert against
 /// without screenshotting pills.
-pub(crate) fn compose_effective_log(&self, w: &AppWindow) -> String {
+pub(crate) fn compose_effective_log(&self, _w: &AppWindow) -> String {
     let st = self;
-    let visibility = if w.global::<Compose>().get_compose_private() { "private" } else { "public" };
-    let fee = fee_tier_name(w.global::<Compose>().get_fee_tier());
-    let gift = w.global::<Compose>().get_gift_sats().to_string();
+    let visibility = if st.view.compose.compose_private { "private" } else { "public" };
+    let fee = fee_tier_name(st.view.compose.fee_tier);
+    let gift = st.view.compose.gift_sats.to_string();
     let pay_from = st.view.ui.pay_from.to_string();
     let coins = if st.consolidate_coins { "consolidate" } else { "fewest" };
     let pq = if st.pq_mlkem_user_off { "off" } else { "on" };
-    let pw = if w.global::<Compose>().get_pq_passphrase_enabled() { st.pq_pw_cost.as_str() } else { "none" };
+    let pw = if st.view.compose.pq_passphrase_enabled { st.pq_pw_cost.as_str() } else { "none" };
     format!("visibility={visibility} fee={fee} gift={gift} pay-from={pay_from} coins={coins} pq={pq} pw={pw}")
 }
 
@@ -639,9 +639,9 @@ pub(crate) fn compose_effective_log(&self, w: &AppWindow) -> String {
 /// exists purely so the open transition is LOGGED (`cb: compose-card open`)
 /// — a close (tap-outside or re-tap) is silent, matching the plan's log
 /// list, which names only the open transition.
-pub(crate) fn on_compose_card_toggle(&mut self, w: &AppWindow) {
-    let opening = !w.global::<Compose>().get_card_open();
-    w.global::<Compose>().set_card_open(opening);
+pub(crate) fn on_compose_card_toggle(&mut self, _w: &AppWindow) {
+    let opening = !self.view.compose.card_open;
+    self.view.compose.card_open = opening;
     if opening {
         println!("cb: compose-card open");
     }
@@ -651,12 +651,12 @@ pub(crate) fn on_compose_card_toggle(&mut self, w: &AppWindow) {
 /// pill): close the card and open that row's per-note sheet.
 pub(crate) fn on_compose_card_row(&mut self, w: &AppWindow, key: SharedString) {
     println!("cb: compose-card row={key}");
-    w.global::<Compose>().set_card_open(false);
-    w.global::<Compose>().set_sheet_kind(key.clone());
+    self.view.compose.card_open = false;
+    self.view.compose.sheet_kind = key.to_string();
     // "Make this my default" is unchecked every time a sheet opens — this
     // is the ONE choke point every sheet-opening tap (pill or gear-card
     // row) runs through.
-    w.global::<Compose>().set_promote_default(false);
+    self.view.compose.promote_default = false;
     // The old "Security" collapsible (now split into the passphrase and
     // quantum sheets) fired this on open — preserved for the lazy
     // self-note imported-key load (`ensure_pq_imported_loaded`) and the
@@ -677,20 +677,20 @@ pub(crate) fn on_compose_card_row(&mut self, w: &AppWindow, key: SharedString) {
 /// only for the cost pills — the enable switch/text have no default to
 /// promote to.
 pub(crate) fn on_compose_sheet_done(&mut self, w: &AppWindow) {
-    let kind = w.global::<Compose>().get_sheet_kind().to_string();
-    let promote = w.global::<Compose>().get_promote_default();
+    let kind = self.view.compose.sheet_kind.to_string();
+    let promote = self.view.compose.promote_default;
     if promote {
         match kind.as_str() {
             "visibility" => {
-                let private = w.global::<Compose>().get_compose_private();
+                let private = self.view.compose.compose_private;
                 let v = if private { "private" } else { "public" };
                 self.on_set_compose_default_visibility(w, v.into());
                 self.set_compose_override(w, "visibility", v, true);
             }
             "fee" => {
-                let tier = w.global::<Compose>().get_fee_tier();
+                let tier = self.view.compose.fee_tier;
                 let tier_name = fee_tier_name(tier);
-                let rate = w.global::<Compose>().get_rate_text().to_string();
+                let rate = self.view.compose.rate_text.to_string();
                 self.on_set_compose_default_fee(w, tier_name.into(), rate.into());
                 self.set_compose_override(w, "fee", tier_name, true);
             }
@@ -702,20 +702,18 @@ pub(crate) fn on_compose_sheet_done(&mut self, w: &AppWindow) {
                 // re-validated here rather than trusting `gift-valid`,
                 // since the field's two-way binding can hold an untyped
                 // value the user never committed via Return/blur.
-                let t = w.global::<Compose>().get_gift_sats().to_string();
+                let t = self.view.compose.gift_sats.to_string();
                 match t.trim().parse::<u64>() {
                     Ok(n) if n >= DUST_SATS => {
                         self.on_set_compose_default_gift(w, t.clone().into());
-                        w.global::<Compose>().set_gift_error("".into());
-                        w.global::<Compose>().set_gift_valid(true);
+                        self.view.compose.gift_error = "".into();
+                        self.view.compose.gift_valid = true;
                         self.set_compose_override(w, "gift", &n.to_string(), true);
                     }
                     _ => {
                         println!("cb: compose-override gift=err below-dust");
-                        w.global::<Compose>().set_gift_error(
-                            format!("below dust ({DUST_SATS} sats) — the network would reject the note").into(),
-                        );
-                        w.global::<Compose>().set_gift_valid(false);
+                        self.view.compose.gift_error = format!("below dust ({DUST_SATS} sats) — the network would reject the note").into();
+                        self.view.compose.gift_valid = false;
                         return; // keep the sheet open — do not close on refusal
                     }
                 }
@@ -726,7 +724,7 @@ pub(crate) fn on_compose_sheet_done(&mut self, w: &AppWindow) {
                 self.set_compose_override(w, "payfrom", &src, true);
             }
             "quantum" => {
-                let on = w.global::<Compose>().get_pq_mlkem_enabled();
+                let on = self.view.compose.pq_mlkem_enabled;
                 let v = if on { "on" } else { "off" };
                 self.on_set_compose_default_pq_mlkem(w, v.into());
                 self.set_compose_override(w, "quantum", v, true);
@@ -745,8 +743,8 @@ pub(crate) fn on_compose_sheet_done(&mut self, w: &AppWindow) {
             _ => {}
         }
     }
-    w.global::<Compose>().set_promote_default(false);
-    w.global::<Compose>().set_sheet_kind("".into());
+    self.view.compose.promote_default = false;
+    self.view.compose.sheet_kind = "".into();
 }
 
 pub(crate) fn on_compose_reset_overrides(&mut self, w: &AppWindow) {
@@ -758,8 +756,8 @@ pub(crate) fn on_compose_reset_overrides(&mut self, w: &AppWindow) {
 
 pub(crate) fn on_compose_edit_defaults(&mut self, w: &AppWindow) {
     println!("cb: compose-card edit-defaults");
-    w.global::<Compose>().set_card_open(false);
-    w.global::<Compose>().set_sheet_kind("".into());
+    self.view.compose.card_open = false;
+    self.view.compose.sheet_kind = "".into();
     // Sal's explicit ask: this opens ONLY the compose-defaults subset, not
     // the full Settings screen — `open_settings_screen(w, true)` sets
     // `Settings.settings-compose-only` (settings.slint hides every other
@@ -785,7 +783,7 @@ pub(crate) fn on_compose_defaults_return(&mut self, w: &AppWindow) {
     let d = st.compose_defaults.clone();
     if !st.compose_overrides.contains("visibility") {
         let watch = st.ident.as_ref().map(|i| i.is_watch()).unwrap_or(false);
-        w.global::<Compose>().set_compose_private(d.visibility_private && !watch);
+        st.view.compose.compose_private = d.visibility_private && !watch;
     }
     if !st.compose_overrides.contains("fee") {
         let f = st.fees.clone().unwrap_or_default();
@@ -796,11 +794,11 @@ pub(crate) fn on_compose_defaults_return(&mut self, w: &AppWindow) {
             _ => f.hour,
         }
         .max(1.0);
-        w.global::<Compose>().set_fee_tier(d.fee_tier);
-        w.global::<Compose>().set_rate_text(format!("{rate}").into());
+        st.view.compose.fee_tier = d.fee_tier;
+        st.view.compose.rate_text = format!("{rate}").into();
     }
     if !st.compose_overrides.contains("gift") {
-        w.global::<Compose>().set_gift_sats(d.gift_sats.to_string().into());
+        st.view.compose.gift_sats = d.gift_sats.to_string().into();
     }
     if !st.compose_overrides.contains("payfrom") {
         st.apply_compose_default_payfrom(w);
@@ -817,15 +815,15 @@ pub(crate) fn on_compose_defaults_return(&mut self, w: &AppWindow) {
 /// device default) — called on every fresh compose session AND after
 /// every `on_set_compose_locktime` tap, so the panel always reflects
 /// exactly what the next Sign would build with.
-pub(crate) fn refresh_compose_locktime_panel(&self, w: &AppWindow) {
+pub(crate) fn refresh_compose_locktime_panel(&mut self, _w: &AppWindow) {
     let st = self;
     let policy = st.tx_lock_time_override.unwrap_or(st.lock_time_policy);
     let tip = st.store.as_ref().map(|s| s.tip_height);
     let (mode, height, effective, warn) = locktime_panel_values(policy, tip);
-    w.global::<Compose>().set_compose_locktime_mode(mode.into());
-    w.global::<Compose>().set_compose_locktime_height(height.into());
-    w.global::<Compose>().set_compose_locktime_effective(effective.into());
-    w.global::<Compose>().set_compose_locktime_warn(warn.into());
+    st.view.compose.compose_locktime_mode = mode.into();
+    st.view.compose.compose_locktime_height = height.into();
+    st.view.compose.compose_locktime_effective = effective.into();
+    st.view.compose.compose_locktime_warn = warn.into();
 }
 
 /// Whether the compose screen's post-quantum "Security" section applies at
@@ -840,9 +838,9 @@ pub(crate) fn refresh_compose_locktime_panel(&self, w: &AppWindow) {
 /// visibility condition (app.slint mirrors this exact logic) and every
 /// Rust caller that needs to know whether pq layers are even reachable
 /// right now.
-pub(crate) fn pq_compose_eligible(&self, w: &AppWindow) -> bool {
+pub(crate) fn pq_compose_eligible(&self, _w: &AppWindow) -> bool {
     let st = self;
-    w.global::<Compose>().get_compose_private()
+    st.view.compose.compose_private
         && st.ident.as_ref().map(|i| !i.is_watch()).unwrap_or(false)
         && st.payfrom_active_source == "notebook"
 }
@@ -927,9 +925,9 @@ pub(crate) fn refresh_compose_pq(
         // stale lingers if the section becomes reachable again mid-session
         // (e.g. the user removes an extra recipient chip).
         st.view.ui.pq_quantum_resistant = false;
-        w.global::<Compose>().set_pq_security_label("".into());
-        w.global::<Compose>().set_pq_mlkem_available(false);
-        w.global::<Compose>().set_pq_mlkem_caption("".into());
+        st.view.compose.pq_security_label = "".into();
+        st.view.compose.pq_mlkem_available = false;
+        st.view.compose.pq_mlkem_caption = "".into();
         return (0, None, Vec::new());
     }
 
@@ -1010,13 +1008,13 @@ pub(crate) fn refresh_compose_pq(
         };
         (available, level, caption, Vec::new())
     };
-    w.global::<Compose>().set_pq_mlkem_available(mlkem_available);
-    w.global::<Compose>().set_pq_mlkem_caption(mlkem_caption.into());
+    st.view.compose.pq_mlkem_available = mlkem_available;
+    st.view.compose.pq_mlkem_caption = mlkem_caption.into();
     // The recipient changed out from under an enabled toggle (picked a
     // different contact without one) — don't leave it silently on for a
     // layer that can no longer apply.
-    if !mlkem_available && w.global::<Compose>().get_pq_mlkem_enabled() {
-        w.global::<Compose>().set_pq_mlkem_enabled(false);
+    if !mlkem_available && st.view.compose.pq_mlkem_enabled {
+        st.view.compose.pq_mlkem_enabled = false;
     }
     // Hybrid by DEFAULT (2026-09-05): whenever a quantum key is available
     // for this note — the recipient published one, or this is a self-note
@@ -1024,14 +1022,14 @@ pub(crate) fn refresh_compose_pq(
     // ECDH/seed key is the only quantum-weak primitive in a private note,
     // and having the key but not using it was the worst of both. A manual
     // switch-off sticks for the session (`pq_mlkem_user_off`).
-    if mlkem_available && !st.pq_mlkem_user_off && !w.global::<Compose>().get_pq_mlkem_enabled() {
-        w.global::<Compose>().set_pq_mlkem_enabled(true);
+    if mlkem_available && !st.pq_mlkem_user_off && !st.view.compose.pq_mlkem_enabled {
+        st.view.compose.pq_mlkem_enabled = true;
     }
-    let mlkem_on = mlkem_available && w.global::<Compose>().get_pq_mlkem_enabled();
+    let mlkem_on = mlkem_available && st.view.compose.pq_mlkem_enabled;
 
     // ---- passphrase layer ----
-    let passphrase_on = w.global::<Compose>().get_pq_passphrase_enabled();
-    let passphrase_text = w.global::<Compose>().get_pq_passphrase_text().to_string();
+    let passphrase_on = st.view.compose.pq_passphrase_enabled;
+    let passphrase_text = st.view.compose.pq_passphrase_text.as_str().to_string();
     let (passphrase_bits, strength_line) = if passphrase_on {
         let strength = if st.pq_passphrase_verified {
             passphrase::check_generated()
@@ -1047,7 +1045,7 @@ pub(crate) fn refresh_compose_pq(
         let weak = !st.pq_passphrase_verified
             && !passphrase_text.is_empty()
             && strength.bits < 45.0;
-        w.global::<Compose>().set_pq_passphrase_weak(weak);
+        st.view.compose.pq_passphrase_weak = weak;
         let line = if st.pq_passphrase_verified {
             format!("{:.0}-bit generated phrase", strength.bits)
         } else if weak {
@@ -1070,10 +1068,10 @@ pub(crate) fn refresh_compose_pq(
     } else {
         (None, String::new())
     };
-    w.global::<Compose>().set_pq_passphrase_verified(passphrase_on && st.pq_passphrase_verified);
-    w.global::<Compose>().set_pq_passphrase_strength_line(strength_line.into());
-    w.global::<Compose>().set_pq_pw_cost(st.pq_pw_cost.as_str().into());
-    w.global::<Compose>().set_pq_pw_cost_caption(pw_cost_caption(st.pq_pw_cost).into());
+    st.view.compose.pq_passphrase_verified = passphrase_on && st.pq_passphrase_verified;
+    st.view.compose.pq_passphrase_strength_line = strength_line.into();
+    st.view.compose.pq_pw_cost = st.pq_pw_cost.as_str().into();
+    st.view.compose.pq_pw_cost_caption = pw_cost_caption(st.pq_pw_cost).into();
 
     // ---- combined label (Rust-computed, never reimplemented in slint) --
     let choice = SecurityChoice {
@@ -1089,7 +1087,7 @@ pub(crate) fn refresh_compose_pq(
     // app-core/tests/security_label_contract.rs). Nothing to override.
     let (quantum_resistant, label) = passphrase::describe(&choice);
     st.view.ui.pq_quantum_resistant = quantum_resistant;
-    w.global::<Compose>().set_pq_security_label(label.into());
+    st.view.compose.pq_security_label = label.into();
 
     let flags = (if passphrase_on { FLAG_PW } else { 0 }) | (if mlkem_on { FLAG_MLKEM } else { 0 });
     let alg = if mlkem_on { mlkem_level.map(app_core::pqkeys::pq_alg) } else { None };
@@ -1111,7 +1109,7 @@ pub(crate) fn apply_pay_from(&mut self, w: &AppWindow, kind: &str) {
     match kind {
         "spending" => {
             st.view.ui.pay_from = "spending".into();
-            w.global::<Compose>().set_pay_from_label("Spending wallet".into());
+            st.view.compose.pay_from_label = "Spending wallet".into();
             st.view.ui.fund_external = false;
             st.view.ui.spend_from_wallet = true;
             if !st.spending_scanned {
@@ -1120,7 +1118,7 @@ pub(crate) fn apply_pay_from(&mut self, w: &AppWindow, kind: &str) {
         }
         _ => {
             st.view.ui.pay_from = "notebook".into();
-            w.global::<Compose>().set_pay_from_label("Notebook".into());
+            st.view.compose.pay_from_label = "Notebook".into();
             st.view.ui.fund_external = false;
             st.view.ui.spend_from_wallet = false;
         }
@@ -1303,12 +1301,12 @@ pub(crate) fn mixed_compose_args(&self, _w: &AppWindow) -> Result<MixedComposeAr
 /// owner is per chain-1 INDEX, unlike the notebook's one fixed leaf, so
 /// `mixed_compose_args` must be able to tell them apart), and each row
 /// carries `tag: "change"` so `CoinListPanel` badges it.
-pub(crate) fn payfrom_panel_coins(&self, source: &str) -> (Vec<SpendCoin>, String) {
+pub(crate) fn payfrom_panel_coins(&self, source: &str) -> (Vec<graffito_shell::SpendCoin>, String) {
     let st = self;
     let net = st.network;
     let exb = st.explorer_base();
     let sel: std::collections::HashSet<(String, u32)> = st.mixed_coins_for(source).into_iter().collect();
-    let row = |txid: &str, vout: u32, value: u64, confirmed: bool, selected: bool, tag: &str| SpendCoin {
+    let row = |txid: &str, vout: u32, value: u64, confirmed: bool, selected: bool, tag: &str| graffito_shell::SpendCoin {
         outpoint: format!("{txid}:{vout}").into(),
         value: value.to_string().into(),
         confirmed,
@@ -1317,7 +1315,7 @@ pub(crate) fn payfrom_panel_coins(&self, source: &str) -> (Vec<SpendCoin>, Strin
         explorer: explorer_tx_url(exb.as_deref(), net, txid).into(),
         tag: tag.into(),
     };
-    let mut coins: Vec<SpendCoin> = Vec::new();
+    let mut coins: Vec<graffito_shell::SpendCoin> = Vec::new();
     match source {
         "notebook" => {
             if let Some(store) = st.store.as_ref() {
@@ -1376,14 +1374,14 @@ pub(crate) fn payfrom_panel_coins(&self, source: &str) -> (Vec<SpendCoin>, Strin
 /// render, called after every state change that could affect what an
 /// expanded section shows (open, header-tap expand, a coin toggle, a
 /// landed scan) — cheap (bounded by UTXO count), never touches selection.
-pub(crate) fn update_payfrom_panels(&mut self, w: &AppWindow) {
+pub(crate) fn update_payfrom_panels(&mut self, _w: &AppWindow) {
     let st = self;
     let (nb_coins, nb_title) = st.payfrom_panel_coins("notebook");
-    w.global::<PayFrom>().set_nb_panel_coins(VecModel::from_slice(&nb_coins));
-    w.global::<PayFrom>().set_nb_panel_title(nb_title.into());
+    st.view.pay_from.nb_panel_coins = nb_coins;
+    st.view.pay_from.nb_panel_title = nb_title.into();
     let (sp_coins, sp_title) = st.payfrom_panel_coins("spending");
-    w.global::<PayFrom>().set_sp_panel_coins(VecModel::from_slice(&sp_coins));
-    w.global::<PayFrom>().set_sp_panel_title(sp_title.into());
+    st.view.pay_from.sp_panel_coins = sp_coins;
+    st.view.pay_from.sp_panel_title = sp_title.into();
 }
 
 /// Scan a saved wallet PURELY to populate its Pay-from screen coin list
@@ -1450,7 +1448,7 @@ pub(crate) fn payfrom_scan_wallet_for_display(&mut self, _w: &AppWindow, id: &st
 /// possibly-stale peek snapshot). Never auto-selects coins: by the time
 /// this runs, the caller has already synced the just-toggled selection into
 /// `mixed_selected`.
-pub(crate) fn promote_wallet_active(&mut self, w: &AppWindow, id: &str) {
+pub(crate) fn promote_wallet_active(&mut self, _w: &AppWindow, id: &str) {
     let st = self;
     let net = st.network;
     let Some(idx) = st.funding_wallets.iter().position(|fw| fw.id == id) else { return };
@@ -1473,12 +1471,12 @@ pub(crate) fn promote_wallet_active(&mut self, w: &AppWindow, id: &str) {
     st.view.ui.fund_external = true;
     st.view.ui.spend_from_wallet = false;
     st.view.ui.pay_from = format!("wallet:{id}").into();
-    w.global::<Compose>().set_pay_from_label(label.clone().into());
+    st.view.compose.pay_from_label = label.clone().into();
     st.view.ui.pay_from_balance = format!("{} sats", commas(balance)).into();
     println!("cb: pay-from wallet:{label}");
 }
 
-pub(crate) fn payfrom_state(&self, w: &AppWindow) -> PayfromState {
+pub(crate) fn payfrom_state(&self, _w: &AppWindow) -> PayfromState {
     let st = self;
     let net = st.network;
 
@@ -1542,13 +1540,13 @@ pub(crate) fn payfrom_state(&self, w: &AppWindow) -> PayfromState {
         [nb_total > 0, sp_total > 0, ext_total > 0, chg_total > 0].into_iter().filter(|b| *b).count();
 
     // ---- shared compose context ----
-    let text = w.global::<Compose>().get_compose_text().to_string();
+    let text = st.view.compose.compose_text.to_string();
     let text_for_est: String = if text.is_empty() { "x".to_string() } else { text.clone() };
-    let private = w.global::<Compose>().get_compose_private();
-    let rate: f64 = w.global::<Compose>().get_rate_text().trim().parse().unwrap_or(1.0);
+    let private = st.view.compose.compose_private;
+    let rate: f64 = st.view.compose.rate_text.trim().parse().unwrap_or(1.0);
     let recipient = st.to_address.as_deref().and_then(|a| Recipient::parse(net, a).ok());
     let gift = if recipient.is_some() {
-        w.global::<Compose>().get_gift_sats().trim().parse::<u64>().unwrap_or(DUST_SATS).max(DUST_SATS)
+        st.view.compose.gift_sats.trim().parse::<u64>().unwrap_or(DUST_SATS).max(DUST_SATS)
     } else {
         0
     };
@@ -1816,9 +1814,9 @@ pub(crate) fn sync_and_finalize_payfrom(&mut self, w: &AppWindow) {
     // every branch's own `enough` computation.
     let enough = pf.enough && !st.compose_oversize;
     st.view.ui.spend_enough = enough;
-    w.global::<PayFrom>().set_payfrom_required_line(pf.required_line.into());
+    st.view.pay_from.payfrom_required_line = pf.required_line.into();
     st.view.ui.payfrom_selected_line = format!("{} sats", commas(pf.selected)).into();
-    w.global::<Compose>().set_payfrom_source_label(pf.source_label.clone().into());
+    st.view.compose.payfrom_source_label = pf.source_label.clone().into();
     // The linkage hint doubles as the Sign-button dispatch selector for the
     // mixed path — derived from the verdict's shape, same source of truth
     // as everything else here.
@@ -1894,14 +1892,13 @@ pub(crate) fn sync_and_finalize_payfrom(&mut self, w: &AppWindow) {
 /// off-state noun). Called from `sync_and_finalize_payfrom`'s tail, the
 /// ONE choke point every `refresh_compose` branch (mixed / external /
 /// spending / notebook / empty-text) already funnels through.
-pub(crate) fn refresh_compose_pills(&self, w: &AppWindow) {
+pub(crate) fn refresh_compose_pills(&mut self, w: &AppWindow) {
     let st = self;
-    let c = w.global::<Compose>();
 
-    c.set_pill_visibility(if c.get_compose_private() { "Private".into() } else { "Public".into() });
+    st.view.compose.pill_visibility = if st.view.compose.compose_private { "Private".into() } else { "Public".into() };
 
-    let tier = fee_tier_name(c.get_fee_tier());
-    let cost_fee = c.get_cost_fee().to_string();
+    let tier = fee_tier_name(st.view.compose.fee_tier);
+    let cost_fee = st.view.compose.cost_fee.to_string();
     // "~151 sats (~$0.00)" -> "~151 sats" — neither surface below shows the
     // USD aside (the structured cost card already does).
     let fee_short = cost_fee.split(" (").next().unwrap_or("").trim().to_string();
@@ -1909,46 +1906,44 @@ pub(crate) fn refresh_compose_pills(&self, w: &AppWindow) {
     // the tier name — "normal" means nothing on the note itself; the
     // number that actually applies does. Whole numbers render without a
     // decimal ("1 sat/vB"), everything else at one decimal ("1.5 sat/vB").
-    let rate_label = format_rate_sat_vb(c.get_rate_text().as_str());
-    c.set_pill_fee(rate_label.clone().into());
+    let rate_label = format_rate_sat_vb(st.view.compose.rate_text.as_str());
+    st.view.compose.pill_fee = rate_label.clone().into();
     // The gear card keeps the fuller "normal · 1 sat/vB · ~239 sats" form —
     // tier · rate · cost — since the card has room to name the tier too.
-    c.set_card_fee_value(
-        if fee_short.is_empty() {
+    st.view.compose.card_fee_value = if fee_short.is_empty() {
             format!("{tier} · {rate_label}")
         } else {
             format!("{tier} · {rate_label} · {fee_short}")
         }
-        .into(),
-    );
+        .into();
 
-    c.set_pill_gift(format!("Gift {}", c.get_gift_sats()).into());
-    c.set_pill_payfrom(c.get_payfrom_source_label().to_string().into());
+    st.view.compose.pill_gift = format!("Gift {}", st.view.compose.gift_sats).into();
+    st.view.compose.pill_payfrom = st.view.compose.payfrom_source_label.to_string();
 
-    let pw_on = c.get_pq_passphrase_enabled();
+    let pw_on = st.view.compose.pq_passphrase_enabled;
     let pw_label = pw_cost_short(st.pq_pw_cost);
-    c.set_pill_passphrase_on(pw_on);
-    c.set_pill_passphrase(if pw_on { format!("Passphrase · {pw_label} ✓") } else { "Passphrase".to_string() }.into());
+    st.view.compose.pill_passphrase_on = pw_on;
+    st.view.compose.pill_passphrase = if pw_on { format!("Passphrase · {pw_label} ✓") } else { "Passphrase".to_string() }.into();
 
     let (q_label, q_muted, q_tappable) = st.pq_pill_state(w);
-    c.set_pill_quantum(q_label.into());
-    c.set_pill_quantum_muted(q_muted);
-    c.set_pill_quantum_tappable(q_tappable);
+    st.view.compose.pill_quantum = q_label.into();
+    st.view.compose.pill_quantum_muted = q_muted;
+    st.view.compose.pill_quantum_tappable = q_tappable;
 
     // ---- gear-card row values (Format C exactly, 2026-09-07 follow-up,
     // refined the same day: the values speak for themselves — "Private"/
     // "Public", "None"/"Strong", "None"/"768+1024"/"no PQ key" — so the
     // redundant ✓ was removed; the row's own label plus the value text is
     // enough, and MenuValueRow keeps its chevron + tap-to-sheet behavior). ----
-    c.set_card_visibility_value(if c.get_compose_private() { "Private".into() } else { "Public".into() });
+    st.view.compose.card_visibility_value = if st.view.compose.compose_private { "Private".into() } else { "Public".into() };
 
     // The row's own label ("Passphrase") already says what this is — the
     // value is just the cost name.
-    c.set_card_passphrase_value(if pw_on { pw_label.to_string().into() } else { "None".into() });
+    st.view.compose.card_passphrase_value = if pw_on { pw_label.to_string().into() } else { "None".into() };
 
     let (cq_value, cq_muted) = st.pq_card_row_value(w);
-    c.set_card_quantum_value(cq_value.into());
-    c.set_card_quantum_muted(cq_muted);
+    st.view.compose.card_quantum_value = cq_value.into();
+    st.view.compose.card_quantum_muted = cq_muted;
 }
 
 /// The gear card's Quantum row value (Format C): `(value, muted)`. Distinct
@@ -1964,8 +1959,8 @@ pub(crate) fn pq_card_row_value(&self, w: &AppWindow) -> (String, bool) {
         // pill; there is no "off" state to distinguish here.
         return (label, true);
     }
-    let available = w.global::<Compose>().get_pq_mlkem_available();
-    let enabled = w.global::<Compose>().get_pq_mlkem_enabled();
+    let available = st.view.compose.pq_mlkem_available;
+    let enabled = st.view.compose.pq_mlkem_enabled;
     if available && enabled {
         // The row's own label ("Quantum encryption") already says what
         // this is — the value is just the level(s), e.g. "768" / "768+1024"
@@ -1991,8 +1986,8 @@ pub(crate) fn pq_pill_state(&self, w: &AppWindow) -> (String, bool, bool) {
         return ("PQ off".to_string(), true, false);
     }
     let addrs = st.compose_pq_recipient_addrs();
-    let available = w.global::<Compose>().get_pq_mlkem_available();
-    let enabled = w.global::<Compose>().get_pq_mlkem_enabled();
+    let available = st.view.compose.pq_mlkem_available;
+    let enabled = st.view.compose.pq_mlkem_enabled;
     if addrs.len() >= 2 {
         let have = addrs.iter().filter(|a| st.resolve_pq_mlkem_eks(std::slice::from_ref(*a)).is_ok()).count();
         if have < addrs.len() {
@@ -2095,9 +2090,9 @@ fn refresh_compose_inner(&mut self, w: &AppWindow) {
     // neither layer is on).
     let pq_est = st.refresh_compose_pq(w);
     let net = st.network;
-    let text = w.global::<Compose>().get_compose_text().to_string();
-    let private = w.global::<Compose>().get_compose_private();
-    let rate: f64 = w.global::<Compose>().get_rate_text().trim().parse().unwrap_or(1.0);
+    let text = st.view.compose.compose_text.to_string();
+    let private = st.view.compose.compose_private;
+    let rate: f64 = st.view.compose.rate_text.trim().parse().unwrap_or(1.0);
     // Keep the compact "Pay from" row's balance current regardless of which
     // branch below runs (notebook / spending / external).
     st.view.ui.pay_from_balance = st.balance_text_for(st.view.ui.pay_from.as_str()).into();
@@ -2161,7 +2156,7 @@ fn refresh_compose_inner(&mut self, w: &AppWindow) {
     };
     let n_recipients = recipient_spk_lens.len();
     // Directed notes send a "gift" to EACH recipient (>= dust); self-notes send 0.
-    let gift = w.global::<Compose>().get_gift_sats().trim().parse::<u64>().unwrap_or(DUST_SATS).max(DUST_SATS);
+    let gift = st.view.compose.gift_sats.trim().parse::<u64>().unwrap_or(DUST_SATS).max(DUST_SATS);
     let sent = if spk_len.is_some() { gift * n_recipients.max(1) as u64 } else { 0 };
 
     // Change-address destination label + validation. A valid custom change
@@ -2185,7 +2180,7 @@ fn refresh_compose_inner(&mut self, w: &AppWindow) {
             ),
         }
     };
-    w.global::<Change>().set_change_error(change_err.clone().into());
+    st.view.change.change_error = change_err.clone().into();
 
     // Pay-from screen summary card / Sign gate: computed ONCE, centrally, by
     // `payfrom_state` inside `sync_and_finalize_payfrom` below — from the
@@ -2373,11 +2368,9 @@ pub(crate) fn funding_compose_ui(&mut self, w: &AppWindow, text: &str) {
     match &st.funding {
         Some(src) => {
             let addr0 = src.derive(0, 0).map(|d| d.address).unwrap_or_default();
-            w.global::<Sweep>().set_funding_summary(
-                format!("{} · {} · {n} coin{} · {total} sats", src.kind.label(), short_addr(&addr0), if n == 1 { "" } else { "s" }).into(),
-            );
+            st.view.sweep.funding_summary = format!("{} · {} · {n} coin{} · {total} sats", src.kind.label(), short_addr(&addr0), if n == 1 { "" } else { "s" }).into();
         }
-        None => w.global::<Sweep>().set_funding_summary("Set a funding wallet".into()),
+        None => st.view.sweep.funding_summary = "Set a funding wallet".into(),
     }
 
     let source_key = st
@@ -2432,13 +2425,13 @@ pub(crate) fn funding_compose_ui(&mut self, w: &AppWindow, text: &str) {
     let change_trim = st.view.ui.change_address.trim().to_string();
     if change_trim.is_empty() {
         st.view.ui.change_amount = "Change to funding wallet".into();
-        w.global::<Change>().set_change_error("".into());
+        st.view.change.change_error = "".into();
     } else if Recipient::parse(net, &normalize_addr(&change_trim)).is_ok() {
         st.view.ui.change_amount = format!("Change to {}…", &change_trim[..14.min(change_trim.len())]).into();
-        w.global::<Change>().set_change_error("".into());
+        st.view.change.change_error = "".into();
     } else {
         st.view.ui.change_amount = "Change: ⚠ invalid".into();
-        w.global::<Change>().set_change_error(format!("Not a valid {} address.", net.as_str()).into());
+        st.view.change.change_error = format!("Not a valid {} address.", net.as_str()).into();
     }
 }
 
@@ -2498,17 +2491,17 @@ pub(crate) fn spending_compose_ui(&mut self, w: &AppWindow, text: &str) {
     // custom address overrides it — same pattern as the other two panels.
     let change_trim = st.view.ui.change_address.trim().to_string();
     let change_override_spk = if change_trim.is_empty() {
-        w.global::<Change>().set_change_error("".into());
+        st.view.change.change_error = "".into();
         None
     } else {
         match Recipient::parse(net, &normalize_addr(&change_trim)) {
             Ok(r) => {
-                w.global::<Change>().set_change_error("".into());
+                st.view.change.change_error = "".into();
                 Some(r.spk)
             }
             Err(_) => {
                 st.view.ui.change_amount = "Change: ⚠ invalid".into();
-                w.global::<Change>().set_change_error(format!("Not a valid {} address.", net.as_str()).into());
+                st.view.change.change_error = format!("Not a valid {} address.", net.as_str()).into();
                 return;
             }
         }
@@ -2544,7 +2537,7 @@ pub(crate) fn spending_compose_ui(&mut self, w: &AppWindow, text: &str) {
     };
     let recipient = st.to_address.as_deref().and_then(|a| Recipient::parse(net, a).ok());
     let gift = if recipient.is_some() {
-        w.global::<Compose>().get_gift_sats().trim().parse::<u64>().unwrap_or(DUST_SATS).max(DUST_SATS)
+        st.view.compose.gift_sats.trim().parse::<u64>().unwrap_or(DUST_SATS).max(DUST_SATS)
     } else {
         0
     };
@@ -2554,7 +2547,7 @@ pub(crate) fn spending_compose_ui(&mut self, w: &AppWindow, text: &str) {
     let recipients = app_core::compose::parse_dedupe_recipients(net, st.to_address.as_deref(), &extra_recipients)
         .unwrap_or_default();
     let n_recipients = recipients.len();
-    let rate: f64 = w.global::<Compose>().get_rate_text().trim().parse().unwrap_or(1.0);
+    let rate: f64 = st.view.compose.rate_text.trim().parse().unwrap_or(1.0);
     let change_index = store.spending.next_change;
     let has_custom_change = change_override_spk.is_some();
     // Spend exactly the coins selected in the coin-control list below —
@@ -2575,7 +2568,7 @@ pub(crate) fn spending_compose_ui(&mut self, w: &AppWindow, text: &str) {
     let np = NoteParams {
         identity: &identity,
         text,
-        private: w.global::<Compose>().get_compose_private(),
+        private: st.view.compose.compose_private,
         recipient: recipient.as_ref(),
         max_op_return_bytes: store.chunk_size,
         network: net,
@@ -2602,7 +2595,7 @@ pub(crate) fn spending_compose_ui(&mut self, w: &AppWindow, text: &str) {
                 let payload_and_lens = if n_recipients >= 2 {
                     let mut content_key = [0u8; 32]; // preview only — lengths don't depend on the seal
                     app_core::notes_core::bundle::sealed_note_payloads_multi(
-                        &identity, text, w.global::<Compose>().get_compose_private(), &recipients, [0u8; 36], content_key,
+                        &identity, text, st.view.compose.compose_private, &recipients, [0u8; 36], content_key,
                         store.chunk_size,
                     )
                     .ok()
@@ -2610,7 +2603,7 @@ pub(crate) fn spending_compose_ui(&mut self, w: &AppWindow, text: &str) {
                     .inspect(|_| content_key.zeroize())
                 } else {
                     app_core::notes_core::bundle::sealed_note_payloads(
-                        &identity, text, w.global::<Compose>().get_compose_private(), recipient.as_ref(), [0u8; 36],
+                        &identity, text, st.view.compose.compose_private, recipient.as_ref(), [0u8; 36],
                         store.chunk_size,
                     )
                     .ok()
@@ -2700,11 +2693,11 @@ pub(crate) fn mixed_compose_ui(&mut self, w: &AppWindow, text: &str) {
             // Same invalid-custom-change rendering the other branches use.
             set_cost_status(w, &mut st.view, String::new());
             st.view.ui.change_amount = "Change: ⚠ invalid".into();
-            w.global::<Change>().set_change_error(format!("Not a valid {} address.", net.as_str()).into());
+            st.view.change.change_error = format!("Not a valid {} address.", net.as_str()).into();
             return;
         }
     };
-    w.global::<Change>().set_change_error("".into());
+    st.view.change.change_error = "".into();
     let change_dest = if args.change_override.is_some() {
         let t = st.view.ui.change_address.trim().to_string();
         format!("{}…", &t[..14.min(t.len())])
@@ -2726,7 +2719,7 @@ pub(crate) fn mixed_compose_ui(&mut self, w: &AppWindow, text: &str) {
     };
     let recipient = st.to_address.as_deref().and_then(|a| Recipient::parse(net, a).ok());
     let gift = if recipient.is_some() {
-        w.global::<Compose>().get_gift_sats().trim().parse::<u64>().unwrap_or(DUST_SATS).max(DUST_SATS)
+        st.view.compose.gift_sats.trim().parse::<u64>().unwrap_or(DUST_SATS).max(DUST_SATS)
     } else {
         0
     };
@@ -2736,18 +2729,18 @@ pub(crate) fn mixed_compose_ui(&mut self, w: &AppWindow, text: &str) {
     let recipients = app_core::compose::parse_dedupe_recipients(net, st.to_address.as_deref(), &extra_recipients)
         .unwrap_or_default();
     let n_recipients = recipients.len();
-    let rate: f64 = w.global::<Compose>().get_rate_text().trim().parse().unwrap_or(1.0);
+    let rate: f64 = st.view.compose.rate_text.trim().parse().unwrap_or(1.0);
     let chunk = st.store.as_ref().map(|s| s.chunk_size).unwrap_or(DEFAULT_CHUNK);
     // Preview outpoint is all-zero, like every other preview dry-run —
     // payload LENGTHS (all the fee math consumes) don't depend on the AAD.
     let sealed = if n_recipients >= 2 {
         let content_key = [0u8; 32]; // preview only — lengths don't depend on the seal
         app_core::notes_core::bundle::sealed_note_payloads_multi(
-            &identity, text, w.global::<Compose>().get_compose_private(), &recipients, [0u8; 36], content_key, chunk,
+            &identity, text, st.view.compose.compose_private, &recipients, [0u8; 36], content_key, chunk,
         )
     } else {
         app_core::notes_core::bundle::sealed_note_payloads(
-            &identity, text, w.global::<Compose>().get_compose_private(), recipient.as_ref(), [0u8; 36], chunk,
+            &identity, text, st.view.compose.compose_private, recipient.as_ref(), [0u8; 36], chunk,
         )
         .map(|(p, spk)| (p, spk.into_iter().collect::<Vec<Vec<u8>>>()))
     };
@@ -2936,17 +2929,16 @@ pub(crate) fn set_compose_override(&mut self, w: &AppWindow, key: &'static str, 
 /// Repaint every `Compose.ov-*`/`has-overrides` flag from
 /// `self.compose_overrides` — called after every mark AND after a reset,
 /// so the gear card / pills never lag the underlying set.
-pub(crate) fn refresh_compose_override_flags(&self, w: &AppWindow) {
-    let ov = &self.compose_overrides;
-    let c = w.global::<Compose>();
-    c.set_ov_visibility(ov.contains("visibility"));
-    c.set_ov_fee(ov.contains("fee"));
-    c.set_ov_gift(ov.contains("gift"));
-    c.set_ov_payfrom(ov.contains("payfrom"));
-    c.set_ov_change(ov.contains("change"));
-    c.set_ov_passphrase(ov.contains("passphrase"));
-    c.set_ov_quantum(ov.contains("quantum"));
-    c.set_has_overrides(!ov.is_empty());
+pub(crate) fn refresh_compose_override_flags(&mut self, _w: &AppWindow) {
+    let ov = self.compose_overrides.clone();
+    self.view.compose.ov_visibility = ov.contains("visibility");
+    self.view.compose.ov_fee = ov.contains("fee");
+    self.view.compose.ov_gift = ov.contains("gift");
+    self.view.compose.ov_payfrom = ov.contains("payfrom");
+    self.view.compose.ov_change = ov.contains("change");
+    self.view.compose.ov_passphrase = ov.contains("passphrase");
+    self.view.compose.ov_quantum = ov.contains("quantum");
+    self.view.compose.has_overrides = !ov.is_empty();
 }
 
 pub(crate) fn on_set_fee_tier(&mut self, w: &AppWindow, tier: i32) {
@@ -2957,14 +2949,14 @@ pub(crate) fn on_set_fee_tier(&mut self, w: &AppWindow, tier: i32) {
             _ => f.hour,
         }
         .max(1.0);
-        w.global::<Compose>().set_fee_tier(tier);
+        self.view.compose.fee_tier = tier;
         // Custom (tier 3, also reached by editing the always-visible rate
         // box) keeps whatever the field already holds — Rust never
         // overwrites it while tier == 3 (same rule as sweep's
         // on_set_sweep_tier), so auto-selecting custom on edit can't fight
         // the user's typing.
         if tier != 3 {
-            w.global::<Compose>().set_rate_text(format!("{rate}").into());
+            self.view.compose.rate_text = format!("{rate}").into();
         }
         println!("cb: fee-tier {tier} rate={rate}");
         // Back-to-default check: tier alone decides it for economy/normal/
@@ -2973,7 +2965,7 @@ pub(crate) fn on_set_fee_tier(&mut self, w: &AppWindow, tier: i32) {
         // the default's — `on_set_fee_rate` is the only other place tier 3
         // is reached, and it does the analogous check for its own edits.
         let is_default = tier == self.compose_defaults.fee_tier
-            && (tier != 3 || w.global::<Compose>().get_rate_text().as_str() == self.compose_defaults.fee_rate);
+            && (tier != 3 || self.view.compose.rate_text.as_str() == self.compose_defaults.fee_rate);
         self.set_compose_override(w, "fee", fee_tier_name(tier), is_default);
         self.refresh_compose(w);
     }
@@ -2983,8 +2975,8 @@ pub(crate) fn on_set_fee_tier(&mut self, w: &AppWindow, tier: i32) {
     /// rate itself only used to fire the generic `Ui.compose-changed()`
     /// with no override marker; the sheet routes here instead).
     pub(crate) fn on_set_fee_rate(&mut self, w: &AppWindow, t: SharedString) {
-        w.global::<Compose>().set_fee_tier(3);
-        w.global::<Compose>().set_rate_text(t.clone());
+        self.view.compose.fee_tier = 3;
+        self.view.compose.rate_text = t.to_string();
         println!("cb: fee-tier 3 rate={t}");
         // Same rule as the tier pill: default only if tier 3 IS the
         // default AND this rate matches the default's.
@@ -3000,7 +2992,7 @@ pub(crate) fn on_set_fee_tier(&mut self, w: &AppWindow, tier: i32) {
     pub(crate) fn on_set_compose_visibility(&mut self, w: &AppWindow, private: bool) {
         let watch = self.ident.as_ref().map(|i| i.is_watch()).unwrap_or(false);
         let private = private && !watch;
-        w.global::<Compose>().set_compose_private(private);
+        self.view.compose.compose_private = private;
         println!("cb: compose-visibility {}", if private { "private" } else { "public" });
         let is_default = private == self.compose_defaults.visibility_private;
         self.set_compose_override(w, "visibility", if private { "private" } else { "public" }, is_default);
@@ -3013,19 +3005,17 @@ pub(crate) fn on_set_fee_tier(&mut self, w: &AppWindow, tier: i32) {
     pub(crate) fn on_set_compose_gift(&mut self, w: &AppWindow, t: SharedString) {
         match t.trim().parse::<u64>() {
             Ok(n) if n >= DUST_SATS => {
-                w.global::<Compose>().set_gift_sats(n.to_string().into());
-                w.global::<Compose>().set_gift_error("".into());
-                w.global::<Compose>().set_gift_valid(true);
+                self.view.compose.gift_sats = n.to_string().into();
+                self.view.compose.gift_error = "".into();
+                self.view.compose.gift_valid = true;
                 println!("cb: compose-gift {n}");
                 let is_default = n == self.compose_defaults.gift_sats;
                 self.set_compose_override(w, "gift", &n.to_string(), is_default);
             }
             _ => {
                 println!("cb: compose-override gift=err below-dust");
-                w.global::<Compose>().set_gift_error(
-                    format!("below dust ({DUST_SATS} sats) — the network would reject the note").into(),
-                );
-                w.global::<Compose>().set_gift_valid(false);
+                self.view.compose.gift_error = format!("below dust ({DUST_SATS} sats) — the network would reject the note").into();
+                self.view.compose.gift_valid = false;
             }
         }
         self.refresh_compose(w);
@@ -3037,7 +3027,7 @@ pub(crate) fn on_set_fee_tier(&mut self, w: &AppWindow, tier: i32) {
     /// keystroke both funneled through the same `pq-passphrase-changed`
     /// line with no way to mark just the enable as an override).
     pub(crate) fn on_set_passphrase_enabled(&mut self, w: &AppWindow, on: bool) {
-        w.global::<Compose>().set_pq_passphrase_enabled(on);
+        self.view.compose.pq_passphrase_enabled = on;
         println!("cb: pq-passphrase enabled={on}");
         // No Settings default exists for this layer — every fresh compose
         // starts with it off (`apply_compose_defaults`), so "off" IS the
@@ -3078,7 +3068,7 @@ pub(crate) fn on_remove_chip(&mut self, w: &AppWindow, addr: SharedString) {
 pub(crate) fn on_pq_generate_passphrase(&mut self, w: &AppWindow) {
         match app_core::passphrase::generate() {
             Ok((phrase, bits)) => {
-                w.global::<Compose>().set_pq_passphrase_text(phrase.clone().into());
+                self.view.compose.pq_passphrase_text = phrase.clone().into();
                 self.pq_passphrase_generated = Some(phrase);
                 self.pq_passphrase_verified = true;
                 println!("cb: pq-generate bits={}", bits as u64);
@@ -3096,8 +3086,8 @@ pub(crate) fn on_pq_generate_passphrase(&mut self, w: &AppWindow) {
     /// plain `copy-value` path: this text unlocks the note exactly like a
     /// private key would. The sheet disables the button while the field is
     /// empty; this guards it too rather than trusting the UI gate alone.
-    pub(crate) fn on_pq_passphrase_copy(&mut self, w: &AppWindow) {
-        let text = w.global::<Compose>().get_pq_passphrase_text().to_string();
+    pub(crate) fn on_pq_passphrase_copy(&mut self, _w: &AppWindow) {
+        let text = self.view.compose.pq_passphrase_text.as_str().to_string();
         if text.is_empty() {
             return;
         }
@@ -3144,8 +3134,8 @@ pub(crate) fn on_pq_mlkem_toggled(&mut self, w: &AppWindow, on: bool) {
             self.save_config();
             println!("cb: pq-pw-cost {}", c.as_str());
         }
-        w.global::<Compose>().set_pq_pw_cost(self.pq_pw_cost.as_str().into());
-        w.global::<Compose>().set_pq_pw_cost_caption(pw_cost_caption(self.pq_pw_cost).into());
+        self.view.compose.pq_pw_cost = self.pq_pw_cost.as_str().into();
+        self.view.compose.pq_pw_cost_caption = pw_cost_caption(self.pq_pw_cost).into();
         self.refresh_compose(w);
     }
 
@@ -3165,8 +3155,8 @@ pub(crate) fn on_open_funding_screen(&mut self, w: &AppWindow) {
         self.view.ui.status = "".into();
         self.nb_expanded = !self.mixed_coins_for("notebook").is_empty();
         self.sp_expanded = !self.mixed_coins_for("spending").is_empty();
-        w.global::<PayFrom>().set_nb_expanded(self.nb_expanded);
-        w.global::<PayFrom>().set_sp_expanded(self.sp_expanded);
+        self.view.pay_from.nb_expanded = self.nb_expanded;
+        self.view.pay_from.sp_expanded = self.sp_expanded;
         println!("cb: payfrom expand wallet=notebook expanded={}", self.nb_expanded);
         println!("cb: payfrom expand wallet=spending expanded={}", self.sp_expanded);
         let wallet_open = self
@@ -3199,9 +3189,9 @@ pub(crate) fn on_change_open(&mut self, w: &AppWindow) {
     }
 
 pub(crate) fn on_fund_build(&mut self, w: &AppWindow) {
-        let text = w.global::<Compose>().get_compose_text().to_string();
-        let private = w.global::<Compose>().get_compose_private();
-        let rate: f64 = w.global::<Compose>().get_rate_text().trim().parse().unwrap_or(0.0);
+        let text = self.view.compose.compose_text.to_string();
+        let private = self.view.compose.compose_private;
+        let rate: f64 = self.view.compose.rate_text.trim().parse().unwrap_or(0.0);
         if text.is_empty() || rate <= 0.0 {
             self.view.ui.status = "empty note or bad fee rate".into();
             return;
@@ -3252,7 +3242,7 @@ pub(crate) fn on_fund_build(&mut self, w: &AppWindow) {
             }
             let output_x = self.ident.as_ref().map(|i| i.output_x()).unwrap_or_default();
             let gift = if recipient.is_some() {
-                w.global::<Compose>().get_gift_sats().trim().parse::<u64>().unwrap_or(DUST_SATS).max(DUST_SATS)
+                self.view.compose.gift_sats.trim().parse::<u64>().unwrap_or(DUST_SATS).max(DUST_SATS)
             } else {
                 0
             };
@@ -3366,9 +3356,9 @@ pub(crate) fn on_compose_send(&mut self, w: &AppWindow) {
         // reads the CURRENT `Compose.compose-text` fresh, same as every
         // other `refresh_compose` call.
         self.refresh_compose_from(w, "send");
-        let text = w.global::<Compose>().get_compose_text().to_string();
-        let private = w.global::<Compose>().get_compose_private();
-        let rate: f64 = w.global::<Compose>().get_rate_text().parse().unwrap_or(0.0);
+        let text = self.view.compose.compose_text.to_string();
+        let private = self.view.compose.compose_private;
+        let rate: f64 = self.view.compose.rate_text.parse().unwrap_or(0.0);
         if text.is_empty() || rate <= 0.0 {
             self.view.ui.status = "empty note or bad fee rate".into();
             return;
@@ -3408,7 +3398,7 @@ pub(crate) fn on_compose_send(&mut self, w: &AppWindow) {
                 None => None,
             };
             let gift = if recipient.is_some() {
-                w.global::<Compose>().get_gift_sats().trim().parse::<u64>().unwrap_or(DUST_SATS).max(DUST_SATS)
+                self.view.compose.gift_sats.trim().parse::<u64>().unwrap_or(DUST_SATS).max(DUST_SATS)
             } else {
                 0
             };
@@ -3510,7 +3500,7 @@ pub(crate) fn on_compose_send(&mut self, w: &AppWindow) {
         let created_at = now();
         let gift_amount = to
             .as_ref()
-            .map(|_| w.global::<Compose>().get_gift_sats().trim().parse::<u64>().unwrap_or(DUST_SATS).max(DUST_SATS));
+            .map(|_| self.view.compose.gift_sats.trim().parse::<u64>().unwrap_or(DUST_SATS).max(DUST_SATS));
         let change_to = (!change_addr.is_empty()).then(|| change_addr.clone());
         // Multi-recipient (notebook-funded compose only, see State::
         // to_addresses_extra): the compose screen's removable To-chips,
@@ -3525,8 +3515,8 @@ pub(crate) fn on_compose_send(&mut self, w: &AppWindow) {
         // since Sign is a separate tap that could race a recipient/private
         // change made after the section last repainted.
         let pq_eligible = self.pq_compose_eligible(w);
-        let pq_password = if pq_eligible && w.global::<Compose>().get_pq_passphrase_enabled() {
-            let p = w.global::<Compose>().get_pq_passphrase_text().to_string();
+        let pq_password = if pq_eligible && self.view.compose.pq_passphrase_enabled {
+            let p = self.view.compose.pq_passphrase_text.as_str().to_string();
             if p.trim().is_empty() {
                 self.view.ui.status = "enter a passphrase, or turn off the passphrase layer".into();
                 return;
@@ -3539,7 +3529,7 @@ pub(crate) fn on_compose_send(&mut self, w: &AppWindow) {
         // one `(alg, ek)` per directed recipient, in recipient order (to,
         // then extras) — or the single self-note imported key wrapped in a
         // length-1 Vec (see `ComposeRequest::pq_mlkem`'s doc).
-        let pq_mlkem = if pq_eligible && w.global::<Compose>().get_pq_mlkem_enabled() {
+        let pq_mlkem = if pq_eligible && self.view.compose.pq_mlkem_enabled {
             match to.as_deref() {
                 Some(_) => {
                     let addrs = self.compose_pq_recipient_addrs();
@@ -3679,9 +3669,9 @@ pub(crate) fn on_spending_compose_send(&mut self, w: &AppWindow) {
             self.view.ui.status = "still syncing — one moment".into();
             return;
         }
-        let text = w.global::<Compose>().get_compose_text().to_string();
-        let private = w.global::<Compose>().get_compose_private();
-        let rate: f64 = w.global::<Compose>().get_rate_text().trim().parse().unwrap_or(0.0);
+        let text = self.view.compose.compose_text.to_string();
+        let private = self.view.compose.compose_private;
+        let rate: f64 = self.view.compose.rate_text.trim().parse().unwrap_or(0.0);
         if text.is_empty() || rate <= 0.0 {
             self.view.ui.status = "empty note or bad fee rate".into();
             return;
@@ -3771,7 +3761,7 @@ pub(crate) fn on_spending_compose_send(&mut self, w: &AppWindow) {
         let Some(change_index) = self.store.as_ref().map(|st| st.spending.next_change) else { return };
         let chunk = self.store.as_ref().map(|st| st.chunk_size).unwrap_or(DEFAULT_CHUNK);
         let gift = if recipient.is_some() {
-            w.global::<Compose>().get_gift_sats().trim().parse::<u64>().unwrap_or(DUST_SATS).max(DUST_SATS)
+            self.view.compose.gift_sats.trim().parse::<u64>().unwrap_or(DUST_SATS).max(DUST_SATS)
         } else {
             0
         };
@@ -3926,9 +3916,9 @@ pub(crate) fn on_compose_send_mixed(&mut self, w: &AppWindow) {
             self.view.ui.status = "still syncing — one moment".into();
             return;
         }
-        let text = w.global::<Compose>().get_compose_text().to_string();
-        let private = w.global::<Compose>().get_compose_private();
-        let rate: f64 = w.global::<Compose>().get_rate_text().trim().parse().unwrap_or(0.0);
+        let text = self.view.compose.compose_text.to_string();
+        let private = self.view.compose.compose_private;
+        let rate: f64 = self.view.compose.rate_text.trim().parse().unwrap_or(0.0);
         if text.is_empty() || rate <= 0.0 {
             self.view.ui.status = "empty note or bad fee rate".into();
             return;
@@ -3954,7 +3944,7 @@ pub(crate) fn on_compose_send_mixed(&mut self, w: &AppWindow) {
             None => None,
         };
         let gift = if recipient.is_some() {
-            w.global::<Compose>().get_gift_sats().trim().parse::<u64>().unwrap_or(DUST_SATS).max(DUST_SATS)
+            self.view.compose.gift_sats.trim().parse::<u64>().unwrap_or(DUST_SATS).max(DUST_SATS)
         } else {
             0
         };
