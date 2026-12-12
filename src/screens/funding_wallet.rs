@@ -86,7 +86,7 @@ pub(crate) fn on_funding_use(&mut self) {
 
 pub(crate) fn on_funding_file(&mut self) {
         if let Some(path) =
-            platform::pick_file(&[("Descriptor / wallet export", &["txt", "json", "desc", "ur"])])
+            self.host.pick_file(&[("Descriptor / wallet export", &["txt", "json", "desc", "ur"])])
         {
             match std::fs::read_to_string(&path) {
                 Ok(content) => {

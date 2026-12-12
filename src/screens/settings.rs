@@ -1086,7 +1086,7 @@ pub(crate) fn on_open_coins(&mut self) {
 
 pub(crate) fn on_open_source(&mut self) {
         println!("cb: open-source");
-        let _ = platform::open_url(SOURCE_URL);
+        let _ = self.host.open_url(SOURCE_URL);
     }
 
 pub(crate) fn on_sweep_open(&mut self) {
@@ -1132,7 +1132,7 @@ pub(crate) fn on_spending_sweep_here(&mut self) {
 
 pub(crate) fn on_open_info(&mut self, kind: String) {
         let (title, body): (&str, String) = match kind.as_str() {
-            "about" => ("About", about_body()),
+            "about" => ("About", about_body(&*self.host)),
             "privacy" => ("Privacy", PRIVACY.to_string()),
             "help" => ("Help", HELP.to_string()),
             "faq" => ("Q & A", FAQ.to_string()),

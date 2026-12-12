@@ -385,6 +385,8 @@ struct State {
     /// Handle worker threads use to hand a finished result back to the UI
     /// thread (`pending::post`).
     pub(crate) poster: pending::Poster,
+    /// Host services (clipboard, file dialogs, URLs, bundle metadata).
+    pub(crate) host: Arc<dyn graffito_shell::Host>,
     fees: Option<FeeRates>,
     usd: Option<f64>,
     /// Session cache stamp for [`refresh_fees_price`] (network-efficiency,
@@ -1457,6 +1459,7 @@ impl State {
             pushed: Default::default(),
             effects: Vec::new(),
             poster: pending::Poster::detached(),
+            host: Arc::new(platform::SlintHost),
             fees: None,
             usd: None,
             fees_fetched_at: None,
@@ -2398,7 +2401,7 @@ pub fn run() {
     let window = AppWindow::new().expect("window");
     // Workers wake the UI thread through this handle; `State` is built with a
     // detached one because it exists before the window does.
-    st.borrow_mut().poster = pending::Poster::new(window.as_weak());
+    st.borrow_mut().poster = pending::slint_poster(window.as_weak());
     // `view`/`pushed` start equal to the live Slint state.
     st.borrow_mut().resync_from_window(&window);
     // Start the injection listener now that there is a window to drive.

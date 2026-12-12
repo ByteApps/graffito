@@ -37,7 +37,7 @@ pub(crate) fn load_signed_psbt(&mut self, data: &[u8]) {
 
 impl State {
 pub(crate) fn on_psbt_import_file(&mut self) {
-        if let Some(path) = platform::pick_file(&[("PSBT", &["psbt", "txt"])]) {
+        if let Some(path) = self.host.pick_file(&[("PSBT", &["psbt", "txt"])]) {
             match std::fs::read(&path) {
                 Ok(bytes) => self.load_signed_psbt(&bytes),
                 Err(e) => self.view.ui.status = format!("read failed: {e}").into(),

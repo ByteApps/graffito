@@ -160,6 +160,7 @@ pub(crate) fn boot() -> Rc<RefCell<State>> {
         pushed: Default::default(),
         effects: Vec::new(),
         poster: crate::pending::Poster::detached(),
+        host: Arc::new(crate::platform::SlintHost),
         fees: None,
         usd: None,
         fees_fetched_at: None,

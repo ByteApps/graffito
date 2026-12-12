@@ -83,7 +83,7 @@ pub(crate) fn on_import_confirm(&mut self, text: String) {
     }
 
 pub(crate) fn on_paste_import(&mut self) {
-        match platform::clipboard_text() {
+        match self.host.clipboard_text() {
             Some(text) => {
                 // The view is pushed when this handler returns; the deferred
                 // invoke then runs against the pushed text.
@@ -100,7 +100,7 @@ pub(crate) fn on_paste_import(&mut self) {
     }
 
 pub(crate) fn on_import_file(&mut self) {
-        if let Some(path) = platform::pick_file(&[]) {
+        if let Some(path) = self.host.pick_file(&[]) {
             match std::fs::read_to_string(&path) {
                 Ok(text) => {
                     println!("cb: import-file len={}", text.trim().len());

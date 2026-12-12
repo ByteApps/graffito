@@ -26,7 +26,7 @@ impl State {
 pub(crate) fn on_psbt_save(&mut self) {
         let Some(built) = self.built_psbt.as_ref() else { return };
         let bytes = built.to_bytes();
-        if let Some(path) = platform::save_file("note.psbt") {
+        if let Some(path) = self.host.save_file("note.psbt") {
             match std::fs::write(&path, &bytes) {
                 Ok(()) => self.view.ui.status = "saved .psbt".into(),
                 Err(e) => self.view.ui.status = format!("save failed: {e}").into(),

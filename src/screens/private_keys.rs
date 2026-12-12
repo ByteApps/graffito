@@ -138,7 +138,7 @@ pub(crate) fn on_private_pick_notebook(&mut self, index: i32) {
     }
 
 pub(crate) fn on_copy_secret(&mut self, value: String) {
-        let ok = platform::set_clipboard_secret(value.as_str());
+        let ok = self.host.set_clipboard_secret(value.as_str());
         println!("cb: copy-secret len={}", value.len());
         show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });
     }

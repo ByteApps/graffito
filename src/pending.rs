@@ -21,31 +21,51 @@ pub(crate) type Job = Box<dyn FnOnce(&mut State) + Send>;
 
 /// The handle a handler hands to its worker threads so the finished result
 /// can come back through [`post`]. Opaque to handlers: they only clone it
-/// from `State::poster` and pass it to [`post`] / [`NetOpGuard::new`]; the
-/// toolkit handle inside is the adapter's business.
+/// from `State::poster` and pass it to [`post`] / [`NetOpGuard::new`]. What
+/// it does is the front end's business: a wake-up closure that schedules
+/// [`State::apply_pending`] on the UI thread ("results are queued, apply
+/// them now").
 #[derive(Clone)]
-pub(crate) struct Poster(slint::Weak<AppWindow>);
+pub(crate) struct Poster {
+    wake: Arc<dyn Fn() + Send + Sync>,
+    #[cfg_attr(not(test), allow(dead_code))]
+    attached: bool,
+}
 
 impl Poster {
-    pub(crate) fn new(weak: slint::Weak<AppWindow>) -> Self {
-        Poster(weak)
+    /// A poster whose [`Poster::wake`] runs `wake` (from any thread).
+    pub(crate) fn new(wake: Arc<dyn Fn() + Send + Sync>) -> Self {
+        Poster { wake, attached: true }
     }
 
-    /// A handle that never reaches a window (state built before the window
-    /// exists, and in tests that never run an event loop).
+    /// A handle that wakes nothing (state built before the front end
+    /// exists, and tests that never run an event loop).
     pub(crate) fn detached() -> Self {
-        Poster(slint::Weak::default())
+        Poster { wake: Arc::new(|| {}), attached: false }
     }
 
-    pub(crate) fn weak(&self) -> &slint::Weak<AppWindow> {
-        &self.0
+    /// Ask the front end to run `apply_pending` on the UI thread.
+    pub(crate) fn wake(&self) {
+        (self.wake)()
     }
 
-    /// True when the handle reaches a live window.
+    /// True when the handle was built with a real wake-up.
     #[cfg(test)]
     pub(crate) fn is_attached(&self) -> bool {
-        self.0.upgrade().is_some()
+        self.attached
     }
+}
+
+/// The Slint front end's [`Poster`]: wakes the UI thread through the
+/// window's `Weak` and `upgrade_in_event_loop`, invoking `Ui::apply-pending`.
+/// A dead window makes the wake a no-op, exactly as before.
+pub(crate) fn slint_poster(weak: slint::Weak<AppWindow>) -> Poster {
+    // `Weak` is `Send` but not `Sync`; the lock makes the closure `Sync`.
+    let weak = std::sync::Mutex::new(weak);
+    Poster::new(Arc::new(move || {
+        let weak = weak.lock().expect("poster weak").clone();
+        let _ = weak.upgrade_in_event_loop(|w| w.global::<Ui>().invoke_apply_pending());
+    }))
 }
 
 /// The one shared FIFO queue every async worker posts a finished result
@@ -62,14 +82,13 @@ pub(crate) static QUEUE: std::sync::Mutex<Vec<Job>> = std::sync::Mutex::new(Vec:
 /// order.
 pub(crate) fn post(poster: &Poster, job: impl FnOnce(&mut State) + Send + 'static) {
     QUEUE.lock().expect("pending queue mutex").push(Box::new(job));
-    let weak = poster.weak().clone();
-    let _ = weak.upgrade_in_event_loop(|w| w.global::<Ui>().invoke_apply_pending());
+    poster.wake();
 }
 
 /// [`post`] for adapter code that holds the window's `Weak` rather than a
 /// [`Poster`] (the scan workers wired in `run()`).
 pub(crate) fn post_via(weak: &slint::Weak<AppWindow>, job: impl FnOnce(&mut State) + Send + 'static) {
-    post(&Poster::new(weak.clone()), job)
+    post(&slint_poster(weak.clone()), job)
 }
 
 /// "A [`NetOpGuard`] transition is waiting to be shown": a dirty flag, not a
@@ -88,7 +107,7 @@ static RETRY_SCHEDULED: AtomicBool = AtomicBool::new(false);
 /// trampoline (same `Weak` + `upgrade_in_event_loop` pattern as [`post`]).
 fn set_net_busy(poster: &Poster, _busy: bool) {
     NET_BUSY_PENDING.store(true, Ordering::SeqCst);
-    let _ = poster.weak().clone().upgrade_in_event_loop(|w| w.global::<Ui>().invoke_apply_pending());
+    poster.wake();
 }
 
 /// Take every job currently queued, leaving [`QUEUE`] empty — called only

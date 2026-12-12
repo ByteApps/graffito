@@ -243,7 +243,7 @@ pub(crate) fn on_open_note_web(&mut self) {
             return;
         }
         println!("cb: open-note-web url={url}");
-        let _ = platform::open_url(&url);
+        let _ = self.host.open_url(&url);
     }
 
 pub(crate) fn on_reply_to_note(&mut self) {

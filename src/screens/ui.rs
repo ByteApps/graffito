@@ -47,7 +47,7 @@ pub(crate) fn on_set_icloud_backup(&mut self, enabled: bool) {
     }
 
 pub(crate) fn on_paste_compose(&mut self) {
-        if let Some(text) = platform::clipboard_text() {
+        if let Some(text) = self.host.clipboard_text() {
             let combined = format!("{}{}", self.view.compose.compose_text, text);
             // Pushed when this handler returns; the deferred invoke runs after.
             self.view.compose.compose_text = combined;
@@ -138,9 +138,9 @@ pub(crate) fn on_copy_text(&mut self, kind: String, text: &str) {
         // expiring clipboard path, like private keys; other kinds are not
         // secret.
         let ok = if kind.as_str() == "backup-words" {
-            platform::set_clipboard_secret(text)
+            self.host.set_clipboard_secret(text)
         } else {
-            platform::set_clipboard_text(text)
+            self.host.set_clipboard_text(text)
         };
         println!("cb: copy kind={kind} len={} ok={ok}", text.len());
         let msg = if ok {
@@ -227,7 +227,7 @@ pub(crate) fn on_act_explorer(&mut self, url: String) {
             return;
         }
         println!("cb: act-explorer");
-        let _ = platform::open_url(url.as_str());
+        let _ = self.host.open_url(url.as_str());
     }
 
 pub(crate) fn on_consolidate_open(&mut self) {
@@ -380,7 +380,7 @@ pub(crate) fn on_psbt_copy(&mut self) {
         if b64.is_empty() {
             return;
         }
-        let ok = platform::set_clipboard_text(&b64);
+        let ok = self.host.set_clipboard_text(&b64);
         if !ok {
             self.view.ui.status = "copy failed".into();
         }
@@ -511,7 +511,7 @@ pub(crate) fn on_pq_imported_hide_private(&mut self) {
     }
 
 pub(crate) fn on_copy_value(&mut self, value: String) {
-        let ok = platform::set_clipboard_text(value.as_str());
+        let ok = self.host.set_clipboard_text(value.as_str());
         println!("cb: copy-value len={}", value.len());
         show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });
     }

@@ -230,7 +230,7 @@ pub(crate) fn on_open_note_web_url(&mut self, url: String) {
             return;
         }
         println!("cb: open-note-web-url");
-        let _ = platform::open_url(url.as_str());
+        let _ = self.host.open_url(url.as_str());
     }
 
 pub(crate) fn on_compose_open(&mut self) {

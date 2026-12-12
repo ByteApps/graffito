@@ -218,7 +218,7 @@ pub(crate) fn on_save_rename(&mut self, name: String) {
     }
 
 pub(crate) fn on_contact_pq_file(&mut self) {
-        if let Some(path) = platform::pick_file(&[("Key", &["asc", "txt", "pgp", "gpg"])]) {
+        if let Some(path) = self.host.pick_file(&[("Key", &["asc", "txt", "pgp", "gpg"])]) {
             match std::fs::read_to_string(&path) {
                 Ok(text) => self.view.modals.rename_pq_input = text.trim().into(),
                 Err(e) => self.view.modals.rename_pq_error = format!("file: {e}").into(),
@@ -314,7 +314,7 @@ pub(crate) fn on_pq_copy_private(&mut self) {
             return;
         };
         let armor = app_core::pqkeys::export_private_armor(&kp);
-        let ok = platform::set_clipboard_secret(&armor);
+        let ok = self.host.set_clipboard_secret(&armor);
         println!("cb: pq-key-export private len={}", armor.len());
         self.view.ui.pq_show_backup_confirm = false;
         show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });
@@ -328,7 +328,7 @@ pub(crate) fn on_pq_save_private(&mut self) {
         };
         let armor = app_core::pqkeys::export_private_armor(&kp);
         self.view.ui.pq_show_backup_confirm = false;
-        if let Some(path) = platform::save_file("quantum-private-key.asc") {
+        if let Some(path) = self.host.save_file("quantum-private-key.asc") {
             match std::fs::write(&path, armor.as_bytes()) {
                 Ok(()) => {
                     println!("cb: pq-key-export private len={}", armor.len());
@@ -357,7 +357,7 @@ pub(crate) fn on_pq_imported_copy_private(&mut self) {
         if armor.is_empty() {
             return;
         }
-        let ok = platform::set_clipboard_secret(&armor);
+        let ok = self.host.set_clipboard_secret(&armor);
         println!("cb: pq-key-export private len={}", armor.len());
         show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });
     }

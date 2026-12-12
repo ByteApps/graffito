@@ -122,7 +122,7 @@ pub(crate) fn stage_new_mnemonic(&mut self, phrase: String) {
         // Never set outside automation.
         println!("cb-test: words={phrase}");
     }
-    set_backup_words(&mut s.view, &phrase);
+    set_backup_words(&*s.host, &mut s.view, &phrase);
     s.pending_mnemonic = Some(phrase);
     // New key on an online device → default the iCloud backup ON when iCloud
     // is available (the user can still turn it off).

@@ -241,7 +241,7 @@ pub(crate) fn on_pq_copy_public(&mut self) {
             return;
         };
         let armor = app_core::pqkeys::export_public_armor(&kp);
-        let ok = platform::set_clipboard_text(&armor);
+        let ok = self.host.set_clipboard_text(&armor);
         println!("cb: pq-key-export public len={}", armor.len());
         show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });
     }
@@ -253,7 +253,7 @@ pub(crate) fn on_pq_save_public(&mut self) {
             return;
         };
         let armor = app_core::pqkeys::export_public_armor(&kp);
-        if let Some(path) = platform::save_file("quantum-public-key.asc") {
+        if let Some(path) = self.host.save_file("quantum-public-key.asc") {
             match std::fs::write(&path, armor.as_bytes()) {
                 Ok(()) => {
                     println!("cb: pq-key-export public len={}", armor.len());
@@ -265,14 +265,14 @@ pub(crate) fn on_pq_save_public(&mut self) {
     }
 
 pub(crate) fn on_pq_import_paste(&mut self) {
-        match platform::clipboard_text() {
+        match self.host.clipboard_text() {
             Some(text) => self.view.quantum_keys.pq_import_text = text.into(),
             None => self.view.quantum_keys.pq_import_error = "clipboard empty".into(),
         }
     }
 
 pub(crate) fn on_pq_import_file(&mut self) {
-        if let Some(path) = platform::pick_file(&[("Key", &["asc", "txt", "pgp", "gpg"])]) {
+        if let Some(path) = self.host.pick_file(&[("Key", &["asc", "txt", "pgp", "gpg"])]) {
             match std::fs::read_to_string(&path) {
                 Ok(text) => self.view.quantum_keys.pq_import_text = text.trim().into(),
                 Err(e) => self.view.quantum_keys.pq_import_error = format!("file: {e}").into(),
@@ -310,7 +310,7 @@ pub(crate) fn on_pq_import_remove(&mut self) {
 pub(crate) fn on_pq_imported_copy_public(&mut self) {
         let Some(kp) = self.pq_imported.as_ref() else { return };
         let armor = app_core::notes_core::pq::export_public(kp.alg(), kp.ek());
-        let ok = platform::set_clipboard_text(&armor);
+        let ok = self.host.set_clipboard_text(&armor);
         println!("cb: pq-key-export public len={}", armor.len());
         show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });
     }

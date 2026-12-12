@@ -3086,7 +3086,7 @@ pub(crate) fn on_pq_generate_passphrase(&mut self) {
         if text.is_empty() {
             return;
         }
-        let ok = platform::set_clipboard_secret(&text);
+        let ok = self.host.set_clipboard_secret(&text);
         println!("cb: pq-passphrase copied");
         show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });
     }

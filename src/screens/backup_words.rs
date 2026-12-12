@@ -18,7 +18,7 @@ pub(crate) fn on_regenerate_words(&mut self) {
                     println!("cb-test: words={phrase}");
                 }
                 println!("cb: regenerate-words count={count}");
-                set_backup_words(&mut self.view, &phrase);
+                set_backup_words(&*self.host, &mut self.view, &phrase);
                 self.pending_mnemonic = Some(phrase);
             }
             Err(e) => self.view.ui.status = format!("{e}").into(),
@@ -94,13 +94,13 @@ pub(crate) fn quiz_picks(idx: [u8; 3], count: usize) -> Vec<usize> {
 /// 1..rows down the left column since 2026-09-05. It was row-major until
 /// 2026-09-10, so a pasted phrase listed its words in a different order from
 /// the one the user was looking at (Sal, iOS pass).
-pub(crate) fn set_backup_words(v: &mut graffito_shell::Views, phrase: &str) {
-    v.ui.backup_words = word_grid(phrase).into();
+pub(crate) fn set_backup_words(host: &dyn graffito_shell::Host, v: &mut graffito_shell::Views, phrase: &str) {
+    v.ui.backup_words = word_grid(host, phrase).into();
     v.ui.backup_word_list = phrase.split(' ').filter(|s| !s.is_empty()).map(String::from).collect::<graffito_shell::SecretList>();
 }
 
-pub(crate) fn word_grid(phrase: &str) -> String {
-    word_grid_cols(phrase, crate::platform::word_columns() as usize)
+pub(crate) fn word_grid(host: &dyn graffito_shell::Host, phrase: &str) -> String {
+    word_grid_cols(phrase, host.word_columns() as usize)
 }
 
 pub(crate) fn word_grid_cols(phrase: &str, cols: usize) -> String {
