@@ -33,7 +33,7 @@ ALL_STEPS="preflight rust node bridge ios android macos slint sheets"
 # selfcheck-allow: the deny-lists themselves
 DENY_VARS='^(ANDROID_UPLOAD_.*|APP_STORE_CONNECT_.*|ASC_.*|FASTLANE_.*|MATCH_.*|GH_TOKEN|GITHUB_TOKEN)$' # selfcheck-allow
 DENY_WORDS='signing\.env|\.\./private|appstore/|fastlane|archive-upload|play-release|testflight|ANDROID_UPLOAD|APP_STORE_CONNECT' # selfcheck-allow
-CALLED_SCRIPTS="scripts/native-verify.sh scripts/regtest-node.sh scripts/build-bridge.sh scripts/render-all.sh scripts/tests/mac-driver-test.sh scripts/mac_driver.py"
+CALLED_SCRIPTS="scripts/native-verify.sh scripts/port-locks.sh scripts/dir-lock.sh scripts/regtest-node.sh scripts/build-bridge.sh scripts/check-release-no-hooks.sh scripts/ensure-apple-hooks.sh scripts/render-all.sh scripts/tests/mac-driver-test.sh scripts/mac_driver.py"
 
 # Runs before any step, whatever --only/--skip say; names only, never values.
 deny_vars_check() {
@@ -121,21 +121,9 @@ run_step() { # name  (runs function step_<name> with output to its log)
   [ $rc = 0 ] || { echo "   FAIL (log: $OUT/logs/$name.log)"; tail -5 "$OUT/logs/$name.log" | sed 's/^/   | /'; }
 }
 
-# Per-port lock dirs shared by all runs; the owner PID lives inside.
-PORT_LOCKS="${TMPDIR:-/tmp}/graffito-emulator-ports"
-reserve_port() {
-  local d="$PORT_LOCKS/$1" owner
-  mkdir -p "$PORT_LOCKS" 2>/dev/null
-  if mkdir "$d" 2>/dev/null; then echo "$$" > "$d/pid"; return 0; fi
-  owner="$(cat "$d/pid" 2>/dev/null || true)"
-  if [ -z "$owner" ] || kill -0 "$owner" 2>/dev/null; then return 1; fi
-  # stale: owner is dead; take it over atomically via rename-away then mkdir
-  rm -rf "$d.stale.$$" && mv "$d" "$d.stale.$$" 2>/dev/null && rm -rf "$d.stale.$$"
-  if mkdir "$d" 2>/dev/null; then echo "$$" > "$d/pid"; return 0; fi
-  return 1
-}
-release_port() { rm -rf "$PORT_LOCKS/$1" 2>/dev/null; return 0; }
-
+# Per-port lock dirs shared by all runs (reserve_port/release_port).
+# shellcheck source=scripts/port-locks.sh
+. "$ROOT/scripts/port-locks.sh"
 port_free() { ! (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
 
 # ---- 1 preflight -----------------------------------------------------------
@@ -198,12 +186,39 @@ step_bridge() {
   # Default mode first: build-bridge.sh fails if the .so carries the
   # test-hooks marker, which is the store-build guarantee.
   scripts/build-bridge.sh --android
+  scripts/build-bridge.sh --apple
+  if [ "$(cat apple/GraffitoKit/.graffito-ffi-mode)" != default ]; then
+    echo "FAIL: default Apple build not stamped default"; return 1
+  fi
+  # Release guard accepts the default xcframework. An empty or unknown
+  # configuration name is scanned too (fails closed).
+  scripts/check-release-no-hooks.sh Release apple/GraffitoKit/GraffitoFFI.xcframework
   if [ "$(cat android/native/app/src/main/jniLibs/.graffito-ffi-mode)" != default ]; then
     echo "FAIL: default Android build not stamped default"; return 1
   fi
   # --test-hooks: the Android instrumented tests need storage_probe etc.
-  # (build-bridge.sh requires the marker to be present in this mode).
+  # (build-bridge.sh requires the marker to be present in this mode). The
+  # Apple libs get it too: the macOS/iOS test hosts need the in-memory
+  # keychain switch honoured, and the ios/macos steps use this build. It goes
+  # to apple/GraffitoKit/test-hooks (and target/test-hooks); the default
+  # xcframework stays hooks-off.
   scripts/build-bridge.sh --test-hooks
+  if [ "$(cat apple/GraffitoKit/test-hooks/.graffito-ffi-mode)" != test-hooks ]; then
+    echo "FAIL: hooks Apple build not stamped test-hooks"; return 1
+  fi
+  if [ "$(cat apple/GraffitoKit/.graffito-ffi-mode)" != default ]; then
+    echo "FAIL: hooks build changed the default Apple stamp"; return 1
+  fi
+  scripts/check-release-no-hooks.sh Release apple/GraffitoKit/GraffitoFFI.xcframework
+  # ...and the Release guard must refuse the hooks-on one, while Debug and
+  # a missing configuration name behave as documented.
+  if scripts/check-release-no-hooks.sh Release apple/GraffitoKit/test-hooks/GraffitoFFI.xcframework; then
+    echo "FAIL: Release guard accepted a hooks-on xcframework"; return 1
+  fi
+  if scripts/check-release-no-hooks.sh "" apple/GraffitoKit/test-hooks/GraffitoFFI.xcframework; then
+    echo "FAIL: guard accepted a hooks-on xcframework with an empty configuration"; return 1
+  fi
+  scripts/check-release-no-hooks.sh Debug apple/GraffitoKit/test-hooks/GraffitoFFI.xcframework
   scripts/build-bridge.sh --check --test-hooks
   # shellcheck disable=SC2086
   if ! git diff --exit-code --stat HEAD -- $BRIDGE_PATHS; then
@@ -215,6 +230,8 @@ step_bridge() {
 
 # ---- 5 ios -----------------------------------------------------------------
 step_ios() {
+  scripts/ensure-apple-hooks.sh
+  local hooks_dir; hooks_dir="$(scripts/ensure-apple-hooks.sh --print-dir)"
   local dev="${NATIVE_VERIFY_IOS_DEVICE:-iPhone 18 Pro}"
   ( cd apple && xcodegen generate )
   rm -rf "$OUT/ios.xcresult" "$OUT/shots/ios"; mkdir -p "$OUT/shots/ios"
@@ -222,6 +239,7 @@ step_ios() {
   xcodebuild test -scheme Graffito -project apple/Graffito.xcodeproj \
     -destination "platform=iOS Simulator,name=$dev" \
     -resultBundlePath "$OUT/ios.xcresult" CODE_SIGNING_ALLOWED=NO \
+    GRAFFITO_FFI_DIR="$hooks_dir" \
     -derivedDataPath "$OUT/dd-ios" || rc=$?
   [ -d "$OUT/ios.xcresult" ] && xcrun xcresulttool export attachments \
     --path "$OUT/ios.xcresult" --output-path "$OUT/shots/ios" || true
@@ -255,8 +273,12 @@ step_android() {
   adb devices | sed -n '2,$p' | grep . | sed 's/^/  /' || true
   local p=5580 port=""
   while [ $p -le 5680 ]; do
-    if reserve_port "$p" && port_free "$p" && port_free "$((p + 1))"; then port=$p; break; fi
-    release_port "$p"
+    # Release only a lock THIS run took; a failed reserve_port means another
+    # live run owns it and its lock must stay.
+    if reserve_port "$p"; then
+      if port_free "$p" && port_free "$((p + 1))"; then port=$p; break; fi
+      release_port "$p"
+    fi
     p=$((p + 2))
   done
   [ -n "$port" ] || { echo "no free emulator port in 5580-5680"; return 1; }

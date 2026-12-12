@@ -25,6 +25,13 @@ xcodebuild test -scheme Graffito \
 xcodebuild build -scheme Graffito -destination 'platform=macOS'
 ```
 
+The project links the hooks-off xcframework in `apple/GraffitoKit` unless
+the build setting `GRAFFITO_FFI_DIR` points elsewhere. Test runs use the
+hooks-on one: `scripts/build-bridge.sh --apple --test-hooks`, then add
+`GRAFFITO_FFI_DIR=$PWD/apple/GraffitoKit/test-hooks` to the `xcodebuild`
+command (`native-verify.sh` and `mac-driver-test.sh` do). The two builds
+live in separate folders and never overwrite each other.
+
 Nothing here is signed with a real identity: simulator builds are unsigned and
 the macOS build uses ad-hoc "Sign to Run Locally". Do not run the XCUITest on
 macOS unattended, since it drives the real pointer and keyboard.
@@ -37,11 +44,18 @@ when `GRAFFITO_DRIVER_SOCKET=<path>` is set: the app then becomes an
 accessory app (never activated, so it cannot take focus), parks its window in
 the bottom-right corner, and listens on that Unix socket (mode 0600) for
 line-delimited JSON. Commands: `ping`, `tree`, `tap` (`id`), `type` (`id`,
-`text`), `value` (`id`), `screenshot` (`path`), `axdump`, `quit`. Taps are
+`text`), `value` (`id`), `screenshot` (`path`), `axdump`, `quit`. `ping` also reports `hooks` (whether the bridge was built with `test-hooks`, see `docs/native-verify.md`). Taps are
 synthesised `NSEvent`s handed to the app's own `NSWindow.sendEvent`; typing
 makes the field editor first responder inside the window and inserts text;
 screenshots are `cacheDisplay` of the window's own views. Nothing is posted to
 the system event stream, so the real pointer, keyboard and focus are untouched.
+
+Files: `screenshot` writes only inside one directory fixed at launch
+(`GRAFFITO_DRIVER_SHOTS`, else a dedicated `<socket path>.shots` directory created mode 0700, never the socket's parent). A relative
+`path` is taken inside it; an absolute one must resolve inside it; any `..`
+component, an empty path, or a symlink that leaves it is refused; the file is written through a descriptor opened relative to the checked directory with `O_NOFOLLOW`, so a path swapped for a symlink after the check cannot redirect the write. At startup
+a stale socket at `GRAFFITO_DRIVER_SOCKET` is removed only if `lstat` says it
+is a socket; anything else makes the app exit and is left alone.
 
 Elements are found by `.driverID("id")` (in `DriverID.swift`), which sets the
 accessibility identifier and records the view's frame for the driver. SwiftUI

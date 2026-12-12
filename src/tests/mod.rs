@@ -76,6 +76,9 @@ mod activate_core_rpc_watch_tests;
 /// function's name to `NAMED_WATCH_SITES` below.
 mod core_rpc_wiring_contract;
 
+/// Source contract: the CN_PREVIEW read sits behind `test_hooks_enabled`.
+mod preview_gate_contract;
+
 /// Source contract: the four view-covered Slint globals are only touched
 /// through `State.view` (plans: native-UI M1) — see the file header.
 mod shell_view_contract;

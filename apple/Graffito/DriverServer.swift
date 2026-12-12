@@ -16,13 +16,59 @@ enum DriverRegistry {
 /// GRAFFITO_DRIVER_SOCKET is set. It acts on this app's own window with
 /// NSWindow.sendEvent and never posts to the system event stream.
 enum DriverServer {
+    /// Directory screenshots may be written into, fixed at launch:
+    /// GRAFFITO_DRIVER_SHOTS, else a dedicated `<socket path>.shots` directory
+    /// (created 0700); never the socket's parent, which may be a shared temp
+    /// directory. Symlinks are resolved once here.
+    nonisolated(unsafe) static var shotsDir = ""
+
+    static func resolveShotsDir(socketPath: String) -> String {
+        let env = ProcessInfo.processInfo.environment
+        var dir = env["GRAFFITO_DRIVER_SHOTS"] ?? ""
+        if dir.isEmpty { dir = socketPath + ".shots" }
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true,
+                                                 attributes: [.posixPermissions: 0o700])
+        guard let rp = realpath(dir, nil) else { fatalError("driver: shots dir unusable: \(dir)") }
+        defer { free(rp) }
+        return String(cString: rp)
+    }
+
+    /// The screenshot destination for a client-supplied path, or nil when it
+    /// is outside the fixed directory. A relative path is taken relative to
+    /// it; any ".." component, an empty path, a symlinked leaf or a symlinked
+    /// parent that leaves the directory is refused.
+    static func shotURL(_ requested: String, dir: String) -> URL? {
+        guard !requested.isEmpty, !requested.contains("\0") else { return nil }
+        let comps = requested.split(separator: "/", omittingEmptySubsequences: true)
+        if comps.contains("..") || comps.isEmpty { return nil }
+        let full = requested.hasPrefix("/") ? requested : dir + "/" + requested
+        let parent = (full as NSString).deletingLastPathComponent
+        guard let rp = realpath(parent, nil) else { return nil }
+        defer { free(rp) }
+        let realParent = String(cString: rp)
+        guard realParent == dir || realParent.hasPrefix(dir + "/") else { return nil }
+        let leaf = (full as NSString).lastPathComponent
+        let target = realParent + "/" + leaf
+        var st = stat()
+        if lstat(target, &st) == 0 && (st.st_mode & S_IFMT) != S_IFREG { return nil }
+        return URL(fileURLWithPath: target)
+    }
+
     static func startIfConfigured() {
         guard let path = ProcessInfo.processInfo.environment["GRAFFITO_DRIVER_SOCKET"],
               !path.isEmpty else { return }
         // Accessory apps are not activated at launch, so the app cannot take
         // focus from whatever is frontmost.
         NSApplication.shared.setActivationPolicy(.accessory)
-        unlink(path)
+        shotsDir = resolveShotsDir(socketPath: path)
+        // Remove a stale socket only: never a regular file or directory.
+        var lst = stat()
+        if lstat(path, &lst) == 0 {
+            guard (lst.st_mode & S_IFMT) == S_IFSOCK else {
+                fatalError("driver: \(path) exists and is not a socket; refusing to remove it")
+            }
+            unlink(path)
+        }
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { fatalError("driver: socket() failed") }
         var addr = sockaddr_un()
@@ -94,7 +140,8 @@ enum DriverServer {
         case "ping":
             let env = ProcessInfo.processInfo.environment
             return ["ok": true, "pid": Int(getpid()), "run_id": env["GRAFFITO_RUN_ID"] ?? "",
-                    "active": NSApp.isActive, "windows": NSApp.windows.count]
+                    "active": NSApp.isActive, "windows": NSApp.windows.count,
+                    "hooks": testHooksEnabled(), "shots_dir": shotsDir]
         case "tree":
             return ["ok": true, "elements": allElements().map(\.json)]
         case "tap":
@@ -111,7 +158,10 @@ enum DriverServer {
             return ["ok": true, "id": id, "value": v, "label": el.label ?? ""]
         case "screenshot":
             guard let path = req["path"] as? String else { return ["ok": false, "error": "path required"] }
-            return screenshot(path)
+            guard let url = shotURL(path, dir: shotsDir) else {
+                return ["ok": false, "error": "path outside the screenshot directory"]
+            }
+            return screenshot(url)
         case "axdump":
             guard let w = mainWindow(), let cv = w.contentView else { return ["ok": false] }
             var lines: [String] = []
@@ -245,7 +295,7 @@ enum DriverServer {
     }
 
     @MainActor
-    private static func screenshot(_ path: String) -> [String: Any] {
+    private static func screenshot(_ url: URL) -> [String: Any] {
         guard let win = mainWindow(), let view = win.contentView?.superview ?? win.contentView,
               let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
             return ["ok": false, "error": "no window"]
@@ -254,10 +304,46 @@ enum DriverServer {
         guard let png = rep.representation(using: .png, properties: [:]) else {
             return ["ok": false, "error": "png encode failed"]
         }
-        do { try png.write(to: URL(fileURLWithPath: path)) } catch {
-            return ["ok": false, "error": "\(error)"]
+        if let err = writeNoFollow(png, to: url) { return ["ok": false, "error": err] }
+        return ["ok": true, "path": url.path, "w": rep.pixelsWide, "h": rep.pixelsHigh]
+    }
+
+    /// Writes through descriptors, so a path swapped for a symlink after
+    /// `shotURL` checked it cannot redirect the write: the parent directory is
+    /// opened (no symlink at its last component) and its real path re-checked
+    /// against the fixed directory, then the leaf is opened relative to that
+    /// descriptor with O_NOFOLLOW and must be a regular file. Returns an error
+    /// message, or nil on success.
+    private static func writeNoFollow(_ data: Data, to url: URL) -> String? {
+        let parent = url.deletingLastPathComponent().path
+        let leaf = url.lastPathComponent
+        let dfd = open(parent, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        guard dfd >= 0 else { return "cannot open screenshot directory" }
+        defer { close(dfd) }
+        var buf = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard fcntl(dfd, F_GETPATH, &buf) == 0 else { return "cannot resolve screenshot directory" }
+        let real = String(cString: buf)
+        guard real == shotsDir || real.hasPrefix(shotsDir + "/") else {
+            return "path outside the screenshot directory"
         }
-        return ["ok": true, "path": path, "w": rep.pixelsWide, "h": rep.pixelsHigh]
+        let fd = openat(dfd, leaf, O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0o600)
+        guard fd >= 0 else { return "cannot open screenshot file (errno \(errno))" }
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
+            return "screenshot target is not a regular file"
+        }
+        guard ftruncate(fd, 0) == 0 else { return "cannot truncate screenshot file" }
+        var off = 0
+        let ok: Bool = data.withUnsafeBytes { raw in
+            while off < raw.count {
+                let n = write(fd, raw.baseAddress! + off, raw.count - off)
+                if n < 0 { if errno == EINTR { continue }; return false }
+                off += n
+            }
+            return true
+        }
+        return ok ? nil : "write failed (errno \(errno))"
     }
 
     /// Park the window in the bottom-right corner of the main screen, ordered
