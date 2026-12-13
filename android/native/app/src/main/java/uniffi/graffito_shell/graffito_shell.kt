@@ -2719,6 +2719,15 @@ data class ImportKeyView (
      * label, or invalid with the message.
      */
     var `importFeedbackKind`: ImportFeedbackKind
+    , 
+    /**
+     * `in`. A one-line failure that leaves the text in the field unchanged
+     * (clipboard empty, file unreadable). Shown on the import screen next to
+     * the feedback; never touches `import_ready` or `import_feedback_kind`.
+     * Cleared on the next edit, a successful paste or file read, and when the
+     * screen is left.
+     */
+    var `importNotice`: kotlin.String
     
 ){
     
@@ -2741,6 +2750,7 @@ public object FfiConverterTypeImportKeyView: FfiConverterRustBuffer<ImportKeyVie
             FfiConverterTypeSecret.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterTypeImportFeedbackKind.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -2750,7 +2760,8 @@ public object FfiConverterTypeImportKeyView: FfiConverterRustBuffer<ImportKeyVie
             FfiConverterBoolean.allocationSize(value.`importFeedbackOk`) +
             FfiConverterTypeSecret.allocationSize(value.`importSuggestions`) +
             FfiConverterBoolean.allocationSize(value.`importReady`) +
-            FfiConverterTypeImportFeedbackKind.allocationSize(value.`importFeedbackKind`)
+            FfiConverterTypeImportFeedbackKind.allocationSize(value.`importFeedbackKind`) +
+            FfiConverterString.allocationSize(value.`importNotice`)
     )
 
     override fun write(value: ImportKeyView, buf: ByteBuffer) {
@@ -2760,6 +2771,7 @@ public object FfiConverterTypeImportKeyView: FfiConverterRustBuffer<ImportKeyVie
             FfiConverterTypeSecret.write(value.`importSuggestions`, buf)
             FfiConverterBoolean.write(value.`importReady`, buf)
             FfiConverterTypeImportFeedbackKind.write(value.`importFeedbackKind`, buf)
+            FfiConverterString.write(value.`importNotice`, buf)
     }
 }
 

@@ -2707,6 +2707,14 @@ public struct ImportKeyView: Equatable, Hashable {
      * label, or invalid with the message.
      */
     public var importFeedbackKind: ImportFeedbackKind
+    /**
+     * `in`. A one-line failure that leaves the text in the field unchanged
+     * (clipboard empty, file unreadable). Shown on the import screen next to
+     * the feedback; never touches `import_ready` or `import_feedback_kind`.
+     * Cleared on the next edit, a successful paste or file read, and when the
+     * screen is left.
+     */
+    public var importNotice: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2730,13 +2738,21 @@ public struct ImportKeyView: Equatable, Hashable {
         /**
          * `in`. Structured twin of `import_feedback`: empty, valid with a human
          * label, or invalid with the message.
-         */importFeedbackKind: ImportFeedbackKind) {
+         */importFeedbackKind: ImportFeedbackKind, 
+        /**
+         * `in`. A one-line failure that leaves the text in the field unchanged
+         * (clipboard empty, file unreadable). Shown on the import screen next to
+         * the feedback; never touches `import_ready` or `import_feedback_kind`.
+         * Cleared on the next edit, a successful paste or file read, and when the
+         * screen is left.
+         */importNotice: String) {
         self.importText = importText
         self.importFeedback = importFeedback
         self.importFeedbackOk = importFeedbackOk
         self.importSuggestions = importSuggestions
         self.importReady = importReady
         self.importFeedbackKind = importFeedbackKind
+        self.importNotice = importNotice
     }
 
     
@@ -2760,7 +2776,8 @@ public struct FfiConverterTypeImportKeyView: FfiConverterRustBuffer {
                 importFeedbackOk: FfiConverterBool.read(from: &buf), 
                 importSuggestions: FfiConverterTypeSecret.read(from: &buf), 
                 importReady: FfiConverterBool.read(from: &buf), 
-                importFeedbackKind: FfiConverterTypeImportFeedbackKind.read(from: &buf)
+                importFeedbackKind: FfiConverterTypeImportFeedbackKind.read(from: &buf), 
+                importNotice: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -2771,6 +2788,7 @@ public struct FfiConverterTypeImportKeyView: FfiConverterRustBuffer {
         FfiConverterTypeSecret.write(value.importSuggestions, into: &buf)
         FfiConverterBool.write(value.importReady, into: &buf)
         FfiConverterTypeImportFeedbackKind.write(value.importFeedbackKind, into: &buf)
+        FfiConverterString.write(value.importNotice, into: &buf)
     }
 }
 

@@ -171,6 +171,7 @@ record ImportKeyView
   import_suggestions: Secret
   import_ready: bool
   import_feedback_kind: ImportFeedbackKind
+  import_notice: String
 record ImportSignedPsbtView
 record InfoView
   info_title: String
