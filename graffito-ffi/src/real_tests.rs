@@ -777,7 +777,9 @@ fn ui_written_inputs_are_ordered_with_actions_and_do_not_echo() {
     // Now the action that depends on it: the preview reflects the text.
     f.app.dispatch(Action::Ui(UiAction::ComposeChanged));
     f.wait("preview reflects the text", |a| !a.compose().cost_size.is_empty());
-    assert!(f.heard(ViewSection::Compose));
+    // The getter sees the new views before the listener is told (the mirror
+    // is stored first, then the notification goes out): wait for it.
+    f.wait("the listener heard Compose", |_| f.heard(ViewSection::Compose));
 }
 
 #[test]
