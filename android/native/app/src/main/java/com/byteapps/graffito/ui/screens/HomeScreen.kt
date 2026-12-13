@@ -95,7 +95,7 @@ fun HomeScreen(
     onOpenNote: (String) -> Unit,
     onOpenWeb: (String) -> Unit,
     onToggleSender: (String, Boolean) -> Unit,
-    onFilterOpen: (Boolean) -> Unit,
+    onFilterOpen: (Boolean) -> Long,
     onCompose: () -> Unit,
     onLoadMore: () -> Unit,
     onRefresh: () -> Unit,
@@ -104,7 +104,7 @@ fun HomeScreen(
     onBack: () -> Unit,
 ) {
     var receive by rememberSaveable { mutableStateOf(false) }
-    val (filterOpen, setFilterOpen) = rememberShellFlag(view.filterExpanded, onFilterOpen, snapshot = view)
+    val (filterOpen, setFilterOpen) = rememberShellFlag(view.filterExpanded, uniffi.graffito_ffi.ViewSection.HOME, onFilterOpen)
     val list = rememberLazyListState()
     LoadMoreEffect(list, ui.notes.size, view.notesTotal, view.notesMore, onLoadMore)
     val (refreshing, startRefresh) = rememberRefreshing(ui.netBusy)

@@ -58,7 +58,7 @@ class WaveTwoReviewRoundTest {
 
     private fun show(v: ScreenViews) {
         views = v
-        rule.setContent { GraffitoTheme { GraffitoContent(views!!, sent::add, inputs::add) } }
+        rule.setContent { GraffitoTheme { GraffitoContent(views!!, sent::add, { inputs.add(it); 0L }) } }
     }
 
     private fun onText(t: String) = rule.onAllNodesWithText(t).fetchSemanticsNodes().size

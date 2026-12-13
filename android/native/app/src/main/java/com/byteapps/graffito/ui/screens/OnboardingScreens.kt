@@ -2,33 +2,34 @@ package com.byteapps.graffito.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Create
-import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import uniffi.graffito_ffi.ViewSection
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Create
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,90 +43,208 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.byteapps.graffito.Ids
+import com.byteapps.graffito.ui.KeyIcon
 import com.byteapps.graffito.ui.ScreenScaffold
+import com.byteapps.graffito.ui.secureDialogProperties
+import com.byteapps.graffito.ui.ShellFieldState
+import com.byteapps.graffito.ui.ShellTextField
+import com.byteapps.graffito.ui.secretKeyboard
 import uniffi.graffito_shell.EntropySourceView
 import uniffi.graffito_shell.OnboardingView
 import uniffi.graffito_shell.Route
 
+/** What the welcome screen does. Every create path is ONE shell action; no entropy-source screen is visited. */
+class WelcomeCallbacks(
+    val onContinueSaved: () -> Unit,
+    val onImport: () -> Unit,
+    /** Device randomness, [words] words, straight to the recovery phrase. */
+    val onCreateDevice: (words: Int) -> Unit,
+    /** The dice sequence for [words] words. */
+    val onCreateDice: (words: Int) -> Unit,
+    /** Device randomness mixed with the text sent through `ViewInput::EntropySalt` first. */
+    val onCreateWithSalt: (words: Int) -> Unit,
+    /** The randomness dialog is about to open: re-read the field it writes (the shell may have cleared it). */
+    val onOpenRandomness: () -> Unit = {},
+)
+
 /**
  * The welcome page (the approved mockup): the app mark, name and tagline at
- * the top; at the bottom a saved-key row when the shell found one, the
- * primary "Create my key" (24 words), "I already have a key", and "More
- * options" with the 12/18-word phrases and the dice. It is the root: back
+ * the top; at the bottom the primary action ("Continue with saved key" when
+ * the shell found a key, else "Create a new key"), the other door(s), and a
+ * "More options" menu (12 or 18 words, dice, your own randomness). The page
+ * scrolls, so nothing is clipped at the largest font. It is the root: back
  * leaves the app.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OnboardingScreen(
     view: OnboardingView,
     status: String,
-    onRestore: () -> Unit,
-    onImport: () -> Unit,
-    onCreate: (words: Int) -> Unit,
-    onDice: () -> Unit,
+    callbacks: WelcomeCallbacks,
+    salt: ShellFieldState,
 ) {
-    var more by remember { mutableStateOf(false) }
-    var wordsMenu by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var randomness by remember { mutableStateOf(false) }
+    // A create runs once: its buttons stay disabled until the shell publishes a status (an error), the route changes (this screen leaves).
+    val once = rememberActionGuard()
+    val saved = rememberActionGuard(ViewSection.ONBOARDING)
+    val creating = once.busy
     Surface(Modifier.fillMaxSize().testTag(Ids.screen(Route.ONBOARDING))) {
-        Column(Modifier.safeDrawingPadding().imePadding().padding(horizontal = 24.dp, vertical = 24.dp)) {
+        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+            val minHeight = maxHeight
             Column(
-                Modifier.weight(1f).verticalScroll(rememberScrollState()).fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = minHeight).padding(horizontal = 24.dp, vertical = 24.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                Spacer(Modifier.height(48.dp))
-                Box(
-                    Modifier.size(96.dp).clip(RoundedCornerShape(32.dp)).background(MaterialTheme.colorScheme.primaryContainer)
-                        .clearAndSetSemantics { },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Filled.Create, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(48.dp))
-                }
-                Text("Graffito", style = MaterialTheme.typography.displaySmall, textAlign = TextAlign.Center)
-                Text(
-                    "Write notes that live on Bitcoin.", style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
-                )
-            }
-            Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                StatusLine(status)
-                if (view.savedKeyPresent) {
-                    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("A saved key was found on this phone", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                            TextButton(onClick = onRestore, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.RESTORE_SAVED_KEY)) { Text("Use it") }
-                        }
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Spacer(Modifier.height(48.dp))
+                    Box(
+                        Modifier.size(96.dp).clip(RoundedCornerShape(32.dp)).background(MaterialTheme.colorScheme.primaryContainer)
+                            .clearAndSetSemantics { },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.Create, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(48.dp))
                     }
+                    Text("Graffito", style = MaterialTheme.typography.displaySmall, textAlign = TextAlign.Center)
+                    Text(
+                        "Write notes that live on Bitcoin.", style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(24.dp))
                 }
-                Button(onClick = { onCreate(24) }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(Ids.DOOR_CREATE)) { Text("Create my key") }
-                OutlinedButton(onClick = onImport, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(Ids.DOOR_IMPORT)) { Text("I already have a key") }
-                TextButton(onClick = { more = !more }, modifier = Modifier.heightIn(min = 48.dp)) { Text("More options") }
-                if (more) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box {
-                            FilledTonalButton(onClick = { wordsMenu = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("12 or 18 words") }
-                            DropdownMenu(expanded = wordsMenu, onDismissRequest = { wordsMenu = false }) {
-                                for (n in listOf(12, 18)) {
-                                    DropdownMenuItem(
-                                        text = { Text("$n words") },
-                                        onClick = { wordsMenu = false; onCreate(n) },
-                                        modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.DOOR_CREATE),
-                                    )
-                                }
-                            }
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    StatusLine(status)
+                    val create = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                    if (view.savedKeyPresent) {
+                        Row(
+                            Modifier.fillMaxWidth().testTag(Ids.SAVED_KEY_NOTICE),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(KeyIcon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                            Text("A saved key was found on this phone.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        FilledTonalButton(onClick = onDice, modifier = Modifier.heightIn(min = 48.dp)) { Text("Roll dice") }
+                        Button(onClick = { saved.run { callbacks.onContinueSaved() } }, enabled = !saved.busy, modifier = create.testTag(Ids.RESTORE_SAVED_KEY)) { Text("Continue with saved key") }
+                        OutlinedButton(onClick = { once.run { callbacks.onCreateDevice(24) } }, enabled = !creating, modifier = create.testTag(Ids.DOOR_CREATE_DEVICE)) { Text("Create a new key") }
+                    } else {
+                        Button(onClick = { once.run { callbacks.onCreateDevice(24) } }, enabled = !creating, modifier = create.testTag(Ids.DOOR_CREATE_DEVICE)) { Text("Create a new key") }
+                    }
+                    OutlinedButton(onClick = { callbacks.onImport() }, modifier = create.testTag(Ids.DOOR_IMPORT)) { Text("I already have a key") }
+                    Box {
+                        TextButton(onClick = { menu = true }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.MORE_OPTIONS)) {
+                            Text("More options")
+                            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, modifier = Modifier.padding(start = 4.dp))
+                        }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, modifier = Modifier.testTag(Ids.MORE_OPTIONS_MENU)) {
+                            DropdownMenuItem(
+                                text = { Text("Create with 12 words") }, modifier = Modifier.testTag(Ids.CREATE_12),
+                                enabled = !creating, onClick = { menu = false; once.run { callbacks.onCreateDevice(12) } },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Create with 18 words") }, modifier = Modifier.testTag(Ids.CREATE_18),
+                                enabled = !creating, onClick = { menu = false; once.run { callbacks.onCreateDevice(18) } },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Create with dice rolls…") }, modifier = Modifier.testTag(Ids.CREATE_DICE),
+                                enabled = !creating, onClick = { menu = false; once.run { callbacks.onCreateDice(24) } },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Add your own randomness…") }, modifier = Modifier.testTag(Ids.OWN_RANDOMNESS),
+                                onClick = { menu = false; callbacks.onOpenRandomness(); randomness = true },
+                            )
+                        }
                     }
                 }
             }
         }
     }
+    if (randomness) {
+        RandomnessDialog(
+            salt,
+            onCancel = { randomness = false },
+            onCreate = { randomness = false; once.run { callbacks.onCreateWithSalt(24) } },
+        )
+    }
 }
 
-/** Where the randomness comes from: the device, or the user's own dice. */
+/**
+ * "Add your own randomness": a text mixed with the device's randomness. The text goes to the
+ * shell as `ViewInput::EntropySalt` as it is typed, then Create sends `DoorCreateWithSalt`.
+ */
+@Composable
+private fun RandomnessDialog(salt: ShellFieldState, onCancel: () -> Unit, onCreate: () -> Unit) {
+    val ready = salt.text.isNotBlank()
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    AlertDialog(
+        onDismissRequest = onCancel,
+        // The user's own randomness is key material: this window is capture-proof whatever screen is under it.
+        properties = secureDialogProperties(always = true),
+        title = { Text("Add your own randomness") },
+        text = {
+            com.byteapps.graffito.ui.ExcludeFromAutofill()
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "Type anything: random words, dice rolls, keyboard mashing. It's mixed with this phone's own randomness, so it can only make your key stronger.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                ShellTextField(
+                    state = salt, label = "Your randomness", modifier = Modifier.testTag(Ids.RANDOMNESS_FIELD),
+                    keyboardOptions = secretKeyboard(ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { if (ready) { keyboard?.hide(); onCreate() } }),
+                    sensitiveClipboard = true,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { keyboard?.hide(); onCreate() }, enabled = ready, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.DOOR_CREATE_WITH_SALT)) { Text("Create key") }
+        },
+        dismissButton = { TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") } },
+    )
+}
+
+/**
+ * Guards an action that must not run twice (a create, a confirm) without a timer deciding: after [run] the guard is
+ * [busy] (the screen disables or ignores the control) until the shell publishes a change to one of the guard's own
+ * [sections] or to the status line (an error, a new state), or until a backstop of [backstopMs] passes for a result
+ * that changes nothing the screen can see (the same error twice). A success changes the route: the screen leaves
+ * and the guard goes with it. A publish to any other section (the UI section moves for a busy flag or a counter
+ * too) does not release it: the shell does not refuse a second create, and a second phrase would replace the first.
+ */
+class ActionGuard internal constructor(
+    private val busyState: androidx.compose.runtime.MutableState<Boolean>,
+    private val sentAt: androidx.compose.runtime.MutableState<Pair<Long, String>>,
+    private val now: () -> Pair<Long, String>,
+) {
+    val busy: Boolean get() = busyState.value
+    fun run(action: () -> Unit) {
+        if (busyState.value) return
+        sentAt.value = now(); busyState.value = true
+        action()
+    }
+}
+
+@Composable
+fun rememberActionGuard(vararg sections: ViewSection, backstopMs: Long = 3000): ActionGuard {
+    val read = com.byteapps.graffito.ui.LocalSectionChanges.current
+    val status = com.byteapps.graffito.ui.LocalUiStatus.current
+    val total = sections.sumOf { read(it) }
+    val busy = remember { mutableStateOf(false) }
+    val sent = remember { mutableStateOf(0L to "") }
+    val latest = androidx.compose.runtime.rememberUpdatedState(total to status)
+    androidx.compose.runtime.LaunchedEffect(total, status) { if (busy.value && (total to status) != sent.value) busy.value = false }
+    androidx.compose.runtime.LaunchedEffect(busy.value) {
+        if (busy.value) { kotlinx.coroutines.delay(backstopMs); busy.value = false }
+    }
+    return remember { ActionGuard(busy, sent) { latest.value } }
+}
+
+/**
+ * Where the randomness comes from: the device, or the user's own dice. Not on any create path
+ * any more (Welcome goes straight to the recovery phrase); the route and this screen stay for
+ * the Slint-shaped fixture tour.
+ */
 @Composable
 fun EntropySourceScreen(
     @Suppress("UNUSED_PARAMETER") view: EntropySourceView,
@@ -133,20 +252,20 @@ fun EntropySourceScreen(
     onPick: (String) -> Unit,
     onBack: () -> Unit,
 ) {
-    ScreenScaffold(Route.ENTROPY_SOURCE, "New $wordCount-word seed", onBack) { pad ->
+    ScreenScaffold(Route.ENTROPY_SOURCE, "New $wordCount-word key", onBack, compact = true) { pad ->
         ScreenColumn(pad) {
             Text(
-                "Your seed is just a very large random number. Choose where that randomness comes from.",
+                "Your key is just a very large random number. Choose where that randomness comes from.",
                 style = MaterialTheme.typography.bodyLarge,
             )
             ChoiceCard("This device", "Uses the device's secure random number generator.", { onPick("device") }, Ids.PICK_ENTROPY_SOURCE, highlight = true)
             ChoiceCard(
                 "Dice rolls",
-                "You roll a real die and enter each result. The seed is built from your rolls alone — nothing from this device is mixed in — so you can reproduce it yourself with any SHA-256 tool and check it matches.",
+                "You roll a real die and enter each result. The key is built from your rolls alone, with nothing from this device mixed in, so you can reproduce it yourself with any SHA-256 tool and check it matches.",
                 { onPick("dice") }, Ids.PICK_ENTROPY_SOURCE,
             )
             Text(
-                "Dice take a few minutes, and they are more responsibility: the seed rests entirely on your rolls rather than on this device's randomness, so a fair die and honest rolls are what keep it strong.",
+                "Dice take a few minutes, and they are more responsibility: the key rests entirely on your rolls rather than on this device's randomness, so a fair die and honest rolls are what keep it strong.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

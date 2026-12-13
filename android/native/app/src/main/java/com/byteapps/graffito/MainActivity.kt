@@ -36,6 +36,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Bound before the first frame, so secure content composed in it flags this window at once.
         model.host.secureWindow.bind(window)
+        // Nothing in this app is a login or an address form that autofill could help with, and some fields hold
+        // recovery words: the whole window is excluded from autofill, always (not only on secure routes).
+        com.byteapps.graffito.ui.excludeFromAutofill(window.decorView)
         setContent {
             GraffitoTheme { GraffitoRoot(model) }
         }

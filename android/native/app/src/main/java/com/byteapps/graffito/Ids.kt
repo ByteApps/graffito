@@ -31,8 +31,21 @@ object Ids {
     const val DOOR_IMPORT = "onboarding.door-import"
     const val RESTORE_SAVED_KEY = "onboarding.restore-saved-key"
     const val STATUS = "ui.status"
+    const val DOOR_CREATE_DEVICE = "onboarding.door-create-device"
+    const val DOOR_CREATE_DICE = "onboarding.door-create-dice"
+    const val DOOR_CREATE_WITH_SALT = "onboarding.door-create-with-salt"
+    const val MORE_OPTIONS = "onboarding.more-options"
+    const val MORE_OPTIONS_MENU = "onboarding.more-options-menu"
+    const val CREATE_12 = "onboarding.create-12"
+    const val CREATE_18 = "onboarding.create-18"
+    const val CREATE_DICE = "onboarding.create-dice"
+    const val OWN_RANDOMNESS = "onboarding.own-randomness"
+    const val RANDOMNESS_FIELD = "onboarding.randomness-field"
+    const val SAVED_KEY_NOTICE = "onboarding.saved-key-notice"
 
     const val PICK_ENTROPY_SOURCE = "entropy-source.pick-entropy-source"
+    const val ENTROPY_DEVICE_ROW = "entropy-source.device-row"
+    const val ENTROPY_DICE_ROW = "entropy-source.dice-row"
 
     // Dice.
     const val DICE_COUNT = "dice.count"
@@ -50,6 +63,11 @@ object Ids {
     const val QUIZ_PROMPT = "quiz.prompt"
     const val QUIZ_ANSWER = "quiz.answer-field"
     const val QUIZ_SUBMIT = "quiz.quiz-submit"
+    const val QUIZ_WORD_1 = "quiz.word-field-1"
+    const val QUIZ_WORD_2 = "quiz.word-field-2"
+    const val QUIZ_WORD_3 = "quiz.word-field-3"
+    /** The quiz word field `n` (1-based). */
+    fun quizWordField(n: Int) = when (n) { 1 -> QUIZ_WORD_1; 2 -> QUIZ_WORD_2; else -> QUIZ_WORD_3 }
 
     // Import key.
     const val IMPORT_FIELD = "import-key.field"
@@ -57,9 +75,12 @@ object Ids {
     const val IMPORT_PASTE = "import-key.paste-import"
     const val IMPORT_SCAN = "import-key.import-scan"
     const val IMPORT_FILE = "import-key.import-file"
+    const val IMPORT_FEEDBACK = "import-key.feedback"
 
     // Account picker. Previous and Next both send `accounts-page` (with -1 / +1).
     const val ACCOUNTS_PAGE = "account-picker.accounts-page"
+    const val ACCOUNTS_SHOW_MORE = "account-picker.show-more-accounts"
+    const val ACCOUNT_NAME_FIELD = "account-picker.name-field"
     fun accountRow(index: Int) = "account-picker.row.$index"
 
     // Modals.
@@ -123,6 +144,9 @@ object Ids {
     /** Every constant above, for the identifier test. */
     val constants: List<String> = listOf(
         NAV_BACK, TERMS_ACCEPT, TAB_NOTES, TAB_WALLET, TAB_SETTINGS,
+        DOOR_CREATE_DEVICE, DOOR_CREATE_DICE, DOOR_CREATE_WITH_SALT, MORE_OPTIONS, MORE_OPTIONS_MENU, CREATE_12, CREATE_18, CREATE_DICE,
+        OWN_RANDOMNESS, RANDOMNESS_FIELD, SAVED_KEY_NOTICE, ENTROPY_DEVICE_ROW, ENTROPY_DICE_ROW, QUIZ_WORD_1, QUIZ_WORD_2, QUIZ_WORD_3,
+        IMPORT_FEEDBACK, ACCOUNTS_SHOW_MORE, ACCOUNT_NAME_FIELD,
         DOOR_CREATE, DOOR_IMPORT, RESTORE_SAVED_KEY, STATUS, PICK_ENTROPY_SOURCE,
         DICE_COUNT, DICE_UNDO, DICE_CONTINUE, DICE_CLEAR, OPEN_DICE_CLEAR_CONFIRM,
         BACKUP_WORDS, BACKUP_CONTINUE, REGENERATE_WORDS, COPY_TEXT, QUIZ_PROMPT, QUIZ_ANSWER, QUIZ_SUBMIT,

@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import org.junit.After
@@ -67,10 +68,53 @@ class ReviewRoundOneTest {
         assertFalse("cleared once the secure content is gone", secure())
     }
 
+    @Test fun theRealActivityWindowIsSecureOnTheImportAndQuizScreensToo() {
+        launch("import-key")
+        rule.waitUntil(5_000) { secure() }
+        assertTrue("import-key sets FLAG_SECURE", secure())
+        model.loadFixture("quiz")
+        rule.waitForIdle()
+        assertTrue("quiz sets FLAG_SECURE", secure())
+        model.loadFixture("backup-words")
+        rule.waitForIdle()
+        assertTrue("backup-words sets FLAG_SECURE", secure())
+        model.loadFixture("dice")
+        rule.waitForIdle()
+        assertTrue("dice (roll fingerprint, last rolls) sets FLAG_SECURE", secure())
+        model.loadFixture("onboarding")
+        rule.waitUntil(5_000) { !secure() }
+        assertFalse("welcome is not secure", secure())
+    }
+
+    /** FLAG_SECURE of the window the node with [tag] lives in (a dialog is a window of its own). */
+    private fun windowSecure(tag: String): Boolean {
+        val root = rule.onNodeWithTag(tag).fetchSemanticsNode().root as android.view.View
+        val lp = root.rootView.layoutParams as WindowManager.LayoutParams
+        return lp.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
+    }
+
+    @Test fun theStartOverDialogOverTheDiceScreenIsItsOwnSecureWindow() {
+        launch("modal-dice-clear-confirm")
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag(Ids.MODAL_DICE_CLEAR_CONFIRM).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue("the dialog window carries FLAG_SECURE", windowSecure(Ids.MODAL_DICE_CLEAR_CONFIRM))
+        // The screen under it is the activity's window, secure too.
+        assertTrue(secure())
+    }
+
+    @Test fun theRandomnessDialogIsASecureWindowEvenOverTheWelcomeScreen() {
+        launch("onboarding")
+        rule.waitForIdle()
+        assertFalse("welcome itself is not secure", secure())
+        rule.onNodeWithTag(Ids.MORE_OPTIONS).performClick()
+        rule.onNodeWithTag(Ids.OWN_RANDOMNESS).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag(Ids.RANDOMNESS_FIELD).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue("the randomness dialog window carries FLAG_SECURE", windowSecure(Ids.RANDOMNESS_FIELD))
+    }
+
     @Test fun aTypedNotebookNameSurvivesARecreatedActivity() {
         launch("account-picker")
         rule.onNodeWithTag(Ids.screen(Route.ACCOUNT_PICKER)).fetchSemanticsNode()
-        rule.onNodeWithText("Reading list").performTextInput("!")
+        rule.onNodeWithTag(Ids.ACCOUNT_NAME_FIELD).performTextInput("!")
         rule.waitUntil(5_000) { model.app.inputs().isNotEmpty() }
         assertEquals("!Reading list", model.views.value!!.accountPicker.nbCreateName)
         scenario!!.recreate()

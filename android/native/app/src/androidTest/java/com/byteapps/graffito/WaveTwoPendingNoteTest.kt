@@ -64,7 +64,7 @@ class WaveTwoPendingNoteTest {
 
     private fun show(edit: (ScreenViews) -> ScreenViews) {
         shown = edit(base())
-        rule.setContent { GraffitoTheme { GraffitoContent(shown, sent::add, inputs::add) } }
+        rule.setContent { GraffitoTheme { GraffitoContent(shown, sent::add, { inputs.add(it); 0L }) } }
     }
 
     /** The note view for row [row] of the fixture list, written in the shell's detail format. */

@@ -35,6 +35,9 @@ class SecureWindow {
         else w.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
+    /** Whether this holder has a window to flag (an unbound one, used to capture secure screens in tests, flags nothing). */
+    fun isBound(): Boolean = window != null
+
     /** Whether the bound window carries FLAG_SECURE right now. */
     fun isSecure(): Boolean = (window?.attributes?.flags ?: 0) and WindowManager.LayoutParams.FLAG_SECURE != 0
 }
@@ -46,4 +49,24 @@ fun HoldSecure(secure: SecureWindow) {
         secure.enter()
         onDispose { secure.exit() }
     }
+}
+
+/**
+ * Dialogs (and any menu or sheet) are windows of their own: the activity's flag does not cover them, so
+ * the ones shown over a secure screen (or holding secret input) carry the flag themselves.
+ * [overSecureScreen] is true while the current route is secure; [windowsBound] is false only when
+ * the content is rendered without a window to protect (tests that capture the screen in-process).
+ */
+data class OverlaySecurity(val overSecureScreen: Boolean = false, val windowsBound: Boolean = true)
+
+val LocalOverlaySecurity = androidx.compose.runtime.staticCompositionLocalOf { OverlaySecurity() }
+
+/** A dialog's properties: secure over a secure screen, or always when [always] (the dialog itself holds a secret). */
+@Composable
+fun secureDialogProperties(always: Boolean = false): androidx.compose.ui.window.DialogProperties {
+    val o = LocalOverlaySecurity.current
+    val on = o.windowsBound && (always || o.overSecureScreen)
+    return androidx.compose.ui.window.DialogProperties(
+        securePolicy = if (on) androidx.compose.ui.window.SecureFlagPolicy.SecureOn else androidx.compose.ui.window.SecureFlagPolicy.Inherit,
+    )
 }

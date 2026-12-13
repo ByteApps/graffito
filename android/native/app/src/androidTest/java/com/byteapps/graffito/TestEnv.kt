@@ -31,16 +31,27 @@ object TestEnv {
         InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.let { File(it).apply { mkdirs() } }
 
     /** Whole display (system bars included), as a user sees it. */
-    fun screenshot(name: String) {
-        val dir = outDir() ?: return
-        val bmp = inst.uiAutomation.takeScreenshot() ?: return
+    fun screenshot(name: String): Bitmap? {
+        val bmp = inst.uiAutomation.takeScreenshot() ?: return null
+        val dir = outDir() ?: return bmp
         File(dir, name).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return bmp
     }
 
     fun saveBitmap(name: String, bmp: Bitmap) {
         val dir = outDir() ?: return
         File(dir, name).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
+
+    /** Whether the soft keyboard is showing in [activity]'s window right now (the keyboard takes the first back press). */
+    fun imeVisible(activity: android.app.Activity): Boolean =
+        androidx.core.view.ViewCompat.getRootWindowInsets(activity.window.decorView)?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
+
+    /**
+     * Whether the input method says its keyboard is up, for any window of the app: a dialog's keyboard belongs to the
+     * dialog's window, so the activity's own insets say "hidden" while the keyboard still takes the next back press.
+     */
+    fun keyboardShown(): Boolean = shell("dumpsys input_method").contains("mInputShown=true")
 
     /** The system back button as a key event, injected like a real press. */
     fun systemBack() {

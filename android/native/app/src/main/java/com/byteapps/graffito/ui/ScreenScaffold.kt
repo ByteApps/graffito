@@ -45,6 +45,8 @@ fun ScreenScaffold(
     floatingActionButton: @Composable () -> Unit = {},
     /** A small, pinned bar (a detail screen) instead of the large collapsing one. */
     compact: Boolean = false,
+    /** A bar pinned at the bottom, outside the scrolling content (the content is padded above it). */
+    bottomBar: @Composable () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val scroll = if (compact) TopAppBarDefaults.pinnedScrollBehavior() else TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -65,6 +67,7 @@ fun ScreenScaffold(
                 LargeFlexibleTopAppBar(title = { Text(title) }, navigationIcon = nav, actions = actions, scrollBehavior = scroll)
             }
         },
+        bottomBar = bottomBar,
         floatingActionButton = floatingActionButton,
         snackbarHost = { LocalScreenSnackbars.current?.let { androidx.compose.material3.SnackbarHost(it) } },
         content = content,
