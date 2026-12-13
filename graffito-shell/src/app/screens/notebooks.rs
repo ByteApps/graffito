@@ -66,6 +66,7 @@ fn notebook_picker_rows(&mut self, start: u32, append: bool, mode: &str) {
     let creds = st.core_rpc_creds_for(&base, network);
     let watch = st.core_rpc_watch.clone();
     let weak = st.poster.clone();
+    let mode_owned = mode.to_string();
     std::thread::spawn(move || {
         let _net_guard = NetOpGuard::new(weak.clone());
         let mut results: Vec<(u32, &'static str, String)> = Vec::new();
@@ -80,7 +81,7 @@ fn notebook_picker_rows(&mut self, start: u32, append: bool, mode: &str) {
                 }
             }
         }
-        let r = PickerProbeResult { account, page, rows: results };
+        let r = PickerProbeResult { account, mode: mode_owned, rows: results };
         post(&weak, move |st| st.apply_picker_probe_result(r));
     });
 }

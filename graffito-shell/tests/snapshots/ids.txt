@@ -3,6 +3,7 @@ account-picker.name-field
 account-picker.pick-account
 account-picker.row.<n>
 account-picker.show-more-accounts
+account-picker.show-more-accounts-from
 activity.act-bump-open
 activity.row.<n>
 activity.row.<n>.status

@@ -300,12 +300,27 @@ fn welcome() -> (Fixture, Arc<RouteTrace>) {
 #[test]
 fn direct_create_publishes_no_intermediate_route_and_back_returns_to_welcome() {
     let (f, trace) = welcome();
-    for words in [24usize, 12, 18] {
+    // Wait on what the LISTENER was told (the trace), not on the mirror: the
+    // mirror can already show the final route before the last notification ran.
+    let told = |route: Route, count: usize| {
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            {
+                let seen = trace.seen.lock().unwrap();
+                if seen.len() >= count && seen.last() == Some(&route) {
+                    return;
+                }
+            }
+            assert!(Instant::now() < end, "listener never heard {route:?} as notification {count}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    for (i, words) in [24usize, 12, 18].into_iter().enumerate() {
         f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateDevice(words as i32)));
-        f.wait("recovery words", |a| a.route() == Route::BackupWords);
+        told(Route::BackupWords, 2 + 2 * i);
         assert_eq!(f.app.ui().backup_word_list.len(), words);
         f.app.dispatch(Action::Ui(UiAction::NavBack));
-        f.wait("welcome again", |a| a.route() == Route::Onboarding);
+        told(Route::Onboarding, 3 + 2 * i);
     }
     let seen = trace.seen.lock().unwrap().clone();
     assert!(!seen.contains(&Route::EntropySource), "listener saw the entropy-source route: {seen:?}");
@@ -374,6 +389,25 @@ fn quiz_import_and_accounts_fields_cross_the_bridge_in_real_mode() {
     f.app.dispatch(Action::ImportKey(ImportKeyAction::ImportChanged(Secret::from("abandon"))));
     f.wait("invalid", |a| matches!(a.import_key().import_feedback_kind, ImportFeedbackKind::Invalid(_)));
     assert!(!f.app.import_key().import_ready);
+
+    // The account list: import the key, open the picker from Settings.
+    f.app.dispatch(Action::ImportKey(ImportKeyAction::ImportConfirm(Secret::from(TEST_WORDS))));
+    f.wait("notebooks", |a| a.route() == Route::Notebooks);
+    f.app.dispatch(Action::Settings(SettingsAction::OpenAccountPicker));
+    f.wait("picker", |a| a.route() == Route::AccountPicker);
+    let p = f.app.account_picker();
+    assert_eq!(p.accounts.iter().map(|r| r.index).collect::<Vec<_>>(), vec![0, 1, 2, 3, 4]);
+    assert!(p.accounts_can_load_more && !p.accounts_loading);
+    f.app.dispatch(Action::AccountPicker(AccountPickerAction::ShowMoreAccounts));
+    f.wait("ten rows", |a| a.account_picker().accounts.len() >= 10);
+    let p = f.app.account_picker();
+    assert!(!p.accounts_loading && p.accounts_can_load_more);
+    // The driver runs a tap and its queued step before the next message, so a
+    // second tap after the first is a genuine second page.
+    f.app.dispatch(Action::AccountPicker(AccountPickerAction::ShowMoreAccounts));
+    f.wait("fifteen rows", |a| a.account_picker().accounts.len() >= 15);
+    assert_eq!(f.app.account_picker().accounts.len(), 15);
+    assert_eq!(f.app.route(), Route::AccountPicker);
 }
 
 /// Reads the counter first, then the view, exactly as the contract tells a
@@ -381,6 +415,8 @@ fn quiz_import_and_accounts_fields_cross_the_bridge_in_real_mode() {
 struct PairTrace {
     app: OnceLock<Weak<GraffitoApp>>,
     seen: Mutex<Vec<(u64, String)>>,
+    /// Parks the first Quiz notification (after recording it) until released.
+    park: Mutex<Option<(Sender<()>, std::sync::mpsc::Receiver<()>)>>,
 }
 
 impl AppListener for PairTrace {
@@ -392,6 +428,11 @@ impl AppListener for PairTrace {
             let applied = app.inputs_applied();
             let answer = app.quiz().quiz_answer.as_str().to_string();
             self.seen.lock().unwrap().push((applied, answer));
+        }
+        let parked = self.park.lock().unwrap().take();
+        if let Some((entered, release)) = parked {
+            let _ = entered.send(());
+            let _ = release.recv_timeout(Duration::from_secs(30));
         }
     }
 }
@@ -407,7 +448,7 @@ fn a_shell_rewrite_to_a_value_typed_earlier_is_told_from_a_stale_snapshot() {
     f.wait("words", |a| a.route() == Route::BackupWords);
     f.app.dispatch(Action::BackupWords(BackupWordsAction::BackupContinue));
     f.wait("quiz", |a| a.route() == Route::Quiz);
-    let pairs = Arc::new(PairTrace { app: OnceLock::new(), seen: Mutex::new(Vec::new()) });
+    let pairs = Arc::new(PairTrace { app: OnceLock::new(), seen: Mutex::new(Vec::new()), park: Mutex::new(None) });
     let _ = pairs.app.set(Arc::downgrade(&f.app));
     f.app.subscribe(pairs.clone());
     pairs.seen.lock().unwrap().clear();
@@ -1042,4 +1083,97 @@ fn a_copy_queued_ahead_of_nav_back_does_not_drop_it() {
     release_tx.send(()).unwrap();
     f.wait("Back navigated after the copy", |a| a.route() == Route::Notebooks);
     assert_eq!(f.host.count("set_clipboard_text:x"), 1);
+}
+
+/// A snapshot published before the client's own input carries a LOWER count:
+/// the actor is parked inside the notification, the client sends an input
+/// (number `sent`), and the notification's pair is `applied < sent`: ignore.
+#[test]
+fn a_snapshot_published_before_the_input_carries_a_lower_count() {
+    let (f, _trace) = welcome();
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateDevice(12)));
+    f.wait("words", |a| a.route() == Route::BackupWords);
+    let pairs = Arc::new(PairTrace { app: OnceLock::new(), seen: Mutex::new(Vec::new()), park: Mutex::new(None) });
+    let _ = pairs.app.set(Arc::downgrade(&f.app));
+    let (entered_tx, entered_rx) = channel();
+    let (release_tx, release_rx) = channel();
+    *pairs.park.lock().unwrap() = Some((entered_tx, release_rx));
+    f.app.subscribe(pairs.clone());
+    pairs.seen.lock().unwrap().clear();
+    // The new quiz is a shell write to the quiz section; its notification parks.
+    f.app.dispatch(Action::BackupWords(BackupWordsAction::BackupContinue));
+    entered_rx.recv_timeout(Duration::from_secs(30)).expect("a quiz notification");
+    let (stale_applied, _) = pairs.seen.lock().unwrap().last().cloned().unwrap();
+    let sent = f.app.set_input(ViewInput::QuizAnswer(Secret::from("apple")));
+    assert!(stale_applied < sent, "the parked snapshot ({stale_applied}) predates the input ({sent})");
+    assert!(f.app.inputs_applied() < sent, "the actor is parked, the input is not applied yet");
+    let _ = release_tx.send(());
+    f.wait("input applied", |a| a.inputs_applied() >= sent);
+    assert_eq!(f.app.quiz().quiz_answer.as_str(), "apple");
+}
+
+/// Several threads call `set_input` at once: the numbers are unique and
+/// contiguous, and the last-applied value is the one with the highest number.
+#[test]
+fn concurrent_set_input_is_numbered_in_the_order_it_is_applied() {
+    let (f, _trace) = welcome();
+    let base = f.app.inputs_applied();
+    let results: Arc<Mutex<Vec<(u64, String)>>> = Arc::new(Mutex::new(Vec::new()));
+    let threads: Vec<_> = (0..4)
+        .map(|t| {
+            let app = f.app.clone();
+            let results = results.clone();
+            thread::spawn(move || {
+                let mut last = 0;
+                for j in 0..40 {
+                    let v = format!("t{t}-{j}");
+                    let n = app.set_input(ViewInput::ComposeText(v.clone()));
+                    assert!(n > last, "numbers rise within a thread");
+                    last = n;
+                    results.lock().unwrap().push((n, v));
+                }
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap();
+    }
+    f.wait("all applied", |a| a.inputs_applied() >= base + 160);
+    let mut r = results.lock().unwrap().clone();
+    r.sort();
+    let numbers: Vec<u64> = r.iter().map(|(n, _)| *n).collect();
+    assert_eq!(numbers, (base + 1..=base + 160).collect::<Vec<_>>(), "unique and contiguous");
+    assert_eq!(f.app.compose().compose_text, r.last().unwrap().1, "applied in number order");
+}
+
+/// The salt is spent by a successful salted create: the shell clears it, a
+/// second create without new text fails, and a client that has read the
+/// section (the normal `changed`-then-read pattern) can send a new salt.
+#[test]
+fn the_salt_is_cleared_after_a_create_and_a_new_one_needs_a_re_read() {
+    let (f, _trace) = welcome();
+    let n = f.app.set_input(ViewInput::EntropySalt(Secret::from("my own words")));
+    f.wait("salt applied", |a| a.inputs_applied() >= n);
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateWithSalt(12)));
+    f.wait("words", |a| a.route() == Route::BackupWords);
+    f.app.dispatch(Action::Ui(UiAction::NavBack));
+    f.wait("welcome", |a| a.route() == Route::Onboarding);
+
+    // No re-read yet: an input for the cleared field is rejected (the shell's
+    // value wins), still consuming its number.
+    let lost = f.app.set_input(ViewInput::EntropySalt(Secret::from("lost")));
+    f.wait("lost processed", |a| a.inputs_applied() >= lost);
+    assert!(f.app.backup_words().entropy_salt.as_str().is_empty(), "read: shell value, and acknowledged");
+    // A second create without new text fails with err=empty.
+    f.app.dispatch(Action::Ui(UiAction::DiceRoll(1)));
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateWithSalt(12)));
+    f.wait("status set", |a| a.ui().status.contains("own"));
+    assert_eq!(f.app.route(), Route::Onboarding);
+
+    // After the read, a new salt applies and creates again.
+    let again = f.app.set_input(ViewInput::EntropySalt(Secret::from("new words")));
+    f.wait("new salt applied", |a| a.inputs_applied() >= again);
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateWithSalt(18)));
+    f.wait("second create", |a| a.route() == Route::BackupWords);
+    assert_eq!(f.app.ui().backup_word_list.len(), 18);
 }

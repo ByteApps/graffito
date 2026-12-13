@@ -344,11 +344,17 @@ impl Driver {
     /// rejected it as an unseen shell write: both consume the number). `0`
     /// means nothing was queued (the actor is not alive).
     pub fn set_input(&self, input: ViewInput) -> u64 {
+        // Liveness is checked and the number assigned under ONE lock, in the
+        // same critical section as the send: numbers reach the actor in
+        // order, and a non-zero number means the input was queued while the
+        // driver was alive. It is then applied, or the app died first, which
+        // `is_alive()` shows: a client waiting for `inputs_applied()` to reach
+        // its number must also watch `is_alive()`.
+        let mut n = self.input_seq.lock().unwrap();
         if !self.is_alive() {
             eprintln!("cb: input-dropped actor-not-alive");
             return 0;
         }
-        let mut n = self.input_seq.lock().unwrap();
         *n += 1;
         let seq = *n;
         if self.tx.send(Msg::Input(input, seq)).is_err() {

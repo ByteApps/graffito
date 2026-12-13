@@ -194,9 +194,49 @@ fn create_with_own_randomness_needs_text_and_uses_it() {
     ViewInput::EntropySalt(crate::Secret::from(SALT_MARK)).apply(&mut st.view);
     assert_eq!(run(&mut st, OnboardingAction::DoorCreateWithSalt(24)), vec![Route::BackupWords]);
     assert_eq!(st.view.ui.backup_word_list.len(), 24);
-    // The salt stays in its secret input (Regenerate mixes it again); it is
-    // not in any view field that is not a Secret.
-    assert_eq!(st.view.backup_words.entropy_salt.as_str(), SALT_MARK);
+    // The salt is spent: cleared (and so published), never kept for a second
+    // create.
+    assert!(st.view.backup_words.entropy_salt.as_str().is_empty());
+}
+
+#[test]
+fn a_second_salted_create_without_new_text_fails_with_empty() {
+    let mut st = on_welcome();
+    ViewInput::EntropySalt(crate::Secret::from(SALT_MARK)).apply(&mut st.view);
+    run(&mut st, OnboardingAction::DoorCreateWithSalt(12));
+    assert_eq!(st.view.ui.screen, Route::BackupWords);
+    back(&mut st);
+    st.view.ui.status = "".into();
+    assert_eq!(run(&mut st, OnboardingAction::DoorCreateWithSalt(12)), vec![Route::Onboarding]);
+    assert!(!st.view.ui.status.is_empty(), "err=empty sets the status");
+}
+
+#[test]
+fn the_quiz_pass_clears_the_salt() {
+    let mut st = at_quiz();
+    ViewInput::EntropySalt(crate::Secret::from(SALT_MARK)).apply(&mut st.view);
+    let right = words_at(&st);
+    run(&mut st, QuizAction::QuizSubmit(crate::Secret::from(right.join(" ").as_str())));
+    assert_eq!(st.view.ui.screen, Route::Notebooks);
+    assert!(st.view.backup_words.entropy_salt.as_str().is_empty());
+}
+
+#[test]
+fn direct_dice_keeps_the_rolls_for_the_same_word_count_only() {
+    let mut st = on_welcome();
+    run(&mut st, OnboardingAction::DoorCreateDice(12));
+    st.dice_rolls = zeroize::Zeroizing::new("123456".into());
+    back(&mut st);
+    assert_eq!(st.view.ui.screen, Route::Onboarding);
+    run(&mut st, OnboardingAction::DoorCreateDice(12));
+    assert_eq!(st.dice_rolls.as_str(), "123456", "same count: rolls kept");
+    back(&mut st);
+    run(&mut st, OnboardingAction::DoorCreateDice(18));
+    assert!(st.dice_rolls.is_empty(), "different count: wiped");
+    st.dice_rolls = zeroize::Zeroizing::new("65".into());
+    back(&mut st);
+    run(&mut st, OnboardingAction::DoorCreateDevice(18));
+    assert!(st.dice_rolls.is_empty(), "another door: wiped");
 }
 
 /// The salt must not appear in an action (it is not a payload), in any Debug
@@ -523,4 +563,157 @@ fn back_step_table_for_the_direct_paths() {
     assert_eq!(crate::back_step(&ui), BackStep::Set(vec![UiPatch::Screen(Route::Onboarding)]));
     ui.screen = Route::EntropySource;
     assert_eq!(crate::back_step(&ui), BackStep::Set(vec![UiPatch::Screen(Route::Onboarding)]));
+}
+
+// ---- review fixes ----------------------------------------------------------------
+
+fn run_effects(st: &mut State) {
+    for e in std::mem::take(&mut st.effects) {
+        let crate::Effect::Invoke(a) = e;
+        st.dispatch_for_test(a);
+    }
+}
+
+#[test]
+fn show_more_ignores_a_tap_off_the_picker() {
+    let mut st = with_key();
+    st.on_open_account_picker();
+    st.view.ui.screen = Route::Home;
+    st.dispatch_for_test(AccountPickerAction::ShowMoreAccounts.into());
+    assert!(st.effects.is_empty());
+    assert!(!st.view.account_picker.accounts_loading);
+}
+
+#[test]
+fn leaving_before_the_queued_step_runs_changes_nothing_and_clears_loading() {
+    let mut st = with_key();
+    st.on_open_account_picker();
+    st.dispatch_for_test(AccountPickerAction::ShowMoreAccounts.into());
+    assert!(st.view.account_picker.accounts_loading);
+    st.view.ui.screen = Route::Settings;
+    run_effects(&mut st);
+    assert_eq!(st.view.ui.screen, Route::Settings, "the step never sets the route");
+    assert!(!st.view.account_picker.accounts_loading);
+    assert_eq!(indexes(&st), vec![0, 1, 2, 3, 4]);
+}
+
+#[test]
+fn a_notebook_picker_step_never_sets_the_route_either() {
+    let mut st = with_key();
+    st.show_notebook_picker(0, "notebook");
+    st.dispatch_for_test(AccountPickerAction::ShowMoreAccounts.into());
+    st.view.ui.screen = Route::Notebooks;
+    run_effects(&mut st);
+    assert_eq!(st.view.ui.screen, Route::Notebooks);
+    assert!(!st.view.account_picker.accounts_loading);
+    assert_eq!(indexes(&st).len(), 5);
+}
+
+#[test]
+fn a_double_tap_appends_one_page() {
+    let mut st = with_key();
+    st.on_open_account_picker();
+    st.dispatch_for_test(AccountPickerAction::ShowMoreAccounts.into());
+    st.dispatch_for_test(AccountPickerAction::ShowMoreAccounts.into());
+    assert_eq!(st.effects.len(), 1, "the second tap queued nothing");
+    run_effects(&mut st);
+    assert_eq!(indexes(&st), (0..10).collect::<Vec<_>>());
+    assert!(!st.view.account_picker.accounts_loading);
+    // Even two copies of the queued step append once (the second sees a
+    // longer list than it was requested at).
+    st.dispatch_for_test(AccountPickerAction::ShowMoreAccountsFrom(10).into());
+    st.dispatch_for_test(AccountPickerAction::ShowMoreAccountsFrom(10).into());
+    assert!(indexes(&st).len() <= 10, "{:?}", indexes(&st));
+}
+
+#[test]
+fn two_queued_steps_for_one_request_append_once() {
+    let mut st = with_key();
+    st.on_open_account_picker();
+    st.dispatch_for_test(AccountPickerAction::ShowMoreAccounts.into());
+    st.effects.clear();
+    st.dispatch_for_test(AccountPickerAction::ShowMoreAccountsFrom(5).into());
+    st.dispatch_for_test(AccountPickerAction::ShowMoreAccountsFrom(5).into());
+    assert_eq!(indexes(&st), (0..10).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_probe_result_for_another_list_is_dropped() {
+    let mut st = with_key();
+    st.show_notebook_picker(0, "notebook");
+    let account = st.account;
+    let result = |mode: &str| PickerProbeResult {
+        account,
+        mode: mode.into(),
+        rows: vec![(1, "used", "9 sats".into())],
+    };
+    let other = result("wconsol");
+    st.apply_picker_probe_result(other);
+    assert!(st.view.account_picker.accounts[1].pill.is_empty());
+    let same = result("notebook");
+    st.apply_picker_probe_result(same);
+    assert_eq!(st.view.account_picker.accounts[1].pill, "used");
+    assert_eq!(st.view.account_picker.accounts[1].balance, "9 sats");
+}
+
+#[test]
+fn reopening_the_import_door_keeps_readiness_in_step_with_the_kept_text() {
+    let mut st = on_welcome();
+    ViewInput::ImportText(crate::Secret::from(ABANDON)).apply(&mut st.view);
+    run(&mut st, OnboardingAction::DoorImport);
+    assert!(st.view.import_key.import_ready, "valid text kept, so ready");
+    assert!(matches!(st.view.import_key.import_feedback_kind, ImportFeedbackKind::Valid(_)));
+    ViewInput::ImportText(crate::Secret::from("abandon")).apply(&mut st.view);
+    run(&mut st, OnboardingAction::DoorImport);
+    assert!(!st.view.import_key.import_ready);
+    assert!(matches!(st.view.import_key.import_feedback_kind, ImportFeedbackKind::Invalid(_)));
+    ViewInput::ImportText(crate::Secret::from("")).apply(&mut st.view);
+    run(&mut st, OnboardingAction::DoorImport);
+    assert!(!st.view.import_key.import_ready);
+    assert_eq!(st.view.import_key.import_feedback_kind, ImportFeedbackKind::Empty);
+}
+
+#[test]
+fn a_paste_or_file_error_leaves_readiness_alone_and_uses_the_status() {
+    let mut st = stub();
+    st.view.ui.screen = Route::ImportKey;
+    typed(&mut st, ABANDON);
+    assert!(st.view.import_key.import_ready);
+    run(&mut st, ImportKeyAction::PasteImport); // the test host clipboard is empty
+    assert!(st.view.import_key.import_ready, "the text did not change");
+    assert!(matches!(st.view.import_key.import_feedback_kind, ImportFeedbackKind::Valid(_)));
+    assert_eq!(st.view.ui.status, "clipboard empty");
+}
+
+#[test]
+fn newline_joined_fields_keep_their_positions() {
+    // First field empty, the others right: only position 1 is wrong.
+    let mut st = at_quiz();
+    let right = words_at(&st);
+    let positions = st.view.quiz.quiz_positions.clone();
+    let answer = format!("\n{}\n{}", right[1], right[2]);
+    run(&mut st, QuizAction::QuizSubmit(crate::Secret::from(answer.as_str())));
+    assert_eq!(st.view.ui.screen, Route::Quiz);
+    assert_eq!(st.view.quiz.quiz_wrong_positions, vec![positions[0]]);
+
+    // A field holding two words marks only its position.
+    let answer = format!("{}\n{} {}\n{}", right[0], right[1], right[1], right[2]);
+    run(&mut st, QuizAction::QuizSubmit(crate::Secret::from(answer.as_str())));
+    assert_eq!(st.view.quiz.quiz_wrong_positions, vec![positions[1]]);
+
+    // Too many entries: every asked position is marked, never an empty list.
+    let answer = format!("{}\n{}\n{}\nextra", right[0], right[1], right[2]);
+    run(&mut st, QuizAction::QuizSubmit(crate::Secret::from(answer.as_str())));
+    assert_eq!(st.view.ui.screen, Route::Quiz);
+    assert_eq!(st.view.quiz.quiz_wrong_positions, positions);
+
+    // Too many words in the single whitespace field: same.
+    let answer = format!("{} {} {} extra", right[0], right[1], right[2]);
+    run(&mut st, QuizAction::QuizSubmit(crate::Secret::from(answer.as_str())));
+    assert_eq!(st.view.quiz.quiz_wrong_positions, positions);
+
+    // Trailing empty fields are ignored; the right answer passes.
+    let answer = format!("{}\n{}\n{}\n", right[0], right[1], right[2]);
+    run(&mut st, QuizAction::QuizSubmit(crate::Secret::from(answer.as_str())));
+    assert_eq!(st.view.ui.screen, Route::Notebooks);
 }

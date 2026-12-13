@@ -61,13 +61,12 @@ pub fn on_import_changed(&mut self, text: String) {
         self.view.import_key.import_feedback = fb.into();
     }
 
-/// Show an invalid-state message (clipboard empty, file unreadable): the
-/// text, the flag and the structured kind move together; nothing is ready.
+/// Show a failure that leaves the import text unchanged (clipboard empty,
+/// file unreadable) through the status/toast path.
 fn import_invalid(&mut self, msg: String) {
-        self.view.import_key.import_feedback_ok = false;
-        self.view.import_key.import_ready = false;
-        self.view.import_key.import_feedback_kind = crate::ImportFeedbackKind::Invalid(msg.clone());
-        self.view.import_key.import_feedback = msg.into();
+        // The text in the field is unchanged, so what it says about itself
+        // (ready, feedback) is too; the failure goes through the status path.
+        self.view.ui.status = msg.into();
     }
 
 pub fn on_import_confirm(&mut self, text: String) {

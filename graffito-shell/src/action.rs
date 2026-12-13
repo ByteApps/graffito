@@ -472,6 +472,12 @@ pub enum AccountPickerAction {
     /// the list (rows already loaded stay). `accounts_loading` is published
     /// true for one step while the page is derived.
     ShowMoreAccounts,
+    /// Slint callback `show-more-accounts-from`: the second step of
+    /// `ShowMoreAccounts`, queued by the shell as an effect with the row
+    /// count the request was made at. Clients never send it. It appends only
+    /// while the picker is still on screen with that many rows, so a double
+    /// tap or a navigation in between cannot append twice or touch the route.
+    ShowMoreAccountsFrom(i32),
 }
 
 /// Callbacks of the Slint `PrivateKeys` global.

@@ -118,23 +118,39 @@ pub fn on_accounts_page(&mut self, delta: i32) {
         self.view.ui.screen = Route::AccountPicker;
     }
 
-/// `AccountPickerAction::ShowMoreAccounts`. Step one publishes
-/// `accounts_loading = true` and queues itself; step two derives the next
-/// batch after the last row, appends it, and clears the flag. Rows already
-/// loaded never move. At the end of the list (or with nothing to load) it is
-/// a no-op.
+/// `AccountPickerAction::ShowMoreAccounts`, step one. Ignored unless the
+/// picker is on screen, there is more to load, and no load is pending (so a
+/// double tap is one request). Publishes `accounts_loading = true` and queues
+/// step two with the row count it was requested at.
 pub fn on_show_more_accounts(&mut self) {
         let ap = &self.view.account_picker;
-        if ap.accounts_loading {
-            self.append_more_accounts();
-            return;
-        }
-        if !ap.accounts_can_load_more || ap.accounts.is_empty() {
+        if self.view.ui.screen != Route::AccountPicker
+            || ap.accounts_loading
+            || !ap.accounts_can_load_more
+            || ap.accounts.is_empty()
+        {
             return;
         }
         println!("cb: show-more-accounts");
+        let from = ap.accounts.len() as i32;
         self.view.account_picker.accounts_loading = true;
-        self.effects.push(crate::Effect::Invoke(AccountPickerAction::ShowMoreAccounts.into()));
+        self.effects.push(crate::Effect::Invoke(AccountPickerAction::ShowMoreAccountsFrom(from).into()));
+    }
+
+/// Step two (`ShowMoreAccountsFrom(n)`): derives the next batch after the
+/// last row, appends it and clears the flag. A no-op (flag cleared) when the
+/// picker is no longer the screen, no load is pending, or the list is not
+/// the `n` rows the request was made at. Never changes the route.
+pub fn on_show_more_accounts_from(&mut self, from: i32) {
+        if self.view.ui.screen != Route::AccountPicker {
+            self.view.account_picker.accounts_loading = false;
+            return;
+        }
+        let ap = &self.view.account_picker;
+        if !ap.accounts_loading || ap.accounts.len() as i32 != from {
+            return;
+        }
+        self.append_more_accounts();
     }
 
 fn append_more_accounts(&mut self) {

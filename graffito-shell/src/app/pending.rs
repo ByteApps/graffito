@@ -816,11 +816,12 @@ pub struct MixedComposeResult {
 
 
 /// Finished used/new address probes for the create-notebook picker (worker
-/// thread). Applied to the picker rows on the UI thread; the (account, page)
-/// snapshot guards staleness — paging or switching account/screen drops it.
+/// thread). Applied to the picker rows on the UI thread; the (account, pick
+/// mode) snapshot guards staleness — switching account, screen or list drops it.
 pub struct PickerProbeResult {
     pub account: u32,
-    pub page: u32,
+    /// `account_pick_mode` of the list the probe was started for.
+    pub mode: String,
     /// (receive index, pill "used"|"new", balance string) per probed row.
     pub rows: Vec<(u32, &'static str, String)>,
 }

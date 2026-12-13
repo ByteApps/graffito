@@ -290,6 +290,7 @@ impl State {
         match a {
             AccountPickerAction::AccountsPage(a0) => self.on_accounts_page(a0),
             AccountPickerAction::ShowMoreAccounts => self.on_show_more_accounts(),
+            AccountPickerAction::ShowMoreAccountsFrom(n) => self.on_show_more_accounts_from(n),
             AccountPickerAction::PickAccount(a0) => self.on_pick_account(a0),
         }
     }
