@@ -174,7 +174,10 @@ enum Msg {
 
 /// Fields (`section.field`) a handler wrote since the UI last read their
 /// section; see [`Driver::ack_section`].
-pub type DirtyFields = Arc<Mutex<std::collections::HashSet<&'static str>>>;
+///
+/// Each mark holds the value the shell wrote: a read clears it only when the
+/// snapshot it returned already CONTAINS that value ([`Driver::ack_section`]).
+pub type DirtyFields = Arc<Mutex<std::collections::HashMap<&'static str, ViewInput>>>;
 
 /// See [`Msg::Call`].
 pub type ActorCall = Box<dyn FnOnce(&Views, bool) + Send>;
@@ -363,11 +366,18 @@ impl Driver {
         seq
     }
 
-    /// The UI read `section` (the getter): its fields are no longer "written
-    /// by the shell, not yet seen", so the next input for them applies.
-    pub fn ack_section(&self, section: &str) {
+    /// The UI read `section` (the getter) and got `seen`: a field's mark is
+    /// cleared only when `seen` already holds the value the shell wrote, so
+    /// the next input for it applies. A read of an OLDER snapshot (the
+    /// marks are recorded just BEFORE a publish stores the new one) clears
+    /// nothing, so a getter racing a publish cannot ack a write it has not
+    /// seen.
+    pub fn ack_section(&self, section: &str, seen: &Views) {
         let prefix = format!("{section}.");
-        self.dirty.lock().unwrap().retain(|f| !f.starts_with(&prefix));
+        self.dirty
+            .lock()
+            .unwrap()
+            .retain(|f, written| !(f.starts_with(&prefix) && written.current_in(seen) == *written));
     }
 
     /// True until the actor has failed or been shut down.
@@ -441,7 +451,7 @@ fn actor(
     };
     startup(&mut st, &ctx);
     let mut published = Arc::new(Views::default());
-    publish(&mut st, snap, &mut published, on_change, &ctx.alive, ctx.applied);
+    publish(&mut st, snap, &mut published, on_change, &ctx.alive, ctx.applied, &ctx.dirty);
     spawn_ticker(&ctx, ticker_rx);
     for msg in rx {
         // A stopped app runs nothing more: queued actions and inputs behind a
@@ -471,7 +481,7 @@ fn actor(
                 ctx.applied = seq;
                 let field = i.field();
                 let current = i.current_in(&st.view);
-                let was_dirty = ctx.dirty.lock().unwrap().contains(field);
+                let was_dirty = ctx.dirty.lock().unwrap().contains_key(field);
                 if was_dirty && current != i {
                     // A handler wrote this field and the UI has not read it
                     // since: the shell's value wins and the UI is told to
@@ -504,7 +514,7 @@ fn actor(
                 {
                     eprintln!("cb: on-change-panic (actor kept)");
                 }
-                publish(&mut st, snap, &mut published, on_change, &ctx.alive, ctx.applied);
+                publish(&mut st, snap, &mut published, on_change, &ctx.alive, ctx.applied, &ctx.dirty);
             }
             Msg::Drain => {
                 wake_queued.store(false, Ordering::SeqCst);
@@ -621,7 +631,6 @@ fn step(
     on_change: &OnChange,
     action: Option<Action>,
 ) {
-    let before = ViewInput::snapshot(&st.view);
     let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         match action {
             Some(a) => st.dispatch_action(a, ctx),
@@ -635,7 +644,7 @@ fn step(
     // The view the handler produced is visible BEFORE its effects run, like a
     // deferred event-loop invoke.
     arm_toast(st, ctx);
-    publish(st, snap, published, on_change, &ctx.alive, ctx.applied);
+    publish(st, snap, published, on_change, &ctx.alive, ctx.applied, &ctx.dirty);
     let mut n = 0;
     while !st.effects.is_empty() && n < MAX_EFFECT_STEPS {
         n += 1;
@@ -654,16 +663,7 @@ fn step(
             }
         }
         arm_toast(st, ctx);
-        publish(st, snap, published, on_change, &ctx.alive, ctx.applied);
-    }
-    // After the publish (so a getter that acks cannot do so before the new
-    // value is readable): note which UI-written fields the shell changed.
-    let after = ViewInput::snapshot(&st.view);
-    let mut dirty = ctx.dirty.lock().unwrap();
-    for (b, a) in before.iter().zip(after.iter()) {
-        if b != a {
-            dirty.insert(a.field());
-        }
+        publish(st, snap, published, on_change, &ctx.alive, ctx.applied, &ctx.dirty);
     }
 }
 
@@ -715,6 +715,7 @@ fn publish(
     on_change: &OnChange,
     alive: &AtomicBool,
     applied: u64,
+    dirty: &DirtyFields,
 ) {
     // A stopped app says nothing more, even a handler that was parked in a
     // host call when it was shut down.
@@ -726,6 +727,23 @@ fn publish(
     st.settle_screens();
     if st.view == **published {
         return;
+    }
+    // Note the UI-written fields the shell changed, BEFORE the new views are
+    // stored and announced: a client that reads the section synchronously
+    // inside `on_change` then acks them (its read holds the new value), and
+    // one that reads an older snapshot meanwhile acks nothing (an ack clears
+    // a mark only when the snapshot it returns contains the written value).
+    // `published` already carries every input the UI itself wrote, so the
+    // diff against it is exactly the shell's writes since the last publish.
+    {
+        let was = ViewInput::snapshot(published);
+        let now = ViewInput::snapshot(&st.view);
+        let mut dirty = dirty.lock().unwrap();
+        for (b, a) in was.iter().zip(now.into_iter()) {
+            if *b != a {
+                dirty.insert(a.field(), a);
+            }
+        }
     }
     let new = Arc::new(st.view.clone());
     let old = std::mem::replace(published, new.clone());

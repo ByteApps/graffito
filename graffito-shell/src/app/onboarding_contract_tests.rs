@@ -385,6 +385,10 @@ fn import_readiness_and_kinds() {
 
     typed(&mut st, "abandon abandon abandon");
     assert!(!st.view.import_key.import_ready);
+    assert_eq!(k(&st), ImportFeedbackKind::Incomplete("3 of 12 words".into()));
+    assert_eq!(st.view.import_key.import_feedback, "3 of 12 words");
+    typed(&mut st, "abandon abandon zzzz");
+    assert!(!st.view.import_key.import_ready);
     assert!(matches!(k(&st), ImportFeedbackKind::Invalid(m) if !m.is_empty() && m == st.view.import_key.import_feedback));
 
     typed(&mut st, &"11".repeat(32));
@@ -670,7 +674,7 @@ fn reopening_the_import_door_keeps_readiness_in_step_with_the_kept_text() {
     ViewInput::ImportText(crate::Secret::from("abandon")).apply(&mut st.view);
     run(&mut st, OnboardingAction::DoorImport);
     assert!(!st.view.import_key.import_ready);
-    assert!(matches!(st.view.import_key.import_feedback_kind, ImportFeedbackKind::Invalid(_)));
+    assert!(matches!(st.view.import_key.import_feedback_kind, ImportFeedbackKind::Incomplete(_)));
     ViewInput::ImportText(crate::Secret::from("")).apply(&mut st.view);
     run(&mut st, OnboardingAction::DoorImport);
     assert!(!st.view.import_key.import_ready);
@@ -780,5 +784,96 @@ fn a_single_field_answer_with_stray_newlines_still_passes() {
         let answer = shape.replace("{0}", &r[0]).replace("{1}", &r[1]).replace("{2}", &r[2]);
         run(&mut st, QuizAction::QuizSubmit(crate::Secret::from(answer.as_str())));
         assert_eq!(st.view.ui.screen, Route::Notebooks, "{shape:?}");
+    }
+}
+
+// ---- import feedback: Incomplete vs Invalid ---------------------------------
+
+const WORD12_BAD_CHECKSUM: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon";
+
+fn feedback(text: &str) -> (ImportFeedbackKind, String, bool) {
+    let mut st = stub();
+    st.view.ui.screen = Route::ImportKey;
+    typed(&mut st, text);
+    (st.view.import_key.import_feedback_kind.clone(), st.view.import_key.import_feedback.to_string(), st.view.import_key.import_ready)
+}
+
+fn words(n: usize) -> String {
+    ["legal", "winner", "thank", "year", "wave", "sausage", "worth", "useful", "legal", "winner", "thank", "year", "wave", "sausage", "worth", "useful", "legal", "winner", "thank", "year", "wave", "sausage", "worth", "useful", "legal"]
+        [..n]
+        .join(" ")
+}
+
+#[test]
+fn a_phrase_still_being_typed_is_incomplete_not_invalid() {
+    let incomplete = |t: &str, want: &str| {
+        let (k, text, ready) = feedback(t);
+        assert_eq!(k, ImportFeedbackKind::Incomplete(want.into()), "{t}");
+        assert!(!ready, "{t}");
+        assert_eq!(text, want, "the line shows the same text");
+        for w in t.split_whitespace() {
+            assert!(!text.contains(w) || want.contains(w), "never echoes a word");
+        }
+    };
+    incomplete("legal winner thank", "3 of 12 words");
+    incomplete(&words(11), "11 of 12 words");
+    // 13 valid words: past 12, on the way to 18.
+    incomplete(&words(13), "13 of 18 words");
+    incomplete(&words(17), "17 of 18 words");
+    incomplete(&words(19), "19 of 24 words");
+    // A partial LAST word is not counted as a word yet (and may be a prefix).
+    incomplete("legal winner thank yea", "3 of 12 words");
+    incomplete(&format!("{} wa", words(11)), "11 of 12 words");
+    // A finished 12 followed by an unfinished word is on the way to 18.
+    incomplete(&format!("{} wa", words(12)), "12 of 18 words");
+}
+
+#[test]
+fn invalid_stays_for_unknown_words_bad_checksums_too_many_words_and_keys() {
+    let phrase = "This isn't a valid recovery phrase. Check each word for typos.";
+    // 12 words, valid but the checksum fails.
+    let (k, text, ready) = feedback(WORD12_BAD_CHECKSUM);
+    assert_eq!(k, ImportFeedbackKind::Invalid(phrase.into()));
+    assert_eq!((text.as_str(), ready), (phrase, false));
+    // An unknown word in a short phrase, in the middle, and as the 12th word.
+    for t in ["legal winner zzzz", "legal zzzz thank", &format!("{} zzzz", words(11))] {
+        let (k, text, _) = feedback(t);
+        assert_eq!(k, ImportFeedbackKind::Invalid(phrase.into()), "{t}");
+        assert!(!text.to_lowercase().contains("mnemonic") && !text.contains("zzzz") && !text.contains("word 1"), "{text}");
+    }
+    // 25 words can never become valid.
+    assert_eq!(feedback(&words(25)).0, ImportFeedbackKind::Invalid(phrase.into()));
+    // A key in progress: an xprv prefix, hex of the wrong length, nonsense.
+    let key = "This isn't a valid key.";
+    for t in ["xprv9s21ZrQH143K", "tprv8ZgxMBicQKsPd", "0123abcd0123abcd0123abcd", "zzzzzzzzzz"] {
+        let (k, text, ready) = feedback(t);
+        assert_eq!((k, text.as_str(), ready), (ImportFeedbackKind::Invalid(key.into()), key, false), "{t}");
+    }
+    // A key for another network: the same plain message, no jargon.
+    let (k, text, _) = feedback("xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi");
+    assert_eq!(k, ImportFeedbackKind::Invalid(key.into()));
+    assert!(!text.to_lowercase().contains("xprv"), "{text}");
+}
+
+#[test]
+fn a_valid_phrase_and_the_old_jargon_are_unchanged_or_gone() {
+    assert_eq!(feedback(ABANDON).0, ImportFeedbackKind::Valid("12-word recovery phrase".into()));
+    for t in [WORD12_BAD_CHECKSUM, "legal zzzz", "xprv9s", "nonsense"] {
+        let (_, text, _) = feedback(t);
+        assert!(!text.to_lowercase().contains("mnemonic"), "{text}");
+    }
+}
+
+#[test]
+fn the_import_fixtures_are_what_the_handler_produces() {
+    for (name, typed_text) in [("import-key-invalid", "legal winner thank yellow zzzz"), ("import-key-incomplete", "legal winner thank")] {
+        let fx = crate::fixture::fixture(name).unwrap().import_key;
+        let mut st = stub();
+        st.view.ui.screen = Route::ImportKey;
+        typed(&mut st, typed_text);
+        assert_eq!(fx.import_text.as_str(), typed_text, "{name}");
+        assert_eq!(st.view.import_key.import_feedback_kind, fx.import_feedback_kind, "{name}");
+        assert_eq!(st.view.import_key.import_feedback, fx.import_feedback, "{name}");
+        assert_eq!((st.view.import_key.import_ready, st.view.import_key.import_feedback_ok), (fx.import_ready, fx.import_feedback_ok), "{name}");
     }
 }

@@ -72,7 +72,7 @@ pub const MODALS: [&str; 16] = [
 /// Extra screen-state fixtures: a named state of a route that the plain
 /// `route_name` fixture does not show. Listed after the modals so every
 /// earlier fixture keeps its position.
-pub const VARIANTS: [&str; 14] = [
+pub const VARIANTS: [&str; 15] = [
     // First-run Terms: the accept gate (`terms_accept_mode`), not the
     // read-only re-view the plain `terms` fixture shows.
     "terms-accept",
@@ -99,6 +99,8 @@ pub const VARIANTS: [&str; 14] = [
     "note-orphaned",
     "home-only-filter",
     "home-filtered-empty",
+    // Import key with a partial phrase typed: not wrong, not finished.
+    "import-key-incomplete",
 ];
 
 /// The kebab-case fixture name of a route.
@@ -116,7 +118,7 @@ pub fn fixture_names() -> &'static [&'static str] {
     &NAMES
 }
 
-const NAMES: [&str; 58] = [
+const NAMES: [&str; 59] = [
     "onboarding", "import-key", "backup-words", "quiz", "home", "note", "compose", "contacts",
     "settings", "account-picker", "coins", "activity", "funding-wallet", "export-psbt",
     "import-signed-psbt", "funding-wallets", "sweep", "notebooks", "public-keys", "private-keys",
@@ -128,7 +130,7 @@ const NAMES: [&str; 58] = [
     "modal-splash", "terms-accept", "onboarding-saved-key", "quiz-one-wrong", "import-key-valid",
     "import-key-invalid", "account-picker-switch", "account-picker-loading", "note-own-pending",
     "note-sent-two-recipients", "note-received-unconfirmed", "note-locked", "note-orphaned",
-    "home-only-filter", "home-filtered-empty",
+    "home-only-filter", "home-filtered-empty", "import-key-incomplete",
 ];
 
 /// Which modals `ui/app.slint` would draw for these views, by fixture name.
@@ -232,13 +234,23 @@ fn variant(name: &str) -> Option<Views> {
                 crate::ImportFeedbackKind::Valid("12-word recovery phrase".into());
         }
         "import-key-invalid" => {
+            // A phrase with a word that is not in the list: plain language,
+            // no word named, no position.
             v.ui.screen = Route::ImportKey;
-            v.import_key.import_text = "legal winner thank".into();
-            v.import_key.import_feedback = "invalid mnemonic: bad word count".into();
+            v.import_key.import_text = "legal winner thank yellow zzzz".into();
+            let msg = "This isn't a valid recovery phrase. Check each word for typos.";
+            v.import_key.import_feedback = msg.into();
             v.import_key.import_feedback_ok = false;
             v.import_key.import_ready = false;
-            v.import_key.import_feedback_kind =
-                crate::ImportFeedbackKind::Invalid("invalid mnemonic: bad word count".into());
+            v.import_key.import_feedback_kind = crate::ImportFeedbackKind::Invalid(msg.into());
+        }
+        "import-key-incomplete" => {
+            v.ui.screen = Route::ImportKey;
+            v.import_key.import_text = "legal winner thank".into();
+            v.import_key.import_feedback = "3 of 12 words".into();
+            v.import_key.import_feedback_ok = false;
+            v.import_key.import_ready = false;
+            v.import_key.import_feedback_kind = crate::ImportFeedbackKind::Incomplete("3 of 12 words".into());
         }
         "account-picker-switch" | "account-picker-loading" => {
             v.ui.screen = Route::AccountPicker;

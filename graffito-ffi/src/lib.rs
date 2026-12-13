@@ -324,6 +324,8 @@ mod shell_tests {
         assert_eq!(k.import_feedback_kind, ImportFeedbackKind::Valid("12-word recovery phrase".into()));
         let k = GraffitoApp::new_fixture("import-key-invalid".into()).unwrap().import_key();
         assert!(!k.import_ready && matches!(k.import_feedback_kind, ImportFeedbackKind::Invalid(_)));
+        let k = GraffitoApp::new_fixture("import-key-incomplete".into()).unwrap().import_key();
+        assert!(!k.import_ready && k.import_feedback_kind == ImportFeedbackKind::Incomplete("3 of 12 words".into()));
         let k = GraffitoApp::new_fixture("import-key".into()).unwrap().import_key();
         assert!(!k.import_ready && k.import_feedback_kind == ImportFeedbackKind::Empty);
 
@@ -351,7 +353,7 @@ mod shell_tests {
     #[test]
     fn every_fixture_loads_and_every_getter_equals_the_shell_view() {
         let names = fixture_names();
-        assert_eq!(names.len(), 58);
+        assert_eq!(names.len(), 59);
         for name in names {
             let app = GraffitoApp::new_fixture(name.clone()).unwrap_or_else(|e| panic!("{name}: {e}"));
             let v = graffito_shell::fixture(&name).unwrap();

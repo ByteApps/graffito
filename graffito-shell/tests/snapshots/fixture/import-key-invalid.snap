@@ -586,13 +586,13 @@ Views {
         seed_from_dice: false,
     },
     import_key: ImportKeyView {
-        import_text: <redacted, 18 bytes>,
-        import_feedback: "invalid mnemonic: bad word count",
+        import_text: <redacted, 30 bytes>,
+        import_feedback: "This isn't a valid recovery phrase. Check each word for typos.",
         import_feedback_ok: false,
         import_suggestions: <redacted, 0 bytes>,
         import_ready: false,
         import_feedback_kind: Invalid(
-            "invalid mnemonic: bad word count",
+            "This isn't a valid recovery phrase. Check each word for typos.",
         ),
         import_notice: "",
     },

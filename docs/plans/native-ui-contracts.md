@@ -299,6 +299,21 @@ GraffitoApp::is_alive() -> bool
   `ComposeText("abcx")` typed before it saw the paste: the shell keeps the
   pasted text, notifies `Compose`, and the next input after the re-read
   applies.
+  **Ordering (written down 2026-12-13).** The driver records the mark BEFORE
+  it stores the new views and calls `changed` (in `publish`, from the diff
+  between the last published views and the new ones: `published` already holds
+  every input the UI wrote itself, so the diff is exactly the shell's writes).
+  A mark holds the value the shell wrote, and a read clears it only when the
+  snapshot the getter RETURNED already contains that value
+  (`Driver::ack_section(section, &views_read)`). Two consequences. (1) A
+  client that reads the section synchronously inside `changed` (the rule
+  above) acks the write, because its read holds the new value: its next input
+  for the field is accepted and applied, with no further re-read: the first
+  keystroke after a quiz retry, a Paste or a salt clear is never reverted.
+  (2) A getter that races a publish and still returns the OLDER snapshot
+  acks nothing, so it cannot ack a write it has not seen. A client that never
+  reads still has such an input rejected, as before. An ACCEPTED input does
+  NOT notify (no echo), so a client must keep its own copy of what it sent.
 - **Input sequence (stale snapshot or genuine rewrite).** Matching values
   cannot tell a snapshot published BEFORE the client's latest `set_input`
   from a shell rewrite to a value the user typed earlier (typed "appl",
@@ -413,7 +428,7 @@ variants, each ONE action so the driver publishes once, after the handler:
 |---|---|---|
 | `DoorCreateDevice(words)` (`onboarding.door-create-device`) | 12, 18 or 24 words from device randomness, lands on `backup-words`. Wipes a stale salt and dice rolls. | `cb: door=create words=N source=device` |
 | `DoorCreateDice(words)` (`onboarding.door-create-dice`) | starts a dice sequence, lands on `dice`. `ui.return_screen = Onboarding` marks it, so back is Welcome. Rolls already entered are kept when it is re-entered with the same word count (a different count, `DoorCreateDevice`, a clear or a finished create wipes them). | `cb: door=create words=N source=dice` |
-| `DoorCreateWithSalt(words)` (`onboarding.door-create-with-salt`) | device randomness mixed with the secret input `ViewInput::EntropySalt` (no new input: it existed), lands on `backup-words`. Empty or blank salt: stays, status set. The shell KEEPS `entropy_salt` while the user is in the create flow (Regenerate mixes it again) and CLEARS it when the quiz passes, on Back from `backup-words` to Welcome, and when another door is entered (a second create then needs new text: `err=empty`). After such a clear the client must re-read `backup_words` (any section read acks it) before its next `EntropySalt` input, which the normal `changed`-then-read pattern does; an input sent before the re-read is rejected as an unseen shell write. Entering the Import, device or salt door also wipes dice rolls (only re-entering the dice door with the same count keeps them). | `cb: door=create words=N source=salt` (or `... source=salt err=empty`) |
+| `DoorCreateWithSalt(words)` (`onboarding.door-create-with-salt`) | device randomness mixed with the secret input `ViewInput::EntropySalt` (no new input: it existed), lands on `backup-words`. Empty or blank salt: stays, status set. The shell KEEPS `entropy_salt` while the user is in the create flow (Regenerate mixes it again) and CLEARS it when the quiz passes, on Back from `backup-words` to Welcome, and when another door is entered (a second create then needs new text: `err=empty`). After such a clear a client that reads `backup_words` inside `changed` (the normal pattern) needs nothing more: its next `EntropySalt` input applies. A client that never reads is rejected as for any unseen shell write. Entering the Import, device or salt door also wipes dice rolls (only re-entering the dice door with the same count keeps them). | `cb: door=create words=N source=salt` (or `... source=salt err=empty`) |
 
 A word count other than 12, 18 or 24 stays on Welcome with a status line
 (`cb: door=create words=N err=word-count`). Why single actions and not
@@ -460,6 +475,27 @@ does not touch `import_ready` / `import_feedback_kind`; cleared on the next
 edit, a successful paste or file read, and when the screen is left). A root key import lands on the notebook list; the
 feedback no longer says the user will choose an account ("... OK — opens
 your notebooks"). Fixtures `import-key-valid`, `import-key-invalid`.
+**Import feedback, reworded (2026-12-13).** `ImportFeedbackKind::Incomplete(String)`
+(new last variant) is returned for text made only of valid recovery-phrase
+words (the last may be a prefix of a word) whose finished-word count is not
+a phrase length yet: "N of 12 words" (N < 12), "N of 18 words" (12 <= N <
+18, also a finished 12 followed by an unfinished word), "N of 24 words" (18
+<= N < 24). It never contains or echoes a word, the unfinished last word is
+not counted, `import_ready` is false, `import_feedback` carries the same
+text, and clients show it in a neutral colour (Slint: `Pal.muted`). One token
+that starts like a key (xprv, tprv, xpub, tpub, `tr(`, `[`) is a key in
+progress, never a phrase. `Invalid(message)` stays for an unknown word,
+a checksum failure at 12, 18 or 24 words, more than 24 words, and an
+unrecognised key; its text is plain language, no "mnemonic", no "xprv",
+and it names no word or position (the old text came from the BIP-39 parser
+and included the position of an unknown word): a phrase gets "This isn't a
+valid recovery phrase. Check each word for typos.", anything key-like "This
+isn't a valid key." (one message for a wrong network, depth or length too).
+The `Valid` label text is unchanged. Fixtures: `import-key-invalid` now
+shows a phrase with an unknown word, new `import-key-incomplete` ("legal
+winner thank", "3 of 12 words"); 59 fixtures in all, 15 state variants
+(both native `stateVariantFixtures` lists gained the name). Flow F02 only
+imports valid material and asserts no feedback text, so it needed no change.
 Flow F02 expected `account-picker` after an xprv import; it is `notebooks`
 (spec fixed; hex and WIF land on `home`, phrase and xprv on `notebooks`).
 
@@ -652,7 +688,7 @@ leaves the three fields empty.
 `reveal_public_rows[index].expanded`; out of range does nothing. (An action,
 not a `ViewInput`: the input macro addresses one field, not a list row.)
 
-**Fixtures** (7, after `account-picker-loading`; 58 in all):
+**Fixtures** (7, after `account-picker-loading`; 58 in all, 59 with `import-key-incomplete`):
 `note-own-pending`, `note-sent-two-recipients` (own, confirmed, directed,
 two recipients), `note-received-unconfirmed`, `note-locked`,
 `note-orphaned`, `home-only-filter`, `home-filtered-empty`. The existing
@@ -762,4 +798,6 @@ One line per contract change, newest last: date, what, the version after it.
 - 2026-12-12: additive (version stays 1), onboarding mockup: `OnboardingAction::{DoorCreateDevice, DoorCreateDice, DoorCreateWithSalt}`, `AccountPickerAction::ShowMoreAccounts`, `QuizView::{quiz_positions, quiz_wrong_positions}`, `ImportKeyView::{import_ready, import_feedback_kind}` and `ImportFeedbackKind`, `AccountPickerView::{accounts_can_load_more, accounts_loading}`, six fixtures (51 in all), twenty-one identifiers, F02 expectation fixed; `AccountsPage` deprecated but working. Bindings and golden dump regenerated. See "Contract additions (onboarding mockup)".
 - 2026-12-12: additive (version stays 1), input sequence: `GraffitoApp::set_input` returns `u64` (the input's sequence number), new `GraffitoApp::inputs_applied() -> u64`; the shell driver's `OnChange` carries the count. Rule for clients in Contract 5 ("Input sequence"). Bindings and golden dump regenerated.
 - 2026-12-12: additive (version stays 1), review fixes: `AccountPickerAction::ShowMoreAccountsFrom(i32)` (internal second step of `ShowMoreAccounts`, clients never send it), quiz answer format (newline-joined fields), `entropy_salt` cleared on a quiz pass, Back to Welcome or another door, `ImportKeyView::import_notice`. Bindings and golden dump regenerated.
-- 2026-12-13: additive (version stays 1), read path: `NoteItem`, `NoteView` and `ActivityItem` structured fields, `NoteStatus`, `ActivityKind`, `NoteParty`, `QrZoomTarget`, `HomeAction::ShowOnlySenders`, `HomeView::{filter_only_mode, published_seq}`, `UiAction::{OpenQrZoom, SetPublicKeyRowExpanded}`, `UiView::{qr_zoom_title, qr_zoom_value, qr_zoom_qr}`, review round: `SenderKind`, `NoteItem::{sender_key, sender_kind}`, `NoteView::note_sender_kind`, one shared bump predicate, seven fixtures (58 in all), twenty-three identifiers. Bindings and golden dump regenerated. See "Contract additions (read path)".
+- 2026-12-13: additive (version stays 1), read path: `NoteItem`, `NoteView` and `ActivityItem` structured fields, `NoteStatus`, `ActivityKind`, `NoteParty`, `QrZoomTarget`, `HomeAction::ShowOnlySenders`, `HomeView::{filter_only_mode, published_seq}`, `UiAction::{OpenQrZoom, SetPublicKeyRowExpanded}`, `UiView::{qr_zoom_title, qr_zoom_value, qr_zoom_qr}`, review round: `SenderKind`, `NoteItem::{sender_key, sender_kind}`, `NoteView::note_sender_kind`, one shared bump predicate, seven fixtures (58 in all; 59 since `import-key-incomplete`), twenty-three identifiers. Bindings and golden dump regenerated. See "Contract additions (read path)".
+- 2026-12-13: no wire change, ordering: the driver records unseen-shell-write marks before it stores and announces the views, and a read acks only a snapshot that holds the written value (Contract 5, "Ordering"). A client that reads inside `changed` needs no extra re-read.
+- 2026-12-13: additive (version stays 1), import feedback: `ImportFeedbackKind::Incomplete(String)` at the end of the enum, plain-language `Invalid` messages, fixture `import-key-incomplete` (59 in all). See the onboarding additions.

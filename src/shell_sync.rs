@@ -307,6 +307,7 @@ fn import_kind_to_slint(k: &sh::ImportFeedbackKind) -> (&'static str, String) {
         sh::ImportFeedbackKind::Empty => ("empty", String::new()),
         sh::ImportFeedbackKind::Valid(l) => ("valid", l.clone()),
         sh::ImportFeedbackKind::Invalid(m) => ("invalid", m.clone()),
+        sh::ImportFeedbackKind::Incomplete(m) => ("incomplete", m.clone()),
     }
 }
 
@@ -314,6 +315,7 @@ fn import_kind_from_slint(kind: &str, detail: &str) -> sh::ImportFeedbackKind {
     match kind {
         "valid" => sh::ImportFeedbackKind::Valid(detail.to_string()),
         "invalid" => sh::ImportFeedbackKind::Invalid(detail.to_string()),
+        "incomplete" => sh::ImportFeedbackKind::Incomplete(detail.to_string()),
         _ => sh::ImportFeedbackKind::Empty,
     }
 }
