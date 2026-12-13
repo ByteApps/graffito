@@ -36,7 +36,7 @@ struct QuizScreen: View {
     private func setField(_ i: Int, _ value: String) {
         var f = fields
         guard i < f.count else { return }
-        f[i] = value.replacingOccurrences(of: "\n", with: " ")
+        f[i] = value.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
         edited.insert(i)
         model.edit(.quizAnswer, f.joined(separator: "\n"))
     }

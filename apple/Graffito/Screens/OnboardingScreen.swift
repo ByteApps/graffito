@@ -25,6 +25,10 @@ struct OnboardingScreen: View {
         #endif
     }
 
+    /// A create was sent: the buttons stay off until the route changes or an
+    /// error arrives (no timer; a second tap can never start a second key).
+    @State private var pending = false
+
     var body: some View {
         GeometryReader { geo in
             ScrollView {
@@ -64,6 +68,11 @@ struct OnboardingScreen: View {
         .driverAction("onboarding.create-18") { create(18) }
         .driverAction("onboarding.create-dice") { createWithDice() }
         .driverAction("onboarding.own-randomness") { ownRandomnessOpen = true }
+        .onChange(of: model.route) { _, _ in pending = false }
+        .onChange(of: model.ui.status) { _, _ in pending = false }
+        .onChange(of: model.failure) { _, _ in pending = false }
+        .onChange(of: model.loadSerial) { _, _ in pending = false }
+        .onChange(of: ownRandomnessOpen) { _, open in model.promptSecure = open }
         .screenRoot(.onboarding, readout: model.testReadout)
     }
 
@@ -111,12 +120,12 @@ struct OnboardingScreen: View {
                 wideButton("Continue with saved key", id: "onboarding.restore-saved-key", prominent: true) {
                     model.dispatch(.onboarding(.restoreSavedKey))
                 }
-                wideButton("Create a new key", id: "onboarding.door-create-device", prominent: false) {
-                    model.dispatch(.onboarding(.doorCreateDevice(24)))
+                wideButton("Create a new key", id: "onboarding.door-create-device", prominent: false, creates: true) {
+                    create(24)
                 }
             } else {
-                wideButton("Create a new key", id: "onboarding.door-create-device", prominent: true) {
-                    model.dispatch(.onboarding(.doorCreateDevice(24)))
+                wideButton("Create a new key", id: "onboarding.door-create-device", prominent: true, creates: true) {
+                    create(24)
                 }
             }
             wideButton("I already have a key", id: "onboarding.door-import", prominent: false) {
@@ -127,15 +136,18 @@ struct OnboardingScreen: View {
     }
 
     @ViewBuilder
-    private func wideButton(_ title: String, id: String, prominent: Bool, action: @escaping () -> Void) -> some View {
+    private func wideButton(_ title: String, id: String, prominent: Bool, creates: Bool = false,
+                            action: @escaping () -> Void) -> some View {
         if prominent {
             Button(action: action) { Text(title).frame(maxWidth: .infinity) }
                 .primaryButton()
                 .keyboardShortcut(.defaultAction)
+                .disabled(creates && pending)
                 .driverID(id)
         } else {
             Button(action: action) { Text(title).frame(maxWidth: .infinity) }
                 .secondaryButton()
+                .disabled(creates && pending)
                 .driverID(id)
         }
     }
@@ -143,12 +155,16 @@ struct OnboardingScreen: View {
     private var moreOptions: some View {
         Menu {
             Button("Create with 12 words") { create(12) }
+                .disabled(pending)
                 .accessibilityIdentifier("onboarding.create-12")
             Button("Create with 18 words") { create(18) }
+                .disabled(pending)
                 .accessibilityIdentifier("onboarding.create-18")
             Button("Create with dice rolls…") { createWithDice() }
+                .disabled(pending)
                 .accessibilityIdentifier("onboarding.create-dice")
             Button("Add your own randomness…") { ownRandomnessOpen = true }
+                .disabled(pending)
                 .accessibilityIdentifier("onboarding.own-randomness")
         } label: {
             Text("More options").frame(minHeight: 44)
@@ -164,12 +180,22 @@ struct OnboardingScreen: View {
         .accessibilityHint("Other ways to create a key")
     }
 
-    private func create(_ words: Int32) { model.dispatch(.onboarding(.doorCreateDevice(words))) }
-    private func createWithDice() { model.dispatch(.onboarding(.doorCreateDice(24))) }
+    private func create(_ words: Int32) {
+        guard !pending else { return }
+        pending = true
+        model.dispatch(.onboarding(.doorCreateDevice(words)))
+    }
+    private func createWithDice() {
+        guard !pending else { return }
+        pending = true
+        model.dispatch(.onboarding(.doorCreateDice(24)))
+    }
 
     /// The salt goes first, through the secret input; then ONE action creates
     /// the key (the salt is never an action payload).
     private func createWithRandomness() {
+        guard !pending else { return }
+        pending = true
         model.edit(.entropySalt, randomness)
         model.dispatch(.onboarding(.doorCreateWithSalt(24)))
         randomness = ""

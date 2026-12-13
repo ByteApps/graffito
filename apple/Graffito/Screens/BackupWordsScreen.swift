@@ -1,16 +1,13 @@
 import SwiftUI
 
-/// "Your recovery phrase": an amber warning, the words numbered down the
-/// columns (`WordGrid`), a footnote, and the primary "I wrote them down". There
-/// is NO Copy action: the words are written on paper. Regenerate and the own
-/// randomness prompt live in a toolbar Menu (a dice phrase has neither: new
-/// words would no longer match the rolls the person watched). The window is
+/// "Write down your recovery phrase": an amber warning, the words numbered down
+/// the columns (`WordGrid`), a footnote, and the primary "I wrote them down".
+/// There is NO Copy action (the words are written on paper) and NO Regenerate
+/// anywhere: regenerating in one tap can leave a mixed paper copy, so new words
+/// come from going Back and choosing "Create a new key" again. The window is
 /// capture-proof while this is up (`AppModel.secureScreen`).
 struct BackupWordsScreen: View {
     let model: AppModel
-    @State private var ownRandomnessOpen = false
-    @State private var randomness = ""
-
     private var fromDice: Bool { model.backupWords.seedFromDice }
     private var words: [String] { model.ui.backupWordList.reveal() }
 
@@ -28,7 +25,7 @@ struct BackupWordsScreen: View {
     }
 
     var body: some View {
-        StepScaffold(model: model, title: "Your recovery phrase",
+        StepScaffold(model: model, title: "Write down your recovery phrase",
                      primary: StepButton(title: "I wrote them down", id: "backup-words.backup-continue") {
                          model.dispatch(.backupWords(.backupContinue))
                      }) {
@@ -53,43 +50,6 @@ struct BackupWordsScreen: View {
             }
             .background(GroupedColors.background)
         }
-        .toolbar {
-            if !fromDice {
-                ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        Button("Regenerate", systemImage: "arrow.clockwise") { regenerate() }
-                            .accessibilityIdentifier("backup-words.regenerate-words")
-                        Button("Add your own randomness…", systemImage: "dice") { ownRandomnessOpen = true }
-                            .accessibilityIdentifier("backup-words.advanced-toggle")
-                    } label: {
-                        Label("More", systemImage: "ellipsis.circle")
-                    }
-                    .accessibilityIdentifier("backup-words.menu")
-                }
-            }
-        }
-        .alert("Add your own randomness", isPresented: $ownRandomnessOpen) {
-            TextField("Type anything", text: $randomness)
-                .autocorrectionDisabled()
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                #endif
-            Button("Cancel", role: .cancel) { randomness = "" }
-            Button("Make new words") { addRandomness() }
-                .disabled(randomness.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        } message: {
-            Text("Type anything. It is mixed with this device's own randomness and makes a new phrase.")
-        }
-        .driverAction("backup-words.regenerate-words") { regenerate() }
-        .driverAction("backup-words.advanced-toggle") { ownRandomnessOpen = true }
         .screenRoot(.backupWords, readout: model.testReadout)
-    }
-
-    private func regenerate() { model.dispatch(.backupWords(.regenerateWords)) }
-
-    private func addRandomness() {
-        model.edit(.entropySalt, randomness)
-        regenerate()
-        randomness = ""
     }
 }

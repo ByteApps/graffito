@@ -217,7 +217,14 @@ final class AppModel {
         modals = app.modals()
         adoptAllTexts()
         let bridge = ModelListener { [weak self] sections in
-            Task { @MainActor in self?.refresh(sections) }
+            // Read on the main actor, and once more right after: the shell's own
+            // write to a field (a cleared answer, a pasted text) is then
+            // acknowledged by a read made after the driver had recorded it
+            // (`inputsApplied()` first, as every read does).
+            Task { @MainActor in
+                self?.refresh(sections)
+                Task { @MainActor in self?.refresh(sections) }
+            }
         }
         listener = bridge
         // Real mode replays every non-default section to a late subscriber.
@@ -331,7 +338,14 @@ final class AppModel {
         canRetry = false
         pullEverything()
         let bridge = ModelListener { [weak self] sections in
-            Task { @MainActor in self?.refresh(sections) }
+            // Read on the main actor, and once more right after: the shell's own
+            // write to a field (a cleared answer, a pasted text) is then
+            // acknowledged by a read made after the driver had recorded it
+            // (`inputsApplied()` first, as every read does).
+            Task { @MainActor in
+                self?.refresh(sections)
+                Task { @MainActor in self?.refresh(sections) }
+            }
         }
         listener = bridge
         real.subscribe(listener: bridge)
@@ -515,9 +529,14 @@ final class AppModel {
     /// and the private keys, and the same treatment for the import field and
     /// the backup check, which hold the phrase as it is typed).
     static func isSecure(_ route: Route) -> Bool {
-        route == .backupWords || route == .privateKeys || route == .importKey || route == .quiz
+        route == .backupWords || route == .privateKeys || route == .importKey || route == .quiz || route == .dice
     }
-    var secureScreen: Bool { Self.isSecure(route) }
+    /// A prompt over a screen that is not secure by itself (the own-randomness
+    /// field) holds key material as well.
+    var promptSecure = false {
+        didSet { if promptSecure != oldValue { syncSecureScreen() } }
+    }
+    var secureScreen: Bool { Self.isSecure(route) || promptSecure }
 
     /// Real mode only (a fixture would log the extra action): tells the shell,
     /// which asks the host, when a secret screen comes or goes.
@@ -532,6 +551,7 @@ final class AppModel {
         // The block comes off only after the secret view has left the window
         // and a frame without it was committed (`WindowSecureScreen`).
         WindowSecureScreen.shared.set(on: now)
+        SecretInputPolicy.setActive(now)
         // Second source: the shell's callback (real mode only; a fixture would
         // log the extra action).
         if isReal { app.dispatch(action: .ui(.secureScreenChanged(now))) }
@@ -553,9 +573,13 @@ final class AppModel {
 
     /// Fixture mode only: serve another fixture (the Mac driver's
     /// `load_fixture`). Re-pulls everything the screens read.
+    /// Counts fixture loads (a screen's own transient state starts over).
+    private(set) var loadSerial = 0
+
     func loadFixture(_ name: String) throws {
         guard fixtureName != nil else { throw NotInFixtureMode() }
         try app.loadFixture(name: name)
+        loadSerial += 1
         pullEverything()
     }
 

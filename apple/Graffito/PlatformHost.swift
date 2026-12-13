@@ -247,6 +247,12 @@ final class WindowSecureScreen: SecureScreen, @unchecked Sendable {
         } else {
             DispatchQueue.main.async { Self.apply(on: on) }
         }
+        #else
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { SecureWindowCover.shared.wanted = on }
+        } else {
+            DispatchQueue.main.async { SecureWindowCover.shared.wanted = on }
+        }
         #endif
     }
 
@@ -423,3 +429,135 @@ enum DataDirectory {
         (home as NSString).appendingPathComponent("Library/Application Support/Graffito-Debug")
     }
 }
+
+
+// MARK: - secret text input policy
+
+/// While a secret screen (or the own-randomness prompt) is up, every text field
+/// that starts editing is configured as a plain, private field: no
+/// autocorrection, capitalisation, predictions or spell checking, no smart
+/// punctuation. SwiftUI has no modifier for the keyboard's own prediction bar
+/// and learning, so the traits are set on the UIKit / AppKit text object when
+/// it begins editing (one observer, installed on first use).
+@MainActor
+enum SecretInputPolicy {
+    private(set) static var active = false
+    private static var installed = false
+
+    static func setActive(_ on: Bool) {
+        active = on
+        if on { install() }
+    }
+
+    private static func install() {
+        guard !installed else { return }
+        installed = true
+        let nc = NotificationCenter.default
+        #if os(iOS)
+        nc.addObserver(forName: UITextField.textDidBeginEditingNotification, object: nil, queue: .main) { n in
+            nonisolated(unsafe) let o = n.object
+            MainActor.assumeIsolated { if active, let f = o as? UITextField { apply(f) } }
+        }
+        nc.addObserver(forName: UITextView.textDidBeginEditingNotification, object: nil, queue: .main) { n in
+            nonisolated(unsafe) let o = n.object
+            MainActor.assumeIsolated { if active, let v = o as? UITextView { apply(v) } }
+        }
+        #else
+        nc.addObserver(forName: NSText.didBeginEditingNotification, object: nil, queue: .main) { n in
+            nonisolated(unsafe) let o = n.object
+            MainActor.assumeIsolated { if active, let v = o as? NSTextView { apply(v) } }
+        }
+        #endif
+    }
+
+    #if os(iOS)
+    static func apply(_ f: UITextField) {
+        f.autocorrectionType = .no
+        f.spellCheckingType = .no
+        f.autocapitalizationType = .none
+        f.smartQuotesType = .no
+        f.smartDashesType = .no
+        f.smartInsertDeleteType = .no
+        f.inlinePredictionType = .no
+        f.keyboardType = .asciiCapable
+        f.textContentType = nil
+        f.writingToolsBehavior = .none
+        if f.isFirstResponder { f.reloadInputViews() }
+    }
+    static func apply(_ v: UITextView) {
+        v.autocorrectionType = .no
+        v.spellCheckingType = .no
+        v.autocapitalizationType = .none
+        v.smartQuotesType = .no
+        v.smartDashesType = .no
+        v.smartInsertDeleteType = .no
+        v.inlinePredictionType = .no
+        v.keyboardType = .asciiCapable
+        v.textContentType = nil
+        v.writingToolsBehavior = .none
+        if v.isFirstResponder { v.reloadInputViews() }
+    }
+    #else
+    static func apply(_ v: NSTextView) {
+        v.isAutomaticSpellingCorrectionEnabled = false
+        v.isAutomaticTextCompletionEnabled = false
+        v.isAutomaticQuoteSubstitutionEnabled = false
+        v.isAutomaticDashSubstitutionEnabled = false
+        v.isAutomaticTextReplacementEnabled = false
+        v.isAutomaticDataDetectionEnabled = false
+        v.isAutomaticLinkDetectionEnabled = false
+        v.isContinuousSpellCheckingEnabled = false
+        v.isGrammarCheckingEnabled = false
+        v.smartInsertDeleteEnabled = false
+        v.writingToolsBehavior = .none
+    }
+    #endif
+}
+
+#if os(iOS)
+/// A cover window above everything the app shows (sheets, alerts, menus) while
+/// a secret screen is up and the scene is not active, so the app switcher's
+/// snapshot never has key material in it. A root-level SwiftUI overlay cannot
+/// cover a presented sheet or alert; a window of its own can.
+@MainActor
+final class SecureWindowCover {
+    static let shared = SecureWindowCover()
+    var wanted = false { didSet { if wanted { install() } } }
+    private var installed = false
+    private var covers: [ObjectIdentifier: UIWindow] = [:]
+    var coverCount: Int { covers.count }
+
+    private func install() {
+        guard !installed else { return }
+        installed = true
+        let nc = NotificationCenter.default
+        nc.addObserver(forName: UIScene.willDeactivateNotification, object: nil, queue: .main) { n in
+            nonisolated(unsafe) let o = n.object
+            MainActor.assumeIsolated { if let s = o as? UIWindowScene { SecureWindowCover.shared.show(on: s) } }
+        }
+        nc.addObserver(forName: UIScene.didActivateNotification, object: nil, queue: .main) { n in
+            nonisolated(unsafe) let o = n.object
+            MainActor.assumeIsolated { if let s = o as? UIWindowScene { SecureWindowCover.shared.hide(on: s) } }
+        }
+    }
+
+    func show(on scene: UIWindowScene) {
+        guard wanted, covers[ObjectIdentifier(scene)] == nil else { return }
+        let w = UIWindow(windowScene: scene)
+        w.windowLevel = UIWindow.Level.alert + 1000
+        let host = UIHostingController(rootView:
+            Rectangle().fill(.background).ignoresSafeArea()
+                .overlay { Image(systemName: "lock.fill").font(.largeTitle).foregroundStyle(.secondary) }
+                .accessibilityHidden(true))
+        host.view.backgroundColor = .systemBackground
+        w.rootViewController = host
+        w.isHidden = false
+        covers[ObjectIdentifier(scene)] = w
+    }
+
+    func hide(on scene: UIWindowScene) {
+        guard let w = covers.removeValue(forKey: ObjectIdentifier(scene)) else { return }
+        w.isHidden = true
+    }
+}
+#endif

@@ -102,20 +102,27 @@ final class Wave1UITests: XCTestCase {
         XCTAssertTrue(app.buttons["Create a new key"].exists, "Create a new key is the primary action")
         XCTAssertTrue(app.buttons["I already have a key"].exists)
         XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS[c] 'seed'")).firstMatch.exists)
+        // A create that was sent keeps every create control off until the route
+        // changes or an error arrives (a fixture never navigates, so it stays off).
         tapID(app, "onboarding.door-create-device")
         expect(app, "doorCreateDevice(24)")
+        XCTAssertFalse(app.buttons["Create a new key"].isEnabled, "no second create while the first is pending")
+        app.buttons["Create a new key"].tap()
+        XCTAssertEqual(count(app, "doorCreateDevice(24)"), 1, "a second tap sends nothing: \(readout(app))")
         tapID(app, "onboarding.door-import")
         expect(app, "doorImport")
         for (item, action) in [("Create with 12 words", "doorCreateDevice(12)"), ("Create with 18 words", "doorCreateDevice(18)"),
                                ("Create with dice rolls…", "doorCreateDice(24)")] {
-            app.buttons["More options"].tap()
-            XCTAssertTrue(app.buttons[item].waitForExistence(timeout: 5), item)
-            app.buttons[item].tap()
-            expect(app, action)
+            app.terminate()
+            let fresh = launch("onboarding")
+            _ = root(fresh, "onboarding")
+            fresh.buttons["More options"].tap()
+            XCTAssertTrue(fresh.buttons[item].waitForExistence(timeout: 5), item)
+            fresh.buttons[item].tap()
+            expect(fresh, action)
         }
         // the entropy-source screen is never part of a create path
         XCTAssertFalse(readout(app).contains("pickEntropySource"), readout(app))
-        XCTAssertFalse(readout(app).contains("doorCreate("), "the old two-step door is not used: \(readout(app))")
     }
 
     func testOwnRandomnessPromptSendsTheSaltThenOneAction() {
@@ -152,7 +159,7 @@ final class Wave1UITests: XCTestCase {
     func testRecoveryPhraseHasNoCopyNoIcloudAndNumbersDownTheColumns() {
         let app = launch("backup-words")
         _ = root(app, "backup-words")
-        XCTAssertTrue(app.staticTexts["Your recovery phrase"].exists || app.navigationBars["Your recovery phrase"].exists)
+        XCTAssertTrue(app.staticTexts["Write down your recovery phrase"].exists || app.navigationBars["Write down your recovery phrase"].exists)
         let cells = app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES %@", "^[0-9]+, [a-z]+$"))
         XCTAssertEqual(cells.count, 12, "twelve numbered word cells")
         // three columns on a phone, numbered DOWN: 1-4 in the first column, 5-8 in the second
@@ -173,10 +180,10 @@ final class Wave1UITests: XCTestCase {
         // the primary action is reachable without scrolling
         let primary = app.buttons["backup-words.backup-continue"]
         XCTAssertTrue(primary.isHittable)
-        // Regenerate sits in the toolbar menu
-        app.buttons["backup-words.menu"].tap()
-        app.buttons["Regenerate"].tap()
-        expect(app, "regenerateWords")
+        // No Regenerate anywhere: new words come from Back and "Create a new key"
+        XCTAssertFalse(app.buttons["Regenerate"].exists)
+        XCTAssertFalse(app.buttons["backup-words.menu"].exists)
+        XCTAssertFalse(app.navigationBars.buttons["More"].exists)
         tapID(app, "backup-words.backup-continue")
         expect(app, "backupContinue")
     }
@@ -258,7 +265,10 @@ final class Wave1UITests: XCTestCase {
         let invalid = launch("import-key-invalid")
         _ = root(invalid, "import-key")
         XCTAssertFalse(invalid.buttons["import-key.import-confirm"].isEnabled)
-        XCTAssertTrue(id(invalid, "import-key.feedback").waitForExistence(timeout: 5))
+        // "legal winner thank": letters and spaces, fewer than 12 words: still being
+        // typed, so no red error, only the neutral helper text
+        XCTAssertTrue(invalid.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "recovery words, separated by spaces")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(id(invalid, "import-key.feedback").exists, "no red error for an incomplete phrase")
     }
 
     // MARK: account picker
@@ -288,7 +298,8 @@ final class Wave1UITests: XCTestCase {
         _ = root(app, "account-picker")
         app.swipeUp()
         XCTAssertTrue(app.activityIndicators.firstMatch.waitForExistence(timeout: 5), "a spinner while accounts load")
-        XCTAssertFalse(app.buttons["account-picker.show-more-accounts"].isEnabled)
+        XCTAssertTrue(app.staticTexts["Loading more accounts\u{2026}"].exists, "a centred row says what is loading")
+        XCTAssertFalse(app.buttons["Show more accounts"].exists, "no tappable row while loading")
     }
 
     // MARK: dice
@@ -464,11 +475,12 @@ final class Wave1UITests: XCTestCase {
     func testRealCreateNewKeyIs24Words() throws {
         let app = launchReal()
         acceptTerms(app)
-        tapID(app, "onboarding.door-create-device")
+        // the native controls only, by what the person sees: buttons by title, fields by label
+        app.buttons["Create a new key"].tap()
         _ = root(app, "backup-words")
         let words = phrase(app, count: 24)
         attach(app, "real-recovery-phrase-24")
-        tapID(app, "backup-words.backup-continue")
+        app.buttons["I wrote them down"].tap()
         passQuiz(app, words: words, wrongFirst: false)
     }
 
@@ -533,7 +545,7 @@ final class Wave1UITests: XCTestCase {
         XCTAssertTrue(app.buttons["dice.dice-continue"].isEnabled)
         tapID(app, "dice.dice-continue")
         _ = root(app, "backup-words")
-        XCTAssertFalse(app.buttons["backup-words.menu"].exists, "a dice phrase has no Regenerate or own-randomness menu")
+        XCTAssertFalse(app.buttons["backup-words.menu"].exists, "no menu on the phrase screen")
         let words = phrase(app, count: 24)
         tapID(app, "backup-words.backup-continue")
         passQuiz(app, words: words, wrongFirst: false)

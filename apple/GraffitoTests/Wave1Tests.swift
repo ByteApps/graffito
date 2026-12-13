@@ -287,8 +287,8 @@ final class Wave1Tests: XCTestCase {
     func testSecretScreens() {
         // The recovery phrase and private keys, and (capture protection extends to)
         // the import field and the backup check, which hold the phrase as it is typed.
-        for r in [Route.backupWords, .privateKeys, .importKey, .quiz] { XCTAssertTrue(AppModel.isSecure(r), "\(r)") }
-        for r in [Route.onboarding, .dice, .home, .settings, .accountPicker, .notebooks] { XCTAssertFalse(AppModel.isSecure(r), "\(r)") }
+        for r in [Route.backupWords, .privateKeys, .importKey, .quiz, .dice] { XCTAssertTrue(AppModel.isSecure(r), "\(r)") }
+        for r in [Route.onboarding, .home, .settings, .accountPicker, .notebooks] { XCTAssertFalse(AppModel.isSecure(r), "\(r)") }
     }
 
     /// Both secret-field screens turn the secure treatment on (and it goes off
@@ -793,7 +793,7 @@ final class Wave1Tests: XCTestCase {
     }
 
     /// "Add your own randomness": the salt goes first as the secret input, then
-    /// ONE action; the shell keeps the salt for Regenerate and clears it when the
+    /// ONE action; the shell keeps the salt while the flow runs and clears it when the
     /// person goes back to Welcome, and the model reads the clear.
     func testRealCreateWithOwnRandomness() async throws {
         let m = try await startReal()
@@ -809,8 +809,6 @@ final class Wave1Tests: XCTestCase {
         try await wait("backup-words") { m.route == .backupWords }
         XCTAssertFalse(m.routeTrace.contains(.entropySource), "route trace: \(m.routeTrace)")
         XCTAssertEqual(m.ui.backupWordList.reveal().count, 12)
-        m.dispatch(.backupWords(.regenerateWords))   // mixes the kept salt again
-        try await wait("still on the phrase") { m.route == .backupWords }
         m.dispatch(.ui(.navBack))
         try await wait("back on Welcome") { m.route == .onboarding }
         try await wait("the model reads the cleared salt") { m.text(.entropySalt).isEmpty }
@@ -1024,7 +1022,7 @@ final class Wave1Tests: XCTestCase {
         }
         for id in ["entropy-source.pick-entropy-source", "account-picker.show-more-accounts", "account-picker.name-field",
                    "ui.dice-clear", "ui.open-dice-clear-confirm", "ui.cancel-scan", "ui.set-icloud-backup", "ui.nav-back",
-                   "backup-words.regenerate-words", "backup-words.advanced-toggle", "import-key.import-file",
+                   "import-key.import-file",
                    "import-key.paste-import", "import-key.import-scan", "import-key.feedback", "onboarding.restore-saved-key",
                    "onboarding.door-create-device", "onboarding.door-create-dice", "onboarding.door-create-with-salt",
                    "onboarding.more-options", "onboarding.create-12", "onboarding.create-18", "onboarding.create-dice",
@@ -1042,7 +1040,7 @@ final class Wave1Tests: XCTestCase {
         let re = try NSRegularExpression(pattern: "(?:driverID|accessibilityIdentifier|driverAction)\\(\"([a-z0-9.\\-]+)\"")
         let ids = accessibilityIds()
         // Ids the native screens add for the test read-out only (probe, scene roots built by `screenRoot`).
-        let local: Set<String> = ["probe.report", "backup-words.menu", "dice.recent", "dice.fingerprint"]
+        let local: Set<String> = ["probe.report", "dice.recent", "dice.fingerprint"]
         var unknown: [String] = []
         for f in files {
             let t = try String(contentsOf: f, encoding: .utf8)
@@ -1052,5 +1050,134 @@ final class Wave1Tests: XCTestCase {
             }
         }
         XCTAssertEqual(unknown, [])
+    }
+
+    // MARK: coordinator additions
+
+    /// The own-randomness prompt, shown over the Welcome, holds key material: the
+    /// window is secure while it is open, and the dice screen is secure too.
+    func testPromptOverAPublicScreenIsSecure() throws {
+        let model = AppModel(app: try GraffitoApp.newFixture(name: "onboarding"), fixtureName: "onboarding")
+        XCTAssertFalse(model.secureScreen)
+        model.promptSecure = true
+        XCTAssertTrue(model.secureScreen)
+        XCTAssertTrue(SecretInputPolicy.active, "the text policy follows the secure state")
+        model.promptSecure = false
+        XCTAssertFalse(model.secureScreen)
+        XCTAssertFalse(SecretInputPolicy.active)
+        let dice = AppModel(app: try GraffitoApp.newFixture(name: "dice"), fixtureName: "dice")
+        XCTAssertTrue(dice.secureScreen, "fingerprint and last rolls are key material")
+        #if os(macOS)
+        WindowSecureScreen.releaseNow()
+        #endif
+    }
+
+    #if os(iOS)
+    /// A secret field is a plain field: no autocorrection, capitals, predictions,
+    /// spell checking or smart punctuation, an ASCII keyboard; and only while a
+    /// secret screen is up.
+    func testSecretFieldsGetPlainTraitsOnlyWhileSecure() {
+        let notes = NotificationCenter.default
+        let field = UITextField(), view = UITextView()
+        SecretInputPolicy.setActive(false)
+        notes.post(name: UITextField.textDidBeginEditingNotification, object: field)
+        XCTAssertNotEqual(field.keyboardType, .asciiCapable, "an ordinary field is left alone")
+        SecretInputPolicy.setActive(true)
+        defer { SecretInputPolicy.setActive(false) }
+        notes.post(name: UITextField.textDidBeginEditingNotification, object: field)
+        notes.post(name: UITextView.textDidBeginEditingNotification, object: view)
+        for t in [field as UITextInputTraits, view as UITextInputTraits] {
+            XCTAssertEqual(t.autocorrectionType, .no)
+            XCTAssertEqual(t.spellCheckingType, .no)
+            XCTAssertEqual(t.autocapitalizationType, UITextAutocapitalizationType.none)
+            XCTAssertEqual(t.smartQuotesType, .no)
+            XCTAssertEqual(t.smartDashesType, .no)
+            XCTAssertEqual(t.smartInsertDeleteType, .no)
+            XCTAssertEqual(t.inlinePredictionType, .no)
+            XCTAssertEqual(t.keyboardType, .asciiCapable)
+        }
+    }
+
+    /// Sheets and alerts are covered too: a window of its own sits above all of
+    /// them when the scene goes inactive on a secret screen, and goes when it is active again.
+    func testSecureWindowCoverShowsOnDeactivateAndGoesOnActivate() throws {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
+            throw XCTSkip("no window scene in this test host")
+        }
+        let cover = SecureWindowCover.shared
+        cover.wanted = false
+        NotificationCenter.default.post(name: UIScene.willDeactivateNotification, object: scene)
+        XCTAssertEqual(cover.coverCount, 0, "not a secret screen: no cover")
+        cover.wanted = true
+        defer { cover.wanted = false; cover.hide(on: scene) }
+        NotificationCenter.default.post(name: UIScene.willDeactivateNotification, object: scene)
+        XCTAssertEqual(cover.coverCount, 1)
+        NotificationCenter.default.post(name: UIScene.didActivateNotification, object: scene)
+        XCTAssertEqual(cover.coverCount, 0)
+    }
+    #else
+    func testSecretFieldsGetPlainTraitsOnlyWhileSecure() {
+        let view = NSTextView()
+        view.isAutomaticSpellingCorrectionEnabled = true
+        SecretInputPolicy.setActive(false)
+        NotificationCenter.default.post(name: NSText.didBeginEditingNotification, object: view)
+        XCTAssertTrue(view.isAutomaticSpellingCorrectionEnabled, "an ordinary field is left alone")
+        SecretInputPolicy.setActive(true)
+        defer { SecretInputPolicy.setActive(false) }
+        NotificationCenter.default.post(name: NSText.didBeginEditingNotification, object: view)
+        XCTAssertFalse(view.isAutomaticSpellingCorrectionEnabled)
+        XCTAssertFalse(view.isAutomaticTextCompletionEnabled)
+        XCTAssertFalse(view.isAutomaticQuoteSubstitutionEnabled)
+        XCTAssertFalse(view.isAutomaticDashSubstitutionEnabled)
+        XCTAssertFalse(view.isAutomaticTextReplacementEnabled)
+        XCTAssertFalse(view.isContinuousSpellCheckingEnabled)
+        XCTAssertFalse(view.isGrammarCheckingEnabled)
+    }
+    #endif
+
+    /// Real mode: type the quiz words, go Back and on again, type: the first
+    /// character is kept (the shell cleared the answer itself in between).
+    func testRealQuizFirstKeystrokeAfterTheShellClearedItIsKept() async throws {
+        let m = try await startReal()
+        defer { m.shutdown() }
+        try await acceptTermsIfShown(m)
+        m.dispatch(.onboarding(.doorCreateDevice(12)))
+        try await wait("backup-words") { m.route == .backupWords }
+        m.dispatch(.backupWords(.backupContinue))
+        try await wait("quiz") { m.route == .quiz }
+        m.edit(.quizAnswer, "one\ntwo\nthree")
+        m.dispatch(.ui(.navBack))
+        try await wait("back on the phrase") { m.route == .backupWords }
+        m.dispatch(.backupWords(.backupContinue))
+        try await wait("quiz again") { m.route == .quiz }
+        try await wait("the shell's clear is read") { m.text(.quizAnswer).isEmpty }
+        m.edit(.quizAnswer, "a")
+        try await Task.sleep(nanoseconds: 600_000_000)   // let both reads of the change run
+        XCTAssertEqual(m.text(.quizAnswer), "a", "the first character is not reverted")
+        XCTAssertEqual(m.quiz.quizAnswer.reveal(), "a", "and the shell holds it")
+        m.edit(.quizAnswer, "ab")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(m.text(.quizAnswer), "ab")
+    }
+
+    /// Real mode: Paste fills the field, one keystroke after it is kept, and
+    /// Import's enabled state matches the visible text.
+    func testRealPasteThenOneKeystrokeIsKeptAndImportReadyMatches() async throws {
+        let host = StubHost(clipboard: abandon)
+        let m = try await startReal(host)
+        defer { m.shutdown() }
+        try await acceptTermsIfShown(m)
+        m.dispatch(.onboarding(.doorImport))
+        try await wait("import-key") { m.route == .importKey }
+        m.dispatch(.importKey(.pasteImport))
+        try await wait("pasted text shown") { m.text(.importText) == abandon }
+        try await wait("ready for a valid phrase") { m.importKey.importReady }
+        m.edit(.importText, abandon + "x")
+        try await Task.sleep(nanoseconds: 600_000_000)
+        XCTAssertEqual(m.text(.importText), abandon + "x", "the keystroke after Paste is kept")
+        try await wait("not ready for the broken phrase") { !m.importKey.importReady }
+        m.edit(.importText, abandon)
+        try await wait("ready again") { m.importKey.importReady }
+        XCTAssertEqual(m.text(.importText), abandon)
     }
 }

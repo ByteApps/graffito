@@ -40,6 +40,7 @@ struct ImportKeyScreen: View {
                         .autocorrectionDisabled()
                         #if os(iOS)
                         .textInputAutocapitalization(.never)
+                        .keyboardType(.asciiCapable)
                         #endif
                         .labelsHidden()
                         .frame(minHeight: 96, alignment: .topLeading)
@@ -54,9 +55,12 @@ struct ImportKeyScreen: View {
                 if wide {
                     Section {
                         HStack(spacing: 10) {
-                            Button("Paste", action: paste).driverID("import-key.paste-import")
-                            Button("Scan QR code", action: openScanner).driverID("import-key.import-scan")
-                            Button("From file…", action: chooseFile).driverID("import-key.import-file")
+                            Button(action: paste) { Label("Paste", systemImage: "doc.on.clipboard") }
+                                .driverID("import-key.paste-import")
+                            Button(action: openScanner) { Label("Scan QR code", systemImage: "qrcode.viewfinder") }
+                                .driverID("import-key.import-scan")
+                            Button(action: chooseFile) { Label("From file…", systemImage: "folder") }
+                                .driverID("import-key.import-file")
                         }
                         .secondaryButton()
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -69,7 +73,7 @@ struct ImportKeyScreen: View {
                             .driverID("import-key.paste-import")
                         Button(action: openScanner) { Label("Scan QR code", systemImage: "qrcode.viewfinder") }
                             .driverID("import-key.import-scan")
-                        Button(action: chooseFile) { Label("From file…", systemImage: "doc") }
+                        Button(action: chooseFile) { Label("From file…", systemImage: "folder") }
                             .driverID("import-key.import-file")
                     }
                 }
@@ -109,6 +113,14 @@ struct ImportKeyScreen: View {
                         : Color(red: 0x1E / 255, green: 0x7D / 255, blue: 0x3A / 255)
     }
 
+    /// Letters and spaces only, and fewer than 12 words: a recovery phrase in progress.
+    private var incompleteWords: Bool {
+        let t = model.text(.importText)
+        let words = t.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\t" })
+        return !words.isEmpty && words.count < 12
+            && t.allSatisfy { $0.isLetter || $0 == " " || $0 == "\n" || $0 == "\t" }
+    }
+
     /// The live format detection, then the one-line failure of a paste or file.
     @ViewBuilder
     private var status: some View {
@@ -118,12 +130,14 @@ struct ImportKeyScreen: View {
                 .foregroundStyle(okColor)
                 .driverID("import-key.feedback", value: label)
                 .driverText("\(label) \u{b7} OK")
-        case .invalid(let message):
+        case .invalid(let message) where !incompleteWords:
             Label(message, systemImage: "exclamationmark.circle.fill")
                 .foregroundStyle(.red)
                 .driverID("import-key.feedback", value: message)
                 .driverText(message)
-        case .empty:
+        case .invalid, .empty:
+            // Fewer than 12 words made of letters and spaces is a phrase still
+            // being typed: no red error, the helper text below stays neutral.
             EmptyView()
         }
         if !model.importKey.importNotice.isEmpty {

@@ -17,6 +17,7 @@ import (mnemonic, hex, WIF, xprv), dice. Prints ok/FAIL lines, exit 1 on any
 failure.
 """
 import os
+import shutil
 import re
 import signal
 import subprocess
@@ -123,6 +124,11 @@ def no_action(sock, frag):
     return not any(frag in a for a in dispatched(sock))
 
 
+def no_action_count(sock, frag, n):
+    time.sleep(0.5)
+    return sum(1 for a in dispatched(sock) if frag in a) == n
+
+
 def press(sock, title):
     r = send(sock, {"cmd": "press", "title": title})
     return r.get("ok") is True
@@ -140,11 +146,16 @@ def fixture_part(s):
     appearances(s, "onboarding")
     check("onboarding: create tap", tap(s, "onboarding.door-create-device"))
     check("onboarding: create dispatched doorCreateDevice(24)", wait_action(s, "doorCreateDevice(24)"), str(dispatched(s)))
+    # a second tap while the create is pending sends nothing (no timer: it stays off
+    # until the route changes or an error arrives; a fixture never navigates)
+    tap(s, "onboarding.door-create-device")
+    check("onboarding: no second create while pending", no_action_count(s, "doorCreateDevice(24)", 1))
     check("onboarding: import tap", tap(s, "onboarding.door-import"))
     check("onboarding: import dispatched doorImport", wait_action(s, "doorImport"))
     # the More options menu entries (virtual taps: an NSMenu is not drivable without the pointer)
     for ident, frag in (("onboarding.create-12", "doorCreateDevice(12)"), ("onboarding.create-18", "doorCreateDevice(18)"),
                         ("onboarding.create-dice", "doorCreateDice(24)")):
+        load(s, "onboarding", "onboarding")   # a fresh Welcome: the earlier create is no longer pending
         check(f"onboarding: {ident} tap", tap(s, ident))
         check(f"onboarding: {ident} dispatched {frag}", wait_action(s, frag), str(dispatched(s)))
     check("onboarding: the old two-step door is never sent", no_action(s, "doorCreate("))
@@ -294,6 +305,8 @@ class Real:
         self.sock = f"{sockdir}/r{n}.sock"
         self.data = f"{scratch}/real-data-{n}"
         self.log = f"{scratch}/real-app-{n}.log"
+        # a fresh data folder every time: a leftover one has the terms accepted
+        shutil.rmtree(self.data, ignore_errors=True)
         os.makedirs(self.data, exist_ok=True)
         env = dict(os.environ, GRAFFITO_DRIVER_SOCKET=self.sock, GRAFFITO_DRIVER_SHOTS=shots,
                    GRAFFITO_KEYCHAIN_MEMORY="1", APP_DATA_DIR=self.data, APP_NETWORK="regtest",
@@ -417,6 +430,8 @@ def real_create(bin_, sockdir, scratch, shots, kind="default"):
         else:
             check(f"{name}: More options > dice", tap(r.sock, "onboarding.create-dice"))
             check(f"{name}: dice screen directly", r.wait_route("dice"))
+            check(f"{name}: the dice screen is capture-blocked (fingerprint and rolls are key material)",
+                  r.wait_sharing([0]), str(r.sharing()))
             for i in range(130):
                 if r.state().get("dice_ready"):
                     break

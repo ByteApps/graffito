@@ -57,16 +57,23 @@ struct AccountPickerScreen: View {
             }
             if picker.accountsCanLoadMore || picker.accountsLoading {
                 Section {
-                    Button { model.dispatch(.accountPicker(.showMoreAccounts)) } label: {
-                        HStack {
-                            Text("Show more accounts")
+                    if picker.accountsLoading {
+                        HStack(spacing: 8) {
                             Spacer()
-                            if picker.accountsLoading { ProgressView().accessibilityLabel("Loading") }
+                            ProgressView()
+                            Text("Loading more accounts\u{2026}").foregroundStyle(.secondary)
+                            Spacer()
                         }
                         .frame(minHeight: 32)
+                        .accessibilityElement(children: .combine)
+                        .driverID("account-picker.show-more-accounts")
+                        .driverText("Loading more accounts\u{2026}")
+                    } else {
+                        Button { model.dispatch(.accountPicker(.showMoreAccounts)) } label: {
+                            Text("Show more accounts").frame(minHeight: 32)
+                        }
+                        .driverID("account-picker.show-more-accounts")
                     }
-                    .disabled(picker.accountsLoading)
-                    .driverID("account-picker.show-more-accounts")
                 }
             }
             Section { StatusLine(model: model) }.listRowBackground(Color.clear)
