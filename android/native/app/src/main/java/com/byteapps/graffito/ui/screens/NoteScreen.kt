@@ -65,7 +65,7 @@ class NoteCallbacks(
     val onOpenWeb: () -> Unit,
     val onRebroadcast: () -> Unit,
     val onSpeedUp: () -> Unit,
-    val onPassphrase: (String) -> Unit,
+    val onPassphrase: (String) -> Long,
     val onUnlock: () -> Unit,
     val onBack: () -> Unit,
 )
@@ -223,7 +223,8 @@ private fun StatusRow(word: String, p: NoteParts, speedUp: Boolean, onSpeedUp: (
 /** A locked (post-quantum) note: the reason, the passphrase field when one is needed, and Unlock. */
 @Composable
 private fun UnlockCard(ui: UiView, view: NoteView, cb: NoteCallbacks) {
-    val (pass, setPass) = com.byteapps.graffito.ui.rememberLatestText(view.noteUnlockPassphrase.reveal(), view)
+    val passField = com.byteapps.graffito.ui.rememberShellField(view.noteUnlockPassphrase.reveal(), uniffi.graffito_ffi.ViewSection.NOTE, cb.onPassphrase)
+    val pass = passField.text
     OutlinedCard(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -235,8 +236,8 @@ private fun UnlockCard(ui: UiView, view: NoteView, cb: NoteCallbacks) {
             }
             if (view.noteUnlockNeedsPassword) {
                 ShellTextField(
-                    shellValue = view.noteUnlockPassphrase.reveal(), onInput = { setPass(it); cb.onPassphrase(it) }, singleLine = true, label = "Passphrase",
-                    modifier = Modifier.testTag(Ids.NOTE_PASSPHRASE), snapshot = view, sensitiveClipboard = true,
+                    state = passField, singleLine = true, label = "Passphrase",
+                    modifier = Modifier.testTag(Ids.NOTE_PASSPHRASE), sensitiveClipboard = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
                 )

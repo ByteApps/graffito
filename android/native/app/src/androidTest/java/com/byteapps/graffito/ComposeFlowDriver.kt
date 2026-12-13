@@ -16,6 +16,8 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import java.io.File
+import uniffi.graffito_shell.Action
+import uniffi.graffito_shell.OnboardingAction
 
 /**
  * The flow runner's [AppDriver] over the REAL [MainActivity] with Compose UI
@@ -84,26 +86,30 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
     private fun target(id: String, args: Map<String, String>): androidx.compose.ui.test.SemanticsNodeInteraction {
         fun byText(t: String) = rule.onAllNodesWithTag(id).filterToOne(hasText(t, substring = true))
         return when (id) {
-            "onboarding.door-create" -> {
-                val words = args["words"]?.toInt() ?: 24
-                if (words == 24) rule.onNodeWithTag(id) else {
-                    if (rule.onAllNodesWithTag(id).fetchSemanticsNodes().size < 3) {
-                        rule.onNodeWithText("More options").performClick()
-                        rule.onNodeWithText("12 or 18 words").performClick()
-                    }
-                    rule.onAllNodesWithTag(id).filterToOne(hasText("$words words"))
-                }
+            // The direct create paths live under "More options": open the menu first when it is closed.
+            "onboarding.create-12", "onboarding.create-18", "onboarding.create-dice", "onboarding.own-randomness" -> {
+                if (rule.onAllNodesWithTag(Ids.MORE_OPTIONS_MENU).fetchSemanticsNodes().isEmpty()) rule.onNodeWithTag(Ids.MORE_OPTIONS).performClick()
+                rule.onNodeWithTag(id)
             }
             "entropy-source.pick-entropy-source" -> byText(if (args["source"] == "dice") "Dice rolls" else "This device")
             "account-picker.pick-account" -> rule.onNodeWithTag(Ids.accountRow(args["index"]?.toInt() ?: 0))
             "home.open-note" -> rule.onAllNodesWithTag(id)[args["index"]?.toInt() ?: 0]
-            "account-picker.accounts-page" -> byText(if ((args["delta"]?.toInt() ?: 1) < 0) "Prev" else "Next")
             else -> rule.onNodeWithTag(id)
         }
     }
 
     override fun tap(id: String, args: Map<String, String>) {
         ensure()
+        if (id == "onboarding.door-create") {
+            // The frozen spec's two-step create (`door-create`, then `pick-entropy-source`) is the Slint
+            // shape; the native Welcome has no such control (every native create path is one action:
+            // `door-create-device` / `-dice` / `-with-salt`, covered by OnboardingRealModeTest). The spec
+            // is driven through the shell action it names; the entropy-source screen that follows is then
+            // operated through its own UI.
+            vm().dispatch(Action.Onboarding(OnboardingAction.DoorCreate(args["words"]?.toInt() ?: 24)))
+            idle()
+            return
+        }
         if (rule.onAllNodesWithTag(id).fetchSemanticsNodes().isEmpty()) {
             // A real app moves on its own thread: give the control a moment before calling it missing.
             if (real) try { rule.waitUntil(WAIT_MS) { rule.onAllNodesWithTag(id).fetchSemanticsNodes().isNotEmpty() } } catch (e: Throwable) {}
@@ -123,10 +129,22 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
         idle()
     }
 
+    /** The quiz answer is one word per field (Word 3, Word 7, Word 11): the spec's answer is spread over them. */
+    private fun typeQuiz(text: String) {
+        val words = text.trim().split(Regex("\\s+"))
+        for (i in 1..3) {
+            val n = rule.onNodeWithTag(Ids.quizWordField(i))
+            try { n.performScrollTo() } catch (e: Throwable) {}
+            n.performTextReplacement(words.getOrElse(i - 1) { "x" })
+        }
+        idle()
+    }
+
     override fun typeText(id: String, text: String) {
         ensure()
-        val n = rule.onNodeWithTag(id)
+        val n = if (id == "quiz.answer-field") rule.onNodeWithTag(Ids.QUIZ_WORD_1) else rule.onNodeWithTag(id)
         try { n.performScrollTo() } catch (e: Throwable) {}
+        if (id == "quiz.answer-field") { typeQuiz(text); return }
         // A flow "type" sets the field's text (the spec retypes over a wrong answer), it does not append.
         n.performTextReplacement(text)
         idle()
@@ -209,7 +227,8 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
             "test_material" -> typeText(args["into"] ?: throw DriverFailed("test_material needs into"), RealEnv.material(args["format"] ?: ""))
             "answer_quiz" -> {
                 val words = textOf(args["words"] ?: "").trim().split(" ")
-                val picks = Regex("#(\\d+)").findAll(textOf(args["prompt"] ?: "")).map { it.groupValues[1].toInt() - 1 }.toList()
+                // The asked positions come from the shell's quiz view (the screen shows them as field labels).
+                val picks = vm().views.value!!.quiz.quizPositions.map { it - 1 }
                 if (picks.size != 3) throw DriverFailed("quiz prompt names ${picks.size} words")
                 typeText(args["into"] ?: "", picks.joinToString(" ") { words[it] })
             }

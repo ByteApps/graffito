@@ -65,10 +65,10 @@ fun NotebooksScreen(
     onRename: (Int, String) -> Unit,
     onArchive: (Int, Boolean) -> Unit,
     onCreate: () -> Unit,
-    onShowArchived: (Boolean) -> Unit,
+    onShowArchived: (Boolean) -> Long,
     onRefresh: () -> Unit,
 ) {
-    val (showArchived, setShowArchived) = rememberShellFlag(view.showArchived, onShowArchived, snapshot = view)
+    val (showArchived, setShowArchived) = rememberShellFlag(view.showArchived, uniffi.graffito_ffi.ViewSection.NOTEBOOKS, onShowArchived)
     val (refreshing, startRefresh) = rememberRefreshing(ui.netBusy)
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     var searching by rememberSaveable { mutableStateOf(false) }

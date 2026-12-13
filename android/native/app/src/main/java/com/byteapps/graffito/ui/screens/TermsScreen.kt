@@ -62,6 +62,8 @@ fun TermsScreen(terms: TermsView, acceptMode: Boolean, onAccept: () -> Unit, onB
                 Text("Before you start", style = MaterialTheme.typography.displaySmall)
                 Text(terms.disclaimerBody, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            // A divider above the pinned button shows that the text above it scrolls.
+            androidx.compose.material3.HorizontalDivider()
             Button(
                 onClick = onAccept,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(Ids.TERMS_ACCEPT),

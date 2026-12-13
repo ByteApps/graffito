@@ -83,6 +83,12 @@ class AppViewModel(application: Application, private val options: StartOptions) 
     // (no fixture app is built for defaults: release code has no fixtures).
     private val _views = MutableStateFlow<ScreenViews?>(null)
 
+    /**
+     * Every route this model has shown, in order, one entry per change (a test surface: a screen
+     * that only exists between two publishes would still show here, a StateFlow could conflate it).
+     */
+    val routeTrace: MutableList<uniffi.graffito_shell.Route> = java.util.concurrent.CopyOnWriteArrayList()
+
     /** The shell's current views as value types; `ui.screen` is the current route. */
     val views: StateFlow<ScreenViews?> = _views
 
@@ -165,8 +171,15 @@ class AppViewModel(application: Application, private val options: StartOptions) 
         if (ViewSection.FAILED in s || (isReal && !app.isAlive())) {
             _failure.value = "Graffito stopped unexpectedly."
         }
+        // Contract 5, "Input sequence": the count of processed inputs is read FIRST, then the
+        // sections. A publish in between only makes a view newer than its count (the safe
+        // direction). Each section keeps the count it was read under: a field adopts a snapshot
+        // only when that count has reached the number of its own latest input.
+        val applied = app.inputsApplied().toLong()
         val cur = _views.value
-        fun <T> pick(section: ViewSection, old: T?, read: () -> T): T = if (section in s || old == null) read() else old
+        val appliedBySection = HashMap(cur?.applied ?: emptyMap())
+        fun <T> pick(section: ViewSection, old: T?, read: () -> T): T =
+            if (section in s || old == null) { appliedBySection[section] = applied; read() } else old
         // The shell derives the open modals from flags on the UI view and may
         // report only Ui, so a Ui change refreshes them too.
         _views.value = ScreenViews(
@@ -187,22 +200,32 @@ class AppViewModel(application: Application, private val options: StartOptions) 
             notebooks = pick(ViewSection.NOTEBOOKS, cur?.notebooks) { app.notebooks() },
             publicKeys = pick(ViewSection.PUBLIC_KEYS, cur?.publicKeys) { app.publicKeys() },
             modalsView = pick(ViewSection.MODALS, cur?.modalsView) { app.modals() },
-        )
+            applied = appliedBySection,
+        ).also { v -> if (routeTrace.lastOrNull() != v.ui.screen) routeTrace.add(v.ui.screen) }
     }
+
+    /**
+     * Re-read [section] now. A read acknowledges the shell's writes to that section's UI-written
+     * fields (Contract 5): the shell clears the entropy salt when a create flow ends, without a
+     * notification this model could rely on, and rejects the next `EntropySalt` input until the
+     * section has been read.
+     */
+    @Synchronized
+    fun reread(section: ViewSection) { if (_app != null) pull(setOf(section)) }
 
     /** Send a user action to the shell. Returns at once; dropped before the app is up. */
     fun dispatch(action: Action) { _app?.dispatch(action) }
 
-    /** Send a UI-written view field (a text being typed, a toggle). Returns at once. */
+    /** Send a UI-written view field (a text being typed, a toggle). Returns at once with the input's sequence number (0: nothing was queued). */
     @Synchronized
-    fun input(input: ViewInput) {
-        val app = _app ?: return
+    fun input(input: ViewInput): Long {
+        val app = _app ?: return 0L
         // The shell does not echo a UI write, so this model's own copy of the
         // field changes with it: a recreated composition (rotation, a theme
         // switch) then shows what the shell holds. Done under the same monitor
         // as pull(), before the call, so a later shell rewrite always wins.
         _views.value = _views.value?.withInput(input)
-        app.setInput(input)
+        return app.setInput(input).toLong()
     }
 
     /** Fixture mode only (test hooks): replace the state with a named fixture. */

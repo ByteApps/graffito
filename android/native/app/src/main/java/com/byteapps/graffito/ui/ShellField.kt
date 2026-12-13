@@ -1,6 +1,5 @@
 package com.byteapps.graffito.ui
 
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -16,66 +15,97 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
+import uniffi.graffito_ffi.ViewSection
 
 /**
- * The conflict rule of Contract 5 as a plain class (unit-tested on the JVM).
- * The UI writes a field; the shell does not echo that write, but the views the
- * UI re-reads on `changed` are snapshots that may predate the latest
- * keystrokes (type "a", "ab": a snapshot holding "a" can still arrive after
- * "ab" was sent). So the mirror keeps the ordered values the UI has sent,
- * starting with the last value the shell is known to hold:
- *  - a shell value that is one of them is an echo or a stale snapshot, never a
- *    rewrite: nothing changes on screen (the cursor never moves), and the
- *    values before it are forgotten;
- *  - any other value is a genuine shell write (a paste, a clear, a rejected
- *    input): it wins, [onShell] returns it, and the history restarts from it.
- * One ambiguity is accepted: a shell rewrite back to a value the user has just
- * typed past looks like a stale snapshot and is ignored.
+ * The input-sequence rule of Contract 5 ("Input sequence") as a plain class
+ * (unit-tested on the JVM). `set_input` returns the number of the input; every
+ * published snapshot carries the count of inputs the shell has processed when
+ * it was published ("applied"). With `sent` the number of the field's latest
+ * input:
+ *  - a snapshot with `applied < sent` predates the field's own latest input,
+ *    so its value for the field is ignored;
+ *  - a snapshot with `applied >= sent` is authoritative: the field adopts the
+ *    shell's value whenever it differs from what is shown. This is what makes
+ *    a rewrite to a value the user typed earlier visible (typed "appl",
+ *    cleared, typed "apple", Verify: the shell clears the answer to "").
+ * Values are never compared with a history of what was typed.
  */
-class InputMirror<T>(initial: T) {
-    private val seen = ArrayDeque<T>().apply { add(initial) }
+class InputSync {
+    /** The number `set_input` returned for the field's latest input (0: none yet). */
+    var sent: Long = 0L
+        private set
 
-    /** The value the UI last told the shell. */
-    val lastSent: T get() = seen.last()
+    /** The field sent an input; [number] is what `set_input` returned (0 means nothing was queued). */
+    fun onSent(number: Long) { if (number > sent) sent = number }
 
-    /** The value to show instead of the field's own, or null when the field keeps its text. */
-    fun onShell(shell: T): T? {
-        val i = seen.indexOf(shell)
-        if (i >= 0) {
-            repeat(i) { seen.removeFirst() }
-            return null
-        }
-        seen.clear()
-        seen.add(shell)
-        return shell
-    }
-
-    /** The user changed the field; true when it must be sent to the shell. */
-    fun onUser(value: T): Boolean {
-        if (value == seen.last()) return false
-        seen.add(value)
-        if (seen.size > MAX_PENDING) seen.removeFirst()
-        return true
-    }
-
-    private companion object { const val MAX_PENDING = 256 }
+    /** The value the field must show instead of [shown], or null when it keeps its text. */
+    fun <T> adopt(applied: Long, shell: T, shown: T): T? =
+        if (applied >= sent && shell != shown) shell else null
 }
 
 /**
- * A text field whose text mirrors a field the shell holds (Contract 5, "Inputs
- * vs shell writes"). The user's keystrokes are shown at once and sent through
- * [onInput]; when the shell's value is not what this field last sent (a paste,
- * a scan, a clear, or the shell rejecting an input), the shell's value wins and
- * replaces the text, even mid-typing. The caller passes the value it just
- * re-read from the section's getter on every `changed`.
+ * The input count ("applied") of the snapshot each section's view was read
+ * under, provided by the root. Contract 5, "Input sequence".
+ */
+val LocalInputApplied = androidx.compose.runtime.staticCompositionLocalOf<(ViewSection) -> Long> { { 0L } }
+
+/**
+ * The text of one field the shell holds. [text] is what the field shows right
+ * now (a button that sends the field's text, Verify or Import, reads it, so it
+ * never sends a stale view value). Create it with [rememberShellField].
  *
  * The text lives in `remember`, never `rememberSaveable`: a secret must not
  * reach saved instance state.
  */
+class ShellFieldState internal constructor(initial: String, private val send: (String) -> Long) {
+    internal var value by mutableStateOf(TextFieldValue(initial))
+    internal val sync = InputSync()
+    private var lastSentText = initial
+
+    val text: String get() = value.text
+
+    /** The user (or a clipboard action) changed the field. */
+    internal fun onUser(v: TextFieldValue) {
+        value = v
+        if (v.text != lastSentText) {
+            lastSentText = v.text
+            sync.onSent(send(v.text))
+        }
+    }
+
+    /** Replace the text as if the user typed it (a suggestion chip). */
+    fun set(text: String) = onUser(TextFieldValue(text, TextRange(text.length)))
+
+    internal fun onSnapshot(applied: Long, shell: String) {
+        sync.adopt(applied, shell, value.text)?.let {
+            value = TextFieldValue(it, TextRange(it.length))
+            lastSentText = it
+        }
+    }
+}
+
+/**
+ * A field that mirrors a text the shell holds (Contract 5, "Inputs vs shell
+ * writes" and "Input sequence"). [shellValue] is the view's field, [section]
+ * the section it came from (its snapshot's input count is read from
+ * [LocalInputApplied]); [send] writes the field to the shell and returns the
+ * input's number.
+ */
+@Composable
+fun rememberShellField(shellValue: String, section: ViewSection, send: (String) -> Long): ShellFieldState {
+    val applied = LocalInputApplied.current(section)
+    val state = remember { ShellFieldState(shellValue, send) }
+    // Keyed on the count as well as the string: a rewrite that leaves the string unchanged
+    // (the shell cleared "" to "" after the user typed) still has to be looked at.
+    LaunchedEffect(shellValue, applied) { state.onSnapshot(applied, shellValue) }
+    return state
+}
+
+/** A native Material text field over a [ShellFieldState]. */
 @Composable
 fun ShellTextField(
-    shellValue: String,
-    onInput: (String) -> Unit,
+    state: ShellFieldState,
     modifier: Modifier = Modifier,
     label: String? = null,
     placeholder: String? = null,
@@ -86,50 +116,50 @@ fun ShellTextField(
     visualTransformation: VisualTransformation = VisualTransformation.None,
     supportingText: (@Composable () -> Unit)? = null,
     isError: Boolean = false,
-    snapshot: Any? = null,
     sensitiveClipboard: Boolean = false,
 ) {
-    var value by remember { mutableStateOf(TextFieldValue(shellValue)) }
-    val mirror = remember { InputMirror(shellValue) }
-    // Keyed on the whole view snapshot as well as the string, so a shell rewrite that leaves
-    // the string unchanged is still looked at; an echo never touches the text or the cursor.
-    LaunchedEffect(shellValue, snapshot) {
-        mirror.onShell(shellValue)?.let { value = TextFieldValue(it, TextRange(it.length)) }
-    }
-    val change = { it: TextFieldValue ->
-        value = it
-        if (mirror.onUser(it.text)) onInput(it.text)
-    }
     val context = androidx.compose.ui.platform.LocalContext.current
     val baseToolbar = androidx.compose.ui.platform.LocalTextToolbar.current
     val toolbar = remember(baseToolbar, sensitiveClipboard) {
         if (!sensitiveClipboard) baseToolbar else SensitiveClipToolbar(
             baseToolbar,
-            selected = { value.text.substring(value.selection.min, value.selection.max) },
+            selected = { state.value.text.substring(state.value.selection.min, state.value.selection.max) },
             cut = {
-                val v = value
-                change(TextFieldValue(v.text.removeRange(v.selection.min, v.selection.max), TextRange(v.selection.min)))
+                val v = state.value
+                state.onUser(TextFieldValue(v.text.removeRange(v.selection.min, v.selection.max), TextRange(v.selection.min)))
             },
             write = { SensitiveClip.put(context, it) },
         )
     }
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalTextToolbar provides toolbar) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = change,
-        modifier = modifier.fillMaxWidth(),
-        label = label?.let { { Text(it) } },
-        placeholder = placeholder?.let { { Text(it) } },
-        singleLine = singleLine,
-        minLines = minLines,
-        keyboardOptions = keyboardOptions,
-        keyboardActions = keyboardActions,
-        visualTransformation = visualTransformation,
-        supportingText = supportingText,
-        isError = isError,
-    )
+        OutlinedTextField(
+            value = state.value,
+            onValueChange = state::onUser,
+            modifier = modifier.fillMaxWidth(),
+            label = label?.let { { Text(it) } },
+            placeholder = placeholder?.let { { Text(it) } },
+            singleLine = singleLine,
+            minLines = minLines,
+            keyboardOptions = keyboardOptions,
+            keyboardActions = keyboardActions,
+            visualTransformation = visualTransformation,
+            supportingText = supportingText,
+            isError = isError,
+        )
     }
 }
+
+/**
+ * Keyboard options for a field that holds key material or a recovery word:
+ * plain visible text (no password keyboard, no masking), no autocorrect, no
+ * suggestions, no capitals.
+ */
+fun secretKeyboard(ime: androidx.compose.ui.text.input.ImeAction = androidx.compose.ui.text.input.ImeAction.Default) = KeyboardOptions(
+    capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None,
+    autoCorrectEnabled = false,
+    keyboardType = androidx.compose.ui.text.input.KeyboardType.Ascii,
+    imeAction = ime,
+)
 
 /** Writes text to the system clipboard marked sensitive (`EXTRA_IS_SENSITIVE`, honoured from API 33). */
 object SensitiveClip {
@@ -187,24 +217,14 @@ private class SensitiveClipToolbar(
 
 /**
  * A boolean the shell holds and the UI writes (an expanded flag). Same rule as
- * [ShellTextField]: the shell's value wins when it is not what was last sent.
+ * [rememberShellField]: a snapshot older than the flag's own latest input is
+ * ignored, a newer one wins when it differs.
  */
 @Composable
-fun rememberShellFlag(shellValue: Boolean, onInput: (Boolean) -> Unit, snapshot: Any? = null): Pair<Boolean, (Boolean) -> Unit> {
+fun rememberShellFlag(shellValue: Boolean, section: ViewSection, onInput: (Boolean) -> Long): Pair<Boolean, (Boolean) -> Unit> {
+    val applied = LocalInputApplied.current(section)
     var value by remember { mutableStateOf(shellValue) }
-    val mirror = remember { InputMirror(shellValue) }
-    LaunchedEffect(shellValue, snapshot) { mirror.onShell(shellValue)?.let { value = it } }
-    return value to { v: Boolean -> value = v; if (mirror.onUser(v)) onInput(v) }
-}
-
-/**
- * The text a field shows right now: what the user last typed, until the shell
- * writes the field (then the shell's value). Used where a button sends the
- * field's text (Verify, Import) so it never sends a stale view value.
- */
-@Composable
-fun rememberLatestText(shellValue: String, snapshot: Any? = null): Pair<String, (String) -> Unit> {
-    var typed by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(shellValue, snapshot) { typed = null }
-    return (typed ?: shellValue) to { t: String -> typed = t }
+    val sync = remember { InputSync() }
+    LaunchedEffect(shellValue, applied) { sync.adopt(applied, shellValue, value)?.let { value = it } }
+    return value to { v: Boolean -> if (v != value) { value = v; sync.onSent(onInput(v)) } }
 }

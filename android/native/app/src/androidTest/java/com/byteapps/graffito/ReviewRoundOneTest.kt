@@ -67,10 +67,25 @@ class ReviewRoundOneTest {
         assertFalse("cleared once the secure content is gone", secure())
     }
 
+    @Test fun theRealActivityWindowIsSecureOnTheImportAndQuizScreensToo() {
+        launch("import-key")
+        rule.waitUntil(5_000) { secure() }
+        assertTrue("import-key sets FLAG_SECURE", secure())
+        model.loadFixture("quiz")
+        rule.waitForIdle()
+        assertTrue("quiz sets FLAG_SECURE", secure())
+        model.loadFixture("backup-words")
+        rule.waitForIdle()
+        assertTrue("backup-words sets FLAG_SECURE", secure())
+        model.loadFixture("onboarding")
+        rule.waitUntil(5_000) { !secure() }
+        assertFalse("welcome is not secure", secure())
+    }
+
     @Test fun aTypedNotebookNameSurvivesARecreatedActivity() {
         launch("account-picker")
         rule.onNodeWithTag(Ids.screen(Route.ACCOUNT_PICKER)).fetchSemanticsNode()
-        rule.onNodeWithText("Reading list").performTextInput("!")
+        rule.onNodeWithTag(Ids.ACCOUNT_NAME_FIELD).performTextInput("!")
         rule.waitUntil(5_000) { model.app.inputs().isNotEmpty() }
         assertEquals("!Reading list", model.views.value!!.accountPicker.nbCreateName)
         scenario!!.recreate()

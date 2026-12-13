@@ -67,6 +67,8 @@ import com.byteapps.graffito.ui.screens.OnboardingScreen
 import com.byteapps.graffito.ui.screens.PlaceholderScreen
 import com.byteapps.graffito.ui.screens.QuizScreen
 import com.byteapps.graffito.ui.screens.TermsScreen
+import com.byteapps.graffito.ui.screens.WelcomeCallbacks
+import uniffi.graffito_ffi.ViewSection
 import kotlinx.coroutines.delay
 import uniffi.graffito_ffi.GraffitoApp
 import uniffi.graffito_shell.AccountPickerAction
@@ -118,6 +120,8 @@ data class ScreenViews(
     val notebooks: NotebooksView,
     val publicKeys: PublicKeysView,
     val modalsView: ModalsView,
+    /** Per section: how many inputs the shell had processed when that section's view was read (Contract 5, "Input sequence"). */
+    val applied: Map<uniffi.graffito_ffi.ViewSection, Long> = emptyMap(),
 ) {
     /**
      * These views after the UI wrote [input] to the shell. The shell does not
@@ -139,12 +143,26 @@ data class ScreenViews(
 
     companion object {
         /** A snapshot of an app's current views (tests and previews). */
-        fun of(app: GraffitoApp) = ScreenViews(
-            app.ui(), app.openModals(), app.info(), app.terms(), app.onboarding(), app.entropySource(),
-            app.dice(), app.backupWords(), app.quiz(), app.importKey(), app.accountPicker(),
-            app.home(), app.note(), app.activity(), app.notebooks(), app.publicKeys(), app.modals(),
-        )
+        fun of(app: GraffitoApp): ScreenViews {
+            val applied = app.inputsApplied().toLong() // first, then the getters
+            return ScreenViews(
+                app.ui(), app.openModals(), app.info(), app.terms(), app.onboarding(), app.entropySource(),
+                app.dice(), app.backupWords(), app.quiz(), app.importKey(), app.accountPicker(),
+                app.home(), app.note(), app.activity(), app.notebooks(), app.publicKeys(), app.modals(),
+                applied = uniffi.graffito_ffi.ViewSection.values().associateWith { applied },
+            )
+        }
     }
+}
+
+/**
+ * The last rolls for the dice screen: the tail of the rolls tapped on this screen while the list
+ * still matches the shell's count, a dash per roll the screen did not see (a kept sequence).
+ */
+fun recentRolls(rolls: List<Int>, count: Int, shown: Int = 6): String = when {
+    count <= 0 -> ""
+    rolls.size == count -> rolls.takeLast(shown).joinToString(" ")
+    else -> "–"
 }
 
 /**
@@ -166,6 +184,7 @@ fun GraffitoRoot(model: AppViewModel) {
             secureWindow = model.host.secureWindow,
             dispatch = model::dispatch,
             input = model::input,
+            reread = model::reread,
             // A real app routes the flag through the shell (UiAction::SecureScreenChanged
             // reaches PlatformHost.set_secure_screen); a fixture app has no host call.
             onSecureScreen = { on ->
@@ -208,7 +227,9 @@ private fun FailedScreen(message: String, onRestart: () -> Unit) {
 fun GraffitoContent(
     views: ScreenViews,
     dispatch: (Action) -> Unit,
-    input: (ViewInput) -> Unit = {},
+    input: (ViewInput) -> Long = { 0L },
+    /** Re-read one section's view (acknowledges the shell's writes to it, Contract 5). */
+    reread: (ViewSection) -> Unit = {},
     onSecureScreen: (Boolean) -> Unit = {},
     secureWindow: SecureWindow? = null,
 ) {
@@ -226,7 +247,8 @@ fun GraffitoContent(
     BackHandler(enabled = shellHandlesBack) { dispatch(Action.Ui(UiAction.NavBack)) }
 
     // Screens that show key material are capture-proof (the Slint app's list).
-    val secure = route == Route.BACKUP_WORDS || route == Route.PRIVATE_KEYS || Modal.PQ_IMPORTED_PRIVATE in modals
+    val secure = route == Route.BACKUP_WORDS || route == Route.PRIVATE_KEYS || route == Route.IMPORT_KEY || route == Route.QUIZ ||
+        Modal.PQ_IMPORTED_PRIVATE in modals
     LaunchedEffect(secure) { onSecureScreen(secure) }
     // The window flag itself does not wait for the shell: the UI holds it while any secure
     // content is composed (see SecureWindow). Without a host-owned one (tests, previews) the
@@ -275,7 +297,13 @@ fun GraffitoContent(
     val refreshNotebooks = { dispatch(Action.Ui(if (ui.netBusy) UiAction.SyncBusyToast else UiAction.RefreshNotebooks)) }
 
     val tab = Tab.of(route)
-    androidx.compose.runtime.CompositionLocalProvider(LocalScreenSnackbars provides snackbars) {
+    // The shell exposes no list of rolls (contract request), so the screen keeps the ones tapped here.
+    val rolls = remember { androidx.compose.runtime.mutableStateListOf<Int>() }
+    LaunchedEffect(ui.diceCount) { if (ui.diceCount == 0) rolls.clear() }
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalScreenSnackbars provides snackbars,
+        LocalInputApplied provides { section -> views.applied[section] ?: 0L },
+    ) {
     Scaffold(
         modifier = Modifier.semantics { testTagsAsResourceId = true },
         contentWindowInsets = WindowInsets(0),
@@ -295,9 +323,8 @@ fun GraffitoContent(
             label = "route",
         ) { r ->
             val back = { dispatch(Action.Ui(UiAction.NavBack)) }
-            val columns = if (LocalConfiguration.current.screenWidthDp >= 600) 3 else 2
             // The outgoing screen stays composed through the exit transition, so it keeps the flag.
-            if (r == Route.BACKUP_WORDS || r == Route.PRIVATE_KEYS) HoldSecure(sw)
+            if (r == Route.BACKUP_WORDS || r == Route.PRIVATE_KEYS || r == Route.IMPORT_KEY || r == Route.QUIZ) HoldSecure(sw)
             when (r) {
                 Route.INFO -> InfoScreen(views.info, onBack = back)
                 Route.TERMS -> {
@@ -310,14 +337,16 @@ fun GraffitoContent(
                 }
                 Route.ONBOARDING -> OnboardingScreen(
                     views.onboarding, ui.status,
-                    onRestore = { dispatch(Action.Onboarding(OnboardingAction.RestoreSavedKey)) },
-                    onImport = { dispatch(Action.Onboarding(OnboardingAction.DoorImport)) },
-                    onCreate = { dispatch(Action.Onboarding(OnboardingAction.DoorCreate(it))) },
-                    // Dice: choose the 24-word seed, then the dice source, in order (no contract change).
-                    onDice = {
-                        dispatch(Action.Onboarding(OnboardingAction.DoorCreate(24)))
-                        dispatch(Action.EntropySource(EntropySourceAction.PickEntropySource("dice")))
-                    },
+                    WelcomeCallbacks(
+                        onContinueSaved = { dispatch(Action.Onboarding(OnboardingAction.RestoreSavedKey)) },
+                        onImport = { dispatch(Action.Onboarding(OnboardingAction.DoorImport)) },
+                        // Each create path is ONE action: the entropy-source screen is never visited.
+                        onCreateDevice = { dispatch(Action.Onboarding(OnboardingAction.DoorCreateDevice(it))) },
+                        onCreateDice = { dispatch(Action.Onboarding(OnboardingAction.DoorCreateDice(it))) },
+                        onCreateWithSalt = { dispatch(Action.Onboarding(OnboardingAction.DoorCreateWithSalt(it))) },
+                        onOpenRandomness = { reread(ViewSection.BACKUP_WORDS) },
+                    ),
+                    salt = rememberShellField(views.backupWords.entropySalt.reveal(), ViewSection.BACKUP_WORDS) { input(ViewInput.EntropySalt(RedactedSecret(it))) },
                 )
                 Route.ENTROPY_SOURCE -> EntropySourceScreen(
                     views.entropySource, ui.newWordCount,
@@ -326,19 +355,18 @@ fun GraffitoContent(
                 )
                 Route.DICE -> DiceScreen(
                     views.dice, ui.diceCount, ui.newWordCount, ui.diceHash,
-                    onRoll = { dispatch(Action.Ui(UiAction.DiceRoll(it))) },
-                    onUndo = { dispatch(Action.Dice(DiceAction.DICE_UNDO)) },
+                    recentRolls = recentRolls(rolls, ui.diceCount),
+                    onRoll = { rolls.add(it); dispatch(Action.Ui(UiAction.DiceRoll(it))) },
+                    onUndo = { rolls.removeLastOrNull(); dispatch(Action.Dice(DiceAction.DICE_UNDO)) },
                     onStartOver = {
+                        if (ui.diceCount <= 5) rolls.clear()
                         dispatch(Action.Ui(if (ui.diceCount > 5) UiAction.OpenDiceClearConfirm else UiAction.DiceClear))
                     },
                     onContinue = { dispatch(Action.Dice(DiceAction.DICE_CONTINUE)) },
                     onBack = back,
                 )
                 Route.BACKUP_WORDS -> BackupWordsScreen(
-                    views.backupWords, ui.backupWordList.reveal(), columns,
-                    onCopy = { dispatch(Action.Ui(UiAction.CopyText("backup-words", ui.backupWords))) },
-                    onAdvanced = { input(ViewInput.AdvancedExpanded(it)) },
-                    onSalt = { input(ViewInput.EntropySalt(RedactedSecret(it))) },
+                    views.backupWords, ui.backupWordList.reveal(),
                     onRegenerate = { dispatch(Action.BackupWords(BackupWordsAction.REGENERATE_WORDS)) },
                     onContinue = { dispatch(Action.BackupWords(BackupWordsAction.BACKUP_CONTINUE)) },
                     onBack = back,
@@ -353,8 +381,9 @@ fun GraffitoContent(
                     views.importKey,
                     onText = {
                         // The field's text, then the live-detection action, in order.
-                        input(ViewInput.ImportText(RedactedSecret(it)))
+                        val n = input(ViewInput.ImportText(RedactedSecret(it)))
                         dispatch(Action.ImportKey(ImportKeyAction.ImportChanged(RedactedSecret(it))))
+                        n
                     },
                     onPaste = { dispatch(Action.ImportKey(ImportKeyAction.PasteImport)) },
                     // TODO(contract): camera frames need a Rust QR decoder on the bridge (see the Wave 1 report).
@@ -370,7 +399,7 @@ fun GraffitoContent(
                     views.accountPicker,
                     onName = { input(ViewInput.NbCreateName(it)) },
                     onPick = { dispatch(Action.AccountPicker(AccountPickerAction.PickAccount(it))) },
-                    onPage = { dispatch(Action.AccountPicker(AccountPickerAction.AccountsPage(it))) },
+                    onShowMore = { dispatch(Action.AccountPicker(AccountPickerAction.ShowMoreAccounts)) },
                     onBack = back,
                 )
                 Route.NOTEBOOKS -> NotebooksScreen(
@@ -450,7 +479,7 @@ fun GraffitoContent(
     if (Modal.BUMP_DIALOG in modals) {
         BumpDialog(
             views.modalsView,
-            onRate = { input(ViewInput.BumpRate(it)); dispatch(Action.Modals(ModalsAction.ActBumpRateChanged(it))) },
+            onRate = { val n = input(ViewInput.BumpRate(it)); dispatch(Action.Modals(ModalsAction.ActBumpRateChanged(it))); n },
             onConfirm = { dispatch(Action.Modals(ModalsAction.ActBumpConfirm)) },
             onCancel = { dispatch(Action.Ui(UiAction.NavBack)) },
         )
@@ -473,7 +502,7 @@ fun GraffitoContent(
     if (Modal.DICE_CLEAR_CONFIRM in modals) {
         DiceClearConfirmDialog(
             rolls = ui.diceCount,
-            onConfirm = { dispatch(Action.Ui(UiAction.DiceClear)) },
+            onConfirm = { rolls.clear(); dispatch(Action.Ui(UiAction.DiceClear)) },
             onKeep = { dispatch(Action.Ui(UiAction.NavBack)) },
         )
     }
