@@ -48,7 +48,14 @@ targets:
         CURRENT_PROJECT_VERSION: "1"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_NSCameraUsageDescription: "Scan QR codes (keys, addresses, PSBTs, sync bundles)."
+        INFOPLIST_KEY_NSFaceIDUsageDescription: "Unlock your notes key to reveal your backup."
         ENABLE_APP_SANDBOX: YES
+        # Sandboxed Release (macOS): the shell talks to a node or explorer, the
+        # scanner uses the camera, file import and export use the system panels.
+        ENABLE_OUTGOING_NETWORK_CONNECTIONS: YES
+        ENABLE_RESOURCE_ACCESS_CAMERA: YES
+        ENABLE_USER_SELECTED_FILES: readwrite
         # Debug macOS builds host the test driver socket, which a sandboxed app
         # cannot create outside its container. Release stays sandboxed.
         "ENABLE_APP_SANDBOX[sdk=macosx*][config=Debug]": NO

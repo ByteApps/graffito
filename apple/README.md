@@ -85,6 +85,38 @@ the driver has `route`, `dispatched`, `load_fixture` (`name`), `appearance`
 also needs fixture mode). SwiftUI previews may call
 `GraffitoApp.newFixture(name:)` directly.
 
+## Wave 1: onboarding and real mode
+
+Real mode (`GraffitoApp.newReal`) is what a normal launch runs; fixture mode is
+unchanged and is chosen by `GRAFFITO_FIXTURE` on a test-hooks bridge.
+`LaunchConfig.mode` decides, and a test-hooks bridge runs the real app only in a
+hermetic environment (`GRAFFITO_KEYCHAIN_MEMORY=1` and an explicit
+`APP_DATA_DIR`, optionally `APP_NETWORK`), otherwise it shows a fixture, so a
+test build started by hand can never open the real store or keychain. The data
+directory is `$HOME/Library/Application Support/Graffito`, the folder the Slint
+app uses (graffito-shell `boot.rs`); `$HOME` is the app container on iOS and in
+the sandboxed Mac app.
+
+- `PlatformHost.swift`: `ApplePlatformHost` (clipboard, file pickers and savers
+  as content through `FileBroker` and the SwiftUI `fileImporter`/`fileExporter`,
+  open URL, version, word columns, `authenticate` through LocalAuthentication,
+  `setSecureScreen`). The pieces sit behind small protocols so unit tests fake them.
+- `AppModel`: subscribes, re-pulls the sections named in `changed`, shows an
+  error state on `ViewSection.failed` or a dead app, `shutdown()` on teardown
+  (only signals; never called from a host call). Text fields go through
+  `edit(_:_:)`, which sends the matching `ViewInput` and remembers it; on
+  `changed` for the field's section (and on every route change) the field takes
+  the shell's value unless it is exactly the value it last sent (Contract 5).
+- Screens (`Screens/`): onboarding, entropy source, dice, backup words, quiz,
+  import key, account picker, and the camera scan sheet (`QRScanner.swift`).
+  Native controls throughout (`Form`, `TextField`, `TextEditor`, `Menu`,
+  `Toggle`, `DisclosureGroup`, `confirmationDialog`, `fileImporter`); custom
+  views only for the recovery-word grid (`WordGrid`).
+- Secure screen: the backup-words screen (and private keys, later) is
+  secure. macOS sets `NSWindow.sharingType = .none` on every window; iOS has no
+  public API for capture blocking (the Slint app documents the same), so it only
+  covers the window while the app is inactive (app-switcher snapshot).
+
 ## What is placeholder
 
 Every route except `info` and `terms` renders `PlaceholderScreen`: the route

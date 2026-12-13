@@ -23,7 +23,7 @@ struct TermsScreen: View {
                 if acceptMode {
                     Image(systemName: "bitcoinsign.circle.fill")
                         .font(.system(size: 52))
-                        .foregroundStyle(Color.bitcoinOrange)
+                        .foregroundStyle(Color.accentColor)
                         .accessibilityHidden(true)
                     Text("Before you begin")
                         .font(.title.bold())
