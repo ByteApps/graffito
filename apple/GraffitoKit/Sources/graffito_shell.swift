@@ -8974,9 +8974,21 @@ public enum ImportFeedbackKind: Equatable, Hashable {
     case valid(String
     )
     /**
-     * Not importable. The payload is the message shown to the user.
+     * Not importable. The payload is the message shown to the user, in
+     * plain language: a phrase with an unknown word, a bad checksum at a
+     * complete count (or too many words), or an unrecognised key.
      */
     case invalid(String
+    )
+    /**
+     * Not wrong, just not finished: the text is made only of valid
+     * recovery-phrase words (the last may be a prefix of one) and the count
+     * is not yet 12, 18 or 24. The payload is "N of 12 words" (N < 12),
+     * "N of 18 words" (12 <= N < 18) or "N of 24 words" (18 <= N < 24),
+     * counting finished words only; it never contains a word. `import_ready`
+     * is false; show it in a neutral colour, not as an error.
+     */
+    case incomplete(String
     )
 
 
@@ -9007,6 +9019,9 @@ public struct FfiConverterTypeImportFeedbackKind: FfiConverterRustBuffer {
         case 3: return .invalid(try FfiConverterString.read(from: &buf)
         )
         
+        case 4: return .incomplete(try FfiConverterString.read(from: &buf)
+        )
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -9026,6 +9041,11 @@ public struct FfiConverterTypeImportFeedbackKind: FfiConverterRustBuffer {
         
         case let .invalid(v1):
             writeInt(&buf, Int32(3))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .incomplete(v1):
+            writeInt(&buf, Int32(4))
             FfiConverterString.write(v1, into: &buf)
             
         }

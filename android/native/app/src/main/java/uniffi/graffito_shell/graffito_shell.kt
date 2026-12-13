@@ -8580,9 +8580,28 @@ sealed class ImportFeedbackKind {
     }
     
     /**
-     * Not importable. The payload is the message shown to the user.
+     * Not importable. The payload is the message shown to the user, in
+     * plain language: a phrase with an unknown word, a bad checksum at a
+     * complete count (or too many words), or an unrecognised key.
      */
     data class Invalid(
+        val v1: kotlin.String) : ImportFeedbackKind()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * Not wrong, just not finished: the text is made only of valid
+     * recovery-phrase words (the last may be a prefix of one) and the count
+     * is not yet 12, 18 or 24. The payload is "N of 12 words" (N < 12),
+     * "N of 18 words" (12 <= N < 18) or "N of 24 words" (18 <= N < 24),
+     * counting finished words only; it never contains a word. `import_ready`
+     * is false; show it in a neutral colour, not as an error.
+     */
+    data class Incomplete(
         val v1: kotlin.String) : ImportFeedbackKind()
         
     {
@@ -8614,6 +8633,9 @@ public object FfiConverterTypeImportFeedbackKind : FfiConverterRustBuffer<Import
             3 -> ImportFeedbackKind.Invalid(
                 FfiConverterString.read(buf),
                 )
+            4 -> ImportFeedbackKind.Incomplete(
+                FfiConverterString.read(buf),
+                )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -8639,6 +8661,13 @@ public object FfiConverterTypeImportFeedbackKind : FfiConverterRustBuffer<Import
                 + FfiConverterString.allocationSize(value.v1)
             )
         }
+        is ImportFeedbackKind.Incomplete -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
     }
 
     override fun write(value: ImportFeedbackKind, buf: ByteBuffer) {
@@ -8654,6 +8683,11 @@ public object FfiConverterTypeImportFeedbackKind : FfiConverterRustBuffer<Import
             }
             is ImportFeedbackKind.Invalid -> {
                 buf.putInt(3)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ImportFeedbackKind.Incomplete -> {
+                buf.putInt(4)
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }

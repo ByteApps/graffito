@@ -644,6 +644,7 @@ enum ImportFeedbackKind
   Empty
   Valid(String)
   Invalid(String)
+  Incomplete(String)
 enum ImportKeyAction
   ImportChanged(Secret)
   ImportConfirm(Secret)
