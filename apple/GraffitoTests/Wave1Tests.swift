@@ -49,41 +49,78 @@ final class Wave1Tests: XCTestCase {
 
     // MARK: launch rules
 
-    /// The exporter's `tmp/<UUID>/<name>` copy is removed; entries that were
-    /// there before, and other files, are left alone.
-    func testExportCopyCleanupRemovesOnlyTheExportersCopy() throws {
+    /// The export spool is the app's own folder: staging puts the file there,
+    /// a sweep empties only it, and the system's copies in a private tmp are
+    /// found by their shape (a UUID folder with one file of the exported size),
+    /// whatever the file is called.
+    func testExportSpoolStagesSweepsAndNeverTouchesTheRestOfTmp() throws {
         let fm = FileManager.default
-        let tmp = fm.temporaryDirectory
-        func make(_ dir: String, _ files: [String]) throws -> URL {
-            let d = tmp.appendingPathComponent(dir, isDirectory: true)
-            try fm.createDirectory(at: d, withIntermediateDirectories: true)
-            for f in files { try Data("x".utf8).write(to: d.appendingPathComponent(f)) }
-            return d
-        }
-        let tag = UUID().uuidString
-        let old = try make("old-\(tag)", ["export-\(tag).txt"])
-        let before = FileBroker.tmpEntries()
-        let copy = try make("copy-\(tag)", ["export-\(tag).txt"])
-        let other = try make("other-\(tag)", ["different.txt"])
-        defer { for u in [old, copy, other] { try? fm.removeItem(at: u) } }
-        XCTAssertEqual(FileBroker.removeExportCopies(named: "export-\(tag).txt", before: before), 1)
+        let tmp = fm.temporaryDirectory.appendingPathComponent("w1-tmp-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+        let root = tmp.appendingPathComponent(ExportSpool.folderName, isDirectory: true)
+        let bystander = tmp.appendingPathComponent("someone-elses-file.txt")
+        try Data("not ours".utf8).write(to: bystander)
+
+        let a = try ExportSpool.stage(Data("secret-a".utf8), name: "../../evil/name.txt", in: root)
+        XCTAssertEqual(a.lastPathComponent, "name.txt", "only the leaf is used")
+        XCTAssertTrue(a.path.hasPrefix(root.path + "/"), "staged inside the spool")
+        _ = try ExportSpool.stage(Data("secret-b".utf8), name: "other.psbt", in: root)
+        XCTAssertEqual(ExportSpool.count(root: root), 2)
+        XCTAssertEqual(ExportSpool.sweep(root: root), 2, "the launch sweep removes what a killed run left")
+        XCTAssertEqual(ExportSpool.count(root: root), 0)
+        XCTAssertTrue(fm.fileExists(atPath: bystander.path), "nothing outside the spool is touched")
+
+        // The ExportStaging of one request removes exactly its own files.
+        let staging = ExportStaging(root: root)
+        let kept = try ExportSpool.stage(Data("x".utf8), name: "k.txt", in: root)
+        _ = try staging.stage(Data("secret".utf8), name: "anything-at-all.json")
+        XCTAssertEqual(staging.removeAll(), 1)
+        XCTAssertTrue(fm.fileExists(atPath: kept.path))
+
+        // The system's own copy, in a private tmp: found by shape, not by name.
+        let before = Set((try? fm.contentsOfDirectory(atPath: tmp.path)) ?? [])
+        let copy = tmp.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: copy, withIntermediateDirectories: true)
+        try Data("0123456789".utf8).write(to: copy.appendingPathComponent("a-name-nobody-chose.dat"))
+        let otherSize = tmp.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: otherSize, withIntermediateDirectories: true)
+        try Data("different length".utf8).write(to: otherSize.appendingPathComponent("x.dat"))
+        XCTAssertEqual(ExportSpool.removeSystemCopies(size: 10, before: before, tmp: tmp, private: false), 0, "never in a shared tmp")
+        XCTAssertEqual(ExportSpool.removeSystemCopies(size: 10, before: before, tmp: tmp, private: true), 1)
         XCTAssertFalse(fm.fileExists(atPath: copy.path))
-        XCTAssertTrue(fm.fileExists(atPath: old.path), "an entry from before the request stays")
-        XCTAssertTrue(fm.fileExists(atPath: other.path), "a directory with other contents stays")
+        XCTAssertTrue(fm.fileExists(atPath: otherSize.path), "another size is not the export")
+        XCTAssertTrue(fm.fileExists(atPath: bystander.path))
+        XCTAssertTrue(fm.fileExists(atPath: kept.path), "the spool folder itself is skipped")
     }
 
     func testLaunchModeMatrix() {
         let home = "/home-x"
         let std = DataDirectory.standard(home: home)
-        // Store build: real, standard directory, no overrides.
-        XCTAssertEqual(LaunchConfig.mode(environment: [:], arguments: [], hooksEnabled: false, home: home), .real(dataDir: std, network: nil))
-        // Test switches against a bridge WITHOUT hooks are refused, never run for real.
-        for env in [["APP_DATA_DIR": "/x"], ["GRAFFITO_KEYCHAIN_MEMORY": "1"], ["APP_NETWORK": "regtest"], ["GRAFFITO_FIXTURE": "info"]] {
-            XCTAssertEqual(LaunchConfig.mode(environment: env, arguments: [], hooksEnabled: false, home: home), .refused, "\(env)")
+        // Release, store build: real, standard directory, no overrides.
+        XCTAssertEqual(LaunchConfig.mode(environment: [:], arguments: [], hooksEnabled: false, home: home, debugBuild: false), .real(dataDir: std, network: nil))
+        // Test switches against a bridge WITHOUT hooks are refused, never run for real:
+        // the original four and the driver, preview, APP_KEY and show-words switches.
+        for key in LaunchConfig.testSwitches {
+            for debug in [false, true] {
+                XCTAssertEqual(LaunchConfig.mode(environment: [key: "1"], arguments: [], hooksEnabled: false, home: home, debugBuild: debug), .refused, key)
+            }
         }
+        XCTAssertTrue(["GRAFFITO_DRIVER_SOCKET", "GRAFFITO_PREVIEW_EXPORT", "GRAFFITO_PREVIEW_SAVED_KEY", "APP_KEY", "APP_TEST_SHOW_WORDS"]
+            .allSatisfy(LaunchConfig.testSwitches.contains))
         XCTAssertEqual(LaunchConfig.mode(environment: [:], arguments: ["-GRAFFITO_FIXTURE", "info"], hooksEnabled: false, home: home), .refused)
-        // Test host without hooks: nothing real.
-        XCTAssertEqual(LaunchConfig.mode(environment: ["XCTestConfigurationFilePath": "/t"], arguments: [], hooksEnabled: false, home: home), .inert)
+        // A DEBUG build with no switch never opens the real folder: it stops, unless
+        // opted in, and then it uses the separate Graffito-Debug folder.
+        XCTAssertEqual(LaunchConfig.mode(environment: [:], arguments: [], hooksEnabled: false, home: home, debugBuild: true), .debugGuarded)
+        XCTAssertEqual(LaunchConfig.mode(environment: ["GRAFFITO_DEBUG_REAL": "0"], arguments: [], hooksEnabled: false, home: home, debugBuild: true), .debugGuarded)
+        let dbg = LaunchConfig.mode(environment: ["GRAFFITO_DEBUG_REAL": "1"], arguments: [], hooksEnabled: false, home: home, debugBuild: true)
+        XCTAssertEqual(dbg, .real(dataDir: DataDirectory.debug(home: home), network: nil))
+        XCTAssertNotEqual(DataDirectory.debug(home: home), std)
+        XCTAssertEqual(DataDirectory.debug(home: "/H"), "/H/Library/Application Support/Graffito-Debug")
+        // Test host without hooks: nothing real, in either build.
+        for debug in [false, true] {
+            XCTAssertEqual(LaunchConfig.mode(environment: ["XCTestConfigurationFilePath": "/t"], arguments: [], hooksEnabled: false, home: home, debugBuild: debug), .inert)
+        }
         // Hooks: a fixture wins.
         XCTAssertEqual(LaunchConfig.mode(environment: ["GRAFFITO_FIXTURE": "dice", "APP_DATA_DIR": "/x", "GRAFFITO_KEYCHAIN_MEMORY": "1"],
                                          arguments: [], hooksEnabled: true, home: home), .fixture("dice"))
@@ -91,9 +128,11 @@ final class Wave1Tests: XCTestCase {
         XCTAssertEqual(LaunchConfig.mode(environment: ["APP_DATA_DIR": "/x", "GRAFFITO_KEYCHAIN_MEMORY": "1", "APP_NETWORK": "regtest"],
                                          arguments: [], hooksEnabled: true, home: home),
                        .real(dataDir: "/x", network: "regtest"))
-        XCTAssertEqual(LaunchConfig.mode(environment: ["APP_DATA_DIR": "/x"], arguments: [], hooksEnabled: true, home: home), .fixture("onboarding"))
-        XCTAssertEqual(LaunchConfig.mode(environment: ["GRAFFITO_KEYCHAIN_MEMORY": "1"], arguments: [], hooksEnabled: true, home: home), .fixture("onboarding"))
-        XCTAssertEqual(LaunchConfig.mode(environment: [:], arguments: [], hooksEnabled: true, home: home), .fixture("onboarding"))
+        // Every other combination with hooks, whatever else is set, stays a fixture.
+        for env in [["APP_DATA_DIR": "/x"], ["GRAFFITO_KEYCHAIN_MEMORY": "1"], [:], ["APP_KEY": "k"], ["APP_TEST_SHOW_WORDS": "1"],
+                    ["GRAFFITO_DRIVER_SOCKET": "/s"], ["GRAFFITO_PREVIEW_EXPORT": "1", "APP_DATA_DIR": "/x"]] as [[String: String]] {
+            XCTAssertEqual(LaunchConfig.mode(environment: env, arguments: [], hooksEnabled: true, home: home, debugBuild: true), .fixture("onboarding"), "\(env)")
+        }
     }
 
     /// The upgrade path: the native app must open the folder the Slint app uses.
@@ -130,38 +169,70 @@ final class Wave1Tests: XCTestCase {
         XCTAssertNotEqual(shellText, "abcx")
     }
 
-    func testFieldSyncStaleEchoIsIgnoredAndRewriteIsApplied() {
+    /// Contract 5's input sequence: numbers, not values.
+    func testFieldSyncUsesTheInputSequence() {
         var f = FieldSync()
-        f.sent("a"); f.sent("ab")
-        // a stale snapshot ("a") after typing "ab" is an echo: nothing changes
-        XCTAssertEqual(f.shell("a"), .echo)
-        XCTAssertEqual(f.pending, ["ab"])
-        // the third keystroke is not lost
-        f.sent("abc")
-        XCTAssertEqual(f.shell("ab"), .echo)
-        XCTAssertEqual(f.shell("abc"), .echo)
-        XCTAssertEqual(f.pending, [])
-        // anything the UI did not send is the shell rewriting the field
-        XCTAssertEqual(f.shell("pasted"), .rewrite)
-        f.sent("x")
-        XCTAssertEqual(f.shell("y"), .rewrite)
-        XCTAssertEqual(f.pending, [], "a rewrite supersedes what was in flight")
-        // a late echo after a rewrite is itself a rewrite (the shell holds it now)
-        XCTAssertEqual(f.shell("x"), .rewrite)
+        XCTAssertEqual(f.lastSent, 0)
+        // typed "appl", cleared, typed "apple" (numbers 1, 2, 3), then Verify
+        f.sent(1); f.sent(2); f.sent(3)
+        XCTAssertEqual(f.lastSent, 3)
+        // a snapshot taken after only two inputs was processed predates "apple": ignored,
+        // even though its value ("") is among the recent ones
+        XCTAssertEqual(f.decide(applied: 2, shell: "", shown: "apple"), .stale)
+        XCTAssertEqual(f.decide(applied: 0, shell: "appl", shown: "apple"), .stale)
+        // the shell's clear arrives with a count that covers the input: it wins
+        XCTAssertEqual(f.decide(applied: 3, shell: "", shown: "apple"), .adopt)
+        XCTAssertEqual(f.decide(applied: 9, shell: "", shown: "apple"), .adopt)
+        // an authoritative snapshot equal to what is shown changes nothing
+        XCTAssertEqual(f.decide(applied: 3, shell: "apple", shown: "apple"), .keep)
+        // 0 (a dead app) is no number to wait for; a smaller number never lowers the mark
+        f.sent(0); f.sent(1)
+        XCTAssertEqual(f.lastSent, 3)
+    }
+
+    /// The same story through the model: type "appl", clear, type "apple",
+    /// submit, and the shell empties the field for the next question.
+    func testModelEmptiesTheFieldWhenTheShellRewritesItAfterOurLastInput() throws {
+        let model = AppModel(app: try GraffitoApp.newFixture(name: "quiz"), fixtureName: "quiz")
+        let positions = model.quiz.quizPositions
+        model.edit(.quizAnswer, "appl")
+        model.edit(.quizAnswer, "")
+        model.edit(.quizAnswer, "apple")
+        XCTAssertEqual(model.text(.quizAnswer), "apple")
+        var snap = model.quiz
+        snap.quizAnswer = Secret(revealing: "")
+        // a snapshot published before our third input (count 2 of 3): stale, nothing changes
+        model.receive(quiz: snap, applied: 2)
+        XCTAssertEqual(model.text(.quizAnswer), "apple")
+        XCTAssertEqual(model.quiz.quizAnswer.reveal(), "apple", "the cache follows what is on screen")
+        // the shell's rewrite, published after it processed all three: the field empties
+        model.receive(quiz: snap, applied: 3)
+        XCTAssertEqual(model.text(.quizAnswer), "")
+        XCTAssertEqual(model.quiz.quizPositions, positions)
     }
 
     /// A route change re-reads every field from the model's cached section
-    /// views; those follow what the model sent, so the typed text survives.
+    /// views; those follow what the model sent, so the typed text survives. A
+    /// REAL stale snapshot (an earlier keystroke, under a lower count) is
+    /// injected and changes nothing on screen.
     func testRouteChangeKeepsTypedText() throws {
         let model = AppModel(app: try GraffitoApp.newFixture(name: "quiz"), fixtureName: "quiz")
         model.edit(.quizAnswer, "one")
         model.edit(.quizAnswer, "one two")
         model.edit(.quizAnswer, "one two three")
-        model.adoptAllTexts()   // what pullUi does when the route changes
+        var stale = model.quiz
+        stale.quizAnswer = Secret(revealing: "one")
+        model.receive(quiz: stale, applied: 1)           // published after input 1 of 3
+        XCTAssertEqual(model.text(.quizAnswer), "one two three")
+        model.adoptAllTexts()                            // what pullUi does when the route changes
         XCTAssertEqual(model.text(.quizAnswer), "one two three")
         XCTAssertEqual(model.quiz.quizAnswer.reveal(), "one two three", "the cached copy follows what was sent")
-        // a stale snapshot from the shell (an earlier keystroke) changes nothing on screen
+        // the same for the import field
         model.edit(.importText, "a"); model.edit(.importText, "ab")
+        var staleImport = model.importKey
+        staleImport.importText = Secret(revealing: "a")
+        model.receive(importKey: staleImport, applied: 4)   // inputs 1-3 were the quiz ones; this predates "ab" (5)
+        XCTAssertEqual(model.text(.importText), "ab")
         model.adoptAllTexts()
         XCTAssertEqual(model.text(.importText), "ab")
     }
@@ -214,9 +285,25 @@ final class Wave1Tests: XCTestCase {
     }
 
     func testSecretScreens() {
-        XCTAssertTrue(AppModel.isSecure(.backupWords))
-        XCTAssertTrue(AppModel.isSecure(.privateKeys))
-        for r in [Route.onboarding, .quiz, .dice, .importKey, .home, .settings] { XCTAssertFalse(AppModel.isSecure(r), "\(r)") }
+        // The recovery phrase and private keys, and (capture protection extends to)
+        // the import field and the backup check, which hold the phrase as it is typed.
+        for r in [Route.backupWords, .privateKeys, .importKey, .quiz] { XCTAssertTrue(AppModel.isSecure(r), "\(r)") }
+        for r in [Route.onboarding, .dice, .home, .settings, .accountPicker, .notebooks] { XCTAssertFalse(AppModel.isSecure(r), "\(r)") }
+    }
+
+    /// Both secret-field screens turn the secure treatment on (and it goes off
+    /// again when they are left), through the same route-driven sync the
+    /// recovery phrase uses.
+    func testImportAndQuizScreensTurnTheSecureTreatmentOn() throws {
+        for fixture in ["import-key", "quiz", "backup-words"] {
+            let model = AppModel(app: try GraffitoApp.newFixture(name: fixture), fixtureName: fixture)
+            XCTAssertTrue(model.secureScreen, fixture)
+            try model.loadFixture("onboarding")
+            XCTAssertFalse(model.secureScreen, fixture)
+        }
+        #if os(macOS)
+        WindowSecureScreen.releaseNow()
+        #endif
     }
 
     // MARK: PlatformHost pieces
@@ -298,16 +385,28 @@ final class Wave1Tests: XCTestCase {
         XCTAssertEqual(FileTypes.saveType(for: "noext"), .data)
     }
 
+    /// A broker with one registered, active scene (the presenter a window gives it).
+    private func broker(scenes: Int = 1) -> (FileBroker, [UUID]) {
+        let b = FileBroker()
+        let ids = (0..<scenes).map { _ in UUID() }
+        for id in ids { b.register(id, active: true) }
+        return (b, ids)
+    }
+
+    private func spin(_ what: String, _ cond: @MainActor () -> Bool) async throws {
+        for _ in 0..<300 where !cond() { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertTrue(cond(), what)
+    }
+
     /// SwiftUI sets `isPresented` false BEFORE it calls the completion; a
     /// successful pick or save must still be reported as such.
     func testFileBrokerAnswersFromTheCompletionNotTheBindingSetter() async throws {
-        let broker = FileBroker()
+        let (broker, _) = broker()
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("w1-\(UUID().uuidString).txt")
         try Data("hello".utf8).write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
         let picked = Task.detached { broker.pick(filters: [FileFilter(label: "t", extensions: ["txt"])]) }
-        for _ in 0..<200 where !broker.isOpening { try await Task.sleep(nanoseconds: 10_000_000) }
-        XCTAssertTrue(broker.isOpening)
+        try await spin("opening") { broker.isOpening }
         broker.isOpening = false                // 1. the binding goes false
         broker.importerCompleted(.success(url)) // 2. then the completion
         let r = await picked.value
@@ -316,8 +415,7 @@ final class Wave1Tests: XCTestCase {
         XCTAssertFalse(broker.isOpening)
         // save, same order
         let saved = Task.detached { broker.save(suggestedName: "x.psbt", data: Data([9])) }
-        for _ in 0..<200 where !broker.isSaving { try await Task.sleep(nanoseconds: 10_000_000) }
-        XCTAssertTrue(broker.isSaving)
+        try await spin("saving") { broker.isSaving }
         broker.isSaving = false
         broker.exporterCompleted(.success(url))
         let ok = await saved.value
@@ -325,37 +423,143 @@ final class Wave1Tests: XCTestCase {
     }
 
     func testFileBrokerCancelPaths() async throws {
-        let broker = FileBroker()
+        let (broker, _) = broker()
         broker.fallbackDelay = .milliseconds(100)
         // 1. an explicit cancellation
         let a = Task.detached { broker.pick(filters: []) }
-        for _ in 0..<200 where !broker.isOpening { try await Task.sleep(nanoseconds: 10_000_000) }
+        try await spin("opening") { broker.isOpening }
         broker.dialogCancelled()
         let none = await a.value
         XCTAssertNil(none)
-        // 2. a dismissal that reports no callback is answered after the fallback delay
-        let b = Task.detached { broker.save(suggestedName: "x.txt", data: Data()) }
-        for _ in 0..<200 where !broker.isSaving { try await Task.sleep(nanoseconds: 10_000_000) }
-        broker.isSaving = false
-        let notSaved = await b.value
-        XCTAssertFalse(notSaved)
+        // 2. an importer dismissal that reports no callback is answered after the fallback delay
+        let b = Task.detached { broker.pick(filters: []) }
+        try await spin("opening") { broker.isOpening }
+        broker.isOpening = false
+        let notPicked = await b.value
+        XCTAssertNil(notPicked)
         // 3. a vanished presenter: cancelPending answers at once
         let c = Task.detached { broker.pick(filters: []) }
-        for _ in 0..<200 where !broker.isOpening { try await Task.sleep(nanoseconds: 10_000_000) }
+        try await spin("opening") { broker.isOpening }
         broker.cancelPending()
         let gone = await c.value
         XCTAssertNil(gone)
         XCTAssertFalse(broker.isOpening)
-        // 4. a completion that is still reading is NOT cancelled by the fallback
+    }
+
+    /// A completion that is still reading is NOT cancelled by the fallback: the
+    /// read takes four times longer than the fallback delay.
+    func testStillReadingIsNotCancelled() async throws {
+        let (broker, _) = broker()
+        broker.fallbackDelay = .milliseconds(100)
+        broker.readDelay = .milliseconds(400)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("w1-\(UUID().uuidString).bin")
         try Data([1, 2, 3]).write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
         let d = Task.detached { broker.pick(filters: []) }
-        for _ in 0..<200 where !broker.isOpening { try await Task.sleep(nanoseconds: 10_000_000) }
+        try await spin("opening") { broker.isOpening }
         broker.isOpening = false
         broker.importerCompleted(.success(url))
+        try await Task.sleep(nanoseconds: 250_000_000)   // the fallback (100 ms) has fired by now
         let got = await d.value
-        XCTAssertEqual(got?.data, Data([1, 2, 3]))
+        XCTAssertEqual(got?.data, Data([1, 2, 3]), "the slow read was not answered 'cancelled'")
+    }
+
+    /// The exporter has no timer: a dismissal with no callback yet is a save
+    /// that may be writing, so it waits for the completion (a Save reports it
+    /// only after the file was written) or the cancellation.
+    func testExporterIsNeverCancelledByATimerWhileASaveMayBeInFlight() async throws {
+        let (broker, _) = broker()
+        broker.fallbackDelay = .milliseconds(50)
+        let s = Task.detached { broker.save(suggestedName: "k.txt", data: Data("secret".utf8)) }
+        try await spin("saving") { broker.isSaving }
+        broker.isSaving = false                      // dismissed, no callback yet
+        try await Task.sleep(nanoseconds: 400_000_000)   // 8 x the importer's fallback
+        XCTAssertNotNil(broker.request, "still waiting for the save's answer")
+        broker.exporterCompleted(.success(URL(fileURLWithPath: "/dev/null")))
+        let ok = await s.value
+        XCTAssertTrue(ok, "the late completion is the answer")
+        // and a Cancel (the cancellation callback) answers false
+        let t = Task.detached { broker.save(suggestedName: "k.txt", data: Data("secret".utf8)) }
+        try await spin("saving again") { broker.isSaving }
+        broker.isSaving = false
+        broker.dialogCancelled()
+        let cancelled = await t.value
+        XCTAssertFalse(cancelled)
+    }
+
+    /// Exactly one scene presents a request, and the dialog stays up when that
+    /// scene goes inactive (the system picker takes the app inactive).
+    func testOnlyOneSceneRequestsAndAnInactiveSceneKeepsTheDialog() async throws {
+        let (broker, ids) = broker(scenes: 2)
+        let t = Task.detached { broker.pick(filters: []) }
+        try await spin("presenting") { broker.isOpening }
+        let presenter = try XCTUnwrap(broker.presenter)
+        XCTAssertEqual(presenter, ids[0], "the first active scene")
+        XCTAssertEqual(ids.filter { broker.presenter == $0 }.count, 1, "never two presenters")
+        broker.register(ids[0], active: false)       // the picker took the app inactive
+        broker.register(ids[1], active: false)
+        XCTAssertTrue(broker.isOpening, "not torn down by the scene going inactive")
+        XCTAssertEqual(broker.presenter, presenter)
+        broker.dialogCancelled()
+        let none = await t.value
+        XCTAssertNil(none)
+        // the presenter's window closes mid-dialog: the other scene takes the next request
+        broker.unregister(ids[0])
+        let u = Task.detached { broker.pick(filters: []) }
+        try await spin("second scene presents") { broker.isOpening && broker.presenter == ids[1] }
+        broker.unregister(ids[1])                    // the last scene goes: answered, never pending
+        let gone = await u.value
+        XCTAssertNil(gone)
+    }
+
+    /// A request that arrives while a sheet of the app is up waits and is shown
+    /// when the sheet closes; one that waits too long is answered.
+    func testARequestWhileASheetIsUpIsQueuedThenShownOrAnswered() async throws {
+        let (broker, _) = broker()
+        let sheet = UUID()
+        broker.setBlocked(sheet, true)
+        let t = Task.detached { broker.pick(filters: []) }
+        try await spin("request recorded") { broker.request != nil }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertFalse(broker.isOpening, "not shown behind a sheet")
+        broker.setBlocked(sheet, false)
+        try await spin("shown after the sheet closed") { broker.isOpening }
+        broker.dialogCancelled()
+        let none = await t.value
+        XCTAssertNil(none)
+        // never left pending forever
+        broker.waitLimit = .milliseconds(150)
+        broker.setBlocked(sheet, true)
+        let u = Task.detached { broker.pick(filters: []) }
+        let answered = await u.value
+        XCTAssertNil(answered, "answered 'cancelled' after the wait limit")
+        XCTAssertNil(broker.request)
+        broker.setBlocked(sheet, false)
+    }
+
+    /// With no scene at all a request is answered, not left pending.
+    func testNoSceneAnswersCancelled() async throws {
+        let broker = FileBroker()
+        broker.waitLimit = .milliseconds(150)
+        let t = Task.detached { broker.pick(filters: []) }
+        let r = await t.value
+        XCTAssertNil(r)
+    }
+
+    /// A save leaves no copy: its staged file is removed after the answer,
+    /// whatever the file is called.
+    func testASaveRemovesItsStagedCopyAfterTheAnswer() async throws {
+        let (broker, _) = broker()
+        let before = ExportSpool.count()
+        let t = Task.detached { broker.save(suggestedName: "weird-name.\(UUID().uuidString)", data: Data("secret".utf8)) }
+        try await spin("saving") { broker.isSaving }
+        guard case .save(_, _, let doc)? = broker.request else { return XCTFail("no save request") }
+        let staged = try doc.staging.stage(doc.data, name: doc.name)   // what the transfer closure does
+        XCTAssertTrue(FileManager.default.fileExists(atPath: staged.path))
+        broker.dialogCancelled()
+        _ = await t.value
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staged.path), "the staged copy is gone after the answer")
+        XCTAssertEqual(ExportSpool.count(), before)
     }
 
     func testPickedFilesAreCapped() throws {
@@ -400,6 +604,50 @@ final class Wave1Tests: XCTestCase {
         try await Task.sleep(nanoseconds: 600_000_000)
         XCTAssertEqual(pb.string(), "something the person copied since", "not ours any more: left alone")
     }
+
+    /// The secret is also cleared when the app terminates, if the pasteboard
+    /// still holds our copy; a later copy by the person is left alone.
+    func testMacSecretClipboardIsClearedOnTermination() {
+        let board = NSPasteboard(name: NSPasteboard.Name("graffito.w1.term"))
+        let center = NotificationCenter()
+        let name = Notification.Name("test-will-terminate")
+        var pb = SystemPasteboard(board: board)
+        pb.guardian = SecretClipboardGuard(center: center, name: name)
+        pb.ttl = 3600
+        XCTAssertTrue(pb.setSecret("secret words"))
+        center.post(name: name, object: nil)
+        XCTAssertNil(pb.string(), "cleared at termination")
+        XCTAssertTrue(pb.setSecret("second secret"))
+        XCTAssertTrue(pb.setString("copied by the person since"))
+        center.post(name: name, object: nil)
+        XCTAssertEqual(pb.string(), "copied by the person since", "no longer ours: left alone")
+    }
+
+    /// The capture block comes off only after the secret view has left and a
+    /// frame was committed, and the observers are gone when nothing is wanted.
+    func testSecureScreenIsReleasedLateAndObserversGoWithIt() async throws {
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+        defer { w.close() }
+        WindowSecureScreen.apply(on: true)
+        XCTAssertEqual(w.sharingType, .none)
+        XCTAssertGreaterThan(WindowSecureScreen.observerCount, 0)
+        WindowSecureScreen.apply(on: false)
+        XCTAssertTrue(WindowSecureScreen.releasing)
+        XCTAssertEqual(w.sharingType, .none, "still blocked the moment the screen is left: the frame has not been committed")
+        for _ in 0..<200 where WindowSecureScreen.releasing { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertFalse(WindowSecureScreen.releasing)
+        XCTAssertEqual(w.sharingType, .readOnly)
+        XCTAssertEqual(WindowSecureScreen.observerCount, 0, "no observers when nothing is wanted")
+        // a screen that comes back during a release keeps the block
+        WindowSecureScreen.apply(on: true)
+        WindowSecureScreen.apply(on: false)
+        WindowSecureScreen.apply(on: true)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(w.sharingType, .none)
+        WindowSecureScreen.releaseNow()
+        XCTAssertEqual(w.sharingType, .readOnly)
+        XCTAssertEqual(WindowSecureScreen.observerCount, 0)
+    }
     #endif
 
     // MARK: the real shell through the model
@@ -437,6 +685,8 @@ final class Wave1Tests: XCTestCase {
 
     private func acceptTermsIfShown(_ m: AppModel) async throws {
         try await wait("first screen") { m.route == .terms || m.route == .onboarding }
+        // the terms gate can arrive just after the first Welcome snapshot
+        try await Task.sleep(nanoseconds: 400_000_000)
         if m.route == .terms { m.dispatch(.terms(.acceptTerms)); try await wait("onboarding") { m.route == .onboarding } }
     }
 
@@ -457,8 +707,27 @@ final class Wave1Tests: XCTestCase {
         second.shutdown()
     }
 
+    /// shutdown() ends the start retries: a start waiting for the old app does
+    /// not begin an app after the model was stopped.
+    func testShutdownStopsTheStartRetryLoop() async throws {
+        let first = try await startReal()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("graffito-w1-stop-\(UUID().uuidString)").path
+        let second = AppModel.real(config: AppConfig(dataDir: dir, network: "regtest"))
+        XCTAssertFalse(second.isReal)
+        second.shutdown()
+        first.shutdown()
+        try await Task.sleep(nanoseconds: 1_500_000_000)   // well past the old app's end (retries poll every 100 ms)
+        XCTAssertFalse(second.isReal, "a stopped model never attaches an app")
+        // the process-wide slot is free: a new real app starts
+        let again = try await startReal()
+        again.shutdown()
+    }
+
     func testStartErrorShowsRetry() async throws {
         try XCTSkipUnless(testHooksEnabled(), "real-mode tests need the test-hooks bridge")
+        // The start must never reach the real keychain, whatever else is set.
+        setenv("GRAFFITO_KEYCHAIN_MEMORY", "1", 1)
+        unsetenv("APP_KEY")
         let m = AppModel.real(config: AppConfig(dataDir: NSTemporaryDirectory() + "graffito-w1-bad", network: "not-a-network"))
         XCTAssertFalse(m.isReal)
         XCTAssertNotNil(m.failure)
@@ -485,34 +754,90 @@ final class Wave1Tests: XCTestCase {
         XCTAssertEqual(m.text(.importText), abandon + " ")
     }
 
+    /// The answer for a quiz: the asked words, one per field, joined with "\n".
+    private func quizAnswer(_ m: AppModel, _ words: [String]) -> String {
+        m.quiz.quizPositions.map { words[Int($0) - 1] }.joined(separator: "\n")
+    }
+
     func testRealCreateIdentityThroughBackupAndQuiz() async throws {
         let host = StubHost()
         let m = try await startReal(host)
         defer { m.shutdown() }
         try await acceptTermsIfShown(m)
-        m.dispatch(.onboarding(.doorCreate(12)))
-        try await wait("entropy-source") { m.route == .entropySource }
-        XCTAssertEqual(m.ui.newWordCount, 12)
-        m.dispatch(.entropySource(.pickEntropySource("device")))
+        // ONE action to the recovery phrase: the entropy-source screen never shows.
+        m.dispatch(.onboarding(.doorCreateDevice(12)))
         try await wait("backup-words") { m.route == .backupWords }
+        XCTAssertFalse(m.routeTrace.contains(.entropySource), "route trace: \(m.routeTrace)")
+        XCTAssertEqual(m.ui.newWordCount, 12)
         let words = m.ui.backupWordList.reveal()
         XCTAssertEqual(words.count, 12)
         XCTAssertTrue(m.secureScreen)
         try await wait("secure screen on") { host.secureCalls.last == true }
         m.dispatch(.backupWords(.backupContinue))
         try await wait("quiz") { m.route == .quiz }
-        try await wait("secure screen off") { host.secureCalls.last == false }
-        // "Type words #a, #b and #c (space separated):"
-        let nums = m.quiz.quizPrompt.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
-        XCTAssertEqual(nums.count, 3, m.quiz.quizPrompt)
-        // wrong first: stays on the quiz with a status
-        m.edit(.quizAnswer, "wrong wrong wrong")
+        XCTAssertTrue(m.secureScreen, "the backup check is capture-protected too")
+        XCTAssertEqual(m.quiz.quizPositions.count, 3)
+        XCTAssertEqual(m.quiz.quizPositions, m.quiz.quizPositions.sorted())
+        // three fields joined with "\n"; field 2 wrong: the shell names only that position
+        let good = m.quiz.quizPositions.map { words[Int($0) - 1] }
+        m.edit(.quizAnswer, [good[0], "wrong", good[2]].joined(separator: "\n"))
         m.dispatch(.quiz(.quizSubmit(Secret(revealing: m.text(.quizAnswer)))))
-        try await wait("mismatch status") { !m.ui.status.isEmpty }
+        try await wait("wrong positions") { !m.quiz.quizWrongPositions.isEmpty }
+        XCTAssertEqual(m.quiz.quizWrongPositions, [m.quiz.quizPositions[1]])
         XCTAssertEqual(m.route, .quiz)
-        m.edit(.quizAnswer, nums.map { words[$0 - 1] }.joined(separator: " "))
+        m.edit(.quizAnswer, quizAnswer(m, words))
         m.dispatch(.quiz(.quizSubmit(Secret(revealing: m.text(.quizAnswer)))))
         try await wait("notebooks") { m.route == .notebooks }
+        try await wait("secure screen off") { host.secureCalls.last == false }
+        XCTAssertFalse(m.routeTrace.contains(.entropySource))
+    }
+
+    /// "Add your own randomness": the salt goes first as the secret input, then
+    /// ONE action; the shell keeps the salt for Regenerate and clears it when the
+    /// person goes back to Welcome, and the model reads the clear.
+    func testRealCreateWithOwnRandomness() async throws {
+        let m = try await startReal()
+        defer { m.shutdown() }
+        try await acceptTermsIfShown(m)
+        // blank: stays on Welcome with a status
+        m.edit(.entropySalt, "   ")
+        m.dispatch(.onboarding(.doorCreateWithSalt(12)))
+        try await wait("blank salt is refused") { m.ui.status.contains("type some words") }
+        XCTAssertEqual(m.route, .onboarding)
+        m.edit(.entropySalt, "dice 4 4 2 and keyboard mashing")
+        m.dispatch(.onboarding(.doorCreateWithSalt(12)))
+        try await wait("backup-words") { m.route == .backupWords }
+        XCTAssertFalse(m.routeTrace.contains(.entropySource), "route trace: \(m.routeTrace)")
+        XCTAssertEqual(m.ui.backupWordList.reveal().count, 12)
+        m.dispatch(.backupWords(.regenerateWords))   // mixes the kept salt again
+        try await wait("still on the phrase") { m.route == .backupWords }
+        m.dispatch(.ui(.navBack))
+        try await wait("back on Welcome") { m.route == .onboarding }
+        try await wait("the model reads the cleared salt") { m.text(.entropySalt).isEmpty }
+        // a second create needs new text (the re-read happened, so the input applies)
+        m.edit(.entropySalt, "fresh text")
+        m.dispatch(.onboarding(.doorCreateWithSalt(18)))
+        try await wait("second create") { m.route == .backupWords && m.ui.backupWordList.reveal().count == 18 }
+    }
+
+    /// The direct dice door lands on the dice screen; back goes to Welcome.
+    func testRealDirectDiceDoor() async throws {
+        let m = try await startReal()
+        defer { m.shutdown() }
+        try await acceptTermsIfShown(m)
+        m.dispatch(.onboarding(.doorCreateDice(12)))
+        try await wait("dice") { m.route == .dice }
+        XCTAssertFalse(m.routeTrace.contains(.entropySource))
+        m.dispatch(.ui(.diceRoll(4)))
+        try await wait("one roll") { m.ui.diceCount == 1 }
+        m.dispatch(.ui(.diceRoll(2)))
+        try await wait("two rolls") { m.ui.diceCount == 2 }
+        XCTAssertEqual(m.recentRolls, [4, 2])
+        m.dispatch(.dice(.diceUndo))
+        try await wait("one roll") { m.ui.diceCount == 1 }
+        XCTAssertEqual(m.recentRolls, [4])
+        m.dispatch(.ui(.navBack))
+        try await wait("Welcome") { m.route == .onboarding }
     }
 
     func testRealImportMnemonic() async throws {
@@ -521,12 +846,60 @@ final class Wave1Tests: XCTestCase {
         try await acceptTermsIfShown(m)
         m.dispatch(.onboarding(.doorImport))
         try await wait("import-key") { m.route == .importKey }
+        XCTAssertFalse(m.importKey.importReady, "nothing typed: Import stays disabled")
+        // a paste with an empty clipboard: the one-line notice, the field untouched
+        m.dispatch(.importKey(.pasteImport))
+        try await wait("notice") { !m.importKey.importNotice.isEmpty }
+        XCTAssertFalse(m.importKey.importReady)
+        m.edit(.importText, "abandon abandon")
+        try await wait("invalid") { if case .invalid = m.importKey.importFeedbackKind { return true } else { return false } }
+        XCTAssertFalse(m.importKey.importReady)
+        XCTAssertTrue(m.importKey.importNotice.isEmpty, "the next edit clears the notice")
         m.edit(.importText, abandon)
         try await wait("mnemonic detected") { m.importKey.importFeedbackOk }
+        XCTAssertTrue(m.importKey.importReady)
+        guard case .valid(let label) = m.importKey.importFeedbackKind else { return XCTFail("\(m.importKey.importFeedbackKind)") }
+        XCTAssertEqual(label, "12-word recovery phrase")
         m.dispatch(.importKey(.importConfirm(Secret(revealing: abandon))))
         try await wait("notebooks") { m.route == .notebooks }
         // the field was cleared by the shell and the model re-read it
         try await wait("field cleared") { m.text(.importText).isEmpty }
+    }
+
+    /// The scan sheet tells the shell `cancelScan` exactly once on every path
+    /// that did not deliver a code, and never after one that did.
+    func testScanSettlementSendsCancelScanExactlyOnce() {
+        var s = ScanSettlement()
+        s.begin()
+        XCTAssertTrue(s.cancelTapped(), "Cancel button: owed")
+        XCTAssertFalse(s.sheetDismissed(), "then the sheet closing: not again")
+        s.begin()
+        XCTAssertTrue(s.sheetDismissed(), "swipe down: owed")
+        XCTAssertFalse(s.cancelTapped())
+        s.begin()
+        s.codeReceived()
+        XCTAssertFalse(s.sheetDismissed(), "a code was delivered: nothing to cancel")
+        XCTAssertFalse(s.cancelTapped())
+        s.begin()   // a new sheet starts fresh
+        XCTAssertTrue(s.sheetDismissed())
+    }
+
+    /// The camera is never used in a test launch: not by a fixture, not by a
+    /// real app on the in-memory keychain, not under a test host.
+    func testTheCameraIsNeverAllowedInATestLaunch() async throws {
+        let fixture = AppModel(app: try GraffitoApp.newFixture(name: "import-key"), fixtureName: "import-key")
+        XCTAssertFalse(fixture.cameraAllowed)
+        let m = try await startReal()
+        defer { m.shutdown() }
+        XCTAssertTrue(m.isReal)
+        XCTAssertFalse(m.cameraAllowed, "real mode under the test host (hooks bridge, XCTest)")
+    }
+
+    /// The Welcome's create paths are single actions, in the contract's order.
+    func testWelcomeActionsAreTheContractsDirectCreates() {
+        XCTAssertEqual("\(OnboardingAction.doorCreateDevice(24))", "doorCreateDevice(24)")
+        XCTAssertEqual("\(OnboardingAction.doorCreateDice(24))", "doorCreateDice(24)")
+        XCTAssertEqual("\(OnboardingAction.doorCreateWithSalt(24))", "doorCreateWithSalt(24)")
     }
 
     /// F02's four import rows on a fresh app each. The spec lists the xprv row
@@ -567,8 +940,11 @@ final class Wave1Tests: XCTestCase {
         try await wait("five rows") { m.accountPicker.accounts.count == 5 }
         XCTAssertEqual(m.accountPicker.accounts.map(\.index), [0, 1, 2, 3, 4])
         XCTAssertTrue(m.accountPicker.accounts.allSatisfy { $0.address.hasPrefix("bcrt1p") }, "regtest taproot addresses")
-        m.dispatch(.accountPicker(.accountsPage(1)))
-        try await wait("page 1") { m.accountPicker.accountPage == 1 && m.accountPicker.accounts.first?.index == 5 }
+        XCTAssertTrue(m.accountPicker.accountsCanLoadMore)
+        // "Show more accounts" appends the next five; loaded rows never move.
+        m.dispatch(.accountPicker(.showMoreAccounts))
+        try await wait("ten rows") { m.accountPicker.accounts.count == 10 && !m.accountPicker.accountsLoading }
+        XCTAssertEqual(m.accountPicker.accounts.map(\.index), Array(0..<10))
         m.dispatch(.accountPicker(.pickAccount(5)))
         try await wait("picked account leaves the picker") { m.route != .accountPicker }
     }
@@ -578,10 +954,9 @@ final class Wave1Tests: XCTestCase {
         let m = try await startReal(host)
         defer { m.shutdown() }
         try await acceptTermsIfShown(m)
-        m.dispatch(.onboarding(.doorCreate(12)))
-        try await wait("entropy-source") { m.route == .entropySource }
-        m.dispatch(.entropySource(.pickEntropySource("dice")))
+        m.dispatch(.onboarding(.doorCreateDice(12)))
         try await wait("dice") { m.route == .dice }
+        XCTAssertFalse(m.routeTrace.contains(.entropySource))
         XCTAssertFalse(m.dice.diceReady)
         for i in 0..<50 { m.dispatch(.ui(.diceRoll(Int32(i % 6 + 1)))) }
         try await wait("50 rolls") { m.ui.diceCount == 50 && m.dice.diceReady }
@@ -605,7 +980,8 @@ final class Wave1Tests: XCTestCase {
         m.dispatch(.backupWords(.backupContinue))
         try await wait("quiz") { m.route == .quiz }
         let nums = m.quiz.quizPrompt.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
-        m.edit(.quizAnswer, nums.map { words[$0 - 1] }.joined(separator: " "))
+        XCTAssertEqual(nums.count, 3, m.quiz.quizPrompt)
+        m.edit(.quizAnswer, quizAnswer(m, words))
         m.dispatch(.quiz(.quizSubmit(Secret(revealing: m.text(.quizAnswer)))))
         try await wait("notebooks") { m.route == .notebooks }
     }
@@ -643,13 +1019,38 @@ final class Wave1Tests: XCTestCase {
     /// Every `driverRowID` / `variant` template names a generated id.
     func testRowAndVariantIdsAreGenerated() throws {
         let ids = accessibilityIds()
-        for template in ["dice.face.<n>", "account-picker.row.<n>"] {
+        for template in ["dice.face.<n>", "account-picker.row.<n>", "quiz.word-field-<n>"] {
             XCTAssertTrue(Flows.isKnown(ids, template.replacingOccurrences(of: "<n>", with: "3")), template)
         }
-        for id in ["entropy-source.pick-entropy-source", "account-picker.accounts-page", "ui.copy-text", "ui.dice-clear",
-                   "ui.open-dice-clear-confirm", "ui.cancel-scan", "ui.set-icloud-backup", "backup-words.regenerate-words",
-                   "import-key.import-file", "import-key.paste-import", "import-key.import-scan", "onboarding.restore-saved-key"] {
+        for id in ["entropy-source.pick-entropy-source", "account-picker.show-more-accounts", "account-picker.name-field",
+                   "ui.dice-clear", "ui.open-dice-clear-confirm", "ui.cancel-scan", "ui.set-icloud-backup", "ui.nav-back",
+                   "backup-words.regenerate-words", "backup-words.advanced-toggle", "import-key.import-file",
+                   "import-key.paste-import", "import-key.import-scan", "import-key.feedback", "onboarding.restore-saved-key",
+                   "onboarding.door-create-device", "onboarding.door-create-dice", "onboarding.door-create-with-salt",
+                   "onboarding.more-options", "onboarding.create-12", "onboarding.create-18", "onboarding.create-dice",
+                   "onboarding.own-randomness", "onboarding.saved-key-notice", "quiz.word-field-1", "quiz.word-field-2", "quiz.word-field-3"] {
             XCTAssertTrue(ids.contains(id), id)
         }
+    }
+
+    /// Every literal identifier set in the app sources is one the shell generates
+    /// (or is on the short list of test-only ids the screens add themselves).
+    func testEveryLiteralIdentifierInTheSourcesIsGenerated() throws {
+        let dir = repo.appendingPathComponent("apple/Graffito")
+        let files = try XCTUnwrap(FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil)).compactMap { $0 as? URL }
+            .filter { $0.pathExtension == "swift" }
+        let re = try NSRegularExpression(pattern: "(?:driverID|accessibilityIdentifier|driverAction)\\(\"([a-z0-9.\\-]+)\"")
+        let ids = accessibilityIds()
+        // Ids the native screens add for the test read-out only (probe, scene roots built by `screenRoot`).
+        let local: Set<String> = ["probe.report", "backup-words.menu", "dice.recent", "dice.fingerprint"]
+        var unknown: [String] = []
+        for f in files {
+            let t = try String(contentsOf: f, encoding: .utf8)
+            for m in re.matches(in: t, range: NSRange(t.startIndex..., in: t)) {
+                let id = String(t[Range(m.range(at: 1), in: t)!])
+                if !ids.contains(id) && !local.contains(id) { unknown.append("\(f.lastPathComponent): \(id)") }
+            }
+        }
+        XCTAssertEqual(unknown, [])
     }
 }
