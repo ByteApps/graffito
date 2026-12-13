@@ -204,7 +204,7 @@ class WaveTwoScreenshotsTest {
             Thread.sleep(1000L)
             TestEnv.screenshot("w2-${s.name}-$name.png")
         }
-        assertEquals(27, all.size)
+        assertEquals(35, all.size)
     }
 
     @Test fun light() = variant("light", night = false, scale = 1.0f)

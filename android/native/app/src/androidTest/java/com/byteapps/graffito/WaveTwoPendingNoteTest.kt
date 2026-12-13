@@ -173,7 +173,8 @@ class WaveTwoPendingNoteTest {
 
     @Test fun passphraseIsHiddenByDefaultHasAnEyeAndDoneUnlocks() {
         show("note-locked")
-        fun hidden() = rule.onNodeWithTag(Ids.NOTE_PASSPHRASE).fetchSemanticsNode().config.contains(androidx.compose.ui.semantics.SemanticsProperties.Password)
+        // The field's displayed Text semantics: bullets while hidden, the passphrase while shown.
+        fun hidden() = rule.onNodeWithTag(Ids.NOTE_PASSPHRASE).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString("").let { "regtest passphrase" !in it && it.isNotEmpty() }
         rule.onNodeWithTag(Ids.NOTE_PASSPHRASE).performTextInput("regtest passphrase")
         assertTrue("hidden by default", hidden())
         rule.onNodeWithContentDescription("Show passphrase").performClick()
