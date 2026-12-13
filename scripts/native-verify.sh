@@ -25,7 +25,11 @@
 #
 # Env overrides: NATIVE_VERIFY_IOS_DEVICE (default "iPhone 18 Pro"),
 # NATIVE_VERIFY_AVD (default Pixel_6_API_36), NATIVE_VERIFY_BOOT_TIMEOUT
-# (seconds, default 300), BITCOIND / BITCOIN_CLI, ANDROID_HOME, ANDROID_NDK_HOME.
+# (seconds, default 300), BITCOIND / BITCOIN_CLI, ANDROID_HOME, ANDROID_NDK_HOME,
+# NATIVE_VERIFY_ANDROID_TESTS (comma-separated test classes for the android
+# step, e.g. "ReadPathScreensTest,com.byteapps.graffito.StorageTest"; simple
+# names get the com.byteapps.graffito package; unset runs the full suite; the
+# summary then reads "android PASS (subset: N classes)").
 #
 # Safety: never reads signing material or store credentials, never calls an
 # upload or sign-with-identity step. Preflight refuses to run when credential
@@ -128,7 +132,9 @@ run_step() { # name  (runs function step_<name> with output to its log)
   fi
   [ "$name" = android ] && [ "$KEEP" = 0 ] && stop_emulator
   status=PASS; [ $rc = 0 ] || { status=FAIL; FAILED=1; }
-  printf '%-10s %-5s %5ss\n' "$name" "$status" "$(( $(date +%s) - t0 ))" >> "$SUMMARY"
+  local note=""
+  if [ "$name" = android ] && [ -s "$OUT/android.subset" ]; then note=" (subset: $(cat "$OUT/android.subset") classes)"; fi
+  printf '%-10s %-5s %5ss%s\n' "$name" "$status" "$(( $(date +%s) - t0 ))" "$note" >> "$SUMMARY"
   [ $rc = 0 ] || { echo "   FAIL (log: $OUT/logs/$name.log)"; tail -5 "$OUT/logs/$name.log" | sed 's/^/   | /'; }
 }
 
@@ -353,8 +359,25 @@ step_android() {
   # rebuild it (cargo is incremental, a no-op when nothing changed) so it
   # cannot be stale after a Rust change. The main .so is untouched.
   scripts/build-bridge.sh --android --test-hooks || return 1
-  local rc=0
-  ( cd android/native && ANDROID_SERIAL="$serial" ./gradlew --console=plain :app:connectedDebugAndroidTest ) || rc=$?
+  rm -f "$OUT/android.subset"
+  local rc=0 cls="" c sub=()
+  if [ -n "${NATIVE_VERIFY_ANDROID_TESTS:-}" ]; then
+    local IFS=','
+    for c in $NATIVE_VERIFY_ANDROID_TESTS; do
+      c="$(echo "$c" | tr -d ' ')"; [ -n "$c" ] || continue
+      case "$c" in *.*) ;; *) c="com.byteapps.graffito.$c" ;; esac
+      cls="${cls:+$cls,}$c"
+    done
+    unset IFS
+    if [ -n "$cls" ]; then
+      sub=("-Pandroid.testInstrumentationRunnerArguments.class=$cls")
+      echo "android test SUBSET ($(echo "$cls" | tr ',' '\n' | wc -l | tr -d ' ') classes): $cls"
+      echo "$cls" | tr ',' '\n' | wc -l | tr -d ' ' > "$OUT/android.subset"
+    fi
+  else
+    echo "android tests: FULL suite"
+  fi
+  ( cd android/native && ANDROID_SERIAL="$serial" ./gradlew --console=plain ${sub[@]+"${sub[@]}"} :app:connectedDebugAndroidTest ) || rc=$?
   rm -rf "$OUT/shots/android"; mkdir -p "$OUT/shots/android"
   find android/native/app/build/outputs/connected_android_test_additional_output -name '*.png' \
     -newer "$OUT/emulator.pid" -exec cp {} "$OUT/shots/android/" \; 2>/dev/null || true
