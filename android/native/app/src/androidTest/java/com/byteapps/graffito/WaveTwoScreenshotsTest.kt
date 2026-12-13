@@ -72,6 +72,8 @@ class WaveTwoScreenshotsTest {
         )
         // The shell's own only-mode and everything-hidden states.
         val homeOnlyContact = fixture("home-only-filter")
+        // The same state with the sheet closed: chip, hidden count and the list the shell keeps.
+        val homeOnlyClosed = homeOnlyContact.copy(home = homeOnlyContact.home.copy(filterExpanded = false))
         val homeFilteredEmpty = fixture("home-filtered-empty")
         val withoutPending = home.copy(ui = home.ui.copy(notes = home.ui.notes.filter { it.status == uniffi.graffito_shell.NoteStatus.CONFIRMED }))
         val justPublished = withoutPending.copy(home = withoutPending.home.copy(publishedSeq = withoutPending.home.publishedSeq + 1uL))
@@ -82,7 +84,42 @@ class WaveTwoScreenshotsTest {
         val receivedUnconfirmed = fixture("note-received-unconfirmed")
         val ownConfirmedPrivate = note
         val noteLocked = fixture("note-locked")
+        // Time and status states, by changing only those fields of shell fixtures (copy(), no hand-built lists).
+        val nowS = System.currentTimeMillis() / 1000
+        val startOfToday = java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toEpochSecond()
+        val tNow = maxOf(nowS - 60, startOfToday + 1)
+        val tYesterday = startOfToday - 3_600
+        val t3Days = nowS - 3 * 86_400
+        val dropped = uniffi.graffito_shell.NoteStatus.DROPPED
+        val orphaned = uniffi.graffito_shell.NoteStatus.ORPHANED
+        val homeTimes = home.copy(ui = home.ui.copy(notes = home.ui.notes.mapIndexed { i, n ->
+            when (i) {
+                0 -> n.copy(timeUnix = tNow)
+                1 -> n.copy(timeUnix = tYesterday)
+                2 -> n.copy(timeUnix = t3Days)
+                4 -> n.copy(status = orphaned)
+                5 -> n.copy(status = dropped)
+                else -> n
+            }
+        }))
         val activity = fixture("activity")
+        val activityTimes = activity.copy(ui = activity.ui.copy(activity = activity.ui.activity.mapIndexed { i, a ->
+            when (i) {
+                0 -> a.copy(timeUnix = tNow)
+                1 -> a.copy(timeUnix = tYesterday)
+                2 -> a.copy(timeUnix = t3Days)
+                3 -> a.copy(statusKind = orphaned)
+                4 -> a.copy(statusKind = dropped)
+                else -> a
+            }
+        }))
+        fun noteAt(base: ScreenViews, t: Long, st: uniffi.graffito_shell.NoteStatus? = null) =
+            base.copy(note = base.note.copy(noteTimeUnix = t, noteStatus = st ?: base.note.noteStatus))
+        val noteToday = noteAt(note, tNow)
+        val noteYesterday = noteAt(note, tYesterday)
+        val note3Days = noteAt(note, t3Days)
+        val noteOrphaned = fixture("note-orphaned")
+        val noteDropped = noteAt(noteOrphaned, noteOrphaned.note.noteTimeUnix, dropped)
         val keys = fixture("public-keys")
         val more = { r: ComposeTestRule -> r.onNodeWithContentDescription("More options").performClick(); Unit }
         return listOf(
@@ -93,6 +130,7 @@ class WaveTwoScreenshotsTest {
             Shot("home", Route.HOME, home),
             Shot("home-filtered", Route.HOME, homeFiltered),
             Shot("home-only-contact", Route.HOME, homeOnlyContact),
+            Shot("home-only-contact-closed", Route.HOME, homeOnlyClosed),
             Shot("home-filtered-empty", Route.HOME, homeFilteredEmpty),
             Shot("home-published-snackbar", Route.HOME, withoutPending) { state.value = justPublished },
             Shot("home-from-sheet", Route.HOME, home) { it.onNodeWithText("From").performClick() },
@@ -107,6 +145,13 @@ class WaveTwoScreenshotsTest {
             Shot("note-received-unconfirmed", Route.NOTE, receivedUnconfirmed),
             Shot("note-share-confirm", Route.NOTE, ownConfirmedPrivate) { it.onNodeWithContentDescription("More options").performClick(); it.onNodeWithText("Share").performClick(); Unit },
             Shot("note-locked", Route.NOTE, noteLocked),
+            Shot("home-time-states", Route.HOME, homeTimes),
+            Shot("activity-time-states", Route.ACTIVITY, activityTimes),
+            Shot("note-today", Route.NOTE, noteToday),
+            Shot("note-yesterday", Route.NOTE, noteYesterday),
+            Shot("note-3-days", Route.NOTE, note3Days),
+            Shot("note-orphaned", Route.NOTE, noteOrphaned),
+            Shot("note-dropped", Route.NOTE, noteDropped),
             Shot("activity", Route.ACTIVITY, activity),
             Shot("activity-row-menu", Route.ACTIVITY, activity) { it.onAllNodesWithContentDescription("Transaction options")[0].performClick() },
             Shot("bump-dialog", Route.ACTIVITY, fixture("modal-bump-dialog")),

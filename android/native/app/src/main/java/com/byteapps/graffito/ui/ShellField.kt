@@ -121,6 +121,7 @@ fun ShellTextField(
     supportingText: (@Composable () -> Unit)? = null,
     isError: Boolean = false,
     sensitiveClipboard: Boolean = false,
+    trailingIcon: (@Composable () -> Unit)? = null,
 ) {
     WithSensitiveToolbar(sensitiveClipboard, { state.value }, state::onUser) {
         OutlinedTextField(
@@ -136,6 +137,7 @@ fun ShellTextField(
             visualTransformation = visualTransformation,
             supportingText = supportingText,
             isError = isError,
+            trailingIcon = trailingIcon,
         )
     }
 }

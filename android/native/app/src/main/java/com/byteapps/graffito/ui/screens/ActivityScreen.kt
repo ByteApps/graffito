@@ -114,11 +114,21 @@ private fun ActivityRow(index: Int, a: ActivityItem, cb: ActivityCallbacks) {
             headlineContent = { Text(activityHeadline(a), maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge) },
             // A flow: status, notebook and time are never ellipsized; at a large font the amount joins this line.
             supportingContent = {
-                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                    Text(status, Modifier.testTag(Ids.activityRowStatus(index)), style = MaterialTheme.typography.bodyMedium, color = statusColor(a.statusKind))
-                    val rest = listOf(a.notebookLabel, time).filter { it.isNotEmpty() }.joinToString(" · ")
-                    if (rest.isNotEmpty()) Text("· $rest", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (amount.isNotEmpty() && stacked) Text("· $amount", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                // Each part is its own flow item with its separator attached to its END, so a line never starts with "·";
+                // the date's spaces are non-breaking, so it never splits.
+                val parts = listOf(a.notebookLabel, time.replace(' ', '\u00A0')).filter { it.isNotEmpty() } + listOfNotNull(amount.takeIf { it.isNotEmpty() && stacked })
+                androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                    Row {
+                        Text(status, Modifier.testTag(Ids.activityRowStatus(index)), style = MaterialTheme.typography.bodyMedium, color = statusColor(a.statusKind))
+                        if (parts.isNotEmpty()) Text("\u00A0·", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    parts.forEachIndexed { i, p ->
+                        val last = i == parts.lastIndex
+                        Text(
+                            if (last) p else "$p\u00A0·", style = MaterialTheme.typography.bodyMedium,
+                            color = if (last && amount.isNotEmpty() && stacked) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             },
             trailingContent = {

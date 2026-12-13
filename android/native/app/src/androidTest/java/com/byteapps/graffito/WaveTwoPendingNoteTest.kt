@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import com.byteapps.graffito.ui.GraffitoContent
@@ -168,6 +169,20 @@ class WaveTwoPendingNoteTest {
         assertEquals(false, inputs.toString().contains("regtest passphrase"))
         rule.onNodeWithTag(Ids.NOTE_PASSPHRASE).performTextReplacement("")
         rule.onNodeWithTag(Ids.NOTE_UNLOCK).assertIsNotEnabled()
+    }
+
+    @Test fun passphraseIsHiddenByDefaultHasAnEyeAndDoneUnlocks() {
+        show("note-locked")
+        fun hidden() = rule.onNodeWithTag(Ids.NOTE_PASSPHRASE).fetchSemanticsNode().config.contains(androidx.compose.ui.semantics.SemanticsProperties.Password)
+        rule.onNodeWithTag(Ids.NOTE_PASSPHRASE).performTextInput("regtest passphrase")
+        assertTrue("hidden by default", hidden())
+        rule.onNodeWithContentDescription("Show passphrase").performClick()
+        assertTrue("the eye shows it", !hidden())
+        rule.onNodeWithContentDescription("Hide passphrase").performClick()
+        assertTrue("and hides it again", hidden())
+        // The keyboard's Done key is Unlock.
+        rule.onNodeWithTag(Ids.NOTE_PASSPHRASE).performImeAction()
+        assertEquals(listOf<Action>(Action.Note(NoteAction.UNLOCK_NOTE)), sent)
     }
 
     @Test fun sharingAPrivateNoteAsksFirst() {

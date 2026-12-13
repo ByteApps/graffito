@@ -153,7 +153,7 @@ fun HomeScreen(
             }
         }
     }
-    if (filterOpen && ui.senders.isNotEmpty()) SenderSheet(ui.senders, onToggleSender, onShowOnly, onClose = { setFilterOpen(false) })
+    if (filterOpen && ui.senders.isNotEmpty()) SenderSheet(ui.senders, view.filterOnlyMode, ui.address, onToggleSender, onShowOnly, onClose = { setFilterOpen(false) })
     if (receive) ReceiveSheet(
         address = ui.address, qr = view.addressQr,
         onCopy = onCopyAddress, onShare = { onShareAddress(ui.address) }, onClose = { receive = false },
@@ -271,7 +271,7 @@ private fun FromChip(senders: List<SenderItem>, onlyMode: Boolean, ownKey: Strin
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SenderSheet(senders: List<SenderItem>, onToggle: (String, Boolean) -> Unit, onShowOnly: (List<String>) -> Unit, onClose: () -> Unit) {
+private fun SenderSheet(senders: List<SenderItem>, onlyMode: Boolean, ownKey: String, onToggle: (String, Boolean) -> Unit, onShowOnly: (List<String>) -> Unit, onClose: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     val excluded = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
     LaunchedEffect(senders) { for (s in senders) excluded[s.key] = s.excluded }
@@ -307,10 +307,17 @@ private fun SenderSheet(senders: List<SenderItem>, onToggle: (String, Boolean) -
                 }
                 items(senders.filter { query.isBlank() || senderItemName(it).contains(query, ignoreCase = true) }, key = { it.key }) { s ->
                     val on = !isExcluded(s)
+                    // In only-mode the shell always keeps the notebook's own notes shown (graffito-shell home.rs on_show_only_senders):
+                    // that row is checked and fixed, and says why, so the sheet agrees with the "Only: …" chip and the list.
+                    val fixed = onlyMode && s.key == ownKey
+                    val addressName = isAddressLabel(s.label, s.key)
                     ListItem(
-                        headlineContent = { Text(senderItemName(s), maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                        supportingContent = if (s.sub.isNotEmpty()) ({ Text(s.sub) }) else null,
-                        leadingContent = { androidx.compose.material3.Checkbox(checked = on, onCheckedChange = null) },
+                        headlineContent = {
+                            // A shortened address stays on one line, whatever the font size.
+                            Text(senderItemName(s), softWrap = !addressName, maxLines = if (addressName) 1 else 2, overflow = TextOverflow.Ellipsis)
+                        },
+                        supportingContent = if (fixed) ({ Text(if (s.sub.isNotEmpty()) "${s.sub} · always shown with Only" else "Always shown with Only") }) else if (s.sub.isNotEmpty()) ({ Text(s.sub) }) else null,
+                        leadingContent = { androidx.compose.material3.Checkbox(checked = on, onCheckedChange = null, enabled = !fixed) },
                         // "Only" shows this sender and hides the rest in one step (the shell keeps the own notes shown).
                         trailingContent = {
                             val name = senderItemName(s)
@@ -320,7 +327,7 @@ private fun SenderSheet(senders: List<SenderItem>, onToggle: (String, Boolean) -
                             ) { Text("Only") }
                         },
                         modifier = Modifier.heightIn(min = 56.dp)
-                            .toggleable(value = on, role = androidx.compose.ui.semantics.Role.Checkbox) { set(s, !it) }
+                            .toggleable(value = on, enabled = !fixed, role = androidx.compose.ui.semantics.Role.Checkbox) { set(s, !it) }
                             .testTag(Ids.TOGGLE_SENDER),
                     )
                 }

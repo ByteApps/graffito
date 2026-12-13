@@ -241,11 +241,24 @@ private fun UnlockCard(ui: UiView, view: NoteView, cb: NoteCallbacks) {
                 )
             }
             if (view.noteUnlockNeedsPassword) {
+                // Hidden by default; the eye shows it. Not offered to autofill or a password manager.
+                var show by rememberSaveable { mutableStateOf(false) }
+                com.byteapps.graffito.ui.ExcludeFromAutofill()
+                val canUnlock = !view.noteUnlockBusy && pass.isNotEmpty()
                 ShellTextField(
                     state = passField, singleLine = true, label = "Passphrase",
                     modifier = Modifier.testTag(Ids.NOTE_PASSPHRASE), sensitiveClipboard = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = com.byteapps.graffito.ui.secretKeyboard(),
+                    visualTransformation = if (show) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = com.byteapps.graffito.ui.secretKeyboard(androidx.compose.ui.text.input.ImeAction.Done),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { if (canUnlock) cb.onUnlock() }),
+                    trailingIcon = {
+                        IconButton(onClick = { show = !show }, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Icon(
+                                if (show) com.byteapps.graffito.ui.VisibilityOffIcon else com.byteapps.graffito.ui.VisibilityIcon,
+                                contentDescription = if (show) "Hide passphrase" else "Show passphrase",
+                            )
+                        }
+                    },
                 )
             }
             if (view.noteUnlockNeedsPassword || ui.noteUnlockShowButton) {

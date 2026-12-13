@@ -78,7 +78,8 @@ class ReadPathScreensTest {
         assertEquals(0, onText("0 sats"))
         assertEquals(0, onText("+0 sats"))
         // The time follows the notebook on the status line.
-        assertTrue(rule.onAllNodesWithText("· Daily notes · ${formatNoteTime(rows[0].timeUnix)}", substring = true).fetchSemanticsNodes().isNotEmpty())
+        assertTrue("notebook with its attached separator", onText("Daily notes\u00A0·") > 0)
+        assertTrue("the date as one non-breaking item", onText(formatNoteTime(rows[0].timeUnix).replace(' ', '\u00A0')) > 0)
     }
 
     // ---- sender filter -------------------------------------------------------------------------
@@ -109,6 +110,16 @@ class ReadPathScreensTest {
         // The notebook's own key is not counted as a chosen sender.
         rule.onNodeWithText("Only: Contact A").assertIsDisplayed()
         assertEquals(v.ui.notes.size, count(Ids.OPEN_NOTE))
+    }
+
+    @Test fun onlyModeSheetAgreesWithTheChipAndTheList() {
+        launch("home-only-filter", Route.HOME)
+        // The fixture opens the sheet. The chip says Only; the own row is checked and fixed, and says why;
+        // the one hidden sender is counted once.
+        rule.onNodeWithText("Only: Contact A").assertIsDisplayed()
+        rule.waitUntil(WAIT_MS) { count(Ids.SHOW_ONLY_SENDERS) >= 2 }
+        assertEquals(1, onText("4 notes · always shown with Only") + onText("Always shown with Only"))
+        assertEquals(1, onText("1 sender hidden"))
     }
 
     @Test fun everySenderHiddenOffersShowAll() {
