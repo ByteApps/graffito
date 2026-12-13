@@ -2,6 +2,15 @@ package com.byteapps.graffito.ui.screens
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import com.byteapps.graffito.ui.FolderIcon
+import com.byteapps.graffito.ui.PasteIcon
+import com.byteapps.graffito.ui.QrScannerIcon
+import com.byteapps.graffito.ui.WithSensitiveToolbar
+import com.byteapps.graffito.ui.secureDialogProperties
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -153,9 +162,21 @@ fun DiceScreen(
     onStartOver: () -> Unit,
     onContinue: () -> Unit,
     onBack: () -> Unit,
+    /** Changes when the shell publishes a status (an error): a create tap is possible again. */
+    status: String = "",
 ) {
-    val debounce = rememberDebounce(250)
-    ScreenScaffold(Route.DICE, "Roll the dice", onBack, compact = true) { pad ->
+    val once = rememberOnce(status)
+    ScreenScaffold(
+        Route.DICE, "Roll the dice", onBack, compact = true,
+        bottomBar = {
+            PinnedBar {
+                Button(
+                    onClick = { once.run(onContinue) }, enabled = view.diceReady && !once.fired,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp).heightIn(min = 56.dp).testTag(Ids.DICE_CONTINUE),
+                ) { Text("Create key from these rolls", textAlign = TextAlign.Center) }
+            }
+        },
+    ) { pad ->
         ScreenColumn(pad) {
             Text("Roll a real die, then tap the number you rolled.", style = MaterialTheme.typography.bodyLarge)
             val needed = view.diceNeeded
@@ -204,17 +225,13 @@ fun DiceScreen(
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = onUndo, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.DICE_UNDO)) { Text("Undo") }
+                TextButton(onClick = onUndo, enabled = count > 0, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.DICE_UNDO)) { Text("Undo") }
                 // More than 5 rolls ask first (the confirmation dialog), fewer clear at once.
                 TextButton(
-                    onClick = { debounce("k1") { onStartOver() } },
+                    onClick = onStartOver, enabled = count > 0,
                     modifier = Modifier.heightIn(min = 48.dp).testTag(if (count > 5) Ids.OPEN_DICE_CLEAR_CONFIRM else Ids.DICE_CLEAR),
                 ) { Text("Start over") }
             }
-            Button(
-                onClick = { debounce("k2") { onContinue() } }, enabled = view.diceReady,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(Ids.DICE_CONTINUE),
-            ) { Text("Create key from these rolls", textAlign = TextAlign.Center) }
             Text(
                 "Check it yourself: put the same digits through any SHA-256 tool. The result is the number above, and that number is your key.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -228,6 +245,7 @@ fun DiceScreen(
 fun DiceClearConfirmDialog(rolls: Int, onConfirm: () -> Unit, onKeep: () -> Unit) {
     AlertDialog(
         onDismissRequest = onKeep,
+        properties = secureDialogProperties(),
         modifier = Modifier.testTag(Ids.MODAL_DICE_CLEAR_CONFIRM),
         title = { Text("Start over?") },
         text = { Text("This clears all $rolls rolls. You can't undo this.") },
@@ -245,45 +263,29 @@ fun DiceClearConfirmDialog(rolls: Int, onConfirm: () -> Unit, onKeep: () -> Unit
 /**
  * The recovery phrase: headline, a tonal warning, the numbered words (down each column, as they
  * are copied from paper), a footnote. The primary button is pinned at the bottom outside the
- * scroll area. No Copy action. Regenerate lives in the overflow menu.
+ * scroll area. No Copy action and no Regenerate: Back, then "Create a new key" gives new words.
  */
 @Composable
 fun BackupWordsScreen(
-    view: BackupWordsView,
+    @Suppress("UNUSED_PARAMETER") view: BackupWordsView,
     words: List<String>,
-    onRegenerate: () -> Unit,
     onContinue: () -> Unit,
     onBack: () -> Unit,
 ) {
-    var overflow by remember { mutableStateOf(false) }
     val debounce = rememberDebounce()
     ScreenScaffold(
         Route.BACKUP_WORDS, "", onBack, compact = true,
-        actions = {
-            Box {
-                IconButton(onClick = { overflow = true }, modifier = Modifier.size(48.dp)) { Icon(Icons.Filled.MoreVert, contentDescription = "More") }
-                DropdownMenu(expanded = overflow, onDismissRequest = { overflow = false }) {
-                    DropdownMenuItem(
-                        text = { Text("Generate new words") }, modifier = Modifier.testTag(Ids.REGENERATE_WORDS),
-                        onClick = { overflow = false; onRegenerate() },
-                    )
-                }
-            }
-        },
         bottomBar = {
-            Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
-                Column {
-                    HorizontalDivider()
-                    Button(
-                        onClick = { debounce("k3") { onContinue() } },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp).heightIn(min = 56.dp).testTag(Ids.BACKUP_CONTINUE),
-                    ) { Text("I wrote them down") }
-                }
+            PinnedBar {
+                Button(
+                    onClick = { debounce("k3") { onContinue() } },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp).heightIn(min = 56.dp).testTag(Ids.BACKUP_CONTINUE),
+                ) { Text("I wrote them down") }
             }
         },
     ) { pad ->
         ScreenColumn(pad) {
-            Text("Your recovery phrase", style = MaterialTheme.typography.headlineMedium)
+            Text("Write down your recovery phrase", style = MaterialTheme.typography.headlineMedium)
             Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
                 Text(
                     "Anyone with these words can spend your funds and read every private note. Write them on paper. Screenshots are blocked on this screen.",
@@ -296,6 +298,17 @@ fun BackupWordsScreen(
                 "This key lives on a phone that's online, so keep only small amounts here. You can see these words again in Settings.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+/** A tonal bar pinned at the bottom of a screen, over a divider, outside the scroll area. */
+@Composable
+fun PinnedBar(content: @Composable () -> Unit) {
+    Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
+        Column {
+            HorizontalDivider()
+            content()
         }
     }
 }
@@ -338,28 +351,39 @@ fun WordGrid(words: List<String>) {
 
 // ----------------------------------------------------------------- quiz
 
-/** The quiz answer as the per-position fields of the screen, and the rule that joins them with "\n". */
+/**
+ * The quiz answer as the per-position fields of the screen, and the rule that joins them with "\n".
+ * A field never holds a line break or edge spaces (a paste of several words stays in the field it
+ * went into, as one line), so [split] of the joined answer gives the same fields back.
+ */
 class QuizFields(private val n: Int, initial: String, private val send: (String) -> Long) {
-    val texts = mutableStateListOf<String>().apply { addAll(split(initial, n)) }
+    val values = mutableStateListOf<TextFieldValue>().apply { addAll(split(initial, n).map { TextFieldValue(it) }) }
     private val sync = InputSync()
     private var lastSent = initial
 
+    val texts: List<String> get() = values.map { it.text }
     val joined: String get() = texts.joinToString("\n")
-    val complete: Boolean get() = texts.size == n && texts.all { it.isNotBlank() }
+    val complete: Boolean get() = values.size == n && values.all { it.text.isNotBlank() }
 
-    fun set(i: Int, text: String) {
-        texts[i] = text
+    fun set(i: Int, text: String) = setValue(i, TextFieldValue(text, TextRange(text.length)))
+
+    fun setValue(i: Int, v: TextFieldValue) {
+        val clean = sanitize(v.text)
+        values[i] = if (clean == v.text) v else TextFieldValue(clean, TextRange(clean.length))
         val j = joined
         if (j != lastSent) { lastSent = j; sync.onSent(send(j)) }
     }
 
     fun onSnapshot(applied: Long, shell: String) {
         sync.adopt(applied, shell, joined)?.let {
-            texts.clear(); texts.addAll(split(it, n)); lastSent = it
+            values.clear(); values.addAll(split(it, n).map { t -> TextFieldValue(t) }); lastSent = it
         }
     }
 
     companion object {
+        /** One line, no edge spaces: line breaks become spaces, then the ends are trimmed. */
+        fun sanitize(text: String): String = text.replace("\r\n", " ").replace('\n', ' ').replace('\r', ' ').trim()
+
         /** Field k is position k: split on "\n", padded or cut to [n] fields. */
         fun split(answer: String, n: Int): List<String> {
             val parts = answer.split("\n")
@@ -378,10 +402,24 @@ fun QuizScreen(view: QuizView, status: String, onAnswer: (String) -> Long, onSub
     LaunchedEffect(shell, applied) { fields.onSnapshot(applied, shell) }
     // The answer each position had when Verify last ran: a wrong mark stays only while its text is unchanged.
     var submitted by remember { mutableStateOf<List<String>?>(null) }
-    val debounce = rememberDebounce()
-    val submit = { if (fields.complete) debounce("k4") { submitted = fields.texts.toList(); onSubmit(fields.joined) } }
-    ScreenScaffold(Route.QUIZ, "", onBack, compact = true) { pad ->
-        ScreenColumn(pad) {
+    val submit = { if (fields.complete) { submitted = fields.texts; onSubmit(fields.joined) } }
+    ScreenScaffold(
+        Route.QUIZ, "", onBack, compact = true,
+        // Pinned above the keyboard: Verify stays reachable at any font size.
+        bottomBar = {
+            PinnedBar {
+                Column(Modifier.imePadding().padding(horizontal = 24.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { submit() }, enabled = fields.complete,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(Ids.QUIZ_SUBMIT),
+                    ) { Text("Verify") }
+                    // The per-field errors say what is wrong; the shell's raw line is only for a message that is not about the words.
+                    if (view.quizWrongPositions.isEmpty()) StatusLine(status)
+                }
+            }
+        },
+    ) { pad ->
+        ScreenColumn(pad, ime = false) {
             Text("Check your backup", style = MaterialTheme.typography.headlineMedium)
             val list = positions.joinToString(", ").let { s -> if (n > 1) s.substringBeforeLast(", ") + " and " + positions.last() else s }
             Text(
@@ -392,20 +430,17 @@ fun QuizScreen(view: QuizView, status: String, onAnswer: (String) -> Long, onSub
             for (i in 0 until n) {
                 val pos = positions[i]
                 val wrong = pos in view.quizWrongPositions && (submitted == null || submitted!!.getOrNull(i) == fields.texts[i])
-                OutlinedTextField(
-                    value = fields.texts[i], onValueChange = { fields.set(i, it) },
-                    modifier = Modifier.fillMaxWidth().testTag(Ids.quizWordField(i + 1)),
-                    label = { Text("Word $pos") }, singleLine = true, isError = wrong,
-                    supportingText = if (wrong) ({ Text("Word $pos doesn't match. Check your paper copy.") }) else null,
-                    keyboardOptions = secretKeyboard(if (i == n - 1) ImeAction.Done else ImeAction.Next),
-                    keyboardActions = KeyboardActions(onDone = { submit() }),
-                )
+                WithSensitiveToolbar(true, { fields.values[i] }, { fields.setValue(i, it) }) {
+                    OutlinedTextField(
+                        value = fields.values[i], onValueChange = { fields.setValue(i, it) },
+                        modifier = Modifier.fillMaxWidth().testTag(Ids.quizWordField(i + 1)),
+                        label = { Text("Word $pos") }, singleLine = true, isError = wrong,
+                        supportingText = if (wrong) ({ Text("Word $pos doesn't match. Check your paper copy.") }) else null,
+                        keyboardOptions = secretKeyboard(if (i == n - 1) ImeAction.Done else ImeAction.Next),
+                        keyboardActions = KeyboardActions(onDone = { submit() }),
+                    )
+                }
             }
-            Button(
-                onClick = { submit() }, enabled = fields.complete,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(Ids.QUIZ_SUBMIT),
-            ) { Text("Verify") }
-            StatusLine(status)
         }
     }
 }
@@ -417,6 +452,10 @@ fun applySuggestion(text: String, suggestion: String): String {
     val head = if (text.isEmpty() || text.last().isWhitespace()) text else text.dropLastWhile { !it.isWhitespace() }
     return "$head$suggestion "
 }
+
+/** Letters and spaces only, and fewer than 12 words: a recovery phrase still being typed. */
+fun isIncompletePhrase(text: String): Boolean =
+    text.all { it.isLetter() || it.isWhitespace() } && text.trim().split(Regex("\\s+")).count { it.isNotEmpty() } < 12
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -431,7 +470,9 @@ fun ImportKeyScreen(
 ) {
     val field = rememberShellField(view.importText.reveal(), ViewSection.IMPORT_KEY, onText)
     val debounce = rememberDebounce()
-    val kind = view.importFeedbackKind
+    // Typing a phrase is not an error yet: while the text is under 12 words of letters and spaces the
+    // shell's "invalid" is shown neutrally (the core will say "incomplete" itself; until then the UI decides).
+    val kind = view.importFeedbackKind.let { k -> if (k is ImportFeedbackKind.Invalid && isIncompletePhrase(field.text)) ImportFeedbackKind.Empty else k }
     ScreenScaffold(Route.IMPORT_KEY, "Import key", onBack, compact = true) { pad ->
         ScreenColumn(pad) {
             ShellTextField(
@@ -471,11 +512,11 @@ fun ImportKeyScreen(
             }
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer), modifier = Modifier.fillMaxWidth()) {
                 val none = ListItemDefaults.colors(containerColor = Color.Transparent)
-                ListItem(headlineContent = { Text("Paste") }, colors = none, modifier = Modifier.heightIn(min = 56.dp).clickable(role = Role.Button) { onPaste() }.testTag(Ids.IMPORT_PASTE))
+                ListItem(headlineContent = { Text("Paste") }, leadingContent = { RowIcon(PasteIcon) }, colors = none, modifier = Modifier.heightIn(min = 56.dp).clickable(role = Role.Button) { onPaste() }.testTag(Ids.IMPORT_PASTE))
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                ListItem(headlineContent = { Text("Scan QR code") }, colors = none, modifier = Modifier.heightIn(min = 56.dp).clickable(role = Role.Button) { onScan() }.testTag(Ids.IMPORT_SCAN))
+                ListItem(headlineContent = { Text("Scan QR code") }, leadingContent = { RowIcon(QrScannerIcon) }, colors = none, modifier = Modifier.heightIn(min = 56.dp).clickable(role = Role.Button) { onScan() }.testTag(Ids.IMPORT_SCAN))
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                ListItem(headlineContent = { Text("From file…") }, colors = none, modifier = Modifier.heightIn(min = 56.dp).clickable(role = Role.Button) { onFile() }.testTag(Ids.IMPORT_FILE))
+                ListItem(headlineContent = { Text("From file…") }, leadingContent = { RowIcon(FolderIcon) }, colors = none, modifier = Modifier.heightIn(min = 56.dp).clickable(role = Role.Button) { onFile() }.testTag(Ids.IMPORT_FILE))
             }
             Button(
                 onClick = { debounce("k5") { onConfirm(field.text) } }, enabled = view.importReady,
@@ -483,6 +524,12 @@ fun ImportKeyScreen(
             ) { Text("Import") }
         }
     }
+}
+
+/** The 24 dp leading glyph of a list row, in the secondary colour. */
+@Composable
+private fun RowIcon(icon: androidx.compose.ui.graphics.vector.ImageVector) {
+    Icon(icon, contentDescription = null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 // ------------------------------------------------------- account picker
@@ -499,11 +546,12 @@ fun AccountPickerScreen(
     val notebooks = mode == "notebook" || mode == "wconsol"
     val title = when (mode) { "notebook" -> "New notebook"; "wconsol" -> "Consolidate to"; else -> "Choose account" }
     val debounce = rememberDebounce()
+    val loading = view.accountsLoading
     val name = if (mode == "notebook") rememberShellField(view.nbCreateName, ViewSection.ACCOUNT_PICKER, onName) else null
     ScreenScaffold(Route.ACCOUNT_PICKER, title, onBack, compact = true) { pad ->
         LazyColumn(Modifier.fillMaxSize().padding(pad).imePadding()) {
             item {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
                         when (mode) {
                             "notebook" -> "Name your notebook, then pick the account it uses. An account that already has notes brings them with it."
@@ -523,15 +571,20 @@ fun AccountPickerScreen(
             }
             if (view.accountsCanLoadMore) {
                 item {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        TextButton(
-                            onClick = { debounce("k7") { if (!view.accountsLoading) onShowMore() } }, enabled = !view.accountsLoading,
-                            modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.ACCOUNTS_SHOW_MORE),
-                        ) { Text("Show more accounts") }
-                        if (view.accountsLoading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    // The shell de-duplicates a repeated request; while one runs the row says so instead of offering another.
+                    if (loading) {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 20.dp, vertical = 4.dp).testTag(Ids.ACCOUNTS_SHOW_MORE)
+                                .semantics(mergeDescendants = true) {},
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+                        ) {
+                            CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                            Text("Loading more accounts…", Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    } else {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                            TextButton(onClick = onShowMore, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.ACCOUNTS_SHOW_MORE)) { Text("Show more accounts") }
+                        }
                     }
                 }
             }
@@ -539,21 +592,26 @@ fun AccountPickerScreen(
     }
 }
 
-/** One account or notebook slot: a radio row with the name, the middle-truncated address and plain secondary text. */
+/**
+ * One account or notebook slot: a radio row (selectable, so TalkBack announces the selection) with the
+ * name, the middle-truncated address and plain secondary text; the radio sits centred against the text.
+ */
 @Composable
 private fun AccountRow(a: AccountItem, notebooks: Boolean, disabled: Boolean, onClick: () -> Unit) {
     val secondary = listOf(a.pill, a.balance, if (a.active) "current" else "").filter { it.isNotEmpty() }.joinToString(" · ")
-    ListItem(
-        headlineContent = { Text(if (notebooks) "Notebook ${a.index + 1}" else "Account ${a.index}") },
-        supportingContent = {
-            Column {
-                MonoText(a.address, middle = true, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (secondary.isNotEmpty()) Text(secondary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        },
-        leadingContent = { RadioButton(selected = a.active, onClick = null, enabled = !disabled) },
-        modifier = Modifier.heightIn(min = 64.dp)
-            .clickable(enabled = !disabled, role = Role.RadioButton, onClick = onClick)
+    val off = if (disabled) 0.38f else 1f
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 64.dp)
+            .selectable(selected = a.active, enabled = !disabled, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 8.dp)
             .testTag(Ids.accountRow(a.index)),
-    )
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        RadioButton(selected = a.active, onClick = null, enabled = !disabled)
+        Column(Modifier.weight(1f).alpha(off)) {
+            Text(if (notebooks) "Notebook ${a.index + 1}" else "Account ${a.index}", style = MaterialTheme.typography.bodyLarge)
+            MonoText(a.address, middle = true, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (secondary.isNotEmpty()) Text(secondary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }

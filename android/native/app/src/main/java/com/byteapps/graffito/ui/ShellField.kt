@@ -118,20 +118,7 @@ fun ShellTextField(
     isError: Boolean = false,
     sensitiveClipboard: Boolean = false,
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val baseToolbar = androidx.compose.ui.platform.LocalTextToolbar.current
-    val toolbar = remember(baseToolbar, sensitiveClipboard) {
-        if (!sensitiveClipboard) baseToolbar else SensitiveClipToolbar(
-            baseToolbar,
-            selected = { state.value.text.substring(state.value.selection.min, state.value.selection.max) },
-            cut = {
-                val v = state.value
-                state.onUser(TextFieldValue(v.text.removeRange(v.selection.min, v.selection.max), TextRange(v.selection.min)))
-            },
-            write = { SensitiveClip.put(context, it) },
-        )
-    }
-    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalTextToolbar provides toolbar) {
+    WithSensitiveToolbar(sensitiveClipboard, { state.value }, state::onUser) {
         OutlinedTextField(
             value = state.value,
             onValueChange = state::onUser,
@@ -150,15 +137,68 @@ fun ShellTextField(
 }
 
 /**
- * Keyboard options for a field that holds key material or a recovery word:
- * plain visible text (no password keyboard, no masking), no autocorrect, no
- * suggestions, no capitals.
+ * Shows [content] with a selection toolbar whose Copy and Cut write a SENSITIVE clip (when [sensitive]);
+ * [value] reads the field's current value and [onChange] applies a cut.
+ */
+@Composable
+fun WithSensitiveToolbar(sensitive: Boolean, value: () -> TextFieldValue, onChange: (TextFieldValue) -> Unit, content: @Composable () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val baseToolbar = androidx.compose.ui.platform.LocalTextToolbar.current
+    val current = androidx.compose.runtime.rememberUpdatedState(value)
+    val change = androidx.compose.runtime.rememberUpdatedState(onChange)
+    val toolbar = remember(baseToolbar, sensitive) {
+        if (!sensitive) baseToolbar else SensitiveClipToolbar(
+            baseToolbar,
+            selected = { val v = current.value(); v.text.substring(v.selection.min, v.selection.max) },
+            cut = {
+                val v = current.value()
+                change.value(TextFieldValue(v.text.removeRange(v.selection.min, v.selection.max), TextRange(v.selection.min)))
+            },
+            write = { SensitiveClip.put(context, it) },
+        )
+    }
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalTextToolbar provides toolbar) {
+        // A field with a sensitive clipboard is a secret field: its keyboard does not learn from it either.
+        if (sensitive) NoPersonalizedLearning(content) else content()
+    }
+}
+
+/**
+ * Adds IME_FLAG_NO_PERSONALIZED_LEARNING to the EditorInfo of the text fields inside [content]:
+ * Compose's public KeyboardOptions has no such flag (PlatformImeOptions carries only the private IME
+ * option string), so the input-method request is intercepted before it reaches the keyboard.
+ */
+@Composable
+fun NoPersonalizedLearning(content: @Composable () -> Unit) =
+    androidx.compose.ui.platform.InterceptPlatformTextInput(NoLearningInterceptor, content)
+
+private object NoLearningInterceptor : androidx.compose.ui.platform.PlatformTextInputInterceptor {
+    override suspend fun interceptStartInputMethod(
+        request: androidx.compose.ui.platform.PlatformTextInputMethodRequest,
+        nextHandler: androidx.compose.ui.platform.PlatformTextInputSession,
+    ): Nothing = nextHandler.startInputMethod(
+        object : androidx.compose.ui.platform.PlatformTextInputMethodRequest {
+            override fun createInputConnection(outAttributes: android.view.inputmethod.EditorInfo): android.view.inputmethod.InputConnection {
+                val connection = request.createInputConnection(outAttributes)
+                outAttributes.imeOptions = outAttributes.imeOptions or android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+                return connection
+            }
+        },
+    )
+}
+
+/**
+ * Keyboard options for a field that holds key material or a recovery word: the password input
+ * type (keyboards offer no suggestions and do not learn from it) with NO visual transformation, so
+ * the text stays readable; no autocorrect, no capitals, and the personalised-learning private IME
+ * option. What the keyboard actually receives is asserted in `KeyboardFlagsTest`.
  */
 fun secretKeyboard(ime: androidx.compose.ui.text.input.ImeAction = androidx.compose.ui.text.input.ImeAction.Default) = KeyboardOptions(
     capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None,
     autoCorrectEnabled = false,
-    keyboardType = androidx.compose.ui.text.input.KeyboardType.Ascii,
+    keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
     imeAction = ime,
+    platformImeOptions = androidx.compose.ui.text.input.PlatformImeOptions("flagNoPersonalizedLearning"),
 )
 
 /** Writes text to the system clipboard marked sensitive (`EXTRA_IS_SENSITIVE`, honoured from API 33). */

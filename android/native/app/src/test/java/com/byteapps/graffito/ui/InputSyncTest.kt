@@ -60,6 +60,26 @@ class InputSyncTest {
         assertEquals(listOf("a", "", ""), QuizFields.split("a", 3))
     }
 
+    @Test fun aQuizFieldNeverHoldsLineBreaksOrEdgeSpaces() {
+        val sent = mutableListOf<String>()
+        val f = QuizFields(3, "") { sent += it; sent.size.toLong() }
+        // A paste of several words with line breaks stays in its field, as one line.
+        f.set(0, " legal\nwinner\r\nthank ")
+        assertEquals("legal winner thank", f.texts[0])
+        assertEquals("legal winner thank\n\n", sent.last())
+        // So the joined answer splits back into the same fields (after rotation or a shell echo).
+        assertEquals(f.texts, QuizFields.split(f.joined, 3))
+        assertEquals("a b", QuizFields.sanitize("a\nb"))
+    }
+
+    @Test fun aPhraseUnderTwelveWordsOfLettersIsIncomplete() {
+        assertEquals(true, com.byteapps.graffito.ui.screens.isIncompletePhrase(""))
+        assertEquals(true, com.byteapps.graffito.ui.screens.isIncompletePhrase("legal winner thank"))
+        assertEquals(false, com.byteapps.graffito.ui.screens.isIncompletePhrase("one two three four five six seven eight nine ten eleven twelve"))
+        assertEquals(false, com.byteapps.graffito.ui.screens.isIncompletePhrase("abandon 4"))
+        assertEquals(false, com.byteapps.graffito.ui.screens.isIncompletePhrase("xprv9s21Za"))
+    }
+
     @Test fun suggestionReplacesThePartialWord() {
         assertEquals("abandon ability ", applySuggestion("abandon abi", "ability"))
         assertEquals("abandon able ", applySuggestion("abandon ", "able"))

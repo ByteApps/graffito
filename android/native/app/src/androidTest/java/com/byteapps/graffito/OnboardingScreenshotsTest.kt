@@ -147,10 +147,20 @@ class OnboardingScreenshotsTest {
         show(fixture("import-key").let { it.copy(importKey = it.importKey.copy(importText = secret(""), importReady = false, importFeedbackKind = ImportFeedbackKind.Empty, importNotice = "Clipboard is empty.", importSuggestions = secret(""))) })
         snap("import-notice")
 
-        // Account picker.
-        show(fixture("account-picker"))
+        // Import: a phrase still being typed is neutral, not an error.
+        show(fixture("import-key-invalid"))
+        snap("import-incomplete")
+
+        // Account picker: new notebook, and the resting "Choose account" (switch) state. The fixture reuses
+        // five addresses; give every row its own so the screenshot reads like a real list.
+        fun distinct(v: ScreenViews) = v.copy(accountPicker = v.accountPicker.copy(
+            accounts = v.accountPicker.accounts.mapIndexed { i, a -> a.copy(address = "bcrt1p" + "%02d".format(i) + "q4x7vhk0m9d2ft8nj5w3c6ye0usg4rl2z8a7p9k3d5h6j8f2m4t6w9x0c3v5b7n1l") },
+        ))
+        show(distinct(fixture("account-picker")))
         snap("account-picker")
-        show(fixture("account-picker-loading"))
+        show(distinct(fixture("account-picker-switch")))
+        snap("account-picker-switch")
+        show(distinct(fixture("account-picker-loading")))
         rule.onNode(androidx.compose.ui.test.hasScrollAction()).performScrollToNode(androidx.compose.ui.test.hasTestTag(Ids.ACCOUNTS_SHOW_MORE))
         rule.waitForIdle(); Thread.sleep(500)
         snap("account-picker-loading")
@@ -179,7 +189,7 @@ class OnboardingScreenshotsTest {
         rule.waitUntil(8_000) { rule.onAllNodesWithTag(Ids.MODAL_DICE_CLEAR_CONFIRM).fetchSemanticsNodes().size == 1 }
         rule.waitForIdle(); Thread.sleep(900)
         snap("dice-start-over-dialog")
-        assertEquals(19, n)
+        assertEquals(21, n)
     }
 
     @Test fun light() = variant("light", night = false, scale = 1.0f)

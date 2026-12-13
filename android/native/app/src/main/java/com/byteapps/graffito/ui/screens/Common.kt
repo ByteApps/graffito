@@ -26,11 +26,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.byteapps.graffito.Ids
 
-/** A scrolling, keyboard-aware column for a pushed screen's content. */
+/** A scrolling, keyboard-aware column for a pushed screen's content ([ime] false: a pinned bottom bar of the screen handles the keyboard). */
 @Composable
-fun ScreenColumn(pad: PaddingValues, horizontal: androidx.compose.ui.unit.Dp = 20.dp, content: @Composable () -> Unit) {
+fun ScreenColumn(pad: PaddingValues, horizontal: androidx.compose.ui.unit.Dp = 20.dp, ime: Boolean = true, content: @Composable () -> Unit) {
     Column(
-        Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState())
+        Modifier.fillMaxSize().padding(pad).then(if (ime) Modifier.imePadding() else Modifier).verticalScroll(rememberScrollState())
             .padding(horizontal = horizontal, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) { content() }

@@ -47,16 +47,22 @@ class OnboardingRealModeTest {
         rule.waitForIdle()
     }
     private fun words() = model.app.ui().backupWordList.reveal().size
+    private fun ime(): Boolean { var v = false; scenario!!.onActivity { v = TestEnv.imeVisible(it) }; return v }
     private fun backToWelcome() {
+        // A soft keyboard still on screen (the randomness dialog's) takes the back press to close itself: wait for
+        // that specific condition instead of pressing again, and record it when it was the case.
+        if (ime()) {
+            TestEnv.record("back pressed while the keyboard was still showing; waiting for it to go")
+            rule.waitUntil(WAIT_MS) { !ime() }
+        }
         TestEnv.systemBack()
-        // A back press that lands while the shell is still settling the previous screen is dropped; press once more.
-        try { rule.waitUntil(6_000) { model.app.route() == Route.ONBOARDING } } catch (_: Throwable) { TestEnv.systemBack() }
         try { waitRoute(Route.ONBOARDING) } catch (e: Throwable) {
             throw AssertionError("back did not reach Welcome: route=${model.app.route()} trace=${model.routeTrace.toList()} tags=${rule.onAllNodes(androidx.compose.ui.test.SemanticsMatcher("screen") { n -> n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.TestTag)?.startsWith("screen.") == true }).fetchSemanticsNodes().map { it.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.TestTag) }}", e)
         }
     }
 
     @Test fun everyCreatePathGoesStraightToItsScreenWithoutTheEntropySourceScreen() {
+        val firstLine = RealEnv.cbLines().size // other tests of this process wrote earlier lines
         // Create a new key: 24 words from device randomness.
         rule.onNodeWithTag(Ids.DOOR_CREATE_DEVICE).performClick()
         waitRoute(Route.BACKUP_WORDS)
@@ -95,7 +101,8 @@ class OnboardingRealModeTest {
         TestEnv.record("onboarding route trace: ${trace.joinToString(",")}")
         assertFalse("entropy-source never appears: $trace", Route.ENTROPY_SOURCE in trace)
         assertTrue("the trace saw the words and the dice screens: $trace", Route.BACKUP_WORDS in trace && Route.DICE in trace)
-        assertEquals("one create line per path, none with an empty salt", 0, RealEnv.cbLines().count { it.contains("err=") })
-        assertEquals(6, RealEnv.cbLines().count { it.contains("door=create") })
+        val mine = RealEnv.cbLines().drop(firstLine)
+        assertEquals("one create line per path, none with an empty salt", 0, mine.count { it.contains("err=") })
+        assertEquals(6, mine.count { it.contains("door=create") })
     }
 }

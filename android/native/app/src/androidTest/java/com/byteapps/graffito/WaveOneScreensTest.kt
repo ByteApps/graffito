@@ -17,6 +17,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -102,32 +104,46 @@ class WaveOneScreensTest {
         rule.onNodeWithText("Write notes that live on Bitcoin.").assertIsDisplayed()
         assertEquals("no saved key in this fixture", 0, count(Ids.RESTORE_SAVED_KEY))
         assertEquals("the menu is closed", 0, count(Ids.MORE_OPTIONS_MENU))
-        tap(Ids.DOOR_CREATE_DEVICE)
         tap(Ids.DOOR_IMPORT)
+        waitDispatched(listOf(Action.Onboarding(OnboardingAction.DoorImport)))
         rule.onNodeWithTag(Ids.MORE_OPTIONS).performClick()
         rule.onNodeWithTag(Ids.MORE_OPTIONS_MENU).assertIsDisplayed()
         for (t in listOf("Create with 12 words", "Create with 18 words", "Create with dice rolls…", "Add your own randomness…")) rule.onNodeWithText(t).assertIsDisplayed()
-        rule.onNodeWithTag(Ids.CREATE_12).performClick()
-        rule.onNodeWithTag(Ids.MORE_OPTIONS).performClick()
-        rule.onNodeWithTag(Ids.CREATE_18).performClick()
-        rule.onNodeWithTag(Ids.MORE_OPTIONS).performClick()
-        rule.onNodeWithTag(Ids.CREATE_DICE).performClick()
+        scenario!!.close()
+        // A create runs once and then waits for the screen to change (a fixture never changes it), so each
+        // path gets a fresh launch and must dispatch exactly one action.
+        val paths: List<Pair<() -> Any, Action>> = listOf(
+            ({ tap(Ids.DOOR_CREATE_DEVICE) } to Action.Onboarding(OnboardingAction.DoorCreateDevice(24))),
+            ({ rule.onNodeWithTag(Ids.MORE_OPTIONS).performClick(); rule.onNodeWithTag(Ids.CREATE_12).performClick() } to Action.Onboarding(OnboardingAction.DoorCreateDevice(12))),
+            ({ rule.onNodeWithTag(Ids.MORE_OPTIONS).performClick(); rule.onNodeWithTag(Ids.CREATE_18).performClick() } to Action.Onboarding(OnboardingAction.DoorCreateDevice(18))),
+            ({ rule.onNodeWithTag(Ids.MORE_OPTIONS).performClick(); rule.onNodeWithTag(Ids.CREATE_DICE).performClick() } to Action.Onboarding(OnboardingAction.DoorCreateDice(24))),
+        )
+        for ((go, want) in paths) {
+            launch("onboarding", Route.ONBOARDING)
+            go()
+            waitDispatched(listOf(want))
+            // The guard: nothing else can create until the screen changes.
+            rule.onNodeWithTag(Ids.DOOR_CREATE_DEVICE).assertIsNotEnabled()
+            scenario!!.close()
+        }
         // Own randomness: Create is off until there is text; the text goes first as an input, then the action.
+        launch("onboarding", Route.ONBOARDING)
         rule.onNodeWithTag(Ids.MORE_OPTIONS).performClick()
         rule.onNodeWithTag(Ids.OWN_RANDOMNESS).performClick()
         rule.onNodeWithTag(Ids.DOOR_CREATE_WITH_SALT).assertIsNotEnabled()
         rule.onNodeWithTag(Ids.RANDOMNESS_FIELD).performTextInput("dice 4 2 6")
         waitInputs(listOf(ViewInput.EntropySalt(RedactedSecret("dice 4 2 6"))))
         rule.onNodeWithTag(Ids.DOOR_CREATE_WITH_SALT).assertIsEnabled().performClick()
-        waitDispatched(listOf(
-            Action.Onboarding(OnboardingAction.DoorCreateDevice(24)),
-            Action.Onboarding(OnboardingAction.DoorImport),
-            Action.Onboarding(OnboardingAction.DoorCreateDevice(12)),
-            Action.Onboarding(OnboardingAction.DoorCreateDevice(18)),
-            Action.Onboarding(OnboardingAction.DoorCreateDice(24)),
-            Action.Onboarding(OnboardingAction.DoorCreateWithSalt(24)),
-        ))
+        waitDispatched(listOf(Action.Onboarding(OnboardingAction.DoorCreateWithSalt(24))))
         assertTrue("no entropy-source pick on any create path", model.app.dispatched().none { it is Action.EntropySource })
+    }
+
+    @Test fun aSecondTapOnCreateSendsNothing() {
+        launch("onboarding", Route.ONBOARDING)
+        tap(Ids.DOOR_CREATE_DEVICE)
+        rule.onNodeWithTag(Ids.DOOR_CREATE_DEVICE).performClick()
+        rule.waitForIdle()
+        waitDispatched(listOf(Action.Onboarding(OnboardingAction.DoorCreateDevice(24))))
     }
 
     @Test fun welcomeWithASavedKeyMakesContinuePrimaryAndCreateSecondary() {
@@ -163,18 +179,30 @@ class WaveOneScreensTest {
         rule.onNodeWithText("Roll a real die, then tap the number you rolled.").assertIsDisplayed()
         rule.onNodeWithText("Last rolls").assertExists()
         rule.onNodeWithText("Fingerprint of your rolls (SHA-256)").assertExists()
+        // No rolls yet: Undo and Start over have nothing to act on.
+        assertEquals(0, model.views.value!!.ui.diceCount)
+        rule.onNodeWithTag(Ids.DICE_UNDO).assertIsNotEnabled()
+        rule.onNodeWithTag(Ids.DICE_CLEAR).assertIsNotEnabled()
         for (n in 1..6) tap(Ids.diceFace(n))
-        tap(Ids.DICE_UNDO)
-        tap(Ids.DICE_CLEAR)
-        waitDispatched(
-            (1..6).map { Action.Ui(UiAction.DiceRoll(it)) } + listOf(
-                Action.Dice(DiceAction.DICE_UNDO),
-                Action.Ui(UiAction.DiceClear),
-            ),
-        )
-        rule.onNodeWithTag(Ids.DICE_CONTINUE).performScrollTo().assertIsNotEnabled()
+        waitDispatched((1..6).map { Action.Ui(UiAction.DiceRoll(it)) })
+        // The primary is pinned below the scrolling content, disabled until enough rolls.
+        rule.onNodeWithTag(Ids.DICE_CONTINUE).assertIsDisplayed().assertIsNotEnabled()
         model.app.clearDispatched()
         backSendsNavBack()
+    }
+
+    @Test fun diceWithRollsEnablesUndoAndStartOverAndAsksBeforeClearing() {
+        launch("modal-dice-clear-confirm", Route.DICE)
+        rule.waitUntil(WAIT_MS) { count(Ids.MODAL_DICE_CLEAR_CONFIRM) == 1 }
+        rule.onAllNodesWithTag(Ids.NAV_BACK).filterToOne(hasText("Cancel")).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag(Ids.DICE_UNDO).assertIsEnabled().performClick()
+        rule.onNodeWithTag(Ids.OPEN_DICE_CLEAR_CONFIRM).assertIsEnabled().performClick()
+        waitDispatched(listOf(
+            Action.Ui(UiAction.NavBack),
+            Action.Dice(DiceAction.DICE_UNDO),
+            Action.Ui(UiAction.OpenDiceClearConfirm),
+        ))
     }
 
     @Test fun diceClearConfirmDialogDispatchesBothChoices() {
@@ -196,7 +224,7 @@ class WaveOneScreensTest {
         val ui = model.views.value!!.ui
         val words = ui.backupWordList.reveal()
         assertEquals(12, words.size)
-        rule.onNodeWithText("Your recovery phrase").assertIsDisplayed()
+        rule.onNodeWithText("Write down your recovery phrase").assertIsDisplayed()
         val node = rule.onNodeWithTag(Ids.BACKUP_WORDS).fetchSemanticsNode()
         val shown = node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)!!.joinToString("") { it.text }
         assertEquals(words.joinToString(" "), shown)
@@ -205,15 +233,11 @@ class WaveOneScreensTest {
         // The button is pinned: it is displayed without scrolling and below the words.
         rule.onNodeWithTag(Ids.BACKUP_CONTINUE).assertIsDisplayed()
         assertTrue(rule.onNodeWithTag(Ids.BACKUP_CONTINUE).fetchSemanticsNode().boundsInRoot.top >= node.boundsInRoot.bottom)
-        // Regenerate is in the overflow menu.
+        // No Regenerate anywhere (Back, then "Create a new key", is how to get new words): no overflow, no menu item.
         assertEquals(0, count(Ids.REGENERATE_WORDS))
-        rule.onNodeWithContentDescription("More").performClick()
-        tap(Ids.REGENERATE_WORDS)
+        assertEquals(0, rule.onAllNodesWithContentDescription("More").fetchSemanticsNodes().size)
         tap(Ids.BACKUP_CONTINUE)
-        waitDispatched(listOf(
-            Action.BackupWords(BackupWordsAction.REGENERATE_WORDS),
-            Action.BackupWords(BackupWordsAction.BACKUP_CONTINUE),
-        ))
+        waitDispatched(listOf(Action.BackupWords(BackupWordsAction.BACKUP_CONTINUE)))
         model.app.clearDispatched()
         backSendsNavBack()
     }
@@ -247,6 +271,9 @@ class WaveOneScreensTest {
         for (p in model.views.value!!.quiz.quizPositions.filter { it !in wrong }) {
             assertEquals(0, rule.onAllNodesWithText("Word $p doesn't match. Check your paper copy.").fetchSemanticsNodes().size)
         }
+        // The per-field message says it; the shell's raw status line is not shown next to it.
+        assertTrue(model.views.value!!.ui.status.isNotEmpty())
+        assertEquals(0, rule.onAllNodesWithText(model.views.value!!.ui.status, substring = true).fetchSemanticsNodes().size)
     }
 
     @Test fun importEnablesOnlyWhenReadyAndShowsTheFeedbackKind() {
@@ -279,11 +306,18 @@ class WaveOneScreensTest {
         waitDispatched(listOf(Action.ImportKey(ImportKeyAction.ImportConfirm(RedactedSecret(text)))))
     }
 
-    @Test fun importInvalidShowsTheMessageAndStaysDisabled() {
+    @Test fun importInvalidShowsTheMessageOnceThePhraseIsComplete() {
         launch("import-key-invalid", Route.IMPORT_KEY)
         val kind = model.views.value!!.importKey.importFeedbackKind as uniffi.graffito_shell.ImportFeedbackKind.Invalid
+        // The fixture's text is three words: still being typed, so the shell's "invalid" is not shown (neutral).
+        assertEquals("a phrase under 12 words shows no error", 0, rule.onAllNodesWithText(kind.v1).fetchSemanticsNodes().size)
+        rule.onNodeWithTag(Ids.IMPORT_CONFIRM).performScrollTo().assertIsNotEnabled()
+        // Twelve words of letters (or any other characters) are judged: the message appears.
+        rule.onNodeWithTag(Ids.IMPORT_FIELD).performTextReplacement("one two three four five six seven eight nine ten eleven twelve")
         rule.onNodeWithText(kind.v1).assertIsDisplayed()
         rule.onNodeWithTag(Ids.IMPORT_CONFIRM).performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithTag(Ids.IMPORT_FIELD).performTextReplacement("abandon ability able 4")
+        rule.onNodeWithText(kind.v1).assertIsDisplayed()
     }
 
     @Test fun accountPickerShowsMoreAccountsAndTheNotebookNameField() {
@@ -292,6 +326,10 @@ class WaveOneScreensTest {
         // Notebook mode: a slot that already is a notebook cannot be picked.
         rule.onNodeWithTag(Ids.accountRow(0)).assertIsNotEnabled()
         rule.onNodeWithTag(Ids.accountRow(2)).assertIsEnabled()
+        // Rows are selectable radio rows, so TalkBack announces the selection.
+        val cfg = rule.onNodeWithTag(Ids.accountRow(2)).fetchSemanticsNode().config
+        assertEquals(androidx.compose.ui.semantics.Role.RadioButton, cfg.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Role))
+        assertTrue(cfg.contains(androidx.compose.ui.semantics.SemanticsProperties.Selected))
         assertEquals("no Prev / Next paging", 0, count(Ids.ACCOUNTS_PAGE))
         tap(Ids.accountRow(2))
         rule.onNodeWithTag(Ids.ACCOUNTS_SHOW_MORE).performScrollTo().assertIsEnabled().performClick()
@@ -307,8 +345,10 @@ class WaveOneScreensTest {
         backSendsNavBack()
     }
 
-    @Test fun accountPickerWhileLoadingDisablesShowMore() {
+    @Test fun accountPickerWhileLoadingShowsAProgressRowInsteadOfTheButton() {
         launch("account-picker-loading", Route.ACCOUNT_PICKER)
-        rule.onNodeWithTag(Ids.ACCOUNTS_SHOW_MORE).performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithTag(Ids.ACCOUNTS_SHOW_MORE).performScrollTo().assertTextContains("Loading more accounts", substring = true)
+        assertEquals(0, rule.onAllNodesWithText("Show more accounts").fetchSemanticsNodes().size)
+        assertTrue("no second request can be sent", rule.onNodeWithTag(Ids.ACCOUNTS_SHOW_MORE).fetchSemanticsNode().config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.OnClick) == null)
     }
 }

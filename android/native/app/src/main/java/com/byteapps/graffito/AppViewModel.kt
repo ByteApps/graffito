@@ -89,6 +89,10 @@ class AppViewModel(application: Application, private val options: StartOptions) 
      */
     val routeTrace: MutableList<uniffi.graffito_shell.Route> = java.util.concurrent.CopyOnWriteArrayList()
 
+    /** The latest input of each kind that the shell has not applied yet: (number, input). Guarded by this model's monitor. */
+    private val pendingInputs = LinkedHashMap<kotlin.reflect.KClass<out ViewInput>, Pair<Long, ViewInput>>()
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
     /** The shell's current views as value types; `ui.screen` is the current route. */
     val views: StateFlow<ScreenViews?> = _views
 
@@ -162,8 +166,21 @@ class AppViewModel(application: Application, private val options: StartOptions) 
         _ready.value = true
     }
 
-    @Synchronized
-    override fun changed(sections: List<ViewSection>) = pull(sections.toSet())
+    /**
+     * A section changed (called on the shell's thread). The read happens on the MAIN thread, after this
+     * call has returned, counter first (see [pull]):
+     *  - Contract 5: the shell records its own write to a UI-written field as acknowledged only when a
+     *    read happens AFTER the driver recorded it, and a read made inside this call can come too early;
+     *    the user's next edit would then be rejected as an "unseen shell write".
+     *  - The views are Compose state, so they are published from the main thread only. Published from the
+     *    shell's thread, a collector can be resumed inline there (the Compose test clock does), and the
+     *    composition's disposals then run off the main thread and throw, which left the screen frozen and
+     *    the activity's own back handler taking the next back press.
+     */
+    override fun changed(sections: List<ViewSection>) {
+        val set = sections.toSet()
+        main.post { synchronized(this) { pull(set) } }
+    }
 
     @Synchronized
     private fun pull(s: Set<ViewSection>) {
@@ -176,13 +193,14 @@ class AppViewModel(application: Application, private val options: StartOptions) 
         // direction). Each section keeps the count it was read under: a field adopts a snapshot
         // only when that count has reached the number of its own latest input.
         val applied = app.inputsApplied().toLong()
+        pendingInputs.values.removeAll { it.first <= applied }
         val cur = _views.value
         val appliedBySection = HashMap(cur?.applied ?: emptyMap())
         fun <T> pick(section: ViewSection, old: T?, read: () -> T): T =
             if (section in s || old == null) { appliedBySection[section] = applied; read() } else old
         // The shell derives the open modals from flags on the UI view and may
         // report only Ui, so a Ui change refreshes them too.
-        _views.value = ScreenViews(
+        val fresh = ScreenViews(
             ui = pick(ViewSection.UI, cur?.ui) { app.ui() },
             modals = if (ViewSection.UI in s || ViewSection.MODALS in s || cur == null) app.openModals() else cur.modals,
             info = pick(ViewSection.INFO, cur?.info) { app.info() },
@@ -201,8 +219,13 @@ class AppViewModel(application: Application, private val options: StartOptions) 
             publicKeys = pick(ViewSection.PUBLIC_KEYS, cur?.publicKeys) { app.publicKeys() },
             modalsView = pick(ViewSection.MODALS, cur?.modalsView) { app.modals() },
             applied = appliedBySection,
-        ).also { v -> if (routeTrace.lastOrNull() != v.ui.screen) routeTrace.add(v.ui.screen) }
+        )
+        // A field's own latest input the shell has not processed yet outranks a snapshot read before
+        // it (the same rule as the screen's field): keep the model's copy of it.
+        _views.value = pendingInputs.values.fold(fresh) { v, p -> v.withInput(p.second) }
+            .also { v -> if (routeTrace.lastOrNull() != v.ui.screen) routeTrace.add(v.ui.screen) }
     }
+
 
     /**
      * Re-read [section] now. A read acknowledges the shell's writes to that section's UI-written
@@ -225,7 +248,9 @@ class AppViewModel(application: Application, private val options: StartOptions) 
         // switch) then shows what the shell holds. Done under the same monitor
         // as pull(), before the call, so a later shell rewrite always wins.
         _views.value = _views.value?.withInput(input)
-        return app.setInput(input).toLong()
+        val n = app.setInput(input).toLong()
+        if (n > 0) pendingInputs[input::class] = n to input
+        return n
     }
 
     /** Fixture mode only (test hooks): replace the state with a named fixture. */
@@ -233,6 +258,7 @@ class AppViewModel(application: Application, private val options: StartOptions) 
     fun loadFixture(name: String) {
         check(testHooksEnabled()) { "fixtures need a test-hooks build" }
         app.loadFixture(name)
+        synchronized(this) { pendingInputs.clear() }
         pull(ALL_VIEWS)
     }
 

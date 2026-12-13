@@ -22,7 +22,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -47,7 +46,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.byteapps.graffito.Ids
+import com.byteapps.graffito.ui.KeyIcon
 import com.byteapps.graffito.ui.ScreenScaffold
+import com.byteapps.graffito.ui.secureDialogProperties
 import com.byteapps.graffito.ui.ShellFieldState
 import com.byteapps.graffito.ui.ShellTextField
 import com.byteapps.graffito.ui.secretKeyboard
@@ -87,6 +88,9 @@ fun OnboardingScreen(
     var menu by remember { mutableStateOf(false) }
     var randomness by remember { mutableStateOf(false) }
     val debounce = rememberDebounce()
+    // A create runs once: its buttons stay disabled until the route changes (this screen leaves) or an error arrives.
+    val once = rememberOnce(status)
+    val creating = once.fired
     Surface(Modifier.fillMaxSize().testTag(Ids.screen(Route.ONBOARDING))) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
             val minHeight = maxHeight
@@ -118,13 +122,13 @@ fun OnboardingScreen(
                             Modifier.fillMaxWidth().testTag(Ids.SAVED_KEY_NOTICE),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                            Icon(KeyIcon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                             Text("A saved key was found on this phone.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Button(onClick = { debounce("k1") { callbacks.onContinueSaved() } }, modifier = create.testTag(Ids.RESTORE_SAVED_KEY)) { Text("Continue with saved key") }
-                        OutlinedButton(onClick = { debounce("k2") { callbacks.onCreateDevice(24) } }, modifier = create.testTag(Ids.DOOR_CREATE_DEVICE)) { Text("Create a new key") }
+                        OutlinedButton(onClick = { once.run { callbacks.onCreateDevice(24) } }, enabled = !creating, modifier = create.testTag(Ids.DOOR_CREATE_DEVICE)) { Text("Create a new key") }
                     } else {
-                        Button(onClick = { debounce("k3") { callbacks.onCreateDevice(24) } }, modifier = create.testTag(Ids.DOOR_CREATE_DEVICE)) { Text("Create a new key") }
+                        Button(onClick = { once.run { callbacks.onCreateDevice(24) } }, enabled = !creating, modifier = create.testTag(Ids.DOOR_CREATE_DEVICE)) { Text("Create a new key") }
                     }
                     OutlinedButton(onClick = { debounce("k4") { callbacks.onImport() } }, modifier = create.testTag(Ids.DOOR_IMPORT)) { Text("I already have a key") }
                     Box {
@@ -135,15 +139,15 @@ fun OnboardingScreen(
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, modifier = Modifier.testTag(Ids.MORE_OPTIONS_MENU)) {
                             DropdownMenuItem(
                                 text = { Text("Create with 12 words") }, modifier = Modifier.testTag(Ids.CREATE_12),
-                                onClick = { menu = false; debounce("k5") { callbacks.onCreateDevice(12) } },
+                                enabled = !creating, onClick = { menu = false; once.run { callbacks.onCreateDevice(12) } },
                             )
                             DropdownMenuItem(
                                 text = { Text("Create with 18 words") }, modifier = Modifier.testTag(Ids.CREATE_18),
-                                onClick = { menu = false; debounce("k6") { callbacks.onCreateDevice(18) } },
+                                enabled = !creating, onClick = { menu = false; once.run { callbacks.onCreateDevice(18) } },
                             )
                             DropdownMenuItem(
                                 text = { Text("Create with dice rolls…") }, modifier = Modifier.testTag(Ids.CREATE_DICE),
-                                onClick = { menu = false; debounce("k7") { callbacks.onCreateDice(24) } },
+                                enabled = !creating, onClick = { menu = false; once.run { callbacks.onCreateDice(24) } },
                             )
                             DropdownMenuItem(
                                 text = { Text("Add your own randomness…") }, modifier = Modifier.testTag(Ids.OWN_RANDOMNESS),
@@ -159,7 +163,7 @@ fun OnboardingScreen(
         RandomnessDialog(
             salt,
             onCancel = { randomness = false },
-            onCreate = { randomness = false; debounce("k8") { callbacks.onCreateWithSalt(24) } },
+            onCreate = { randomness = false; once.run { callbacks.onCreateWithSalt(24) } },
         )
     }
 }
@@ -171,8 +175,11 @@ fun OnboardingScreen(
 @Composable
 private fun RandomnessDialog(salt: ShellFieldState, onCancel: () -> Unit, onCreate: () -> Unit) {
     val ready = salt.text.isNotBlank()
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     AlertDialog(
         onDismissRequest = onCancel,
+        // The user's own randomness is key material: this window is capture-proof whatever screen is under it.
+        properties = secureDialogProperties(always = true),
         title = { Text("Add your own randomness") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
@@ -183,13 +190,13 @@ private fun RandomnessDialog(salt: ShellFieldState, onCancel: () -> Unit, onCrea
                 ShellTextField(
                     state = salt, label = "Your randomness", modifier = Modifier.testTag(Ids.RANDOMNESS_FIELD),
                     keyboardOptions = secretKeyboard(ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { if (ready) onCreate() }),
+                    keyboardActions = KeyboardActions(onDone = { if (ready) { keyboard?.hide(); onCreate() } }),
                     sensitiveClipboard = true,
                 )
             }
         },
         confirmButton = {
-            TextButton(onClick = onCreate, enabled = ready, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.DOOR_CREATE_WITH_SALT)) { Text("Create key") }
+            TextButton(onClick = { keyboard?.hide(); onCreate() }, enabled = ready, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.DOOR_CREATE_WITH_SALT)) { Text("Create key") }
         },
         dismissButton = { TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") } },
     )
@@ -208,6 +215,24 @@ fun rememberDebounce(windowMs: Long = 700): (String, () -> Unit) -> Unit {
             if (now - (last[key] ?: -windowMs) >= windowMs) { last[key] = now; action() }
         }
     }
+}
+
+/** An action that runs once until [rememberOnce]'s key changes (a route change disposes the screen, which resets it as well). */
+class Once internal constructor(private val state: androidx.compose.runtime.MutableState<Boolean>) {
+    val fired: Boolean get() = state.value
+    fun run(action: () -> Unit) { if (!state.value) { state.value = true; action() } }
+}
+
+/**
+ * Guards a create against a double tap without a timer: after the first tap [Once.fired] stays true (the screen
+ * disables its buttons) until [resetKey] changes, which is how an error (a new status) re-enables them; a success
+ * leaves the screen.
+ */
+@Composable
+fun rememberOnce(resetKey: Any?): Once {
+    val state = remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(resetKey) { state.value = false }
+    return remember { Once(state) }
 }
 
 /**

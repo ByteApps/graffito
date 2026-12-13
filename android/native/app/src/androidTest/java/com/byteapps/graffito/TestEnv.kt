@@ -42,6 +42,10 @@ object TestEnv {
         File(dir, name).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    /** Whether the soft keyboard is showing in [activity]'s window right now (the keyboard takes the first back press). */
+    fun imeVisible(activity: android.app.Activity): Boolean =
+        androidx.core.view.ViewCompat.getRootWindowInsets(activity.window.decorView)?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
+
     /** The system back button as a key event, injected like a real press. */
     fun systemBack() {
         inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)

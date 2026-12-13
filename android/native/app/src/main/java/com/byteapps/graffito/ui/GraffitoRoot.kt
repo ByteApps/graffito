@@ -156,6 +156,12 @@ data class ScreenViews(
 }
 
 /**
+ * Routes that show key material (recovery words, the roll fingerprint and last rolls, private keys,
+ * the import and quiz fields): capture-proof, and so are the dialogs shown over them.
+ */
+val SECURE_ROUTES = setOf(Route.BACKUP_WORDS, Route.PRIVATE_KEYS, Route.IMPORT_KEY, Route.QUIZ, Route.DICE)
+
+/**
  * The last rolls for the dice screen: the tail of the rolls tapped on this screen while the list
  * still matches the shell's count, a dash per roll the screen did not see (a kept sequence).
  */
@@ -247,8 +253,7 @@ fun GraffitoContent(
     BackHandler(enabled = shellHandlesBack) { dispatch(Action.Ui(UiAction.NavBack)) }
 
     // Screens that show key material are capture-proof (the Slint app's list).
-    val secure = route == Route.BACKUP_WORDS || route == Route.PRIVATE_KEYS || route == Route.IMPORT_KEY || route == Route.QUIZ ||
-        Modal.PQ_IMPORTED_PRIVATE in modals
+    val secure = route in SECURE_ROUTES || Modal.PQ_IMPORTED_PRIVATE in modals
     LaunchedEffect(secure) { onSecureScreen(secure) }
     // The window flag itself does not wait for the shell: the UI holds it while any secure
     // content is composed (see SecureWindow). Without a host-owned one (tests, previews) the
@@ -299,10 +304,12 @@ fun GraffitoContent(
     val tab = Tab.of(route)
     // The shell exposes no list of rolls (contract request), so the screen keeps the ones tapped here.
     val rolls = remember { androidx.compose.runtime.mutableStateListOf<Int>() }
+    val latest = androidx.compose.runtime.rememberUpdatedState(views)
     LaunchedEffect(ui.diceCount) { if (ui.diceCount == 0) rolls.clear() }
     androidx.compose.runtime.CompositionLocalProvider(
         LocalScreenSnackbars provides snackbars,
         LocalInputApplied provides { section -> views.applied[section] ?: 0L },
+        LocalOverlaySecurity provides OverlaySecurity(overSecureScreen = secure, windowsBound = secureWindow == null || secureWindow.isBound()),
     ) {
     Scaffold(
         modifier = Modifier.semantics { testTagsAsResourceId = true },
@@ -324,7 +331,7 @@ fun GraffitoContent(
         ) { r ->
             val back = { dispatch(Action.Ui(UiAction.NavBack)) }
             // The outgoing screen stays composed through the exit transition, so it keeps the flag.
-            if (r == Route.BACKUP_WORDS || r == Route.PRIVATE_KEYS || r == Route.IMPORT_KEY || r == Route.QUIZ) HoldSecure(sw)
+            if (r in SECURE_ROUTES) HoldSecure(sw)
             when (r) {
                 Route.INFO -> InfoScreen(views.info, onBack = back)
                 Route.TERMS -> {
@@ -359,15 +366,17 @@ fun GraffitoContent(
                     onRoll = { rolls.add(it); dispatch(Action.Ui(UiAction.DiceRoll(it))) },
                     onUndo = { rolls.removeLastOrNull(); dispatch(Action.Dice(DiceAction.DICE_UNDO)) },
                     onStartOver = {
-                        if (ui.diceCount <= 5) rolls.clear()
-                        dispatch(Action.Ui(if (ui.diceCount > 5) UiAction.OpenDiceClearConfirm else UiAction.DiceClear))
+                        // The roll count at the moment of the tap, not the one this composition was made with.
+                        val now = latest.value.ui.diceCount
+                        if (now <= 5) rolls.clear()
+                        dispatch(Action.Ui(if (now > 5) UiAction.OpenDiceClearConfirm else UiAction.DiceClear))
                     },
                     onContinue = { dispatch(Action.Dice(DiceAction.DICE_CONTINUE)) },
                     onBack = back,
+                    status = ui.status,
                 )
                 Route.BACKUP_WORDS -> BackupWordsScreen(
                     views.backupWords, ui.backupWordList.reveal(),
-                    onRegenerate = { dispatch(Action.BackupWords(BackupWordsAction.REGENERATE_WORDS)) },
                     onContinue = { dispatch(Action.BackupWords(BackupWordsAction.BACKUP_CONTINUE)) },
                     onBack = back,
                 )
@@ -466,7 +475,7 @@ fun GraffitoContent(
             }
         }
     }
-    }
+    // Dialogs stay inside the provider: their windows read the overlay security.
     if (Modal.NB_RENAME in modals) {
         NbRenameDialog(
             views.modalsView,
@@ -505,6 +514,7 @@ fun GraffitoContent(
             onConfirm = { rolls.clear(); dispatch(Action.Ui(UiAction.DiceClear)) },
             onKeep = { dispatch(Action.Ui(UiAction.NavBack)) },
         )
+    }
     }
 }
 

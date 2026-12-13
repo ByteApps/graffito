@@ -6,6 +6,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasText
@@ -135,7 +136,8 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
         for (i in 1..3) {
             val n = rule.onNodeWithTag(Ids.quizWordField(i))
             try { n.performScrollTo() } catch (e: Throwable) {}
-            n.performTextReplacement(words.getOrElse(i - 1) { "x" })
+            // A short answer is sent as it is: a position the spec gave no word for stays empty.
+            n.performTextReplacement(words.getOrElse(i - 1) { "" })
         }
         idle()
     }
@@ -165,6 +167,15 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
 
     override fun textOf(id: String): String {
         ensure()
+        // The quiz says which words are wrong next to the fields and hides the shell's raw line then (design review):
+        // the spec's "a wrong answer surfaces a status message" is read from that per-field message.
+        if (id == Ids.STATUS) {
+            try { rule.waitUntil(WAIT_MS) { rule.onAllNodesWithTag(id, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() || rule.onAllNodesWithText("doesn't match", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() } } catch (e: Throwable) {}
+            if (rule.onAllNodesWithTag(id, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) {
+                val m = rule.onAllNodesWithText("doesn't match", substring = true, useUnmergedTree = true).fetchSemanticsNodes()
+                if (m.isNotEmpty()) return m.first().config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text } ?: ""
+            }
+        }
         if (id == "backup-words.words" && rule.onAllNodesWithTag(id, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) lastText[id]?.let { return it }
         if (rule.onAllNodesWithTag(id, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) {
             try { rule.waitUntil(WAIT_MS) { rule.onAllNodesWithTag(id, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() } } catch (e: Throwable) {}
