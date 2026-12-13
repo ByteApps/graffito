@@ -115,8 +115,20 @@ against the interface file when it is first used.
    and `strings.xml`; strings Rust formats (status lines, balances, badges)
    stay in Rust.
 8. **Android follows the wallpaper** (Sal, 2026-12-11): dynamic colour on
-   Android 12 and later, the orange-seeded scheme below that. Tests pin a
-   fixed scheme so screenshots are comparable.
+   Android 12 and later, the default Material scheme below that (no orange:
+   see decision 9). Tests pin a fixed scheme so screenshots are comparable.
+9. **System accent, no orange** (Sal, 2026-12-13): every platform uses its
+   own accent colour for primary actions, as the approved mockup shows.
+10. **Capture protection is wider than the Slint app's** (Sal, 2026-12-13):
+    besides the recovery-phrase and private-key screens, the native apps
+    block screenshots and recording on the import screen, the backup quiz
+    and private note detail. The dice screen and the own-randomness prompt
+    are protected too, since they show material the key is made from.
+11. **"From file…" stays on the import screen** (Sal, 2026-12-13), although
+    the mockup does not show it.
+12. **One platform at a time, Android first** (Sal, 2026-12-13). The Apple
+    onboarding rebuild in progress finishes; further Apple waves wait until
+    the Android waves, and the shared-core changes they need, are done.
 9. **Mac UI tests never touch the real pointer or keyboard** (Sal,
    2026-12-11). They go through a simulated-input driver, so several agents
    and Sal can use the Mac at the same time. See "Simulated input on the
@@ -315,8 +327,9 @@ Shared across the three:
   grid and the recovery-word grid. Review rejects a hand-built control that
   the platform provides.
 
-- Bitcoin orange `#F7931A` is the tint, used for the primary action and
-  little else. Light and dark both supported; today's app is dark only.
+- The platform's own accent colour is the tint (decision 9); Bitcoin orange
+  is not used for controls. Light and dark both supported; today's app is
+  dark only.
 - Addresses, txids, keys and PSBTs are monospaced and middle-truncated.
 - Every control has a stable identifier named after its action
   (`home.compose`, `compose.text`), taken from one table generated out of the
@@ -348,8 +361,8 @@ with glass controls.
 
 **Android (Material 3 Expressive).** A three-item navigation bar (Notes,
 Wallet, Settings). `MaterialExpressiveTheme` with the
-expressive motion scheme; dynamic colour on Android 12 and later, a scheme
-seeded from the orange below that. Edge to edge, predictive back, Navigation
+expressive motion scheme; dynamic colour on Android 12 and later, the
+default Material scheme below that. Edge to edge, predictive back, Navigation
 3 bound to the shell's stack. Large flexible top app bars, a floating toolbar
 with the Compose FAB on the notes list, a FAB menu for New notebook and
 Restore, a button group for the fee choice, the morphing loading indicator
@@ -778,6 +791,12 @@ and set-value actions, which also leave the pointer alone); that needs the
 Accessibility permission granted once to the driver.
 
 ### Parallel runs
+
+Measured on this Mac (2026-12-13): two full loops plus a third worker's
+builds at once pushed the load average to about 100, and emulator tests
+then failed on timeouts that pass alone. Run one loop that uses a simulator
+or emulator at a time; the isolation below prevents collisions, not
+overload.
 
 The whole loop takes `--run-id`, and everything a run owns is derived from
 it, so agents do not collide:
