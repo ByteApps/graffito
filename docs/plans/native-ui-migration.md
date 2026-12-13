@@ -684,16 +684,25 @@ build and test logs in files and only verdict lines on the terminal.
    set from the same fixture.
 9. **Contact sheet.** ImageMagick builds one image per screen, Slint, iOS,
    macOS, Android side by side, and an `index.html` over all 28.
-10. **Review.** I open every sheet and write `review.md` in the run
-    directory, one entry per screen and platform, against this rubric:
-    content parity with the Slint screen (every value and control present or
-    listed as moved); hierarchy and one clear primary action; nothing
-    clipped, truncated or overlapping, including at the largest text size;
-    contrast in light and dark; target sizes; safe areas and edge to edge;
-    platform idiom (glass only on the control layer; expressive components
-    used as intended); empty, loading and error states. A finding is a
-    blocker, a fix or a note. Blockers and fixes go back into the code and
-    the loop runs again. A wave is done at zero blockers and zero open fixes.
+10. **Review.** I run the `design-reviewer` subagent
+    (`.claude/agents/design-reviewer.md`) on the run directory and save its
+    review as `review.md` there, one entry per screen and platform, against
+    this rubric: content parity with the Slint screen (every value and
+    control present or listed as moved); hierarchy and one clear primary
+    action; nothing clipped, truncated or overlapping, including at the
+    largest text size; contrast in light and dark; target sizes; safe areas
+    and edge to edge; platform idiom (glass only on the control layer;
+    expressive components used as intended); empty, loading and error
+    states; ergonomics (thumb reach, placement next to what a control acts
+    on, keyboard and input, primary action reachable without scrolling);
+    ease of use (tap and decision counts for the six common tasks against
+    the UX review's targets, defaults, confirmation and undo, feedback); and
+    intuitiveness (a first-time user knows what each screen is for and what
+    to do next, discoverability, predictable navigation, plain language). I
+    read the sheets myself as well and add anything it missed. A finding is
+    a blocker, a fix or a note. Blockers and fixes go back into the code and
+    the loop runs again. A wave is done at zero blockers and zero open
+    fixes. No UI change set is reported done before its review passes.
 11. **Regression.** Once a screen passes review its screenshots are the
     approved set for that platform. Later runs compare against them with
     `magick compare` and a small tolerance, and list every changed screen for
