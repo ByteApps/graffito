@@ -86,6 +86,8 @@ impl State {
             UiAction::OpenPqBackupConfirm => self.on_open_pq_backup_confirm(),
             UiAction::NbRenameCancel => self.on_nb_rename_cancel(),
             UiAction::NotesLoadMore => self.on_notes_load_more(),
+            UiAction::OpenQrZoom(target) => self.on_open_qr_zoom(target),
+            UiAction::SetPublicKeyRowExpanded(i, e) => self.on_set_public_key_row_expanded(i, e),
             // Hand-wired in `run()`; see the header.
             UiAction::SyncBusyToast
             | UiAction::CancelScan
@@ -185,6 +187,7 @@ impl State {
             HomeAction::OpenNoteWebUrl(a0) => self.on_open_note_web_url(a0.into()),
             HomeAction::ComposeOpen => self.on_compose_open(),
             HomeAction::ToggleSender(a0, a1) => self.on_toggle_sender(a0.into(), a1),
+            HomeAction::ShowOnlySenders(keys) => self.on_show_only_senders(keys),
         }
     }
 

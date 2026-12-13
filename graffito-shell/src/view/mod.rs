@@ -273,6 +273,14 @@ pub struct UiView {
     pub focus_back_scope_nonce: i32,
     /// `in-out`.
     pub nav_back_nonce: i32,
+    /// Native-only (2026-12-13): what the QR zoom shows. Set by
+    /// `UiAction::OpenQrZoom` together with `qr_zoom_open`; empty when the
+    /// zoom was opened by Slint (which keeps its own image).
+    pub qr_zoom_title: String,
+    /// Native-only: the text the zoomed QR encodes (the address or key).
+    pub qr_zoom_value: String,
+    /// Native-only: the zoomed QR's modules (empty when none).
+    pub qr_zoom_qr: crate::qr::QrMatrix,
 }
 
 impl Default for UiView {
@@ -382,6 +390,9 @@ impl Default for UiView {
             senders: Default::default(),
             focus_back_scope_nonce: 0,
             nav_back_nonce: 0,
+            qr_zoom_title: Default::default(),
+            qr_zoom_value: Default::default(),
+            qr_zoom_qr: Default::default(),
         }
     }
 }

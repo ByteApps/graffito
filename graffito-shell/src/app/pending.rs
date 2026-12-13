@@ -1137,6 +1137,10 @@ pub fn apply_act_retry_result(&mut self, r: ActRetryResult) {
     match r.result {
         Ok(txid) => {
             println!("cb: act-retry ref={} txid={txid} ok", r.ref_id);
+            // A note whose first broadcast failed is published by this one.
+            if st.unaccepted.remove(&r.ref_id) {
+                st.note_published();
+            }
             st.view.ui.status = format!("rebroadcast {}…", &txid[..12.min(txid.len())]).into();
             show_toast(&mut st.view, &format!("Rebroadcast ok · {}", &txid[..8.min(txid.len())]));
         }
@@ -1161,6 +1165,11 @@ pub fn apply_act_bump_result(&mut self, r: ActBumpResult) {
                 "cb: act-bump ref={} txid={} fee={} rate={:.1} ok",
                 r.ref_id, r.txid, r.fee, r.new_rate
             );
+            // The mark follows a note's rename to the replacement's txid.
+            let was_unaccepted = st.unaccepted.remove(&r.txid) | st.unaccepted.remove(&r.ref_id);
+            if was_unaccepted {
+                st.note_published();
+            }
             st.view.ui.status = format!("sped up: {}…", &bt[..12.min(bt.len())]).into();
             show_toast(&mut st.view, &format!("Sped up · {}", &bt[..8.min(bt.len())]));
         }
@@ -1451,6 +1460,7 @@ pub fn apply_psbt_broadcast_result(&mut self, r: PsbtBroadcastResult) {
                 // store as Pending exactly like a keyed compose (inputs
                 // locked, change spendable, raw hex kept for rebroadcast).
                 st.record_watch_note(&wn, txid, raw, vsize as u64);
+                st.note_published();
                 // plans/PLAN-pnte-redesign.md: the note id IS the txid.
                 println!(
                     "cb: compose id={txid} txid={txid} fee={} vsize={vsize} to={} private={} gift={} watch={} broadcast=ok",
@@ -1609,6 +1619,7 @@ pub fn apply_notebook_compose_result(&mut self, r: NotebookComposeResult) {
             if r.pq_flags != 0 {
                 println!("cb: pq-compose flags={}", r.pq_flags);
             }
+            st.note_published();
             st.view.ui.status = format!("broadcast {}…", &txid[..12.min(txid.len())]).into();
             st.view.compose.compose_text = "".into();
             st.view.ui.change_address = "".into();
@@ -1624,6 +1635,8 @@ pub fn apply_notebook_compose_result(&mut self, r: NotebookComposeResult) {
         }
         Err(e) => {
             println!("cb: compose broadcast err={e}");
+            // Recorded but never accepted: a later accepted rebroadcast is its publish.
+            st.unaccepted.insert(r.note_id.clone());
             st.view.ui.return_screen = Route::Home;
             st.update_activity();
             let base = st.base_url().unwrap_or_default();
@@ -1642,6 +1655,7 @@ pub fn apply_spending_compose_result(&mut self, r: SpendingComposeResult) {
     let st = self;
     match r.result {
         Ok(_echo) => {
+            st.note_published();
             // Drop the coins this tx just spent from the runtime cache
             // immediately (finding 1: an immediate second compose must
             // never see an already-spent UTXO).
@@ -1752,6 +1766,7 @@ pub fn apply_mixed_compose_result(&mut self, r: MixedComposeResult) {
     let st = self;
     match r.result {
         Ok(_echo) => {
+            st.note_published();
             // Input-anchored skip (2026-07-18 dust-skip rework; extended to
             // Change by taproot-change unit 5): the dust-to-self output —
             // and therefore its BEFORE-change vout slot — only exists when

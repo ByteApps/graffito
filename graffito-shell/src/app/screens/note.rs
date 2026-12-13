@@ -120,7 +120,203 @@ pub fn format_note_detail(n: &app_core::store::NoteRecord, watch: bool, text_ove
     )
 }
 
+/// Typed lifecycle of a note record (`NoteItem.status`): a pending note the
+/// mempool lost is `Dropped`. Mapped from the record's status, never from
+/// its height, so a received unconfirmed note is never `Confirmed`.
+pub fn note_status_of(n: &app_core::store::NoteRecord) -> crate::NoteStatus {
+    use app_core::store::NoteStatus as S;
+    match n.status {
+        S::Pending if n.dropped => crate::NoteStatus::Dropped,
+        S::Pending => crate::NoteStatus::Pending,
+        S::Confirmed => crate::NoteStatus::Confirmed,
+        S::Orphaned => crate::NoteStatus::Orphaned,
+    }
+}
+
+/// Unix seconds for a note: block time when confirmed (local compose time
+/// when the record has no block time), local compose time otherwise; 0 when
+/// the record holds neither (a received unconfirmed note).
+pub fn note_time_unix(n: &app_core::store::NoteRecord) -> i64 {
+    let t = if n.status == app_core::store::NoteStatus::Confirmed {
+        n.blocktime.or(n.created_at)
+    } else {
+        n.created_at.or(n.blocktime)
+    };
+    t.map(|t| t.min(i64::MAX as u64) as i64).unwrap_or(0)
+}
+
+/// The note's text alone: empty while locked or when it cannot be decrypted.
+/// `text_override` is the just-unlocked text of a view-only self-note.
+pub fn note_body(n: &app_core::store::NoteRecord, text_override: Option<&str>) -> String {
+    if text_override.is_none() && (n.locked.is_some() || n.locked_multi.is_some()) {
+        return String::new();
+    }
+    text_override.or(n.text.as_deref()).unwrap_or("").to_string()
+}
+
+/// One-line preview of a note body: whitespace runs (line breaks included)
+/// collapse to one space, then at most [`PREVIEW_CHARS`] characters, cut at a
+/// character boundary.
+pub fn note_preview(body: &str) -> String {
+    body.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(PREVIEW_CHARS).collect()
+}
+
+/// Length cap of `NoteItem.body_preview`, in characters.
+pub const PREVIEW_CHARS: usize = 280;
+
+/// The sender of a note as the read-path views report it.
+pub struct SenderInfo {
+    pub label: String,
+    pub address: String,
+    pub kind: crate::SenderKind,
+}
+
 impl State {
+/// Who sent `n`, for `NoteItem.sender_*` and `NoteView.note_sender*`: an own
+/// note is `Own` (no label; the address is the notebook's); a received note
+/// with no sender is `Unknown`; a sender that is one of the user's own other
+/// notebooks or accounts is `SelfOther` with the sender sheet's
+/// "Self · <notebook>" label (`sender_label`); a saved contact is `Contact`
+/// with its name; any other address is `Address` with no label.
+pub fn sender_info(&self, store: &app_core::store::Store, n: &app_core::store::NoteRecord) -> SenderInfo {
+    use crate::SenderKind as K;
+    if !n.received {
+        return SenderInfo { label: String::new(), address: store.address.clone(), kind: K::Own };
+    }
+    let Some(addr) = n.sender.clone().filter(|a| !a.is_empty()) else {
+        return SenderInfo { label: String::new(), address: String::new(), kind: K::Unknown };
+    };
+    let is_self = self.nb_addrs.iter().any(|(_, a, _)| *a == addr) || self.xacct_addrs.iter().any(|(_, a)| *a == addr);
+    if is_self {
+        let label = self.sender_label(&addr);
+        return SenderInfo { label, address: addr, kind: K::SelfOther };
+    }
+    let name = self.contact_name(&addr);
+    let kind = if name.is_empty() { K::Address } else { K::Contact };
+    SenderInfo { label: name, address: addr, kind }
+}
+
+/// Whether Speed up would be accepted for `n` (see `fill_note_structured`):
+/// the one rule behind `NoteView.note_bumpable` and the Activity row's
+/// `bumpable`.
+pub fn note_bumpable(&self, store: &app_core::store::Store, n: &app_core::store::NoteRecord) -> bool {
+    let watch = self.ident.as_ref().map(|i| i.is_watch()).unwrap_or(false);
+    let own_pending = !n.received && n.status == app_core::store::NoteStatus::Pending;
+    if !own_pending {
+        return false;
+    }
+    if watch {
+        self.base_url().is_some() && !n.txids.is_empty()
+    } else {
+        app_core::compose::bump_refusal(store, n).is_ok()
+    }
+}
+
+/// Fill the structured twins of the detail text (`NoteView.note_status` …
+/// `note_can_resend`) for note `id` from its record.
+///
+/// `note_bumpable` is exactly what Speed up accepts: a keyed notebook asks
+/// `app_core::compose::bump_refusal` (the predicate `bump_fee_build` and
+/// `on_act_bump_open` use), a watch-only one what `watch_bump_open` needs (an
+/// own pending note with a txid and a configured node; chain-recovered
+/// records have no raw tx and no fee). `note_can_resend` is what
+/// `on_act_retry` accepts for an own pending note: the stored raw tx
+/// (case a), else a configured node to fetch it from (case b).
+/// `keep_unlocked`: leave `note_body` / `note_is_locked` alone (a view-only
+/// self-note unlock that must not be re-locked by a refresh).
+pub fn fill_note_structured(&mut self, id: &str, keep_unlocked: bool) {
+    let Some(store) = self.store.as_ref() else { return };
+    let Some(n) = store.notes.iter().find(|n| n.note_id == id).cloned() else { return };
+    let own_pending = !n.received && n.status == app_core::store::NoteStatus::Pending;
+    let has_raw = n.raw_hex.as_deref().map(|r| !r.is_empty()).unwrap_or(false);
+    let node = self.base_url().is_some() && !n.txids.is_empty();
+    let bumpable = self.note_bumpable(store, &n);
+    let can_resend = own_pending && (has_raw || node);
+    let info = self.sender_info(store, &n);
+    let recipients: Vec<crate::NoteParty> = if !n.recipients.is_empty() {
+        n.recipients.clone()
+    } else {
+        n.recipient.clone().into_iter().collect()
+    }
+    .into_iter()
+    .map(|a| crate::NoteParty { label: self.contact_name(&a), address: a })
+    .collect();
+    let v = &mut self.view.note;
+    v.note_status = note_status_of(&n);
+    v.note_is_own = !n.received;
+    v.note_is_private = n.private;
+    if !keep_unlocked {
+        v.note_is_locked = n.locked.is_some() || n.locked_multi.is_some();
+        v.note_body = note_body(&n, None);
+    }
+    v.note_is_directed = n.directed;
+    v.note_height = n.height.map(|h| h.min(i32::MAX as u64) as i32).unwrap_or(0);
+    v.note_time_unix = note_time_unix(&n);
+    v.note_sender = crate::NoteParty { label: info.label, address: info.address };
+    v.note_sender_kind = info.kind;
+    v.note_recipients = recipients;
+    v.note_bumpable = bumpable;
+    v.note_can_resend = can_resend;
+}
+
+/// Re-derive the structured fields of the open note after the store's notes
+/// changed (a scan page, a confirmation), so a pending note does not stay
+/// "pending" or bumpable under the user's eyes.
+pub fn refresh_open_note(&mut self) {
+    if self.view.ui.screen != Route::Note {
+        return;
+    }
+    let id = self.view.ui.note_view_id.to_string();
+    let locked_now = self
+        .store
+        .as_ref()
+        .and_then(|s| s.notes.iter().find(|n| n.note_id == id))
+        .map(|n| n.locked.is_some() || n.locked_multi.is_some())
+        .unwrap_or(false);
+    // A view-only unlocked self-note is still `locked` in the store.
+    let keep = locked_now && !self.view.ui.note_locked;
+    self.fill_note_structured(&id, keep);
+}
+
+/// Forget what a closed Note screen held: the full text (`note_body`), the
+/// detail string (it carries a view-only unlocked self-note's text) and the
+/// typed passphrase. Re-opening the note re-fills them.
+pub fn clear_note_secrets(&mut self) {
+    self.view.note.note_body = String::new();
+    self.view.note.note_detail = String::new();
+    self.view.note.note_unlock_passphrase = "".into();
+}
+
+/// Run by the driver before every publish: what must not outlive a screen.
+/// - Leaving the Note screen clears its secrets; coming back to it (Reply
+///   then Back) with nothing left re-opens the note by `note_view_id`.
+/// - The QR zoom closes on any route change, and its title, value and QR are
+///   cleared whenever it is closed.
+pub fn settle_screens(&mut self) {
+    let (was, now) = (self.settled_route, self.view.ui.screen);
+    if was == Route::Note && now != Route::Note {
+        self.clear_note_secrets();
+    } else if was != Route::Note && now == Route::Note && self.view.note.note_detail.is_empty() {
+        let id = self.view.ui.note_view_id.to_string();
+        if !id.is_empty() {
+            self.on_open_note(id);
+        }
+    }
+    if was != now && self.view.ui.qr_zoom_open {
+        self.view.ui.qr_zoom_open = false;
+    }
+    if !self.view.ui.qr_zoom_open
+        && (!self.view.ui.qr_zoom_title.is_empty()
+            || !self.view.ui.qr_zoom_value.is_empty()
+            || !self.view.ui.qr_zoom_qr.is_empty())
+    {
+        self.view.ui.qr_zoom_title = String::new();
+        self.view.ui.qr_zoom_value = String::new();
+        self.view.ui.qr_zoom_qr = Default::default();
+    }
+    self.settled_route = self.view.ui.screen;
+}
+
 /// Sender-filter label rules, in priority order: "Self · <notebook>" when
 /// the sender is one of the ACTIVE account's addresses (this notebook's
 /// own notes, or directed notes from a sibling notebook),
@@ -198,7 +394,9 @@ pub fn on_unlock_note(&mut self) {
                     {
                         let detail = format_note_detail(n, watch, Some(text.as_str()));
                         self.view.note.note_detail = detail.into();
+                        self.view.note.note_body = note_body(n, Some(text.as_str()));
                     }
+                    self.view.note.note_is_locked = false;
                     self.view.ui.note_locked = false;
                     self.view.note.note_unlock_needs_password = false;
                     self.view.ui.note_unlock_show_button = false;

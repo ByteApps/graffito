@@ -3,6 +3,42 @@
 
 use crate::app::*;
 
+/// What THIS notebook's coins paid for an own note, as a negative number,
+/// fee included; 0 when unknown or when the notebook paid nothing. Known
+/// only for a note the notebook funded alone (`funded_by` is `None`) and
+/// composed here (the record holds `fee`, and for a directed note the
+/// `gift_amount`): a public or self note costs `-fee`, a directed note
+/// `-(fee + gift)`. 0 for: a received note (the dust it delivers is not
+/// stored, so no gain is ever reported); a note paid by the spending wallet
+/// or an external wallet (the notebook paid nothing); a "mixed" note (the
+/// record keeps the notebook inputs but not their values nor the split, so
+/// the share is unknown); a note whose change goes to another address
+/// (`change_to`); a chain-recovered own note (no fee, or a directed one
+/// without a gift).
+pub fn note_amount_sats(n: &app_core::store::NoteRecord) -> i64 {
+    if n.received || n.change_to.is_some() || n.funded_by.is_some() {
+        return 0;
+    }
+    let Some(fee) = n.fee else { return 0 };
+    let gift = if n.directed {
+        match n.gift_amount {
+            Some(g) => g,
+            None => return 0,
+        }
+    } else {
+        0
+    };
+    -(fee.saturating_add(gift).min(i64::MAX as u64) as i64)
+}
+
+/// Signed sats a sweep or consolidate moves out of the wallet: a sweep to
+/// another address `-(value + fee)` (the fee is paid from the swept coins),
+/// a consolidate (destination "self") `-fee`.
+pub fn tx_amount_sats(t: &app_core::store::TxRecord) -> i64 {
+    let out = if t.dest == "self" { t.fee } else { t.value.saturating_add(t.fee) };
+    -(out.min(i64::MAX as u64) as i64)
+}
+
 impl State {
 /// Watch mode bump, step 1: fetch the pending tx from the node (chain-
 /// recovered records carry no fee/vsize/raw hex), price it, open the dialog.
@@ -232,7 +268,19 @@ pub fn update_activity(&mut self) {
                 notebook: tag.clone().into(),
                 funded: funded_pill(n.funded_by.as_deref()).into(),
                 busy: st.act_pending_ref.as_deref() == Some(n.note_id.as_str()),
-                bumpable: true, // notes bump via bump_fee — never a mixed record
+                bumpable: st.note_bumpable(store, n), // the shared Speed-up predicate
+                amount_sats: note_amount_sats(n),
+                fee_sats: n.fee.map(|f| f.min(i64::MAX as u64) as i64).unwrap_or(0),
+                activity_kind: if n.received {
+                    crate::ActivityKind::NoteReceived
+                } else if n.directed {
+                    crate::ActivityKind::NoteSent
+                } else {
+                    crate::ActivityKind::NotePublished
+                },
+                time_unix: note_time_unix(n),
+                status_kind: note_status_of(n),
+                notebook_label: tag.clone().into(),
             },
         ));
     }
@@ -269,6 +317,21 @@ pub fn update_activity(&mut self) {
                 funded: "".into(), // sweeps/consolidates aren't funded-note records
                 busy: st.act_pending_ref.as_deref() == Some(txid.as_str()),
                 bumpable: !t.mixed_inputs, // CHANGE 2: a mixed sweep can't RBF (see TxRecord.mixed_inputs)
+                amount_sats: tx_amount_sats(t),
+                fee_sats: t.fee.min(i64::MAX as u64) as i64,
+                activity_kind: if t.kind == "consolidate" {
+                    crate::ActivityKind::Consolidate
+                } else {
+                    crate::ActivityKind::Sweep
+                },
+                time_unix: t.created_at.map(|c| c.min(i64::MAX as u64) as i64).unwrap_or(0),
+                status_kind: match t.status {
+                    NoteStatus::Pending if t.dropped => crate::NoteStatus::Dropped,
+                    NoteStatus::Pending => crate::NoteStatus::Pending,
+                    NoteStatus::Confirmed => crate::NoteStatus::Confirmed,
+                    NoteStatus::Orphaned => crate::NoteStatus::Orphaned,
+                },
+                notebook_label: tag.clone().into(),
             },
         ));
     }
@@ -306,6 +369,22 @@ pub fn on_act_bump_open(&mut self, ref_id: String, is_note: bool) {
         if !is_note && store.txs.iter().any(|t| t.txids.iter().any(|x| x == ref_id.as_str()) && t.mixed_inputs) {
             self.view.ui.status = "this sweep mixed notebook + spending coins — it can't be sped up (rebroadcast still works)".into();
             return;
+        }
+        // The same predicate `bump_fee_build` and `NoteView.note_bumpable` use:
+        // refuse here, before the dialog, anything the builder would refuse.
+        if is_note {
+            match store.notes.iter().find(|n| n.note_id == ref_id) {
+                Some(n) => {
+                    if let Err(e) = app_core::compose::bump_refusal(store, n) {
+                        self.view.ui.status = format!("can't speed this note up: {e}").into();
+                        return;
+                    }
+                }
+                None => {
+                    self.view.ui.status = "transaction not found".into();
+                    return;
+                }
+            }
         }
         let Some((old_rate, fee, vsize)) = tx_rate(store, ref_id.as_str(), is_note) else {
             self.view.ui.status = "can't determine current fee rate".into();

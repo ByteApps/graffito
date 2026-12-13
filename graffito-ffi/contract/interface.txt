@@ -27,6 +27,12 @@ record ActivityItem
   funded: String
   busy: bool
   bumpable: bool
+  amount_sats: i64
+  fee_sats: i64
+  activity_kind: ActivityKind
+  time_unix: i64
+  status_kind: NoteStatus
+  notebook_label: String
 record ActivityView
   activity_summary: String
 record AppConfig
@@ -164,6 +170,8 @@ record HomeView
   hidden_senders_label: String
   notes_total: i32
   notes_more: i32
+  filter_only_mode: bool
+  published_seq: u64
 record ImportKeyView
   import_text: Secret
   import_feedback: String
@@ -210,6 +218,21 @@ record NoteItem
   web_url: String
   private: bool
   locked: bool
+  sender_label: String
+  sender_address: String
+  time_unix: i64
+  height: i32
+  status: NoteStatus
+  is_own: bool
+  is_private_note: bool
+  is_locked_note: bool
+  is_directed: bool
+  body_preview: String
+  sender_key: String
+  sender_kind: SenderKind
+record NoteParty
+  label: String
+  address: String
 record NoteView
   note_detail: String
   note_web_url: String
@@ -220,6 +243,19 @@ record NoteView
   note_unlock_needs_password: bool
   note_unlock_passphrase: Secret
   note_unlock_busy: bool
+  note_status: NoteStatus
+  note_is_own: bool
+  note_is_private: bool
+  note_is_locked: bool
+  note_is_directed: bool
+  note_height: i32
+  note_time_unix: i64
+  note_body: String
+  note_sender: NoteParty
+  note_recipients: Vec<NoteParty>
+  note_bumpable: bool
+  note_can_resend: bool
+  note_sender_kind: SenderKind
 record NotebookItem
   index: i32
   name: String
@@ -482,6 +518,9 @@ record UiView
   senders: Vec<SenderItem>
   focus_back_scope_nonce: i32
   nav_back_nonce: i32
+  qr_zoom_title: String
+  qr_zoom_value: String
+  qr_zoom_qr: QrMatrix
 enum AccountPickerAction
   AccountsPage(i32)
   PickAccount(i32)
@@ -518,6 +557,12 @@ enum Action
   Notebooks(NotebooksAction)
 enum ActivityAction
   ActBumpOpen(String, bool)
+enum ActivityKind
+  NotePublished
+  NoteSent
+  NoteReceived
+  Sweep
+  Consolidate
 enum BackupWordsAction
   BackupContinue
   RegenerateWords
@@ -594,10 +639,12 @@ enum HomeAction
   OpenNoteWebUrl(String)
   ComposeOpen
   ToggleSender(String, bool)
+  ShowOnlySenders(Vec<String>)
 enum ImportFeedbackKind
   Empty
   Valid(String)
   Invalid(String)
+  Incomplete(String)
 enum ImportKeyAction
   ImportChanged(Secret)
   ImportConfirm(Secret)
@@ -644,6 +691,11 @@ enum NoteAction
   OpenNoteWeb
   ReplyToNote
   ReplyAllToNote
+enum NoteStatus
+  Pending
+  Confirmed
+  Orphaned
+  Dropped
 enum NotebooksAction
   SettingsOpen
   OpenNotebook(i32)
@@ -666,6 +718,9 @@ enum PrivateKeysAction
   PrivateSelect(String)
   PrivatePickNotebook(i32)
   CopySecret(Secret)
+enum QrZoomTarget
+  ReceiveAddress
+  PublicKeyRow(i32)
 enum QuantumKeysAction
   PqSetLevel(String)
   PqCopyPublic
@@ -707,6 +762,12 @@ enum Route
   EntropySource
   Dice
   QuantumKeys
+enum SenderKind
+  Own
+  SelfOther
+  Contact
+  Address
+  Unknown
 enum SettingsAction
   OpenPqKeys
   OpenInfo(String)
@@ -798,6 +859,8 @@ enum UiAction
   OpenPqExportPrivateConfirm
   OpenDiceClearConfirm
   OpenPqBackupConfirm
+  OpenQrZoom(QrZoomTarget)
+  SetPublicKeyRowExpanded(i32, bool)
 enum ViewInput
   Screen(Route)
   Status(String)

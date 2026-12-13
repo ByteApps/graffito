@@ -13,6 +13,109 @@ pub struct NoteItem {
     pub web_url: String,
     pub private: bool,
     pub locked: bool,
+    // ---- read-path additions (2026-12-13), filled by the shell from the
+    // note record, never parsed from `title` / `meta`. Slint ignores them.
+    /// Contact name of the sender; empty for an own note and for a sender
+    /// that is not a saved contact. ("You" is the client's to show.)
+    pub sender_label: String,
+    /// Full address of the sender: the counterparty of a received note, the
+    /// notebook's own address for an own note, empty when unknown.
+    pub sender_address: String,
+    /// Unix seconds: block time when confirmed (falls back to the local
+    /// compose time), compose time for an own unconfirmed note, 0 when
+    /// unknown (a received unconfirmed note carries no time).
+    pub time_unix: i64,
+    /// Block height, 0 when unconfirmed.
+    pub height: i32,
+    pub status: NoteStatus,
+    pub is_own: bool,
+    // Named `*_note` because Kotlin's `isPrivate`/`isLocked` accessors clash
+    // with the existing `private`/`locked` ones on the JVM.
+    pub is_private_note: bool,
+    pub is_locked_note: bool,
+    pub is_directed: bool,
+    /// A one-line preview of the note text: whitespace runs (line breaks
+    /// included) collapse to one space and the result is cut at 280
+    /// characters (at a character boundary). Empty when locked or not
+    /// decryptable. The full text is `title` (as for Slint) and `NoteView.note_body`.
+    pub body_preview: String,
+    /// The exact key the sender filter uses for this row (`SenderItem.key`,
+    /// the argument of `HomeAction::ShowOnlySenders` / `ToggleSender`): the
+    /// sender address of a received note, "unknown" when it has none, the
+    /// notebook's own address for an own note.
+    pub sender_key: String,
+    /// Who the sender is, without string matching.
+    pub sender_kind: SenderKind,
+}
+
+/// Who a note's sender is (`NoteItem.sender_kind`, `NoteView.note_sender_kind`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum SenderKind {
+    /// An own note: the open notebook wrote it (clients show "You").
+    #[default]
+    Own,
+    /// Another notebook or account of the same key ("My notebook"):
+    /// `sender_label` is the sender sheet's "Self · <notebook>" label.
+    SelfOther,
+    /// A saved contact: `sender_label` is its name.
+    Contact,
+    /// A known address that is not a saved contact (`sender_label` empty).
+    Address,
+    /// The record has no sender.
+    Unknown,
+}
+
+/// Lifecycle of a note record (`NoteItem.status`, `NoteView.note_status`,
+/// `ActivityItem.status_kind`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum NoteStatus {
+    /// Signed or broadcast, not in a block yet (own or received).
+    #[default]
+    Pending,
+    /// In a block.
+    Confirmed,
+    /// A pending note whose inputs were spent elsewhere: it will never confirm.
+    Orphaned,
+    /// A pending note the mempool lost (its inputs are still unspent): it
+    /// can be re-sent or sped up.
+    Dropped,
+}
+
+/// What an activity row is (`ActivityItem.activity_kind`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum ActivityKind {
+    /// An own note that is not directed.
+    #[default]
+    NotePublished,
+    /// An own directed note.
+    NoteSent,
+    /// A received note.
+    NoteReceived,
+    Sweep,
+    Consolidate,
+}
+
+/// A person or address on a note.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct NoteParty {
+    /// Contact name, empty when not a saved contact.
+    pub label: String,
+    /// Full address, empty when unknown.
+    pub address: String,
+}
+
+/// What the QR zoom shows (`UiAction::OpenQrZoom`).
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum QrZoomTarget {
+    /// The notebook's receive address.
+    ReceiveAddress,
+    /// The public-keys row at this index (`PublicKeysView.reveal_public_rows`).
+    PublicKeyRow(i32),
 }
 
 /// Mirror of Slint `NotebookItem`.
@@ -103,6 +206,21 @@ pub struct ActivityItem {
     pub funded: String,
     pub busy: bool,
     pub bumpable: bool,
+    // ---- read-path additions (2026-12-13); Slint ignores them.
+    /// Signed sats from the wallet's point of view, fee included: negative
+    /// for what leaves the wallet, 0 when unknown. See the contract doc for
+    /// which kinds are known.
+    pub amount_sats: i64,
+    /// Fee of the transaction in sats, 0 when unknown.
+    pub fee_sats: i64,
+    /// Typed twin of `kind`.
+    pub activity_kind: ActivityKind,
+    /// Unix seconds, 0 when unknown (same rule as `NoteItem.time_unix`).
+    pub time_unix: i64,
+    /// Typed twin of `status` (`Dropped` for the "dropped" string).
+    pub status_kind: NoteStatus,
+    /// Same text as `notebook`, named for the new screens.
+    pub notebook_label: String,
 }
 
 /// Mirror of Slint `RevealRow`. `qr` is the row's public QR code.
@@ -166,6 +284,15 @@ pub enum ImportFeedbackKind {
     /// Importable. The payload is a human label such as "12-word recovery
     /// phrase" or "Account public key (watch-only)".
     Valid(String),
-    /// Not importable. The payload is the message shown to the user.
+    /// Not importable. The payload is the message shown to the user, in
+    /// plain language: a phrase with an unknown word, a bad checksum at a
+    /// complete count (or too many words), or an unrecognised key.
     Invalid(String),
+    /// Not wrong, just not finished: the text is made only of valid
+    /// recovery-phrase words (the last may be a prefix of one) and the count
+    /// is not yet 12, 18 or 24. The payload is "N of 12 words" (N < 12),
+    /// "N of 18 words" (12 <= N < 18) or "N of 24 words" (18 <= N < 24),
+    /// counting finished words only; it never contains a word. `import_ready`
+    /// is false; show it in a neutral colour, not as an error.
+    Incomplete(String),
 }
