@@ -525,6 +525,22 @@ fileprivate struct FfiConverterInt32: FfiConverterPrimitive {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterUInt64: FfiConverterPrimitive {
+    typealias FfiType = UInt64
+    typealias SwiftType = UInt64
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt64 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterBool : FfiConverter {
     typealias FfiType = Int8
     typealias SwiftType = Bool
@@ -1111,6 +1127,23 @@ public protocol GraffitoAppProtocol: AnyObject, Sendable {
     func inputs()  -> [ViewInput]
     
     /**
+     * How many `set_input` calls the shell has processed (applied, or
+     * rejected as an unseen shell write) as of the snapshot the section
+     * getters return. The counter and the views are updated together under
+     * one lock, but this call and a section getter are two reads, so read
+     * this FIRST and then the getters: a publish between them can only make
+     * the views newer than the counter, never older (the conservative
+     * direction, and that publish also sends its own `changed`). Rule for
+     * clients: with `sent` the number the latest `set_input` for a field
+     * returned, a snapshot whose counter is below `sent` predates that input
+     * and its value for the field is ignored; at or above `sent` it is
+     * authoritative and the field adopts the shell's value whenever it
+     * differs from the screen. Starts at 0 for each app instance. Fixture
+     * mode: equals the number of inputs received.
+     */
+    func inputsApplied()  -> UInt64
+    
+    /**
      * False once a real app's shell thread has failed or been shut down
      * (listeners got `ViewSection::Failed` on failure); a dead app drops
      * `dispatch` and `set_input`, loudly in the log. Always true in
@@ -1159,8 +1192,13 @@ public protocol GraffitoAppProtocol: AnyObject, Sendable {
      * `dispatch`, so order between the two is kept, and applied before the
      * next handler; listeners are not told about the field you just wrote.
      * Fixture mode: recorded (see `inputs`).
+     *
+     * Returns the input's sequence number: 1-based per app instance, in the
+     * order inputs are applied (see `inputs_applied`). `0` in real mode
+     * means nothing was queued (the app is not alive). Fixture mode: the
+     * count of inputs received, and `inputs_applied` equals it at once.
      */
-    func setInput(input: ViewInput) 
+    func setInput(input: ViewInput)  -> UInt64
     
     func settings()  -> SettingsView
     
@@ -1529,6 +1567,30 @@ open func inputs() -> [ViewInput]  {
 }
     
     /**
+     * How many `set_input` calls the shell has processed (applied, or
+     * rejected as an unseen shell write) as of the snapshot the section
+     * getters return. The counter and the views are updated together under
+     * one lock, but this call and a section getter are two reads, so read
+     * this FIRST and then the getters: a publish between them can only make
+     * the views newer than the counter, never older (the conservative
+     * direction, and that publish also sends its own `changed`). Rule for
+     * clients: with `sent` the number the latest `set_input` for a field
+     * returned, a snapshot whose counter is below `sent` predates that input
+     * and its value for the field is ignored; at or above `sent` it is
+     * authoritative and the field adopts the shell's value whenever it
+     * differs from the screen. Starts at 0 for each app instance. Fixture
+     * mode: equals the number of inputs received.
+     */
+open func inputsApplied() -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_inputs_applied(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
      * False once a real app's shell thread has failed or been shut down
      * (listeners got `ViewSection::Failed` on failure); a dead app drops
      * `dispatch` and `set_input`, loudly in the log. Always true in
@@ -1668,14 +1730,20 @@ open func route() -> Route  {
      * `dispatch`, so order between the two is kept, and applied before the
      * next handler; listeners are not told about the field you just wrote.
      * Fixture mode: recorded (see `inputs`).
+     *
+     * Returns the input's sequence number: 1-based per app instance, in the
+     * order inputs are applied (see `inputs_applied`). `0` in real mode
+     * means nothing was queued (the app is not alive). Fixture mode: the
+     * count of inputs received, and `inputs_applied` equals it at once.
      */
-open func setInput(input: ViewInput)  {try! rustCall() {
+open func setInput(input: ViewInput) -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_graffito_ffi_fn_method_graffitoapp_set_input(
             self.uniffiCloneHandle(),
         FfiConverterTypeViewInput_lower(input),uniffiCallStatus
     )
-}
+})
 }
     
 open func settings() -> SettingsView  {
@@ -3903,6 +3971,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_inputs() != 6537) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_inputs_applied() != 18843) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_is_alive() != 5711) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3942,7 +4013,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_route() != 54586) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_graffito_ffi_checksum_method_graffitoapp_set_input() != 36385) {
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_set_input() != 10456) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_settings() != 50783) {

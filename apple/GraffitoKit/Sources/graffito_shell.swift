@@ -692,6 +692,15 @@ public struct AccountPickerView: Equatable, Hashable {
      * `in-out`.
      */
     public var nbCreateName: String
+    /**
+     * `in`. True while another page of rows can still be appended.
+     */
+    public var accountsCanLoadMore: Bool
+    /**
+     * `in`. True for one published step while "Show more accounts" derives
+     * the next page.
+     */
+    public var accountsLoading: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -707,11 +716,20 @@ public struct AccountPickerView: Equatable, Hashable {
          */accountPickMode: String, 
         /**
          * `in-out`.
-         */nbCreateName: String) {
+         */nbCreateName: String, 
+        /**
+         * `in`. True while another page of rows can still be appended.
+         */accountsCanLoadMore: Bool, 
+        /**
+         * `in`. True for one published step while "Show more accounts" derives
+         * the next page.
+         */accountsLoading: Bool) {
         self.accounts = accounts
         self.accountPage = accountPage
         self.accountPickMode = accountPickMode
         self.nbCreateName = nbCreateName
+        self.accountsCanLoadMore = accountsCanLoadMore
+        self.accountsLoading = accountsLoading
     }
 
     
@@ -733,7 +751,9 @@ public struct FfiConverterTypeAccountPickerView: FfiConverterRustBuffer {
                 accounts: FfiConverterSequenceTypeAccountItem.read(from: &buf), 
                 accountPage: FfiConverterInt32.read(from: &buf), 
                 accountPickMode: FfiConverterString.read(from: &buf), 
-                nbCreateName: FfiConverterString.read(from: &buf)
+                nbCreateName: FfiConverterString.read(from: &buf), 
+                accountsCanLoadMore: FfiConverterBool.read(from: &buf), 
+                accountsLoading: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -742,6 +762,8 @@ public struct FfiConverterTypeAccountPickerView: FfiConverterRustBuffer {
         FfiConverterInt32.write(value.accountPage, into: &buf)
         FfiConverterString.write(value.accountPickMode, into: &buf)
         FfiConverterString.write(value.nbCreateName, into: &buf)
+        FfiConverterBool.write(value.accountsCanLoadMore, into: &buf)
+        FfiConverterBool.write(value.accountsLoading, into: &buf)
     }
 }
 
@@ -2675,6 +2697,16 @@ public struct ImportKeyView: Equatable, Hashable {
      * `in`.
      */
     public var importSuggestions: Secret
+    /**
+     * `in`. True when the text parses as importable key material, so an
+     * Import button may be enabled. False when empty or invalid.
+     */
+    public var importReady: Bool
+    /**
+     * `in`. Structured twin of `import_feedback`: empty, valid with a human
+     * label, or invalid with the message.
+     */
+    public var importFeedbackKind: ImportFeedbackKind
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2690,11 +2722,21 @@ public struct ImportKeyView: Equatable, Hashable {
          */importFeedbackOk: Bool, 
         /**
          * `in`.
-         */importSuggestions: Secret) {
+         */importSuggestions: Secret, 
+        /**
+         * `in`. True when the text parses as importable key material, so an
+         * Import button may be enabled. False when empty or invalid.
+         */importReady: Bool, 
+        /**
+         * `in`. Structured twin of `import_feedback`: empty, valid with a human
+         * label, or invalid with the message.
+         */importFeedbackKind: ImportFeedbackKind) {
         self.importText = importText
         self.importFeedback = importFeedback
         self.importFeedbackOk = importFeedbackOk
         self.importSuggestions = importSuggestions
+        self.importReady = importReady
+        self.importFeedbackKind = importFeedbackKind
     }
 
     
@@ -2716,7 +2758,9 @@ public struct FfiConverterTypeImportKeyView: FfiConverterRustBuffer {
                 importText: FfiConverterTypeSecret.read(from: &buf), 
                 importFeedback: FfiConverterString.read(from: &buf), 
                 importFeedbackOk: FfiConverterBool.read(from: &buf), 
-                importSuggestions: FfiConverterTypeSecret.read(from: &buf)
+                importSuggestions: FfiConverterTypeSecret.read(from: &buf), 
+                importReady: FfiConverterBool.read(from: &buf), 
+                importFeedbackKind: FfiConverterTypeImportFeedbackKind.read(from: &buf)
         )
     }
 
@@ -2725,6 +2769,8 @@ public struct FfiConverterTypeImportKeyView: FfiConverterRustBuffer {
         FfiConverterString.write(value.importFeedback, into: &buf)
         FfiConverterBool.write(value.importFeedbackOk, into: &buf)
         FfiConverterTypeSecret.write(value.importSuggestions, into: &buf)
+        FfiConverterBool.write(value.importReady, into: &buf)
+        FfiConverterTypeImportFeedbackKind.write(value.importFeedbackKind, into: &buf)
     }
 }
 
@@ -4283,6 +4329,18 @@ public struct QuizView: Equatable, Hashable {
      * `in-out`.
      */
     public var quizAnswer: Secret
+    /**
+     * `in`. The three asked word numbers, 1-based and ascending ("Word 3",
+     * "Word 7", "Word 11"). Empty until the quiz screen is entered. Not
+     * secret: a position, never a word.
+     */
+    public var quizPositions: [Int32]
+    /**
+     * `in`. After a failed verify: which of `quiz_positions` were wrong
+     * (1-based, ascending). Never the expected words. Empty while untried
+     * and after a pass or a new quiz.
+     */
+    public var quizWrongPositions: [Int32]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -4292,9 +4350,21 @@ public struct QuizView: Equatable, Hashable {
          */quizPrompt: String, 
         /**
          * `in-out`.
-         */quizAnswer: Secret) {
+         */quizAnswer: Secret, 
+        /**
+         * `in`. The three asked word numbers, 1-based and ascending ("Word 3",
+         * "Word 7", "Word 11"). Empty until the quiz screen is entered. Not
+         * secret: a position, never a word.
+         */quizPositions: [Int32], 
+        /**
+         * `in`. After a failed verify: which of `quiz_positions` were wrong
+         * (1-based, ascending). Never the expected words. Empty while untried
+         * and after a pass or a new quiz.
+         */quizWrongPositions: [Int32]) {
         self.quizPrompt = quizPrompt
         self.quizAnswer = quizAnswer
+        self.quizPositions = quizPositions
+        self.quizWrongPositions = quizWrongPositions
     }
 
     
@@ -4314,13 +4384,17 @@ public struct FfiConverterTypeQuizView: FfiConverterRustBuffer {
         return
             try QuizView(
                 quizPrompt: FfiConverterString.read(from: &buf), 
-                quizAnswer: FfiConverterTypeSecret.read(from: &buf)
+                quizAnswer: FfiConverterTypeSecret.read(from: &buf), 
+                quizPositions: FfiConverterSequenceInt32.read(from: &buf), 
+                quizWrongPositions: FfiConverterSequenceInt32.read(from: &buf)
         )
     }
 
     public static func write(_ value: QuizView, into buf: inout [UInt8]) {
         FfiConverterString.write(value.quizPrompt, into: &buf)
         FfiConverterTypeSecret.write(value.quizAnswer, into: &buf)
+        FfiConverterSequenceInt32.write(value.quizPositions, into: &buf)
+        FfiConverterSequenceInt32.write(value.quizWrongPositions, into: &buf)
     }
 }
 
@@ -6524,6 +6598,12 @@ public enum AccountPickerAction: Equatable, Hashable {
      */
     case pickAccount(Int32
     )
+    /**
+     * Slint callback `show-more-accounts`: append the next page of rows to
+     * the list (rows already loaded stay). `accounts_loading` is published
+     * true for one step while the page is derived.
+     */
+    case showMoreAccounts
 
 
 
@@ -6551,6 +6631,8 @@ public struct FfiConverterTypeAccountPickerAction: FfiConverterRustBuffer {
         case 2: return .pickAccount(try FfiConverterInt32.read(from: &buf)
         )
         
+        case 3: return .showMoreAccounts
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -6568,6 +6650,10 @@ public struct FfiConverterTypeAccountPickerAction: FfiConverterRustBuffer {
             writeInt(&buf, Int32(2))
             FfiConverterInt32.write(v1, into: &buf)
             
+        
+        case .showMoreAccounts:
+            writeInt(&buf, Int32(3))
+        
         }
     }
 }
@@ -8290,6 +8376,99 @@ public func FfiConverterTypeHomeAction_lift(_ buf: RustBuffer) throws -> HomeAct
 
 
 /**
+ * Structured import feedback (`ImportKeyView::import_feedback_kind`), the
+ * typed twin of the `import_feedback` text.
+ */
+
+public enum ImportFeedbackKind: Equatable, Hashable {
+    
+    /**
+     * Nothing typed.
+     */
+    case empty
+    /**
+     * Importable. The payload is a human label such as "12-word recovery
+     * phrase" or "Account public key (watch-only)".
+     */
+    case valid(String
+    )
+    /**
+     * Not importable. The payload is the message shown to the user.
+     */
+    case invalid(String
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ImportFeedbackKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeImportFeedbackKind: FfiConverterRustBuffer {
+    typealias SwiftType = ImportFeedbackKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ImportFeedbackKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .empty
+        
+        case 2: return .valid(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 3: return .invalid(try FfiConverterString.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ImportFeedbackKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .empty:
+            writeInt(&buf, Int32(1))
+        
+        
+        case let .valid(v1):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .invalid(v1):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(v1, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeImportFeedbackKind_lift(_ buf: RustBuffer) throws -> ImportFeedbackKind {
+    return try FfiConverterTypeImportFeedbackKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeImportFeedbackKind_lower(_ value: ImportFeedbackKind) -> RustBuffer {
+    return FfiConverterTypeImportFeedbackKind.lower(value)
+}
+
+
+
+/**
  * Callbacks of the Slint `ImportKey` global.
  */
 
@@ -9084,6 +9263,30 @@ public enum OnboardingAction: Equatable, Hashable {
      */
     case doorCreate(Int32
     )
+    /**
+     * Native Welcome "Create a new key" / "Create with 12 words" / "Create
+     * with 18 words": create `words` (12, 18 or 24) words from device
+     * randomness and land on the recovery-words screen in ONE step. The
+     * entropy-source screen is never published. Native-only (Slint keeps
+     * `door-create` then `pick-entropy-source`).
+     */
+    case doorCreateDevice(Int32
+    )
+    /**
+     * Native Welcome "Create with dice rolls…": start a dice sequence for
+     * `words` words and land on the dice screen directly. System back from
+     * that dice screen returns to Welcome. Native-only.
+     */
+    case doorCreateDice(Int32
+    )
+    /**
+     * Native Welcome "Add your own randomness…" then "Create key": create
+     * `words` words from device randomness mixed with the text the UI wrote
+     * to the secret input `ViewInput::EntropySalt`. The salt never travels
+     * in an action and is never logged. Native-only.
+     */
+    case doorCreateWithSalt(Int32
+    )
 
 
 
@@ -9112,6 +9315,15 @@ public struct FfiConverterTypeOnboardingAction: FfiConverterRustBuffer {
         case 3: return .doorCreate(try FfiConverterInt32.read(from: &buf)
         )
         
+        case 4: return .doorCreateDevice(try FfiConverterInt32.read(from: &buf)
+        )
+        
+        case 5: return .doorCreateDice(try FfiConverterInt32.read(from: &buf)
+        )
+        
+        case 6: return .doorCreateWithSalt(try FfiConverterInt32.read(from: &buf)
+        )
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -9130,6 +9342,21 @@ public struct FfiConverterTypeOnboardingAction: FfiConverterRustBuffer {
         
         case let .doorCreate(v1):
             writeInt(&buf, Int32(3))
+            FfiConverterInt32.write(v1, into: &buf)
+            
+        
+        case let .doorCreateDevice(v1):
+            writeInt(&buf, Int32(4))
+            FfiConverterInt32.write(v1, into: &buf)
+            
+        
+        case let .doorCreateDice(v1):
+            writeInt(&buf, Int32(5))
+            FfiConverterInt32.write(v1, into: &buf)
+            
+        
+        case let .doorCreateWithSalt(v1):
+            writeInt(&buf, Int32(6))
             FfiConverterInt32.write(v1, into: &buf)
             
         }
@@ -12298,6 +12525,31 @@ public func FfiConverterTypeViewInput_lift(_ buf: RustBuffer) throws -> ViewInpu
     return FfiConverterTypeViewInput.lower(value)
 }
 
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceInt32: FfiConverterRustBuffer {
+    typealias SwiftType = [Int32]
+
+    public static func write(_ value: [Int32], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterInt32.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [Int32] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [Int32]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterInt32.read(from: &buf))
+        }
+        return seq
+    }
+}
 
 #if swift(>=5.8)
 @_documentation(visibility: private)
