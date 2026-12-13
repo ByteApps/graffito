@@ -263,15 +263,3 @@ enum Flows {
         }
     }
 }
-
-/// Fixtures that are a state of a route, not a route of their own. The one
-/// place the tests list them.
-let stateVariantFixtures: Set<String> = [
-    "terms-accept", "onboarding-saved-key", "quiz-one-wrong", "import-key-valid",
-    "import-key-invalid", "account-picker-switch", "account-picker-loading",
-]
-
-/// The fixtures that are one per route (the 28 screens).
-func routeFixtureNames() -> [String] {
-    fixtureNames().filter { !$0.hasPrefix("modal-") && !stateVariantFixtures.contains($0) }
-}
