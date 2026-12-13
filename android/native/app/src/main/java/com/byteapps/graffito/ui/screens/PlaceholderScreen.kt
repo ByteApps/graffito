@@ -1,6 +1,13 @@
 package com.byteapps.graffito.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ListItem
+import androidx.compose.ui.platform.testTag
+import com.byteapps.graffito.Ids
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -22,15 +29,25 @@ fun routeTitle(route: Route): String =
  * It renders nothing from the views.
  */
 @Composable
-fun PlaceholderScreen(route: Route, onBack: (() -> Unit)?) {
+fun PlaceholderScreen(route: Route, onBack: (() -> Unit)?, onTransactions: (() -> Unit)? = null) {
     val title = routeTitle(route)
     ScreenScaffold(route, title, onBack) { pad ->
-        Box(Modifier.fillMaxSize().padding(pad).padding(24.dp), contentAlignment = Alignment.Center) {
-            Text(
-                "$title\nnot built yet",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        Column(Modifier.fillMaxSize().padding(pad)) {
+            if (onTransactions != null) {
+                ListItem(
+                    headlineContent = { Text("Transactions") },
+                    supportingContent = { Text("Every transaction this wallet has seen") },
+                    modifier = Modifier.heightIn(min = 56.dp).clickable(onClick = onTransactions).testTag(Ids.OPEN_ACTIVITY),
+                )
+                HorizontalDivider()
+            }
+            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    "$title\nnot built yet",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }

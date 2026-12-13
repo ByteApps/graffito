@@ -58,12 +58,12 @@ class WaveOneScreensTest {
     }
 
     private fun waitDispatched(want: List<Action>) {
-        rule.waitUntil(5_000) { model.app.dispatched() == want }
+        rule.waitUntil(WAIT_MS) { model.app.dispatched() == want }
         assertEquals(want, model.app.dispatched())
     }
 
     private fun waitInputs(want: List<ViewInput>) {
-        rule.waitUntil(5_000) { model.app.inputs() == want }
+        rule.waitUntil(WAIT_MS) { model.app.inputs() == want }
         assertEquals(want, model.app.inputs())
     }
 
@@ -90,7 +90,7 @@ class WaveOneScreensTest {
         TestEnv.systemBack()
         // A focused text field may spend the first system back on closing the keyboard.
         val want = listOf(Action.Ui(UiAction.NavBack))
-        try { rule.waitUntil(2_500) { model.app.dispatched() == want } } catch (e: Throwable) { TestEnv.systemBack() }
+        try { rule.waitUntil(WAIT_MS / 2) { model.app.dispatched() == want } } catch (e: Throwable) { TestEnv.systemBack() }
         waitDispatched(want)
     }
 
@@ -149,7 +149,7 @@ class WaveOneScreensTest {
 
     @Test fun diceClearConfirmDialogDispatchesBothChoices() {
         launch("modal-dice-clear-confirm")
-        rule.waitUntil(5_000) { count(Ids.MODAL_DICE_CLEAR_CONFIRM) == 1 }
+        rule.waitUntil(WAIT_MS) { count(Ids.MODAL_DICE_CLEAR_CONFIRM) == 1 }
         rule.onNodeWithTag(Ids.DICE_CLEAR).performClick()
         waitDispatched(listOf(Action.Ui(UiAction.DiceClear)))
         model.app.clearDispatched()
@@ -236,7 +236,7 @@ class WaveOneScreensTest {
         ))
         assertTrue(model.app.accountPicker().nbCreateName.isNotEmpty())
         rule.onNodeWithText("Reading list").performTextInput("!")
-        rule.waitUntil(5_000) { model.app.inputs().isNotEmpty() }
+        rule.waitUntil(WAIT_MS) { model.app.inputs().isNotEmpty() }
         assertEquals(ViewInput.NbCreateName("!Reading list"), model.app.inputs().last())
         model.app.clearDispatched()
         backSendsNavBack()

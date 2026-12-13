@@ -5,6 +5,14 @@ import android.graphics.Bitmap
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 
+/**
+ * How long a test waits for the app to react to a key press or a click. Generous on purpose: on a
+ * loaded machine the emulator's main thread stalls for seconds at a time (the review round measured
+ * frames of 1.0 to 1.1 s and load averages above 30 while a system back press was still in flight), and
+ * a wait that is too short reads as "the app ignored back" when it only had not got there yet.
+ */
+const val WAIT_MS = 20_000L
+
 /** Shared helpers of the instrumented UI tests. */
 object TestEnv {
     private val inst get() = InstrumentationRegistry.getInstrumentation()
@@ -41,8 +49,11 @@ object TestEnv {
 
     /**
      * A system "X isn't responding" dialog (the emulator's Google Play
-     * services does this on a freshly wiped image) takes focus: it covers
-     * the screenshots and swallows back. Suppress those dialogs for a test.
+     * services does this on a freshly wiped image, and the launcher does it when the host is loaded)
+     * takes focus: it covers the screenshots and swallows back. Suppress those dialogs for a test and
+     * close one that is already up. This was the cause of every "system back sent nothing" failure
+     * of the first Wave 2 verify run: `dumpsys window` showed the launcher's "Application Not
+     * Responding" window as the current focus while key events went nowhere.
      */
     class HideErrorDialogs : org.junit.rules.ExternalResource() {
         private var previous: String? = null
@@ -50,6 +61,9 @@ object TestEnv {
             previous = getSetting("global", "hide_error_dialogs")
             record("pre hide_error_dialogs=$previous")
             shell("settings put global hide_error_dialogs 1")
+            // A dialog raised before this setting went on (between tests it is restored) keeps the window
+            // focus and swallows system back: close any that is up.
+            shell("am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS")
         }
         override fun after() { restoreSetting("global", "hide_error_dialogs", previous) }
     }

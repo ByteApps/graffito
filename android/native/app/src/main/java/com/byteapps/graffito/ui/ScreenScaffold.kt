@@ -1,7 +1,8 @@
 package com.byteapps.graffito.ui
 
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.material3.TopAppBar
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.material.icons.Icons
@@ -23,6 +24,12 @@ import com.byteapps.graffito.Ids
 import uniffi.graffito_shell.Route
 
 /**
+ * Snackbars a screen shows above its own floating action button (the publish message). The root
+ * provides the state; a screen's scaffold hosts it so the FAB moves up instead of being covered.
+ */
+val LocalScreenSnackbars = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.material3.SnackbarHostState?> { null }
+
+/**
  * One screen: a large flexible top app bar that collapses on scroll, an
  * optional back control (`ui.nav-back`), and the `screen.<route>` root tag.
  * Window insets: the bar takes the status bar; the root has consumed the
@@ -34,25 +41,32 @@ fun ScreenScaffold(
     route: Route,
     title: String,
     onBack: (() -> Unit)?,
+    actions: @Composable RowScope.() -> Unit = {},
+    floatingActionButton: @Composable () -> Unit = {},
+    /** A small, pinned bar (a detail screen) instead of the large collapsing one. */
+    compact: Boolean = false,
     content: @Composable (PaddingValues) -> Unit,
 ) {
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val scroll = if (compact) TopAppBarDefaults.pinnedScrollBehavior() else TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val nav: @Composable () -> Unit = {
+        if (onBack != null) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag(Ids.NAV_BACK),
+            ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+        }
+    }
     Scaffold(
         modifier = Modifier.testTag(Ids.screen(route)).nestedScroll(scroll.nestedScrollConnection),
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text(title) },
-                navigationIcon = {
-                    if (onBack != null) {
-                        IconButton(
-                            onClick = onBack,
-                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag(Ids.NAV_BACK),
-                        ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
-                    }
-                },
-                scrollBehavior = scroll,
-            )
+            if (compact) {
+                TopAppBar(title = { Text(title, maxLines = 1) }, navigationIcon = nav, actions = actions, scrollBehavior = scroll)
+            } else {
+                LargeFlexibleTopAppBar(title = { Text(title) }, navigationIcon = nav, actions = actions, scrollBehavior = scroll)
+            }
         },
+        floatingActionButton = floatingActionButton,
+        snackbarHost = { LocalScreenSnackbars.current?.let { androidx.compose.material3.SnackbarHost(it) } },
         content = content,
     )
 }
