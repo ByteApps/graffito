@@ -13,6 +13,8 @@ enum DriverRegistry {
     /// Texts shown (see `.driverText`) with how many views show each, for the
     /// `texts` command.
     static var textCounts: [String: Int] = [:]
+    /// Virtual tap handlers (see `.driverAction`).
+    static var actions: [String: (owner: UUID, run: () -> Void)] = [:]
     static var texts: [String] { textCounts.keys.sorted() }
     static func record(_ id: String, owner: UUID, frame: CGRect, value: String?) {
         entries[id] = (frame, value, owner)
@@ -161,7 +163,9 @@ enum DriverServer {
         case "tree":
             return ["ok": true, "elements": allElements().map(\.json)]
         case "tap":
-            guard let id = req["id"] as? String, let el = find(id) else { return notFound(req) }
+            guard let id = req["id"] as? String else { return notFound(req) }
+            if let a = DriverRegistry.actions[id] { a.run(); return ["ok": true, "virtual": true] }
+            guard let el = find(id) else { return notFound(req) }
             return tap(el)
         case "type":
             guard let id = req["id"] as? String, let text = req["text"] as? String,
@@ -208,6 +212,7 @@ enum DriverServer {
                     "failed": m.failure != nil, "secure": m.secureScreen,
                     "quiz_prompt": m.quiz.quizPrompt, "dice_count": Int(m.ui.diceCount), "dice_ready": m.dice.diceReady,
                     "import_ok": m.importKey.importFeedbackOk, "import_feedback": m.importKey.importFeedback,
+                    "trace": m.routeTrace.map(\.slug),
                     "accounts": m.accountPicker.accounts.count, "word_count": m.ui.backupWordList.count]
         case "load_fixture":
             guard testHooksEnabled() else { return ["ok": false, "error": "test hooks disabled"] }
@@ -247,6 +252,40 @@ enum DriverServer {
         case "place":
             placeWindows()
             return ["ok": true]
+        case "press":
+            // Test aid: presses a button of the window the driver looks into (the
+            // sheet while one is up) by its title, through the accessibility
+            // press action: no pointer, no key event, no focus. This is how the
+            // buttons of a native alert are driven (they carry no identifier).
+            guard let title = req["title"] as? String, let w = mainWindow(), let cv = w.contentView else {
+                return ["ok": false, "error": "title required"]
+            }
+            return press(title, in: w, root: cv)
+        case "panel":
+            // Test aid: ends the open save/open panel the way its own button does
+            // (`cancel(_:)` / `ok(_:)`), without a pointer or a key. A save goes
+            // to the folder given as `dir` (a temp folder), never the user's.
+            guard let action = req["action"] as? String,
+                  let panel = NSApp.windows.compactMap({ $0 as? NSSavePanel }).first else {
+                return ["ok": false, "error": "no panel"]
+            }
+            if action == "ok" {
+                guard let dir = req["dir"] as? String else { return ["ok": false, "error": "dir required for ok"] }
+                panel.directoryURL = URL(fileURLWithPath: dir, isDirectory: true)
+                panel.nameFieldStringValue = (req["name"] as? String) ?? "export-probe.txt"
+                // `ok(_:)` is not implemented on the out-of-process panel: end the sheet.
+                (panel.sheetParent ?? NSApp.mainWindow)?.endSheet(panel, returnCode: .OK)
+            } else { panel.cancel(nil) }
+            return ["ok": true]
+        case "size":
+            // Test aid: a window of a known content size (a restored frame from an
+            // earlier run would otherwise decide the screenshots' size).
+            guard let w = req["w"] as? Double, let h = req["h"] as? Double, let win = parentWindow() else {
+                return ["ok": false, "error": "w, h required"]
+            }
+            win.setContentSize(NSSize(width: w, height: h))
+            placeWindows()
+            return ["ok": true, "frame": "\(win.frame)"]
         case "quit":
             return ["ok": true, "quitting": true]
         default:
@@ -377,6 +416,29 @@ enum DriverServer {
         if replace { editor.selectAll(nil) }
         editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
         return ["ok": true]
+    }
+
+    /// Presses the first button whose title or label is `title`.
+    @MainActor
+    private static func press(_ title: String, in win: NSWindow, root: NSView) -> [String: Any] {
+        var found: NSAccessibilityProtocol?
+        var titles: [String] = []
+        func walk(_ o: Any, _ d: Int) {
+            guard found == nil, d < 40, let ax = o as? NSAccessibilityProtocol else { return }
+            if ax.accessibilityRole() == .button {
+                let t = ax.accessibilityTitle() ?? ax.accessibilityLabel() ?? ""
+                if !t.isEmpty { titles.append(t) }
+                if t == title { found = ax; return }
+            }
+            for c in ax.accessibilityChildren() ?? [] { walk(c, d + 1) }
+        }
+        walk(root, 0)
+        guard let el = found else { return ["ok": false, "error": "no button titled \(title)", "buttons": titles] }
+        // The press action reports false for some controls that did act; the
+        // caller checks the effect (what the shell was sent).
+        let pressed = el.accessibilityPerformPress()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        return ["ok": true, "pressed": pressed, "key": win.isKeyWindow]
     }
 
     @MainActor

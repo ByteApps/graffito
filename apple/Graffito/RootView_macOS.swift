@@ -1,8 +1,10 @@
 #if os(macOS)
 import SwiftUI
 
-/// macOS structure: sidebar (notebooks, wallet) and a detail column that
-/// renders the shell's current route; terms is a sheet. Settings is the
+/// macOS structure: the setup flow (no key yet) is one NavigationStack in a
+/// window of about 560 x 640 with the standard toolbar back button; after it,
+/// a sidebar (notebooks, wallet) and a detail column that renders the shell's
+/// current route; terms is a sheet. Settings is the
 /// standard Settings scene. Wave 2 adds the notes-list column. Selection and
 /// the back button are derived from / sent to the shell; no own state.
 struct RootView: View {
@@ -14,9 +16,9 @@ struct RootView: View {
         Group {
             if model.route.section == .flow && !termsSheet {
                 // Setup (no key yet): the sidebar has nothing to show, so the
-                // flow gets the whole window.
-                RoutedScreen(model: model, route: model.route, showsBack: model.route.showsBack)
-                    .background(.background)
+                // flow gets the whole window, as a stack with the system back button.
+                SectionStack(model: model, section: .flow)
+                    .frame(minWidth: 560, minHeight: 640)
             } else {
                 NavigationSplitView {
                     Sidebar(model: model)
@@ -28,10 +30,11 @@ struct RootView: View {
                         RoutedScreen(model: model, route: model.route, showsBack: model.route.showsBack)
                     }
                 }
+                .frame(minWidth: 760, minHeight: 480)
             }
         }
-        .frame(minWidth: 760, minHeight: 480)
         .fileDialogs(AppModel.files)
+        .exportProbe()
         .failureOverlay(model)
         .driverActiveLook()
         .sheet(isPresented: Binding(
@@ -40,6 +43,7 @@ struct RootView: View {
         )) {
             TermsScreen(model: model, showsBack: true)
                 .frame(minWidth: 460, idealWidth: 540, minHeight: 380, idealHeight: 460)
+                .blocksFileDialogs()
                 .interactiveDismissDisabled(model.ui.termsAcceptMode)
                 .driverActiveLook()
         }
@@ -105,6 +109,9 @@ private struct Sidebar: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
+        // The sidebar column is hosted apart from the window content, so the
+        // driver's active look has to be applied here too.
+        .driverActiveLook()
         .safeAreaInset(edge: .bottom) {
             SettingsLink { Label("Settings…", systemImage: "gearshape").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading) }
                 .buttonStyle(.plain)
@@ -126,14 +133,10 @@ private struct Sidebar: View {
         Button {
             if item != selected { model.dispatch(item.action) }
         } label: {
-            Label {
-                Text(item.title)
-            } icon: {
-                Image(systemName: item.symbol).frame(width: 24)
-            }
+            Label(item.title, systemImage: item.symbol)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .padding(.horizontal, 8)
-                .background(RoundedRectangle(cornerRadius: 10).fill(item == selected ? Color.accentColor.opacity(0.25) : .clear))
+                .background(RoundedRectangle(cornerRadius: 10).fill(item == selected ? Color.primary.opacity(0.12) : .clear))
                 .contentShape(RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)

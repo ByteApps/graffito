@@ -24,23 +24,7 @@ struct RootView: View {
             }
         }
         .fileDialogs(AppModel.files)
-        .task {
-            guard AppModel.previewExport else { return }
-            try? await Task.sleep(for: .seconds(2))
-            let files = AppModel.files
-            Task.detached {
-                let ok = files.save(suggestedName: "export-probe.txt", data: Data("EXPORT-PROBE-0123456789".utf8))
-                // What the host reads after the dialog closed: the answer and
-                // how many probe copies are still in tmp.
-                let left = FileBroker.tmpEntries().filter {
-                    FileManager.default.fileExists(atPath: FileManager.default.temporaryDirectory
-                        .appendingPathComponent($0).appendingPathComponent("export-probe.txt").path)
-                }.count
-                let report = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
-                    .appendingPathComponent("export-probe-report.txt")
-                try? "answer=\(ok) leftover=\(left)".write(to: report, atomically: true, encoding: .utf8)
-            }
-        }
+        .exportProbe()
         .failureOverlay(model)
         // The app-switcher snapshot of a secret screen (recovery words, private
         // keys) is taken when the scene goes inactive: cover it then.
@@ -50,6 +34,7 @@ struct RootView: View {
             set: { if !$0 && termsGate { model.dispatch(.ui(.navBack)) } }
         )) {
             TermsScreen(model: model, showsBack: false)
+                .blocksFileDialogs()
                 .interactiveDismissDisabled()
         }
     }
@@ -75,39 +60,7 @@ private struct TabsRoot: View {
     }
 }
 
-/// One section's NavigationStack. Only the section the route belongs to draws.
-private struct SectionStack: View {
-    let model: AppModel
-    let section: AppSection
-
-    var body: some View {
-        if model.route.section == section {
-            let route = model.route
-            let atRoot = route.isSectionRoot
-            let _ = model.navResync   // a pop the shell ignored: re-read the route
-            NavigationStack(path: Binding(
-                get: { atRoot ? [] : [route] },
-                set: { newPath in
-                    // A user pop (back gesture): ask the shell, which decides;
-                    // if it stays put, the model bumps `navResync` and the
-                    // stack is rebuilt from the route.
-                    if newPath.isEmpty && !atRoot { Task { await model.userPopped(from: route) } }
-                }
-            )) {
-                RoutedScreen(model: model, route: atRoot ? route : section.defaultRoot, showsBack: false)
-                    .navigationDestination(for: Route.self) { pushed in
-                        RoutedScreen(model: model, route: pushed, showsBack: true)
-                    }
-            }
-            .id(model.navResync)
-        } else {
-            Color.clear
-        }
-    }
-}
-
-/// Keeps the interactive swipe-back gesture when the system back button is
-/// replaced by the id-carrying one.
+/// Keeps the interactive swipe-back gesture working with the shell-driven path.
 extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
     override open func viewDidLoad() {
         super.viewDidLoad()

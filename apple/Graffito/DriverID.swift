@@ -44,6 +44,21 @@ extension View {
 }
 
 extension View {
+    /// Test aid: registers `action` as what a driver "tap" on `id` does when the
+    /// control itself cannot be clicked (a menu item, which only exists while
+    /// its NSMenu is open and whose tracking loop would block the driver).
+    /// macOS Debug builds only; the closure runs exactly what the item does.
+    @ViewBuilder
+    func driverAction(_ id: String, _ action: @escaping () -> Void) -> some View {
+        #if os(macOS) && DEBUG
+        self.background(DriverActionProbe(id: id, action: action))
+        #else
+        self
+        #endif
+    }
+}
+
+extension View {
     /// Test aid: when the macOS driver is active the window is never key, so
     /// controls would render in their inactive (grey) look in screenshots.
     /// This draws them as if active. No effect elsewhere.
@@ -75,6 +90,18 @@ private struct DriverIDProbe: View {
                 .onChange(of: value) { _, new in DriverRegistry.record(id, owner: owner, frame: frame, value: new) }
                 .onDisappear { DriverRegistry.remove(id, owner: owner) }
         }
+    }
+}
+
+/// Keeps a virtual tap handler registered while the view is on screen.
+private struct DriverActionProbe: View {
+    let id: String
+    let action: () -> Void
+    @State private var owner = UUID()
+    var body: some View {
+        Color.clear
+            .onAppear { DriverRegistry.actions[id] = (owner, action) }
+            .onDisappear { if DriverRegistry.actions[id]?.owner == owner { DriverRegistry.actions[id] = nil } }
     }
 }
 

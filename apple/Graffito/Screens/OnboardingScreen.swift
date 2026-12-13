@@ -1,18 +1,21 @@
 import SwiftUI
 
 /// First run, built to the approved mockup's Welcome board: app tile, name,
-/// one line, then (bottom) the saved-key row when the shell reports one, the
-/// primary "Create my key", the secondary "I already have a key" and a "More
-/// options" disclosure holding "12 or 18 words" and "Roll dice for your key".
-/// Every button sends the shell's existing action; "Roll dice" is
-/// doorCreate(24) followed by pickEntropySource("dice"), so the entropy
-/// screen is skipped on that path and still reached by 12/18 words.
+/// one line, then the actions. "Continue with saved key" is the primary action
+/// when the shell reports a saved key, otherwise "Create a new key" is; "I
+/// already have a key" is the bordered secondary; "More options" is a text
+/// button opening a native Menu (12 or 18 words, dice rolls, own randomness).
+///
+/// Every create path is ONE action (`doorCreateDevice`, `doorCreateDice`,
+/// `doorCreateWithSalt`), so the entropy-source screen is never reached.
 struct OnboardingScreen: View {
     let model: AppModel
+    @Environment(\.isWideLayout) private var wide
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var moreOpen = false
+    @State private var ownRandomnessOpen = false
+    @State private var randomness = ""
 
-    private var saved: Bool { model.onboarding.savedKeyPresent || AppModel.previewSavedKey }
+    private var saved: Bool { model.onboarding.savedKeyPresent }
 
     private var deviceName: String {
         #if os(macOS)
@@ -23,97 +26,152 @@ struct OnboardingScreen: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 12) {
-                Spacer(minLength: 24)
-                Image(systemName: "square.and.pencil")
-                    .font(.system(size: 48, weight: .regular))
-                    .foregroundStyle(.white)
-                    .frame(width: 96, height: 96)
-                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .accessibilityHidden(true)
-                Text("Graffito")
-                    .font(.largeTitle.bold())
-                    .padding(.top, 8)
-                    .accessibilityAddTraits(.isHeader)
-                    .driverText("Graffito")
-                Text("Write notes that live on Bitcoin.")
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .driverText("Write notes that live on Bitcoin.")
-                StatusLine(model: model)
-                // At the accessibility sizes the buttons would cover most of
-                // the screen, so they scroll with the page instead.
-                if typeSize.isAccessibilitySize { actions.padding(.top, 12) }
+        GeometryReader { geo in
+            ScrollView {
+                VStack(spacing: 12) {
+                    Spacer(minLength: 8)
+                    header
+                    Spacer(minLength: 24)
+                    StatusLine(model: model)
+                    actions
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 16)
+                .frame(maxWidth: wide ? 380 : 520)
+                .frame(maxWidth: .infinity, minHeight: geo.size.height)
             }
-            .padding()
-            .readableColumn(520)
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .modifier(PinnedActions(pinned: !typeSize.isAccessibilitySize) { actions })
+        .background(background)
         #if os(iOS)
         .navigationBarHidden(true)
         #endif
+        .alert("Add your own randomness", isPresented: $ownRandomnessOpen) {
+            TextField("Type anything", text: $randomness)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+            Button("Cancel", role: .cancel) { randomness = ""; model.edit(.entropySalt, "") }
+            Button("Create key") { createWithRandomness() }
+                .disabled(randomness.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        } message: {
+            Text("Type anything: random words, dice rolls, keyboard mashing. It's mixed with this \(deviceName)'s own randomness, so it can only make your key stronger.")
+        }
+        // A menu item only exists while its menu is open; the Mac driver taps
+        // these ids through the same functions the items call.
+        .driverAction("onboarding.create-12") { create(12) }
+        .driverAction("onboarding.create-18") { create(18) }
+        .driverAction("onboarding.create-dice") { createWithDice() }
+        .driverAction("onboarding.own-randomness") { ownRandomnessOpen = true }
         .screenRoot(.onboarding, readout: model.testReadout)
+    }
+
+    private var background: Color {
+        #if os(iOS)
+        Color(.systemBackground)
+        #else
+        Color(nsColor: .windowBackgroundColor)
+        #endif
+    }
+
+    private var header: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "square.and.pencil")
+                .font(.system(size: 48, weight: .regular))
+                .foregroundStyle(.white)
+                .frame(width: 96, height: 96)
+                .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .accessibilityHidden(true)
+            Text("Graffito")
+                .font(.largeTitle.bold())
+                .padding(.top, 8)
+                .accessibilityAddTraits(.isHeader)
+                .driverText("Graffito")
+            Text("Write notes that live on Bitcoin.")
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+
+                .driverText("Write notes that live on Bitcoin.")
+        }
     }
 
     @ViewBuilder
     private var actions: some View {
         VStack(spacing: 10) {
-            if saved { savedKeyRow }
-            Button { model.dispatch(.onboarding(.doorCreate(24))) } label: {
-                Text("Create my key").frame(maxWidth: .infinity)
-            }
-            .primaryButton()
-            .driverID("onboarding.door-create")
-            Button { model.dispatch(.onboarding(.doorImport)) } label: {
-                Text("I already have a key").frame(maxWidth: .infinity, minHeight: 32)
-            }
-            .secondaryButton()
-            .controlSize(.large)
-            .driverID("onboarding.door-import")
-            DisclosureGroup("More options", isExpanded: $moreOpen) {
-                VStack(spacing: 0) {
-                    Menu {
-                        Button("12 words") { model.dispatch(.onboarding(.doorCreate(12))) }
-                        Button("18 words") { model.dispatch(.onboarding(.doorCreate(18))) }
-                    } label: {
-                        Text("12 or 18 words").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    }
-                    Button {
-                        model.dispatch(.onboarding(.doorCreate(24)))
-                        model.dispatch(.entropySource(.pickEntropySource("dice")))
-                    } label: {
-                        Text("Roll dice for your key").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    }
+            if saved {
+                Label("A saved key was found on this \(deviceName).", systemImage: "key")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("onboarding.saved-key-notice")
+                    .driverText("A saved key was found on this \(deviceName).")
+                wideButton("Continue with saved key", id: "onboarding.restore-saved-key", prominent: true) {
+                    model.dispatch(.onboarding(.restoreSavedKey))
                 }
-                .tint(.primary)
+                wideButton("Create a new key", id: "onboarding.door-create-device", prominent: false) {
+                    model.dispatch(.onboarding(.doorCreateDevice(24)))
+                }
+            } else {
+                wideButton("Create a new key", id: "onboarding.door-create-device", prominent: true) {
+                    model.dispatch(.onboarding(.doorCreateDevice(24)))
+                }
             }
-            .tint(.primary)
-            .frame(minHeight: 44)
+            wideButton("I already have a key", id: "onboarding.door-import", prominent: false) {
+                model.dispatch(.onboarding(.doorImport))
+            }
+            moreOptions
         }
     }
 
-    /// The mockup's saved-key row, as a native grouped box with a labelled
-    /// row: key glyph and one line on the leading side, "Use it" trailing.
-    private var savedKeyRow: some View {
-        GroupBox {
-            let useIt = Button { model.dispatch(.onboarding(.restoreSavedKey)) } label: {
-                Text("Use it").fontWeight(.semibold).frame(minHeight: 44)
-            }
-            .contentShape(Rectangle())
-            .driverID("onboarding.restore-saved-key")
-            // At the accessibility sizes the line needs the full width, so
-            // the button drops below it instead of squeezing the text.
-            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-                                                      : AnyLayout(HStackLayout(spacing: 12))
-            layout {
-                Label("A saved key was found on this \(deviceName)", systemImage: "key")
-                    .font(.subheadline)
-                if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
-                useIt
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+    @ViewBuilder
+    private func wideButton(_ title: String, id: String, prominent: Bool, action: @escaping () -> Void) -> some View {
+        if prominent {
+            Button(action: action) { Text(title).frame(maxWidth: .infinity) }
+                .primaryButton()
+                .keyboardShortcut(.defaultAction)
+                .driverID(id)
+        } else {
+            Button(action: action) { Text(title).frame(maxWidth: .infinity) }
+                .secondaryButton()
+                .driverID(id)
         }
+    }
+
+    private var moreOptions: some View {
+        Menu {
+            Button("Create with 12 words") { create(12) }
+                .accessibilityIdentifier("onboarding.create-12")
+            Button("Create with 18 words") { create(18) }
+                .accessibilityIdentifier("onboarding.create-18")
+            Button("Create with dice rolls…") { createWithDice() }
+                .accessibilityIdentifier("onboarding.create-dice")
+            Button("Add your own randomness…") { ownRandomnessOpen = true }
+                .accessibilityIdentifier("onboarding.own-randomness")
+        } label: {
+            Text("More options").frame(minHeight: 44)
+        }
+        #if os(macOS)
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        #endif
+        .foregroundStyle(Color.accentColor)
+        .accessibilityIdentifier("onboarding.more-options")
+        .driverID("onboarding.more-options")
+        .accessibilityHint("Other ways to create a key")
+    }
+
+    private func create(_ words: Int32) { model.dispatch(.onboarding(.doorCreateDevice(words))) }
+    private func createWithDice() { model.dispatch(.onboarding(.doorCreateDice(24))) }
+
+    /// The salt goes first, through the secret input; then ONE action creates
+    /// the key (the salt is never an action payload).
+    private func createWithRandomness() {
+        model.edit(.entropySalt, randomness)
+        model.dispatch(.onboarding(.doorCreateWithSalt(24)))
+        randomness = ""
     }
 }

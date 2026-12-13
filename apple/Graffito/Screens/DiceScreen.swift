@@ -1,59 +1,161 @@
 import SwiftUI
 
-/// Dice entry. The roll counter and the live SHA-256 of the rolls are the point
-/// of the screen: at any moment the hash on screen can be checked against
-/// `echo -n <rolls> | shasum -a 256`. Controls: one native button per die face
-/// (an SF Symbol die), Undo, Start over (which asks first once there are more
-/// than 5 rolls, in a native confirmation dialog) and the prominent
-/// "Create seed from these rolls".
+/// Roll the dice. The roll counter and the live SHA-256 fingerprint of the rolls
+/// are the point of the screen: the two hash lines can be checked against
+/// `echo -n <rolls> | shasum -a 256`. Controls: one native button per die face,
+/// Undo and Start over as plain text buttons, and the primary "Create key from
+/// these rolls" (disabled until there are enough). Start over asks first once
+/// there are more than 5 rolls, in a native alert.
 struct DiceScreen: View {
     let model: AppModel
-    var showsBack = true
     @State private var decided = false
+    /// The alert is raised a moment after the flag turns true: one that is true on
+    /// the very first frame (a fixture, a restored state) is not shown by iOS.
+    @State private var raised = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var count: Int { Int(model.ui.diceCount) }
     private var needed: Int { Int(model.dice.diceNeeded) }
     private var ready: Bool { model.dice.diceReady }
     private var words: Int32 { model.ui.newWordCount }
+    private var unit: String { count == 1 ? "roll" : "rolls" }
+
+    private var note: String {
+        ready ? "Enough for \(words) words. Keep going if you like, more rolls never hurt."
+              : "\(max(needed - count, 0)) more needed for \(words) words"
+    }
 
     var body: some View {
-        Form {
-            Section {
-                VStack(spacing: 4) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("\(count)")
-                            .font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit())
-                            .foregroundStyle(ready ? Color.accentColor : Color.primary)
-                        Text(count == 1 ? "roll" : "rolls").font(.headline).foregroundStyle(.secondary)
-                    }
-                    .accessibilityElement(children: .combine)
-                    .driverID("dice.count", value: "\(count)")
-                    Text(ready
-                         ? "Enough for \(words) words. Keep going if you like, more rolls never hurt."
-                         : "\(max(needed - count, 0)) more needed for \(words) words")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                    if !model.dice.diceWarning.isEmpty {
-                        Label(model.dice.diceWarning, systemImage: "exclamationmark.triangle")
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                            .multilineTextAlignment(.center)
-                    }
+        StepScaffold(model: model, title: "Roll the dice",
+                     primary: StepButton(title: "Create key from these rolls", id: "dice.dice-continue", enabled: ready) {
+                         model.dispatch(.dice(.diceContinue))
+                     }) {
+            Form {
+                // At the accessibility sizes the instruction, the count and the
+                // fingerprint wrap over many lines, so the dice come first and
+                // stay above the fold.
+                if typeSize.isAccessibilitySize {
+                    diceSection; headerSection; fingerprint
+                } else {
+                    headerSection; fingerprint; diceSection
                 }
-                .frame(maxWidth: .infinity)
+                Section {
+                    Text("Check it yourself: put the same digits through any SHA-256 tool. The result is the number above, and that number is your key.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+                }
             }
-            Section {
-                Text(model.ui.diceHash.reveal() + model.dice.diceHash2.reveal())
-                    .font(.system(.footnote, design: .monospaced))
+            .formStyle(.grouped)
+        }
+        .alert("Start over?", isPresented: confirmBinding) {
+            Button("Cancel", role: .cancel) {
+                decided = true
+                model.dispatch(.ui(.navBack))
+            }
+            Button("Start Over", role: .destructive) {
+                decided = true
+                model.dispatch(.ui(.diceClear))
+            }
+        } message: {
+            Text("This clears all \(count) \(unit). You can't undo this.")
+        }
+        .task(id: model.ui.showDiceClearConfirm) {
+            if model.ui.showDiceClearConfirm {
+                try? await Task.sleep(for: .milliseconds(250))
+                raised = model.ui.showDiceClearConfirm
+            } else { raised = false }
+        }
+        .screenRoot(.dice, readout: model.testReadout)
+    }
+
+    /// The shell's own flag drives the alert; a dismissal that is no button (a
+    /// tap outside, Escape) is Cancel, which is the shell's back.
+    private var confirmBinding: Binding<Bool> {
+        Binding(
+            get: { model.ui.showDiceClearConfirm && raised },
+            set: { shown in
+                if !shown && model.ui.showDiceClearConfirm && raised && !decided { model.dispatch(.ui(.navBack)) }
+                if !shown { decided = false }
+            })
+    }
+
+    private var headerSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Roll a real die, then tap the number you rolled.")
+                    .driverText("Roll a real die, then tap the number you rolled.")
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("\(count)")
+                        .font(.system(.largeTitle, design: .rounded).bold().monospacedDigit())
+                        .foregroundStyle(ready ? Color.accentColor : Color.primary)
+                    Text(unit).font(.headline).foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+                .driverID("dice.count", value: "\(count)")
+                Text(note)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .driverText(note)
+                if !model.dice.diceWarning.isEmpty {
+                    Label(model.dice.diceWarning, systemImage: "exclamationmark.triangle")
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                }
+            }
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+        }
+    }
+
+    private var fingerprint: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Fingerprint of your rolls (SHA-256)")
+                    .driverText("Fingerprint of your rolls (SHA-256)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                let h1 = model.ui.diceHash.reveal(), h2 = model.dice.diceHash2.reveal()
+                if h1.isEmpty && h2.isEmpty {
+                    Text("Appears with your first roll.")
+                        .font(.system(.footnote, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                } else {
+                    VStack(alignment: .leading, spacing: 2) {
+                        hashLine(h1)
+                        hashLine(h2)
+                    }
                     .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .accessibilityLabel("SHA-256 of your rolls so far")
-            } header: {
-                Text("SHA-256 of your rolls so far")
+                    .accessibilityElement(children: .combine)
+                    .driverID("dice.fingerprint", value: h1 + h2)
+                }
             }
-            Section {
-                VStack(spacing: 10) {
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func hashLine(_ text: String) -> some View {
+        Text(text)
+            .font(.system(.footnote, design: .monospaced))
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+            .minimumScaleFactor(0.5)
+    }
+
+    private var diceSection: some View {
+        Section {
+            VStack(spacing: 4) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Last rolls").font(.footnote).foregroundStyle(.secondary)
+                        .driverText("Last rolls")
+                    Spacer()
+                    Text(model.recentRolls.isEmpty ? "\u{2013}" : model.recentRolls.map(String.init).joined(separator: " "))
+                        .font(.system(.body, design: .monospaced))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .driverID("dice.recent", value: model.recentRolls.map(String.init).joined())
+                }
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
                     ForEach(1...6, id: \.self) { n in
                         Button { model.dispatch(.ui(.diceRoll(Int32(n)))) } label: {
@@ -66,122 +168,39 @@ struct DiceScreen: View {
                         .driverRowID("dice.face.<n>", n)
                     }
                 }
-                HStack(spacing: 10) {
+                HStack {
                     Button { model.dispatch(.dice(.diceUndo)) } label: {
-                        Label("Undo", systemImage: "arrow.uturn.backward").frame(maxWidth: .infinity, minHeight: 32)
+                        Text("Undo").frame(minHeight: 44).contentShape(Rectangle())
                     }
-                    .secondaryButton()
-                    .driverID("dice.dice-undo")
+                        .buttonStyle(.borderless)
+                        .disabled(count == 0)
+                        .driverID("dice.dice-undo")
+                    Spacer()
                     startOver
                 }
-                }
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden)
             }
-            Section {
-                Text("Check it yourself: put the same digits through any SHA-256 tool. The result is the number above, and that number is your seed.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
         }
-        .formStyle(.grouped)
-        .readableColumn(640)
-        .navigationTitle("Roll the dice")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
-        .bottomAction {
-            Button { model.dispatch(.dice(.diceContinue)) } label: {
-                Text("Create seed from these rolls").frame(maxWidth: .infinity)
-            }
-            .primaryButton()
-            .disabled(!ready)
-            .driverID("dice.dice-continue")
-        }
-        .screenChrome(model: model, showsBack: showsBack)
-        .screenRoot(.dice, readout: model.testReadout)
     }
 
     /// More than 5 rolls: ask first (the shell's `OpenDiceClearConfirm`);
     /// otherwise clear straight away.
     @ViewBuilder
     private var startOver: some View {
-        if count > 5 { startOverButton.modifier(clearDialog) } else { startOverButton }
-    }
-
-    @ViewBuilder
-    private var startOverButton: some View {
-        let label = Label("Start over", systemImage: "arrow.counterclockwise").frame(maxWidth: .infinity, minHeight: 32)
         if count > 5 {
-            Button { model.dispatch(.ui(.openDiceClearConfirm)) } label: { label }
-                .secondaryButton()
+            Button { model.dispatch(.ui(.openDiceClearConfirm)) } label: {
+                Text("Start over").frame(minHeight: 44).contentShape(Rectangle())
+            }
+                .buttonStyle(.borderless)
                 .driverID("ui.open-dice-clear-confirm")
         } else {
-            Button { model.dispatch(.ui(.diceClear)) } label: { label }
-                .secondaryButton()
+            Button { model.dispatch(.ui(.diceClear)) } label: {
+                Text("Start over").frame(minHeight: 44).contentShape(Rectangle())
+            }
+                .buttonStyle(.borderless)
+                .disabled(count == 0)
                 .driverID("ui.dice-clear")
         }
     }
-
-    /// Attached to the button, so on a phone the system shows it where the
-    /// finger is and includes the Keep rolling row. Only with more than 5
-    /// rolls: below that there is nothing to confirm.
-    private var clearDialog: ClearDialog { ClearDialog(model: model, count: count, decided: $decided) }
-}
-
-private struct ClearDialog: ViewModifier {
-    let model: AppModel
-    let count: Int
-    @Binding var decided: Bool
-    #if os(macOS)
-    @State private var appActive = NSApp?.isActive ?? false
-    #endif
-
-    /// On a Mac a confirmation is window-modal and brings the app forward, so it
-    /// waits until the app is the active one (a person who clicked Start over
-    /// has made it so; a background or automated session is never interrupted).
-    private var allowed: Bool {
-        #if os(macOS)
-        appActive
-        #else
-        true
-        #endif
-    }
-
-    private var presented: Binding<Bool> {
-        Binding(
-            get: { model.ui.showDiceClearConfirm && allowed },
-            set: { shown in
-                // Dismissed some other way than a button (tap outside, Escape):
-                // that is "Keep rolling", which is the shell's back.
-                if !shown && model.ui.showDiceClearConfirm && allowed && !decided { model.dispatch(.ui(.navBack)) }
-                if !shown { decided = false }
-            })
-    }
-
-    @ViewBuilder private var actions: some View {
-        Button("Discard", role: .destructive) {
-            decided = true
-            model.dispatch(.ui(.diceClear))
-        }
-        .driverID("ui.dice-clear", variant: "discard")
-        Button("Keep rolling", role: .cancel) {
-            decided = true
-            model.dispatch(.ui(.navBack))
-        }
-    }
-
-    func body(content: Content) -> some View {
-        #if os(macOS)
-        content
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in appActive = true }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in appActive = false }
-            .confirmationDialog("Discard \(count) rolls?", isPresented: presented, titleVisibility: .visible) { actions } message: { Text(message) }
-        #else
-        content.confirmationDialog("Discard \(count) rolls?", isPresented: presented, titleVisibility: .visible) { actions } message: { Text(message) }
-        #endif
-    }
-
-    private var message: String { "You'll start again from zero and have to re-roll them." }
 }
