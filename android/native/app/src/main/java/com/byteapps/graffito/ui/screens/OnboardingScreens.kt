@@ -88,9 +88,9 @@ fun OnboardingScreen(
 ) {
     var menu by remember { mutableStateOf(false) }
     var randomness by remember { mutableStateOf(false) }
-    // A create runs once: its buttons stay disabled until the shell publishes a change (an error) or the route changes (this screen leaves).
-    val once = rememberActionGuard(ViewSection.ONBOARDING, ViewSection.UI)
-    val saved = rememberActionGuard(ViewSection.ONBOARDING, ViewSection.UI)
+    // A create runs once: its buttons stay disabled until the shell publishes a status (an error), the route changes (this screen leaves).
+    val once = rememberActionGuard()
+    val saved = rememberActionGuard(ViewSection.ONBOARDING)
     val creating = once.busy
     Surface(Modifier.fillMaxSize().testTag(Ids.screen(Route.ONBOARDING))) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
@@ -206,19 +206,21 @@ private fun RandomnessDialog(salt: ShellFieldState, onCancel: () -> Unit, onCrea
 
 /**
  * Guards an action that must not run twice (a create, a confirm) without a timer deciding: after [run] the guard is
- * [busy] (the screen disables or ignores the control) until the shell publishes a change to any of its [sections]
- * (an error, a new state; a success leaves the screen, which drops the guard), or until a backstop of
- * [backstopMs] passes for a result that changes nothing the screen can see (the same error twice).
+ * [busy] (the screen disables or ignores the control) until the shell publishes a change to one of the guard's own
+ * [sections] or to the status line (an error, a new state), or until a backstop of [backstopMs] passes for a result
+ * that changes nothing the screen can see (the same error twice). A success changes the route: the screen leaves
+ * and the guard goes with it. A publish to any other section (the UI section moves for a busy flag or a counter
+ * too) does not release it: the shell does not refuse a second create, and a second phrase would replace the first.
  */
 class ActionGuard internal constructor(
     private val busyState: androidx.compose.runtime.MutableState<Boolean>,
-    private val sentAt: androidx.compose.runtime.MutableState<Long>,
-    private val changes: () -> Long,
+    private val sentAt: androidx.compose.runtime.MutableState<Pair<Long, String>>,
+    private val now: () -> Pair<Long, String>,
 ) {
     val busy: Boolean get() = busyState.value
     fun run(action: () -> Unit) {
         if (busyState.value) return
-        sentAt.value = changes(); busyState.value = true
+        sentAt.value = now(); busyState.value = true
         action()
     }
 }
@@ -226,11 +228,12 @@ class ActionGuard internal constructor(
 @Composable
 fun rememberActionGuard(vararg sections: ViewSection, backstopMs: Long = 3000): ActionGuard {
     val read = com.byteapps.graffito.ui.LocalSectionChanges.current
+    val status = com.byteapps.graffito.ui.LocalUiStatus.current
     val total = sections.sumOf { read(it) }
     val busy = remember { mutableStateOf(false) }
-    val sent = remember { mutableStateOf(0L) }
-    val latest = androidx.compose.runtime.rememberUpdatedState(total)
-    androidx.compose.runtime.LaunchedEffect(total) { if (busy.value && total != sent.value) busy.value = false }
+    val sent = remember { mutableStateOf(0L to "") }
+    val latest = androidx.compose.runtime.rememberUpdatedState(total to status)
+    androidx.compose.runtime.LaunchedEffect(total, status) { if (busy.value && (total to status) != sent.value) busy.value = false }
     androidx.compose.runtime.LaunchedEffect(busy.value) {
         if (busy.value) { kotlinx.coroutines.delay(backstopMs); busy.value = false }
     }

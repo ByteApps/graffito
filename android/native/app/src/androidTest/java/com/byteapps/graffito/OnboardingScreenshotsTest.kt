@@ -5,6 +5,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -65,6 +66,17 @@ class OnboardingScreenshotsTest {
 
     private val captures = HashMap<String, android.graphics.Bitmap>()
     private fun shot(n: String, name: String) { TestEnv.screenshot("ob-$n-$name.png")?.let { captures[n] = it } }
+
+    /** The feedback node's text and a crop of capture [n] over its bounds. */
+    private fun feedbackArea(n: String): Pair<String, android.graphics.Bitmap> {
+        val node = rule.onNodeWithTag(Ids.IMPORT_FEEDBACK).fetchSemanticsNode()
+        val text = node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)?.joinToString("") { it.text } ?: ""
+        val b = node.boundsInWindow
+        val src = captures[n]!!
+        val l = b.left.toInt().coerceIn(0, src.width - 1); val t = b.top.toInt().coerceIn(0, src.height - 1)
+        val w = b.width.toInt().coerceIn(1, src.width - l); val h = b.height.toInt().coerceIn(1, src.height - t)
+        return text to android.graphics.Bitmap.createBitmap(src, l, t, w, h)
+    }
 
     private fun settle(route: Route) {
         rule.waitUntil(8_000) { rule.onAllNodesWithTag(Ids.screen(route)).fetchSemanticsNodes().size == 1 }
@@ -146,13 +158,17 @@ class OnboardingScreenshotsTest {
         snap("import-valid")
         show(fixture("import-key-invalid"))
         snap("import-invalid")
+        val invalid = feedbackArea("import-invalid")
         show(fixture("import-key").let { it.copy(importKey = it.importKey.copy(importText = secret(""), importReady = false, importFeedbackKind = ImportFeedbackKind.Empty, importNotice = "Clipboard is empty.", importSuggestions = secret(""))) })
         snap("import-notice")
 
         // Import: a phrase still being typed is neutral, not an error: the core says "N of 12 words".
         show(fixture("import-key-incomplete"))
         snap("import-incomplete")
-        assertFalse("the incomplete and invalid import captures must differ", captures["import-incomplete"]!!.sameAs(captures["import-invalid"]!!))
+        // Only the feedback area is compared (its text and its pixels): a whole-screen compare could pass on a clock or a cursor.
+        val incomplete = feedbackArea("import-incomplete")
+        assertFalse("the incomplete and invalid feedback texts must differ: ${incomplete.first}", incomplete.first == invalid.first)
+        assertFalse("the incomplete and invalid feedback areas must differ in pixels", incomplete.second.sameAs(invalid.second))
         // Keyboard up over the import screen: the pinned Import button stays visible above it.
         rule.onNodeWithTag(Ids.IMPORT_FIELD).performClick(); rule.waitForIdle(); Thread.sleep(900)
         snap("import-keyboard")

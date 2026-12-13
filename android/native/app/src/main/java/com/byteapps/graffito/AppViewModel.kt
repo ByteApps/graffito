@@ -107,6 +107,8 @@ class AppViewModel(application: Application, private val options: StartOptions) 
 
     /** Main thread only: the newest snapshot published (an older one arriving later is dropped) and the app's epoch (a snapshot of a stopped app is dropped). */
     private var publishedSeq = 0L
+    /** Main thread only: sections of snapshots dropped as stale, carried into the next published snapshot's change counts. */
+    private val droppedSections = HashSet<ViewSection>()
     @Volatile private var epoch = 0
 
     /** The shell's current views as value types; `ui.screen` is the current route. */
@@ -245,16 +247,44 @@ class AppViewModel(application: Application, private val options: StartOptions) 
 
     /** Main thread: publish a snapshot unless a newer one (or a newer app) has been published already. */
     private fun publish(snap: Snapshot?) {
-        if (snap == null || snap.epoch != epoch || snap.seq <= publishedSeq) return
+        if (snap == null || snap.epoch != epoch) return
+        if (snap.seq <= publishedSeq) {
+            // Superseded by a newer snapshot already published: its sections still count as changed in the next
+            // one, so a guard watching them cannot miss its release.
+            droppedSections += snap.sections
+            return
+        }
         publishedSeq = snap.seq
         if (snap.failed) _failure.value = "Graffito stopped unexpectedly."
-        pendingInputs.values.removeAll { it.first <= snap.applied }
+        // An input is dropped only by a snapshot that re-read ITS section after the shell applied it: the shell
+        // does not echo an accepted input, and the base of a partial read ([lastRead]) never contains the
+        // user's own text, so a snapshot of another section must not drop it (the field would fall back to its
+        // pre-edit value, and a rebuilt field after rotation would show it). Keeping it is safe: the shell
+        // rewriting that field notifies its section, and that re-read drops the input, so the shell wins.
+        pendingInputs.values.removeAll { (n, input) ->
+            val section = sectionOf(input)
+            n <= (if (section == null) snap.applied else snap.views.applied[section] ?: 0L)
+        }
         // A field's own latest input the shell has not processed yet outranks a snapshot read before
         // it (the same rule as the screen's field): keep the model's copy of it.
         val prev = _views.value?.changes ?: emptyMap()
-        val changes = prev + snap.sections.associateWith { (prev[it] ?: 0L) + 1 }
+        val changes = prev + (snap.sections + droppedSections).associateWith { (prev[it] ?: 0L) + 1 }
+        droppedSections.clear()
         _views.value = pendingInputs.values.fold(snap.views.copy(changes = changes)) { v, p -> v.withInput(p.second) }
             .also { v -> if (routeTrace.lastOrNull() != v.ui.screen) routeTrace.add(v.ui.screen) }
+    }
+
+    /** The section whose view holds the field [input] writes (null: an input this model keeps no copy of). */
+    private fun sectionOf(input: ViewInput): ViewSection? = when (input) {
+        is ViewInput.AdvancedExpanded, is ViewInput.EntropySalt -> ViewSection.BACKUP_WORDS
+        is ViewInput.QuizAnswer -> ViewSection.QUIZ
+        is ViewInput.ImportText -> ViewSection.IMPORT_KEY
+        is ViewInput.NbCreateName -> ViewSection.ACCOUNT_PICKER
+        is ViewInput.ShowArchived -> ViewSection.NOTEBOOKS
+        is ViewInput.FilterExpanded -> ViewSection.HOME
+        is ViewInput.NoteUnlockPassphrase -> ViewSection.NOTE
+        is ViewInput.NbRenameInput, is ViewInput.BumpRate -> ViewSection.MODALS
+        else -> null
     }
 
     private fun post(block: () -> Unit) { main.post(block) }
@@ -319,13 +349,18 @@ class AppViewModel(application: Application, private val options: StartOptions) 
 
     private fun shutdown() = onMain {
         host.cancelPending()
-        // The old app's counters and snapshots mean nothing to the next one.
-        epoch++
+        // One step under the read lock: a callback either read before it (its snapshot carries the old epoch
+        // and is dropped on publish) or finds no app (and publishes nothing). The counters are not reset: the
+        // epoch alone separates the old app's snapshots from the next one's, and a restarted app's reads
+        // number on from the old ones, so publishedSeq never rejects them.
+        val old = synchronized(readLock) {
+            epoch++
+            lastRead = null
+            _app.also { _app = null }
+        }
         pendingInputs.clear()
-        synchronized(readLock) { lastRead = null }
-        publishedSeq = 0L
-        _app?.let { runCatching { it.shutdown() }; runCatching { it.close() } }
-        _app = null
+        droppedSections.clear()
+        old?.let { runCatching { it.shutdown() }; runCatching { it.close() } }
     }
 
     override fun onCleared() {

@@ -166,7 +166,7 @@ fun DiceScreen(
     /** Changes when the shell publishes a status (an error): a create tap is possible again. */
     status: String = "",
 ) {
-    val once = rememberActionGuard(ViewSection.UI, ViewSection.DICE)
+    val once = rememberActionGuard(ViewSection.DICE)
     ScreenScaffold(
         Route.DICE, "Roll the dice", onBack, compact = true,
         bottomBar = {
@@ -274,7 +274,7 @@ fun BackupWordsScreen(
     onBack: () -> Unit,
 ) {
     // Continue re-picks the quiz words at random, so a double tap must not run it twice.
-    val guard = rememberActionGuard(ViewSection.QUIZ, ViewSection.UI)
+    val guard = rememberActionGuard(ViewSection.QUIZ)
     ScreenScaffold(
         Route.BACKUP_WORDS, "", onBack, compact = true,
         bottomBar = {
@@ -470,7 +470,7 @@ fun ImportKeyScreen(
 ) {
     val field = rememberShellField(view.importText.reveal(), ViewSection.IMPORT_KEY, onText)
     // Confirm activates the key and then leaves the screen: a second tap before that must not run it again.
-    val guard = rememberActionGuard(ViewSection.IMPORT_KEY, ViewSection.UI)
+    val guard = rememberActionGuard(ViewSection.IMPORT_KEY)
     val kind = view.importFeedbackKind
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     ScreenScaffold(
@@ -555,7 +555,7 @@ fun AccountPickerScreen(
     val notebooks = mode == "notebook" || mode == "wconsol"
     val title = when (mode) { "notebook" -> "New notebook"; "wconsol" -> "Consolidate to"; else -> "Choose account" }
     // A pick activates or creates something; it runs once until the shell publishes a change.
-    val pick = rememberActionGuard(ViewSection.ACCOUNT_PICKER, ViewSection.UI)
+    val pick = rememberActionGuard(ViewSection.ACCOUNT_PICKER)
     val loading = view.accountsLoading
     val name = if (mode == "notebook") rememberShellField(view.nbCreateName, ViewSection.ACCOUNT_PICKER, onName) else null
     ScreenScaffold(Route.ACCOUNT_PICKER, title, onBack, compact = true) { pad ->

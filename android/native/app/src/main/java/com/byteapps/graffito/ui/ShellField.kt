@@ -49,6 +49,8 @@ class InputSync {
  * under, provided by the root. Contract 5, "Input sequence".
  */
 /** How many published snapshots have re-read a section (see [ScreenViews.changes]). */
+/** The shell's status line (`ui.status`): an action guard releases when it changes (an error). */
+val LocalUiStatus = androidx.compose.runtime.staticCompositionLocalOf { "" }
 val LocalSectionChanges = androidx.compose.runtime.staticCompositionLocalOf<(ViewSection) -> Long> { { 0L } }
 val LocalInputApplied = androidx.compose.runtime.staticCompositionLocalOf<(ViewSection) -> Long> { { 0L } }
 

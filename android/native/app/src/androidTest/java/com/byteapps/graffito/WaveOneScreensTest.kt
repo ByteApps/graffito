@@ -156,14 +156,14 @@ class WaveOneScreensTest {
         waitDispatched(listOf(Action.Onboarding(OnboardingAction.DoorCreateDevice(24)), Action.Onboarding(OnboardingAction.DoorCreateDevice(24))))
     }
 
-    /** Any change the shell publishes for the onboarding section after the create re-enables it at once (no timer). */
-    @Test fun aShellChangeAfterACreateEnablesItAgainAtOnce() {
-        launch("onboarding", Route.ONBOARDING)
-        tap(Ids.DOOR_CREATE_DEVICE)
-        rule.onNodeWithTag(Ids.DOOR_CREATE_DEVICE).assertIsNotEnabled()
+    /** A change the shell publishes to the screen's own section re-enables "Continue with saved key" at once (no timer). */
+    @Test fun aShellChangeToTheScreensOwnSectionEnablesTheSavedKeyButtonAtOnce() {
+        launch("onboarding-saved-key", Route.ONBOARDING)
+        tap(Ids.RESTORE_SAVED_KEY)
+        rule.onNodeWithTag(Ids.RESTORE_SAVED_KEY).assertIsNotEnabled()
         val start = android.os.SystemClock.uptimeMillis()
-        model.loadFixture("onboarding")
-        rule.waitUntil(2_500) { runCatching { rule.onNodeWithTag(Ids.DOOR_CREATE_DEVICE).assertIsEnabled() }.isSuccess }
+        model.loadFixture("onboarding-saved-key")
+        rule.waitUntil(2_500) { runCatching { rule.onNodeWithTag(Ids.RESTORE_SAVED_KEY).assertIsEnabled() }.isSuccess }
         assertTrue("re-enabled by the change, before the 3 s backstop", android.os.SystemClock.uptimeMillis() - start < 2_500)
     }
 

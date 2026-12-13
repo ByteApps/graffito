@@ -316,6 +316,7 @@ fun GraffitoContent(
         LocalScreenSnackbars provides snackbars,
         LocalInputApplied provides { section -> views.applied[section] ?: 0L },
         LocalSectionChanges provides { section -> views.changes[section] ?: 0L },
+        LocalUiStatus provides ui.status,
         LocalOverlaySecurity provides OverlaySecurity(overSecureScreen = secure, windowsBound = secureWindow == null || secureWindow.isBound()),
     ) {
     Scaffold(

@@ -35,6 +35,7 @@ fun NbRenameDialog(modals: ModalsView, onInput: (String) -> Long, onSave: (Strin
         modifier = Modifier.testTag(Ids.MODAL_NB_RENAME),
         title = { Text("Rename notebook") },
         text = {
+            com.byteapps.graffito.ui.ExcludeFromAutofill()
             ShellTextField(
                 state = field, singleLine = true, label = "Name",
                 modifier = Modifier.testTag(Ids.MODAL_NB_RENAME_FIELD),
@@ -55,6 +56,7 @@ fun BumpDialog(modals: ModalsView, onRate: (String) -> Long, onConfirm: () -> Un
         modifier = Modifier.testTag(Ids.MODAL_BUMP),
         title = { Text(modals.bumpKind.ifEmpty { "Speed up" }) },
         text = {
+            com.byteapps.graffito.ui.ExcludeFromAutofill()
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(modals.bumpCurrent, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 ShellTextField(
