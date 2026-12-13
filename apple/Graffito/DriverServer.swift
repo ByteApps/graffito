@@ -70,7 +70,8 @@ enum DriverServer {
     }
 
     static func startIfConfigured() {
-        guard let path = ProcessInfo.processInfo.environment["GRAFFITO_DRIVER_SOCKET"],
+        guard testHooksEnabled(),
+              let path = ProcessInfo.processInfo.environment["GRAFFITO_DRIVER_SOCKET"],
               !path.isEmpty else { return }
         // Accessory apps are not activated at launch, so the app cannot take
         // focus from whatever is frontmost.
@@ -165,7 +166,7 @@ enum DriverServer {
         case "type":
             guard let id = req["id"] as? String, let text = req["text"] as? String,
                   let el = find(id) else { return notFound(req) }
-            return type(el, text)
+            return type(el, text, replace: req["replace"] as? Bool ?? false)
         case "value":
             guard let id = req["id"] as? String, let el = find(id) else { return notFound(req) }
             var v = el.value ?? el.label ?? ""
@@ -195,6 +196,19 @@ enum DriverServer {
         case "dispatched":
             guard testHooksEnabled() else { return ["ok": false, "error": "test hooks disabled"] }
             return ["ok": true, "actions": AppModel.shared.dispatchedDescriptions]
+        case "inputs":
+            // Fixture mode: the ViewInputs the shell recorded (secrets redacted).
+            guard testHooksEnabled() else { return ["ok": false, "error": "test hooks disabled"] }
+            return ["ok": true, "inputs": AppModel.shared.inputDescriptions]
+        case "state":
+            // What a real-mode test needs from the model: never a secret.
+            guard testHooksEnabled() else { return ["ok": false, "error": "test hooks disabled"] }
+            let m = AppModel.shared
+            return ["ok": true, "route": m.route.slug, "status": m.ui.status, "real": m.isReal,
+                    "failed": m.failure != nil, "secure": m.secureScreen,
+                    "quiz_prompt": m.quiz.quizPrompt, "dice_count": Int(m.ui.diceCount), "dice_ready": m.dice.diceReady,
+                    "import_ok": m.importKey.importFeedbackOk, "import_feedback": m.importKey.importFeedback,
+                    "accounts": m.accountPicker.accounts.count, "word_count": m.ui.backupWordList.count]
         case "load_fixture":
             guard testHooksEnabled() else { return ["ok": false, "error": "test hooks disabled"] }
             guard let name = req["name"] as? String else { return ["ok": false, "error": "name required"] }
@@ -228,7 +242,8 @@ enum DriverServer {
             func f(_ r: NSRect) -> [String: Double] { ["x": r.minX, "y": r.minY, "w": r.width, "h": r.height] }
             return ["ok": true, "screen": f(vf),
                     "windows": NSApp.windows.filter { $0.contentView != nil }.map {
-                        ["sheet": $0.isSheet, "attached": $0.sheetParent != nil, "frame": f($0.frame), "visible": $0.isVisible] as [String: Any] }]
+                        ["sheet": $0.isSheet, "attached": $0.sheetParent != nil, "frame": f($0.frame), "visible": $0.isVisible,
+                         "sharing": Int($0.sharingType.rawValue), "cls": NSStringFromClass(Swift.type(of: $0))] as [String: Any] }]
         case "place":
             placeWindows()
             return ["ok": true]
@@ -345,20 +360,21 @@ enum DriverServer {
             for sub in v.subviews {
                 if let f = search(sub) { return f }
             }
-            if v is NSTextField, v.convert(v.bounds, to: nil).contains(p) { return v }
+            if v is NSTextField || v is NSTextView, v.convert(v.bounds, to: nil).contains(p) { return v }
             return nil
         }
         return search(cv)
     }
 
     @MainActor
-    private static func type(_ el: Element, _ text: String) -> [String: Any] {
+    private static func type(_ el: Element, _ text: String, replace: Bool = false) -> [String: Any] {
         let win = el.window
         guard let v = textControl(el) else { return ["ok": false, "error": "no text control at element"] }
         guard win.makeFirstResponder(v) else { return ["ok": false, "error": "makeFirstResponder failed"] }
         guard let editor = win.firstResponder as? NSTextView else {
             return ["ok": false, "error": "first responder is not a text editor"]
         }
+        if replace { editor.selectAll(nil) }
         editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
         return ["ok": true]
     }

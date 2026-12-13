@@ -105,6 +105,8 @@ d 1 tree | head -c 600; echo
 echo "== native UI tests (info, terms, F14 tour) =="
 python3 "$ROOT/scripts/tests/mac_native_ui_test.py" "$SOCKDIR/1.sock" "$SOCKDIR/2.sock" "$SCRATCH/shots" || fail=1
 # Fixture switching is not available in a normal (non-fixture) launch: covered by unit tests (LaunchConfig).
+echo "== Wave 1 (onboarding): seven fixture screens, then real-mode flows =="
+python3 "$ROOT/scripts/tests/mac_w1_test.py" "$SOCKDIR/1.sock" "$BIN" "$SOCKDIR" "$SCRATCH" "$SCRATCH/shots" || fail=1
 
 d 1 screenshot path=shot1.png >/dev/null; d 2 screenshot path="$SCRATCH/shots/shot2.png" >/dev/null
 SCRATCH_REAL="$(cd "$SCRATCH" && pwd -P)"
