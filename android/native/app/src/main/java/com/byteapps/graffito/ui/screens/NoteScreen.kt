@@ -239,7 +239,7 @@ private fun UnlockCard(ui: UiView, view: NoteView, cb: NoteCallbacks) {
                     state = passField, singleLine = true, label = "Passphrase",
                     modifier = Modifier.testTag(Ids.NOTE_PASSPHRASE), sensitiveClipboard = true,
                     visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
+                    keyboardOptions = com.byteapps.graffito.ui.secretKeyboard(),
                 )
             }
             if (view.noteUnlockNeedsPassword || ui.noteUnlockShowButton) {

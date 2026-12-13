@@ -14,6 +14,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -57,6 +58,18 @@ class RealModeNativeFlowTest {
         rule.waitForIdle()
     }
 
+    /**
+     * Wait for a screen through what the app itself published, calling no getter of the core: a getter is a read the
+     * app did not make, and it would acknowledge the shell's write for the app (the paste and re-entry tests must not).
+     */
+    private fun waitShown(r: Route) {
+        rule.waitUntil(WAIT_MS) { model.views.value?.ui?.screen == r && rule.onAllNodesWithTag(Ids.screen(r)).fetchSemanticsNodes().size == 1 }
+        rule.waitForIdle()
+    }
+
+    private fun isEnabled(tag: String): Boolean =
+        rule.onNodeWithTag(tag).fetchSemanticsNode().config.contains(SemanticsProperties.Disabled).not()
+
     private fun tap(tag: String) { rule.onNodeWithTag(tag).performClick() }
 
     /** What a text field shows (its editable text). */
@@ -72,11 +85,9 @@ class RealModeNativeFlowTest {
 
     /** The soft keyboard takes the first back press, so a test hides it first (as a user would). */
     private fun hideKeyboardThenBack() {
-        var visible = false
-        scenario!!.onActivity { visible = TestEnv.imeVisible(it) }
-        if (visible) {
+        if (TestEnv.keyboardShown()) {
             TestEnv.systemBack()
-            rule.waitUntil(WAIT_MS) { var v = true; scenario!!.onActivity { v = TestEnv.imeVisible(it) }; !v }
+            rule.waitUntil(WAIT_MS) { !TestEnv.keyboardShown() }
         }
         TestEnv.systemBack()
     }
@@ -97,6 +108,8 @@ class RealModeNativeFlowTest {
     }
 
     @Test fun createAKeyWithTheNativeControlsEndToEnd() {
+        // The log lines are shared by the process: only the ones this test wrote count.
+        val from = RealEnv.cbLines().size
         val words = createKey()
         assertEquals(24, words.size)
         tap(Ids.BACKUP_CONTINUE)
@@ -109,7 +122,7 @@ class RealModeNativeFlowTest {
         rule.waitForIdle()
         rule.onNodeWithTag(Ids.QUIZ_SUBMIT).assertIsEnabled().performClick()
         waitRoute(Route.NOTEBOOKS)
-        assertTrue("the key was created", RealEnv.cbLines().any { it.contains("identity kind=mnemonic") })
+        assertTrue("the key was created", RealEnv.cbLines().drop(from).any { it.contains("identity kind=mnemonic") })
     }
 
     @Test fun theFirstQuizCharacterAfterBackAndReentryIsKept() {
@@ -121,9 +134,9 @@ class RealModeNativeFlowTest {
         rule.onNodeWithTag(Ids.QUIZ_WORD_2).performTextInput(words[p[1] - 1])
         rule.waitUntil(WAIT_MS) { model.app.quiz().quizAnswer.reveal().startsWith(words[p[0] - 1] + "\n" + words[p[1] - 1]) }
         hideKeyboardThenBack()
-        waitRoute(Route.BACKUP_WORDS)
+        waitShown(Route.BACKUP_WORDS)
         tap(Ids.BACKUP_CONTINUE)
-        waitRoute(Route.QUIZ)
+        waitShown(Route.QUIZ)
         // The shell wrote the quiz answer (cleared it) when the screen was left: the first edit now must not be rejected.
         val first = rule.onNodeWithTag(Ids.QUIZ_WORD_1)
         first.performTextReplacement("")
@@ -148,22 +161,20 @@ class RealModeNativeFlowTest {
     @Test fun anImportEditAfterPasteIsKeptAndTheImportButtonFollowsTheText() {
         setClipboard(RealEnv.ABANDON)
         tap(Ids.DOOR_IMPORT)
-        waitRoute(Route.IMPORT_KEY)
+        waitShown(Route.IMPORT_KEY)
         tap(Ids.IMPORT_PASTE)
-        rule.waitUntil(WAIT_MS) { shown(Ids.IMPORT_FIELD) == RealEnv.ABANDON }
-        rule.waitUntil(WAIT_MS) { model.app.importKey().importReady }
-        rule.onNodeWithTag(Ids.IMPORT_CONFIRM).assertIsEnabled()
-        // The first edit after the shell's write.
+        // From here to the keystroke nothing calls a getter of the core: the only read of the shell's paste is the app's own.
+        rule.waitUntil(WAIT_MS) { shown(Ids.IMPORT_FIELD) == RealEnv.ABANDON && isEnabled(Ids.IMPORT_CONFIRM) }
         rule.onNodeWithTag(Ids.IMPORT_FIELD).performTextInput("z")
         rule.waitUntil(WAIT_MS) { model.app.importKey().importText.reveal() == RealEnv.ABANDON + "z" }
         Thread.sleep(1_000)
         assertEquals("the field keeps the typed character", RealEnv.ABANDON + "z", shown(Ids.IMPORT_FIELD))
-        rule.waitUntil(WAIT_MS) { !model.app.importKey().importReady }
-        rule.onNodeWithTag(Ids.IMPORT_CONFIRM).assertIsNotEnabled()
+        rule.waitUntil(WAIT_MS) { !isEnabled(Ids.IMPORT_CONFIRM) }
+        assertFalse("the shell agrees the text is not importable", model.app.importKey().importReady)
         // Back to the valid phrase: enabled again, the button matches the field's text.
         rule.onNodeWithTag(Ids.IMPORT_FIELD).performTextReplacement(RealEnv.ABANDON)
-        rule.waitUntil(WAIT_MS) { model.app.importKey().importReady }
-        rule.onNodeWithTag(Ids.IMPORT_CONFIRM).assertIsEnabled()
+        rule.waitUntil(WAIT_MS) { isEnabled(Ids.IMPORT_CONFIRM) }
+        assertTrue(model.app.importKey().importReady)
         assertEquals(RealEnv.ABANDON, shown(Ids.IMPORT_FIELD))
     }
 

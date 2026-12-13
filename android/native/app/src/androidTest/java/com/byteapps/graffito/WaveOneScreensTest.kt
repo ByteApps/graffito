@@ -146,6 +146,27 @@ class WaveOneScreensTest {
         waitDispatched(listOf(Action.Onboarding(OnboardingAction.DoorCreateDevice(24))))
     }
 
+    /** The same error twice changes nothing the screen can see: the create is possible again after the backstop, never stuck. */
+    @Test fun aCreateThatChangesNothingIsPossibleAgainAfterTheBackstop() {
+        launch("onboarding", Route.ONBOARDING)
+        tap(Ids.DOOR_CREATE_DEVICE)
+        rule.onNodeWithTag(Ids.DOOR_CREATE_DEVICE).assertIsNotEnabled()
+        rule.waitUntil(8_000) { runCatching { rule.onNodeWithTag(Ids.DOOR_CREATE_DEVICE).assertIsEnabled() }.isSuccess }
+        tap(Ids.DOOR_CREATE_DEVICE)
+        waitDispatched(listOf(Action.Onboarding(OnboardingAction.DoorCreateDevice(24)), Action.Onboarding(OnboardingAction.DoorCreateDevice(24))))
+    }
+
+    /** Any change the shell publishes for the onboarding section after the create re-enables it at once (no timer). */
+    @Test fun aShellChangeAfterACreateEnablesItAgainAtOnce() {
+        launch("onboarding", Route.ONBOARDING)
+        tap(Ids.DOOR_CREATE_DEVICE)
+        rule.onNodeWithTag(Ids.DOOR_CREATE_DEVICE).assertIsNotEnabled()
+        val start = android.os.SystemClock.uptimeMillis()
+        model.loadFixture("onboarding")
+        rule.waitUntil(2_500) { runCatching { rule.onNodeWithTag(Ids.DOOR_CREATE_DEVICE).assertIsEnabled() }.isSuccess }
+        assertTrue("re-enabled by the change, before the 3 s backstop", android.os.SystemClock.uptimeMillis() - start < 2_500)
+    }
+
     @Test fun welcomeWithASavedKeyMakesContinuePrimaryAndCreateSecondary() {
         launch("onboarding-saved-key", Route.ONBOARDING)
         rule.onNodeWithTag(Ids.SAVED_KEY_NOTICE).assertIsDisplayed()
@@ -280,7 +301,7 @@ class WaveOneScreensTest {
         launch("import-key", Route.IMPORT_KEY)
         rule.onNodeWithText("Recovery phrase or key").assertExists()
         rule.onNodeWithText("Enter your 12, 18 or 24 recovery words, separated by spaces. Advanced: a private key (xprv, WIF, hex) or an xpub for view-only also works.").assertExists()
-        rule.onNodeWithTag(Ids.IMPORT_CONFIRM).performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithTag(Ids.IMPORT_CONFIRM).assertIsNotEnabled()
         rule.onNodeWithTag(Ids.IMPORT_FIELD).performTextInput("abandon")
         waitInputs(listOf(ViewInput.ImportText(RedactedSecret("abandon"))))
         tap(Ids.IMPORT_PASTE)
@@ -302,22 +323,33 @@ class WaveOneScreensTest {
         launch("import-key-valid", Route.IMPORT_KEY)
         val text = model.views.value!!.importKey.importText.reveal()
         rule.onNodeWithTag(Ids.IMPORT_FEEDBACK).assertTextContains("OK", substring = true)
-        rule.onNodeWithTag(Ids.IMPORT_CONFIRM).performScrollTo().assertIsEnabled().performClick()
+        rule.onNodeWithTag(Ids.IMPORT_CONFIRM).assertIsEnabled().performClick()
         waitDispatched(listOf(Action.ImportKey(ImportKeyAction.ImportConfirm(RedactedSecret(text)))))
     }
 
-    @Test fun importInvalidShowsTheMessageOnceThePhraseIsComplete() {
-        launch("import-key-invalid", Route.IMPORT_KEY)
-        val kind = model.views.value!!.importKey.importFeedbackKind as uniffi.graffito_shell.ImportFeedbackKind.Invalid
-        // The fixture's text is three words: still being typed, so the shell's "invalid" is not shown (neutral).
-        assertEquals("a phrase under 12 words shows no error", 0, rule.onAllNodesWithText(kind.v1).fetchSemanticsNodes().size)
-        rule.onNodeWithTag(Ids.IMPORT_CONFIRM).performScrollTo().assertIsNotEnabled()
-        // Twelve words of letters (or any other characters) are judged: the message appears.
-        rule.onNodeWithTag(Ids.IMPORT_FIELD).performTextReplacement("one two three four five six seven eight nine ten eleven twelve")
-        rule.onNodeWithText(kind.v1).assertIsDisplayed()
-        rule.onNodeWithTag(Ids.IMPORT_CONFIRM).performScrollTo().assertIsNotEnabled()
-        rule.onNodeWithTag(Ids.IMPORT_FIELD).performTextReplacement("abandon ability able 4")
-        rule.onNodeWithText(kind.v1).assertIsDisplayed()
+    @Test fun importRendersTheCoreKinds() {
+        // Incomplete: the core's "N of 12 words", neutral, not an error.
+        launch("import-key-incomplete", Route.IMPORT_KEY)
+        val incomplete = model.views.value!!.importKey.importFeedbackKind as uniffi.graffito_shell.ImportFeedbackKind.Incomplete
+        rule.onNodeWithTag(Ids.IMPORT_FEEDBACK).assertTextContains(incomplete.v1, substring = true)
+        rule.onNodeWithTag(Ids.IMPORT_CONFIRM).assertIsNotEnabled()
+        // Invalid: the core's message.
+        model.loadFixture("import-key-invalid")
+        rule.waitUntil(WAIT_MS) { rule.onAllNodesWithText("valid recovery phrase", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        val invalid = model.views.value!!.importKey.importFeedbackKind as uniffi.graffito_shell.ImportFeedbackKind.Invalid
+        rule.onNodeWithTag(Ids.IMPORT_FEEDBACK).assertTextContains(invalid.v1, substring = true)
+        rule.onNodeWithTag(Ids.IMPORT_CONFIRM).assertIsNotEnabled()
+    }
+
+    @Test fun theImportButtonIsPinnedAndTheHelpTextDoesNotJump() {
+        launch("import-key", Route.IMPORT_KEY)
+        val help = "Enter your 12, 18 or 24 recovery words"
+        val before = rule.onNodeWithText(help, substring = true).fetchSemanticsNode().boundsInRoot.top
+        val button = rule.onNodeWithTag(Ids.IMPORT_CONFIRM).fetchSemanticsNode().boundsInRoot
+        assertTrue("Import sits in the bar at the bottom of the screen", button.bottom > rule.onNodeWithTag(Ids.screen(Route.IMPORT_KEY)).fetchSemanticsNode().boundsInRoot.bottom * 0.8f)
+        model.loadFixture("import-key-incomplete")
+        rule.waitUntil(WAIT_MS) { rule.onAllNodesWithText("3 of 12 words", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("the line was reserved: the help text stays where it was", before, rule.onNodeWithText(help, substring = true).fetchSemanticsNode().boundsInRoot.top, 1f)
     }
 
     @Test fun accountPickerShowsMoreAccountsAndTheNotebookNameField() {

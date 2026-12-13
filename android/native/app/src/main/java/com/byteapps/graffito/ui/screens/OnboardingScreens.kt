@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import uniffi.graffito_ffi.ViewSection
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -87,10 +88,10 @@ fun OnboardingScreen(
 ) {
     var menu by remember { mutableStateOf(false) }
     var randomness by remember { mutableStateOf(false) }
-    val debounce = rememberDebounce()
-    // A create runs once: its buttons stay disabled until the route changes (this screen leaves) or an error arrives.
-    val once = rememberOnce(status)
-    val creating = once.fired
+    // A create runs once: its buttons stay disabled until the shell publishes a change (an error) or the route changes (this screen leaves).
+    val once = rememberActionGuard(ViewSection.ONBOARDING, ViewSection.UI)
+    val saved = rememberActionGuard(ViewSection.ONBOARDING, ViewSection.UI)
+    val creating = once.busy
     Surface(Modifier.fillMaxSize().testTag(Ids.screen(Route.ONBOARDING))) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
             val minHeight = maxHeight
@@ -125,12 +126,12 @@ fun OnboardingScreen(
                             Icon(KeyIcon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                             Text("A saved key was found on this phone.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Button(onClick = { debounce("k1") { callbacks.onContinueSaved() } }, modifier = create.testTag(Ids.RESTORE_SAVED_KEY)) { Text("Continue with saved key") }
+                        Button(onClick = { saved.run { callbacks.onContinueSaved() } }, enabled = !saved.busy, modifier = create.testTag(Ids.RESTORE_SAVED_KEY)) { Text("Continue with saved key") }
                         OutlinedButton(onClick = { once.run { callbacks.onCreateDevice(24) } }, enabled = !creating, modifier = create.testTag(Ids.DOOR_CREATE_DEVICE)) { Text("Create a new key") }
                     } else {
                         Button(onClick = { once.run { callbacks.onCreateDevice(24) } }, enabled = !creating, modifier = create.testTag(Ids.DOOR_CREATE_DEVICE)) { Text("Create a new key") }
                     }
-                    OutlinedButton(onClick = { debounce("k4") { callbacks.onImport() } }, modifier = create.testTag(Ids.DOOR_IMPORT)) { Text("I already have a key") }
+                    OutlinedButton(onClick = { callbacks.onImport() }, modifier = create.testTag(Ids.DOOR_IMPORT)) { Text("I already have a key") }
                     Box {
                         TextButton(onClick = { menu = true }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.MORE_OPTIONS)) {
                             Text("More options")
@@ -182,6 +183,7 @@ private fun RandomnessDialog(salt: ShellFieldState, onCancel: () -> Unit, onCrea
         properties = secureDialogProperties(always = true),
         title = { Text("Add your own randomness") },
         text = {
+            com.byteapps.graffito.ui.ExcludeFromAutofill()
             Column(verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(
                     "Type anything: random words, dice rolls, keyboard mashing. It's mixed with this phone's own randomness, so it can only make your key stronger.",
@@ -203,36 +205,36 @@ private fun RandomnessDialog(salt: ShellFieldState, onCancel: () -> Unit, onCrea
 }
 
 /**
- * Drops a second tap on the same control ([key]) that arrives within [windowMs] of the first, so a double tap sends one
- * action (the shell would run a create or a pick twice).
+ * Guards an action that must not run twice (a create, a confirm) without a timer deciding: after [run] the guard is
+ * [busy] (the screen disables or ignores the control) until the shell publishes a change to any of its [sections]
+ * (an error, a new state; a success leaves the screen, which drops the guard), or until a backstop of
+ * [backstopMs] passes for a result that changes nothing the screen can see (the same error twice).
  */
-@Composable
-fun rememberDebounce(windowMs: Long = 700): (String, () -> Unit) -> Unit {
-    val last = remember { HashMap<String, Long>() }
-    return remember(windowMs) {
-        { key, action ->
-            val now = android.os.SystemClock.uptimeMillis()
-            if (now - (last[key] ?: -windowMs) >= windowMs) { last[key] = now; action() }
-        }
+class ActionGuard internal constructor(
+    private val busyState: androidx.compose.runtime.MutableState<Boolean>,
+    private val sentAt: androidx.compose.runtime.MutableState<Long>,
+    private val changes: () -> Long,
+) {
+    val busy: Boolean get() = busyState.value
+    fun run(action: () -> Unit) {
+        if (busyState.value) return
+        sentAt.value = changes(); busyState.value = true
+        action()
     }
 }
 
-/** An action that runs once until [rememberOnce]'s key changes (a route change disposes the screen, which resets it as well). */
-class Once internal constructor(private val state: androidx.compose.runtime.MutableState<Boolean>) {
-    val fired: Boolean get() = state.value
-    fun run(action: () -> Unit) { if (!state.value) { state.value = true; action() } }
-}
-
-/**
- * Guards a create against a double tap without a timer: after the first tap [Once.fired] stays true (the screen
- * disables its buttons) until [resetKey] changes, which is how an error (a new status) re-enables them; a success
- * leaves the screen.
- */
 @Composable
-fun rememberOnce(resetKey: Any?): Once {
-    val state = remember { mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(resetKey) { state.value = false }
-    return remember { Once(state) }
+fun rememberActionGuard(vararg sections: ViewSection, backstopMs: Long = 3000): ActionGuard {
+    val read = com.byteapps.graffito.ui.LocalSectionChanges.current
+    val total = sections.sumOf { read(it) }
+    val busy = remember { mutableStateOf(false) }
+    val sent = remember { mutableStateOf(0L) }
+    val latest = androidx.compose.runtime.rememberUpdatedState(total)
+    androidx.compose.runtime.LaunchedEffect(total) { if (busy.value && total != sent.value) busy.value = false }
+    androidx.compose.runtime.LaunchedEffect(busy.value) {
+        if (busy.value) { kotlinx.coroutines.delay(backstopMs); busy.value = false }
+    }
+    return remember { ActionGuard(busy, sent) { latest.value } }
 }
 
 /**

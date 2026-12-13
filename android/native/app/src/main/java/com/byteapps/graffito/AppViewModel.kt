@@ -89,9 +89,25 @@ class AppViewModel(application: Application, private val options: StartOptions) 
      */
     val routeTrace: MutableList<uniffi.graffito_shell.Route> = java.util.concurrent.CopyOnWriteArrayList()
 
-    /** The latest input of each kind that the shell has not applied yet: (number, input). Guarded by this model's monitor. */
+    /**
+     * The latest input of each kind that the shell has not applied yet: (number, input). Main thread only,
+     * like every write of the published state.
+     */
     private val pendingInputs = LinkedHashMap<kotlin.reflect.KClass<out ViewInput>, Pair<Long, ViewInput>>()
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /** One read of the shell's views, immutable once built: what is posted to the main thread for publishing. */
+    private class Snapshot(val epoch: Int, val seq: Long, val views: ScreenViews, val applied: Long, val failed: Boolean, val sections: Set<ViewSection>)
+
+    // Reading. [readLock] makes a read and its sequence number one step, so snapshots are numbered in
+    // the order they were read; [lastRead] is the base a partial read is merged onto.
+    private val readLock = Any()
+    private var lastRead: ScreenViews? = null
+    private var readSeq = 0L
+
+    /** Main thread only: the newest snapshot published (an older one arriving later is dropped) and the app's epoch (a snapshot of a stopped app is dropped). */
+    private var publishedSeq = 0L
+    @Volatile private var epoch = 0
 
     /** The shell's current views as value types; `ui.screen` is the current route. */
     val views: StateFlow<ScreenViews?> = _views
@@ -127,13 +143,13 @@ class AppViewModel(application: Application, private val options: StartOptions) 
                     attachIfCurrent(app, gen)
                     return@launch
                 } catch (e: GraffitoException.AlreadyRunning) {
-                    if (++tries > 100) { _failure.value = "Another Graffito session is still shutting down."; return@launch }
+                    if (++tries > 100) { onMain { _failure.value = "Another Graffito session is still shutting down." }; return@launch }
                     delay(100)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     Log.e(TAG, "newReal failed: ${e.javaClass.simpleName}")
-                    _failure.value = "Graffito could not start (${e.javaClass.simpleName})."
+                    onMain { _failure.value = "Graffito could not start (${e.javaClass.simpleName})." }
                     return@launch
                 }
             }
@@ -158,43 +174,46 @@ class AppViewModel(application: Application, private val options: StartOptions) 
 
     private fun attach(app: GraffitoApp) {
         _app = app
-        // Subscribe first, then re-pull, so a change between the initial
-        // reads and the subscription is not lost. A real app also replays its
-        // current state to a late subscriber.
+        // Subscribe first, then read, so a change between the initial reads and the subscription is
+        // not lost. A real app also replays its current state to a late subscriber.
         app.subscribe(this)
-        pull(ALL_VIEWS)
-        _ready.value = true
+        val snap = read(ALL_VIEWS)
+        // Every write of published state goes through the main thread, in this order: views, then ready.
+        val first = { publish(snap); _ready.value = true }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) first() else post(first)
     }
 
     /**
-     * A section changed (called on the shell's thread). The read happens on the MAIN thread, after this
-     * call has returned, counter first (see [pull]):
-     *  - Contract 5: the shell records its own write to a UI-written field as acknowledged only when a
-     *    read happens AFTER the driver recorded it, and a read made inside this call can come too early;
-     *    the user's next edit would then be rejected as an "unseen shell write".
-     *  - The views are Compose state, so they are published from the main thread only. Published from the
+     * A section changed (called on the shell's thread). The sections are read HERE, on the calling
+     * thread, inside the callback, counter first (see [read]); only the finished, immutable snapshot is
+     * posted to the main thread, which publishes it and never reads again:
+     *  - Contract 5: the shell records its own write to a UI-written field as acknowledged by a read
+     *    that happens after it; this read does, because the shell notifies after the write.
+     *  - The views are Compose state, so they are written from the main thread only. Published from the
      *    shell's thread, a collector can be resumed inline there (the Compose test clock does), and the
      *    composition's disposals then run off the main thread and throw, which left the screen frozen and
      *    the activity's own back handler taking the next back press.
+     *
+     * Known limitation, deliberately not solved: a keystroke typed in the same instant as a shell write
+     * to the same field can win over it (the shell then reports it as an unseen shell write and the
+     * model keeps the typed text); the window is one frame.
      */
     override fun changed(sections: List<ViewSection>) {
-        val set = sections.toSet()
-        main.post { synchronized(this) { pull(set) } }
+        val snap = read(sections.toSet()) ?: return
+        post { publish(snap) }
     }
 
-    @Synchronized
-    private fun pull(s: Set<ViewSection>) {
-        val app = _app ?: return
-        if (ViewSection.FAILED in s || (isReal && !app.isAlive())) {
-            _failure.value = "Graffito stopped unexpectedly."
-        }
-        // Contract 5, "Input sequence": the count of processed inputs is read FIRST, then the
-        // sections. A publish in between only makes a view newer than its count (the safe
-        // direction). Each section keeps the count it was read under: a field adopts a snapshot
-        // only when that count has reached the number of its own latest input.
+    /**
+     * Read [s] and everything before it into one numbered snapshot, on whichever thread calls. Contract 5,
+     * "Input sequence": the count of processed inputs is read FIRST, then the sections. A publish in between
+     * only makes a view newer than its count (the safe direction). Each section keeps the count it was
+     * read under: a field adopts a snapshot only when that count has reached the number of its own latest input.
+     */
+    private fun read(s: Set<ViewSection>): Snapshot? = synchronized(readLock) {
+        val app = _app ?: return null
+        val failed = ViewSection.FAILED in s || (isReal && !app.isAlive())
         val applied = app.inputsApplied().toLong()
-        pendingInputs.values.removeAll { it.first <= applied }
-        val cur = _views.value
+        val cur = lastRead
         val appliedBySection = HashMap(cur?.applied ?: emptyMap())
         fun <T> pick(section: ViewSection, old: T?, read: () -> T): T =
             if (section in s || old == null) { appliedBySection[section] = applied; read() } else old
@@ -220,12 +239,33 @@ class AppViewModel(application: Application, private val options: StartOptions) 
             modalsView = pick(ViewSection.MODALS, cur?.modalsView) { app.modals() },
             applied = appliedBySection,
         )
+        lastRead = fresh
+        Snapshot(epoch, ++readSeq, fresh, applied, failed, s)
+    }
+
+    /** Main thread: publish a snapshot unless a newer one (or a newer app) has been published already. */
+    private fun publish(snap: Snapshot?) {
+        if (snap == null || snap.epoch != epoch || snap.seq <= publishedSeq) return
+        publishedSeq = snap.seq
+        if (snap.failed) _failure.value = "Graffito stopped unexpectedly."
+        pendingInputs.values.removeAll { it.first <= snap.applied }
         // A field's own latest input the shell has not processed yet outranks a snapshot read before
         // it (the same rule as the screen's field): keep the model's copy of it.
-        _views.value = pendingInputs.values.fold(fresh) { v, p -> v.withInput(p.second) }
+        val prev = _views.value?.changes ?: emptyMap()
+        val changes = prev + snap.sections.associateWith { (prev[it] ?: 0L) + 1 }
+        _views.value = pendingInputs.values.fold(snap.views.copy(changes = changes)) { v, p -> v.withInput(p.second) }
             .also { v -> if (routeTrace.lastOrNull() != v.ui.screen) routeTrace.add(v.ui.screen) }
     }
 
+    private fun post(block: () -> Unit) { main.post(block) }
+
+    /** Run [block] on the main thread and wait for it (inline when already there). */
+    private fun <T> onMain(block: () -> T): T {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return block()
+        val task = java.util.concurrent.FutureTask(block)
+        main.post(task)
+        return task.get()
+    }
 
     /**
      * Re-read [section] now. A read acknowledges the shell's writes to that section's UI-written
@@ -233,46 +273,57 @@ class AppViewModel(application: Application, private val options: StartOptions) 
      * notification this model could rely on, and rejects the next `EntropySalt` input until the
      * section has been read.
      */
-    @Synchronized
-    fun reread(section: ViewSection) { if (_app != null) pull(setOf(section)) }
+    fun reread(section: ViewSection) {
+        if (_app == null) return
+        val snap = read(setOf(section))
+        onMain { publish(snap) }
+    }
 
     /** Send a user action to the shell. Returns at once; dropped before the app is up. */
     fun dispatch(action: Action) { _app?.dispatch(action) }
 
     /** Send a UI-written view field (a text being typed, a toggle). Returns at once with the input's sequence number (0: nothing was queued). */
-    @Synchronized
-    fun input(input: ViewInput): Long {
-        val app = _app ?: return 0L
+    fun input(input: ViewInput): Long = onMain {
+        val app = _app ?: return@onMain 0L
         // The shell does not echo a UI write, so this model's own copy of the
         // field changes with it: a recreated composition (rotation, a theme
-        // switch) then shows what the shell holds. Done under the same monitor
-        // as pull(), before the call, so a later shell rewrite always wins.
+        // switch) then shows what the shell holds. Done on the main thread
+        // like every publish, before the call, so a later shell rewrite always wins.
         _views.value = _views.value?.withInput(input)
         val n = app.setInput(input).toLong()
         if (n > 0) pendingInputs[input::class] = n to input
-        return n
+        n
     }
 
-    /** Fixture mode only (test hooks): replace the state with a named fixture. */
-    @Synchronized
+    /** Fixture mode only (test hooks): replace the state with a named fixture. Safe from any thread. */
     fun loadFixture(name: String) {
         check(testHooksEnabled()) { "fixtures need a test-hooks build" }
-        app.loadFixture(name)
-        synchronized(this) { pendingInputs.clear() }
-        pull(ALL_VIEWS)
+        onMain {
+            app.loadFixture(name)
+            pendingInputs.clear()
+            val snap = read(ALL_VIEWS)
+            publish(snap)
+        }
     }
 
     /** After a failure: stop the dead app (it keeps the one-app slot until then) and start again. */
     fun restart() {
         if (!isReal || startJob?.isActive == true) return
-        shutdown()
-        _failure.value = null
-        _ready.value = false
+        onMain {
+            shutdown()
+            _failure.value = null
+            _ready.value = false
+        }
         start()
     }
 
-    private fun shutdown() {
+    private fun shutdown() = onMain {
         host.cancelPending()
+        // The old app's counters and snapshots mean nothing to the next one.
+        epoch++
+        pendingInputs.clear()
+        synchronized(readLock) { lastRead = null }
+        publishedSeq = 0L
         _app?.let { runCatching { it.shutdown() }; runCatching { it.close() } }
         _app = null
     }

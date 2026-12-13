@@ -48,6 +48,8 @@ class InputSync {
  * The input count ("applied") of the snapshot each section's view was read
  * under, provided by the root. Contract 5, "Input sequence".
  */
+/** How many published snapshots have re-read a section (see [ScreenViews.changes]). */
+val LocalSectionChanges = androidx.compose.runtime.staticCompositionLocalOf<(ViewSection) -> Long> { { 0L } }
 val LocalInputApplied = androidx.compose.runtime.staticCompositionLocalOf<(ViewSection) -> Long> { { 0L } }
 
 /**
@@ -181,6 +183,8 @@ private object NoLearningInterceptor : androidx.compose.ui.platform.PlatformText
             override fun createInputConnection(outAttributes: android.view.inputmethod.EditorInfo): android.view.inputmethod.InputConnection {
                 val connection = request.createInputConnection(outAttributes)
                 outAttributes.imeOptions = outAttributes.imeOptions or android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+                // The password variation implies "no suggestions" for most keyboards; the explicit bit says it to all of them.
+                outAttributes.inputType = outAttributes.inputType or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                 return connection
             }
         },
@@ -267,4 +271,18 @@ fun rememberShellFlag(shellValue: Boolean, section: ViewSection, onInput: (Boole
     val sync = remember { InputSync() }
     LaunchedEffect(shellValue, applied) { sync.adopt(applied, shellValue, value)?.let { value = it } }
     return value to { v: Boolean -> if (v != value) { value = v; sync.onSent(onInput(v)) } }
+}
+
+/**
+ * Keeps the window this is composed in (an activity's or a dialog's) out of autofill and password managers: a
+ * recovery word or a passphrase is never offered to, or saved by, an autofill service.
+ */
+@Composable
+fun ExcludeFromAutofill() {
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.SideEffect { excludeFromAutofill(view.rootView) }
+}
+
+fun excludeFromAutofill(root: android.view.View) {
+    root.importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
 }

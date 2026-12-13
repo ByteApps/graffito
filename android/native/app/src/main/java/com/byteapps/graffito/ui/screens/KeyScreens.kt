@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -165,13 +166,13 @@ fun DiceScreen(
     /** Changes when the shell publishes a status (an error): a create tap is possible again. */
     status: String = "",
 ) {
-    val once = rememberOnce(status)
+    val once = rememberActionGuard(ViewSection.UI, ViewSection.DICE)
     ScreenScaffold(
         Route.DICE, "Roll the dice", onBack, compact = true,
         bottomBar = {
             PinnedBar {
                 Button(
-                    onClick = { once.run(onContinue) }, enabled = view.diceReady && !once.fired,
+                    onClick = { once.run(onContinue) }, enabled = view.diceReady && !once.busy,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp).heightIn(min = 56.dp).testTag(Ids.DICE_CONTINUE),
                 ) { Text("Create key from these rolls", textAlign = TextAlign.Center) }
             }
@@ -272,13 +273,14 @@ fun BackupWordsScreen(
     onContinue: () -> Unit,
     onBack: () -> Unit,
 ) {
-    val debounce = rememberDebounce()
+    // Continue re-picks the quiz words at random, so a double tap must not run it twice.
+    val guard = rememberActionGuard(ViewSection.QUIZ, ViewSection.UI)
     ScreenScaffold(
         Route.BACKUP_WORDS, "", onBack, compact = true,
         bottomBar = {
             PinnedBar {
                 Button(
-                    onClick = { debounce("k3") { onContinue() } },
+                    onClick = { guard.run(onContinue) }, enabled = !guard.busy,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp).heightIn(min = 56.dp).testTag(Ids.BACKUP_CONTINUE),
                 ) { Text("I wrote them down") }
             }
@@ -302,11 +304,14 @@ fun BackupWordsScreen(
     }
 }
 
-/** A tonal bar pinned at the bottom of a screen, over a divider, outside the scroll area. */
+/**
+ * A tonal bar pinned at the bottom of a screen, over a divider, outside the scroll area. It keeps clear of the
+ * navigation bar (the tonal surface runs under it, the content stays above it) and rides above the keyboard.
+ */
 @Composable
 fun PinnedBar(content: @Composable () -> Unit) {
     Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
-        Column {
+        Column(Modifier.navigationBarsPadding().imePadding()) {
             HorizontalDivider()
             content()
         }
@@ -408,7 +413,7 @@ fun QuizScreen(view: QuizView, status: String, onAnswer: (String) -> Long, onSub
         // Pinned above the keyboard: Verify stays reachable at any font size.
         bottomBar = {
             PinnedBar {
-                Column(Modifier.imePadding().padding(horizontal = 24.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(horizontal = 24.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = { submit() }, enabled = fields.complete,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(Ids.QUIZ_SUBMIT),
@@ -453,11 +458,6 @@ fun applySuggestion(text: String, suggestion: String): String {
     return "$head$suggestion "
 }
 
-/** Letters and spaces only, and fewer than 12 words: a recovery phrase still being typed. */
-fun isIncompletePhrase(text: String): Boolean =
-    text.all { it.isLetter() || it.isWhitespace() } && text.trim().split(Regex("\\s+")).count { it.isNotEmpty() } < 12
-
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ImportKeyScreen(
     view: ImportKeyView,
@@ -469,27 +469,40 @@ fun ImportKeyScreen(
     onBack: () -> Unit,
 ) {
     val field = rememberShellField(view.importText.reveal(), ViewSection.IMPORT_KEY, onText)
-    val debounce = rememberDebounce()
-    // Typing a phrase is not an error yet: while the text is under 12 words of letters and spaces the
-    // shell's "invalid" is shown neutrally (the core will say "incomplete" itself; until then the UI decides).
-    val kind = view.importFeedbackKind.let { k -> if (k is ImportFeedbackKind.Invalid && isIncompletePhrase(field.text)) ImportFeedbackKind.Empty else k }
-    ScreenScaffold(Route.IMPORT_KEY, "Import key", onBack, compact = true) { pad ->
-        ScreenColumn(pad) {
+    // Confirm activates the key and then leaves the screen: a second tap before that must not run it again.
+    val guard = rememberActionGuard(ViewSection.IMPORT_KEY, ViewSection.UI)
+    val kind = view.importFeedbackKind
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    ScreenScaffold(
+        Route.IMPORT_KEY, "Import key", onBack, compact = true,
+        bottomBar = {
+            PinnedBar {
+                Button(
+                    onClick = { guard.run { onConfirm(field.text) } }, enabled = view.importReady && !guard.busy,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp).heightIn(min = 56.dp).testTag(Ids.IMPORT_CONFIRM),
+                ) { Text("Import") }
+            }
+        },
+    ) { pad ->
+        ScreenColumn(pad, ime = false) {
             ShellTextField(
                 state = field, modifier = Modifier.testTag(Ids.IMPORT_FIELD),
                 label = "Recovery phrase or key", minLines = 4, sensitiveClipboard = true,
                 keyboardOptions = secretKeyboard(),
                 isError = kind is ImportFeedbackKind.Invalid,
                 supportingText = {
-                    run {
-                        Column(Modifier.testTag(Ids.IMPORT_FEEDBACK).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (view.importNotice.isNotEmpty()) {
-                                Text(view.importNotice, color = MaterialTheme.colorScheme.error)
-                            }
+                    // One line is always reserved, so the help text below does not jump as the feedback comes and goes.
+                    Box(Modifier.testTag(Ids.IMPORT_FEEDBACK).semantics(mergeDescendants = true) {}) {
+                        Text("\u00A0", style = MaterialTheme.typography.bodySmall)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            // A notice ("Clipboard is empty.") is information, not an error.
+                            if (view.importNotice.isNotEmpty()) Text(view.importNotice, color = muted)
                             when (kind) {
+                                // Not wrong, just not finished: the core's "N of 12 words", in the neutral colour.
+                                is ImportFeedbackKind.Incomplete -> Text(kind.v1, color = muted)
                                 is ImportFeedbackKind.Valid -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Icon(Icons.Filled.CheckCircle, contentDescription = null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                                    Text("${kind.v1} · OK")
+                                    Text("${kind.v1} · OK", color = muted)
                                 }
                                 is ImportFeedbackKind.Invalid -> Text(kind.v1, color = MaterialTheme.colorScheme.error)
                                 else -> {}
@@ -518,10 +531,6 @@ fun ImportKeyScreen(
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                 ListItem(headlineContent = { Text("From file…") }, leadingContent = { RowIcon(FolderIcon) }, colors = none, modifier = Modifier.heightIn(min = 56.dp).clickable(role = Role.Button) { onFile() }.testTag(Ids.IMPORT_FILE))
             }
-            Button(
-                onClick = { debounce("k5") { onConfirm(field.text) } }, enabled = view.importReady,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(Ids.IMPORT_CONFIRM),
-            ) { Text("Import") }
         }
     }
 }
@@ -545,7 +554,8 @@ fun AccountPickerScreen(
     val mode = view.accountPickMode
     val notebooks = mode == "notebook" || mode == "wconsol"
     val title = when (mode) { "notebook" -> "New notebook"; "wconsol" -> "Consolidate to"; else -> "Choose account" }
-    val debounce = rememberDebounce()
+    // A pick activates or creates something; it runs once until the shell publishes a change.
+    val pick = rememberActionGuard(ViewSection.ACCOUNT_PICKER, ViewSection.UI)
     val loading = view.accountsLoading
     val name = if (mode == "notebook") rememberShellField(view.nbCreateName, ViewSection.ACCOUNT_PICKER, onName) else null
     ScreenScaffold(Route.ACCOUNT_PICKER, title, onBack, compact = true) { pad ->
@@ -567,7 +577,7 @@ fun AccountPickerScreen(
                 }
             }
             items(view.accounts, key = { it.index }) { a ->
-                AccountRow(a, notebooks, disabled = mode == "notebook" && a.pill == "notebook") { debounce("pick${a.index}") { onPick(a.index) } }
+                AccountRow(a, notebooks, disabled = mode == "notebook" && a.pill == "notebook") { pick.run { onPick(a.index) } }
             }
             if (view.accountsCanLoadMore) {
                 item {

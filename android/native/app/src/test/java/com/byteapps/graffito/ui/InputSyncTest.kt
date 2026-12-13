@@ -72,14 +72,6 @@ class InputSyncTest {
         assertEquals("a b", QuizFields.sanitize("a\nb"))
     }
 
-    @Test fun aPhraseUnderTwelveWordsOfLettersIsIncomplete() {
-        assertEquals(true, com.byteapps.graffito.ui.screens.isIncompletePhrase(""))
-        assertEquals(true, com.byteapps.graffito.ui.screens.isIncompletePhrase("legal winner thank"))
-        assertEquals(false, com.byteapps.graffito.ui.screens.isIncompletePhrase("one two three four five six seven eight nine ten eleven twelve"))
-        assertEquals(false, com.byteapps.graffito.ui.screens.isIncompletePhrase("abandon 4"))
-        assertEquals(false, com.byteapps.graffito.ui.screens.isIncompletePhrase("xprv9s21Za"))
-    }
-
     @Test fun suggestionReplacesThePartialWord() {
         assertEquals("abandon ability ", applySuggestion("abandon abi", "ability"))
         assertEquals("abandon able ", applySuggestion("abandon ", "able"))

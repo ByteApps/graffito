@@ -47,13 +47,15 @@ class OnboardingRealModeTest {
         rule.waitForIdle()
     }
     private fun words() = model.app.ui().backupWordList.reveal().size
-    private fun ime(): Boolean { var v = false; scenario!!.onActivity { v = TestEnv.imeVisible(it) }; return v }
+    private fun ime(): Boolean = TestEnv.keyboardShown()
     private fun backToWelcome() {
-        // A soft keyboard still on screen (the randomness dialog's) takes the back press to close itself: wait for
-        // that specific condition instead of pressing again, and record it when it was the case.
+        // A soft keyboard still up (the randomness dialog's keyboard belongs to the dialog's window, so the activity's
+        // own insets do not show it) takes the first back press to close itself. Give it a moment to go by itself,
+        // else close it the way a user would, and wait for it to be gone before the press that navigates.
         if (ime()) {
-            TestEnv.record("back pressed while the keyboard was still showing; waiting for it to go")
-            rule.waitUntil(WAIT_MS) { !ime() }
+            val goes = try { rule.waitUntil(3_000) { !ime() }; true } catch (e: Throwable) { false }
+            TestEnv.record("keyboard still showing after the create: ${if (goes) "went by itself" else "closed with a back press"}")
+            if (!goes) { TestEnv.systemBack(); rule.waitUntil(WAIT_MS) { !ime() } }
         }
         TestEnv.systemBack()
         try { waitRoute(Route.ONBOARDING) } catch (e: Throwable) {

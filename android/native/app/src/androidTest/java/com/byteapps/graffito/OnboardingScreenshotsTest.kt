@@ -20,6 +20,7 @@ import com.byteapps.graffito.ui.ScreenViews
 import com.byteapps.graffito.ui.SecureWindow
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import uniffi.graffito_ffi.GraffitoApp
@@ -62,7 +63,8 @@ class OnboardingScreenshotsTest {
 
     private val phrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
 
-    private fun shot(n: String, name: String) = TestEnv.screenshot("ob-$n-$name.png")
+    private val captures = HashMap<String, android.graphics.Bitmap>()
+    private fun shot(n: String, name: String) { TestEnv.screenshot("ob-$n-$name.png")?.let { captures[n] = it } }
 
     private fun settle(route: Route) {
         rule.waitUntil(8_000) { rule.onAllNodesWithTag(Ids.screen(route)).fetchSemanticsNodes().size == 1 }
@@ -147,9 +149,15 @@ class OnboardingScreenshotsTest {
         show(fixture("import-key").let { it.copy(importKey = it.importKey.copy(importText = secret(""), importReady = false, importFeedbackKind = ImportFeedbackKind.Empty, importNotice = "Clipboard is empty.", importSuggestions = secret(""))) })
         snap("import-notice")
 
-        // Import: a phrase still being typed is neutral, not an error.
-        show(fixture("import-key-invalid"))
+        // Import: a phrase still being typed is neutral, not an error: the core says "N of 12 words".
+        show(fixture("import-key-incomplete"))
         snap("import-incomplete")
+        assertFalse("the incomplete and invalid import captures must differ", captures["import-incomplete"]!!.sameAs(captures["import-invalid"]!!))
+        // Keyboard up over the import screen: the pinned Import button stays visible above it.
+        rule.onNodeWithTag(Ids.IMPORT_FIELD).performClick(); rule.waitForIdle(); Thread.sleep(900)
+        snap("import-keyboard")
+        scenario!!.onActivity { androidx.core.view.WindowCompat.getInsetsController(it.window, it.window.decorView).hide(androidx.core.view.WindowInsetsCompat.Type.ime()) }
+        rule.waitForIdle(); Thread.sleep(800)
 
         // Account picker: new notebook, and the resting "Choose account" (switch) state. The fixture reuses
         // five addresses; give every row its own so the screenshot reads like a real list.
@@ -189,7 +197,7 @@ class OnboardingScreenshotsTest {
         rule.waitUntil(8_000) { rule.onAllNodesWithTag(Ids.MODAL_DICE_CLEAR_CONFIRM).fetchSemanticsNodes().size == 1 }
         rule.waitForIdle(); Thread.sleep(900)
         snap("dice-start-over-dialog")
-        assertEquals(21, n)
+        assertEquals(22, n)
     }
 
     @Test fun light() = variant("light", night = false, scale = 1.0f)

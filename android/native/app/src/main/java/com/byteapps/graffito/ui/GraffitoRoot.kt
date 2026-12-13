@@ -122,6 +122,8 @@ data class ScreenViews(
     val modalsView: ModalsView,
     /** Per section: how many inputs the shell had processed when that section's view was read (Contract 5, "Input sequence"). */
     val applied: Map<uniffi.graffito_ffi.ViewSection, Long> = emptyMap(),
+    /** Per section: how many published snapshots re-read it. A screen's action guard watches this (see [rememberActionGuard]). */
+    val changes: Map<uniffi.graffito_ffi.ViewSection, Long> = emptyMap(),
 ) {
     /**
      * These views after the UI wrote [input] to the shell. The shell does not
@@ -306,9 +308,14 @@ fun GraffitoContent(
     val rolls = remember { androidx.compose.runtime.mutableStateListOf<Int>() }
     val latest = androidx.compose.runtime.rememberUpdatedState(views)
     LaunchedEffect(ui.diceCount) { if (ui.diceCount == 0) rolls.clear() }
+    // A keyboard never travels to another screen: a dialog's keyboard (the randomness text) used to stay up over the
+    // recovery phrase and took the next back press to close itself.
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    LaunchedEffect(route) { keyboard?.hide() }
     androidx.compose.runtime.CompositionLocalProvider(
         LocalScreenSnackbars provides snackbars,
         LocalInputApplied provides { section -> views.applied[section] ?: 0L },
+        LocalSectionChanges provides { section -> views.changes[section] ?: 0L },
         LocalOverlaySecurity provides OverlaySecurity(overSecureScreen = secure, windowsBound = secureWindow == null || secureWindow.isBound()),
     ) {
     Scaffold(
