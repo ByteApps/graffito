@@ -587,7 +587,7 @@ Views {
     },
     import_key: ImportKeyView {
         import_text: <redacted, 75 bytes>,
-        import_feedback: "mnemonic OK — opens your notebooks",
+        import_feedback: "12-word recovery phrase · OK — opens your notebooks",
         import_feedback_ok: true,
         import_suggestions: <redacted, 0 bytes>,
         import_ready: true,

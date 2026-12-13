@@ -1165,7 +1165,9 @@ pub fn apply_act_bump_result(&mut self, r: ActBumpResult) {
                 "cb: act-bump ref={} txid={} fee={} rate={:.1} ok",
                 r.ref_id, r.txid, r.fee, r.new_rate
             );
-            if st.unaccepted.remove(&r.ref_id) {
+            // The mark follows a note's rename to the replacement's txid.
+            let was_unaccepted = st.unaccepted.remove(&r.txid) | st.unaccepted.remove(&r.ref_id);
+            if was_unaccepted {
                 st.note_published();
             }
             st.view.ui.status = format!("sped up: {}…", &bt[..12.min(bt.len())]).into();

@@ -1114,3 +1114,109 @@ fn the_activity_fixture_rows_are_what_update_activity_builds_from_matching_recor
         );
     }
 }
+
+// ---- round 3 ---------------------------------------------------------------------
+
+/// Open an own pending note on the Note screen, price a speed-up through the
+/// real handlers and stop on the confirm screen. Returns the note id.
+fn bump_to_confirm(st: &mut State, id: &str) {
+    st.node_urls.insert("regtest".into(), "http://127.0.0.1:1".into());
+    st.on_open_note(id.into());
+    st.view.ui.screen = Route::Note;
+    st.settle_screens();
+    st.on_act_bump_open(id.into(), true);
+    assert!(st.view.ui.show_bump_dialog, "the speed-up dialog opened");
+    st.view.modals.bump_rate = "50".into();
+    st.on_act_bump_confirm();
+    assert_eq!(st.view.ui.screen, Route::Confirm, "{}", st.view.modals.bump_error);
+}
+
+#[test]
+fn a_speed_up_from_the_note_screen_comes_back_to_the_renamed_note() {
+    let (mut st, _) = notebook();
+    let mut n = bump_note("old-id");
+    n.txids = vec!["old-id".into()];
+    push(&mut st, n);
+    add_ledger(&mut st);
+    bump_to_confirm(&mut st, "old-id");
+    // The confirm screen returns to the screen the speed-up started on.
+    assert_eq!(st.pending_broadcast.as_ref().unwrap().return_screen, Route::Note);
+    let new_id = st.pending_broadcast.as_ref().unwrap().txid.clone();
+    st.settle_screens(); // the driver runs this before every publish
+    assert_eq!(st.view.note.note_body, "", "left the Note screen: cleared");
+    st.on_confirm_broadcast();
+    assert_eq!(st.view.ui.screen, Route::Note);
+    assert_eq!(st.view.ui.note_view_id.as_str(), new_id, "the open note follows its rename");
+    assert!(st.store.as_ref().unwrap().notes.iter().all(|n| n.note_id != "old-id"));
+    st.settle_screens();
+    assert_eq!(st.view.note.note_body, "bump me", "re-opened by the NEW id");
+    assert_eq!(st.view.note.note_status, Status::Pending);
+    assert_eq!(st.view.note.note_txid, new_id);
+    assert!(st.view.note.note_is_own);
+}
+
+#[test]
+fn the_unaccepted_mark_follows_a_bump_rename_so_a_later_rebroadcast_still_signals() {
+    let (mut st, _) = notebook();
+    let mut n = bump_note("never-accepted");
+    n.txids = vec!["never-accepted".into()];
+    push(&mut st, n);
+    add_ledger(&mut st);
+    st.unaccepted.insert("never-accepted".into());
+    bump_to_confirm(&mut st, "never-accepted");
+    let new_id = st.pending_broadcast.as_ref().unwrap().txid.clone();
+    st.on_confirm_broadcast();
+    assert!(st.unaccepted.contains(&new_id) && !st.unaccepted.contains("never-accepted"));
+    // The bump's own broadcast fails: still not accepted, still no signal.
+    st.apply_act_bump_result(ActBumpResult {
+        ref_id: "never-accepted".into(),
+        txid: new_id.clone(),
+        fee: 2,
+        new_rate: 2.0,
+        result: Err("rejected".into()),
+    });
+    assert_eq!(st.view.home.published_seq, 0);
+    assert!(st.unaccepted.contains(&new_id));
+    // A later rebroadcast of the renamed note is accepted: that is the publish.
+    st.apply_act_retry_result(ActRetryResult { ref_id: new_id.clone(), result: Ok("ab".repeat(32)) });
+    assert_eq!(st.view.home.published_seq, 1);
+    st.apply_act_retry_result(ActRetryResult { ref_id: new_id, result: Ok("ab".repeat(32)) });
+    assert_eq!(st.view.home.published_seq, 1, "once");
+}
+
+#[test]
+fn unknown_keys_only_mean_show_all_and_the_sheet_follows_an_enforcement_pass() {
+    let (mut st, _) = three_senders();
+    st.on_show_only_senders(vec!["bcrt1p-nobody-fixture".into()]);
+    assert!(!st.view.home.filter_only_mode && st.only_senders.is_empty() && excluded(&st).is_empty());
+    assert_eq!(st.view.ui.notes.len(), 3);
+    st.on_show_only_senders(vec!["bcrt1p-nobody-fixture".into(), ALICE.into()]);
+    assert!(st.view.home.filter_only_mode);
+    assert!(st.only_senders.values().all(|v| !v.is_empty() && !v.contains(&"bcrt1p-nobody-fixture".to_string())));
+    // A streaming page brings a new sender: enforcement hides it AND the sheet
+    // and the pill are rebuilt in the same pass.
+    let dave = "bcrt1p-dave-mid-scan-fixture";
+    push(&mut st, rec("page-1", NoteStatus::Confirmed, true, Some(dave), Some("arrived mid-scan")));
+    st.update_home_notes();
+    let row = st.view.ui.senders.iter().find(|s| s.key == dave).expect("listed in the sheet");
+    assert!(row.excluded, "the sheet shows it hidden");
+    assert_eq!(st.view.home.hidden_senders_label.as_str(), "3 senders hidden");
+}
+
+#[test]
+fn the_activity_row_offers_speed_up_only_where_the_shared_predicate_accepts() {
+    let (mut st, _) = notebook();
+    let mut ok = bump_note("act-ok");
+    ok.txids = vec!["act-ok".into()];
+    let mut funded = bump_note("act-funded");
+    funded.txids = vec!["act-funded".into()];
+    funded.funded_by = Some("spending".into());
+    funded.spent = vec![];
+    push(&mut st, ok);
+    push(&mut st, funded);
+    add_ledger(&mut st);
+    st.update_activity();
+    let b = |id: &str| st.view.ui.activity.iter().find(|a| a.ref_id.as_str() == id).unwrap().bumpable;
+    assert!(b("act-ok"));
+    assert!(!b("act-funded"), "a funded note is refused by Speed up, so no button");
+}

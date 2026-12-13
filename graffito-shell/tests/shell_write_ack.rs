@@ -39,7 +39,7 @@ fn a_synchronous_read_inside_changed_acknowledges_every_shell_write() {
     let c = Arc::new(Client {
         views: Mutex::new(Arc::new(Views::default())),
         driver: OnceLock::new(),
-        read_inside: AtomicBool::new(true),
+        read_inside: AtomicBool::new(false),
         reads: AtomicUsize::new(0),
     });
     let c2 = c.clone();
@@ -68,6 +68,14 @@ fn a_synchronous_read_inside_changed_acknowledges_every_shell_write() {
     wait("terms", || view().ui.screen == Route::Terms);
     d.dispatch(Action::Terms(graffito_shell::TermsAction::AcceptTerms));
     wait("onboarding", || view().ui.screen == Route::Onboarding);
+
+    // 0. A fresh app: the boot publish created no marks, so a client that has
+    //    read nothing yet has its first input to any section accepted.
+    d.set_input(ViewInput::ComposeText("first".into()));
+    wait("first input accepted", || view().compose.compose_text == "first");
+    d.set_input(ViewInput::ImportText(Secret::from("x")));
+    wait("first import input accepted", || view().import_key.import_text.as_str() == "x");
+    c.read_inside.store(true, Ordering::SeqCst);
 
     // 1. Quiz: the shell clears the answer; the next keystroke is accepted.
     d.dispatch(Action::Onboarding(OnboardingAction::DoorCreateDevice(12)));

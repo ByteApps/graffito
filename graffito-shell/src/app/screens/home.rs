@@ -29,6 +29,33 @@ pub fn go_home_or_list(&mut self) {
     }
 }
 
+/// The sender sheet (`ui.senders`), the "N senders hidden" pill and the
+/// only-mode flag, from the store's current exclusion list. Run by every pass
+/// that can change that list, so the sheet is never stale.
+pub fn refresh_sender_filter(&mut self) {
+    let st = self;
+    let Some(store) = &st.store else { return };
+    st.view.home.filter_only_mode = st.only_senders.contains_key(&store.address);
+    let senders: Vec<crate::SenderItem> = store
+        .senders()
+        .into_iter()
+        .map(|(key, count)| crate::SenderItem {
+            label: st.sender_label(&key).into(),
+            sub: format!("{count} note{}", if count == 1 { "" } else { "s" }).into(),
+            excluded: store.is_excluded(&key),
+            key: key.into(),
+        })
+        .collect();
+    let hidden = senders.iter().filter(|s| s.excluded).count();
+    st.view.ui.senders = senders;
+    st.view.home.hidden_senders_label = match hidden {
+            0 => String::new(),
+            1 => "1 sender hidden".into(),
+            n => format!("{n} senders hidden"),
+        }
+        .into();
+}
+
 pub fn update_home(&mut self) {
     #[cfg(test)]
     crate::app::util::counters::HOME_UPDATES.with(|c| c.set(c.get() + 1));
@@ -42,9 +69,9 @@ pub fn update_home(&mut self) {
     if st.enforce_only_senders() {
         st.save_store();
     }
+    st.refresh_sender_filter();
     let Some(ident) = &st.ident else { return };
     let Some(store) = &st.store else { return };
-    st.view.home.filter_only_mode = st.only_senders.contains_key(&store.address);
     st.view.home.notebook_title = st.notebook_display_name(ident.index).into();
     st.view.ui.address = ident.address.as_str().into();
     let address_qr = qr::qr_matrix(&ident.address.to_uppercase());
@@ -53,26 +80,6 @@ pub fn update_home(&mut self) {
     }
     st.view.home.balance_line = format!("{} sats · block {}", commas(store.balance()), commas(store.tip_height))
             .into();
-    // Sender filter: the checklist model + the "hidden" pill, then the
-    // notes list itself filtered through the persisted exclusion set.
-    let senders: Vec<crate::SenderItem> = store
-        .senders()
-        .into_iter()
-        .map(|(key, count)| crate::SenderItem {
-            label: st.sender_label(&key).into(),
-            sub: format!("{count} note{}", if count == 1 { "" } else { "s" }).into(),
-            excluded: store.is_excluded(&key),
-            key: key.into(),
-        })
-        .collect();
-    let hidden = senders.iter().filter(|s| s.excluded).count();
-    st.view.ui.senders = senders.clone();
-    st.view.home.hidden_senders_label = match hidden {
-            0 => String::new(),
-            1 => "1 sender hidden".into(),
-            n => format!("{n} senders hidden"),
-        }
-        .into();
     st.update_home_notes();
     st.refresh_contacts();
     st.update_settings_identity();
@@ -107,6 +114,8 @@ pub fn update_home_notes(&mut self) {
     // excluded BEFORE the list is built.
     if self.enforce_only_senders() {
         self.save_store();
+        // The exclusion list moved: the sheet and the pill follow in this pass.
+        self.refresh_sender_filter();
     }
     let st = self;
     let Some(ident) = &st.ident else { return };
@@ -286,20 +295,26 @@ pub fn on_toggle_sender(&mut self, key: String, excluded: bool) {
 
 /// `HomeAction::ShowOnlySenders`: show exactly `keys` (empty = everyone).
 /// Rewrites the exclusion list in memory, saves the store ONCE and repaints
-/// once. A non-empty list also turns "only" mode on for this notebook, so a
-/// sender first seen later stays hidden (see `enforce_only_senders`).
+/// once. A list with at least one key the sheet lists (or the notebook's own)
+/// turns "only" mode on for this notebook, so a sender first seen later stays
+/// hidden (see `enforce_only_senders`); an empty list, or one with only
+/// unknown keys, shows everyone and leaves the mode off.
 pub fn on_show_only_senders(&mut self, keys: Vec<String>) {
         let Some(store) = self.store.as_mut() else { return };
         let all: Vec<String> = store.senders().into_iter().map(|(k, _)| k).collect();
         // The notebook's own key is always part of the selection: only-mode
-        // never hides the user's own notes (it also makes the allowed list
-        // non-empty, so "mode on" can never mean "show nothing").
+        // never hides the user's own notes, and the allowed list of a notebook
+        // in the mode always holds at least that key.
         let own = store.address.clone();
         store.excluded_senders.clear();
-        if keys.is_empty() {
+        // Only keys the sheet lists (or the notebook's own) count. A list
+        // with none of them ("unknown keys only") is "show all": mode off,
+        // so the mode can never be on without a sender to allow.
+        let valid = keys.iter().any(|k| *k == own || all.contains(k));
+        if !valid {
             self.only_senders.remove(&own);
         } else {
-            let mut allowed = keys.clone();
+            let mut allowed: Vec<String> = keys.iter().filter(|k| **k == own || all.contains(*k)).cloned().collect();
             if !allowed.contains(&own) {
                 allowed.push(own.clone());
             }

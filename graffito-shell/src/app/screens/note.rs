@@ -196,6 +196,22 @@ pub fn sender_info(&self, store: &app_core::store::Store, n: &app_core::store::N
     SenderInfo { label: name, address: addr, kind }
 }
 
+/// Whether Speed up would be accepted for `n` (see `fill_note_structured`):
+/// the one rule behind `NoteView.note_bumpable` and the Activity row's
+/// `bumpable`.
+pub fn note_bumpable(&self, store: &app_core::store::Store, n: &app_core::store::NoteRecord) -> bool {
+    let watch = self.ident.as_ref().map(|i| i.is_watch()).unwrap_or(false);
+    let own_pending = !n.received && n.status == app_core::store::NoteStatus::Pending;
+    if !own_pending {
+        return false;
+    }
+    if watch {
+        self.base_url().is_some() && !n.txids.is_empty()
+    } else {
+        app_core::compose::bump_refusal(store, n).is_ok()
+    }
+}
+
 /// Fill the structured twins of the detail text (`NoteView.note_status` …
 /// `note_can_resend`) for note `id` from its record.
 ///
@@ -211,12 +227,10 @@ pub fn sender_info(&self, store: &app_core::store::Store, n: &app_core::store::N
 pub fn fill_note_structured(&mut self, id: &str, keep_unlocked: bool) {
     let Some(store) = self.store.as_ref() else { return };
     let Some(n) = store.notes.iter().find(|n| n.note_id == id).cloned() else { return };
-    let watch = self.ident.as_ref().map(|i| i.is_watch()).unwrap_or(false);
     let own_pending = !n.received && n.status == app_core::store::NoteStatus::Pending;
     let has_raw = n.raw_hex.as_deref().map(|r| !r.is_empty()).unwrap_or(false);
     let node = self.base_url().is_some() && !n.txids.is_empty();
-    let bumpable = own_pending
-        && if watch { node } else { app_core::compose::bump_refusal(store, &n).is_ok() };
+    let bumpable = self.note_bumpable(store, &n);
     let can_resend = own_pending && (has_raw || node);
     let info = self.sender_info(store, &n);
     let recipients: Vec<crate::NoteParty> = if !n.recipients.is_empty() {

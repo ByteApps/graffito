@@ -227,7 +227,7 @@ fn variant(name: &str) -> Option<Views> {
         "import-key-valid" => {
             v.ui.screen = Route::ImportKey;
             v.import_key.import_text = BACKUP_PHRASE.into();
-            v.import_key.import_feedback = "mnemonic OK — opens your notebooks".into();
+            v.import_key.import_feedback = "12-word recovery phrase · OK — opens your notebooks".into();
             v.import_key.import_feedback_ok = true;
             v.import_key.import_ready = true;
             v.import_key.import_feedback_kind =

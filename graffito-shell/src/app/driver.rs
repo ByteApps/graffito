@@ -451,7 +451,12 @@ fn actor(
     };
     startup(&mut st, &ctx);
     let mut published = Arc::new(Views::default());
-    publish(&mut st, snap, &mut published, on_change, &ctx.alive, ctx.applied, &ctx.dirty);
+    // The first publish creates no marks: no client has seen an earlier view,
+    // so there is nothing to protect, and a client's first input to a section
+    // it has not read yet must apply. (Marks are for what a handler writes
+    // AFTER this.)
+    let no_marks: DirtyFields = Arc::default();
+    publish(&mut st, snap, &mut published, on_change, &ctx.alive, ctx.applied, &no_marks);
     spawn_ticker(&ctx, ticker_rx);
     for msg in rx {
         // A stopped app runs nothing more: queued actions and inputs behind a

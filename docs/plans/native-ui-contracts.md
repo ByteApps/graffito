@@ -312,7 +312,9 @@ GraffitoApp::is_alive() -> bool
   keystroke after a quiz retry, a Paste or a salt clear is never reverted.
   (2) A getter that races a publish and still returns the OLDER snapshot
   acks nothing, so it cannot ack a write it has not seen. A client that never
-  reads still has such an input rejected, as before. An ACCEPTED input does
+  reads still has such an input rejected, as before. The FIRST publish after
+  boot creates no marks (no client has an earlier view to protect), so a
+  client's first input to a section it has not read yet applies. An ACCEPTED input does
   NOT notify (no echo), so a client must keep its own copy of what it sent.
 - **Input sequence (stale snapshot or genuine rewrite).** Matching values
   cannot tell a snapshot published BEFORE the client's latest `set_input`
@@ -491,7 +493,16 @@ and it names no word or position (the old text came from the BIP-39 parser
 and included the position of an unknown word): a phrase gets "This isn't a
 valid recovery phrase. Check each word for typos.", anything key-like "This
 isn't a valid key." (one message for a wrong network, depth or length too).
-The `Valid` label text is unchanged. Fixtures: `import-key-invalid` now
+One token is `Incomplete("1 of 12 words")` when it is a finished word of
+at least 3 letters; a key or word still being typed (xprv/tprv/xpub/tpub
+shorter than 111 characters, an unfinished `tr(` or `[` descriptor, hex
+shorter than 64 characters, a WIF-like start, a letters-only start of a
+word) is `Incomplete("Keep typing…")`, never a count of 0. Text over 4096
+characters or with more than 24 words is `Invalid` before any per-word
+lookup. The `Valid` label is unchanged, but the line Slint shows for a
+phrase no longer says "mnemonic": "12-word recovery phrase · OK — opens your
+notebooks" (an xprv still reads "xprv OK — opens your notebooks"; hex, WIF and
+watch-only lines are unchanged). Fixtures: `import-key-invalid` now
 shows a phrase with an unknown word, new `import-key-incomplete` ("legal
 winner thank", "3 of 12 words"); 59 fixtures in all, 15 state variants
 (both native `stateVariantFixtures` lists gained the name). Flow F02 only
@@ -640,7 +651,9 @@ chain-recovered own note (no fee, or a directed one without a gift).
 `home.show-only-senders`, native-only): the keys are `SenderItem.key`s (=
 `NoteItem.sender_key`). It rewrites the exclusion list, saves the store ONCE
 and publishes once (`cb: show-only-senders n=<keys> hidden=<n>`).
-- An EMPTY list ends only-mode and shows everyone.
+- An EMPTY list, or one with only keys the sheet does not list (and not the
+  notebook's own), ends only-mode and shows everyone: the mode is never on
+  without a sender to allow.
 - The notebook's own key (its own address) is always part of the selection:
   only-mode never hides the user's own notes, a note published after the
   filter was set appears, and `enforce_only_senders` never excludes (or
@@ -649,7 +662,9 @@ and publishes once (`cb: show-only-senders n=<keys> hidden=<n>`).
 - Sibling "Self" keys (this key's other notebooks or accounts) are ordinary
   senders: hidden unless chosen.
 - `HomeView.filter_only_mode` is true while the mode is on for the notebook.
-  A sender first seen later is excluded instead of showing by default. The
+  A sender first seen later is excluded instead of showing by default; when
+  that changes the exclusion list, `ui.senders` and `hidden_senders_label` are
+  rebuilt in the same pass, so the sheet is never stale. The
   rule runs inside `update_home_notes`, which every notes repaint passes
   (home refresh and streaming scan pages alike).
 - ANY `ToggleSender` while the mode is on ENDS it: the exclusion list stays
@@ -671,6 +686,21 @@ already-accepted note, or a repaint. Known gap: the record does not say
 "never accepted", so a note whose first broadcast failed in an EARLIER run
 of the app is not signalled when it is later accepted. Slint's toast is
 unchanged.
+
+**Renamed notes.** A speed-up renames the note record (the id is the txid).
+Everything keyed by the old id follows: `ui.note_view_id` (so the Note screen
+re-opens the NEW pending record when the confirm screen returns to it; the
+confirm screen returns to the screen the speed-up started on, the Note
+screen when it started there) and the "recorded but never accepted" mark
+behind `published_seq` (a bump whose own broadcast fails keeps it, so a later
+accepted rebroadcast still signals once).
+
+**Activity `bumpable` (a Slint behaviour change).** The Activity row's
+`bumpable` for a note comes from the same predicate as `note_bumpable`
+(it was always true). Slint therefore hides Speed up on a note that
+Speed up would refuse (funded from another wallet, multi-recipient,
+post-quantum, inputs missing) instead of showing the button and then an error.
+The Slint Activity render is unaffected (compared byte for byte).
 
 **QR zoom.** `UiAction::OpenQrZoom(QrZoomTarget)` (id `ui.open-qr-zoom`,
 native-only) sets `UiView.qr_zoom_title` ("Receive address" or the row
@@ -801,3 +831,4 @@ One line per contract change, newest last: date, what, the version after it.
 - 2026-12-13: additive (version stays 1), read path: `NoteItem`, `NoteView` and `ActivityItem` structured fields, `NoteStatus`, `ActivityKind`, `NoteParty`, `QrZoomTarget`, `HomeAction::ShowOnlySenders`, `HomeView::{filter_only_mode, published_seq}`, `UiAction::{OpenQrZoom, SetPublicKeyRowExpanded}`, `UiView::{qr_zoom_title, qr_zoom_value, qr_zoom_qr}`, review round: `SenderKind`, `NoteItem::{sender_key, sender_kind}`, `NoteView::note_sender_kind`, one shared bump predicate, seven fixtures (58 in all; 59 since `import-key-incomplete`), twenty-three identifiers. Bindings and golden dump regenerated. See "Contract additions (read path)".
 - 2026-12-13: no wire change, ordering: the driver records unseen-shell-write marks before it stores and announces the views, and a read acks only a snapshot that holds the written value (Contract 5, "Ordering"). A client that reads inside `changed` needs no extra re-read.
 - 2026-12-13: additive (version stays 1), import feedback: `ImportFeedbackKind::Incomplete(String)` at the end of the enum, plain-language `Invalid` messages, fixture `import-key-incomplete` (59 in all). See the onboarding additions.
+- 2026-12-13: no wire change, round 3: a speed-up carries the open note id and the unaccepted mark across the rename; only-mode with unknown keys is show-all; boot creates no unseen-write marks; import line `Keep typing…` and no "mnemonic" in the valid line; Slint Activity hides Speed up on notes it would refuse (Slint behaviour change).

@@ -268,7 +268,7 @@ pub fn update_activity(&mut self) {
                 notebook: tag.clone().into(),
                 funded: funded_pill(n.funded_by.as_deref()).into(),
                 busy: st.act_pending_ref.as_deref() == Some(n.note_id.as_str()),
-                bumpable: true, // notes bump via bump_fee — never a mixed record
+                bumpable: st.note_bumpable(store, n), // the shared Speed-up predicate
                 amount_sats: note_amount_sats(n),
                 fee_sats: n.fee.map(|f| f.min(i64::MAX as u64) as i64).unwrap_or(0),
                 activity_kind: if n.received {

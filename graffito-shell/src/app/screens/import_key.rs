@@ -17,39 +17,73 @@ fn plain_import_error(e: &app_core::Error, text: &str) -> String {
     }
 }
 
-/// "N of 12 words" while `text` is a recovery phrase still being typed: only
-/// valid BIP-39 words, the last possibly a prefix of one, a finished-word
-/// count N that is not a complete phrase length (12, 18, 24) unless the
-/// last word is unfinished. `None` for anything else (an unknown word, too
-/// many words, a key, an empty text), which is `Invalid`.
+/// Longest text the import line classifies at all (characters); longer is
+/// `Invalid` before any per-word work. An account descriptor with key
+/// origins stays far below it.
+pub const IMPORT_MAX_CHARS: usize = 4096;
+/// Most words a recovery phrase can have.
+const PHRASE_MAX_WORDS: usize = 24;
+/// What `Incomplete` says while the text could still become a key or a
+/// phrase but has no finished word to count yet.
+pub const KEEP_TYPING: &str = "Keep typing…";
+
+/// What the import line says about text that did not parse yet, when it is
+/// not wrong, only unfinished: `Some(text)` for `ImportFeedbackKind::
+/// Incomplete`, `None` for `Invalid`. Rules, simplest first; it never shows a
+/// count of 0 and never echoes a word:
+/// - over [`IMPORT_MAX_CHARS`] characters or more than 24 words: `None`,
+///   decided before any per-word lookup;
+/// - several tokens: every token but the last must be a finished BIP-39 word
+///   and the last a word or the start of one; the count N is the finished
+///   words ("N of 12 words" for N < 12, 18 for 12 <= N < 18, 24 for
+///   18 <= N < 24; a finished 12, 18 or 24 is the parser's job, so `None`);
+/// - ONE token: a finished word of at least 3 letters is "1 of 12 words"; a
+///   key in progress (an xprv/tprv/xpub/tpub shorter than a full key, an
+///   unfinished `tr(`/`[` descriptor, hex shorter than 64 characters, a WIF
+///   start) or a letters-only start of a word is [`KEEP_TYPING`]; anything
+///   else is `None`.
 pub fn phrase_progress(text: &str) -> Option<String> {
+    if text.len() > IMPORT_MAX_CHARS {
+        return None;
+    }
     let lang = bip39::Language::English;
-    let words: Vec<String> = text.split_whitespace().map(|w| w.to_lowercase()).collect();
-    let (last, head) = words.split_last()?;
-    // One token that looks like a key (xprv, xpub, tr(, [fp/…], a long hex
-    // string) is a key in progress, never a phrase.
-    if head.is_empty() {
-        let l = last.as_str();
-        if l.starts_with("xprv") || l.starts_with("tprv") || l.starts_with("xpub") || l.starts_with("tpub") || l.starts_with("tr(") || l.starts_with('[') {
+    let mut tokens = text.split_whitespace();
+    let mut words: Vec<String> = Vec::new();
+    for t in &mut tokens {
+        if words.len() == PHRASE_MAX_WORDS {
             return None;
         }
+        words.push(t.to_lowercase());
     }
-    if !head.iter().all(|w| lang.words_by_prefix(w).contains(&w.as_str())) {
+    let (last, head) = words.split_last()?;
+    let finished_word = |w: &String| lang.words_by_prefix(w).contains(&w.as_str());
+    if head.is_empty() {
+        let l = last.as_str();
+        if l.len() >= 3 && l.chars().all(|c| c.is_ascii_alphabetic()) && finished_word(last) {
+            return Some("1 of 12 words".into());
+        }
+        let key_start = ((l.starts_with("xprv") || l.starts_with("tprv") || l.starts_with("xpub") || l.starts_with("tpub")) && l.len() < 111)
+            || ((l.starts_with("tr(") || l.starts_with('[')) && !l.ends_with(')'))
+            || (l.chars().all(|c| c.is_ascii_hexdigit()) && l.len() < 64)
+            || (l.len() < 51 && l.starts_with(['5', 'k', 'l', 'c', '9']) && l.chars().all(|c| c.is_ascii_alphanumeric()));
+        let word_start = l.chars().all(|c| c.is_ascii_alphabetic()) && !lang.words_by_prefix(l).is_empty();
+        return (key_start || word_start).then(|| KEEP_TYPING.to_string());
+    }
+    if !head.iter().all(|w| finished_word(w)) {
         return None;
     }
     let matches = lang.words_by_prefix(last);
     if matches.is_empty() || !last.chars().all(|c| c.is_ascii_alphabetic()) {
         return None;
     }
-    let finished = if matches.contains(&last.as_str()) { words.len() } else { words.len() - 1 };
-    let complete_last = finished == words.len();
+    let complete_last = matches.contains(&last.as_str());
+    let finished = if complete_last { words.len() } else { words.len() - 1 };
     let target = match finished {
         n if n < 12 => 12,
         n if n < 18 => 18,
         n if n < 24 => 24,
         _ => return None,
     };
-    // A finished phrase length is the parser's job (checksum), not progress.
     if complete_last && matches!(finished, 12 | 18 | 24) {
         return None;
     }
@@ -66,6 +100,16 @@ pub fn on_import_changed(&mut self, text: String) {
             self.view.import_key.import_feedback_ok = false;
             self.view.import_key.import_ready = false;
             self.view.import_key.import_feedback_kind = crate::ImportFeedbackKind::Empty;
+            return;
+        }
+        if t.len() > IMPORT_MAX_CHARS {
+            // Far longer than any key or phrase: no parsing, no per-word work.
+            let msg = KEY_INVALID.to_string();
+            self.view.import_key.import_suggestions = "".into();
+            self.view.import_key.import_ready = false;
+            self.view.import_key.import_feedback_ok = false;
+            self.view.import_key.import_feedback_kind = crate::ImportFeedbackKind::Invalid(msg.clone());
+            self.view.import_key.import_feedback = msg.into();
             return;
         }
         // Word autocomplete for the mnemonic path.
@@ -87,7 +131,13 @@ pub fn on_import_changed(&mut self, text: String) {
         let parsed = parse_key_material(&t, self.network);
         let (fb, ok) = match &parsed {
             Ok(m) if is_hierarchical(&t, self.network) => {
-                (format!("{} OK — opens your notebooks", m.kind()), true)
+                // The phrase says what it is in the user's words ("12-word
+                // recovery phrase"), never the internal kind name.
+                let what = match m {
+                    app_core::identity::KeyMaterial::Mnemonic(_) => format!("{} ·", import_label(m, &t)),
+                    _ => m.kind().to_string(),
+                };
+                (format!("{what} OK — opens your notebooks"), true)
             }
             Ok(m) => match realize(m, self.network, 0, 0) {
                 Ok(p) => {

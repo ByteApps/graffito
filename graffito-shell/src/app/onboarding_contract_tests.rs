@@ -845,8 +845,12 @@ fn invalid_stays_for_unknown_words_bad_checksums_too_many_words_and_keys() {
     assert_eq!(feedback(&words(25)).0, ImportFeedbackKind::Invalid(phrase.into()));
     // A key in progress: an xprv prefix, hex of the wrong length, nonsense.
     let key = "This isn't a valid key.";
-    for t in ["xprv9s21ZrQH143K", "tprv8ZgxMBicQKsPd", "0123abcd0123abcd0123abcd", "zzzzzzzzzz"] {
+    for t in ["zzzzzzzzzz", "5Kb8!", "legalx winner"] {
         let (k, text, ready) = feedback(t);
+        if t == "legalx winner" {
+            assert_eq!(k, ImportFeedbackKind::Invalid(phrase.into()));
+            continue;
+        }
         assert_eq!((k, text.as_str(), ready), (ImportFeedbackKind::Invalid(key.into()), key, false), "{t}");
     }
     // A key for another network: the same plain message, no jargon.
@@ -875,5 +879,46 @@ fn the_import_fixtures_are_what_the_handler_produces() {
         assert_eq!(st.view.import_key.import_feedback_kind, fx.import_feedback_kind, "{name}");
         assert_eq!(st.view.import_key.import_feedback, fx.import_feedback, "{name}");
         assert_eq!((st.view.import_key.import_ready, st.view.import_key.import_feedback_ok), (fx.import_ready, fx.import_feedback_ok), "{name}");
+    }
+}
+
+#[test]
+fn partial_input_that_is_not_words_never_shows_a_nonsense_count() {
+    let typing = ImportFeedbackKind::Incomplete("Keep typing…".into());
+    for t in ["ab", "aban", "xprv9s2", "tprv8ZgxMBicQKsPd", "xpub6", "tr(", "[a1b2c3d4/86'", "5Kb8", "0123abcd0123abcd0123abcd", &"ab12".repeat(15)] {
+        let (k, text, ready) = feedback(t);
+        assert_eq!((k, text.as_str(), ready), (typing.clone(), "Keep typing…", false), "{t}");
+    }
+    let n = |t: &str, want: &str| {
+        let (k, text, ready) = feedback(t);
+        assert_eq!((k, text.as_str(), ready), (ImportFeedbackKind::Incomplete(want.into()), want, false), "{t}");
+    };
+    n("abandon", "1 of 12 words");
+    n("abandon ab", "1 of 12 words");
+    n("abandon abandon ab", "2 of 12 words");
+    // 63 hex characters are a key in progress; 64 are a key.
+    assert_eq!(feedback(&"1f".repeat(31)).0, typing.clone());
+    assert_eq!(feedback(&format!("{}1", "1f".repeat(31))).0, typing);
+    assert!(matches!(feedback(&"11".repeat(32)).0, ImportFeedbackKind::Valid(_)));
+}
+
+#[test]
+fn huge_input_is_rejected_before_any_per_word_work() {
+    let key = ImportFeedbackKind::Invalid("This isn't a valid key.".into());
+    let (k, _, ready) = feedback(&"abandon ".repeat(700));
+    assert_eq!((k, ready), (key.clone(), false), "over 4096 characters");
+    let (k, text, _) = feedback(&words(25));
+    assert!(matches!(k, ImportFeedbackKind::Invalid(_)) && !text.contains("of 24"), "more than 24 words");
+    assert!(matches!(feedback(&"abandon ".repeat(30)).0, ImportFeedbackKind::Invalid(_)));
+}
+
+#[test]
+fn the_valid_line_never_says_mnemonic() {
+    let (k, text, ready) = feedback(ABANDON);
+    assert!(ready && matches!(k, ImportFeedbackKind::Valid(_)));
+    assert_eq!(text, "12-word recovery phrase · OK — opens your notebooks");
+    for t in [&"11".repeat(32)[..], "L1uyy5qTuGrVXrmrsvHWHgVzW9kKdrp27wBC7Vs6nZDgsPHWgABX"] {
+        let (_, text, _) = feedback(t);
+        assert!(!text.to_lowercase().contains("mnemonic"), "{text}");
     }
 }
