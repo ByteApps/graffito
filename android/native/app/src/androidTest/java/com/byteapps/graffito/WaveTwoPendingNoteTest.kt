@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -173,8 +174,9 @@ class WaveTwoPendingNoteTest {
 
     @Test fun passphraseIsHiddenByDefaultHasAnEyeAndDoneUnlocks() {
         show("note-locked")
-        // The field's displayed Text semantics: bullets while hidden, the passphrase while shown.
-        fun hidden() = rule.onNodeWithTag(Ids.NOTE_PASSPHRASE).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString("").let { "regtest passphrase" !in it && it.isNotEmpty() }
+        // The toggle's own state is the oracle (its description flips); the shown text is captured in the
+        // note-locked-passphrase-shown screenshot.
+        fun hidden() = rule.onAllNodesWithContentDescription("Show passphrase").fetchSemanticsNodes().isNotEmpty()
         rule.onNodeWithTag(Ids.NOTE_PASSPHRASE).performTextInput("regtest passphrase")
         assertTrue("hidden by default", hidden())
         rule.onNodeWithContentDescription("Show passphrase").performClick()

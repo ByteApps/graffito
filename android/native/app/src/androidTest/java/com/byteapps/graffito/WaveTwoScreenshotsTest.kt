@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import com.byteapps.graffito.ui.GraffitoContent
 import com.byteapps.graffito.ui.GraffitoTheme
@@ -145,6 +146,10 @@ class WaveTwoScreenshotsTest {
             Shot("note-received-unconfirmed", Route.NOTE, receivedUnconfirmed),
             Shot("note-share-confirm", Route.NOTE, ownConfirmedPrivate) { it.onNodeWithContentDescription("More options").performClick(); it.onNodeWithText("Share").performClick(); Unit },
             Shot("note-locked", Route.NOTE, noteLocked),
+            Shot("note-locked-passphrase-shown", Route.NOTE, noteLocked) {
+                it.onNodeWithTag(Ids.NOTE_PASSPHRASE).performTextInput("correct horse")
+                it.onNodeWithContentDescription("Show passphrase").performClick(); Unit
+            },
             Shot("home-time-states", Route.HOME, homeTimes),
             Shot("activity-time-states", Route.ACTIVITY, activityTimes),
             Shot("note-today", Route.NOTE, noteToday),
@@ -204,7 +209,7 @@ class WaveTwoScreenshotsTest {
             Thread.sleep(1000L)
             TestEnv.screenshot("w2-${s.name}-$name.png")
         }
-        assertEquals(35, all.size)
+        assertEquals(36, all.size)
     }
 
     @Test fun light() = variant("light", night = false, scale = 1.0f)
