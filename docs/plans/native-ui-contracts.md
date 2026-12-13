@@ -413,7 +413,7 @@ variants, each ONE action so the driver publishes once, after the handler:
 |---|---|---|
 | `DoorCreateDevice(words)` (`onboarding.door-create-device`) | 12, 18 or 24 words from device randomness, lands on `backup-words`. Wipes a stale salt and dice rolls. | `cb: door=create words=N source=device` |
 | `DoorCreateDice(words)` (`onboarding.door-create-dice`) | starts a dice sequence, lands on `dice`. `ui.return_screen = Onboarding` marks it, so back is Welcome. Rolls already entered are kept when it is re-entered with the same word count (a different count, `DoorCreateDevice`, a clear or a finished create wipes them). | `cb: door=create words=N source=dice` |
-| `DoorCreateWithSalt(words)` (`onboarding.door-create-with-salt`) | device randomness mixed with the secret input `ViewInput::EntropySalt` (no new input: it existed), lands on `backup-words`. Empty or blank salt: stays, status set. On success the shell CLEARS `entropy_salt` (a second create needs new text; the quiz pass clears it too); the client must re-read `backup_words` (any section read acks it) before its next `EntropySalt` input, which the normal `changed`-then-read pattern does. | `cb: door=create words=N source=salt` (or `... source=salt err=empty`) |
+| `DoorCreateWithSalt(words)` (`onboarding.door-create-with-salt`) | device randomness mixed with the secret input `ViewInput::EntropySalt` (no new input: it existed), lands on `backup-words`. Empty or blank salt: stays, status set. The shell KEEPS `entropy_salt` while the user is in the create flow (Regenerate mixes it again) and CLEARS it when the quiz passes, on Back from `backup-words` to Welcome, and when another door is entered (a second create then needs new text: `err=empty`). After such a clear the client must re-read `backup_words` (any section read acks it) before its next `EntropySalt` input, which the normal `changed`-then-read pattern does; an input sent before the re-read is rejected as an unseen shell write. Entering the Import, device or salt door also wipes dice rolls (only re-entering the dice door with the same count keeps them). | `cb: door=create words=N source=salt` (or `... source=salt err=empty`) |
 
 A word count other than 12, 18 or 24 stays on Welcome with a status line
 (`cb: door=create words=N err=word-count`). Why single actions and not
@@ -442,8 +442,10 @@ parse it). Answer format (the `QuizAnswer` input and the `QuizSubmit`
 payload): a client with one field per position joins the fields with a
 single `\n`, empty fields kept, so field k is position k (an empty first
 field marks only that position; a field holding two words marks its
-position); an answer WITHOUT a newline (the Slint single field) is split on
-whitespace as before. Trailing empty fields past the asked count are ignored. The `quiz` fixture now
+position); the newline split is used only when, after dropping trailing empty fields,
+it yields exactly the asked number of fields; any other answer (no newline,
+"w1 w2 w3\n", "w1 w2\nw3", too many fields) is split on whitespace as
+before. The `quiz` fixture now
 has a prompt and positions `[3, 7, 11]`; new fixture `quiz-one-wrong`.
 
 **Import key.** `ImportKeyView.import_ready: bool` and
@@ -451,7 +453,11 @@ has a prompt and positions `[3, 7, 11]`; new fixture `quiz-one-wrong`.
 `Invalid(message)`; labels: "{N}-word recovery phrase" with N 12, 18 or 24,
 "Private key (xprv)", "Private key (WIF)", "Private key (hex)", "Account
 public key (watch-only)"), next to the unchanged `import_feedback` text and
-`import_feedback_ok`. A root key import lands on the notebook list; the
+`import_feedback_ok`, and `import_notice: String` (additive: a one-line failure
+that leaves the text in the field unchanged, such as "clipboard empty" or an
+unreadable file; shown on the import screen, never in `ui.status`, and it
+does not touch `import_ready` / `import_feedback_kind`; cleared on the next
+edit, a successful paste or file read, and when the screen is left). A root key import lands on the notebook list; the
 feedback no longer says the user will choose an account ("... OK — opens
 your notebooks"). Fixtures `import-key-valid`, `import-key-invalid`.
 Flow F02 expected `account-picker` after an xprv import; it is `notebooks`
@@ -578,4 +584,4 @@ One line per contract change, newest last: date, what, the version after it.
 - 2026-12-12: additive (version stays 1), review round 4: no wire change. Inputs lose to unseen shell writes (re-read on `changed`); quiet after shutdown; NavBack decided on the actor.
 - 2026-12-12: additive (version stays 1), onboarding mockup: `OnboardingAction::{DoorCreateDevice, DoorCreateDice, DoorCreateWithSalt}`, `AccountPickerAction::ShowMoreAccounts`, `QuizView::{quiz_positions, quiz_wrong_positions}`, `ImportKeyView::{import_ready, import_feedback_kind}` and `ImportFeedbackKind`, `AccountPickerView::{accounts_can_load_more, accounts_loading}`, six fixtures (51 in all), twenty-one identifiers, F02 expectation fixed; `AccountsPage` deprecated but working. Bindings and golden dump regenerated. See "Contract additions (onboarding mockup)".
 - 2026-12-12: additive (version stays 1), input sequence: `GraffitoApp::set_input` returns `u64` (the input's sequence number), new `GraffitoApp::inputs_applied() -> u64`; the shell driver's `OnChange` carries the count. Rule for clients in Contract 5 ("Input sequence"). Bindings and golden dump regenerated.
-- 2026-12-12: additive (version stays 1), review fixes: `AccountPickerAction::ShowMoreAccountsFrom(i32)` (internal second step of `ShowMoreAccounts`, clients never send it), quiz answer format (newline-joined fields), `entropy_salt` cleared after a salted create and a quiz pass. Bindings and golden dump regenerated.
+- 2026-12-12: additive (version stays 1), review fixes: `AccountPickerAction::ShowMoreAccountsFrom(i32)` (internal second step of `ShowMoreAccounts`, clients never send it), quiz answer format (newline-joined fields), `entropy_salt` cleared on a quiz pass, Back to Welcome or another door, `ImportKeyView::import_notice`. Bindings and golden dump regenerated.

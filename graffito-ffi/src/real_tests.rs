@@ -415,7 +415,8 @@ fn quiz_import_and_accounts_fields_cross_the_bridge_in_real_mode() {
 struct PairTrace {
     app: OnceLock<Weak<GraffitoApp>>,
     seen: Mutex<Vec<(u64, String)>>,
-    /// Parks the first Quiz notification (after recording it) until released.
+    /// Parks the first Quiz notification (after its pair is recorded), on the
+    /// actor thread, until released or 30 s pass.
     park: Mutex<Option<(Sender<()>, std::sync::mpsc::Receiver<()>)>>,
 }
 
@@ -1146,9 +1147,10 @@ fn concurrent_set_input_is_numbered_in_the_order_it_is_applied() {
     assert_eq!(f.app.compose().compose_text, r.last().unwrap().1, "applied in number order");
 }
 
-/// The salt is spent by a successful salted create: the shell clears it, a
-/// second create without new text fails, and a client that has read the
-/// section (the normal `changed`-then-read pattern) can send a new salt.
+/// The salt stays through the create flow (Regenerate mixes it again) and is
+/// spent when the user goes Back to Welcome: the shell clears it, a second
+/// create without new text fails, and a client that has read the section (the
+/// normal `changed`-then-read pattern) can send a new salt.
 #[test]
 fn the_salt_is_cleared_after_a_create_and_a_new_one_needs_a_re_read() {
     let (f, _trace) = welcome();
@@ -1156,8 +1158,13 @@ fn the_salt_is_cleared_after_a_create_and_a_new_one_needs_a_re_read() {
     f.wait("salt applied", |a| a.inputs_applied() >= n);
     f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateWithSalt(12)));
     f.wait("words", |a| a.route() == Route::BackupWords);
+    f.app.dispatch(Action::BackupWords(BackupWordsAction::RegenerateWords));
+    f.app.dispatch(Action::Ui(UiAction::DiceRoll(1)));
+    f.wait("regenerated", |a| a.ui().dice_count >= 1);
+    assert_eq!(f.app.backup_words().entropy_salt.as_str(), "my own words", "kept for Regenerate");
     f.app.dispatch(Action::Ui(UiAction::NavBack));
     f.wait("welcome", |a| a.route() == Route::Onboarding);
+    f.wait("salt spent by Back", |_| f.heard(ViewSection::BackupWords));
 
     // No re-read yet: an input for the cleared field is rejected (the shell's
     // value wins), still consuming its number.
@@ -1176,4 +1183,22 @@ fn the_salt_is_cleared_after_a_create_and_a_new_one_needs_a_re_read() {
     f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateWithSalt(18)));
     f.wait("second create", |a| a.route() == Route::BackupWords);
     assert_eq!(f.app.ui().backup_word_list.len(), 18);
+}
+
+/// A paste with an empty clipboard shows a notice on the import screen
+/// (a view field, not the status), leaves readiness alone, and the notice is
+/// gone after Back, so Welcome never shows it.
+#[test]
+fn an_import_paste_error_is_a_notice_that_back_clears() {
+    let (f, _trace) = welcome();
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorImport));
+    f.wait("import", |a| a.route() == Route::ImportKey);
+    f.app.dispatch(Action::ImportKey(ImportKeyAction::PasteImport));
+    f.wait("notice", |a| a.import_key().import_notice == "clipboard empty");
+    assert!(!f.app.import_key().import_ready);
+    assert!(f.app.ui().status.is_empty(), "not the status path");
+    f.app.dispatch(Action::Ui(UiAction::NavBack));
+    f.wait("welcome", |a| a.route() == Route::Onboarding);
+    f.wait("cleared", |a| a.import_key().import_notice.is_empty());
+    assert!(f.app.ui().status.is_empty());
 }

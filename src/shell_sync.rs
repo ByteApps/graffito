@@ -633,6 +633,7 @@ pub(crate) fn pull_all(w: &AppWindow) -> Views {
         v.import_key.import_ready = g.get_import_ready();
         v.import_key.import_feedback_kind =
             import_kind_from_slint(g.get_import_feedback_kind().as_str(), g.get_import_feedback_detail().as_str());
+        v.import_key.import_notice = g.get_import_notice().to_string();
     }
     {
         let g = w.global::<Quiz>();
@@ -1976,6 +1977,10 @@ pub(crate) fn push(w: &AppWindow, prev: &mut Views, next: &Views) {
             g.set_import_ready(next.import_key.import_ready);
             prev.import_key.import_ready = next.import_key.import_ready;
         }
+        if prev.import_key.import_notice != next.import_key.import_notice {
+            g.set_import_notice(next.import_key.import_notice.as_str().into());
+            prev.import_key.import_notice = next.import_key.import_notice.clone();
+        }
         if prev.import_key.import_feedback_kind != next.import_key.import_feedback_kind {
             let (k, d) = import_kind_to_slint(&next.import_key.import_feedback_kind);
             g.set_import_feedback_kind(k.into());
@@ -3141,6 +3146,7 @@ mod tests {
         v.quiz.quiz_wrong_positions = vec![7];
         v.import_key.import_ready = !v.import_key.import_ready;
         v.import_key.import_feedback_kind = sh::ImportFeedbackKind::Valid("12-word recovery phrase".into());
+        v.import_key.import_notice = "import_notice-v".to_string();
         v.account_picker.accounts_can_load_more = !v.account_picker.accounts_can_load_more;
         v.account_picker.accounts_loading = !v.account_picker.accounts_loading;
         v.home.address_qr = fill_qr(1);

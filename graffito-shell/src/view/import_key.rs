@@ -21,6 +21,12 @@ pub struct ImportKeyView {
     /// `in`. Structured twin of `import_feedback`: empty, valid with a human
     /// label, or invalid with the message.
     pub import_feedback_kind: ImportFeedbackKind,
+    /// `in`. A one-line failure that leaves the text in the field unchanged
+    /// (clipboard empty, file unreadable). Shown on the import screen next to
+    /// the feedback; never touches `import_ready` or `import_feedback_kind`.
+    /// Cleared on the next edit, a successful paste or file read, and when the
+    /// screen is left.
+    pub import_notice: String,
 }
 
 impl Default for ImportKeyView {
@@ -32,6 +38,7 @@ impl Default for ImportKeyView {
             import_suggestions: Default::default(),
             import_ready: Default::default(),
             import_feedback_kind: Default::default(),
+            import_notice: Default::default(),
         }
     }
 }

@@ -194,9 +194,12 @@ fn create_with_own_randomness_needs_text_and_uses_it() {
     ViewInput::EntropySalt(crate::Secret::from(SALT_MARK)).apply(&mut st.view);
     assert_eq!(run(&mut st, OnboardingAction::DoorCreateWithSalt(24)), vec![Route::BackupWords]);
     assert_eq!(st.view.ui.backup_word_list.len(), 24);
-    // The salt is spent: cleared (and so published), never kept for a second
-    // create.
-    assert!(st.view.backup_words.entropy_salt.as_str().is_empty());
+    // The salt stays while the user is in the create flow: Regenerate mixes
+    // it again.
+    assert_eq!(st.view.backup_words.entropy_salt.as_str(), SALT_MARK);
+    run(&mut st, crate::BackupWordsAction::RegenerateWords);
+    assert_eq!(st.view.backup_words.entropy_salt.as_str(), SALT_MARK);
+    assert_eq!(st.view.ui.backup_word_list.len(), 24);
 }
 
 #[test]
@@ -206,6 +209,7 @@ fn a_second_salted_create_without_new_text_fails_with_empty() {
     run(&mut st, OnboardingAction::DoorCreateWithSalt(12));
     assert_eq!(st.view.ui.screen, Route::BackupWords);
     back(&mut st);
+    assert!(st.view.backup_words.entropy_salt.as_str().is_empty(), "Back to Welcome spends the salt");
     st.view.ui.status = "".into();
     assert_eq!(run(&mut st, OnboardingAction::DoorCreateWithSalt(12)), vec![Route::Onboarding]);
     assert!(!st.view.ui.status.is_empty(), "err=empty sets the status");
@@ -623,7 +627,7 @@ fn a_double_tap_appends_one_page() {
     // longer list than it was requested at).
     st.dispatch_for_test(AccountPickerAction::ShowMoreAccountsFrom(10).into());
     st.dispatch_for_test(AccountPickerAction::ShowMoreAccountsFrom(10).into());
-    assert!(indexes(&st).len() <= 10, "{:?}", indexes(&st));
+    assert_eq!(indexes(&st), (0..10).collect::<Vec<_>>());
 }
 
 #[test]
@@ -682,7 +686,57 @@ fn a_paste_or_file_error_leaves_readiness_alone_and_uses_the_status() {
     run(&mut st, ImportKeyAction::PasteImport); // the test host clipboard is empty
     assert!(st.view.import_key.import_ready, "the text did not change");
     assert!(matches!(st.view.import_key.import_feedback_kind, ImportFeedbackKind::Valid(_)));
-    assert_eq!(st.view.ui.status, "clipboard empty");
+    assert!(st.view.ui.status.is_empty(), "not the toast/status path");
+    assert_eq!(st.view.import_key.import_notice, "clipboard empty");
+    // The next edit clears it.
+    typed(&mut st, ABANDON);
+    assert!(st.view.import_key.import_notice.is_empty());
+    // Leaving the screen clears it too.
+    run(&mut st, ImportKeyAction::PasteImport);
+    assert_eq!(st.view.import_key.import_notice, "clipboard empty");
+    back(&mut st);
+    assert!(st.view.import_key.import_notice.is_empty());
+}
+
+#[test]
+fn a_successful_paste_clears_the_notice() {
+    let mut st = stub();
+    st.view.ui.screen = Route::ImportKey;
+    run(&mut st, ImportKeyAction::PasteImport);
+    assert_eq!(st.view.import_key.import_notice, "clipboard empty");
+    st.host.set_clipboard_text(ABANDON);
+    run(&mut st, ImportKeyAction::PasteImport);
+    assert!(st.view.import_key.import_notice.is_empty());
+    assert!(st.view.import_key.import_ready);
+}
+
+#[test]
+fn stale_dice_rolls_do_not_survive_another_door() {
+    let mut st = on_welcome();
+    run(&mut st, OnboardingAction::DoorCreateDice(12));
+    st.dice_rolls = zeroize::Zeroizing::new("123456".into());
+    back(&mut st);
+    run(&mut st, OnboardingAction::DoorImport);
+    back(&mut st);
+    assert_eq!(st.view.ui.screen, Route::Onboarding);
+    run(&mut st, OnboardingAction::DoorCreateDice(12));
+    assert!(st.dice_rolls.is_empty(), "Import door wiped the rolls");
+    // Same for the salt door.
+    st.dice_rolls = zeroize::Zeroizing::new("65".into());
+    back(&mut st);
+    ViewInput::EntropySalt(crate::Secret::from(SALT_MARK)).apply(&mut st.view);
+    run(&mut st, OnboardingAction::DoorCreateWithSalt(12));
+    back(&mut st);
+    run(&mut st, OnboardingAction::DoorCreateDice(12));
+    assert!(st.dice_rolls.is_empty());
+}
+
+#[test]
+fn the_import_door_spends_a_kept_salt() {
+    let mut st = on_welcome();
+    ViewInput::EntropySalt(crate::Secret::from(SALT_MARK)).apply(&mut st.view);
+    run(&mut st, OnboardingAction::DoorImport);
+    assert!(st.view.backup_words.entropy_salt.as_str().is_empty());
 }
 
 #[test]
@@ -716,4 +770,15 @@ fn newline_joined_fields_keep_their_positions() {
     let answer = format!("{}\n{}\n{}\n", right[0], right[1], right[2]);
     run(&mut st, QuizAction::QuizSubmit(crate::Secret::from(answer.as_str())));
     assert_eq!(st.view.ui.screen, Route::Notebooks);
+}
+
+#[test]
+fn a_single_field_answer_with_stray_newlines_still_passes() {
+    for shape in ["{0} {1} {2}\n", "\n{0} {1} {2}", "{0} {1}\n{2}", "{0}  {1}\r\n{2}\r\n"] {
+        let mut st = at_quiz();
+        let r = words_at(&st);
+        let answer = shape.replace("{0}", &r[0]).replace("{1}", &r[1]).replace("{2}", &r[2]);
+        run(&mut st, QuizAction::QuizSubmit(crate::Secret::from(answer.as_str())));
+        assert_eq!(st.view.ui.screen, Route::Notebooks, "{shape:?}");
+    }
 }

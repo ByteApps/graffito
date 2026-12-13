@@ -471,6 +471,7 @@ Views {
         import_feedback_kind: Invalid(
             "invalid mnemonic: bad word count",
         ),
+        import_notice: "",
     },
     quiz: QuizView {
         quiz_prompt: "Type words #3, #7 and #11 (space separated):",

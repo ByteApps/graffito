@@ -36,12 +36,12 @@ export component ImportKeyScreen inherits VerticalLayout { padding-top: Ui.safe-
                 min-height: 14px * Metrics.type-scale;
             }
             Body {
-                text: ImportKey.import-feedback;
+                text: ImportKey.import-notice != "" ? ImportKey.import-notice : ImportKey.import-feedback;
                 font-size: 12px * Metrics.type-scale;
                 min-height: 15px * Metrics.type-scale;
                 // Rust sets the flag alongside the text (string-matching the
                 // feedback here rotted once already).
-                color: ImportKey.import-feedback-ok ? Pal.good : Pal.warn;
+                color: ImportKey.import-notice == "" && ImportKey.import-feedback-ok ? Pal.good : Pal.warn;
             }
         }
         HorizontalLayout {

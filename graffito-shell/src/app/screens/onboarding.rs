@@ -150,6 +150,9 @@ pub fn ensure_first_onboarded_notebook(&mut self) {
 impl State {
 pub fn on_door_import(&mut self) {
         println!("cb: door=import");
+        self.dice_rolls = Zeroizing::new(String::new());
+        self.view.backup_words.entropy_salt = "".into();
+        self.view.import_key.import_notice = "".into();
         // The text is kept when the door is reopened, so readiness and the
         // feedback are recomputed from it, never assumed.
         let kept = self.view.import_key.import_text.as_str().to_string();
@@ -165,6 +168,7 @@ pub fn on_door_import(&mut self) {
 
 pub fn on_door_create(&mut self, words: i32) {
         println!("cb: door=create words={words}");
+        self.view.backup_words.entropy_salt = "".into();
         self.new_word_count = words as usize;
         self.dice_rolls = Zeroizing::new(String::new());
         self.view.ui.new_word_count = words;
@@ -246,10 +250,10 @@ pub fn on_door_create_with_salt(&mut self, words: i32) {
         println!("cb: door=create words={words} source=salt");
         match generate_mnemonic_with_salt(words as usize, &salt) {
             Ok(m) => {
+                // The salt stays while the user is in this create flow
+                // (Regenerate mixes it again); it is cleared when the quiz
+                // passes, on Back to Welcome, or when another door is entered.
                 self.stage_new_mnemonic(m.to_string());
-                // The salt is spent: clear it (published, so a client
-                // re-reads the field) so a second create needs new text.
-                self.view.backup_words.entropy_salt = "".into();
             }
             Err(e) => self.view.ui.status = format!("{e}").into(),
         }

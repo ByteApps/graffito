@@ -5,6 +5,7 @@ use crate::app::*;
 
 impl State {
 pub fn on_import_changed(&mut self, text: String) {
+        self.view.import_key.import_notice = "".into();
         let t = text.trim().to_string();
         if t.is_empty() {
             self.view.import_key.import_feedback = "".into();
@@ -62,11 +63,11 @@ pub fn on_import_changed(&mut self, text: String) {
     }
 
 /// Show a failure that leaves the import text unchanged (clipboard empty,
-/// file unreadable) through the status/toast path.
+/// file unreadable) as `import_notice`.
 fn import_invalid(&mut self, msg: String) {
         // The text in the field is unchanged, so what it says about itself
-        // (ready, feedback) is too; the failure goes through the status path.
-        self.view.ui.status = msg.into();
+        // (ready, feedback) is too; the failure is the screen's notice line.
+        self.view.import_key.import_notice = msg;
     }
 
 pub fn on_import_confirm(&mut self, text: String) {
@@ -112,6 +113,7 @@ pub fn on_import_confirm(&mut self, text: String) {
 pub fn on_paste_import(&mut self) {
         match self.host.clipboard_text() {
             Some(text) => {
+                self.view.import_key.import_notice = "".into();
                 // The view is pushed when this handler returns; the deferred
                 // invoke then runs against the pushed text.
                 self.view.import_key.import_text = text.as_str().into();
@@ -134,6 +136,7 @@ pub fn on_import_file(&mut self) {
         if let Some(read) = picked.transpose() {
             match read {
                 Ok(text) => {
+                    self.view.import_key.import_notice = "".into();
                     println!("cb: import-file len={}", text.trim().len());
                     self.view.import_key.import_text = text.trim().into();
                     // Deferred like the paste path: `import-changed` is

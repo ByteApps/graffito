@@ -560,6 +560,9 @@ export global ImportKey {
     in property <bool> import-ready;
     in property <string> import-feedback-kind;
     in property <string> import-feedback-detail;
+    // A failure that leaves the field's text unchanged (clipboard empty,
+    // file unreadable); shown in place of the feedback line while set.
+    in property <string> import-notice;
     callback import-changed(string);
     callback import-confirm(string);
     callback import-scan();
