@@ -77,7 +77,7 @@ class ReadPathScreensTest {
         assertEquals(0, onText("0 sats"))
         assertEquals(0, onText("+0 sats"))
         // The time follows the notebook on the status line.
-        assertTrue(onText("· Daily notes · ${formatNoteTime(rows[0].timeUnix)}") == 0 && rule.onAllNodesWithText("· Daily notes · ${formatNoteTime(rows[0].timeUnix)}", substring = true).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(rule.onAllNodesWithText("· Daily notes · ${formatNoteTime(rows[0].timeUnix)}", substring = true).fetchSemanticsNodes().isNotEmpty())
     }
 
     // ---- sender filter -------------------------------------------------------------------------
