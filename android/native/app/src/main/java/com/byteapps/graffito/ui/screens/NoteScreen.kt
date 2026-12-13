@@ -169,7 +169,7 @@ private fun Header(v: NoteView, notebookTitle: String) {
         else -> "To ${recipients[0]} and ${recipients.size - 1} more"
     }
     val time = formatNoteDateTime(v.noteTimeUnix)
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Box(
             Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
             contentAlignment = Alignment.Center,
@@ -192,14 +192,16 @@ private fun Header(v: NoteView, notebookTitle: String) {
             } else {
                 Text(name, style = medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    toLine, Modifier.weight(1f, fill = false), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (v.noteIsPrivate) Icon(Icons.Filled.Lock, contentDescription = null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (!v.noteIsPrivate) Icon(com.byteapps.graffito.ui.PublicIcon, contentDescription = null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(if (v.noteIsPrivate) "Private" else "Public", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // A flow, so at the largest font the visibility label drops to its own line instead of squeezing the recipients.
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(toLine, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (v.noteIsPrivate) Icon(Icons.Filled.Lock, contentDescription = null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (!v.noteIsPrivate) Icon(com.byteapps.graffito.ui.PublicIcon, contentDescription = null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (v.noteIsPrivate) "Private" else "Public", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             // A received note that is still unconfirmed has no time (the shell keeps no first-seen time).
             if (time.isNotEmpty()) Text(time, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -103,23 +103,27 @@ fun activityHeadline(a: ActivityItem): String = when {
 @Composable
 private fun ActivityRow(index: Int, a: ActivityItem, cb: ActivityCallbacks) {
     var menu by remember { mutableStateOf(false) }
+    // From 1.3x font scale the amount moves under the title, so the status and date keep the row's width.
+    val stacked = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f
     val status = if (a.busy) "Sending…" else statusWord(a.statusKind)
     val time = formatNoteTime(a.timeUnix)
     // What the notebook's own coins paid, fee included; empty when unknown or paid by another wallet (0 is "unknown", not "free").
     val amount = formatSatsPaid(a.amountSats)
     Box(Modifier.fillMaxWidth().testTag(Ids.activityRow(index))) {
         ListItem(
-            headlineContent = { Text(activityHeadline(a), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge) },
+            headlineContent = { Text(activityHeadline(a), maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge) },
+            // A flow: status, notebook and time are never ellipsized; at a large font the amount joins this line.
             supportingContent = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                     Text(status, Modifier.testTag(Ids.activityRowStatus(index)), style = MaterialTheme.typography.bodyMedium, color = statusColor(a.statusKind))
                     val rest = listOf(a.notebookLabel, time).filter { it.isNotEmpty() }.joinToString(" · ")
-                    if (rest.isNotEmpty()) Text("· $rest", Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (rest.isNotEmpty()) Text("· $rest", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (amount.isNotEmpty() && stacked) Text("· $amount", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
                 }
             },
             trailingContent = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                if (amount.isNotEmpty()) Text(amount, style = MaterialTheme.typography.labelLarge)
+                if (amount.isNotEmpty() && !stacked) Text(amount, style = MaterialTheme.typography.labelLarge)
                 Box {
                     IconButton(onClick = { menu = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                         Icon(Icons.Filled.MoreVert, contentDescription = "Transaction options")

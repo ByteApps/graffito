@@ -44,6 +44,10 @@ fun senderName(kind: uniffi.graffito_shell.SenderKind, label: String, address: S
     uniffi.graffito_shell.SenderKind.UNKNOWN -> "Unknown sender"
 }
 
+/** A sender as the sheet and chip name it: an address-only label (the shell's own short form) goes through [shortAddress], like every row. */
+fun senderItemName(s: SenderItem): String =
+    if (isAddressLabel(s.label, s.key)) shortAddress(s.key) else displaySender(s.label)
+
 /** The status word for a note or transaction row, from the typed status. */
 fun statusWord(s: uniffi.graffito_shell.NoteStatus): String = when (s) {
     uniffi.graffito_shell.NoteStatus.PENDING -> "Pending"
@@ -53,8 +57,8 @@ fun statusWord(s: uniffi.graffito_shell.NoteStatus): String = when (s) {
 }
 
 /**
- * A row's time: the clock time today, "Yesterday", the month and day this year, else with the
- * year. Empty for 0 (unknown: a received unconfirmed note has no time). [nowMs] and [zone] are
+ * A row's time: "Today, 9:41 AM", "Yesterday", the weekday within the last week, the month and day
+ * this year, else with the year. Empty for 0 (unknown: a received unconfirmed note has no time). [nowMs] and [zone] are
  * parameters so a test can pin them.
  */
 fun formatNoteTime(
@@ -65,8 +69,10 @@ fun formatNoteTime(
     val today = java.time.Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
     val day = t.toLocalDate()
     return when {
-        day == today -> java.time.format.DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.SHORT).format(t)
+        day == today -> "Today, " + java.time.format.DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.SHORT).format(t)
         day == today.minusDays(1) -> "Yesterday"
+        // Within the last week: the weekday ("Tue").
+        !day.isAfter(today) && day.isAfter(today.minusDays(7)) -> java.time.format.DateTimeFormatter.ofPattern("EEE").format(t)
         day.year == today.year -> java.time.format.DateTimeFormatter.ofPattern("MMM d").format(t)
         else -> java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy").format(t)
     }

@@ -203,7 +203,12 @@ class WaveTwoPendingNoteTest {
         assertEquals("Yesterday", formatNoteTime(at(1), nowMs, zone))
         assertEquals("Oct 4", formatNoteTime(java.time.ZonedDateTime.of(2026, 10, 4, 9, 0, 0, 0, zone).toEpochSecond(), nowMs, zone))
         assertEquals("Dec 12, 2025", formatNoteTime(java.time.ZonedDateTime.of(2025, 12, 12, 9, 0, 0, 0, zone).toEpochSecond(), nowMs, zone))
-        assertTrue("today shows a clock time", formatNoteTime(now.minusHours(2).toEpochSecond(), nowMs, zone).contains(":"))
+        val today = formatNoteTime(now.minusHours(2).toEpochSecond(), nowMs, zone)
+        assertTrue("today reads \"Today, <clock time>\" ($today)", today.startsWith("Today, ") && today.contains(":"))
+        // 2026-12-13 is a Sunday; three days back is Thursday, within the week: the weekday.
+        assertEquals("Thu", formatNoteTime(at(3), nowMs, zone))
+        // Seven days back is no longer "this week": month and day.
+        assertEquals("Dec 6", formatNoteTime(at(7), nowMs, zone))
         assertEquals("−1,234 sats", formatSatsPaid(-1234))
         assertEquals("", formatSatsPaid(0))
         assertEquals("Open in web viewer", openLinkLabel(LinkTarget.WEB_VIEWER))

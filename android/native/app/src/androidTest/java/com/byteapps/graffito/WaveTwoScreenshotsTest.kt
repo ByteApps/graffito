@@ -63,18 +63,16 @@ class WaveTwoScreenshotsTest {
         val s = home.ui.senders
         // One of three senders hidden: the chip counts the senders still shown.
         val homeFiltered = home.copy(
-            ui = home.ui.copy(senders = s.mapIndexed { i, x -> if (i == 2) x.copy(excluded = true) else x }),
+            ui = home.ui.copy(
+                senders = s.mapIndexed { i, x -> if (i == 2) x.copy(excluded = true) else x },
+                // The shell's list never holds a hidden sender's notes (locked ones included): filter like it does.
+                notes = home.ui.notes.filter { it.senderKey != s[2].key },
+            ),
             home = home.home.copy(hiddenSendersLabel = "1 hidden"),
         )
-        val homeOnlyContact = home.copy(
-            ui = home.ui.copy(senders = s.mapIndexed { i, x -> if (i != 1) x.copy(excluded = true) else x }, notes = home.ui.notes.filterIndexed { i, _ -> i == 2 || i == 3 }),
-            home = home.home.copy(hiddenSendersLabel = "2 hidden"),
-        )
-        // Everything filtered out: the list says so and offers Show all.
-        val homeFilteredEmpty = home.copy(
-            ui = home.ui.copy(senders = s.map { it.copy(excluded = true) }, notes = emptyList()),
-            home = home.home.copy(hiddenSendersLabel = "3 hidden", notesTotal = 0),
-        )
+        // The shell's own only-mode and everything-hidden states.
+        val homeOnlyContact = fixture("home-only-filter")
+        val homeFilteredEmpty = fixture("home-filtered-empty")
         val withoutPending = home.copy(ui = home.ui.copy(notes = home.ui.notes.filter { it.status == uniffi.graffito_shell.NoteStatus.CONFIRMED }))
         val justPublished = withoutPending.copy(home = withoutPending.home.copy(publishedSeq = withoutPending.home.publishedSeq + 1uL))
         val note = fixture("note")
@@ -139,7 +137,10 @@ class WaveTwoScreenshotsTest {
         scenario!!.onActivity { a ->
             a.enableEdgeToEdge()
             // key(): each shot starts from fresh composition state (no menu or sheet left open).
-            a.setContent { GraffitoTheme { state.value?.let { v -> key(shotNo.intValue) { GraffitoContent(v, {}) } } } }
+            // An UNBOUND SecureWindow: a private note still asks for the flag, nothing is flagged, so the capture shows
+            // the screen (the real activity's flag is asserted in ReadPathScreensTest).
+            val noWindow = com.byteapps.graffito.ui.SecureWindow()
+            a.setContent { GraffitoTheme { state.value?.let { v -> key(shotNo.intValue) { GraffitoContent(v, {}, secureWindow = noWindow) } } } }
         }
         rule.waitUntil(10_000) {
             var ok = false

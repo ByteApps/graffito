@@ -27,6 +27,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Edit
@@ -119,7 +122,7 @@ fun HomeScreen(
         },
     ) { pad ->
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = { startRefresh(); onRefresh() }, modifier = Modifier.fillMaxSize().padding(pad)) {
-            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 88.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 104.dp)) {
                 item("balance") { BalanceCard(ui, view, onReceive = { receive = true }) }
                 if (ui.status.isNotEmpty()) item("status") { StatusLine(ui.status, Modifier.padding(horizontal = 16.dp)) }
                 if (ui.senders.size > 1 || anyExcluded) item("senders") { FromChip(ui.senders, view.filterOnlyMode, ui.address) { setFilterOpen(true) } }
@@ -239,9 +242,9 @@ private fun FromChip(senders: List<SenderItem>, onlyMode: Boolean, ownKey: Strin
     val label = when {
         shown.size == senders.size -> "From"
         shown.isEmpty() -> "From: no senders"
-        onlyMode && chosen.size == 1 -> "Only: ${displaySender(chosen[0].label)}"
+        onlyMode && chosen.size == 1 -> "Only: ${senderItemName(chosen[0])}"
         onlyMode && chosen.size > 1 -> "Only: ${chosen.size} senders"
-        shown.size == 1 -> "From: ${displaySender(shown[0].label)}"
+        shown.size == 1 -> "From: ${senderItemName(shown[0])}"
         else -> "From: ${shown.size} senders"
     }
     androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
@@ -249,6 +252,8 @@ private fun FromChip(senders: List<SenderItem>, onlyMode: Boolean, ownKey: Strin
         FilterChip(
             selected = shown.size != senders.size, onClick = onClick,
             label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            // An active filter shows the M3 selected look: tint and a leading check.
+            leadingIcon = if (shown.size != senders.size) ({ Icon(Icons.Filled.Check, contentDescription = null, Modifier.size(18.dp)) }) else null,
             trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) },
             modifier = Modifier.testTag(Ids.FROM_CHIP),
         )
@@ -300,15 +305,19 @@ private fun SenderSheet(senders: List<SenderItem>, onToggle: (String, Boolean) -
                             .testTag(Ids.TOGGLE_SENDER),
                     )
                 }
-                items(senders.filter { query.isBlank() || displaySender(it.label).contains(query, ignoreCase = true) }, key = { it.key }) { s ->
+                items(senders.filter { query.isBlank() || senderItemName(it).contains(query, ignoreCase = true) }, key = { it.key }) { s ->
                     val on = !isExcluded(s)
                     ListItem(
-                        headlineContent = { Text(displaySender(s.label), maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        headlineContent = { Text(senderItemName(s), maxLines = 2, overflow = TextOverflow.Ellipsis) },
                         supportingContent = if (s.sub.isNotEmpty()) ({ Text(s.sub) }) else null,
                         leadingContent = { androidx.compose.material3.Checkbox(checked = on, onCheckedChange = null) },
                         // "Only" shows this sender and hides the rest in one step (the shell keeps the own notes shown).
                         trailingContent = {
-                            TextButton(onClick = { onShowOnly(listOf(s.key)) }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.SHOW_ONLY_SENDERS)) { Text("Only") }
+                            val name = senderItemName(s)
+                            TextButton(
+                                onClick = { onShowOnly(listOf(s.key)) },
+                                modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.SHOW_ONLY_SENDERS).semantics { contentDescription = "Show only $name" },
+                            ) { Text("Only") }
                         },
                         modifier = Modifier.heightIn(min = 56.dp)
                             .toggleable(value = on, role = androidx.compose.ui.semantics.Role.Checkbox) { set(s, !it) }
@@ -328,7 +337,8 @@ private fun NoteRow(index: Int, n: NoteItem, onOpen: (String) -> Unit, onWeb: (S
     val overline = listOf(who, time, if (n.isPrivateNote) "Private" else "Public").filter { it.isNotEmpty() }.joinToString(" · ")
     Box(Modifier.fillMaxWidth().testTag(Ids.homeNoteRow(index))) {
         ListItem(
-            overlineContent = { Text(overline, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            // Two lines at most, so the visibility word is never cut at the largest font size.
+            overlineContent = { Text(overline, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             headlineContent = {
                 if (n.isLockedNote) {
                     // The shell's title for a locked note is a hint; the row shows a lock and "Locked note".
@@ -354,11 +364,12 @@ private fun NoteRow(index: Int, n: NoteItem, onOpen: (String) -> Unit, onWeb: (S
     }
 }
 
-/** Confirmed and pending read as plain, anything else as an error. */
+/** The one status colour (note detail dot, list rows, activity): confirmed = primary, pending = tertiary, orphaned or dropped = error. No orange. */
 @Composable
 fun statusColor(status: uniffi.graffito_shell.NoteStatus) = when (status) {
-    uniffi.graffito_shell.NoteStatus.CONFIRMED, uniffi.graffito_shell.NoteStatus.PENDING, uniffi.graffito_shell.NoteStatus.DROPPED -> MaterialTheme.colorScheme.onSurfaceVariant
-    else -> MaterialTheme.colorScheme.error
+    uniffi.graffito_shell.NoteStatus.CONFIRMED -> MaterialTheme.colorScheme.primary
+    uniffi.graffito_shell.NoteStatus.PENDING -> MaterialTheme.colorScheme.tertiary
+    uniffi.graffito_shell.NoteStatus.ORPHANED, uniffi.graffito_shell.NoteStatus.DROPPED -> MaterialTheme.colorScheme.error
 }
 
 /** The Receive bottom sheet: what it is for, the address QR, the address, Copy, Share, Close. */
