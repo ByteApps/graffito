@@ -1294,7 +1294,9 @@ fn read_path_actions_run_through_the_real_driver() {
     assert_eq!(f.app.home().published_seq, 0);
     assert!(!f.app.home().filter_only_mode);
     // Only-mode is one action and shows in the next published view.
+    // A key nobody has sent from means "show all": the mode stays off.
     f.app.dispatch(Action::Home(HomeAction::ShowOnlySenders(vec!["bcrt1p-someone".into()])));
+    f.app.dispatch(Action::Home(HomeAction::ShowOnlySenders(vec![f.app.ui().address])));
     f.wait("only mode on", |a| a.home().filter_only_mode);
     f.app.dispatch(Action::Home(HomeAction::ShowOnlySenders(vec![])));
     f.wait("only mode off", |a| !a.home().filter_only_mode);
