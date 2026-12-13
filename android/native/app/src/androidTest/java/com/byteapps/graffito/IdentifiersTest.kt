@@ -20,7 +20,7 @@ class IdentifiersTest {
     fun typedConstantsAreGeneratedIds() {
         val unknown = Ids.constants.filterNot { Flows.isKnown(ids, it) }
         assertEquals(emptyList<String>(), unknown)
-        val routes = fixtureNames().filterNot { it.startsWith("modal-") || it == "terms-accept" }
+        val routes = routeFixtureNames()
         assertEquals(28, routes.size)
         for (r in uniffi.graffito_shell.Route.entries) {
             assertTrue(Ids.screen(r), Flows.isKnown(ids, Ids.screen(r)))

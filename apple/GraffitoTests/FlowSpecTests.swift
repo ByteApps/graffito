@@ -31,8 +31,7 @@ final class FlowSpecTests: XCTestCase {
     func testEveryIdRouteAndModalIsReal() throws {
         let ids = accessibilityIds()
         let names = fixtureNames()
-        // "terms-accept" is a state of the terms route, not a route of its own.
-        let routes = Set(names.filter { !$0.hasPrefix("modal-") && $0 != "terms-accept" })
+        let routes = Set(routeFixtureNames())
         let modals = Set(names.filter { $0.hasPrefix("modal-") }.map { String($0.dropFirst("modal-".count)) })
         XCTAssertEqual(routes.count, 28)
         var problems: [String] = []
