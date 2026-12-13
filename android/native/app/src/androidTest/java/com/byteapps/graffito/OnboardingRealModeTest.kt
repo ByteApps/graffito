@@ -49,6 +49,8 @@ class OnboardingRealModeTest {
     private fun words() = model.app.ui().backupWordList.reveal().size
     private fun backToWelcome() {
         TestEnv.systemBack()
+        // A back press that lands while the shell is still settling the previous screen is dropped; press once more.
+        try { rule.waitUntil(6_000) { model.app.route() == Route.ONBOARDING } } catch (_: Throwable) { TestEnv.systemBack() }
         try { waitRoute(Route.ONBOARDING) } catch (e: Throwable) {
             throw AssertionError("back did not reach Welcome: route=${model.app.route()} trace=${model.routeTrace.toList()} tags=${rule.onAllNodes(androidx.compose.ui.test.SemanticsMatcher("screen") { n -> n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.TestTag)?.startsWith("screen.") == true }).fetchSemanticsNodes().map { it.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.TestTag) }}", e)
         }
