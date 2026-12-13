@@ -116,6 +116,8 @@ fn note_item_from_slint(i: NoteItem) -> sh::NoteItem {
         web_url: i.web_url.to_string(),
         private: i.private,
         locked: i.locked,
+        // The read-path fields (2026-12-13) have no Slint twin.
+        ..Default::default()
     }
 }
 
@@ -275,6 +277,8 @@ fn activity_item_from_slint(i: ActivityItem) -> sh::ActivityItem {
         funded: i.funded.to_string(),
         busy: i.busy,
         bumpable: i.bumpable,
+        // The read-path fields (2026-12-13) have no Slint twin.
+        ..Default::default()
     }
 }
 
@@ -2725,6 +2729,7 @@ mod tests {
                 web_url: "web_url-1".to_string(),
                 private: true,
                 locked: true,
+                ..Default::default()
             },
             sh::NoteItem {
                 id: "id-2".to_string(),
@@ -2734,6 +2739,7 @@ mod tests {
                 web_url: "web_url-2".to_string(),
                 private: false,
                 locked: false,
+                ..Default::default()
             },
         ]
     }
@@ -2877,6 +2883,7 @@ mod tests {
                 funded: "funded-1".to_string(),
                 busy: true,
                 bumpable: true,
+                ..Default::default()
             },
             sh::ActivityItem {
                 ref_id: "ref_id-2".to_string(),
@@ -2893,6 +2900,7 @@ mod tests {
                 funded: "funded-2".to_string(),
                 busy: false,
                 bumpable: false,
+                ..Default::default()
             },
         ]
     }

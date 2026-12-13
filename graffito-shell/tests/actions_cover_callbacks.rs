@@ -59,7 +59,8 @@ fn variants(en: &str) -> BTreeSet<String> {
 fn native_only(global: &str) -> &'static [&'static str] {
     match global {
         "Onboarding" => &["DoorCreateDevice", "DoorCreateDice", "DoorCreateWithSalt"],
-        "Ui" => &["SelectTab", "OpenResetConfirm", "OpenPqExportPrivateConfirm", "OpenDiceClearConfirm", "OpenPqBackupConfirm"],
+        "Home" => &["ShowOnlySenders"],
+        "Ui" => &["OpenQrZoom", "SetPublicKeyRowExpanded", "SelectTab", "OpenResetConfirm", "OpenPqExportPrivateConfirm", "OpenDiceClearConfirm", "OpenPqBackupConfirm"],
         _ => &[],
     }
 }

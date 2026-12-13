@@ -72,7 +72,7 @@ pub const MODALS: [&str; 16] = [
 /// Extra screen-state fixtures: a named state of a route that the plain
 /// `route_name` fixture does not show. Listed after the modals so every
 /// earlier fixture keeps its position.
-pub const VARIANTS: [&str; 7] = [
+pub const VARIANTS: [&str; 14] = [
     // First-run Terms: the accept gate (`terms_accept_mode`), not the
     // read-only re-view the plain `terms` fixture shows.
     "terms-accept",
@@ -88,6 +88,17 @@ pub const VARIANTS: [&str; 7] = [
     // available; and the same while the next page is being derived.
     "account-picker-switch",
     "account-picker-loading",
+    // Read-path states (2026-12-13): the note screen for an own pending
+    // note, an own confirmed directed note with two recipients, a received
+    // unconfirmed note, a locked note and an orphaned one; home with an
+    // "only these senders" filter on, and with the filter hiding every row.
+    "note-own-pending",
+    "note-sent-two-recipients",
+    "note-received-unconfirmed",
+    "note-locked",
+    "note-orphaned",
+    "home-only-filter",
+    "home-filtered-empty",
 ];
 
 /// The kebab-case fixture name of a route.
@@ -105,7 +116,7 @@ pub fn fixture_names() -> &'static [&'static str] {
     &NAMES
 }
 
-const NAMES: [&str; 51] = [
+const NAMES: [&str; 58] = [
     "onboarding", "import-key", "backup-words", "quiz", "home", "note", "compose", "contacts",
     "settings", "account-picker", "coins", "activity", "funding-wallet", "export-psbt",
     "import-signed-psbt", "funding-wallets", "sweep", "notebooks", "public-keys", "private-keys",
@@ -115,7 +126,9 @@ const NAMES: [&str; 51] = [
     "modal-pq-replace-confirm", "modal-pq-export-private-confirm", "modal-pq-imported-private",
     "modal-reset-confirm", "modal-oversize", "modal-bump-dialog", "modal-qr-zoom", "modal-toast",
     "modal-splash", "terms-accept", "onboarding-saved-key", "quiz-one-wrong", "import-key-valid",
-    "import-key-invalid", "account-picker-switch", "account-picker-loading",
+    "import-key-invalid", "account-picker-switch", "account-picker-loading", "note-own-pending",
+    "note-sent-two-recipients", "note-received-unconfirmed", "note-locked", "note-orphaned",
+    "home-only-filter", "home-filtered-empty",
 ];
 
 /// Which modals `ui/app.slint` would draw for these views, by fixture name.
@@ -247,9 +260,125 @@ fn variant(name: &str) -> Option<Views> {
             v.account_picker.accounts_can_load_more = true;
             v.account_picker.accounts_loading = name == "account-picker-loading";
         }
+        "note-own-pending" | "note-sent-two-recipients" | "note-received-unconfirmed" | "note-locked"
+        | "note-orphaned" => {
+            note_variant(&mut v, name);
+        }
+        "home-only-filter" => {
+            v.ui.screen = Route::Home;
+            // Only Contact A is shown: the notebook's own notes and sender B are hidden.
+            for s in &mut v.ui.senders {
+                s.excluded = s.key != SENDER_A;
+            }
+            v.ui.notes.retain(|n| n.sender_address == SENDER_A);
+            v.home.notes_total = v.ui.notes.len() as i32;
+            v.home.hidden_senders_label = "2 senders hidden".into();
+            v.home.filter_expanded = true;
+            v.home.filter_only_mode = true;
+        }
+        "home-filtered-empty" => {
+            v.ui.screen = Route::Home;
+            for s in &mut v.ui.senders {
+                s.excluded = true;
+            }
+            v.ui.notes.clear();
+            v.home.notes_total = 0;
+            v.home.hidden_senders_label = "3 senders hidden".into();
+            v.home.filter_expanded = true;
+        }
         _ => return None,
     }
     Some(v)
+}
+
+/// The note screen for one of the read-path states. Starts from the base
+/// note fixture (a received confirmed directed private note) and rewrites the
+/// record-derived fields; `note_detail` is built the way the shell does.
+fn note_variant(v: &mut Views, name: &str) {
+    v.ui.screen = Route::Note;
+    let a0 = A0;
+    let (id, text, own, directed, private, status, height, age, sender, label, recipients, locked): (
+        String,
+        &str,
+        bool,
+        bool,
+        bool,
+        NoteStatus,
+        i32,
+        i64,
+        &str,
+        &str,
+        Vec<NoteParty>,
+        bool,
+    ) = match name {
+        "note-own-pending" => (txid(101), "Testing the mempool path before the weekend.", true, false, false, NoteStatus::Pending, 0, 3_600, a0, "", vec![], false),
+        "note-sent-two-recipients" => (
+            txid(110),
+            "Invoice 0042 settled, thanks! Receipt is in the shared folder.",
+            true,
+            true,
+            false,
+            NoteStatus::Confirmed,
+            214_530,
+            90_000,
+            a0,
+            "",
+            vec![
+                NoteParty { label: "Contact A".into(), address: SENDER_A.into() },
+                NoteParty { label: String::new(), address: SENDER_B.into() },
+            ],
+            false,
+        ),
+        "note-received-unconfirmed" => (txid(111), "Landing page copy is ready for review.", false, true, false, NoteStatus::Pending, 0, -1, SENDER_B, "", vec![NoteParty { label: String::new(), address: a0.into() }], false),
+        "note-locked" => (txid(104), "", false, true, true, NoteStatus::Confirmed, 214_511, 172_800, SENDER_B, "", vec![NoteParty { label: String::new(), address: a0.into() }], true),
+        _ => (txid(112), "Rotate the staging keys before Friday.", true, false, false, NoteStatus::Orphaned, 0, 200_000, a0, "", vec![], false),
+    };
+    let own_pending = own && status == NoteStatus::Pending;
+    let kind = format!(
+        "{}{}{}",
+        if own { "own" } else { "received" },
+        if directed { " · directed" } else { "" },
+        if private { " · private" } else { " · public" }
+    );
+    let from = if own { String::new() } else { format!("from: {sender}\n") };
+    let to = match recipients.len() {
+        0 => String::new(),
+        1 => format!("to: {}\n", recipients[0].address),
+        n => format!("to ({n}): {}\n", recipients.iter().map(|r| r.address.as_str()).collect::<Vec<_>>().join("\n    ")),
+    };
+    let body = if locked { "(locked — see below to unlock)" } else { text };
+    v.ui.note_view_id = id.clone();
+    v.note.note_detail = format!(
+        "{body}\n\nid: {}…\nkind: {kind}\ntxids: {id}\nheight: {}\n{from}{to}",
+        &id[..8],
+        if height > 0 { height.to_string() } else { "unconfirmed".into() }
+    );
+    v.note.note_txid = id.clone();
+    v.note.note_web_url = format!("https://explorer.invalid/regtest/tx/{id}");
+    v.note.note_pending = own_pending;
+    v.note.note_reply_address = if own { String::new() } else { sender.into() };
+    v.note.note_reply_set = if own {
+        Vec::new()
+    } else {
+        vec![ContactItem { address: sender.into(), name: label.into(), synced: false, sync_status: 0, pq: false }]
+    };
+    v.note.note_status = status;
+    v.note.note_is_own = own;
+    v.note.note_is_private = private;
+    v.note.note_is_locked = locked;
+    v.note.note_is_directed = directed;
+    v.note.note_height = height;
+    v.note.note_time_unix = if age < 0 { 0 } else { T0 - age };
+    v.note.note_body = if locked { String::new() } else { text.into() };
+    v.note.note_sender = NoteParty { label: label.into(), address: sender.into() };
+    v.note.note_recipients = recipients;
+    v.note.note_bumpable = own_pending;
+    v.note.note_can_resend = own_pending;
+    v.ui.note_locked = locked;
+    if locked {
+        v.note.note_unlock_needs_password = true;
+        v.ui.note_unlock_show_button = true;
+    }
 }
 
 // ---- invented data -------------------------------------------------------
@@ -350,7 +479,37 @@ fn note(id: &str, title: &str, meta: &str, badge: &str, private: bool, locked: b
         web_url: String::new(),
         private,
         locked,
+        sender_label: String::new(),
+        sender_address: String::new(),
+        time_unix: 0,
+        height: 0,
+        status: match badge {
+            "confirmed" => NoteStatus::Confirmed,
+            "orphaned" => NoteStatus::Orphaned,
+            _ => NoteStatus::Pending,
+        },
+        is_own: true,
+        is_private: private,
+        is_locked: locked,
+        is_directed: false,
+        body_preview: if locked { String::new() } else { title.into() },
     }
+}
+
+/// Fixed "now" of the fixtures (unix seconds); every sample time is an
+/// offset from it.
+const T0: i64 = 1_765_600_000;
+
+/// Fill the read-path fields of a fixture note row.
+#[allow(clippy::too_many_arguments)]
+fn with_party(mut n: NoteItem, own: bool, directed: bool, sender: &str, label: &str, age_secs: i64, height: i32) -> NoteItem {
+    n.is_own = own;
+    n.is_directed = directed;
+    n.sender_address = sender.into();
+    n.sender_label = label.into();
+    n.time_unix = if age_secs < 0 { 0 } else { T0 - age_secs };
+    n.height = height;
+    n
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -381,6 +540,12 @@ fn activity_row(
         funded: funded.into(),
         busy: false,
         bumpable: true,
+        amount_sats: 0,
+        fee_sats: 0,
+        activity_kind: ActivityKind::NotePublished,
+        time_unix: 0,
+        status_kind: NoteStatus::Pending,
+        notebook_label: notebook.into(),
     }
 }
 
@@ -528,20 +693,28 @@ fn base() -> Views {
     v.home.balance_line = format!("{} sats · block {}", commas(184_220), commas(214_562));
     let t = |n: u64| txid(100 + n);
     v.ui.notes = vec![
-        note(&t(1), "Testing the mempool path before the weekend.", "public", "pending", false, false),
-        note(&t(2), "Invoice 0042 settled, thanks! Receipt is in the shared folder.", "sent private", "pending", true, false),
-        note(&t(3), "Bring the spare hardware wallet on Thursday, and the cable that fits it.", "received private · block 214,540", "confirmed", true, false),
-        note(&t(4), "(locked — tap to unlock)", "received private · block 214,511", "confirmed", true, true),
-        note(
-            &t(5),
-            "Meeting notes: agreed to move the next review to the 14th. Open items are the fee policy for batched notes, the archive format for old notebooks, and who writes up the recovery drill. Nothing blocking.",
-            "public · block 214,498",
-            "confirmed",
+        with_party(note(&t(1), "Testing the mempool path before the weekend.", "public", "pending", false, false), true, false, a0, "", 3_600, 0),
+        with_party(note(&t(2), "Invoice 0042 settled, thanks! Receipt is in the shared folder.", "sent private", "pending", true, false), true, true, a0, "", 7_200, 0),
+        with_party(note(&t(3), "Bring the spare hardware wallet on Thursday, and the cable that fits it.", "received private · block 214,540", "confirmed", true, false), false, true, SENDER_A, "Contact A", 86_400, 214_540),
+        with_party(note(&t(4), "(locked — tap to unlock)", "received private · block 214,511", "confirmed", true, true), false, true, SENDER_B, "", 172_800, 214_511),
+        with_party(
+            note(
+                &t(5),
+                "Meeting notes: agreed to move the next review to the 14th. Open items are the fee policy for batched notes, the archive format for old notebooks, and who writes up the recovery drill. Nothing blocking.",
+                "public · block 214,498",
+                "confirmed",
+                false,
+                false,
+            ),
+            true,
             false,
-            false,
+            a0,
+            "",
+            259_200,
+            214_498,
         ),
-        note(&t(6), "gm", "received · block 214,470", "confirmed", false, false),
-        note(&t(7), "Reminder to self: rotate the backup drive.", "private · block 214,402", "confirmed", true, false),
+        with_party(note(&t(6), "gm", "received · block 214,470", "confirmed", false, false), false, true, SENDER_A, "Contact A", 345_600, 214_470),
+        with_party(note(&t(7), "Reminder to self: rotate the backup drive.", "private · block 214,402", "confirmed", true, false), true, false, a0, "", 432_000, 214_402),
     ];
     v.home.notes_total = 7;
     v.home.notes_more = 0;
@@ -563,6 +736,18 @@ fn base() -> Views {
     v.note.note_web_url = format!("https://explorer.invalid/regtest/tx/{nid}");
     v.note.note_pending = false;
     v.note.note_reply_address = SENDER_A.into();
+    v.note.note_status = NoteStatus::Confirmed;
+    v.note.note_is_own = false;
+    v.note.note_is_private = true;
+    v.note.note_is_locked = false;
+    v.note.note_is_directed = true;
+    v.note.note_height = 214_540;
+    v.note.note_time_unix = T0 - 86_400;
+    v.note.note_body = "Bring the spare hardware wallet on Thursday, and the cable that fits it.".into();
+    v.note.note_sender = NoteParty { label: "Contact A".into(), address: SENDER_A.into() };
+    v.note.note_recipients = vec![NoteParty { label: String::new(), address: a0.into() }];
+    v.note.note_bumpable = false;
+    v.note.note_can_resend = false;
 
     // ---- activity ----
     let (t1, t2, t3, t4, t5, t6) = (txid(201), txid(202), txid(203), txid(204), txid(205), txid(206));
@@ -574,6 +759,23 @@ fn base() -> Views {
         activity_row(&t5, false, "Consolidate", "Consolidate · 118,430 sats arrived here", "2.0 sat/vB · 520 sats", "confirmed", false, "", "Receipts", ""),
         activity_row(&t6, true, "Note · public", "Meeting notes: agreed to move the next review to the 14th.", "2.0 sat/vB · 298 sats", "confirmed", false, "", "Daily notes", "Signer wallet"),
     ];
+    // (amount, fee, kind, age, status): amounts are signed from the wallet's
+    // point of view; a received note's amount is unknown (0).
+    let extra = [
+        (-726, 396, ActivityKind::NoteSent, 3_600, NoteStatus::Pending),
+        (-312, 312, ActivityKind::NotePublished, 7_200, NoteStatus::Pending),
+        (-61_780, 280, ActivityKind::Sweep, 10_800, NoteStatus::Pending),
+        (0, 354, ActivityKind::NoteReceived, 86_400, NoteStatus::Confirmed),
+        (-520, 520, ActivityKind::Consolidate, 172_800, NoteStatus::Confirmed),
+        (-298, 298, ActivityKind::NotePublished, 259_200, NoteStatus::Confirmed),
+    ];
+    for (row, (amount, fee, kind, age, status)) in v.ui.activity.iter_mut().zip(extra) {
+        row.amount_sats = amount;
+        row.fee_sats = fee;
+        row.activity_kind = kind;
+        row.time_unix = T0 - age;
+        row.status_kind = status;
+    }
     v.activity.activity_summary = "6 transactions · 3 pending".into();
 
     // ---- coins ----

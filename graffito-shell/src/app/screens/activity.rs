@@ -3,6 +3,38 @@
 
 use crate::app::*;
 
+/// Signed sats an own note moves out of the wallet, fee included; 0 when
+/// the record cannot say. Known only for notes this app composed (the
+/// record holds `fee`, and for a directed note the `gift_amount`): a public
+/// or self note costs `-fee`, a directed note `-(fee + gift)`. 0 for a
+/// received note (the dust it delivers is not stored), for a note that
+/// returns its change to another address (`change_to`) or was paid by an
+/// external funding wallet (`funded_by = wallet:…`), and for a chain-recovered
+/// own note (no `fee`, or a directed one without `gift_amount`).
+pub fn note_amount_sats(n: &app_core::store::NoteRecord) -> i64 {
+    if n.received || n.change_to.is_some() || n.funded_by.as_deref().map(|f| f.starts_with("wallet:")).unwrap_or(false) {
+        return 0;
+    }
+    let Some(fee) = n.fee else { return 0 };
+    let gift = if n.directed {
+        match n.gift_amount {
+            Some(g) => g,
+            None => return 0,
+        }
+    } else {
+        0
+    };
+    -(fee.saturating_add(gift).min(i64::MAX as u64) as i64)
+}
+
+/// Signed sats a sweep or consolidate moves out of the wallet: a sweep to
+/// another address `-(value + fee)` (the fee is paid from the swept coins),
+/// a consolidate (destination "self") `-fee`.
+pub fn tx_amount_sats(t: &app_core::store::TxRecord) -> i64 {
+    let out = if t.dest == "self" { t.fee } else { t.value.saturating_add(t.fee) };
+    -(out.min(i64::MAX as u64) as i64)
+}
+
 impl State {
 /// Watch mode bump, step 1: fetch the pending tx from the node (chain-
 /// recovered records carry no fee/vsize/raw hex), price it, open the dialog.
@@ -233,6 +265,18 @@ pub fn update_activity(&mut self) {
                 funded: funded_pill(n.funded_by.as_deref()).into(),
                 busy: st.act_pending_ref.as_deref() == Some(n.note_id.as_str()),
                 bumpable: true, // notes bump via bump_fee — never a mixed record
+                amount_sats: note_amount_sats(n),
+                fee_sats: n.fee.map(|f| f.min(i64::MAX as u64) as i64).unwrap_or(0),
+                activity_kind: if n.received {
+                    crate::ActivityKind::NoteReceived
+                } else if n.directed {
+                    crate::ActivityKind::NoteSent
+                } else {
+                    crate::ActivityKind::NotePublished
+                },
+                time_unix: note_time_unix(n),
+                status_kind: note_status_of(n),
+                notebook_label: tag.clone().into(),
             },
         ));
     }
@@ -269,6 +313,21 @@ pub fn update_activity(&mut self) {
                 funded: "".into(), // sweeps/consolidates aren't funded-note records
                 busy: st.act_pending_ref.as_deref() == Some(txid.as_str()),
                 bumpable: !t.mixed_inputs, // CHANGE 2: a mixed sweep can't RBF (see TxRecord.mixed_inputs)
+                amount_sats: tx_amount_sats(t),
+                fee_sats: t.fee.min(i64::MAX as u64) as i64,
+                activity_kind: if t.kind == "consolidate" {
+                    crate::ActivityKind::Consolidate
+                } else {
+                    crate::ActivityKind::Sweep
+                },
+                time_unix: t.created_at.map(|c| c.min(i64::MAX as u64) as i64).unwrap_or(0),
+                status_kind: match t.status {
+                    NoteStatus::Pending if t.dropped => crate::NoteStatus::Dropped,
+                    NoteStatus::Pending => crate::NoteStatus::Pending,
+                    NoteStatus::Confirmed => crate::NoteStatus::Confirmed,
+                    NoteStatus::Orphaned => crate::NoteStatus::Orphaned,
+                },
+                notebook_label: tag.clone().into(),
             },
         ));
     }

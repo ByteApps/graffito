@@ -313,6 +313,12 @@ pub struct State {
     /// switch) so a full repaint mid-scan never collapses an expanded
     /// list back down on its own. See `update_home_notes`.
     pub home_notes_shown: usize,
+    /// "Only these senders" filter (`HomeAction::ShowOnlySenders`): per
+    /// notebook address, the sender keys the user chose to see. While an
+    /// entry exists, a sender not listed stays hidden when it first appears
+    /// (`enforce_only_senders`). In memory only: the store persists just the
+    /// exclusion list, and its format is not changed for this.
+    pub only_senders: HashMap<String, Vec<String>>,
     /// Toolkit-free view state (`graffito-shell`): what Rust wants the
     /// `Ui`/`Modals`/`Info`/`Terms` globals to show. Mirrored into Slint by
     /// [`State::sync_out`] after every handler; the UI-writable (`in-out`)
@@ -1411,6 +1417,7 @@ impl State {
             ident: None,
             store: None,
             home_notes_shown: NOTES_WINDOW,
+            only_senders: HashMap::new(),
             view: Default::default(),
             pushed: Default::default(),
             effects: Vec::new(),
@@ -2307,6 +2314,8 @@ pub fn getrandom_fill(buf: &mut [u8]) -> Result<(), ()> {
 
 #[cfg(test)]
 mod onboarding_contract_tests;
+#[cfg(test)]
+mod read_path_tests;
 
 #[cfg(test)]
 mod send_probe {

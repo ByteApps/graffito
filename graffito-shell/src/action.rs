@@ -3,6 +3,7 @@
 //! top-level [`Action`]. Payloads that can carry key material, a passphrase
 //! or typed seed text are [`Secret`] (zeroized on drop, redacted `Debug`).
 
+use crate::items::QrZoomTarget;
 use crate::route::Route;
 use crate::secret::Secret;
 
@@ -137,6 +138,13 @@ pub enum UiAction {
     /// `ui.pq_show_backup_confirm`; Slint assigns the property directly).
     /// Cancel is `NavBack`.
     OpenPqBackupConfirm,
+    /// Open the QR zoom for the receive address or a public-keys row: sets
+    /// `qr_zoom_title`, `qr_zoom_value`, `qr_zoom_qr` and `qr_zoom_open`.
+    /// An unknown row index does nothing. Native-only.
+    OpenQrZoom(QrZoomTarget),
+    /// Write the expanded flag of public-keys row `index`. Out-of-range does
+    /// nothing. Native-only (Slint writes the row itself).
+    SetPublicKeyRowExpanded(i32, bool),
 }
 
 /// Callbacks of the Slint `Modals` global.
@@ -302,6 +310,11 @@ pub enum HomeAction {
     ComposeOpen,
     /// Slint callback `toggle-sender`.
     ToggleSender(String, bool),
+    /// Show only these senders (keys as in `SenderItem.key`); an empty list
+    /// shows all. One store save and one view update. Sets
+    /// `HomeView.filter_only_mode` (true for a non-empty list) so a sender
+    /// first seen later stays hidden. Native-only.
+    ShowOnlySenders(Vec<String>),
 }
 
 /// Callbacks of the Slint `Note` global.

@@ -1202,3 +1202,28 @@ fn an_import_paste_error_is_a_notice_that_back_clears() {
     f.wait("cleared", |a| a.import_key().import_notice.is_empty());
     assert!(f.app.ui().status.is_empty());
 }
+
+#[test]
+fn read_path_actions_run_through_the_real_driver() {
+    let f = Fixture::start(true, false);
+    f.wait("terms", |a| a.route() == Route::Terms);
+    f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
+    f.wait("notebooks", |a| a.route() == Route::Notebooks);
+    f.app.dispatch(Action::Notebooks(NotebooksAction::OpenNotebook(0)));
+    f.wait("home", |a| a.route() == Route::Home);
+    assert_eq!(f.app.home().published_seq, 0);
+    assert!(!f.app.home().filter_only_mode);
+    // Only-mode is one action and shows in the next published view.
+    f.app.dispatch(Action::Home(HomeAction::ShowOnlySenders(vec!["bcrt1p-someone".into()])));
+    f.wait("only mode on", |a| a.home().filter_only_mode);
+    f.app.dispatch(Action::Home(HomeAction::ShowOnlySenders(vec![])));
+    f.wait("only mode off", |a| !a.home().filter_only_mode);
+    // The receive address zoom names itself; a bad public-key row opens nothing.
+    f.app.dispatch(Action::Ui(UiAction::OpenQrZoom(QrZoomTarget::PublicKeyRow(9))));
+    f.app.dispatch(Action::Ui(UiAction::OpenQrZoom(QrZoomTarget::ReceiveAddress)));
+    f.wait("zoom open", |a| a.ui().qr_zoom_open);
+    let ui = f.app.ui();
+    assert_eq!(ui.qr_zoom_title, "Receive address");
+    assert_eq!(ui.qr_zoom_value, ui.address);
+    assert_eq!(f.app.home().published_seq, 0, "nothing was published");
+}

@@ -120,7 +120,83 @@ pub fn format_note_detail(n: &app_core::store::NoteRecord, watch: bool, text_ove
     )
 }
 
+/// Typed lifecycle of a note record (`NoteItem.status`): a pending note the
+/// mempool lost is `Dropped`. Mapped from the record's status, never from
+/// its height, so a received unconfirmed note is never `Confirmed`.
+pub fn note_status_of(n: &app_core::store::NoteRecord) -> crate::NoteStatus {
+    use app_core::store::NoteStatus as S;
+    match n.status {
+        S::Pending if n.dropped => crate::NoteStatus::Dropped,
+        S::Pending => crate::NoteStatus::Pending,
+        S::Confirmed => crate::NoteStatus::Confirmed,
+        S::Orphaned => crate::NoteStatus::Orphaned,
+    }
+}
+
+/// Unix seconds for a note: block time when confirmed (local compose time
+/// when the record has no block time), local compose time otherwise; 0 when
+/// the record holds neither (a received unconfirmed note).
+pub fn note_time_unix(n: &app_core::store::NoteRecord) -> i64 {
+    let t = if n.status == app_core::store::NoteStatus::Confirmed {
+        n.blocktime.or(n.created_at)
+    } else {
+        n.created_at.or(n.blocktime)
+    };
+    t.map(|t| t.min(i64::MAX as u64) as i64).unwrap_or(0)
+}
+
+/// The note's text alone: empty while locked or when it cannot be decrypted.
+/// `text_override` is the just-unlocked text of a view-only self-note.
+pub fn note_body(n: &app_core::store::NoteRecord, text_override: Option<&str>) -> String {
+    if text_override.is_none() && (n.locked.is_some() || n.locked_multi.is_some()) {
+        return String::new();
+    }
+    text_override.or(n.text.as_deref()).unwrap_or("").to_string()
+}
+
 impl State {
+/// Fill the structured twins of the detail text (`NoteView.note_status` …
+/// `note_can_resend`) for note `id` from its record. `note_bumpable` is true
+/// only for an own pending note whose tx can be re-signed (stored raw tx,
+/// and a known fee and size unless the notebook is watch-only), the same
+/// test `on_act_bump_open` applies; `note_can_resend` needs the stored raw
+/// tx (what `on_act_retry` rebroadcasts) on an own pending note.
+pub fn fill_note_structured(&mut self, id: &str) {
+    let Some(store) = self.store.as_ref() else { return };
+    let Some(n) = store.notes.iter().find(|n| n.note_id == id).cloned() else { return };
+    let watch = self.ident.as_ref().map(|i| i.is_watch()).unwrap_or(false);
+    let my_addr = self.ident.as_ref().map(|i| i.address.clone()).unwrap_or_default();
+    let has_raw = n.raw_hex.as_deref().map(|r| !r.is_empty()).unwrap_or(false);
+    let own_pending = !n.received && n.status == app_core::store::NoteStatus::Pending && has_raw;
+    let bumpable = own_pending && (watch || crate::app::util::tx_rate(store, id, true).is_some());
+    let sender_addr = if n.received { n.sender.clone().unwrap_or_default() } else { my_addr };
+    let sender = crate::NoteParty {
+        label: if n.received { self.contact_name(&sender_addr) } else { String::new() },
+        address: sender_addr,
+    };
+    let recipients: Vec<crate::NoteParty> = if !n.recipients.is_empty() {
+        n.recipients.clone()
+    } else {
+        n.recipient.clone().into_iter().collect()
+    }
+    .into_iter()
+    .map(|a| crate::NoteParty { label: self.contact_name(&a), address: a })
+    .collect();
+    let v = &mut self.view.note;
+    v.note_status = note_status_of(&n);
+    v.note_is_own = !n.received;
+    v.note_is_private = n.private;
+    v.note_is_locked = n.locked.is_some() || n.locked_multi.is_some();
+    v.note_is_directed = n.directed;
+    v.note_height = n.height.map(|h| h.min(i32::MAX as u64) as i32).unwrap_or(0);
+    v.note_time_unix = note_time_unix(&n);
+    v.note_body = note_body(&n, None);
+    v.note_sender = sender;
+    v.note_recipients = recipients;
+    v.note_bumpable = bumpable;
+    v.note_can_resend = own_pending;
+}
+
 /// Sender-filter label rules, in priority order: "Self · <notebook>" when
 /// the sender is one of the ACTIVE account's addresses (this notebook's
 /// own notes, or directed notes from a sibling notebook),
@@ -198,7 +274,9 @@ pub fn on_unlock_note(&mut self) {
                     {
                         let detail = format_note_detail(n, watch, Some(text.as_str()));
                         self.view.note.note_detail = detail.into();
+                        self.view.note.note_body = note_body(n, Some(text.as_str()));
                     }
+                    self.view.note.note_is_locked = false;
                     self.view.ui.note_locked = false;
                     self.view.note.note_unlock_needs_password = false;
                     self.view.ui.note_unlock_show_button = false;

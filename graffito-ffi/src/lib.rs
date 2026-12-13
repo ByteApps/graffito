@@ -351,7 +351,7 @@ mod shell_tests {
     #[test]
     fn every_fixture_loads_and_every_getter_equals_the_shell_view() {
         let names = fixture_names();
-        assert_eq!(names.len(), 51);
+        assert_eq!(names.len(), 58);
         for name in names {
             let app = GraffitoApp::new_fixture(name.clone()).unwrap_or_else(|e| panic!("{name}: {e}"));
             let v = graffito_shell::fixture(&name).unwrap();
@@ -400,6 +400,32 @@ mod shell_tests {
     #[test]
     fn fixture_names_match_the_shell() {
         assert_eq!(fixture_names(), graffito_shell::fixture_names().to_vec());
+    }
+
+    #[test]
+    fn read_path_fields_cross_the_bridge_in_the_new_fixtures() {
+        let app = GraffitoApp::new_fixture("home-only-filter".into()).unwrap();
+        assert!(app.home().filter_only_mode);
+        assert_eq!(app.home().published_seq, 0);
+        assert!(app.ui().notes.iter().all(|n| n.sender_address == app.ui().senders.iter().find(|s| !s.excluded).unwrap().key));
+        app.load_fixture("note-sent-two-recipients".into()).unwrap();
+        let note = app.note();
+        assert_eq!(note.note_recipients.len(), 2);
+        assert!(note.note_is_own && note.note_is_directed);
+        assert_eq!(note.note_status, graffito_shell::NoteStatus::Confirmed);
+        assert!(!note.note_bumpable);
+        app.load_fixture("note-own-pending".into()).unwrap();
+        assert!(app.note().note_bumpable && app.note().note_can_resend);
+        app.load_fixture("note-received-unconfirmed".into()).unwrap();
+        assert_eq!(app.note().note_status, graffito_shell::NoteStatus::Pending);
+        assert_eq!(app.note().note_time_unix, 0);
+        app.load_fixture("home-filtered-empty".into()).unwrap();
+        assert_eq!(app.home().notes_total, 0);
+        assert!(app.ui().notes.is_empty());
+        app.load_fixture("activity".into()).unwrap();
+        let kinds: Vec<_> = app.ui().activity.iter().map(|a| a.activity_kind).collect();
+        assert!(kinds.contains(&graffito_shell::ActivityKind::Sweep));
+        assert!(app.ui().activity.iter().any(|a| a.amount_sats < 0));
     }
 
     #[test]

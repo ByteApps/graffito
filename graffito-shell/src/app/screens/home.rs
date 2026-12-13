@@ -35,8 +35,14 @@ pub fn update_home(&mut self) {
         return;
     }
     st.update_identity_flags();
+    // "Only these senders" mode: a sender first seen since the last pass
+    // joins the exclusion list (one save, only when something changed).
+    if st.enforce_only_senders() {
+        st.save_store();
+    }
     let Some(ident) = &st.ident else { return };
     let Some(store) = &st.store else { return };
+    st.view.home.filter_only_mode = st.only_senders.contains_key(&store.address);
     st.view.home.notebook_title = st.notebook_display_name(ident.index).into();
     st.view.ui.address = ident.address.as_str().into();
     let address_qr = qr::qr_matrix(&ident.address.to_uppercase());
@@ -143,6 +149,20 @@ pub fn update_home_notes(&mut self) {
                 web_url: note_web_url(net, &address, &n.note_id).into(),
                 private: n.private,
                 locked: n.locked.is_some(),
+                sender_label: if n.received {
+                    n.sender.as_deref().map(|a| st.contact_name(a)).unwrap_or_default()
+                } else {
+                    String::new()
+                },
+                sender_address: if n.received { n.sender.clone().unwrap_or_default() } else { address.clone() },
+                time_unix: note_time_unix(n),
+                height: n.height.map(|h| h.min(i32::MAX as u64) as i32).unwrap_or(0),
+                status: note_status_of(n),
+                is_own: !n.received,
+                is_private: n.private,
+                is_locked: n.locked.is_some() || n.locked_multi.is_some(),
+                is_directed: n.directed,
+                body_preview: note_body(n, None).trim().to_string(),
             }
         })
         .collect();
@@ -221,6 +241,7 @@ pub fn on_open_note(&mut self, id: String) {
                 }
             };
             self.view.note.note_web_url = web.into();
+            self.fill_note_structured(&id);
             self.view.ui.screen = Route::Note;
         }
     }
@@ -245,10 +266,69 @@ pub fn on_compose_open(&mut self) {
 pub fn on_toggle_sender(&mut self, key: String, excluded: bool) {
         let Some(store) = self.store.as_mut() else { return };
         store.set_excluded(key.as_str(), excluded);
+        // In "only" mode the toggle edits the allowed list too, so the
+        // sender stays shown (or hidden) when the next scan arrives.
+        if let Some(allowed) = self.only_senders.get_mut(&store.address) {
+            allowed.retain(|k| k != key.as_str());
+            if !excluded {
+                allowed.push(key.clone());
+            }
+        }
         let hidden = store.excluded_senders.len();
         println!("cb: toggle-sender excluded={excluded} hidden={hidden}");
         self.save_store();
         self.update_home();
+    }
+
+/// `HomeAction::ShowOnlySenders`: show exactly `keys` (empty = everyone).
+/// Rewrites the exclusion list in memory, saves the store ONCE and repaints
+/// once. A non-empty list also turns "only" mode on for this notebook, so a
+/// sender first seen later stays hidden (see `enforce_only_senders`).
+pub fn on_show_only_senders(&mut self, keys: Vec<String>) {
+        let Some(store) = self.store.as_mut() else { return };
+        let all: Vec<String> = store.senders().into_iter().map(|(k, _)| k).collect();
+        store.excluded_senders.clear();
+        if keys.is_empty() {
+            self.only_senders.remove(&store.address);
+        } else {
+            for k in &all {
+                store.set_excluded(k, !keys.contains(k));
+            }
+            self.only_senders.insert(store.address.clone(), keys.clone());
+        }
+        println!("cb: show-only-senders n={} hidden={}", keys.len(), store.excluded_senders.len());
+        self.save_store();
+        self.update_home();
+    }
+
+/// In "only" mode, exclude every sender that is not on the allowed list.
+/// Returns true when the exclusion list changed (the caller saves).
+pub fn enforce_only_senders(&mut self) -> bool {
+        let Some(store) = self.store.as_mut() else { return false };
+        let Some(allowed) = self.only_senders.get(&store.address) else { return false };
+        let mut changed = false;
+        for (key, _) in store.senders() {
+            if !allowed.contains(&key) && !store.is_excluded(&key) {
+                store.set_excluded(&key, true);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+/// A note publish was accepted by the network: bump the counter native
+/// front ends watch (`HomeView.published_seq`).
+pub fn note_published(&mut self) {
+        self.view.home.published_seq += 1;
+    }
+
+/// Saved-contact name of `addr`, empty when it is not a named contact.
+pub fn contact_name(&self, addr: &str) -> String {
+        self.contacts
+            .iter()
+            .find(|c| c.address == addr && !c.name.is_empty())
+            .map(|c| c.name.clone())
+            .unwrap_or_default()
     }
 
 /// `Ui.notes-load-more()` — the footer row's tap, and the Flickable's

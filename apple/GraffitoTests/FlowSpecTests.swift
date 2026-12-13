@@ -6,6 +6,8 @@ import XCTest
 let stateVariantFixtures: Set<String> = [
     "terms-accept", "onboarding-saved-key", "quiz-one-wrong", "import-key-valid",
     "import-key-invalid", "account-picker-switch", "account-picker-loading",
+    "note-own-pending", "note-sent-two-recipients", "note-received-unconfirmed", "note-locked",
+    "note-orphaned", "home-only-filter", "home-filtered-empty",
 ]
 
 /// The fixtures that are one per route (the 28 screens).

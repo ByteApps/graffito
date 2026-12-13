@@ -13,6 +13,79 @@ pub struct NoteItem {
     pub web_url: String,
     pub private: bool,
     pub locked: bool,
+    // ---- read-path additions (2026-12-13), filled by the shell from the
+    // note record, never parsed from `title` / `meta`. Slint ignores them.
+    /// Contact name of the sender; empty for an own note and for a sender
+    /// that is not a saved contact. ("You" is the client's to show.)
+    pub sender_label: String,
+    /// Full address of the sender: the counterparty of a received note, the
+    /// notebook's own address for an own note, empty when unknown.
+    pub sender_address: String,
+    /// Unix seconds: block time when confirmed (falls back to the local
+    /// compose time), compose time for an own unconfirmed note, 0 when
+    /// unknown (a received unconfirmed note carries no time).
+    pub time_unix: i64,
+    /// Block height, 0 when unconfirmed.
+    pub height: i32,
+    pub status: NoteStatus,
+    pub is_own: bool,
+    pub is_private: bool,
+    pub is_locked: bool,
+    pub is_directed: bool,
+    /// The note text without the meta line; empty when locked or not decryptable.
+    pub body_preview: String,
+}
+
+/// Lifecycle of a note record (`NoteItem.status`, `NoteView.note_status`,
+/// `ActivityItem.status_kind`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum NoteStatus {
+    /// Signed or broadcast, not in a block yet (own or received).
+    #[default]
+    Pending,
+    /// In a block.
+    Confirmed,
+    /// A pending note whose inputs were spent elsewhere: it will never confirm.
+    Orphaned,
+    /// A pending note the mempool lost (its inputs are still unspent): it
+    /// can be re-sent or sped up.
+    Dropped,
+}
+
+/// What an activity row is (`ActivityItem.activity_kind`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum ActivityKind {
+    /// An own note that is not directed.
+    #[default]
+    NotePublished,
+    /// An own directed note.
+    NoteSent,
+    /// A received note.
+    NoteReceived,
+    Sweep,
+    Consolidate,
+}
+
+/// A person or address on a note.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct NoteParty {
+    /// Contact name, empty when not a saved contact.
+    pub label: String,
+    /// Full address, empty when unknown.
+    pub address: String,
+}
+
+/// What the QR zoom shows (`UiAction::OpenQrZoom`).
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum QrZoomTarget {
+    /// The notebook's receive address.
+    ReceiveAddress,
+    /// The public-keys row at this index (`PublicKeysView.reveal_public_rows`).
+    PublicKeyRow(i32),
 }
 
 /// Mirror of Slint `NotebookItem`.
@@ -103,6 +176,21 @@ pub struct ActivityItem {
     pub funded: String,
     pub busy: bool,
     pub bumpable: bool,
+    // ---- read-path additions (2026-12-13); Slint ignores them.
+    /// Signed sats from the wallet's point of view, fee included: negative
+    /// for what leaves the wallet, 0 when unknown. See the contract doc for
+    /// which kinds are known.
+    pub amount_sats: i64,
+    /// Fee of the transaction in sats, 0 when unknown.
+    pub fee_sats: i64,
+    /// Typed twin of `kind`.
+    pub activity_kind: ActivityKind,
+    /// Unix seconds, 0 when unknown (same rule as `NoteItem.time_unix`).
+    pub time_unix: i64,
+    /// Typed twin of `status` (`Dropped` for the "dropped" string).
+    pub status_kind: NoteStatus,
+    /// Same text as `notebook`, named for the new screens.
+    pub notebook_label: String,
 }
 
 /// Mirror of Slint `RevealRow`. `qr` is the row's public QR code.

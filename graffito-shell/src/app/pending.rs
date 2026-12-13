@@ -1451,6 +1451,7 @@ pub fn apply_psbt_broadcast_result(&mut self, r: PsbtBroadcastResult) {
                 // store as Pending exactly like a keyed compose (inputs
                 // locked, change spendable, raw hex kept for rebroadcast).
                 st.record_watch_note(&wn, txid, raw, vsize as u64);
+                st.note_published();
                 // plans/PLAN-pnte-redesign.md: the note id IS the txid.
                 println!(
                     "cb: compose id={txid} txid={txid} fee={} vsize={vsize} to={} private={} gift={} watch={} broadcast=ok",
@@ -1609,6 +1610,7 @@ pub fn apply_notebook_compose_result(&mut self, r: NotebookComposeResult) {
             if r.pq_flags != 0 {
                 println!("cb: pq-compose flags={}", r.pq_flags);
             }
+            st.note_published();
             st.view.ui.status = format!("broadcast {}…", &txid[..12.min(txid.len())]).into();
             st.view.compose.compose_text = "".into();
             st.view.ui.change_address = "".into();
@@ -1642,6 +1644,7 @@ pub fn apply_spending_compose_result(&mut self, r: SpendingComposeResult) {
     let st = self;
     match r.result {
         Ok(_echo) => {
+            st.note_published();
             // Drop the coins this tx just spent from the runtime cache
             // immediately (finding 1: an immediate second compose must
             // never see an already-spent UTXO).
@@ -1752,6 +1755,7 @@ pub fn apply_mixed_compose_result(&mut self, r: MixedComposeResult) {
     let st = self;
     match r.result {
         Ok(_echo) => {
+            st.note_published();
             // Input-anchored skip (2026-07-18 dust-skip rework; extended to
             // Change by taproot-change unit 5): the dust-to-self output —
             // and therefore its BEFORE-change vout slot — only exists when
