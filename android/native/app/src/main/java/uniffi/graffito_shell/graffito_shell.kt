@@ -3269,9 +3269,25 @@ data class NoteItem (
     var `isDirected`: kotlin.Boolean
     , 
     /**
-     * The note text without the meta line; empty when locked or not decryptable.
+     * A one-line preview of the note text: whitespace runs (line breaks
+     * included) collapse to one space and the result is cut at 280
+     * characters (at a character boundary). Empty when locked or not
+     * decryptable. The full text is `title` (as for Slint) and `NoteView.note_body`.
      */
     var `bodyPreview`: kotlin.String
+    , 
+    /**
+     * The exact key the sender filter uses for this row (`SenderItem.key`,
+     * the argument of `HomeAction::ShowOnlySenders` / `ToggleSender`): the
+     * sender address of a received note, "unknown" when it has none, the
+     * notebook's own address for an own note.
+     */
+    var `senderKey`: kotlin.String
+    , 
+    /**
+     * Who the sender is, without string matching.
+     */
+    var `senderKind`: SenderKind
     
 ){
     
@@ -3305,6 +3321,8 @@ public object FfiConverterTypeNoteItem: FfiConverterRustBuffer<NoteItem> {
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeSenderKind.read(buf),
         )
     }
 
@@ -3325,7 +3343,9 @@ public object FfiConverterTypeNoteItem: FfiConverterRustBuffer<NoteItem> {
             FfiConverterBoolean.allocationSize(value.`isPrivateNote`) +
             FfiConverterBoolean.allocationSize(value.`isLockedNote`) +
             FfiConverterBoolean.allocationSize(value.`isDirected`) +
-            FfiConverterString.allocationSize(value.`bodyPreview`)
+            FfiConverterString.allocationSize(value.`bodyPreview`) +
+            FfiConverterString.allocationSize(value.`senderKey`) +
+            FfiConverterTypeSenderKind.allocationSize(value.`senderKind`)
     )
 
     override fun write(value: NoteItem, buf: ByteBuffer) {
@@ -3346,6 +3366,8 @@ public object FfiConverterTypeNoteItem: FfiConverterRustBuffer<NoteItem> {
             FfiConverterBoolean.write(value.`isLockedNote`, buf)
             FfiConverterBoolean.write(value.`isDirected`, buf)
             FfiConverterString.write(value.`bodyPreview`, buf)
+            FfiConverterString.write(value.`senderKey`, buf)
+            FfiConverterTypeSenderKind.write(value.`senderKind`, buf)
     }
 }
 
@@ -3488,6 +3510,11 @@ data class NoteView (
      * True only when "Send again" (rebroadcast of the stored tx) is possible.
      */
     var `noteCanResend`: kotlin.Boolean
+    , 
+    /**
+     * Typed twin of `note_sender` (see `SenderKind`).
+     */
+    var `noteSenderKind`: SenderKind
     
 ){
     
@@ -3525,6 +3552,7 @@ public object FfiConverterTypeNoteView: FfiConverterRustBuffer<NoteView> {
             FfiConverterSequenceTypeNoteParty.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterTypeSenderKind.read(buf),
         )
     }
 
@@ -3549,7 +3577,8 @@ public object FfiConverterTypeNoteView: FfiConverterRustBuffer<NoteView> {
             FfiConverterTypeNoteParty.allocationSize(value.`noteSender`) +
             FfiConverterSequenceTypeNoteParty.allocationSize(value.`noteRecipients`) +
             FfiConverterBoolean.allocationSize(value.`noteBumpable`) +
-            FfiConverterBoolean.allocationSize(value.`noteCanResend`)
+            FfiConverterBoolean.allocationSize(value.`noteCanResend`) +
+            FfiConverterTypeSenderKind.allocationSize(value.`noteSenderKind`)
     )
 
     override fun write(value: NoteView, buf: ByteBuffer) {
@@ -3574,6 +3603,7 @@ public object FfiConverterTypeNoteView: FfiConverterRustBuffer<NoteView> {
             FfiConverterSequenceTypeNoteParty.write(value.`noteRecipients`, buf)
             FfiConverterBoolean.write(value.`noteBumpable`, buf)
             FfiConverterBoolean.write(value.`noteCanResend`, buf)
+            FfiConverterTypeSenderKind.write(value.`noteSenderKind`, buf)
     }
 }
 
@@ -10316,6 +10346,62 @@ public object FfiConverterTypeRoute: FfiConverterRustBuffer<Route> {
     override fun allocationSize(value: Route) = 4UL
 
     override fun write(value: Route, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * Who a note's sender is (`NoteItem.sender_kind`, `NoteView.note_sender_kind`).
+ */
+
+enum class SenderKind {
+    
+    /**
+     * An own note: the open notebook wrote it (clients show "You").
+     */
+    OWN,
+    /**
+     * Another notebook or account of the same key ("My notebook"):
+     * `sender_label` is the sender sheet's "Self · <notebook>" label.
+     */
+    SELF_OTHER,
+    /**
+     * A saved contact: `sender_label` is its name.
+     */
+    CONTACT,
+    /**
+     * A known address that is not a saved contact (`sender_label` empty).
+     */
+    ADDRESS,
+    /**
+     * The record has no sender.
+     */
+    UNKNOWN;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSenderKind: FfiConverterRustBuffer<SenderKind> {
+    override fun read(buf: ByteBuffer) = try {
+        SenderKind.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: SenderKind) = 4UL
+
+    override fun write(value: SenderKind, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }

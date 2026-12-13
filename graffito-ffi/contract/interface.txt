@@ -228,6 +228,8 @@ record NoteItem
   is_locked_note: bool
   is_directed: bool
   body_preview: String
+  sender_key: String
+  sender_kind: SenderKind
 record NoteParty
   label: String
   address: String
@@ -253,6 +255,7 @@ record NoteView
   note_recipients: Vec<NoteParty>
   note_bumpable: bool
   note_can_resend: bool
+  note_sender_kind: SenderKind
 record NotebookItem
   index: i32
   name: String
@@ -758,6 +761,12 @@ enum Route
   EntropySource
   Dice
   QuantumKeys
+enum SenderKind
+  Own
+  SelfOther
+  Contact
+  Address
+  Unknown
 enum SettingsAction
   OpenPqKeys
   OpenInfo(String)

@@ -3406,9 +3406,23 @@ public struct NoteItem: Equatable, Hashable {
     public var isLockedNote: Bool
     public var isDirected: Bool
     /**
-     * The note text without the meta line; empty when locked or not decryptable.
+     * A one-line preview of the note text: whitespace runs (line breaks
+     * included) collapse to one space and the result is cut at 280
+     * characters (at a character boundary). Empty when locked or not
+     * decryptable. The full text is `title` (as for Slint) and `NoteView.note_body`.
      */
     public var bodyPreview: String
+    /**
+     * The exact key the sender filter uses for this row (`SenderItem.key`,
+     * the argument of `HomeAction::ShowOnlySenders` / `ToggleSender`): the
+     * sender address of a received note, "unknown" when it has none, the
+     * notebook's own address for an own note.
+     */
+    public var senderKey: String
+    /**
+     * Who the sender is, without string matching.
+     */
+    public var senderKind: SenderKind
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -3430,8 +3444,20 @@ public struct NoteItem: Equatable, Hashable {
          * Block height, 0 when unconfirmed.
          */height: Int32, status: NoteStatus, isOwn: Bool, isPrivateNote: Bool, isLockedNote: Bool, isDirected: Bool, 
         /**
-         * The note text without the meta line; empty when locked or not decryptable.
-         */bodyPreview: String) {
+         * A one-line preview of the note text: whitespace runs (line breaks
+         * included) collapse to one space and the result is cut at 280
+         * characters (at a character boundary). Empty when locked or not
+         * decryptable. The full text is `title` (as for Slint) and `NoteView.note_body`.
+         */bodyPreview: String, 
+        /**
+         * The exact key the sender filter uses for this row (`SenderItem.key`,
+         * the argument of `HomeAction::ShowOnlySenders` / `ToggleSender`): the
+         * sender address of a received note, "unknown" when it has none, the
+         * notebook's own address for an own note.
+         */senderKey: String, 
+        /**
+         * Who the sender is, without string matching.
+         */senderKind: SenderKind) {
         self.id = id
         self.title = title
         self.meta = meta
@@ -3449,6 +3475,8 @@ public struct NoteItem: Equatable, Hashable {
         self.isLockedNote = isLockedNote
         self.isDirected = isDirected
         self.bodyPreview = bodyPreview
+        self.senderKey = senderKey
+        self.senderKind = senderKind
     }
 
     
@@ -3483,7 +3511,9 @@ public struct FfiConverterTypeNoteItem: FfiConverterRustBuffer {
                 isPrivateNote: FfiConverterBool.read(from: &buf), 
                 isLockedNote: FfiConverterBool.read(from: &buf), 
                 isDirected: FfiConverterBool.read(from: &buf), 
-                bodyPreview: FfiConverterString.read(from: &buf)
+                bodyPreview: FfiConverterString.read(from: &buf), 
+                senderKey: FfiConverterString.read(from: &buf), 
+                senderKind: FfiConverterTypeSenderKind.read(from: &buf)
         )
     }
 
@@ -3505,6 +3535,8 @@ public struct FfiConverterTypeNoteItem: FfiConverterRustBuffer {
         FfiConverterBool.write(value.isLockedNote, into: &buf)
         FfiConverterBool.write(value.isDirected, into: &buf)
         FfiConverterString.write(value.bodyPreview, into: &buf)
+        FfiConverterString.write(value.senderKey, into: &buf)
+        FfiConverterTypeSenderKind.write(value.senderKind, into: &buf)
     }
 }
 
@@ -3663,6 +3695,10 @@ public struct NoteView: Equatable, Hashable {
      * True only when "Send again" (rebroadcast of the stored tx) is possible.
      */
     public var noteCanResend: Bool
+    /**
+     * Typed twin of `note_sender` (see `SenderKind`).
+     */
+    public var noteSenderKind: SenderKind
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -3711,7 +3747,10 @@ public struct NoteView: Equatable, Hashable {
          */noteBumpable: Bool, 
         /**
          * True only when "Send again" (rebroadcast of the stored tx) is possible.
-         */noteCanResend: Bool) {
+         */noteCanResend: Bool, 
+        /**
+         * Typed twin of `note_sender` (see `SenderKind`).
+         */noteSenderKind: SenderKind) {
         self.noteDetail = noteDetail
         self.noteWebUrl = noteWebUrl
         self.notePending = notePending
@@ -3733,6 +3772,7 @@ public struct NoteView: Equatable, Hashable {
         self.noteRecipients = noteRecipients
         self.noteBumpable = noteBumpable
         self.noteCanResend = noteCanResend
+        self.noteSenderKind = noteSenderKind
     }
 
     
@@ -3771,7 +3811,8 @@ public struct FfiConverterTypeNoteView: FfiConverterRustBuffer {
                 noteSender: FfiConverterTypeNoteParty.read(from: &buf), 
                 noteRecipients: FfiConverterSequenceTypeNoteParty.read(from: &buf), 
                 noteBumpable: FfiConverterBool.read(from: &buf), 
-                noteCanResend: FfiConverterBool.read(from: &buf)
+                noteCanResend: FfiConverterBool.read(from: &buf), 
+                noteSenderKind: FfiConverterTypeSenderKind.read(from: &buf)
         )
     }
 
@@ -3797,6 +3838,7 @@ public struct FfiConverterTypeNoteView: FfiConverterRustBuffer {
         FfiConverterSequenceTypeNoteParty.write(value.noteRecipients, into: &buf)
         FfiConverterBool.write(value.noteBumpable, into: &buf)
         FfiConverterBool.write(value.noteCanResend, into: &buf)
+        FfiConverterTypeSenderKind.write(value.noteSenderKind, into: &buf)
     }
 }
 
@@ -10756,6 +10798,112 @@ public func FfiConverterTypeRoute_lift(_ buf: RustBuffer) throws -> Route {
 #endif
 @Sendable public func FfiConverterTypeRoute_lower(_ value: Route) -> RustBuffer {
     return FfiConverterTypeRoute.lower(value)
+}
+
+
+
+/**
+ * Who a note's sender is (`NoteItem.sender_kind`, `NoteView.note_sender_kind`).
+ */
+
+public enum SenderKind: Equatable, Hashable {
+    
+    /**
+     * An own note: the open notebook wrote it (clients show "You").
+     */
+    case own
+    /**
+     * Another notebook or account of the same key ("My notebook"):
+     * `sender_label` is the sender sheet's "Self · <notebook>" label.
+     */
+    case selfOther
+    /**
+     * A saved contact: `sender_label` is its name.
+     */
+    case contact
+    /**
+     * A known address that is not a saved contact (`sender_label` empty).
+     */
+    case address
+    /**
+     * The record has no sender.
+     */
+    case unknown
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SenderKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSenderKind: FfiConverterRustBuffer {
+    typealias SwiftType = SenderKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SenderKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .own
+        
+        case 2: return .selfOther
+        
+        case 3: return .contact
+        
+        case 4: return .address
+        
+        case 5: return .unknown
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SenderKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .own:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .selfOther:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .contact:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .address:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .unknown:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSenderKind_lift(_ buf: RustBuffer) throws -> SenderKind {
+    return try FfiConverterTypeSenderKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeSenderKind_lower(_ value: SenderKind) -> RustBuffer {
+    return FfiConverterTypeSenderKind.lower(value)
 }
 
 
