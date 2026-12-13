@@ -194,6 +194,7 @@ private fun Header(p: NoteParts, senders: List<uniffi.graffito_shell.SenderItem>
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (p.private) Icon(Icons.Filled.Lock, contentDescription = null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!p.private) Icon(com.byteapps.graffito.ui.PublicIcon, contentDescription = null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(if (p.private) "Private" else "Public", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -204,8 +205,7 @@ private fun Header(p: NoteParts, senders: List<uniffi.graffito_shell.SenderItem>
 @Composable
 private fun StatusRow(word: String, p: NoteParts, speedUp: Boolean, onSpeedUp: () -> Unit) {
     val color = when (word) {
-        "Confirmed" -> MaterialTheme.colorScheme.tertiary
-        "Pending" -> MaterialTheme.colorScheme.onSurfaceVariant
+        "Confirmed", "Pending" -> MaterialTheme.colorScheme.onSurfaceVariant
         else -> MaterialTheme.colorScheme.error
     }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -119,8 +119,16 @@ private fun ActivityRow(index: Int, a: ActivityItem, cb: ActivityCallbacks) {
                         Icon(Icons.Filled.MoreVert, contentDescription = "Transaction options")
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        // The fee is a header of the menu, not an item.
+                        if (a.feeLine.isNotEmpty()) {
+                            Text(
+                                feeHeader(a.feeLine), Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            HorizontalDivider()
+                        }
                         val details = listOfNotNull(
-                            a.feeLine.takeIf { it.isNotEmpty() }, a.replaced.takeIf { it.isNotEmpty() }?.let { "Replaced: $it" },
+                            a.replaced.takeIf { it.isNotEmpty() }?.let { "Replaced: $it" },
                             a.funded.takeIf { it.isNotEmpty() }?.let { "Funded by $it" },
                             "Dropped. Speed up to retry.".takeIf { a.status == "dropped" },
                             (if (a.isNote) null else a.title).takeIf { !a.isNote && a.title != activityHeadline(a) },
@@ -148,4 +156,10 @@ private fun ActivityRow(index: Int, a: ActivityItem, cb: ActivityCallbacks) {
             modifier = Modifier.heightIn(min = 72.dp),
         )
     }
+}
+
+/** "2.0 sat/vB · 396 sats" -> "Fee 396 sats · 2.0 sat/vB". */
+fun feeHeader(line: String): String {
+    val parts = line.split(" · ")
+    return if (parts.size == 2) "Fee ${parts[1]} · ${parts[0]}" else "Fee $line"
 }

@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -87,8 +88,9 @@ class WaveTwoReviewRoundTest {
         show(v.copy(ui = v.ui.copy(senders = listOf(s[0].copy(excluded = true), s[1], s[2].copy(excluded = true), extra))))
         rule.onNodeWithText("From: 2 senders").assertIsDisplayed().performClick()
         rule.onNodeWithText("Show notes from").assertIsDisplayed()
-        rule.onNodeWithText("Showing 2 of 4 senders.").assertIsDisplayed()
-        rule.onNodeWithText("Show all").assertIsDisplayed().performClick()
+        rule.onNodeWithText("2 senders hidden").assertIsDisplayed()
+        // The first row is "All senders" (indeterminate here); tapping it shows everyone.
+        rule.onNodeWithText("All senders").assertIsDisplayed().performClick()
         // Only the excluded senders are touched.
         assertEquals(
             listOf<Action>(Action.Home(HomeAction.ToggleSender(s[0].key, false)), Action.Home(HomeAction.ToggleSender(s[2].key, false))),
@@ -100,29 +102,52 @@ class WaveTwoReviewRoundTest {
         val v = fixture("home")
         show(v.copy(ui = v.ui.copy(senders = listOf(v.ui.senders[1].copy(excluded = true)))))
         rule.onNodeWithText("From: no senders").assertIsDisplayed()
+        rule.onNodeWithText("1 sender hidden").assertIsDisplayed()
     }
 
     @Test fun anEmptyFilteredListSaysNotesAreHiddenAndOffersShowAll() {
         val v = fixture("home")
         show(v.copy(ui = v.ui.copy(notes = emptyList(), senders = listOf(v.ui.senders[1].copy(excluded = true), v.ui.senders[2].copy(excluded = true)))))
-        rule.onNodeWithText("Notes from some senders are hidden by the filter.").assertIsDisplayed()
+        rule.onNodeWithText("No notes to show. Every sender is hidden.").assertIsDisplayed()
         assertEquals("not the first-run text", 0, onText("No notes yet. Fund the address with Receive, then write one."))
-        rule.onAllNodesWithText("Show all")[0].performClick()
+        rule.onNodeWithText("Show all senders").performClick()
         assertEquals(
             listOf<Action>(Action.Home(HomeAction.ToggleSender(v.ui.senders[1].key, false)), Action.Home(HomeAction.ToggleSender(v.ui.senders[2].key, false))),
             sent,
         )
     }
 
-    @Test fun pickingASenderDispatchesOnlyForSendersThatMustChange() {
+    @Test fun senderCheckboxesKeepTheSheetOpenAndDispatchOnlyChanges() {
         val v = fixture("home")
         val s = v.ui.senders
-        // Contact A already the only one shown: picking it again changes nothing.
-        show(v.copy(ui = v.ui.copy(senders = listOf(s[0].copy(excluded = true), s[1], s[2].copy(excluded = true)))))
-        rule.onNodeWithText("From: Contact A").performClick()
+        show(v)
+        rule.onNodeWithText("From").performClick()
+        rule.onNodeWithText("Contact A").performClick()
         rule.onNodeWithText("Show notes from").assertIsDisplayed()
-        rule.onAllNodesWithText("Contact A").onFirst().performClick()
-        assertTrue("no ToggleSender for senders already in the wanted state: $sent", sent.none { it is Action.Home })
+        assertEquals(listOf<Action>(Action.Home(HomeAction.ToggleSender(s[1].key, true))), sent)
+        // Partial now: "All senders" shows everyone again, one action for the one that changed.
+        rule.onNodeWithText("All senders").performClick()
+        assertEquals(2, sent.size)
+        assertEquals(Action.Home(HomeAction.ToggleSender(s[1].key, false)), sent[1])
+        // All shown: tapping "All senders" again changes nothing.
+        rule.onNodeWithText("All senders").performClick()
+        assertEquals(2, sent.size)
+        rule.onNodeWithText("Done").performClick()
+        rule.waitUntil(5_000) { onText("Show notes from") == 0 }
+    }
+
+    @Test fun noCountHeaderAndNoSearchIconOnTheNotesList() {
+        val v = fixture("home")
+        show(v.copy(home = v.home.copy(notesTotal = 12, notesMore = 0)))
+        assertEquals(0, onText("Notes · 12"))
+        assertEquals(0, rule.onAllNodesWithContentDescription("Search senders").fetchSemanticsNodes().size)
+    }
+
+    @Test fun feeLineIsAMenuHeaderNotAnItem() {
+        show(fixture("activity"))
+        rule.onAllNodesWithContentDescription("Transaction options")[0].performClick()
+        rule.onNodeWithText("Fee 396 sats · 2.0 sat/vB").assertIsDisplayed()
+        assertEquals("fee helper", "Fee 396 sats · 2.0 sat/vB", com.byteapps.graffito.ui.screens.feeHeader("2.0 sat/vB · 396 sats"))
     }
 
     // ---- load more -------------------------------------------------------------------------------

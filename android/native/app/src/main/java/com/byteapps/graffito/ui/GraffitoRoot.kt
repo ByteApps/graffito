@@ -465,6 +465,7 @@ fun GraffitoContent(
                 Route.PUBLIC_KEYS -> tapped?.qr
                 else -> null
             },
+            title = tapped?.label ?: "${views.home.notebookTitle.ifEmpty { "Notes" }} address",
             description = tapped?.let { "Enlarged QR code of ${it.label}" } ?: "Enlarged QR code of your receive address",
             onDismiss = { dispatch(Action.Ui(UiAction.NavBack)) },
         )

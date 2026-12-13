@@ -170,7 +170,10 @@ class WaveTwoScreensTest {
         rule.onNodeWithText("Show notes from").assertIsDisplayed()
         rule.onNodeWithText("Search senders").assertIsDisplayed()
         rule.onNodeWithText("All senders").assertIsDisplayed()
+        // Checkbox rows keep the sheet open; Done closes it.
         rule.onNodeWithText("Contact A").performClick()
+        rule.onNodeWithText("Show notes from").assertIsDisplayed()
+        rule.onNodeWithText("Done").performClick()
         waitInputs(listOf(ViewInput.FilterExpanded(true), ViewInput.FilterExpanded(false)))
         // The publish Snackbar is for a note published while this is open, not for the list as it opens.
         assertEquals(0, onText("Note published. It's pending until confirmed."))
@@ -179,8 +182,7 @@ class WaveTwoScreensTest {
         assertEquals("Transactions is not on the Notes bar", 0, count(Ids.OPEN_ACTIVITY))
         rule.onNodeWithTag(Ids.screen(Route.HOME)).performTouchInput { swipeDown(startY = height * 0.35f, endY = height * 0.9f) }
         waitDispatched(listOf(
-            Action.Home(HomeAction.ToggleSender(v.ui.senders[0].key, true)),
-            Action.Home(HomeAction.ToggleSender(v.ui.senders[2].key, true)),
+            Action.Home(HomeAction.ToggleSender(v.ui.senders[1].key, true)),
             Action.Home(HomeAction.OpenNote(v.ui.notes[0].id)),
             Action.Home(HomeAction.ComposeOpen),
             Action.Ui(UiAction.Refresh),

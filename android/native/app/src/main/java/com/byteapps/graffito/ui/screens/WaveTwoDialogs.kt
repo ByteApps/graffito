@@ -75,10 +75,11 @@ fun BumpDialog(modals: ModalsView, onRate: (String) -> Unit, onConfirm: () -> Un
 
 /** The enlarged QR (Modal.QR_ZOOM). The shell does not say which QR was tapped; the host passes the one it knows (the tapped public-key row's, or the address). */
 @Composable
-fun QrZoomDialog(qr: QrMatrix?, description: String, onDismiss: () -> Unit) {
+fun QrZoomDialog(qr: QrMatrix?, description: String, title: String, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag(Ids.MODAL_QR_ZOOM),
+        title = { Text(title) },
         text = { if (qr != null) QrCodeFill(qr, Modifier.fillMaxWidth(), description) else Text("No QR code to show.") },
         confirmButton = { TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.NAV_BACK)) { Text("Close") } },
     )

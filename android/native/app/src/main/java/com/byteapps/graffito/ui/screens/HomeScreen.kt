@@ -3,6 +3,7 @@ package com.byteapps.graffito.ui.screens
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import com.byteapps.graffito.ui.rememberShellFlag
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -110,14 +111,6 @@ fun HomeScreen(
     val anyExcluded = ui.senders.any { it.excluded }
     ScreenScaffold(
         Route.HOME, view.notebookTitle.ifEmpty { "Notes" }, onBack,
-        actions = {
-            if (ui.senders.isNotEmpty()) {
-                // Search is the sender search for now (the contract has no note search); it opens the same sheet as the chip.
-                IconButton(onClick = { setFilterOpen(true) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Icon(Icons.Filled.Search, contentDescription = "Search senders")
-                }
-            }
-        },
         floatingActionButton = {
             FloatingActionButton(onClick = onCompose, modifier = Modifier.testTag(Ids.COMPOSE_OPEN)) {
                 Icon(Icons.Filled.Edit, contentDescription = "Write a note")
@@ -128,18 +121,18 @@ fun HomeScreen(
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 88.dp)) {
                 item("balance") { BalanceCard(ui, view, onReceive = { receive = true }) }
                 if (ui.status.isNotEmpty()) item("status") { StatusLine(ui.status, Modifier.padding(horizontal = 16.dp)) }
-                if (ui.senders.size > 1 || anyExcluded) item("senders") { FromChip(ui.senders, view.hiddenSendersLabel) { setFilterOpen(true) } }
+                if (ui.senders.size > 1 || anyExcluded) item("senders") { FromChip(ui.senders) { setFilterOpen(true) } }
                 if (ui.notes.isEmpty()) item("empty") {
                     if (anyExcluded) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text(
-                                "Notes from some senders are hidden by the filter.",
+                                "No notes to show. Every sender is hidden.",
                                 style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            TextButton(
+                            FilledTonalButton(
                                 onClick = { showAllSenders(ui.senders, onToggleSender) },
                                 modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.TOGGLE_SENDER),
-                            ) { Text("Show all") }
+                            ) { Text("Show all senders") }
                         }
                     } else {
                         Text(
@@ -147,11 +140,6 @@ fun HomeScreen(
                             Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                } else if (view.notesTotal > ui.notes.size) item("count") {
-                    Text(
-                        "Notes · ${view.notesTotal}", Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
                 val keys = noteKeys(ui.notes)
                 itemsIndexed(ui.notes, key = { i, _ -> keys[i] }) { i, n ->
@@ -240,7 +228,9 @@ private fun BalanceCard(ui: UiView, view: HomeView, onReceive: () -> Unit) {
  * counted, not hidden), "From: no senders" when all are excluded. Opens [SenderSheet].
  */
 @Composable
-private fun FromChip(senders: List<SenderItem>, hidden: String, onClick: () -> Unit) {
+private fun FromChip(senders: List<SenderItem>, onClick: () -> Unit) {
+    val hiddenCount = senders.count { it.excluded }
+    val hidden = when (hiddenCount) { 0 -> ""; 1 -> "1 sender hidden"; else -> "$hiddenCount senders hidden" }
     val shown = senders.filter { !it.excluded }
     val label = when {
         shown.size == senders.size -> "From"
@@ -248,7 +238,7 @@ private fun FromChip(senders: List<SenderItem>, hidden: String, onClick: () -> U
         shown.size == 1 -> "From: ${displaySender(shown[0].label)}"
         else -> "From: ${shown.size} senders"
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
         // The M3 chip is 32 dp tall and brings its own 48 dp touch target.
         FilterChip(
             selected = shown.size != senders.size, onClick = onClick,
@@ -261,34 +251,32 @@ private fun FromChip(senders: List<SenderItem>, hidden: String, onClick: () -> U
 }
 
 /**
- * "Show notes from": a modal bottom sheet with a search field and the sender list ("All senders"
- * first). The shell's filter is an exclusion list per sender; choosing one sender excludes the
- * others, and only the senders whose state must change are sent (contract request: one batch action).
- * When the shown set is anything but all or exactly one sender, nothing is selected, the sheet says
- * how many are shown, and the first row becomes "Show all".
+ * "Show notes from": a modal bottom sheet with a search field and a checkbox per sender (checked =
+ * shown). The first row is a tri-state "All senders" (on when all are shown, indeterminate when
+ * some are, off when none; tapping it shows all). Rows do not close the sheet; Done, the scrim or
+ * back does. The shell's filter is an exclusion list, so each tap sends one ToggleSender for the
+ * sender whose state changes (contract request: a batch action). The checks are held locally as
+ * well, because the shell may answer after the sheet has redrawn.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SenderSheet(senders: List<SenderItem>, onToggle: (String, Boolean) -> Unit, onClose: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
-    fun pick(only: String?) {
-        for (s in senders) {
-            val exclude = only != null && s.key != only
-            if (s.excluded != exclude) onToggle(s.key, exclude)
-        }
-        onClose()
+    val excluded = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
+    LaunchedEffect(senders) { for (s in senders) excluded[s.key] = s.excluded }
+    fun isExcluded(s: SenderItem) = excluded[s.key] ?: s.excluded
+    fun set(s: SenderItem, exclude: Boolean) { if (isExcluded(s) != exclude) { excluded[s.key] = exclude; onToggle(s.key, exclude) } }
+    val shown = senders.count { !isExcluded(it) }
+    val all = when (shown) {
+        senders.size -> androidx.compose.ui.state.ToggleableState.On
+        0 -> androidx.compose.ui.state.ToggleableState.Off
+        else -> androidx.compose.ui.state.ToggleableState.Indeterminate
     }
-    val shown = senders.count { !it.excluded }
-    val allShown = shown == senders.size
-    val soleShown = senders.singleOrNull { !it.excluded }?.key
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), modifier = Modifier.testTag(Ids.SENDER_SHEET)) {
         Column(Modifier.fillMaxWidth()) {
-            Text("Show notes from", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.headlineSmall)
-            if (!allShown && soleShown == null) {
-                Text(
-                    if (shown == 0) "No senders are shown." else "Showing $shown of ${senders.size} senders.",
-                    Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Show notes from", Modifier.weight(1f).padding(vertical = 8.dp), style = MaterialTheme.typography.headlineSmall)
+                TextButton(onClick = onClose, modifier = Modifier.heightIn(min = 48.dp)) { Text("Done") }
             }
             androidx.compose.material3.OutlinedTextField(
                 value = query, onValueChange = { query = it }, singleLine = true, placeholder = { Text("Search senders") },
@@ -298,24 +286,28 @@ private fun SenderSheet(senders: List<SenderItem>, onToggle: (String, Boolean) -
             )
             LazyColumn(Modifier.fillMaxWidth()) {
                 if (query.isBlank()) item("all") {
-                    SenderOption(if (allShown) "All senders" else "Show all", allShown) { pick(null) }
+                    ListItem(
+                        headlineContent = { Text("All senders") },
+                        leadingContent = { androidx.compose.material3.TriStateCheckbox(state = all, onClick = null) },
+                        modifier = Modifier.heightIn(min = 56.dp)
+                            .clickable(role = androidx.compose.ui.semantics.Role.Checkbox) { if (all != androidx.compose.ui.state.ToggleableState.On) senders.forEach { set(it, false) } }
+                            .testTag(Ids.TOGGLE_SENDER),
+                    )
                 }
                 items(senders.filter { query.isBlank() || displaySender(it.label).contains(query, ignoreCase = true) }, key = { it.key }) { s ->
-                    SenderOption(displaySender(s.label), soleShown == s.key, sub = s.sub) { pick(s.key) }
+                    val on = !isExcluded(s)
+                    ListItem(
+                        headlineContent = { Text(displaySender(s.label), maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = if (s.sub.isNotEmpty()) ({ Text(s.sub) }) else null,
+                        leadingContent = { androidx.compose.material3.Checkbox(checked = on, onCheckedChange = null) },
+                        modifier = Modifier.heightIn(min = 56.dp)
+                            .toggleable(value = on, role = androidx.compose.ui.semantics.Role.Checkbox) { set(s, !it) }
+                            .testTag(Ids.TOGGLE_SENDER),
+                    )
                 }
             }
         }
     }
-}
-
-@Composable
-private fun SenderOption(label: String, selected: Boolean, sub: String = "", onClick: () -> Unit) {
-    ListItem(
-        headlineContent = { Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        supportingContent = if (sub.isNotEmpty()) ({ Text(sub) }) else null,
-        leadingContent = { androidx.compose.material3.RadioButton(selected = selected, onClick = null) },
-        modifier = Modifier.heightIn(min = 56.dp).selectable(selected = selected, role = androidx.compose.ui.semantics.Role.RadioButton, onClick = onClick).testTag(Ids.TOGGLE_SENDER),
-    )
 }
 
 @Composable
@@ -331,7 +323,15 @@ private fun NoteRow(index: Int, n: NoteItem, onOpen: (String) -> Unit, onWeb: (S
         ListItem(
             overlineContent = { Text("$who · ${if (n.private) "Private" else "Public"}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             headlineContent = {
-                Text(n.title, Modifier.testTag(Ids.homeNoteText(index)), maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+                if (n.locked) {
+                    // The shell's title for a locked note is a hint; the row shows a lock and "Locked note".
+                    Row(Modifier.testTag(Ids.homeNoteText(index)), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Filled.Lock, contentDescription = null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Locked note", style = MaterialTheme.typography.bodyLarge)
+                    }
+                } else {
+                    Text(n.title, Modifier.testTag(Ids.homeNoteText(index)), maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+                }
             },
             // A locked note says so once, in its title.
             supportingContent = {
@@ -350,8 +350,7 @@ private fun NoteRow(index: Int, n: NoteItem, onOpen: (String) -> Unit, onWeb: (S
 /** Confirmed reads as the success colour, pending as plain, anything else as an error. */
 @Composable
 fun statusColor(status: String) = when (status) {
-    "confirmed" -> MaterialTheme.colorScheme.tertiary
-    "pending", "dropped" -> MaterialTheme.colorScheme.onSurfaceVariant
+    "confirmed", "pending", "dropped" -> MaterialTheme.colorScheme.onSurfaceVariant
     else -> MaterialTheme.colorScheme.error
 }
 
