@@ -18,6 +18,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,6 +41,21 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.byteapps.graffito.AppViewModel
 import com.byteapps.graffito.Ids
 import com.byteapps.graffito.RedactedSecret
+import com.byteapps.graffito.ui.screens.ActivityCallbacks
+import com.byteapps.graffito.ui.screens.ActivityScreen
+import com.byteapps.graffito.ui.screens.BumpDialog
+import com.byteapps.graffito.ui.screens.HomeScreen
+import com.byteapps.graffito.ui.screens.NbRenameDialog
+import com.byteapps.graffito.ui.screens.NoteCallbacks
+import com.byteapps.graffito.ui.screens.NoteScreen
+import com.byteapps.graffito.ui.screens.NotebooksScreen
+import com.byteapps.graffito.ui.screens.PublicKeysScreen
+import com.byteapps.graffito.ui.screens.QrZoomDialog
+import uniffi.graffito_shell.ActivityAction
+import uniffi.graffito_shell.HomeAction
+import uniffi.graffito_shell.ModalsAction
+import uniffi.graffito_shell.NoteAction
+import uniffi.graffito_shell.NotebooksAction
 import com.byteapps.graffito.ui.screens.AccountPickerScreen
 import com.byteapps.graffito.ui.screens.BackupWordsScreen
 import com.byteapps.graffito.ui.screens.DiceClearConfirmDialog
@@ -63,6 +81,12 @@ import uniffi.graffito_shell.EntropySourceView
 import uniffi.graffito_shell.ImportKeyAction
 import uniffi.graffito_shell.ImportKeyView
 import uniffi.graffito_shell.InfoView
+import uniffi.graffito_shell.HomeView
+import uniffi.graffito_shell.NoteView
+import uniffi.graffito_shell.ActivityView
+import uniffi.graffito_shell.NotebooksView
+import uniffi.graffito_shell.PublicKeysView
+import uniffi.graffito_shell.ModalsView
 import uniffi.graffito_shell.Modal
 import uniffi.graffito_shell.OnboardingAction
 import uniffi.graffito_shell.OnboardingView
@@ -88,6 +112,12 @@ data class ScreenViews(
     val quiz: QuizView,
     val importKey: ImportKeyView,
     val accountPicker: AccountPickerView,
+    val home: HomeView,
+    val note: NoteView,
+    val activity: ActivityView,
+    val notebooks: NotebooksView,
+    val publicKeys: PublicKeysView,
+    val modalsView: ModalsView,
 ) {
     /**
      * These views after the UI wrote [input] to the shell. The shell does not
@@ -99,6 +129,11 @@ data class ScreenViews(
         is ViewInput.QuizAnswer -> copy(quiz = quiz.copy(quizAnswer = input.v1))
         is ViewInput.ImportText -> copy(importKey = importKey.copy(importText = input.v1))
         is ViewInput.NbCreateName -> copy(accountPicker = accountPicker.copy(nbCreateName = input.v1))
+        is ViewInput.ShowArchived -> copy(notebooks = notebooks.copy(showArchived = input.v1))
+        is ViewInput.FilterExpanded -> copy(home = home.copy(filterExpanded = input.v1))
+        is ViewInput.NoteUnlockPassphrase -> copy(note = note.copy(noteUnlockPassphrase = input.v1))
+        is ViewInput.NbRenameInput -> copy(modalsView = modalsView.copy(nbRenameInput = input.v1))
+        is ViewInput.BumpRate -> copy(modalsView = modalsView.copy(bumpRate = input.v1))
         else -> this
     }
 
@@ -107,6 +142,7 @@ data class ScreenViews(
         fun of(app: GraffitoApp) = ScreenViews(
             app.ui(), app.openModals(), app.info(), app.terms(), app.onboarding(), app.entropySource(),
             app.dice(), app.backupWords(), app.quiz(), app.importKey(), app.accountPicker(),
+            app.home(), app.note(), app.activity(), app.notebooks(), app.publicKeys(), app.modals(),
         )
     }
 }
@@ -208,15 +244,47 @@ fun GraffitoContent(
     var notice by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(notice) { if (notice != null) { delay(3000); notice = null } }
     val message = notice ?: ui.toastText.takeIf { ui.toastOpen }
+    // Which public-key row's QR was tapped (the shell's zoom flag does not say). Not secret.
+    var zoomedKey by remember { mutableStateOf<String?>(null) }
+
+    // "Note published" once, when the first row becomes the user's own pending note while this is
+    // composed: never on a plain revisit or a restart (the first value only seeds the set). The shell
+    // raises no toast for a publish, so the transition is the signal (contract request).
+    val snackbars = remember { SnackbarHostState() }
+    val ownPendingId = ui.notes.firstOrNull()?.takeIf { it.badge == "pending" && !it.meta.startsWith("received") }?.id
+    val announced = remember { HashSet<String>().also { set -> ownPendingId?.let { set.add(it) } } }
+    LaunchedEffect(ownPendingId) {
+        if (ownPendingId != null && announced.add(ownPendingId)) {
+            snackbars.showSnackbar("Note published. It's pending until confirmed.", duration = SnackbarDuration.Short)
+        }
+    }
+
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val share: (String) -> Unit = { text ->
+        // Platform share sheet; user-initiated, the text is never logged.
+        try {
+            context.startActivity(
+                android.content.Intent.createChooser(
+                    android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, text), null,
+                ),
+            )
+        } catch (e: Exception) { notice = "Sharing is not available on this device." }
+    }
+    // Pulling to refresh while a sync runs says so (the Slint sync button's busy tap) instead of starting another.
+    val refresh = { dispatch(Action.Ui(if (ui.netBusy) UiAction.SyncBusyToast else UiAction.Refresh)) }
+    val refreshNotebooks = { dispatch(Action.Ui(if (ui.netBusy) UiAction.SyncBusyToast else UiAction.RefreshNotebooks)) }
 
     val tab = Tab.of(route)
+    androidx.compose.runtime.CompositionLocalProvider(LocalScreenSnackbars provides snackbars) {
     Scaffold(
         modifier = Modifier.semantics { testTagsAsResourceId = true },
         contentWindowInsets = WindowInsets(0),
         bottomBar = { if (tab != null) GraffitoNavigationBar(tab) { dispatch(it) } },
         snackbarHost = {
-            if (message != null) {
-                Snackbar(Modifier.padding(16.dp).testTag(Ids.MODAL_TOAST)) { Text(message, Modifier.testTag(Ids.MODAL_TOAST_TEXT)) }
+            Column {
+                if (message != null) {
+                    Snackbar(Modifier.padding(16.dp).testTag(Ids.MODAL_TOAST)) { Text(message, Modifier.testTag(Ids.MODAL_TOAST_TEXT)) }
+                }
             }
         },
     ) { inner ->
@@ -305,9 +373,102 @@ fun GraffitoContent(
                     onPage = { dispatch(Action.AccountPicker(AccountPickerAction.AccountsPage(it))) },
                     onBack = back,
                 )
-                else -> PlaceholderScreen(r, onBack = if (tab == null) back else null)
+                Route.NOTEBOOKS -> NotebooksScreen(
+                    ui, views.notebooks,
+                    onOpen = { dispatch(Action.Notebooks(NotebooksAction.OpenNotebook(it))) },
+                    onRename = { i, name -> dispatch(Action.Notebooks(NotebooksAction.NbRenameStart(i, name))) },
+                    onArchive = { i, archive -> dispatch(Action.Notebooks(NotebooksAction.NbArchive(i, archive))) },
+                    onCreate = { dispatch(Action.Notebooks(NotebooksAction.CreateNotebook)) },
+                    onShowArchived = { input(ViewInput.ShowArchived(it)) },
+                    onRefresh = refreshNotebooks,
+                )
+                Route.HOME -> HomeScreen(
+                    ui, views.home,
+                    onOpenNote = { dispatch(Action.Home(HomeAction.OpenNote(it))) },
+                    onOpenWeb = { dispatch(Action.Home(HomeAction.OpenNoteWebUrl(it))) },
+                    onToggleSender = { key, excluded -> dispatch(Action.Home(HomeAction.ToggleSender(key, excluded))) },
+                    onFilterOpen = { input(ViewInput.FilterExpanded(it)) },
+                    onCompose = { dispatch(Action.Home(HomeAction.ComposeOpen)) },
+                    onLoadMore = { dispatch(Action.Ui(UiAction.NotesLoadMore)) },
+                    onRefresh = refresh,
+                    onCopyAddress = { dispatch(Action.Ui(UiAction.CopyText("address", RedactedSecret(ui.address)))) },
+                    onShareAddress = share,
+                    onBack = back,
+                )
+                Route.NOTE -> NoteScreen(
+                    ui, views.note, views.home.notebookTitle,
+                    NoteCallbacks(
+                        onReply = { dispatch(Action.Note(NoteAction.REPLY_TO_NOTE)) },
+                        onReplyAll = { dispatch(Action.Note(NoteAction.REPLY_ALL_TO_NOTE)) },
+                        onCopyText = { dispatch(Action.Ui(UiAction.CopyText("note-text", RedactedSecret(it)))) },
+                        onCopyTxid = { dispatch(Action.Ui(UiAction.CopyText("txid", RedactedSecret(it)))) },
+                        onShare = share,
+                        onOpenWeb = { dispatch(Action.Note(NoteAction.OPEN_NOTE_WEB)) },
+                        onRebroadcast = { dispatch(Action.Ui(UiAction.ActRetry(ui.noteViewId, true))) },
+                        onSpeedUp = { dispatch(Action.Activity(ActivityAction.ActBumpOpen(ui.noteViewId, true))) },
+                        onPassphrase = { input(ViewInput.NoteUnlockPassphrase(RedactedSecret(it))) },
+                        onUnlock = { dispatch(Action.Note(NoteAction.UNLOCK_NOTE)) },
+                        onBack = back,
+                    ),
+                )
+                Route.ACTIVITY -> ActivityScreen(
+                    ui, views.activity,
+                    ActivityCallbacks(
+                        onSpeedUp = { ref, isNote -> dispatch(Action.Activity(ActivityAction.ActBumpOpen(ref, isNote))) },
+                        onRebroadcast = { ref, isNote -> dispatch(Action.Ui(UiAction.ActRetry(ref, isNote))) },
+                        onExplorer = { dispatch(Action.Ui(UiAction.ActExplorer(it))) },
+                        onCopyTxid = { dispatch(Action.Ui(UiAction.CopyValue(it))) },
+                        onRefresh = refreshNotebooks,
+                        onBack = back,
+                    ),
+                )
+                Route.PUBLIC_KEYS -> PublicKeysScreen(
+                    ui, views.publicKeys,
+                    onCopy = { dispatch(Action.Ui(UiAction.CopyValue(it))) },
+                    onShare = share,
+                    onZoom = { label -> zoomedKey = label; input(ViewInput.QrZoomOpen(true)) },
+                    onBack = back,
+                )
+                else -> PlaceholderScreen(
+                    r, onBack = if (tab == null) back else null,
+                    // The Coins screen is built in a later wave; until then the Wallet tab still reaches Transactions.
+                    onTransactions = if (r == Route.COINS) ({ dispatch(Action.Ui(UiAction.OpenActivity)) }) else null,
+                )
             }
         }
+    }
+    }
+    if (Modal.NB_RENAME in modals) {
+        NbRenameDialog(
+            views.modalsView,
+            onInput = { input(ViewInput.NbRenameInput(it)) },
+            onSave = { dispatch(Action.Modals(ModalsAction.NbRenameSave(it))) },
+            onCancel = { dispatch(Action.Ui(UiAction.NbRenameCancel)) },
+            onDismiss = { dispatch(Action.Ui(UiAction.NavBack)) },
+        )
+    }
+    if (Modal.BUMP_DIALOG in modals) {
+        BumpDialog(
+            views.modalsView,
+            onRate = { input(ViewInput.BumpRate(it)); dispatch(Action.Modals(ModalsAction.ActBumpRateChanged(it))) },
+            onConfirm = { dispatch(Action.Modals(ModalsAction.ActBumpConfirm)) },
+            onCancel = { dispatch(Action.Ui(UiAction.NavBack)) },
+        )
+    }
+    if (Modal.QR_ZOOM in modals) {
+        val rows = views.publicKeys.revealPublicRows
+        // The shell's zoom flag does not say which QR was tapped: Home zooms the address; Public keys zooms the row tapped here.
+        val tapped = if (route == Route.PUBLIC_KEYS) rows.firstOrNull { it.label == zoomedKey } ?: rows.firstOrNull() else null
+        QrZoomDialog(
+            when (route) {
+                Route.HOME -> views.home.addressQr
+                Route.PUBLIC_KEYS -> tapped?.qr
+                else -> null
+            },
+            title = tapped?.label ?: "${views.home.notebookTitle.ifEmpty { "Notes" }} address",
+            description = tapped?.let { "Enlarged QR code of ${it.label}" } ?: "Enlarged QR code of your receive address",
+            onDismiss = { dispatch(Action.Ui(UiAction.NavBack)) },
+        )
     }
     if (Modal.DICE_CLEAR_CONFIRM in modals) {
         DiceClearConfirmDialog(

@@ -67,6 +67,59 @@ object Ids {
     const val MODAL_TOAST = "modal.toast"
     const val MODAL_TOAST_TEXT = "modal.toast.text"
 
+    // Wave 2: notebooks, home, note, activity, public keys.
+    fun notebookRow(index: Int) = "notebooks.row.$index"
+    fun notebookRowName(index: Int) = "notebooks.row.$index.name"
+    fun notebookRowBalance(index: Int) = "notebooks.row.$index.balance"
+    const val OPEN_NOTEBOOK = "notebooks.open-notebook"
+    const val CREATE_NOTEBOOK = "notebooks.create-notebook"
+    const val NB_RENAME_START = "notebooks.nb-rename-start"
+    const val NB_ARCHIVE = "notebooks.nb-archive"
+    const val OPEN_ACTIVITY = "ui.open-activity"
+    const val REFRESH = "ui.refresh"
+    const val REFRESH_NOTEBOOKS = "ui.refresh-notebooks"
+    const val SYNC_BUSY_TOAST = "ui.sync-busy-toast"
+
+    const val HOME_NOTEBOOK_TITLE = "home.notebook-title"
+    const val HOME_ADDRESS = "home.address"
+    const val HOME_BALANCE = "home.balance"
+    const val COMPOSE_OPEN = "home.compose-open"
+    const val OPEN_NOTE = "home.open-note"
+    const val OPEN_NOTE_WEB_URL = "home.open-note-web-url"
+    const val TOGGLE_SENDER = "home.toggle-sender"
+    fun homeNoteRow(index: Int) = "home.note-row.$index"
+    fun homeNoteText(index: Int) = "home.note-row.$index.text"
+    fun homeNoteStatus(index: Int) = "home.note-row.$index.status"
+
+    const val NOTE_DETAIL = "note.detail"
+    const val NOTE_STATUS = "note.status"
+    const val NOTE_TXID = "note.txid"
+    const val NOTE_REPLY = "note.reply-to-note"
+    const val NOTE_REPLY_ALL = "note.reply-all-to-note"
+    const val NOTE_OPEN_WEB = "note.open-note-web"
+    const val NOTE_PASSPHRASE = "note.passphrase-field"
+    const val NOTE_UNLOCK = "note.unlock-note"
+
+    const val ACT_BUMP_OPEN = "activity.act-bump-open"
+    const val ACT_RETRY = "ui.act-retry"
+    const val ACT_EXPLORER = "ui.act-explorer"
+    const val COPY_VALUE = "ui.copy-value"
+    fun activityRow(index: Int) = "activity.row.$index"
+    fun activityRowStatus(index: Int) = "activity.row.$index.status"
+
+    const val PUBLIC_KEY_VALUE = "public-keys.value"
+
+    const val MODAL_NB_RENAME = "modal.nb-rename"
+    const val MODAL_NB_RENAME_FIELD = "modal.nb-rename.field"
+    const val NB_RENAME_SAVE = "modals.nb-rename-save"
+    const val NB_RENAME_CANCEL = "ui.nb-rename-cancel"
+    const val MODAL_BUMP = "modal.bump-dialog"
+    const val MODAL_BUMP_RATE = "modal.bump-dialog.rate-field"
+    const val ACT_BUMP_CONFIRM = "modals.act-bump-confirm"
+    const val MODAL_QR_ZOOM = "modal.qr-zoom"
+    /** The "Show notes from" sheet: the nearest generated id is the sender toggle it sends. */
+    const val SENDER_SHEET = "home.toggle-sender"
+
     /** Every constant above, for the identifier test. */
     val constants: List<String> = listOf(
         NAV_BACK, TERMS_ACCEPT, TAB_NOTES, TAB_WALLET, TAB_SETTINGS,
@@ -75,5 +128,10 @@ object Ids {
         BACKUP_WORDS, BACKUP_CONTINUE, REGENERATE_WORDS, COPY_TEXT, QUIZ_PROMPT, QUIZ_ANSWER, QUIZ_SUBMIT,
         IMPORT_FIELD, IMPORT_CONFIRM, IMPORT_PASTE, IMPORT_SCAN, IMPORT_FILE, ACCOUNTS_PAGE,
         MODAL_DICE_CLEAR_CONFIRM, MODAL_TOAST, MODAL_TOAST_TEXT,
+        OPEN_NOTEBOOK, CREATE_NOTEBOOK, NB_RENAME_START, NB_ARCHIVE, OPEN_ACTIVITY, REFRESH, REFRESH_NOTEBOOKS, SYNC_BUSY_TOAST,
+        HOME_NOTEBOOK_TITLE, HOME_ADDRESS, HOME_BALANCE, COMPOSE_OPEN, OPEN_NOTE, OPEN_NOTE_WEB_URL, TOGGLE_SENDER,
+        NOTE_DETAIL, NOTE_STATUS, NOTE_TXID, NOTE_REPLY, NOTE_REPLY_ALL, NOTE_OPEN_WEB, NOTE_PASSPHRASE, NOTE_UNLOCK,
+        ACT_BUMP_OPEN, ACT_RETRY, ACT_EXPLORER, COPY_VALUE, PUBLIC_KEY_VALUE,
+        MODAL_NB_RENAME, MODAL_NB_RENAME_FIELD, NB_RENAME_SAVE, NB_RENAME_CANCEL, MODAL_BUMP, MODAL_BUMP_RATE, ACT_BUMP_CONFIRM, MODAL_QR_ZOOM, SENDER_SHEET,
     )
 }
