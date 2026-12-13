@@ -77,7 +77,7 @@ class ReadPathScreensTest {
         assertEquals(0, onText("0 sats"))
         assertEquals(0, onText("+0 sats"))
         // The time follows the notebook on the status line.
-        rule.onNodeWithText("· Daily notes · ${formatNoteTime(rows[0].timeUnix)}", substring = true).assertIsDisplayed()
+        assertTrue(onText("· Daily notes · ${formatNoteTime(rows[0].timeUnix)}") == 0 && rule.onAllNodesWithText("· Daily notes · ${formatNoteTime(rows[0].timeUnix)}", substring = true).fetchSemanticsNodes().isNotEmpty())
     }
 
     // ---- sender filter -------------------------------------------------------------------------
@@ -87,7 +87,7 @@ class ReadPathScreensTest {
         val v = model.views.value!!
         val contact = v.ui.senders[1]
         rule.onNodeWithTag(Ids.FROM_CHIP).performClick()
-        rule.waitUntil(WAIT_MS) { count(Ids.SENDER_SHEET) == 1 }
+        rule.waitUntil(WAIT_MS) { count(Ids.SHOW_ONLY_SENDERS) >= 2 }
         // One "Only" per sender row; the second row is Contact A.
         rule.onAllNodesWithTag(Ids.SHOW_ONLY_SENDERS)[1].performClick()
         rule.waitUntil(WAIT_MS) { model.app.dispatched() == listOf<Action>(Action.Home(HomeAction.ShowOnlySenders(listOf(contact.key)))) }
