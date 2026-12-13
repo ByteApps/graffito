@@ -176,24 +176,24 @@ class WaveTwoReviewRoundTest {
 
     // ---- publish snackbar ------------------------------------------------------------------------
 
-    @Test fun publishSnackbarShowsOnceOnTheTransitionAndNeverOnRevisitOrStart() {
+    @Test fun publishSnackbarFollowsPublishedSeqOnceAndNeverOnStartOrRepaint() {
         val v = fixture("home")
-        val own = v.ui.notes[1].copy(badge = "pending", meta = "private")
-        val published = v.copy(ui = v.ui.copy(notes = listOf(own) + v.ui.notes.drop(2)))
-        val none = v.copy(ui = v.ui.copy(notes = v.ui.notes.filter { it.badge == "confirmed" }))
-        // Starting with the pending note first (a restart or revisit): no Snackbar.
-        show(published)
+        // Starting with a nonzero seq (a revisit or a restart): the first value only seeds, no Snackbar.
+        val seeded = v.copy(home = v.home.copy(publishedSeq = 3uL))
+        show(seeded)
         rule.waitForIdle()
         assertEquals(0, onText("Note published. It's pending until confirmed."))
-        // It confirms, then a different own pending note is published: Snackbar once.
-        rule.runOnIdle { views = none }
-        val fresh = own.copy(id = "newly-published-note")
-        rule.runOnIdle { views = none.copy(ui = none.ui.copy(notes = listOf(fresh) + none.ui.notes)) }
-        rule.waitUntil(5_000) { onText("Note published. It's pending until confirmed.") == 1 }
-        // Leaving and coming back to the same pending note does not show it again.
+        // A repaint with the same seq (a scan page, a status line) says nothing.
+        rule.runOnIdle { views = seeded.copy(ui = seeded.ui.copy(status = "x")) }
+        rule.waitForIdle()
+        assertEquals(0, onText("Note published. It's pending until confirmed."))
+        // The shell bumps it when a publish is accepted: the notice shows once, tagged.
+        rule.runOnIdle { views = seeded.copy(home = seeded.home.copy(publishedSeq = 4uL)) }
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag(Ids.PUBLISHED_NOTICE).fetchSemanticsNodes().size == 1 }
+        assertEquals(1, onText("Note published. It's pending until confirmed."))
+        // Going back to the old value and forward again to a value already shown does not repeat it.
         rule.mainClock.autoAdvance = true
-        rule.runOnIdle { views = none }
-        rule.runOnIdle { views = none.copy(ui = none.ui.copy(notes = listOf(fresh) + none.ui.notes)) }
+        rule.runOnIdle { views = seeded.copy(home = seeded.home.copy(publishedSeq = 4uL), ui = seeded.ui.copy(status = "y")) }
         rule.waitForIdle()
         assertTrue(onText("Note published. It's pending until confirmed.") <= 1)
     }

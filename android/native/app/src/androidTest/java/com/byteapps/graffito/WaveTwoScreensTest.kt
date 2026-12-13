@@ -162,8 +162,11 @@ class WaveTwoScreensTest {
         assertEquals(v.ui.notes[0].title, textOf(Ids.homeNoteText(0)))
         assertEquals("Pending", textOf(Ids.homeNoteStatus(0)))
         assertEquals("Confirmed", textOf(Ids.homeNoteStatus(2)))
-        // Interim row words until the row carries sender and time: kind and visibility, no block number.
-        assertEquals("two received private notes", 2, onText("Received · Private"))
+        // Each row's overline is the sender, the time and the visibility, from the row's structured fields; no block number.
+        fun when_(i: Int) = com.byteapps.graffito.ui.screens.formatNoteTime(v.ui.notes[i].timeUnix)
+        assertEquals("a received private note from a contact", 1, onText("Contact A · ${when_(2)} · Private"))
+        assertEquals("a received public note from the same contact", 1, onText("Contact A · ${when_(5)} · Public"))
+        assertEquals("an own public note", 1, onText("You · ${when_(0)} · Public"))
         assertEquals(0, onText("received private · block 214,540"))
         // One "From" chip opens the "Show notes from" sheet; choosing a sender excludes the others.
         rule.onNodeWithText("From").assertIsDisplayed().performClick()

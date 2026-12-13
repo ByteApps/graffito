@@ -163,6 +163,9 @@ data class ScreenViews(
  */
 val SECURE_ROUTES = setOf(Route.BACKUP_WORDS, Route.PRIVATE_KEYS, Route.IMPORT_KEY, Route.QUIZ, Route.DICE)
 
+/** [SECURE_ROUTES], plus the note screen while the open note is private (its text is the secret). */
+fun isSecureRoute(route: Route, notePrivate: Boolean): Boolean = route in SECURE_ROUTES || (route == Route.NOTE && notePrivate)
+
 /**
  * The last rolls for the dice screen: the tail of the rolls tapped on this screen while the list
  * still matches the shell's count, a dash per roll the screen did not see (a kept sequence).
@@ -255,7 +258,8 @@ fun GraffitoContent(
     BackHandler(enabled = shellHandlesBack) { dispatch(Action.Ui(UiAction.NavBack)) }
 
     // Screens that show key material are capture-proof (the Slint app's list).
-    val secure = route in SECURE_ROUTES || Modal.PQ_IMPORTED_PRIVATE in modals
+    // A private note's detail is capture-proof too (plan decision 10): the Slint list plus the note text.
+    val secure = isSecureRoute(route, views.note.noteIsPrivate) || Modal.PQ_IMPORTED_PRIVATE in modals
     LaunchedEffect(secure) { onSecureScreen(secure) }
     // The window flag itself does not wait for the shell: the UI holds it while any secure
     // content is composed (see SecureWindow). Without a host-owned one (tests, previews) the
@@ -276,14 +280,15 @@ fun GraffitoContent(
     // Which public-key row's QR was tapped (the shell's zoom flag does not say). Not secret.
     var zoomedKey by remember { mutableStateOf<String?>(null) }
 
-    // "Note published" once, when the first row becomes the user's own pending note while this is
-    // composed: never on a plain revisit or a restart (the first value only seeds the set). The shell
-    // raises no toast for a publish, so the transition is the signal (contract request).
+    // "Note published" once per `HomeView.published_seq` bump: the shell raises it when a publish is
+    // accepted (never on a failed broadcast, a rebroadcast or a repaint). The first value seeds
+    // what was last shown, so a revisit or a restart says nothing.
     val snackbars = remember { SnackbarHostState() }
-    val ownPendingId = ui.notes.firstOrNull()?.takeIf { it.badge == "pending" && !it.meta.startsWith("received") }?.id
-    val announced = remember { HashSet<String>().also { set -> ownPendingId?.let { set.add(it) } } }
-    LaunchedEffect(ownPendingId) {
-        if (ownPendingId != null && announced.add(ownPendingId)) {
+    val publishedSeq = views.home.publishedSeq
+    var shownSeq by remember { mutableStateOf(publishedSeq) }
+    LaunchedEffect(publishedSeq) {
+        if (publishedSeq > shownSeq) {
+            shownSeq = publishedSeq
             snackbars.showSnackbar("Note published. It's pending until confirmed.", duration = SnackbarDuration.Short)
         }
     }
@@ -339,7 +344,7 @@ fun GraffitoContent(
         ) { r ->
             val back = { dispatch(Action.Ui(UiAction.NavBack)) }
             // The outgoing screen stays composed through the exit transition, so it keeps the flag.
-            if (r in SECURE_ROUTES) HoldSecure(sw)
+            if (isSecureRoute(r, views.note.noteIsPrivate)) HoldSecure(sw)
             when (r) {
                 Route.INFO -> InfoScreen(views.info, onBack = back)
                 Route.TERMS -> {
@@ -433,6 +438,7 @@ fun GraffitoContent(
                     onOpenNote = { dispatch(Action.Home(HomeAction.OpenNote(it))) },
                     onOpenWeb = { dispatch(Action.Home(HomeAction.OpenNoteWebUrl(it))) },
                     onToggleSender = { key, excluded -> dispatch(Action.Home(HomeAction.ToggleSender(key, excluded))) },
+                    onShowOnly = { dispatch(Action.Home(HomeAction.ShowOnlySenders(it))) },
                     onFilterOpen = { input(ViewInput.FilterExpanded(it)) },
                     onCompose = { dispatch(Action.Home(HomeAction.ComposeOpen)) },
                     onLoadMore = { dispatch(Action.Ui(UiAction.NotesLoadMore)) },

@@ -108,6 +108,11 @@ object Ids {
     const val OPEN_NOTE = "home.open-note"
     const val OPEN_NOTE_WEB_URL = "home.open-note-web-url"
     const val TOGGLE_SENDER = "home.toggle-sender"
+    const val FROM_CHIP = "home.from-chip"
+    /** "Only" on a sender row: `HomeAction::ShowOnlySenders`. */
+    const val SHOW_ONLY_SENDERS = "home.show-only-senders"
+    /** The note-published notice, shown once per `HomeView.published_seq` change. */
+    const val PUBLISHED_NOTICE = "home.published-notice"
     fun homeNoteRow(index: Int) = "home.note-row.$index"
     fun homeNoteText(index: Int) = "home.note-row.$index.text"
     fun homeNoteStatus(index: Int) = "home.note-row.$index.status"
@@ -153,7 +158,7 @@ object Ids {
         IMPORT_FIELD, IMPORT_CONFIRM, IMPORT_PASTE, IMPORT_SCAN, IMPORT_FILE, ACCOUNTS_PAGE,
         MODAL_DICE_CLEAR_CONFIRM, MODAL_TOAST, MODAL_TOAST_TEXT,
         OPEN_NOTEBOOK, CREATE_NOTEBOOK, NB_RENAME_START, NB_ARCHIVE, OPEN_ACTIVITY, REFRESH, REFRESH_NOTEBOOKS, SYNC_BUSY_TOAST,
-        HOME_NOTEBOOK_TITLE, HOME_ADDRESS, HOME_BALANCE, COMPOSE_OPEN, OPEN_NOTE, OPEN_NOTE_WEB_URL, TOGGLE_SENDER,
+        HOME_NOTEBOOK_TITLE, HOME_ADDRESS, HOME_BALANCE, COMPOSE_OPEN, OPEN_NOTE, OPEN_NOTE_WEB_URL, TOGGLE_SENDER, FROM_CHIP, SHOW_ONLY_SENDERS, PUBLISHED_NOTICE,
         NOTE_DETAIL, NOTE_STATUS, NOTE_TXID, NOTE_REPLY, NOTE_REPLY_ALL, NOTE_OPEN_WEB, NOTE_PASSPHRASE, NOTE_UNLOCK,
         ACT_BUMP_OPEN, ACT_RETRY, ACT_EXPLORER, COPY_VALUE, PUBLIC_KEY_VALUE,
         MODAL_NB_RENAME, MODAL_NB_RENAME_FIELD, NB_RENAME_SAVE, NB_RENAME_CANCEL, MODAL_BUMP, MODAL_BUMP_RATE, ACT_BUMP_CONFIRM, MODAL_QR_ZOOM, SENDER_SHEET,

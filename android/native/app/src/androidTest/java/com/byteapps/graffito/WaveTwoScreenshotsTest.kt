@@ -57,21 +57,6 @@ class WaveTwoScreenshotsTest {
 
     private class Shot(val name: String, val route: Route, val views: ScreenViews, val act: (ComposeTestRule) -> Unit = {})
 
-    /** The note screen for row [row] of the home fixture's list, written in the shell's detail format. */
-    private fun noteOf(row: Int, kind: String, height: String, from: String? = null, to: String? = null, pending: Boolean = false, badge: String? = null): ScreenViews {
-        val home = fixture("home")
-        val v = fixture("note")
-        val n = home.ui.notes[row]
-        val body = n.title
-        val detail = "$body\n\nid: ${n.id.take(8)}…\nkind: $kind\ntxids: ${n.id}\nheight: $height\n" +
-            (from?.let { "from: $it\n" } ?: "") + (to?.let { "to: $it\n" } ?: "")
-        val notes = home.ui.notes.mapIndexed { i, x -> if (i == row && badge != null) x.copy(badge = badge) else x }
-        return v.copy(
-            ui = v.ui.copy(noteViewId = n.id, notes = notes, senders = home.ui.senders),
-            note = v.note.copy(noteDetail = detail, notePending = pending, noteTxid = n.id),
-        )
-    }
-
     private fun shots(): List<Shot> {
         val notebooks = fixture("notebooks")
         val home = fixture("home")
@@ -90,17 +75,15 @@ class WaveTwoScreenshotsTest {
             ui = home.ui.copy(senders = s.map { it.copy(excluded = true) }, notes = emptyList()),
             home = home.home.copy(hiddenSendersLabel = "3 hidden", notesTotal = 0),
         )
-        val withoutPending = home.copy(ui = home.ui.copy(notes = home.ui.notes.filter { it.badge == "confirmed" }))
-        val justPublished = home.copy(ui = home.ui.copy(notes = listOf(home.ui.notes[0]) + withoutPending.ui.notes))
+        val withoutPending = home.copy(ui = home.ui.copy(notes = home.ui.notes.filter { it.status == uniffi.graffito_shell.NoteStatus.CONFIRMED }))
+        val justPublished = withoutPending.copy(home = withoutPending.home.copy(publishedSeq = withoutPending.home.publishedSeq + 1uL))
         val note = fixture("note")
-        val ownPending = noteOf(0, "own · public", "unconfirmed", pending = true)
-        val sentNote = noteOf(1, "own · directed · private", "unconfirmed", to = s[1].key, pending = true)
-        val receivedUnconfirmed = noteOf(2, "received · directed · private", "unconfirmed", from = s[1].key, to = s[0].key, badge = "pending")
-        val ownConfirmedPrivate = noteOf(6, "own · private", "214402")
-        val noteLocked = note.copy(
-            ui = note.ui.copy(noteLocked = true, noteUnlockCaption = "This note is locked. Enter its passphrase to view it."),
-            note = note.note.copy(noteUnlockNeedsPassword = true, noteDetail = "(locked — see below to unlock)\n\nid: 3f9a1c20…\nkind: received · directed · private\ntxids: x\nheight: 214511\nfrom: ${s[1].key}\n"),
-        )
+        // The shell's own read-path state fixtures.
+        val ownPending = fixture("note-own-pending")
+        val sentNote = fixture("note-sent-two-recipients")
+        val receivedUnconfirmed = fixture("note-received-unconfirmed")
+        val ownConfirmedPrivate = note
+        val noteLocked = fixture("note-locked")
         val activity = fixture("activity")
         val keys = fixture("public-keys")
         val more = { r: ComposeTestRule -> r.onNodeWithContentDescription("More options").performClick(); Unit }

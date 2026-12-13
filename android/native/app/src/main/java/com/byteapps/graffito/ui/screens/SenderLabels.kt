@@ -26,3 +26,68 @@ fun displaySender(label: String): String =
 /** 214540 -> "214,540" for a block height the shell hands over as plain digits. */
 fun groupDigits(n: String): String =
     if (n.isNotEmpty() && n.all { it.isDigit() }) n.reversed().chunked(3).joinToString(",").reversed() else n
+
+/** An address as the lists show it: the first eight and the last six characters. */
+fun shortAddress(address: String): String =
+    if (address.length <= 16) address else address.take(8) + "…" + address.takeLast(6)
+
+/**
+ * Who a note is from, from the structured fields (never from a display string): "You" for an
+ * own note, the notebook or contact name when the shell has one, else the short address, else
+ * "Unknown sender".
+ */
+fun senderName(kind: uniffi.graffito_shell.SenderKind, label: String, address: String): String = when (kind) {
+    uniffi.graffito_shell.SenderKind.OWN -> "You"
+    uniffi.graffito_shell.SenderKind.SELF_OTHER -> displaySender(label.ifEmpty { "Self" })
+    uniffi.graffito_shell.SenderKind.CONTACT -> label.ifEmpty { shortAddress(address) }
+    uniffi.graffito_shell.SenderKind.ADDRESS -> shortAddress(address)
+    uniffi.graffito_shell.SenderKind.UNKNOWN -> "Unknown sender"
+}
+
+/** The status word for a note or transaction row, from the typed status. */
+fun statusWord(s: uniffi.graffito_shell.NoteStatus): String = when (s) {
+    uniffi.graffito_shell.NoteStatus.PENDING -> "Pending"
+    uniffi.graffito_shell.NoteStatus.CONFIRMED -> "Confirmed"
+    uniffi.graffito_shell.NoteStatus.ORPHANED -> "Orphaned"
+    uniffi.graffito_shell.NoteStatus.DROPPED -> "Dropped"
+}
+
+/**
+ * A row's time: the clock time today, "Yesterday", the month and day this year, else with the
+ * year. Empty for 0 (unknown: a received unconfirmed note has no time). [nowMs] and [zone] are
+ * parameters so a test can pin them.
+ */
+fun formatNoteTime(
+    unix: Long, nowMs: Long = System.currentTimeMillis(), zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+): String {
+    if (unix <= 0L) return ""
+    val t = java.time.Instant.ofEpochSecond(unix).atZone(zone)
+    val today = java.time.Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+    val day = t.toLocalDate()
+    return when {
+        day == today -> java.time.format.DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.SHORT).format(t)
+        day == today.minusDays(1) -> "Yesterday"
+        day.year == today.year -> java.time.format.DateTimeFormatter.ofPattern("MMM d").format(t)
+        else -> java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy").format(t)
+    }
+}
+
+/** The full date and time for the note detail header; empty for 0. */
+fun formatNoteDateTime(unix: Long, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String {
+    if (unix <= 0L) return ""
+    return java.time.format.DateTimeFormatter.ofLocalizedDateTime(java.time.format.FormatStyle.MEDIUM, java.time.format.FormatStyle.SHORT)
+        .format(java.time.Instant.ofEpochSecond(unix).atZone(zone))
+}
+
+/** Where a link opens, so the web viewer and the block explorer are worded by one rule. */
+enum class LinkTarget(val noun: String) { WEB_VIEWER("web viewer"), EXPLORER("explorer") }
+
+/** The one label for an "open this elsewhere" control: menu item text and icon description alike. */
+fun openLinkLabel(target: LinkTarget): String = "Open in ${target.noun}"
+
+/** "-1,234 sats" for an amount the notebook paid (the contract's amounts are never positive); empty for 0 (unknown). */
+fun formatSatsPaid(amount: Long): String {
+    if (amount == 0L) return ""
+    val digits = Math.abs(amount).toString().reversed().chunked(3).joinToString(",").reversed()
+    return "${if (amount < 0) "−" else "+"}$digits sats"
+}

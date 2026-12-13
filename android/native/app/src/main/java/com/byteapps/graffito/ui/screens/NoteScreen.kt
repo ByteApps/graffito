@@ -74,18 +74,17 @@ class NoteCallbacks(
  * Note detail in the approved mockup's shape: a small top bar with Reply and an
  * overflow menu (Copy text, Share, Reply all, Send again, Copy transaction ID, Open in web
  * viewer), a mail-style header, hairline dividers around the body and one status line with
- * "Speed up" as a text button. Send again and Speed up are offered only on the user's own
- * pending notes. The status word comes from the list row the shell published for this note
- * (pending, confirmed, orphaned), falling back to the `height:` line; `notePending` only
- * says "own and rebroadcastable" and never decides the word.
+ * "Speed up" as a text button. Send again (`noteCanResend`) and Speed up (`noteBumpable`) are
+ * offered exactly when the shell says they would be accepted. Every value is a structured
+ * field of the note view (sender, time, status, height, body); nothing is parsed from the
+ * shell's combined `note_detail` text.
  */
 @Composable
 fun NoteScreen(ui: UiView, view: NoteView, notebookTitle: String, cb: NoteCallbacks) {
-    val parts = NoteParts.parse(view.noteDetail)
-    val own = !parts.received
-    val canResend = own && view.notePending
+    // Everything comes from the structured fields; the shell's combined `note_detail` string is not read.
+    val canResend = view.noteCanResend
     val locked = ui.noteLocked
-    val statusWord = noteStatusWord(ui.notes.firstOrNull { it.id == ui.noteViewId }?.badge, parts)
+    val body = view.noteBody
     var menu by rememberSaveable { mutableStateOf(false) }
     var confirmShare by rememberSaveable { mutableStateOf(false) }
     ScreenScaffold(
@@ -103,12 +102,12 @@ fun NoteScreen(ui: UiView, view: NoteView, notebookTitle: String, cb: NoteCallba
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(
                         text = { Text("Copy text") }, enabled = !locked, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.COPY_TEXT),
-                        onClick = { menu = false; cb.onCopyText(parts.body) },
+                        onClick = { menu = false; cb.onCopyText(body) },
                     )
                     DropdownMenuItem(
                         text = { Text("Share") }, enabled = !locked, modifier = Modifier.heightIn(min = 48.dp),
                         // Share is native-only: a private note's text leaves the app unencrypted, so ask first.
-                        onClick = { menu = false; if (parts.private) confirmShare = true else cb.onShare(parts.body) },
+                        onClick = { menu = false; if (view.noteIsPrivate) confirmShare = true else cb.onShare(body) },
                     )
                     if (view.noteReplySet.size > 1) DropdownMenuItem(
                         text = { Text("Reply all") }, enabled = !locked, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.NOTE_REPLY_ALL),
@@ -123,7 +122,7 @@ fun NoteScreen(ui: UiView, view: NoteView, notebookTitle: String, cb: NoteCallba
                         onClick = { menu = false; cb.onCopyTxid(view.noteTxid) },
                     )
                     if (view.noteWebUrl.isNotEmpty()) DropdownMenuItem(
-                        text = { Text("Open in web viewer") }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.NOTE_OPEN_WEB),
+                        text = { Text(openLinkLabel(LinkTarget.WEB_VIEWER)) }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.NOTE_OPEN_WEB),
                         onClick = { menu = false; cb.onOpenWeb() },
                     )
                 }
@@ -131,20 +130,20 @@ fun NoteScreen(ui: UiView, view: NoteView, notebookTitle: String, cb: NoteCallba
         },
     ) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-            Header(parts, ui.senders, notebookTitle)
+            Header(view, notebookTitle)
             HorizontalDivider()
             if (!locked) {
                 // Selectable so text can be copied by the system toolbar as well as from the menu.
                 SelectionContainer {
                     Text(
-                        parts.body, Modifier.fillMaxWidth().padding(vertical = 20.dp).testTag(Ids.NOTE_DETAIL),
+                        body, Modifier.fillMaxWidth().padding(vertical = 20.dp).testTag(Ids.NOTE_DETAIL),
                         style = MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp, lineHeight = 30.sp),
                     )
                 }
                 HorizontalDivider()
             }
             if (locked) UnlockCard(ui, view, cb)
-            StatusRow(statusWord, parts, canResend, cb.onSpeedUp)
+            StatusRow(view.noteStatus, view.noteHeight, view.noteBumpable, cb.onSpeedUp)
             if (ui.status.isNotEmpty()) StatusLine(ui.status, Modifier.padding(vertical = 8.dp))
         }
     }
@@ -152,28 +151,34 @@ fun NoteScreen(ui: UiView, view: NoteView, notebookTitle: String, cb: NoteCallba
         onDismissRequest = { confirmShare = false },
         title = { Text("Share this private note?") },
         text = { Text("Its text leaves the app unencrypted.") },
-        confirmButton = { TextButton(onClick = { confirmShare = false; cb.onShare(parts.body) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Share") } },
+        confirmButton = { TextButton(onClick = { confirmShare = false; cb.onShare(body) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Share") } },
         dismissButton = { TextButton(onClick = { confirmShare = false }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.NAV_BACK)) { Text("Cancel") } },
     )
 }
 
-/** Who the note is from and to. No time is shown until the contract carries one. */
+/** Who the note is from and to, and when, from the structured fields. */
 @Composable
-private fun Header(p: NoteParts, senders: List<uniffi.graffito_shell.SenderItem>, notebookTitle: String) {
-    // A name when the sender list has one for the address; otherwise the address itself (own notes: "You").
-    val name = if (p.received) nameForAddress(senders, p.from) else null
-    val recipients = p.to.map { nameForAddress(senders, it) ?: it }
+private fun Header(v: NoteView, notebookTitle: String) {
+    val own = v.noteIsOwn
+    val kind = v.noteSenderKind
+    val name = senderName(kind, v.noteSender.label, v.noteSender.address)
+    val recipients = v.noteRecipients.map { it.label.ifEmpty { shortAddress(it.address) } }
     val toLine = when {
-        p.received || !p.directed || recipients.isEmpty() -> "To ${notebookTitle.ifEmpty { "this notebook" }}"
+        !own || !v.noteIsDirected || recipients.isEmpty() -> "To ${notebookTitle.ifEmpty { "this notebook" }}"
         recipients.size == 1 -> "To ${recipients[0]}"
         else -> "To ${recipients[0]} and ${recipients.size - 1} more"
     }
+    val time = formatNoteDateTime(v.noteTimeUnix)
     Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Box(
             Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
             contentAlignment = Alignment.Center,
         ) {
-            val initial = if (p.received) name?.firstOrNull { it.isLetterOrDigit() }?.uppercase() else "Y"
+            val initial = when (kind) {
+                uniffi.graffito_shell.SenderKind.OWN -> "Y"
+                uniffi.graffito_shell.SenderKind.CONTACT, uniffi.graffito_shell.SenderKind.SELF_OTHER -> name.firstOrNull { it.isLetterOrDigit() }?.uppercase()
+                else -> null
+            }
             if (initial != null) {
                 Text(initial, color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.titleMedium)
             } else {
@@ -182,36 +187,35 @@ private fun Header(p: NoteParts, senders: List<uniffi.graffito_shell.SenderItem>
         }
         Column(Modifier.weight(1f)) {
             val medium = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium)
-            when {
-                !p.received -> Text("You", style = medium, maxLines = 1)
-                name != null -> Text(name, style = medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                p.from.isNotEmpty() -> MonoText(p.from, Modifier.fillMaxWidth(), middle = true, style = medium)
-                else -> Text("Unknown sender", style = medium, maxLines = 1)
+            if (kind == uniffi.graffito_shell.SenderKind.ADDRESS && v.noteSender.address.isNotEmpty()) {
+                MonoText(v.noteSender.address, Modifier.fillMaxWidth(), middle = true, style = medium)
+            } else {
+                Text(name, style = medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     toLine, Modifier.weight(1f, fill = false), maxLines = 2, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (p.private) Icon(Icons.Filled.Lock, contentDescription = null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (!p.private) Icon(com.byteapps.graffito.ui.PublicIcon, contentDescription = null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(if (p.private) "Private" else "Public", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (v.noteIsPrivate) Icon(Icons.Filled.Lock, contentDescription = null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!v.noteIsPrivate) Icon(com.byteapps.graffito.ui.PublicIcon, contentDescription = null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (v.noteIsPrivate) "Private" else "Public", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            // A received note that is still unconfirmed has no time (the shell keeps no first-seen time).
+            if (time.isNotEmpty()) Text(time, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
-/** The status dot and line; "Speed up" sits at its end while an own note is pending and can be bumped. */
+/** The status dot and line; "Speed up" sits at its end while the shell says the note can be bumped. */
 @Composable
-private fun StatusRow(word: String, p: NoteParts, speedUp: Boolean, onSpeedUp: () -> Unit) {
-    val color = when (word) {
-        "Confirmed", "Pending" -> MaterialTheme.colorScheme.onSurfaceVariant
-        else -> MaterialTheme.colorScheme.error
-    }
+private fun StatusRow(status: uniffi.graffito_shell.NoteStatus, height: Int, speedUp: Boolean, onSpeedUp: () -> Unit) {
+    val word = statusWord(status)
+    val color = statusColor(status)
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.size(8.dp).clip(CircleShape).background(color))
         Text(
-            if (word == "Confirmed" && p.block != null) "Confirmed · block ${groupDigits(p.block!!)}" else word,
+            if (status == uniffi.graffito_shell.NoteStatus.CONFIRMED && height > 0) "Confirmed · block ${groupDigits(height.toString())}" else word,
             Modifier.weight(1f).testTag(Ids.NOTE_STATUS), style = MaterialTheme.typography.bodyMedium, color = color,
         )
         if (speedUp) {
