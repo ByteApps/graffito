@@ -485,6 +485,7 @@ enum AccountPickerAction
   AccountsPage(i32)
   PickAccount(i32)
   ShowMoreAccounts
+  ShowMoreAccountsFrom(i32)
 enum Action
   Ui(UiAction)
   Modals(ModalsAction)

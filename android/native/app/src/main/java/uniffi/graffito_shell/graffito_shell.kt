@@ -5694,6 +5694,22 @@ sealed class AccountPickerAction {
     object ShowMoreAccounts : AccountPickerAction()
     
     
+    /**
+     * Slint callback `show-more-accounts-from`: the second step of
+     * `ShowMoreAccounts`, queued by the shell as an effect with the row
+     * count the request was made at. Clients never send it. It appends only
+     * while the picker is still on screen with that many rows, so a double
+     * tap or a navigation in between cannot append twice or touch the route.
+     */
+    data class ShowMoreAccountsFrom(
+        val v1: kotlin.Int) : AccountPickerAction()
+        
+    {
+        
+
+        companion object
+    }
+    
 
     
 
@@ -5717,6 +5733,9 @@ public object FfiConverterTypeAccountPickerAction : FfiConverterRustBuffer<Accou
                 FfiConverterInt.read(buf),
                 )
             3 -> AccountPickerAction.ShowMoreAccounts
+            4 -> AccountPickerAction.ShowMoreAccountsFrom(
+                FfiConverterInt.read(buf),
+                )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -5742,6 +5761,13 @@ public object FfiConverterTypeAccountPickerAction : FfiConverterRustBuffer<Accou
                 4UL
             )
         }
+        is AccountPickerAction.ShowMoreAccountsFrom -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterInt.allocationSize(value.v1)
+            )
+        }
     }
 
     override fun write(value: AccountPickerAction, buf: ByteBuffer) {
@@ -5758,6 +5784,11 @@ public object FfiConverterTypeAccountPickerAction : FfiConverterRustBuffer<Accou
             }
             is AccountPickerAction.ShowMoreAccounts -> {
                 buf.putInt(3)
+                Unit
+            }
+            is AccountPickerAction.ShowMoreAccountsFrom -> {
+                buf.putInt(4)
+                FfiConverterInt.write(value.v1, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

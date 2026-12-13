@@ -6604,6 +6604,15 @@ public enum AccountPickerAction: Equatable, Hashable {
      * true for one step while the page is derived.
      */
     case showMoreAccounts
+    /**
+     * Slint callback `show-more-accounts-from`: the second step of
+     * `ShowMoreAccounts`, queued by the shell as an effect with the row
+     * count the request was made at. Clients never send it. It appends only
+     * while the picker is still on screen with that many rows, so a double
+     * tap or a navigation in between cannot append twice or touch the route.
+     */
+    case showMoreAccountsFrom(Int32
+    )
 
 
 
@@ -6633,6 +6642,9 @@ public struct FfiConverterTypeAccountPickerAction: FfiConverterRustBuffer {
         
         case 3: return .showMoreAccounts
         
+        case 4: return .showMoreAccountsFrom(try FfiConverterInt32.read(from: &buf)
+        )
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -6654,6 +6666,11 @@ public struct FfiConverterTypeAccountPickerAction: FfiConverterRustBuffer {
         case .showMoreAccounts:
             writeInt(&buf, Int32(3))
         
+        
+        case let .showMoreAccountsFrom(v1):
+            writeInt(&buf, Int32(4))
+            FfiConverterInt32.write(v1, into: &buf)
+            
         }
     }
 }
