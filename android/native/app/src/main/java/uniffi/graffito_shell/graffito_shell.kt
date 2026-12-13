@@ -1193,6 +1193,17 @@ data class AccountPickerView (
      * `in-out`.
      */
     var `nbCreateName`: kotlin.String
+    , 
+    /**
+     * `in`. True while another page of rows can still be appended.
+     */
+    var `accountsCanLoadMore`: kotlin.Boolean
+    , 
+    /**
+     * `in`. True for one published step while "Show more accounts" derives
+     * the next page.
+     */
+    var `accountsLoading`: kotlin.Boolean
     
 ){
     
@@ -1213,6 +1224,8 @@ public object FfiConverterTypeAccountPickerView: FfiConverterRustBuffer<AccountP
             FfiConverterInt.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -1220,7 +1233,9 @@ public object FfiConverterTypeAccountPickerView: FfiConverterRustBuffer<AccountP
             FfiConverterSequenceTypeAccountItem.allocationSize(value.`accounts`) +
             FfiConverterInt.allocationSize(value.`accountPage`) +
             FfiConverterString.allocationSize(value.`accountPickMode`) +
-            FfiConverterString.allocationSize(value.`nbCreateName`)
+            FfiConverterString.allocationSize(value.`nbCreateName`) +
+            FfiConverterBoolean.allocationSize(value.`accountsCanLoadMore`) +
+            FfiConverterBoolean.allocationSize(value.`accountsLoading`)
     )
 
     override fun write(value: AccountPickerView, buf: ByteBuffer) {
@@ -1228,6 +1243,8 @@ public object FfiConverterTypeAccountPickerView: FfiConverterRustBuffer<AccountP
             FfiConverterInt.write(value.`accountPage`, buf)
             FfiConverterString.write(value.`accountPickMode`, buf)
             FfiConverterString.write(value.`nbCreateName`, buf)
+            FfiConverterBoolean.write(value.`accountsCanLoadMore`, buf)
+            FfiConverterBoolean.write(value.`accountsLoading`, buf)
     }
 }
 
@@ -2690,6 +2707,27 @@ data class ImportKeyView (
      * `in`.
      */
     var `importSuggestions`: Secret
+    , 
+    /**
+     * `in`. True when the text parses as importable key material, so an
+     * Import button may be enabled. False when empty or invalid.
+     */
+    var `importReady`: kotlin.Boolean
+    , 
+    /**
+     * `in`. Structured twin of `import_feedback`: empty, valid with a human
+     * label, or invalid with the message.
+     */
+    var `importFeedbackKind`: ImportFeedbackKind
+    , 
+    /**
+     * `in`. A one-line failure that leaves the text in the field unchanged
+     * (clipboard empty, file unreadable). Shown on the import screen next to
+     * the feedback; never touches `import_ready` or `import_feedback_kind`.
+     * Cleared on the next edit, a successful paste or file read, and when the
+     * screen is left.
+     */
+    var `importNotice`: kotlin.String
     
 ){
     
@@ -2710,6 +2748,9 @@ public object FfiConverterTypeImportKeyView: FfiConverterRustBuffer<ImportKeyVie
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterTypeSecret.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterTypeImportFeedbackKind.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -2717,7 +2758,10 @@ public object FfiConverterTypeImportKeyView: FfiConverterRustBuffer<ImportKeyVie
             FfiConverterTypeSecret.allocationSize(value.`importText`) +
             FfiConverterString.allocationSize(value.`importFeedback`) +
             FfiConverterBoolean.allocationSize(value.`importFeedbackOk`) +
-            FfiConverterTypeSecret.allocationSize(value.`importSuggestions`)
+            FfiConverterTypeSecret.allocationSize(value.`importSuggestions`) +
+            FfiConverterBoolean.allocationSize(value.`importReady`) +
+            FfiConverterTypeImportFeedbackKind.allocationSize(value.`importFeedbackKind`) +
+            FfiConverterString.allocationSize(value.`importNotice`)
     )
 
     override fun write(value: ImportKeyView, buf: ByteBuffer) {
@@ -2725,6 +2769,9 @@ public object FfiConverterTypeImportKeyView: FfiConverterRustBuffer<ImportKeyVie
             FfiConverterString.write(value.`importFeedback`, buf)
             FfiConverterBoolean.write(value.`importFeedbackOk`, buf)
             FfiConverterTypeSecret.write(value.`importSuggestions`, buf)
+            FfiConverterBoolean.write(value.`importReady`, buf)
+            FfiConverterTypeImportFeedbackKind.write(value.`importFeedbackKind`, buf)
+            FfiConverterString.write(value.`importNotice`, buf)
     }
 }
 
@@ -3884,6 +3931,20 @@ data class QuizView (
      * `in-out`.
      */
     var `quizAnswer`: Secret
+    , 
+    /**
+     * `in`. The three asked word numbers, 1-based and ascending ("Word 3",
+     * "Word 7", "Word 11"). Empty until the quiz screen is entered. Not
+     * secret: a position, never a word.
+     */
+    var `quizPositions`: List<kotlin.Int>
+    , 
+    /**
+     * `in`. After a failed verify: which of `quiz_positions` were wrong
+     * (1-based, ascending). Never the expected words. Empty while untried
+     * and after a pass or a new quiz.
+     */
+    var `quizWrongPositions`: List<kotlin.Int>
     
 ){
     
@@ -3902,17 +3963,23 @@ public object FfiConverterTypeQuizView: FfiConverterRustBuffer<QuizView> {
         return QuizView(
             FfiConverterString.read(buf),
             FfiConverterTypeSecret.read(buf),
+            FfiConverterSequenceInt.read(buf),
+            FfiConverterSequenceInt.read(buf),
         )
     }
 
     override fun allocationSize(value: QuizView) = (
             FfiConverterString.allocationSize(value.`quizPrompt`) +
-            FfiConverterTypeSecret.allocationSize(value.`quizAnswer`)
+            FfiConverterTypeSecret.allocationSize(value.`quizAnswer`) +
+            FfiConverterSequenceInt.allocationSize(value.`quizPositions`) +
+            FfiConverterSequenceInt.allocationSize(value.`quizWrongPositions`)
     )
 
     override fun write(value: QuizView, buf: ByteBuffer) {
             FfiConverterString.write(value.`quizPrompt`, buf)
             FfiConverterTypeSecret.write(value.`quizAnswer`, buf)
+            FfiConverterSequenceInt.write(value.`quizPositions`, buf)
+            FfiConverterSequenceInt.write(value.`quizWrongPositions`, buf)
     }
 }
 
@@ -5631,6 +5698,30 @@ sealed class AccountPickerAction {
         companion object
     }
     
+    /**
+     * Slint callback `show-more-accounts`: append the next page of rows to
+     * the list (rows already loaded stay). `accounts_loading` is published
+     * true for one step while the page is derived.
+     */
+    object ShowMoreAccounts : AccountPickerAction()
+    
+    
+    /**
+     * Slint callback `show-more-accounts-from`: the second step of
+     * `ShowMoreAccounts`, queued by the shell as an effect with the row
+     * count the request was made at. Clients never send it. It appends only
+     * while the picker is still on screen with that many rows, so a double
+     * tap or a navigation in between cannot append twice or touch the route.
+     */
+    data class ShowMoreAccountsFrom(
+        val v1: kotlin.Int) : AccountPickerAction()
+        
+    {
+        
+
+        companion object
+    }
+    
 
     
 
@@ -5653,6 +5744,10 @@ public object FfiConverterTypeAccountPickerAction : FfiConverterRustBuffer<Accou
             2 -> AccountPickerAction.PickAccount(
                 FfiConverterInt.read(buf),
                 )
+            3 -> AccountPickerAction.ShowMoreAccounts
+            4 -> AccountPickerAction.ShowMoreAccountsFrom(
+                FfiConverterInt.read(buf),
+                )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -5672,6 +5767,19 @@ public object FfiConverterTypeAccountPickerAction : FfiConverterRustBuffer<Accou
                 + FfiConverterInt.allocationSize(value.v1)
             )
         }
+        is AccountPickerAction.ShowMoreAccounts -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is AccountPickerAction.ShowMoreAccountsFrom -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterInt.allocationSize(value.v1)
+            )
+        }
     }
 
     override fun write(value: AccountPickerAction, buf: ByteBuffer) {
@@ -5683,6 +5791,15 @@ public object FfiConverterTypeAccountPickerAction : FfiConverterRustBuffer<Accou
             }
             is AccountPickerAction.PickAccount -> {
                 buf.putInt(2)
+                FfiConverterInt.write(value.v1, buf)
+                Unit
+            }
+            is AccountPickerAction.ShowMoreAccounts -> {
+                buf.putInt(3)
+                Unit
+            }
+            is AccountPickerAction.ShowMoreAccountsFrom -> {
+                buf.putInt(4)
                 FfiConverterInt.write(value.v1, buf)
                 Unit
             }
@@ -7993,6 +8110,117 @@ public object FfiConverterTypeHomeAction : FfiConverterRustBuffer<HomeAction>{
 
 
 /**
+ * Structured import feedback (`ImportKeyView::import_feedback_kind`), the
+ * typed twin of the `import_feedback` text.
+ */
+sealed class ImportFeedbackKind {
+    
+    /**
+     * Nothing typed.
+     */
+    object Empty : ImportFeedbackKind()
+    
+    
+    /**
+     * Importable. The payload is a human label such as "12-word recovery
+     * phrase" or "Account public key (watch-only)".
+     */
+    data class Valid(
+        val v1: kotlin.String) : ImportFeedbackKind()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * Not importable. The payload is the message shown to the user.
+     */
+    data class Invalid(
+        val v1: kotlin.String) : ImportFeedbackKind()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeImportFeedbackKind : FfiConverterRustBuffer<ImportFeedbackKind>{
+    override fun read(buf: ByteBuffer): ImportFeedbackKind {
+        return when(buf.getInt()) {
+            1 -> ImportFeedbackKind.Empty
+            2 -> ImportFeedbackKind.Valid(
+                FfiConverterString.read(buf),
+                )
+            3 -> ImportFeedbackKind.Invalid(
+                FfiConverterString.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: ImportFeedbackKind): ULong = when(value) {
+        is ImportFeedbackKind.Empty -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is ImportFeedbackKind.Valid -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+        is ImportFeedbackKind.Invalid -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
+    }
+
+    override fun write(value: ImportFeedbackKind, buf: ByteBuffer) {
+        when(value) {
+            is ImportFeedbackKind.Empty -> {
+                buf.putInt(1)
+                Unit
+            }
+            is ImportFeedbackKind.Valid -> {
+                buf.putInt(2)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is ImportFeedbackKind.Invalid -> {
+                buf.putInt(3)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
  * Callbacks of the Slint `ImportKey` global.
  */
 sealed class ImportKeyAction {
@@ -8798,6 +9026,51 @@ sealed class OnboardingAction {
         companion object
     }
     
+    /**
+     * Native Welcome "Create a new key" / "Create with 12 words" / "Create
+     * with 18 words": create `words` (12, 18 or 24) words from device
+     * randomness and land on the recovery-words screen in ONE step. The
+     * entropy-source screen is never published. Native-only (Slint keeps
+     * `door-create` then `pick-entropy-source`).
+     */
+    data class DoorCreateDevice(
+        val v1: kotlin.Int) : OnboardingAction()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * Native Welcome "Create with dice rolls…": start a dice sequence for
+     * `words` words and land on the dice screen directly. System back from
+     * that dice screen returns to Welcome. Native-only.
+     */
+    data class DoorCreateDice(
+        val v1: kotlin.Int) : OnboardingAction()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * Native Welcome "Add your own randomness…" then "Create key": create
+     * `words` words from device randomness mixed with the text the UI wrote
+     * to the secret input `ViewInput::EntropySalt`. The salt never travels
+     * in an action and is never logged. Native-only.
+     */
+    data class DoorCreateWithSalt(
+        val v1: kotlin.Int) : OnboardingAction()
+        
+    {
+        
+
+        companion object
+    }
+    
 
     
 
@@ -8817,6 +9090,15 @@ public object FfiConverterTypeOnboardingAction : FfiConverterRustBuffer<Onboardi
             1 -> OnboardingAction.RestoreSavedKey
             2 -> OnboardingAction.DoorImport
             3 -> OnboardingAction.DoorCreate(
+                FfiConverterInt.read(buf),
+                )
+            4 -> OnboardingAction.DoorCreateDevice(
+                FfiConverterInt.read(buf),
+                )
+            5 -> OnboardingAction.DoorCreateDice(
+                FfiConverterInt.read(buf),
+                )
+            6 -> OnboardingAction.DoorCreateWithSalt(
                 FfiConverterInt.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
@@ -8843,6 +9125,27 @@ public object FfiConverterTypeOnboardingAction : FfiConverterRustBuffer<Onboardi
                 + FfiConverterInt.allocationSize(value.v1)
             )
         }
+        is OnboardingAction.DoorCreateDevice -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterInt.allocationSize(value.v1)
+            )
+        }
+        is OnboardingAction.DoorCreateDice -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterInt.allocationSize(value.v1)
+            )
+        }
+        is OnboardingAction.DoorCreateWithSalt -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterInt.allocationSize(value.v1)
+            )
+        }
     }
 
     override fun write(value: OnboardingAction, buf: ByteBuffer) {
@@ -8857,6 +9160,21 @@ public object FfiConverterTypeOnboardingAction : FfiConverterRustBuffer<Onboardi
             }
             is OnboardingAction.DoorCreate -> {
                 buf.putInt(3)
+                FfiConverterInt.write(value.v1, buf)
+                Unit
+            }
+            is OnboardingAction.DoorCreateDevice -> {
+                buf.putInt(4)
+                FfiConverterInt.write(value.v1, buf)
+                Unit
+            }
+            is OnboardingAction.DoorCreateDice -> {
+                buf.putInt(5)
+                FfiConverterInt.write(value.v1, buf)
+                Unit
+            }
+            is OnboardingAction.DoorCreateWithSalt -> {
+                buf.putInt(6)
                 FfiConverterInt.write(value.v1, buf)
                 Unit
             }
@@ -14279,6 +14597,34 @@ public object FfiConverterTypeViewInput : FfiConverterRustBuffer<ViewInput>{
 }
 
 
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceInt: FfiConverterRustBuffer<List<kotlin.Int>> {
+    override fun read(buf: ByteBuffer): List<kotlin.Int> {
+        val len = buf.getInt()
+        return List<kotlin.Int>(len) {
+            FfiConverterInt.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.Int>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterInt.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.Int>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterInt.write(it, buf)
+        }
+    }
+}
 
 
 

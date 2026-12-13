@@ -263,6 +263,273 @@ fn without_a_key_accepting_terms_lands_on_onboarding() {
     f.wait("onboarding", |a| a.route() == Route::Onboarding);
 }
 
+/// Records the route each notification carries. Read on the shell thread
+/// inside `changed`, while the actor is parked in the notification, so it is
+/// exactly the route that publish made visible.
+struct RouteTrace {
+    app: OnceLock<Weak<GraffitoApp>>,
+    seen: Mutex<Vec<Route>>,
+}
+
+impl AppListener for RouteTrace {
+    fn changed(&self, _sections: Vec<ViewSection>) {
+        if let Some(app) = self.app.get().and_then(|w| w.upgrade()) {
+            let r = app.route();
+            let mut seen = self.seen.lock().unwrap();
+            if seen.last() != Some(&r) {
+                seen.push(r);
+            }
+        }
+    }
+}
+
+fn welcome() -> (Fixture, Arc<RouteTrace>) {
+    let f = Fixture::start(false, false);
+    f.wait("terms gate", |a| a.route() == Route::Terms);
+    f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
+    f.wait("onboarding", |a| a.route() == Route::Onboarding);
+    let trace = Arc::new(RouteTrace { app: OnceLock::new(), seen: Mutex::new(Vec::new()) });
+    let _ = trace.app.set(Arc::downgrade(&f.app));
+    f.app.subscribe(trace.clone());
+    (f, trace)
+}
+
+/// The native Welcome: "Create a new key" and "Create with 12 / 18 words"
+/// reach the recovery words in ONE published step. No listener is ever told
+/// about the entropy-source route, and system back returns to Welcome.
+#[test]
+fn direct_create_publishes_no_intermediate_route_and_back_returns_to_welcome() {
+    let (f, trace) = welcome();
+    // Wait on what the LISTENER was told (the trace), not on the mirror: the
+    // mirror can already show the final route before the last notification ran.
+    let told = |route: Route, count: usize| {
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            {
+                let seen = trace.seen.lock().unwrap();
+                if seen.len() >= count && seen.last() == Some(&route) {
+                    return;
+                }
+            }
+            assert!(Instant::now() < end, "listener never heard {route:?} as notification {count}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    for (i, words) in [24usize, 12, 18].into_iter().enumerate() {
+        f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateDevice(words as i32)));
+        told(Route::BackupWords, 2 + 2 * i);
+        assert_eq!(f.app.ui().backup_word_list.len(), words);
+        f.app.dispatch(Action::Ui(UiAction::NavBack));
+        told(Route::Onboarding, 3 + 2 * i);
+    }
+    let seen = trace.seen.lock().unwrap().clone();
+    assert!(!seen.contains(&Route::EntropySource), "listener saw the entropy-source route: {seen:?}");
+    assert_eq!(
+        seen,
+        vec![
+            Route::Onboarding, // the replay on subscribe
+            Route::BackupWords,
+            Route::Onboarding,
+            Route::BackupWords,
+            Route::Onboarding,
+            Route::BackupWords,
+            Route::Onboarding
+        ]
+    );
+}
+
+#[test]
+fn direct_dice_and_own_randomness_skip_the_entropy_source_screen() {
+    let (f, trace) = welcome();
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateDice(12)));
+    f.wait("dice", |a| a.route() == Route::Dice);
+    f.app.dispatch(Action::Ui(UiAction::NavBack));
+    f.wait("welcome", |a| a.route() == Route::Onboarding);
+
+    // The salt travels as the secret input, never in the action.
+    let marker = "zq-bridge-salt-marker-5521";
+    f.app.set_input(ViewInput::EntropySalt(Secret::from(marker)));
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateWithSalt(24)));
+    f.wait("recovery words", |a| a.route() == Route::BackupWords);
+    assert_eq!(f.app.ui().backup_word_list.len(), 24);
+    assert!(!format!("{:?}", f.app.backup_words()).contains(marker), "salt shown by Debug");
+    assert!(f.host.calls().iter().all(|c| !c.contains(marker)), "salt reached the host");
+    f.app.dispatch(Action::Ui(UiAction::NavBack));
+    f.wait("welcome", |a| a.route() == Route::Onboarding);
+    let seen = trace.seen.lock().unwrap().clone();
+    assert!(!seen.contains(&Route::EntropySource), "{seen:?}");
+}
+
+/// The new quiz fields, the import readiness and the account list cross the
+/// bridge from a real shell.
+#[test]
+fn quiz_import_and_accounts_fields_cross_the_bridge_in_real_mode() {
+    let (f, _trace) = welcome();
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateDevice(12)));
+    f.wait("words", |a| a.route() == Route::BackupWords);
+    f.app.dispatch(Action::BackupWords(BackupWordsAction::BackupContinue));
+    f.wait("quiz", |a| a.route() == Route::Quiz);
+    let q = f.app.quiz();
+    assert_eq!(q.quiz_positions.len(), 3);
+    f.app.dispatch(Action::Quiz(QuizAction::QuizSubmit(Secret::from("nope nope nope"))));
+    f.wait("wrong positions", |a| a.quiz().quiz_wrong_positions == a.quiz().quiz_positions);
+
+    f.app.dispatch(Action::Ui(UiAction::NavBack));
+    f.app.dispatch(Action::Ui(UiAction::NavBack));
+    f.wait("welcome", |a| a.route() == Route::Onboarding);
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorImport));
+    f.wait("import", |a| a.route() == Route::ImportKey);
+    assert!(!f.app.import_key().import_ready);
+    f.app.dispatch(Action::ImportKey(ImportKeyAction::ImportChanged(Secret::from(TEST_WORDS))));
+    f.wait("ready", |a| a.import_key().import_ready);
+    assert_eq!(
+        f.app.import_key().import_feedback_kind,
+        ImportFeedbackKind::Valid("12-word recovery phrase".into())
+    );
+    f.app.dispatch(Action::ImportKey(ImportKeyAction::ImportChanged(Secret::from("abandon"))));
+    f.wait("invalid", |a| matches!(a.import_key().import_feedback_kind, ImportFeedbackKind::Invalid(_)));
+    assert!(!f.app.import_key().import_ready);
+
+    // The account list: import the key, open the picker from Settings.
+    f.app.dispatch(Action::ImportKey(ImportKeyAction::ImportConfirm(Secret::from(TEST_WORDS))));
+    f.wait("notebooks", |a| a.route() == Route::Notebooks);
+    f.app.dispatch(Action::Settings(SettingsAction::OpenAccountPicker));
+    f.wait("picker", |a| a.route() == Route::AccountPicker);
+    let p = f.app.account_picker();
+    assert_eq!(p.accounts.iter().map(|r| r.index).collect::<Vec<_>>(), vec![0, 1, 2, 3, 4]);
+    assert!(p.accounts_can_load_more && !p.accounts_loading);
+    f.app.dispatch(Action::AccountPicker(AccountPickerAction::ShowMoreAccounts));
+    f.wait("ten rows", |a| a.account_picker().accounts.len() >= 10);
+    let p = f.app.account_picker();
+    assert!(!p.accounts_loading && p.accounts_can_load_more);
+    // The driver runs a tap and its queued step before the next message, so a
+    // second tap after the first is a genuine second page.
+    f.app.dispatch(Action::AccountPicker(AccountPickerAction::ShowMoreAccounts));
+    f.wait("fifteen rows", |a| a.account_picker().accounts.len() >= 15);
+    assert_eq!(f.app.account_picker().accounts.len(), 15);
+    assert_eq!(f.app.route(), Route::AccountPicker);
+}
+
+/// Reads the counter first, then the view, exactly as the contract tells a
+/// client to, and records each pair.
+struct PairTrace {
+    app: OnceLock<Weak<GraffitoApp>>,
+    seen: Mutex<Vec<(u64, String)>>,
+    /// Parks the first Quiz notification (after its pair is recorded), on the
+    /// actor thread, until released or 30 s pass.
+    park: Mutex<Option<(Sender<()>, std::sync::mpsc::Receiver<()>)>>,
+}
+
+impl AppListener for PairTrace {
+    fn changed(&self, sections: Vec<ViewSection>) {
+        if !sections.contains(&ViewSection::Quiz) {
+            return;
+        }
+        if let Some(app) = self.app.get().and_then(|w| w.upgrade()) {
+            let applied = app.inputs_applied();
+            let answer = app.quiz().quiz_answer.as_str().to_string();
+            self.seen.lock().unwrap().push((applied, answer));
+        }
+        let parked = self.park.lock().unwrap().take();
+        if let Some((entered, release)) = parked {
+            let _ = entered.send(());
+            let _ = release.recv_timeout(Duration::from_secs(30));
+        }
+    }
+}
+
+/// The review case: the quiz answer is typed "appl", cleared, typed "apple",
+/// then the shell opens a new quiz and clears the answer to "". The client's
+/// recent values include "", so value matching cannot tell that rewrite from
+/// an echo; the sequence can: the snapshot carries applied >= sent.
+#[test]
+fn a_shell_rewrite_to_a_value_typed_earlier_is_told_from_a_stale_snapshot() {
+    let (f, _trace) = welcome();
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateDevice(12)));
+    f.wait("words", |a| a.route() == Route::BackupWords);
+    f.app.dispatch(Action::BackupWords(BackupWordsAction::BackupContinue));
+    f.wait("quiz", |a| a.route() == Route::Quiz);
+    let pairs = Arc::new(PairTrace { app: OnceLock::new(), seen: Mutex::new(Vec::new()), park: Mutex::new(None) });
+    let _ = pairs.app.set(Arc::downgrade(&f.app));
+    f.app.subscribe(pairs.clone());
+    pairs.seen.lock().unwrap().clear();
+
+    let base = f.app.inputs_applied();
+    let a = f.app.set_input(ViewInput::QuizAnswer(Secret::from("appl")));
+    let b = f.app.set_input(ViewInput::QuizAnswer(Secret::from("")));
+    let c = f.app.set_input(ViewInput::QuizAnswer(Secret::from("apple")));
+    assert_eq!((a, b, c), (base + 1, base + 2, base + 3));
+    f.wait("inputs applied", |app| app.inputs_applied() >= c);
+    assert_eq!(f.app.quiz().quiz_answer.as_str().to_string(), "apple");
+
+    // The shell now clears the answer (a new quiz).
+    f.app.dispatch(Action::BackupWords(BackupWordsAction::BackupContinue));
+    f.wait("shell cleared it", |app| app.quiz().quiz_answer.as_str().to_string().is_empty());
+    f.wait("notified", |_| !pairs.seen.lock().unwrap().is_empty());
+    let seen = pairs.seen.lock().unwrap().clone();
+    // The rewrite's notification carries a count at or above what the client
+    // sent: authoritative, so the client adopts "" although "" is one of the
+    // values it sent. No notification claims a count below `c` once the
+    // inputs were applied.
+    let (applied, answer) = seen.last().unwrap();
+    assert!(*applied >= c, "{seen:?}");
+    assert_eq!(answer, "");
+}
+
+/// Fixture mode: numbers increase, and the counter equals the number of
+/// inputs received (also when nothing is recorded).
+#[test]
+fn fixture_mode_numbers_inputs_and_counts_them_applied() {
+    let app = GraffitoApp::new_fixture("quiz".into()).unwrap();
+    assert_eq!(app.inputs_applied(), 0);
+    assert_eq!(app.set_input(ViewInput::QuizAnswer(Secret::from("a"))), 1);
+    assert_eq!(app.set_input(ViewInput::QuizAnswer(Secret::from("b"))), 2);
+    assert_eq!(app.inputs_applied(), 2);
+    assert_eq!(app.inputs().len(), 2);
+    app.clear_inputs();
+    assert_eq!(app.inputs_applied(), 2, "clearing the log does not rewind the counter");
+    assert_eq!(app.set_input(ViewInput::QuizAnswer(Secret::from("c"))), 3);
+    let plain = GraffitoApp::new();
+    assert_eq!(plain.set_input(ViewInput::ComposeText("x".into())), 1);
+    assert_eq!(plain.inputs_applied(), 1);
+}
+
+/// A rejected input (the shell wrote the field and the UI had not read it)
+/// still consumes its number and re-notifies, so a client never waits.
+#[test]
+fn a_rejected_input_still_reaches_its_number() {
+    let (f, _trace) = welcome();
+    // Do not read a getter in between: a getter read acknowledges the
+    // section, and an acknowledged field accepts the UI's value.
+    f.rec.log.lock().unwrap().clear();
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateDevice(0))); // shell writes ui.status
+    let end = Instant::now() + Duration::from_secs(30);
+    while !f.heard(ViewSection::Ui) {
+        assert!(Instant::now() < end, "status not published");
+        thread::sleep(Duration::from_millis(5));
+    }
+    let before = f.app.inputs_applied();
+    let n = f.app.set_input(ViewInput::Status("mine".into()));
+    assert_eq!(n, before + 1);
+    f.wait("number reached", |a| a.inputs_applied() >= n);
+    assert!(f.app.ui().status.contains("0-word"), "the shell's value won: {}", f.app.ui().status);
+}
+
+/// A restarted app starts at 0; after shutdown `set_input` returns 0.
+#[test]
+fn the_counter_starts_at_zero_for_each_app_and_set_input_reports_a_dead_app() {
+    {
+        let (f, _t) = welcome();
+        let n = f.app.set_input(ViewInput::ComposeText("x".into()));
+        f.wait("applied", |a| a.inputs_applied() >= n);
+        assert!(n >= 1);
+        f.app.shutdown();
+        assert_eq!(f.app.set_input(ViewInput::ComposeText("y".into())), 0);
+    }
+    let (f, _t) = welcome();
+    assert_eq!(f.app.inputs_applied(), 0, "a new app instance starts at 0");
+}
+
 #[test]
 fn navigation_changes_the_route_and_names_the_sections() {
     let f = Fixture::start(true, false);
@@ -817,4 +1084,121 @@ fn a_copy_queued_ahead_of_nav_back_does_not_drop_it() {
     release_tx.send(()).unwrap();
     f.wait("Back navigated after the copy", |a| a.route() == Route::Notebooks);
     assert_eq!(f.host.count("set_clipboard_text:x"), 1);
+}
+
+/// A snapshot published before the client's own input carries a LOWER count:
+/// the actor is parked inside the notification, the client sends an input
+/// (number `sent`), and the notification's pair is `applied < sent`: ignore.
+#[test]
+fn a_snapshot_published_before_the_input_carries_a_lower_count() {
+    let (f, _trace) = welcome();
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateDevice(12)));
+    f.wait("words", |a| a.route() == Route::BackupWords);
+    let pairs = Arc::new(PairTrace { app: OnceLock::new(), seen: Mutex::new(Vec::new()), park: Mutex::new(None) });
+    let _ = pairs.app.set(Arc::downgrade(&f.app));
+    let (entered_tx, entered_rx) = channel();
+    let (release_tx, release_rx) = channel();
+    *pairs.park.lock().unwrap() = Some((entered_tx, release_rx));
+    f.app.subscribe(pairs.clone());
+    pairs.seen.lock().unwrap().clear();
+    // The new quiz is a shell write to the quiz section; its notification parks.
+    f.app.dispatch(Action::BackupWords(BackupWordsAction::BackupContinue));
+    entered_rx.recv_timeout(Duration::from_secs(30)).expect("a quiz notification");
+    let (stale_applied, _) = pairs.seen.lock().unwrap().last().cloned().unwrap();
+    let sent = f.app.set_input(ViewInput::QuizAnswer(Secret::from("apple")));
+    assert!(stale_applied < sent, "the parked snapshot ({stale_applied}) predates the input ({sent})");
+    assert!(f.app.inputs_applied() < sent, "the actor is parked, the input is not applied yet");
+    let _ = release_tx.send(());
+    f.wait("input applied", |a| a.inputs_applied() >= sent);
+    assert_eq!(f.app.quiz().quiz_answer.as_str(), "apple");
+}
+
+/// Several threads call `set_input` at once: the numbers are unique and
+/// contiguous, and the last-applied value is the one with the highest number.
+#[test]
+fn concurrent_set_input_is_numbered_in_the_order_it_is_applied() {
+    let (f, _trace) = welcome();
+    let base = f.app.inputs_applied();
+    let results: Arc<Mutex<Vec<(u64, String)>>> = Arc::new(Mutex::new(Vec::new()));
+    let threads: Vec<_> = (0..4)
+        .map(|t| {
+            let app = f.app.clone();
+            let results = results.clone();
+            thread::spawn(move || {
+                let mut last = 0;
+                for j in 0..40 {
+                    let v = format!("t{t}-{j}");
+                    let n = app.set_input(ViewInput::ComposeText(v.clone()));
+                    assert!(n > last, "numbers rise within a thread");
+                    last = n;
+                    results.lock().unwrap().push((n, v));
+                }
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap();
+    }
+    f.wait("all applied", |a| a.inputs_applied() >= base + 160);
+    let mut r = results.lock().unwrap().clone();
+    r.sort();
+    let numbers: Vec<u64> = r.iter().map(|(n, _)| *n).collect();
+    assert_eq!(numbers, (base + 1..=base + 160).collect::<Vec<_>>(), "unique and contiguous");
+    assert_eq!(f.app.compose().compose_text, r.last().unwrap().1, "applied in number order");
+}
+
+/// The salt stays through the create flow (Regenerate mixes it again) and is
+/// spent when the user goes Back to Welcome: the shell clears it, a second
+/// create without new text fails, and a client that has read the section (the
+/// normal `changed`-then-read pattern) can send a new salt.
+#[test]
+fn the_salt_is_cleared_after_a_create_and_a_new_one_needs_a_re_read() {
+    let (f, _trace) = welcome();
+    let n = f.app.set_input(ViewInput::EntropySalt(Secret::from("my own words")));
+    f.wait("salt applied", |a| a.inputs_applied() >= n);
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateWithSalt(12)));
+    f.wait("words", |a| a.route() == Route::BackupWords);
+    f.app.dispatch(Action::BackupWords(BackupWordsAction::RegenerateWords));
+    f.app.dispatch(Action::Ui(UiAction::DiceRoll(1)));
+    f.wait("regenerated", |a| a.ui().dice_count >= 1);
+    assert_eq!(f.app.backup_words().entropy_salt.as_str(), "my own words", "kept for Regenerate");
+    f.app.dispatch(Action::Ui(UiAction::NavBack));
+    f.wait("welcome", |a| a.route() == Route::Onboarding);
+    f.wait("salt spent by Back", |_| f.heard(ViewSection::BackupWords));
+
+    // No re-read yet: an input for the cleared field is rejected (the shell's
+    // value wins), still consuming its number.
+    let lost = f.app.set_input(ViewInput::EntropySalt(Secret::from("lost")));
+    f.wait("lost processed", |a| a.inputs_applied() >= lost);
+    assert!(f.app.backup_words().entropy_salt.as_str().is_empty(), "read: shell value, and acknowledged");
+    // A second create without new text fails with err=empty.
+    f.app.dispatch(Action::Ui(UiAction::DiceRoll(1)));
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateWithSalt(12)));
+    f.wait("status set", |a| a.ui().status.contains("own"));
+    assert_eq!(f.app.route(), Route::Onboarding);
+
+    // After the read, a new salt applies and creates again.
+    let again = f.app.set_input(ViewInput::EntropySalt(Secret::from("new words")));
+    f.wait("new salt applied", |a| a.inputs_applied() >= again);
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateWithSalt(18)));
+    f.wait("second create", |a| a.route() == Route::BackupWords);
+    assert_eq!(f.app.ui().backup_word_list.len(), 18);
+}
+
+/// A paste with an empty clipboard shows a notice on the import screen
+/// (a view field, not the status), leaves readiness alone, and the notice is
+/// gone after Back, so Welcome never shows it.
+#[test]
+fn an_import_paste_error_is_a_notice_that_back_clears() {
+    let (f, _trace) = welcome();
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorImport));
+    f.wait("import", |a| a.route() == Route::ImportKey);
+    f.app.dispatch(Action::ImportKey(ImportKeyAction::PasteImport));
+    f.wait("notice", |a| a.import_key().import_notice == "clipboard empty");
+    assert!(!f.app.import_key().import_ready);
+    assert!(f.app.ui().status.is_empty(), "not the status path");
+    f.app.dispatch(Action::Ui(UiAction::NavBack));
+    f.wait("welcome", |a| a.route() == Route::Onboarding);
+    f.wait("cleared", |a| a.import_key().import_notice.is_empty());
+    assert!(f.app.ui().status.is_empty());
 }

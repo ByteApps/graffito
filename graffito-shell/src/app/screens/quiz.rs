@@ -8,10 +8,37 @@ pub fn on_quiz_submit(&mut self, answer: String) {
         let Some(phrase) = self.pending_mnemonic.clone() else { return };
         let words: Vec<&str> = phrase.split(' ').collect();
         let expect: Vec<&str> = self.quiz_indices.iter().map(|i| words[*i]).collect();
+        // Answer format: a client with one field per position joins them with
+        // a single "\n" (empty fields kept, so position k is field k). The
+        // newline split is used only when it yields exactly the asked number
+        // of fields (trailing empty ones dropped); anything else is split on
+        // whitespace, so "w1 w2 w3\n" and "w1 w2\nw3" still work.
+        let by_field = || -> Option<Vec<String>> {
+            if !answer.contains('\n') {
+                return None;
+            }
+            let mut v: Vec<String> = answer.split('\n').map(|x| x.trim().to_lowercase()).collect();
+            while v.last().is_some_and(|s| s.is_empty()) {
+                v.pop();
+            }
+            (v.len() == expect.len()).then_some(v)
+        };
         let got: Vec<String> =
-            answer.split_whitespace().map(|x| x.to_lowercase()).collect();
+            by_field().unwrap_or_else(|| answer.split_whitespace().map(|x| x.to_lowercase()).collect());
         let ok = got == expect;
+        let too_many = got.len() > expect.len();
         println!("cb: quiz ok={ok}");
+        // Which asked positions were wrong, 1-based; positions only, never the
+        // expected words. A short answer marks every position it lacks; extra
+        // words (more entries than positions) mark every asked position.
+        let wrong: Vec<i32> = self
+            .quiz_indices
+            .iter()
+            .enumerate()
+            .filter(|(k, i)| too_many || got.get(*k).map(|g| g.as_str()) != Some(words[**i]))
+            .map(|(_, i)| *i as i32 + 1)
+            .collect();
+        self.view.quiz.quiz_wrong_positions = wrong;
         if !ok {
             self.view.ui.status = "mismatch — check your written words and try again".into();
             return;
@@ -23,6 +50,10 @@ pub fn on_quiz_submit(&mut self, answer: String) {
         self.nb_index = 0;
         match self.activate(&phrase, true) {
             Ok(()) => {
+                self.view.quiz.quiz_wrong_positions = Vec::new();
+                self.view.quiz.quiz_positions = Vec::new();
+                // The salt did its job; it must not seed the next create.
+                self.view.backup_words.entropy_salt = "".into();
                 self.pending_mnemonic = None;
                 self.view.ui.status = "".into();
                 // Onboarding unification (Sal 2026-07-21, superseding the

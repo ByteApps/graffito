@@ -278,6 +278,31 @@ differs from the text below, the mockup wins. Its main decisions:
   added to the fee, amount kept), and a single Options row; Review states
   the action in one sentence with transaction details collapsed.
 
+Onboarding and later mockup decisions (updated 2026-12-12, contract
+additions in `docs/plans/native-ui-contracts.md`, "Contract additions
+(onboarding mockup)"). Where they differ from the Welcome bullet above, these
+win:
+
+- "Create a new key" goes straight to 24 words from device randomness (no
+  entropy-source screen). 12 words, 18 words, dice rolls and "Add your own
+  randomness" (a text, then "Create key") sit under a "More options" menu.
+  The recovery words screen has no Copy action and its button stays pinned
+  at the bottom.
+- The quiz has three separate fields ("Word 3", "Word 7", "Word 11"); errors
+  name the wrong positions ("Word 7 doesn't match. Check your paper copy.").
+  Verify and Import stay disabled until filled and show errors inline.
+- When a saved key is found ("A saved key was found on this iPhone."),
+  "Continue with saved key" is the primary action.
+- The account picker is a scrolling list with a "Show more accounts" row that
+  appends the next page, not Previous / Next paging.
+- Overflow wording is "Send again" (not Rebroadcast).
+- Notes sender filter: on iPhone a filter button beside search opens a
+  sender menu with a "Showing notes from … · Show all" line; on Android one
+  "From" chip opens a bottom sheet with search.
+- Android Settings is a sectioned list (Key and account, Notes, Connection,
+  General) with an Account row, Quantum protection as a switch, and
+  "Use a different key…" in red with a confirmation.
+
 Shared across the three:
 
 - **Native controls first.** Many of the Slint app's widgets (its text

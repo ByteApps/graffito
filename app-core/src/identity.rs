@@ -350,9 +350,16 @@ pub fn generate_mnemonic_with_salt(word_count: usize, salt: &str) -> Result<bip3
     if salt.trim().is_empty() {
         return generate_mnemonic(word_count);
     }
-    use sha2::{Digest, Sha256};
     let mut csprng = Zeroizing::new([0u8; 32]);
     getrandom::getrandom(&mut csprng[..]).map_err(|_| Error::Entropy)?;
+    mnemonic_from_csprng_and_salt(entropy_len, &csprng, salt)
+}
+
+/// SHA-256(csprng || salt), truncated to `entropy_len` bytes, as a mnemonic.
+/// Split out so a test can feed fixed "CSPRNG" bytes and show the salt
+/// changes the result.
+fn mnemonic_from_csprng_and_salt(entropy_len: usize, csprng: &[u8; 32], salt: &str) -> Result<bip39::Mnemonic, Error> {
+    use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     hasher.update(&csprng[..]);
     hasher.update(salt.as_bytes());
@@ -360,6 +367,23 @@ pub fn generate_mnemonic_with_salt(word_count: usize, salt: &str) -> Result<bip3
     entropy.copy_from_slice(&hasher.finalize());
     bip39::Mnemonic::from_entropy_in(bip39::Language::English, &entropy[..entropy_len])
         .map_err(|e| Error::Mnemonic(e.to_string()))
+}
+
+#[cfg(test)]
+mod salt_tests {
+    use super::*;
+
+    #[test]
+    fn the_same_random_bytes_with_two_salts_give_different_mnemonics() {
+        let bytes = [7u8; 32];
+        let a = mnemonic_from_csprng_and_salt(16, &bytes, "alpha").unwrap().to_string();
+        let b = mnemonic_from_csprng_and_salt(16, &bytes, "beta").unwrap().to_string();
+        let a2 = mnemonic_from_csprng_and_salt(16, &bytes, "alpha").unwrap().to_string();
+        assert_ne!(a, b, "the salt must change the result");
+        assert_eq!(a, a2, "same bytes and salt are deterministic");
+        assert_eq!(a.split(' ').count(), 12);
+        assert_eq!(mnemonic_from_csprng_and_salt(32, &bytes, "alpha").unwrap().to_string().split(' ').count(), 24);
+    }
 }
 
 // ---------------------------------------------------------------------------

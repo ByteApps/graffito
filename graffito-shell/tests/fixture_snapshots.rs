@@ -171,7 +171,7 @@ fn modal_enum_matches_the_fixture_names() {
 /// `terms-accept` is the first-run gate; `terms` stays the read-only re-view.
 #[test]
 fn terms_accept_is_the_first_run_state_of_the_terms_route() {
-    assert_eq!(VARIANTS, ["terms-accept"]);
+    assert_eq!(VARIANTS[0], "terms-accept");
     let accept = fixture("terms-accept").unwrap();
     let review = fixture("terms").unwrap();
     assert_eq!(accept.ui.screen, Route::Terms);

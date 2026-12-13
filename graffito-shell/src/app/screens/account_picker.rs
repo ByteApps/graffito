@@ -2,17 +2,26 @@
 //! plans/PLAN-graffito-app-arch.md).
 
 use crate::app::*;
+use crate::AccountPickerAction;
 
-/// One picker page: 5 ACCOUNTS, each shown by its notebook-0 address.
-pub fn account_rows(
+/// Rows per page: the first batch, and each "Show more accounts" batch.
+pub const PAGE_ROWS: u32 = 5;
+/// BIP-32 hardened boundary: indexes at or above it cannot be non-hardened
+/// path elements, so the list ends there.
+pub const MAX_INDEX: u32 = 0x8000_0000;
+
+/// Account rows `start..start + count`, each shown by its notebook-0 address.
+/// Stops at the index limit or at the first index that cannot be derived.
+pub fn account_rows_from(
     material_str: &str,
     network: Network,
-    page: u32,
+    start: u32,
+    count: u32,
     active: Option<u32>,
 ) -> Vec<crate::AccountItem> {
     let Ok(material) = parse_key_material(material_str, network) else { return vec![] };
-    (page * 5..page * 5 + 5)
-        .filter_map(|i| {
+    (start..start.saturating_add(count).min(MAX_INDEX))
+        .map_while(|i| {
             let ident = realize(&material, network, i, 0).ok()?;
             Some(crate::AccountItem {
                 index: i as i32,
@@ -25,23 +34,48 @@ pub fn account_rows(
         .collect()
 }
 
+/// One picker page (`PAGE_ROWS` accounts), the deprecated page-at-a-time view.
+pub fn account_rows(
+    material_str: &str,
+    network: Network,
+    page: u32,
+    active: Option<u32>,
+) -> Vec<crate::AccountItem> {
+    account_rows_from(material_str, network, page.saturating_mul(PAGE_ROWS), PAGE_ROWS, active)
+}
+
+/// Whether another batch can follow `rows` (the last batch loaded): it was
+/// full and the next index is still below the limit.
+pub fn more_after(rows: &[crate::AccountItem], batch: u32) -> bool {
+    rows.last().is_some_and(|r| rows_full(rows, batch) && (r.index as u32).saturating_add(1) < MAX_INDEX)
+}
+
+fn rows_full(rows: &[crate::AccountItem], batch: u32) -> bool {
+    rows.len() as u32 >= batch
+}
+
+/// Open the account list: every row from account 0 through the end of the
+/// page that holds `page`, so the active account is on screen and "Show more
+/// accounts" continues after it.
 pub fn show_account_picker(v: &mut crate::Views, material: &str, network: Network, page: u32, active: Option<u32>) {
+    let rows = account_rows_from(material, network, 0, (page.saturating_add(1)).saturating_mul(PAGE_ROWS), active);
     v.account_picker.account_page = page as i32;
-    v.account_picker.accounts = account_rows(material, network, page, active);
+    v.account_picker.accounts_can_load_more = more_after(&rows, (page.saturating_add(1)).saturating_mul(PAGE_ROWS));
+    v.account_picker.accounts_loading = false;
+    v.account_picker.accounts = rows;
     v.ui.screen = Route::AccountPicker;
 }
 
 impl State {
-/// One picker page: 5 NOTEBOOK ADDRESSES — receive-chain indexes `0/i`
-/// of the ACTIVE account (create-notebook / consolidate-destination
-/// rows).
-pub fn index_rows(&self, page: u32) -> Vec<crate::AccountItem> {
+/// Notebook-address rows `start..start + count` (receive-chain indexes `0/i`
+/// of the ACTIVE account: create-notebook / consolidate-destination rows).
+pub fn index_rows_from(&self, start: u32, count: u32) -> Vec<crate::AccountItem> {
     let st = self;
     let Some(material_str) = st.material.as_deref() else { return vec![] };
     let Ok(material) = parse_key_material(material_str, st.network) else { return vec![] };
     let active = st.ident.as_ref().map(|i| i.index);
-    (page * 5..page * 5 + 5)
-        .filter_map(|i| {
+    (start..start.saturating_add(count).min(MAX_INDEX))
+        .map_while(|i| {
             let ident = realize(&material, st.network, st.account, i).ok()?;
             Some(crate::AccountItem {
                 index: i as i32,
@@ -52,6 +86,11 @@ pub fn index_rows(&self, page: u32) -> Vec<crate::AccountItem> {
             })
         })
         .collect()
+}
+
+/// One picker page: 5 NOTEBOOK ADDRESSES.
+pub fn index_rows(&self, page: u32) -> Vec<crate::AccountItem> {
+    self.index_rows_from(page.saturating_mul(PAGE_ROWS), PAGE_ROWS)
 }
 }
 
@@ -70,7 +109,81 @@ pub fn on_accounts_page(&mut self, delta: i32) {
             .map(|z| String::from(z.as_str()));
         let Some(material) = material else { return };
         let active = if self.pending_import.is_some() { None } else { Some(self.account) };
-        show_account_picker(&mut self.view, &material, self.network, page, active);
+        // Deprecated paging: replaces the list with the one page, as before.
+        let rows = account_rows(&material, self.network, page, active);
+        self.view.account_picker.account_page = page as i32;
+        self.view.account_picker.accounts_can_load_more = more_after(&rows, PAGE_ROWS);
+        self.view.account_picker.accounts_loading = false;
+        self.view.account_picker.accounts = rows;
+        self.view.ui.screen = Route::AccountPicker;
+    }
+
+/// `AccountPickerAction::ShowMoreAccounts`, step one. Ignored unless the
+/// picker is on screen, there is more to load, and no load is pending (so a
+/// double tap is one request). Publishes `accounts_loading = true` and queues
+/// step two with the row count it was requested at.
+pub fn on_show_more_accounts(&mut self) {
+        let ap = &self.view.account_picker;
+        if self.view.ui.screen != Route::AccountPicker
+            || ap.accounts_loading
+            || !ap.accounts_can_load_more
+            || ap.accounts.is_empty()
+        {
+            return;
+        }
+        println!("cb: show-more-accounts");
+        let from = ap.accounts.len() as i32;
+        self.view.account_picker.accounts_loading = true;
+        self.effects.push(crate::Effect::Invoke(AccountPickerAction::ShowMoreAccountsFrom(from).into()));
+    }
+
+/// Step two (`ShowMoreAccountsFrom(n)`): derives the next batch after the
+/// last row, appends it and clears the flag. A no-op (flag cleared) when the
+/// picker is no longer the screen, no load is pending, or the list is not
+/// the `n` rows the request was made at. Never changes the route.
+pub fn on_show_more_accounts_from(&mut self, from: i32) {
+        if self.view.ui.screen != Route::AccountPicker {
+            self.view.account_picker.accounts_loading = false;
+            return;
+        }
+        let ap = &self.view.account_picker;
+        if !ap.accounts_loading || ap.accounts.len() as i32 != from {
+            return;
+        }
+        self.append_more_accounts();
+    }
+
+fn append_more_accounts(&mut self) {
+        let start = self.view.account_picker.accounts.last().map(|r| r.index as u32 + 1).unwrap_or(0);
+        let mode = self.view.account_picker.account_pick_mode.clone();
+        if mode == "notebook" || mode == "wconsol" {
+            self.append_notebook_picker_rows(start, mode.as_str());
+            return;
+        }
+        let material = self
+            .pending_import
+            .as_ref()
+            .or(self.material.as_ref())
+            .map(|z| String::from(z.as_str()));
+        let active = if self.pending_import.is_some() { None } else { Some(self.account) };
+        let rows = match material {
+            Some(m) => account_rows_from(&m, self.network, start, PAGE_ROWS, active),
+            None => Vec::new(),
+        };
+        self.finish_append(rows, start);
+    }
+
+/// Shared tail of an append: add the rows, recompute the end-of-list flag,
+/// clear the loading flag, move `account_page` to the page of the last row.
+pub(crate) fn finish_append(&mut self, rows: Vec<crate::AccountItem>, _start: u32) {
+        let more = more_after(&rows, PAGE_ROWS);
+        let ap = &mut self.view.account_picker;
+        ap.accounts.extend(rows);
+        ap.accounts_can_load_more = more;
+        ap.accounts_loading = false;
+        if let Some(last) = ap.accounts.last() {
+            ap.account_page = last.index / PAGE_ROWS as i32;
+        }
     }
 
 pub fn on_pick_account(&mut self, idx: i32) {

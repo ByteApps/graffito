@@ -10,8 +10,21 @@ impl State {
 /// a used/new pill with the address's current balance, so recovering an
 /// already-used address is a visible, deliberate choice.
 pub fn show_notebook_picker(&mut self, page: u32, mode: &str) {
+    self.notebook_picker_rows(page.saturating_mul(PAGE_ROWS), false, mode);
+}
+
+/// "Show more accounts" in the notebook flavors: append the next batch,
+/// probing only the NEW rows.
+pub fn append_notebook_picker_rows(&mut self, start: u32, mode: &str) {
+    self.notebook_picker_rows(start, true, mode);
+}
+
+/// Paint `PAGE_ROWS` notebook-address rows from `start` (replacing the list,
+/// or appending to it), then probe the new ones' used/new status off-thread.
+fn notebook_picker_rows(&mut self, start: u32, append: bool, mode: &str) {
     let st = self;
     if st.material.is_none() {
+        st.view.account_picker.accounts_loading = false;
         return;
     }
     // Paint immediately with local data — the "notebook" pill for indexes
@@ -19,7 +32,8 @@ pub fn show_notebook_picker(&mut self, page: u32, mode: &str) {
     // is network, so it runs OFF the main thread below; before this, tapping
     // "+ New notebook" hung the UI on up to 5 blocking HTTP calls
     // (Sal 2026-07-13).
-    let mut rows = st.index_rows(page);
+    let mut rows = st.index_rows_from(start, PAGE_ROWS);
+    let page = start / PAGE_ROWS;
     let mut to_probe: Vec<(u32, String)> = Vec::new(); // (receive index, address)
     for row in &mut rows {
         let index = row.index as u32;
@@ -29,8 +43,15 @@ pub fn show_notebook_picker(&mut self, page: u32, mode: &str) {
             to_probe.push((index, row.address.to_string()));
         }
     }
+    let more = more_after(&rows, PAGE_ROWS);
+    if append {
+        st.view.account_picker.accounts.extend(rows);
+    } else {
+        st.view.account_picker.accounts = rows;
+    }
     st.view.account_picker.account_page = page as i32;
-    st.view.account_picker.accounts = rows;
+    st.view.account_picker.accounts_can_load_more = more;
+    st.view.account_picker.accounts_loading = false;
     st.view.account_picker.account_pick_mode = mode.into();
     st.view.ui.screen = Route::AccountPicker;
 
@@ -45,6 +66,7 @@ pub fn show_notebook_picker(&mut self, page: u32, mode: &str) {
     let creds = st.core_rpc_creds_for(&base, network);
     let watch = st.core_rpc_watch.clone();
     let weak = st.poster.clone();
+    let mode_owned = mode.to_string();
     std::thread::spawn(move || {
         let _net_guard = NetOpGuard::new(weak.clone());
         let mut results: Vec<(u32, &'static str, String)> = Vec::new();
@@ -59,7 +81,7 @@ pub fn show_notebook_picker(&mut self, page: u32, mode: &str) {
                 }
             }
         }
-        let r = PickerProbeResult { account, page, rows: results };
+        let r = PickerProbeResult { account, mode: mode_owned, rows: results };
         post(&weak, move |st| st.apply_picker_probe_result(r));
     });
 }

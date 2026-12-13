@@ -5,10 +5,14 @@ use crate::app::*;
 
 impl State {
 pub fn on_import_changed(&mut self, text: String) {
+        self.view.import_key.import_notice = "".into();
         let t = text.trim().to_string();
         if t.is_empty() {
             self.view.import_key.import_feedback = "".into();
             self.view.import_key.import_suggestions = "".into();
+            self.view.import_key.import_feedback_ok = false;
+            self.view.import_key.import_ready = false;
+            self.view.import_key.import_feedback_kind = crate::ImportFeedbackKind::Empty;
             return;
         }
         // Word autocomplete for the mnemonic path.
@@ -25,9 +29,11 @@ pub fn on_import_changed(&mut self, text: String) {
             String::new()
         };
         self.view.import_key.import_suggestions = sugg.into();
+        // A root key (phrase or master xprv) opens account 0 and lands on the
+        // notebook list, never an account picker.
         let (fb, ok) = match parse_key_material(&t, self.network) {
             Ok(m) if is_hierarchical(&t, self.network) => {
-                (format!("{} OK — you'll choose an account next", m.kind()), true)
+                (format!("{} OK — opens your notebooks", m.kind()), true)
             }
             Ok(m) => match realize(&m, self.network, 0, 0) {
                 Ok(p) => {
@@ -44,8 +50,24 @@ pub fn on_import_changed(&mut self, text: String) {
             },
             Err(e) => (format!("{e}"), false),
         };
+        // Structured twin of the text: the human label comes from the parsed
+        // material, the invalid message is the text itself.
+        let kind = match parse_key_material(&t, self.network) {
+            Ok(m) if ok => crate::ImportFeedbackKind::Valid(import_label(&m, &t)),
+            _ => crate::ImportFeedbackKind::Invalid(fb.clone()),
+        };
+        self.view.import_key.import_ready = ok;
+        self.view.import_key.import_feedback_kind = kind;
         self.view.import_key.import_feedback_ok = ok;
         self.view.import_key.import_feedback = fb.into();
+    }
+
+/// Show a failure that leaves the import text unchanged (clipboard empty,
+/// file unreadable) as `import_notice`.
+fn import_invalid(&mut self, msg: String) {
+        // The text in the field is unchanged, so what it says about itself
+        // (ready, feedback) is too; the failure is the screen's notice line.
+        self.view.import_key.import_notice = msg;
     }
 
 pub fn on_import_confirm(&mut self, text: String) {
@@ -62,6 +84,8 @@ pub fn on_import_confirm(&mut self, text: String) {
             Ok(()) => {
                 println!("cb: import ok");
                 self.view.import_key.import_text = "".into();
+                self.view.import_key.import_ready = false;
+                self.view.import_key.import_feedback_kind = crate::ImportFeedbackKind::Empty;
                 if hierarchical {
                     self.ensure_first_onboarded_notebook();
                     self.update_notebook_list();
@@ -76,7 +100,11 @@ pub fn on_import_confirm(&mut self, text: String) {
             }
             Err(e) => {
                 println!("cb: import err={e}");
+                // Not `import_invalid`: the text itself parsed, so a retry
+                // (a keychain hiccup) must stay possible.
                 self.view.import_key.import_feedback_ok = false;
+                self.view.import_key.import_feedback_kind =
+                    crate::ImportFeedbackKind::Invalid(e.to_string());
                 self.view.import_key.import_feedback = e.to_string().into();
             }
         }
@@ -85,6 +113,7 @@ pub fn on_import_confirm(&mut self, text: String) {
 pub fn on_paste_import(&mut self) {
         match self.host.clipboard_text() {
             Some(text) => {
+                self.view.import_key.import_notice = "".into();
                 // The view is pushed when this handler returns; the deferred
                 // invoke then runs against the pushed text.
                 self.view.import_key.import_text = text.as_str().into();
@@ -93,8 +122,7 @@ pub fn on_paste_import(&mut self) {
                 ));
             }
             None => {
-                self.view.import_key.import_feedback_ok = false;
-                self.view.import_key.import_feedback = "clipboard empty".into();
+                self.import_invalid("clipboard empty".into());
             }
         }
     }
@@ -108,6 +136,7 @@ pub fn on_import_file(&mut self) {
         if let Some(read) = picked.transpose() {
             match read {
                 Ok(text) => {
+                    self.view.import_key.import_notice = "".into();
                     println!("cb: import-file len={}", text.trim().len());
                     self.view.import_key.import_text = text.trim().into();
                     // Deferred like the paste path: `import-changed` is
@@ -119,10 +148,21 @@ pub fn on_import_file(&mut self) {
                     ));
                 }
                 Err(e) => {
-                    self.view.import_key.import_feedback_ok = false;
-                    self.view.import_key.import_feedback = format!("file: {e}").into();
+                    self.import_invalid(format!("file: {e}"));
                 }
             }
         }
+    }
+}
+
+/// The human label of valid import material ("12-word recovery phrase").
+pub fn import_label(m: &app_core::identity::KeyMaterial, _text: &str) -> String {
+    use app_core::identity::KeyMaterial as K;
+    match m {
+        K::Mnemonic(m) => format!("{}-word recovery phrase", m.word_count()),
+        K::Xprv(_) => "Private key (xprv)".into(),
+        K::Wif(_) => "Private key (WIF)".into(),
+        K::Hex(_) => "Private key (hex)".into(),
+        K::Xpub(_) => "Account public key (watch-only)".into(),
     }
 }

@@ -61,9 +61,12 @@ pub const ROUTES: [Route; 28] = [
 /// key (txid, address, notebook name). Rows are listed with the data they
 /// show as `<row>.<field>`.
 pub const EXTRA_IDS: &[(&str, &str)] = &[
+    ("account-picker.name-field", "field: new notebook name (notebook mode)"),
     ("account-picker.row.<n>", "row: account in the picker"),
     ("activity.row.<n>", "row: one transaction"),
     ("activity.row.<n>.status", "label: pending, confirmed, ..."),
+    ("backup-words.advanced-toggle", "toggle: Advanced section (own randomness for Regenerate)"),
+    ("backup-words.salt-field", "field: your own randomness for Regenerate (secret)"),
     ("backup-words.words", "label: the recovery phrase (secret)"),
     ("coins.row.<n>", "row: one coin"),
     ("coins.summary", "label: coin count and value"),
@@ -75,6 +78,8 @@ pub const EXTRA_IDS: &[(&str, &str)] = &[
     ("contacts.row.<n>.name", "label: contact name"),
     ("dice.count", "label: rolls so far"),
     ("dice.face.<n>", "button: die face 1 to 6"),
+    ("entropy-source.device-row", "row: use this device's randomness"),
+    ("entropy-source.dice-row", "row: roll dice"),
     ("export-psbt.base64", "label: the PSBT as base64"),
     ("funding-wallet.descriptor-field", "field: funding wallet descriptor or account"),
     ("funding-wallets.row.<key>", "row: one saved funding wallet"),
@@ -84,6 +89,7 @@ pub const EXTRA_IDS: &[(&str, &str)] = &[
     ("home.note-row.<n>", "row: one note in the list"),
     ("home.note-row.<n>.status", "label: pending, confirmed, locked"),
     ("home.note-row.<n>.text", "label: note text preview"),
+    ("import-key.feedback", "label: what the typed key is, or why it is refused"),
     ("import-key.field", "field: key material to import"),
     ("modal.bump-dialog.rate-field", "field: replacement fee rate"),
     ("modal.fund-rename.field", "field: funding wallet name"),
@@ -104,7 +110,18 @@ pub const EXTRA_IDS: &[(&str, &str)] = &[
     ("quantum-keys.import-field", "field: quantum key to import"),
     ("quantum-keys.private-value", "label: the quantum private key (secret)"),
     ("quantum-keys.public-value", "label: the quantum public key"),
+    ("onboarding.create-12", "menu item: Create with 12 words"),
+    ("onboarding.create-18", "menu item: Create with 18 words"),
+    ("onboarding.create-dice", "menu item: Create with dice rolls"),
+    ("onboarding.more-options", "button: opens the More options menu"),
+    ("onboarding.more-options-menu", "menu: the More options items"),
+    ("onboarding.own-randomness", "menu item: Add your own randomness"),
+    ("onboarding.randomness-field", "field: your own randomness (secret)"),
+    ("onboarding.saved-key-notice", "label: a saved key was found on this device"),
     ("quiz.answer-field", "field: the quiz answer"),
+    ("quiz.word-field-1", "field: first asked word"),
+    ("quiz.word-field-2", "field: second asked word"),
+    ("quiz.word-field-3", "field: third asked word"),
     ("quiz.prompt", "label: which words are asked"),
     ("settings.network", "label: selected network"),
     ("settings.node-address-field", "field: node URL"),
@@ -272,6 +289,48 @@ mod tests {
         let ids = action_ids();
         for want in ["ui.nav-back", "onboarding.door-create", "backup-words.backup-continue", "compose.compose-send"] {
             assert!(ids.iter().any(|i| i == want), "{want} missing");
+        }
+    }
+
+    /// The ids the onboarding mockup's native controls need, all in the
+    /// generated list (actions come from the enums, the rest from EXTRA_IDS).
+    #[test]
+    fn onboarding_mockup_ids_exist_once() {
+        let ids = accessibility_ids();
+        for want in [
+            "onboarding.door-create-device",
+            "onboarding.door-create-dice",
+            "onboarding.door-create-with-salt",
+            "onboarding.restore-saved-key",
+            "onboarding.more-options",
+            "onboarding.more-options-menu",
+            "onboarding.create-12",
+            "onboarding.create-18",
+            "onboarding.create-dice",
+            "onboarding.own-randomness",
+            "onboarding.randomness-field",
+            "onboarding.saved-key-notice",
+            "backup-words.advanced-toggle",
+            "backup-words.salt-field",
+            "account-picker.name-field",
+            "account-picker.show-more-accounts",
+            "import-key.paste-import",
+            "import-key.import-scan",
+            "import-key.import-file",
+            "import-key.feedback",
+            "quiz.word-field-1",
+            "quiz.word-field-2",
+            "quiz.word-field-3",
+            "entropy-source.device-row",
+            "entropy-source.dice-row",
+        ] {
+            assert_eq!(ids.iter().filter(|i| i.as_str() == want).count(), 1, "{want}");
+        }
+        // The two entropy-source rows are distinct controls.
+        assert_ne!("entropy-source.device-row", "entropy-source.dice-row");
+        // New action ids come from the enums, never from the table.
+        for generated in ["onboarding.door-create-device", "account-picker.show-more-accounts"] {
+            assert!(!EXTRA_IDS.iter().any(|(e, _)| *e == generated), "{generated} hand-typed");
         }
     }
 

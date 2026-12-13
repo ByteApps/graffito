@@ -362,7 +362,7 @@ final class AppModel {
         texts[field] = value
         sync[field, default: FieldSync()].sent(value)
         cacheShellCopy(field, value)
-        app.setInput(input: Self.input(field, value))
+        _ = app.setInput(input: Self.input(field, value))
         dispatchCount += 1
         if field == .importText { app.dispatch(action: .importKey(.importChanged(Secret(revealing: value)))) }
     }
@@ -414,7 +414,7 @@ final class AppModel {
     /// UI-written flags that are not text (disclosure state).
     func setAdvancedExpanded(_ on: Bool) {
         guard !stopped else { return }
-        app.setInput(input: .advancedExpanded(on))
+        _ = app.setInput(input: .advancedExpanded(on))
         dispatchCount += 1
         backupWords = app.backupWords()
     }

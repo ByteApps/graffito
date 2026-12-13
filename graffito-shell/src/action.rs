@@ -468,6 +468,16 @@ pub enum AccountPickerAction {
     AccountsPage(i32),
     /// Slint callback `pick-account`.
     PickAccount(i32),
+    /// Slint callback `show-more-accounts`: append the next page of rows to
+    /// the list (rows already loaded stay). `accounts_loading` is published
+    /// true for one step while the page is derived.
+    ShowMoreAccounts,
+    /// Slint callback `show-more-accounts-from`: the second step of
+    /// `ShowMoreAccounts`, queued by the shell as an effect with the row
+    /// count the request was made at. Clients never send it. It appends only
+    /// while the picker is still on screen with that many rows, so a double
+    /// tap or a navigation in between cannot append twice or touch the route.
+    ShowMoreAccountsFrom(i32),
 }
 
 /// Callbacks of the Slint `PrivateKeys` global.
@@ -524,6 +534,21 @@ pub enum OnboardingAction {
     DoorImport,
     /// Slint callback `door-create`.
     DoorCreate(i32),
+    /// Native Welcome "Create a new key" / "Create with 12 words" / "Create
+    /// with 18 words": create `words` (12, 18 or 24) words from device
+    /// randomness and land on the recovery-words screen in ONE step. The
+    /// entropy-source screen is never published. Native-only (Slint keeps
+    /// `door-create` then `pick-entropy-source`).
+    DoorCreateDevice(i32),
+    /// Native Welcome "Create with dice rolls…": start a dice sequence for
+    /// `words` words and land on the dice screen directly. System back from
+    /// that dice screen returns to Welcome. Native-only.
+    DoorCreateDice(i32),
+    /// Native Welcome "Add your own randomness…" then "Create key": create
+    /// `words` words from device randomness mixed with the text the UI wrote
+    /// to the secret input `ViewInput::EntropySalt`. The salt never travels
+    /// in an action and is never logged. Native-only.
+    DoorCreateWithSalt(i32),
 }
 
 /// Callbacks of the Slint `Dice` global.

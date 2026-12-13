@@ -1045,6 +1045,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_graffito_ffi_checksum_method_graffitoapp_inputs(
     ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_inputs_applied(
+    ): Int
     external fun uniffi_graffito_ffi_checksum_method_graffitoapp_is_alive(
     ): Int
     external fun uniffi_graffito_ffi_checksum_method_graffitoapp_load_fixture(
@@ -1218,6 +1220,8 @@ internal object UniffiLib {
     ): RustBufferInfoView.ByValue
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_inputs(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_inputs_applied(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Long
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_is_alive(`ptr`: Long,uniffi_out_err: Pointer, 
     ): Byte
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_load_fixture(`ptr`: Long,`name`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1245,7 +1249,7 @@ internal object UniffiLib {
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_route(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBufferRoute.ByValue
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_set_input(`ptr`: Long,`input`: RustBufferViewInput.ByValue,uniffi_out_err: Pointer, 
-    ): Unit
+    ): Long
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_settings(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBufferSettingsView.ByValue
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_shutdown(`ptr`: Long,uniffi_out_err: Pointer, 
@@ -1524,6 +1528,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_inputs() and 0xFFFF) != 6537) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_inputs_applied() and 0xFFFF) != 18843) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_is_alive() and 0xFFFF) != 5711) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1563,7 +1570,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_route() and 0xFFFF) != 54586) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_set_input() and 0xFFFF) != 36385) {
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_set_input() and 0xFFFF) != 10456) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_settings() and 0xFFFF) != 50783) {
@@ -1866,6 +1873,29 @@ public object FfiConverterInt: FfiConverter<Int, Int> {
 
     override fun write(value: Int, buf: ByteBuffer) {
         buf.putInt(value)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterULong: FfiConverter<ULong, Long> {
+    override fun lift(value: Long): ULong {
+        return value.toULong()
+    }
+
+    override fun read(buf: ByteBuffer): ULong {
+        return lift(buf.getLong())
+    }
+
+    override fun lower(value: ULong): Long {
+        return value.toLong()
+    }
+
+    override fun allocationSize(value: ULong) = 8UL
+
+    override fun write(value: ULong, buf: ByteBuffer) {
+        buf.putLong(value.toLong())
     }
 }
 
@@ -2796,6 +2826,23 @@ public interface GraffitoAppInterface {
     fun `inputs`(): List<ViewInput>
     
     /**
+     * How many `set_input` calls the shell has processed (applied, or
+     * rejected as an unseen shell write) as of the snapshot the section
+     * getters return. The counter and the views are updated together under
+     * one lock, but this call and a section getter are two reads, so read
+     * this FIRST and then the getters: a publish between them can only make
+     * the views newer than the counter, never older (the conservative
+     * direction, and that publish also sends its own `changed`). Rule for
+     * clients: with `sent` the number the latest `set_input` for a field
+     * returned, a snapshot whose counter is below `sent` predates that input
+     * and its value for the field is ignored; at or above `sent` it is
+     * authoritative and the field adopts the shell's value whenever it
+     * differs from the screen. Starts at 0 for each app instance. Fixture
+     * mode: equals the number of inputs received.
+     */
+    fun `inputsApplied`(): kotlin.ULong
+    
+    /**
      * False once a real app's shell thread has failed or been shut down
      * (listeners got `ViewSection::Failed` on failure); a dead app drops
      * `dispatch` and `set_input`, loudly in the log. Always true in
@@ -2844,8 +2891,13 @@ public interface GraffitoAppInterface {
      * `dispatch`, so order between the two is kept, and applied before the
      * next handler; listeners are not told about the field you just wrote.
      * Fixture mode: recorded (see `inputs`).
+     *
+     * Returns the input's sequence number: 1-based per app instance, in the
+     * order inputs are applied (see `inputs_applied`). `0` in real mode
+     * means nothing was queued (the app is not alive). Fixture mode: the
+     * count of inputs received, and `inputs_applied` equals it at once.
      */
-    fun `setInput`(`input`: ViewInput)
+    fun `setInput`(`input`: ViewInput): kotlin.ULong
     
     fun `settings`(): SettingsView
     
@@ -3333,6 +3385,34 @@ open class GraffitoApp: Disposable, AutoCloseable, GraffitoAppInterface
 
     
     /**
+     * How many `set_input` calls the shell has processed (applied, or
+     * rejected as an unseen shell write) as of the snapshot the section
+     * getters return. The counter and the views are updated together under
+     * one lock, but this call and a section getter are two reads, so read
+     * this FIRST and then the getters: a publish between them can only make
+     * the views newer than the counter, never older (the conservative
+     * direction, and that publish also sends its own `changed`). Rule for
+     * clients: with `sent` the number the latest `set_input` for a field
+     * returned, a snapshot whose counter is below `sent` predates that input
+     * and its value for the field is ignored; at or above `sent` it is
+     * authoritative and the field adopts the shell's value whenever it
+     * differs from the screen. Starts at 0 for each app instance. Fixture
+     * mode: equals the number of inputs received.
+     */override fun `inputsApplied`(): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_inputs_applied(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * False once a real app's shell thread has failed or been shut down
      * (listeners got `ViewSection::Failed` on failure); a dead app drops
      * `dispatch` and `set_input`, loudly in the log. Always true in
@@ -3525,8 +3605,13 @@ open class GraffitoApp: Disposable, AutoCloseable, GraffitoAppInterface
      * `dispatch`, so order between the two is kept, and applied before the
      * next handler; listeners are not told about the field you just wrote.
      * Fixture mode: recorded (see `inputs`).
-     */override fun `setInput`(`input`: ViewInput)
-        = 
+     *
+     * Returns the input's sequence number: 1-based per app instance, in the
+     * order inputs are applied (see `inputs_applied`). `0` in real mode
+     * means nothing was queued (the app is not alive). Fixture mode: the
+     * count of inputs received, and `inputs_applied` equals it at once.
+     */override fun `setInput`(`input`: ViewInput): kotlin.ULong {
+            return FfiConverterULong.lift(
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_set_input(
@@ -3535,7 +3620,8 @@ open class GraffitoApp: Disposable, AutoCloseable, GraffitoAppInterface
         FfiConverterTypeViewInput.lower(`input`),_status)
 }
     }
-    
+    )
+    }
     
 
     override fun `settings`(): SettingsView {

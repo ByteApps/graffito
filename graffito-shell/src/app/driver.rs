@@ -91,8 +91,10 @@ impl std::fmt::Display for DriverError {
 impl std::error::Error for DriverError {}
 
 /// Called on the actor thread, no lock held, with the snapshot before and
-/// after a step that changed the views.
-pub type OnChange = Arc<dyn Fn(&Views, &Views) + Send + Sync>;
+/// after a step that changed the views. The third argument is the number of
+/// [`Driver::set_input`] calls the actor has PROCESSED (applied or rejected)
+/// as of the `new` snapshot: views and counter are one consistent pair.
+pub type OnChange = Arc<dyn Fn(&Views, &Views, u64) + Send + Sync>;
 
 /// What a front end can set when starting a driver.
 #[derive(Clone, Debug, Default)]
@@ -161,7 +163,8 @@ static EPOCH: AtomicU64 = AtomicU64::new(1);
 enum Msg {
     /// The action and, for `NavBack`, the host-call counter at dispatch.
     Action(Action, u64),
-    Input(ViewInput),
+    /// The input and its sequence number (see [`Driver::set_input`]).
+    Input(ViewInput, u64),
     Drain,
     /// Run a closure on the actor between steps, with the last published
     /// views and whether the actor has failed. Ordered with everything else.
@@ -221,6 +224,10 @@ pub struct Driver {
     host_busy: HostBusy,
     /// UI-written fields a handler wrote that the UI has not read since.
     dirty: DirtyFields,
+    /// Inputs assigned a sequence number so far (the next is this + 1). The
+    /// lock also orders number assignment with the channel send, so numbers
+    /// are applied in the order they were handed out.
+    input_seq: Mutex<u64>,
     /// Dropping this wakes the auto-refresh ticker so it exits.
     _ticker_stop: Mutex<Option<Sender<()>>>,
 }
@@ -296,7 +303,7 @@ impl Driver {
                 // `_live` frees the process-wide slot here.
             })
             .expect("spawn graffito-shell");
-        Ok(Driver { tx, snapshot, alive, failed, host_busy, dirty, _ticker_stop: Mutex::new(Some(ticker_stop)) })
+        Ok(Driver { tx, snapshot, alive, failed, host_busy, dirty, input_seq: Mutex::new(0), _ticker_stop: Mutex::new(Some(ticker_stop)) })
     }
 
     /// Queue `action`; returns at once. Safe from any thread. After a
@@ -330,12 +337,30 @@ impl Driver {
 
     /// Queue a UI-written field value, ordered with [`Driver::dispatch`]. The
     /// listeners are not told about the field the UI itself just wrote.
-    pub fn set_input(&self, input: ViewInput) {
+    ///
+    /// Returns the input's sequence number: 1-based, counted per driver,
+    /// assigned in the order inputs will be applied. The `on_change` counter
+    /// reaches it once the actor has processed the input (applied it, or
+    /// rejected it as an unseen shell write: both consume the number). `0`
+    /// means nothing was queued (the actor is not alive).
+    pub fn set_input(&self, input: ViewInput) -> u64 {
+        // Liveness is checked and the number assigned under ONE lock, in the
+        // same critical section as the send: numbers reach the actor in
+        // order, and a non-zero number means the input was queued while the
+        // driver was alive. It is then applied, or the app died first, which
+        // `is_alive()` shows: a client waiting for `inputs_applied()` to reach
+        // its number must also watch `is_alive()`.
+        let mut n = self.input_seq.lock().unwrap();
         if !self.is_alive() {
             eprintln!("cb: input-dropped actor-not-alive");
-            return;
+            return 0;
         }
-        let _ = self.tx.send(Msg::Input(input));
+        *n += 1;
+        let seq = *n;
+        if self.tx.send(Msg::Input(input, seq)).is_err() {
+            return 0;
+        }
+        seq
     }
 
     /// The UI read `section` (the getter): its fields are no longer "written
@@ -405,6 +430,7 @@ fn actor(
         dirty,
         host_busy,
         toast_tick: opts.toast_tick.unwrap_or(TOAST_TICK),
+        applied: 0,
         toast_seen: 0,
         toast_gen: Arc::new(AtomicU64::new(0)),
         poster,
@@ -415,7 +441,7 @@ fn actor(
     };
     startup(&mut st, &ctx);
     let mut published = Arc::new(Views::default());
-    publish(&mut st, snap, &mut published, on_change, &ctx.alive);
+    publish(&mut st, snap, &mut published, on_change, &ctx.alive, ctx.applied);
     spawn_ticker(&ctx, ticker_rx);
     for msg in rx {
         // A stopped app runs nothing more: queued actions and inputs behind a
@@ -441,7 +467,8 @@ fn actor(
                 }
                 step(&mut st, &mut ctx, snap, &mut published, on_change, Some(a))
             }
-            Msg::Input(i) => {
+            Msg::Input(i, seq) => {
+                ctx.applied = seq;
                 let field = i.field();
                 let current = i.current_in(&st.view);
                 let was_dirty = ctx.dirty.lock().unwrap().contains(field);
@@ -454,7 +481,7 @@ fn actor(
                     i.apply(&mut stale);
                     let (old, new) = (Arc::new(stale), published.clone());
                     if ctx.alive.load(Ordering::SeqCst)
-                        && std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| on_change(&old, &new))).is_err()
+                        && std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| on_change(&old, &new, ctx.applied))).is_err()
                     {
                         eprintln!("cb: on-change-panic (actor kept)");
                     }
@@ -473,11 +500,11 @@ fn actor(
                 *snap.lock().unwrap() = published.clone();
                 let v = published.clone();
                 if ctx.alive.load(Ordering::SeqCst)
-                    && std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| on_change(&v, &v))).is_err()
+                    && std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| on_change(&v, &v, ctx.applied))).is_err()
                 {
                     eprintln!("cb: on-change-panic (actor kept)");
                 }
-                publish(&mut st, snap, &mut published, on_change, &ctx.alive);
+                publish(&mut st, snap, &mut published, on_change, &ctx.alive, ctx.applied);
             }
             Msg::Drain => {
                 wake_queued.store(false, Ordering::SeqCst);
@@ -493,6 +520,8 @@ struct Ctx {
     dirty: DirtyFields,
     host_busy: HostBusy,
     toast_tick: Duration,
+    /// Inputs the actor has processed (the sequence of the last `Msg::Input`).
+    applied: u64,
     /// Last `toast_nonce` seen, to notice a new toast.
     toast_seen: i32,
     /// Generation of the running toast countdown; a new toast bumps it, which
@@ -606,7 +635,7 @@ fn step(
     // The view the handler produced is visible BEFORE its effects run, like a
     // deferred event-loop invoke.
     arm_toast(st, ctx);
-    publish(st, snap, published, on_change, &ctx.alive);
+    publish(st, snap, published, on_change, &ctx.alive, ctx.applied);
     let mut n = 0;
     while !st.effects.is_empty() && n < MAX_EFFECT_STEPS {
         n += 1;
@@ -625,7 +654,7 @@ fn step(
             }
         }
         arm_toast(st, ctx);
-        publish(st, snap, published, on_change, &ctx.alive);
+        publish(st, snap, published, on_change, &ctx.alive, ctx.applied);
     }
     // After the publish (so a getter that acks cannot do so before the new
     // value is readable): note which UI-written fields the shell changed.
@@ -685,6 +714,7 @@ fn publish(
     published: &mut Arc<Views>,
     on_change: &OnChange,
     alive: &AtomicBool,
+    applied: u64,
 ) {
     // A stopped app says nothing more, even a handler that was parked in a
     // host call when it was shut down.
@@ -695,7 +725,7 @@ fn publish(
     let old = std::mem::replace(published, new.clone());
     *snap.lock().unwrap() = new.clone();
     // A throwing listener must not kill the actor.
-    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| on_change(&old, &new))).is_err() {
+    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| on_change(&old, &new, applied))).is_err() {
         eprintln!("cb: on-change-panic (actor kept)");
     }
 }

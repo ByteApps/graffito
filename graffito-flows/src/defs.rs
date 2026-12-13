@@ -118,7 +118,9 @@ pub fn f02() -> Flow {
             row(&[("format", "mnemonic"), ("route", "notebooks")]),
             row(&[("format", "hex"), ("route", "home")]),
             row(&[("format", "wif"), ("route", "home")]),
-            row(&[("format", "xprv"), ("route", "account-picker")]),
+            // A root (depth 0) key imports like a phrase: account 0, its first
+            // notebook, the notebook list (no account picker since 2026-07-22).
+            row(&[("format", "xprv"), ("route", "notebooks")]),
         ],
     );
     f.tables.insert(
@@ -128,7 +130,7 @@ pub fn f02() -> Flow {
     // Material the rows type (documented here so the data is in one place):
     // mnemonic = the public all-abandon phrase, hex = all 0x11 bytes.
     f.preconditions.note = Some(format!(
-        "test_material mnemonic = \"{ABANDON}\"; hex = \"{HEX_KEY}\"; wif and xprv are generated at run time"
+        "test_material mnemonic = \"{ABANDON}\"; hex = \"{HEX_KEY}\"; wif and xprv are generated at run time (xprv is a root, depth 0, key)"
     ));
     f
 }

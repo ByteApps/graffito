@@ -14,6 +14,11 @@ pub struct AccountPickerView {
     pub account_pick_mode: String,
     /// `in-out`.
     pub nb_create_name: String,
+    /// `in`. True while another page of rows can still be appended.
+    pub accounts_can_load_more: bool,
+    /// `in`. True for one published step while "Show more accounts" derives
+    /// the next page.
+    pub accounts_loading: bool,
 }
 
 impl Default for AccountPickerView {
@@ -23,6 +28,8 @@ impl Default for AccountPickerView {
             account_page: Default::default(),
             account_pick_mode: "switch".into(),
             nb_create_name: Default::default(),
+            accounts_can_load_more: Default::default(),
+            accounts_loading: Default::default(),
         }
     }
 }

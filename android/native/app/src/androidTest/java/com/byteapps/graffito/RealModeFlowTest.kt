@@ -64,11 +64,9 @@ class RealModeFlowTest {
     @Test
     fun f02ImportMnemonicHexWifXprvAndDice() {
         val r = run("F02")
-        // Step 38: the spec expects account-picker after an xprv import, the shell lands on notebooks
-        // (graffito-shell import_key.rs): a known stale spec, it does not stop the later steps.
-        assertEquals("passed", 104, r.passed)
-        assertUnsupported(r, mapOf(
-            38 to "known spec mismatch: flow spec expects account-picker after a seed import",
-        ))
+        // The flow spec and the shell agree on every step, including the landing screen after an
+        // xprv import (notebooks).
+        assertEquals("passed", 105, r.passed)
+        assertUnsupported(r, emptyMap())
     }
 }

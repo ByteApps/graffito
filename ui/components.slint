@@ -85,14 +85,19 @@ export component PrimaryButton inherits Rectangle {
     in property <string> text;
     in property <color> tint: Pal.accent;
     in property <color> tint-hover: Pal.accent-hover;
+    // A disabled button is dimmed and ignores taps (import stays disabled
+    // until the text is importable).
+    in property <bool> enabled: true;
     callback clicked;
     height: 46px * Metrics.type-scale;
     border-radius: 10px;
-    background: ta.has-hover ? root.tint-hover : root.tint;
+    background: ta.has-hover && root.enabled ? root.tint-hover : root.tint;
+    opacity: root.enabled ? 1.0 : 0.4;
     accessible-role: button;
     accessible-label: root.text;
-    accessible-action-default => { root.clicked(); }
-    ta := TouchArea { clicked => { root.clicked(); } }
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
     Text {
         width: parent.width;
         height: parent.height;

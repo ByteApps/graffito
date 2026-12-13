@@ -130,7 +130,10 @@ pub fn back_step(ui: &UiView) -> BackStep {
         return go(Route::Onboarding);
     }
     if s == Route::Dice {
-        return go(Route::EntropySource);
+        // Reached straight from Welcome (`DoorCreateDice`): back is Welcome.
+        // The marker is `return_screen == Onboarding`, which nothing else
+        // sets (the Slint path leaves it at Home and goes via EntropySource).
+        return go(if ui.return_screen == Route::Onboarding { Route::Onboarding } else { Route::EntropySource });
     }
     if s == Route::Home {
         return Invoke(UiAction::OpenNotebooks);

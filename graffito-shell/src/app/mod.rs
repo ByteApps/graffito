@@ -2306,6 +2306,9 @@ pub fn getrandom_fill(buf: &mut [u8]) -> Result<(), ()> {
 }
 
 #[cfg(test)]
+mod onboarding_contract_tests;
+
+#[cfg(test)]
 mod send_probe {
     use super::*;
 

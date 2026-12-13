@@ -1,6 +1,18 @@
 import XCTest
 @testable import Graffito
 
+/// Fixtures that are a state of a route, not a route of their own. The one
+/// place the tests list them.
+let stateVariantFixtures: Set<String> = [
+    "terms-accept", "onboarding-saved-key", "quiz-one-wrong", "import-key-valid",
+    "import-key-invalid", "account-picker-switch", "account-picker-loading",
+]
+
+/// The fixtures that are one per route (the 28 screens).
+func routeFixtureNames() -> [String] {
+    fixtureNames().filter { !$0.hasPrefix("modal-") && !stateVariantFixtures.contains($0) }
+}
+
 /// Flow specs (docs/plans/native-ui-contracts.md, "Contract 4"): all 14 decode,
 /// every identifier is in the list the bridge exports, every route and modal
 /// is real, and F14 (the 28-screen tour) runs through the bridge's fixture
@@ -31,8 +43,7 @@ final class FlowSpecTests: XCTestCase {
     func testEveryIdRouteAndModalIsReal() throws {
         let ids = accessibilityIds()
         let names = fixtureNames()
-        // "terms-accept" is a state of the terms route, not a route of its own.
-        let routes = Set(names.filter { !$0.hasPrefix("modal-") && $0 != "terms-accept" })
+        let routes = Set(routeFixtureNames())
         let modals = Set(names.filter { $0.hasPrefix("modal-") }.map { String($0.dropFirst("modal-".count)) })
         XCTAssertEqual(routes.count, 28)
         var problems: [String] = []

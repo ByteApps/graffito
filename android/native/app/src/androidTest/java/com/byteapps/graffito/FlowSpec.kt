@@ -219,3 +219,13 @@ object Flows {
         }
     }
 }
+
+/** Fixtures that are a state of a route, not a route of their own. The one place the tests list them. */
+val stateVariantFixtures: Set<String> = setOf(
+    "terms-accept", "onboarding-saved-key", "quiz-one-wrong", "import-key-valid",
+    "import-key-invalid", "account-picker-switch", "account-picker-loading",
+)
+
+/** The fixtures that are one per route (the 28 screens). */
+fun routeFixtureNames(): List<String> =
+    uniffi.graffito_ffi.fixtureNames().filter { !it.startsWith("modal-") && it !in stateVariantFixtures }

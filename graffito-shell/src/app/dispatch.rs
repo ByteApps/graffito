@@ -289,6 +289,8 @@ impl State {
     pub fn dispatch_account_picker(&mut self, a: AccountPickerAction) {
         match a {
             AccountPickerAction::AccountsPage(a0) => self.on_accounts_page(a0),
+            AccountPickerAction::ShowMoreAccounts => self.on_show_more_accounts(),
+            AccountPickerAction::ShowMoreAccountsFrom(n) => self.on_show_more_accounts_from(n),
             AccountPickerAction::PickAccount(a0) => self.on_pick_account(a0),
         }
     }
@@ -325,6 +327,9 @@ impl State {
         match a {
             OnboardingAction::DoorImport => self.on_door_import(),
             OnboardingAction::DoorCreate(a0) => self.on_door_create(a0),
+            OnboardingAction::DoorCreateDevice(a0) => self.on_door_create_device(a0),
+            OnboardingAction::DoorCreateDice(a0) => self.on_door_create_dice(a0),
+            OnboardingAction::DoorCreateWithSalt(a0) => self.on_door_create_with_salt(a0),
             // Hand-wired in `run()`; see the header.
             OnboardingAction::RestoreSavedKey => {}
         }
@@ -399,6 +404,22 @@ impl State {
     /// `scan_cancel` is the shared scan-cancel flag that `Ui.cancel-scan`'s
     /// hand-written handler sets (this is the equivalent of invoking it).
     pub fn nav_back(&mut self, scan_cancel: &std::sync::atomic::AtomicBool, flush: &mut dyn FnMut(&mut State)) -> bool {
+        let from = self.view.ui.screen;
+        let moved = self.nav_back_step(scan_cancel, flush);
+        if moved {
+            // Leaving the import screen drops its notice; leaving the create
+            // flow back to Welcome spends the user's own randomness.
+            if from == Route::ImportKey && self.view.ui.screen != Route::ImportKey {
+                self.view.import_key.import_notice = "".into();
+            }
+            if from == Route::BackupWords && self.view.ui.screen == Route::Onboarding {
+                self.view.backup_words.entropy_salt = "".into();
+            }
+        }
+        moved
+    }
+
+    fn nav_back_step(&mut self, scan_cancel: &std::sync::atomic::AtomicBool, flush: &mut dyn FnMut(&mut State)) -> bool {
         use crate::{back_step, BackOp, BackStep};
         match back_step(&self.view.ui) {
             BackStep::Reject => false,

@@ -40,14 +40,14 @@ final class NativeSkeletonTests: XCTestCase {
 
     func testEveryRouteHasAGeneratedScreenID() throws {
         let ids = Set(accessibilityIds())
-        let slugs = Set(fixtureNames().filter { !$0.hasPrefix("modal-") && $0 != "terms-accept" })
+        let slugs = Set(routeFixtureNames())
         XCTAssertEqual(slugs.count, 28)
         for r in allRoutes { XCTAssertTrue(ids.contains(r.screenID), r.screenID); XCTAssertTrue(slugs.contains(r.slug), r.slug) }
         XCTAssertEqual(Set(allRoutes.map(\.slug)), slugs)
     }
 
     private var allRoutes: [Route] {
-        fixtureNames().filter { !$0.hasPrefix("modal-") && $0 != "terms-accept" }.compactMap { name in
+        routeFixtureNames().compactMap { name in
             (try? GraffitoApp.newFixture(name: name))?.route()
         }
     }

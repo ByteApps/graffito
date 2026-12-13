@@ -154,3 +154,18 @@ pub struct PsbtRow {
     pub kind: String,
     pub detail: String,
 }
+
+/// Structured import feedback (`ImportKeyView::import_feedback_kind`), the
+/// typed twin of the `import_feedback` text.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum ImportFeedbackKind {
+    /// Nothing typed.
+    #[default]
+    Empty,
+    /// Importable. The payload is a human label such as "12-word recovery
+    /// phrase" or "Account public key (watch-only)".
+    Valid(String),
+    /// Not importable. The payload is the message shown to the user.
+    Invalid(String),
+}

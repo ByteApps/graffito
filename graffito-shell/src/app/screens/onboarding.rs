@@ -150,7 +150,13 @@ pub fn ensure_first_onboarded_notebook(&mut self) {
 impl State {
 pub fn on_door_import(&mut self) {
         println!("cb: door=import");
-        self.view.import_key.import_feedback = "".into();
+        self.dice_rolls = Zeroizing::new(String::new());
+        self.view.backup_words.entropy_salt = "".into();
+        self.view.import_key.import_notice = "".into();
+        // The text is kept when the door is reopened, so readiness and the
+        // feedback are recomputed from it, never assumed.
+        let kept = self.view.import_key.import_text.as_str().to_string();
+        self.on_import_changed(kept);
         // Default the iCloud backup ON for the imported key when iCloud is
         // available (parity with create; the toggle stays user-overridable).
         let avail = keychain::icloud_available();
@@ -162,10 +168,94 @@ pub fn on_door_import(&mut self) {
 
 pub fn on_door_create(&mut self, words: i32) {
         println!("cb: door=create words={words}");
+        self.view.backup_words.entropy_salt = "".into();
         self.new_word_count = words as usize;
         self.dice_rolls = Zeroizing::new(String::new());
         self.view.ui.new_word_count = words;
         self.view.backup_words.seed_from_dice = false;
+        self.view.ui.return_screen = Route::Home;
         self.view.ui.screen = Route::EntropySource;
+    }
+
+/// The common start of the native direct-create doors: validate the word
+/// count and reset everything a genuinely new seed must not inherit. `false`
+/// (with a status message) when the count is not 12, 18 or 24.
+fn begin_direct_create(&mut self, words: i32, keep_dice: bool) -> bool {
+        if !matches!(words, 12 | 18 | 24) {
+            println!("cb: door=create words={words} err=word-count");
+            self.view.ui.status = format!("can't create a {words}-word key").into();
+            return false;
+        }
+        // Rolls survive a way back to Welcome and in again for the same
+        // length (the old dice door's intent); a different length, another
+        // door, an explicit clear or a finished create wipes them.
+        if !(keep_dice && self.new_word_count == words as usize) {
+            self.dice_rolls = Zeroizing::new(String::new());
+        }
+        self.new_word_count = words as usize;
+        self.view.ui.new_word_count = words;
+        self.view.backup_words.seed_from_dice = false;
+        self.view.ui.return_screen = Route::Home;
+        self.view.ui.status = "".into();
+        true
+    }
+
+/// `OnboardingAction::DoorCreateDevice`: Welcome straight to the recovery
+/// words, from device randomness only. ONE action, so no intermediate route
+/// is ever published (the driver publishes after the handler returns).
+pub fn on_door_create_device(&mut self, words: i32) {
+        if !self.begin_direct_create(words, false) {
+            return;
+        }
+        println!("cb: door=create words={words} source=device");
+        // A stale salt from an earlier "own randomness" attempt must not leak
+        // into this key (or into a later "Regenerate").
+        self.view.backup_words.entropy_salt = "".into();
+        match generate_mnemonic(words as usize) {
+            Ok(m) => self.stage_new_mnemonic(m.to_string()),
+            Err(e) => self.view.ui.status = format!("{e}").into(),
+        }
+    }
+
+/// `OnboardingAction::DoorCreateDice`: Welcome straight to the dice screen.
+/// System back from it returns to Welcome (`ui.return_screen = Onboarding`
+/// is the marker `back_step` reads).
+pub fn on_door_create_dice(&mut self, words: i32) {
+        if !self.begin_direct_create(words, true) {
+            return;
+        }
+        println!("cb: door=create words={words} source=dice");
+        self.view.backup_words.entropy_salt = "".into();
+        self.view.backup_words.seed_from_dice = true;
+        self.update_dice_ui();
+        self.view.ui.return_screen = Route::Onboarding;
+        self.view.ui.screen = Route::Dice;
+    }
+
+/// `OnboardingAction::DoorCreateWithSalt`: the salt is the secret input
+/// `backup_words.entropy_salt` the UI wrote before this action. Nothing about
+/// it (not even its length) is logged.
+pub fn on_door_create_with_salt(&mut self, words: i32) {
+        if !matches!(words, 12 | 18 | 24) {
+            let _ = self.begin_direct_create(words, false);
+            return;
+        }
+        let salt = Zeroizing::new(self.view.backup_words.entropy_salt.as_str().to_string());
+        if salt.trim().is_empty() {
+            println!("cb: door=create words={words} source=salt err=empty");
+            self.view.ui.status = "type some words or characters of your own first".into();
+            return;
+        }
+        let _ = self.begin_direct_create(words, false);
+        println!("cb: door=create words={words} source=salt");
+        match generate_mnemonic_with_salt(words as usize, &salt) {
+            Ok(m) => {
+                // The salt stays while the user is in this create flow
+                // (Regenerate mixes it again); it is cleared when the quiz
+                // passes, on Back to Welcome, or when another door is entered.
+                self.stage_new_mnemonic(m.to_string());
+            }
+            Err(e) => self.view.ui.status = format!("{e}").into(),
+        }
     }
 }

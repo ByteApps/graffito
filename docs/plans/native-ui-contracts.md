@@ -299,6 +299,58 @@ GraffitoApp::is_alive() -> bool
   `ComposeText("abcx")` typed before it saw the paste: the shell keeps the
   pasted text, notifies `Compose`, and the next input after the re-read
   applies.
+- **Input sequence (stale snapshot or genuine rewrite).** Matching values
+  cannot tell a snapshot published BEFORE the client's latest `set_input`
+  from a shell rewrite to a value the user typed earlier (typed "appl",
+  cleared, typed "apple", Verify; the shell clears the answer to "" for the
+  next question: "" is among the recent values). So inputs are numbered.
+  `set_input(input) -> u64` returns the input's sequence number: 1-based per
+  app instance, assigned in the order inputs will be applied (ONE lock
+  covers the liveness check, the numbering and the send, so concurrent
+  callers are numbered as they are applied); `0` means nothing was queued (a
+  dead app). A non-zero number means the input was queued while the app was
+  alive: it is then applied, or the app died first, so a client waiting for
+  `inputs_applied()` to reach its number must also watch `is_alive()`. The actor counts
+  every input it has PROCESSED, applied or rejected, and every published
+  snapshot carries that count. `inputs_applied() -> u64` returns it.
+  Race-free reading: the counter and the views are stored together under one
+  lock when the shell publishes, but `inputs_applied()` and a section getter
+  are two calls, so a publish can land between them. Read `inputs_applied()`
+  FIRST, then the section getters: a publish in between can only make the
+  views newer than the counter you hold, never older, which is the safe
+  direction (you may ignore a snapshot that was in fact authoritative, and
+  that publish sends its own `changed`, which you then read with a counter at
+  least as new; the reverse order could call a stale view authoritative).
+  Thread-hop hazard: `changed` is called on the actor thread. A client that
+  hops to its own thread (main queue, coroutine) before reading the sections
+  reads LATER state than the `changed` call announced, and a `set_input` it
+  made in between has a number the counter in `changed` does not yet cover;
+  an `inputs_applied()` read after the hop can already be past `sent` while
+  the section values were read before the hop (or the reverse), which calls a
+  stale snapshot authoritative. So read the sections synchronously inside
+  `changed` (the callback's own thread), or on the other thread read
+  `inputs_applied()` FIRST and treat a snapshot taken under a lower count
+  than `sent` as not acknowledged.
+  Rule for clients: let `sent` be the number returned by the latest
+  `set_input` for a field. On `changed` for its section, if
+  `applied < sent` the snapshot predates the client's own latest input and
+  its value for that field is ignored; if `applied >= sent` it is
+  authoritative and the field adopts the shell's value whenever it differs
+  from what is on screen (this is what makes the rewrite to "" visible).
+  A REJECTED input (the "unseen shell write" rule above) is still processed:
+  it consumes its number, the counter reaches it, and the section is
+  re-notified with the shell's value at that count, so a client never waits
+  forever. An accepted input advances the counter without notifying (the
+  getters and the counter already agree). Counter limits: it starts at 0 for
+  each app instance (a new app after shutdown starts at 0; numbers from the
+  old one mean nothing), `clear_inputs` does not rewind it. Fixture mode:
+  `set_input` returns increasing numbers and `inputs_applied()` equals the
+  number of inputs received at once (also for apps that do not record).
+  The return type of `set_input` changed from nothing to `u64`: source
+  compatible for callers that ignore it (Kotlin ignores silently; Swift
+  warns "unused result" only if the project turned warnings into errors,
+  which it does not today; use `_ =` or `@discardableResult` wrappers). No
+  second method was needed.
 - **After shutdown.** A stopped app publishes and notifies nothing, including
   a handler that was parked in a host call when `shutdown()` ran.
 - **NavBack and host calls.** The actor decides, not `dispatch`: a `NavBack`
@@ -346,6 +398,113 @@ GraffitoApp::is_alive() -> bool
   dispatches the result (`ImportChanged`, `PsbtLoaded`, ...); the `*Scan`
   actions and `BackLogged` are no-ops. Safe-area and type-scale values are
   the native layer's own. `load_fixture` on a real app is refused.
+
+## Contract additions (onboarding mockup, 2026-12-12)
+
+All additive: `CONTRACT_VERSION` stays 1 (new actions at the END of their
+enums, new view fields at the END of their structs, new fixtures after the
+existing ones). Slint keeps working; the Slint adapter mirrors every new view
+field and the account picker screen got the same change.
+
+**Direct create paths (Welcome).** Three native-only `OnboardingAction`
+variants, each ONE action so the driver publishes once, after the handler:
+
+| Action (id) | Does | `cb:` line |
+|---|---|---|
+| `DoorCreateDevice(words)` (`onboarding.door-create-device`) | 12, 18 or 24 words from device randomness, lands on `backup-words`. Wipes a stale salt and dice rolls. | `cb: door=create words=N source=device` |
+| `DoorCreateDice(words)` (`onboarding.door-create-dice`) | starts a dice sequence, lands on `dice`. `ui.return_screen = Onboarding` marks it, so back is Welcome. Rolls already entered are kept when it is re-entered with the same word count (a different count, `DoorCreateDevice`, a clear or a finished create wipes them). | `cb: door=create words=N source=dice` |
+| `DoorCreateWithSalt(words)` (`onboarding.door-create-with-salt`) | device randomness mixed with the secret input `ViewInput::EntropySalt` (no new input: it existed), lands on `backup-words`. Empty or blank salt: stays, status set. The shell KEEPS `entropy_salt` while the user is in the create flow (Regenerate mixes it again) and CLEARS it when the quiz passes, on Back from `backup-words` to Welcome, and when another door is entered (a second create then needs new text: `err=empty`). After such a clear the client must re-read `backup_words` (any section read acks it) before its next `EntropySalt` input, which the normal `changed`-then-read pattern does; an input sent before the re-read is rejected as an unseen shell write. Entering the Import, device or salt door also wipes dice rolls (only re-entering the dice door with the same count keeps them). | `cb: door=create words=N source=salt` (or `... source=salt err=empty`) |
+
+A word count other than 12, 18 or 24 stays on Welcome with a status line
+(`cb: door=create words=N err=word-count`). Why single actions and not
+`DoorCreate` then `PickEntropySource`: the actor publishes after EACH
+dispatched action, so the two-step sequence makes the entropy-source route
+visible to every listener in real mode. The salt is never an action payload,
+never in a `cb:` line (not even its length), and Debug output of views,
+inputs and actions shows secrets as `<redacted>`; the regenerate path keeps
+using the salt from the input. System back: `backup-words` goes to Welcome
+(as before), `dice` goes to Welcome when it was reached directly and to
+`entropy-source` otherwise (`back_step` reads `ui.return_screen`); the marker
+is cleared when the dice are used. The entropy-source route and
+`DoorCreate` / `PickEntropySource` stay for Slint.
+
+**Saved key.** `OnboardingView.saved_key_present` already existed (and the
+action is `RestoreSavedKey`, `onboarding.restore-saved-key`). New fixture
+`onboarding-saved-key` has it true.
+
+**Quiz.** `QuizView.quiz_positions: Vec<i32>` (asked word numbers, 1-based,
+ascending; set when the quiz opens, cleared on a pass) and
+`quiz_wrong_positions: Vec<i32>` (after a failed `QuizSubmit`: which of them
+were wrong, positions only, never words; a short answer marks the missing
+positions; more entries than positions marks every asked position, so a
+failure never reports an empty list). `quiz_prompt` is unchanged (flow hooks
+parse it). Answer format (the `QuizAnswer` input and the `QuizSubmit`
+payload): a client with one field per position joins the fields with a
+single `\n`, empty fields kept, so field k is position k (an empty first
+field marks only that position; a field holding two words marks its
+position); the newline split is used only when, after dropping trailing empty fields,
+it yields exactly the asked number of fields; any other answer (no newline,
+"w1 w2 w3\n", "w1 w2\nw3", too many fields) is split on whitespace as
+before. The `quiz` fixture now
+has a prompt and positions `[3, 7, 11]`; new fixture `quiz-one-wrong`.
+
+**Import key.** `ImportKeyView.import_ready: bool` and
+`import_feedback_kind: ImportFeedbackKind` (`Empty`, `Valid(label)`,
+`Invalid(message)`; labels: "{N}-word recovery phrase" with N 12, 18 or 24,
+"Private key (xprv)", "Private key (WIF)", "Private key (hex)", "Account
+public key (watch-only)"), next to the unchanged `import_feedback` text and
+`import_feedback_ok`, and `import_notice: String` (additive: a one-line failure
+that leaves the text in the field unchanged, such as "clipboard empty" or an
+unreadable file; shown on the import screen, never in `ui.status`, and it
+does not touch `import_ready` / `import_feedback_kind`; cleared on the next
+edit, a successful paste or file read, and when the screen is left). A root key import lands on the notebook list; the
+feedback no longer says the user will choose an account ("... OK — opens
+your notebooks"). Fixtures `import-key-valid`, `import-key-invalid`.
+Flow F02 expected `account-picker` after an xprv import; it is `notebooks`
+(spec fixed; hex and WIF land on `home`, phrase and xprv on `notebooks`).
+
+**Account picker: cumulative list.** New `AccountPickerAction::ShowMoreAccounts`
+(`account-picker.show-more-accounts`, Slint callback `show-more-accounts`),
+view fields `accounts_can_load_more: bool` and `accounts_loading: bool`.
+It appends the next 5 rows after the last loaded row (loaded rows never
+move; account list, create-notebook and consolidate flavors alike). Step one
+(ignored off the picker, while a load is pending, or with nothing more)
+publishes `accounts_loading = true` and queues `ShowMoreAccountsFrom(n)`
+(clients never send it; Slint callback `show-more-accounts-from`), `n` being
+the row count of the request; step two derives, appends and clears the flag
+(so a front end can show a spinner for a published step), but only while the
+picker is still the screen with exactly `n` rows, never touching the route:
+a double tap appends one page, and leaving first appends nothing and clears
+`accounts_loading`. It is a no-op when `accounts_can_load_more` is false; the
+list ends at BIP-32 index 2^31 - 1. Opening the switch picker loads rows
+from account 0 through the page holding the active account. Log:
+`cb: show-more-accounts`. The old `AccountsPage(delta)` still works
+(DEPRECATED, kept for one contract release): it REPLACES the list with that
+one page, and `accounts_can_load_more` is set for it; a following
+`ShowMoreAccounts` appends after the last row shown. `account_page` is the
+page of the last loaded row. Slint's screen is a scrolling list with a
+"Show more accounts" row (no Prev / Next).
+
+**Fixtures** (6, after `terms-accept`; 51 in all): `onboarding-saved-key`,
+`quiz-one-wrong`, `import-key-valid`, `import-key-invalid`,
+`account-picker-switch` (ten rows, more available), `account-picker-loading`.
+The `account-picker` fixture has `accounts_can_load_more = true`. Native
+tests that filter `fixtureNames()` for "routes" must also skip these six
+(they are states of existing routes, like `terms-accept`).
+
+**Identifiers** (new action ids come from the enums; the rest are in
+`EXTRA_IDS`): `onboarding.door-create-device`, `onboarding.door-create-dice`,
+`onboarding.door-create-with-salt`, `account-picker.show-more-accounts`;
+`onboarding.more-options`, `onboarding.more-options-menu`,
+`onboarding.create-12`, `onboarding.create-18`, `onboarding.create-dice`,
+`onboarding.own-randomness`, `onboarding.randomness-field`,
+`onboarding.saved-key-notice`, `backup-words.advanced-toggle`,
+`backup-words.salt-field`, `account-picker.name-field`,
+`import-key.feedback`, `quiz.word-field-1`, `quiz.word-field-2`,
+`quiz.word-field-3`, `entropy-source.device-row`, `entropy-source.dice-row`.
+Already generated and unchanged: `onboarding.restore-saved-key`,
+`import-key.paste-import`, `import-key.import-scan`, `import-key.import-file`,
+`import-key.import-confirm`, `quiz.quiz-submit`.
 
 ## Contract version
 
@@ -423,3 +582,6 @@ One line per contract change, newest last: date, what, the version after it.
 - 2026-12-12: additive (version stays 1), review round 2: no wire change. Shutdown skips queued work, `NavBack` dropped during a host call, toast auto-close, clipboard text is `Zeroizing`, word columns clamped, presence hook ownership.
 - 2026-12-12: additive (version stays 1), review round 3: no wire change. Real-mode `subscribe` replays current state; `SyncBusyToast` works in real mode.
 - 2026-12-12: additive (version stays 1), review round 4: no wire change. Inputs lose to unseen shell writes (re-read on `changed`); quiet after shutdown; NavBack decided on the actor.
+- 2026-12-12: additive (version stays 1), onboarding mockup: `OnboardingAction::{DoorCreateDevice, DoorCreateDice, DoorCreateWithSalt}`, `AccountPickerAction::ShowMoreAccounts`, `QuizView::{quiz_positions, quiz_wrong_positions}`, `ImportKeyView::{import_ready, import_feedback_kind}` and `ImportFeedbackKind`, `AccountPickerView::{accounts_can_load_more, accounts_loading}`, six fixtures (51 in all), twenty-one identifiers, F02 expectation fixed; `AccountsPage` deprecated but working. Bindings and golden dump regenerated. See "Contract additions (onboarding mockup)".
+- 2026-12-12: additive (version stays 1), input sequence: `GraffitoApp::set_input` returns `u64` (the input's sequence number), new `GraffitoApp::inputs_applied() -> u64`; the shell driver's `OnChange` carries the count. Rule for clients in Contract 5 ("Input sequence"). Bindings and golden dump regenerated.
+- 2026-12-12: additive (version stays 1), review fixes: `AccountPickerAction::ShowMoreAccountsFrom(i32)` (internal second step of `ShowMoreAccounts`, clients never send it), quiz answer format (newline-joined fields), `entropy_salt` cleared on a quiz pass, Back to Welcome or another door, `ImportKeyView::import_notice`. Bindings and golden dump regenerated.
