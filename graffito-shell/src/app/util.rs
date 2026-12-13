@@ -14,6 +14,8 @@ use crate::app::*;
 /// the store is a chain-derived cache, and a failed write leaves the previous
 /// file intact (temp-then-rename).
 pub fn save_store_file(host: &dyn crate::Host, store: &app_core::store::Store, path: &std::path::Path) {
+    #[cfg(test)]
+    counters::STORE_SAVES.with(|c| c.set(c.get() + 1));
     if store.save(path).is_ok() {
         host.exclude_from_backup(path);
     }
@@ -513,4 +515,21 @@ pub fn decode_txid_vsize(raw_hex: &str) -> Option<(String, usize)> {
     let bytes = hex::decode(raw_hex.trim()).ok()?;
     let tx: bitcoin::Transaction = bitcoin::consensus::encode::deserialize(&bytes).ok()?;
     Some((tx.compute_txid().to_string(), tx.vsize()))
+}
+
+/// Per-thread counters the tests read (each test runs on its own thread, so
+/// the counts are its own): actual store saves and home repaints.
+#[cfg(test)]
+pub mod counters {
+    use std::cell::Cell;
+    thread_local! {
+        pub static STORE_SAVES: Cell<usize> = const { Cell::new(0) };
+        pub static HOME_UPDATES: Cell<usize> = const { Cell::new(0) };
+    }
+    pub fn saves() -> usize {
+        STORE_SAVES.with(|c| c.get())
+    }
+    pub fn home_updates() -> usize {
+        HOME_UPDATES.with(|c| c.get())
+    }
 }

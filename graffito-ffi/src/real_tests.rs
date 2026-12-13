@@ -387,6 +387,9 @@ fn quiz_import_and_accounts_fields_cross_the_bridge_in_real_mode() {
         ImportFeedbackKind::Valid("12-word recovery phrase".into())
     );
     f.app.dispatch(Action::ImportKey(ImportKeyAction::ImportChanged(Secret::from("abandon"))));
+    f.wait("incomplete", |a| a.import_key().import_feedback_kind == ImportFeedbackKind::Incomplete("1 of 12 words".into()));
+    assert!(!f.app.import_key().import_ready);
+    f.app.dispatch(Action::ImportKey(ImportKeyAction::ImportChanged(Secret::from("abandon zzzz"))));
     f.wait("invalid", |a| matches!(a.import_key().import_feedback_kind, ImportFeedbackKind::Invalid(_)));
     assert!(!f.app.import_key().import_ready);
 
@@ -774,7 +777,9 @@ fn ui_written_inputs_are_ordered_with_actions_and_do_not_echo() {
     // Now the action that depends on it: the preview reflects the text.
     f.app.dispatch(Action::Ui(UiAction::ComposeChanged));
     f.wait("preview reflects the text", |a| !a.compose().cost_size.is_empty());
-    assert!(f.heard(ViewSection::Compose));
+    // The getter sees the new views before the listener is told (the mirror
+    // is stored first, then the notification goes out): wait for it.
+    f.wait("the listener heard Compose", |_| f.heard(ViewSection::Compose));
 }
 
 #[test]
@@ -1147,13 +1152,37 @@ fn concurrent_set_input_is_numbered_in_the_order_it_is_applied() {
     assert_eq!(f.app.compose().compose_text, r.last().unwrap().1, "applied in number order");
 }
 
+/// Reads every section synchronously inside `changed`: the documented
+/// client rule. Counts finished notifications so a test can wait for one.
+struct ReadsInside {
+    app: OnceLock<Weak<GraffitoApp>>,
+    done: AtomicUsize,
+}
+
+impl AppListener for ReadsInside {
+    fn changed(&self, _sections: Vec<ViewSection>) {
+        if let Some(a) = self.app.get().and_then(|w| w.upgrade()) {
+            let _ = (a.ui(), a.modals(), a.settings(), a.backup_words(), a.import_key(), a.quiz(), a.home(), a.note(), a.compose());
+        }
+        self.done.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+fn reads_inside(f: &Fixture) -> Arc<ReadsInside> {
+    let l = Arc::new(ReadsInside { app: OnceLock::new(), done: AtomicUsize::new(0) });
+    let _ = l.app.set(Arc::downgrade(&f.app));
+    f.app.subscribe(l.clone());
+    l
+}
+
 /// The salt stays through the create flow (Regenerate mixes it again) and is
-/// spent when the user goes Back to Welcome: the shell clears it, a second
-/// create without new text fails, and a client that has read the section (the
-/// normal `changed`-then-read pattern) can send a new salt.
+/// spent when the user goes Back to Welcome: the shell clears it and a second
+/// create without new text fails. A client that reads the section inside
+/// `changed` (the documented rule) needs nothing more: its next salt applies.
 #[test]
-fn the_salt_is_cleared_after_a_create_and_a_new_one_needs_a_re_read() {
+fn the_salt_is_cleared_after_a_create_and_a_new_one_applies_after_the_read_inside_changed() {
     let (f, _trace) = welcome();
+    let l = reads_inside(&f);
     let n = f.app.set_input(ViewInput::EntropySalt(Secret::from("my own words")));
     f.wait("salt applied", |a| a.inputs_applied() >= n);
     f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateWithSalt(12)));
@@ -1162,27 +1191,78 @@ fn the_salt_is_cleared_after_a_create_and_a_new_one_needs_a_re_read() {
     f.app.dispatch(Action::Ui(UiAction::DiceRoll(1)));
     f.wait("regenerated", |a| a.ui().dice_count >= 1);
     assert_eq!(f.app.backup_words().entropy_salt.as_str(), "my own words", "kept for Regenerate");
+    let before = l.done.load(Ordering::SeqCst);
     f.app.dispatch(Action::Ui(UiAction::NavBack));
     f.wait("welcome", |a| a.route() == Route::Onboarding);
-    f.wait("salt spent by Back", |_| f.heard(ViewSection::BackupWords));
-
-    // No re-read yet: an input for the cleared field is rejected (the shell's
-    // value wins), still consuming its number.
-    let lost = f.app.set_input(ViewInput::EntropySalt(Secret::from("lost")));
-    f.wait("lost processed", |a| a.inputs_applied() >= lost);
-    assert!(f.app.backup_words().entropy_salt.as_str().is_empty(), "read: shell value, and acknowledged");
+    f.wait("notified after the clear", |_| l.done.load(Ordering::SeqCst) > before);
+    f.wait("salt spent by Back", |a| a.backup_words().entropy_salt.as_str().is_empty());
     // A second create without new text fails with err=empty.
     f.app.dispatch(Action::Ui(UiAction::DiceRoll(1)));
     f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateWithSalt(12)));
     f.wait("status set", |a| a.ui().status.contains("own"));
     assert_eq!(f.app.route(), Route::Onboarding);
 
-    // After the read, a new salt applies and creates again.
+    // No extra re-read: the new salt applies and creates again.
     let again = f.app.set_input(ViewInput::EntropySalt(Secret::from("new words")));
     f.wait("new salt applied", |a| a.inputs_applied() >= again);
+    assert_eq!(f.app.backup_words().entropy_salt.as_str(), "new words", "accepted, not reverted");
     f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateWithSalt(18)));
     f.wait("second create", |a| a.route() == Route::BackupWords);
     assert_eq!(f.app.ui().backup_word_list.len(), 18);
+}
+
+/// The other half: a client that never reads is still rejected (the shell's
+/// value wins), and the rejected input still consumes its number.
+#[test]
+fn a_client_that_never_reads_has_its_input_for_a_cleared_salt_rejected() {
+    let (f, _trace) = welcome();
+    let n = f.app.set_input(ViewInput::EntropySalt(Secret::from("my own words")));
+    f.wait("salt applied", |a| a.inputs_applied() >= n);
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateWithSalt(12)));
+    f.wait("words", |a| a.route() == Route::BackupWords);
+    f.app.dispatch(Action::Ui(UiAction::NavBack));
+    f.wait("welcome", |a| a.route() == Route::Onboarding);
+    f.wait("salt spent by Back", |_| f.heard(ViewSection::BackupWords));
+    let lost = f.app.set_input(ViewInput::EntropySalt(Secret::from("lost")));
+    f.wait("lost processed", |a| a.inputs_applied() >= lost);
+    assert!(f.app.backup_words().entropy_salt.as_str().is_empty(), "read: shell value, and acknowledged");
+}
+
+/// Quiz retry and Paste through the bridge with a listener that reads inside
+/// `changed`: the first keystroke after each shell write is accepted.
+#[test]
+fn the_first_keystroke_after_a_shell_clear_or_a_paste_is_accepted_by_a_reading_client() {
+    let (f, _trace) = welcome();
+    let l = reads_inside(&f);
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateDevice(12)));
+    f.wait("words", |a| a.route() == Route::BackupWords);
+    f.app.dispatch(Action::BackupWords(BackupWordsAction::BackupContinue));
+    f.wait("quiz", |a| a.route() == Route::Quiz);
+    let n = f.app.set_input(ViewInput::QuizAnswer(Secret::from("apple")));
+    f.wait("typed", |a| a.inputs_applied() >= n);
+    let before = l.done.load(Ordering::SeqCst);
+    f.app.dispatch(Action::BackupWords(BackupWordsAction::BackupContinue)); // a new quiz clears the answer
+    f.wait("cleared", |a| a.quiz().quiz_answer.as_str().is_empty());
+    f.wait("notified", |_| l.done.load(Ordering::SeqCst) > before);
+    let k = f.app.set_input(ViewInput::QuizAnswer(Secret::from("z")));
+    f.wait("keystroke applied", |a| a.inputs_applied() >= k);
+    assert_eq!(f.app.quiz().quiz_answer.as_str(), "z", "not reverted");
+
+    // Paste, then one keystroke.
+    while f.app.route() != Route::Onboarding {
+        f.app.dispatch(Action::Ui(UiAction::NavBack));
+        thread::sleep(Duration::from_millis(50));
+    }
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorImport));
+    f.wait("import", |a| a.route() == Route::ImportKey);
+    *f.host.clipboard.lock().unwrap() = Some(TEST_WORDS.into());
+    let before = l.done.load(Ordering::SeqCst);
+    f.app.dispatch(Action::ImportKey(ImportKeyAction::PasteImport));
+    f.wait("pasted", |a| a.import_key().import_text.as_str() == TEST_WORDS);
+    f.wait("notified", |_| l.done.load(Ordering::SeqCst) > before);
+    let k = f.app.set_input(ViewInput::ImportText(Secret::from("abandon")));
+    f.wait("keystroke applied", |a| a.inputs_applied() >= k);
+    assert_eq!(f.app.import_key().import_text.as_str(), "abandon", "not reverted");
 }
 
 /// A paste with an empty clipboard shows a notice on the import screen
@@ -1201,4 +1281,31 @@ fn an_import_paste_error_is_a_notice_that_back_clears() {
     f.wait("welcome", |a| a.route() == Route::Onboarding);
     f.wait("cleared", |a| a.import_key().import_notice.is_empty());
     assert!(f.app.ui().status.is_empty());
+}
+
+#[test]
+fn read_path_actions_run_through_the_real_driver() {
+    let f = Fixture::start(true, false);
+    f.wait("terms", |a| a.route() == Route::Terms);
+    f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
+    f.wait("notebooks", |a| a.route() == Route::Notebooks);
+    f.app.dispatch(Action::Notebooks(NotebooksAction::OpenNotebook(0)));
+    f.wait("home", |a| a.route() == Route::Home);
+    assert_eq!(f.app.home().published_seq, 0);
+    assert!(!f.app.home().filter_only_mode);
+    // Only-mode is one action and shows in the next published view.
+    // A key nobody has sent from means "show all": the mode stays off.
+    f.app.dispatch(Action::Home(HomeAction::ShowOnlySenders(vec!["bcrt1p-someone".into()])));
+    f.app.dispatch(Action::Home(HomeAction::ShowOnlySenders(vec![f.app.ui().address])));
+    f.wait("only mode on", |a| a.home().filter_only_mode);
+    f.app.dispatch(Action::Home(HomeAction::ShowOnlySenders(vec![])));
+    f.wait("only mode off", |a| !a.home().filter_only_mode);
+    // The receive address zoom names itself; a bad public-key row opens nothing.
+    f.app.dispatch(Action::Ui(UiAction::OpenQrZoom(QrZoomTarget::PublicKeyRow(9))));
+    f.app.dispatch(Action::Ui(UiAction::OpenQrZoom(QrZoomTarget::ReceiveAddress)));
+    f.wait("zoom open", |a| a.ui().qr_zoom_open);
+    let ui = f.app.ui();
+    assert_eq!(ui.qr_zoom_title, "Receive address");
+    assert_eq!(ui.qr_zoom_value, ui.address);
+    assert_eq!(f.app.home().published_seq, 0, "nothing was published");
 }

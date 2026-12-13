@@ -25,6 +25,28 @@ pub struct NoteView {
     pub note_unlock_passphrase: Secret,
     /// `in`.
     pub note_unlock_busy: bool,
+    // ---- read-path additions (2026-12-13): structured twins of
+    // `note_detail`, filled from the note record. Slint ignores them.
+    pub note_status: NoteStatus,
+    pub note_is_own: bool,
+    pub note_is_private: bool,
+    pub note_is_locked: bool,
+    pub note_is_directed: bool,
+    /// Block height, 0 when unconfirmed.
+    pub note_height: i32,
+    /// Unix seconds, same rule as `NoteItem.time_unix`.
+    pub note_time_unix: i64,
+    /// The full note text only (no meta lines); empty when locked or not decryptable.
+    pub note_body: String,
+    pub note_sender: NoteParty,
+    /// Every recipient of a directed note (own or received), in output order.
+    pub note_recipients: Vec<NoteParty>,
+    /// True only when "Speed up" would be accepted.
+    pub note_bumpable: bool,
+    /// True only when "Send again" (rebroadcast of the stored tx) is possible.
+    pub note_can_resend: bool,
+    /// Typed twin of `note_sender` (see `SenderKind`).
+    pub note_sender_kind: SenderKind,
 }
 
 impl Default for NoteView {
@@ -39,6 +61,19 @@ impl Default for NoteView {
             note_unlock_needs_password: Default::default(),
             note_unlock_passphrase: Default::default(),
             note_unlock_busy: Default::default(),
+            note_status: Default::default(),
+            note_is_own: Default::default(),
+            note_is_private: Default::default(),
+            note_is_locked: Default::default(),
+            note_is_directed: Default::default(),
+            note_height: Default::default(),
+            note_time_unix: Default::default(),
+            note_body: Default::default(),
+            note_sender: Default::default(),
+            note_recipients: Default::default(),
+            note_bumpable: Default::default(),
+            note_can_resend: Default::default(),
+            note_sender_kind: Default::default(),
         }
     }
 }

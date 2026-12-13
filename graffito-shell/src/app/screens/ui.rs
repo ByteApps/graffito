@@ -595,4 +595,40 @@ pub fn on_nb_rename_cancel(&mut self) {
         self.view.ui.nb_rename_index = -1;
         self.view.modals.nb_rename_input = "".into();
     }
+
+/// `UiAction::OpenQrZoom`: name what the zoom shows and open it. The
+/// receive address needs a loaded notebook; a row index outside the
+/// public-keys list does nothing.
+pub fn on_open_qr_zoom(&mut self, target: crate::QrZoomTarget) {
+        let (title, value, qr) = match target {
+            crate::QrZoomTarget::ReceiveAddress => {
+                // Only where a notebook is open (its address is on screen).
+                if self.view.ui.address.is_empty() || !matches!(self.view.ui.screen, Route::Home | Route::Note) {
+                    return;
+                }
+                ("Receive address".to_string(), self.view.ui.address.clone(), self.view.home.address_qr.clone())
+            }
+            crate::QrZoomTarget::PublicKeyRow(i) => {
+                if self.view.ui.screen != Route::PublicKeys {
+                    return;
+                }
+                let Some(row) = usize::try_from(i).ok().and_then(|i| self.view.public_keys.reveal_public_rows.get(i)) else {
+                    return;
+                };
+                (row.label.clone(), row.value.clone(), row.qr.clone())
+            }
+        };
+        println!("cb: open-qr-zoom title={title}");
+        self.view.ui.qr_zoom_title = title;
+        self.view.ui.qr_zoom_value = value;
+        self.view.ui.qr_zoom_qr = qr;
+        self.view.ui.qr_zoom_open = true;
+    }
+
+/// `UiAction::SetPublicKeyRowExpanded`.
+pub fn on_set_public_key_row_expanded(&mut self, index: i32, expanded: bool) {
+        if let Some(row) = usize::try_from(index).ok().and_then(|i| self.view.public_keys.reveal_public_rows.get_mut(i)) {
+            row.expanded = expanded;
+        }
+    }
 }

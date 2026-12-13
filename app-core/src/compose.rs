@@ -516,6 +516,57 @@ pub fn compose_and_record(
     Ok(composed)
 }
 
+/// Why a KEYED note's fee bump (`bump_fee_build`) would be refused, `Ok`
+/// when it would build. The single source of truth for those rules; the
+/// shell's Speed-up early check and `NoteView.note_bumpable` both call it,
+/// so the view can never promise a bump the builder then refuses.
+///
+/// The replacement is rebuilt from the notebook's own coins only: the
+/// recorded `spent` outpoints looked up in the ledger. Hence the rules:
+/// - only an OWN note that is still pending, with its text cached;
+/// - not multi-recipient (the multi builder is not wired for RBF);
+/// - not post-quantum (its password / key is never persisted);
+/// - not funded from the spending wallet, an external wallet or a mixed set
+///   (`funded_by` is set): those inputs are not in `spent` / the ledger, so
+///   the rebuild would fund the replacement from different coins;
+/// - a known fee and size (the new rate is priced from them), and every
+///   recorded input still present in the ledger.
+pub fn bump_refusal(store: &Store, rec: &NoteRecord) -> Result<(), Error> {
+    let refuse = |m: &str| Err(Error::Store(m.into()));
+    if rec.status != crate::store::NoteStatus::Pending || rec.received {
+        return refuse("only pending notes can be fee-bumped");
+    }
+    if rec.text.is_none() {
+        return refuse("no cached text");
+    }
+    // Multi-recipient RBF isn't built yet (would need to re-run the whole
+    // recipient list + a fresh content_key through the multi builder) —
+    // refuse loudly rather than silently rebuild a replacement that drops
+    // every recipient but the first.
+    if rec.recipients.len() > 1 {
+        return refuse("fee-bumping a multi-recipient note isn't supported yet");
+    }
+    // Same reasoning: rebuilding a pq-layered note's replacement would need
+    // its original password/ML-KEM ek re-supplied (never persisted, and
+    // not threaded through this signature) — refuse rather than silently
+    // rebuild a plain v1 replacement that drops both layers.
+    if rec.pq_flags != 0 {
+        return refuse("fee-bumping a post-quantum note isn't supported yet");
+    }
+    if rec.funded_by.is_some() {
+        return refuse("this note was funded from another wallet — its inputs can't be rebuilt for a speed-up");
+    }
+    if rec.fee.is_none() || rec.vsize.unwrap_or(0) == 0 {
+        return refuse("can't determine current fee rate");
+    }
+    if rec.spent.is_empty()
+        || rec.spent.iter().any(|op| !store.utxos.iter().any(|u| u.txid == op.txid && u.vout == op.vout))
+    {
+        return refuse("bumped input missing from ledger");
+    }
+    Ok(())
+}
+
 /// Build + sign an RBF fee-bump replacement for a Pending note — PURE, no
 /// store mutation (the universal confirm screen's stage-A seam, same
 /// pattern as [`compose_note`] / [`record_composed_note`]): re-sign the
@@ -546,25 +597,14 @@ pub fn bump_fee_build(
     let rec = store
         .notes
         .iter()
-        .find(|n| n.note_id == note_id_hex && n.status == crate::store::NoteStatus::Pending)
+        .find(|n| n.note_id == note_id_hex)
         .ok_or(Error::Store("only pending notes can be fee-bumped".into()))?;
+    // ONE predicate for every refusal rule: the handler's early check and
+    // the view field `NoteView.note_bumpable` call the same function.
+    bump_refusal(store, rec)?;
     let text = rec.text.clone().ok_or(Error::Store("no cached text".into()))?;
     let private = rec.private;
     let recipient_addr = rec.recipient.clone();
-    // Multi-recipient RBF isn't built yet (would need to re-run the whole
-    // recipient list + a fresh content_key through the multi builder) —
-    // refuse loudly rather than silently rebuild a replacement that drops
-    // every recipient but the first.
-    if rec.recipients.len() > 1 {
-        return Err(Error::Store("fee-bumping a multi-recipient note isn't supported yet".into()));
-    }
-    // Same reasoning: rebuilding a pq-layered note's replacement would need
-    // its original password/ML-KEM ek re-supplied (never persisted, and
-    // not threaded through this signature) — refuse rather than silently
-    // rebuild a plain v1 replacement that drops both layers.
-    if rec.pq_flags != 0 {
-        return Err(Error::Store("fee-bumping a post-quantum note isn't supported yet".into()));
-    }
     let gift = rec.gift_amount.unwrap_or(notes_core::DUST_LIMIT);
     let change_to = rec.change_to.clone();
     let spent = rec.spent.clone();

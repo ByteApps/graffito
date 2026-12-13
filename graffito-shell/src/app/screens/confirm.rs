@@ -1026,6 +1026,18 @@ pub fn on_confirm_broadcast(&mut self) {
                         }
                     }
                 }
+                if let Some(new_id) = &renamed_note_id {
+                    // Everything keyed by the old note id follows the rename:
+                    // the open Note screen (it re-opens by `note_view_id` when
+                    // the confirm screen returns to it) and the "recorded but
+                    // never accepted" mark behind `published_seq`.
+                    if self.view.ui.note_view_id.as_str() == ref_id {
+                        self.view.ui.note_view_id = new_id.clone().into();
+                    }
+                    if self.unaccepted.remove(&ref_id) {
+                        self.unaccepted.insert(new_id.clone());
+                    }
+                }
                 self.save_store();
                 self.pending_broadcast = None;
                 self.view.ui.screen = pending.return_screen;

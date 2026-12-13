@@ -313,6 +313,21 @@ pub struct State {
     /// switch) so a full repaint mid-scan never collapses an expanded
     /// list back down on its own. See `update_home_notes`.
     pub home_notes_shown: usize,
+    /// "Only these senders" filter (`HomeAction::ShowOnlySenders`): per
+    /// notebook address, the sender keys the user chose to see. While an
+    /// entry exists, a sender not listed stays hidden when it first appears
+    /// (`enforce_only_senders`). In memory only: the store persists just the
+    /// exclusion list, and its format is not changed for this.
+    pub only_senders: HashMap<String, Vec<String>>,
+    /// Ids of own notes recorded before their first broadcast and whose
+    /// broadcast failed this session: the first later rebroadcast (or
+    /// speed-up) that the network accepts is the note's publish
+    /// (`HomeView.published_seq`). In memory only: after a restart the record
+    /// cannot tell "never accepted", so such a note is not signalled.
+    pub unaccepted: std::collections::HashSet<String>,
+    /// The route last settled by `settle_screens` (driver only): lets it see
+    /// a change of route and clear what must not outlive a screen.
+    pub settled_route: Route,
     /// Toolkit-free view state (`graffito-shell`): what Rust wants the
     /// `Ui`/`Modals`/`Info`/`Terms` globals to show. Mirrored into Slint by
     /// [`State::sync_out`] after every handler; the UI-writable (`in-out`)
@@ -1411,6 +1426,9 @@ impl State {
             ident: None,
             store: None,
             home_notes_shown: NOTES_WINDOW,
+            only_senders: HashMap::new(),
+            unaccepted: Default::default(),
+            settled_route: Route::default(),
             view: Default::default(),
             pushed: Default::default(),
             effects: Vec::new(),
@@ -1713,6 +1731,14 @@ pub fn activate(&mut self, material_str: &str, persist: bool) -> Result<(), Stri
     store.spending = ix.spending_for(st.account);
     st.notebooks_fp8 = Some(fp8);
     st.notebooks = Some(ix);
+    // A different notebook / key: an "only these senders" filter is per
+    // notebook and dies with a notebook that is gone, and the previous
+    // note's text must not stay in the Note view.
+    let known: Vec<String> = st.nb_addrs.iter().map(|(_, a, _)| a.clone()).collect();
+    st.only_senders.retain(|addr, _| known.contains(addr));
+    if st.ident.as_ref().map(|i| i.address.as_str()) != Some(ident.address.as_str()) {
+        st.clear_note_secrets();
+    }
     st.ident = Some(ident);
     st.store = Some(store);
     st.save_store();
@@ -2307,6 +2333,8 @@ pub fn getrandom_fill(buf: &mut [u8]) -> Result<(), ()> {
 
 #[cfg(test)]
 mod onboarding_contract_tests;
+#[cfg(test)]
+mod read_path_tests;
 
 #[cfg(test)]
 mod send_probe {
