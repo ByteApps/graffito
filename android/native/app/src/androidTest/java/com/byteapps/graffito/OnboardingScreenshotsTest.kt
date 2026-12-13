@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
@@ -114,8 +115,8 @@ class OnboardingScreenshotsTest {
         rule.onNodeWithTag(Ids.RANDOMNESS_FIELD).performTextInput("tulip window 4 2 9")
         rule.waitForIdle(); Thread.sleep(700)
         snap("own-randomness-dialog")
-        TestEnv.systemBack(); rule.waitForIdle(); Thread.sleep(400)
-        TestEnv.systemBack(); rule.waitForIdle(); Thread.sleep(400)
+        // Cancel by its button: a back press would leave the app if the keyboard were not up to absorb it.
+        rule.onNodeWithText("Cancel").performClick(); rule.waitForIdle(); Thread.sleep(400)
         show(fixture("onboarding-saved-key"))
         snap("welcome-saved-key")
 
