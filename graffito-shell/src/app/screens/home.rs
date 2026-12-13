@@ -159,8 +159,8 @@ pub fn update_home_notes(&mut self) {
                 height: n.height.map(|h| h.min(i32::MAX as u64) as i32).unwrap_or(0),
                 status: note_status_of(n),
                 is_own: !n.received,
-                is_private: n.private,
-                is_locked: n.locked.is_some() || n.locked_multi.is_some(),
+                is_private_note: n.private,
+                is_locked_note: n.locked.is_some() || n.locked_multi.is_some(),
                 is_directed: n.directed,
                 body_preview: note_body(n, None).trim().to_string(),
             }

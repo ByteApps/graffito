@@ -532,7 +532,7 @@ PublicKeyRow(i32) }`.
 | `time_unix` | unix seconds. Confirmed: block time (`blocktime`, else the local compose time). Unconfirmed: local compose time (`created_at`, else `blocktime`) | 0. A received unconfirmed note has no time: the store keeps no first-seen time for scanned notes |
 | `height` | block height | 0 (unconfirmed) |
 | `status` | `NoteStatus` from the record's status and `dropped` flag, never from the height: a received unconfirmed note is `Pending` | n/a |
-| `is_own`, `is_private`, `is_locked`, `is_directed` | record flags (`is_locked`: `locked` or `locked_multi` present) | n/a |
+| `is_own`, `is_private_note`, `is_locked_note`, `is_directed` | record flags (`is_locked_note`: `locked` or `locked_multi` present). The two `*_note` names exist because Kotlin's `isPrivate` / `isLocked` accessors clash on the JVM with the existing `private` / `locked` fields | n/a |
 | `body_preview` | the text, trimmed, without the meta line | empty when locked or not decryptable |
 
 **Note detail** (`NoteView`, new fields after `note_unlock_busy`; the

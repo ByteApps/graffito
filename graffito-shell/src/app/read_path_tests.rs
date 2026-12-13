@@ -130,7 +130,7 @@ fn note_rows_carry_sender_time_height_and_flags_from_the_record() {
 
     let r = row(&st, "r1");
     assert_eq!((r.sender_label.as_str(), r.sender_address.as_str()), ("Alice", ALICE));
-    assert_eq!((r.is_own, r.is_private, r.is_directed, r.is_locked), (false, true, true, false));
+    assert_eq!((r.is_own, r.is_private_note, r.is_directed, r.is_locked_note), (false, true, true, false));
     assert_eq!((r.time_unix, r.height), (1_765_000_000, 214_000), "confirmed: block time and height");
     assert_eq!(r.body_preview, "hello there", "the text without the meta line, trimmed");
 
@@ -144,7 +144,7 @@ fn note_rows_carry_sender_time_height_and_flags_from_the_record() {
     assert_eq!(f.sender_label, "", "not a saved contact");
 
     let l = row(&st, "l1");
-    assert!(l.is_locked && l.locked);
+    assert!(l.is_locked_note && l.locked);
     assert_eq!(l.body_preview, "", "locked: no body");
 }
 

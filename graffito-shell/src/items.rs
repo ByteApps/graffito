@@ -29,8 +29,10 @@ pub struct NoteItem {
     pub height: i32,
     pub status: NoteStatus,
     pub is_own: bool,
-    pub is_private: bool,
-    pub is_locked: bool,
+    // Named `*_note` because Kotlin's `isPrivate`/`isLocked` accessors clash
+    // with the existing `private`/`locked` ones on the JVM.
+    pub is_private_note: bool,
+    pub is_locked_note: bool,
     pub is_directed: bool,
     /// The note text without the meta line; empty when locked or not decryptable.
     pub body_preview: String,

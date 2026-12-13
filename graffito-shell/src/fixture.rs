@@ -489,8 +489,8 @@ fn note(id: &str, title: &str, meta: &str, badge: &str, private: bool, locked: b
             _ => NoteStatus::Pending,
         },
         is_own: true,
-        is_private: private,
-        is_locked: locked,
+        is_private_note: private,
+        is_locked_note: locked,
         is_directed: false,
         body_preview: if locked { String::new() } else { title.into() },
     }
