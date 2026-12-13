@@ -21,7 +21,10 @@ struct PlaceholderScreen: View {
 }
 
 extension View {
-    /// Back button placement: the iOS navigation bar, or a bar in the content on macOS.
+    /// Back button placement for the screens outside the onboarding flow: the
+    /// iOS navigation bar (an id-carrying 44 pt glass back button), or a bar in
+    /// the content on macOS. The onboarding steps and the account picker use the
+    /// navigation stack's own standard back button instead.
     @ViewBuilder
     func screenChrome(model: AppModel, showsBack: Bool) -> some View {
         #if os(iOS)

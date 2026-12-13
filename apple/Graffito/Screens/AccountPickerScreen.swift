@@ -1,17 +1,19 @@
 import SwiftUI
 
-/// Account / notebook address picker: five rows per page, Prev / Next. One
-/// screen, three modes (`accountPickMode`): choose an account (after an xprv
-/// import), create a notebook (with a name field), or pick the destination of a
-/// consolidation. Rows are native list buttons; the address is monospaced and
-/// middle-truncated.
+/// "Choose account": a scrolling list of accounts (or notebook addresses) and,
+/// while more can be derived, a "Show more accounts" row that appends the next
+/// page (`ShowMoreAccounts`; no Previous / Next). One screen, three modes
+/// (`accountPickMode`): choose an account, create a notebook (with a name
+/// field), or pick the destination of a consolidation.
 struct AccountPickerScreen: View {
     let model: AppModel
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.isWideLayout) private var wide
     var showsBack = true
 
-    private var mode: String { model.accountPicker.accountPickMode }
+    private var picker: AccountPickerView { model.accountPicker }
+    private var mode: String { picker.accountPickMode }
     private var notebookRows: Bool { mode == "notebook" || mode == "wconsol" }
-    private var page: Int { Int(model.accountPicker.accountPage) }
 
     private var title: String {
         switch mode {
@@ -23,77 +25,98 @@ struct AccountPickerScreen: View {
     private var intro: String {
         switch mode {
         case "notebook": "Name it, then pick its address, the account's next receive addresses. Used addresses already have on-chain history; picking one adopts its notes."
-        case "wconsol": "Where should every coin end up? Pick one of your notebooks, or a used/new address; it becomes a notebook you can name from the list."
-        default: "One seed holds many BIP-86 accounts: separate wallets with their own notebooks, switchable here. Notebooks live inside an account."
+        case "wconsol": "Where should every coin end up? Pick one of your notebooks, or a used or new address; it becomes a notebook you can name from the list."
+        default: "Your key can hold several accounts. Each has its own balance and notebook."
         }
     }
 
     var body: some View {
         Form {
-            Section { Text(intro).font(.subheadline).foregroundStyle(.secondary) }
+            Section {
+                Text(intro)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 4, trailing: 4))
+                    .driverText(intro)
+            }
             if mode == "notebook" {
                 Section {
-                    TextField("Name (optional)", text: Binding(
+                    TextField("Name", text: Binding(
                         get: { model.text(.nbCreateName) },
-                        set: { model.edit(.nbCreateName, $0) }))
+                        set: { model.edit(.nbCreateName, $0) }), prompt: Text("Name (optional)"))
+                        .multilineTextAlignment(.leading)
                         .frame(minHeight: 44)
+                        .driverID("account-picker.name-field")
                 } footer: {
                     Text("Empty uses the row's name.")
                 }
             }
             Section {
-                ForEach(model.accountPicker.accounts, id: \.index) { a in row(a) }
-            } footer: {
-                Text(rangeLabel).monospacedDigit()
+                ForEach(picker.accounts, id: \.index) { a in row(a) }
             }
-            Section { StatusLine(model: model) }
+            if picker.accountsCanLoadMore || picker.accountsLoading {
+                Section {
+                    if picker.accountsLoading {
+                        HStack(spacing: 8) {
+                            Spacer()
+                            ProgressView()
+                            Text("Loading more accounts\u{2026}").foregroundStyle(.secondary)
+                            Spacer()
+                        }
+                        .frame(minHeight: 32)
+                        .accessibilityElement(children: .combine)
+                        .driverID("account-picker.show-more-accounts")
+                        .driverText("Loading more accounts\u{2026}")
+                    } else {
+                        Button { model.dispatch(.accountPicker(.showMoreAccounts)) } label: {
+                            Text("Show more accounts").frame(minHeight: 32)
+                        }
+                        .driverID("account-picker.show-more-accounts")
+                    }
+                }
+            }
+            Section { StatusLine(model: model) }.listRowBackground(Color.clear)
         }
         .formStyle(.grouped)
-        .readableColumn(640)
+        .frame(maxWidth: wide ? StepLayout.columnWidth : .infinity)
+        .frame(maxWidth: .infinity)
+        .background(GroupedColors.background.ignoresSafeArea())
         .navigationTitle(title)
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(typeSize.isAccessibilitySize ? .inline : .large)
+        // A pushed step: the tab bar would sit over the last rows.
+        .toolbarVisibility(.hidden, for: .tabBar)
         #endif
-        // Paging is a pair of native toolbar buttons, so it is never behind a
-        // tab bar or below the fold.
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button { model.dispatch(.accountPicker(.accountsPage(-1))) } label: {
-                    Label("Previous addresses", systemImage: "chevron.backward")
-                }
-                .driverID("account-picker.accounts-page", variant: "prev")
-                Button { model.dispatch(.accountPicker(.accountsPage(1))) } label: {
-                    Label("Next addresses", systemImage: "chevron.forward")
-                }
-                .driverID("account-picker.accounts-page", variant: "next")
-            }
-        }
+        #if os(macOS)
         .screenChrome(model: model, showsBack: showsBack)
+        #endif
         .screenRoot(.accountPicker, readout: model.testReadout)
-    }
-
-    private var rangeLabel: String {
-        notebookRows ? "notebooks \(page * 5 + 1) – \(page * 5 + 5)" : "accounts \(page * 5) – \(page * 5 + 4)"
     }
 
     private func row(_ a: AccountItem) -> some View {
         let disabled = a.pill == "notebook" && mode == "notebook"
         let name = notebookRows ? "Notebook \(a.index + 1)" : "Account \(a.index)"
-        // The native list badge carries the state ("used", "new", "notebook",
-        // "current"); the balance is a line of its own under the address.
-        let badge = [a.pill.isEmpty ? nil : a.pill, a.active ? "current" : nil].compactMap { $0 }.joined(separator: " \u{b7} ")
+        // State and balance share one footnote line under the address.
+        let status = [a.pill.isEmpty ? nil : a.pill, a.active ? "current" : nil, a.balance.isEmpty ? nil : a.balance]
+            .compactMap { $0 }.joined(separator: " \u{b7} ")
         return Button { model.dispatch(.accountPicker(.pickAccount(a.index))) } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(name).font(.headline)
-                MonoLine(text: a.address, style: .caption)
-                    .foregroundStyle(.secondary)
-                if !a.balance.isEmpty { Text(a.balance).font(.footnote).foregroundStyle(.secondary) }
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(name)
+                    MonoLine(text: a.address, style: .footnote)
+                        .foregroundStyle(.secondary)
+                    if !status.isEmpty {
+                        Text(status).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+                if a.active { Image(systemName: "checkmark").foregroundStyle(Color.accentColor).accessibilityHidden(true) }
             }
             .frame(minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .badge(badge.isEmpty ? nil : Text(badge))
         .disabled(disabled)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(a.active ? .isSelected : [])

@@ -62,8 +62,41 @@ struct SystemPasteboard: PasteboardClient, @unchecked Sendable {
     }
 }
 #else
+/// Clears a secret the app put on the Mac pasteboard when the app terminates,
+/// if nothing else has been copied since (the change count is still ours).
+final class SecretClipboardGuard: @unchecked Sendable {
+    static let shared = SecretClipboardGuard()
+    private let lock = NSLock()
+    private var armed: [(board: NSPasteboard, count: Int)] = []
+    private var observer: NSObjectProtocol?
+    private let center: NotificationCenter
+    private let name: Notification.Name
+
+    init(center: NotificationCenter = .default, name: Notification.Name = NSApplication.willTerminateNotification) {
+        self.center = center
+        self.name = name
+    }
+
+    func arm(board: NSPasteboard, changeCount: Int) {
+        lock.withLock {
+            armed.removeAll { $0.board === board }
+            armed.append((board, changeCount))
+            if observer == nil {
+                observer = center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in self?.clearNow() }
+            }
+        }
+    }
+
+    /// Clears each armed board whose change count is still the armed one.
+    func clearNow() {
+        let boards = lock.withLock { () -> [(board: NSPasteboard, count: Int)] in let b = armed; armed = []; return b }
+        for (board, count) in boards where board.changeCount == count { board.clearContents() }
+    }
+}
+
 struct SystemPasteboard: PasteboardClient, @unchecked Sendable {
     var board: NSPasteboard = .general
+    var guardian: SecretClipboardGuard = .shared
     /// How long a copied secret stays (tests shorten it).
     var ttl: TimeInterval = SecretClipboard.ttl
 
@@ -80,10 +113,12 @@ struct SystemPasteboard: PasteboardClient, @unchecked Sendable {
         // macOS has no pasteboard expiry, so clear it ourselves, but only if
         // nothing else has been copied since (the change count is still ours).
         let mine = board.changeCount
-        let b = board
+        nonisolated(unsafe) let b = board
         DispatchQueue.main.asyncAfter(deadline: .now() + ttl) {
             if b.changeCount == mine { b.clearContents() }
         }
+        // ...and when the app quits before the timer fires.
+        guardian.arm(board: b, changeCount: mine)
         return ok
     }
 }
@@ -132,178 +167,6 @@ enum FileTypes {
             result = (readable.lastPathComponent, data)
         }
         return result
-    }
-}
-
-/// The bytes handed to `fileExporter` (the item overload is the one that
-/// reports a cancellation).
-struct BlobExport: Transferable {
-    var data: Data
-    static var transferRepresentation: some TransferRepresentation {
-        DataRepresentation(exportedContentType: .data) { $0.data }
-    }
-}
-
-/// Hands file requests from the shell thread to the SwiftUI root, which shows
-/// the system `fileImporter` / `fileExporter`, and gives the answer back. One
-/// request at a time (the shell waits for each).
-///
-/// A request is answered only by the dialog's own completion or cancellation
-/// callback. SwiftUI sets `isPresented` to false BEFORE it calls the
-/// completion, so the binding setter never answers: it only schedules a
-/// fallback for a dismissal that reports neither (the request is then
-/// answered "cancelled" if nothing came in time). `cancelPending()` answers
-/// "cancelled" at once, for a presenter that vanished.
-@MainActor @Observable
-final class FileBroker: FileDialogs {
-    enum Request {
-        case open(types: [UTType])
-        case save(name: String, type: UTType, document: BlobExport)
-    }
-    private(set) var request: Request?
-    /// What the dialog bindings read; set false by SwiftUI on dismissal.
-    private var openPresented = false
-    private var savePresented = false
-    var isOpening: Bool {
-        get { openPresented }
-        set { if !newValue && openPresented { openPresented = false; dismissed() } }
-    }
-    var isSaving: Bool {
-        get { savePresented }
-        set { if !newValue && savePresented { savePresented = false; dismissed() } }
-    }
-    @ObservationIgnored private var openDone: (((name: String, data: Data)?) -> Void)?
-    @ObservationIgnored private var saveDone: ((Bool) -> Void)?
-    @ObservationIgnored private var serial = 0
-    /// A completion callback arrived and its answer is on the way.
-    @ObservationIgnored private var answering = false
-    /// How long a dismissal may go without any callback before it counts as cancelled.
-    @ObservationIgnored var fallbackDelay: Duration = .milliseconds(800)
-
-    nonisolated func pick(filters: [FileFilter]) -> (name: String, data: Data)? {
-        let types = FileTypes.contentTypes(for: filters)
-        let sem = DispatchSemaphore(value: 0)
-        nonisolated(unsafe) var result: (name: String, data: Data)?
-        Task { @MainActor in
-            self.begin(.open(types: types), open: { r in result = r; sem.signal() }, save: nil)
-        }
-        sem.wait()
-        return result
-    }
-
-    nonisolated func save(suggestedName: String, data: Data) -> Bool {
-        let type = FileTypes.saveType(for: suggestedName)
-        let sem = DispatchSemaphore(value: 0)
-        nonisolated(unsafe) var result = false
-        Task { @MainActor in
-            self.begin(.save(name: suggestedName, type: type, document: BlobExport(data: data)),
-                       open: nil, save: { r in result = r; sem.signal() })
-        }
-        sem.wait()
-        return result
-    }
-
-    private func begin(_ r: Request, open: (((name: String, data: Data)?) -> Void)?, save: ((Bool) -> Void)?) {
-        cancelPending()   // never two at once: the older one is cancelled
-        serial += 1
-        answering = false
-        openDone = open
-        saveDone = save
-        request = r
-        switch r {
-        case .open: openPresented = true
-        case .save(let name, _, _):
-            exportName = name
-            tmpBefore = Self.tmpEntries()
-            savePresented = true
-        }
-    }
-
-    // The exporter's temporary copy ----------------------------------------
-    // Measured on the simulator: `fileExporter` writes the secret to
-    // `tmp/<UUID>/<name>` in the app container before it shows the dialog and
-    // leaves it there after the dialog closes (cancelled or not). So once the
-    // request is answered, every `tmp` entry that appeared meanwhile and holds
-    // only a file with the exported name is deleted.
-    @ObservationIgnored private var exportName: String?
-    @ObservationIgnored private var tmpBefore: Set<String> = []
-
-    nonisolated static func tmpEntries() -> Set<String> {
-        let dir = FileManager.default.temporaryDirectory
-        return Set((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
-    }
-
-    /// Removes the exporter's copies; returns how many it removed.
-    @discardableResult
-    nonisolated static func removeExportCopies(named name: String, before: Set<String>) -> Int {
-        let fm = FileManager.default
-        var removed = 0
-        for entry in tmpEntries().subtracting(before) {
-            let dir = fm.temporaryDirectory.appendingPathComponent(entry, isDirectory: true)
-            let inside = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
-            if inside == [name], (try? fm.removeItem(at: dir)) != nil { removed += 1 }
-        }
-        return removed
-    }
-
-    // The dialogs' callbacks ------------------------------------------------
-
-    /// The importer's completion. The read happens off the main actor.
-    func importerCompleted(_ result: Result<URL, Error>) {
-        guard case .open = request else { return }
-        guard case .success(let url) = result else { return finishOpen(nil) }
-        answering = true
-        let id = serial
-        Task.detached {
-            let file = FileTypes.read(url)
-            await MainActor.run { self.finishOpen(file, ifSerial: id) }
-        }
-    }
-
-    func exporterCompleted(_ result: Result<URL, Error>) {
-        if case .success = result { finishSave(true) } else { finishSave(false) }
-    }
-
-    /// The person closed the dialog without choosing.
-    func dialogCancelled() {
-        switch request {
-        case .open: finishOpen(nil)
-        case .save: finishSave(false)
-        case nil: break
-        }
-    }
-
-    /// Answers "cancelled" now (the presenter is gone, or the app is stopping).
-    func cancelPending() { dialogCancelled() }
-
-    // Internals --------------------------------------------------------------
-
-    private func dismissed() {
-        let id = serial
-        Task { @MainActor in
-            try? await Task.sleep(for: fallbackDelay)
-            guard id == serial, request != nil, !answering else { return }
-            dialogCancelled()
-        }
-    }
-
-    private func finishOpen(_ r: (name: String, data: Data)?, ifSerial id: Int? = nil) {
-        guard case .open = request, id == nil || id == serial else { return }
-        request = nil
-        openPresented = false
-        answering = false
-        let done = openDone; openDone = nil
-        done?(r)
-    }
-    private func finishSave(_ ok: Bool) {
-        guard case .save = request else { return }
-        request = nil
-        savePresented = false
-        answering = false
-        let done = saveDone; saveDone = nil
-        if let name = exportName { Self.removeExportCopies(named: name, before: tmpBefore) }
-        exportName = nil
-        done?(ok)
     }
 }
 
@@ -356,15 +219,25 @@ protocol SecureScreen: Sendable {
 /// copy); what iOS gets instead is an opaque cover while the app is not active,
 /// which hides the app-switcher snapshot (`SecureCover`, driven by
 /// `AppModel.secureScreen`).
+///
+/// The block goes on at once and comes off late: only after the secret view
+/// has left the hierarchy (one turn of the run loop after the route changed)
+/// and a frame without it was drawn and committed. The window observers exist
+/// only while a block is wanted or being released.
 final class WindowSecureScreen: SecureScreen, @unchecked Sendable {
     /// The one instance both sources use (the route-driven sync in `AppModel`
     /// and the shell's host callback).
     static let shared = WindowSecureScreen()
 
     #if os(macOS)
-    /// Whether windows must currently be capture-proof (main thread only).
+    /// Whether a secret screen currently wants windows capture-proof (main thread only).
     @MainActor private(set) static var wanted = false
+    /// A release is waiting for the secret view to be gone and a frame to be committed.
+    @MainActor private(set) static var releasing = false
     @MainActor private static var observers: [NSObjectProtocol] = []
+    @MainActor private static var releaseToken = 0
+    /// How many window observers are installed (none when nothing is wanted).
+    @MainActor static var observerCount: Int { observers.count }
     #endif
 
     func set(on: Bool) {
@@ -374,30 +247,81 @@ final class WindowSecureScreen: SecureScreen, @unchecked Sendable {
         } else {
             DispatchQueue.main.async { Self.apply(on: on) }
         }
+        #else
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { SecureWindowCover.shared.wanted = on }
+        } else {
+            DispatchQueue.main.async { SecureWindowCover.shared.wanted = on }
+        }
         #endif
     }
 
     #if os(macOS)
-    /// Sets the wanted state and applies it to every window now, and to every
-    /// window created later (a new window announces itself with an update
-    /// notification before its first frame).
+    /// On: the block goes on now, for every window and every window created
+    /// later (a new window announces itself with an update notification before
+    /// its first frame). Off: it stays until the secret view is gone and a
+    /// clean frame is committed.
     @MainActor static func apply(on: Bool) {
-        wanted = on
-        if observers.isEmpty {
-            let nc = NotificationCenter.default
-            for name in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification,
-                         NSWindow.didUpdateNotification, NSApplication.didUpdateNotification] {
-                observers.append(nc.addObserver(forName: name, object: nil, queue: .main) { _ in
-                    MainActor.assumeIsolated { Self.enforce() }
-                })
+        if on {
+            releaseToken += 1
+            wanted = true
+            releasing = false
+            installObservers()
+            enforce()
+            return
+        }
+        // A second "off" (the shell repeats the model's) changes nothing.
+        guard wanted else { return }
+        releaseToken += 1
+        wanted = false
+        releasing = true
+        let token = releaseToken
+        DispatchQueue.main.async {
+            guard token == releaseToken, releasing else { return }
+            // The route change has been applied: draw what SwiftUI changed and
+            // commit that frame...
+            for w in NSApp?.windows ?? [] { w.displayIfNeeded() }
+            CATransaction.flush()
+            // ...and release a turn later, when the frame without the secret is out.
+            DispatchQueue.main.async {
+                guard token == releaseToken, releasing else { return }
+                finishRelease()
             }
         }
+    }
+
+    /// Releases at once (the app is stopping: no frame is coming).
+    @MainActor static func releaseNow() {
+        releaseToken += 1
+        wanted = false
+        finishRelease()
+    }
+
+    @MainActor private static func finishRelease() {
+        releasing = false
         enforce()
+        if !wanted { removeObservers() }
+    }
+
+    @MainActor private static func installObservers() {
+        guard observers.isEmpty else { return }
+        let nc = NotificationCenter.default
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification,
+                     NSWindow.didUpdateNotification, NSApplication.didUpdateNotification] {
+            observers.append(nc.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { Self.enforce() }
+            })
+        }
+    }
+
+    @MainActor private static func removeObservers() {
+        for o in observers { NotificationCenter.default.removeObserver(o) }
+        observers = []
     }
 
     @MainActor private static func enforce() {
-        let type: NSWindow.SharingType = wanted ? .none : .readOnly
-        for w in NSApp.windows where w.sharingType != type { w.sharingType = type }
+        let type: NSWindow.SharingType = (wanted || releasing) ? .none : .readOnly
+        for w in NSApp?.windows ?? [] where w.sharingType != type { w.sharingType = type }
     }
 
     @MainActor static func apply(on: Bool, to windows: [NSWindow]) {
@@ -498,4 +422,142 @@ enum DataDirectory {
     static func standard(home: String = NSHomeDirectory()) -> String {
         (home as NSString).appendingPathComponent("Library/Application Support/Graffito")
     }
+
+    /// What a DEBUG build uses when it is told to open real data: never the
+    /// standard folder of the installed app.
+    static func debug(home: String = NSHomeDirectory()) -> String {
+        (home as NSString).appendingPathComponent("Library/Application Support/Graffito-Debug")
+    }
 }
+
+
+// MARK: - secret text input policy
+
+/// While a secret screen (or the own-randomness prompt) is up, every text field
+/// that starts editing is configured as a plain, private field: no
+/// autocorrection, capitalisation, predictions or spell checking, no smart
+/// punctuation. SwiftUI has no modifier for the keyboard's own prediction bar
+/// and learning, so the traits are set on the UIKit / AppKit text object when
+/// it begins editing (one observer, installed on first use).
+@MainActor
+enum SecretInputPolicy {
+    private(set) static var active = false
+    private static var installed = false
+
+    static func setActive(_ on: Bool) {
+        active = on
+        if on { install() }
+    }
+
+    private static func install() {
+        guard !installed else { return }
+        installed = true
+        let nc = NotificationCenter.default
+        #if os(iOS)
+        nc.addObserver(forName: UITextField.textDidBeginEditingNotification, object: nil, queue: .main) { n in
+            nonisolated(unsafe) let o = n.object
+            MainActor.assumeIsolated { if active, let f = o as? UITextField { apply(f) } }
+        }
+        nc.addObserver(forName: UITextView.textDidBeginEditingNotification, object: nil, queue: .main) { n in
+            nonisolated(unsafe) let o = n.object
+            MainActor.assumeIsolated { if active, let v = o as? UITextView { apply(v) } }
+        }
+        #else
+        nc.addObserver(forName: NSText.didBeginEditingNotification, object: nil, queue: .main) { n in
+            nonisolated(unsafe) let o = n.object
+            MainActor.assumeIsolated { if active, let v = o as? NSTextView { apply(v) } }
+        }
+        #endif
+    }
+
+    #if os(iOS)
+    static func apply(_ f: UITextField) {
+        f.autocorrectionType = .no
+        f.spellCheckingType = .no
+        f.autocapitalizationType = .none
+        f.smartQuotesType = .no
+        f.smartDashesType = .no
+        f.smartInsertDeleteType = .no
+        f.inlinePredictionType = .no
+        f.keyboardType = .asciiCapable
+        f.textContentType = nil
+        f.writingToolsBehavior = .none
+        if f.isFirstResponder { f.reloadInputViews() }
+    }
+    static func apply(_ v: UITextView) {
+        v.autocorrectionType = .no
+        v.spellCheckingType = .no
+        v.autocapitalizationType = .none
+        v.smartQuotesType = .no
+        v.smartDashesType = .no
+        v.smartInsertDeleteType = .no
+        v.inlinePredictionType = .no
+        v.keyboardType = .asciiCapable
+        v.textContentType = nil
+        v.writingToolsBehavior = .none
+        if v.isFirstResponder { v.reloadInputViews() }
+    }
+    #else
+    static func apply(_ v: NSTextView) {
+        v.isAutomaticSpellingCorrectionEnabled = false
+        v.isAutomaticTextCompletionEnabled = false
+        v.isAutomaticQuoteSubstitutionEnabled = false
+        v.isAutomaticDashSubstitutionEnabled = false
+        v.isAutomaticTextReplacementEnabled = false
+        v.isAutomaticDataDetectionEnabled = false
+        v.isAutomaticLinkDetectionEnabled = false
+        v.isContinuousSpellCheckingEnabled = false
+        v.isGrammarCheckingEnabled = false
+        v.smartInsertDeleteEnabled = false
+        v.writingToolsBehavior = .none
+    }
+    #endif
+}
+
+#if os(iOS)
+/// A cover window above everything the app shows (sheets, alerts, menus) while
+/// a secret screen is up and the scene is not active, so the app switcher's
+/// snapshot never has key material in it. A root-level SwiftUI overlay cannot
+/// cover a presented sheet or alert; a window of its own can.
+@MainActor
+final class SecureWindowCover {
+    static let shared = SecureWindowCover()
+    var wanted = false { didSet { if wanted { install() } } }
+    private var installed = false
+    private var covers: [ObjectIdentifier: UIWindow] = [:]
+    var coverCount: Int { covers.count }
+
+    private func install() {
+        guard !installed else { return }
+        installed = true
+        let nc = NotificationCenter.default
+        nc.addObserver(forName: UIScene.willDeactivateNotification, object: nil, queue: .main) { n in
+            nonisolated(unsafe) let o = n.object
+            MainActor.assumeIsolated { if let s = o as? UIWindowScene { SecureWindowCover.shared.show(on: s) } }
+        }
+        nc.addObserver(forName: UIScene.didActivateNotification, object: nil, queue: .main) { n in
+            nonisolated(unsafe) let o = n.object
+            MainActor.assumeIsolated { if let s = o as? UIWindowScene { SecureWindowCover.shared.hide(on: s) } }
+        }
+    }
+
+    func show(on scene: UIWindowScene) {
+        guard wanted, covers[ObjectIdentifier(scene)] == nil else { return }
+        let w = UIWindow(windowScene: scene)
+        w.windowLevel = UIWindow.Level.alert + 1000
+        let host = UIHostingController(rootView:
+            Rectangle().fill(.background).ignoresSafeArea()
+                .overlay { Image(systemName: "lock.fill").font(.largeTitle).foregroundStyle(.secondary) }
+                .accessibilityHidden(true))
+        host.view.backgroundColor = .systemBackground
+        w.rootViewController = host
+        w.isHidden = false
+        covers[ObjectIdentifier(scene)] = w
+    }
+
+    func hide(on scene: UIWindowScene) {
+        guard let w = covers.removeValue(forKey: ObjectIdentifier(scene)) else { return }
+        w.isHidden = true
+    }
+}
+#endif

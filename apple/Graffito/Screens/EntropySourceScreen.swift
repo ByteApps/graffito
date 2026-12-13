@@ -1,35 +1,37 @@
 import SwiftUI
 
-/// Where the seed's randomness comes from: this device, or real dice. Reached
-/// from every "create" door. Two native list rows; each sends
-/// `EntropySourceAction.pickEntropySource("device" | "dice")`.
+/// Where the key's randomness comes from: this device, or real dice. The
+/// native Welcome never reaches it (every create path is one action); it stays
+/// for a shell that routes here (the Slint doors). Two native list rows; each
+/// sends `EntropySourceAction.pickEntropySource("device" | "dice")`.
 struct EntropySourceScreen: View {
     let model: AppModel
-    var showsBack = true
 
     var body: some View {
         Form {
             Section {
-                Text("Your seed is just a very large random number. Choose where that randomness comes from.")
+                Text("Your key is just a very large random number. Choose where that randomness comes from.")
                     .foregroundStyle(.secondary)
-                    .driverText("Your seed is just a very large random number. Choose where that randomness comes from.")
+                    .driverText("Your key is just a very large random number. Choose where that randomness comes from.")
             }
             Section {
                 row("This device", "Uses the device's secure random number generator.", "lock.shield", source: "device")
                 row("Dice rolls",
-                    "You roll a real die and enter each result. The seed is built from your rolls alone, so you can reproduce it with any SHA-256 tool.",
+                    "You roll a real die and enter each result. The key is built from your rolls alone, so you can reproduce it with any SHA-256 tool.",
                     "dice", source: "dice")
             } footer: {
-                Text("Dice take a few minutes, and they are more responsibility: the seed rests entirely on your rolls rather than on this device's randomness, so a fair die and honest rolls are what keep it strong.")
+                Text("Dice take a few minutes, and they are more responsibility: the key rests entirely on your rolls rather than on this device's randomness, so a fair die and honest rolls are what keep it strong.")
             }
         }
         .formStyle(.grouped)
         .readableColumn(640)
-        .navigationTitle("New \(model.ui.newWordCount)-word seed")
+        .navigationTitle("New \(model.ui.newWordCount)-word key")
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
         #endif
-        .screenChrome(model: model, showsBack: showsBack)
+        #if os(macOS)
+        .screenChrome(model: model, showsBack: true)   // the route is unreachable from the native Welcome
+        #endif
         .screenRoot(.entropySource, readout: model.testReadout)
     }
 

@@ -28,6 +28,10 @@ enum LaunchMode: Equatable {
     /// them and run the real app on the real keychain and data directory.
     /// Nothing runs; the app shows why.
     case refused
+    /// A DEBUG build was started with no test switch: it would open the real
+    /// data folder and keychain of the installed app. Nothing runs; the app
+    /// says how to start it safely.
+    case debugGuarded
 }
 
 /// Launch switches that only a test-hooks bridge honours. A normal launch (the
@@ -44,24 +48,48 @@ enum LaunchConfig {
         return nil
     }
 
+    /// Every switch that only a test-hooks bridge honours, or that points a run
+    /// away from the user's real key and data. None of them ever runs against
+    /// real data: a bridge without hooks refuses them all, and a hooks bridge
+    /// runs the real shell only on a hermetic environment (see `mode`).
+    static let testSwitches = [
+        "GRAFFITO_FIXTURE", "GRAFFITO_KEYCHAIN_MEMORY", "APP_DATA_DIR", "APP_NETWORK", "APP_KEY",
+        "APP_TEST_SHOW_WORDS", "GRAFFITO_DRIVER_SOCKET", "GRAFFITO_DRIVER_SHOTS", "GRAFFITO_RUN_ID",
+        "GRAFFITO_PREVIEW_SAVED_KEY", "GRAFFITO_PREVIEW_EXPORT", "GRAFFITO_PREVIEW_ENTROPY",
+    ]
+
+    /// The opt-in that lets a DEBUG build without test switches open a real
+    /// data folder (a separate one, see `DataDirectory.debug`).
+    static let debugRealSwitch = "GRAFFITO_DEBUG_REAL"
+
+    #if DEBUG
+    static let isDebugBuild = true
+    #else
+    static let isDebugBuild = false
+    #endif
+
     /// Decides what the process runs.
     ///
-    /// - A hooks-off (store) bridge always runs the real app on the standard
-    ///   data directory with no overrides, unless it is a test host.
+    /// - A hooks-off (store) bridge in a RELEASE build always runs the real app
+    ///   on the standard data directory with no overrides, unless it is a test
+    ///   host.
+    /// - A DEBUG build with no test switch never opens the user's real folder:
+    ///   it stops and says so (`.debugGuarded`), unless `GRAFFITO_DEBUG_REAL=1`
+    ///   opts in, and then it runs on the separate `Graffito-Debug` folder.
     /// - A hooks bridge runs a fixture when asked, and the real app only when
     ///   the environment is hermetic: `GRAFFITO_KEYCHAIN_MEMORY=1` (no keychain
     ///   access at all) and an explicit `APP_DATA_DIR`. Anything else falls back
     ///   to a fixture, so a hand-started test build can never open the real
-    ///   store or keychain.
+    ///   store or keychain (this covers the driver, preview, APP_KEY and
+    ///   show-words switches too).
     static func mode(environment: [String: String], arguments: [String], hooksEnabled: Bool,
-                     home: String = NSHomeDirectory()) -> LaunchMode {
+                     home: String = NSHomeDirectory(), debugBuild: Bool = isDebugBuild) -> LaunchMode {
         if let name = fixtureName(environment: environment, arguments: arguments, hooksEnabled: hooksEnabled) {
             return .fixture(name)
         }
         let hosted = environment["XCTestConfigurationFilePath"] != nil
         if !hooksEnabled {
-            let switches = ["GRAFFITO_FIXTURE", "GRAFFITO_KEYCHAIN_MEMORY", "APP_DATA_DIR", "APP_NETWORK"]
-            if switches.contains(where: { environment[$0] != nil }) || arguments.contains("-GRAFFITO_FIXTURE") { return .refused }
+            if testSwitches.contains(where: { environment[$0] != nil }) || arguments.contains("-GRAFFITO_FIXTURE") { return .refused }
         }
         if hooksEnabled {
             if environment["GRAFFITO_KEYCHAIN_MEMORY"] == "1", let dir = environment["APP_DATA_DIR"], !dir.isEmpty {
@@ -71,6 +99,10 @@ enum LaunchConfig {
             return .fixture("onboarding")
         }
         if hosted { return .inert }
+        if debugBuild {
+            guard environment[debugRealSwitch] == "1" else { return .debugGuarded }
+            return .real(dataDir: DataDirectory.debug(home: home), network: nil)
+        }
         return .real(dataDir: DataDirectory.standard(home: home), network: nil)
     }
 }
@@ -84,30 +116,32 @@ enum TextInput: CaseIterable {
     case importText, quizAnswer, entropySalt, nbCreateName
 }
 
-/// Contract 5's conflict rule for one text field, as a value type. The UI sends
-/// each edit and keeps the values the shell has not yet confirmed; when the
-/// shell reports its value (`changed`), a value in that list is an ECHO of an
-/// edit (older echoes are dropped, nothing on screen changes, the cursor stays),
-/// and anything else is a genuine rewrite by the shell, which wins.
+/// Contract 5's input sequence for one text field, as a value type.
+///
+/// `set_input` returns the input's sequence number; the shell counts every
+/// input it has processed (`inputs_applied()`) and every snapshot carries that
+/// count. So on a `changed` for the field's section, with `applied` read
+/// BEFORE the section getters: a snapshot taken under a count below the
+/// field's last sent number predates the user's latest edit and its value is
+/// ignored; otherwise it is authoritative and the field adopts the shell's
+/// value whenever it differs from what is shown (this is what makes a rewrite
+/// to a value the user typed earlier, such as "", visible).
 struct FieldSync {
-    private(set) var pending: [String] = []
-    static let limit = 64
+    /// The number `set_input` returned for the field's latest edit (0 = none).
+    private(set) var lastSent: UInt64 = 0
 
-    mutating func sent(_ value: String) {
-        pending.append(value)
-        if pending.count > Self.limit { pending.removeFirst(pending.count - Self.limit) }
+    mutating func sent(_ number: UInt64) {
+        // 0 means nothing was queued (a dead app): there is nothing to wait for.
+        if number > lastSent { lastSent = number }
     }
 
-    enum Outcome: Equatable { case echo, rewrite }
+    enum Outcome: Equatable { case stale, keep, adopt }
 
-    /// What the shell holds now. `.echo` leaves the field alone.
-    mutating func shell(_ value: String) -> Outcome {
-        if let i = pending.firstIndex(of: value) {
-            pending.removeFirst(i + 1)   // this and everything older is confirmed
-            return .echo
-        }
-        pending.removeAll()   // a rewrite supersedes whatever was in flight
-        return .rewrite
+    /// What to do with the shell's value `shell` when `shown` is on screen and
+    /// the snapshot was taken after the shell had processed `applied` inputs.
+    func decide(applied: UInt64, shell: String, shown: String) -> Outcome {
+        if applied < lastSent { return .stale }
+        return shell == shown ? .keep : .adopt
     }
 }
 
@@ -137,6 +171,13 @@ final class AppModel {
     private(set) var modals: ModalsView
     /// What the text fields show (see `TextInput`).
     private(set) var texts: [TextInput: String] = [:]
+    /// Every route the model has shown, in order (a test aid: a create path
+    /// that must never show the entropy-source screen is checked against it).
+    private(set) var routeTrace: [Route] = []
+    /// The last dice rolls this model sent (most recent last, at most 12): the
+    /// "Last rolls" line. Kept only while the dice screen is in use; the shell
+    /// keeps the rolls themselves and never shows them.
+    private(set) var recentRolls: [Int] = []
     /// Set when the shell reported `ViewSection.failed` or `isAlive()` is false.
     private(set) var failure: String?
     /// Bumped by `dispatch`/`edit`; lets the fixture read-out follow the logs.
@@ -161,7 +202,9 @@ final class AppModel {
         self.fixtureName = fixtureName
         self.isReal = isReal
         self.host = host
-        route = app.route()
+        let first = app.route()
+        route = first
+        routeTrace = [first]
         ui = app.ui()
         info = app.info()
         terms = app.terms()
@@ -174,7 +217,14 @@ final class AppModel {
         modals = app.modals()
         adoptAllTexts()
         let bridge = ModelListener { [weak self] sections in
-            Task { @MainActor in self?.refresh(sections) }
+            // Read on the main actor, and once more right after: the shell's own
+            // write to a field (a cleared answer, a pasted text) is then
+            // acknowledged by a read made after the driver had recorded it
+            // (`inputsApplied()` first, as every read does).
+            Task { @MainActor in
+                self?.refresh(sections)
+                Task { @MainActor in self?.refresh(sections) }
+            }
         }
         listener = bridge
         // Real mode replays every non-default section to a late subscriber.
@@ -190,12 +240,6 @@ final class AppModel {
     /// this process was still shutting down, or the library refused to start).
     private(set) var canRetry = false
 
-    /// Test-only: show the saved-key row of the welcome screen without a saved
-    /// key (no fixture has one). Honoured with test hooks only.
-    static var previewSavedKey: Bool {
-        testHooksEnabled() && ProcessInfo.processInfo.environment["GRAFFITO_PREVIEW_SAVED_KEY"] == "1"
-    }
-
     /// Test-only: open the system save dialog at launch with a fixed probe
     /// payload, so a test can look at the app's temporary directories while
     /// the dialog is up and after it closes. Honoured with test hooks only.
@@ -204,6 +248,8 @@ final class AppModel {
     }
 
     private static func launch() -> AppModel {
+        // Leftover export copies from a run that was killed mid-save.
+        ExportSpool.sweep()
         let env = ProcessInfo.processInfo.environment
         let mode = LaunchConfig.mode(
             environment: env, arguments: ProcessInfo.processInfo.arguments, hooksEnabled: testHooksEnabled())
@@ -219,6 +265,10 @@ final class AppModel {
         case .refused:
             let m = AppModel(app: GraffitoApp())
             m.failure = "Test launch refused: this build has test hooks off, so the fixture, in-memory keychain and data-directory switches would be ignored and the real app would run."
+            return m
+        case .debugGuarded:
+            let m = AppModel(app: GraffitoApp())
+            m.failure = "This Debug build will not open your real key and data. Start it with test hooks and GRAFFITO_KEYCHAIN_MEMORY=1 plus APP_DATA_DIR=<folder>, or set \(LaunchConfig.debugRealSwitch)=1 to use the separate Graffito-Debug folder (it still shares the Keychain with the installed app)."
             return m
         case .real(let dataDir, let network):
             return real(config: AppConfig(dataDir: dataDir, network: network))
@@ -251,10 +301,13 @@ final class AppModel {
             var last = first
             for _ in 0..<50 {
                 try? await Task.sleep(for: .milliseconds(100))
+                // shutdown() ends the retries: nothing starts after it.
+                guard !stopped, !Task.isCancelled else { starting = false; return }
                 guard let e = attemptStart(config) else { starting = false; return }
                 last = e
                 guard case GraffitoError.AlreadyRunning = e else { break }
             }
+            guard !stopped else { starting = false; return }
             giveUp(last)
         }
     }
@@ -285,18 +338,26 @@ final class AppModel {
         canRetry = false
         pullEverything()
         let bridge = ModelListener { [weak self] sections in
-            Task { @MainActor in self?.refresh(sections) }
+            // Read on the main actor, and once more right after: the shell's own
+            // write to a field (a cleared answer, a pasted text) is then
+            // acknowledged by a read made after the driver had recorded it
+            // (`inputsApplied()` first, as every read does).
+            Task { @MainActor in
+                self?.refresh(sections)
+                Task { @MainActor in self?.refresh(sections) }
+            }
         }
         listener = bridge
         real.subscribe(listener: bridge)
         watchTermination()
     }
 
-    /// The live camera is used only by a real app that is alive, and never
-    /// under a test host (a fixture or a unit test must not raise a permission
-    /// prompt).
+    /// The live camera is used only by a real app that is alive, and never in a
+    /// test launch: not with a test-hooks bridge (a fixture, the in-memory
+    /// keychain, the UI tests) and not under a test host, so nothing under test
+    /// raises a camera permission prompt.
     var cameraAllowed: Bool {
-        isReal && failure == nil && !stopped
+        isReal && failure == nil && !stopped && !testHooksEnabled()
             && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
     }
 
@@ -305,6 +366,10 @@ final class AppModel {
     /// Re-pulls the named sections, then re-reads the text fields they own.
     func refresh(_ sections: [ViewSection]) {
         guard !stopped else { return }
+        // Contract 5, "Input sequence": the counter is read FIRST, then the
+        // section getters, so a publish in between can only make the views
+        // newer than the counter, never older.
+        let applied = app.inputsApplied()
         for s in sections {
             switch s {
             case .ui: pullUi()
@@ -312,16 +377,28 @@ final class AppModel {
             case .terms: terms = app.terms()
             case .onboarding: onboarding = app.onboarding()
             case .dice: dice = app.dice()
-            case .backupWords: backupWords = app.backupWords(); adopt(.entropySalt)
-            case .quiz: quiz = app.quiz(); adopt(.quizAnswer)
-            case .importKey: importKey = app.importKey(); adopt(.importText)
-            case .accountPicker: accountPicker = app.accountPicker(); adopt(.nbCreateName)
+            case .backupWords: backupWords = app.backupWords(); adopt(.entropySalt, applied: applied)
+            case .quiz: receive(quiz: app.quiz(), applied: applied)
+            case .importKey: receive(importKey: app.importKey(), applied: applied)
+            case .accountPicker: accountPicker = app.accountPicker(); adopt(.nbCreateName, applied: applied)
             case .modals: modals = app.modals()
             case .failed: markFailed()
             default: break
             }
         }
         if !app.isAlive() { markFailed() }
+    }
+
+    /// A quiz snapshot taken after the shell had processed `applied` inputs.
+    func receive(quiz view: QuizView, applied: UInt64) {
+        quiz = view
+        adopt(.quizAnswer, applied: applied)
+    }
+
+    /// An import snapshot taken after the shell had processed `applied` inputs.
+    func receive(importKey view: ImportKeyView, applied: UInt64) {
+        importKey = view
+        adopt(.importText, applied: applied)
     }
 
     private func markFailed() {
@@ -331,8 +408,9 @@ final class AppModel {
     private func pullUi() {
         let before = route
         ui = app.ui()
+        if recentRolls.count > Int(ui.diceCount) { recentRolls = Array(recentRolls.suffix(Int(ui.diceCount))) }
         route = app.route()
-        if route != before { adoptAllTexts() }
+        if route != before { routeTrace.append(route); adoptAllTexts() }
         syncSecureScreen()
     }
 
@@ -360,9 +438,8 @@ final class AppModel {
     func edit(_ field: TextInput, _ value: String) {
         guard !stopped else { return }
         texts[field] = value
-        sync[field, default: FieldSync()].sent(value)
         cacheShellCopy(field, value)
-        _ = app.setInput(input: Self.input(field, value))
+        sync[field, default: FieldSync()].sent(app.setInput(input: Self.input(field, value)))
         dispatchCount += 1
         if field == .importText { app.dispatch(action: .importKey(.importChanged(Secret(revealing: value)))) }
     }
@@ -396,20 +473,26 @@ final class AppModel {
         }
     }
 
-    /// The shell's value wins unless it is an echo of something this field sent.
-    private func adopt(_ field: TextInput) {
+    /// Applies Contract 5's input sequence to one field (see `FieldSync`): a
+    /// snapshot older than the field's last edit is ignored, a newer one wins.
+    func adopt(_ field: TextInput, applied: UInt64) {
         let shell = shellValue(field)
-        if texts[field] == nil { texts[field] = shell; return }
-        switch sync[field, default: FieldSync()].shell(shell) {
-        case .rewrite: texts[field] = shell
-        case .echo:
-            // The shell still holds an older echo: keep the cached copy at what
-            // is on screen so a re-read of the cache cannot go backwards.
-            if shell != texts[field] { cacheShellCopy(field, texts[field] ?? shell) }
+        guard let shown = texts[field] else { texts[field] = shell; return }
+        switch sync[field, default: FieldSync()].decide(applied: applied, shell: shell, shown: shown) {
+        case .adopt: texts[field] = shell
+        case .keep: break
+        case .stale:
+            // The cached view still holds an older value: keep the cache at what
+            // is on screen so a later re-read of it cannot go backwards.
+            cacheShellCopy(field, shown)
         }
     }
 
-    func adoptAllTexts() { for f in TextInput.allCases { adopt(f) } }
+    /// Re-reads every field from the cached section views (a route change).
+    func adoptAllTexts() {
+        let applied = app.inputsApplied()
+        for f in TextInput.allCases { adopt(f, applied: applied) }
+    }
 
     /// UI-written flags that are not text (disclosure state).
     func setAdvancedExpanded(_ on: Bool) {
@@ -423,14 +506,37 @@ final class AppModel {
 
     func dispatch(_ action: Action) {
         guard !stopped else { return }
+        trackRolls(action)
         app.dispatch(action: action)
         dispatchCount += 1
     }
 
-    /// A screen that shows key material: the window is capture-proof while it
-    /// is up (the Slint app's `secure-screen`, app.slint).
-    static func isSecure(_ route: Route) -> Bool { route == .backupWords || route == .privateKeys }
-    var secureScreen: Bool { Self.isSecure(route) }
+    /// Keeps `recentRolls` in step with what is sent to the shell.
+    private func trackRolls(_ action: Action) {
+        switch action {
+        case .ui(.diceRoll(let n)):
+            recentRolls.append(Int(n))
+            if recentRolls.count > 12 { recentRolls.removeFirst(recentRolls.count - 12) }
+        case .dice(.diceUndo): if !recentRolls.isEmpty { recentRolls.removeLast() }
+        case .ui(.diceClear), .dice(.diceContinue), .onboarding(.doorImport),
+             .onboarding(.doorCreateDevice), .onboarding(.doorCreateWithSalt): recentRolls = []
+        default: break
+        }
+    }
+
+    /// A screen that shows or takes key material: the window is capture-proof
+    /// while it is up (the Slint app's `secure-screen` for the recovery phrase
+    /// and the private keys, and the same treatment for the import field and
+    /// the backup check, which hold the phrase as it is typed).
+    static func isSecure(_ route: Route) -> Bool {
+        route == .backupWords || route == .privateKeys || route == .importKey || route == .quiz || route == .dice
+    }
+    /// A prompt over a screen that is not secure by itself (the own-randomness
+    /// field) holds key material as well.
+    var promptSecure = false {
+        didSet { if promptSecure != oldValue { syncSecureScreen() } }
+    }
+    var secureScreen: Bool { Self.isSecure(route) || promptSecure }
 
     /// Real mode only (a fixture would log the extra action): tells the shell,
     /// which asks the host, when a secret screen comes or goes.
@@ -442,8 +548,10 @@ final class AppModel {
         // the secret screen's first frame. Capture protection goes on at once
         // and comes off only on the next turn of the run loop, after the
         // secret content has left the window.
-        if now { WindowSecureScreen.shared.set(on: true) }
-        else { DispatchQueue.main.async { if !self.secureScreen { WindowSecureScreen.shared.set(on: false) } } }
+        // The block comes off only after the secret view has left the window
+        // and a frame without it was committed (`WindowSecureScreen`).
+        WindowSecureScreen.shared.set(on: now)
+        SecretInputPolicy.setActive(now)
         // Second source: the shell's callback (real mode only; a fixture would
         // log the extra action).
         if isReal { app.dispatch(action: .ui(.secureScreenChanged(now))) }
@@ -465,9 +573,13 @@ final class AppModel {
 
     /// Fixture mode only: serve another fixture (the Mac driver's
     /// `load_fixture`). Re-pulls everything the screens read.
+    /// Counts fixture loads (a screen's own transient state starts over).
+    private(set) var loadSerial = 0
+
     func loadFixture(_ name: String) throws {
         guard fixtureName != nil else { throw NotInFixtureMode() }
         try app.loadFixture(name: name)
+        loadSerial += 1
         pullEverything()
     }
 
@@ -480,7 +592,9 @@ final class AppModel {
         // No action goes to the shell here (it would be dropped by the shutdown):
         // the capture block is cleared locally, and a file dialog still waiting
         // for an answer is answered "cancelled" so the shell thread can finish.
-        WindowSecureScreen.shared.set(on: false)
+        #if os(macOS)
+        WindowSecureScreen.releaseNow()
+        #endif
         Self.files.cancelPending()
         stopped = true
         app.shutdown()

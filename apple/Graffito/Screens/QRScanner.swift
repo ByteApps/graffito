@@ -13,8 +13,10 @@ import VisionKit
 /// decoder, which the contract does not expose.
 @MainActor @Observable
 final class QRScanSession: NSObject {
-    enum State: Equatable { case idle, starting, running, dataScanner, denied, unavailable, fixture }
+    enum State: Equatable { case idle, starting, running, dataScanner, denied, unavailable, fixture, failed }
     private(set) var state: State = .idle
+    /// Why the scanner could not start (shown instead of a blank preview).
+    private(set) var errorMessage: String?
     let session = AVCaptureSession()
     @ObservationIgnored private let queue = DispatchQueue(label: "graffito.qr-scan")
     @ObservationIgnored private var onCode: ((String) -> Void)?
@@ -52,6 +54,13 @@ final class QRScanSession: NSObject {
         let s = session
         queue.async { s.startRunning() }
         state = .running
+    }
+
+    /// The system scanner reported that it could not start.
+    func failed(_ message: String) {
+        guard !cancelled else { return }
+        errorMessage = message
+        state = .failed
     }
 
     func stop() {
@@ -98,6 +107,7 @@ extension QRScanSession: AVCaptureVideoDataOutputSampleBufferDelegate {
 /// VisionKit's scanner, QR codes only. Hands the first payload to the session.
 private struct SystemScanner: UIViewControllerRepresentable {
     let onCode: (String) -> Void
+    let onFailure: (String) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(onCode: onCode) }
     func makeUIViewController(context: Context) -> DataScannerViewController {
@@ -106,7 +116,10 @@ private struct SystemScanner: UIViewControllerRepresentable {
             recognizesMultipleItems: false, isHighFrameRateTrackingEnabled: false,
             isPinchToZoomEnabled: true, isGuidanceEnabled: true, isHighlightingEnabled: true)
         vc.delegate = context.coordinator
-        try? vc.startScanning()
+        do { try vc.startScanning() } catch {
+            let reason = (error as? DataScannerViewController.ScanningUnavailable).map { "\($0)" } ?? error.localizedDescription
+            DispatchQueue.main.async { onFailure("The scanner could not start (\(reason)). Paste the key instead.") }
+        }
         return vc
     }
     func updateUIViewController(_ vc: DataScannerViewController, context: Context) {}
@@ -151,7 +164,8 @@ private struct PreviewLayer: NSViewRepresentable {
 }
 #endif
 
-/// The scan sheet: preview, hint, Cancel.
+/// The scan sheet: a navigation stack with an inline title and a toolbar
+/// Cancel (Esc on a Mac), the preview and a hint.
 struct QRScannerSheet: View {
     let live: Bool
     let onCode: (String) -> Void
@@ -159,29 +173,35 @@ struct QRScannerSheet: View {
     @State private var scan = QRScanSession()
 
     var body: some View {
-        VStack(spacing: 16) {
-            Text("Scan a QR code")
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
-            ZStack {
-                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.black)
-                preview
+        NavigationStack {
+            VStack(spacing: 16) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.black)
+                    preview
+                }
+                .aspectRatio(1, contentMode: .fit)
+                .frame(maxWidth: 360)
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.secondary.opacity(0.4), lineWidth: 1))
+                Text("Hold steady and fill the frame.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
             }
-            .aspectRatio(1, contentMode: .fit)
-            .frame(maxWidth: 360)
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.secondary.opacity(0.4), lineWidth: 1))
-            Text("Hold steady and fill the frame.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            Button(role: .cancel) { scan.stop(); onCancel() } label: {
-                Text("Cancel").frame(minWidth: 160, minHeight: 32)
+            .padding()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .navigationTitle("Scan QR code")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", role: .cancel) { scan.stop(); onCancel() }
+                        .keyboardShortcut(.cancelAction)
+                        .driverID("ui.cancel-scan")
+                }
             }
-            .secondaryButton()
-            .controlSize(.large)
-            .driverID("ui.cancel-scan")
         }
-        .padding()
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .driverAction("ui.cancel-scan") { scan.stop(); onCancel() }
         #if os(macOS)
         .frame(width: 440, height: 520)
         #endif
@@ -193,7 +213,8 @@ struct QRScannerSheet: View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         #if os(iOS)
         if scan.state == .dataScanner {
-            SystemScanner { code in Task { @MainActor in scan.found(code) } }.clipShape(shape)
+            SystemScanner(onCode: { code in Task { @MainActor in scan.found(code) } },
+                          onFailure: { scan.failed($0) }).clipShape(shape)
         } else if scan.state == .running {
             PreviewLayer(session: scan.session).clipShape(shape)
         } else {
@@ -214,7 +235,8 @@ struct QRScannerSheet: View {
         case .running, .dataScanner: ""
         case .denied: "Camera access is off. Allow it for Graffito in system Settings, or paste the key instead."
         case .unavailable: "No camera is available on this device. Paste the key instead."
-        case .fixture: "The camera preview is off in test fixtures."
+        case .fixture: "The camera preview is off in test launches."
+        case .failed: scan.errorMessage ?? "The scanner could not start. Paste the key instead."
         }
     }
 }

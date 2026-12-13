@@ -1,36 +1,26 @@
 import SwiftUI
 
-extension Color {
-    /// Bitcoin orange #F7931A: used for the primary action and
-    /// nothing else; the app tint is the system accent.
-    static let bitcoinOrange = Color(red: 247.0 / 255, green: 147.0 / 255, blue: 26.0 / 255)
-}
-
 extension View {
-    /// The primary action: a filled orange prominent button with a black
-    /// label (about 9:1 on #F7931A; white would be about 2.2:1), at least 44
-    /// pt tall. iOS uses the 26 glass-prominent style; on macOS glass does not
-    /// draw in the driver's in-process render, so it is the classic filled
-    /// prominent style there. The deployment target (26.0) needs no gate.
+    /// The primary action: the system prominent button in the default tint
+    /// (system accent; no custom colour anywhere). Large on iOS so it is a
+    /// full-size touch target; the standard size on a Mac window.
+    @ViewBuilder
     func primaryButton() -> some View {
         #if os(iOS)
-        self.buttonStyle(.glassProminent)
-            .tint(.bitcoinOrange)
-            .foregroundStyle(.black)
-            .controlSize(.large)
-            .frame(minHeight: 44)
+        self.buttonStyle(.borderedProminent).controlSize(.large)
         #else
-        self.buttonStyle(OrangePrimaryButtonStyle())
-            .frame(minHeight: 44)
+        self.buttonStyle(.borderedProminent)
         #endif
     }
-}
 
-extension View {
-    /// Every button that is not the primary action: bordered, tinted with the
-    /// label colour, so the orange stays on the primary action.
+    /// Every button that is not the primary action: the system bordered style.
+    @ViewBuilder
     func secondaryButton() -> some View {
-        self.buttonStyle(.bordered).tint(.primary).foregroundStyle(.primary)
+        #if os(iOS)
+        self.buttonStyle(.bordered).controlSize(.large)
+        #else
+        self.buttonStyle(.bordered)
+        #endif
     }
 }
 
@@ -54,20 +44,4 @@ func secureLink(_ url: URL) -> URL {
           var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
     c.scheme = "https"
     return c.url ?? url
-}
-
-/// Filled #F7931A capsule with a black label, the same in light and dark and
-/// whether or not the window is active (macOS).
-struct OrangePrimaryButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.body.weight(.semibold))
-            .foregroundStyle(Color.black)
-            .padding(.horizontal, 20)
-            .frame(minHeight: 44)
-            .background(Capsule().fill(Color.bitcoinOrange))
-            .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.4)
-            .contentShape(Capsule())
-    }
 }

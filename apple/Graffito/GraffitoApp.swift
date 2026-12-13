@@ -19,7 +19,7 @@ struct GraffitoMain: App {
 
     private var mainWindow: some Scene {
         #if os(macOS)
-        WindowGroup { RootView(model: model) }.defaultSize(width: 1000, height: 680)
+        WindowGroup { RootView(model: model) }.defaultSize(width: 560, height: 680)
         #else
         WindowGroup { RootView(model: model) }
         #endif

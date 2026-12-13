@@ -82,7 +82,7 @@ final class GraffitoUITests: XCTestCase {
             let el = root(app, route)                               // wait_for screen.<route>
             XCTAssertTrue(readout(el).hasPrefix("route=\(route);"), "\(route): \(readout(el))")  // expect_route
             if route == "entropy-source" {                           // pushed in the flow, so it has back
-                XCTAssertTrue(app.buttons["ui.nav-back"].exists, "entropy-source shows back")
+                XCTAssertTrue(app.navigationBars.buttons.firstMatch.exists, "entropy-source shows back")
             }
             attach(app, "tour-\(route)")                            // screenshot
         }
@@ -101,7 +101,9 @@ final class GraffitoUITests: XCTestCase {
         XCTAssertTrue(staticText(app, containing: "Version 0.1.0").exists)
         XCTAssertTrue(staticText(app, containing: "byteapps.com/graffito/companion").exists)
         XCTAssertFalse(readout(el).contains("navBack"))
-        let back = app.buttons["ui.nav-back"]
+        attach(app, "info")
+        // the standard navigation bar back button (the system's own, 44 pt)
+        let back = app.navigationBars.buttons.firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 5))
         XCTContext.runActivity(named: "back frame \(back.frame)") { _ in }
         XCTAssertGreaterThanOrEqual(back.frame.height, 44)
