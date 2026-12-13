@@ -182,3 +182,74 @@ jobs:
           export ANDROID_JAR="$(ls -d "$ANDROID_HOME"/platforms/android-* | sort -V | tail -1)/android.jar"
           echo "NDK: $ANDROID_NDK_HOME"; echo "android.jar: $ANDROID_JAR"; test -f "$ANDROID_JAR"
           cargo ndk --target arm64-v8a --platform 26 build --locked --lib
+
+  # Builds android/native (Jetpack Compose over the UniFFI bridge) and runs
+  # the full instrumentation suite on an emulator. The shipped library is
+  # arm64-v8a only and the runner's emulator is x86_64 (KVM), so this job
+  # builds the test-hooks library for x86_64 and tells Gradle to package that
+  # ABI; nothing here touches the arm64 jniLibs. The Kotlin bindings are
+  # committed (scripts/build-bridge.sh --android regenerates them), so only
+  # the .so is built. No node: the real-node suites are not part of it.
+  native-android-app:
+    name: Native Android app (build + instrumentation tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch git dependencies over https
+        run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-directories: target/test-hooks
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build the UniFFI library with test hooks (x86_64)
+        run: |
+          # Same command as scripts/build-bridge.sh --android --test-hooks,
+          # for the emulator's ABI. The instrumented tests need the hooks
+          # (storage_probe and the in-test keychain switches).
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+          out=android/native/app/src/debug/jniLibs
+          cargo ndk -t x86_64 -o "$out" build --locked --release -p graffito-ffi \
+            --target-dir target/test-hooks --features test-hooks
+          so="$out/x86_64/libgraffito_ffi.so"
+          grep -aqF "graffito-ffi:test-hooks=on" "$so" || { echo "test-hooks marker missing in $so"; exit 1; }
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - name: Instrumentation tests (API 36, x86_64, Google APIs)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-animations: true
+          script: cd android/native && ./gradlew --console=plain -Pgraffito.abis=x86_64 :app:connectedDebugAndroidTest
+      - name: Upload test results and screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-android-test-results
+          path: |
+            android/native/app/build/outputs/androidTest-results/
+            android/native/app/build/outputs/connected_android_test_additional_output/
+            android/native/app/build/reports/androidTests/
+          if-no-files-found: ignore
+          retention-days: 7

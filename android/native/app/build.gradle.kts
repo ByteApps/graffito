@@ -17,7 +17,9 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.0.1"
-        ndk { abiFilters += "arm64-v8a" }
+        // arm64-v8a only (the shipped device ABI). CI's x86_64 emulator
+        // passes -Pgraffito.abis=x86_64 (see .github/workflows/ci.yml).
+        ndk { abiFilters += (providers.gradleProperty("graffito.abis").orNull ?: "arm64-v8a").split(",") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
