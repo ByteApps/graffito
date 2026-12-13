@@ -183,6 +183,8 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
         store: None,
         home_notes_shown: NOTES_WINDOW,
         only_senders: Default::default(),
+        unaccepted: Default::default(),
+        settled_route: Route::default(),
         view: Default::default(),
         pushed: Default::default(),
         effects: Vec::new(),

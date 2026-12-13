@@ -34,8 +34,36 @@ pub struct NoteItem {
     pub is_private_note: bool,
     pub is_locked_note: bool,
     pub is_directed: bool,
-    /// The note text without the meta line; empty when locked or not decryptable.
+    /// A one-line preview of the note text: whitespace runs (line breaks
+    /// included) collapse to one space and the result is cut at 280
+    /// characters (at a character boundary). Empty when locked or not
+    /// decryptable. The full text is `title` (as for Slint) and `NoteView.note_body`.
     pub body_preview: String,
+    /// The exact key the sender filter uses for this row (`SenderItem.key`,
+    /// the argument of `HomeAction::ShowOnlySenders` / `ToggleSender`): the
+    /// sender address of a received note, "unknown" when it has none, the
+    /// notebook's own address for an own note.
+    pub sender_key: String,
+    /// Who the sender is, without string matching.
+    pub sender_kind: SenderKind,
+}
+
+/// Who a note's sender is (`NoteItem.sender_kind`, `NoteView.note_sender_kind`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum SenderKind {
+    /// An own note: the open notebook wrote it (clients show "You").
+    #[default]
+    Own,
+    /// Another notebook or account of the same key ("My notebook"):
+    /// `sender_label` is the sender sheet's "Self · <notebook>" label.
+    SelfOther,
+    /// A saved contact: `sender_label` is its name.
+    Contact,
+    /// A known address that is not a saved contact (`sender_label` empty).
+    Address,
+    /// The record has no sender.
+    Unknown,
 }
 
 /// Lifecycle of a note record (`NoteItem.status`, `NoteView.note_status`,

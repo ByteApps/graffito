@@ -266,13 +266,14 @@ fn variant(name: &str) -> Option<Views> {
         }
         "home-only-filter" => {
             v.ui.screen = Route::Home;
-            // Only Contact A is shown: the notebook's own notes and sender B are hidden.
+            // Only Contact A is chosen; the notebook's own key is always
+            // shown too (only-mode never hides own notes), sender B is hidden.
             for s in &mut v.ui.senders {
-                s.excluded = s.key != SENDER_A;
+                s.excluded = s.key != SENDER_A && s.key != A0;
             }
-            v.ui.notes.retain(|n| n.sender_address == SENDER_A);
+            v.ui.notes.retain(|n| n.sender_key == SENDER_A || n.sender_key == A0);
             v.home.notes_total = v.ui.notes.len() as i32;
-            v.home.hidden_senders_label = "2 senders hidden".into();
+            v.home.hidden_senders_label = "1 sender hidden".into();
             v.home.filter_expanded = true;
             v.home.filter_only_mode = true;
         }
@@ -356,11 +357,21 @@ fn note_variant(v: &mut Views, name: &str) {
     v.note.note_txid = id.clone();
     v.note.note_web_url = format!("https://explorer.invalid/regtest/tx/{id}");
     v.note.note_pending = own_pending;
-    v.note.note_reply_address = if own { String::new() } else { sender.into() };
-    v.note.note_reply_set = if own {
-        Vec::new()
+    // What `on_open_note` produces: Reply goes to the sender of a received
+    // note or to the sole recipient of an own one; the reply-all set is
+    // {sender} + recipients minus this notebook.
+    v.note.note_reply_address = if !own {
+        sender.into()
+    } else if recipients.len() == 1 {
+        recipients[0].address.clone()
     } else {
-        vec![ContactItem { address: sender.into(), name: label.into(), synced: false, sync_status: 0, pq: false }]
+        String::new()
+    };
+    let contact = |address: &str, name: &str| ContactItem { address: address.into(), name: name.into(), synced: false, sync_status: 0, pq: false };
+    v.note.note_reply_set = if own {
+        recipients.iter().map(|r| contact(&r.address, &r.label)).collect()
+    } else {
+        vec![contact(sender, label)]
     };
     v.note.note_status = status;
     v.note.note_is_own = own;
@@ -371,6 +382,13 @@ fn note_variant(v: &mut Views, name: &str) {
     v.note.note_time_unix = if age < 0 { 0 } else { T0 - age };
     v.note.note_body = if locked { String::new() } else { text.into() };
     v.note.note_sender = NoteParty { label: label.into(), address: sender.into() };
+    v.note.note_sender_kind = if own {
+        SenderKind::Own
+    } else if label.is_empty() {
+        SenderKind::Address
+    } else {
+        SenderKind::Contact
+    };
     v.note.note_recipients = recipients;
     v.note.note_bumpable = own_pending;
     v.note.note_can_resend = own_pending;
@@ -385,18 +403,18 @@ fn note_variant(v: &mut Views, name: &str) {
 
 /// Regtest receive addresses of the public test vector (account 0, indices
 /// 0..=4) and of accounts 1 and 2 (index 0): the notebook and two senders.
-const A0: &str = "bcrt1p8wpt9v4frpf3tkn0srd97pksgsxc5hs52lafxwru9kgeephvs7rqjeprhg";
+pub(crate) const A0: &str = "bcrt1p8wpt9v4frpf3tkn0srd97pksgsxc5hs52lafxwru9kgeephvs7rqjeprhg";
 const A1: &str = "bcrt1p90h6z3p36n9hrzy7580h5l429uwchyg8uc9sz4jwzhdtuhqdl5eqkcyx0f";
 const A2: &str = "bcrt1p40qqa84kpphe5vtcwd8zv7v6w7p62cmupf6f60mf8pxdkcv2455qgtw98j";
 const A3: &str = "bcrt1p5z45vylh6vue39806mze8wl7z360ynn0uhxd8cnr5p4swe6n5gts4pf74z";
 const A4: &str = "bcrt1p759ss4nwlk93nmljrpp24mqdtcc5e4f6u3nyteq2577m68ryas0qzc3amn";
-const SENDER_A: &str = "bcrt1p7d86ep54kqwzyke26cz6uux398tmweaf0valsqtc3aukp22wvzsq7aanpq";
-const SENDER_B: &str = "bcrt1pvw5tlt0sh8fljfxp7mzrsa7vcqwm32dnu3n38wag59xre8sglfaq6wkmn0";
+pub(crate) const SENDER_A: &str = "bcrt1p7d86ep54kqwzyke26cz6uux398tmweaf0valsqtc3aukp22wvzsq7aanpq";
+pub(crate) const SENDER_B: &str = "bcrt1pvw5tlt0sh8fljfxp7mzrsa7vcqwm32dnu3n38wag59xre8sglfaq6wkmn0";
 
 /// Account xpub and `tr()` descriptor of account 0 of the public test vector
 /// on regtest.
-const XPUB: &str = "tpubDDfvzhdVV4unsoKt5aE6dcsNsfeWbTgmLZPi8LQDYU2xixrYemMfWJ3BaVneH3u7DBQePdTwhpybaKRU95pi6PMUtLPBJLVQRpzEnjfjZzX";
-const DESCRIPTOR: &str = "tr([73c5da0a/86'/1'/0']tpubDDfvzhdVV4unsoKt5aE6dcsNsfeWbTgmLZPi8LQDYU2xixrYemMfWJ3BaVneH3u7DBQePdTwhpybaKRU95pi6PMUtLPBJLVQRpzEnjfjZzX/<0;1>/*)";
+pub(crate) const XPUB: &str = "tpubDDfvzhdVV4unsoKt5aE6dcsNsfeWbTgmLZPi8LQDYU2xixrYemMfWJ3BaVneH3u7DBQePdTwhpybaKRU95pi6PMUtLPBJLVQRpzEnjfjZzX";
+pub(crate) const DESCRIPTOR: &str = "tr([73c5da0a/86'/1'/0']tpubDDfvzhdVV4unsoKt5aE6dcsNsfeWbTgmLZPi8LQDYU2xixrYemMfWJ3BaVneH3u7DBQePdTwhpybaKRU95pi6PMUtLPBJLVQRpzEnjfjZzX/<0;1>/*)";
 
 /// The terms text (the app pins that its own copy is identical).
 pub const DISCLAIMER: &str = "Graffito is free software provided \"as is\", without warranty of any kind. You alone control your keys and funds. The authors accept no liability for any loss of funds or data — from lost or leaked keys, fees, failed or malformed transactions, or bugs. Bitcoin transactions are irreversible and on-chain data is public and permanent. This is a hot wallet: keep only small, note-fee amounts here and use it at your own risk.";
@@ -412,7 +430,7 @@ const BACKUP_PHRASE: &str = "legal winner thank year wave sausage worth useful d
 const REVEAL_PHRASE: &str = "upset around cover chalk relief live multiply pool define police crouch exile";
 
 /// Obviously-fake but txid-shaped 64-hex string, fixed per `seed`.
-fn txid(seed: u64) -> String {
+pub(crate) fn txid(seed: u64) -> String {
     let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(0xD1B5_4A32_D192_ED03);
     let mut s = String::with_capacity(64);
     for _ in 0..4 {
@@ -493,12 +511,14 @@ fn note(id: &str, title: &str, meta: &str, badge: &str, private: bool, locked: b
         is_locked_note: locked,
         is_directed: false,
         body_preview: if locked { String::new() } else { title.into() },
+        sender_key: String::new(),
+        sender_kind: SenderKind::Own,
     }
 }
 
 /// Fixed "now" of the fixtures (unix seconds); every sample time is an
 /// offset from it.
-const T0: i64 = 1_765_600_000;
+pub(crate) const T0: i64 = 1_765_600_000;
 
 /// Fill the read-path fields of a fixture note row.
 #[allow(clippy::too_many_arguments)]
@@ -507,6 +527,18 @@ fn with_party(mut n: NoteItem, own: bool, directed: bool, sender: &str, label: &
     n.is_directed = directed;
     n.sender_address = sender.into();
     n.sender_label = label.into();
+    // The filter key is the address (own notes: the notebook's); the kind
+    // follows how the shell classifies the sender.
+    n.sender_key = if sender.is_empty() { "unknown".into() } else { sender.into() };
+    n.sender_kind = if own {
+        SenderKind::Own
+    } else if sender.is_empty() {
+        SenderKind::Unknown
+    } else if label.is_empty() {
+        SenderKind::Address
+    } else {
+        SenderKind::Contact
+    };
     n.time_unix = if age_secs < 0 { 0 } else { T0 - age_secs };
     n.height = height;
     n
@@ -736,6 +768,8 @@ fn base() -> Views {
     v.note.note_web_url = format!("https://explorer.invalid/regtest/tx/{nid}");
     v.note.note_pending = false;
     v.note.note_reply_address = SENDER_A.into();
+    v.note.note_reply_set =
+        vec![ContactItem { address: SENDER_A.into(), name: "Contact A".into(), synced: false, sync_status: 0, pq: false }];
     v.note.note_status = NoteStatus::Confirmed;
     v.note.note_is_own = false;
     v.note.note_is_private = true;
@@ -745,6 +779,7 @@ fn base() -> Views {
     v.note.note_time_unix = T0 - 86_400;
     v.note.note_body = "Bring the spare hardware wallet on Thursday, and the cable that fits it.".into();
     v.note.note_sender = NoteParty { label: "Contact A".into(), address: SENDER_A.into() };
+    v.note.note_sender_kind = SenderKind::Contact;
     v.note.note_recipients = vec![NoteParty { label: String::new(), address: a0.into() }];
     v.note.note_bumpable = false;
     v.note.note_can_resend = false;
@@ -759,15 +794,19 @@ fn base() -> Views {
         activity_row(&t5, false, "Consolidate", "Consolidate · 118,430 sats arrived here", "2.0 sat/vB · 520 sats", "confirmed", false, "", "Receipts", ""),
         activity_row(&t6, true, "Note · public", "Meeting notes: agreed to move the next review to the 14th.", "2.0 sat/vB · 298 sats", "confirmed", false, "", "Daily notes", "Signer wallet"),
     ];
-    // (amount, fee, kind, age, status): amounts are signed from the wallet's
-    // point of view; a received note's amount is unknown (0).
+    // (amount, fee, kind, age, status): amounts are what the notebook's own
+    // coins paid (negative), 0 when unknown or paid by another wallet.
     let extra = [
         (-726, 396, ActivityKind::NoteSent, 3_600, NoteStatus::Pending),
-        (-312, 312, ActivityKind::NotePublished, 7_200, NoteStatus::Pending),
+        // Paid by the spending wallet: the notebook's coins paid nothing.
+        (0, 312, ActivityKind::NotePublished, 7_200, NoteStatus::Pending),
         (-61_780, 280, ActivityKind::Sweep, 10_800, NoteStatus::Pending),
-        (0, 354, ActivityKind::NoteReceived, 86_400, NoteStatus::Confirmed),
+        // A received note's record holds no fee (its `fee_line` text above is
+        // placeholder copy shared with the Slint render).
+        (0, 0, ActivityKind::NoteReceived, 86_400, NoteStatus::Confirmed),
         (-520, 520, ActivityKind::Consolidate, 172_800, NoteStatus::Confirmed),
-        (-298, 298, ActivityKind::NotePublished, 259_200, NoteStatus::Confirmed),
+        // Paid by an external funding wallet: the notebook paid nothing.
+        (0, 298, ActivityKind::NotePublished, 259_200, NoteStatus::Confirmed),
     ];
     for (row, (amount, fee, kind, age, status)) in v.ui.activity.iter_mut().zip(extra) {
         row.amount_sats = amount;

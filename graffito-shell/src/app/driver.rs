@@ -718,7 +718,13 @@ fn publish(
 ) {
     // A stopped app says nothing more, even a handler that was parked in a
     // host call when it was shut down.
-    if !alive.load(Ordering::SeqCst) || st.view == **published {
+    if !alive.load(Ordering::SeqCst) {
+        return;
+    }
+    // What must not outlive a screen (note text, QR zoom) is settled here,
+    // so every path that publishes (actions, effects, inputs, posts) is covered.
+    st.settle_screens();
+    if st.view == **published {
         return;
     }
     let new = Arc::new(st.view.clone());

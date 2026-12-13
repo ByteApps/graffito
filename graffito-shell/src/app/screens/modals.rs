@@ -271,6 +271,9 @@ pub fn on_reset_identity(&mut self) {
         self.ident = None;
         self.store = None;
         self.material = None;
+        self.only_senders.clear();
+        self.unaccepted.clear();
+        self.clear_note_secrets();
         self.account = 0;
         self.nb_index = 0;
         self.notebooks = None;

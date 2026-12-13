@@ -407,7 +407,11 @@ mod shell_tests {
         let app = GraffitoApp::new_fixture("home-only-filter".into()).unwrap();
         assert!(app.home().filter_only_mode);
         assert_eq!(app.home().published_seq, 0);
-        assert!(app.ui().notes.iter().all(|n| n.sender_address == app.ui().senders.iter().find(|s| !s.excluded).unwrap().key));
+        // Every listed row's `sender_key` is a shown key of the sender sheet
+        // (the notebook's own key included): the key is what the filter takes.
+        let shown: Vec<String> = app.ui().senders.iter().filter(|s| !s.excluded).map(|s| s.key.clone()).collect();
+        assert_eq!(shown.len(), 2);
+        assert!(app.ui().notes.iter().all(|n| shown.contains(&n.sender_key)));
         app.load_fixture("note-sent-two-recipients".into()).unwrap();
         let note = app.note();
         assert_eq!(note.note_recipients.len(), 2);

@@ -154,26 +154,71 @@ pub fn note_body(n: &app_core::store::NoteRecord, text_override: Option<&str>) -
     text_override.or(n.text.as_deref()).unwrap_or("").to_string()
 }
 
+/// One-line preview of a note body: whitespace runs (line breaks included)
+/// collapse to one space, then at most [`PREVIEW_CHARS`] characters, cut at a
+/// character boundary.
+pub fn note_preview(body: &str) -> String {
+    body.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(PREVIEW_CHARS).collect()
+}
+
+/// Length cap of `NoteItem.body_preview`, in characters.
+pub const PREVIEW_CHARS: usize = 280;
+
+/// The sender of a note as the read-path views report it.
+pub struct SenderInfo {
+    pub label: String,
+    pub address: String,
+    pub kind: crate::SenderKind,
+}
+
 impl State {
+/// Who sent `n`, for `NoteItem.sender_*` and `NoteView.note_sender*`: an own
+/// note is `Own` (no label; the address is the notebook's); a received note
+/// with no sender is `Unknown`; a sender that is one of the user's own other
+/// notebooks or accounts is `SelfOther` with the sender sheet's
+/// "Self · <notebook>" label (`sender_label`); a saved contact is `Contact`
+/// with its name; any other address is `Address` with no label.
+pub fn sender_info(&self, store: &app_core::store::Store, n: &app_core::store::NoteRecord) -> SenderInfo {
+    use crate::SenderKind as K;
+    if !n.received {
+        return SenderInfo { label: String::new(), address: store.address.clone(), kind: K::Own };
+    }
+    let Some(addr) = n.sender.clone().filter(|a| !a.is_empty()) else {
+        return SenderInfo { label: String::new(), address: String::new(), kind: K::Unknown };
+    };
+    let is_self = self.nb_addrs.iter().any(|(_, a, _)| *a == addr) || self.xacct_addrs.iter().any(|(_, a)| *a == addr);
+    if is_self {
+        let label = self.sender_label(&addr);
+        return SenderInfo { label, address: addr, kind: K::SelfOther };
+    }
+    let name = self.contact_name(&addr);
+    let kind = if name.is_empty() { K::Address } else { K::Contact };
+    SenderInfo { label: name, address: addr, kind }
+}
+
 /// Fill the structured twins of the detail text (`NoteView.note_status` …
-/// `note_can_resend`) for note `id` from its record. `note_bumpable` is true
-/// only for an own pending note whose tx can be re-signed (stored raw tx,
-/// and a known fee and size unless the notebook is watch-only), the same
-/// test `on_act_bump_open` applies; `note_can_resend` needs the stored raw
-/// tx (what `on_act_retry` rebroadcasts) on an own pending note.
-pub fn fill_note_structured(&mut self, id: &str) {
+/// `note_can_resend`) for note `id` from its record.
+///
+/// `note_bumpable` is exactly what Speed up accepts: a keyed notebook asks
+/// `app_core::compose::bump_refusal` (the predicate `bump_fee_build` and
+/// `on_act_bump_open` use), a watch-only one what `watch_bump_open` needs (an
+/// own pending note with a txid and a configured node; chain-recovered
+/// records have no raw tx and no fee). `note_can_resend` is what
+/// `on_act_retry` accepts for an own pending note: the stored raw tx
+/// (case a), else a configured node to fetch it from (case b).
+/// `keep_unlocked`: leave `note_body` / `note_is_locked` alone (a view-only
+/// self-note unlock that must not be re-locked by a refresh).
+pub fn fill_note_structured(&mut self, id: &str, keep_unlocked: bool) {
     let Some(store) = self.store.as_ref() else { return };
     let Some(n) = store.notes.iter().find(|n| n.note_id == id).cloned() else { return };
     let watch = self.ident.as_ref().map(|i| i.is_watch()).unwrap_or(false);
-    let my_addr = self.ident.as_ref().map(|i| i.address.clone()).unwrap_or_default();
+    let own_pending = !n.received && n.status == app_core::store::NoteStatus::Pending;
     let has_raw = n.raw_hex.as_deref().map(|r| !r.is_empty()).unwrap_or(false);
-    let own_pending = !n.received && n.status == app_core::store::NoteStatus::Pending && has_raw;
-    let bumpable = own_pending && (watch || crate::app::util::tx_rate(store, id, true).is_some());
-    let sender_addr = if n.received { n.sender.clone().unwrap_or_default() } else { my_addr };
-    let sender = crate::NoteParty {
-        label: if n.received { self.contact_name(&sender_addr) } else { String::new() },
-        address: sender_addr,
-    };
+    let node = self.base_url().is_some() && !n.txids.is_empty();
+    let bumpable = own_pending
+        && if watch { node } else { app_core::compose::bump_refusal(store, &n).is_ok() };
+    let can_resend = own_pending && (has_raw || node);
+    let info = self.sender_info(store, &n);
     let recipients: Vec<crate::NoteParty> = if !n.recipients.is_empty() {
         n.recipients.clone()
     } else {
@@ -186,15 +231,76 @@ pub fn fill_note_structured(&mut self, id: &str) {
     v.note_status = note_status_of(&n);
     v.note_is_own = !n.received;
     v.note_is_private = n.private;
-    v.note_is_locked = n.locked.is_some() || n.locked_multi.is_some();
+    if !keep_unlocked {
+        v.note_is_locked = n.locked.is_some() || n.locked_multi.is_some();
+        v.note_body = note_body(&n, None);
+    }
     v.note_is_directed = n.directed;
     v.note_height = n.height.map(|h| h.min(i32::MAX as u64) as i32).unwrap_or(0);
     v.note_time_unix = note_time_unix(&n);
-    v.note_body = note_body(&n, None);
-    v.note_sender = sender;
+    v.note_sender = crate::NoteParty { label: info.label, address: info.address };
+    v.note_sender_kind = info.kind;
     v.note_recipients = recipients;
     v.note_bumpable = bumpable;
-    v.note_can_resend = own_pending;
+    v.note_can_resend = can_resend;
+}
+
+/// Re-derive the structured fields of the open note after the store's notes
+/// changed (a scan page, a confirmation), so a pending note does not stay
+/// "pending" or bumpable under the user's eyes.
+pub fn refresh_open_note(&mut self) {
+    if self.view.ui.screen != Route::Note {
+        return;
+    }
+    let id = self.view.ui.note_view_id.to_string();
+    let locked_now = self
+        .store
+        .as_ref()
+        .and_then(|s| s.notes.iter().find(|n| n.note_id == id))
+        .map(|n| n.locked.is_some() || n.locked_multi.is_some())
+        .unwrap_or(false);
+    // A view-only unlocked self-note is still `locked` in the store.
+    let keep = locked_now && !self.view.ui.note_locked;
+    self.fill_note_structured(&id, keep);
+}
+
+/// Forget what a closed Note screen held: the full text (`note_body`), the
+/// detail string (it carries a view-only unlocked self-note's text) and the
+/// typed passphrase. Re-opening the note re-fills them.
+pub fn clear_note_secrets(&mut self) {
+    self.view.note.note_body = String::new();
+    self.view.note.note_detail = String::new();
+    self.view.note.note_unlock_passphrase = "".into();
+}
+
+/// Run by the driver before every publish: what must not outlive a screen.
+/// - Leaving the Note screen clears its secrets; coming back to it (Reply
+///   then Back) with nothing left re-opens the note by `note_view_id`.
+/// - The QR zoom closes on any route change, and its title, value and QR are
+///   cleared whenever it is closed.
+pub fn settle_screens(&mut self) {
+    let (was, now) = (self.settled_route, self.view.ui.screen);
+    if was == Route::Note && now != Route::Note {
+        self.clear_note_secrets();
+    } else if was != Route::Note && now == Route::Note && self.view.note.note_detail.is_empty() {
+        let id = self.view.ui.note_view_id.to_string();
+        if !id.is_empty() {
+            self.on_open_note(id);
+        }
+    }
+    if was != now && self.view.ui.qr_zoom_open {
+        self.view.ui.qr_zoom_open = false;
+    }
+    if !self.view.ui.qr_zoom_open
+        && (!self.view.ui.qr_zoom_title.is_empty()
+            || !self.view.ui.qr_zoom_value.is_empty()
+            || !self.view.ui.qr_zoom_qr.is_empty())
+    {
+        self.view.ui.qr_zoom_title = String::new();
+        self.view.ui.qr_zoom_value = String::new();
+        self.view.ui.qr_zoom_qr = Default::default();
+    }
+    self.settled_route = self.view.ui.screen;
 }
 
 /// Sender-filter label rules, in priority order: "Self · <notebook>" when

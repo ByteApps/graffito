@@ -313,6 +313,12 @@ pub fn on_nb_archive(&mut self, index: i32, archived: bool) {
             }
         }
         let account = self.account;
+        if archived {
+            // An archived notebook's "only these senders" filter goes with it.
+            if let Some((_, addr, _)) = self.nb_addrs.iter().find(|(i, _, _)| *i == index) {
+                self.only_senders.remove(addr);
+            }
+        }
         if let Some(ix) = self.notebooks.as_mut() {
             ix.set_archived(account, index, archived);
             self.save_notebooks();

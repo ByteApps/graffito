@@ -45,6 +45,8 @@ pub struct NoteView {
     pub note_bumpable: bool,
     /// True only when "Send again" (rebroadcast of the stored tx) is possible.
     pub note_can_resend: bool,
+    /// Typed twin of `note_sender` (see `SenderKind`).
+    pub note_sender_kind: SenderKind,
 }
 
 impl Default for NoteView {
@@ -71,6 +73,7 @@ impl Default for NoteView {
             note_recipients: Default::default(),
             note_bumpable: Default::default(),
             note_can_resend: Default::default(),
+            note_sender_kind: Default::default(),
         }
     }
 }

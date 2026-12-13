@@ -520,20 +520,23 @@ Dropped }` (`Dropped` = a pending note the mempool lost; the record's
 `dropped` flag), `ActivityKind { NotePublished, NoteSent, NoteReceived,
 Sweep, Consolidate }`, `NoteParty { label, address }` (label = saved
 contact name or empty, address = full), `QrZoomTarget { ReceiveAddress,
-PublicKeyRow(i32) }`.
+PublicKeyRow(i32) }`, `SenderKind { Own, SelfOther, Contact, Address,
+Unknown }` (who a sender is, so clients never string-match a label).
 
 **Note list rows** (`NoteItem`, new fields after `locked`). Source: the
 `NoteRecord` of the active notebook (`app-core/src/store.rs`).
 
 | Field | Meaning | Unknown |
 |---|---|---|
-| `sender_label` | contact name of the sender of a RECEIVED note | empty (own note, or not a saved contact; "You" is the client's) |
-| `sender_address` | full address: the counterparty of a received note, the notebook's own address for an own note | empty (received note without a sender) |
+| `sender_key` | the exact key the sender filter uses (`SenderItem.key`; the argument of `ShowOnlySenders` / `ToggleSender`): the sender address of a received note, `"unknown"` when it has none, the notebook's own address for an own note | never empty |
+| `sender_kind` | `Own`; `SelfOther` (this key's other notebook or account); `Contact` (saved contact); `Address` (any other known address); `Unknown` (no sender) | n/a |
+| `sender_label` | the sender sheet's label (`State::sender_label`): `SelfOther` = "Self · <notebook>" or "Self · account N", `Contact` = the contact name | empty for `Own`, `Address`, `Unknown` ("You" and "Unknown sender" are the client's) |
+| `sender_address` | the full address of the counterparty of a received note; the notebook's own address for an own note | empty when a received note has no sender (use `sender_key` for the filter) |
 | `time_unix` | unix seconds. Confirmed: block time (`blocktime`, else the local compose time). Unconfirmed: local compose time (`created_at`, else `blocktime`) | 0. A received unconfirmed note has no time: the store keeps no first-seen time for scanned notes |
 | `height` | block height | 0 (unconfirmed) |
 | `status` | `NoteStatus` from the record's status and `dropped` flag, never from the height: a received unconfirmed note is `Pending` | n/a |
 | `is_own`, `is_private_note`, `is_locked_note`, `is_directed` | record flags (`is_locked_note`: `locked` or `locked_multi` present). The two `*_note` names exist because Kotlin's `isPrivate` / `isLocked` accessors clash on the JVM with the existing `private` / `locked` fields | n/a |
-| `body_preview` | the text, trimmed, without the meta line | empty when locked or not decryptable |
+| `body_preview` | the text on ONE line: whitespace runs (line breaks included) collapse to one space, cut at the first 280 characters (a character boundary, never inside a code point). The full text stays in `title` (what Slint renders) and in `NoteView.note_body` after the note is opened | empty when locked or not decryptable |
 
 **Note detail** (`NoteView`, new fields after `note_unlock_busy`; the
 combined `note_detail` string is unchanged; `note_txid` and `note_web_url`
@@ -545,63 +548,103 @@ view-only self-note unlock), `note_sender: NoteParty`, `note_recipients:
 Vec<NoteParty>` (every recipient of a directed note, own or received, in
 output order; empty for a public or self note), `note_bumpable`,
 `note_can_resend`.
-`note_can_resend` is true for an OWN note whose status is pending (a
-dropped one included) and whose raw transaction is stored: what
-`UiAction::ActRetry` rebroadcasts. `note_bumpable` is true when that holds
-and Speed up would be accepted, the test `ActBumpOpen` applies: a known fee
-and size, or a watch-only notebook (which fetches the tx from the node).
-Always false for a received, confirmed or orphaned note.
+Also `note_sender_kind: SenderKind` (twin of `note_sender`).
+
+`note_bumpable` is exactly what Speed up accepts, from ONE predicate:
+`app_core::compose::bump_refusal` is called by `bump_fee_build` (the
+builder), by `ActBumpOpen` (it refuses before showing the dialog, with the
+reason in `status`) and by the view. A keyed notebook note is bumpable only
+when: own, pending, text cached, at most one recipient, no post-quantum
+layer, NOT funded from the spending wallet / an external wallet / a mixed
+set (`funded_by` unset: those inputs cannot be rebuilt from the notebook's
+coins), fee and size known, and every recorded input still in the ledger.
+A watch-only notebook (`watch_bump_open`) accepts any own pending note with
+a txid while a node URL is configured (it fetches the tx from the node), so
+a chain-recovered note is bumpable there.
+`note_can_resend` is what `ActRetry` accepts for an own pending note: the
+stored raw transaction (case a), or, failing that, a configured node to
+fetch it from (case b, which also serves chain-recovered and watch-only
+notes). Both are false for a received, confirmed or orphaned note. The
+older `note_pending` (what Slint shows) is unchanged and narrower: pending
+AND a stored raw transaction, so it is false for a chain-recovered note that
+`note_can_resend` accepts via the node.
+While the Note screen is open, these structured fields are re-derived
+whenever the store's notes change (a scan page, a confirmation), so a note
+does not stay pending or bumpable on screen. The text and passphrase are
+cleared when the Note screen is left (route change away, notebook switch,
+reset): `note_body`, `note_detail` (it carries a view-only unlocked
+self-note's text) and `note_unlock_passphrase`; coming back to the Note
+route re-opens the note by `ui.note_view_id`.
 
 **Activity rows** (`ActivityItem`, new fields after `bumpable`; `kind` and
 `status` strings are unchanged, so the typed twins have new names):
 `activity_kind: ActivityKind`, `status_kind: NoteStatus`, `time_unix`
 (notes: as above; sweeps and consolidates: `created_at`, 0 when absent),
 `notebook_label` (same text as `notebook`), `fee_sats` (the record's fee,
-0 when unknown: a chain-recovered note has none), `amount_sats`: signed sats
-that leave (negative) or enter (positive) the wallet, fee included, 0 when
-unknown. It is KNOWN only for:
+0 when unknown: a chain-recovered note has none), `amount_sats` = what THIS notebook's own coins paid, as a negative number,
+fee included (never positive); 0 when unknown or when the notebook paid
+nothing. A client must treat 0 as "unknown or not paid from this notebook",
+not as "free". Known only for:
 
-- own note, not directed: `-fee`;
-- own directed note: `-(fee + gift_amount)`;
-- sweep to another address: `-(value + fee)` (the fee is paid from the
-  swept coins);
+- own note funded by the notebook alone (`funded_by` unset), not directed:
+  `-fee`;
+- the same, directed: `-(fee + gift_amount)`;
+- sweep to another address: `-(value + fee)`;
 - consolidate (destination "self"): `-fee`.
 
-It is 0 for a received note (the dust it delivers is not stored, so no
-positive amount is ever reported), for an own note whose change goes to
-another address (`change_to`) or that an external funding wallet paid
-(`funded_by = wallet:...`), and for a chain-recovered own note (no fee, or a
-directed one without a gift). A client must treat 0 as "unknown", not as
-"free".
+0 for: a received note (the dust it delivers is not stored); a note paid by
+the spending wallet (`funded_by = spending`) or an external wallet
+(`wallet:...`), since the notebook paid nothing; a "mixed" note (the record
+keeps the notebook's inputs but not their values or the split, so the share
+is unknown); an own note whose change goes elsewhere (`change_to`); a
+chain-recovered own note (no fee, or a directed one without a gift).
+`fee_sats` is 0 for a received note (the record has no fee).
 
 **Sender filter.** `HomeAction::ShowOnlySenders(Vec<String>)` (id
-`home.show-only-senders`, native-only): the keys are `SenderItem.key`s; an
-empty list shows everyone. It rewrites the exclusion list, saves the store
-ONCE and publishes once (`cb: show-only-senders n=<keys> hidden=<n>`).
-`HomeView.filter_only_mode` is true while a non-empty list is in force for
-the notebook: a sender first seen later (a scan) is excluded on the next home
-pass instead of showing by default, and `ToggleSender` then edits the allowed
-list (show a sender = keep it allowed). Persistence: the mode is held in
-memory per notebook for the session. The store keeps only the exclusion
-list and its format was NOT changed, so after a restart the senders hidden
-by an only-filter stay hidden but a brand-new one shows (the old default)
-and `filter_only_mode` reads false. `ToggleSender` is unchanged and does not
-turn the mode on.
+`home.show-only-senders`, native-only): the keys are `SenderItem.key`s (=
+`NoteItem.sender_key`). It rewrites the exclusion list, saves the store ONCE
+and publishes once (`cb: show-only-senders n=<keys> hidden=<n>`).
+- An EMPTY list ends only-mode and shows everyone.
+- The notebook's own key (its own address) is always part of the selection:
+  only-mode never hides the user's own notes, a note published after the
+  filter was set appears, and `enforce_only_senders` never excludes (or
+  persists an exclusion of) that key, lifting one if found. Hence the allowed
+  list is never empty while the mode is on.
+- Sibling "Self" keys (this key's other notebooks or accounts) are ordinary
+  senders: hidden unless chosen.
+- `HomeView.filter_only_mode` is true while the mode is on for the notebook.
+  A sender first seen later is excluded instead of showing by default. The
+  rule runs inside `update_home_notes`, which every notes repaint passes
+  (home refresh and streaming scan pages alike).
+- ANY `ToggleSender` while the mode is on ENDS it: the exclusion list stays
+  as it is, `filter_only_mode` turns false, later new senders show.
+- The mode is held in memory per notebook for the session and cleared on
+  reset, key change, archiving the notebook, and when a notebook is gone.
+  The store format was NOT changed, so after a restart the senders hidden by
+  an only-filter stay hidden, a brand-new one shows, and `filter_only_mode`
+  reads false.
 
-**Publish signal.** `HomeView.published_seq: u64`: 0 at start, +1 each time
-a note publish is accepted (the three compose broadcast results and a
-watch-only note broadcast). Never reset, never changed by a failed
-broadcast, a rebroadcast, a bump or a repaint. A client keeps the last
-value it showed and shows "Note published. It's pending until confirmed."
-when the value is higher. Slint's toast is unchanged.
+**Publish signal.** `HomeView.published_seq: u64`: per app instance, starts
+at 0 on every launch (never persisted); clients compare with the last value
+THEY showed. +1 each time a note publish is accepted: the three compose
+broadcast results (notebook, spending, mixed), a watch-only note broadcast,
+and the first rebroadcast (`ActRetry`) or speed-up that the network accepts
+for a note that was recorded but whose first broadcast failed in this
+session. Never changed by a failed broadcast, a rebroadcast or bump of an
+already-accepted note, or a repaint. Known gap: the record does not say
+"never accepted", so a note whose first broadcast failed in an EARLIER run
+of the app is not signalled when it is later accepted. Slint's toast is
+unchanged.
 
 **QR zoom.** `UiAction::OpenQrZoom(QrZoomTarget)` (id `ui.open-qr-zoom`,
 native-only) sets `UiView.qr_zoom_title` ("Receive address" or the row
 label), `qr_zoom_value` (the text the QR encodes) and `qr_zoom_qr` (its
-modules) together with `qr_zoom_open`. An unknown row index, or the receive
-address before a notebook is loaded, does nothing. The three fields are
-meaningful only while `qr_zoom_open` is true. Closing is unchanged
-(`ViewInput::QrZoomOpen(false)` or back). Slint opens its zoom itself and
+modules) together with `qr_zoom_open`. `ReceiveAddress` works only where a
+notebook is open (Home, Note); `PublicKeyRow` only on the public keys
+screen; an unknown row index does nothing. Any route change closes the zoom,
+and the three fields are cleared whenever it is closed (so they are empty
+unless `qr_zoom_open`). Closing is unchanged (`ViewInput::QrZoomOpen(false)`
+or back). Slint opens its zoom itself and
 leaves the three fields empty.
 
 **Public keys.** `UiAction::SetPublicKeyRowExpanded(index, expanded)` (id
@@ -614,7 +657,12 @@ not a `ViewInput`: the input macro addresses one field, not a list row.)
 two recipients), `note-received-unconfirmed`, `note-locked`,
 `note-orphaned`, `home-only-filter`, `home-filtered-empty`. The existing
 `home`, `note` and `activity` fixtures fill the new fields with consistent
-sample data (every sample time is an offset from a fixed instant). Native
+sample data (every sample time is an offset from a fixed instant). Each new note,
+activity and home-row fixture is checked by a test that builds the matching
+store records and runs the real handlers (`read_path_tests`), so a fixture
+shows only states the shell can produce (e.g. an externally funded row has
+amount 0, `note-sent-two-recipients` carries the two-entry reply set, and
+`home-only-filter` keeps the own key shown). Native
 tests that filter `fixtureNames()` for "routes" must skip these seven too
 (`stateVariantFixtures` in both native test suites).
 
@@ -714,4 +762,4 @@ One line per contract change, newest last: date, what, the version after it.
 - 2026-12-12: additive (version stays 1), onboarding mockup: `OnboardingAction::{DoorCreateDevice, DoorCreateDice, DoorCreateWithSalt}`, `AccountPickerAction::ShowMoreAccounts`, `QuizView::{quiz_positions, quiz_wrong_positions}`, `ImportKeyView::{import_ready, import_feedback_kind}` and `ImportFeedbackKind`, `AccountPickerView::{accounts_can_load_more, accounts_loading}`, six fixtures (51 in all), twenty-one identifiers, F02 expectation fixed; `AccountsPage` deprecated but working. Bindings and golden dump regenerated. See "Contract additions (onboarding mockup)".
 - 2026-12-12: additive (version stays 1), input sequence: `GraffitoApp::set_input` returns `u64` (the input's sequence number), new `GraffitoApp::inputs_applied() -> u64`; the shell driver's `OnChange` carries the count. Rule for clients in Contract 5 ("Input sequence"). Bindings and golden dump regenerated.
 - 2026-12-12: additive (version stays 1), review fixes: `AccountPickerAction::ShowMoreAccountsFrom(i32)` (internal second step of `ShowMoreAccounts`, clients never send it), quiz answer format (newline-joined fields), `entropy_salt` cleared on a quiz pass, Back to Welcome or another door, `ImportKeyView::import_notice`. Bindings and golden dump regenerated.
-- 2026-12-13: additive (version stays 1), read path: `NoteItem`, `NoteView` and `ActivityItem` structured fields, `NoteStatus`, `ActivityKind`, `NoteParty`, `QrZoomTarget`, `HomeAction::ShowOnlySenders`, `HomeView::{filter_only_mode, published_seq}`, `UiAction::{OpenQrZoom, SetPublicKeyRowExpanded}`, `UiView::{qr_zoom_title, qr_zoom_value, qr_zoom_qr}`, seven fixtures (58 in all), twenty-three identifiers. Bindings and golden dump regenerated. See "Contract additions (read path)".
+- 2026-12-13: additive (version stays 1), read path: `NoteItem`, `NoteView` and `ActivityItem` structured fields, `NoteStatus`, `ActivityKind`, `NoteParty`, `QrZoomTarget`, `HomeAction::ShowOnlySenders`, `HomeView::{filter_only_mode, published_seq}`, `UiAction::{OpenQrZoom, SetPublicKeyRowExpanded}`, `UiView::{qr_zoom_title, qr_zoom_value, qr_zoom_qr}`, review round: `SenderKind`, `NoteItem::{sender_key, sender_kind}`, `NoteView::note_sender_kind`, one shared bump predicate, seven fixtures (58 in all), twenty-three identifiers. Bindings and golden dump regenerated. See "Contract additions (read path)".

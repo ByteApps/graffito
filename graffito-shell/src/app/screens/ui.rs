@@ -602,12 +602,16 @@ pub fn on_nb_rename_cancel(&mut self) {
 pub fn on_open_qr_zoom(&mut self, target: crate::QrZoomTarget) {
         let (title, value, qr) = match target {
             crate::QrZoomTarget::ReceiveAddress => {
-                if self.view.ui.address.is_empty() {
+                // Only where a notebook is open (its address is on screen).
+                if self.view.ui.address.is_empty() || !matches!(self.view.ui.screen, Route::Home | Route::Note) {
                     return;
                 }
                 ("Receive address".to_string(), self.view.ui.address.clone(), self.view.home.address_qr.clone())
             }
             crate::QrZoomTarget::PublicKeyRow(i) => {
+                if self.view.ui.screen != Route::PublicKeys {
+                    return;
+                }
                 let Some(row) = usize::try_from(i).ok().and_then(|i| self.view.public_keys.reveal_public_rows.get(i)) else {
                     return;
                 };

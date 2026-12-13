@@ -1137,6 +1137,10 @@ pub fn apply_act_retry_result(&mut self, r: ActRetryResult) {
     match r.result {
         Ok(txid) => {
             println!("cb: act-retry ref={} txid={txid} ok", r.ref_id);
+            // A note whose first broadcast failed is published by this one.
+            if st.unaccepted.remove(&r.ref_id) {
+                st.note_published();
+            }
             st.view.ui.status = format!("rebroadcast {}…", &txid[..12.min(txid.len())]).into();
             show_toast(&mut st.view, &format!("Rebroadcast ok · {}", &txid[..8.min(txid.len())]));
         }
@@ -1161,6 +1165,9 @@ pub fn apply_act_bump_result(&mut self, r: ActBumpResult) {
                 "cb: act-bump ref={} txid={} fee={} rate={:.1} ok",
                 r.ref_id, r.txid, r.fee, r.new_rate
             );
+            if st.unaccepted.remove(&r.ref_id) {
+                st.note_published();
+            }
             st.view.ui.status = format!("sped up: {}…", &bt[..12.min(bt.len())]).into();
             show_toast(&mut st.view, &format!("Sped up · {}", &bt[..8.min(bt.len())]));
         }
@@ -1626,6 +1633,8 @@ pub fn apply_notebook_compose_result(&mut self, r: NotebookComposeResult) {
         }
         Err(e) => {
             println!("cb: compose broadcast err={e}");
+            // Recorded but never accepted: a later accepted rebroadcast is its publish.
+            st.unaccepted.insert(r.note_id.clone());
             st.view.ui.return_screen = Route::Home;
             st.update_activity();
             let base = st.base_url().unwrap_or_default();

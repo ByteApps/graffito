@@ -3,16 +3,20 @@
 
 use crate::app::*;
 
-/// Signed sats an own note moves out of the wallet, fee included; 0 when
-/// the record cannot say. Known only for notes this app composed (the
-/// record holds `fee`, and for a directed note the `gift_amount`): a public
-/// or self note costs `-fee`, a directed note `-(fee + gift)`. 0 for a
-/// received note (the dust it delivers is not stored), for a note that
-/// returns its change to another address (`change_to`) or was paid by an
-/// external funding wallet (`funded_by = wallet:…`), and for a chain-recovered
-/// own note (no `fee`, or a directed one without `gift_amount`).
+/// What THIS notebook's coins paid for an own note, as a negative number,
+/// fee included; 0 when unknown or when the notebook paid nothing. Known
+/// only for a note the notebook funded alone (`funded_by` is `None`) and
+/// composed here (the record holds `fee`, and for a directed note the
+/// `gift_amount`): a public or self note costs `-fee`, a directed note
+/// `-(fee + gift)`. 0 for: a received note (the dust it delivers is not
+/// stored, so no gain is ever reported); a note paid by the spending wallet
+/// or an external wallet (the notebook paid nothing); a "mixed" note (the
+/// record keeps the notebook inputs but not their values nor the split, so
+/// the share is unknown); a note whose change goes to another address
+/// (`change_to`); a chain-recovered own note (no fee, or a directed one
+/// without a gift).
 pub fn note_amount_sats(n: &app_core::store::NoteRecord) -> i64 {
-    if n.received || n.change_to.is_some() || n.funded_by.as_deref().map(|f| f.starts_with("wallet:")).unwrap_or(false) {
+    if n.received || n.change_to.is_some() || n.funded_by.is_some() {
         return 0;
     }
     let Some(fee) = n.fee else { return 0 };
@@ -365,6 +369,22 @@ pub fn on_act_bump_open(&mut self, ref_id: String, is_note: bool) {
         if !is_note && store.txs.iter().any(|t| t.txids.iter().any(|x| x == ref_id.as_str()) && t.mixed_inputs) {
             self.view.ui.status = "this sweep mixed notebook + spending coins — it can't be sped up (rebroadcast still works)".into();
             return;
+        }
+        // The same predicate `bump_fee_build` and `NoteView.note_bumpable` use:
+        // refuse here, before the dialog, anything the builder would refuse.
+        if is_note {
+            match store.notes.iter().find(|n| n.note_id == ref_id) {
+                Some(n) => {
+                    if let Err(e) = app_core::compose::bump_refusal(store, n) {
+                        self.view.ui.status = format!("can't speed this note up: {e}").into();
+                        return;
+                    }
+                }
+                None => {
+                    self.view.ui.status = "transaction not found".into();
+                    return;
+                }
+            }
         }
         let Some((old_rate, fee, vsize)) = tx_rate(store, ref_id.as_str(), is_note) else {
             self.view.ui.status = "can't determine current fee rate".into();

@@ -1236,11 +1236,49 @@ pub(crate) fn copy_inout(src: &Views, dst: &mut Views) {
 /// model is a `VecModel` but the content changed otherwise, `set_vec` on it
 /// (the same fallback `update_home_notes` takes); only when there is no
 /// `VecModel` behind the property does a fresh one get installed.
+/// Two note rows look the same to Slint: the fields `note_item_to_slint`
+/// copies. The read-path fields (2026-12-13) are native-only, so a change in
+/// them alone must not rebuild the model (that would reset the scroll).
+fn note_rows_render_eq(a: &sh::NoteItem, b: &sh::NoteItem) -> bool {
+    a.id == b.id
+        && a.title == b.title
+        && a.meta == b.meta
+        && a.badge == b.badge
+        && a.web_url == b.web_url
+        && a.private == b.private
+        && a.locked == b.locked
+}
+
+fn notes_render_eq(a: &[sh::NoteItem], b: &[sh::NoteItem]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| note_rows_render_eq(x, y))
+}
+
+/// Same for activity rows: the fields `activity_item_to_slint` copies.
+fn activity_render_eq(a: &[sh::ActivityItem], b: &[sh::ActivityItem]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(x, y)| {
+            x.ref_id == y.ref_id
+                && x.is_note == y.is_note
+                && x.kind == y.kind
+                && x.title == y.title
+                && x.txid == y.txid
+                && x.fee_line == y.fee_line
+                && x.status == y.status
+                && x.explorer == y.explorer
+                && x.pending == y.pending
+                && x.replaced == y.replaced
+                && x.notebook == y.notebook
+                && x.funded == y.funded
+                && x.busy == y.busy
+                && x.bumpable == y.bumpable
+        })
+}
+
 fn push_notes(g: &Ui<'_>, prev: &[sh::NoteItem], next: &[sh::NoteItem]) {
     let rows = || next.iter().map(note_item_to_slint);
     let current = g.get_notes();
     if let Some(vm) = current.as_any().downcast_ref::<VecModel<NoteItem>>() {
-        if vm.row_count() == prev.len() && next.len() >= prev.len() && next[..prev.len()] == *prev {
+        if vm.row_count() == prev.len() && next.len() >= prev.len() && notes_render_eq(&next[..prev.len()], prev) {
             vm.extend(next[prev.len()..].iter().map(note_item_to_slint));
         } else {
             vm.set_vec(rows().collect::<Vec<_>>());
@@ -1339,7 +1377,7 @@ pub(crate) fn push(w: &AppWindow, prev: &mut Views, next: &Views) {
             g.set_address(next.ui.address.as_str().into());
             prev.ui.address = next.ui.address.clone();
         }
-        if prev.ui.notes != next.ui.notes {
+        if !notes_render_eq(&prev.ui.notes, &next.ui.notes) {
             push_notes(&g, &prev.ui.notes, &next.ui.notes);
             prev.ui.notes = next.ui.notes.clone();
         }
@@ -1611,7 +1649,7 @@ pub(crate) fn push(w: &AppWindow, prev: &mut Views, next: &Views) {
             g.set_coins_summary(next.ui.coins_summary.as_str().into());
             prev.ui.coins_summary = next.ui.coins_summary.clone();
         }
-        if prev.ui.activity != next.ui.activity {
+        if !activity_render_eq(&prev.ui.activity, &next.ui.activity) {
             g.set_activity(model_of(
                 next.ui.activity.iter().map(activity_item_to_slint),
             ));
