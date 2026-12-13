@@ -90,30 +90,50 @@ fun ActivityScreen(ui: UiView, view: ActivityView, cb: ActivityCallbacks) {
  */
 fun activityHeadline(a: ActivityItem): String = when {
     a.isNote -> a.title
-    a.kind == "Sweep" -> "Sent all funds out"
-    a.kind == "Consolidate" -> "Combined coins"
+    a.activityKind == uniffi.graffito_shell.ActivityKind.SWEEP -> "Sent all funds out"
+    a.activityKind == uniffi.graffito_shell.ActivityKind.CONSOLIDATE -> "Combined coins"
     else -> a.title
 }
 
 /**
  * Two lines: the headline, then "Status . Notebook". The trailing control is the row menu, which also
  * carries what used to crowd the row (fee rate, replacement and funding labels, transaction ID).
- * A signed amount belongs at the trailing edge but the contract has no amount on the row yet.
+ * The signed amount the notebook paid sits at the trailing edge (from `amountSats`), the time after the notebook.
  */
 @Composable
 private fun ActivityRow(index: Int, a: ActivityItem, cb: ActivityCallbacks) {
     var menu by remember { mutableStateOf(false) }
-    val status = if (a.busy) "Sending…" else a.status.replaceFirstChar { it.uppercase() }
+    // From 1.3x font scale the amount moves under the title, so the status and date keep the row's width.
+    val stacked = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f
+    val status = if (a.busy) "Sending…" else statusWord(a.statusKind)
+    val time = formatNoteTime(a.timeUnix)
+    // What the notebook's own coins paid, fee included; empty when unknown or paid by another wallet (0 is "unknown", not "free").
+    val amount = formatSatsPaid(a.amountSats)
     Box(Modifier.fillMaxWidth().testTag(Ids.activityRow(index))) {
         ListItem(
-            headlineContent = { Text(activityHeadline(a), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge) },
+            headlineContent = { Text(activityHeadline(a), maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge) },
+            // A flow: status, notebook and time are never ellipsized; at a large font the amount joins this line.
             supportingContent = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(status, Modifier.testTag(Ids.activityRowStatus(index)), style = MaterialTheme.typography.bodyMedium, color = statusColor(a.status))
-                    if (a.notebook.isNotEmpty()) Text("· ${a.notebook}", Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // Each part is its own flow item with its separator attached to its END, so a line never starts with "·";
+                // the date's spaces are non-breaking, so it never splits.
+                val parts = listOf(a.notebookLabel, time.replace(' ', '\u00A0')).filter { it.isNotEmpty() } + listOfNotNull(amount.takeIf { it.isNotEmpty() && stacked })
+                androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                    Row {
+                        Text(status, Modifier.testTag(Ids.activityRowStatus(index)), style = MaterialTheme.typography.bodyMedium, color = statusColor(a.statusKind))
+                        if (parts.isNotEmpty()) Text("\u00A0·", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    parts.forEachIndexed { i, p ->
+                        val last = i == parts.lastIndex
+                        Text(
+                            if (last) p else "$p\u00A0·", style = MaterialTheme.typography.bodyMedium,
+                            color = if (last && amount.isNotEmpty() && stacked) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             },
             trailingContent = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                if (amount.isNotEmpty() && !stacked) Text(amount, style = MaterialTheme.typography.labelLarge)
                 Box {
                     IconButton(onClick = { menu = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                         Icon(Icons.Filled.MoreVert, contentDescription = "Transaction options")
@@ -130,7 +150,7 @@ private fun ActivityRow(index: Int, a: ActivityItem, cb: ActivityCallbacks) {
                         val details = listOfNotNull(
                             a.replaced.takeIf { it.isNotEmpty() }?.let { "Replaced: $it" },
                             a.funded.takeIf { it.isNotEmpty() }?.let { "Funded by $it" },
-                            "Dropped. Speed up to retry.".takeIf { a.status == "dropped" },
+                            "Dropped. Speed up to retry.".takeIf { a.statusKind == uniffi.graffito_shell.NoteStatus.DROPPED },
                             (if (a.isNote) null else a.title).takeIf { !a.isNote && a.title != activityHeadline(a) },
                         )
                         for (d in details) DropdownMenuItem(text = { Text(d, style = MaterialTheme.typography.bodyMedium) }, enabled = false, onClick = {})
@@ -143,7 +163,7 @@ private fun ActivityRow(index: Int, a: ActivityItem, cb: ActivityCallbacks) {
                             onClick = { menu = false; cb.onRebroadcast(a.refId, a.isNote) },
                         )
                         if (a.explorer.isNotEmpty()) DropdownMenuItem(
-                            text = { Text("Open in explorer") }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.ACT_EXPLORER),
+                            text = { Text(openLinkLabel(LinkTarget.EXPLORER)) }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.ACT_EXPLORER),
                             onClick = { menu = false; cb.onExplorer(a.explorer) },
                         )
                         if (a.txid.isNotEmpty()) DropdownMenuItem(
@@ -151,6 +171,7 @@ private fun ActivityRow(index: Int, a: ActivityItem, cb: ActivityCallbacks) {
                             onClick = { menu = false; cb.onCopyTxid(a.txid) },
                         )
                     }
+                }
                 }
             },
             modifier = Modifier.heightIn(min = 72.dp),

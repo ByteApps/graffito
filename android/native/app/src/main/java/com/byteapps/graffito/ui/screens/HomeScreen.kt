@@ -27,6 +27,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Edit
@@ -95,6 +98,7 @@ fun HomeScreen(
     onOpenNote: (String) -> Unit,
     onOpenWeb: (String) -> Unit,
     onToggleSender: (String, Boolean) -> Unit,
+    onShowOnly: (List<String>) -> Unit,
     onFilterOpen: (Boolean) -> Long,
     onCompose: () -> Unit,
     onLoadMore: () -> Unit,
@@ -118,10 +122,10 @@ fun HomeScreen(
         },
     ) { pad ->
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = { startRefresh(); onRefresh() }, modifier = Modifier.fillMaxSize().padding(pad)) {
-            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 88.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 104.dp)) {
                 item("balance") { BalanceCard(ui, view, onReceive = { receive = true }) }
                 if (ui.status.isNotEmpty()) item("status") { StatusLine(ui.status, Modifier.padding(horizontal = 16.dp)) }
-                if (ui.senders.size > 1 || anyExcluded) item("senders") { FromChip(ui.senders) { setFilterOpen(true) } }
+                if (ui.senders.size > 1 || anyExcluded) item("senders") { FromChip(ui.senders, view.filterOnlyMode, ui.address) { setFilterOpen(true) } }
                 if (ui.notes.isEmpty()) item("empty") {
                     if (anyExcluded) {
                         Column(Modifier.padding(horizontal = 16.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -149,7 +153,7 @@ fun HomeScreen(
             }
         }
     }
-    if (filterOpen && ui.senders.isNotEmpty()) SenderSheet(ui.senders, onToggleSender, onClose = { setFilterOpen(false) })
+    if (filterOpen && ui.senders.isNotEmpty()) SenderSheet(ui.senders, view.filterOnlyMode, ui.address, onToggleSender, onShowOnly, onClose = { setFilterOpen(false) })
     if (receive) ReceiveSheet(
         address = ui.address, qr = view.addressQr,
         onCopy = onCopyAddress, onShare = { onShareAddress(ui.address) }, onClose = { receive = false },
@@ -169,7 +173,7 @@ private fun showAllSenders(senders: List<SenderItem>, onToggle: (String, Boolean
 fun noteKeys(notes: List<NoteItem>): List<String> {
     val seen = HashSet<String>()
     return notes.mapIndexed { i, n ->
-        val base = "${if (n.meta.startsWith("received")) "r" else "o"}-${n.id}"
+        val base = "${if (n.isOwn) "o" else "r"}-${n.id}"
         if (seen.add(base)) base else "$base#$i".also { seen.add(it) }
     }
 }
@@ -225,17 +229,22 @@ private fun BalanceCard(ui: UiView, view: HomeView, onReceive: () -> Unit) {
 /**
  * The one "From" chip. "From" while every sender is shown, "From: name" when exactly one is,
  * "From: N senders" for any other mix (so a sender that appears after "only Alice" was chosen is
- * counted, not hidden), "From: no senders" when all are excluded. Opens [SenderSheet].
+ * counted, not hidden), "From: no senders" when all are excluded. While the shell's only-mode is
+ * on ([onlyMode], set by "Only") the notebook's own key is always part of the selection, so it is
+ * not counted: "Only: Alice". Opens [SenderSheet].
  */
 @Composable
-private fun FromChip(senders: List<SenderItem>, onClick: () -> Unit) {
+private fun FromChip(senders: List<SenderItem>, onlyMode: Boolean, ownKey: String, onClick: () -> Unit) {
     val hiddenCount = senders.count { it.excluded }
     val hidden = when (hiddenCount) { 0 -> ""; 1 -> "1 sender hidden"; else -> "$hiddenCount senders hidden" }
     val shown = senders.filter { !it.excluded }
+    val chosen = if (onlyMode) shown.filter { it.key != ownKey } else shown
     val label = when {
         shown.size == senders.size -> "From"
         shown.isEmpty() -> "From: no senders"
-        shown.size == 1 -> "From: ${displaySender(shown[0].label)}"
+        onlyMode && chosen.size == 1 -> "Only: ${senderItemName(chosen[0])}"
+        onlyMode && chosen.size > 1 -> "Only: ${chosen.size} senders"
+        shown.size == 1 -> "From: ${senderItemName(shown[0])}"
         else -> "From: ${shown.size} senders"
     }
     androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
@@ -243,8 +252,10 @@ private fun FromChip(senders: List<SenderItem>, onClick: () -> Unit) {
         FilterChip(
             selected = shown.size != senders.size, onClick = onClick,
             label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            // An active filter shows the M3 selected look: tint and a leading check.
+            leadingIcon = if (shown.size != senders.size) ({ Icon(Icons.Filled.Check, contentDescription = null, Modifier.size(18.dp)) }) else null,
             trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) },
-            modifier = Modifier.testTag(Ids.TOGGLE_SENDER),
+            modifier = Modifier.testTag(Ids.FROM_CHIP),
         )
         if (hidden.isNotEmpty()) Text(hidden, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -260,7 +271,7 @@ private fun FromChip(senders: List<SenderItem>, onClick: () -> Unit) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SenderSheet(senders: List<SenderItem>, onToggle: (String, Boolean) -> Unit, onClose: () -> Unit) {
+private fun SenderSheet(senders: List<SenderItem>, onlyMode: Boolean, ownKey: String, onToggle: (String, Boolean) -> Unit, onShowOnly: (List<String>) -> Unit, onClose: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     val excluded = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
     LaunchedEffect(senders) { for (s in senders) excluded[s.key] = s.excluded }
@@ -294,14 +305,29 @@ private fun SenderSheet(senders: List<SenderItem>, onToggle: (String, Boolean) -
                             .testTag(Ids.TOGGLE_SENDER),
                     )
                 }
-                items(senders.filter { query.isBlank() || displaySender(it.label).contains(query, ignoreCase = true) }, key = { it.key }) { s ->
+                items(senders.filter { query.isBlank() || senderItemName(it).contains(query, ignoreCase = true) }, key = { it.key }) { s ->
                     val on = !isExcluded(s)
+                    // In only-mode the shell always keeps the notebook's own notes shown (graffito-shell home.rs on_show_only_senders):
+                    // that row is checked and fixed, and says why, so the sheet agrees with the "Only: …" chip and the list.
+                    val fixed = onlyMode && s.key == ownKey
+                    val addressName = isAddressLabel(s.label, s.key)
                     ListItem(
-                        headlineContent = { Text(displaySender(s.label), maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                        supportingContent = if (s.sub.isNotEmpty()) ({ Text(s.sub) }) else null,
-                        leadingContent = { androidx.compose.material3.Checkbox(checked = on, onCheckedChange = null) },
+                        headlineContent = {
+                            // A shortened address stays on one line, whatever the font size.
+                            Text(senderItemName(s), softWrap = !addressName, maxLines = if (addressName) 1 else 2, overflow = TextOverflow.Ellipsis)
+                        },
+                        supportingContent = if (fixed) ({ Text(if (s.sub.isNotEmpty()) "${s.sub} · always shown with Only" else "Always shown with Only") }) else if (s.sub.isNotEmpty()) ({ Text(s.sub) }) else null,
+                        leadingContent = { androidx.compose.material3.Checkbox(checked = on, onCheckedChange = null, enabled = !fixed) },
+                        // "Only" shows this sender and hides the rest in one step (the shell keeps the own notes shown).
+                        trailingContent = {
+                            val name = senderItemName(s)
+                            TextButton(
+                                onClick = { onShowOnly(listOf(s.key)) },
+                                modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.SHOW_ONLY_SENDERS).semantics { contentDescription = "Show only $name" },
+                            ) { Text("Only") }
+                        },
                         modifier = Modifier.heightIn(min = 56.dp)
-                            .toggleable(value = on, role = androidx.compose.ui.semantics.Role.Checkbox) { set(s, !it) }
+                            .toggleable(value = on, enabled = !fixed, role = androidx.compose.ui.semantics.Role.Checkbox) { set(s, !it) }
                             .testTag(Ids.TOGGLE_SENDER),
                     )
                 }
@@ -312,34 +338,32 @@ private fun SenderSheet(senders: List<SenderItem>, onToggle: (String, Boolean) -
 
 @Composable
 private fun NoteRow(index: Int, n: NoteItem, onOpen: (String) -> Unit, onWeb: (String) -> Unit) {
-    // Interim until the row carries sender, time and an own flag: who is only "Received" or "Sent"/"Your note"
-    // (read from the shell's kind word), then Private or Public. No block number.
-    val who = when {
-        n.meta.startsWith("received") -> "Received"
-        n.meta.startsWith("sent") -> "Sent"
-        else -> "Your note"
-    }
+    // Sender and time come from the row's structured fields; then Private or Public. No block number.
+    val who = senderName(n.senderKind, n.senderLabel, n.senderAddress)
+    val time = formatNoteTime(n.timeUnix)
+    val overline = listOf(who, time, if (n.isPrivateNote) "Private" else "Public").filter { it.isNotEmpty() }.joinToString(" · ")
     Box(Modifier.fillMaxWidth().testTag(Ids.homeNoteRow(index))) {
         ListItem(
-            overlineContent = { Text("$who · ${if (n.private) "Private" else "Public"}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            // Two lines at most, so the visibility word is never cut at the largest font size.
+            overlineContent = { Text(overline, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             headlineContent = {
-                if (n.locked) {
+                if (n.isLockedNote) {
                     // The shell's title for a locked note is a hint; the row shows a lock and "Locked note".
                     Row(Modifier.testTag(Ids.homeNoteText(index)), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Filled.Lock, contentDescription = null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("Locked note", style = MaterialTheme.typography.bodyLarge)
                     }
                 } else {
-                    Text(n.title, Modifier.testTag(Ids.homeNoteText(index)), maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+                    // The one-line preview; the full text is on the note screen.
+                    Text(n.bodyPreview.ifEmpty { n.title }, Modifier.testTag(Ids.homeNoteText(index)), maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
                 }
             },
-            // A locked note says so once, in its title.
             supportingContent = {
-                Text(n.badge.replaceFirstChar { it.uppercase() }, Modifier.testTag(Ids.homeNoteStatus(index)), style = MaterialTheme.typography.labelMedium, color = statusColor(n.badge))
+                Text(statusWord(n.status), Modifier.testTag(Ids.homeNoteStatus(index)), style = MaterialTheme.typography.labelMedium, color = statusColor(n.status))
             },
             trailingContent = if (n.webUrl.isNotEmpty()) ({
                 IconButton(onClick = { onWeb(n.webUrl) }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.OPEN_NOTE_WEB_URL)) {
-                    Icon(com.byteapps.graffito.ui.OpenInBrowserIcon, contentDescription = "Open in web viewer")
+                    Icon(com.byteapps.graffito.ui.OpenInBrowserIcon, contentDescription = openLinkLabel(LinkTarget.WEB_VIEWER))
                 }
             }) else null,
             modifier = Modifier.heightIn(min = 72.dp).clickable { onOpen(n.id) }.testTag(Ids.OPEN_NOTE),
@@ -347,11 +371,12 @@ private fun NoteRow(index: Int, n: NoteItem, onOpen: (String) -> Unit, onWeb: (S
     }
 }
 
-/** Confirmed reads as the success colour, pending as plain, anything else as an error. */
+/** The one status colour (note detail dot, list rows, activity): confirmed = primary, pending = tertiary, orphaned or dropped = error. No orange. */
 @Composable
-fun statusColor(status: String) = when (status) {
-    "confirmed", "pending", "dropped" -> MaterialTheme.colorScheme.onSurfaceVariant
-    else -> MaterialTheme.colorScheme.error
+fun statusColor(status: uniffi.graffito_shell.NoteStatus) = when (status) {
+    uniffi.graffito_shell.NoteStatus.CONFIRMED -> MaterialTheme.colorScheme.primary
+    uniffi.graffito_shell.NoteStatus.PENDING -> MaterialTheme.colorScheme.tertiary
+    uniffi.graffito_shell.NoteStatus.ORPHANED, uniffi.graffito_shell.NoteStatus.DROPPED -> MaterialTheme.colorScheme.error
 }
 
 /** The Receive bottom sheet: what it is for, the address QR, the address, Copy, Share, Close. */

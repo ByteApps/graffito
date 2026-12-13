@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import com.byteapps.graffito.ui.GraffitoContent
 import com.byteapps.graffito.ui.GraffitoTheme
@@ -57,51 +58,69 @@ class WaveTwoScreenshotsTest {
 
     private class Shot(val name: String, val route: Route, val views: ScreenViews, val act: (ComposeTestRule) -> Unit = {})
 
-    /** The note screen for row [row] of the home fixture's list, written in the shell's detail format. */
-    private fun noteOf(row: Int, kind: String, height: String, from: String? = null, to: String? = null, pending: Boolean = false, badge: String? = null): ScreenViews {
-        val home = fixture("home")
-        val v = fixture("note")
-        val n = home.ui.notes[row]
-        val body = n.title
-        val detail = "$body\n\nid: ${n.id.take(8)}…\nkind: $kind\ntxids: ${n.id}\nheight: $height\n" +
-            (from?.let { "from: $it\n" } ?: "") + (to?.let { "to: $it\n" } ?: "")
-        val notes = home.ui.notes.mapIndexed { i, x -> if (i == row && badge != null) x.copy(badge = badge) else x }
-        return v.copy(
-            ui = v.ui.copy(noteViewId = n.id, notes = notes, senders = home.ui.senders),
-            note = v.note.copy(noteDetail = detail, notePending = pending, noteTxid = n.id),
-        )
-    }
-
     private fun shots(): List<Shot> {
         val notebooks = fixture("notebooks")
         val home = fixture("home")
         val s = home.ui.senders
         // One of three senders hidden: the chip counts the senders still shown.
         val homeFiltered = home.copy(
-            ui = home.ui.copy(senders = s.mapIndexed { i, x -> if (i == 2) x.copy(excluded = true) else x }),
+            ui = home.ui.copy(
+                senders = s.mapIndexed { i, x -> if (i == 2) x.copy(excluded = true) else x },
+                // The shell's list never holds a hidden sender's notes (locked ones included): filter like it does.
+                notes = home.ui.notes.filter { it.senderKey != s[2].key },
+            ),
             home = home.home.copy(hiddenSendersLabel = "1 hidden"),
         )
-        val homeOnlyContact = home.copy(
-            ui = home.ui.copy(senders = s.mapIndexed { i, x -> if (i != 1) x.copy(excluded = true) else x }, notes = home.ui.notes.filterIndexed { i, _ -> i == 2 || i == 3 }),
-            home = home.home.copy(hiddenSendersLabel = "2 hidden"),
-        )
-        // Everything filtered out: the list says so and offers Show all.
-        val homeFilteredEmpty = home.copy(
-            ui = home.ui.copy(senders = s.map { it.copy(excluded = true) }, notes = emptyList()),
-            home = home.home.copy(hiddenSendersLabel = "3 hidden", notesTotal = 0),
-        )
-        val withoutPending = home.copy(ui = home.ui.copy(notes = home.ui.notes.filter { it.badge == "confirmed" }))
-        val justPublished = home.copy(ui = home.ui.copy(notes = listOf(home.ui.notes[0]) + withoutPending.ui.notes))
+        // The shell's own only-mode and everything-hidden states.
+        val homeOnlyContact = fixture("home-only-filter")
+        // The same state with the sheet closed: chip, hidden count and the list the shell keeps.
+        val homeOnlyClosed = homeOnlyContact.copy(home = homeOnlyContact.home.copy(filterExpanded = false))
+        val homeFilteredEmpty = fixture("home-filtered-empty")
+        val withoutPending = home.copy(ui = home.ui.copy(notes = home.ui.notes.filter { it.status == uniffi.graffito_shell.NoteStatus.CONFIRMED }))
+        val justPublished = withoutPending.copy(home = withoutPending.home.copy(publishedSeq = withoutPending.home.publishedSeq + 1uL))
         val note = fixture("note")
-        val ownPending = noteOf(0, "own · public", "unconfirmed", pending = true)
-        val sentNote = noteOf(1, "own · directed · private", "unconfirmed", to = s[1].key, pending = true)
-        val receivedUnconfirmed = noteOf(2, "received · directed · private", "unconfirmed", from = s[1].key, to = s[0].key, badge = "pending")
-        val ownConfirmedPrivate = noteOf(6, "own · private", "214402")
-        val noteLocked = note.copy(
-            ui = note.ui.copy(noteLocked = true, noteUnlockCaption = "This note is locked. Enter its passphrase to view it."),
-            note = note.note.copy(noteUnlockNeedsPassword = true, noteDetail = "(locked — see below to unlock)\n\nid: 3f9a1c20…\nkind: received · directed · private\ntxids: x\nheight: 214511\nfrom: ${s[1].key}\n"),
-        )
+        // The shell's own read-path state fixtures.
+        val ownPending = fixture("note-own-pending")
+        val sentNote = fixture("note-sent-two-recipients")
+        val receivedUnconfirmed = fixture("note-received-unconfirmed")
+        val ownConfirmedPrivate = note
+        val noteLocked = fixture("note-locked")
+        // Time and status states, by changing only those fields of shell fixtures (copy(), no hand-built lists).
+        val nowS = System.currentTimeMillis() / 1000
+        val startOfToday = java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toEpochSecond()
+        val tNow = maxOf(nowS - 60, startOfToday + 1)
+        val tYesterday = startOfToday - 3_600
+        val t3Days = nowS - 3 * 86_400
+        val dropped = uniffi.graffito_shell.NoteStatus.DROPPED
+        val orphaned = uniffi.graffito_shell.NoteStatus.ORPHANED
+        val homeTimes = home.copy(ui = home.ui.copy(notes = home.ui.notes.mapIndexed { i, n ->
+            when (i) {
+                0 -> n.copy(timeUnix = tNow)
+                1 -> n.copy(timeUnix = tYesterday)
+                2 -> n.copy(timeUnix = t3Days)
+                4 -> n.copy(status = orphaned)
+                5 -> n.copy(status = dropped)
+                else -> n
+            }
+        }))
         val activity = fixture("activity")
+        val activityTimes = activity.copy(ui = activity.ui.copy(activity = activity.ui.activity.mapIndexed { i, a ->
+            when (i) {
+                0 -> a.copy(timeUnix = tNow)
+                1 -> a.copy(timeUnix = tYesterday)
+                2 -> a.copy(timeUnix = t3Days)
+                3 -> a.copy(statusKind = orphaned)
+                4 -> a.copy(statusKind = dropped)
+                else -> a
+            }
+        }))
+        fun noteAt(base: ScreenViews, t: Long, st: uniffi.graffito_shell.NoteStatus? = null) =
+            base.copy(note = base.note.copy(noteTimeUnix = t, noteStatus = st ?: base.note.noteStatus))
+        val noteToday = noteAt(note, tNow)
+        val noteYesterday = noteAt(note, tYesterday)
+        val note3Days = noteAt(note, t3Days)
+        val noteOrphaned = fixture("note-orphaned")
+        val noteDropped = noteAt(noteOrphaned, noteOrphaned.note.noteTimeUnix, dropped)
         val keys = fixture("public-keys")
         val more = { r: ComposeTestRule -> r.onNodeWithContentDescription("More options").performClick(); Unit }
         return listOf(
@@ -112,6 +131,7 @@ class WaveTwoScreenshotsTest {
             Shot("home", Route.HOME, home),
             Shot("home-filtered", Route.HOME, homeFiltered),
             Shot("home-only-contact", Route.HOME, homeOnlyContact),
+            Shot("home-only-contact-closed", Route.HOME, homeOnlyClosed),
             Shot("home-filtered-empty", Route.HOME, homeFilteredEmpty),
             Shot("home-published-snackbar", Route.HOME, withoutPending) { state.value = justPublished },
             Shot("home-from-sheet", Route.HOME, home) { it.onNodeWithText("From").performClick() },
@@ -126,6 +146,17 @@ class WaveTwoScreenshotsTest {
             Shot("note-received-unconfirmed", Route.NOTE, receivedUnconfirmed),
             Shot("note-share-confirm", Route.NOTE, ownConfirmedPrivate) { it.onNodeWithContentDescription("More options").performClick(); it.onNodeWithText("Share").performClick(); Unit },
             Shot("note-locked", Route.NOTE, noteLocked),
+            Shot("note-locked-passphrase-shown", Route.NOTE, noteLocked) {
+                it.onNodeWithTag(Ids.NOTE_PASSPHRASE).performTextInput("correct horse")
+                it.onNodeWithContentDescription("Show passphrase").performClick(); Unit
+            },
+            Shot("home-time-states", Route.HOME, homeTimes),
+            Shot("activity-time-states", Route.ACTIVITY, activityTimes),
+            Shot("note-today", Route.NOTE, noteToday),
+            Shot("note-yesterday", Route.NOTE, noteYesterday),
+            Shot("note-3-days", Route.NOTE, note3Days),
+            Shot("note-orphaned", Route.NOTE, noteOrphaned),
+            Shot("note-dropped", Route.NOTE, noteDropped),
             Shot("activity", Route.ACTIVITY, activity),
             Shot("activity-row-menu", Route.ACTIVITY, activity) { it.onAllNodesWithContentDescription("Transaction options")[0].performClick() },
             Shot("bump-dialog", Route.ACTIVITY, fixture("modal-bump-dialog")),
@@ -156,7 +187,10 @@ class WaveTwoScreenshotsTest {
         scenario!!.onActivity { a ->
             a.enableEdgeToEdge()
             // key(): each shot starts from fresh composition state (no menu or sheet left open).
-            a.setContent { GraffitoTheme { state.value?.let { v -> key(shotNo.intValue) { GraffitoContent(v, {}) } } } }
+            // An UNBOUND SecureWindow: a private note still asks for the flag, nothing is flagged, so the capture shows
+            // the screen (the real activity's flag is asserted in ReadPathScreensTest).
+            val noWindow = com.byteapps.graffito.ui.SecureWindow()
+            a.setContent { GraffitoTheme { state.value?.let { v -> key(shotNo.intValue) { GraffitoContent(v, {}, secureWindow = noWindow) } } } }
         }
         rule.waitUntil(10_000) {
             var ok = false
@@ -175,7 +209,7 @@ class WaveTwoScreenshotsTest {
             Thread.sleep(1000L)
             TestEnv.screenshot("w2-${s.name}-$name.png")
         }
-        assertEquals(27, all.size)
+        assertEquals(36, all.size)
     }
 
     @Test fun light() = variant("light", night = false, scale = 1.0f)

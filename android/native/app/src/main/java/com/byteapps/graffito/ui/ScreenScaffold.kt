@@ -69,7 +69,7 @@ fun ScreenScaffold(
         },
         bottomBar = bottomBar,
         floatingActionButton = floatingActionButton,
-        snackbarHost = { LocalScreenSnackbars.current?.let { androidx.compose.material3.SnackbarHost(it) } },
+        snackbarHost = { LocalScreenSnackbars.current?.let { host -> androidx.compose.material3.SnackbarHost(host) { data -> androidx.compose.material3.Snackbar(data, Modifier.testTag(Ids.PUBLISHED_NOTICE)) } } },
         content = content,
     )
 }

@@ -220,7 +220,18 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
         }
         rule.waitForIdle()
         screenshots += name
-        TestEnv.screenshot("$name.png")
+        // Test-only: a secure screen (a private note, the recovery words) captures as solid black. Drop the
+        // window flag for the instant of the capture and put it back; the release behaviour is untouched and
+        // ReadPathScreensTest / ReviewRoundOneTest assert the flag in the real activity.
+        var hadFlag = false
+        scenario?.onActivity { a ->
+            hadFlag = a.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0
+            if (hadFlag) a.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        if (hadFlag) { rule.waitForIdle(); Thread.sleep(400) }
+        try { TestEnv.screenshot("$name.png") } finally {
+            if (hadFlag) scenario?.onActivity { it.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+        }
     }
 
     override fun hook(name: String, args: Map<String, String>) {
