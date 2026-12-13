@@ -1012,6 +1012,52 @@ public object FfiConverterInt: FfiConverter<Int, Int> {
 /**
  * @suppress
  */
+public object FfiConverterULong: FfiConverter<ULong, Long> {
+    override fun lift(value: Long): ULong {
+        return value.toULong()
+    }
+
+    override fun read(buf: ByteBuffer): ULong {
+        return lift(buf.getLong())
+    }
+
+    override fun lower(value: ULong): Long {
+        return value.toLong()
+    }
+
+    override fun allocationSize(value: ULong) = 8UL
+
+    override fun write(value: ULong, buf: ByteBuffer) {
+        buf.putLong(value.toLong())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterLong: FfiConverter<Long, Long> {
+    override fun lift(value: Long): Long {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Long {
+        return buf.getLong()
+    }
+
+    override fun lower(value: Long): Long {
+        return value
+    }
+
+    override fun allocationSize(value: Long) = 8UL
+
+    override fun write(value: Long, buf: ByteBuffer) {
+        buf.putLong(value)
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterFloat: FfiConverter<Float, Float> {
     override fun lift(value: Float): Float {
         return value
@@ -1281,6 +1327,38 @@ data class ActivityItem (
     var `busy`: kotlin.Boolean
     , 
     var `bumpable`: kotlin.Boolean
+    , 
+    /**
+     * Signed sats from the wallet's point of view, fee included: negative
+     * for what leaves the wallet, 0 when unknown. See the contract doc for
+     * which kinds are known.
+     */
+    var `amountSats`: kotlin.Long
+    , 
+    /**
+     * Fee of the transaction in sats, 0 when unknown.
+     */
+    var `feeSats`: kotlin.Long
+    , 
+    /**
+     * Typed twin of `kind`.
+     */
+    var `activityKind`: ActivityKind
+    , 
+    /**
+     * Unix seconds, 0 when unknown (same rule as `NoteItem.time_unix`).
+     */
+    var `timeUnix`: kotlin.Long
+    , 
+    /**
+     * Typed twin of `status` (`Dropped` for the "dropped" string).
+     */
+    var `statusKind`: NoteStatus
+    , 
+    /**
+     * Same text as `notebook`, named for the new screens.
+     */
+    var `notebookLabel`: kotlin.String
     
 ){
     
@@ -1311,6 +1389,12 @@ public object FfiConverterTypeActivityItem: FfiConverterRustBuffer<ActivityItem>
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterTypeActivityKind.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterTypeNoteStatus.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -1328,7 +1412,13 @@ public object FfiConverterTypeActivityItem: FfiConverterRustBuffer<ActivityItem>
             FfiConverterString.allocationSize(value.`notebook`) +
             FfiConverterString.allocationSize(value.`funded`) +
             FfiConverterBoolean.allocationSize(value.`busy`) +
-            FfiConverterBoolean.allocationSize(value.`bumpable`)
+            FfiConverterBoolean.allocationSize(value.`bumpable`) +
+            FfiConverterLong.allocationSize(value.`amountSats`) +
+            FfiConverterLong.allocationSize(value.`feeSats`) +
+            FfiConverterTypeActivityKind.allocationSize(value.`activityKind`) +
+            FfiConverterLong.allocationSize(value.`timeUnix`) +
+            FfiConverterTypeNoteStatus.allocationSize(value.`statusKind`) +
+            FfiConverterString.allocationSize(value.`notebookLabel`)
     )
 
     override fun write(value: ActivityItem, buf: ByteBuffer) {
@@ -1346,6 +1436,12 @@ public object FfiConverterTypeActivityItem: FfiConverterRustBuffer<ActivityItem>
             FfiConverterString.write(value.`funded`, buf)
             FfiConverterBoolean.write(value.`busy`, buf)
             FfiConverterBoolean.write(value.`bumpable`, buf)
+            FfiConverterLong.write(value.`amountSats`, buf)
+            FfiConverterLong.write(value.`feeSats`, buf)
+            FfiConverterTypeActivityKind.write(value.`activityKind`, buf)
+            FfiConverterLong.write(value.`timeUnix`, buf)
+            FfiConverterTypeNoteStatus.write(value.`statusKind`, buf)
+            FfiConverterString.write(value.`notebookLabel`, buf)
     }
 }
 
@@ -2635,6 +2731,20 @@ data class HomeView (
      * `in`.
      */
     var `notesMore`: kotlin.Int
+    , 
+    /**
+     * Native-only (2026-12-13): true while `HomeAction::ShowOnlySenders` is
+     * in force, so a sender first seen later stays hidden. Kept in memory
+     * per notebook for the session (not persisted).
+     */
+    var `filterOnlyMode`: kotlin.Boolean
+    , 
+    /**
+     * Native-only: counts successful note publishes (compose broadcast
+     * accepted), starting at 0 and never decreasing in a session. A client
+     * shows its "Note published" notice once per increment.
+     */
+    var `publishedSeq`: kotlin.ULong
     
 ){
     
@@ -2658,6 +2768,8 @@ public object FfiConverterTypeHomeView: FfiConverterRustBuffer<HomeView> {
             FfiConverterString.read(buf),
             FfiConverterInt.read(buf),
             FfiConverterInt.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterULong.read(buf),
         )
     }
 
@@ -2668,7 +2780,9 @@ public object FfiConverterTypeHomeView: FfiConverterRustBuffer<HomeView> {
             FfiConverterBoolean.allocationSize(value.`filterExpanded`) +
             FfiConverterString.allocationSize(value.`hiddenSendersLabel`) +
             FfiConverterInt.allocationSize(value.`notesTotal`) +
-            FfiConverterInt.allocationSize(value.`notesMore`)
+            FfiConverterInt.allocationSize(value.`notesMore`) +
+            FfiConverterBoolean.allocationSize(value.`filterOnlyMode`) +
+            FfiConverterULong.allocationSize(value.`publishedSeq`)
     )
 
     override fun write(value: HomeView, buf: ByteBuffer) {
@@ -2679,6 +2793,8 @@ public object FfiConverterTypeHomeView: FfiConverterRustBuffer<HomeView> {
             FfiConverterString.write(value.`hiddenSendersLabel`, buf)
             FfiConverterInt.write(value.`notesTotal`, buf)
             FfiConverterInt.write(value.`notesMore`, buf)
+            FfiConverterBoolean.write(value.`filterOnlyMode`, buf)
+            FfiConverterULong.write(value.`publishedSeq`, buf)
     }
 }
 
@@ -3117,6 +3233,45 @@ data class NoteItem (
     var `private`: kotlin.Boolean
     , 
     var `locked`: kotlin.Boolean
+    , 
+    /**
+     * Contact name of the sender; empty for an own note and for a sender
+     * that is not a saved contact. ("You" is the client's to show.)
+     */
+    var `senderLabel`: kotlin.String
+    , 
+    /**
+     * Full address of the sender: the counterparty of a received note, the
+     * notebook's own address for an own note, empty when unknown.
+     */
+    var `senderAddress`: kotlin.String
+    , 
+    /**
+     * Unix seconds: block time when confirmed (falls back to the local
+     * compose time), compose time for an own unconfirmed note, 0 when
+     * unknown (a received unconfirmed note carries no time).
+     */
+    var `timeUnix`: kotlin.Long
+    , 
+    /**
+     * Block height, 0 when unconfirmed.
+     */
+    var `height`: kotlin.Int
+    , 
+    var `status`: NoteStatus
+    , 
+    var `isOwn`: kotlin.Boolean
+    , 
+    var `isPrivate`: kotlin.Boolean
+    , 
+    var `isLocked`: kotlin.Boolean
+    , 
+    var `isDirected`: kotlin.Boolean
+    , 
+    /**
+     * The note text without the meta line; empty when locked or not decryptable.
+     */
+    var `bodyPreview`: kotlin.String
     
 ){
     
@@ -3140,6 +3295,16 @@ public object FfiConverterTypeNoteItem: FfiConverterRustBuffer<NoteItem> {
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterTypeNoteStatus.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -3150,7 +3315,17 @@ public object FfiConverterTypeNoteItem: FfiConverterRustBuffer<NoteItem> {
             FfiConverterString.allocationSize(value.`badge`) +
             FfiConverterString.allocationSize(value.`webUrl`) +
             FfiConverterBoolean.allocationSize(value.`private`) +
-            FfiConverterBoolean.allocationSize(value.`locked`)
+            FfiConverterBoolean.allocationSize(value.`locked`) +
+            FfiConverterString.allocationSize(value.`senderLabel`) +
+            FfiConverterString.allocationSize(value.`senderAddress`) +
+            FfiConverterLong.allocationSize(value.`timeUnix`) +
+            FfiConverterInt.allocationSize(value.`height`) +
+            FfiConverterTypeNoteStatus.allocationSize(value.`status`) +
+            FfiConverterBoolean.allocationSize(value.`isOwn`) +
+            FfiConverterBoolean.allocationSize(value.`isPrivate`) +
+            FfiConverterBoolean.allocationSize(value.`isLocked`) +
+            FfiConverterBoolean.allocationSize(value.`isDirected`) +
+            FfiConverterString.allocationSize(value.`bodyPreview`)
     )
 
     override fun write(value: NoteItem, buf: ByteBuffer) {
@@ -3161,6 +3336,63 @@ public object FfiConverterTypeNoteItem: FfiConverterRustBuffer<NoteItem> {
             FfiConverterString.write(value.`webUrl`, buf)
             FfiConverterBoolean.write(value.`private`, buf)
             FfiConverterBoolean.write(value.`locked`, buf)
+            FfiConverterString.write(value.`senderLabel`, buf)
+            FfiConverterString.write(value.`senderAddress`, buf)
+            FfiConverterLong.write(value.`timeUnix`, buf)
+            FfiConverterInt.write(value.`height`, buf)
+            FfiConverterTypeNoteStatus.write(value.`status`, buf)
+            FfiConverterBoolean.write(value.`isOwn`, buf)
+            FfiConverterBoolean.write(value.`isPrivate`, buf)
+            FfiConverterBoolean.write(value.`isLocked`, buf)
+            FfiConverterBoolean.write(value.`isDirected`, buf)
+            FfiConverterString.write(value.`bodyPreview`, buf)
+    }
+}
+
+
+
+/**
+ * A person or address on a note.
+ */
+data class NoteParty (
+    /**
+     * Contact name, empty when not a saved contact.
+     */
+    var `label`: kotlin.String
+    , 
+    /**
+     * Full address, empty when unknown.
+     */
+    var `address`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNoteParty: FfiConverterRustBuffer<NoteParty> {
+    override fun read(buf: ByteBuffer): NoteParty {
+        return NoteParty(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NoteParty) = (
+            FfiConverterString.allocationSize(value.`label`) +
+            FfiConverterString.allocationSize(value.`address`)
+    )
+
+    override fun write(value: NoteParty, buf: ByteBuffer) {
+            FfiConverterString.write(value.`label`, buf)
+            FfiConverterString.write(value.`address`, buf)
     }
 }
 
@@ -3214,6 +3446,48 @@ data class NoteView (
      * `in`.
      */
     var `noteUnlockBusy`: kotlin.Boolean
+    , 
+    var `noteStatus`: NoteStatus
+    , 
+    var `noteIsOwn`: kotlin.Boolean
+    , 
+    var `noteIsPrivate`: kotlin.Boolean
+    , 
+    var `noteIsLocked`: kotlin.Boolean
+    , 
+    var `noteIsDirected`: kotlin.Boolean
+    , 
+    /**
+     * Block height, 0 when unconfirmed.
+     */
+    var `noteHeight`: kotlin.Int
+    , 
+    /**
+     * Unix seconds, same rule as `NoteItem.time_unix`.
+     */
+    var `noteTimeUnix`: kotlin.Long
+    , 
+    /**
+     * The full note text only (no meta lines); empty when locked or not decryptable.
+     */
+    var `noteBody`: kotlin.String
+    , 
+    var `noteSender`: NoteParty
+    , 
+    /**
+     * Every recipient of a directed note (own or received), in output order.
+     */
+    var `noteRecipients`: List<NoteParty>
+    , 
+    /**
+     * True only when "Speed up" would be accepted.
+     */
+    var `noteBumpable`: kotlin.Boolean
+    , 
+    /**
+     * True only when "Send again" (rebroadcast of the stored tx) is possible.
+     */
+    var `noteCanResend`: kotlin.Boolean
     
 ){
     
@@ -3239,6 +3513,18 @@ public object FfiConverterTypeNoteView: FfiConverterRustBuffer<NoteView> {
             FfiConverterBoolean.read(buf),
             FfiConverterTypeSecret.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterTypeNoteStatus.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeNoteParty.read(buf),
+            FfiConverterSequenceTypeNoteParty.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -3251,7 +3537,19 @@ public object FfiConverterTypeNoteView: FfiConverterRustBuffer<NoteView> {
             FfiConverterSequenceTypeContactItem.allocationSize(value.`noteReplySet`) +
             FfiConverterBoolean.allocationSize(value.`noteUnlockNeedsPassword`) +
             FfiConverterTypeSecret.allocationSize(value.`noteUnlockPassphrase`) +
-            FfiConverterBoolean.allocationSize(value.`noteUnlockBusy`)
+            FfiConverterBoolean.allocationSize(value.`noteUnlockBusy`) +
+            FfiConverterTypeNoteStatus.allocationSize(value.`noteStatus`) +
+            FfiConverterBoolean.allocationSize(value.`noteIsOwn`) +
+            FfiConverterBoolean.allocationSize(value.`noteIsPrivate`) +
+            FfiConverterBoolean.allocationSize(value.`noteIsLocked`) +
+            FfiConverterBoolean.allocationSize(value.`noteIsDirected`) +
+            FfiConverterInt.allocationSize(value.`noteHeight`) +
+            FfiConverterLong.allocationSize(value.`noteTimeUnix`) +
+            FfiConverterString.allocationSize(value.`noteBody`) +
+            FfiConverterTypeNoteParty.allocationSize(value.`noteSender`) +
+            FfiConverterSequenceTypeNoteParty.allocationSize(value.`noteRecipients`) +
+            FfiConverterBoolean.allocationSize(value.`noteBumpable`) +
+            FfiConverterBoolean.allocationSize(value.`noteCanResend`)
     )
 
     override fun write(value: NoteView, buf: ByteBuffer) {
@@ -3264,6 +3562,18 @@ public object FfiConverterTypeNoteView: FfiConverterRustBuffer<NoteView> {
             FfiConverterBoolean.write(value.`noteUnlockNeedsPassword`, buf)
             FfiConverterTypeSecret.write(value.`noteUnlockPassphrase`, buf)
             FfiConverterBoolean.write(value.`noteUnlockBusy`, buf)
+            FfiConverterTypeNoteStatus.write(value.`noteStatus`, buf)
+            FfiConverterBoolean.write(value.`noteIsOwn`, buf)
+            FfiConverterBoolean.write(value.`noteIsPrivate`, buf)
+            FfiConverterBoolean.write(value.`noteIsLocked`, buf)
+            FfiConverterBoolean.write(value.`noteIsDirected`, buf)
+            FfiConverterInt.write(value.`noteHeight`, buf)
+            FfiConverterLong.write(value.`noteTimeUnix`, buf)
+            FfiConverterString.write(value.`noteBody`, buf)
+            FfiConverterTypeNoteParty.write(value.`noteSender`, buf)
+            FfiConverterSequenceTypeNoteParty.write(value.`noteRecipients`, buf)
+            FfiConverterBoolean.write(value.`noteBumpable`, buf)
+            FfiConverterBoolean.write(value.`noteCanResend`, buf)
     }
 }
 
@@ -5329,6 +5639,23 @@ data class UiView (
      * `in-out`.
      */
     var `navBackNonce`: kotlin.Int
+    , 
+    /**
+     * Native-only (2026-12-13): what the QR zoom shows. Set by
+     * `UiAction::OpenQrZoom` together with `qr_zoom_open`; empty when the
+     * zoom was opened by Slint (which keeps its own image).
+     */
+    var `qrZoomTitle`: kotlin.String
+    , 
+    /**
+     * Native-only: the text the zoomed QR encodes (the address or key).
+     */
+    var `qrZoomValue`: kotlin.String
+    , 
+    /**
+     * Native-only: the zoomed QR's modules (empty when none).
+     */
+    var `qrZoomQr`: QrMatrix
     
 ){
     
@@ -5449,6 +5776,9 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterSequenceTypeSenderItem.read(buf),
             FfiConverterInt.read(buf),
             FfiConverterInt.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeQrMatrix.read(buf),
         )
     }
 
@@ -5556,7 +5886,10 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterInt.allocationSize(value.`nbRenameIndex`) +
             FfiConverterSequenceTypeSenderItem.allocationSize(value.`senders`) +
             FfiConverterInt.allocationSize(value.`focusBackScopeNonce`) +
-            FfiConverterInt.allocationSize(value.`navBackNonce`)
+            FfiConverterInt.allocationSize(value.`navBackNonce`) +
+            FfiConverterString.allocationSize(value.`qrZoomTitle`) +
+            FfiConverterString.allocationSize(value.`qrZoomValue`) +
+            FfiConverterTypeQrMatrix.allocationSize(value.`qrZoomQr`)
     )
 
     override fun write(value: UiView, buf: ByteBuffer) {
@@ -5664,6 +5997,9 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterSequenceTypeSenderItem.write(value.`senders`, buf)
             FfiConverterInt.write(value.`focusBackScopeNonce`, buf)
             FfiConverterInt.write(value.`navBackNonce`, buf)
+            FfiConverterString.write(value.`qrZoomTitle`, buf)
+            FfiConverterString.write(value.`qrZoomValue`, buf)
+            FfiConverterTypeQrMatrix.write(value.`qrZoomQr`, buf)
     }
 }
 
@@ -6583,6 +6919,55 @@ public object FfiConverterTypeActivityAction : FfiConverterRustBuffer<ActivityAc
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * What an activity row is (`ActivityItem.activity_kind`).
+ */
+
+enum class ActivityKind {
+    
+    /**
+     * An own note that is not directed.
+     */
+    NOTE_PUBLISHED,
+    /**
+     * An own directed note.
+     */
+    NOTE_SENT,
+    /**
+     * A received note.
+     */
+    NOTE_RECEIVED,
+    SWEEP,
+    CONSOLIDATE;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeActivityKind: FfiConverterRustBuffer<ActivityKind> {
+    override fun read(buf: ByteBuffer) = try {
+        ActivityKind.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: ActivityKind) = 4UL
+
+    override fun write(value: ActivityKind, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
     }
 }
 
@@ -8017,6 +8402,21 @@ sealed class HomeAction {
         companion object
     }
     
+    /**
+     * Show only these senders (keys as in `SenderItem.key`); an empty list
+     * shows all. One store save and one view update. Sets
+     * `HomeView.filter_only_mode` (true for a non-empty list) so a sender
+     * first seen later stays hidden. Native-only.
+     */
+    data class ShowOnlySenders(
+        val v1: List<kotlin.String>) : HomeAction()
+        
+    {
+        
+
+        companion object
+    }
+    
 
     
 
@@ -8043,6 +8443,9 @@ public object FfiConverterTypeHomeAction : FfiConverterRustBuffer<HomeAction>{
             4 -> HomeAction.ToggleSender(
                 FfiConverterString.read(buf),
                 FfiConverterBoolean.read(buf),
+                )
+            5 -> HomeAction.ShowOnlySenders(
+                FfiConverterSequenceString.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
@@ -8077,6 +8480,13 @@ public object FfiConverterTypeHomeAction : FfiConverterRustBuffer<HomeAction>{
                 + FfiConverterBoolean.allocationSize(value.v2)
             )
         }
+        is HomeAction.ShowOnlySenders -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterSequenceString.allocationSize(value.v1)
+            )
+        }
     }
 
     override fun write(value: HomeAction, buf: ByteBuffer) {
@@ -8099,6 +8509,11 @@ public object FfiConverterTypeHomeAction : FfiConverterRustBuffer<HomeAction>{
                 buf.putInt(4)
                 FfiConverterString.write(value.v1, buf)
                 FfiConverterBoolean.write(value.v2, buf)
+                Unit
+            }
+            is HomeAction.ShowOnlySenders -> {
+                buf.putInt(5)
+                FfiConverterSequenceString.write(value.v1, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -8837,6 +9252,59 @@ public object FfiConverterTypeNoteAction: FfiConverterRustBuffer<NoteAction> {
 
 
 /**
+ * Lifecycle of a note record (`NoteItem.status`, `NoteView.note_status`,
+ * `ActivityItem.status_kind`).
+ */
+
+enum class NoteStatus {
+    
+    /**
+     * Signed or broadcast, not in a block yet (own or received).
+     */
+    PENDING,
+    /**
+     * In a block.
+     */
+    CONFIRMED,
+    /**
+     * A pending note whose inputs were spent elsewhere: it will never confirm.
+     */
+    ORPHANED,
+    /**
+     * A pending note the mempool lost (its inputs are still unspent): it
+     * can be re-sent or sped up.
+     */
+    DROPPED;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNoteStatus: FfiConverterRustBuffer<NoteStatus> {
+    override fun read(buf: ByteBuffer) = try {
+        NoteStatus.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: NoteStatus) = 4UL
+
+    override fun write(value: NoteStatus, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
  * Callbacks of the Slint `Notebooks` global.
  */
 sealed class NotebooksAction {
@@ -9435,6 +9903,88 @@ public object FfiConverterTypePrivateKeysAction : FfiConverterRustBuffer<Private
             is PrivateKeysAction.CopySecret -> {
                 buf.putInt(3)
                 FfiConverterTypeSecret.write(value.v1, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+/**
+ * What the QR zoom shows (`UiAction::OpenQrZoom`).
+ */
+sealed class QrZoomTarget {
+    
+    /**
+     * The notebook's receive address.
+     */
+    object ReceiveAddress : QrZoomTarget()
+    
+    
+    /**
+     * The public-keys row at this index (`PublicKeysView.reveal_public_rows`).
+     */
+    data class PublicKeyRow(
+        val v1: kotlin.Int) : QrZoomTarget()
+        
+    {
+        
+
+        companion object
+    }
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeQrZoomTarget : FfiConverterRustBuffer<QrZoomTarget>{
+    override fun read(buf: ByteBuffer): QrZoomTarget {
+        return when(buf.getInt()) {
+            1 -> QrZoomTarget.ReceiveAddress
+            2 -> QrZoomTarget.PublicKeyRow(
+                FfiConverterInt.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: QrZoomTarget): ULong = when(value) {
+        is QrZoomTarget.ReceiveAddress -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is QrZoomTarget.PublicKeyRow -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterInt.allocationSize(value.v1)
+            )
+        }
+    }
+
+    override fun write(value: QrZoomTarget, buf: ByteBuffer) {
+        when(value) {
+            is QrZoomTarget.ReceiveAddress -> {
+                buf.putInt(1)
+                Unit
+            }
+            is QrZoomTarget.PublicKeyRow -> {
+                buf.putInt(2)
+                FfiConverterInt.write(value.v1, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -11150,6 +11700,34 @@ sealed class UiAction {
     object OpenPqBackupConfirm : UiAction()
     
     
+    /**
+     * Open the QR zoom for the receive address or a public-keys row: sets
+     * `qr_zoom_title`, `qr_zoom_value`, `qr_zoom_qr` and `qr_zoom_open`.
+     * An unknown row index does nothing. Native-only.
+     */
+    data class OpenQrZoom(
+        val v1: uniffi.graffito_shell.QrZoomTarget) : UiAction()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * Write the expanded flag of public-keys row `index`. Out-of-range does
+     * nothing. Native-only (Slint writes the row itself).
+     */
+    data class SetPublicKeyRowExpanded(
+        val v1: kotlin.Int, 
+        val v2: kotlin.Boolean) : UiAction()
+        
+    {
+        
+
+        companion object
+    }
+    
 
     
 
@@ -11252,6 +11830,13 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
             47 -> UiAction.OpenPqExportPrivateConfirm
             48 -> UiAction.OpenDiceClearConfirm
             49 -> UiAction.OpenPqBackupConfirm
+            50 -> UiAction.OpenQrZoom(
+                FfiConverterTypeQrZoomTarget.read(buf),
+                )
+            51 -> UiAction.SetPublicKeyRowExpanded(
+                FfiConverterInt.read(buf),
+                FfiConverterBoolean.read(buf),
+                )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -11572,6 +12157,21 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
                 4UL
             )
         }
+        is UiAction.OpenQrZoom -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterTypeQrZoomTarget.allocationSize(value.v1)
+            )
+        }
+        is UiAction.SetPublicKeyRowExpanded -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterInt.allocationSize(value.v1)
+                + FfiConverterBoolean.allocationSize(value.v2)
+            )
+        }
     }
 
     override fun write(value: UiAction, buf: ByteBuffer) {
@@ -11791,6 +12391,17 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
             }
             is UiAction.OpenPqBackupConfirm -> {
                 buf.putInt(49)
+                Unit
+            }
+            is UiAction.OpenQrZoom -> {
+                buf.putInt(50)
+                FfiConverterTypeQrZoomTarget.write(value.v1, buf)
+                Unit
+            }
+            is UiAction.SetPublicKeyRowExpanded -> {
+                buf.putInt(51)
+                FfiConverterInt.write(value.v1, buf)
+                FfiConverterBoolean.write(value.v2, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -14874,6 +15485,34 @@ public object FfiConverterSequenceTypeNoteItem: FfiConverterRustBuffer<List<Note
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeNoteItem.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeNoteParty: FfiConverterRustBuffer<List<NoteParty>> {
+    override fun read(buf: ByteBuffer): List<NoteParty> {
+        val len = buf.getInt()
+        return List<NoteParty>(len) {
+            FfiConverterTypeNoteParty.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<NoteParty>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeNoteParty.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<NoteParty>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeNoteParty.write(it, buf)
         }
     }
 }

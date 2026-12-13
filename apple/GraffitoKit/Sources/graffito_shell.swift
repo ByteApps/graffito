@@ -519,6 +519,38 @@ fileprivate struct FfiConverterInt32: FfiConverterPrimitive {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterUInt64: FfiConverterPrimitive {
+    typealias FfiType = UInt64
+    typealias SwiftType = UInt64
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt64 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterInt64: FfiConverterPrimitive {
+    typealias FfiType = Int64
+    typealias SwiftType = Int64
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Int64 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: Int64, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterFloat: FfiConverterPrimitive {
     typealias FfiType = Float
     typealias SwiftType = Float
@@ -801,10 +833,56 @@ public struct ActivityItem: Equatable, Hashable {
     public var funded: String
     public var busy: Bool
     public var bumpable: Bool
+    /**
+     * Signed sats from the wallet's point of view, fee included: negative
+     * for what leaves the wallet, 0 when unknown. See the contract doc for
+     * which kinds are known.
+     */
+    public var amountSats: Int64
+    /**
+     * Fee of the transaction in sats, 0 when unknown.
+     */
+    public var feeSats: Int64
+    /**
+     * Typed twin of `kind`.
+     */
+    public var activityKind: ActivityKind
+    /**
+     * Unix seconds, 0 when unknown (same rule as `NoteItem.time_unix`).
+     */
+    public var timeUnix: Int64
+    /**
+     * Typed twin of `status` (`Dropped` for the "dropped" string).
+     */
+    public var statusKind: NoteStatus
+    /**
+     * Same text as `notebook`, named for the new screens.
+     */
+    public var notebookLabel: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(refId: String, isNote: Bool, kind: String, title: String, txid: String, feeLine: String, status: String, explorer: String, pending: Bool, replaced: String, notebook: String, funded: String, busy: Bool, bumpable: Bool) {
+    public init(refId: String, isNote: Bool, kind: String, title: String, txid: String, feeLine: String, status: String, explorer: String, pending: Bool, replaced: String, notebook: String, funded: String, busy: Bool, bumpable: Bool, 
+        /**
+         * Signed sats from the wallet's point of view, fee included: negative
+         * for what leaves the wallet, 0 when unknown. See the contract doc for
+         * which kinds are known.
+         */amountSats: Int64, 
+        /**
+         * Fee of the transaction in sats, 0 when unknown.
+         */feeSats: Int64, 
+        /**
+         * Typed twin of `kind`.
+         */activityKind: ActivityKind, 
+        /**
+         * Unix seconds, 0 when unknown (same rule as `NoteItem.time_unix`).
+         */timeUnix: Int64, 
+        /**
+         * Typed twin of `status` (`Dropped` for the "dropped" string).
+         */statusKind: NoteStatus, 
+        /**
+         * Same text as `notebook`, named for the new screens.
+         */notebookLabel: String) {
         self.refId = refId
         self.isNote = isNote
         self.kind = kind
@@ -819,6 +897,12 @@ public struct ActivityItem: Equatable, Hashable {
         self.funded = funded
         self.busy = busy
         self.bumpable = bumpable
+        self.amountSats = amountSats
+        self.feeSats = feeSats
+        self.activityKind = activityKind
+        self.timeUnix = timeUnix
+        self.statusKind = statusKind
+        self.notebookLabel = notebookLabel
     }
 
     
@@ -850,7 +934,13 @@ public struct FfiConverterTypeActivityItem: FfiConverterRustBuffer {
                 notebook: FfiConverterString.read(from: &buf), 
                 funded: FfiConverterString.read(from: &buf), 
                 busy: FfiConverterBool.read(from: &buf), 
-                bumpable: FfiConverterBool.read(from: &buf)
+                bumpable: FfiConverterBool.read(from: &buf), 
+                amountSats: FfiConverterInt64.read(from: &buf), 
+                feeSats: FfiConverterInt64.read(from: &buf), 
+                activityKind: FfiConverterTypeActivityKind.read(from: &buf), 
+                timeUnix: FfiConverterInt64.read(from: &buf), 
+                statusKind: FfiConverterTypeNoteStatus.read(from: &buf), 
+                notebookLabel: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -869,6 +959,12 @@ public struct FfiConverterTypeActivityItem: FfiConverterRustBuffer {
         FfiConverterString.write(value.funded, into: &buf)
         FfiConverterBool.write(value.busy, into: &buf)
         FfiConverterBool.write(value.bumpable, into: &buf)
+        FfiConverterInt64.write(value.amountSats, into: &buf)
+        FfiConverterInt64.write(value.feeSats, into: &buf)
+        FfiConverterTypeActivityKind.write(value.activityKind, into: &buf)
+        FfiConverterInt64.write(value.timeUnix, into: &buf)
+        FfiConverterTypeNoteStatus.write(value.statusKind, into: &buf)
+        FfiConverterString.write(value.notebookLabel, into: &buf)
     }
 }
 
@@ -2590,6 +2686,18 @@ public struct HomeView: Equatable, Hashable {
      * `in`.
      */
     public var notesMore: Int32
+    /**
+     * Native-only (2026-12-13): true while `HomeAction::ShowOnlySenders` is
+     * in force, so a sender first seen later stays hidden. Kept in memory
+     * per notebook for the session (not persisted).
+     */
+    public var filterOnlyMode: Bool
+    /**
+     * Native-only: counts successful note publishes (compose broadcast
+     * accepted), starting at 0 and never decreasing in a session. A client
+     * shows its "Note published" notice once per increment.
+     */
+    public var publishedSeq: UInt64
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2614,7 +2722,17 @@ public struct HomeView: Equatable, Hashable {
          */notesTotal: Int32, 
         /**
          * `in`.
-         */notesMore: Int32) {
+         */notesMore: Int32, 
+        /**
+         * Native-only (2026-12-13): true while `HomeAction::ShowOnlySenders` is
+         * in force, so a sender first seen later stays hidden. Kept in memory
+         * per notebook for the session (not persisted).
+         */filterOnlyMode: Bool, 
+        /**
+         * Native-only: counts successful note publishes (compose broadcast
+         * accepted), starting at 0 and never decreasing in a session. A client
+         * shows its "Note published" notice once per increment.
+         */publishedSeq: UInt64) {
         self.addressQr = addressQr
         self.balanceLine = balanceLine
         self.notebookTitle = notebookTitle
@@ -2622,6 +2740,8 @@ public struct HomeView: Equatable, Hashable {
         self.hiddenSendersLabel = hiddenSendersLabel
         self.notesTotal = notesTotal
         self.notesMore = notesMore
+        self.filterOnlyMode = filterOnlyMode
+        self.publishedSeq = publishedSeq
     }
 
     
@@ -2646,7 +2766,9 @@ public struct FfiConverterTypeHomeView: FfiConverterRustBuffer {
                 filterExpanded: FfiConverterBool.read(from: &buf), 
                 hiddenSendersLabel: FfiConverterString.read(from: &buf), 
                 notesTotal: FfiConverterInt32.read(from: &buf), 
-                notesMore: FfiConverterInt32.read(from: &buf)
+                notesMore: FfiConverterInt32.read(from: &buf), 
+                filterOnlyMode: FfiConverterBool.read(from: &buf), 
+                publishedSeq: FfiConverterUInt64.read(from: &buf)
         )
     }
 
@@ -2658,6 +2780,8 @@ public struct FfiConverterTypeHomeView: FfiConverterRustBuffer {
         FfiConverterString.write(value.hiddenSendersLabel, into: &buf)
         FfiConverterInt32.write(value.notesTotal, into: &buf)
         FfiConverterInt32.write(value.notesMore, into: &buf)
+        FfiConverterBool.write(value.filterOnlyMode, into: &buf)
+        FfiConverterUInt64.write(value.publishedSeq, into: &buf)
     }
 }
 
@@ -3256,10 +3380,58 @@ public struct NoteItem: Equatable, Hashable {
     public var webUrl: String
     public var `private`: Bool
     public var locked: Bool
+    /**
+     * Contact name of the sender; empty for an own note and for a sender
+     * that is not a saved contact. ("You" is the client's to show.)
+     */
+    public var senderLabel: String
+    /**
+     * Full address of the sender: the counterparty of a received note, the
+     * notebook's own address for an own note, empty when unknown.
+     */
+    public var senderAddress: String
+    /**
+     * Unix seconds: block time when confirmed (falls back to the local
+     * compose time), compose time for an own unconfirmed note, 0 when
+     * unknown (a received unconfirmed note carries no time).
+     */
+    public var timeUnix: Int64
+    /**
+     * Block height, 0 when unconfirmed.
+     */
+    public var height: Int32
+    public var status: NoteStatus
+    public var isOwn: Bool
+    public var isPrivate: Bool
+    public var isLocked: Bool
+    public var isDirected: Bool
+    /**
+     * The note text without the meta line; empty when locked or not decryptable.
+     */
+    public var bodyPreview: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, title: String, meta: String, badge: String, webUrl: String, `private`: Bool, locked: Bool) {
+    public init(id: String, title: String, meta: String, badge: String, webUrl: String, `private`: Bool, locked: Bool, 
+        /**
+         * Contact name of the sender; empty for an own note and for a sender
+         * that is not a saved contact. ("You" is the client's to show.)
+         */senderLabel: String, 
+        /**
+         * Full address of the sender: the counterparty of a received note, the
+         * notebook's own address for an own note, empty when unknown.
+         */senderAddress: String, 
+        /**
+         * Unix seconds: block time when confirmed (falls back to the local
+         * compose time), compose time for an own unconfirmed note, 0 when
+         * unknown (a received unconfirmed note carries no time).
+         */timeUnix: Int64, 
+        /**
+         * Block height, 0 when unconfirmed.
+         */height: Int32, status: NoteStatus, isOwn: Bool, isPrivate: Bool, isLocked: Bool, isDirected: Bool, 
+        /**
+         * The note text without the meta line; empty when locked or not decryptable.
+         */bodyPreview: String) {
         self.id = id
         self.title = title
         self.meta = meta
@@ -3267,6 +3439,16 @@ public struct NoteItem: Equatable, Hashable {
         self.webUrl = webUrl
         self.`private` = `private`
         self.locked = locked
+        self.senderLabel = senderLabel
+        self.senderAddress = senderAddress
+        self.timeUnix = timeUnix
+        self.height = height
+        self.status = status
+        self.isOwn = isOwn
+        self.isPrivate = isPrivate
+        self.isLocked = isLocked
+        self.isDirected = isDirected
+        self.bodyPreview = bodyPreview
     }
 
     
@@ -3291,7 +3473,17 @@ public struct FfiConverterTypeNoteItem: FfiConverterRustBuffer {
                 badge: FfiConverterString.read(from: &buf), 
                 webUrl: FfiConverterString.read(from: &buf), 
                 private: FfiConverterBool.read(from: &buf), 
-                locked: FfiConverterBool.read(from: &buf)
+                locked: FfiConverterBool.read(from: &buf), 
+                senderLabel: FfiConverterString.read(from: &buf), 
+                senderAddress: FfiConverterString.read(from: &buf), 
+                timeUnix: FfiConverterInt64.read(from: &buf), 
+                height: FfiConverterInt32.read(from: &buf), 
+                status: FfiConverterTypeNoteStatus.read(from: &buf), 
+                isOwn: FfiConverterBool.read(from: &buf), 
+                isPrivate: FfiConverterBool.read(from: &buf), 
+                isLocked: FfiConverterBool.read(from: &buf), 
+                isDirected: FfiConverterBool.read(from: &buf), 
+                bodyPreview: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -3303,6 +3495,16 @@ public struct FfiConverterTypeNoteItem: FfiConverterRustBuffer {
         FfiConverterString.write(value.webUrl, into: &buf)
         FfiConverterBool.write(value.`private`, into: &buf)
         FfiConverterBool.write(value.locked, into: &buf)
+        FfiConverterString.write(value.senderLabel, into: &buf)
+        FfiConverterString.write(value.senderAddress, into: &buf)
+        FfiConverterInt64.write(value.timeUnix, into: &buf)
+        FfiConverterInt32.write(value.height, into: &buf)
+        FfiConverterTypeNoteStatus.write(value.status, into: &buf)
+        FfiConverterBool.write(value.isOwn, into: &buf)
+        FfiConverterBool.write(value.isPrivate, into: &buf)
+        FfiConverterBool.write(value.isLocked, into: &buf)
+        FfiConverterBool.write(value.isDirected, into: &buf)
+        FfiConverterString.write(value.bodyPreview, into: &buf)
     }
 }
 
@@ -3319,6 +3521,75 @@ public func FfiConverterTypeNoteItem_lift(_ buf: RustBuffer) throws -> NoteItem 
 #endif
 @Sendable public func FfiConverterTypeNoteItem_lower(_ value: NoteItem) -> RustBuffer {
     return FfiConverterTypeNoteItem.lower(value)
+}
+
+
+/**
+ * A person or address on a note.
+ */
+public struct NoteParty: Equatable, Hashable {
+    /**
+     * Contact name, empty when not a saved contact.
+     */
+    public var label: String
+    /**
+     * Full address, empty when unknown.
+     */
+    public var address: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Contact name, empty when not a saved contact.
+         */label: String, 
+        /**
+         * Full address, empty when unknown.
+         */address: String) {
+        self.label = label
+        self.address = address
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NoteParty: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNoteParty: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NoteParty {
+        return
+            try NoteParty(
+                label: FfiConverterString.read(from: &buf), 
+                address: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NoteParty, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.label, into: &buf)
+        FfiConverterString.write(value.address, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNoteParty_lift(_ buf: RustBuffer) throws -> NoteParty {
+    return try FfiConverterTypeNoteParty.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNoteParty_lower(_ value: NoteParty) -> RustBuffer {
+    return FfiConverterTypeNoteParty.lower(value)
 }
 
 
@@ -3362,6 +3633,36 @@ public struct NoteView: Equatable, Hashable {
      * `in`.
      */
     public var noteUnlockBusy: Bool
+    public var noteStatus: NoteStatus
+    public var noteIsOwn: Bool
+    public var noteIsPrivate: Bool
+    public var noteIsLocked: Bool
+    public var noteIsDirected: Bool
+    /**
+     * Block height, 0 when unconfirmed.
+     */
+    public var noteHeight: Int32
+    /**
+     * Unix seconds, same rule as `NoteItem.time_unix`.
+     */
+    public var noteTimeUnix: Int64
+    /**
+     * The full note text only (no meta lines); empty when locked or not decryptable.
+     */
+    public var noteBody: String
+    public var noteSender: NoteParty
+    /**
+     * Every recipient of a directed note (own or received), in output order.
+     */
+    public var noteRecipients: [NoteParty]
+    /**
+     * True only when "Speed up" would be accepted.
+     */
+    public var noteBumpable: Bool
+    /**
+     * True only when "Send again" (rebroadcast of the stored tx) is possible.
+     */
+    public var noteCanResend: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -3392,7 +3693,25 @@ public struct NoteView: Equatable, Hashable {
          */noteUnlockPassphrase: Secret, 
         /**
          * `in`.
-         */noteUnlockBusy: Bool) {
+         */noteUnlockBusy: Bool, noteStatus: NoteStatus, noteIsOwn: Bool, noteIsPrivate: Bool, noteIsLocked: Bool, noteIsDirected: Bool, 
+        /**
+         * Block height, 0 when unconfirmed.
+         */noteHeight: Int32, 
+        /**
+         * Unix seconds, same rule as `NoteItem.time_unix`.
+         */noteTimeUnix: Int64, 
+        /**
+         * The full note text only (no meta lines); empty when locked or not decryptable.
+         */noteBody: String, noteSender: NoteParty, 
+        /**
+         * Every recipient of a directed note (own or received), in output order.
+         */noteRecipients: [NoteParty], 
+        /**
+         * True only when "Speed up" would be accepted.
+         */noteBumpable: Bool, 
+        /**
+         * True only when "Send again" (rebroadcast of the stored tx) is possible.
+         */noteCanResend: Bool) {
         self.noteDetail = noteDetail
         self.noteWebUrl = noteWebUrl
         self.notePending = notePending
@@ -3402,6 +3721,18 @@ public struct NoteView: Equatable, Hashable {
         self.noteUnlockNeedsPassword = noteUnlockNeedsPassword
         self.noteUnlockPassphrase = noteUnlockPassphrase
         self.noteUnlockBusy = noteUnlockBusy
+        self.noteStatus = noteStatus
+        self.noteIsOwn = noteIsOwn
+        self.noteIsPrivate = noteIsPrivate
+        self.noteIsLocked = noteIsLocked
+        self.noteIsDirected = noteIsDirected
+        self.noteHeight = noteHeight
+        self.noteTimeUnix = noteTimeUnix
+        self.noteBody = noteBody
+        self.noteSender = noteSender
+        self.noteRecipients = noteRecipients
+        self.noteBumpable = noteBumpable
+        self.noteCanResend = noteCanResend
     }
 
     
@@ -3428,7 +3759,19 @@ public struct FfiConverterTypeNoteView: FfiConverterRustBuffer {
                 noteReplySet: FfiConverterSequenceTypeContactItem.read(from: &buf), 
                 noteUnlockNeedsPassword: FfiConverterBool.read(from: &buf), 
                 noteUnlockPassphrase: FfiConverterTypeSecret.read(from: &buf), 
-                noteUnlockBusy: FfiConverterBool.read(from: &buf)
+                noteUnlockBusy: FfiConverterBool.read(from: &buf), 
+                noteStatus: FfiConverterTypeNoteStatus.read(from: &buf), 
+                noteIsOwn: FfiConverterBool.read(from: &buf), 
+                noteIsPrivate: FfiConverterBool.read(from: &buf), 
+                noteIsLocked: FfiConverterBool.read(from: &buf), 
+                noteIsDirected: FfiConverterBool.read(from: &buf), 
+                noteHeight: FfiConverterInt32.read(from: &buf), 
+                noteTimeUnix: FfiConverterInt64.read(from: &buf), 
+                noteBody: FfiConverterString.read(from: &buf), 
+                noteSender: FfiConverterTypeNoteParty.read(from: &buf), 
+                noteRecipients: FfiConverterSequenceTypeNoteParty.read(from: &buf), 
+                noteBumpable: FfiConverterBool.read(from: &buf), 
+                noteCanResend: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -3442,6 +3785,18 @@ public struct FfiConverterTypeNoteView: FfiConverterRustBuffer {
         FfiConverterBool.write(value.noteUnlockNeedsPassword, into: &buf)
         FfiConverterTypeSecret.write(value.noteUnlockPassphrase, into: &buf)
         FfiConverterBool.write(value.noteUnlockBusy, into: &buf)
+        FfiConverterTypeNoteStatus.write(value.noteStatus, into: &buf)
+        FfiConverterBool.write(value.noteIsOwn, into: &buf)
+        FfiConverterBool.write(value.noteIsPrivate, into: &buf)
+        FfiConverterBool.write(value.noteIsLocked, into: &buf)
+        FfiConverterBool.write(value.noteIsDirected, into: &buf)
+        FfiConverterInt32.write(value.noteHeight, into: &buf)
+        FfiConverterInt64.write(value.noteTimeUnix, into: &buf)
+        FfiConverterString.write(value.noteBody, into: &buf)
+        FfiConverterTypeNoteParty.write(value.noteSender, into: &buf)
+        FfiConverterSequenceTypeNoteParty.write(value.noteRecipients, into: &buf)
+        FfiConverterBool.write(value.noteBumpable, into: &buf)
+        FfiConverterBool.write(value.noteCanResend, into: &buf)
     }
 }
 
@@ -5931,6 +6286,20 @@ public struct UiView: Equatable, Hashable {
      * `in-out`.
      */
     public var navBackNonce: Int32
+    /**
+     * Native-only (2026-12-13): what the QR zoom shows. Set by
+     * `UiAction::OpenQrZoom` together with `qr_zoom_open`; empty when the
+     * zoom was opened by Slint (which keeps its own image).
+     */
+    public var qrZoomTitle: String
+    /**
+     * Native-only: the text the zoomed QR encodes (the address or key).
+     */
+    public var qrZoomValue: String
+    /**
+     * Native-only: the zoomed QR's modules (empty when none).
+     */
+    public var qrZoomQr: QrMatrix
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -6246,7 +6615,18 @@ public struct UiView: Equatable, Hashable {
          */focusBackScopeNonce: Int32, 
         /**
          * `in-out`.
-         */navBackNonce: Int32) {
+         */navBackNonce: Int32, 
+        /**
+         * Native-only (2026-12-13): what the QR zoom shows. Set by
+         * `UiAction::OpenQrZoom` together with `qr_zoom_open`; empty when the
+         * zoom was opened by Slint (which keeps its own image).
+         */qrZoomTitle: String, 
+        /**
+         * Native-only: the text the zoomed QR encodes (the address or key).
+         */qrZoomValue: String, 
+        /**
+         * Native-only: the zoomed QR's modules (empty when none).
+         */qrZoomQr: QrMatrix) {
         self.screen = screen
         self.status = status
         self.netBusy = netBusy
@@ -6351,6 +6731,9 @@ public struct UiView: Equatable, Hashable {
         self.senders = senders
         self.focusBackScopeNonce = focusBackScopeNonce
         self.navBackNonce = navBackNonce
+        self.qrZoomTitle = qrZoomTitle
+        self.qrZoomValue = qrZoomValue
+        self.qrZoomQr = qrZoomQr
     }
 
     
@@ -6472,7 +6855,10 @@ public struct FfiConverterTypeUiView: FfiConverterRustBuffer {
                 nbRenameIndex: FfiConverterInt32.read(from: &buf), 
                 senders: FfiConverterSequenceTypeSenderItem.read(from: &buf), 
                 focusBackScopeNonce: FfiConverterInt32.read(from: &buf), 
-                navBackNonce: FfiConverterInt32.read(from: &buf)
+                navBackNonce: FfiConverterInt32.read(from: &buf), 
+                qrZoomTitle: FfiConverterString.read(from: &buf), 
+                qrZoomValue: FfiConverterString.read(from: &buf), 
+                qrZoomQr: FfiConverterTypeQrMatrix.read(from: &buf)
         )
     }
 
@@ -6581,6 +6967,9 @@ public struct FfiConverterTypeUiView: FfiConverterRustBuffer {
         FfiConverterSequenceTypeSenderItem.write(value.senders, into: &buf)
         FfiConverterInt32.write(value.focusBackScopeNonce, into: &buf)
         FfiConverterInt32.write(value.navBackNonce, into: &buf)
+        FfiConverterString.write(value.qrZoomTitle, into: &buf)
+        FfiConverterString.write(value.qrZoomValue, into: &buf)
+        FfiConverterTypeQrMatrix.write(value.qrZoomQr, into: &buf)
     }
 }
 
@@ -7110,6 +7499,105 @@ public func FfiConverterTypeActivityAction_lift(_ buf: RustBuffer) throws -> Act
 #endif
 @Sendable public func FfiConverterTypeActivityAction_lower(_ value: ActivityAction) -> RustBuffer {
     return FfiConverterTypeActivityAction.lower(value)
+}
+
+
+
+/**
+ * What an activity row is (`ActivityItem.activity_kind`).
+ */
+
+public enum ActivityKind: Equatable, Hashable {
+    
+    /**
+     * An own note that is not directed.
+     */
+    case notePublished
+    /**
+     * An own directed note.
+     */
+    case noteSent
+    /**
+     * A received note.
+     */
+    case noteReceived
+    case sweep
+    case consolidate
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ActivityKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeActivityKind: FfiConverterRustBuffer {
+    typealias SwiftType = ActivityKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ActivityKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .notePublished
+        
+        case 2: return .noteSent
+        
+        case 3: return .noteReceived
+        
+        case 4: return .sweep
+        
+        case 5: return .consolidate
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ActivityKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .notePublished:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .noteSent:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .noteReceived:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .sweep:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .consolidate:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeActivityKind_lift(_ buf: RustBuffer) throws -> ActivityKind {
+    return try FfiConverterTypeActivityKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeActivityKind_lower(_ value: ActivityKind) -> RustBuffer {
+    return FfiConverterTypeActivityKind.lower(value)
 }
 
 
@@ -8330,6 +8818,14 @@ public enum HomeAction: Equatable, Hashable {
      */
     case toggleSender(String,Bool
     )
+    /**
+     * Show only these senders (keys as in `SenderItem.key`); an empty list
+     * shows all. One store save and one view update. Sets
+     * `HomeView.filter_only_mode` (true for a non-empty list) so a sender
+     * first seen later stays hidden. Native-only.
+     */
+    case showOnlySenders([String]
+    )
 
 
 
@@ -8362,6 +8858,9 @@ public struct FfiConverterTypeHomeAction: FfiConverterRustBuffer {
         case 4: return .toggleSender(try FfiConverterString.read(from: &buf), try FfiConverterBool.read(from: &buf)
         )
         
+        case 5: return .showOnlySenders(try FfiConverterSequenceString.read(from: &buf)
+        )
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -8388,6 +8887,11 @@ public struct FfiConverterTypeHomeAction: FfiConverterRustBuffer {
             writeInt(&buf, Int32(4))
             FfiConverterString.write(v1, into: &buf)
             FfiConverterBool.write(v2, into: &buf)
+            
+        
+        case let .showOnlySenders(v1):
+            writeInt(&buf, Int32(5))
+            FfiConverterSequenceString.write(v1, into: &buf)
             
         }
     }
@@ -9164,6 +9668,103 @@ public func FfiConverterTypeNoteAction_lift(_ buf: RustBuffer) throws -> NoteAct
 
 
 /**
+ * Lifecycle of a note record (`NoteItem.status`, `NoteView.note_status`,
+ * `ActivityItem.status_kind`).
+ */
+
+public enum NoteStatus: Equatable, Hashable {
+    
+    /**
+     * Signed or broadcast, not in a block yet (own or received).
+     */
+    case pending
+    /**
+     * In a block.
+     */
+    case confirmed
+    /**
+     * A pending note whose inputs were spent elsewhere: it will never confirm.
+     */
+    case orphaned
+    /**
+     * A pending note the mempool lost (its inputs are still unspent): it
+     * can be re-sent or sped up.
+     */
+    case dropped
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NoteStatus: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNoteStatus: FfiConverterRustBuffer {
+    typealias SwiftType = NoteStatus
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NoteStatus {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .pending
+        
+        case 2: return .confirmed
+        
+        case 3: return .orphaned
+        
+        case 4: return .dropped
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: NoteStatus, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .pending:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .confirmed:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .orphaned:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .dropped:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNoteStatus_lift(_ buf: RustBuffer) throws -> NoteStatus {
+    return try FfiConverterTypeNoteStatus.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNoteStatus_lower(_ value: NoteStatus) -> RustBuffer {
+    return FfiConverterTypeNoteStatus.lower(value)
+}
+
+
+
+/**
  * Callbacks of the Slint `Notebooks` global.
  */
 
@@ -9610,6 +10211,84 @@ public func FfiConverterTypePrivateKeysAction_lift(_ buf: RustBuffer) throws -> 
 #endif
 @Sendable public func FfiConverterTypePrivateKeysAction_lower(_ value: PrivateKeysAction) -> RustBuffer {
     return FfiConverterTypePrivateKeysAction.lower(value)
+}
+
+
+
+/**
+ * What the QR zoom shows (`UiAction::OpenQrZoom`).
+ */
+
+public enum QrZoomTarget: Equatable, Hashable {
+    
+    /**
+     * The notebook's receive address.
+     */
+    case receiveAddress
+    /**
+     * The public-keys row at this index (`PublicKeysView.reveal_public_rows`).
+     */
+    case publicKeyRow(Int32
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension QrZoomTarget: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeQrZoomTarget: FfiConverterRustBuffer {
+    typealias SwiftType = QrZoomTarget
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> QrZoomTarget {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .receiveAddress
+        
+        case 2: return .publicKeyRow(try FfiConverterInt32.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: QrZoomTarget, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .receiveAddress:
+            writeInt(&buf, Int32(1))
+        
+        
+        case let .publicKeyRow(v1):
+            writeInt(&buf, Int32(2))
+            FfiConverterInt32.write(v1, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeQrZoomTarget_lift(_ buf: RustBuffer) throws -> QrZoomTarget {
+    return try FfiConverterTypeQrZoomTarget.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeQrZoomTarget_lower(_ value: QrZoomTarget) -> RustBuffer {
+    return FfiConverterTypeQrZoomTarget.lower(value)
 }
 
 
@@ -10976,6 +11655,19 @@ public enum UiAction: Equatable, Hashable {
      * Cancel is `NavBack`.
      */
     case openPqBackupConfirm
+    /**
+     * Open the QR zoom for the receive address or a public-keys row: sets
+     * `qr_zoom_title`, `qr_zoom_value`, `qr_zoom_qr` and `qr_zoom_open`.
+     * An unknown row index does nothing. Native-only.
+     */
+    case openQrZoom(QrZoomTarget
+    )
+    /**
+     * Write the expanded flag of public-keys row `index`. Out-of-range does
+     * nothing. Native-only (Slint writes the row itself).
+     */
+    case setPublicKeyRowExpanded(Int32,Bool
+    )
 
 
 
@@ -11110,6 +11802,12 @@ public struct FfiConverterTypeUiAction: FfiConverterRustBuffer {
         case 48: return .openDiceClearConfirm
         
         case 49: return .openPqBackupConfirm
+        
+        case 50: return .openQrZoom(try FfiConverterTypeQrZoomTarget.read(from: &buf)
+        )
+        
+        case 51: return .setPublicKeyRowExpanded(try FfiConverterInt32.read(from: &buf), try FfiConverterBool.read(from: &buf)
+        )
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -11335,6 +12033,17 @@ public struct FfiConverterTypeUiAction: FfiConverterRustBuffer {
         case .openPqBackupConfirm:
             writeInt(&buf, Int32(49))
         
+        
+        case let .openQrZoom(v1):
+            writeInt(&buf, Int32(50))
+            FfiConverterTypeQrZoomTarget.write(v1, into: &buf)
+            
+        
+        case let .setPublicKeyRowExpanded(v1,v2):
+            writeInt(&buf, Int32(51))
+            FfiConverterInt32.write(v1, into: &buf)
+            FfiConverterBool.write(v2, into: &buf)
+            
         }
     }
 }
@@ -12806,6 +13515,31 @@ fileprivate struct FfiConverterSequenceTypeNoteItem: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeNoteItem.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeNoteParty: FfiConverterRustBuffer {
+    typealias SwiftType = [NoteParty]
+
+    public static func write(_ value: [NoteParty], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeNoteParty.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [NoteParty] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [NoteParty]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeNoteParty.read(from: &buf))
         }
         return seq
     }
