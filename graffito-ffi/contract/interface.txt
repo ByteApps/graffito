@@ -980,6 +980,7 @@ object GraffitoApp
   method import_signed_psbt() -> ImportSignedPsbtView
   method info() -> InfoView
   method inputs() -> Vec<ViewInput>
+  method inputs_applied() -> u64
   method is_alive() -> bool
   method load_fixture(name: String) throws GraffitoError
   method modals() -> ModalsView
@@ -993,7 +994,7 @@ object GraffitoApp
   method quantum_keys() -> QuantumKeysView
   method quiz() -> QuizView
   method route() -> Route
-  method set_input(input: ViewInput)
+  method set_input(input: ViewInput) -> u64
   method settings() -> SettingsView
   method shutdown()
   method subscribe(listener: AppListener)

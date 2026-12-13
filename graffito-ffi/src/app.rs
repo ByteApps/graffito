@@ -261,6 +261,9 @@ struct State {
     /// Fixture mode: the `set_input` log, like `dispatched`.
     inputs: VecDeque<ViewInput>,
     demo: DemoView,
+    /// Inputs the shell has processed as of `views` (real mode: published by
+    /// the actor together with the views; fixture mode: inputs received).
+    inputs_applied: u64,
 }
 
 struct Shared {
@@ -370,6 +373,7 @@ impl GraffitoApp {
                 dispatched: VecDeque::new(),
                 inputs: VecDeque::new(),
                 demo: DemoView { counter: 0, text_len: 0, detected_format: "empty".into() },
+                inputs_applied: 0,
             }),
             listeners: Mutex::new(Vec::new()),
             demo_listeners: Mutex::new(Vec::new()),
@@ -433,8 +437,13 @@ impl GraffitoApp {
         // Runs on the shell thread with no lock held: mirror the published
         // views for the getters, then tell the listeners which sections moved.
         // One throwing listener does not starve the others.
-        let on_change: graffito_shell::app::driver::OnChange = Arc::new(move |old, new| {
-            mirror.state.lock().unwrap().views = new.clone();
+        let on_change: graffito_shell::app::driver::OnChange = Arc::new(move |old, new, applied| {
+            {
+                // Views and the counter move together under one lock.
+                let mut s = mirror.state.lock().unwrap();
+                s.views = new.clone();
+                s.inputs_applied = applied;
+            }
             let sections = diff_sections(old, new);
             if sections.is_empty() {
                 return;
@@ -528,18 +537,42 @@ impl GraffitoApp {
     /// `dispatch`, so order between the two is kept, and applied before the
     /// next handler; listeners are not told about the field you just wrote.
     /// Fixture mode: recorded (see `inputs`).
-    pub fn set_input(&self, input: ViewInput) {
+    ///
+    /// Returns the input's sequence number: 1-based per app instance, in the
+    /// order inputs are applied (see `inputs_applied`). `0` in real mode
+    /// means nothing was queued (the app is not alive). Fixture mode: the
+    /// count of inputs received, and `inputs_applied` equals it at once.
+    pub fn set_input(&self, input: ViewInput) -> u64 {
         if let Some(real) = &self.real {
-            real.set_input(input);
-            return;
+            return real.set_input(input);
         }
         let mut s = self.shared.state.lock().unwrap();
+        s.inputs_applied += 1;
+        let seq = s.inputs_applied;
         if s.record {
             if s.inputs.len() == DISPATCH_LOG_CAP {
                 s.inputs.pop_front();
             }
             s.inputs.push_back(input);
         }
+        seq
+    }
+
+    /// How many `set_input` calls the shell has processed (applied, or
+    /// rejected as an unseen shell write) as of the snapshot the section
+    /// getters return. The counter and the views are updated together under
+    /// one lock, but this call and a section getter are two reads, so read
+    /// this FIRST and then the getters: a publish between them can only make
+    /// the views newer than the counter, never older (the conservative
+    /// direction, and that publish also sends its own `changed`). Rule for
+    /// clients: with `sent` the number the latest `set_input` for a field
+    /// returned, a snapshot whose counter is below `sent` predates that input
+    /// and its value for the field is ignored; at or above `sent` it is
+    /// authoritative and the field adopts the shell's value whenever it
+    /// differs from the screen. Starts at 0 for each app instance. Fixture
+    /// mode: equals the number of inputs received.
+    pub fn inputs_applied(&self) -> u64 {
+        self.shared.state.lock().unwrap().inputs_applied
     }
 
     /// The last `DISPATCH_LOG_CAP` inputs passed to `set_input`, oldest

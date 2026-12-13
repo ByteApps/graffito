@@ -299,6 +299,45 @@ GraffitoApp::is_alive() -> bool
   `ComposeText("abcx")` typed before it saw the paste: the shell keeps the
   pasted text, notifies `Compose`, and the next input after the re-read
   applies.
+- **Input sequence (stale snapshot or genuine rewrite).** Matching values
+  cannot tell a snapshot published BEFORE the client's latest `set_input`
+  from a shell rewrite to a value the user typed earlier (typed "appl",
+  cleared, typed "apple", Verify; the shell clears the answer to "" for the
+  next question: "" is among the recent values). So inputs are numbered.
+  `set_input(input) -> u64` returns the input's sequence number: 1-based per
+  app instance, assigned in the order inputs will be applied (a lock orders
+  the number with the queue, so concurrent callers are numbered as they are
+  applied); `0` means nothing was queued (a dead app). The actor counts
+  every input it has PROCESSED, applied or rejected, and every published
+  snapshot carries that count. `inputs_applied() -> u64` returns it.
+  Race-free reading: the counter and the views are stored together under one
+  lock when the shell publishes, but `inputs_applied()` and a section getter
+  are two calls, so a publish can land between them. Read `inputs_applied()`
+  FIRST, then the section getters: a publish in between can only make the
+  views newer than the counter you hold, never older, which is the safe
+  direction (you may ignore a snapshot that was in fact authoritative, and
+  that publish sends its own `changed`, which you then read with a counter at
+  least as new; the reverse order could call a stale view authoritative).
+  Rule for clients: let `sent` be the number returned by the latest
+  `set_input` for a field. On `changed` for its section, if
+  `applied < sent` the snapshot predates the client's own latest input and
+  its value for that field is ignored; if `applied >= sent` it is
+  authoritative and the field adopts the shell's value whenever it differs
+  from what is on screen (this is what makes the rewrite to "" visible).
+  A REJECTED input (the "unseen shell write" rule above) is still processed:
+  it consumes its number, the counter reaches it, and the section is
+  re-notified with the shell's value at that count, so a client never waits
+  forever. An accepted input advances the counter without notifying (the
+  getters and the counter already agree). Counter limits: it starts at 0 for
+  each app instance (a new app after shutdown starts at 0; numbers from the
+  old one mean nothing), `clear_inputs` does not rewind it. Fixture mode:
+  `set_input` returns increasing numbers and `inputs_applied()` equals the
+  number of inputs received at once (also for apps that do not record).
+  The return type of `set_input` changed from nothing to `u64`: source
+  compatible for callers that ignore it (Kotlin ignores silently; Swift
+  warns "unused result" only if the project turned warnings into errors,
+  which it does not today; use `_ =` or `@discardableResult` wrappers). No
+  second method was needed.
 - **After shutdown.** A stopped app publishes and notifies nothing, including
   a handler that was parked in a host call when `shutdown()` ran.
 - **NavBack and host calls.** The actor decides, not `dispatch`: a `NavBack`
@@ -514,3 +553,4 @@ One line per contract change, newest last: date, what, the version after it.
 - 2026-12-12: additive (version stays 1), review round 3: no wire change. Real-mode `subscribe` replays current state; `SyncBusyToast` works in real mode.
 - 2026-12-12: additive (version stays 1), review round 4: no wire change. Inputs lose to unseen shell writes (re-read on `changed`); quiet after shutdown; NavBack decided on the actor.
 - 2026-12-12: additive (version stays 1), onboarding mockup: `OnboardingAction::{DoorCreateDevice, DoorCreateDice, DoorCreateWithSalt}`, `AccountPickerAction::ShowMoreAccounts`, `QuizView::{quiz_positions, quiz_wrong_positions}`, `ImportKeyView::{import_ready, import_feedback_kind}` and `ImportFeedbackKind`, `AccountPickerView::{accounts_can_load_more, accounts_loading}`, six fixtures (51 in all), twenty-one identifiers, F02 expectation fixed; `AccountsPage` deprecated but working. Bindings and golden dump regenerated. See "Contract additions (onboarding mockup)".
+- 2026-12-12: additive (version stays 1), input sequence: `GraffitoApp::set_input` returns `u64` (the input's sequence number), new `GraffitoApp::inputs_applied() -> u64`; the shell driver's `OnChange` carries the count. Rule for clients in Contract 5 ("Input sequence"). Bindings and golden dump regenerated.

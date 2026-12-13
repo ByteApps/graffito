@@ -376,6 +376,118 @@ fn quiz_import_and_accounts_fields_cross_the_bridge_in_real_mode() {
     assert!(!f.app.import_key().import_ready);
 }
 
+/// Reads the counter first, then the view, exactly as the contract tells a
+/// client to, and records each pair.
+struct PairTrace {
+    app: OnceLock<Weak<GraffitoApp>>,
+    seen: Mutex<Vec<(u64, String)>>,
+}
+
+impl AppListener for PairTrace {
+    fn changed(&self, sections: Vec<ViewSection>) {
+        if !sections.contains(&ViewSection::Quiz) {
+            return;
+        }
+        if let Some(app) = self.app.get().and_then(|w| w.upgrade()) {
+            let applied = app.inputs_applied();
+            let answer = app.quiz().quiz_answer.as_str().to_string();
+            self.seen.lock().unwrap().push((applied, answer));
+        }
+    }
+}
+
+/// The review case: the quiz answer is typed "appl", cleared, typed "apple",
+/// then the shell opens a new quiz and clears the answer to "". The client's
+/// recent values include "", so value matching cannot tell that rewrite from
+/// an echo; the sequence can: the snapshot carries applied >= sent.
+#[test]
+fn a_shell_rewrite_to_a_value_typed_earlier_is_told_from_a_stale_snapshot() {
+    let (f, _trace) = welcome();
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateDevice(12)));
+    f.wait("words", |a| a.route() == Route::BackupWords);
+    f.app.dispatch(Action::BackupWords(BackupWordsAction::BackupContinue));
+    f.wait("quiz", |a| a.route() == Route::Quiz);
+    let pairs = Arc::new(PairTrace { app: OnceLock::new(), seen: Mutex::new(Vec::new()) });
+    let _ = pairs.app.set(Arc::downgrade(&f.app));
+    f.app.subscribe(pairs.clone());
+    pairs.seen.lock().unwrap().clear();
+
+    let base = f.app.inputs_applied();
+    let a = f.app.set_input(ViewInput::QuizAnswer(Secret::from("appl")));
+    let b = f.app.set_input(ViewInput::QuizAnswer(Secret::from("")));
+    let c = f.app.set_input(ViewInput::QuizAnswer(Secret::from("apple")));
+    assert_eq!((a, b, c), (base + 1, base + 2, base + 3));
+    f.wait("inputs applied", |app| app.inputs_applied() >= c);
+    assert_eq!(f.app.quiz().quiz_answer.as_str().to_string(), "apple");
+
+    // The shell now clears the answer (a new quiz).
+    f.app.dispatch(Action::BackupWords(BackupWordsAction::BackupContinue));
+    f.wait("shell cleared it", |app| app.quiz().quiz_answer.as_str().to_string().is_empty());
+    f.wait("notified", |_| !pairs.seen.lock().unwrap().is_empty());
+    let seen = pairs.seen.lock().unwrap().clone();
+    // The rewrite's notification carries a count at or above what the client
+    // sent: authoritative, so the client adopts "" although "" is one of the
+    // values it sent. No notification claims a count below `c` once the
+    // inputs were applied.
+    let (applied, answer) = seen.last().unwrap();
+    assert!(*applied >= c, "{seen:?}");
+    assert_eq!(answer, "");
+}
+
+/// Fixture mode: numbers increase, and the counter equals the number of
+/// inputs received (also when nothing is recorded).
+#[test]
+fn fixture_mode_numbers_inputs_and_counts_them_applied() {
+    let app = GraffitoApp::new_fixture("quiz".into()).unwrap();
+    assert_eq!(app.inputs_applied(), 0);
+    assert_eq!(app.set_input(ViewInput::QuizAnswer(Secret::from("a"))), 1);
+    assert_eq!(app.set_input(ViewInput::QuizAnswer(Secret::from("b"))), 2);
+    assert_eq!(app.inputs_applied(), 2);
+    assert_eq!(app.inputs().len(), 2);
+    app.clear_inputs();
+    assert_eq!(app.inputs_applied(), 2, "clearing the log does not rewind the counter");
+    assert_eq!(app.set_input(ViewInput::QuizAnswer(Secret::from("c"))), 3);
+    let plain = GraffitoApp::new();
+    assert_eq!(plain.set_input(ViewInput::ComposeText("x".into())), 1);
+    assert_eq!(plain.inputs_applied(), 1);
+}
+
+/// A rejected input (the shell wrote the field and the UI had not read it)
+/// still consumes its number and re-notifies, so a client never waits.
+#[test]
+fn a_rejected_input_still_reaches_its_number() {
+    let (f, _trace) = welcome();
+    // Do not read a getter in between: a getter read acknowledges the
+    // section, and an acknowledged field accepts the UI's value.
+    f.rec.log.lock().unwrap().clear();
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateDevice(0))); // shell writes ui.status
+    let end = Instant::now() + Duration::from_secs(30);
+    while !f.heard(ViewSection::Ui) {
+        assert!(Instant::now() < end, "status not published");
+        thread::sleep(Duration::from_millis(5));
+    }
+    let before = f.app.inputs_applied();
+    let n = f.app.set_input(ViewInput::Status("mine".into()));
+    assert_eq!(n, before + 1);
+    f.wait("number reached", |a| a.inputs_applied() >= n);
+    assert!(f.app.ui().status.contains("0-word"), "the shell's value won: {}", f.app.ui().status);
+}
+
+/// A restarted app starts at 0; after shutdown `set_input` returns 0.
+#[test]
+fn the_counter_starts_at_zero_for_each_app_and_set_input_reports_a_dead_app() {
+    {
+        let (f, _t) = welcome();
+        let n = f.app.set_input(ViewInput::ComposeText("x".into()));
+        f.wait("applied", |a| a.inputs_applied() >= n);
+        assert!(n >= 1);
+        f.app.shutdown();
+        assert_eq!(f.app.set_input(ViewInput::ComposeText("y".into())), 0);
+    }
+    let (f, _t) = welcome();
+    assert_eq!(f.app.inputs_applied(), 0, "a new app instance starts at 0");
+}
+
 #[test]
 fn navigation_changes_the_route_and_names_the_sections() {
     let f = Fixture::start(true, false);
