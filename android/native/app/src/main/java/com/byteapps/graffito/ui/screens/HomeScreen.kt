@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,7 +41,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFloatingActionButton
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -97,7 +98,6 @@ fun HomeScreen(
     onCompose: () -> Unit,
     onLoadMore: () -> Unit,
     onRefresh: () -> Unit,
-    onActivity: () -> Unit,
     onCopyAddress: () -> Unit,
     onShareAddress: (String) -> Unit,
     onBack: () -> Unit,
@@ -105,82 +105,116 @@ fun HomeScreen(
     var receive by rememberSaveable { mutableStateOf(false) }
     val (filterOpen, setFilterOpen) = rememberShellFlag(view.filterExpanded, onFilterOpen, snapshot = view)
     val list = rememberLazyListState()
-    LoadMoreEffect(list, ui.notes.size, view.notesMore, onLoadMore)
+    LoadMoreEffect(list, ui.notes.size, view.notesTotal, view.notesMore, onLoadMore)
+    val (refreshing, startRefresh) = rememberRefreshing(ui.netBusy)
+    val anyExcluded = ui.senders.any { it.excluded }
     ScreenScaffold(
         Route.HOME, view.notebookTitle.ifEmpty { "Notes" }, onBack,
         actions = {
-            IconButton(onClick = onRefresh, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.REFRESH)) {
-                Icon(Icons.Filled.Refresh, contentDescription = "Sync")
-            }
-            IconButton(onClick = onActivity, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.OPEN_ACTIVITY)) {
-                Icon(Icons.Filled.DateRange, contentDescription = "Transactions")
+            if (ui.senders.isNotEmpty()) {
+                // Search is the sender search for now (the contract has no note search); it opens the same sheet as the chip.
+                IconButton(onClick = { setFilterOpen(true) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Icon(Icons.Filled.Search, contentDescription = "Search senders")
+                }
             }
         },
         floatingActionButton = {
-            LargeFloatingActionButton(onClick = onCompose, modifier = Modifier.testTag(Ids.COMPOSE_OPEN)) {
-                Icon(Icons.Filled.Edit, contentDescription = "Write a note", modifier = Modifier.size(36.dp))
+            FloatingActionButton(onClick = onCompose, modifier = Modifier.testTag(Ids.COMPOSE_OPEN)) {
+                Icon(Icons.Filled.Edit, contentDescription = "Write a note")
             }
         },
     ) { pad ->
-        PullToRefreshBox(isRefreshing = ui.netBusy, onRefresh = onRefresh, modifier = Modifier.fillMaxSize().padding(pad)) {
-            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 120.dp)) {
+        PullToRefreshBox(isRefreshing = refreshing, onRefresh = { startRefresh(); onRefresh() }, modifier = Modifier.fillMaxSize().padding(pad)) {
+            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 88.dp)) {
                 item("balance") { BalanceCard(ui, view, onReceive = { receive = true }) }
                 if (ui.status.isNotEmpty()) item("status") { StatusLine(ui.status, Modifier.padding(horizontal = 16.dp)) }
-                if (ui.senders.size > 1) item("senders") { FromChip(ui.senders, view.hiddenSendersLabel) { setFilterOpen(true) } }
-                if (ui.notes.isNotEmpty() && ui.notes.first().badge == "pending" && !ui.notes.first().meta.startsWith("received")) {
-                    item("published") { PublishedBanner() }
-                }
+                if (ui.senders.size > 1 || anyExcluded) item("senders") { FromChip(ui.senders, view.hiddenSendersLabel) { setFilterOpen(true) } }
                 if (ui.notes.isEmpty()) item("empty") {
-                    Text(
-                        if (ui.watchOnly) "No notes on this address yet." else "No notes yet. Fund the address with Receive, then write one.",
-                        Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (anyExcluded) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                "Notes from some senders are hidden by the filter.",
+                                style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            TextButton(
+                                onClick = { showAllSenders(ui.senders, onToggleSender) },
+                                modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.TOGGLE_SENDER),
+                            ) { Text("Show all") }
+                        }
+                    } else {
+                        Text(
+                            if (ui.watchOnly) "No notes on this address yet." else "No notes yet. Fund the address with Receive, then write one.",
+                            Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 } else if (view.notesTotal > ui.notes.size) item("count") {
                     Text(
                         "Notes · ${view.notesTotal}", Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                itemsIndexed(ui.notes, key = { _, n -> "note-${n.id}" }) { i, n ->
+                val keys = noteKeys(ui.notes)
+                itemsIndexed(ui.notes, key = { i, _ -> keys[i] }) { i, n ->
                     NoteRow(i, n, onOpenNote, onOpenWeb)
                     HorizontalDivider()
                 }
             }
         }
     }
-    if (filterOpen && ui.senders.size > 1) SenderSheet(ui.senders, onToggleSender, onClose = { setFilterOpen(false) })
+    if (filterOpen && ui.senders.isNotEmpty()) SenderSheet(ui.senders, onToggleSender, onClose = { setFilterOpen(false) })
     if (receive) ReceiveSheet(
         address = ui.address, qr = view.addressQr,
         onCopy = onCopyAddress, onShare = { onShareAddress(ui.address) }, onClose = { receive = false },
     )
 }
 
-/** Pull in the next page of notes once the list scrolls near its end, once per `notesMore` value. */
+/** Excluded senders back to shown: one ToggleSender each, none for senders already shown. */
+private fun showAllSenders(senders: List<SenderItem>, onToggle: (String, Boolean) -> Unit) {
+    for (s in senders) if (s.excluded) onToggle(s.key, false)
+}
+
+/**
+ * Unique lazy-list keys for the note rows. A row's note id is not unique on its own: the own
+ * record and a stale received twin share one until a full scan. The id plus a received/own
+ * discriminator is the key; a repeat of that pair gets its index as a last resort.
+ */
+fun noteKeys(notes: List<NoteItem>): List<String> {
+    val seen = HashSet<String>()
+    return notes.mapIndexed { i, n ->
+        val base = "${if (n.meta.startsWith("received")) "r" else "o"}-${n.id}"
+        if (seen.add(base)) base else "$base#$i".also { seen.add(it) }
+    }
+}
+
+/**
+ * Pull in the next page of notes once the list scrolls near its end. One request per
+ * (more, total) pair, so a filter change that alters either cannot strand the tail; nothing
+ * is requested before the first layout has measured any item.
+ */
 @Composable
-private fun LoadMoreEffect(state: LazyListState, count: Int, more: Int, onLoadMore: () -> Unit) {
-    var requested by remember { mutableIntStateOf(-1) }
-    val nearEnd by remember { derivedStateOf { (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= state.layoutInfo.totalItemsCount - 3 } }
-    LaunchedEffect(nearEnd, more, count) {
-        if (more > 0 && more != requested && nearEnd) { requested = more; onLoadMore() }
+private fun LoadMoreEffect(state: LazyListState, count: Int, total: Int, more: Int, onLoadMore: () -> Unit) {
+    var requested by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    val nearEnd by remember {
+        derivedStateOf {
+            val info = state.layoutInfo
+            info.totalItemsCount > 0 && (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= info.totalItemsCount - 3
+        }
+    }
+    LaunchedEffect(nearEnd, more, total, count) {
+        if (more > 0 && nearEnd && requested != (more to total)) { requested = more to total; onLoadMore() }
     }
 }
 
 @Composable
 private fun BalanceCard(ui: UiView, view: HomeView, onReceive: () -> Unit) {
+    // At large font sizes the amount and the Receive button stack instead of squeezing each other.
+    val stacked = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.5f
     OutlinedCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("BALANCE", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                // One Text node: the amount large, the block height after it small.
-                val line = view.balanceLine
-                val head = line.substringBefore(" · ")
-                Text(
-                    buildAnnotatedString {
-                        withStyle(SpanStyle(fontSize = 22.sp)) { append(head) }
-                        if (line.length > head.length) withStyle(SpanStyle(fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)) { append(line.substring(head.length)) }
-                    },
-                    Modifier.testTag(Ids.HOME_BALANCE),
-                )
+        val amount: @Composable (Modifier) -> Unit = { m ->
+            Column(m, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Balance", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // The amount only; the shell appends the block height after " · ", which is not shown here.
+                Text(view.balanceLine.substringBefore(" · "), Modifier.testTag(Ids.HOME_BALANCE), style = MaterialTheme.typography.headlineSmall)
                 if (ui.watchOnly) {
                     Text(
                         "Watch-only: public notes only, signed on your external wallet. Private notes need the key.",
@@ -188,34 +222,50 @@ private fun BalanceCard(ui: UiView, view: HomeView, onReceive: () -> Unit) {
                     )
                 }
             }
-            FilledTonalButton(onClick = onReceive, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.HOME_ADDRESS)) { Text("Receive") }
+        }
+        val receive: @Composable (Modifier) -> Unit = { m ->
+            FilledTonalButton(onClick = onReceive, modifier = m.heightIn(min = 48.dp).testTag(Ids.HOME_ADDRESS)) { Text("Receive") }
+        }
+        if (stacked) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { amount(Modifier.fillMaxWidth()); receive(Modifier.fillMaxWidth()) }
+        } else {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) { amount(Modifier.weight(1f)); receive(Modifier) }
         }
     }
 }
 
-/** The one "From" chip: "From" when every sender is shown, "From: name" when one is, opens [SenderSheet]. */
+/**
+ * The one "From" chip. "From" while every sender is shown, "From: name" when exactly one is,
+ * "From: N senders" for any other mix (so a sender that appears after "only Alice" was chosen is
+ * counted, not hidden), "From: no senders" when all are excluded. Opens [SenderSheet].
+ */
 @Composable
 private fun FromChip(senders: List<SenderItem>, hidden: String, onClick: () -> Unit) {
     val shown = senders.filter { !it.excluded }
     val label = when {
         shown.size == senders.size -> "From"
-        shown.size == 1 -> "From: ${shown[0].label}"
+        shown.isEmpty() -> "From: no senders"
+        shown.size == 1 -> "From: ${displaySender(shown[0].label)}"
         else -> "From: ${shown.size} senders"
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        // The M3 chip is 32 dp tall and brings its own 48 dp touch target.
         FilterChip(
             selected = shown.size != senders.size, onClick = onClick,
             label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) },
-            modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.TOGGLE_SENDER),
+            modifier = Modifier.testTag(Ids.TOGGLE_SENDER),
         )
         if (hidden.isNotEmpty()) Text(hidden, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 /**
- * "Show notes from": a modal bottom sheet with a search field and the sender list (All senders first).
- * The shell's filter is an exclusion list per sender; choosing one sender excludes the others.
+ * "Show notes from": a modal bottom sheet with a search field and the sender list ("All senders"
+ * first). The shell's filter is an exclusion list per sender; choosing one sender excludes the
+ * others, and only the senders whose state must change are sent (contract request: one batch action).
+ * When the shown set is anything but all or exactly one sender, nothing is selected, the sheet says
+ * how many are shown, and the first row becomes "Show all".
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -228,11 +278,18 @@ private fun SenderSheet(senders: List<SenderItem>, onToggle: (String, Boolean) -
         }
         onClose()
     }
-    val allShown = senders.none { it.excluded }
+    val shown = senders.count { !it.excluded }
+    val allShown = shown == senders.size
     val soleShown = senders.singleOrNull { !it.excluded }?.key
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), modifier = Modifier.testTag(Ids.SENDER_SHEET)) {
         Column(Modifier.fillMaxWidth()) {
             Text("Show notes from", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.headlineSmall)
+            if (!allShown && soleShown == null) {
+                Text(
+                    if (shown == 0) "No senders are shown." else "Showing $shown of ${senders.size} senders.",
+                    Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             androidx.compose.material3.OutlinedTextField(
                 value = query, onValueChange = { query = it }, singleLine = true, placeholder = { Text("Search senders") },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
@@ -241,10 +298,10 @@ private fun SenderSheet(senders: List<SenderItem>, onToggle: (String, Boolean) -
             )
             LazyColumn(Modifier.fillMaxWidth()) {
                 if (query.isBlank()) item("all") {
-                    SenderOption("All senders", allShown) { pick(null) }
+                    SenderOption(if (allShown) "All senders" else "Show all", allShown) { pick(null) }
                 }
-                items(senders.filter { query.isBlank() || it.label.contains(query, ignoreCase = true) }, key = { it.key }) { s ->
-                    SenderOption(s.label, soleShown == s.key, sub = s.sub) { pick(s.key) }
+                items(senders.filter { query.isBlank() || displaySender(it.label).contains(query, ignoreCase = true) }, key = { it.key }) { s ->
+                    SenderOption(displaySender(s.label), soleShown == s.key, sub = s.sub) { pick(s.key) }
                 }
             }
         }
@@ -262,31 +319,27 @@ private fun SenderOption(label: String, selected: Boolean, sub: String = "", onC
 }
 
 @Composable
-private fun PublishedBanner() {
-    Surface(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.inverseSurface, contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-    ) { Text("Note published. It's pending until confirmed.", Modifier.padding(horizontal = 16.dp, vertical = 14.dp), style = MaterialTheme.typography.bodyMedium) }
-}
-
-@Composable
 private fun NoteRow(index: Int, n: NoteItem, onOpen: (String) -> Unit, onWeb: (String) -> Unit) {
+    // Interim until the row carries sender, time and an own flag: who is only "Received" or "Sent"/"Your note"
+    // (read from the shell's kind word), then Private or Public. No block number.
+    val who = when {
+        n.meta.startsWith("received") -> "Received"
+        n.meta.startsWith("sent") -> "Sent"
+        else -> "Your note"
+    }
     Box(Modifier.fillMaxWidth().testTag(Ids.homeNoteRow(index))) {
         ListItem(
-            overlineContent = { Text(n.meta, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            overlineContent = { Text("$who · ${if (n.private) "Private" else "Public"}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             headlineContent = {
                 Text(n.title, Modifier.testTag(Ids.homeNoteText(index)), maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
             },
+            // A locked note says so once, in its title.
             supportingContent = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (n.private) Icon(Icons.Filled.Lock, contentDescription = "Private", Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(n.badge, Modifier.testTag(Ids.homeNoteStatus(index)), style = MaterialTheme.typography.labelMedium, color = statusColor(n.badge))
-                    if (n.locked) Badge(containerColor = MaterialTheme.colorScheme.tertiaryContainer, contentColor = MaterialTheme.colorScheme.onTertiaryContainer) { Text("locked") }
-                }
+                Text(n.badge.replaceFirstChar { it.uppercase() }, Modifier.testTag(Ids.homeNoteStatus(index)), style = MaterialTheme.typography.labelMedium, color = statusColor(n.badge))
             },
             trailingContent = if (n.webUrl.isNotEmpty()) ({
                 IconButton(onClick = { onWeb(n.webUrl) }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.OPEN_NOTE_WEB_URL)) {
-                    Icon(Icons.Filled.Share, contentDescription = "Open in web viewer")
+                    Icon(com.byteapps.graffito.ui.OpenInBrowserIcon, contentDescription = "Open in web viewer")
                 }
             }) else null,
             modifier = Modifier.heightIn(min = 72.dp).clickable { onOpen(n.id) }.testTag(Ids.OPEN_NOTE),
@@ -316,7 +369,7 @@ private fun ReceiveSheet(address: String, qr: uniffi.graffito_shell.QrMatrix, on
                 "Each note costs a small network fee. Send bitcoin to this address and your balance updates automatically.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            QrCode(qr, 220.dp, Modifier.clip(RoundedCornerShape(16.dp)), description = "QR code of your receive address")
+            QrCode(qr, 248.dp, description = "QR code of your receive address")
             // The address in groups of four so it can be read and checked aloud; Copy sends it unspaced.
             Text(
                 address.chunked(4).joinToString(" "), Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center,

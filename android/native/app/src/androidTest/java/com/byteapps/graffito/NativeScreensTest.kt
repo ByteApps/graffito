@@ -41,7 +41,7 @@ class NativeScreensTest {
     }
 
     private fun waitDispatched(want: List<Action>) {
-        rule.waitUntil(5_000) { model.app.dispatched() == want }
+        rule.waitUntil(WAIT_MS) { model.app.dispatched() == want }
         assertEquals(want, model.app.dispatched())
     }
 
@@ -86,10 +86,10 @@ class NativeScreensTest {
     @Test
     fun modalClosesThroughTheChangedCallback() {
         launch("modal-dice-clear-confirm")
-        rule.waitUntil(5_000) { model.views.value!!.modals.isNotEmpty() }
+        rule.waitUntil(WAIT_MS) { model.views.value!!.modals.isNotEmpty() }
         assertTrue(model.views.value!!.modals.isNotEmpty())
         model.dispatch(Action.Ui(UiAction.NavBack))
-        rule.waitUntil(5_000) { model.views.value!!.modals.isEmpty() }
+        rule.waitUntil(WAIT_MS) { model.views.value!!.modals.isEmpty() }
         assertTrue("modals: ${model.views.value!!.modals}", model.views.value!!.modals.isEmpty())
     }
 

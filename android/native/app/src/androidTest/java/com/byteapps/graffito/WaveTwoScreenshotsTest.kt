@@ -57,22 +57,49 @@ class WaveTwoScreenshotsTest {
 
     private class Shot(val name: String, val route: Route, val views: ScreenViews, val act: (ComposeTestRule) -> Unit = {})
 
-    private fun pending(v: ScreenViews) = v.copy(
-        note = v.note.copy(notePending = true, noteDetail = v.note.noteDetail.replace("height: 214540", "height: unconfirmed")),
-    )
+    /** The note screen for row [row] of the home fixture's list, written in the shell's detail format. */
+    private fun noteOf(row: Int, kind: String, height: String, from: String? = null, to: String? = null, pending: Boolean = false, badge: String? = null): ScreenViews {
+        val home = fixture("home")
+        val v = fixture("note")
+        val n = home.ui.notes[row]
+        val body = n.title
+        val detail = "$body\n\nid: ${n.id.take(8)}…\nkind: $kind\ntxids: ${n.id}\nheight: $height\n" +
+            (from?.let { "from: $it\n" } ?: "") + (to?.let { "to: $it\n" } ?: "")
+        val notes = home.ui.notes.mapIndexed { i, x -> if (i == row && badge != null) x.copy(badge = badge) else x }
+        return v.copy(
+            ui = v.ui.copy(noteViewId = n.id, notes = notes, senders = home.ui.senders),
+            note = v.note.copy(noteDetail = detail, notePending = pending, noteTxid = n.id),
+        )
+    }
 
     private fun shots(): List<Shot> {
         val notebooks = fixture("notebooks")
         val home = fixture("home")
+        val s = home.ui.senders
+        // One of three senders hidden: the chip counts the senders still shown.
         val homeFiltered = home.copy(
-            ui = home.ui.copy(senders = home.ui.senders.mapIndexed { i, s -> if (i == 2) s.copy(excluded = true) else s }),
+            ui = home.ui.copy(senders = s.mapIndexed { i, x -> if (i == 2) x.copy(excluded = true) else x }),
             home = home.home.copy(hiddenSendersLabel = "1 hidden"),
         )
+        val homeOnlyContact = home.copy(
+            ui = home.ui.copy(senders = s.mapIndexed { i, x -> if (i != 1) x.copy(excluded = true) else x }, notes = home.ui.notes.filterIndexed { i, _ -> i == 2 || i == 3 }),
+            home = home.home.copy(hiddenSendersLabel = "2 hidden"),
+        )
+        // Everything filtered out: the list says so and offers Show all.
+        val homeFilteredEmpty = home.copy(
+            ui = home.ui.copy(senders = s.map { it.copy(excluded = true) }, notes = emptyList()),
+            home = home.home.copy(hiddenSendersLabel = "3 hidden", notesTotal = 0),
+        )
+        val withoutPending = home.copy(ui = home.ui.copy(notes = home.ui.notes.filter { it.badge == "confirmed" }))
+        val justPublished = home.copy(ui = home.ui.copy(notes = listOf(home.ui.notes[0]) + withoutPending.ui.notes))
         val note = fixture("note")
-        val notePending = pending(note)
+        val ownPending = noteOf(0, "own · public", "unconfirmed", pending = true)
+        val sentNote = noteOf(1, "own · directed · private", "unconfirmed", to = s[1].key, pending = true)
+        val receivedUnconfirmed = noteOf(2, "received · directed · private", "unconfirmed", from = s[1].key, to = s[0].key, badge = "pending")
+        val ownConfirmedPrivate = noteOf(6, "own · private", "214402")
         val noteLocked = note.copy(
             ui = note.ui.copy(noteLocked = true, noteUnlockCaption = "This note is locked. Enter its passphrase to view it."),
-            note = note.note.copy(noteUnlockNeedsPassword = true, noteDetail = "(locked — see below to unlock)\n\nid: 3f9a1c20…\nkind: received · directed · private\ntxids: x\nheight: 214511\n"),
+            note = note.note.copy(noteUnlockNeedsPassword = true, noteDetail = "(locked — see below to unlock)\n\nid: 3f9a1c20…\nkind: received · directed · private\ntxids: x\nheight: 214511\nfrom: ${s[1].key}\n"),
         )
         val activity = fixture("activity")
         val keys = fixture("public-keys")
@@ -84,19 +111,27 @@ class WaveTwoScreenshotsTest {
             Shot("nb-rename-dialog", Route.NOTEBOOKS, fixture("modal-nb-rename")),
             Shot("home", Route.HOME, home),
             Shot("home-filtered", Route.HOME, homeFiltered),
+            Shot("home-only-contact", Route.HOME, homeOnlyContact),
+            Shot("home-filtered-empty", Route.HOME, homeFilteredEmpty),
+            Shot("home-published-snackbar", Route.HOME, withoutPending) { state.value = justPublished },
             Shot("home-from-sheet", Route.HOME, home) { it.onNodeWithText("From").performClick() },
+            Shot("home-from-sheet-partial", Route.HOME, homeFiltered) { it.onNodeWithText("From: 2 senders").performClick() },
             Shot("home-receive-sheet", Route.HOME, home) { it.onNodeWithTag(Ids.HOME_ADDRESS).performClick() },
             Shot("home-qr-zoom", Route.HOME, fixture("modal-qr-zoom")),
             Shot("note-confirmed", Route.NOTE, note),
             Shot("note-confirmed-menu", Route.NOTE, note, more),
-            Shot("note-pending", Route.NOTE, notePending),
-            Shot("note-pending-menu", Route.NOTE, notePending, more),
+            Shot("note-pending", Route.NOTE, ownPending),
+            Shot("note-pending-menu", Route.NOTE, ownPending, more),
+            Shot("note-sent", Route.NOTE, sentNote),
+            Shot("note-received-unconfirmed", Route.NOTE, receivedUnconfirmed),
+            Shot("note-share-confirm", Route.NOTE, ownConfirmedPrivate) { it.onNodeWithContentDescription("More options").performClick(); it.onNodeWithText("Share").performClick(); Unit },
             Shot("note-locked", Route.NOTE, noteLocked),
             Shot("activity", Route.ACTIVITY, activity),
             Shot("activity-row-menu", Route.ACTIVITY, activity) { it.onAllNodesWithContentDescription("Transaction options")[0].performClick() },
             Shot("bump-dialog", Route.ACTIVITY, fixture("modal-bump-dialog")),
             Shot("public-keys", Route.PUBLIC_KEYS, keys),
             Shot("public-keys-both-open", Route.PUBLIC_KEYS, keys) { it.onNodeWithText("Descriptor (tr)").performScrollTo().performClick() },
+            Shot("public-keys-qr-zoom", Route.PUBLIC_KEYS, keys.copy(modals = listOf(Modal.QR_ZOOM))),
         )
     }
 
@@ -140,7 +175,7 @@ class WaveTwoScreenshotsTest {
             Thread.sleep(1000L)
             TestEnv.screenshot("w2-${s.name}-$name.png")
         }
-        assertEquals(19, all.size)
+        assertEquals(27, all.size)
     }
 
     @Test fun light() = variant("light", night = false, scale = 1.0f)

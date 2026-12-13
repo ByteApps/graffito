@@ -24,6 +24,12 @@ import com.byteapps.graffito.Ids
 import uniffi.graffito_shell.Route
 
 /**
+ * Snackbars a screen shows above its own floating action button (the publish message). The root
+ * provides the state; a screen's scaffold hosts it so the FAB moves up instead of being covered.
+ */
+val LocalScreenSnackbars = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.material3.SnackbarHostState?> { null }
+
+/**
  * One screen: a large flexible top app bar that collapses on scroll, an
  * optional back control (`ui.nav-back`), and the `screen.<route>` root tag.
  * Window insets: the bar takes the status bar; the root has consumed the
@@ -60,6 +66,7 @@ fun ScreenScaffold(
             }
         },
         floatingActionButton = floatingActionButton,
+        snackbarHost = { LocalScreenSnackbars.current?.let { androidx.compose.material3.SnackbarHost(it) } },
         content = content,
     )
 }

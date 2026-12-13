@@ -17,7 +17,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material3.Badge
 import androidx.compose.material3.DropdownMenu
@@ -66,34 +67,47 @@ fun NotebooksScreen(
     onCreate: () -> Unit,
     onShowArchived: (Boolean) -> Unit,
     onRefresh: () -> Unit,
-    onActivity: () -> Unit,
 ) {
     val (showArchived, setShowArchived) = rememberShellFlag(view.showArchived, onShowArchived, snapshot = view)
+    val (refreshing, startRefresh) = rememberRefreshing(ui.netBusy)
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    // The extended FAB shrinks to its icon once the list scrolls or the font is large, so it never covers a row.
+    val compactFab = list.canScrollBackward || androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.5f
+    val shownNotebooks = if (query.isBlank()) ui.notebooks else ui.notebooks.filter { it.name.contains(query, ignoreCase = true) || it.snippet.contains(query, ignoreCase = true) }
     ScreenScaffold(
         Route.NOTEBOOKS, "Notebooks", onBack = null,
         actions = {
-            IconButton(onClick = onRefresh, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.REFRESH_NOTEBOOKS)) {
-                Icon(Icons.Filled.Refresh, contentDescription = "Sync")
-            }
-            IconButton(onClick = onActivity, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.OPEN_ACTIVITY)) {
-                Icon(Icons.Filled.DateRange, contentDescription = "Transactions")
+            // Search filters the notebook names here; pull down to sync.
+            IconButton(onClick = { searching = !searching; if (!searching) query = "" }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Icon(Icons.Filled.Search, contentDescription = "Search notebooks")
             }
         },
         floatingActionButton = {
             if (view.canCreateNotebook) {
                 ExtendedFloatingActionButton(
-                    onClick = onCreate, icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                    text = { Text("New notebook") }, modifier = Modifier.testTag(Ids.CREATE_NOTEBOOK),
+                    onClick = onCreate, icon = { Icon(Icons.Filled.Add, contentDescription = "New notebook") },
+                    text = { Text("New notebook") }, expanded = !compactFab, modifier = Modifier.testTag(Ids.CREATE_NOTEBOOK),
                 )
             }
         },
     ) { pad ->
-        PullToRefreshBox(isRefreshing = ui.netBusy, onRefresh = onRefresh, modifier = Modifier.fillMaxSize().padding(pad)) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
+        PullToRefreshBox(isRefreshing = refreshing, onRefresh = { startRefresh(); onRefresh() }, modifier = Modifier.fillMaxSize().padding(pad)) {
+            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 88.dp)) {
+                if (searching) item("search") {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = query, onValueChange = { query = it }, singleLine = true, placeholder = { Text("Search notebooks") },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
                 if (ui.status.isNotEmpty()) item("status") { StatusLine(ui.status, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
-                if (ui.notebooks.isEmpty()) item("empty") {
+                if (shownNotebooks.isEmpty()) item("empty") {
                     Text(
                         when {
+                            query.isNotBlank() -> "No notebook matches that search."
                             view.archivedToggleLabel.isNotEmpty() -> "All notebooks are archived."
                             view.canCreateNotebook -> "No notebooks yet. Create one to start writing."
                             else -> "No notebooks yet."
@@ -101,7 +115,7 @@ fun NotebooksScreen(
                         Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                items(ui.notebooks, key = { "nb-${it.index}" }) { nb ->
+                items(shownNotebooks, key = { "nb-${it.index}" }) { nb ->
                     NotebookRow(nb, onOpen, onRename, onArchive)
                     HorizontalDivider()
                 }
@@ -120,7 +134,7 @@ fun NotebooksScreen(
                 if (showArchived) items(view.archivedNotebooks, key = { "arch-${it.index}" }) { nb ->
                     ListItem(
                         headlineContent = { Text(nb.name, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant) },
-                        supportingContent = { Text(nb.meta, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = { Text(notebookStats(nb.meta), maxLines = 2, overflow = TextOverflow.Ellipsis) },
                         trailingContent = {
                             TextButton(onClick = { onArchive(nb.index, false) }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.NB_ARCHIVE)) { Text("Restore") }
                         },
@@ -143,9 +157,9 @@ private fun NotebookRow(nb: NotebookItem, onOpen: (Int) -> Unit, onRename: (Int,
             },
             supportingContent = {
                 Column {
-                    if (nb.snippet.isNotEmpty()) Text(nb.snippet, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (nb.snippet.isNotEmpty()) Text(notebookPreview(nb.snippet), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(
-                        nb.meta, Modifier.testTag(Ids.notebookRowBalance(nb.index)), style = MaterialTheme.typography.bodySmall,
+                        notebookStats(nb.meta), Modifier.testTag(Ids.notebookRowBalance(nb.index)), style = MaterialTheme.typography.bodySmall,
                         maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -170,8 +184,16 @@ private fun NotebookRow(nb: NotebookItem, onOpen: (Int) -> Unit, onRename: (Int,
                     }
                 }
             },
-            colors = if (nb.active) ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.secondaryContainer) else ListItemDefaults.colors(),
             modifier = Modifier.heightIn(min = 72.dp).clickable { onOpen(nb.index) }.testTag(Ids.OPEN_NOTEBOOK),
         )
     }
 }
+
+/** "bcrt1qabc…f4d2 · 184,220 sats · 6 notes" -> "184,220 sats · 6 notes": the address is not shown on the list. */
+fun notebookStats(meta: String): String {
+    val parts = meta.split(" · ")
+    return if (parts.size >= 3) parts.drop(1).joinToString(" · ") else meta
+}
+
+/** The shell's placeholder for an unreadable latest note reads as plain words. */
+fun notebookPreview(snippet: String): String = if (snippet == "(encrypted)") "Private note" else snippet

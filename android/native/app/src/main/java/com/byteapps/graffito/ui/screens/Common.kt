@@ -28,10 +28,10 @@ import com.byteapps.graffito.Ids
 
 /** A scrolling, keyboard-aware column for a pushed screen's content. */
 @Composable
-fun ScreenColumn(pad: PaddingValues, content: @Composable () -> Unit) {
+fun ScreenColumn(pad: PaddingValues, horizontal: androidx.compose.ui.unit.Dp = 20.dp, content: @Composable () -> Unit) {
     Column(
         Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = horizontal, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) { content() }
 }
@@ -101,3 +101,23 @@ private fun middleTruncate(text: String, widthPx: Int, style: androidx.compose.u
     return text.take(1) + "…" + text.takeLast(1)
 }
 
+
+/**
+ * Pull-to-refresh indicator state that cannot stick. The shell's `netBusy` is the truth while a
+ * sync runs, but a refresh that returns at once (no node configured) never raises it. After a pull
+ * the indicator is held until `netBusy` has gone true and false again, or [giveUpMs] passes with
+ * `netBusy` never rising. Returns (isRefreshing, start); call start() from `onRefresh`.
+ */
+@Composable
+fun rememberRefreshing(netBusy: Boolean, giveUpMs: Long = 1500): Pair<Boolean, () -> Unit> {
+    var requested by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var sawBusy by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(requested, netBusy) {
+        if (!requested) return@LaunchedEffect
+        if (netBusy) sawBusy = true else if (sawBusy) { requested = false; sawBusy = false }
+    }
+    androidx.compose.runtime.LaunchedEffect(requested, sawBusy) {
+        if (requested && !sawBusy) { kotlinx.coroutines.delay(giveUpMs); if (!sawBusy) requested = false }
+    }
+    return requested to { sawBusy = false; requested = true }
+}

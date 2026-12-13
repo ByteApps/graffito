@@ -4,13 +4,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -38,28 +40,35 @@ import uniffi.graffito_shell.UiView
 
 /**
  * Public keys: watch-only-safe values (xpub, descriptor, ...), each a
- * [ListItem] that expands to the value, its QR (drawn from the module matrix)
- * and Copy. Public keys are not secret, so the rows are plain strings and the
- * expansion may sit in saved state. The contract has no field to write a row's
- * expansion back, so it is local (the shell's initial `expanded` seeds it).
+ * [ListItem] that expands to the value, its QR (drawn from the module matrix),
+ * Copy and Share. Public keys are not secret, so the rows are plain strings and the
+ * expansion may sit in saved state, keyed by the row's label (not its position). The contract
+ * has no field to write a row's expansion back, so it is local (the shell's initial `expanded`
+ * seeds it). Tapping a QR opens the shell's zoom (`QrZoomOpen`); [onZoom] gets the tapped row's label so
+ * the zoom dialog shows that row's code.
  */
 @Composable
-fun PublicKeysScreen(ui: UiView, view: PublicKeysView, onCopy: (String) -> Unit, onBack: () -> Unit) {
+fun PublicKeysScreen(
+    ui: UiView, view: PublicKeysView, onCopy: (String) -> Unit, onShare: (String) -> Unit, onZoom: (String) -> Unit, onBack: () -> Unit,
+) {
     ScreenScaffold(Route.PUBLIC_KEYS, "Public keys", onBack) { pad ->
-        ScreenColumn(pad) {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer, contentColor = MaterialTheme.colorScheme.onErrorContainer)) {
+        ScreenColumn(pad, horizontal = 16.dp) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer)) {
                 androidx.compose.foundation.layout.Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(Icons.Filled.Warning, contentDescription = null)
+                    Icon(Icons.Filled.Info, contentDescription = null)
                     Text(
-                        "Watch-only. These cannot spend your funds or read a private note, but an xpub or descriptor reveals every address and its history. Share it only with someone you trust.",
+                        "These keys can't spend your funds or read private notes, but they reveal every address and its history. Share only with someone you trust.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
             }
-            if (ui.revealFingerprint.isNotEmpty()) MonoText(ui.revealFingerprint, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (ui.revealFingerprint.isNotEmpty()) {
+                Text(fingerprintLine(ui.revealFingerprint), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (ui.revealPublicHint.isNotEmpty()) Text(ui.revealPublicHint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-            view.revealPublicRows.forEachIndexed { i, row ->
-                var open by rememberSaveable(i) { mutableStateOf(row.expanded) }
+            view.revealPublicRows.forEach { row -> androidx.compose.runtime.key(row.label) {
+                // Keyed by label: a row that moves or a list that grows keeps its own open or closed state.
+                var open by rememberSaveable(row.label) { mutableStateOf(row.expanded) }
                 Column {
                     ListItem(
                         headlineContent = { Text(row.label, style = MaterialTheme.typography.titleMedium) },
@@ -68,18 +77,28 @@ fun PublicKeysScreen(ui: UiView, view: PublicKeysView, onCopy: (String) -> Unit,
                         },
                         modifier = Modifier.heightIn(min = 56.dp).clickable { open = !open },
                     )
-                    if (open) Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (open) Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         OutlinedCard(Modifier.fillMaxWidth()) {
                             SelectionContainer {
                                 MonoText(row.value, Modifier.padding(12.dp).testTag(Ids.PUBLIC_KEY_VALUE))
                             }
                         }
-                        QrCode(row.qr, 200.dp, description = "QR code of ${row.label}")
-                        FilledTonalButton(onClick = { onCopy(row.value) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(Ids.COPY_VALUE)) { Text("Copy") }
+                        QrCode(row.qr, 248.dp, Modifier.clickable { onZoom(row.label) }, description = "QR code of ${row.label}. Tap to enlarge.")
+                        androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            FilledTonalButton(onClick = { onCopy(row.value) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(Ids.COPY_VALUE)) { Text("Copy") }
+                            Button(onClick = { onShare(row.value) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Share") }
+                        }
                     }
                     HorizontalDivider()
                 }
-            }
+            } }
         }
     }
+}
+
+/** "73c5da0a . account 0" -> "Key fingerprint 73c5da0a . Account 0". */
+fun fingerprintLine(raw: String): String {
+    val fp = raw.substringBefore(" · ")
+    val rest = raw.substringAfter(" · ", "")
+    return "Key fingerprint $fp" + if (rest.isNotEmpty()) " · ${rest.replaceFirstChar { it.uppercase() }}" else ""
 }

@@ -18,6 +18,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -241,6 +244,20 @@ fun GraffitoContent(
     var notice by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(notice) { if (notice != null) { delay(3000); notice = null } }
     val message = notice ?: ui.toastText.takeIf { ui.toastOpen }
+    // Which public-key row's QR was tapped (the shell's zoom flag does not say). Not secret.
+    var zoomedKey by remember { mutableStateOf<String?>(null) }
+
+    // "Note published" once, when the first row becomes the user's own pending note while this is
+    // composed: never on a plain revisit or a restart (the first value only seeds the set). The shell
+    // raises no toast for a publish, so the transition is the signal (contract request).
+    val snackbars = remember { SnackbarHostState() }
+    val ownPendingId = ui.notes.firstOrNull()?.takeIf { it.badge == "pending" && !it.meta.startsWith("received") }?.id
+    val announced = remember { HashSet<String>().also { set -> ownPendingId?.let { set.add(it) } } }
+    LaunchedEffect(ownPendingId) {
+        if (ownPendingId != null && announced.add(ownPendingId)) {
+            snackbars.showSnackbar("Note published. It's pending until confirmed.", duration = SnackbarDuration.Short)
+        }
+    }
 
     val context = androidx.compose.ui.platform.LocalContext.current
     val share: (String) -> Unit = { text ->
@@ -258,13 +275,16 @@ fun GraffitoContent(
     val refreshNotebooks = { dispatch(Action.Ui(if (ui.netBusy) UiAction.SyncBusyToast else UiAction.RefreshNotebooks)) }
 
     val tab = Tab.of(route)
+    androidx.compose.runtime.CompositionLocalProvider(LocalScreenSnackbars provides snackbars) {
     Scaffold(
         modifier = Modifier.semantics { testTagsAsResourceId = true },
         contentWindowInsets = WindowInsets(0),
         bottomBar = { if (tab != null) GraffitoNavigationBar(tab) { dispatch(it) } },
         snackbarHost = {
-            if (message != null) {
-                Snackbar(Modifier.padding(16.dp).testTag(Ids.MODAL_TOAST)) { Text(message, Modifier.testTag(Ids.MODAL_TOAST_TEXT)) }
+            Column {
+                if (message != null) {
+                    Snackbar(Modifier.padding(16.dp).testTag(Ids.MODAL_TOAST)) { Text(message, Modifier.testTag(Ids.MODAL_TOAST_TEXT)) }
+                }
             }
         },
     ) { inner ->
@@ -361,7 +381,6 @@ fun GraffitoContent(
                     onCreate = { dispatch(Action.Notebooks(NotebooksAction.CreateNotebook)) },
                     onShowArchived = { input(ViewInput.ShowArchived(it)) },
                     onRefresh = refreshNotebooks,
-                    onActivity = { dispatch(Action.Ui(UiAction.OpenActivity)) },
                 )
                 Route.HOME -> HomeScreen(
                     ui, views.home,
@@ -372,15 +391,12 @@ fun GraffitoContent(
                     onCompose = { dispatch(Action.Home(HomeAction.ComposeOpen)) },
                     onLoadMore = { dispatch(Action.Ui(UiAction.NotesLoadMore)) },
                     onRefresh = refresh,
-                    onActivity = { dispatch(Action.Ui(UiAction.OpenActivity)) },
                     onCopyAddress = { dispatch(Action.Ui(UiAction.CopyText("address", RedactedSecret(ui.address)))) },
                     onShareAddress = share,
                     onBack = back,
                 )
                 Route.NOTE -> NoteScreen(
                     ui, views.note, views.home.notebookTitle,
-                    // Speed up needs a row the activity list says can be bumped; without a row, offer it while pending.
-                    speedUpAvailable = ui.activity.firstOrNull { it.refId == ui.noteViewId }?.bumpable ?: true,
                     NoteCallbacks(
                         onReply = { dispatch(Action.Note(NoteAction.REPLY_TO_NOTE)) },
                         onReplyAll = { dispatch(Action.Note(NoteAction.REPLY_ALL_TO_NOTE)) },
@@ -409,6 +425,8 @@ fun GraffitoContent(
                 Route.PUBLIC_KEYS -> PublicKeysScreen(
                     ui, views.publicKeys,
                     onCopy = { dispatch(Action.Ui(UiAction.CopyValue(it))) },
+                    onShare = share,
+                    onZoom = { label -> zoomedKey = label; input(ViewInput.QrZoomOpen(true)) },
                     onBack = back,
                 )
                 else -> PlaceholderScreen(
@@ -418,6 +436,7 @@ fun GraffitoContent(
                 )
             }
         }
+    }
     }
     if (Modal.NB_RENAME in modals) {
         NbRenameDialog(
@@ -437,12 +456,16 @@ fun GraffitoContent(
         )
     }
     if (Modal.QR_ZOOM in modals) {
+        val rows = views.publicKeys.revealPublicRows
+        // The shell's zoom flag does not say which QR was tapped: Home zooms the address; Public keys zooms the row tapped here.
+        val tapped = if (route == Route.PUBLIC_KEYS) rows.firstOrNull { it.label == zoomedKey } ?: rows.firstOrNull() else null
         QrZoomDialog(
             when (route) {
                 Route.HOME -> views.home.addressQr
-                Route.PUBLIC_KEYS -> views.publicKeys.revealPublicRows.firstOrNull()?.qr
+                Route.PUBLIC_KEYS -> tapped?.qr
                 else -> null
             },
+            description = tapped?.let { "Enlarged QR code of ${it.label}" } ?: "Enlarged QR code of your receive address",
             onDismiss = { dispatch(Action.Ui(UiAction.NavBack)) },
         )
     }

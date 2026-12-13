@@ -61,15 +61,9 @@ class ActivityCallbacks(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ActivityScreen(ui: UiView, view: ActivityView, cb: ActivityCallbacks) {
-    ScreenScaffold(
-        Route.ACTIVITY, "Transactions", cb.onBack,
-        actions = {
-            IconButton(onClick = cb.onRefresh, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.REFRESH_NOTEBOOKS)) {
-                Icon(Icons.Filled.Refresh, contentDescription = "Sync")
-            }
-        },
-    ) { pad ->
-        PullToRefreshBox(isRefreshing = ui.netBusy, onRefresh = cb.onRefresh, modifier = Modifier.fillMaxSize().padding(pad)) {
+    val (refreshing, startRefresh) = rememberRefreshing(ui.netBusy)
+    ScreenScaffold(Route.ACTIVITY, "Transactions", cb.onBack) { pad ->
+        PullToRefreshBox(isRefreshing = refreshing, onRefresh = { startRefresh(); cb.onRefresh() }, modifier = Modifier.fillMaxSize().padding(pad)) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
                 if (view.activitySummary.isNotEmpty()) item("summary") {
                     Text(
@@ -90,55 +84,64 @@ fun ActivityScreen(ui: UiView, view: ActivityView, cb: ActivityCallbacks) {
     }
 }
 
+/**
+ * What the row is called: a note shows its text; a sweep and a consolidation get plain names
+ * (the shell's title for them is an address and an amount, which the menu keeps).
+ */
+fun activityHeadline(a: ActivityItem): String = when {
+    a.isNote -> a.title
+    a.kind == "Sweep" -> "Sent all funds out"
+    a.kind == "Consolidate" -> "Combined coins"
+    else -> a.title
+}
+
+/**
+ * Two lines: the headline, then "Status . Notebook". The trailing control is the row menu, which also
+ * carries what used to crowd the row (fee rate, replacement and funding labels, transaction ID).
+ * A signed amount belongs at the trailing edge but the contract has no amount on the row yet.
+ */
 @Composable
 private fun ActivityRow(index: Int, a: ActivityItem, cb: ActivityCallbacks) {
     var menu by remember { mutableStateOf(false) }
-    val hasMenu = a.pending || a.explorer.isNotEmpty() || a.txid.isNotEmpty()
+    val status = if (a.busy) "Sending…" else a.status.replaceFirstChar { it.uppercase() }
     Box(Modifier.fillMaxWidth().testTag(Ids.activityRow(index))) {
         ListItem(
-            overlineContent = { Text(a.kind, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-            headlineContent = { Text(a.title, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge) },
+            headlineContent = { Text(activityHeadline(a), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge) },
             supportingContent = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    // Status first, with the labels that wrap under it at large font sizes.
-                    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            if (a.busy) "sending…" else a.status, Modifier.testTag(Ids.activityRowStatus(index)),
-                            style = MaterialTheme.typography.labelLarge, color = statusColor(a.status),
-                        )
-                        if (a.notebook.isNotEmpty()) Badge(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest, contentColor = MaterialTheme.colorScheme.onSurfaceVariant) { Text(a.notebook) }
-                        if (a.replaced.isNotEmpty()) Badge(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest, contentColor = MaterialTheme.colorScheme.onSurfaceVariant) { Text(a.replaced) }
-                        if (a.funded.isNotEmpty()) Badge(containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer) { Text(a.funded) }
-                    }
-                    if (a.status == "dropped") Text("dropped. Speed up to retry.", color = MaterialTheme.colorScheme.error)
-                    Text(a.feeLine, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    MonoText(a.txid, Modifier.fillMaxWidth(), middle = true, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(status, Modifier.testTag(Ids.activityRowStatus(index)), style = MaterialTheme.typography.bodyMedium, color = statusColor(a.status))
+                    if (a.notebook.isNotEmpty()) Text("· ${a.notebook}", Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
             trailingContent = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (hasMenu) Box {
-                        IconButton(onClick = { menu = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Icon(Icons.Filled.MoreVert, contentDescription = "Transaction options")
-                        }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            if (a.pending && a.bumpable) DropdownMenuItem(
-                                text = { Text("Speed up") }, enabled = !a.busy, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.ACT_BUMP_OPEN),
-                                onClick = { menu = false; cb.onSpeedUp(a.refId, a.isNote) },
-                            )
-                            if (a.pending) DropdownMenuItem(
-                                text = { Text("Send again") }, enabled = !a.busy, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.ACT_RETRY),
-                                onClick = { menu = false; cb.onRebroadcast(a.refId, a.isNote) },
-                            )
-                            if (a.explorer.isNotEmpty()) DropdownMenuItem(
-                                text = { Text("Open in explorer") }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.ACT_EXPLORER),
-                                onClick = { menu = false; cb.onExplorer(a.explorer) },
-                            )
-                            if (a.txid.isNotEmpty()) DropdownMenuItem(
-                                text = { Text("Copy transaction ID") }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.COPY_VALUE),
-                                onClick = { menu = false; cb.onCopyTxid(a.txid) },
-                            )
-                        }
+                Box {
+                    IconButton(onClick = { menu = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = "Transaction options")
+                    }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        val details = listOfNotNull(
+                            a.feeLine.takeIf { it.isNotEmpty() }, a.replaced.takeIf { it.isNotEmpty() }?.let { "Replaced: $it" },
+                            a.funded.takeIf { it.isNotEmpty() }?.let { "Funded by $it" },
+                            "Dropped. Speed up to retry.".takeIf { a.status == "dropped" },
+                            (if (a.isNote) null else a.title).takeIf { !a.isNote && a.title != activityHeadline(a) },
+                        )
+                        for (d in details) DropdownMenuItem(text = { Text(d, style = MaterialTheme.typography.bodyMedium) }, enabled = false, onClick = {})
+                        if (a.pending && a.bumpable) DropdownMenuItem(
+                            text = { Text("Speed up") }, enabled = !a.busy, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.ACT_BUMP_OPEN),
+                            onClick = { menu = false; cb.onSpeedUp(a.refId, a.isNote) },
+                        )
+                        if (a.pending) DropdownMenuItem(
+                            text = { Text("Send again") }, enabled = !a.busy, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.ACT_RETRY),
+                            onClick = { menu = false; cb.onRebroadcast(a.refId, a.isNote) },
+                        )
+                        if (a.explorer.isNotEmpty()) DropdownMenuItem(
+                            text = { Text("Open in explorer") }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.ACT_EXPLORER),
+                            onClick = { menu = false; cb.onExplorer(a.explorer) },
+                        )
+                        if (a.txid.isNotEmpty()) DropdownMenuItem(
+                            text = { Text("Copy transaction ID") }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.COPY_VALUE),
+                            onClick = { menu = false; cb.onCopyTxid(a.txid) },
+                        )
                     }
                 }
             },

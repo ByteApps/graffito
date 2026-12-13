@@ -97,7 +97,7 @@ all, starting its own emulator. Instrumented tests (`app/src/androidTest`):
 - `TermsAcceptModeTest`: the first-run accept mode (the `terms-accept` fixture).
 - `IdentifiersTest`: no tag/identifier literal in the app sources outside
   `accessibilityIds()`.
-- `WaveTwoScreensTest`, `WaveTwoPendingNoteTest`, `WaveTwoScreenshotsTest`: the five Wave 2 screens and their sheets and dialogs (pending and locked note states use hand-made views).
+- `WaveTwoScreensTest`, `WaveTwoPendingNoteTest`, `WaveTwoReviewRoundTest`, `WaveTwoScreenshotsTest`: the five Wave 2 screens and their sheets and dialogs. Note states the fixtures lack (own pending, own confirmed, received unconfirmed, sent, locked) are built by hand only into views the shell can produce. `TestEnv.HideErrorDialogs` also closes a system "isn't responding" dialog already on screen: on a loaded host the launcher's one keeps window focus and swallows system back.
 - `ScreenshotsTest`: info and terms in light, dark, largest font scale
   (system night mode and font scale, restored to their previous values
   afterwards, as is `hide_error_dialogs`); PNGs go to the additional test

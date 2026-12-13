@@ -19,7 +19,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.byteapps.graffito.Ids
+import androidx.compose.foundation.layout.fillMaxWidth
 import com.byteapps.graffito.ui.QrCode
+import com.byteapps.graffito.ui.QrCodeFill
 import com.byteapps.graffito.ui.ShellTextField
 import com.byteapps.graffito.ui.rememberLatestText
 import uniffi.graffito_shell.ModalsView
@@ -61,23 +63,23 @@ fun BumpDialog(modals: ModalsView, onRate: (String) -> Unit, onConfirm: () -> Un
                     modifier = Modifier.testTag(Ids.MODAL_BUMP_RATE),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
                 )
-                Text(modals.bumpNewFee, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                Text(modals.bumpNewFee, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                 Text(modals.bumpMin, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (modals.bumpError.isNotEmpty()) Text(modals.bumpError, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             }
         },
-        confirmButton = { TextButton(onClick = onConfirm, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.ACT_BUMP_CONFIRM)) { Text("Sign…") } },
+        confirmButton = { TextButton(onClick = onConfirm, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.ACT_BUMP_CONFIRM)) { Text("Review") } },
         dismissButton = { TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.NAV_BACK)) { Text("Cancel") } },
     )
 }
 
-/** The enlarged QR (Modal.QR_ZOOM). The shell does not say which QR was tapped; the host passes the route's. */
+/** The enlarged QR (Modal.QR_ZOOM). The shell does not say which QR was tapped; the host passes the one it knows (the tapped public-key row's, or the address). */
 @Composable
-fun QrZoomDialog(qr: QrMatrix?, onDismiss: () -> Unit) {
+fun QrZoomDialog(qr: QrMatrix?, description: String, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag(Ids.MODAL_QR_ZOOM),
-        text = { if (qr != null) QrCode(qr, 280.dp, Modifier.padding(4.dp)) else Text("No QR code to show.") },
+        text = { if (qr != null) QrCodeFill(qr, Modifier.fillMaxWidth(), description) else Text("No QR code to show.") },
         confirmButton = { TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.NAV_BACK)) { Text("Close") } },
     )
 }

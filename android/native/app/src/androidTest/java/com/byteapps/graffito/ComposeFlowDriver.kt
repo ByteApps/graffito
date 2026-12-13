@@ -106,13 +106,13 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
         ensure()
         if (rule.onAllNodesWithTag(id).fetchSemanticsNodes().isEmpty()) {
             // A real app moves on its own thread: give the control a moment before calling it missing.
-            if (real) try { rule.waitUntil(5_000) { rule.onAllNodesWithTag(id).fetchSemanticsNodes().isNotEmpty() } } catch (e: Throwable) {}
+            if (real) try { rule.waitUntil(WAIT_MS) { rule.onAllNodesWithTag(id).fetchSemanticsNodes().isNotEmpty() } } catch (e: Throwable) {}
             if (rule.onAllNodesWithTag(id).fetchSemanticsNodes().isEmpty()) unsupported("tap $id (no such control yet)")
         }
         if (real && id == "backup-words.backup-continue") try { textOf("backup-words.words") } catch (e: Exception) {}
         // A control that is disabled until the shell catches up (dice: "Create seed") is waited for.
         if (real) try {
-            rule.waitUntil(5_000) {
+            rule.waitUntil(WAIT_MS) {
                 rule.onAllNodesWithTag(id).fetchSemanticsNodes().firstOrNull()
                     ?.config?.contains(androidx.compose.ui.semantics.SemanticsProperties.Disabled) == false
             }
@@ -149,7 +149,7 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
         ensure()
         if (id == "backup-words.words" && rule.onAllNodesWithTag(id, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) lastText[id]?.let { return it }
         if (rule.onAllNodesWithTag(id, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) {
-            try { rule.waitUntil(5_000) { rule.onAllNodesWithTag(id, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() } } catch (e: Throwable) {}
+            try { rule.waitUntil(WAIT_MS) { rule.onAllNodesWithTag(id, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() } } catch (e: Throwable) {}
             if (rule.onAllNodesWithTag(id, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) {
                 // A control of a screen that is still a placeholder is not a failure of this build's screens.
                 if (id.substringBefore('.') !in builtScreens && id.substringBefore('.') != "ui") unsupported("text of $id (screen not built yet)")
@@ -184,7 +184,7 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
     override fun screenshot(name: String) {
         ensure()
         // Exactly one screen root, and no animation running, before the shot.
-        rule.waitUntil(5_000) {
+        rule.waitUntil(WAIT_MS) {
             rule.onAllNodes(SemanticsMatcher("screen root") { n ->
                 n.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("screen.") == true
             }).fetchSemanticsNodes().size == 1
