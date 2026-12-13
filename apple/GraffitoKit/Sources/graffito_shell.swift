@@ -3402,8 +3402,8 @@ public struct NoteItem: Equatable, Hashable {
     public var height: Int32
     public var status: NoteStatus
     public var isOwn: Bool
-    public var isPrivate: Bool
-    public var isLocked: Bool
+    public var isPrivateNote: Bool
+    public var isLockedNote: Bool
     public var isDirected: Bool
     /**
      * The note text without the meta line; empty when locked or not decryptable.
@@ -3428,7 +3428,7 @@ public struct NoteItem: Equatable, Hashable {
          */timeUnix: Int64, 
         /**
          * Block height, 0 when unconfirmed.
-         */height: Int32, status: NoteStatus, isOwn: Bool, isPrivate: Bool, isLocked: Bool, isDirected: Bool, 
+         */height: Int32, status: NoteStatus, isOwn: Bool, isPrivateNote: Bool, isLockedNote: Bool, isDirected: Bool, 
         /**
          * The note text without the meta line; empty when locked or not decryptable.
          */bodyPreview: String) {
@@ -3445,8 +3445,8 @@ public struct NoteItem: Equatable, Hashable {
         self.height = height
         self.status = status
         self.isOwn = isOwn
-        self.isPrivate = isPrivate
-        self.isLocked = isLocked
+        self.isPrivateNote = isPrivateNote
+        self.isLockedNote = isLockedNote
         self.isDirected = isDirected
         self.bodyPreview = bodyPreview
     }
@@ -3480,8 +3480,8 @@ public struct FfiConverterTypeNoteItem: FfiConverterRustBuffer {
                 height: FfiConverterInt32.read(from: &buf), 
                 status: FfiConverterTypeNoteStatus.read(from: &buf), 
                 isOwn: FfiConverterBool.read(from: &buf), 
-                isPrivate: FfiConverterBool.read(from: &buf), 
-                isLocked: FfiConverterBool.read(from: &buf), 
+                isPrivateNote: FfiConverterBool.read(from: &buf), 
+                isLockedNote: FfiConverterBool.read(from: &buf), 
                 isDirected: FfiConverterBool.read(from: &buf), 
                 bodyPreview: FfiConverterString.read(from: &buf)
         )
@@ -3501,8 +3501,8 @@ public struct FfiConverterTypeNoteItem: FfiConverterRustBuffer {
         FfiConverterInt32.write(value.height, into: &buf)
         FfiConverterTypeNoteStatus.write(value.status, into: &buf)
         FfiConverterBool.write(value.isOwn, into: &buf)
-        FfiConverterBool.write(value.isPrivate, into: &buf)
-        FfiConverterBool.write(value.isLocked, into: &buf)
+        FfiConverterBool.write(value.isPrivateNote, into: &buf)
+        FfiConverterBool.write(value.isLockedNote, into: &buf)
         FfiConverterBool.write(value.isDirected, into: &buf)
         FfiConverterString.write(value.bodyPreview, into: &buf)
     }

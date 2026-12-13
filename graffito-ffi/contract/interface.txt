@@ -224,8 +224,8 @@ record NoteItem
   height: i32
   status: NoteStatus
   is_own: bool
-  is_private: bool
-  is_locked: bool
+  is_private_note: bool
+  is_locked_note: bool
   is_directed: bool
   body_preview: String
 record NoteParty

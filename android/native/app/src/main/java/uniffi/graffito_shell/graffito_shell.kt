@@ -3262,9 +3262,9 @@ data class NoteItem (
     , 
     var `isOwn`: kotlin.Boolean
     , 
-    var `isPrivate`: kotlin.Boolean
+    var `isPrivateNote`: kotlin.Boolean
     , 
-    var `isLocked`: kotlin.Boolean
+    var `isLockedNote`: kotlin.Boolean
     , 
     var `isDirected`: kotlin.Boolean
     , 
@@ -3322,8 +3322,8 @@ public object FfiConverterTypeNoteItem: FfiConverterRustBuffer<NoteItem> {
             FfiConverterInt.allocationSize(value.`height`) +
             FfiConverterTypeNoteStatus.allocationSize(value.`status`) +
             FfiConverterBoolean.allocationSize(value.`isOwn`) +
-            FfiConverterBoolean.allocationSize(value.`isPrivate`) +
-            FfiConverterBoolean.allocationSize(value.`isLocked`) +
+            FfiConverterBoolean.allocationSize(value.`isPrivateNote`) +
+            FfiConverterBoolean.allocationSize(value.`isLockedNote`) +
             FfiConverterBoolean.allocationSize(value.`isDirected`) +
             FfiConverterString.allocationSize(value.`bodyPreview`)
     )
@@ -3342,8 +3342,8 @@ public object FfiConverterTypeNoteItem: FfiConverterRustBuffer<NoteItem> {
             FfiConverterInt.write(value.`height`, buf)
             FfiConverterTypeNoteStatus.write(value.`status`, buf)
             FfiConverterBoolean.write(value.`isOwn`, buf)
-            FfiConverterBoolean.write(value.`isPrivate`, buf)
-            FfiConverterBoolean.write(value.`isLocked`, buf)
+            FfiConverterBoolean.write(value.`isPrivateNote`, buf)
+            FfiConverterBoolean.write(value.`isLockedNote`, buf)
             FfiConverterBoolean.write(value.`isDirected`, buf)
             FfiConverterString.write(value.`bodyPreview`, buf)
     }
