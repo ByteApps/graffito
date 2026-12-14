@@ -202,12 +202,16 @@ object Flows {
             }
             "expect_cb" -> {
                 val pat = s.str("line_pattern") ?: ""
-                val deadline = System.currentTimeMillis() + s.o.optLong("timeout_ms", 5000)
+                val t0 = System.currentTimeMillis()
+                val deadline = t0 + s.o.optLong("timeout_ms", 5000)
                 while (true) {
                     val lines = d.cbLines()
                     if (lines.size < mark[0]) mark[0] = 0  // the log restarted (relaunch)
-                    if (lines.drop(mark[0]).any { glob(pat, it) }) return
-                    if (System.currentTimeMillis() >= deadline) throw DriverFailed("no cb: line matching $pat since the last action")
+                    if (lines.drop(mark[0]).any { glob(pat, it) }) {
+                        android.util.Log.i("FlowTiming", "expect_cb ${System.currentTimeMillis() - t0}ms $pat")
+                        return
+                    }
+                    if (System.currentTimeMillis() >= deadline) throw DriverFailed("no cb: line matching $pat since the last action (waited ${System.currentTimeMillis() - t0}ms, mark=${mark[0]}, lines=${lines.size}, tail=${lines.takeLast(4)})")
                     Thread.sleep(50)
                 }
             }

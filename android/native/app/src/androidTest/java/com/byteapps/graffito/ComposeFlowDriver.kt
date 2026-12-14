@@ -126,8 +126,48 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
         } catch (e: Exception) {}
         val n = target(id, args)
         try { n.performScrollTo() } catch (e: Throwable) { /* not in a scroll container */ }
+        if (androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("noSettle") != "1") settleBounds(id, n)
+        tapDiag(id, n)
         n.performClick()
         idle()
+    }
+
+    /**
+     * `performClick` is a touch injection at the node's centre, and `waitForIdle` only covers Compose: the soft
+     * keyboard that a focused field raises animates in its own window, and the pinned bar (Import, Continue) rides
+     * up with it. A tap taken mid-animation lands on the old centre, hits the keyboard or empty space, and the shell
+     * never sees the action (RealModeFlowTest.f02 flaked at its "import-confirm" tap: logcat showed the IME show
+     * request ~0.1 s before the tap and ~1 s before `onShown`, and no `cb:` line followed). So wait, before the tap,
+     * until the node's bounds have been identical for [STABLE_MS]; capped at [WAIT_MS], then tap anyway.
+     */
+    /** One log line per tap: what the touch is about to hit, and what the keyboard is doing (FlowTiming). */
+    private fun tapDiag(id: String, n: androidx.compose.ui.test.SemanticsNodeInteraction) {
+        try {
+            val node = n.fetchSemanticsNode()
+            val enabled = !node.config.contains(androidx.compose.ui.semantics.SemanticsProperties.Disabled)
+            var ime = "?"
+            scenario?.onActivity { a ->
+                val ins = androidx.core.view.ViewCompat.getRootWindowInsets(a.window.decorView)
+                ime = "visible=${ins?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime())} bottom=${ins?.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime())?.bottom}"
+            }
+            if (id.startsWith("import-key.") || id.startsWith("onboarding.")) android.util.Log.i("FlowTiming", "tap $id enabled=$enabled bounds=${node.boundsInRoot} ime($ime)")
+        } catch (e: Throwable) {}
+    }
+
+    private fun settleBounds(id: String, n: androidx.compose.ui.test.SemanticsNodeInteraction) {
+        val t0 = System.currentTimeMillis()
+        var last: androidx.compose.ui.geometry.Rect? = null
+        var since = t0
+        var moves = 0
+        while (System.currentTimeMillis() - t0 < WAIT_MS) {
+            val b = try { n.fetchSemanticsNode().boundsInRoot } catch (e: Throwable) { return }
+            if (b != last) { if (last != null) moves++; last = b; since = System.currentTimeMillis() }
+            else if (System.currentTimeMillis() - since >= STABLE_MS) break
+            Thread.sleep(50)
+            rule.waitForIdle()
+        }
+        val waited = System.currentTimeMillis() - t0
+        if (moves > 0) android.util.Log.i("FlowTiming", "tap $id: bounds moved $moves times, settled after ${waited}ms")
     }
 
     /** The quiz answer is one word per field (Word 3, Word 7, Word 11): the spec's answer is spread over them. */
@@ -150,6 +190,33 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
         // A flow "type" sets the field's text (the spec retypes over a wrong answer), it does not append.
         n.performTextReplacement(text)
         idle()
+        settleIme()
+    }
+
+    /**
+     * Focusing a field asks for the soft keyboard, and that is asynchronous to Compose: the IME process starts its
+     * input session (an `IC_GET_SURROUNDING_TEXT` round trip alone took 230 ms in the flaked run) and only then
+     * animates the keyboard in, moving the pinned bar. The bounds of the next tap target can sit still through the
+     * start-up gap and move afterwards, so [settleBounds] alone is not enough: wait here until the keyboard is up
+     * and its inset has held still for [STABLE_MS]. Capped at 5 s (a device with no keyboard just proceeds).
+     */
+    private fun settleIme() {
+        val t0 = System.currentTimeMillis()
+        var last = -1
+        var since = t0
+        while (System.currentTimeMillis() - t0 < 5000) {
+            var visible = false
+            var bottom = 0
+            scenario?.onActivity { a ->
+                val ins = androidx.core.view.ViewCompat.getRootWindowInsets(a.window.decorView)
+                visible = ins?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
+                bottom = ins?.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime())?.bottom ?: 0
+            }
+            if (!visible || bottom != last) { last = if (visible) bottom else -1; since = System.currentTimeMillis() }
+            else if (System.currentTimeMillis() - since >= STABLE_MS) break
+            Thread.sleep(50)
+        }
+        android.util.Log.i("FlowTiming", "settleIme ${System.currentTimeMillis() - t0}ms inset=$last")
     }
 
     override fun key(name: String) {
