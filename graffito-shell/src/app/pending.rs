@@ -1164,8 +1164,11 @@ pub fn apply_act_retry_result(&mut self, r: ActRetryResult) {
         Err(e) => {
             println!("cb: act-retry ref={} err={e}", r.ref_id);
             let base = st.base_url().unwrap_or_default();
-            st.view.ui.status = if is_missing_inputs_rejection(&e) {
+            let is_note = st.store.as_ref().is_some_and(|s| s.notes.iter().any(|n| n.note_id == r.ref_id));
+            st.view.ui.status = if is_missing_inputs_rejection(&e) && is_note {
                 "This note can't be sent again: its coins were spent. Write it again to publish it.".to_string()
+            } else if is_missing_inputs_rejection(&e) {
+                "This transaction can't be sent again: its coins were spent elsewhere.".to_string()
             } else {
                 format!("rebroadcast failed: {}", friendly_broadcast_err(&e, &base))
             }
