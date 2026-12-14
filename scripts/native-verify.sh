@@ -467,7 +467,8 @@ step_android() {
     adb -s "$serial" reverse "tcp:$NODE_PORT" "tcp:$NODE_PORT"
     node_args=("-Pandroid.testInstrumentationRunnerArguments.node_port=$NODE_PORT"
       "-Pandroid.testInstrumentationRunnerArguments.node_user=${CORE_RPC_USER:-}"
-      "-Pandroid.testInstrumentationRunnerArguments.node_pass=${CORE_RPC_PASS:-}")
+      "-Pandroid.testInstrumentationRunnerArguments.node_pass=${CORE_RPC_PASS:-}"
+      "-Pandroid.testInstrumentationRunnerArguments.require_node=1")
   fi
   # A stale screenshot baked into the AVD image makes the test's open() fail with EEXIST.
   adb -s "$serial" shell rm -rf /sdcard/Android/media/com.byteapps.graffito.dev || true

@@ -47,6 +47,11 @@ class WaveFourRealModeTest {
 
     @Before fun start() {
         rpc = RegtestRpc.fromArguments()
+        // CI and native-verify pass require_node=1: there a missing node is a failure, never a skip, or the
+        // write-path gate would vanish from a run that still reads green.
+        if (androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("require_node") == "1") {
+            org.junit.Assert.assertNotNull("require_node=1 but no node_port/node_user/node_pass arguments: the write-path gate cannot run", rpc)
+        }
         assumeTrue("no regtest node for this run (the verify script starts one)", rpc != null)
         RealEnv.requireNoKey()
         RealEnv.startCapture()
