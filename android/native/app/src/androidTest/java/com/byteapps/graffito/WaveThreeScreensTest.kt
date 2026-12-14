@@ -81,13 +81,13 @@ class WaveThreeScreensTest {
     private fun tap(tag: String) {
         val n = rule.onNodeWithTag(tag)
         try { n.performScrollTo() } catch (e: AssertionError) { /* a fixed part of the screen */ }
-        n.performClick()
+        n.settledClick(rule)
     }
 
     private fun tapText(text: String) {
         val n = rule.onNodeWithText(text)
         try { n.performScrollTo() } catch (e: AssertionError) { }
-        n.performClick()
+        n.settledClick(rule)
     }
 
     private fun count(tag: String) = rule.onAllNodesWithTag(tag).fetchSemanticsNodes().size
@@ -97,7 +97,7 @@ class WaveThreeScreensTest {
     private fun choose(title: String, option: String, tag: String) {
         tapText(title)
         rule.waitUntil(WAIT_MS) { rule.onAllNodes(hasTestTag(tag) and hasText(option)).fetchSemanticsNodes().isNotEmpty() }
-        rule.onNode(hasTestTag(tag) and hasText(option)).performClick()
+        rule.onNode(hasTestTag(tag) and hasText(option)).settledClick(rule)
     }
 
     private fun textOf(tag: String): String = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().config
@@ -142,7 +142,7 @@ class WaveThreeScreensTest {
         waitDispatched(listOf(Action.Settings(SettingsAction.SetNetwork("testnet4"))))
         tapText("Bitcoin node")
         for (o in listOf("Bitcoin Core", "Electrum server", "Custom…")) rule.onNode(hasTestTag(Ids.SET_NODE_PRESET) and hasText(o)).assertIsDisplayed()
-        rule.onNode(hasTestTag(Ids.SET_NODE_PRESET) and hasText("Electrum server")).performClick()
+        rule.onNode(hasTestTag(Ids.SET_NODE_PRESET) and hasText("Electrum server")).settledClick(rule)
         waitInputs(listOf(ViewInput.NodeIndex(1)))
         waitDispatched(listOf(Action.Settings(SettingsAction.SetNodePreset(1))))
 
@@ -204,10 +204,10 @@ class WaveThreeScreensTest {
     @Test fun commitFieldsCommitWhenTheUserLeavesThem() {
         launch("settings-electrum-node", Route.SETTINGS)
         // The custom fee rate: typing is an input; moving to another field is the commit, not only the keyboard's Done.
-        rule.onNodeWithTag(Ids.SET_COMPOSE_DEFAULT_FEE).performScrollTo().performClick()
+        rule.onNodeWithTag(Ids.SET_COMPOSE_DEFAULT_FEE).performScrollTo().settledClick(rule)
         rule.onNodeWithTag(Ids.SET_COMPOSE_DEFAULT_FEE).performTextReplacement("5")
         waitInputs(listOf(ViewInput.ComposeDefaultFeeRate("5")))
-        rule.onNodeWithTag(Ids.NODE_ADDRESS_FIELD).performScrollTo().performClick()
+        rule.onNodeWithTag(Ids.NODE_ADDRESS_FIELD).performScrollTo().settledClick(rule)
         waitDispatched(listOf(Action.Settings(SettingsAction.SetComposeDefaultFee("custom", "5"))))
     }
 
@@ -222,7 +222,7 @@ class WaveThreeScreensTest {
         rule.onNodeWithTag(Ids.SET_NODE_CUSTOM).assertIsNotEnabled()
         rule.onNodeWithTag(Ids.NODE_ADDRESS_FIELD).performTextReplacement("https://esplora.example/api")
         waitInputs(listOf(ViewInput.NodeCustomText("https://esplora.example/api")))
-        rule.onNodeWithTag(Ids.SET_NODE_CUSTOM).assertIsEnabled().performClick()
+        rule.onNodeWithTag(Ids.SET_NODE_CUSTOM).assertIsEnabled().settledClick(rule)
         waitDispatched(listOf(Action.Settings(SettingsAction.SetNodeCustom("https://esplora.example/api"))))
     }
 
@@ -241,9 +241,9 @@ class WaveThreeScreensTest {
         // The password is masked until the eye is tapped, and no field offers autofill.
         rule.onNodeWithTag(Ids.NODE_PASS_FIELD).performScrollTo()
         assertFalse("masked", editable(Ids.NODE_PASS_FIELD).contains("fixture-not-a-password"))
-        rule.onNodeWithContentDescription("Show password").performClick()
+        rule.onNodeWithContentDescription("Show password").settledClick(rule)
         assertEquals("fixture-not-a-password", editable(Ids.NODE_PASS_FIELD))
-        rule.onNodeWithContentDescription("Hide password").performClick()
+        rule.onNodeWithContentDescription("Hide password").settledClick(rule)
         assertFalse(editable(Ids.NODE_PASS_FIELD).contains("fixture-not-a-password"))
         var autofill = -1
         scenario!!.onActivity { autofill = it.window.decorView.rootView.importantForAutofill }
@@ -292,7 +292,7 @@ class WaveThreeScreensTest {
         rule.onNodeWithText("Use a different key?").assertIsDisplayed()
         tap(Ids.RESET_IDENTITY)
         waitDispatched(listOf(Action.Modals(ModalsAction.ResetIdentity)))
-        rule.onAllNodesWithTag(Ids.NAV_BACK).filterToOne(hasText("Cancel")).performClick()
+        rule.onAllNodesWithTag(Ids.NAV_BACK).filterToOne(hasText("Cancel")).settledClick(rule)
         waitDispatched(listOf(Action.Ui(UiAction.NavBack)))
     }
 
@@ -312,7 +312,7 @@ class WaveThreeScreensTest {
         assertEquals(0, onText("Scan"))
         // Self, a recent contact and a typed address.
         rule.onNodeWithText("My notebook").assertIsDisplayed()
-        rule.onAllNodesWithTag(Ids.PICK_CONTACT)[0].performClick()
+        rule.onAllNodesWithTag(Ids.PICK_CONTACT)[0].settledClick(rule)
         tap(Ids.contactRow(0))
         rule.onNodeWithText("Bitcoin address").performScrollTo().performTextReplacement("bcrt1qexamplefixtureaddress")
         waitInputs(listOf(ViewInput.ContactInput("bcrt1qexamplefixtureaddress")))
@@ -323,15 +323,15 @@ class WaveThreeScreensTest {
             Action.Contacts(ContactsAction.PickContact("bcrt1qexamplefixtureaddress")),
         ))
         // Each row's menu: Rename and Remove.
-        rule.onAllNodesWithContentDescription("Contact options")[0].performScrollTo().performClick()
+        rule.onAllNodesWithContentDescription("Contact options")[0].performScrollTo().settledClick(rule)
         tap(Ids.START_RENAME)
-        rule.onAllNodesWithContentDescription("Contact options")[1].performScrollTo().performClick()
+        rule.onAllNodesWithContentDescription("Contact options")[1].performScrollTo().settledClick(rule)
         tap(Ids.CONFIRM_REMOVE)
         waitDispatched(listOf(
             Action.Ui(UiAction.StartRename(v.ui.contacts[0].address, "Contact A", true)),
             Action.Contacts(ContactsAction.ConfirmRemove(v.ui.contacts[1].address, "")),
         ))
-        rule.onNodeWithTag(Ids.NAV_BACK).performClick()
+        rule.onNodeWithTag(Ids.NAV_BACK).settledClick(rule)
         waitDispatched(listOf(Action.Ui(UiAction.NavBack)))
     }
 
@@ -356,7 +356,7 @@ class WaveThreeScreensTest {
         val field = rule.onNodeWithText("Bitcoin address").fetchSemanticsNode().boundsInRoot
         assertTrue("the explanation is above the field", explanation.bottom <= field.top + 1f)
         rule.onNodeWithText("Bitcoin address").performScrollTo().performTextReplacement("bcrt1qexamplefixtureaddress")
-        rule.onNodeWithText("Send all funds here").performScrollTo().performClick()
+        rule.onNodeWithText("Send all funds here").performScrollTo().settledClick(rule)
         waitDispatched(listOf(Action.Contacts(ContactsAction.PickContact("bcrt1qexamplefixtureaddress"))))
     }
 
