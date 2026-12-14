@@ -83,6 +83,8 @@ class NoteCallbacks(
 fun NoteScreen(ui: UiView, view: NoteView, notebookTitle: String, cb: NoteCallbacks) {
     // Everything comes from the structured fields; the shell's combined `note_detail` string is not read.
     val canResend = view.noteCanResend
+    // Orphaned and Dropped notes offer "Send again" beside the status (when the shell accepts it), not in the menu.
+    val resendHere = view.noteStatus == uniffi.graffito_shell.NoteStatus.ORPHANED || view.noteStatus == uniffi.graffito_shell.NoteStatus.DROPPED
     val locked = ui.noteLocked
     val body = view.noteBody
     var menu by rememberSaveable { mutableStateOf(false) }
@@ -113,7 +115,7 @@ fun NoteScreen(ui: UiView, view: NoteView, notebookTitle: String, cb: NoteCallba
                         text = { Text("Reply all") }, enabled = !locked, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.NOTE_REPLY_ALL),
                         onClick = { menu = false; cb.onReplyAll() },
                     )
-                    if (canResend) DropdownMenuItem(
+                    if (canResend && !resendHere) DropdownMenuItem(
                         text = { Text("Send again") }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.ACT_RETRY),
                         onClick = { menu = false; cb.onRebroadcast() },
                     )
@@ -143,7 +145,7 @@ fun NoteScreen(ui: UiView, view: NoteView, notebookTitle: String, cb: NoteCallba
                 HorizontalDivider()
             }
             if (locked) UnlockCard(ui, view, cb)
-            StatusRow(view.noteStatus, view.noteHeight, view.noteBumpable, cb.onSpeedUp)
+            StatusRow(view.noteStatus, view.noteHeight, view.noteBumpable, cb.onSpeedUp, resendHere && canResend, cb.onRebroadcast)
             if (ui.status.isNotEmpty()) StatusLine(ui.status, Modifier.padding(vertical = 8.dp))
         }
     }
@@ -209,21 +211,42 @@ private fun Header(v: NoteView, notebookTitle: String) {
     }
 }
 
-/** The status dot and line; "Speed up" sits at its end while the shell says the note can be bumped. */
+/**
+ * The status dot and line; "Speed up" sits at its end while the shell says the note can be bumped.
+ * An Orphaned or Dropped note gets a one-line explanation under the status, and "Send again"
+ * only while the shell accepts it ([canResend]; today it accepts it for own pending notes only).
+ */
 @Composable
-private fun StatusRow(status: uniffi.graffito_shell.NoteStatus, height: Int, speedUp: Boolean, onSpeedUp: () -> Unit) {
+private fun StatusRow(
+    status: uniffi.graffito_shell.NoteStatus, height: Int, speedUp: Boolean, onSpeedUp: () -> Unit,
+    canResend: Boolean = false, onResend: () -> Unit = {},
+) {
     val word = statusWord(status)
     val color = statusColor(status)
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(color))
-        Text(
-            if (status == uniffi.graffito_shell.NoteStatus.CONFIRMED && height > 0) "Confirmed · block ${groupDigits(height.toString())}" else word,
-            Modifier.weight(1f).testTag(Ids.NOTE_STATUS), style = MaterialTheme.typography.bodyMedium, color = color,
-        )
-        if (speedUp) {
-            TextButton(onClick = onSpeedUp, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.ACT_BUMP_OPEN)) { Text("Speed up") }
+    val why = statusExplanation(status)
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+            Text(
+                if (status == uniffi.graffito_shell.NoteStatus.CONFIRMED && height > 0) "Confirmed · block ${groupDigits(height.toString())}" else word,
+                Modifier.weight(1f).testTag(Ids.NOTE_STATUS), style = MaterialTheme.typography.bodyMedium, color = color,
+            )
+            if (speedUp) {
+                TextButton(onClick = onSpeedUp, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.ACT_BUMP_OPEN)) { Text("Speed up") }
+            }
+            if (canResend) {
+                TextButton(onClick = onResend, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.ACT_RETRY)) { Text("Send again") }
+            }
         }
+        if (why != null) Text(why, Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
     }
+}
+
+/** Why a note is Orphaned or Dropped; null for the states that need no explanation. */
+fun statusExplanation(status: uniffi.graffito_shell.NoteStatus): String? = when (status) {
+    uniffi.graffito_shell.NoteStatus.DROPPED -> "The network dropped this note, so it is not on the chain."
+    uniffi.graffito_shell.NoteStatus.ORPHANED -> "The block that held this note was replaced. It may confirm again."
+    else -> null
 }
 
 /** A locked (post-quantum) note: the reason, the passphrase field when one is needed, and Unlock. */
