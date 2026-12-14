@@ -110,22 +110,40 @@ FAILED=0
 # the script itself holds a machine-wide lock: a later run waits for it.
 # mkdir is atomic; the pid inside lets a lock left by a dead run be reclaimed.
 LOCK_DIR="${NATIVE_VERIFY_LOCK:-/tmp/graffito-native-verify.lock}"
+# Liveness is a heartbeat file the holder touches every LOCK_BEAT_S seconds, never `kill -0`/`ps` on its pid: a
+# sandboxed caller cannot see other processes, so `kill -0` called a live run's lock dead (2026-12-14: a sandboxed
+# worker tried to reclaim the lock of a full-suite run 18 minutes in; only the sandbox's write block stopped it).
+LOCK_BEAT_S="${NATIVE_VERIFY_LOCK_BEAT_S:-30}"
+LOCK_STALE_S="${NATIVE_VERIFY_LOCK_STALE_S:-180}"
 HAVE_LOCK=0
+BEAT_PID=""
+lock_age() { # seconds since the holder's last heartbeat (or since the lock was made, before the first beat)
+  local f="$LOCK_DIR/heartbeat"; [ -e "$f" ] || f="$LOCK_DIR"
+  local m; m="$(stat -f %m "$f" 2>/dev/null || stat -c %Y "$f" 2>/dev/null)" || { echo 0; return; }
+  echo $(( $(date +%s) - m ))
+}
 acquire_lock() {
-  local waited=0 holder
+  local waited=0 age
   while ! mkdir "$LOCK_DIR" 2>/dev/null; do
-    holder="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
-    if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
-      echo "native-verify: reclaiming the lock of dead run pid $holder"
-      rm -rf "$LOCK_DIR"; continue
+    age="$(lock_age)"
+    if [ "$age" -gt "$LOCK_STALE_S" ]; then
+      echo "native-verify: reclaiming a stale lock (no heartbeat for ${age}s; holder $(cat "$LOCK_DIR/run" 2>/dev/null || echo ?))"
+      rm -rf "$LOCK_DIR" || { echo "native-verify: cannot remove $LOCK_DIR (sandboxed?); waiting"; sleep 5; waited=$((waited + 5)); }
+      continue
     fi
-    [ $((waited % 60)) = 0 ] && echo "native-verify: waiting for the run holding $LOCK_DIR (pid ${holder:-?}, $(cat "$LOCK_DIR/run" 2>/dev/null || echo ?)), ${waited}s so far"
+    [ $((waited % 60)) = 0 ] && echo "native-verify: waiting for the run holding $LOCK_DIR (pid $(cat "$LOCK_DIR/pid" 2>/dev/null || echo ?), $(cat "$LOCK_DIR/run" 2>/dev/null || echo ?), heartbeat ${age}s ago), ${waited}s so far"
     sleep 5; waited=$((waited + 5))
   done
-  echo $$ > "$LOCK_DIR/pid"; echo "${RUN_ID:-?} $ROOT" > "$LOCK_DIR/run"
+  echo $$ > "$LOCK_DIR/pid"; echo "${RUN_ID:-?} $ROOT" > "$LOCK_DIR/run"; touch "$LOCK_DIR/heartbeat"
   HAVE_LOCK=1
+  ( while sleep "$LOCK_BEAT_S"; do [ -d "$LOCK_DIR" ] || exit 0; touch "$LOCK_DIR/heartbeat" 2>/dev/null || exit 0; done ) &
+  BEAT_PID=$!
+  disown "$BEAT_PID" 2>/dev/null || true   # no "Terminated" line in the log when release_lock stops it
 }
-release_lock() { [ "$HAVE_LOCK" = 1 ] && [ "$(cat "$LOCK_DIR/pid" 2>/dev/null)" = "$$" ] && rm -rf "$LOCK_DIR"; HAVE_LOCK=0; }
+release_lock() {
+  [ -n "$BEAT_PID" ] && kill "$BEAT_PID" 2>/dev/null; BEAT_PID=""
+  [ "$HAVE_LOCK" = 1 ] && [ "$(cat "$LOCK_DIR/pid" 2>/dev/null)" = "$$" ] && rm -rf "$LOCK_DIR"; HAVE_LOCK=0
+}
 
 cleanup() {
   if [ "$KEEP" = 1 ]; then
