@@ -72,7 +72,7 @@ pub const MODALS: [&str; 16] = [
 /// Extra screen-state fixtures: a named state of a route that the plain
 /// `route_name` fixture does not show. Listed after the modals so every
 /// earlier fixture keeps its position.
-pub const VARIANTS: [&str; 18] = [
+pub const VARIANTS: [&str; 23] = [
     // First-run Terms: the accept gate (`terms_accept_mode`), not the
     // read-only re-view the plain `terms` fixture shows.
     "terms-accept",
@@ -107,6 +107,15 @@ pub const VARIANTS: [&str; 18] = [
     "settings-core-node",
     "settings-electrum-node",
     "contacts-sweep",
+    // Failure and edge states for design review (2026-12-14): no contacts yet,
+    // a typed address the shell refused, a Core check that could not reach the
+    // node and one the node answered with a refusal, a custom Esplora URL set,
+    // and a gift below the dust limit.
+    "contacts-empty",
+    "contacts-invalid-address",
+    "settings-core-unreachable",
+    "settings-core-rejected",
+    "settings-custom-node-set",
 ];
 
 /// The kebab-case fixture name of a route.
@@ -124,7 +133,7 @@ pub fn fixture_names() -> &'static [&'static str] {
     &NAMES
 }
 
-const NAMES: [&str; 62] = [
+const NAMES: [&str; 67] = [
     "onboarding", "import-key", "backup-words", "quiz", "home", "note", "compose", "contacts",
     "settings", "account-picker", "coins", "activity", "funding-wallet", "export-psbt",
     "import-signed-psbt", "funding-wallets", "sweep", "notebooks", "public-keys", "private-keys",
@@ -137,7 +146,8 @@ const NAMES: [&str; 62] = [
     "import-key-invalid", "account-picker-switch", "account-picker-loading", "note-own-pending",
     "note-sent-two-recipients", "note-received-unconfirmed", "note-locked", "note-orphaned",
     "home-only-filter", "home-filtered-empty", "import-key-incomplete", "settings-core-node",
-    "settings-electrum-node", "contacts-sweep",
+    "settings-electrum-node", "contacts-sweep", "contacts-empty", "contacts-invalid-address",
+    "settings-core-unreachable", "settings-core-rejected", "settings-custom-node-set",
 ];
 
 /// Which modals `ui/app.slint` would draw for these views, by fixture name.
@@ -213,7 +223,10 @@ pub fn fixture(name: &str) -> Option<Views> {
         return Some(v);
     }
     if let Some(mut v) = variant(name) {
-        screen_data(&mut v);
+        // The one fixture that is meant to have no contacts.
+        if name != "contacts-empty" {
+            screen_data(&mut v);
+        }
         return Some(v);
     }
     modal(name)
@@ -285,6 +298,37 @@ fn variant(name: &str) -> Option<Views> {
             v.ui.node_health_warn = false;
             v.settings.compose_default_fee_tier = "custom".into();
             v.settings.compose_default_fee_rate = "3".into();
+        }
+        "contacts-empty" => {
+            v.ui.screen = Route::Contacts;
+            v.ui.contacts = Vec::new();
+        }
+        "contacts-invalid-address" => {
+            v.ui.screen = Route::Contacts;
+            v.ui.contacts = fixture_contacts();
+            v.ui.contact_input = "bc1qnotanaddress".into();
+            v.ui.status = "not a valid regtest address".into();
+        }
+        "settings-core-unreachable" | "settings-core-rejected" => {
+            v.ui.screen = Route::Settings;
+            v.ui.node_index = 0;
+            v.ui.node_is_core = true;
+            v.ui.node_backend_label = "Bitcoin Core".into();
+            v.ui.node_address_text = "192.168.1.10:18443".into();
+            v.settings.node_core_user = "fixture-user".into();
+            v.settings.node_core_pass = "fixture-not-a-password".into();
+            v.settings.node_health_text = if name == "settings-core-unreachable" {
+                "couldn't reach the node — connection refused".into()
+            } else {
+                "the node rejected these RPC credentials — check the username and password".into()
+            };
+            v.ui.node_health_warn = true;
+        }
+        "settings-custom-node-set" => {
+            v.ui.screen = Route::Settings;
+            v.settings.node_custom_text = "https://mempool.example/api".into();
+            v.settings.compose_default_gift = "100".into();
+            v.settings.compose_default_gift_error = "below dust (330 sats) — the network would reject the note".into();
         }
         "contacts-sweep" => {
             v.ui.screen = Route::Contacts;
