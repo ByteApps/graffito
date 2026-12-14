@@ -444,6 +444,7 @@ step_android() {
   # The instrumented tests need the hooks-on .so (src/debug/jniLibs). Always
   # rebuild it (cargo is incremental, a no-op when nothing changed) so it
   # cannot be stale after a Rust change. The main .so is untouched.
+  scripts/check-bare-clicks.sh || return 1
   scripts/build-bridge.sh --android --test-hooks || return 1
   rm -f "$OUT/android.subset"
   local rc=0 cls="" c sub=()

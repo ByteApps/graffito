@@ -67,10 +67,10 @@ class WaveTwoPendingNoteTest {
         assertEquals(0, onText("Confirmed"))
         rule.onNodeWithText("You").assertIsDisplayed()
         rule.onNodeWithText("Speed up").assertIsDisplayed()
-        rule.onNodeWithTag(Ids.ACT_BUMP_OPEN).performClick()
-        rule.onNodeWithContentDescription("More options").performClick()
+        rule.onNodeWithTag(Ids.ACT_BUMP_OPEN).settledClick(rule)
+        rule.onNodeWithContentDescription("More options").settledClick(rule)
         rule.onNodeWithText("Send again").assertIsDisplayed()
-        rule.onNodeWithTag(Ids.ACT_RETRY).performClick()
+        rule.onNodeWithTag(Ids.ACT_RETRY).settledClick(rule)
         val noteId = shown.ui.noteViewId
         assertEquals(
             listOf(Action.Activity(ActivityAction.ActBumpOpen(noteId, true)), Action.Ui(UiAction.ActRetry(noteId, true))),
@@ -83,7 +83,7 @@ class WaveTwoPendingNoteTest {
         show("note-own-pending") { v -> v.copy(note = v.note.copy(noteBumpable = false, noteCanResend = false)) }
         rule.onNodeWithText("Pending").assertIsDisplayed()
         assertEquals(0, count(Ids.ACT_BUMP_OPEN))
-        rule.onNodeWithContentDescription("More options").performClick()
+        rule.onNodeWithContentDescription("More options").settledClick(rule)
         assertEquals(0, onText("Send again"))
     }
 
@@ -92,11 +92,11 @@ class WaveTwoPendingNoteTest {
             v.copy(note = v.note.copy(noteReplySet = listOf(uniffi.graffito_shell.ContactItem("a", "A", true, 0, false), uniffi.graffito_shell.ContactItem("b", "B", true, 0, false))))
         }
         assertEquals("the transaction row is gone from the body", 0, onText("Transaction"))
-        rule.onNodeWithContentDescription("More options").performClick()
+        rule.onNodeWithContentDescription("More options").settledClick(rule)
         val labels = listOf("Copy text", "Share", "Reply all", "Send again", "Copy transaction ID", "Open in web viewer")
         val tops = labels.map { rule.onNodeWithText(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top }
         assertEquals(tops.sorted(), tops)
-        rule.onNodeWithText("Copy transaction ID").performClick()
+        rule.onNodeWithText("Copy transaction ID").settledClick(rule)
         assertEquals(listOf<Action>(Action.Ui(UiAction.CopyText("txid", RedactedSecret(shown.note.noteTxid)))), sent)
     }
 
@@ -117,7 +117,7 @@ class WaveTwoPendingNoteTest {
         show("note-sent-two-recipients")
         rule.onNodeWithText("Confirmed · block 214,530").assertIsDisplayed()
         assertEquals(0, count(Ids.ACT_BUMP_OPEN))
-        rule.onNodeWithContentDescription("More options").performClick()
+        rule.onNodeWithContentDescription("More options").settledClick(rule)
         assertEquals(0, onText("Send again"))
         assertEquals(0, onText("Speed up"))
     }
@@ -129,7 +129,7 @@ class WaveTwoPendingNoteTest {
         assertEquals(0, count(Ids.ACT_BUMP_OPEN))
         assertEquals("the shell has no time for it, so none is shown", 0, shown.note.noteTimeUnix)
         assertEquals("", com.byteapps.graffito.ui.screens.formatNoteDateTime(shown.note.noteTimeUnix))
-        rule.onNodeWithContentDescription("More options").performClick()
+        rule.onNodeWithContentDescription("More options").settledClick(rule)
         assertEquals(0, onText("Send again"))
     }
 
@@ -146,7 +146,7 @@ class WaveTwoPendingNoteTest {
         assertEquals("the shell does not accept Send again here", false, shown.note.noteCanResend)
         assertEquals(0, count(Ids.ACT_RETRY))
         assertEquals(0, count(Ids.ACT_BUMP_OPEN))
-        rule.onNodeWithContentDescription("More options").performClick()
+        rule.onNodeWithContentDescription("More options").settledClick(rule)
         assertEquals(0, onText("Send again"))
     }
 
@@ -155,10 +155,10 @@ class WaveTwoPendingNoteTest {
         show("note-orphaned") { v -> v.copy(note = v.note.copy(noteStatus = uniffi.graffito_shell.NoteStatus.DROPPED, noteCanResend = true)) }
         rule.onNodeWithText("Dropped").assertIsDisplayed()
         rule.onNodeWithText(droppedWhy).assertIsDisplayed()
-        rule.onNodeWithTag(Ids.ACT_RETRY).assertIsDisplayed().performClick()
+        rule.onNodeWithTag(Ids.ACT_RETRY).assertIsDisplayed().settledClick(rule)
         assertEquals(listOf<Action>(Action.Ui(UiAction.ActRetry(shown.ui.noteViewId, true))), sent)
         // One entry point only: the overflow menu does not repeat it.
-        rule.onNodeWithContentDescription("More options").performClick()
+        rule.onNodeWithContentDescription("More options").settledClick(rule)
         assertEquals(1, count(Ids.ACT_RETRY))
     }
 
@@ -192,7 +192,7 @@ class WaveTwoPendingNoteTest {
         rule.onNodeWithTag(Ids.NOTE_REPLY).assertIsNotEnabled()
         rule.onNodeWithTag(Ids.NOTE_UNLOCK).assertIsNotEnabled()
         rule.onNodeWithTag(Ids.NOTE_PASSPHRASE).performTextInput("regtest passphrase")
-        rule.onNodeWithTag(Ids.NOTE_UNLOCK).assertIsEnabled().performClick()
+        rule.onNodeWithTag(Ids.NOTE_UNLOCK).assertIsEnabled().settledClick(rule)
         assertEquals(listOf<ViewInput>(ViewInput.NoteUnlockPassphrase(RedactedSecret("regtest passphrase"))), inputs)
         assertEquals(listOf<Action>(Action.Note(NoteAction.UNLOCK_NOTE)), sent)
         // The secret's text is not in what a log line would print.
@@ -208,9 +208,9 @@ class WaveTwoPendingNoteTest {
         fun hidden() = rule.onAllNodesWithContentDescription("Show passphrase").fetchSemanticsNodes().isNotEmpty()
         rule.onNodeWithTag(Ids.NOTE_PASSPHRASE).performTextInput("regtest passphrase")
         assertTrue("hidden by default", hidden())
-        rule.onNodeWithContentDescription("Show passphrase").performClick()
+        rule.onNodeWithContentDescription("Show passphrase").settledClick(rule)
         assertTrue("the eye shows it", !hidden())
-        rule.onNodeWithContentDescription("Hide passphrase").performClick()
+        rule.onNodeWithContentDescription("Hide passphrase").settledClick(rule)
         assertTrue("and hides it again", hidden())
         // The keyboard's Done key is Unlock.
         rule.onNodeWithTag(Ids.NOTE_PASSPHRASE).performImeAction()
@@ -219,11 +219,11 @@ class WaveTwoPendingNoteTest {
 
     @Test fun sharingAPrivateNoteAsksFirst() {
         show("note")
-        rule.onNodeWithContentDescription("More options").performClick()
-        rule.onNodeWithText("Share").performClick()
+        rule.onNodeWithContentDescription("More options").settledClick(rule)
+        rule.onNodeWithText("Share").settledClick(rule)
         rule.onNodeWithText("Share this private note?").assertIsDisplayed()
         rule.onNodeWithText("Its text leaves the app unencrypted.").assertIsDisplayed()
-        rule.onNodeWithText("Cancel").performClick()
+        rule.onNodeWithText("Cancel").settledClick(rule)
         assertEquals(0, onText("Share this private note?"))
         assertTrue("nothing was sent to the shell", sent.isEmpty())
     }

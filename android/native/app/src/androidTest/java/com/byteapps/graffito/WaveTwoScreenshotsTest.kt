@@ -122,11 +122,11 @@ class WaveTwoScreenshotsTest {
         val noteOrphaned = fixture("note-orphaned")
         val noteDropped = noteAt(noteOrphaned, noteOrphaned.note.noteTimeUnix, dropped)
         val keys = fixture("public-keys")
-        val more = { r: ComposeTestRule -> r.onNodeWithContentDescription("More options").performClick(); Unit }
+        val more = { r: ComposeTestRule -> r.onNodeWithContentDescription("More options").settledClick(r); Unit }
         return listOf(
             Shot("notebooks", Route.NOTEBOOKS, notebooks),
-            Shot("notebooks-row-menu", Route.NOTEBOOKS, notebooks) { it.onAllNodesWithContentDescription("Notebook options")[1].performClick() },
-            Shot("notebooks-archived", Route.NOTEBOOKS, notebooks) { it.onNodeWithText("Archived (1)").performScrollTo().performClick() },
+            Shot("notebooks-row-menu", Route.NOTEBOOKS, notebooks) { it.onAllNodesWithContentDescription("Notebook options")[1].settledClick(it) },
+            Shot("notebooks-archived", Route.NOTEBOOKS, notebooks) { it.onNodeWithText("Archived (1)").performScrollTo().settledClick(it) },
             Shot("nb-rename-dialog", Route.NOTEBOOKS, fixture("modal-nb-rename")),
             Shot("home", Route.HOME, home),
             Shot("home-filtered", Route.HOME, homeFiltered),
@@ -134,9 +134,9 @@ class WaveTwoScreenshotsTest {
             Shot("home-only-contact-closed", Route.HOME, homeOnlyClosed),
             Shot("home-filtered-empty", Route.HOME, homeFilteredEmpty),
             Shot("home-published-snackbar", Route.HOME, withoutPending) { state.value = justPublished },
-            Shot("home-from-sheet", Route.HOME, home) { it.onNodeWithText("From").performClick() },
-            Shot("home-from-sheet-partial", Route.HOME, homeFiltered) { it.onNodeWithText("From: 2 senders").performClick() },
-            Shot("home-receive-sheet", Route.HOME, home) { it.onNodeWithTag(Ids.HOME_ADDRESS).performClick() },
+            Shot("home-from-sheet", Route.HOME, home) { it.onNodeWithText("From").settledClick(it) },
+            Shot("home-from-sheet-partial", Route.HOME, homeFiltered) { it.onNodeWithText("From: 2 senders").settledClick(it) },
+            Shot("home-receive-sheet", Route.HOME, home) { it.onNodeWithTag(Ids.HOME_ADDRESS).settledClick(it) },
             Shot("home-qr-zoom", Route.HOME, fixture("modal-qr-zoom")),
             Shot("note-confirmed", Route.NOTE, note),
             Shot("note-confirmed-menu", Route.NOTE, note, more),
@@ -144,11 +144,11 @@ class WaveTwoScreenshotsTest {
             Shot("note-pending-menu", Route.NOTE, ownPending, more),
             Shot("note-sent", Route.NOTE, sentNote),
             Shot("note-received-unconfirmed", Route.NOTE, receivedUnconfirmed),
-            Shot("note-share-confirm", Route.NOTE, ownConfirmedPrivate) { it.onNodeWithContentDescription("More options").performClick(); it.onNodeWithText("Share").performClick(); Unit },
+            Shot("note-share-confirm", Route.NOTE, ownConfirmedPrivate) { it.onNodeWithContentDescription("More options").settledClick(it); it.onNodeWithText("Share").settledClick(it); Unit },
             Shot("note-locked", Route.NOTE, noteLocked),
             Shot("note-locked-passphrase-shown", Route.NOTE, noteLocked) {
                 it.onNodeWithTag(Ids.NOTE_PASSPHRASE).performTextInput("correct horse")
-                it.onNodeWithContentDescription("Show passphrase").performClick(); Unit
+                it.onNodeWithContentDescription("Show passphrase").settledClick(it); Unit
             },
             Shot("home-time-states", Route.HOME, homeTimes),
             Shot("activity-time-states", Route.ACTIVITY, activityTimes),
@@ -158,10 +158,10 @@ class WaveTwoScreenshotsTest {
             Shot("note-orphaned", Route.NOTE, noteOrphaned),
             Shot("note-dropped", Route.NOTE, noteDropped),
             Shot("activity", Route.ACTIVITY, activity),
-            Shot("activity-row-menu", Route.ACTIVITY, activity) { it.onAllNodesWithContentDescription("Transaction options")[0].performClick() },
+            Shot("activity-row-menu", Route.ACTIVITY, activity) { it.onAllNodesWithContentDescription("Transaction options")[0].settledClick(it) },
             Shot("bump-dialog", Route.ACTIVITY, fixture("modal-bump-dialog")),
             Shot("public-keys", Route.PUBLIC_KEYS, keys),
-            Shot("public-keys-both-open", Route.PUBLIC_KEYS, keys) { it.onNodeWithText("Descriptor (tr)").performScrollTo().performClick() },
+            Shot("public-keys-both-open", Route.PUBLIC_KEYS, keys) { it.onNodeWithText("Descriptor (tr)").performScrollTo().settledClick(it) },
             Shot("public-keys-qr-zoom", Route.PUBLIC_KEYS, keys.copy(modals = listOf(Modal.QR_ZOOM))),
         )
     }

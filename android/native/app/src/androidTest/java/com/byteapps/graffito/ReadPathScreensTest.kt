@@ -88,11 +88,11 @@ class ReadPathScreensTest {
         launch("home", Route.HOME)
         val v = model.views.value!!
         val contact = v.ui.senders[1]
-        rule.onNodeWithTag(Ids.FROM_CHIP).performClick()
+        rule.onNodeWithTag(Ids.FROM_CHIP).settledClick(rule)
         rule.waitUntil(WAIT_MS) { count(Ids.SHOW_ONLY_SENDERS) >= 2 }
         // One "Only" per sender row; the second row is Contact A.
         rule.onNodeWithContentDescription("Show only Contact A").assertIsDisplayed()
-        rule.onAllNodesWithTag(Ids.SHOW_ONLY_SENDERS)[1].performClick()
+        rule.onAllNodesWithTag(Ids.SHOW_ONLY_SENDERS)[1].settledClick(rule)
         rule.waitUntil(WAIT_MS) { model.app.dispatched() == listOf<Action>(Action.Home(HomeAction.ShowOnlySenders(listOf(contact.key)))) }
         assertEquals(listOf<Action>(Action.Home(HomeAction.ShowOnlySenders(listOf(contact.key)))), model.app.dispatched())
     }

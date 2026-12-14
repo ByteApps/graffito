@@ -74,7 +74,7 @@ class WaveThreeScreenshotsTest {
         val renameHasKey = rename.copy(ui = rename.ui.copy(renamePqDisplay = "ML-KEM-768 key"))
         val toText = { t: String -> { r: ComposeTestRule -> r.onNodeWithText(t).performScrollTo(); Unit } }
         val toTag = { t: String -> { r: ComposeTestRule -> r.onNodeWithTag(t).performScrollTo(); Unit } }
-        val open = { title: String -> { r: ComposeTestRule -> r.onNodeWithText(title).performScrollTo().performClick(); Unit } }
+        val open = { title: String -> { r: ComposeTestRule -> r.onNodeWithText(title).performScrollTo().settledClick(r); Unit } }
         return listOf(
             Shot("settings-top", Route.SETTINGS, settings),
             Shot("settings-notes", Route.SETTINGS, settings, toText("Coin selection")),
@@ -85,7 +85,7 @@ class WaveThreeScreenshotsTest {
             Shot("settings-node-dialog", Route.SETTINGS, settings, open("Bitcoin node")),
             Shot("settings-fee-dialog", Route.SETTINGS, settings, open("Fee")),
             Shot("settings-info-dialog", Route.SETTINGS, settings) {
-                it.onAllNodesWithContentDescription("More about Bitcoin node")[0].performScrollTo().performClick()
+                it.onAllNodesWithContentDescription("More about Bitcoin node")[0].performScrollTo().settledClick(it)
             },
             Shot("settings-core-node", Route.SETTINGS, core, toTag(Ids.NODE_ADDRESS_FIELD)),
             Shot("settings-core-credentials", Route.SETTINGS, core, toTag(Ids.SET_NODE_CORE_CREDS)),
@@ -101,10 +101,10 @@ class WaveThreeScreenshotsTest {
             Shot("contacts", Route.CONTACTS, contacts),
             Shot("contacts-empty", Route.CONTACTS, fixture("contacts-empty")),
             Shot("contacts-invalid-address", Route.CONTACTS, fixture("contacts-invalid-address")),
-            Shot("contacts-row-menu", Route.CONTACTS, contacts) { it.onAllNodesWithContentDescription("Contact options")[0].performScrollTo().performClick() },
+            Shot("contacts-row-menu", Route.CONTACTS, contacts) { it.onAllNodesWithContentDescription("Contact options")[0].performScrollTo().settledClick(it) },
             Shot("contacts-sweep", Route.CONTACTS, fixture("contacts-sweep")),
             Shot("contacts-rename-dialog", Route.CONTACTS, fixture("modal-rename-address")),
-            Shot("contacts-rename-invalid-key", Route.CONTACTS, renameInvalid, { r -> r.onNodeWithTag(Ids.SAVE_RENAME).performClick(); Unit }),
+            Shot("contacts-rename-invalid-key", Route.CONTACTS, renameInvalid, { r -> r.onNodeWithTag(Ids.SAVE_RENAME).settledClick(r); Unit }),
             Shot("contacts-rename-has-key", Route.CONTACTS, renameHasKey),
             Shot("contacts-remove-dialog", Route.CONTACTS, fixture("modal-confirm-remove-address")),
         )
