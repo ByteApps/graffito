@@ -13,6 +13,15 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      apple_only:
+        description: Run only the Mac and iOS jobs (used by the automatic re-run after a runner shortage)
+        type: boolean
+        default: false
+      attempt:
+        description: Re-run attempt number (the automatic re-run stops after 3)
+        type: number
+        default: 0
 
 permissions:
   contents: read
@@ -30,6 +39,7 @@ env:
 
 jobs:
   core-tests:
+    if: ${{ !inputs.apple_only }}
     name: Core crates (Linux)
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -161,6 +171,7 @@ jobs:
         run: cargo build --locked --bin graffito --target aarch64-apple-ios
 
   android-app:
+    if: ${{ !inputs.apple_only }}
     name: Android app (build)
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -196,6 +207,7 @@ jobs:
   # committed (scripts/build-bridge.sh --android regenerates them), so only
   # the .so is built. No node: the real-node suites are not part of it.
   native-android-app:
+    if: ${{ !inputs.apple_only }}
     name: Native Android app (build + instrumentation tests)
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -286,3 +298,46 @@ jobs:
             android/native/app/build/reports/androidTests/
           if-no-files-found: ignore
           retention-days: 7
+
+  # GitHub sometimes runs out of its macOS arm64 runners: a Mac or iOS job then waits ~15 min, is
+  # "not acquired by Runner of type hosted even after multiple attempts" and is cancelled (11 times on
+  # 2026-12-14). This job re-runs just those jobs: it starts this workflow again on the same branch
+  # with apple_only, up to 3 attempts. A job cancelled for another reason (a newer push replaced the
+  # run) is not re-run. A separate workflow_run workflow would be the usual tool, but that only runs
+  # from the default branch's copy.
+  rerun-apple-on-runner-shortage:
+    name: Re-run Apple jobs after a runner shortage
+    needs: [macos-app, ios-app]
+    if: >-
+      always() && github.event_name != 'merge_group' && github.event_name != 'push' &&
+      (needs.macos-app.result == 'cancelled' || needs.ios-app.result == 'cancelled') &&
+      (github.event_name != 'workflow_dispatch' || inputs.attempt < 3) &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+    steps:
+      - name: Re-run if a runner was never acquired
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          BRANCH: ${{ github.event_name == 'pull_request' && github.head_ref || github.ref_name }}
+          RUN_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          ATTEMPT: ${{ inputs.attempt || 0 }}
+        run: |
+          set -euo pipefail
+          # A newer commit on the branch means this run was superseded: nothing to re-run.
+          head="$(gh api "repos/$REPO/branches/$BRANCH" --jq .commit.sha)"
+          if [ "$head" != "$RUN_SHA" ]; then echo "branch moved on ($RUN_SHA -> $head); not re-running"; exit 0; fi
+          shortage=0
+          for url in $(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=50" \
+              --jq '.jobs[] | select((.name | test("^(Mac app|iOS app)")) and .conclusion == "cancelled") | .check_run_url'); do
+            if gh api "$url/annotations" --jq '.[].message' | grep -q 'not acquired by Runner'; then shortage=1; fi
+          done
+          if [ "$shortage" = 0 ]; then echo "cancelled for another reason (no runner-shortage annotation); not re-running"; exit 0; fi
+          next=$((ATTEMPT + 1))
+          echo "::warning::macOS runner shortage: starting the Apple jobs again on $BRANCH (attempt $next of 3)"
+          gh workflow run ci.yml --repo "$REPO" --ref "$BRANCH" -f apple_only=true -f attempt="$next"
