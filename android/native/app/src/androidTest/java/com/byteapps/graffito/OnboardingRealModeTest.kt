@@ -49,6 +49,9 @@ class OnboardingRealModeTest {
     private fun words() = model.app.ui().backupWordList.reveal().size
     private fun ime(): Boolean = TestEnv.keyboardShown()
     private fun backToWelcome() {
+        // Settle first: the keyboard can be re-shown just after a sample says "hidden" (CI, PR 94: the press then
+        // went to the keyboard and only closed it), so read its state only once the input target has held still.
+        TestEnv.awaitInputTargetStable()
         // A soft keyboard still up (the randomness dialog's keyboard belongs to the dialog's window, so the activity's
         // own insets do not show it) takes the first back press to close itself. Give it a moment to go by itself,
         // else close it the way a user would, and wait for it to be gone before the press that navigates.

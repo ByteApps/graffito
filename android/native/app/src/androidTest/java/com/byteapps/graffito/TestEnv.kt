@@ -80,7 +80,7 @@ object TestEnv {
      * re-shown a moment after the sample that said "hidden"). So wait until the focused window and the keyboard
      * state have not changed for 400 ms, capped at 8 s; the caller then presses into a settled target.
      */
-    private fun awaitInputTargetStable(): String {
+    fun awaitInputTargetStable(): String {
         val t0 = System.currentTimeMillis()
         var last = ""
         var since = t0
