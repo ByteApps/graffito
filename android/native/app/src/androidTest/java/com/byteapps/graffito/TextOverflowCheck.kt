@@ -60,7 +60,47 @@ object TextOverflowCheck {
         return last + 1 >= cap && r.getLineEnd(last, visibleEnd = true) < r.layoutInput.text.length
     }
 
-    /** Descriptions of every overflowing, non-allow-listed Text now on screen. Empty = clean. */
+    /** Whether [n] is inside a dialog window (the Dialog's own semantics) or one of the app's tagged `modal.` dialogs. */
+    private fun inDialog(n: SemanticsNode): Boolean {
+        var cur: SemanticsNode? = n
+        while (cur != null) {
+            if (cur.config.contains(SemanticsProperties.IsDialog)) return true
+            if (cur.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("modal.") == true) return true
+            cur = cur.parent
+        }
+        return false
+    }
+
+    /** The nearest ancestor that scrolls vertically: the viewport the user can see of [n]. */
+    private fun scrollViewport(n: SemanticsNode): SemanticsNode? {
+        var cur = n.parent
+        while (cur != null) {
+            if (cur.config.contains(SemanticsProperties.VerticalScrollAxisRange)) return cur
+            cur = cur.parent
+        }
+        return null
+    }
+
+    /**
+     * Text in a dialog that cannot be read without scrolling or is cut off by the dialog's height: either the Text's
+     * box is shorter than its laid-out lines (the dialog ran out of room), or the Text lies (partly) outside the
+     * viewport of its nearest scrolling ancestor, so it is visible only after scrolling. A dialog that must be fully
+     * readable at the largest font does not scroll its body. Null = fine.
+     */
+    fun clippedInDialog(n: SemanticsNode, r: TextLayoutResult): String? {
+        if (!inDialog(n)) return null
+        val line = if (r.lineCount > 0) r.getLineBottom(0) - r.getLineTop(0) else 0f
+        val needed = r.multiParagraph.height
+        if (needed - n.size.height > 0.5f * line) return "cut off by its box (needs ${needed.toInt()}px, has ${n.size.height}px)"
+        // `boundsInRoot` is already clipped by the ancestors that clip (a scrolling column's viewport, the dialog's
+        // surface), while `size` is the Text's own layout size: less of it is visible than there is of it when an
+        // ancestor hides part, which is what text that is "visible only after scrolling" looks like.
+        val visible = n.boundsInRoot.height
+        if (n.size.height - visible > 0.5f * line) return "partly out of sight (${visible.toInt()} of ${n.size.height}px visible; scrolled or clipped by its parent)"
+        return null
+    }
+
+    /** Descriptions of every overflowing or dialog-clipped, non-allow-listed Text now on screen. Empty = clean. */
     fun findOverflows(rule: ComposeTestRule): List<String> {
         val hasLayout = SemanticsMatcher("has text layout") { it.config.contains(SemanticsActions.GetTextLayoutResult) }
         val bad = ArrayList<String>()
@@ -68,13 +108,26 @@ object TextOverflowCheck {
             val results = ArrayList<TextLayoutResult>()
             n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
             val r = results.firstOrNull() ?: continue
-            if (!isTruncated(r)) continue
+            val clipped = clippedInDialog(n, r)
+            if (clipped == null && !isTruncated(r)) continue
             val tags = tagsOf(n)
-            if (tags.any { t -> ALLOWED_TAGS.any { it.matches(t) } }) continue
+            if (clipped == null && tags.any { t -> ALLOWED_TAGS.any { it.matches(t) } }) continue
             val text = n.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text } ?: r.layoutInput.text.text
-            bad += "\"${text.take(80)}\" (lines=${r.lineCount}, width=${r.size.width}, lineRight=${r.getLineRight(r.lineCount - 1)}, tags=$tags)"
+            bad += "\"${text.take(80)}\" " + (clipped?.let { "in a dialog: $it" } ?: "(lines=${r.lineCount}, width=${r.size.width}, lineRight=${r.getLineRight(r.lineCount - 1)}") + ", tags=$tags)"
         }
         return bad
+    }
+
+    /** Every Text with a layout and what the dialog check sees of it; for a failing check's message. */
+    fun describe(rule: ComposeTestRule): List<String> {
+        val hasLayout = SemanticsMatcher("has text layout") { it.config.contains(SemanticsActions.GetTextLayoutResult) }
+        return rule.onAllNodes(hasLayout, useUnmergedTree = true).fetchSemanticsNodes().map { n ->
+            val results = ArrayList<TextLayoutResult>()
+            n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
+            val r = results.firstOrNull()
+            val vp = scrollViewport(n)
+            "\"${(r?.layoutInput?.text?.text ?: "").take(30)}\" dialog=${inDialog(n)} size=${n.size} bounds=${n.boundsInRoot} needs=${r?.multiParagraph?.height} viewport=${vp?.boundsInRoot}"
+        }
     }
 
     /** Fail naming every overflowing Text. [where] says which screen/shot, for the message. */
