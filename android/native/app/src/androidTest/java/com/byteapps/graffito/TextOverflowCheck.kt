@@ -12,8 +12,7 @@ import androidx.compose.ui.text.TextLayoutResult
  * Gate: no Text on the composed screen may overflow its box (ellipsis or clipped lines).
  *
  * Every Compose Text exposes `SemanticsActions.GetTextLayoutResult`, so this needs no hook in the main sources:
- * it asks each Text for its layout and fails on `hasVisualOverflow`, which is true for an ellipsized or clipped
- * (maxLines / height) layout. Run it in every largest-font (fontScale 2.0) pass, where cut-off text shows first.
+ * it asks each Text for its layout and fails on truncation (see [isTruncated]). Run it in every largest-font (fontScale 2.0) pass, where cut-off text shows first.
  *
  * Text that ellipsizes BY DESIGN is exempt by an explicit allow-list of test-tag prefixes ([ALLOWED_TAG_PREFIXES]),
  * matched against the Text node and its ancestors. Do not add an entry to hide a real truncation.
@@ -32,6 +31,31 @@ object TextOverflowCheck {
         return out
     }
 
+    /**
+     * TRUNCATION, not "visual overflow": `hasVisualOverflow` is also true when the laid-out height merely exceeds the
+     * box by line-height rounding or font padding, which is nearly every one-line Text at fontScale 2. Text is cut off
+     * when the last visible line is ellipsized, a line is wider than its layout constraint, or the line cap (maxLines) was reached and the
+     * last visible line ends before the end of the text.
+     */
+    fun isTruncated(r: TextLayoutResult): Boolean {
+        val last = r.lineCount - 1
+        if (last < 0) return false
+        if (r.isLineEllipsized(last)) return true
+        // Not didOverflowWidth (true for plain one-line Texts at fontScale 2) and not the node's own size (a centred
+        // line's right edge is relative to the layout width, wider than the node). A line wider than the constraint
+        // it was laid out in is clipped (softWrap = false, TextOverflow.Clip) and cut off. The tolerance (a quarter of
+        // the line height) absorbs ligature/side-bearing advance mismatches.
+        val maxW = r.layoutInput.constraints.maxWidth
+        if (maxW != androidx.compose.ui.unit.Constraints.Infinity) {
+            for (i in 0..last) {
+                val tolerance = 0.25f * (r.getLineBottom(i) - r.getLineTop(i))
+                if (r.getLineRight(i) > maxW + tolerance) return true
+            }
+        }
+        val cap = r.layoutInput.maxLines
+        return last + 1 >= cap && r.getLineEnd(last, visibleEnd = true) < r.layoutInput.text.length
+    }
+
     /** Descriptions of every overflowing, non-allow-listed Text now on screen. Empty = clean. */
     fun findOverflows(rule: ComposeTestRule): List<String> {
         val hasLayout = SemanticsMatcher("has text layout") { it.config.contains(SemanticsActions.GetTextLayoutResult) }
@@ -40,11 +64,11 @@ object TextOverflowCheck {
             val results = ArrayList<TextLayoutResult>()
             n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
             val r = results.firstOrNull() ?: continue
-            if (!r.hasVisualOverflow) continue
+            if (!isTruncated(r)) continue
             val tags = tagsOf(n)
             if (tags.any { t -> ALLOWED_TAG_PREFIXES.any { t.startsWith(it) } }) continue
             val text = n.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text } ?: r.layoutInput.text.text
-            bad += "\"${text.take(80)}\" (lines=${r.lineCount}, tags=$tags)"
+            bad += "\"${text.take(80)}\" (lines=${r.lineCount}, width=${r.size.width}, lineRight=${r.getLineRight(r.lineCount - 1)}, tags=$tags)"
         }
         return bad
     }
