@@ -329,6 +329,11 @@ private fun KeyAndAccountSection(ui: UiView, view: SettingsView, dispatch: (Acti
             }
         }
     }
+    // The recovery phrase is the most common task here, so it comes first.
+    if (!ui.watchOnly) {
+        SettingsRow("Recovery phrase", "And private keys. Needs your screen lock.", { dispatch(Action.Settings(SettingsAction.RevealPrivate)) }, Ids.REVEAL_PRIVATE)
+        HorizontalDivider()
+    }
     // Wallet-level on purpose: kind, network and notebook count; the notebooks own their accounts and addresses.
     SettingsRow(
         "Account", view.settingsIdentity.capitalised(),
@@ -337,12 +342,10 @@ private fun KeyAndAccountSection(ui: UiView, view: SettingsView, dispatch: (Acti
     )
     HorizontalDivider()
     if (view.revealCanPublic) {
-        SettingsRow("Public keys", "Account xpub, descriptor and addresses", { dispatch(Action.Settings(SettingsAction.RevealPublic)) }, Ids.REVEAL_PUBLIC)
+        SettingsRow("Public keys", "For watch-only use in other wallets", { dispatch(Action.Settings(SettingsAction.RevealPublic)) }, Ids.REVEAL_PUBLIC)
         HorizontalDivider()
     }
     if (!ui.watchOnly) {
-        SettingsRow("Private keys", "Recovery phrase and private keys. Needs your screen lock.", { dispatch(Action.Settings(SettingsAction.RevealPrivate)) }, Ids.REVEAL_PRIVATE)
-        HorizontalDivider()
         SettingsRow("Quantum keys", "A post-quantum receive key for this notebook", { dispatch(Action.Settings(SettingsAction.OpenPqKeys)) }, Ids.OPEN_PQ_KEYS)
         HorizontalDivider()
     }
@@ -430,11 +433,14 @@ private fun HealthLine(text: String, warn: Boolean) {
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top,
     ) {
         val ok = !warn && text.startsWith("connected")
-        if (warn) Icon(Icons.Filled.Warning, contentDescription = "Warning", tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(20.dp))
+        // A failed check is an error; a caveat on a working connection is only a caution.
+        val tone = if (ok || !warn) MaterialTheme.colorScheme.onSurfaceVariant
+            else if (text.startsWith("connected")) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error
+        if (warn) Icon(Icons.Filled.Warning, contentDescription = "Warning", tint = tone, modifier = Modifier.size(20.dp))
         else if (ok) Icon(Icons.Filled.CheckCircle, contentDescription = "Connected", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
         Text(
             text, Modifier.weight(1f).testTag(Ids.NODE_HEALTH), style = MaterialTheme.typography.bodyMedium,
-            color = if (warn) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (warn) tone else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -458,7 +464,7 @@ private fun NodeBlock(ui: UiView, view: SettingsView, dispatch: (Action) -> Unit
     InfoHint(
         "This server sees your addresses and IP.", "Bitcoin node",
         "Scans and broadcasts go through this server. Use a provider, your own Esplora or mempool node, an Electrum server (the kind Sparrow uses) or Bitcoin Core. " +
-            "Your own node has no price oracle, so USD estimates stay hidden while it is active.",
+            "Your own node doesn't look up prices, so USD estimates stay hidden while it is active.",
     )
     val address = rememberShellField(ui.nodeAddressText, ViewSection.UI) { input(ViewInput.NodeAddressText(it)) }
     if (core || electrum) {
@@ -475,7 +481,7 @@ private fun NodeBlock(ui: UiView, view: SettingsView, dispatch: (Action) -> Unit
         if (electrum) {
             InfoHint(
                 "This connection is unencrypted. Use Tailscale, Tor or an SSH tunnel unless the server runs on this device.", "Electrum server",
-                "Plain TCP to your electrs. Your server has no price oracle, so USD estimates stay hidden while it is active.",
+                "Your own Electrum server, over an unencrypted connection. It doesn't look up prices, so USD estimates stay hidden while it is active.",
             )
             SaveConnectionButton(address.text.isNotBlank(), Ids.SET_NODE_ELECTRUM_ADDRESS) { saveAddress() }
         }
@@ -486,7 +492,7 @@ private fun NodeBlock(ui: UiView, view: SettingsView, dispatch: (Action) -> Unit
         val valid = url.text.trim().let { it.startsWith("https://") && it.length > "https://".length }
         ShellTextField(
             url, Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag(Ids.NODE_ADDRESS_FIELD),
-            label = "Esplora URL", singleLine = true, placeholder = "https://mempool.example/api",
+            label = "Server address", singleLine = true, placeholder = "https://mempool.example/api",
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { if (valid) dispatch(Action.Settings(SettingsAction.SetNodeCustom(url.text))) }),
             supportingText = { Text("Starts with https://") },
@@ -558,7 +564,7 @@ private fun ExplorerBlock(view: SettingsView, dispatch: (Action) -> Unit, input:
         CommitField(
             view.explorerCustomText, Ids.SET_EXPLORER_CUSTOM, "Explorer address", KeyboardType.Uri,
             { input(ViewInput.ExplorerCustomText(it)) }, { dispatch(Action.Settings(SettingsAction.SetExplorerCustom(it))) },
-            caption = "Your mempool host, without a trailing /tx",
+            caption = "For example https://mempool.space",
         )
     }
 }

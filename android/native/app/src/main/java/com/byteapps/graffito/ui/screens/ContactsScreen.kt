@@ -117,6 +117,12 @@ fun ContactsScreen(ui: UiView, cb: ContactsCallbacks) {
                 onClick = { cb.onPick(address.text) }, enabled = address.text.isNotBlank(),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).heightIn(min = 48.dp).testTag(Ids.PICK_CONTACT),
             ) { Text(if (sweep) "Send all funds here" else "Use this address") }
+            if (ui.contacts.isEmpty()) {
+                Text(
+                    "People you write to appear here.", Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             if (ui.contacts.isNotEmpty()) {
                 Section("Recent")
                 ui.contacts.forEachIndexed { i, c ->
@@ -208,8 +214,11 @@ fun RenameContactDialog(
     LaunchedEffect(waiting, ui.renamePqDisplay) {
         if (waiting && ui.renamePqDisplay.isNotEmpty()) { waiting = false; onSave(name.text) }
     }
+    // "Remove quantum key" takes effect on Save, like a pasted key does; Cancel drops it.
+    var removeKey by remember { mutableStateOf(false) }
     val save = {
-        if (!hasKey && pq.text.isNotBlank()) { waiting = true; onPqSet(pq.text) } else onSave(name.text)
+        if (hasKey && removeKey) { onPqRemove(); onSave(name.text) }
+        else if (!hasKey && pq.text.isNotBlank()) { waiting = true; onPqSet(pq.text) } else onSave(name.text)
     }
     AlertDialog(
         onDismissRequest = onCancel,
@@ -226,7 +235,12 @@ fun RenameContactDialog(
                 Text("Quantum key", style = MaterialTheme.typography.titleSmall)
                 if (hasKey) {
                     Text(ui.renamePqDisplay, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    OutlinedButton(onClick = onPqRemove, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.CONTACT_PQ_REMOVE)) { Text("Remove quantum key") }
+                    if (removeKey) {
+                        Text("The key is removed when you save.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = { removeKey = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Keep the key") }
+                    } else {
+                        OutlinedButton(onClick = { removeKey = true }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.CONTACT_PQ_REMOVE)) { Text("Remove quantum key") }
+                    }
                 } else {
                     ShellTextField(
                         pq, singleLine = true, label = "Their quantum public key", placeholder = "Paste it here",

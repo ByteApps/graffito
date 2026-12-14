@@ -87,7 +87,7 @@ class GateSelfTest {
     @Test fun clippedTextGateCatchesTheLegacyResetDialog() {
         showAtLargestFont { LegacyResetDialog() }
         val bad = TextOverflowCheck.findOverflows(rule)
-        TestEnv.screenshot("gate-legacy-reset-dialog.png")
+        TestEnv.screenshot("gates/gate-legacy-reset-dialog.png")
         assertTrue("the gate must flag the paragraph with the protecting sentence, scrolled out of sight: $bad; saw ${TextOverflowCheck.describe(rule)}", bad.any { it.contains("Your notes and funds stay") })
     }
 

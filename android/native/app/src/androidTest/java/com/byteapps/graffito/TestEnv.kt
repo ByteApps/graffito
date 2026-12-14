@@ -37,7 +37,8 @@ object TestEnv {
     fun screenshot(name: String): Bitmap? {
         val bmp = inst.uiAutomation.takeScreenshot() ?: return null
         val dir = outDir() ?: return bmp
-        File(dir, name).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        // A name may carry a subfolder ("gates/x.png"): negative controls are not product shots.
+        File(dir, name).apply { parentFile?.mkdirs() }.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         return bmp
     }
 

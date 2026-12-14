@@ -65,6 +65,13 @@ class WaveThreeScreenshotsTest {
         val composeOnly = settings.copy(settings = settings.settings.copy(settingsComposeOnly = true))
         val contacts = fixture("contacts")
         val custom = fixture("settings-custom-node-set")
+        val rename = fixture("modal-rename-address")
+        // Save with a pasted key the shell refused: its error sits under the field and the dialog stays open.
+        val renameInvalid = rename.copy(
+            modalsView = rename.modalsView.copy(renamePqInput = "not-a-key", renamePqError = "not a valid quantum public key"),
+        )
+        // A contact that already has a key: it is shown, with Remove.
+        val renameHasKey = rename.copy(ui = rename.ui.copy(renamePqDisplay = "ML-KEM-768 key"))
         val toText = { t: String -> { r: ComposeTestRule -> r.onNodeWithText(t).performScrollTo(); Unit } }
         val toTag = { t: String -> { r: ComposeTestRule -> r.onNodeWithTag(t).performScrollTo(); Unit } }
         val open = { title: String -> { r: ComposeTestRule -> r.onNodeWithText(title).performScrollTo().performClick(); Unit } }
@@ -97,6 +104,8 @@ class WaveThreeScreenshotsTest {
             Shot("contacts-row-menu", Route.CONTACTS, contacts) { it.onAllNodesWithContentDescription("Contact options")[0].performScrollTo().performClick() },
             Shot("contacts-sweep", Route.CONTACTS, fixture("contacts-sweep")),
             Shot("contacts-rename-dialog", Route.CONTACTS, fixture("modal-rename-address")),
+            Shot("contacts-rename-invalid-key", Route.CONTACTS, renameInvalid, { r -> r.onNodeWithTag(Ids.SAVE_RENAME).performClick(); Unit }),
+            Shot("contacts-rename-has-key", Route.CONTACTS, renameHasKey),
             Shot("contacts-remove-dialog", Route.CONTACTS, fixture("modal-confirm-remove-address")),
         )
     }
@@ -147,7 +156,7 @@ class WaveThreeScreenshotsTest {
             dedup.record(s.name, TestEnv.screenshot("w3-${s.name}-$name.png"))
             if (scale >= 2.0f) overflows += TextOverflowCheck.findOverflows(rule).map { "${s.name}: $it" }
         }
-        assertEquals(27, all.size)
+        assertEquals(29, all.size)
         dedup.assertNoDuplicates(name)
         if (overflows.isNotEmpty()) throw AssertionError("Text overflows at the largest font ($name):\n  " + overflows.joinToString("\n  "))
     }

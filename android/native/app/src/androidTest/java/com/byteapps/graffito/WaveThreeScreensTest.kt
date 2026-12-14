@@ -1,5 +1,11 @@
 package com.byteapps.graffito
 
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import com.byteapps.graffito.ui.GraffitoTheme
+import com.byteapps.graffito.ui.ScreenViews
+import com.byteapps.graffito.ui.screens.RenameContactDialog
+import uniffi.graffito_ffi.GraffitoApp
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -48,7 +54,7 @@ class WaveThreeScreensTest {
     private var scenario: ActivityScenario<MainActivity>? = null
     private lateinit var model: AppViewModel
 
-    @After fun tearDown() { scenario?.close() }
+    @After fun tearDown() { scenario?.close(); direct?.close() }
 
     private fun launch(fixture: String, route: Route? = null) {
         scenario = ActivityScenario.launch<MainActivity>(TestEnv.intent(fixture)).also { s ->
@@ -380,6 +386,47 @@ class WaveThreeScreensTest {
         // here: a fixture's view does not change), so the dialog is still the one the user is looking at.
         waitDispatched(listOf(Action.Ui(UiAction.ContactPqSet("pq-key-fixture"))))
         assertEquals(1, count(Ids.MODAL_RENAME_ADDRESS))
+    }
+
+    private var direct: ActivityScenario<ComponentActivity>? = null
+
+    /** The rename dialog for a contact that already has a quantum key, composed on its own: a fixture's view never changes, so it records the callbacks. */
+    private fun renameDialogWithKey(calls: MutableList<String>) {
+        val views = GraffitoApp.newFixture("modal-rename-address").let { ScreenViews.of(it).also { _ -> it.close() } }
+        val ui = views.ui.copy(renamePqDisplay = "ML-KEM-768 key")
+        direct = ActivityScenario.launch(ComponentActivity::class.java)
+        direct!!.onActivity { a ->
+            a.setContent {
+                GraffitoTheme {
+                    RenameContactDialog(
+                        ui, views.modalsView, onName = { 0L }, onPqText = { 0L },
+                        onPqSet = { calls += "set" }, onPqRemove = { calls += "remove" }, onPqFile = {},
+                        onSave = { calls += "save" }, onCancel = { calls += "cancel" },
+                    )
+                }
+            }
+        }
+        rule.waitUntil(WAIT_MS) { count(Ids.MODAL_RENAME_ADDRESS) == 1 }
+    }
+
+    @Test fun removingTheQuantumKeyWaitsForSave() {
+        val calls = ArrayList<String>()
+        renameDialogWithKey(calls)
+        tap(Ids.CONTACT_PQ_REMOVE)
+        rule.waitForIdle()
+        assertEquals("Remove alone changes nothing", emptyList<String>(), calls)
+        tap(Ids.CANCEL_RENAME)
+        rule.waitUntil(WAIT_MS) { calls.isNotEmpty() }
+        assertEquals("Cancel drops the pending removal", listOf("cancel"), calls)
+    }
+
+    @Test fun removeThenSaveRemovesTheKeyBeforeSavingTheName() {
+        val calls = ArrayList<String>()
+        renameDialogWithKey(calls)
+        tap(Ids.CONTACT_PQ_REMOVE)
+        tap(Ids.SAVE_RENAME)
+        rule.waitUntil(WAIT_MS) { calls.size >= 2 }
+        assertEquals(listOf("remove", "save"), calls)
     }
 
     @Test fun quantumKeyCanBeReadFromAFile() {
