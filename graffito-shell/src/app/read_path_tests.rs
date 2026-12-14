@@ -657,6 +657,51 @@ fn keyed_chain_recovered_note_can_be_sent_again_via_the_node_but_not_bumped() {
     assert!(!st.view.note.note_bumpable, "a keyed bump needs the stored fee and inputs");
 }
 
+fn dropped_note(id: &str, received: bool, raw: bool) -> app_core::store::NoteRecord {
+    let mut n = rec(id, NoteStatus::Pending, received, if received { Some(ALICE) } else { None }, Some("lost"));
+    n.dropped = true;
+    n.raw_hex = raw.then(|| "0200".to_string());
+    n
+}
+
+#[test]
+fn a_dropped_own_note_can_be_sent_again_only_from_its_stored_tx() {
+    let (mut st, _) = notebook();
+    push(&mut st, dropped_note("d-raw", false, true));
+    push(&mut st, dropped_note("d-noraw", false, false));
+    push(&mut st, dropped_note("d-recv", true, true));
+    st.on_open_note("d-raw".into());
+    assert_eq!(st.view.note.note_status, Status::Dropped);
+    assert!(st.view.note.note_can_resend, "own Dropped with the cached raw tx");
+    st.on_open_note("d-noraw".into());
+    assert!(!st.view.note.note_can_resend, "no raw tx and no node");
+    // A configured node does not help: it cannot return a tx it dropped.
+    st.node_urls.insert("regtest".into(), "http://127.0.0.1:1".into());
+    st.on_open_note("d-noraw".into());
+    assert_eq!(st.view.note.note_status, Status::Dropped);
+    assert!(!st.view.note.note_can_resend, "case (b) is not offered for a Dropped note");
+    st.on_open_note("d-recv".into());
+    assert!(!st.view.note.note_can_resend, "a received note is never resendable");
+}
+
+#[test]
+fn an_accepted_resend_returns_a_dropped_note_to_pending_and_a_rejected_one_says_what_to_do() {
+    let (mut st, _) = notebook();
+    push(&mut st, dropped_note("d1", false, true));
+    st.on_open_note("d1".into());
+    assert_eq!(st.view.note.note_status, Status::Dropped);
+    st.apply_act_retry_result(ActRetryResult { ref_id: "d1".into(), result: Err("bad-txns-inputs-missingorspent".into()) });
+    assert!(st.store.as_ref().unwrap().notes.iter().any(|n| n.note_id == "d1" && n.dropped), "rejected: still Dropped");
+    assert_eq!(
+        st.view.ui.status.as_str(),
+        "This note can't be sent again: its coins were spent. Write it again to publish it."
+    );
+    st.apply_act_retry_result(ActRetryResult { ref_id: "d1".into(), result: Ok("ab".repeat(32)) });
+    assert!(!st.store.as_ref().unwrap().notes.iter().any(|n| n.note_id == "d1" && n.dropped));
+    assert_eq!(st.view.note.note_status, Status::Pending, "the open note follows");
+    assert!(st.view.note.note_can_resend);
+}
+
 // ---- review round: stale note, secrets, zoom ---------------------------------------
 
 #[test]

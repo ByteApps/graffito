@@ -28,6 +28,10 @@ enum LaunchMode: Equatable {
     /// them and run the real app on the real keychain and data directory.
     /// Nothing runs; the app shows why.
     case refused
+    /// A DEBUG build was started with no test switch: it would open the real
+    /// data folder and the installed app's Keychain key. Nothing runs; the app
+    /// says how to start it safely.
+    case debugGuarded
 }
 
 /// Launch switches that only a test-hooks bridge honours. A normal launch (the
@@ -44,17 +48,31 @@ enum LaunchConfig {
         return nil
     }
 
+    /// The opt-in that lets a DEBUG build without test switches run for real, on
+    /// the separate `Graffito-Debug` folder (the Keychain is still shared).
+    static let debugRealSwitch = "GRAFFITO_DEBUG_REAL"
+
+    #if DEBUG
+    static let isDebugBuild = true
+    #else
+    static let isDebugBuild = false
+    #endif
+
     /// Decides what the process runs.
     ///
-    /// - A hooks-off (store) bridge always runs the real app on the standard
-    ///   data directory with no overrides, unless it is a test host.
+    /// - A hooks-off (store) bridge runs the real app with no overrides, unless
+    ///   it is a test host: a RELEASE build on the standard data directory.
+    /// - A DEBUG build with no test switch never opens the user's real data:
+    ///   it stops (`.debugGuarded`) unless `GRAFFITO_DEBUG_REAL=1` opts in, and
+    ///   then runs on the separate `Graffito-Debug` folder. A hermetic hooks
+    ///   launch (memory keychain + `APP_DATA_DIR`) is unaffected.
     /// - A hooks bridge runs a fixture when asked, and the real app only when
     ///   the environment is hermetic: `GRAFFITO_KEYCHAIN_MEMORY=1` (no keychain
     ///   access at all) and an explicit `APP_DATA_DIR`. Anything else falls back
     ///   to a fixture, so a hand-started test build can never open the real
     ///   store or keychain.
     static func mode(environment: [String: String], arguments: [String], hooksEnabled: Bool,
-                     home: String = NSHomeDirectory()) -> LaunchMode {
+                     home: String = NSHomeDirectory(), debugBuild: Bool = isDebugBuild) -> LaunchMode {
         if let name = fixtureName(environment: environment, arguments: arguments, hooksEnabled: hooksEnabled) {
             return .fixture(name)
         }
@@ -71,6 +89,10 @@ enum LaunchConfig {
             return .fixture("onboarding")
         }
         if hosted { return .inert }
+        if debugBuild {
+            guard environment[debugRealSwitch] == "1" else { return .debugGuarded }
+            return .real(dataDir: DataDirectory.debug(home: home), network: nil)
+        }
         return .real(dataDir: DataDirectory.standard(home: home), network: nil)
     }
 }
@@ -219,6 +241,10 @@ final class AppModel {
         case .refused:
             let m = AppModel(app: GraffitoApp())
             m.failure = "Test launch refused: this build has test hooks off, so the fixture, in-memory keychain and data-directory switches would be ignored and the real app would run."
+            return m
+        case .debugGuarded:
+            let m = AppModel(app: GraffitoApp())
+            m.failure = "This Debug build will not open your real key and data. Start it with test hooks and GRAFFITO_KEYCHAIN_MEMORY=1 plus APP_DATA_DIR=<folder>, or set \(LaunchConfig.debugRealSwitch)=1 to use the separate Graffito-Debug folder (it still shares the Keychain with the installed app)."
             return m
         case .real(let dataDir, let network):
             return real(config: AppConfig(dataDir: dataDir, network: network))

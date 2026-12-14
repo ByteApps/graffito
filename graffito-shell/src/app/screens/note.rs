@@ -221,7 +221,8 @@ pub fn note_bumpable(&self, store: &app_core::store::Store, n: &app_core::store:
 /// own pending note with a txid and a configured node; chain-recovered
 /// records have no raw tx and no fee). `note_can_resend` is what
 /// `on_act_retry` accepts for an own pending note: the stored raw tx
-/// (case a), else a configured node to fetch it from (case b).
+/// (case a), else a configured node to fetch it from (case b) — except a
+/// Dropped note, which needs the stored tx (the node cannot return it).
 /// `keep_unlocked`: leave `note_body` / `note_is_locked` alone (a view-only
 /// self-note unlock that must not be re-locked by a refresh).
 pub fn fill_note_structured(&mut self, id: &str, keep_unlocked: bool) {
@@ -231,7 +232,9 @@ pub fn fill_note_structured(&mut self, id: &str, keep_unlocked: bool) {
     let has_raw = n.raw_hex.as_deref().map(|r| !r.is_empty()).unwrap_or(false);
     let node = self.base_url().is_some() && !n.txids.is_empty();
     let bumpable = self.note_bumpable(store, &n);
-    let can_resend = own_pending && (has_raw || node);
+    // A Dropped note (the mempool lost it) needs its cached raw tx: the node no
+    // longer has it, so case (b) could only fail.
+    let can_resend = own_pending && (has_raw || (node && !n.dropped));
     let info = self.sender_info(store, &n);
     let recipients: Vec<crate::NoteParty> = if !n.recipients.is_empty() {
         n.recipients.clone()

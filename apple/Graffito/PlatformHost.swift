@@ -498,4 +498,10 @@ enum DataDirectory {
     static func standard(home: String = NSHomeDirectory()) -> String {
         (home as NSString).appendingPathComponent("Library/Application Support/Graffito")
     }
+
+    /// What a DEBUG build uses: a clearly separate development folder, never
+    /// the installed app's. (The Keychain is not separated by this.)
+    static func debug(home: String = NSHomeDirectory()) -> String {
+        (home as NSString).appendingPathComponent("Library/Application Support/Graffito-Debug")
+    }
 }

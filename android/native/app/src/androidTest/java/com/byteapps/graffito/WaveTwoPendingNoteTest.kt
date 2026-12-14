@@ -151,7 +151,7 @@ class WaveTwoPendingNoteTest {
     }
 
     @Test fun droppedNoteShowsItsExplanationAndSendAgainWhenTheShellAllowsIt() {
-        val droppedWhy = "The network dropped this note, so it is not on the chain."
+        val droppedWhy = "The network dropped this note, so it is not on the chain. Send it again to publish it."
         show("note-orphaned") { v -> v.copy(note = v.note.copy(noteStatus = uniffi.graffito_shell.NoteStatus.DROPPED, noteCanResend = true)) }
         rule.onNodeWithText("Dropped").assertIsDisplayed()
         rule.onNodeWithText(droppedWhy).assertIsDisplayed()
@@ -164,7 +164,7 @@ class WaveTwoPendingNoteTest {
 
     @Test fun confirmedAndPendingNotesHaveNoExplanationLine() {
         show("note-own-pending")
-        assertEquals(0, onText("The network dropped this note, so it is not on the chain."))
+        assertEquals(0, onText("The network dropped this note, so it is not on the chain. Send it again to publish it."))
         assertEquals(0, onText("The block that held this note was replaced. It may confirm again."))
     }
 
