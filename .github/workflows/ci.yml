@@ -44,6 +44,9 @@ jobs:
           cargo test --locked -p notes-core -p graffito-core
           cargo test --locked -p graffito-shell
           cargo test --locked -p graffito-shell --features uniffi
+          # The State, handlers and their tests (read path, onboarding, act
+          # retry, ...) are behind `app`; without it only ~40 of ~150 run.
+          cargo test --locked -p graffito-shell --features app
           cargo test --locked -p graffito-flows
       - name: app-core (without the two node suites; the Core one runs below)
         run: |
