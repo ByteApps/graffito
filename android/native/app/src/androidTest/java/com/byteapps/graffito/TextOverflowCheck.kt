@@ -1,0 +1,57 @@
+package com.byteapps.graffito
+
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.junit4.ComposeTestRule
+import androidx.compose.ui.text.TextLayoutResult
+
+/**
+ * Gate: no Text on the composed screen may overflow its box (ellipsis or clipped lines).
+ *
+ * Every Compose Text exposes `SemanticsActions.GetTextLayoutResult`, so this needs no hook in the main sources:
+ * it asks each Text for its layout and fails on `hasVisualOverflow`, which is true for an ellipsized or clipped
+ * (maxLines / height) layout. Run it in every largest-font (fontScale 2.0) pass, where cut-off text shows first.
+ *
+ * Text that ellipsizes BY DESIGN is exempt by an explicit allow-list of test-tag prefixes ([ALLOWED_TAG_PREFIXES]),
+ * matched against the Text node and its ancestors. Do not add an entry to hide a real truncation.
+ */
+object TextOverflowCheck {
+    /** Test-tag prefixes (node or any ancestor) whose Text is limited to N lines on purpose, with why. */
+    val ALLOWED_TAG_PREFIXES = listOf(
+        // Home note row: the body is a preview capped at 3 lines (maxLines = 3, Ellipsis); the full note is one tap away.
+        "home.note-row.",
+    )
+
+    private fun tagsOf(n: SemanticsNode): List<String> {
+        val out = ArrayList<String>()
+        var cur: SemanticsNode? = n
+        while (cur != null) { cur.config.getOrNull(SemanticsProperties.TestTag)?.let { out += it }; cur = cur.parent }
+        return out
+    }
+
+    /** Descriptions of every overflowing, non-allow-listed Text now on screen. Empty = clean. */
+    fun findOverflows(rule: ComposeTestRule): List<String> {
+        val hasLayout = SemanticsMatcher("has text layout") { it.config.contains(SemanticsActions.GetTextLayoutResult) }
+        val bad = ArrayList<String>()
+        for (n in rule.onAllNodes(hasLayout, useUnmergedTree = true).fetchSemanticsNodes()) {
+            val results = ArrayList<TextLayoutResult>()
+            n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
+            val r = results.firstOrNull() ?: continue
+            if (!r.hasVisualOverflow) continue
+            val tags = tagsOf(n)
+            if (tags.any { t -> ALLOWED_TAG_PREFIXES.any { t.startsWith(it) } }) continue
+            val text = n.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text } ?: r.layoutInput.text.text
+            bad += "\"${text.take(80)}\" (lines=${r.lineCount}, tags=$tags)"
+        }
+        return bad
+    }
+
+    /** Fail naming every overflowing Text. [where] says which screen/shot, for the message. */
+    fun assertNoOverflow(rule: ComposeTestRule, where: String) {
+        val bad = findOverflows(rule)
+        if (bad.isNotEmpty()) throw AssertionError("Text overflows at the largest font on $where:\n  " + bad.joinToString("\n  "))
+    }
+}

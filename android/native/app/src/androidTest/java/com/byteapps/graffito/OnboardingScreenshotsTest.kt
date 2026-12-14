@@ -65,7 +65,13 @@ class OnboardingScreenshotsTest {
     private val phrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
 
     private val captures = HashMap<String, android.graphics.Bitmap>()
-    private fun shot(n: String, name: String) { TestEnv.screenshot("ob-$n-$name.png")?.let { captures[n] = it } }
+    /** Largest-font gate: every shot of a fontScale >= 2.0 pass also checks no Text overflows (see [TextOverflowCheck]). */
+    private var checkOverflow = false
+    private val overflows = ArrayList<String>()
+    private fun shot(n: String, name: String) {
+        TestEnv.screenshot("ob-$n-$name.png")?.let { captures[n] = it }
+        if (checkOverflow) overflows += TextOverflowCheck.findOverflows(rule).map { "$n: $it" }
+    }
 
     /** The feedback node's text and a crop of capture [n] over its bounds. */
     private fun feedbackArea(n: String): Pair<String, android.graphics.Bitmap> {
@@ -91,6 +97,8 @@ class OnboardingScreenshotsTest {
             android.content.res.Configuration.UI_MODE_NIGHT_YES
 
     private fun variant(name: String, night: Boolean, scale: Float) {
+        checkOverflow = scale >= 2.0f
+        overflows.clear()
         if (!saved) {
             previousNight = TestEnv.nightMode()
             previousFontScale = TestEnv.getSetting("system", "font_scale")
@@ -214,6 +222,8 @@ class OnboardingScreenshotsTest {
         rule.waitForIdle(); Thread.sleep(900)
         snap("dice-start-over-dialog")
         assertEquals(22, n)
+        // Collected over the whole pass so one run names every offender, not only the first.
+        if (overflows.isNotEmpty()) throw AssertionError("Text overflows at the largest font ($name):\n  " + overflows.joinToString("\n  "))
     }
 
     @Test fun light() = variant("light", night = false, scale = 1.0f)

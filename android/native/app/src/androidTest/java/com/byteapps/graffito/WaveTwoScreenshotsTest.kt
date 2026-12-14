@@ -197,6 +197,7 @@ class WaveTwoScreenshotsTest {
             scenario!!.onActivity { ok = Math.abs(it.resources.configuration.fontScale - scale) < 0.01f && isNight(it) == night }
             ok
         }
+        val overflows = ArrayList<String>()
         for ((i, s) in all.withIndex()) {
             state.value = s.views
             shotNo.intValue = i
@@ -208,8 +209,11 @@ class WaveTwoScreenshotsTest {
             // Sheets and dialogs animate in; menus pop.
             Thread.sleep(1000L)
             TestEnv.screenshot("w2-${s.name}-$name.png")
+            if (scale >= 2.0f) overflows += TextOverflowCheck.findOverflows(rule).map { "${s.name}: $it" }
         }
         assertEquals(36, all.size)
+        // Collected over the whole pass so one run names every offender, not only the first.
+        if (overflows.isNotEmpty()) throw AssertionError("Text overflows at the largest font ($name):\n  " + overflows.joinToString("\n  "))
     }
 
     @Test fun light() = variant("light", night = false, scale = 1.0f)
