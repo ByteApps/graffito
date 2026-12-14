@@ -44,17 +44,27 @@ enum LaunchConfig {
         return nil
     }
 
+    #if DEBUG
+    static let isDebugBuild = true
+    #else
+    static let isDebugBuild = false
+    #endif
+
     /// Decides what the process runs.
     ///
-    /// - A hooks-off (store) bridge always runs the real app on the standard
-    ///   data directory with no overrides, unless it is a test host.
+    /// - A hooks-off (store) bridge runs the real app with no overrides, unless
+    ///   it is a test host: a RELEASE build on the standard data directory, a
+    ///   DEBUG build on the separate `Graffito-Debug` folder
+    ///   (`DataDirectory.debug`), so a plain Debug run never touches the
+    ///   installed app's store. An explicit `APP_DATA_DIR` (hooks bridge, below)
+    ///   still wins over both.
     /// - A hooks bridge runs a fixture when asked, and the real app only when
     ///   the environment is hermetic: `GRAFFITO_KEYCHAIN_MEMORY=1` (no keychain
     ///   access at all) and an explicit `APP_DATA_DIR`. Anything else falls back
     ///   to a fixture, so a hand-started test build can never open the real
     ///   store or keychain.
     static func mode(environment: [String: String], arguments: [String], hooksEnabled: Bool,
-                     home: String = NSHomeDirectory()) -> LaunchMode {
+                     home: String = NSHomeDirectory(), debugBuild: Bool = isDebugBuild) -> LaunchMode {
         if let name = fixtureName(environment: environment, arguments: arguments, hooksEnabled: hooksEnabled) {
             return .fixture(name)
         }
@@ -71,7 +81,7 @@ enum LaunchConfig {
             return .fixture("onboarding")
         }
         if hosted { return .inert }
-        return .real(dataDir: DataDirectory.standard(home: home), network: nil)
+        return .real(dataDir: debugBuild ? DataDirectory.debug(home: home) : DataDirectory.standard(home: home), network: nil)
     }
 }
 
