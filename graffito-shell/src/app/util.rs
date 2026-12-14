@@ -259,6 +259,13 @@ pub fn friendly_net_err(raw: &str) -> String {
 /// Esplora don't even agree on where in the string the reason token sits.
 /// `None` for anything not recognized — the existing pass-through/
 /// [`friendly_net_err`] path handles those exactly as before.
+/// True when the node refused a broadcast because the tx's inputs are gone
+/// (spent elsewhere, or never existed on this chain).
+pub fn is_missing_inputs_rejection(e: &str) -> bool {
+    let lower = e.to_ascii_lowercase();
+    ["missing inputs", "missingorspent", "bad-txns-inputs-missingorspent"].iter().any(|s| lower.contains(s))
+}
+
 pub fn map_broadcast_rejection(e: &str) -> Option<&'static str> {
     let lower = e.to_ascii_lowercase();
     const ALREADY: &[&str] = &[

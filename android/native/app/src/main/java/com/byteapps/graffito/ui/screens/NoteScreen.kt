@@ -244,7 +244,7 @@ private fun StatusRow(
 
 /** Why a note is Orphaned or Dropped; null for the states that need no explanation. */
 fun statusExplanation(status: uniffi.graffito_shell.NoteStatus): String? = when (status) {
-    uniffi.graffito_shell.NoteStatus.DROPPED -> "The network dropped this note, so it is not on the chain."
+    uniffi.graffito_shell.NoteStatus.DROPPED -> "The network dropped this note, so it is not on the chain. Send it again to publish it."
     uniffi.graffito_shell.NoteStatus.ORPHANED -> "The block that held this note was replaced. It may confirm again."
     else -> null
 }

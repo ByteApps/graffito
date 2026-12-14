@@ -1141,13 +1141,35 @@ pub fn apply_act_retry_result(&mut self, r: ActRetryResult) {
             if st.unaccepted.remove(&r.ref_id) {
                 st.note_published();
             }
+            // Accepted again: a Dropped record is Pending once more (the next scan
+            // would clear the flag too; this makes the note/Activity row follow now).
+            let mut changed = false;
+            if let Some(store) = st.store.as_mut() {
+                for n in store.notes.iter_mut().filter(|n| n.note_id == r.ref_id && n.dropped) {
+                    n.dropped = false;
+                    changed = true;
+                }
+                for t in store.txs.iter_mut().filter(|t| t.dropped && t.txids.iter().any(|x| *x == r.ref_id)) {
+                    t.dropped = false;
+                    changed = true;
+                }
+            }
+            if changed {
+                st.save_store();
+                st.refresh_open_note();
+            }
             st.view.ui.status = format!("rebroadcast {}…", &txid[..12.min(txid.len())]).into();
             show_toast(&mut st.view, &format!("Rebroadcast ok · {}", &txid[..8.min(txid.len())]));
         }
         Err(e) => {
             println!("cb: act-retry ref={} err={e}", r.ref_id);
             let base = st.base_url().unwrap_or_default();
-            st.view.ui.status = format!("rebroadcast failed: {}", friendly_broadcast_err(&e, &base)).into();
+            st.view.ui.status = if is_missing_inputs_rejection(&e) {
+                "This note can't be sent again: its coins were spent. Write it again to publish it.".to_string()
+            } else {
+                format!("rebroadcast failed: {}", friendly_broadcast_err(&e, &base))
+            }
+            .into();
             show_toast(&mut st.view, "Rebroadcast failed");
         }
     }
