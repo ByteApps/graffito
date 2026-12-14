@@ -447,8 +447,13 @@ step_android() {
   fi
   ( cd android/native && ANDROID_SERIAL="$serial" ./gradlew --console=plain ${sub[@]+"${sub[@]}"} :app:connectedDebugAndroidTest ) || rc=$?
   rm -rf "$OUT/shots/android"; mkdir -p "$OUT/shots/android"
-  find android/native/app/build/outputs/connected_android_test_additional_output -name '*.png' \
+  # Gate self-test images (GateSelfTest's deliberately broken screens) go to their own folder, so nobody
+  # reviewing the product shots reads a negative control as a regression.
+  find android/native/app/build/outputs/connected_android_test_additional_output -name '*.png' ! -path '*/gates/*' \
     -newer "$OUT/emulator.pid" -exec cp {} "$OUT/shots/android/" \; 2>/dev/null || true
+  mkdir -p "$OUT/shots/android-gates"
+  find android/native/app/build/outputs/connected_android_test_additional_output -name '*.png' -path '*/gates/*' \
+    -newer "$OUT/emulator.pid" -exec cp {} "$OUT/shots/android-gates/" \; 2>/dev/null || true
   gate_shots android || rc=1
   # Totals from this run's JUnit XML; a FULL run must also reach the floor.
   local floor=0; [ -s "$OUT/android.subset" ] || floor=$ANDROID_TEST_FLOOR
