@@ -29,7 +29,12 @@
 # NATIVE_VERIFY_ANDROID_TESTS (comma-separated test classes for the android
 # step, e.g. "ReadPathScreensTest,com.byteapps.graffito.StorageTest"; simple
 # names get the com.byteapps.graffito package; unset runs the full suite; the
-# summary then reads "android PASS (subset: N classes)").
+# summary then reads "android PASS 1360s (134 tests, 0 failed)", plus
+# "(subset: N classes)" for a subset; a FULL run fails below 120 tests).
+#
+# Gates: every android/ios/macos screenshot dir is checked by
+# scripts/check-shots.sh and a near-uniform (black/blank) image fails the step,
+# its name in the summary line.
 #
 # Safety: never reads signing material or store credentials, never calls an
 # upload or sign-with-identity step. Preflight refuses to run when credential
@@ -118,6 +123,25 @@ wanted() { # step
   return 0
 }
 
+# Gate: no black/blank screenshots. Runs scripts/check-shots.sh over a step's shots dir,
+# records the offending file names for the summary line. Returns 1 if any.
+gate_shots() { # step
+  local step="$1" out rc=0
+  rm -f "$OUT/$step.uniform"
+  out="$(scripts/check-shots.sh "$OUT/shots/$step" 2>&1)" || rc=$?
+  echo "$out"
+  if [ $rc != 0 ]; then
+    echo "$out" | sed -n 's/^\(UNIFORM\|UNREADABLE\) SHOT.*: //p' | xargs -n1 basename 2>/dev/null | tr '\n' ' ' > "$OUT/$step.uniform"
+    echo "FAIL: $step produced black/blank screenshots (see above)"
+  fi
+  return $rc
+}
+
+# Android instrumentation test floor: a FULL run must execute at least this many
+# tests (same number as the CI job in .github/workflows/ci.yml). Raise it as the
+# suite grows; it exists so an empty or partial run cannot pass.
+ANDROID_TEST_FLOOR=120
+
 run_step() { # name  (runs function step_<name> with output to its log)
   local name="$1" t0 rc status
   if ! wanted "$name"; then
@@ -134,6 +158,8 @@ run_step() { # name  (runs function step_<name> with output to its log)
   status=PASS; [ $rc = 0 ] || { status=FAIL; FAILED=1; }
   local note=""
   if [ "$name" = android ] && [ -s "$OUT/android.subset" ]; then note=" (subset: $(cat "$OUT/android.subset") classes)"; fi
+  if [ "$name" = android ] && [ -s "$OUT/android.totals" ]; then note=" ($(cat "$OUT/android.totals"))$note"; fi
+  if [ -s "$OUT/$name.uniform" ]; then note="$note [uniform shots: $(cat "$OUT/$name.uniform")]"; fi
   printf '%-10s %-5s %5ss%s\n' "$name" "$status" "$(( $(date +%s) - t0 ))" "$note" >> "$SUMMARY"
   [ $rc = 0 ] || { echo "   FAIL (log: $OUT/logs/$name.log)"; tail -5 "$OUT/logs/$name.log" | sed 's/^/   | /'; }
 }
@@ -296,6 +322,7 @@ step_ios() {
     -derivedDataPath "$OUT/dd-ios" || rc=$?
   [ -d "$OUT/ios.xcresult" ] && xcrun xcresulttool export attachments \
     --path "$OUT/ios.xcresult" --output-path "$OUT/shots/ios" || true
+  gate_shots ios || rc=1
   return $rc
 }
 
@@ -381,6 +408,20 @@ step_android() {
   rm -rf "$OUT/shots/android"; mkdir -p "$OUT/shots/android"
   find android/native/app/build/outputs/connected_android_test_additional_output -name '*.png' \
     -newer "$OUT/emulator.pid" -exec cp {} "$OUT/shots/android/" \; 2>/dev/null || true
+  gate_shots android || rc=1
+  # Totals from this run's JUnit XML; a FULL run must also reach the floor.
+  local floor=0; [ -s "$OUT/android.subset" ] || floor=$ANDROID_TEST_FLOOR
+  rm -f "$OUT/android.totals"
+  scripts/junit-totals.py android/native/app/build/outputs/androidTest-results --newer-than "$OUT/emulator.pid" --floor "$floor" \
+    > "$OUT/android.totals.full" || rc=1
+  cat "$OUT/android.totals.full"
+  python3 - "$OUT/android.totals.full" "$OUT/android.totals" <<'PY'
+import re, sys
+m = re.search(r": (\d+) tests, (\d+) failures, (\d+) errors, (\d+) skipped", open(sys.argv[1]).read())
+if m:
+    t, f, e, s = map(int, m.groups())
+    open(sys.argv[2], "w").write(f"{t} tests, {f + e} failed" + (f", {s} skipped" if s else ""))
+PY
   return $rc
 }
 
@@ -388,7 +429,8 @@ step_android() {
 step_macos() {
   rm -rf "$OUT/shots/macos"; mkdir -p "$OUT/shots/macos"
   SCRATCH="$OUT/macos-scratch" RUN_ID="$RUN_ID" SHOTS_DIR="$OUT/shots/macos" \
-    scripts/tests/mac-driver-test.sh
+    scripts/tests/mac-driver-test.sh || return $?
+  gate_shots macos
 }
 
 # ---- 8 slint ---------------------------------------------------------------
