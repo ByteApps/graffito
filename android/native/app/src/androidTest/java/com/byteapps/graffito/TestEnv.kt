@@ -58,7 +58,39 @@ object TestEnv {
 
     /** The system back button as a key event, injected like a real press. */
     fun systemBack() {
+        val t0 = System.currentTimeMillis()
+        val settled = if (InstrumentationRegistry.getArguments().getString("noBackSettle") == "1") "skipped" else awaitInputTargetStable()
+        val waited = System.currentTimeMillis() - t0
+        // The line that makes a "back sent nothing" failure self-diagnosing: which window the key goes to, and the keyboard.
+        android.util.Log.i("FlowTiming", "systemBack waited=${waited}ms settled=$settled ${inputTarget()}")
         inst.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+    }
+
+    /** The window that holds input focus and whether the keyboard is up: where the next key event goes. */
+    fun inputTarget(): String {
+        val focus = shell("dumpsys window").lineSequence().firstOrNull { it.contains("mCurrentFocus=") }?.trim()?.removePrefix("mCurrentFocus=") ?: "?"
+        return "focus=$focus ime=${keyboardShown()}"
+    }
+
+    /**
+     * A system back goes to whatever holds input focus at that instant: a popup menu that is still closing, a dialog,
+     * or the keyboard (which takes the press to hide itself) all swallow it, and the activity's back handler sees
+     * nothing. `waitForIdle` knows none of them: they are separate windows and Compose's idle ignores their
+     * animations. Two failures in CI had exactly that shape (a dropdown item clicked, then back; a keyboard
+     * re-shown a moment after the sample that said "hidden"). So wait until the focused window and the keyboard
+     * state have not changed for 400 ms, capped at 8 s; the caller then presses into a settled target.
+     */
+    private fun awaitInputTargetStable(): String {
+        val t0 = System.currentTimeMillis()
+        var last = ""
+        var since = t0
+        while (System.currentTimeMillis() - t0 < 8_000) {
+            val now = inputTarget()
+            if (now != last) { last = now; since = System.currentTimeMillis() }
+            else if (System.currentTimeMillis() - since >= 400) return "stable"
+            Thread.sleep(100)
+        }
+        return "timeout"
     }
 
     /**
