@@ -236,6 +236,27 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      # Download every dependency and build both APKs before the emulator starts, retrying only a
+      # download failure. Maven/Gradle repositories failed twice on 2026-12-14 ("could not resolve
+      # plugin artifact", "Could not find kotlin-stdlib") and each time failed the required check with
+      # zero tests run. A compile error is not retried: it fails at once with its own message.
+      - name: Build the app and test APKs (retry downloads)
+        working-directory: android/native
+        run: |
+          set -o pipefail   # this workflow's shell is bash -e; without it the tee hides gradle's exit status
+          for attempt in 1 2 3; do
+            if ./gradlew --console=plain -Pgraffito.abis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"; then
+              exit 0
+            fi
+            if ! grep -qE 'Could not (resolve|find|GET|HEAD|download)|Read timed out|Connection reset|status code 5[0-9][0-9]' "$RUNNER_TEMP/gradle-build.log"; then
+              echo "::error::Gradle build failed (not a download failure); not retrying."
+              exit 1
+            fi
+            echo "::warning::Gradle dependency download failed (attempt $attempt of 3); retrying in $((attempt * 30))s."
+            sleep $((attempt * 30))
+          done
+          echo "::error::Gradle dependency download failed 3 times."
+          exit 1
       - name: Instrumentation tests (API 36, x86_64, Google APIs)
         uses: reactivecircus/android-emulator-runner@v2
         with:
