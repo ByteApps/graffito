@@ -14,14 +14,18 @@ import androidx.compose.ui.text.TextLayoutResult
  * Every Compose Text exposes `SemanticsActions.GetTextLayoutResult`, so this needs no hook in the main sources:
  * it asks each Text for its layout and fails on truncation (see [isTruncated]). Run it in every largest-font (fontScale 2.0) pass, where cut-off text shows first.
  *
- * Text that ellipsizes BY DESIGN is exempt by an explicit allow-list of test-tag prefixes ([ALLOWED_TAG_PREFIXES]),
+ * Text that ellipsizes BY DESIGN is exempt by an explicit allow-list of whole test tags ([ALLOWED_TAGS], regexes),
  * matched against the Text node and its ancestors. Do not add an entry to hide a real truncation.
  */
 object TextOverflowCheck {
-    /** Test-tag prefixes (node or any ancestor) whose Text is limited to N lines on purpose, with why. */
-    val ALLOWED_TAG_PREFIXES = listOf(
-        // Home note row: the body is a preview capped at 3 lines (maxLines = 3, Ellipsis); the full note is one tap away.
-        "home.note-row.",
+    /**
+     * Whole test tags (node or any ancestor) whose Text is limited to N lines on purpose, with why. Match the one Text
+     * that is capped, never a container: a row-level entry would also hide a cut-off status or date in that row.
+     */
+    val ALLOWED_TAGS = listOf(
+        // Home note row preview: capped at 3 lines (maxLines = 3, Ellipsis); the full note is one tap away. Only the
+        // preview; the row's visibility overline, status and date are still checked.
+        Regex("""home\.note-row\.\d+\.text"""),
     )
 
     private fun tagsOf(n: SemanticsNode): List<String> {
@@ -66,7 +70,7 @@ object TextOverflowCheck {
             val r = results.firstOrNull() ?: continue
             if (!isTruncated(r)) continue
             val tags = tagsOf(n)
-            if (tags.any { t -> ALLOWED_TAG_PREFIXES.any { t.startsWith(it) } }) continue
+            if (tags.any { t -> ALLOWED_TAGS.any { it.matches(t) } }) continue
             val text = n.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text } ?: r.layoutInput.text.text
             bad += "\"${text.take(80)}\" (lines=${r.lineCount}, width=${r.size.width}, lineRight=${r.getLineRight(r.lineCount - 1)}, tags=$tags)"
         }
