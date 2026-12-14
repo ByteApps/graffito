@@ -4,6 +4,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -103,7 +105,7 @@ class WaveThreeScreensTest {
     @Test fun settingsIsASectionedListWithEveryRowDispatching() {
         launch("settings", Route.SETTINGS)
         assertEquals("a tab root: no back control", 0, count(Ids.NAV_BACK))
-        for (h in listOf("Key and account", "Notes", "Connection", "General")) rule.onNode(hasText(h) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).performScrollTo().assertIsDisplayed()
+        for (h in listOf("Key and account", "Notes", "Connection", "Advanced", "General")) rule.onNode(hasText(h) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).performScrollTo().assertIsDisplayed()
         // Apple-only and Wallet-tab cards are not here.
         assertEquals(0, onText("iCloud backup"))
         assertEquals(0, onText("Sweep wallet"))
@@ -111,8 +113,7 @@ class WaveThreeScreensTest {
         assertEquals("regtest", textOf(Ids.SETTINGS_NETWORK))
 
         // Key and account.
-        val v = model.views.value!!
-        rule.onNodeWithText(v.settings.settingsIdentity).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Recovery phrase · regtest · 2 notebooks").performScrollTo().assertIsDisplayed()
         tap(Ids.OPEN_ACCOUNT_PICKER)
         tap(Ids.REVEAL_PUBLIC)
         tap(Ids.REVEAL_PRIVATE)
@@ -167,7 +168,7 @@ class WaveThreeScreensTest {
         choose("Pay from", "Ask each time", Ids.SET_COMPOSE_DEFAULT_PAYFROM)
         waitInputs(listOf(ViewInput.ComposeDefaultPayfrom("ask")))
         waitDispatched(listOf(Action.Settings(SettingsAction.SetComposeDefaultPayfrom("ask"))))
-        choose("Coin selection", "Consolidate", Ids.SET_COMPOSE_DEFAULT_COINS)
+        choose("Coin selection", "Combine coins", Ids.SET_COMPOSE_DEFAULT_COINS)
         waitInputs(listOf(ViewInput.ComposeDefaultCoins("consolidate")))
         waitDispatched(listOf(Action.Settings(SettingsAction.SetComposeDefaultCoins("consolidate"))))
         // The gift is a field: typing is an input, Done commits it.
@@ -176,7 +177,7 @@ class WaveThreeScreensTest {
         rule.onNodeWithTag(Ids.SET_COMPOSE_DEFAULT_GIFT).performImeAction()
         waitDispatched(listOf(Action.Settings(SettingsAction.SetComposeDefaultGift("500"))))
         // Note size and locktime.
-        choose("Note size limit", "80 compat", Ids.SET_CHUNK)
+        choose("Note size", "Compatibility with older relays", Ids.SET_CHUNK)
         waitInputs(listOf(ViewInput.ChunkCustom(false)))
         waitDispatched(listOf(Action.Settings(SettingsAction.SetChunk("80"))))
         choose("Transaction locktime", "Zero", Ids.SET_LOCKTIME)
@@ -186,21 +187,43 @@ class WaveThreeScreensTest {
 
     @Test fun explorerCustomRowShowsItsFieldAndCommitsOnDone() {
         launch("settings", Route.SETTINGS)
-        // Regtest has no preset: the only row is Custom, so its field shows.
+        // Regtest has no preset: the only row is Custom, so its field shows; nothing is set, and the rows say so.
+        assertEquals("the node row and the explorer row both say it is not set", 2, onText("Custom, not set"))
         rule.onNodeWithTag(Ids.SET_EXPLORER_CUSTOM).performScrollTo().performTextReplacement("https://mempool.example")
         waitInputs(listOf(ViewInput.ExplorerCustomText("https://mempool.example")))
         rule.onNodeWithTag(Ids.SET_EXPLORER_CUSTOM).performImeAction()
         waitDispatched(listOf(Action.Settings(SettingsAction.SetExplorerCustom("https://mempool.example"))))
     }
 
-    @Test fun customNodeRowHasAnEsploraUrlField() {
+    @Test fun commitFieldsCommitWhenTheUserLeavesThem() {
+        launch("settings-electrum-node", Route.SETTINGS)
+        // The custom fee rate: typing is an input; moving to another field is the commit, not only the keyboard's Done.
+        rule.onNodeWithTag(Ids.SET_COMPOSE_DEFAULT_FEE).performScrollTo().performClick()
+        rule.onNodeWithTag(Ids.SET_COMPOSE_DEFAULT_FEE).performTextReplacement("5")
+        waitInputs(listOf(ViewInput.ComposeDefaultFeeRate("5")))
+        rule.onNodeWithTag(Ids.NODE_ADDRESS_FIELD).performScrollTo().performClick()
+        waitDispatched(listOf(Action.Settings(SettingsAction.SetComposeDefaultFee("custom", "5"))))
+    }
+
+    @Test fun customNodeRowHasAnEsploraUrlFieldAndOneSaveButton() {
         launch("settings", Route.SETTINGS)
         // The fixture selects the last row, Custom.
         assertEquals("no Core fields on the Custom row", 0, count(Ids.NODE_PASS_FIELD))
-        rule.onNodeWithTag(Ids.SET_NODE_CUSTOM).performScrollTo().performTextReplacement("https://esplora.example/api")
+        // Nothing to save yet, and a URL that is not https:// is not savable.
+        rule.onNodeWithTag(Ids.SET_NODE_CUSTOM).performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithTag(Ids.NODE_ADDRESS_FIELD).performTextReplacement("http://esplora.example/api")
+        waitInputs(listOf(ViewInput.NodeCustomText("http://esplora.example/api")))
+        rule.onNodeWithTag(Ids.SET_NODE_CUSTOM).assertIsNotEnabled()
+        rule.onNodeWithTag(Ids.NODE_ADDRESS_FIELD).performTextReplacement("https://esplora.example/api")
         waitInputs(listOf(ViewInput.NodeCustomText("https://esplora.example/api")))
-        rule.onNodeWithTag(Ids.SET_NODE_CUSTOM).performImeAction()
+        rule.onNodeWithTag(Ids.SET_NODE_CUSTOM).assertIsEnabled().performClick()
         waitDispatched(listOf(Action.Settings(SettingsAction.SetNodeCustom("https://esplora.example/api"))))
+    }
+
+    @Test fun customNodeSetShowsItsHostAndAGiftBelowTheMinimumShowsItsError() {
+        launch("settings-custom-node-set", Route.SETTINGS)
+        assertTrue("the node row names the host", onText("Custom · mempool.example") >= 1)
+        rule.onNodeWithText("below dust (330 sats) — the network would reject the note").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun coreNodeAddressCredentialsAreMaskedAndSavedInOrder() {
@@ -219,7 +242,8 @@ class WaveThreeScreensTest {
         var autofill = -1
         scenario!!.onActivity { autofill = it.window.decorView.rootView.importantForAutofill }
         assertEquals(android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS, autofill)
-        // The health line is the shell's, with the warning in the same place.
+        // The health line is the shell's; a warning has its own icon.
+        rule.onNodeWithContentDescription("Warning").performScrollTo().assertIsDisplayed()
         rule.onNodeWithTag(Ids.NODE_HEALTH).performScrollTo()
         assertEquals("connected · tip 4603 · no txindex (sender names on external notes won't resolve)", textOf(Ids.NODE_HEALTH))
         // Remember the password: a switch (on in the fixture), sent as an input then an action.
@@ -245,6 +269,7 @@ class WaveThreeScreensTest {
         assertEquals("no credentials for an Electrum server", 0, count(Ids.NODE_PASS_FIELD))
         rule.onNodeWithTag(Ids.NODE_HEALTH).performScrollTo()
         assertEquals("connected · electrs 0.10.9 · tip 4603", textOf(Ids.NODE_HEALTH))
+        rule.onNodeWithContentDescription("Connected").assertIsDisplayed()
         tap(Ids.SET_NODE_ELECTRUM_ADDRESS)
         waitDispatched(listOf(Action.Settings(SettingsAction.SetNodeElectrumAddress("192.168.1.10:60401"))))
         // The fixture's fee is the custom tier at 3 sat/vB: its field shows and commits.
@@ -274,19 +299,22 @@ class WaveThreeScreensTest {
         for (h in listOf("Note to yourself", "Send to an address", "Recent")) rule.onNodeWithText(h).performScrollTo().assertIsDisplayed()
         assertEquals("Contact A", textOf(Ids.contactRowName(0)))
         assertEquals(1, count(Ids.contactRow(1)))
-        rule.onNodeWithText("PQ").assertIsDisplayed()
-        // Self, a recent contact, a typed address and Scan.
+        // The contact with a quantum key says so in words, not with a badge; the other says nothing.
+        assertEquals(1, onText("Quantum key"))
+        // Scanning is not offered until the scanner ships, so there is nothing to tap and no error to show.
+        assertEquals(0, count(Ids.CONTACT_SCAN))
+        assertEquals(0, onText("Scan"))
+        // Self, a recent contact and a typed address.
+        rule.onNodeWithText("My notebook").assertIsDisplayed()
         rule.onAllNodesWithTag(Ids.PICK_CONTACT)[0].performClick()
         tap(Ids.contactRow(0))
-        rule.onNodeWithText("Taproot or SegWit address").performScrollTo().performTextReplacement("bcrt1qexamplefixtureaddress")
+        rule.onNodeWithText("Bitcoin address").performScrollTo().performTextReplacement("bcrt1qexamplefixtureaddress")
         waitInputs(listOf(ViewInput.ContactInput("bcrt1qexamplefixtureaddress")))
         tapText("Use this address")
-        tap(Ids.CONTACT_SCAN)
         waitDispatched(listOf(
             Action.Contacts(ContactsAction.PickContact("self")),
             Action.Contacts(ContactsAction.PickContact(v.ui.contacts[0].address)),
             Action.Contacts(ContactsAction.PickContact("bcrt1qexamplefixtureaddress")),
-            Action.Contacts(ContactsAction.ContactScan),
         ))
         // Each row's menu: Rename and Remove.
         rule.onAllNodesWithContentDescription("Contact options")[0].performScrollTo().performClick()
@@ -301,22 +329,38 @@ class WaveThreeScreensTest {
         waitDispatched(listOf(Action.Ui(UiAction.NavBack)))
     }
 
-    @Test fun sweepPickerHasNoSelfRowAndSaysWhereTheWalletGoes() {
+    @Test fun invalidAddressShowsTheShellsErrorUnderTheField() {
+        launch("contacts-invalid-address", Route.CONTACTS)
+        rule.onNodeWithText("not a valid regtest address").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun emptyContactsShowNoRecentSection() {
+        launch("contacts-empty", Route.CONTACTS)
+        rule.onNodeWithText("Send to an address").assertIsDisplayed()
+        assertEquals(0, onText("Recent"))
+    }
+
+    @Test fun sweepPickerHasNoSelfRowAndExplainsBeforeTheField() {
         launch("contacts-sweep", Route.CONTACTS)
-        rule.onNodeWithText("Sweep to").assertIsDisplayed()
+        rule.onNodeWithText("Send all funds to").assertIsDisplayed()
         assertEquals(0, onText("Note to yourself"))
-        assertEquals(0, onText("Self — my notebook"))
-        rule.onNodeWithText("The whole wallet, every notebook's coins, goes to this address in one transaction.").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText("Taproot or SegWit address").performScrollTo().performTextReplacement("bcrt1qexamplefixtureaddress")
-        rule.onNodeWithTag(Ids.PICK_CONTACT).performScrollTo().performClick()
+        assertEquals(0, onText("My notebook"))
+        val explanation = rule.onNodeWithText("Every notebook's coins go to this address in one transaction. The network fee comes out of the total.")
+            .performScrollTo().fetchSemanticsNode().boundsInRoot
+        val field = rule.onNodeWithText("Bitcoin address").fetchSemanticsNode().boundsInRoot
+        assertTrue("the explanation is above the field", explanation.bottom <= field.top + 1f)
+        rule.onNodeWithText("Bitcoin address").performScrollTo().performTextReplacement("bcrt1qexamplefixtureaddress")
+        rule.onNodeWithText("Send all funds here").performScrollTo().performClick()
         waitDispatched(listOf(Action.Contacts(ContactsAction.PickContact("bcrt1qexamplefixtureaddress"))))
     }
 
     @Test fun renameContactDialogSendsNameSavesAndCancels() {
         launch("modal-rename-address", Route.CONTACTS)
         rule.waitUntil(WAIT_MS) { count(Ids.MODAL_RENAME_ADDRESS) == 1 }
+        // A contact that already has a name is renamed; the old Set button is gone, Save does it.
+        rule.onNodeWithText("Rename contact").assertIsDisplayed()
+        assertEquals(0, onText("Set quantum key"))
         assertEquals("Contact A", editable(Ids.MODAL_RENAME_ADDRESS_FIELD))
-        // A contact with no quantum key shows the field to set one.
         rule.onNodeWithText("Their quantum public key").assertIsDisplayed()
         rule.onNodeWithTag(Ids.MODAL_RENAME_ADDRESS_FIELD).performTextReplacement("Contact B")
         waitInputs(listOf(ViewInput.RenameInput("Contact B")))
@@ -324,6 +368,25 @@ class WaveThreeScreensTest {
         waitDispatched(listOf(Action.Modals(ModalsAction.SaveRename("Contact B"))))
         tap(Ids.CANCEL_RENAME)
         waitDispatched(listOf(Action.Ui(UiAction.CancelRename)))
+    }
+
+    @Test fun savePastedQuantumKeyAppliesItBeforeSaving() {
+        launch("modal-rename-address", Route.CONTACTS)
+        rule.waitUntil(WAIT_MS) { count(Ids.MODAL_RENAME_ADDRESS) == 1 }
+        rule.onNodeWithText("Their quantum public key").performTextReplacement("pq-key-fixture")
+        waitInputs(listOf(ViewInput.RenamePqInput("pq-key-fixture")))
+        tap(Ids.SAVE_RENAME)
+        // Save sets the pasted key first; the name is saved only once the shell has accepted the key (it has not
+        // here: a fixture's view does not change), so the dialog is still the one the user is looking at.
+        waitDispatched(listOf(Action.Ui(UiAction.ContactPqSet("pq-key-fixture"))))
+        assertEquals(1, count(Ids.MODAL_RENAME_ADDRESS))
+    }
+
+    @Test fun quantumKeyCanBeReadFromAFile() {
+        launch("modal-rename-address", Route.CONTACTS)
+        rule.waitUntil(WAIT_MS) { count(Ids.MODAL_RENAME_ADDRESS) == 1 }
+        tap(Ids.CONTACT_PQ_FILE)
+        waitDispatched(listOf(Action.Modals(ModalsAction.ContactPqFile)))
     }
 
     @Test fun removeContactDialogRemovesOrCancels() {

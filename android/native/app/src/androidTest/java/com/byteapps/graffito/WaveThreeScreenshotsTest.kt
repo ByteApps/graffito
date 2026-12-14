@@ -64,27 +64,36 @@ class WaveThreeScreenshotsTest {
         val electrum = fixture("settings-electrum-node")
         val composeOnly = settings.copy(settings = settings.settings.copy(settingsComposeOnly = true))
         val contacts = fixture("contacts")
+        val custom = fixture("settings-custom-node-set")
         val toText = { t: String -> { r: ComposeTestRule -> r.onNodeWithText(t).performScrollTo(); Unit } }
         val toTag = { t: String -> { r: ComposeTestRule -> r.onNodeWithTag(t).performScrollTo(); Unit } }
         val open = { title: String -> { r: ComposeTestRule -> r.onNodeWithText(title).performScrollTo().performClick(); Unit } }
         return listOf(
             Shot("settings-top", Route.SETTINGS, settings),
-            Shot("settings-key-bottom", Route.SETTINGS, settings, toTag(Ids.OPEN_RESET_CONFIRM)),
-            Shot("settings-notes", Route.SETTINGS, settings, toText("Note size limit")),
+            Shot("settings-notes", Route.SETTINGS, settings, toText("Coin selection")),
             Shot("settings-connection", Route.SETTINGS, settings, toText("Block explorer")),
-            Shot("settings-general", Route.SETTINGS, settings, toTag(Ids.OPEN_SOURCE)),
+            Shot("settings-advanced", Route.SETTINGS, settings, toText("Transaction locktime")),
+            Shot("settings-bottom", Route.SETTINGS, settings, toTag(Ids.OPEN_RESET_CONFIRM)),
             Shot("settings-network-dialog", Route.SETTINGS, settings, open("Network")),
             Shot("settings-node-dialog", Route.SETTINGS, settings, open("Bitcoin node")),
             Shot("settings-fee-dialog", Route.SETTINGS, settings, open("Fee")),
+            Shot("settings-info-dialog", Route.SETTINGS, settings) {
+                it.onAllNodesWithContentDescription("More about Bitcoin node")[0].performScrollTo().performClick()
+            },
             Shot("settings-core-node", Route.SETTINGS, core, toTag(Ids.NODE_ADDRESS_FIELD)),
             Shot("settings-core-credentials", Route.SETTINGS, core, toTag(Ids.SET_NODE_CORE_CREDS)),
             Shot("settings-core-health", Route.SETTINGS, core, toTag(Ids.NODE_HEALTH)),
+            Shot("settings-core-unreachable", Route.SETTINGS, fixture("settings-core-unreachable"), toTag(Ids.NODE_HEALTH)),
+            Shot("settings-core-rejected", Route.SETTINGS, fixture("settings-core-rejected"), toTag(Ids.NODE_HEALTH)),
             Shot("settings-electrum-node", Route.SETTINGS, electrum, toTag(Ids.NODE_HEALTH)),
             Shot("settings-custom-fee", Route.SETTINGS, electrum, toTag(Ids.SET_COMPOSE_DEFAULT_FEE)),
+            Shot("settings-custom-url", Route.SETTINGS, custom, toTag(Ids.SET_NODE_CUSTOM)),
+            Shot("settings-gift-low", Route.SETTINGS, custom, toTag(Ids.SET_COMPOSE_DEFAULT_GIFT)),
             Shot("settings-compose-only", Route.SETTINGS, composeOnly),
             Shot("settings-reset-dialog", Route.SETTINGS, fixture("modal-reset-confirm")),
             Shot("contacts", Route.CONTACTS, contacts),
-            Shot("contacts-recent", Route.CONTACTS, contacts, toText("Recent")),
+            Shot("contacts-empty", Route.CONTACTS, fixture("contacts-empty")),
+            Shot("contacts-invalid-address", Route.CONTACTS, fixture("contacts-invalid-address")),
             Shot("contacts-row-menu", Route.CONTACTS, contacts) { it.onAllNodesWithContentDescription("Contact options")[0].performScrollTo().performClick() },
             Shot("contacts-sweep", Route.CONTACTS, fixture("contacts-sweep")),
             Shot("contacts-rename-dialog", Route.CONTACTS, fixture("modal-rename-address")),
@@ -123,6 +132,8 @@ class WaveThreeScreenshotsTest {
             scenario!!.onActivity { ok = Math.abs(it.resources.configuration.fontScale - scale) < 0.01f && isNight(it) == night }
             ok
         }
+        val dedup = ShotDedup.Pass()
+        val overflows = ArrayList<String>()
         for ((i, s) in all.withIndex()) {
             state.value = s.views
             shotNo.intValue = i
@@ -133,9 +144,12 @@ class WaveThreeScreenshotsTest {
             rule.waitForIdle()
             // Sheets and dialogs animate in; menus pop.
             Thread.sleep(1000L)
-            TestEnv.screenshot("w3-${s.name}-$name.png")
+            dedup.record(s.name, TestEnv.screenshot("w3-${s.name}-$name.png"))
+            if (scale >= 2.0f) overflows += TextOverflowCheck.findOverflows(rule).map { "${s.name}: $it" }
         }
-        assertEquals(21, all.size)
+        assertEquals(27, all.size)
+        dedup.assertNoDuplicates(name)
+        if (overflows.isNotEmpty()) throw AssertionError("Text overflows at the largest font ($name):\n  " + overflows.joinToString("\n  "))
     }
 
     @Test fun light() = variant("light", night = false, scale = 1.0f)

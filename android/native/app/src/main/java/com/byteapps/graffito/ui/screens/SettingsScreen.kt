@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -16,8 +17,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -48,7 +50,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.byteapps.graffito.Ids
 import com.byteapps.graffito.RedactedSecret
@@ -87,13 +89,22 @@ fun chunkChoice(view: SettingsView): String = when {
     else -> "custom"
 }
 
+/** The host part of an address or URL: `https://mempool.example/api` -> `mempool.example`. */
+fun hostOf(url: String): String = url.trim().substringAfter("://").substringBefore("/").substringBefore("?")
+
+/** What a "Custom…" choice reads as once chosen: its host, or that it is not set yet. */
+fun customSummary(value: String): String = if (value.isBlank()) "Custom, not set" else "Custom · ${hostOf(value)}"
+
+/** The first letter capitalised, for a shell summary that starts in lower case. */
+private fun String.capitalised(): String = replaceFirstChar { it.uppercase() }
+
 /**
- * Settings (Settings tab root): a sectioned list. Key and account, Notes (the compose defaults and
- * the note size and locktime policy), Connection (network, Bitcoin node, block explorer) and General
- * (About and help). Every row sends the shell's own Settings action; nothing here decides policy.
- * Rows for screens built in later waves (private keys, quantum keys) only navigate.
- * The iCloud backup row of the Apple apps and the wallet cards (coins, spending wallet, sweep) are
- * not here: the first is Apple-only and the second belong to the Wallet tab.
+ * Settings (Settings tab root): a sectioned list. Key and account, Notes (the compose defaults),
+ * Connection (network, Bitcoin node, block explorer), Advanced (note size, locktime) and General
+ * (About and help, then the destructive "Use a different key…" last). Every row sends the shell's own
+ * Settings action; nothing here decides policy. Rows for screens built in later waves (private keys,
+ * quantum keys) only navigate. The iCloud backup row of the Apple apps and the wallet cards (coins,
+ * spending wallet, sweep) are not here: the first is Apple-only and the second belong to the Wallet tab.
  */
 @Composable
 fun SettingsScreen(
@@ -104,17 +115,18 @@ fun SettingsScreen(
     onBack: (() -> Unit)?,
 ) {
     val composeOnly = view.settingsComposeOnly
-    ScreenScaffold(Route.SETTINGS, if (composeOnly) "Compose defaults" else "Settings", if (composeOnly) onBack else null) { pad ->
+    ScreenScaffold(Route.SETTINGS, if (composeOnly) "Writing defaults" else "Settings", if (composeOnly) onBack else null) { pad ->
         Column(
             Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
         ) {
             if (!composeOnly) {
                 KeyAndAccountSection(ui, view, dispatch, input)
-                NotesSection(ui, view, dispatch, input, composeOnly = false)
+                NotesSection(ui, view, dispatch, input, header = true)
                 ConnectionSection(ui, view, dispatch, input)
+                AdvancedSection(view, dispatch, input)
                 GeneralSection(dispatch)
             } else {
-                NotesSection(ui, view, dispatch, input, composeOnly = true)
+                NotesSection(ui, view, dispatch, input, header = false)
             }
             if (ui.status.isNotEmpty()) StatusLine(ui.status, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
         }
@@ -140,7 +152,6 @@ private fun SettingsRow(
     tag: String? = null,
     summaryTag: String? = null,
     danger: Boolean = false,
-    chevron: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     var mod = Modifier.fillMaxWidth().heightIn(min = 56.dp)
@@ -156,12 +167,15 @@ private fun SettingsRow(
         supportingContent = summary?.takeIf { it.isNotEmpty() }?.let { s ->
             { Text(s, modifier = if (summaryTag != null) Modifier.testTag(summaryTag) else Modifier, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         },
-        trailingContent = trailing ?: if (chevron) ({ Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) }) else null,
+        trailingContent = trailing,
         modifier = mod,
     )
 }
 
-/** A row that opens a single-choice dialog (Material's list-preference pattern); [onPick] gets the chosen value. */
+/**
+ * A row that opens a single-choice dialog (Material's list-preference pattern); [onPick] gets the chosen value.
+ * [summary] replaces the chosen option's label (for a "Custom" choice that says what it is set to).
+ */
 @Composable
 private fun ChoiceRow(
     title: String,
@@ -171,11 +185,12 @@ private fun ChoiceRow(
     optionTag: String,
     summaryTag: String? = null,
     rowTag: String? = null,
+    summary: String? = null,
 ) {
     var open by rememberSaveable(title) { mutableStateOf(false) }
     SettingsRow(
-        title, options.firstOrNull { it.first == selected }?.second ?: selected,
-        onClick = { open = true }, tag = rowTag, summaryTag = summaryTag, chevron = true,
+        title, summary ?: options.firstOrNull { it.first == selected }?.second ?: selected,
+        onClick = { open = true }, tag = rowTag, summaryTag = summaryTag,
     )
     if (open) {
         AlertDialog(
@@ -213,10 +228,82 @@ private fun SwitchRow(title: String, summary: String?, checked: Boolean, onChang
     )
 }
 
-/** A text note under a row, in the secondary colour. */
+/** A text note under a row, in the secondary colour. One sentence; more goes behind an [InfoHint]. */
 @Composable
 private fun Hint(text: String, color: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = color, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
+}
+
+/** One sentence under a row, and an info button that opens the rest in a dialog. */
+@Composable
+private fun InfoHint(text: String, title: String, detail: String) {
+    var open by rememberSaveable(text) { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        IconButton(onClick = { open = true }, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Outlined.Info, contentDescription = "More about $title")
+        }
+    }
+    if (open) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text(title) },
+            text = { Text(detail) },
+            confirmButton = { TextButton(onClick = { open = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Close") } },
+        )
+    }
+}
+
+/**
+ * A text field whose value is committed (one shell action) when the user leaves it or presses Done,
+ * not on every keystroke; typing is only the shell's input. A commit of text already committed is skipped.
+ */
+@Composable
+private fun CommitField(
+    shellValue: String,
+    tag: String,
+    label: String,
+    keyboardType: KeyboardType,
+    onInput: (String) -> Long,
+    onCommit: (String) -> Unit,
+    error: String = "",
+    caption: String? = null,
+    vertical: Dp = 4.dp,
+) {
+    val field = rememberShellField(shellValue, ViewSection.SETTINGS, onInput)
+    var focused by rememberSaveable { mutableStateOf(false) }
+    var committed by rememberSaveable { mutableStateOf(shellValue) }
+    val commit = {
+        if (field.text != committed) {
+            committed = field.text
+            onCommit(field.text)
+        }
+    }
+    val supporting = error.ifEmpty { caption.orEmpty() }
+    ShellTextField(
+        field,
+        Modifier.padding(horizontal = 16.dp, vertical = vertical).testTag(tag).onFocusChanged { f ->
+            if (focused && !f.isFocused) commit()
+            focused = f.isFocused
+        },
+        label = label, singleLine = true,
+        keyboardOptions = KeyboardOptions(
+            keyboardType = keyboardType, imeAction = ImeAction.Done,
+            autoCorrectEnabled = keyboardType != KeyboardType.Uri,
+        ),
+        keyboardActions = KeyboardActions(onDone = { commit() }),
+        isError = error.isNotEmpty(),
+        supportingText = supporting.takeIf { it.isNotEmpty() }?.let { t -> { Text(t) } },
+    )
+}
+
+/** The one save button of the three node modes: "Save and check connection". */
+@Composable
+private fun SaveConnectionButton(enabled: Boolean, tag: String, onClick: () -> Unit) {
+    Button(
+        onClick = onClick, enabled = enabled,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).heightIn(min = 48.dp).testTag(tag),
+    ) { Text("Save and check connection") }
 }
 
 // ---- Key and account ---------------------------------------------------------------------------
@@ -244,19 +331,19 @@ private fun KeyAndAccountSection(ui: UiView, view: SettingsView, dispatch: (Acti
     }
     // Wallet-level on purpose: kind, network and notebook count; the notebooks own their accounts and addresses.
     SettingsRow(
-        "Account", view.settingsIdentity,
+        "Account", view.settingsIdentity.capitalised(),
         onClick = if (view.settingsHierarchical) ({ dispatch(Action.Settings(SettingsAction.OpenAccountPicker)) }) else null,
-        tag = Ids.OPEN_ACCOUNT_PICKER, chevron = view.settingsHierarchical,
+        tag = Ids.OPEN_ACCOUNT_PICKER,
     )
     HorizontalDivider()
     if (view.revealCanPublic) {
-        SettingsRow("Public keys", "Account xpub, descriptor and addresses", { dispatch(Action.Settings(SettingsAction.RevealPublic)) }, Ids.REVEAL_PUBLIC, chevron = true)
+        SettingsRow("Public keys", "Account xpub, descriptor and addresses", { dispatch(Action.Settings(SettingsAction.RevealPublic)) }, Ids.REVEAL_PUBLIC)
         HorizontalDivider()
     }
     if (!ui.watchOnly) {
-        SettingsRow("Private keys", "Recovery phrase and private keys. Needs your screen lock.", { dispatch(Action.Settings(SettingsAction.RevealPrivate)) }, Ids.REVEAL_PRIVATE, chevron = true)
+        SettingsRow("Private keys", "Recovery phrase and private keys. Needs your screen lock.", { dispatch(Action.Settings(SettingsAction.RevealPrivate)) }, Ids.REVEAL_PRIVATE)
         HorizontalDivider()
-        SettingsRow("Quantum keys", "A post-quantum receive key for this notebook", { dispatch(Action.Settings(SettingsAction.OpenPqKeys)) }, Ids.OPEN_PQ_KEYS, chevron = true)
+        SettingsRow("Quantum keys", "A post-quantum receive key for this notebook", { dispatch(Action.Settings(SettingsAction.OpenPqKeys)) }, Ids.OPEN_PQ_KEYS)
         HorizontalDivider()
     }
     val (pqOn, setPq) = rememberShellFlag(view.composeDefaultPqMlkem == "on", ViewSection.SETTINGS) { v ->
@@ -266,17 +353,14 @@ private fun KeyAndAccountSection(ui: UiView, view: SettingsView, dispatch: (Acti
         "Quantum protection", "Add post-quantum encryption to a directed note when the recipient has a quantum key.", pqOn,
         { v -> setPq(v); dispatch(Action.Settings(SettingsAction.SetComposeDefaultPqMlkem(if (v) "on" else "off"))) }, Ids.SET_COMPOSE_DEFAULT_PQ_MLKEM,
     )
-    HorizontalDivider()
-    // Destructive: the confirmation dialog (Modal.RESET_CONFIRM) is the second step.
-    SettingsRow("Use a different key…", null, { dispatch(Action.Ui(UiAction.OpenResetConfirm)) }, Ids.OPEN_RESET_CONFIRM, danger = true)
 }
 
 // ---- Notes -------------------------------------------------------------------------------------
 
 @Composable
-private fun NotesSection(ui: UiView, view: SettingsView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long, composeOnly: Boolean) {
-    SectionHeader("Notes")
-    Hint("What a fresh note starts with. Each of these can be changed for one note while writing it.")
+private fun NotesSection(ui: UiView, view: SettingsView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long, header: Boolean) {
+    if (header) SectionHeader("Notes")
+    InfoHint("What a new note starts with.", "Writing defaults", "Each of these can be changed for one note while you are writing it.")
     ChoiceRow(
         "New notes", listOf("private" to "Private", "public" to "Public"), view.composeDefaultVisibility,
         { v -> input(ViewInput.ComposeDefaultVisibility(v)); dispatch(Action.Settings(SettingsAction.SetComposeDefaultVisibility(v))) },
@@ -289,40 +373,17 @@ private fun NotesSection(ui: UiView, view: SettingsView, dispatch: (Action) -> U
         Ids.SET_COMPOSE_DEFAULT_FEE,
     )
     if (view.composeDefaultFeeTier == "custom") {
-        val rate = rememberShellField(view.composeDefaultFeeRate, ViewSection.SETTINGS) { input(ViewInput.ComposeDefaultFeeRate(it)) }
-        ShellTextField(
-            rate, Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag(Ids.SET_COMPOSE_DEFAULT_FEE), label = "Fee rate (sat/vB)", singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { dispatch(Action.Settings(SettingsAction.SetComposeDefaultFee("custom", rate.text))) }),
+        CommitField(
+            view.composeDefaultFeeRate, Ids.SET_COMPOSE_DEFAULT_FEE, "Fee rate (sat/vB)", KeyboardType.Decimal,
+            { input(ViewInput.ComposeDefaultFeeRate(it)) }, { dispatch(Action.Settings(SettingsAction.SetComposeDefaultFee("custom", it))) },
         )
     }
     HorizontalDivider()
-    // Gift: committed when the field loses focus or Done is pressed, like the Slint field.
-    run {
-        val gift = rememberShellField(view.composeDefaultGift, ViewSection.SETTINGS) { input(ViewInput.ComposeDefaultGift(it)) }
-        var focused by rememberSaveable { mutableStateOf(false) }
-        // The last text sent to the shell: losing focus after Done must not send the same value twice.
-        var committed by rememberSaveable { mutableStateOf(view.composeDefaultGift) }
-        val commit = {
-            if (gift.text != committed) {
-                committed = gift.text
-                dispatch(Action.Settings(SettingsAction.SetComposeDefaultGift(gift.text)))
-            }
-        }
-        ShellTextField(
-            gift,
-            Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag(Ids.SET_COMPOSE_DEFAULT_GIFT)
-                .onFocusChanged { f ->
-                    if (focused && !f.isFocused) commit()
-                    focused = f.isFocused
-                },
-            label = "Gift to recipients (sats)", singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { commit() }),
-            isError = view.composeDefaultGiftError.isNotEmpty(),
-            supportingText = { Text(view.composeDefaultGiftError.ifEmpty { "Minimum 330 sats (the dust limit)." }) },
-        )
-    }
+    CommitField(
+        view.composeDefaultGift, Ids.SET_COMPOSE_DEFAULT_GIFT, "Gift to recipients (sats)", KeyboardType.Number,
+        { input(ViewInput.ComposeDefaultGift(it)) }, { dispatch(Action.Settings(SettingsAction.SetComposeDefaultGift(it))) },
+        error = view.composeDefaultGiftError, caption = "At least 330 sats, the smallest amount the network accepts.", vertical = 8.dp,
+    )
     HorizontalDivider()
     ChoiceRow(
         "Pay from",
@@ -337,52 +398,10 @@ private fun NotesSection(ui: UiView, view: SettingsView, dispatch: (Action) -> U
     )
     HorizontalDivider()
     ChoiceRow(
-        "Coin selection", listOf("fewest" to "Fewest coins", "consolidate" to "Consolidate"), view.composeDefaultCoins,
+        "Coin selection", listOf("fewest" to "Fewest coins", "consolidate" to "Combine coins"), view.composeDefaultCoins,
         { v -> input(ViewInput.ComposeDefaultCoins(v)); dispatch(Action.Settings(SettingsAction.SetComposeDefaultCoins(v))) },
         Ids.SET_COMPOSE_DEFAULT_COINS,
     )
-    if (composeOnly) return
-    HorizontalDivider()
-    // Note size limit: Standard suits modern relays; 80 is the compatibility fallback.
-    ChoiceRow(
-        "Note size limit",
-        listOf("standard" to "Standard", "compat" to "80 compat", "custom" to "Custom"),
-        chunkChoice(view),
-        { v ->
-            when (v) {
-                "standard" -> { input(ViewInput.ChunkCustom(false)); dispatch(Action.Settings(SettingsAction.SetChunk("100000"))) }
-                "compat" -> { input(ViewInput.ChunkCustom(false)); dispatch(Action.Settings(SettingsAction.SetChunk("80"))) }
-                else -> input(ViewInput.ChunkCustom(true))
-            }
-        },
-        Ids.SET_CHUNK,
-    )
-    if (chunkChoice(view) == "custom") {
-        val chunk = rememberShellField(view.chunkText, ViewSection.SETTINGS) { input(ViewInput.ChunkText(it)) }
-        ShellTextField(
-            chunk, Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag(Ids.SET_CHUNK), label = "Bytes per output (20 to 100000)", singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { dispatch(Action.Settings(SettingsAction.SetChunk(chunk.text))) }),
-        )
-    }
-    Hint("Largest OP_RETURN chunk per output. If a broadcast is rejected, switch to 80 compat and write the note again.")
-    HorizontalDivider()
-    ChoiceRow(
-        "Transaction locktime",
-        listOf("tip" to "Chain height", "zero" to "Zero", "custom" to "Custom"),
-        view.locktimeMode,
-        { v -> input(ViewInput.LocktimeMode(v)); dispatch(Action.Settings(SettingsAction.SetLocktime(v, view.locktimeText))) },
-        Ids.SET_LOCKTIME,
-    )
-    if (view.locktimeMode == "custom") {
-        val height = rememberShellField(view.locktimeText, ViewSection.SETTINGS) { input(ViewInput.LocktimeText(it)) }
-        ShellTextField(
-            height, Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag(Ids.SET_LOCKTIME), label = "Block height", singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { dispatch(Action.Settings(SettingsAction.SetLocktime("custom", height.text))) }),
-        )
-    }
-    if (view.locktimeEffective.isNotEmpty()) Hint(view.locktimeEffective)
 }
 
 // ---- Connection --------------------------------------------------------------------------------
@@ -403,20 +422,44 @@ private fun ConnectionSection(ui: UiView, view: SettingsView, dispatch: (Action)
     ExplorerBlock(view, dispatch, input)
 }
 
+/** One status line for a node check: a check mark when it is fine, a warning when the shell says so. */
+@Composable
+private fun HealthLine(text: String, warn: Boolean) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top,
+    ) {
+        val ok = !warn && text.startsWith("connected")
+        if (warn) Icon(Icons.Filled.Warning, contentDescription = "Warning", tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(20.dp))
+        else if (ok) Icon(Icons.Filled.CheckCircle, contentDescription = "Connected", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+        Text(
+            text, Modifier.weight(1f).testTag(Ids.NODE_HEALTH), style = MaterialTheme.typography.bodyMedium,
+            color = if (warn) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
 @Composable
 private fun NodeBlock(ui: UiView, view: SettingsView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long) {
     val core = nodeCoreRowSelected(ui)
     val electrum = nodeElectrumRowSelected(ui)
     val custom = nodeCustomRowSelected(ui)
     // The provider choices come from the shell: the network's presets, then Bitcoin Core, Electrum server, Custom.
+    val label = ui.nodeOptions.getOrNull(ui.nodeIndex).orEmpty()
+    val backend = ui.nodeBackendLabel.takeIf { (ui.nodeIsCore || ui.nodeIsElectrum) && it.isNotEmpty() && it != label }?.let { " · $it" }.orEmpty()
     ChoiceRow(
-        "Bitcoin node" + if (ui.nodeIsCore || ui.nodeIsElectrum) " · ${ui.nodeBackendLabel}" else "",
-        ui.nodeOptions.mapIndexed { i, label -> i.toString() to label },
+        "Bitcoin node",
+        ui.nodeOptions.mapIndexed { i, l -> i.toString() to l },
         ui.nodeIndex.toString(),
         { v -> val i = v.toInt(); input(ViewInput.NodeIndex(i)); dispatch(Action.Settings(SettingsAction.SetNodePreset(i))) },
         Ids.SET_NODE_PRESET,
+        summary = if (custom) customSummary(view.nodeCustomText) else label + backend,
     )
-    Hint("Scans and broadcasts go through this server, which learns your address and IP. Use a provider, your own Esplora or mempool node, an Electrum server (the kind Sparrow uses) or Bitcoin Core.")
+    InfoHint(
+        "This server sees your addresses and IP.", "Bitcoin node",
+        "Scans and broadcasts go through this server. Use a provider, your own Esplora or mempool node, an Electrum server (the kind Sparrow uses) or Bitcoin Core. " +
+            "Your own node has no price oracle, so USD estimates stay hidden while it is active.",
+    )
     val address = rememberShellField(ui.nodeAddressText, ViewSection.UI) { input(ViewInput.NodeAddressText(it)) }
     if (core || electrum) {
         val saveAddress = {
@@ -427,38 +470,30 @@ private fun NodeBlock(ui: UiView, view: SettingsView, dispatch: (Action) -> Unit
             label = if (core) "Node address" else "Server address", singleLine = true,
             placeholder = if (core) "192.168.1.10:8332 or umbrel.local" else "192.168.1.10:50001 or umbrel.local",
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { saveAddress() }),
+            keyboardActions = KeyboardActions(onDone = { if (address.text.isNotBlank()) saveAddress() }),
         )
         if (electrum) {
-            Hint("Plain TCP to your electrs. Use Tailscale, Tor or an SSH tunnel unless it is on this network. Your server has no price oracle, so USD estimates stay hidden while it is active.")
-            Button(
-                onClick = { saveAddress() }, enabled = address.text.isNotBlank(),
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).heightIn(min = 48.dp).testTag(Ids.SET_NODE_ELECTRUM_ADDRESS),
-            ) { Text("Check connection") }
+            InfoHint(
+                "This connection is unencrypted. Use Tailscale, Tor or an SSH tunnel unless the server runs on this device.", "Electrum server",
+                "Plain TCP to your electrs. Your server has no price oracle, so USD estimates stay hidden while it is active.",
+            )
+            SaveConnectionButton(address.text.isNotBlank(), Ids.SET_NODE_ELECTRUM_ADDRESS) { saveAddress() }
         }
     }
     if (core) CoreCredentials(view, dispatch, input, address)
     if (custom) {
         val url = rememberShellField(view.nodeCustomText, ViewSection.SETTINGS) { input(ViewInput.NodeCustomText(it)) }
+        val valid = url.text.trim().let { it.startsWith("https://") && it.length > "https://".length }
         ShellTextField(
-            url, Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag(Ids.SET_NODE_CUSTOM),
+            url, Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag(Ids.NODE_ADDRESS_FIELD),
             label = "Esplora URL", singleLine = true, placeholder = "https://mempool.example/api",
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { dispatch(Action.Settings(SettingsAction.SetNodeCustom(url.text))) }),
+            keyboardActions = KeyboardActions(onDone = { if (valid) dispatch(Action.Settings(SettingsAction.SetNodeCustom(url.text))) }),
+            supportingText = { Text("Starts with https://") },
         )
-        Button(
-            onClick = { dispatch(Action.Settings(SettingsAction.SetNodeCustom(url.text))) },
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).heightIn(min = 48.dp),
-        ) { Text("Use this URL") }
+        SaveConnectionButton(valid, Ids.SET_NODE_CUSTOM) { dispatch(Action.Settings(SettingsAction.SetNodeCustom(url.text))) }
     }
-    if ((core || electrum) && view.nodeHealthText.isNotEmpty()) {
-        Text(
-            view.nodeHealthText,
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag(Ids.NODE_HEALTH),
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (ui.nodeHealthWarn) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
+    if (view.nodeHealthText.isNotEmpty()) HealthLine(view.nodeHealthText, ui.nodeHealthWarn)
 }
 
 /**
@@ -476,7 +511,10 @@ private fun CoreCredentials(view: SettingsView, dispatch: (Action) -> Unit, inpu
         dispatch(Action.Settings(SettingsAction.SetNodeCoreCreds(user.text, RedactedSecret(pass.text))))
         dispatch(Action.Settings(SettingsAction.SetNodeAddress(address.text)))
     }
-    Hint("RPC user name and password. They are kept on this device only and never in the node address.")
+    InfoHint(
+        "The password crosses the network unencrypted. Use Tailscale, Tor or an SSH tunnel unless the node runs on this device.", "RPC credentials",
+        "The RPC user name and password are kept on this device only, never in the node address.",
+    )
     ShellTextField(
         user, Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag(Ids.NODE_USER_FIELD), label = "RPC user", singleLine = true,
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next),
@@ -486,45 +524,86 @@ private fun CoreCredentials(view: SettingsView, dispatch: (Action) -> Unit, inpu
         sensitiveClipboard = true,
         visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
         keyboardOptions = secretKeyboard(ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { save() }),
+        keyboardActions = KeyboardActions(onDone = { if (address.text.isNotBlank()) save() }),
         trailingIcon = {
             IconButton(onClick = { show = !show }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Icon(if (show) VisibilityOffIcon else VisibilityIcon, contentDescription = if (show) "Hide password" else "Show password")
             }
         },
     )
-    Hint("The password crosses the network in plain text over http. Use Tailscale, Tor or an SSH tunnel unless the node is on this device's network.")
     val (saveCreds, setSaveCreds) = rememberShellFlag(view.nodeCoreSaveCreds, ViewSection.SETTINGS) { input(ViewInput.NodeCoreSaveCreds(it)) }
     SwitchRow(
         "Remember the password", if (saveCreds) "Stored on this device, protected by the system." else "Kept in memory for this session only. You will enter it again next time.",
         saveCreds, { v -> setSaveCreds(v); dispatch(Action.Settings(SettingsAction.SetNodeCoreSaveCreds(v))) }, Ids.SET_NODE_CORE_SAVE_CREDS,
     )
-    Hint("Your node has no price oracle, so USD estimates stay hidden while it is active and no third-party price lookup happens.")
-    Button(
-        onClick = { save() }, enabled = address.text.isNotBlank(),
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).heightIn(min = 48.dp).testTag(Ids.SET_NODE_CORE_CREDS),
-    ) { Text("Save and check connection") }
+    SaveConnectionButton(address.text.isNotBlank(), Ids.SET_NODE_CORE_CREDS) { save() }
 }
 
 @Composable
 private fun ExplorerBlock(view: SettingsView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long) {
+    val custom = view.explorerOptions.isNotEmpty() && view.explorerIndex == view.explorerOptions.size - 1
     ChoiceRow(
         "Block explorer",
         view.explorerOptions.mapIndexed { i, label -> i.toString() to label },
         view.explorerIndex.toString(),
         { v -> val i = v.toInt(); input(ViewInput.ExplorerIndex(i)); dispatch(Action.Settings(SettingsAction.SetExplorerPreset(i))) },
         Ids.SET_EXPLORER_PRESET,
+        summary = if (custom) customSummary(view.explorerCustomText) else null,
     )
-    Hint("Where Explorer links open a transaction: the link becomes the site's address followed by /tx/ and the transaction id.")
-    if (view.explorerOptions.isNotEmpty() && view.explorerIndex == view.explorerOptions.size - 1) {
-        val custom = rememberShellField(view.explorerCustomText, ViewSection.SETTINGS) { input(ViewInput.ExplorerCustomText(it)) }
-        ShellTextField(
-            custom, Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag(Ids.SET_EXPLORER_CUSTOM),
-            label = "Explorer address", singleLine = true, placeholder = "https://your-mempool-host (no trailing /tx)",
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { dispatch(Action.Settings(SettingsAction.SetExplorerCustom(custom.text))) }),
+    InfoHint(
+        "Where Explorer links open a transaction.", "Block explorer",
+        "The link becomes the site's address followed by /tx/ and the transaction id.",
+    )
+    if (custom) {
+        CommitField(
+            view.explorerCustomText, Ids.SET_EXPLORER_CUSTOM, "Explorer address", KeyboardType.Uri,
+            { input(ViewInput.ExplorerCustomText(it)) }, { dispatch(Action.Settings(SettingsAction.SetExplorerCustom(it))) },
+            caption = "Your mempool host, without a trailing /tx",
         )
     }
+}
+
+// ---- Advanced ----------------------------------------------------------------------------------
+
+@Composable
+private fun AdvancedSection(view: SettingsView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long) {
+    SectionHeader("Advanced")
+    // Note size: Standard suits modern relays; the compatibility choice is the fallback.
+    ChoiceRow(
+        "Note size",
+        listOf("standard" to "Standard", "compat" to "Compatibility with older relays", "custom" to "Custom"),
+        chunkChoice(view),
+        { v ->
+            when (v) {
+                "standard" -> { input(ViewInput.ChunkCustom(false)); dispatch(Action.Settings(SettingsAction.SetChunk("100000"))) }
+                "compat" -> { input(ViewInput.ChunkCustom(false)); dispatch(Action.Settings(SettingsAction.SetChunk("80"))) }
+                else -> input(ViewInput.ChunkCustom(true))
+            }
+        },
+        Ids.SET_CHUNK,
+    )
+    if (chunkChoice(view) == "custom") {
+        CommitField(
+            view.chunkText, Ids.SET_CHUNK, "Bytes per output (20 to 100000)", KeyboardType.Number,
+            { input(ViewInput.ChunkText(it)) }, { dispatch(Action.Settings(SettingsAction.SetChunk(it))) },
+        )
+    }
+    Hint("If a note is rejected, choose Compatibility with older relays and write it again.")
+    HorizontalDivider()
+    ChoiceRow(
+        "Transaction locktime",
+        listOf("tip" to "Chain height", "zero" to "Zero", "custom" to "Custom"),
+        view.locktimeMode,
+        { v -> input(ViewInput.LocktimeMode(v)); dispatch(Action.Settings(SettingsAction.SetLocktime(v, view.locktimeText))) },
+        Ids.SET_LOCKTIME,
+    )
+    if (view.locktimeMode == "custom") {
+        CommitField(
+            view.locktimeText, Ids.SET_LOCKTIME, "Block height", KeyboardType.Number,
+            { input(ViewInput.LocktimeText(it)) }, { dispatch(Action.Settings(SettingsAction.SetLocktime("custom", it))) },
+        )
+    }
+    if (view.locktimeEffective.isNotEmpty()) Hint(view.locktimeEffective)
 }
 
 // ---- General -----------------------------------------------------------------------------------
@@ -534,13 +613,19 @@ private fun GeneralSection(dispatch: (Action) -> Unit) {
     SectionHeader("General")
     val rows = listOf("About" to "about", "Help" to "help", "Questions and answers" to "faq", "Privacy" to "privacy", "Terms and disclaimer" to "terms")
     for ((label, kind) in rows) {
-        SettingsRow(label, null, { dispatch(Action.Settings(SettingsAction.OpenInfo(kind))) }, Ids.OPEN_INFO, chevron = true)
+        SettingsRow(label, null, { dispatch(Action.Settings(SettingsAction.OpenInfo(kind))) }, Ids.OPEN_INFO)
         HorizontalDivider()
     }
     SettingsRow("Source code", "Opens the project page in your browser", { dispatch(Action.Settings(SettingsAction.OpenSource)) }, Ids.OPEN_SOURCE)
+    HorizontalDivider()
+    // Destructive, so last: the confirmation dialog (Modal.RESET_CONFIRM) is the second step.
+    SettingsRow("Use a different key…", null, { dispatch(Action.Ui(UiAction.OpenResetConfirm)) }, Ids.OPEN_RESET_CONFIRM, danger = true)
 }
 
-/** The reset confirmation (Modal.RESET_CONFIRM). Cancel is the shell's back; the confirmed step is `ResetIdentity`. */
+/**
+ * The reset confirmation (Modal.RESET_CONFIRM). Cancel is the shell's back; the confirmed step is `ResetIdentity`.
+ * The protecting sentence comes first and the body never scrolls: at the largest font all of it is on screen.
+ */
 @Composable
 fun ResetConfirmDialog(onConfirm: () -> Unit, onCancel: () -> Unit) {
     AlertDialog(
@@ -548,11 +633,16 @@ fun ResetConfirmDialog(onConfirm: () -> Unit, onCancel: () -> Unit) {
         modifier = Modifier.testTag(Ids.MODAL_RESET_CONFIRM),
         title = { Text("Use a different key?") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("This removes the current key from this device and returns to the start, where you can create a new key or import a different one.")
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+                    Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(24.dp))
+                    Text(
+                        "Make sure your recovery phrase is written down. Without it, this key is gone for good.",
+                        Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
                 Text(
-                    "Your notes and funds stay on the chain. Import the same key and account again and everything comes back. " +
-                        "Make sure your recovery phrase is written down: without it, this key is gone.",
+                    "This removes the key from this device. Your notes and funds stay on the chain; import the same key to get them back.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

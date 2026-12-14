@@ -22,7 +22,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -35,6 +34,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,14 +62,13 @@ import uniffi.graffito_shell.UiView
 /** The contacts screen's title: it is the recipient picker of compose, adding a recipient to a multi-recipient note, and the sweep destination picker. */
 fun contactsTitle(ui: UiView): String = when {
     ui.pickingExtra -> "Add recipient"
-    ui.pickMode == "sweep" -> "Sweep to"
+    ui.pickMode == "sweep" -> "Send all funds to"
     else -> "Send to"
 }
 
 class ContactsCallbacks(
     /** `"self"` or an address. */
     val onPick: (String) -> Unit,
-    val onScan: () -> Unit,
     val onAddress: (String) -> Long,
     val onRename: (address: String, name: String, synced: Boolean) -> Unit,
     val onRemove: (address: String, name: String) -> Unit,
@@ -78,8 +77,10 @@ class ContactsCallbacks(
 
 /**
  * Contacts (shell route `Contacts`): the recipient picker. A sectioned list: a note to yourself (not when
- * sweeping or adding an extra recipient), an address to send to (typed, pasted or scanned) and the recent
- * recipients, each with a Rename and Remove menu. The iCloud "Sync now" button is Apple-only and not here.
+ * sweeping or adding an extra recipient), an address to send to (typed or pasted) and the recent
+ * recipients, each with a Rename and Remove menu. Scanning a QR code is not offered until the scanner ships
+ * (a shell action exists, but the bridge cannot decode camera frames yet), and the iCloud "Sync now" button
+ * is Apple-only.
  */
 @Composable
 fun ContactsScreen(ui: UiView, cb: ContactsCallbacks) {
@@ -90,37 +91,32 @@ fun ContactsScreen(ui: UiView, cb: ContactsCallbacks) {
             if (!sweep && !ui.pickingExtra) {
                 Section("Note to yourself")
                 ListItem(
-                    headlineContent = { Text("Self — my notebook", style = MaterialTheme.typography.titleMedium) },
+                    headlineContent = { Text("My notebook", style = MaterialTheme.typography.titleMedium) },
                     supportingContent = { Text("A note in your own notebook.") },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { cb.onPick("self") }.testTag(Ids.PICK_CONTACT),
                 )
                 HorizontalDivider()
             }
             Section(if (sweep) "Destination address" else "Send to an address")
-            ExcludeFromAutofill()
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Column(Modifier.weight(1f)) {
-                    ShellTextField(
-                        address, label = "Taproot or SegWit address", singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { cb.onPick(address.text) }),
-                        isError = ui.status.isNotEmpty(),
-                        supportingText = ui.status.takeIf { it.isNotEmpty() }?.let { s -> { Text(s, Modifier.testTag(Ids.STATUS)) } },
-                    )
-                }
-                TextButton(onClick = cb.onScan, modifier = Modifier.heightIn(min = 56.dp).testTag(Ids.CONTACT_SCAN)) { Text("Scan") }
-            }
-            Button(
-                onClick = { cb.onPick(address.text) }, enabled = address.text.isNotBlank(),
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).heightIn(min = 48.dp).testTag(Ids.PICK_CONTACT),
-            ) { Text(if (sweep) "Sweep here" else "Use this address") }
             // Sweep leaves the wallet: the destination is an external address (moving coins between notebooks is Consolidate).
             if (sweep) {
                 Text(
-                    "The whole wallet, every notebook's coins, goes to this address in one transaction.",
-                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    "Every notebook's coins go to this address in one transaction. The network fee comes out of the total.",
+                    Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            ExcludeFromAutofill()
+            ShellTextField(
+                address, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), label = "Bitcoin address", placeholder = "bc1…", singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { cb.onPick(address.text) }),
+                isError = ui.status.isNotEmpty(),
+                supportingText = ui.status.takeIf { it.isNotEmpty() }?.let { s -> { Text(s, Modifier.testTag(Ids.STATUS)) } },
+            )
+            Button(
+                onClick = { cb.onPick(address.text) }, enabled = address.text.isNotBlank(),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).heightIn(min = 48.dp).testTag(Ids.PICK_CONTACT),
+            ) { Text(if (sweep) "Send all funds here" else "Use this address") }
             if (ui.contacts.isNotEmpty()) {
                 Section("Recent")
                 ui.contacts.forEachIndexed { i, c ->
@@ -155,10 +151,14 @@ private fun ContactRow(index: Int, c: ContactItem, cb: ContactsCallbacks) {
             if (c.name.isEmpty()) MonoText(c.address, Modifier.testTag(Ids.contactRowName(index)), style = MaterialTheme.typography.bodyMedium, middle = true)
             else Text(c.name, Modifier.testTag(Ids.contactRowName(index)), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
         },
-        supportingContent = if (c.name.isNotEmpty()) ({ MonoText(c.address, middle = true) }) else null,
+        supportingContent = if (c.name.isNotEmpty() || c.pq) ({
+            Column {
+                if (c.name.isNotEmpty()) MonoText(c.address, middle = true)
+                if (c.pq) Text("Quantum key", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+            }
+        }) else null,
         trailingContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (c.pq) Badge(Modifier.padding(end = 4.dp)) { Text("PQ") }
                 Box {
                     IconButton(onClick = { menu = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                         Icon(Icons.Filled.MoreVert, contentDescription = "Contact options")
@@ -182,7 +182,9 @@ private fun ContactRow(index: Int, c: ContactItem, cb: ContactsCallbacks) {
 
 /**
  * Name a contact (Modal.RENAME_ADDRESS): the name, and the contact's post-quantum public key (set or removed).
- * The iCloud "Save to iCloud" choice is Apple-only. Cancel and dismiss are the shell's `CancelRename`.
+ * A key pasted (or read from a file) is applied by Save itself: Save sets the key first, and only when the shell
+ * accepted it saves the name and closes. A refused key shows the shell's error under the field and the dialog
+ * stays open. The iCloud "Save to iCloud" choice is Apple-only. Cancel and dismiss are the shell's `CancelRename`.
  */
 @Composable
 fun RenameContactDialog(
@@ -192,43 +194,52 @@ fun RenameContactDialog(
     onPqText: (String) -> Long,
     onPqSet: (String) -> Unit,
     onPqRemove: () -> Unit,
+    onPqFile: () -> Unit,
     onSave: (String) -> Unit,
     onCancel: () -> Unit,
 ) {
+    val initialName = remember { modals.renameInput }
     val name = rememberShellField(modals.renameInput, ViewSection.MODALS, onName)
-    val pq = rememberShellField(modals.renamePqInput, ViewSection.MODALS, onPqText)
+    // Editing the key cancels a Save that is still waiting for the shell's answer about the previous text.
+    var waiting by remember { mutableStateOf(false) }
+    val pq = rememberShellField(modals.renamePqInput, ViewSection.MODALS) { waiting = false; onPqText(it) }
+    val hasKey = ui.renamePqDisplay.isNotEmpty()
+    // The shell took the key (it now shows as set): finish the Save.
+    LaunchedEffect(waiting, ui.renamePqDisplay) {
+        if (waiting && ui.renamePqDisplay.isNotEmpty()) { waiting = false; onSave(name.text) }
+    }
+    val save = {
+        if (!hasKey && pq.text.isNotBlank()) { waiting = true; onPqSet(pq.text) } else onSave(name.text)
+    }
     AlertDialog(
         onDismissRequest = onCancel,
         modifier = Modifier.testTag(Ids.MODAL_RENAME_ADDRESS),
-        title = { Text("Name this contact") },
+        title = { Text(if (initialName.isNotEmpty()) "Rename contact" else "Name this contact") },
         text = {
             ExcludeFromAutofill()
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 MonoText(ui.renameAddress, middle = true)
                 ShellTextField(
                     name, Modifier.testTag(Ids.MODAL_RENAME_ADDRESS_FIELD), singleLine = true, label = "Name", placeholder = "Leave empty to clear the name",
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { onSave(name.text) }),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 )
                 Text("Quantum key", style = MaterialTheme.typography.titleSmall)
-                if (ui.renamePqDisplay.isNotEmpty()) {
+                if (hasKey) {
                     Text(ui.renamePqDisplay, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlinedButton(onClick = onPqRemove, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.CONTACT_PQ_REMOVE)) { Text("Remove quantum key") }
                 } else {
                     ShellTextField(
                         pq, singleLine = true, label = "Their quantum public key", placeholder = "Paste it here",
                         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { onPqSet(pq.text) }),
+                        keyboardActions = KeyboardActions(onDone = { save() }),
+                        isError = modals.renamePqError.isNotEmpty(),
+                        supportingText = modals.renamePqError.takeIf { it.isNotEmpty() }?.let { e -> { Text(e) } },
                     )
-                    OutlinedButton(
-                        onClick = { onPqSet(pq.text) }, enabled = pq.text.isNotBlank(),
-                        modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.CONTACT_PQ_SET),
-                    ) { Text("Set quantum key") }
+                    TextButton(onClick = onPqFile, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.CONTACT_PQ_FILE)) { Text("From file…") }
                 }
-                if (modals.renamePqError.isNotEmpty()) Text(modals.renamePqError, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(name.text) }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.SAVE_RENAME)) { Text("Save") } },
+        confirmButton = { TextButton(onClick = { save() }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.SAVE_RENAME)) { Text("Save") } },
         dismissButton = { TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.CANCEL_RENAME)) { Text("Cancel") } },
     )
 }

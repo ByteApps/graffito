@@ -517,11 +517,6 @@ fun GraffitoContent(
                     ui,
                     ContactsCallbacks(
                         onPick = { dispatch(Action.Contacts(ContactsAction.PickContact(it))) },
-                        // TODO(contract): camera frames need a Rust QR decoder on the bridge (the same gap as the key import).
-                        onScan = {
-                            dispatch(Action.Contacts(ContactsAction.ContactScan))
-                            notice = "QR scanning is not available in this build yet. Paste the address."
-                        },
                         onAddress = { input(ViewInput.ContactInput(it)) },
                         onRename = { a, n, synced -> dispatch(Action.Ui(UiAction.StartRename(a, n, synced))) },
                         onRemove = { a, n -> dispatch(Action.Contacts(ContactsAction.ConfirmRemove(a, n))) },
@@ -559,6 +554,8 @@ fun GraffitoContent(
             onPqText = { input(ViewInput.RenamePqInput(it)) },
             onPqSet = { dispatch(Action.Ui(UiAction.ContactPqSet(it))) },
             onPqRemove = { dispatch(Action.Ui(UiAction.ContactPqRemove)) },
+            // The shell's own picker (the host's Storage Access Framework read) fills the key field.
+            onPqFile = { dispatch(Action.Modals(ModalsAction.ContactPqFile)) },
             onSave = { dispatch(Action.Modals(ModalsAction.SaveRename(it))) },
             onCancel = { dispatch(Action.Ui(UiAction.CancelRename)) },
         )

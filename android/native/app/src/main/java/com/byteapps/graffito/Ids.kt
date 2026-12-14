@@ -193,6 +193,7 @@ object Ids {
     const val CANCEL_RENAME = "ui.cancel-rename"
     const val CONTACT_PQ_SET = "ui.contact-pq-set"
     const val CONTACT_PQ_REMOVE = "ui.contact-pq-remove"
+    const val CONTACT_PQ_FILE = "modals.contact-pq-file"
     const val MODAL_CONFIRM_REMOVE = "modal.confirm-remove-address"
     const val REMOVE_CONTACT = "modals.remove-contact"
     const val CANCEL_REMOVE = "ui.cancel-remove"
@@ -220,6 +221,6 @@ object Ids {
         SET_COMPOSE_DEFAULT_PAYFROM, SET_COMPOSE_DEFAULT_COINS, SET_COMPOSE_DEFAULT_PQ_MLKEM,
         PICK_CONTACT, CONTACT_SCAN, CONFIRM_REMOVE, START_RENAME,
         MODAL_RESET_CONFIRM, RESET_IDENTITY, MODAL_RENAME_ADDRESS, MODAL_RENAME_ADDRESS_FIELD, SAVE_RENAME, CANCEL_RENAME,
-        CONTACT_PQ_SET, CONTACT_PQ_REMOVE, MODAL_CONFIRM_REMOVE, REMOVE_CONTACT, CANCEL_REMOVE,
+        CONTACT_PQ_SET, CONTACT_PQ_REMOVE, CONTACT_PQ_FILE, MODAL_CONFIRM_REMOVE, REMOVE_CONTACT, CANCEL_REMOVE,
     )
 }
