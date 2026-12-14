@@ -76,7 +76,21 @@ final class Wave1Tests: XCTestCase {
         let home = "/home-x"
         let std = DataDirectory.standard(home: home)
         // Store build: real, standard directory, no overrides.
-        XCTAssertEqual(LaunchConfig.mode(environment: [:], arguments: [], hooksEnabled: false, home: home), .real(dataDir: std, network: nil))
+        XCTAssertEqual(LaunchConfig.mode(environment: [:], arguments: [], hooksEnabled: false, home: home, debugBuild: false), .real(dataDir: std, network: nil))
+        // A Debug build never opens the installed app's folder: it uses Graffito-Debug.
+        let dbg = DataDirectory.debug(home: home)
+        XCTAssertEqual(dbg, "/home-x/Library/Application Support/Graffito-Debug")
+        XCTAssertNotEqual(dbg, std)
+        XCTAssertEqual(LaunchConfig.mode(environment: [:], arguments: [], hooksEnabled: false, home: home, debugBuild: true), .debugGuarded)
+        XCTAssertEqual(LaunchConfig.mode(environment: ["GRAFFITO_DEBUG_REAL": "0"], arguments: [], hooksEnabled: false, home: home, debugBuild: true), .debugGuarded)
+        XCTAssertEqual(LaunchConfig.mode(environment: ["GRAFFITO_DEBUG_REAL": "1"], arguments: [], hooksEnabled: false, home: home, debugBuild: true), .real(dataDir: dbg, network: nil))
+        // Release ignores the opt-in.
+        XCTAssertEqual(LaunchConfig.mode(environment: ["GRAFFITO_DEBUG_REAL": "1"], arguments: [], hooksEnabled: false, home: home, debugBuild: false), .real(dataDir: std, network: nil))
+        // An explicit APP_DATA_DIR on a hermetic hooks launch still wins in Debug.
+        XCTAssertEqual(LaunchConfig.mode(environment: ["APP_DATA_DIR": "/x", "GRAFFITO_KEYCHAIN_MEMORY": "1"], arguments: [], hooksEnabled: true, home: home, debugBuild: true), .real(dataDir: "/x", network: nil))
+        // This build's own default follows its configuration.
+        XCTAssertEqual(LaunchConfig.mode(environment: [:], arguments: [], hooksEnabled: false, home: home),
+                       LaunchConfig.isDebugBuild ? .debugGuarded : .real(dataDir: std, network: nil))
         // Test switches against a bridge WITHOUT hooks are refused, never run for real.
         for env in [["APP_DATA_DIR": "/x"], ["GRAFFITO_KEYCHAIN_MEMORY": "1"], ["APP_NETWORK": "regtest"], ["GRAFFITO_FIXTURE": "info"]] {
             XCTAssertEqual(LaunchConfig.mode(environment: env, arguments: [], hooksEnabled: false, home: home), .refused, "\(env)")
