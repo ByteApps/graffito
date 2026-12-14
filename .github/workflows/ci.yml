@@ -247,6 +247,13 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
           script: cd android/native && ./gradlew --console=plain -Pgraffito.abis=x86_64 :app:connectedDebugAndroidTest
+      - name: Test totals and floor
+        # Runs after a failed emulator step too, so the log always says how many
+        # tests ran. The floor exists so an empty or partial run cannot pass:
+        # raise it as the suite grows (same number as ANDROID_TEST_FLOOR in
+        # scripts/native-verify.sh).
+        if: always()
+        run: python3 scripts/junit-totals.py android/native/app/build/outputs/androidTest-results --floor 120
       - name: Upload test results and screenshots
         if: failure()
         uses: actions/upload-artifact@v4

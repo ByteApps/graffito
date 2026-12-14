@@ -29,7 +29,12 @@
 # NATIVE_VERIFY_ANDROID_TESTS (comma-separated test classes for the android
 # step, e.g. "ReadPathScreensTest,com.byteapps.graffito.StorageTest"; simple
 # names get the com.byteapps.graffito package; unset runs the full suite; the
-# summary then reads "android PASS (subset: N classes)").
+# summary then reads "android PASS 1360s (134 tests, 0 failed)", plus
+# "(subset: N classes)" for a subset; a FULL run fails below 120 tests).
+#
+# Gates: every android/ios/macos screenshot dir is checked by
+# scripts/check-shots.sh and a near-uniform (black/blank) image fails the step,
+# its name in the summary line.
 #
 # Safety: never reads signing material or store credentials, never calls an
 # upload or sign-with-identity step. Preflight refuses to run when credential
@@ -46,7 +51,7 @@ ALL_STEPS="preflight rust node bridge ios android macos slint sheets"
 # selfcheck-allow: the deny-lists themselves
 DENY_VARS='^(ANDROID_UPLOAD_.*|APP_STORE_CONNECT_.*|ASC_.*|FASTLANE_.*|MATCH_.*|GH_TOKEN|GITHUB_TOKEN)$' # selfcheck-allow
 DENY_WORDS='signing\.env|\.\./private|appstore/|fastlane|archive-upload|play-release|testflight|ANDROID_UPLOAD|APP_STORE_CONNECT' # selfcheck-allow
-CALLED_SCRIPTS="scripts/native-verify.sh scripts/port-locks.sh scripts/dir-lock.sh scripts/regtest-node.sh scripts/build-bridge.sh scripts/check-release-no-hooks.sh scripts/ensure-apple-hooks.sh scripts/render-all.sh scripts/tests/mac-driver-test.sh scripts/mac_driver.py"
+CALLED_SCRIPTS="scripts/native-verify.sh scripts/port-locks.sh scripts/dir-lock.sh scripts/regtest-node.sh scripts/build-bridge.sh scripts/check-release-no-hooks.sh scripts/ensure-apple-hooks.sh scripts/render-all.sh scripts/tests/mac-driver-test.sh scripts/mac_driver.py scripts/check-shots.sh scripts/junit-totals.py"
 
 # Runs before any step, whatever --only/--skip say; names only, never values.
 deny_vars_check() {
@@ -98,18 +103,46 @@ NODE_ENV_FILE=""
 NODE_PORT=""
 FAILED=0
 
+# ---- one run at a time on this machine ---------------------------------------
+# Parallel runs (two emulators, two Gradle builds) pushed load to ~100 and
+# caused emulator timeouts, and a pgrep-then-start check in each caller races
+# (two workers both saw an idle machine and started together, 2026-12-14). So
+# the script itself holds a machine-wide lock: a later run waits for it.
+# mkdir is atomic; the pid inside lets a lock left by a dead run be reclaimed.
+LOCK_DIR="${NATIVE_VERIFY_LOCK:-/tmp/graffito-native-verify.lock}"
+HAVE_LOCK=0
+acquire_lock() {
+  local waited=0 holder
+  while ! mkdir "$LOCK_DIR" 2>/dev/null; do
+    holder="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
+    if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
+      echo "native-verify: reclaiming the lock of dead run pid $holder"
+      rm -rf "$LOCK_DIR"; continue
+    fi
+    [ $((waited % 60)) = 0 ] && echo "native-verify: waiting for the run holding $LOCK_DIR (pid ${holder:-?}, $(cat "$LOCK_DIR/run" 2>/dev/null || echo ?)), ${waited}s so far"
+    sleep 5; waited=$((waited + 5))
+  done
+  echo $$ > "$LOCK_DIR/pid"; echo "${RUN_ID:-?} $ROOT" > "$LOCK_DIR/run"
+  HAVE_LOCK=1
+}
+release_lock() { [ "$HAVE_LOCK" = 1 ] && [ "$(cat "$LOCK_DIR/pid" 2>/dev/null)" = "$$" ] && rm -rf "$LOCK_DIR"; HAVE_LOCK=0; }
+
 cleanup() {
   if [ "$KEEP" = 1 ]; then
     [ -n "$NODE_ENV_FILE" ] && echo "kept node: scripts/regtest-node.sh stop $NODE_ENV_FILE"
     [ -s "$OUT/emulator.pid" ] && echo "kept emulator (pid serial): $(cat "$OUT/emulator.pid"); stop with: adb -s <serial> emu kill"
+    release_lock
     return
   fi
   stop_emulator
   [ -n "$NODE_ENV_FILE" ] && "$ROOT/scripts/regtest-node.sh" stop "$NODE_ENV_FILE" >>"$OUT/logs/node.log" 2>&1
   rm -rf "$OUT/dd-ios" "$OUT/macos-scratch/derived" 2>/dev/null
+  # Last: the next run may start only once this run's emulator is gone.
+  release_lock
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
+acquire_lock
 
 wanted() { # step
   local s="$1"
@@ -117,6 +150,25 @@ wanted() { # step
   case " $SKIP " in *" $s "*) return 1 ;; esac
   return 0
 }
+
+# Gate: no black/blank screenshots. Runs scripts/check-shots.sh over a step's shots dir,
+# records the offending file names for the summary line. Returns 1 if any.
+gate_shots() { # step
+  local step="$1" out rc=0
+  rm -f "$OUT/$step.uniform"
+  out="$(scripts/check-shots.sh "$OUT/shots/$step" 2>&1)" || rc=$?
+  echo "$out"
+  if [ $rc != 0 ]; then
+    echo "$out" | sed -n 's/^\(UNIFORM\|UNREADABLE\) SHOT.*: //p' | xargs -n1 basename 2>/dev/null | tr '\n' ' ' > "$OUT/$step.uniform"
+    echo "FAIL: $step produced black/blank screenshots (see above)"
+  fi
+  return $rc
+}
+
+# Android instrumentation test floor: a FULL run must execute at least this many
+# tests (same number as the CI job in .github/workflows/ci.yml). Raise it as the
+# suite grows; it exists so an empty or partial run cannot pass.
+ANDROID_TEST_FLOOR=120
 
 run_step() { # name  (runs function step_<name> with output to its log)
   local name="$1" t0 rc status
@@ -134,6 +186,8 @@ run_step() { # name  (runs function step_<name> with output to its log)
   status=PASS; [ $rc = 0 ] || { status=FAIL; FAILED=1; }
   local note=""
   if [ "$name" = android ] && [ -s "$OUT/android.subset" ]; then note=" (subset: $(cat "$OUT/android.subset") classes)"; fi
+  if [ "$name" = android ] && [ -s "$OUT/android.totals" ]; then note=" ($(cat "$OUT/android.totals"))$note"; fi
+  if [ -s "$OUT/$name.uniform" ]; then note="$note [uniform shots: $(cat "$OUT/$name.uniform")]"; fi
   printf '%-10s %-5s %5ss%s\n' "$name" "$status" "$(( $(date +%s) - t0 ))" "$note" >> "$SUMMARY"
   [ $rc = 0 ] || { echo "   FAIL (log: $OUT/logs/$name.log)"; tail -5 "$OUT/logs/$name.log" | sed 's/^/   | /'; }
 }
@@ -159,6 +213,19 @@ step_preflight() {
   { cargo --version; rustc --version; xcodebuild -version | head -2; xcodegen --version
     python3 --version; bitcoind --version | head -1; adb version | head -1
     magick -version | head -1; java -version 2>&1 | head -1; } 2>&1 | sed 's/^/  /'
+  # Gate: enough free disk. A full disk surfaces as "No space left on device"
+  # deep inside cargo or the emulator, long after the run started.
+  local min_gib="${NATIVE_VERIFY_MIN_FREE_GIB:-20}" free_gib
+  free_gib=$(df -Pk "$ROOT" | awk 'NR==2{printf "%d", $4/1048576}')
+  echo "free disk  ${free_gib} GiB on the volume of $ROOT (need >= ${min_gib})"
+  if [ "$free_gib" -lt "$min_gib" ]; then
+    echo "FAIL: only ${free_gib} GiB free, need ${min_gib} GiB (override: NATIVE_VERIFY_MIN_FREE_GIB)."
+    echo "Biggest target dirs:"
+    du -sk "$ROOT"/../graffito*/target 2>/dev/null | sort -rn | head -8 \
+      | awk '{printf "  %6.1f GiB  %s\n", $1/1048576, $2}'
+    echo "Hint: delete the target/ of merged worktrees (wt ls; rm -rf ../<merged-worktree>/target)."
+    rc=1
+  fi
   # Self-check: signing/upload words must not appear outside comments.
   local f hits
   for f in $CALLED_SCRIPTS; do
@@ -296,6 +363,7 @@ step_ios() {
     -derivedDataPath "$OUT/dd-ios" || rc=$?
   [ -d "$OUT/ios.xcresult" ] && xcrun xcresulttool export attachments \
     --path "$OUT/ios.xcresult" --output-path "$OUT/shots/ios" || true
+  gate_shots ios || rc=1
   return $rc
 }
 
@@ -381,6 +449,20 @@ step_android() {
   rm -rf "$OUT/shots/android"; mkdir -p "$OUT/shots/android"
   find android/native/app/build/outputs/connected_android_test_additional_output -name '*.png' \
     -newer "$OUT/emulator.pid" -exec cp {} "$OUT/shots/android/" \; 2>/dev/null || true
+  gate_shots android || rc=1
+  # Totals from this run's JUnit XML; a FULL run must also reach the floor.
+  local floor=0; [ -s "$OUT/android.subset" ] || floor=$ANDROID_TEST_FLOOR
+  rm -f "$OUT/android.totals"
+  scripts/junit-totals.py android/native/app/build/outputs/androidTest-results --newer-than "$OUT/emulator.pid" --floor "$floor" \
+    > "$OUT/android.totals.full" || rc=1
+  cat "$OUT/android.totals.full"
+  python3 - "$OUT/android.totals.full" "$OUT/android.totals" <<'PY'
+import re, sys
+m = re.search(r": (\d+) tests, (\d+) failures, (\d+) errors, (\d+) skipped", open(sys.argv[1]).read())
+if m:
+    t, f, e, s = map(int, m.groups())
+    open(sys.argv[2], "w").write(f"{t} tests, {f + e} failed" + (f", {s} skipped" if s else ""))
+PY
   return $rc
 }
 
@@ -388,7 +470,8 @@ step_android() {
 step_macos() {
   rm -rf "$OUT/shots/macos"; mkdir -p "$OUT/shots/macos"
   SCRATCH="$OUT/macos-scratch" RUN_ID="$RUN_ID" SHOTS_DIR="$OUT/shots/macos" \
-    scripts/tests/mac-driver-test.sh
+    scripts/tests/mac-driver-test.sh || return $?
+  gate_shots macos
 }
 
 # ---- 8 slint ---------------------------------------------------------------
