@@ -119,7 +119,13 @@ class ReadPathScreensTest {
         rule.onNodeWithText("Only: Contact A").assertIsDisplayed()
         rule.waitUntil(WAIT_MS) { count(Ids.SHOW_ONLY_SENDERS) >= 2 }
         assertEquals(1, onText("4 notes · always shown with Only") + onText("Always shown with Only"))
-        assertEquals(1, onText("1 sender hidden"))
+        assertEquals(1, onText("1 sender hidden · your notes shown"))
+    }
+
+    @Test fun onlyModeWithTheSheetClosedSaysOwnNotesStayShown() {
+        launch("home-only-filter", Route.HOME)
+        rule.onNodeWithText("Only: Contact A").assertIsDisplayed()
+        rule.onNodeWithText("1 sender hidden · your notes shown").assertIsDisplayed()
     }
 
     @Test fun everySenderHiddenOffersShowAll() {

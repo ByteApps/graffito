@@ -139,6 +139,35 @@ class WaveTwoPendingNoteTest {
         assertEquals(0, onText("Confirmed"))
     }
 
+    @Test fun orphanedAndDroppedNotesExplainThemselvesAndOfferOnlyWhatTheShellAccepts() {
+        val orphanedWhy = "The block that held this note was replaced. It may confirm again."
+        show("note-orphaned")
+        rule.onNodeWithText(orphanedWhy).assertIsDisplayed()
+        assertEquals("the shell does not accept Send again here", false, shown.note.noteCanResend)
+        assertEquals(0, count(Ids.ACT_RETRY))
+        assertEquals(0, count(Ids.ACT_BUMP_OPEN))
+        rule.onNodeWithContentDescription("More options").performClick()
+        assertEquals(0, onText("Send again"))
+    }
+
+    @Test fun droppedNoteShowsItsExplanationAndSendAgainWhenTheShellAllowsIt() {
+        val droppedWhy = "The network dropped this note, so it is not on the chain."
+        show("note-orphaned") { v -> v.copy(note = v.note.copy(noteStatus = uniffi.graffito_shell.NoteStatus.DROPPED, noteCanResend = true)) }
+        rule.onNodeWithText("Dropped").assertIsDisplayed()
+        rule.onNodeWithText(droppedWhy).assertIsDisplayed()
+        rule.onNodeWithTag(Ids.ACT_RETRY).assertIsDisplayed().performClick()
+        assertEquals(listOf<Action>(Action.Ui(UiAction.ActRetry(shown.ui.noteViewId, true))), sent)
+        // One entry point only: the overflow menu does not repeat it.
+        rule.onNodeWithContentDescription("More options").performClick()
+        assertEquals(1, count(Ids.ACT_RETRY))
+    }
+
+    @Test fun confirmedAndPendingNotesHaveNoExplanationLine() {
+        show("note-own-pending")
+        assertEquals(0, onText("The network dropped this note, so it is not on the chain."))
+        assertEquals(0, onText("The block that held this note was replaced. It may confirm again."))
+    }
+
     @Test fun addressOnlySenderShowsNoContactNameAndAGenericAvatar() {
         show("note-received-unconfirmed")
         // SenderKind.ADDRESS: no letter in the avatar, no contact label; the address (middle-truncated) is the name.

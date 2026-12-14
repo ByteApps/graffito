@@ -31,6 +31,10 @@ fun groupDigits(n: String): String =
 fun shortAddress(address: String): String =
     if (address.length <= 16) address else address.take(8) + "…" + address.takeLast(6)
 
+/** The shorter form for the largest font sizes: first 6, "…", last 4. */
+fun shortAddressCompact(address: String): String =
+    if (address.length <= 11) address else address.take(6) + "…" + address.takeLast(4)
+
 /**
  * Who a note is from, from the structured fields (never from a display string): "You" for an
  * own note, the notebook or contact name when the shell has one, else the short address, else

@@ -236,7 +236,9 @@ private fun BalanceCard(ui: UiView, view: HomeView, onReceive: () -> Unit) {
 @Composable
 private fun FromChip(senders: List<SenderItem>, onlyMode: Boolean, ownKey: String, onClick: () -> Unit) {
     val hiddenCount = senders.count { it.excluded }
-    val hidden = when (hiddenCount) { 0 -> ""; 1 -> "1 sender hidden"; else -> "$hiddenCount senders hidden" }
+    // In only-mode the shell keeps the notebook's own notes shown, so the closed sheet says so.
+    val own = if (onlyMode && hiddenCount > 0) " · your notes shown" else ""
+    val hidden = when (hiddenCount) { 0 -> ""; 1 -> "1 sender hidden$own"; else -> "$hiddenCount senders hidden$own" }
     val shown = senders.filter { !it.excluded }
     val chosen = if (onlyMode) shown.filter { it.key != ownKey } else shown
     val label = when {
@@ -314,7 +316,10 @@ private fun SenderSheet(senders: List<SenderItem>, onlyMode: Boolean, ownKey: St
                     ListItem(
                         headlineContent = {
                             // A shortened address stays on one line, whatever the font size.
-                            Text(senderItemName(s), softWrap = !addressName, maxLines = if (addressName) 1 else 2, overflow = TextOverflow.Ellipsis)
+                            // At large font sizes the address is shortened further (6 + "…" + 4) instead of being cut a second time.
+                            val large = androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f
+                            val name = if (addressName && large) shortAddressCompact(s.key) else senderItemName(s)
+                            Text(name, softWrap = !addressName, maxLines = if (addressName) 1 else 2, overflow = TextOverflow.Ellipsis)
                         },
                         supportingContent = if (fixed) ({ Text(if (s.sub.isNotEmpty()) "${s.sub} · always shown with Only" else "Always shown with Only") }) else if (s.sub.isNotEmpty()) ({ Text(s.sub) }) else null,
                         leadingContent = { androidx.compose.material3.Checkbox(checked = on, onCheckedChange = null, enabled = !fixed) },
