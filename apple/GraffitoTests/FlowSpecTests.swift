@@ -8,6 +8,7 @@ let stateVariantFixtures: Set<String> = [
     "import-key-invalid", "account-picker-switch", "account-picker-loading",
     "note-own-pending", "note-sent-two-recipients", "note-received-unconfirmed", "note-locked",
     "note-orphaned", "home-only-filter", "home-filtered-empty", "import-key-incomplete",
+    "settings-core-node", "settings-electrum-node", "contacts-sweep",
 ]
 
 /// The fixtures that are one per route (the 28 screens).

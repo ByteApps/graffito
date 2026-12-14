@@ -50,6 +50,13 @@ import com.byteapps.graffito.ui.screens.NoteCallbacks
 import com.byteapps.graffito.ui.screens.NoteScreen
 import com.byteapps.graffito.ui.screens.NotebooksScreen
 import com.byteapps.graffito.ui.screens.PublicKeysScreen
+import com.byteapps.graffito.ui.screens.ContactsCallbacks
+import com.byteapps.graffito.ui.screens.ContactsScreen
+import com.byteapps.graffito.ui.screens.RemoveContactDialog
+import com.byteapps.graffito.ui.screens.RenameContactDialog
+import com.byteapps.graffito.ui.screens.ResetConfirmDialog
+import com.byteapps.graffito.ui.screens.SettingsScreen
+import uniffi.graffito_shell.ContactsAction
 import com.byteapps.graffito.ui.screens.QrZoomDialog
 import uniffi.graffito_shell.ActivityAction
 import uniffi.graffito_shell.HomeAction
@@ -89,6 +96,7 @@ import uniffi.graffito_shell.ActivityView
 import uniffi.graffito_shell.NotebooksView
 import uniffi.graffito_shell.PublicKeysView
 import uniffi.graffito_shell.ModalsView
+import uniffi.graffito_shell.SettingsView
 import uniffi.graffito_shell.Modal
 import uniffi.graffito_shell.OnboardingAction
 import uniffi.graffito_shell.OnboardingView
@@ -120,6 +128,7 @@ data class ScreenViews(
     val notebooks: NotebooksView,
     val publicKeys: PublicKeysView,
     val modalsView: ModalsView,
+    val settings: SettingsView,
     /** Per section: how many inputs the shell had processed when that section's view was read (Contract 5, "Input sequence"). */
     val applied: Map<uniffi.graffito_ffi.ViewSection, Long> = emptyMap(),
     /** Per section: how many published snapshots re-read it. A screen's action guard watches this (see [rememberActionGuard]). */
@@ -140,6 +149,28 @@ data class ScreenViews(
         is ViewInput.NoteUnlockPassphrase -> copy(note = note.copy(noteUnlockPassphrase = input.v1))
         is ViewInput.NbRenameInput -> copy(modalsView = modalsView.copy(nbRenameInput = input.v1))
         is ViewInput.BumpRate -> copy(modalsView = modalsView.copy(bumpRate = input.v1))
+        is ViewInput.RenameInput -> copy(modalsView = modalsView.copy(renameInput = input.v1))
+        is ViewInput.RenamePqInput -> copy(modalsView = modalsView.copy(renamePqInput = input.v1))
+        is ViewInput.ContactInput -> copy(ui = ui.copy(contactInput = input.v1))
+        is ViewInput.NodeIndex -> copy(ui = ui.copy(nodeIndex = input.v1))
+        is ViewInput.NodeAddressText -> copy(ui = ui.copy(nodeAddressText = input.v1))
+        is ViewInput.NodeCoreUser -> copy(settings = settings.copy(nodeCoreUser = input.v1))
+        is ViewInput.NodeCorePass -> copy(settings = settings.copy(nodeCorePass = input.v1))
+        is ViewInput.NodeCoreSaveCreds -> copy(settings = settings.copy(nodeCoreSaveCreds = input.v1))
+        is ViewInput.NodeCustomText -> copy(settings = settings.copy(nodeCustomText = input.v1))
+        is ViewInput.ExplorerIndex -> copy(settings = settings.copy(explorerIndex = input.v1))
+        is ViewInput.ExplorerCustomText -> copy(settings = settings.copy(explorerCustomText = input.v1))
+        is ViewInput.ChunkText -> copy(settings = settings.copy(chunkText = input.v1))
+        is ViewInput.ChunkCustom -> copy(settings = settings.copy(chunkCustom = input.v1))
+        is ViewInput.LocktimeMode -> copy(settings = settings.copy(locktimeMode = input.v1))
+        is ViewInput.LocktimeText -> copy(settings = settings.copy(locktimeText = input.v1))
+        is ViewInput.ComposeDefaultVisibility -> copy(settings = settings.copy(composeDefaultVisibility = input.v1))
+        is ViewInput.ComposeDefaultFeeTier -> copy(settings = settings.copy(composeDefaultFeeTier = input.v1))
+        is ViewInput.ComposeDefaultFeeRate -> copy(settings = settings.copy(composeDefaultFeeRate = input.v1))
+        is ViewInput.ComposeDefaultGift -> copy(settings = settings.copy(composeDefaultGift = input.v1))
+        is ViewInput.ComposeDefaultPayfrom -> copy(settings = settings.copy(composeDefaultPayfrom = input.v1))
+        is ViewInput.ComposeDefaultCoins -> copy(settings = settings.copy(composeDefaultCoins = input.v1))
+        is ViewInput.ComposeDefaultPqMlkem -> copy(settings = settings.copy(composeDefaultPqMlkem = input.v1))
         else -> this
     }
 
@@ -150,7 +181,7 @@ data class ScreenViews(
             return ScreenViews(
                 app.ui(), app.openModals(), app.info(), app.terms(), app.onboarding(), app.entropySource(),
                 app.dice(), app.backupWords(), app.quiz(), app.importKey(), app.accountPicker(),
-                app.home(), app.note(), app.activity(), app.notebooks(), app.publicKeys(), app.modals(),
+                app.home(), app.note(), app.activity(), app.notebooks(), app.publicKeys(), app.modals(), app.settings(),
                 applied = uniffi.graffito_ffi.ViewSection.values().associateWith { applied },
             )
         }
@@ -481,6 +512,22 @@ fun GraffitoContent(
                     onZoom = { label -> zoomedKey = label; input(ViewInput.QrZoomOpen(true)) },
                     onBack = back,
                 )
+                Route.SETTINGS -> SettingsScreen(ui, views.settings, dispatch, input, onBack = back)
+                Route.CONTACTS -> ContactsScreen(
+                    ui,
+                    ContactsCallbacks(
+                        onPick = { dispatch(Action.Contacts(ContactsAction.PickContact(it))) },
+                        // TODO(contract): camera frames need a Rust QR decoder on the bridge (the same gap as the key import).
+                        onScan = {
+                            dispatch(Action.Contacts(ContactsAction.ContactScan))
+                            notice = "QR scanning is not available in this build yet. Paste the address."
+                        },
+                        onAddress = { input(ViewInput.ContactInput(it)) },
+                        onRename = { a, n, synced -> dispatch(Action.Ui(UiAction.StartRename(a, n, synced))) },
+                        onRemove = { a, n -> dispatch(Action.Contacts(ContactsAction.ConfirmRemove(a, n))) },
+                        onBack = back,
+                    ),
+                )
                 else -> PlaceholderScreen(
                     r, onBack = if (tab == null) back else null,
                     // The Coins screen is built in a later wave; until then the Wallet tab still reaches Transactions.
@@ -497,6 +544,30 @@ fun GraffitoContent(
             onSave = { dispatch(Action.Modals(ModalsAction.NbRenameSave(it))) },
             onCancel = { dispatch(Action.Ui(UiAction.NbRenameCancel)) },
             onDismiss = { dispatch(Action.Ui(UiAction.NavBack)) },
+        )
+    }
+    if (Modal.RESET_CONFIRM in modals) {
+        ResetConfirmDialog(
+            onConfirm = { dispatch(Action.Modals(ModalsAction.ResetIdentity)) },
+            onCancel = { dispatch(Action.Ui(UiAction.NavBack)) },
+        )
+    }
+    if (Modal.RENAME_ADDRESS in modals) {
+        RenameContactDialog(
+            ui, views.modalsView,
+            onName = { input(ViewInput.RenameInput(it)) },
+            onPqText = { input(ViewInput.RenamePqInput(it)) },
+            onPqSet = { dispatch(Action.Ui(UiAction.ContactPqSet(it))) },
+            onPqRemove = { dispatch(Action.Ui(UiAction.ContactPqRemove)) },
+            onSave = { dispatch(Action.Modals(ModalsAction.SaveRename(it))) },
+            onCancel = { dispatch(Action.Ui(UiAction.CancelRename)) },
+        )
+    }
+    if (Modal.CONFIRM_REMOVE_ADDRESS in modals) {
+        RemoveContactDialog(
+            ui, views.modalsView,
+            onRemove = { dispatch(Action.Modals(ModalsAction.RemoveContact(it))) },
+            onCancel = { dispatch(Action.Ui(UiAction.CancelRemove)) },
         )
     }
     if (Modal.BUMP_DIALOG in modals) {

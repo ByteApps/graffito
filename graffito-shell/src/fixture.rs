@@ -72,7 +72,7 @@ pub const MODALS: [&str; 16] = [
 /// Extra screen-state fixtures: a named state of a route that the plain
 /// `route_name` fixture does not show. Listed after the modals so every
 /// earlier fixture keeps its position.
-pub const VARIANTS: [&str; 15] = [
+pub const VARIANTS: [&str; 18] = [
     // First-run Terms: the accept gate (`terms_accept_mode`), not the
     // read-only re-view the plain `terms` fixture shows.
     "terms-accept",
@@ -101,6 +101,12 @@ pub const VARIANTS: [&str; 15] = [
     "home-filtered-empty",
     // Import key with a partial phrase typed: not wrong, not finished.
     "import-key-incomplete",
+    // Settings states (2026-12-14): the Bitcoin Core node row picked with
+    // fixture credentials and a warning in the health line, the Electrum
+    // server row picked and healthy, and the custom compose fee rate.
+    "settings-core-node",
+    "settings-electrum-node",
+    "contacts-sweep",
 ];
 
 /// The kebab-case fixture name of a route.
@@ -118,7 +124,7 @@ pub fn fixture_names() -> &'static [&'static str] {
     &NAMES
 }
 
-const NAMES: [&str; 59] = [
+const NAMES: [&str; 62] = [
     "onboarding", "import-key", "backup-words", "quiz", "home", "note", "compose", "contacts",
     "settings", "account-picker", "coins", "activity", "funding-wallet", "export-psbt",
     "import-signed-psbt", "funding-wallets", "sweep", "notebooks", "public-keys", "private-keys",
@@ -130,7 +136,8 @@ const NAMES: [&str; 59] = [
     "modal-splash", "terms-accept", "onboarding-saved-key", "quiz-one-wrong", "import-key-valid",
     "import-key-invalid", "account-picker-switch", "account-picker-loading", "note-own-pending",
     "note-sent-two-recipients", "note-received-unconfirmed", "note-locked", "note-orphaned",
-    "home-only-filter", "home-filtered-empty", "import-key-incomplete",
+    "home-only-filter", "home-filtered-empty", "import-key-incomplete", "settings-core-node",
+    "settings-electrum-node", "contacts-sweep",
 ];
 
 /// Which modals `ui/app.slint` would draw for these views, by fixture name.
@@ -196,6 +203,7 @@ pub fn fixture(name: &str) -> Option<Views> {
     if let Some(route) = route_by_name(name) {
         let mut v = base();
         v.ui.screen = route;
+        screen_data(&mut v);
         return Some(v);
     }
     if name == "terms-accept" {
@@ -204,7 +212,8 @@ pub fn fixture(name: &str) -> Option<Views> {
         v.ui.terms_accept_mode = true;
         return Some(v);
     }
-    if let Some(v) = variant(name) {
+    if let Some(mut v) = variant(name) {
+        screen_data(&mut v);
         return Some(v);
     }
     modal(name)
@@ -251,6 +260,36 @@ fn variant(name: &str) -> Option<Views> {
             v.import_key.import_feedback_ok = false;
             v.import_key.import_ready = false;
             v.import_key.import_feedback_kind = crate::ImportFeedbackKind::Incomplete("3 of 12 words".into());
+        }
+        "settings-core-node" => {
+            v.ui.screen = Route::Settings;
+            // Regtest offers no preset: [Bitcoin Core, Electrum server, Custom…].
+            v.ui.node_index = 0;
+            v.ui.node_is_core = true;
+            v.ui.node_backend_label = "Bitcoin Core".into();
+            v.ui.node_address_text = "192.168.1.10:18443".into();
+            v.settings.node_core_user = "fixture-user".into();
+            // A made-up placeholder, never a real credential.
+            v.settings.node_core_pass = "fixture-not-a-password".into();
+            v.settings.node_core_save_creds = true;
+            v.settings.node_health_text = "connected · tip 4603 · no txindex (sender names on external notes won't resolve)".into();
+            v.ui.node_health_warn = true;
+        }
+        "settings-electrum-node" => {
+            v.ui.screen = Route::Settings;
+            v.ui.node_index = 1;
+            v.ui.node_is_electrum = true;
+            v.ui.node_backend_label = "Electrum server".into();
+            v.ui.node_address_text = "192.168.1.10:60401".into();
+            v.settings.node_health_text = "connected · electrs 0.10.9 · tip 4603".into();
+            v.ui.node_health_warn = false;
+            v.settings.compose_default_fee_tier = "custom".into();
+            v.settings.compose_default_fee_rate = "3".into();
+        }
+        "contacts-sweep" => {
+            v.ui.screen = Route::Contacts;
+            v.ui.pick_mode = "sweep".into();
+            v.ui.contacts = fixture_contacts();
         }
         "account-picker-switch" | "account-picker-loading" => {
             v.ui.screen = Route::AccountPicker;
@@ -970,7 +1009,43 @@ fn modal(name: &str) -> Option<Views> {
         }
         _ => return None,
     }
+    screen_data(&mut v);
     Some(v)
+}
+
+/// Realistic data for the screens whose plain fixture would otherwise be empty
+/// (Settings and Contacts), applied after the fixture's own state so a variant
+/// keeps whatever it set. Regtest, two notebooks, no real node or credential.
+fn screen_data(v: &mut Views) {
+    match v.ui.screen {
+        Route::Settings => {
+            let s = &mut v.settings;
+            if s.settings_network.is_empty() {
+                s.settings_network = "regtest".into();
+                s.settings_identity = "recovery phrase · regtest · 2 notebooks".into();
+                s.settings_hierarchical = true;
+                s.reveal_can_public = true;
+                s.chunk_text = "100000".into();
+                s.locktime_mode = "tip".into();
+                s.locktime_text = "0".into();
+                s.locktime_effective = "Stamped with the current block height (4603).".into();
+                s.explorer_options = vec!["Custom…".into()];
+                s.explorer_index = 0;
+            }
+            if v.ui.node_options.is_empty() {
+                v.ui.node_options = vec!["Bitcoin Core".into(), "Electrum server".into(), "Custom…".into()];
+                if !v.ui.node_is_core && !v.ui.node_is_electrum {
+                    v.ui.node_index = 2;
+                }
+            }
+        }
+        Route::Contacts => {
+            if v.ui.contacts.is_empty() {
+                v.ui.contacts = fixture_contacts();
+            }
+        }
+        _ => {}
+    }
 }
 
 fn fixture_contacts() -> Vec<ContactItem> {
