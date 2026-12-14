@@ -1,0 +1,203 @@
+package com.byteapps.graffito
+
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.test.core.app.ActivityScenario
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.CopyOnWriteArrayList
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import uniffi.graffito_shell.Route
+
+/**
+ * The Wave 3 gate on the REAL shell: switch network, configure a Bitcoin Core node with credentials,
+ * and see the node's health. The node is a fake JSON-RPC server inside this test (loopback, answering
+ * the health probe only), so no real node and no real credential is involved; the user name and
+ * password are made-up fixtures. The server records the Authorization header of each request, which is
+ * how the test proves the credentials the user typed are the ones the shell sent, without printing them.
+ *
+ * Same guards as the other real-mode tests ([RealEnv]): regtest, a private data dir, the key and its
+ * keystore alias created by the run are deleted afterwards. The password is saved for this session
+ * only (the "Remember" switch is turned off first), so nothing is persisted in the keystore.
+ */
+class WaveThreeRealModeTest {
+    @get:Rule(order = 0) val noErrorDialogs = TestEnv.HideErrorDialogs()
+    @get:Rule(order = 1) val rule = createEmptyComposeRule()
+    private var scenario: ActivityScenario<MainActivity>? = null
+    private lateinit var model: AppViewModel
+    private var dataDir: java.io.File? = null
+    private var node: FakeCoreNode? = null
+
+    @Before fun start() {
+        RealEnv.requireNoKey()
+        RealEnv.startCapture()
+        node = FakeCoreNode(user = USER, pass = PASS).also { it.start() }
+        dataDir = RealEnv.newDataDir().also { RealEnv.acceptTerms(it) }
+        scenario = ActivityScenario.launch<MainActivity>(TestEnv.realIntent(dataDir!!.absolutePath)).also { s -> s.onActivity { model = it.model } }
+        rule.waitUntil(WAIT_MS) { model.ready.value && model.app.route() == Route.ONBOARDING }
+    }
+
+    @After fun stop() {
+        scenario?.close()
+        node?.stop()
+        RealEnv.endRun()
+        dataDir?.let { RealEnv.deleteTree(it) }
+    }
+
+    private fun waitRoute(r: Route) {
+        rule.waitUntil(WAIT_MS) { model.views.value?.ui?.screen == r && rule.onAllNodesWithTag(Ids.screen(r)).fetchSemanticsNodes().size == 1 }
+        rule.waitForIdle()
+    }
+
+    private fun tap(tag: String) {
+        val n = rule.onNodeWithTag(tag)
+        try { n.performScrollTo() } catch (e: AssertionError) { }
+        n.performClick()
+    }
+
+    private fun textOf(tag: String): String = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().config
+        .getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text } ?: ""
+
+    private fun choose(title: String, option: String, tag: String) {
+        rule.onNodeWithText(title).performScrollTo().performClick()
+        rule.waitUntil(WAIT_MS) { rule.onAllNodes(hasTestTag(tag) and hasText(option)).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNode(hasTestTag(tag) and hasText(option)).performClick()
+    }
+
+    @Test fun switchNetworkConfigureACoreNodeWithCredentialsAndSeeItsHealth() {
+        // A key first: import the public test phrase through the native import screen.
+        tap(Ids.DOOR_IMPORT)
+        waitRoute(Route.IMPORT_KEY)
+        rule.onNodeWithTag(Ids.IMPORT_FIELD).performTextReplacement(RealEnv.ABANDON)
+        rule.waitUntil(WAIT_MS) { rule.onNodeWithTag(Ids.IMPORT_CONFIRM).fetchSemanticsNode().config.contains(SemanticsProperties.Disabled).not() }
+        tap(Ids.IMPORT_CONFIRM)
+        waitRoute(Route.NOTEBOOKS)
+        tap(Ids.TAB_SETTINGS)
+        waitRoute(Route.SETTINGS)
+
+        // Switch network: regtest, testnet4, and back (every network keeps its own node setting).
+        assertEquals("regtest", textOf(Ids.SETTINGS_NETWORK))
+        choose("Network", "testnet4", Ids.SET_NETWORK)
+        rule.waitUntil(WAIT_MS) { textOf(Ids.SETTINGS_NETWORK) == "testnet4" }
+        assertEquals("testnet4", model.app.settings().settingsNetwork)
+        choose("Network", "regtest", Ids.SET_NETWORK)
+        rule.waitUntil(WAIT_MS) { textOf(Ids.SETTINGS_NETWORK) == "regtest" }
+        waitRoute(Route.SETTINGS)
+
+        // Bitcoin Core: the dropdown row, then the address, user and password.
+        choose("Bitcoin node", "Bitcoin Core", Ids.SET_NODE_PRESET)
+        rule.waitUntil(WAIT_MS) { rule.onAllNodesWithTag(Ids.NODE_PASS_FIELD).fetchSemanticsNodes().size == 1 }
+        // Session only: nothing is written to the keystore by this test.
+        tap(Ids.SET_NODE_CORE_SAVE_CREDS)
+        rule.waitUntil(WAIT_MS) { !model.app.settings().nodeCoreSaveCreds }
+        rule.onNodeWithTag(Ids.NODE_ADDRESS_FIELD).performScrollTo().performTextReplacement("127.0.0.1:${node!!.port}")
+        rule.onNodeWithTag(Ids.NODE_USER_FIELD).performScrollTo().performTextReplacement(USER)
+        rule.onNodeWithTag(Ids.NODE_PASS_FIELD).performScrollTo().performTextReplacement(PASS)
+        // The password field is masked: what it shows is not the password.
+        val shown = rule.onNodeWithTag(Ids.NODE_PASS_FIELD).fetchSemanticsNode().config.getOrNull(SemanticsProperties.EditableText)?.text.orEmpty()
+        assertFalse("the password is masked", shown.contains(PASS))
+        tap(Ids.SET_NODE_CORE_CREDS)
+
+        // Health OK: "connected · tip N" (no warning), read from the node the shell probed.
+        rule.waitUntil(30_000) { model.app.settings().nodeHealthText.startsWith("connected") }
+        rule.onNodeWithTag(Ids.NODE_HEALTH).performScrollTo()
+        assertEquals("connected · tip 4,603", textOf(Ids.NODE_HEALTH))
+        assertFalse("no warning", model.app.ui().nodeHealthWarn)
+        // The stored address is the plain host:port; the shell sent the typed credentials, once the user hit Save.
+        assertEquals("127.0.0.1:${node!!.port}", model.app.ui().nodeAddressText)
+        val expected = "Basic " + android.util.Base64.encodeToString("$USER:$PASS".toByteArray(), android.util.Base64.NO_WRAP)
+        assertTrue("the node saw the credentials", node!!.authorizations.contains(expected))
+        // Nothing the shell logged names the password.
+        assertFalse(RealEnv.cbLines().any { it.contains(PASS) })
+        TestEnv.screenshot("w3-real-core-health.png")
+    }
+
+    companion object {
+        // Made-up fixtures, never a real credential.
+        const val USER = "w3-fixture-user"
+        const val PASS = "w3-fixture-pass-not-real"
+    }
+}
+
+/**
+ * A just-enough Bitcoin Core JSON-RPC server on loopback: it requires HTTP basic auth, answers the
+ * health probe's three calls with a healthy node at tip 4603, and answers everything else with an RPC
+ * error. It records the Authorization header of every request.
+ */
+class FakeCoreNode(private val user: String, private val pass: String) {
+    private val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+    val port: Int get() = server.localPort
+    val authorizations = CopyOnWriteArrayList<String>()
+    @Volatile private var running = true
+
+    fun start() {
+        Thread({
+            while (running) {
+                val s = try { server.accept() } catch (e: Exception) { return@Thread }
+                Thread({ handle(s) }, "fake-core-conn").apply { isDaemon = true; start() }
+            }
+        }, "fake-core").apply { isDaemon = true; start() }
+    }
+
+    fun stop() { running = false; runCatching { server.close() } }
+
+    private fun handle(s: Socket): Unit = s.use {
+        val input = s.getInputStream().buffered()
+        fun line(): String? {
+            val sb = StringBuilder()
+            while (true) {
+                val c = input.read()
+                if (c < 0) return if (sb.isEmpty()) null else sb.toString()
+                if (c == '\n'.code) return sb.toString().trimEnd('\r')
+                sb.append(c.toChar())
+            }
+        }
+        while (running) {
+            line() ?: return
+            var length = 0
+            var auth = ""
+            while (true) {
+                val h = line() ?: return
+                if (h.isEmpty()) break
+                val (k, v) = h.split(":", limit = 2).let { it[0].lowercase() to it.getOrElse(1) { "" }.trim() }
+                if (k == "content-length") length = v.toInt()
+                if (k == "authorization") auth = v
+            }
+            val body = ByteArray(length).also { var n = 0; while (n < length) { val r = input.read(it, n, length - n); if (r < 0) return; n += r } }
+            authorizations += auth
+            val ok = auth == "Basic " + android.util.Base64.encodeToString("$user:$pass".toByteArray(), android.util.Base64.NO_WRAP)
+            val method = runCatching { JSONObject(String(body)).getString("method") }.getOrDefault("")
+            val (status, payload) = if (!ok) {
+                "401 Unauthorized" to ""
+            } else when (method) {
+                "getblockchaininfo" -> "200 OK" to """{"result":{"chain":"regtest","blocks":4603,"pruned":false,"initialblockdownload":false},"error":null,"id":1}"""
+                "getindexinfo" -> "200 OK" to """{"result":{"txindex":{"synced":true,"best_block_height":4603}},"error":null,"id":1}"""
+                "getwalletinfo" -> "200 OK" to """{"result":{"scanning":false},"error":null,"id":1}"""
+                else -> "500 Internal Server Error" to """{"result":null,"error":{"code":-32601,"message":"not supported by the test node"},"id":1}"""
+            }
+            val bytes = payload.toByteArray()
+            s.getOutputStream().apply {
+                write("HTTP/1.1 $status\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\n\r\n".toByteArray())
+                write(bytes); flush()
+            }
+        }
+    }
+}

@@ -1,0 +1,168 @@
+package com.byteapps.graffito
+
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.junit4.ComposeTestRule
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ActivityScenario
+import com.byteapps.graffito.ui.GraffitoContent
+import com.byteapps.graffito.ui.GraffitoTheme
+import com.byteapps.graffito.ui.ScreenViews
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import uniffi.graffito_ffi.GraffitoApp
+import uniffi.graffito_shell.Modal
+import uniffi.graffito_shell.Route
+
+/**
+ * Screenshots of the two Wave 3 screens (settings, contacts) and their choice dialogs and dialogs
+ * in light, dark, the largest font scale and dark at the largest scale, from
+ * the display with the system's own night mode and font scale (restored
+ * afterwards). Views are a fixture's with sample content on top; nothing here
+ * is a real address or transaction.
+ */
+class WaveThreeScreenshotsTest {
+    @get:Rule(order = 0) val noErrorDialogs = TestEnv.HideErrorDialogs()
+    @get:Rule(order = 1) val rule = createEmptyComposeRule()
+    private var scenario: ActivityScenario<ComponentActivity>? = null
+    private val state = mutableStateOf<ScreenViews?>(null)
+    private val shotNo = mutableIntStateOf(0)
+    private var previousNight: String? = null
+    private var previousFontScale: String? = null
+    private var saved = false
+
+    @After fun restore() {
+        scenario?.close()
+        if (!saved) return
+        previousNight?.let { TestEnv.shell("cmd uimode night $it") }
+        TestEnv.restoreSetting("system", "font_scale", previousFontScale)
+    }
+
+    private fun fixture(name: String): ScreenViews = GraffitoApp.newFixture(name).let { ScreenViews.of(it).also { _ -> it.close() } }
+
+    private class Shot(val name: String, val route: Route, val views: ScreenViews, val act: (ComposeTestRule) -> Unit = {})
+
+    private fun shots(): List<Shot> {
+        val settings = fixture("settings")
+        val core = fixture("settings-core-node")
+        val electrum = fixture("settings-electrum-node")
+        val composeOnly = settings.copy(settings = settings.settings.copy(settingsComposeOnly = true))
+        val contacts = fixture("contacts")
+        val custom = fixture("settings-custom-node-set")
+        val rename = fixture("modal-rename-address")
+        // Save with a pasted key the shell refused: its error sits under the field and the dialog stays open.
+        val renameInvalid = rename.copy(
+            modalsView = rename.modalsView.copy(renamePqInput = "not-a-key", renamePqError = "not a valid quantum public key"),
+        )
+        // A contact that already has a key: it is shown, with Remove.
+        val renameHasKey = rename.copy(ui = rename.ui.copy(renamePqDisplay = "ML-KEM-768 key"))
+        val toText = { t: String -> { r: ComposeTestRule -> r.onNodeWithText(t).performScrollTo(); Unit } }
+        val toTag = { t: String -> { r: ComposeTestRule -> r.onNodeWithTag(t).performScrollTo(); Unit } }
+        val open = { title: String -> { r: ComposeTestRule -> r.onNodeWithText(title).performScrollTo().performClick(); Unit } }
+        return listOf(
+            Shot("settings-top", Route.SETTINGS, settings),
+            Shot("settings-notes", Route.SETTINGS, settings, toText("Coin selection")),
+            Shot("settings-connection", Route.SETTINGS, settings, toText("Block explorer")),
+            Shot("settings-advanced", Route.SETTINGS, settings, toText("Transaction locktime")),
+            Shot("settings-bottom", Route.SETTINGS, settings, toTag(Ids.OPEN_RESET_CONFIRM)),
+            Shot("settings-network-dialog", Route.SETTINGS, settings, open("Network")),
+            Shot("settings-node-dialog", Route.SETTINGS, settings, open("Bitcoin node")),
+            Shot("settings-fee-dialog", Route.SETTINGS, settings, open("Fee")),
+            Shot("settings-info-dialog", Route.SETTINGS, settings) {
+                it.onAllNodesWithContentDescription("More about Bitcoin node")[0].performScrollTo().performClick()
+            },
+            Shot("settings-core-node", Route.SETTINGS, core, toTag(Ids.NODE_ADDRESS_FIELD)),
+            Shot("settings-core-credentials", Route.SETTINGS, core, toTag(Ids.SET_NODE_CORE_CREDS)),
+            Shot("settings-core-health", Route.SETTINGS, core, toTag(Ids.NODE_HEALTH)),
+            Shot("settings-core-unreachable", Route.SETTINGS, fixture("settings-core-unreachable"), toTag(Ids.NODE_HEALTH)),
+            Shot("settings-core-rejected", Route.SETTINGS, fixture("settings-core-rejected"), toTag(Ids.NODE_HEALTH)),
+            Shot("settings-electrum-node", Route.SETTINGS, electrum, toTag(Ids.NODE_HEALTH)),
+            Shot("settings-custom-fee", Route.SETTINGS, electrum, toTag(Ids.SET_COMPOSE_DEFAULT_FEE)),
+            Shot("settings-custom-url", Route.SETTINGS, custom, toTag(Ids.SET_NODE_CUSTOM)),
+            Shot("settings-gift-low", Route.SETTINGS, custom, toTag(Ids.SET_COMPOSE_DEFAULT_GIFT)),
+            Shot("settings-compose-only", Route.SETTINGS, composeOnly),
+            Shot("settings-reset-dialog", Route.SETTINGS, fixture("modal-reset-confirm")),
+            Shot("contacts", Route.CONTACTS, contacts),
+            Shot("contacts-empty", Route.CONTACTS, fixture("contacts-empty")),
+            Shot("contacts-invalid-address", Route.CONTACTS, fixture("contacts-invalid-address")),
+            Shot("contacts-row-menu", Route.CONTACTS, contacts) { it.onAllNodesWithContentDescription("Contact options")[0].performScrollTo().performClick() },
+            Shot("contacts-sweep", Route.CONTACTS, fixture("contacts-sweep")),
+            Shot("contacts-rename-dialog", Route.CONTACTS, fixture("modal-rename-address")),
+            Shot("contacts-rename-invalid-key", Route.CONTACTS, renameInvalid, { r -> r.onNodeWithTag(Ids.SAVE_RENAME).performClick(); Unit }),
+            Shot("contacts-rename-has-key", Route.CONTACTS, renameHasKey),
+            Shot("contacts-remove-dialog", Route.CONTACTS, fixture("modal-confirm-remove-address")),
+        )
+    }
+
+    private fun isNight(a: ComponentActivity) =
+        (a.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+
+    private fun variant(name: String, night: Boolean, scale: Float) {
+        if (!saved) {
+            previousNight = TestEnv.nightMode()
+            previousFontScale = TestEnv.getSetting("system", "font_scale")
+            TestEnv.record("pre night=$previousNight font_scale=$previousFontScale")
+            saved = true
+        }
+        scenario?.close()
+        TestEnv.shell("cmd uimode night ${if (night) "yes" else "no"}")
+        TestEnv.shell("settings put system font_scale $scale")
+        val all = shots()
+        state.value = all.first().views
+        shotNo.intValue = 0
+        scenario = ActivityScenario.launch(ComponentActivity::class.java)
+        scenario!!.onActivity { a ->
+            a.enableEdgeToEdge()
+            // key(): each shot starts from fresh composition state (no menu or sheet left open).
+            // An UNBOUND SecureWindow: a private note still asks for the flag, nothing is flagged, so the capture shows
+            // the screen (the real activity's flag is asserted in ReadPathScreensTest).
+            val noWindow = com.byteapps.graffito.ui.SecureWindow()
+            a.setContent { GraffitoTheme { state.value?.let { v -> key(shotNo.intValue) { GraffitoContent(v, {}, secureWindow = noWindow) } } } }
+        }
+        rule.waitUntil(10_000) {
+            var ok = false
+            scenario!!.onActivity { ok = Math.abs(it.resources.configuration.fontScale - scale) < 0.01f && isNight(it) == night }
+            ok
+        }
+        val dedup = ShotDedup.Pass()
+        val overflows = ArrayList<String>()
+        for ((i, s) in all.withIndex()) {
+            state.value = s.views
+            shotNo.intValue = i
+            rule.waitUntil(5_000) { rule.onAllNodesWithTag(Ids.screen(s.route)).fetchSemanticsNodes().size == 1 }
+            rule.waitForIdle()
+            Thread.sleep(if (i == 0) 1800L else 700L)
+            s.act(rule)
+            rule.waitForIdle()
+            // Sheets and dialogs animate in; menus pop.
+            Thread.sleep(1000L)
+            dedup.record(s.name, TestEnv.screenshot("w3-${s.name}-$name.png"))
+            if (scale >= 2.0f) overflows += TextOverflowCheck.findOverflows(rule).map { "${s.name}: $it" }
+        }
+        assertEquals(29, all.size)
+        dedup.assertNoDuplicates(name)
+        if (overflows.isNotEmpty()) throw AssertionError("Text overflows at the largest font ($name):\n  " + overflows.joinToString("\n  "))
+    }
+
+    @Test fun light() = variant("light", night = false, scale = 1.0f)
+    @Test fun dark() = variant("dark", night = true, scale = 1.0f)
+    @Test fun largestFont() = variant("largest-font", night = false, scale = 2.0f)
+    @Test fun darkLargestFont() = variant("dark-largest-font", night = true, scale = 2.0f)
+}

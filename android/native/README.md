@@ -30,6 +30,7 @@ No Navigation library: the shell owns navigation (below).
 | `ui/screens/NotebooksScreen`, `HomeScreen`, `NoteScreen`, `ActivityScreen`, `PublicKeysScreen` | Wave 2 (read path): `ListItem` lists, `PullToRefreshBox`, overflow `DropdownMenu`s, the "Show notes from" and Receive `ModalBottomSheet`s. `NoteDetail` splits the shell's detail text into body and header facts. |
 | `ui/screens/WaveTwoDialogs` | Rename notebook, Speed up (fee bump) and QR zoom dialogs. |
 | `ui/QrCode` | The one custom drawing: a QR code from the shell's module matrix. |
+| `ui/screens/SettingsScreen`, `ContactsScreen` | Wave 3: the sectioned Settings list (key and account, notes policy, connection incl. Bitcoin Core with credentials and Electrum, general) and the recipient picker with rename/remove dialogs. Key-revealing rows are navigation only (Wave 6). |
 | `ui/screens/PlaceholderScreen` | The one generic stand-in for every route not built yet: route name plus the `screen.<route>` tag (the Coins placeholder also offers Transactions). |
 
 Navigation: there is no Android-side back stack. `GraffitoContent` switches on
@@ -38,7 +39,7 @@ the shell's current route (`ui.screen`) and a `BackHandler` sends
 Back is left to the system (exit) only where the shell refuses it: the
 notebook list, onboarding and the first-run terms gate, with no modal open.
 
-Not built yet (placeholder): compose, contacts, settings, coins and the other Wave 3+ routes;
+Not built yet (placeholder): compose, coins and the other Wave 3+ routes;
 predictive-back animations (the back callback is registered, no in-app
 transition is drawn).
 

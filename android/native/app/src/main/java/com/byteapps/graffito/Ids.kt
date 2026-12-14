@@ -146,6 +146,58 @@ object Ids {
     /** The "Show notes from" sheet: the nearest generated id is the sender toggle it sends. */
     const val SENDER_SHEET = "home.toggle-sender"
 
+    // Wave 3: settings, contacts and their dialogs.
+    const val OPEN_ACCOUNT_PICKER = "settings.open-account-picker"
+    const val REVEAL_PUBLIC = "settings.reveal-public"
+    const val REVEAL_PRIVATE = "settings.reveal-private"
+    const val OPEN_PQ_KEYS = "settings.open-pq-keys"
+    const val OPEN_INFO = "settings.open-info"
+    const val OPEN_SOURCE = "settings.open-source"
+    const val OPEN_RESET_CONFIRM = "ui.open-reset-confirm"
+    /** The selected network's name (a label); the choices are `settings.set-network`. */
+    const val SETTINGS_NETWORK = "settings.network"
+    const val SET_NETWORK = "settings.set-network"
+    const val SET_NODE_PRESET = "settings.set-node-preset"
+    const val NODE_ADDRESS_FIELD = "settings.node-address-field"
+    const val NODE_USER_FIELD = "settings.node-user-field"
+    const val NODE_PASS_FIELD = "settings.node-pass-field"
+    const val NODE_HEALTH = "settings.node-health"
+    const val SET_NODE_CORE_CREDS = "settings.set-node-core-creds"
+    const val SET_NODE_CORE_SAVE_CREDS = "settings.set-node-core-save-creds"
+    const val SET_NODE_ADDRESS = "settings.set-node-address"
+    const val SET_NODE_ELECTRUM_ADDRESS = "settings.set-node-electrum-address"
+    const val SET_NODE_CUSTOM = "settings.set-node-custom"
+    const val SET_EXPLORER_PRESET = "settings.set-explorer-preset"
+    const val SET_EXPLORER_CUSTOM = "settings.set-explorer-custom"
+    const val SET_CHUNK = "settings.set-chunk"
+    const val SET_LOCKTIME = "settings.set-locktime"
+    const val SET_COMPOSE_DEFAULT_VISIBILITY = "settings.set-compose-default-visibility"
+    const val SET_COMPOSE_DEFAULT_FEE = "settings.set-compose-default-fee"
+    const val SET_COMPOSE_DEFAULT_GIFT = "settings.set-compose-default-gift"
+    const val SET_COMPOSE_DEFAULT_PAYFROM = "settings.set-compose-default-payfrom"
+    const val SET_COMPOSE_DEFAULT_COINS = "settings.set-compose-default-coins"
+    const val SET_COMPOSE_DEFAULT_PQ_MLKEM = "settings.set-compose-default-pq-mlkem"
+
+    const val PICK_CONTACT = "contacts.pick-contact"
+    const val CONTACT_SCAN = "contacts.contact-scan"
+    const val CONFIRM_REMOVE = "contacts.confirm-remove"
+    const val START_RENAME = "ui.start-rename"
+    fun contactRow(index: Int) = "contacts.row.$index"
+    fun contactRowName(index: Int) = "contacts.row.$index.name"
+
+    const val MODAL_RESET_CONFIRM = "modal.reset-confirm"
+    const val RESET_IDENTITY = "modals.reset-identity"
+    const val MODAL_RENAME_ADDRESS = "modal.rename-address"
+    const val MODAL_RENAME_ADDRESS_FIELD = "modal.rename-address.field"
+    const val SAVE_RENAME = "modals.save-rename"
+    const val CANCEL_RENAME = "ui.cancel-rename"
+    const val CONTACT_PQ_SET = "ui.contact-pq-set"
+    const val CONTACT_PQ_REMOVE = "ui.contact-pq-remove"
+    const val CONTACT_PQ_FILE = "modals.contact-pq-file"
+    const val MODAL_CONFIRM_REMOVE = "modal.confirm-remove-address"
+    const val REMOVE_CONTACT = "modals.remove-contact"
+    const val CANCEL_REMOVE = "ui.cancel-remove"
+
     /** Every constant above, for the identifier test. */
     val constants: List<String> = listOf(
         NAV_BACK, TERMS_ACCEPT, TAB_NOTES, TAB_WALLET, TAB_SETTINGS,
@@ -162,5 +214,13 @@ object Ids {
         NOTE_DETAIL, NOTE_STATUS, NOTE_TXID, NOTE_REPLY, NOTE_REPLY_ALL, NOTE_OPEN_WEB, NOTE_PASSPHRASE, NOTE_UNLOCK,
         ACT_BUMP_OPEN, ACT_RETRY, ACT_EXPLORER, COPY_VALUE, PUBLIC_KEY_VALUE,
         MODAL_NB_RENAME, MODAL_NB_RENAME_FIELD, NB_RENAME_SAVE, NB_RENAME_CANCEL, MODAL_BUMP, MODAL_BUMP_RATE, ACT_BUMP_CONFIRM, MODAL_QR_ZOOM, SENDER_SHEET,
+        OPEN_ACCOUNT_PICKER, REVEAL_PUBLIC, REVEAL_PRIVATE, OPEN_PQ_KEYS, OPEN_INFO, OPEN_SOURCE, OPEN_RESET_CONFIRM, SETTINGS_NETWORK,
+        SET_NETWORK, SET_NODE_PRESET, NODE_ADDRESS_FIELD, NODE_USER_FIELD, NODE_PASS_FIELD, NODE_HEALTH, SET_NODE_CORE_CREDS,
+        SET_NODE_CORE_SAVE_CREDS, SET_NODE_ADDRESS, SET_NODE_ELECTRUM_ADDRESS, SET_NODE_CUSTOM, SET_EXPLORER_PRESET, SET_EXPLORER_CUSTOM,
+        SET_CHUNK, SET_LOCKTIME, SET_COMPOSE_DEFAULT_VISIBILITY, SET_COMPOSE_DEFAULT_FEE, SET_COMPOSE_DEFAULT_GIFT,
+        SET_COMPOSE_DEFAULT_PAYFROM, SET_COMPOSE_DEFAULT_COINS, SET_COMPOSE_DEFAULT_PQ_MLKEM,
+        PICK_CONTACT, CONTACT_SCAN, CONFIRM_REMOVE, START_RENAME,
+        MODAL_RESET_CONFIRM, RESET_IDENTITY, MODAL_RENAME_ADDRESS, MODAL_RENAME_ADDRESS_FIELD, SAVE_RENAME, CANCEL_RENAME,
+        CONTACT_PQ_SET, CONTACT_PQ_REMOVE, CONTACT_PQ_FILE, MODAL_CONFIRM_REMOVE, REMOVE_CONTACT, CANCEL_REMOVE,
     )
 }

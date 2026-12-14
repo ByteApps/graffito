@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The shell reads the chain and broadcasts over plain sockets to the node the user configures in Settings. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:name=".GraffitoApplication"
         android:label="Graffito (dev)"

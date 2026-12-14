@@ -28,7 +28,7 @@ class ShellContractSmokeTest {
     @Test
     fun everyFixtureLoadsAndRecordsADispatch() {
         val names = fixtureNames()
-        assertEquals(59, names.size)
+        assertEquals(67, names.size)
         val app = GraffitoApp.newFixture(names.first())
         var sent = 0
         for (name in names) {

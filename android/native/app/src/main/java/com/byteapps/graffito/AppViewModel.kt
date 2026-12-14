@@ -239,6 +239,7 @@ class AppViewModel(application: Application, private val options: StartOptions) 
             notebooks = pick(ViewSection.NOTEBOOKS, cur?.notebooks) { app.notebooks() },
             publicKeys = pick(ViewSection.PUBLIC_KEYS, cur?.publicKeys) { app.publicKeys() },
             modalsView = pick(ViewSection.MODALS, cur?.modalsView) { app.modals() },
+            settings = pick(ViewSection.SETTINGS, cur?.settings) { app.settings() },
             applied = appliedBySection,
         )
         lastRead = fresh
@@ -283,7 +284,12 @@ class AppViewModel(application: Application, private val options: StartOptions) 
         is ViewInput.ShowArchived -> ViewSection.NOTEBOOKS
         is ViewInput.FilterExpanded -> ViewSection.HOME
         is ViewInput.NoteUnlockPassphrase -> ViewSection.NOTE
-        is ViewInput.NbRenameInput, is ViewInput.BumpRate -> ViewSection.MODALS
+        is ViewInput.NbRenameInput, is ViewInput.BumpRate, is ViewInput.RenameInput, is ViewInput.RenamePqInput -> ViewSection.MODALS
+        is ViewInput.NodeCoreUser, is ViewInput.NodeCorePass, is ViewInput.NodeCoreSaveCreds, is ViewInput.NodeCustomText,
+        is ViewInput.ExplorerIndex, is ViewInput.ExplorerCustomText, is ViewInput.ChunkText, is ViewInput.ChunkCustom,
+        is ViewInput.LocktimeMode, is ViewInput.LocktimeText, is ViewInput.ComposeDefaultVisibility, is ViewInput.ComposeDefaultFeeTier,
+        is ViewInput.ComposeDefaultFeeRate, is ViewInput.ComposeDefaultGift, is ViewInput.ComposeDefaultPayfrom,
+        is ViewInput.ComposeDefaultCoins, is ViewInput.ComposeDefaultPqMlkem -> ViewSection.SETTINGS
         else -> null
     }
 

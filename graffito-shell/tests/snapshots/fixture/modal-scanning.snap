@@ -257,7 +257,22 @@ Views {
         change_dest_label: "Notebook",
         change_choice: "",
         scanning: true,
-        contacts: [],
+        contacts: [
+            ContactItem {
+                address: "bcrt1p7d86ep54kqwzyke26cz6uux398tmweaf0valsqtc3aukp22wvzsq7aanpq",
+                name: "Contact A",
+                synced: true,
+                sync_status: 0,
+                pq: false,
+            },
+            ContactItem {
+                address: "bcrt1pvw5tlt0sh8fljfxp7mzrsa7vcqwm32dnu3n38wag59xre8sglfaq6wkmn0",
+                name: "",
+                synced: false,
+                sync_status: 0,
+                pq: true,
+            },
+        ],
         contact_input: "",
         rename_address: "",
         rename_pq_display: "",
