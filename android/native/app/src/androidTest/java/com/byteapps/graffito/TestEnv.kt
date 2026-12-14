@@ -13,6 +13,9 @@ import java.io.File
  */
 const val WAIT_MS = 20_000L
 
+/** How long a tapped control's bounds must hold still before the tap (soft-keyboard animation). */
+const val STABLE_MS = 200L
+
 /** Shared helpers of the instrumented UI tests. */
 object TestEnv {
     private val inst get() = InstrumentationRegistry.getInstrumentation()
