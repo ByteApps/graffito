@@ -139,6 +139,11 @@ jobs:
         run: cargo build --locked --bin graffito
       - name: App tests, including the UI harness
         run: cargo test --locked -p graffito
+      # The shell's State, handlers and their tests (read path, onboarding,
+      # act retry, ...) are behind `app`, which needs graffito-platform's
+      # keychain: macOS only. Without it only ~40 of ~150 shell tests run.
+      - name: Shell tests with the app feature
+        run: cargo test --locked -p graffito-shell --features app
 
   ios-app:
     name: iOS app (build)
