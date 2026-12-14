@@ -1,0 +1,169 @@
+package com.byteapps.graffito
+
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.junit4.ComposeTestRule
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ActivityScenario
+import com.byteapps.graffito.ui.GraffitoContent
+import com.byteapps.graffito.ui.GraffitoTheme
+import com.byteapps.graffito.ui.ScreenViews
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import uniffi.graffito_ffi.GraffitoApp
+import uniffi.graffito_shell.Modal
+import uniffi.graffito_shell.Route
+
+/**
+ * Screenshots of the Wave 4 write path (compose, its per-note sheets and dialogs, confirm, pay from, change), the
+ * good states and every bad one the shell exposes, in light, dark, the largest font scale and dark at the largest
+ * scale, from the display with the system's own night mode and font scale (restored afterwards). Views are a
+ * fixture's with sample content on top; nothing here is a real address or transaction.
+ */
+class WaveFourScreenshotsTest {
+    @get:Rule(order = 0) val noErrorDialogs = TestEnv.HideErrorDialogs()
+    @get:Rule(order = 1) val rule = createEmptyComposeRule()
+    private var scenario: ActivityScenario<ComponentActivity>? = null
+    private val state = mutableStateOf<ScreenViews?>(null)
+    private val shotNo = mutableIntStateOf(0)
+    private var previousNight: String? = null
+    private var previousFontScale: String? = null
+    private var saved = false
+
+    @After fun restore() {
+        scenario?.close()
+        if (!saved) return
+        previousNight?.let { TestEnv.shell("cmd uimode night $it") }
+        TestEnv.restoreSetting("system", "font_scale", previousFontScale)
+    }
+
+    private fun fixture(name: String): ScreenViews = GraffitoApp.newFixture(name).let { ScreenViews.of(it).also { _ -> it.close() } }
+
+    private class Shot(val name: String, val route: Route, val views: ScreenViews, val act: (ComposeTestRule) -> Unit = {})
+
+    private fun shots(): List<Shot> {
+        val c0 = fixture("compose")
+        // The ordinary note: paying from the notebook, nothing wrong.
+        val base = c0.copy(
+            ui = c0.ui.copy(fundExternal = false, payFrom = "notebook", spendEnough = true, mixedLinkageHint = false, watchOnly = false, status = ""),
+            compose = c0.compose.copy(giftValid = true, giftError = "", composeSending = false, sheetKind = "", cardOpen = false, composeText = ""),
+        )
+        val typed = base.copy(compose = base.compose.copy(composeText = "Meet at the usual place on Friday. Bring the spare key."))
+        fun sheet(kind: String, f: (uniffi.graffito_shell.ComposeView) -> uniffi.graffito_shell.ComposeView = { it }) =
+            base.copy(compose = f(base.compose.copy(sheetKind = kind)))
+        val costOpen = { r: ComposeTestRule -> r.onNodeWithText("Costs about", substring = true).performScrollTo().performClick(); Unit }
+        val conf = fixture("confirm")
+        val pf = fixture("pay-from")
+        val ch = fixture("change")
+        return listOf(
+            Shot("compose-empty", Route.COMPOSE, base),
+            Shot("compose-typed", Route.COMPOSE, typed),
+            Shot("compose-cost-open", Route.COMPOSE, typed, costOpen),
+            Shot("compose-private-draft", Route.COMPOSE, typed.copy(compose = typed.compose.copy(composePrivate = true))),
+            Shot("compose-gear-menu", Route.COMPOSE, base.copy(compose = base.compose.copy(cardOpen = true))),
+            Shot("compose-external-wallet", Route.COMPOSE, c0),
+            Shot("compose-watch-only", Route.COMPOSE, base.copy(ui = base.ui.copy(watchOnly = true, directed = false))),
+            Shot("compose-signing", Route.COMPOSE, typed.copy(compose = typed.compose.copy(composeSending = true), ui = typed.ui.copy(composeStage = "signing"))),
+            Shot("compose-broadcasting", Route.COMPOSE, typed.copy(compose = typed.compose.copy(composeSending = true), ui = typed.ui.copy(composeStage = "broadcasting"))),
+            Shot("compose-insufficient-funds", Route.COMPOSE, typed.copy(ui = typed.ui.copy(spendEnough = false))),
+            Shot("compose-gift-too-small", Route.COMPOSE, typed.copy(compose = typed.compose.copy(giftValid = false, giftError = "below dust (330 sats)"))),
+            Shot("compose-too-large", Route.COMPOSE, typed.copy(compose = typed.compose.copy(costSize = "", costFee = "", costLine = "note is too large to broadcast"))),
+            Shot("compose-send-failed", Route.COMPOSE, typed.copy(ui = typed.ui.copy(status = "broadcast failed: the node refused the transaction (min relay fee not met)"))),
+            Shot("compose-discard-dialog", Route.COMPOSE, typed) { it.onNodeWithTag(Ids.NAV_BACK).performClick(); Unit },
+            Shot("compose-oversize-dialog", Route.COMPOSE, fixture("modal-oversize")),
+            Shot("sheet-visibility", Route.COMPOSE, sheet("visibility")),
+            Shot("sheet-fee", Route.COMPOSE, sheet("fee")),
+            Shot("sheet-fee-bad-rate", Route.COMPOSE, sheet("fee") { it.copy(feeTier = 3, rateText = "0") }),
+            Shot("sheet-gift", Route.COMPOSE, sheet("gift")),
+            Shot("sheet-gift-error", Route.COMPOSE, sheet("gift") { it.copy(giftValid = false, giftError = "below dust (330 sats)") }),
+            Shot("sheet-pay-from", Route.COMPOSE, sheet("payfrom")),
+            Shot("sheet-change", Route.COMPOSE, sheet("change")),
+            Shot("sheet-passphrase-off", Route.COMPOSE, sheet("passphrase") { it.copy(pqPassphraseEnabled = false) }),
+            Shot("sheet-passphrase", Route.COMPOSE, sheet("passphrase") { it.copy(pqPassphraseEnabled = true, pqPassphraseText = RedactedSecret("correct horse battery staple")) }),
+            Shot("sheet-quantum", Route.COMPOSE, sheet("quantum")),
+            Shot("confirm", Route.CONFIRM, conf),
+            Shot("confirm-details", Route.CONFIRM, conf) { it.onNodeWithText("Transaction details").performScrollTo().performClick(); Unit },
+            Shot("confirm-broadcasting", Route.CONFIRM, conf.copy(confirm = conf.confirm.copy(walletTxBusy = true))),
+            Shot("confirm-broadcast-failed", Route.CONFIRM, conf.copy(ui = conf.ui.copy(status = "broadcast failed: the node refused the transaction (min relay fee not met)"))),
+            Shot("pay-from", Route.PAY_FROM, pf.copy(payFrom = pf.payFrom.copy(nbExpanded = true))),
+            Shot("pay-from-collapsed", Route.PAY_FROM, pf.copy(payFrom = pf.payFrom.copy(nbExpanded = false, spExpanded = false))),
+            Shot("pay-from-insufficient", Route.PAY_FROM, pf.copy(ui = pf.ui.copy(spendEnough = false))),
+            Shot("change", Route.CHANGE, ch),
+            Shot("change-custom-invalid", Route.CHANGE, ch.copy(ui = ch.ui.copy(changeChoice = "custom", changeAddress = "bcrt1pnotanaddress"), change = ch.change.copy(changeError = "not a valid regtest address"))),
+        )
+    }
+
+    private fun isNight(a: ComponentActivity) =
+        (a.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+
+    private fun variant(name: String, night: Boolean, scale: Float) {
+        if (!saved) {
+            previousNight = TestEnv.nightMode()
+            previousFontScale = TestEnv.getSetting("system", "font_scale")
+            TestEnv.record("pre night=$previousNight font_scale=$previousFontScale")
+            saved = true
+        }
+        scenario?.close()
+        TestEnv.shell("cmd uimode night ${if (night) "yes" else "no"}")
+        TestEnv.shell("settings put system font_scale $scale")
+        val all = shots()
+        state.value = all.first().views
+        shotNo.intValue = 0
+        scenario = ActivityScenario.launch(ComponentActivity::class.java)
+        scenario!!.onActivity { a ->
+            a.enableEdgeToEdge()
+            // key(): each shot starts from fresh composition state (no menu or sheet left open).
+            // An UNBOUND SecureWindow: a private note still asks for the flag, nothing is flagged, so the capture shows
+            // the screen (the real activity's flag is asserted in ReadPathScreensTest).
+            val noWindow = com.byteapps.graffito.ui.SecureWindow()
+            a.setContent { GraffitoTheme { state.value?.let { v -> key(shotNo.intValue) { GraffitoContent(v, {}, secureWindow = noWindow) } } } }
+        }
+        rule.waitUntil(10_000) {
+            var ok = false
+            scenario!!.onActivity { ok = Math.abs(it.resources.configuration.fontScale - scale) < 0.01f && isNight(it) == night }
+            ok
+        }
+        val dedup = ShotDedup.Pass()
+        val overflows = ArrayList<String>()
+        for ((i, s) in all.withIndex()) {
+            state.value = s.views
+            shotNo.intValue = i
+            rule.waitUntil(5_000) { rule.onAllNodesWithTag(Ids.screen(s.route)).fetchSemanticsNodes().size == 1 }
+            rule.waitForIdle()
+            Thread.sleep(if (i == 0) 1800L else 700L)
+            s.act(rule)
+            rule.waitForIdle()
+            // Sheets and dialogs animate in; menus pop.
+            Thread.sleep(1000L)
+            dedup.record(s.name, TestEnv.screenshot("w4-${s.name}-$name.png"))
+            if (scale >= 2.0f) overflows += TextOverflowCheck.findOverflows(rule).map { "${s.name}: $it" }
+        }
+        assertEquals(SHOT_COUNT, all.size)
+        dedup.assertNoDuplicates(name)
+        if (overflows.isNotEmpty()) throw AssertionError("Text overflows at the largest font ($name):\n  " + overflows.joinToString("\n  "))
+    }
+
+    @Test fun light() = variant("light", night = false, scale = 1.0f)
+    @Test fun dark() = variant("dark", night = true, scale = 1.0f)
+    @Test fun largestFont() = variant("largest-font", night = false, scale = 2.0f)
+    @Test fun darkLargestFont() = variant("dark-largest-font", night = true, scale = 2.0f)
+
+    companion object { const val SHOT_COUNT = 34 }
+}

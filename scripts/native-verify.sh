@@ -161,6 +161,11 @@ cleanup() {
   fi
   stop_emulator
   [ -n "$NODE_ENV_FILE" ] && "$ROOT/scripts/regtest-node.sh" stop "$NODE_ENV_FILE" >>"$OUT/logs/node.log" 2>&1
+  # The throwaway node the android step started for itself (the step runs in a subshell, so it left the path in a file).
+  if [ -s "$OUT/android.node-env" ]; then
+    "$ROOT/scripts/regtest-node.sh" stop "$(cat "$OUT/android.node-env")" >>"$OUT/logs/node.log" 2>&1 || true
+    rm -f "$OUT/android.node-env"
+  fi
   rm -rf "$OUT/dd-ios" "$OUT/macos-scratch/derived" 2>/dev/null
   # Last: the next run may start only once this run's emulator is gone.
   release_lock
@@ -445,7 +450,25 @@ step_android() {
     sleep 3; t=$((t + 3))
   done
   echo "booted after ${t}s"
-  if [ -n "$NODE_PORT" ]; then adb -s "$serial" reverse "tcp:$NODE_PORT" "tcp:$NODE_PORT"; fi
+  # The write-path gate (WaveFourRealModeTest) broadcasts to a real regtest node. A run that did not take the
+  # `node` step starts its own throwaway node here (loopback only, random RPC password, stopped by cleanup) and
+  # hands the test its port and credentials as instrumentation arguments. They are never printed.
+  local node_args=()
+  if [ -z "$NODE_PORT" ] && [ "${NATIVE_VERIFY_ANDROID_NODE:-1}" != 0 ]; then
+    local nenv
+    nenv="$("$ROOT/scripts/regtest-node.sh" start --run-id "$RUN_ID-android")" || { echo "android: regtest node failed to start"; return 1; }
+    echo "$nenv" > "$OUT/android.node-env"
+    # shellcheck disable=SC1090
+    . "$nenv" || return 1
+    NODE_PORT="$CN_NODE_PORT"
+    echo "android: throwaway regtest node on 127.0.0.1:$NODE_PORT"
+  fi
+  if [ -n "$NODE_PORT" ]; then
+    adb -s "$serial" reverse "tcp:$NODE_PORT" "tcp:$NODE_PORT"
+    node_args=("-Pandroid.testInstrumentationRunnerArguments.node_port=$NODE_PORT"
+      "-Pandroid.testInstrumentationRunnerArguments.node_user=${CORE_RPC_USER:-}"
+      "-Pandroid.testInstrumentationRunnerArguments.node_pass=${CORE_RPC_PASS:-}")
+  fi
   # A stale screenshot baked into the AVD image makes the test's open() fail with EEXIST.
   adb -s "$serial" shell rm -rf /sdcard/Android/media/com.byteapps.graffito.dev || true
   # The instrumented tests need the hooks-on .so (src/debug/jniLibs). Always
@@ -471,7 +494,7 @@ step_android() {
   else
     echo "android tests: FULL suite"
   fi
-  ( cd android/native && ANDROID_SERIAL="$serial" ./gradlew --console=plain ${sub[@]+"${sub[@]}"} :app:connectedDebugAndroidTest ) || rc=$?
+  ( cd android/native && ANDROID_SERIAL="$serial" ./gradlew --console=plain ${sub[@]+"${sub[@]}"} ${node_args[@]+"${node_args[@]}"} :app:connectedDebugAndroidTest ) || rc=$?
   rm -rf "$OUT/shots/android"; mkdir -p "$OUT/shots/android"
   # Gate self-test images (GateSelfTest's deliberately broken screens) go to their own folder, so nobody
   # reviewing the product shots reads a negative control as a regression.
