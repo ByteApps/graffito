@@ -103,18 +103,46 @@ NODE_ENV_FILE=""
 NODE_PORT=""
 FAILED=0
 
+# ---- one run at a time on this machine ---------------------------------------
+# Parallel runs (two emulators, two Gradle builds) pushed load to ~100 and
+# caused emulator timeouts, and a pgrep-then-start check in each caller races
+# (two workers both saw an idle machine and started together, 2026-12-14). So
+# the script itself holds a machine-wide lock: a later run waits for it.
+# mkdir is atomic; the pid inside lets a lock left by a dead run be reclaimed.
+LOCK_DIR="${NATIVE_VERIFY_LOCK:-/tmp/graffito-native-verify.lock}"
+HAVE_LOCK=0
+acquire_lock() {
+  local waited=0 holder
+  while ! mkdir "$LOCK_DIR" 2>/dev/null; do
+    holder="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
+    if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
+      echo "native-verify: reclaiming the lock of dead run pid $holder"
+      rm -rf "$LOCK_DIR"; continue
+    fi
+    [ $((waited % 60)) = 0 ] && echo "native-verify: waiting for the run holding $LOCK_DIR (pid ${holder:-?}, $(cat "$LOCK_DIR/run" 2>/dev/null || echo ?)), ${waited}s so far"
+    sleep 5; waited=$((waited + 5))
+  done
+  echo $$ > "$LOCK_DIR/pid"; echo "${RUN_ID:-?} $ROOT" > "$LOCK_DIR/run"
+  HAVE_LOCK=1
+}
+release_lock() { [ "$HAVE_LOCK" = 1 ] && [ "$(cat "$LOCK_DIR/pid" 2>/dev/null)" = "$$" ] && rm -rf "$LOCK_DIR"; HAVE_LOCK=0; }
+
 cleanup() {
   if [ "$KEEP" = 1 ]; then
     [ -n "$NODE_ENV_FILE" ] && echo "kept node: scripts/regtest-node.sh stop $NODE_ENV_FILE"
     [ -s "$OUT/emulator.pid" ] && echo "kept emulator (pid serial): $(cat "$OUT/emulator.pid"); stop with: adb -s <serial> emu kill"
+    release_lock
     return
   fi
   stop_emulator
   [ -n "$NODE_ENV_FILE" ] && "$ROOT/scripts/regtest-node.sh" stop "$NODE_ENV_FILE" >>"$OUT/logs/node.log" 2>&1
   rm -rf "$OUT/dd-ios" "$OUT/macos-scratch/derived" 2>/dev/null
+  # Last: the next run may start only once this run's emulator is gone.
+  release_lock
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
+acquire_lock
 
 wanted() { # step
   local s="$1"
