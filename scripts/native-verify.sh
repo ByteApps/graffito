@@ -51,7 +51,7 @@ ALL_STEPS="preflight rust node bridge ios android macos slint sheets"
 # selfcheck-allow: the deny-lists themselves
 DENY_VARS='^(ANDROID_UPLOAD_.*|APP_STORE_CONNECT_.*|ASC_.*|FASTLANE_.*|MATCH_.*|GH_TOKEN|GITHUB_TOKEN)$' # selfcheck-allow
 DENY_WORDS='signing\.env|\.\./private|appstore/|fastlane|archive-upload|play-release|testflight|ANDROID_UPLOAD|APP_STORE_CONNECT' # selfcheck-allow
-CALLED_SCRIPTS="scripts/native-verify.sh scripts/port-locks.sh scripts/dir-lock.sh scripts/regtest-node.sh scripts/build-bridge.sh scripts/check-release-no-hooks.sh scripts/ensure-apple-hooks.sh scripts/render-all.sh scripts/tests/mac-driver-test.sh scripts/mac_driver.py"
+CALLED_SCRIPTS="scripts/native-verify.sh scripts/port-locks.sh scripts/dir-lock.sh scripts/regtest-node.sh scripts/build-bridge.sh scripts/check-release-no-hooks.sh scripts/ensure-apple-hooks.sh scripts/render-all.sh scripts/tests/mac-driver-test.sh scripts/mac_driver.py scripts/check-shots.sh scripts/junit-totals.py"
 
 # Runs before any step, whatever --only/--skip say; names only, never values.
 deny_vars_check() {
@@ -185,6 +185,19 @@ step_preflight() {
   { cargo --version; rustc --version; xcodebuild -version | head -2; xcodegen --version
     python3 --version; bitcoind --version | head -1; adb version | head -1
     magick -version | head -1; java -version 2>&1 | head -1; } 2>&1 | sed 's/^/  /'
+  # Gate: enough free disk. A full disk surfaces as "No space left on device"
+  # deep inside cargo or the emulator, long after the run started.
+  local min_gib="${NATIVE_VERIFY_MIN_FREE_GIB:-20}" free_gib
+  free_gib=$(df -Pk "$ROOT" | awk 'NR==2{printf "%d", $4/1048576}')
+  echo "free disk  ${free_gib} GiB on the volume of $ROOT (need >= ${min_gib})"
+  if [ "$free_gib" -lt "$min_gib" ]; then
+    echo "FAIL: only ${free_gib} GiB free, need ${min_gib} GiB (override: NATIVE_VERIFY_MIN_FREE_GIB)."
+    echo "Biggest target dirs:"
+    du -sk "$ROOT"/../graffito*/target 2>/dev/null | sort -rn | head -8 \
+      | awk '{printf "  %6.1f GiB  %s\n", $1/1048576, $2}'
+    echo "Hint: delete the target/ of merged worktrees (wt ls; rm -rf ../<merged-worktree>/target)."
+    rc=1
+  fi
   # Self-check: signing/upload words must not appear outside comments.
   local f hits
   for f in $CALLED_SCRIPTS; do
