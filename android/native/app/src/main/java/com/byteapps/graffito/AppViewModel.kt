@@ -240,6 +240,10 @@ class AppViewModel(application: Application, private val options: StartOptions) 
             publicKeys = pick(ViewSection.PUBLIC_KEYS, cur?.publicKeys) { app.publicKeys() },
             modalsView = pick(ViewSection.MODALS, cur?.modalsView) { app.modals() },
             settings = pick(ViewSection.SETTINGS, cur?.settings) { app.settings() },
+            compose = pick(ViewSection.COMPOSE, cur?.compose) { app.compose() },
+            change = pick(ViewSection.CHANGE, cur?.change) { app.change() },
+            payFrom = pick(ViewSection.PAY_FROM, cur?.payFrom) { app.payFrom() },
+            confirm = pick(ViewSection.CONFIRM, cur?.confirm) { app.confirm() },
             applied = appliedBySection,
         )
         lastRead = fresh
@@ -290,6 +294,9 @@ class AppViewModel(application: Application, private val options: StartOptions) 
         is ViewInput.LocktimeMode, is ViewInput.LocktimeText, is ViewInput.ComposeDefaultVisibility, is ViewInput.ComposeDefaultFeeTier,
         is ViewInput.ComposeDefaultFeeRate, is ViewInput.ComposeDefaultGift, is ViewInput.ComposeDefaultPayfrom,
         is ViewInput.ComposeDefaultCoins, is ViewInput.ComposeDefaultPqMlkem -> ViewSection.SETTINGS
+        is ViewInput.ComposeText, is ViewInput.RateText, is ViewInput.GiftSats, is ViewInput.PqPassphraseText, is ViewInput.SheetKind,
+        is ViewInput.CardOpen, is ViewInput.PromoteDefault -> ViewSection.COMPOSE
+        is ViewInput.ChangeAddress -> ViewSection.UI
         else -> null
     }
 

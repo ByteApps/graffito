@@ -1,0 +1,185 @@
+package com.byteapps.graffito.ui.screens
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.byteapps.graffito.Ids
+import com.byteapps.graffito.ui.ScreenScaffold
+import uniffi.graffito_shell.ConfirmView
+import uniffi.graffito_shell.PsbtRow
+import uniffi.graffito_shell.Route
+import uniffi.graffito_shell.UiView
+
+/** What the button says: notes are "Publish", moving funds is "Send" (the UX plan's wording). */
+fun confirmButtonLabel(view: ConfirmView): String = when {
+    view.walletTxBusy -> if (view.confirmNote.isNotEmpty()) "Publishing…" else "Sending…"
+    view.confirmNote.isNotEmpty() -> "Publish note"
+    else -> "Send"
+}
+
+private fun kindLabel(kind: String): String = when (kind) {
+    "input" -> "From"
+    "note" -> "Note"
+    "recipient" -> "Recipient"
+    "self" -> "Your notebook"
+    "change" -> "Change"
+    "fee" -> "Fee"
+    else -> "Other address"
+}
+
+/**
+ * The last look before anything is published: what the signed transaction really contains, decoded from its
+ * own bytes by the shell. The sentence and the note come first, a warning is always visible, the technical
+ * rows sit in a "Transaction details" disclosure whose open state is remembered. Nothing is broadcast until the
+ * button is pressed; back cancels (the shell's own `ConfirmCancel`).
+ */
+@Composable
+fun ConfirmScreen(ui: UiView, view: ConfirmView, onBroadcast: () -> Unit, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("graffito-ui", android.content.Context.MODE_PRIVATE) }
+    var details by remember { mutableStateOf(prefs.getBoolean("confirm-details-open", false)) }
+    ScreenScaffold(
+        Route.CONFIRM, "Review", onBack, compact = true,
+        bottomBar = {
+            Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (view.walletTxBusy) {
+                        Text(
+                            "Sending to your node. A weak connection can take up to 30 seconds.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Button(
+                        onClick = { if (!view.walletTxBusy) onBroadcast() },
+                        enabled = !view.walletTxBusy,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(Ids.CONFIRM_BROADCAST),
+                    ) {
+                        if (view.walletTxBusy) {
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                            Text(confirmButtonLabel(view), Modifier.padding(start = 12.dp))
+                        } else {
+                            Text(confirmButtonLabel(view))
+                        }
+                    }
+                }
+            }
+        },
+    ) { pad ->
+        Column(
+            Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (view.confirmContext.isNotEmpty()) Text(view.confirmContext, style = MaterialTheme.typography.titleMedium)
+            if (view.confirmNote.isNotEmpty()) {
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.outlinedCardColors()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Your note", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(view.confirmNote, style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            "Publishing is permanent: once it is in a block nobody can take it back.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            if (ui.confirmWarn.isNotEmpty()) {
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                    Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Icon(Icons.Filled.Warning, contentDescription = "Warning", tint = MaterialTheme.colorScheme.onErrorContainer)
+                        Text(ui.confirmWarn, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer)
+                    }
+                }
+            }
+            Card(Modifier.fillMaxWidth().testTag(Ids.CONFIRM_SUMMARY), colors = CardDefaults.outlinedCardColors()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SummaryRow("Fee", view.confirmFeeLine)
+                    if (view.confirmLocktimeLine.isNotEmpty()) SummaryRow("Locktime", view.confirmLocktimeLine.removePrefix("Locktime ").trim())
+                    if (view.confirmTxid.isNotEmpty()) {
+                        Text("Transaction id", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        com.byteapps.graffito.ui.screens.MonoText(view.confirmTxid, middle = true)
+                    }
+                }
+            }
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.outlinedCardColors()) {
+                Column {
+                    ListItem(
+                        headlineContent = { Text("Transaction details") },
+                        supportingContent = { Text("${view.confirmInputs.size} in, ${view.confirmOutputs.size} out") },
+                        trailingContent = {
+                            Icon(
+                                if (details) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                                contentDescription = if (details) "Hide the details" else "Show the details",
+                            )
+                        },
+                        modifier = Modifier.heightIn(min = 56.dp).clickable {
+                            details = !details
+                            prefs.edit().putBoolean("confirm-details-open", details).apply()
+                        },
+                    )
+                    if (details) {
+                        HorizontalDivider()
+                        for (r in view.confirmInputs) PsbtItem(r)
+                        for (r in view.confirmOutputs) PsbtItem(r)
+                    }
+                }
+            }
+            StatusLine(ui.status)
+        }
+    }
+}
+
+@Composable
+private fun SummaryRow(label: String, value: String) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(label, Modifier.padding(end = 4.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun PsbtItem(r: PsbtRow) {
+    val foreign = r.kind == "other"
+    ListItem(
+        overlineContent = { Text(kindLabel(r.kind), color = if (foreign) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) },
+        headlineContent = { Text(r.title) },
+        supportingContent = {
+            Column {
+                if (r.subtitle.isNotEmpty()) Text(r.subtitle)
+                if (r.detail.isNotEmpty()) com.byteapps.graffito.ui.screens.MonoText(r.detail, style = MaterialTheme.typography.labelSmall)
+            }
+        },
+        trailingContent = if (r.amount.isNotEmpty()) { { Text("${r.amount} sats") } } else null,
+    )
+}
