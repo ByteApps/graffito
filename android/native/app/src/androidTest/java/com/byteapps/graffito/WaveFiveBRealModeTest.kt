@@ -88,7 +88,7 @@ class WaveFiveBRealModeTest {
         val node = rpc!!
         tap(Ids.DOOR_IMPORT)
         waitRoute(Route.IMPORT_KEY)
-        rule.onNodeWithTag(Ids.IMPORT_FIELD).performTextReplacement(RealEnv.ABANDON)
+        rule.onNodeWithTag(Ids.IMPORT_FIELD).performTextReplacement(RealEnv.claimKey("WaveFiveBRealModeTest", RealEnv.WAVE5B_MNEMONIC))
         rule.waitUntil(WAIT_MS) { rule.onNodeWithTag(Ids.IMPORT_CONFIRM).fetchSemanticsNode().config.contains(SemanticsProperties.Disabled).not() }
         tap(Ids.IMPORT_CONFIRM)
         waitRoute(Route.NOTEBOOKS)
