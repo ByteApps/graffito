@@ -19,6 +19,7 @@ import com.byteapps.graffito.ui.GraffitoTheme
 import com.byteapps.graffito.ui.ScreenViews
 import com.byteapps.graffito.ui.screens.satsText
 import com.byteapps.graffito.ui.screens.sweepCostIsProblem
+import com.byteapps.graffito.ui.screens.sweepCostRows
 import com.byteapps.graffito.ui.screens.sweepCostText
 import com.byteapps.graffito.ui.screens.sweepDestination
 import org.junit.After
@@ -178,7 +179,11 @@ class WaveFiveAScreensTest {
         rule.onNodeWithText("Send all funds out").assertIsDisplayed()
         rule.onNodeWithText("Every coin goes to").assertIsDisplayed()
         rule.onNodeWithText("Contact A").assertIsDisplayed()
-        rule.onNodeWithText("Sweeps 246,090 sats · fee ~290 sats · destination receives 245,800").assertIsDisplayed()
+        rule.onNodeWithText("Sends").assertIsDisplayed()
+        rule.onNodeWithText("246,090 sats").assertIsDisplayed()
+        rule.onNodeWithText("about 290 sats").assertIsDisplayed()
+        rule.onNodeWithText("They receive").assertIsDisplayed()
+        rule.onNodeWithText("245,800 sats").assertIsDisplayed()
         assertEquals("four fee choices", 4, count(Ids.SET_SWEEP_TIER))
         rule.onNodeWithTag(Ids.SWEEP_SEND).assertIsDisplayed().assertIsEnabled()
         rule.onNodeWithText("Review").assertIsDisplayed()
@@ -308,6 +313,15 @@ class WaveFiveAScreensTest {
         assertEquals("120,000 sats", satsText("120,000"))
         assertEquals("9 sats", satsText("9"))
         assertEquals("Sweeps 246,090 sats · fee ~290 sats", sweepCostText("sweeps 246090 sats · fee ~290 sats"))
+        assertEquals(
+            listOf("Sends" to "246,090 sats", "Network fee" to "about 290 sats", "They receive" to "245,800 sats"),
+            sweepCostRows("sweeps 246090 sats · fee ~290 sats · destination receives 245800"),
+        )
+        assertEquals(
+            listOf("Combines" to "3 coins into 1", "Network fee" to "about 226 sats", "You keep" to "209,774 sats"),
+            sweepCostRows("combines 3 coins → 1 · fee ~226 sats · keeps 209774"),
+        )
+        assertEquals(null, sweepCostRows("destination receives 5000 sats in full · fee ~300 sats from the funding wallet (100 sats change back)"))
         assertTrue(sweepCostIsProblem("nothing to sweep — no spendable coins"))
         assertTrue(sweepCostIsProblem("balance 100 sats can't cover the ~290 sat fee"))
         assertTrue(!sweepCostIsProblem("sweeps 246090 sats · fee ~290 sats"))

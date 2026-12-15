@@ -231,7 +231,8 @@ fun FundingWalletScreen(ui: UiView, view: FundingWalletScreenView, dispatch: (Ac
     val blank = view.fundingDescriptor.isBlank() && field.text.isBlank()
     val entered = field.text.isNotBlank()
     val valid = view.fundingValid && entered
-    val firstLine = view.fundingFeedback.substringBefore('\n')
+    // The shell's verdict without its own "first address …" part: the card below shows that address in full.
+    val firstLine = view.fundingFeedback.substringBefore('\n').split(" · ").filterNot { it.startsWith("first address") }.joinToString(" · ")
     val address = view.fundingFeedback.substringAfter('\n', "").trim()
     ScreenScaffold(
         Route.FUNDING_WALLET, "Add external wallet", onBack,
@@ -262,7 +263,7 @@ fun FundingWalletScreen(ui: UiView, view: FundingWalletScreenView, dispatch: (Ac
             )
             ShellTextField(
                 state = field, modifier = Modifier.testTag(Ids.FUNDING_DESCRIPTOR_FIELD),
-                label = "Account key or descriptor", minLines = 4,
+                label = "Account key or descriptor", minLines = 2,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
                 isError = entered && !view.fundingValid && view.fundingFeedback.isNotEmpty(),
                 supportingText = {
@@ -333,8 +334,19 @@ fun ExportPsbtScreen(ui: UiView, view: ExportPsbtView, dispatch: (Action) -> Uni
             )
             if (view.psbtCostLine.isNotEmpty()) {
                 OutlinedCardNote {
-                    Text("About this transaction", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(view.psbtCostLine, style = MaterialTheme.typography.bodyMedium)
+                    // The fee first, in words; the rest of the shell's summary (inputs, size, …) below it, smaller.
+                    val parts = view.psbtCostLine.split(" · ")
+                    val fee = parts.firstOrNull { Regex("^fee \\d+ sats$").matches(it) }
+                    if (fee != null) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text("Network fee", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(sweepCostText(fee.removePrefix("fee ")), style = MaterialTheme.typography.titleMedium)
+                        }
+                        val rest = parts.filter { it != fee }
+                        if (rest.isNotEmpty()) Text(rest.joinToString(" · ").replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        Text(view.psbtCostLine.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
             }
             if (oneFrame) {

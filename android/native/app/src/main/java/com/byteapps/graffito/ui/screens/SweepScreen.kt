@@ -3,6 +3,7 @@ package com.byteapps.graffito.ui.screens
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
@@ -77,6 +78,23 @@ fun sweepCostText(line: String): String =
     Regex("\\d{4,}").replace(line) { m -> m.value.toLongOrNull()?.let { java.text.NumberFormat.getIntegerInstance(java.util.Locale.US).format(it) } ?: m.value }
         .replaceFirstChar { it.uppercase() }
 
+/**
+ * The cost line as labelled rows ("Sends" / "Network fee" / "They receive"; "Combines" / "Network fee" / "You keep"),
+ * every amount ending in "sats"; null when the line has another shape (shown as text then).
+ */
+fun sweepCostRows(line: String): List<Pair<String, String>>? {
+    fun sats(n: String) = "${sweepCostText(n)} sats"
+    val rows = line.split(" · ").map { part ->
+        Regex("^sweeps (\\d+) sats$").find(part)?.let { return@map "Sends" to sats(it.groupValues[1]) }
+        Regex("^fee ~(\\d+) sats$").find(part)?.let { return@map "Network fee" to "about ${sats(it.groupValues[1])}" }
+        Regex("^destination receives (\\d+)$").find(part)?.let { return@map "They receive" to sats(it.groupValues[1]) }
+        Regex("^combines (\\d+) coins → 1$").find(part)?.let { return@map "Combines" to "${it.groupValues[1]} coins into 1" }
+        Regex("^keeps (\\d+)$").find(part)?.let { return@map "You keep" to sats(it.groupValues[1]) }
+        return null
+    }
+    return rows.takeIf { it.size >= 2 }
+}
+
 /** A cost line that is a problem, not a cost (the shell gives no flag): nothing to send, no rate, a balance below the fee. */
 fun sweepCostIsProblem(line: String): Boolean =
     line.startsWith("nothing to") || line.startsWith("enter a fee") || line.startsWith("balance ") || line.startsWith("funding wallet holds")
@@ -131,10 +149,25 @@ fun SweepScreen(ui: UiView, view: SweepView, dispatch: (Action) -> Unit, input: 
             }
             FeeCard(view, dispatch, input)
             if (view.sweepCostLine.isNotEmpty()) {
-                Text(
-                    sweepCostText(view.sweepCostLine), style = MaterialTheme.typography.titleMedium,
-                    color = if (sweepCostIsProblem(view.sweepCostLine)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                )
+                val rows = if (sweepCostIsProblem(view.sweepCostLine)) null else sweepCostRows(view.sweepCostLine)
+                if (rows != null) {
+                    OutlinedCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            rows.forEachIndexed { i, (label, value) ->
+                                val last = i == rows.lastIndex
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(value, style = if (last) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        sweepCostText(view.sweepCostLine), style = MaterialTheme.typography.bodyLarge,
+                        color = if (sweepCostIsProblem(view.sweepCostLine)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                    )
+                }
             }
             if (ui.watchOnly) FundFromAnother(ui, view, dispatch, input)
             InputsCard(view, dispatch, input)

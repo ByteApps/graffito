@@ -132,7 +132,7 @@ class WaveFiveBScreensTest {
     @Test fun aValidEntryShowsWhatItIsAndSaves() {
         show(fixture("funding-wallet"))
         rule.onNodeWithTag(Ids.FUNDING_DESCRIPTOR_FIELD).assertIsDisplayed()
-        rule.onNodeWithText("Taproot wallet · fingerprint a1b2c3d4 · first address").assertIsDisplayed()
+        rule.onNodeWithText("Taproot wallet · fingerprint a1b2c3d4").assertIsDisplayed()
         rule.onNodeWithText("First address, to compare with your other wallet").assertIsDisplayed()
         rule.onNodeWithTag(Ids.FUNDING_SAVE).assertIsEnabled()
         tap(Ids.FUNDING_SAVE)
@@ -169,7 +169,9 @@ class WaveFiveBScreensTest {
     @Test fun theUnsignedPsbtIsShownAsAQrWithCopyShareAndSave() {
         show(fixture("export-psbt"))
         rule.onNodeWithContentDescription("QR code of the unsigned transaction").assertIsDisplayed()
-        rule.onNodeWithText("fee 360 sats · 1 input · 180 vB").assertIsDisplayed()
+        rule.onNodeWithText("Network fee").assertIsDisplayed()
+        rule.onNodeWithText("360 sats").assertIsDisplayed()
+        rule.onNodeWithText("1 input · 180 vB").assertIsDisplayed()
         tap(Ids.PSBT_COPY)
         tap(Ids.PSBT_SAVE)
         tap(Ids.PSBT_GOTO_IMPORT)
