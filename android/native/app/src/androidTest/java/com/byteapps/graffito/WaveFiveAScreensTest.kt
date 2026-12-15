@@ -240,7 +240,10 @@ class WaveFiveAScreensTest {
         rule.onNodeWithText("Combine coins").assertIsDisplayed()
         rule.onNodeWithText("Every coin ends up in").assertIsDisplayed()
         rule.onNodeWithText("Daily notes").assertIsDisplayed()
-        rule.onNodeWithText("Combines 4 coins → 1 · fee ~536 sats · keeps 245,554").assertIsDisplayed()
+        rule.onNodeWithText("4 coins into 1").assertIsDisplayed()
+        rule.onNodeWithText("about 536 sats").assertIsDisplayed()
+        rule.onNodeWithText("You keep").assertIsDisplayed()
+        rule.onNodeWithText("245,554 sats").assertIsDisplayed()
         tap(Ids.SWEEP_SEND)
         assertEquals(listOf<Action>(Action.Sweep(SweepAction.SweepSend)), sent)
     }
