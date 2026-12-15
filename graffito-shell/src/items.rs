@@ -271,6 +271,10 @@ pub struct PsbtRow {
     pub amount: String,
     pub kind: String,
     pub detail: String,
+    /// The untruncated address for recipient/self/change/other output rows
+    /// (and inputs whose address is known); empty for outpoint-only input
+    /// rows and the OP_RETURN row. `title` is unchanged.
+    pub address_full: String,
 }
 
 /// Structured import feedback (`ImportKeyView::import_feedback_kind`), the

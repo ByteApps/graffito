@@ -379,6 +379,7 @@ fn psbt_row_from_slint(i: PsbtRow) -> sh::PsbtRow {
         amount: i.amount.to_string(),
         kind: i.kind.to_string(),
         detail: i.detail.to_string(),
+        address_full: i.address_full.to_string(),
     }
 }
 
@@ -389,6 +390,7 @@ fn psbt_row_to_slint(i: &sh::PsbtRow) -> PsbtRow {
         amount: i.amount.as_str().into(),
         kind: i.kind.as_str().into(),
         detail: i.detail.as_str().into(),
+        address_full: i.address_full.as_str().into(),
     }
 }
 
@@ -688,6 +690,8 @@ pub(crate) fn pull_all(w: &AppWindow) -> Views {
         v.compose.cost_fee = g.get_cost_fee().to_string();
         v.compose.cost_gift = g.get_cost_gift().to_string();
         v.compose.cost_dust = g.get_cost_dust().to_string();
+        v.compose.cost_total_with_gift = g.get_cost_total_with_gift().to_string();
+        v.compose.gift_recipient_count = g.get_gift_recipient_count();
         v.compose.compose_sending = g.get_compose_sending();
         v.compose.gift_sats = g.get_gift_sats().to_string();
         v.compose.gift_expanded = g.get_gift_expanded();
@@ -812,6 +816,11 @@ pub(crate) fn pull_all(w: &AppWindow) -> Views {
         v.confirm.confirm_locktime_line = g.get_confirm_locktime_line().to_string();
         v.confirm.confirm_txid = g.get_confirm_txid().to_string();
         v.confirm.confirm_context = g.get_confirm_context().to_string();
+        v.confirm.confirm_private = g.get_confirm_private();
+        v.confirm.confirm_directed = g.get_confirm_directed();
+        v.confirm.confirm_network = g.get_confirm_network().to_string();
+        v.confirm.confirm_recipient_name = g.get_confirm_recipient_name().to_string();
+        v.confirm.confirm_total_sats = g.get_confirm_total_sats().to_string();
         v.confirm.wallet_tx_busy = g.get_wallet_tx_busy();
     }
     {
@@ -2164,6 +2173,14 @@ pub(crate) fn push(w: &AppWindow, prev: &mut Views, next: &Views) {
             g.set_cost_gift(next.compose.cost_gift.as_str().into());
             prev.compose.cost_gift = next.compose.cost_gift.clone();
         }
+        if prev.compose.cost_total_with_gift != next.compose.cost_total_with_gift {
+            g.set_cost_total_with_gift(next.compose.cost_total_with_gift.as_str().into());
+            prev.compose.cost_total_with_gift = next.compose.cost_total_with_gift.clone();
+        }
+        if prev.compose.gift_recipient_count != next.compose.gift_recipient_count {
+            g.set_gift_recipient_count(next.compose.gift_recipient_count);
+            prev.compose.gift_recipient_count = next.compose.gift_recipient_count;
+        }
         if prev.compose.cost_dust != next.compose.cost_dust {
             g.set_cost_dust(next.compose.cost_dust.as_str().into());
             prev.compose.cost_dust = next.compose.cost_dust.clone();
@@ -2553,6 +2570,26 @@ pub(crate) fn push(w: &AppWindow, prev: &mut Views, next: &Views) {
         if prev.confirm.confirm_context != next.confirm.confirm_context {
             g.set_confirm_context(next.confirm.confirm_context.as_str().into());
             prev.confirm.confirm_context = next.confirm.confirm_context.clone();
+        }
+        if prev.confirm.confirm_private != next.confirm.confirm_private {
+            g.set_confirm_private(next.confirm.confirm_private);
+            prev.confirm.confirm_private = next.confirm.confirm_private;
+        }
+        if prev.confirm.confirm_directed != next.confirm.confirm_directed {
+            g.set_confirm_directed(next.confirm.confirm_directed);
+            prev.confirm.confirm_directed = next.confirm.confirm_directed;
+        }
+        if prev.confirm.confirm_network != next.confirm.confirm_network {
+            g.set_confirm_network(next.confirm.confirm_network.as_str().into());
+            prev.confirm.confirm_network = next.confirm.confirm_network.clone();
+        }
+        if prev.confirm.confirm_recipient_name != next.confirm.confirm_recipient_name {
+            g.set_confirm_recipient_name(next.confirm.confirm_recipient_name.as_str().into());
+            prev.confirm.confirm_recipient_name = next.confirm.confirm_recipient_name.clone();
+        }
+        if prev.confirm.confirm_total_sats != next.confirm.confirm_total_sats {
+            g.set_confirm_total_sats(next.confirm.confirm_total_sats.as_str().into());
+            prev.confirm.confirm_total_sats = next.confirm.confirm_total_sats.clone();
         }
         if prev.confirm.wallet_tx_busy != next.confirm.wallet_tx_busy {
             g.set_wallet_tx_busy(next.confirm.wallet_tx_busy);
@@ -2990,8 +3027,8 @@ mod tests {
 
     fn fill_psbt_row() -> Vec<sh::PsbtRow> {
         vec![
-            sh::PsbtRow { title: "title-1".into(), subtitle: "subtitle-1".into(), amount: "amount-1".into(), kind: "kind-1".into(), detail: "detail-1".into() },
-            sh::PsbtRow { title: "title-2".into(), subtitle: "subtitle-2".into(), amount: "amount-2".into(), kind: "kind-2".into(), detail: "detail-2".into() },
+            sh::PsbtRow { title: "title-1".into(), subtitle: "subtitle-1".into(), amount: "amount-1".into(), kind: "kind-1".into(), detail: "detail-1".into(), address_full: "address_full-1".into() },
+            sh::PsbtRow { title: "title-2".into(), subtitle: "subtitle-2".into(), amount: "amount-2".into(), kind: "kind-2".into(), detail: "detail-2".into(), address_full: "address_full-2".into() },
         ]
     }
 
@@ -3229,6 +3266,8 @@ mod tests {
         v.compose.cost_fee = "cost_fee-v".to_string();
         v.compose.cost_gift = "cost_gift-v".to_string();
         v.compose.cost_dust = "cost_dust-v".to_string();
+        v.compose.cost_total_with_gift = "cost_total_with_gift-v".to_string();
+        v.compose.gift_recipient_count = v.compose.gift_recipient_count + 7;
         v.compose.compose_sending = !v.compose.compose_sending;
         v.compose.gift_sats = "gift_sats-v".to_string();
         v.compose.gift_expanded = !v.compose.gift_expanded;
@@ -3321,6 +3360,11 @@ mod tests {
         v.confirm.confirm_locktime_line = "confirm_locktime_line-v".to_string();
         v.confirm.confirm_txid = "confirm_txid-v".to_string();
         v.confirm.confirm_context = "confirm_context-v".to_string();
+        v.confirm.confirm_private = !v.confirm.confirm_private;
+        v.confirm.confirm_directed = !v.confirm.confirm_directed;
+        v.confirm.confirm_network = "confirm_network-v".to_string();
+        v.confirm.confirm_recipient_name = "confirm_recipient_name-v".to_string();
+        v.confirm.confirm_total_sats = "confirm_total_sats-v".to_string();
         v.confirm.wallet_tx_busy = !v.confirm.wallet_tx_busy;
         v.coins.spending_coins_list = fill_spending_coin_item();
         v.account_picker.accounts = fill_account_item();
