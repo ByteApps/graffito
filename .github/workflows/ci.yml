@@ -437,10 +437,14 @@ jobs:
   # from the default branch's copy.
   rerun-apple-on-runner-shortage:
     name: Re-run Apple jobs after a runner shortage
-    needs: [macos-app, ios-app]
+    needs: [changes, macos-app, ios-app]
+    # Any outcome but success when the Apple jobs were meant to run: a runner shortage came back as "cancelled" on
+    # #109 and a list match on ["cancelled","failure"] still skipped this job. The step below re-runs only when the
+    # "not acquired by Runner" annotation is there, so a broader condition costs one short job, never a stray re-run.
     if: >-
       always() && github.event_name != 'merge_group' && github.event_name != 'push' &&
-      (contains(fromJSON('["cancelled","failure"]'), needs.macos-app.result) || contains(fromJSON('["cancelled","failure"]'), needs.ios-app.result)) &&
+      (github.event_name != 'pull_request' || needs.changes.outputs.apple == 'true') &&
+      (needs.macos-app.result != 'success' || needs.ios-app.result != 'success') &&
       (github.event_name != 'workflow_dispatch' || inputs.attempt < 3) &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
