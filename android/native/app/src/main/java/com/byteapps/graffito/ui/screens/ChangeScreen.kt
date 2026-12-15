@@ -1,5 +1,6 @@
 package com.byteapps.graffito.ui.screens
 
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +16,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -35,7 +37,14 @@ import com.byteapps.graffito.ui.ScreenScaffold
  * shown under the field. (The Slint screen's scan button is not here: there is no camera scanner on Android yet.)
  */
 @Composable
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 fun ChangeScreen(ui: UiView, view: ChangeView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long, onBack: () -> Unit) {
+    // Picking "Custom address…" opens its field below the list; at large font sizes that is below the fold, so the
+    // field (and the error under it) is brought into view when it opens and whenever the error changes.
+    val customField = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    androidx.compose.runtime.LaunchedEffect(ui.changeChoice == "custom", view.changeError) {
+        if (ui.changeChoice == "custom") customField.bringIntoView()
+    }
     ScreenScaffold(Route.CHANGE, "Change", onBack, compact = true) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
             Text(
@@ -56,7 +65,10 @@ fun ChangeScreen(ui: UiView, view: ChangeView, dispatch: (Action) -> Unit, input
                 Choice("Custom address…", "", "Send it to an address you type.", "custom", ui, view, dispatch)
             }
             if (ui.changeChoice == "custom") {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    Modifier.bringIntoViewRequester(customField).padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     ChangeAddressField(ui, view, dispatch, input)
                 }
             } else if (view.changeError.isNotEmpty()) {
