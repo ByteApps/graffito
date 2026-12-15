@@ -125,10 +125,10 @@ class WaveFourScreensTest {
     @Test fun insufficientFundsSaysWhatHappenedAndWhatToDo() {
         val v = notebookCompose()
         show(v.copy(ui = v.ui.copy(spendEnough = false)))
-        rule.onNodeWithText("Not enough funds for this note").performScrollTo().assertIsDisplayed()
         rule.onNodeWithTag(Ids.COMPOSE_SEND).assertIsNotEnabled()
-        // The bottom bar carries the reason and the way out; the card in the page offers the same action.
+        // The bottom bar carries the reason and the way out, once: there is no second card in the page.
         rule.onNodeWithText("Not enough funds for this note.").assertIsDisplayed()
+        assertEquals("the reason is not repeated in the page", 0, onText("Not enough funds for this note"))
         tapDisplayed("Choose coins")
         assertEquals(listOf<Action>(Action.Compose(ComposeAction.CardRow("payfrom"))), sent)
     }
@@ -136,7 +136,17 @@ class WaveFourScreensTest {
     @Test fun aGiftBelowDustIsExplainedAndBlocksReview() {
         val v = notebookCompose()
         show(v.copy(compose = v.compose.copy(giftValid = false, giftError = "below dust (330 sats)")))
-        rule.onNodeWithText("The gift is too small").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("The gift is too small.").assertIsDisplayed()
+        assertEquals("the reason is not repeated in the page", 0, onText("The gift is too small"))
+        rule.onNodeWithTag(Ids.COMPOSE_SEND).assertIsNotEnabled()
+        tapDisplayed("Fix the gift")
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.CardRow("gift"))), sent)
+    }
+
+    @Test fun anEmptyNoteCannotBeReviewedAndTheBarSaysWhy() {
+        val v = notebookCompose()
+        show(v.copy(compose = v.compose.copy(composeText = "")))
+        rule.onNodeWithText("Write a note first.").assertIsDisplayed()
         rule.onNodeWithTag(Ids.COMPOSE_SEND).assertIsNotEnabled()
     }
 
@@ -304,7 +314,7 @@ class WaveFourScreensTest {
     @Test fun changePicksADestinationAndShowsTheShellsError() {
         val v = fixture("change")
         show(v.copy(ui = v.ui.copy(changeChoice = "custom"), change = v.change.copy(changeError = "not a valid regtest address")))
-        rule.onNodeWithText("not a valid regtest address").assertIsDisplayed()
+        rule.onNodeWithText("not a valid regtest address. Check the address and paste it again.").assertIsDisplayed()
         rule.onAllNodesWithTag(Ids.CHANGE_PICK)[0].settledClick(rule)
         assertTrue(sent.single() is Action.Change)
         assertTrue((sent.single() as Action.Change).v1 is ChangeAction.ChangePick)

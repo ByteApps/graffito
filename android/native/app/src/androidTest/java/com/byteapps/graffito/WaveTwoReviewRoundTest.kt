@@ -182,20 +182,20 @@ class WaveTwoReviewRoundTest {
         val seeded = v.copy(home = v.home.copy(publishedSeq = 3uL))
         show(seeded)
         rule.waitForIdle()
-        assertEquals(0, onText("Note published. It's pending until confirmed."))
+        assertEquals(0, onText("Note published."))
         // A repaint with the same seq (a scan page, a status line) says nothing.
         rule.runOnIdle { views = seeded.copy(ui = seeded.ui.copy(status = "x")) }
         rule.waitForIdle()
-        assertEquals(0, onText("Note published. It's pending until confirmed."))
+        assertEquals(0, onText("Note published."))
         // The shell bumps it when a publish is accepted: the notice shows once, tagged.
         rule.runOnIdle { views = seeded.copy(home = seeded.home.copy(publishedSeq = 4uL)) }
         rule.waitUntil(5_000) { rule.onAllNodesWithTag(Ids.PUBLISHED_NOTICE).fetchSemanticsNodes().size == 1 }
-        assertEquals(1, onText("Note published. It's pending until confirmed."))
+        assertEquals(1, onText("Note published."))
         // Going back to the old value and forward again to a value already shown does not repeat it.
         rule.mainClock.autoAdvance = true
         rule.runOnIdle { views = seeded.copy(home = seeded.home.copy(publishedSeq = 4uL), ui = seeded.ui.copy(status = "y")) }
         rule.waitForIdle()
-        assertTrue(onText("Note published. It's pending until confirmed.") <= 1)
+        assertTrue(onText("Note published.") <= 1)
     }
 
     // ---- refresh indicator -----------------------------------------------------------------------

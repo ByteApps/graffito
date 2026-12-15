@@ -52,19 +52,19 @@ fun ChangeScreen(ui: UiView, view: ChangeView, dispatch: (Action) -> Unit, input
     ScreenScaffold(Route.CHANGE, "Change", onBack, compact = true) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
             Text(
-                "What is left over after the note and its fee goes back to you. Choose where it lands.",
+                "What is left over after the note and its fee. Choose where it goes.",
                 Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Column(Modifier.selectableGroup()) {
                 if (ui.spendingCapable && ui.spendingEnabled) {
                     Choice(
-                        "Spending wallet · fresh change", view.changeSpendingLine, "A new address, never used before: keeps your funds unlinked.",
+                        "Spending wallet (a new address)", view.changeSpendingLine, "A new address, never used before: keeps your funds unlinked.",
                         "spending", ui, view, dispatch,
                     )
                 }
                 Choice("Back to your notebook", view.changeNotebookLine, "Leftover funds return to this notebook.", "notebook", ui, view, dispatch)
                 for (fw in ui.fundingWallets) {
-                    Choice("Back to ${fw.label}", fw.changeAddr, "${fw.label}'s change chain.", "wallet:${fw.id}", ui, view, dispatch)
+                    Choice("Back to ${fw.label}", fw.changeAddr, "Leftover goes to a new address in ${fw.label}.", "wallet:${fw.id}", ui, view, dispatch)
                 }
                 Choice("Custom address…", "", "Send it to an address you type.", "custom", ui, view, dispatch)
             }
@@ -76,7 +76,7 @@ fun ChangeScreen(ui: UiView, view: ChangeView, dispatch: (Action) -> Unit, input
                     ChangeAddressField(ui, view, dispatch, input)
                 }
             } else if (view.changeError.isNotEmpty()) {
-                Text(view.changeError, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                Text(changeErrorWithHint(view.changeError), Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
             StatusLine(ui.status, Modifier.padding(horizontal = 16.dp))
         }
@@ -91,7 +91,6 @@ private fun Choice(title: String, line: String, meaning: String, key: String, ui
         supportingContent = {
             Column {
                 if (line.isNotEmpty()) Text(line)
-                if (view.changeDefaultChoice == key && view.changeDefaultReason.isNotEmpty()) Text(view.changeDefaultReason)
                 Text(meaning)
             }
         },

@@ -25,6 +25,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -65,30 +66,28 @@ private fun kindLabel(kind: String): String = when (kind) {
 private fun groupedAddress(a: String): String = if (a.endsWith("…")) a else a.chunked(4).joinToString(" ")
 
 /**
- * The one sentence that says what pressing the button does, from the shell's own fields: the context line
- * ("Directed note · regtest", "Private note · …", "Public note · …"), whether the note shows its text (public) or
- * "Private note (encrypted)", and the recipient the compose screen picked. Null for anything that is not a note.
+ * The one sentence that says what pressing the button does, from the shell's decoded facts (never from display
+ * text): whether the note is private ([ConfirmView.confirmPrivate]), directed ([ConfirmView.confirmDirected]) and to
+ * whom ([ConfirmView.confirmRecipientName]). A gift to a single recipient (more than the dust the note itself
+ * carries) is named. Null for anything that is not a note.
  */
 fun confirmSentence(ui: UiView, view: ConfirmView): String? {
     if (view.confirmNote.isEmpty()) return null
-    val ctx = view.confirmContext
-    val directed = ctx.startsWith("Directed note")
-    val private = ctx.startsWith("Private note") || (directed && view.confirmNote == "Private note (encrypted)")
-    if (!directed && !ctx.startsWith("Private note") && !ctx.startsWith("Public note")) return null
-    return when {
-        directed && private -> "Publish a private note to ${confirmRecipient(ui, view)}. Only you and they can read it."
-        directed -> "Publish a public note to ${confirmRecipient(ui, view)}. Anyone can read it, forever."
-        private -> "Publish a private note to your notebook. Only you can read it."
-        else -> "Publish a public note. Anyone can read it, forever."
-    }
+    val kind = if (view.confirmPrivate) "private" else "public"
+    val readers = if (view.confirmPrivate) {
+        if (view.confirmDirected) "Only you and they can read it." else "Only you can read it."
+    } else "Anyone can read it, forever."
+    if (!view.confirmDirected) return "Publish a $kind note${if (view.confirmPrivate) " to your notebook" else ""}. $readers"
+    val recipients = view.confirmOutputs.filter { it.kind == "recipient" }
+    val who = view.confirmRecipientName.ifEmpty { if (recipients.size > 1) "${recipients.size} recipients" else "the recipient" }
+    val gift = recipients.singleOrNull()?.amount?.filter(Char::isDigit)?.toLongOrNull()?.takeIf { it > DUST_SATS }
+    val send = if (gift != null) " and send them ${java.text.NumberFormat.getIntegerInstance().format(gift)} sats" else ""
+    return "Publish a $kind note to $who$send. $readers"
 }
 
-private fun confirmRecipient(ui: UiView, view: ConfirmView): String =
-    ui.toLabel.ifEmpty { view.confirmOutputs.firstOrNull { it.kind == "recipient" }?.title ?: "the recipient" }
-
-/** The network after the context's " · ", when it is not mainnet (a small label; money is not at stake elsewhere). */
+/** A test network's coins have no value: say so. Nothing extra on mainnet. */
 private fun confirmNetwork(view: ConfirmView): String? =
-    view.confirmContext.substringAfterLast(" · ", "").takeIf { it.isNotEmpty() && it != "mainnet" }
+    view.confirmNetwork.takeIf { it.isNotEmpty() && it != "mainnet" }?.let { "Test network ($it): these coins have no value" }
 
 /**
  * The last look before anything is published: what the signed transaction really contains, decoded from its
@@ -145,7 +144,7 @@ fun ConfirmScreen(ui: UiView, view: ConfirmView, onBroadcast: () -> Unit, onBack
                 Text(view.confirmContext, style = MaterialTheme.typography.titleMedium)
             }
             if (view.confirmNote.isNotEmpty()) {
-                Card(Modifier.fillMaxWidth(), colors = CardDefaults.outlinedCardColors()) {
+                OutlinedCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("Your note", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(view.confirmNote, style = MaterialTheme.typography.bodyLarge)
@@ -164,12 +163,13 @@ fun ConfirmScreen(ui: UiView, view: ConfirmView, onBroadcast: () -> Unit, onBack
                     }
                 }
             }
-            Card(Modifier.fillMaxWidth().testTag(Ids.CONFIRM_SUMMARY), colors = CardDefaults.outlinedCardColors()) {
+            OutlinedCard(Modifier.fillMaxWidth().testTag(Ids.CONFIRM_SUMMARY)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     SummaryRow("Fee", view.confirmFeeLine)
+                    if (view.confirmTotalSats.isNotEmpty()) SummaryRow("Total", "${view.confirmTotalSats} sats")
                 }
             }
-            Card(Modifier.fillMaxWidth(), colors = CardDefaults.outlinedCardColors()) {
+            OutlinedCard(Modifier.fillMaxWidth()) {
                 Column {
                     ListItem(
                         headlineContent = { Text("Transaction details") },
@@ -227,6 +227,12 @@ private fun PsbtItem(r: PsbtRow) {
         supportingContent = {
             Column {
                 if (r.subtitle.isNotEmpty()) Text(r.subtitle)
+                // The whole address, wrapping and selectable, under the shortened headline.
+                if (r.addressFull.isNotEmpty() && r.addressFull != r.title.replace(" ", "")) {
+                    androidx.compose.foundation.text.selection.SelectionContainer {
+                        com.byteapps.graffito.ui.screens.MonoText(groupedAddress(r.addressFull), style = MaterialTheme.typography.labelSmall)
+                    }
+                }
                 if (r.detail.isNotEmpty()) com.byteapps.graffito.ui.screens.MonoText(r.detail, style = MaterialTheme.typography.labelSmall)
             }
         },

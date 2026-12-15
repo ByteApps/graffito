@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
@@ -68,22 +69,25 @@ fun PayFromScreen(ui: UiView, view: PayFromView, dispatch: (Action) -> Unit, inp
         },
     ) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Card(
-                Modifier.fillMaxWidth(),
-                colors = if (ui.spendEnough) CardDefaults.outlinedCardColors() else CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-            ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (view.payfromRequiredLine.isNotEmpty()) LineRow("Required", view.payfromRequiredLine)
-                    if (ui.payfromSelectedLine.isNotEmpty()) LineRow("Selected", ui.payfromSelectedLine)
-                    if (!ui.spendEnough) {
-                        Text(
-                            "The selected coins do not cover the note and its fee. Select more coins, or add funds.",
-                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
+            // Drawn only when it has something to say: a line, or funds that fall short.
+            if (view.payfromRequiredLine.isNotEmpty() || ui.payfromSelectedLine.isNotEmpty() || !ui.spendEnough) {
+                val cardModifier = Modifier.fillMaxWidth()
+                val body: @Composable () -> Unit = {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (view.payfromRequiredLine.isNotEmpty()) SummaryLine("Needed", view.payfromRequiredLine)
+                        if (ui.payfromSelectedLine.isNotEmpty()) SummaryLine("Selected", ui.payfromSelectedLine)
+                        if (!ui.spendEnough) {
+                            Text(
+                                "The selected coins do not cover the note and its fee. Select more coins, or add funds.",
+                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
                     }
                 }
+                if (ui.spendEnough) OutlinedCard(cardModifier) { body() }
+                else Card(cardModifier, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) { body() }
             }
-            Source("Notebook", view.fundingNotebookBalance, view.nbExpanded, "notebook", dispatch) {
+            Source("Notebook", view.fundingNotebookBalance.ifEmpty { "0 sats" }, view.nbExpanded, "notebook", dispatch) {
                 CoinPanel(view.nbPanelTitle, view.nbPanelCoins, view.coinStrategy, "notebook", dispatch)
             }
             if (ui.spendingCapable && ui.spendingEnabled) {
@@ -92,7 +96,7 @@ fun PayFromScreen(ui: UiView, view: PayFromView, dispatch: (Action) -> Unit, inp
                 }
             }
             for (fw in ui.fundingWallets) {
-                Source(fw.label, "watch-only", fw.expanded, "wallet:${fw.id}", dispatch) {
+                Source(fw.label, walletSubtitle(fw.meta), fw.expanded, "wallet:${fw.id}", dispatch) {
                     CoinPanel(fw.coinTitle, fw.coins, view.coinStrategy, "wallet:${fw.id}", dispatch)
                 }
             }
@@ -101,7 +105,7 @@ fun PayFromScreen(ui: UiView, view: PayFromView, dispatch: (Action) -> Unit, inp
                 modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.OPEN_FUNDING),
             ) {
                 Icon(Icons.Filled.Add, contentDescription = null, Modifier.size(18.dp))
-                Text("External wallet…", Modifier.padding(start = 8.dp))
+                Text("Add external wallet…", Modifier.padding(start = 8.dp))
             }
             if (ui.mixedLinkageHint) {
                 Text(
@@ -114,6 +118,16 @@ fun PayFromScreen(ui: UiView, view: PayFromView, dispatch: (Action) -> Unit, inp
     }
 }
 
+/** "funded by X" reads as a sentence of its own, not as the value of a label. */
+@Composable
+private fun SummaryLine(label: String, value: String) {
+    if (value.trimStart().startsWith("funded by", ignoreCase = true)) {
+        Text(value.trim().replaceFirstChar { it.uppercase() }.let { if (it.endsWith(".")) it else "$it." }, style = MaterialTheme.typography.bodyMedium)
+    } else {
+        LineRow(label, value)
+    }
+}
+
 @Composable
 private fun LineRow(label: String, value: String) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -122,10 +136,14 @@ private fun LineRow(label: String, value: String) {
     }
 }
 
+/** The wallet's balance when the shell has scanned it ("12,000 sats"), else that it signs elsewhere. */
+private fun walletSubtitle(meta: String): String =
+    meta.split(" · ").firstOrNull { it.contains("sats") } ?: "Signs on another device"
+
 /** One source: a header that shows or hides its coins, never selects. */
 @Composable
 private fun Source(title: String, summary: String, expanded: Boolean, key: String, dispatch: (Action) -> Unit, content: @Composable () -> Unit) {
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.outlinedCardColors()) {
+    OutlinedCard(Modifier.fillMaxWidth()) {
         Column {
             ListItem(
                 headlineContent = { Text(title) },

@@ -346,7 +346,7 @@ fun GraffitoContent(
     LaunchedEffect(publishedSeq) {
         if (publishedSeq > shownSeq) {
             shownSeq = publishedSeq
-            snackbars.showSnackbar("Note published. It's pending until confirmed.", duration = SnackbarDuration.Short)
+            snackbars.showSnackbar("Note published.", duration = SnackbarDuration.Short)
         }
     }
 
