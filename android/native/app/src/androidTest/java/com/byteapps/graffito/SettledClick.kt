@@ -22,7 +22,9 @@ import androidx.compose.ui.test.performScrollTo
  * Screen tests use this instead of a bare `performClick()`.
  */
 fun SemanticsNodeInteraction.settledClick(rule: ComposeTestRule): SemanticsNodeInteraction {
-    TestEnv.awaitInputTargetStable()
+    val quiet = quietInputTarget(rule)
+    if (!quiet) TestEnv.awaitInputTargetStable()
+    android.util.Log.i("FlowTiming", "settledClick path=${if (quiet) "fast" else "settle"}")
     try { performScrollTo() } catch (e: AssertionError) { /* not in a scroll container */ }
     val t0 = System.currentTimeMillis()
     var last: Rect? = null
@@ -35,4 +37,25 @@ fun SemanticsNodeInteraction.settledClick(rule: ComposeTestRule): SemanticsNodeI
         rule.waitForIdle()
     }
     return performClick()
+}
+
+/** When the keyboard was last seen up (a hide animation outlives the "shown" flag): until 3 s later, always settle. */
+private var imeSeenAt = 0L
+
+/**
+ * The fast path, which skips [TestEnv.awaitInputTargetStable] (several `dumpsys` round trips and at least 400 ms per
+ * click, which took the suite from ~1400 s to ~2400 s): nothing in the app holds focus, the keyboard is down and has
+ * not been up for 3 s, and an activity window (not a dialog, popup or system window) has input focus. One sample of
+ * each; anything else, or any doubt, takes the slow path.
+ */
+private fun quietInputTarget(rule: ComposeTestRule): Boolean {
+    val focused = try {
+        rule.onAllNodes(androidx.compose.ui.test.isFocused(), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    } catch (e: Throwable) { true }
+    if (focused) return false
+    val now = System.currentTimeMillis()
+    if (TestEnv.keyboardShown()) { imeSeenAt = now; return false }
+    if (now - imeSeenAt < 3_000) return false
+    val target = TestEnv.inputTarget()
+    return Regex("""focus=Window\{[^}]* [\w.]+/[\w.$]+Activity\}""").containsMatchIn(target)
 }

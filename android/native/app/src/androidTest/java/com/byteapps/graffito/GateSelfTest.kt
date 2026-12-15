@@ -73,13 +73,15 @@ class GateSelfTest {
         scenario?.close()
         TestEnv.shell("settings put system font_scale 2.0")
         scenario = ActivityScenario.launch(ComponentActivity::class.java)
-        rule.waitUntil(10_000) {
+        rule.waitUntil(30_000) {
             var ok = false
             scenario!!.onActivity { ok = Math.abs(it.resources.configuration.fontScale - 2.0f) < 0.01f }
             ok
         }
         scenario!!.onActivity { a -> a.setContent { GraffitoTheme { content() } } }
-        rule.waitUntil(10_000) { rule.onAllNodesWithText("Use a different key?").fetchSemanticsNodes().isNotEmpty() }
+        // 30 s, not 10: a bottom sheet opens in its own window with an entrance animation, and on CI's software-
+        // rendered emulator that once took longer than 10 s (#110). A pass returns as soon as the text is there.
+        rule.waitUntil(30_000) { rule.onAllNodesWithText("Use a different key?", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         rule.waitForIdle()
         Thread.sleep(800)
     }
