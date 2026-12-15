@@ -69,13 +69,21 @@ class WaveFourScreenshotsTest {
             base.copy(compose = f(base.compose.copy(sheetKind = kind)))
         val costOpen = { r: ComposeTestRule -> r.onNodeWithText("Costs about", substring = true).performScrollTo().performClick(); Unit }
         val conf = fixture("confirm")
+        val cp = fixture("compose-public")
+        val publicDraft = cp.copy(
+            ui = cp.ui.copy(fundExternal = false, payFrom = "notebook", spendEnough = true, mixedLinkageHint = false, watchOnly = false, status = ""),
+            compose = cp.compose.copy(giftValid = true, giftError = "", composeSending = false, sheetKind = "", cardOpen = false,
+                composeText = "Meet at the usual place on Friday. Bring the spare key."),
+        )
         val pf = fixture("pay-from")
+        val pfCoins = fixture("pay-from-coins")
         val ch = fixture("change")
         return listOf(
             Shot("compose-empty", Route.COMPOSE, base),
             Shot("compose-typed", Route.COMPOSE, typed),
             Shot("compose-cost-open", Route.COMPOSE, typed, costOpen),
-            Shot("compose-private-draft", Route.COMPOSE, typed.copy(compose = typed.compose.copy(composePrivate = true))),
+            // The shell's own public draft (fixture "compose-public"); the typed shot above is the private one.
+            Shot("compose-public-draft", Route.COMPOSE, publicDraft),
             Shot("compose-gear-menu", Route.COMPOSE, base.copy(compose = base.compose.copy(cardOpen = true))),
             Shot("compose-external-wallet", Route.COMPOSE, c0),
             Shot("compose-watch-only", Route.COMPOSE, base.copy(ui = base.ui.copy(watchOnly = true, directed = false))),
@@ -101,7 +109,7 @@ class WaveFourScreenshotsTest {
             Shot("confirm-details", Route.CONFIRM, conf) { it.onNodeWithText("Transaction details").performScrollTo().performClick(); Unit },
             Shot("confirm-broadcasting", Route.CONFIRM, conf.copy(confirm = conf.confirm.copy(walletTxBusy = true))),
             Shot("confirm-broadcast-failed", Route.CONFIRM, conf.copy(ui = conf.ui.copy(status = "broadcast failed: the node refused the transaction (min relay fee not met)"))),
-            Shot("pay-from", Route.PAY_FROM, pf.copy(payFrom = pf.payFrom.copy(nbExpanded = true))),
+            Shot("pay-from", Route.PAY_FROM, pfCoins),
             Shot("pay-from-collapsed", Route.PAY_FROM, pf.copy(payFrom = pf.payFrom.copy(nbExpanded = false, spExpanded = false))),
             Shot("pay-from-insufficient", Route.PAY_FROM, pf.copy(ui = pf.ui.copy(spendEnough = false))),
             Shot("change", Route.CHANGE, ch),

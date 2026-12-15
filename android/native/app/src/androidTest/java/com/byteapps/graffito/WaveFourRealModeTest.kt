@@ -103,12 +103,19 @@ class WaveFourRealModeTest {
         rule.onNodeWithTag(Ids.NODE_USER_FIELD).performScrollTo().performTextReplacement(a.getString("node_user")!!)
         rule.onNodeWithTag(Ids.NODE_PASS_FIELD).performScrollTo().performTextReplacement(a.getString("node_pass")!!)
         tap(Ids.SET_NODE_CORE_CREDS)
-        rule.waitUntil(120_000) { model.app.settings().nodeHealthText.startsWith("connected") }
+        rule.waitUntil(120_000) { model.app.settings().nodeHealthText.startsWith("connected", ignoreCase = true) }
         assertFalse("the node is healthy", model.app.ui().nodeHealthWarn)
         node.mine(1)
     }
 
     private fun fundTheNotebook(sats: Long) {
+        // The receive address is filled when the notebook's Home is built, and a seed import lands on the notebook
+        // list (Settings, where the node was set, comes after): open the first notebook the way a user does.
+        tap(Ids.TAB_NOTES)
+        waitRoute(Route.NOTEBOOKS)
+        tap(Ids.notebookRow(0))
+        waitRoute(Route.HOME)
+        rule.waitUntil(WAIT_MS) { model.app.ui().address.startsWith("bcrt1p") }
         val address = model.app.ui().address
         assertTrue("the notebook has an address", address.startsWith("bcrt1p"))
         rpc!!.fund(address, sats)
@@ -164,7 +171,6 @@ class WaveFourRealModeTest {
     @Test fun publicPrivateAndMultiRecipientNotesBroadcastAndConfirmOnRegtest() {
         importKeyAndPointAtTheNode()
         fundTheNotebook(2_000_000)
-        model.dispatch(Action.Ui(UiAction.NavBack))
 
         // A public note to your own notebook: its text is on-chain, readable.
         goCompose("self")

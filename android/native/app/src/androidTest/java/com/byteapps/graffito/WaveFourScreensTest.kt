@@ -235,8 +235,9 @@ class WaveFourScreensTest {
     // ---- pay from --------------------------------------------------------------------------------
 
     @Test fun payFromTogglesCoinsAndExpandsSources() {
-        val v = fixture("pay-from")
-        show(v.copy(payFrom = v.payFrom.copy(nbExpanded = true)))
+        // The shell's own expanded state with coin rows (the plain "pay-from" fixture lists none).
+        val v = fixture("pay-from-coins")
+        show(v)
         rule.waitUntil(WAIT_MS) { count(Ids.payFromCoinRow(0)) == 1 }
         rule.onNodeWithTag(Ids.payFromCoinRow(0)).settledClick(rule)
         val coin = v.payFrom.nbPanelCoins[0]

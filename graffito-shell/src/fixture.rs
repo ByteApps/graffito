@@ -72,7 +72,7 @@ pub const MODALS: [&str; 16] = [
 /// Extra screen-state fixtures: a named state of a route that the plain
 /// `route_name` fixture does not show. Listed after the modals so every
 /// earlier fixture keeps its position.
-pub const VARIANTS: [&str; 23] = [
+pub const VARIANTS: [&str; 25] = [
     // First-run Terms: the accept gate (`terms_accept_mode`), not the
     // read-only re-view the plain `terms` fixture shows.
     "terms-accept",
@@ -116,6 +116,11 @@ pub const VARIANTS: [&str; 23] = [
     "settings-core-unreachable",
     "settings-core-rejected",
     "settings-custom-node-set",
+    // Wave 4 states (2026-12-14): Pay-from with the notebook section open on
+    // real coin rows (the plain pay-from fixture has none), and a public
+    // draft in Compose (the compose fixture's draft is private).
+    "pay-from-coins",
+    "compose-public",
 ];
 
 /// The kebab-case fixture name of a route.
@@ -133,7 +138,7 @@ pub fn fixture_names() -> &'static [&'static str] {
     &NAMES
 }
 
-const NAMES: [&str; 67] = [
+const NAMES: [&str; 69] = [
     "onboarding", "import-key", "backup-words", "quiz", "home", "note", "compose", "contacts",
     "settings", "account-picker", "coins", "activity", "funding-wallet", "export-psbt",
     "import-signed-psbt", "funding-wallets", "sweep", "notebooks", "public-keys", "private-keys",
@@ -148,6 +153,7 @@ const NAMES: [&str; 67] = [
     "home-only-filter", "home-filtered-empty", "import-key-incomplete", "settings-core-node",
     "settings-electrum-node", "contacts-sweep", "contacts-empty", "contacts-invalid-address",
     "settings-core-unreachable", "settings-core-rejected", "settings-custom-node-set",
+    "pay-from-coins", "compose-public",
 ];
 
 /// Which modals `ui/app.slint` would draw for these views, by fixture name.
@@ -299,6 +305,46 @@ fn variant(name: &str) -> Option<Views> {
             v.ui.node_health_warn = false;
             v.settings.compose_default_fee_tier = "custom".into();
             v.settings.compose_default_fee_rate = "3".into();
+        }
+        "pay-from-coins" => {
+            // Pay-from, notebook section expanded, shaped like
+            // `payfrom_panel_coins("notebook")`: store coins by ascending
+            // value, then change-chain coins tagged "change"; the title and
+            // the section balance are derived from the same numbers.
+            v.ui.screen = Route::PayFrom;
+            v.ui.pay_from = "notebook".into();
+            let coin = |seed: u64, value: &str, confirmed: bool, selected: bool, tag: &str| SpendCoin {
+                outpoint: format!("{}:0", txid(seed)).into(),
+                value: value.into(),
+                confirmed,
+                selected,
+                txid_short: txid(seed)[..8].to_string().into(),
+                explorer: String::new(),
+                tag: tag.into(),
+            };
+            v.pay_from.nb_expanded = true;
+            v.pay_from.nb_panel_coins = vec![
+                coin(301, "8000", true, false, ""),
+                coin(302, "20000", false, true, ""),
+                coin(303, "35000", true, false, "change"),
+            ];
+            v.pay_from.nb_panel_title = "1 coin selected · 20,000 sats".into();
+            v.pay_from.funding_notebook_balance = "28,000 sats".into();
+        }
+        "compose-public" => {
+            // The compose fixture with the visibility flipped to Public, and
+            // every field `refresh_compose_pills` derives from it: the pill
+            // and gear-card value, and the quantum pill and row, which are
+            // muted and untappable off a private note (`pq_pill_state`).
+            v.ui.screen = Route::Compose;
+            v.compose.compose_private = false;
+            v.compose.pill_visibility = "Public".into();
+            v.compose.card_visibility_value = "Public".into();
+            v.compose.pill_quantum = "PQ off".into();
+            v.compose.pill_quantum_muted = true;
+            v.compose.pill_quantum_tappable = false;
+            v.compose.card_quantum_value = "PQ off".into();
+            v.compose.card_quantum_muted = true;
         }
         "contacts-empty" => {
             v.ui.screen = Route::Contacts;
