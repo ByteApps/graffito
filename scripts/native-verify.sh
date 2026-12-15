@@ -527,7 +527,15 @@ step_android() {
   else
     echo "android tests: FULL suite"
   fi
+  # The device log for the whole run (the core's lines reach it as tag GraffitoCore through RealEnv), kept in
+  # logs/: a failed real-mode test otherwise leaves no record of what the shell said (Wave 5A's first run).
+  # Our own emulator only (its serial); the reader stops with the run.
+  adb -s "$serial" logcat -c 2>/dev/null || true
+  adb -s "$serial" logcat -v threadtime > "$OUT/logs/device-logcat.txt" 2>&1 &
+  local logcat_pid=$!
   ( cd android/native && ANDROID_SERIAL="$serial" ./gradlew --console=plain ${sub[@]+"${sub[@]}"} ${node_args[@]+"${node_args[@]}"} :app:connectedDebugAndroidTest ) || rc=$?
+  kill "$logcat_pid" 2>/dev/null || true
+  echo "device log: $OUT/logs/device-logcat.txt ($(grep -c GraffitoCore "$OUT/logs/device-logcat.txt" 2>/dev/null || true) core lines)"
   rm -rf "$OUT/shots/android"; mkdir -p "$OUT/shots/android"
   # Gate self-test images (GateSelfTest's deliberately broken screens) go to their own folder, so nobody
   # reviewing the product shots reads a negative control as a regression.

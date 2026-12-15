@@ -111,6 +111,25 @@ object RealEnv {
     // ---- public test material (invented keys; nothing here is a real wallet) ------
 
     const val ABANDON = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+
+    // One key per real-mode test class (public BIP-39 test vectors). The regtest node keeps its state for the
+    // whole run, so two classes on one key see each other's coins: Wave 5B's note marker (330 sats) on the
+    // shared address broke Wave 4's exact-balance wait in CI, where the full suite runs both.
+    const val WAVE4_MNEMONIC = "legal winner thank year wave sausage worth useful legal winner thank yellow"
+    const val WAVE5A_MNEMONIC = "letter advice cage absurd amount doctor acoustic avoid letter advice cage above"
+    const val WAVE5B_MNEMONIC = "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong"
+
+    private val claimed = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /**
+     * The key [owner] (a real-mode test class) imports, claimed for the whole run: a second class claiming the same
+     * key fails here, by name, instead of later as a balance that is off by another test's coins.
+     */
+    fun claimKey(owner: String, mnemonic: String): String {
+        val prev = claimed.putIfAbsent(mnemonic, owner)
+        check(prev == null || prev == owner) { "$owner imports the key $prev already uses on this run's node: give it its own" }
+        return mnemonic
+    }
     private val key32 = ByteArray(32) { 0x11 }
 
     fun material(format: String): String = when (format) {

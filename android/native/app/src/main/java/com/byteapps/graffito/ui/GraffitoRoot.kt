@@ -52,6 +52,9 @@ import com.byteapps.graffito.ui.screens.ActivityScreen
 import com.byteapps.graffito.ui.screens.BumpDialog
 import com.byteapps.graffito.ui.screens.HomeScreen
 import com.byteapps.graffito.ui.screens.ChangeScreen
+import com.byteapps.graffito.ui.screens.CoinsCallbacks
+import com.byteapps.graffito.ui.screens.CoinsScreen
+import com.byteapps.graffito.ui.screens.SweepScreen
 import com.byteapps.graffito.ui.screens.ComposeScreen
 import com.byteapps.graffito.ui.screens.ConfirmScreen
 import com.byteapps.graffito.ui.screens.OversizeDialog
@@ -84,6 +87,11 @@ import com.byteapps.graffito.ui.screens.ImportKeyScreen
 import com.byteapps.graffito.ui.screens.InfoScreen
 import com.byteapps.graffito.ui.screens.OnboardingScreen
 import com.byteapps.graffito.ui.screens.PlaceholderScreen
+import com.byteapps.graffito.ui.screens.FundingWalletsScreen
+import com.byteapps.graffito.ui.screens.FundingWalletScreen
+import com.byteapps.graffito.ui.screens.ExportPsbtScreen
+import com.byteapps.graffito.ui.screens.ImportSignedPsbtScreen
+import com.byteapps.graffito.ui.screens.FundRenameDialog
 import com.byteapps.graffito.ui.screens.QuizScreen
 import com.byteapps.graffito.ui.screens.TermsScreen
 import com.byteapps.graffito.ui.screens.WelcomeCallbacks
@@ -116,7 +124,13 @@ import uniffi.graffito_shell.ComposeView
 import uniffi.graffito_shell.ChangeView
 import uniffi.graffito_shell.PayFromView
 import uniffi.graffito_shell.ConfirmView
+import uniffi.graffito_shell.ExportPsbtView
+import uniffi.graffito_shell.FundingWalletScreenView
 import uniffi.graffito_shell.ConfirmAction
+import uniffi.graffito_shell.CoinsAction
+import uniffi.graffito_shell.CoinsView
+import uniffi.graffito_shell.SweepView
+import uniffi.graffito_shell.SettingsAction
 import uniffi.graffito_shell.Modal
 import uniffi.graffito_shell.OnboardingAction
 import uniffi.graffito_shell.OnboardingView
@@ -153,6 +167,10 @@ data class ScreenViews(
     val change: ChangeView,
     val payFrom: PayFromView,
     val confirm: ConfirmView,
+    val coins: CoinsView,
+    val sweep: SweepView,
+    val exportPsbt: ExportPsbtView,
+    val fundingWalletScreen: FundingWalletScreenView,
     val privateKeys: PrivateKeysView,
     val quantumKeys: QuantumKeysView,
     /** Per section: how many inputs the shell had processed when that section's view was read (Contract 5, "Input sequence"). */
@@ -205,6 +223,13 @@ data class ScreenViews(
         is ViewInput.CardOpen -> copy(compose = compose.copy(cardOpen = input.v1))
         is ViewInput.PromoteDefault -> copy(compose = compose.copy(promoteDefault = input.v1))
         is ViewInput.ChangeAddress -> copy(ui = ui.copy(changeAddress = input.v1))
+        is ViewInput.SweepRateText -> copy(sweep = sweep.copy(sweepRateText = input.v1))
+        is ViewInput.SweepInputsExpanded -> copy(sweep = sweep.copy(sweepInputsExpanded = input.v1))
+        is ViewInput.SweepFundExternal -> copy(sweep = sweep.copy(sweepFundExternal = input.v1))
+        is ViewInput.SweepLocktimeHeight -> copy(sweep = sweep.copy(sweepLocktimeHeight = input.v1))
+        is ViewInput.SweepLocktimeExpanded -> copy(sweep = sweep.copy(sweepLocktimeExpanded = input.v1))
+        is ViewInput.FundingDescriptor -> copy(fundingWalletScreen = fundingWalletScreen.copy(fundingDescriptor = input.v1))
+        is ViewInput.FundRenameInput -> copy(modalsView = modalsView.copy(fundRenameInput = input.v1))
         is ViewInput.RevealShowSeedqr -> copy(privateKeys = privateKeys.copy(revealShowSeedqr = input.v1))
         is ViewInput.PqGenExtra -> copy(quantumKeys = quantumKeys.copy(pqGenExtra = input.v1))
         is ViewInput.PqImportText -> copy(quantumKeys = quantumKeys.copy(pqImportText = input.v1))
@@ -219,7 +244,7 @@ data class ScreenViews(
                 app.ui(), app.openModals(), app.info(), app.terms(), app.onboarding(), app.entropySource(),
                 app.dice(), app.backupWords(), app.quiz(), app.importKey(), app.accountPicker(),
                 app.home(), app.note(), app.activity(), app.notebooks(), app.publicKeys(), app.modals(), app.settings(),
-                app.compose(), app.change(), app.payFrom(), app.confirm(), app.privateKeys(), app.quantumKeys(),
+                app.compose(), app.change(), app.payFrom(), app.confirm(), app.coins(), app.sweep(), app.exportPsbt(), app.fundingWalletScreen(), app.privateKeys(), app.quantumKeys(),
                 applied = uniffi.graffito_ffi.ViewSection.values().associateWith { applied },
             )
         }
@@ -231,7 +256,7 @@ data class ScreenViews(
  * the quantum keys screen with its secret import and extra-entropy fields, the import and quiz
  * fields): capture-proof, and so are the dialogs shown over them.
  */
-val SECURE_ROUTES = setOf(Route.BACKUP_WORDS, Route.PRIVATE_KEYS, Route.QUANTUM_KEYS, Route.IMPORT_KEY, Route.QUIZ, Route.DICE)
+val SECURE_ROUTES = setOf(Route.BACKUP_WORDS, Route.PRIVATE_KEYS, Route.QUANTUM_KEYS, Route.IMPORT_KEY, Route.QUIZ, Route.DICE, Route.EXPORT_PSBT, Route.IMPORT_SIGNED_PSBT)
 
 /** [SECURE_ROUTES], plus the note screen while the open note is private (its text is the secret), a private draft in compose, and a confirm screen that shows a note. */
 fun isSecureRoute(route: Route, notePrivate: Boolean, composePrivate: Boolean = false, confirmShowsNote: Boolean = false): Boolean =
@@ -570,6 +595,24 @@ fun GraffitoContent(
                     onChangeFee = { dispatch(Action.Compose(ComposeAction.ChangeFee)) })
                 Route.PAY_FROM -> PayFromScreen(ui, views.payFrom, dispatch, input, onBack = back)
                 Route.CHANGE -> ChangeScreen(ui, views.change, dispatch, input, onBack = back)
+                Route.COINS -> CoinsScreen(
+                    ui, views.coins,
+                    CoinsCallbacks(
+                        onSegment = { dispatch(Action.Ui(UiAction.SetCoinsSegment(it))) },
+                        onCombineWallet = { dispatch(Action.Coins(CoinsAction.CONSOLIDATE_WALLET_OPEN)) },
+                        onCombineSpending = { dispatch(Action.Coins(CoinsAction.SPENDING_CONSOLIDATE_OPEN)) },
+                        onScanDeep = { dispatch(Action.Coins(CoinsAction.SPENDING_SCAN_DEEP)) },
+                        onSendAllOut = { dispatch(Action.Settings(SettingsAction.SweepOpen)) },
+                        onTransactions = { dispatch(Action.Ui(UiAction.OpenActivity)) },
+                        onExternalWallets = { input(ViewInput.FundingReturn(Route.COINS)); dispatch(Action.Ui(UiAction.OpenFunding)) },
+                        onRefresh = { dispatch(Action.Ui(if (ui.netBusy) UiAction.SyncBusyToast else UiAction.RefreshCoins)) },
+                    ),
+                )
+                Route.SWEEP -> SweepScreen(ui, views.sweep, dispatch, input, onBack = back)
+                Route.FUNDING_WALLETS -> FundingWalletsScreen(ui, dispatch, onBack = back)
+                Route.FUNDING_WALLET -> FundingWalletScreen(ui, views.fundingWalletScreen, dispatch, input, onBack = back)
+                Route.EXPORT_PSBT -> ExportPsbtScreen(ui, views.exportPsbt, dispatch, share, onBack = back)
+                Route.IMPORT_SIGNED_PSBT -> ImportSignedPsbtScreen(ui, dispatch, onBack = back)
                 Route.PRIVATE_KEYS -> PrivateKeysScreen(
                     ui, views.privateKeys,
                     onSelect = { dispatch(Action.PrivateKeys(PrivateKeysAction.PrivateSelect(it))) },
@@ -583,8 +626,6 @@ fun GraffitoContent(
                 Route.QUANTUM_KEYS -> QuantumKeysScreen(ui, views.quantumKeys, dispatch, input, onBack = back)
                 else -> PlaceholderScreen(
                     r, onBack = if (tab == null) back else null,
-                    // The Coins screen is built in a later wave; until then the Wallet tab still reaches Transactions.
-                    onTransactions = if (r == Route.COINS) ({ dispatch(Action.Ui(UiAction.OpenActivity)) }) else null,
                 )
             }
         }
@@ -597,6 +638,14 @@ fun GraffitoContent(
             onSave = { dispatch(Action.Modals(ModalsAction.NbRenameSave(it))) },
             onCancel = { dispatch(Action.Ui(UiAction.NbRenameCancel)) },
             onDismiss = { dispatch(Action.Ui(UiAction.NavBack)) },
+        )
+    }
+    if (Modal.FUND_RENAME in modals) {
+        FundRenameDialog(
+            views.modalsView,
+            onInput = { input(ViewInput.FundRenameInput(it)) },
+            onSave = { dispatch(Action.Modals(ModalsAction.FundRenameSave(it))) },
+            onCancel = { dispatch(Action.Ui(UiAction.FundRenameCancel)) },
         )
     }
     if (Modal.PQ_REPLACE_CONFIRM in modals) {

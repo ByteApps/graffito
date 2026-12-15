@@ -107,6 +107,7 @@ import-key.import-confirm
 import-key.import-file
 import-key.import-scan
 import-key.paste-import
+import-signed-psbt.field
 import-signed-psbt.psbt-import-file
 import-signed-psbt.psbt-import-scan
 modal.bump-dialog

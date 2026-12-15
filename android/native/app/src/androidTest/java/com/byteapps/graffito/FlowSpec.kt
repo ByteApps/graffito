@@ -232,7 +232,10 @@ val stateVariantFixtures: Set<String> = setOf(
     "note-orphaned", "home-only-filter", "home-filtered-empty", "import-key-incomplete",
     "settings-core-node", "settings-electrum-node", "contacts-sweep", "contacts-empty",
     "contacts-invalid-address", "settings-core-unreachable", "settings-core-rejected", "settings-custom-node-set",
-    "pay-from-coins", "compose-public", "private-keys-hidden", "private-keys-recovery", "private-keys-wif",
+    "pay-from-coins", "compose-public", "coins-spending", "sweep-ready", "consolidate-ready",
+    "funding-wallets-empty", "funding-wallet-blank", "funding-wallet-invalid", "export-psbt-multiframe",
+    "import-signed-psbt-error",
+    "private-keys-hidden", "private-keys-recovery", "private-keys-wif",
     "quantum-keys-no-key", "quantum-keys-has-key",
 )
 

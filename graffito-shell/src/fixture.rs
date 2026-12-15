@@ -72,7 +72,7 @@ pub const MODALS: [&str; 16] = [
 /// Extra screen-state fixtures: a named state of a route that the plain
 /// `route_name` fixture does not show. Listed after the modals so every
 /// earlier fixture keeps its position.
-pub const VARIANTS: [&str; 30] = [
+pub const VARIANTS: [&str; 38] = [
     // First-run Terms: the accept gate (`terms_accept_mode`), not the
     // read-only re-view the plain `terms` fixture shows.
     "terms-accept",
@@ -121,6 +121,21 @@ pub const VARIANTS: [&str; 30] = [
     // draft in Compose (the compose fixture's draft is private).
     "pay-from-coins",
     "compose-public",
+    // Wave 5 states (2026-12-15): the spending-wallet segment of Coins with
+    // its coin list, and the sweep and consolidate form with the data the
+    // shell fills in once a destination is picked (the plain sweep fixture
+    // carries only the funding summary).
+    "coins-spending",
+    "sweep-ready",
+    "consolidate-ready",
+    // Wave 5B states (2026-12-15): the external wallet list with nothing saved,
+    // the add screen blank and with a refused entry, a PSBT too long for one
+    // QR frame, and a signed PSBT the shell refused.
+    "funding-wallets-empty",
+    "funding-wallet-blank",
+    "funding-wallet-invalid",
+    "export-psbt-multiframe",
+    "import-signed-psbt-error",
     // Wave 6 key states (2026-12-15): Private keys right after the shell's
     // auth step with no format picked yet (nothing secret on screen), the
     // recovery phrase picked, and a notebook's WIF picked (notebook picker
@@ -149,7 +164,7 @@ pub fn fixture_names() -> &'static [&'static str] {
     &NAMES
 }
 
-const NAMES: [&str; 74] = [
+const NAMES: [&str; 82] = [
     "onboarding", "import-key", "backup-words", "quiz", "home", "note", "compose", "contacts",
     "settings", "account-picker", "coins", "activity", "funding-wallet", "export-psbt",
     "import-signed-psbt", "funding-wallets", "sweep", "notebooks", "public-keys", "private-keys",
@@ -164,7 +179,10 @@ const NAMES: [&str; 74] = [
     "home-only-filter", "home-filtered-empty", "import-key-incomplete", "settings-core-node",
     "settings-electrum-node", "contacts-sweep", "contacts-empty", "contacts-invalid-address",
     "settings-core-unreachable", "settings-core-rejected", "settings-custom-node-set",
-    "pay-from-coins", "compose-public", "private-keys-hidden", "private-keys-recovery",
+    "pay-from-coins", "compose-public", "coins-spending", "sweep-ready", "consolidate-ready",
+    "funding-wallets-empty", "funding-wallet-blank",
+    "funding-wallet-invalid", "export-psbt-multiframe", "import-signed-psbt-error",
+    "private-keys-hidden", "private-keys-recovery",
     "private-keys-wif", "quantum-keys-no-key", "quantum-keys-has-key",
 ];
 
@@ -344,6 +362,67 @@ fn variant(name: &str) -> Option<Views> {
             v.pay_from.nb_panel_title = "1 coin selected · 20,000 sats".into();
             v.pay_from.funding_notebook_balance = "28,000 sats".into();
         }
+        "coins-spending" => {
+            // Coins on the spending-wallet segment: shaped like `update_spending_ui`
+            // (balance line "<sats> sats · <n> coins", rows with a short address and
+            // bare-digit value).
+            v.ui.screen = Route::Coins;
+            v.ui.spending_capable = true;
+            v.ui.spending_enabled = true;
+            v.ui.coins_segment = "spending".into();
+            v.ui.spending_balance_line = "91,500 sats · 3 coins".into();
+            let row = |a: &str, val: &str, st: &str| SpendingCoinItem { address: a.into(), value: val.into(), status: st.into() };
+            v.coins.spending_coins_list = vec![
+                row("bcrt1q8c6f…q3w9ds", "50000", "confirmed"),
+                row("bcrt1qm2tz…x7kp4a", "36500", "confirmed"),
+                row("bcrt1qv9ey…n0hj2c", "5000", "unconfirmed"),
+            ];
+        }
+        "sweep-ready" | "consolidate-ready" => {
+            // The form as `set_sweep_dest` / `open_notebook_consolidate` leave it, then
+            // `update_sweep_screen`: tier Normal, the rate, the cost line, every coin
+            // (value as bare digits, ascending) and the locktime panel closed.
+            v.ui.screen = Route::Sweep;
+            let consolidate = name == "consolidate-ready";
+            v.ui.sweep_kind = if consolidate { "consolidate" } else { "sweep" }.into();
+            v.ui.sweep_dest = A1.into();
+            v.sweep.sweep_to_label = if consolidate {
+                format!("Consolidate within Daily notes · {}", addr_short(A0))
+            } else {
+                format!("Everything to: Contact A · {SENDER_A}")
+            };
+            v.sweep.sweep_dest_note = String::new();
+            v.sweep.sweep_tier = 1;
+            v.sweep.sweep_rate_text = "2".into();
+            v.sweep.sweep_fund_external = false;
+            v.sweep.sweep_inputs_expanded = false;
+            v.sweep.sweep_locktime_mode = "tip".into();
+            v.sweep.sweep_locktime_height = String::new();
+            v.sweep.sweep_locktime_effective = "Locktime 146209 (chain height)".into();
+            v.sweep.sweep_locktime_expanded = false;
+            v.sweep.sweep_locktime_warn = String::new();
+            let coin = |seed: u64, value: &str, confirmed: bool| SpendCoin {
+                outpoint: format!("{}:0", txid(seed)),
+                value: value.into(),
+                confirmed,
+                selected: true,
+                txid_short: txid(seed)[..8].to_string(),
+                explorer: format!("https://explorer.invalid/regtest/tx/{}", txid(seed)),
+                tag: String::new(),
+            };
+            v.sweep.sweep_coins = vec![
+                coin(304, "9870", false),
+                coin(303, "52000", true),
+                coin(302, "64220", true),
+                coin(301, "120000", true),
+            ];
+            v.sweep.sweep_inputs_title = "Inputs · 4 coins · 246090 sats (all)".into();
+            v.sweep.sweep_cost_line = if consolidate {
+                "combines 4 coins → 1 · fee ~536 sats · keeps 245554".into()
+            } else {
+                "sweeps 246090 sats · fee ~290 sats · destination receives 245800".into()
+            };
+        }
         "compose-public" => {
             // The compose fixture with the visibility flipped to Public, and
             // every field `refresh_compose_pills` derives from it: the pill
@@ -358,6 +437,30 @@ fn variant(name: &str) -> Option<Views> {
             v.compose.pill_quantum_tappable = false;
             v.compose.card_quantum_value = "PQ off".into();
             v.compose.card_quantum_muted = true;
+        }
+        "funding-wallets-empty" => {
+            v.ui.screen = Route::FundingWallets;
+            v.ui.funding_wallets = Vec::new();
+        }
+        "funding-wallet-blank" => {
+            v.ui.screen = Route::FundingWallet;
+            v.funding_wallet_screen.funding_descriptor = String::new();
+            v.funding_wallet_screen.funding_feedback = String::new();
+            v.funding_wallet_screen.funding_valid = false;
+        }
+        "funding-wallet-invalid" => {
+            v.ui.screen = Route::FundingWallet;
+            v.funding_wallet_screen.funding_descriptor = "tr(not-a-key)".into();
+            v.funding_wallet_screen.funding_feedback = "not a valid descriptor, xpub or wallet export".into();
+            v.funding_wallet_screen.funding_valid = false;
+        }
+        "export-psbt-multiframe" => {
+            v.ui.screen = Route::ExportPsbt;
+            v.export_psbt.psbt_frame_label = "frame 1 / 6".into();
+        }
+        "import-signed-psbt-error" => {
+            v.ui.screen = Route::ImportSignedPsbt;
+            v.ui.status = "import: this PSBT is not signed, or was not made by this app".into();
         }
         "contacts-empty" => {
             v.ui.screen = Route::Contacts;
@@ -867,6 +970,7 @@ fn base() -> Views {
     v.export_psbt.psbt_qr = qr_matrix("UR:CRYPTO-PSBT/1-1/HKADCSJNCPFGAXHDMOCKPREVIEWFRAME");
     v.export_psbt.psbt_cost_line = "fee 360 sats · 1 input · 180 vB".into();
     v.export_psbt.psbt_frame_label = "frame 1 / 1".into();
+    v.export_psbt.psbt_base64 = "cHNidP8BAFICAAAAAZn4MOCKPREVIEWPSBTBASE64FIXTUREONLYAAAAAAAD9////AUBCDwAAAAAAFgAUMOCKPREVIEWFIXTUREZZZZZZZZAAAAAAAA==".into();
 
     v.ui.psbt_signed = true;
     let note_text = "Happy birthday! Paid from cold storage.";

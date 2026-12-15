@@ -242,6 +242,41 @@ object Ids {
     const val SET_COIN_STRATEGY = "pay-from.set-coin-strategy"
     const val FUNDING_REFRESH = "pay-from.funding-refresh"
     fun payFromCoinRow(index: Int) = "pay-from.coin-row.$index"
+    // External wallets, the PSBT hand-off (Wave 5B).
+    const val FUNDING_ADD = "funding-wallets.add-funding-wallet"
+    const val FUNDING_REMOVE = "funding-wallets.remove-funding-wallet"
+    const val FUNDING_REFRESH_WALLET = "funding-wallets.refresh-funding-wallet"
+    const val FUNDING_RENAME = "funding-wallets.fund-rename-start"
+    fun fundingWalletRow(key: String) = "funding-wallets.row.$key"
+    const val FUNDING_DESCRIPTOR_FIELD = "funding-wallet.descriptor-field"
+    const val FUNDING_FILE = "funding-wallet-screen.funding-file"
+    const val FUNDING_SAVE = "funding-wallet-screen.funding-use"
+    const val MODAL_FUND_RENAME = "modal.fund-rename"
+    const val MODAL_FUND_RENAME_FIELD = "modal.fund-rename.field"
+    const val FUND_RENAME_SAVE = "modals.fund-rename-save"
+    const val FUND_RENAME_CANCEL = "ui.fund-rename-cancel"
+    const val PSBT_BASE64 = "export-psbt.base64"
+    const val PSBT_SAVE = "export-psbt.psbt-save"
+    const val PSBT_GOTO_IMPORT = "export-psbt.psbt-goto-import"
+    const val PSBT_COPY = "ui.psbt-copy"
+    const val PSBT_LOADED = "ui.psbt-loaded"
+    const val PSBT_IMPORT_FILE = "import-signed-psbt.psbt-import-file"
+    const val PSBT_IMPORT_FIELD = "import-signed-psbt.field"
+
+    // Coins (the Wallet tab) and the sweep / consolidate form.
+    const val COINS_SUMMARY = "coins.summary"
+    fun coinsRow(index: Int) = "coins.row.$index"
+    const val CONSOLIDATE_WALLET_OPEN = "coins.consolidate-wallet-open"
+    const val SPENDING_CONSOLIDATE_OPEN = "coins.spending-consolidate-open"
+    const val SPENDING_SCAN_DEEP = "coins.spending-scan-deep"
+    const val REFRESH_COINS = "ui.refresh-coins"
+    const val SET_COINS_SEGMENT = "ui.set-coins-segment"
+    const val SWEEP_OPEN = "settings.sweep-open"
+    const val SWEEP_SEND = "sweep.sweep-send"
+    const val SET_SWEEP_TIER = "sweep.set-sweep-tier"
+    const val SWEEP_RATE_FIELD = "sweep.rate-field"
+    const val SET_SWEEP_LOCKTIME = "sweep.set-sweep-locktime"
+    const val TOGGLE_SWEEP_FUND_EXTERNAL = "sweep.toggle-sweep-fund-external"
 
     // ---- Wave 6: private keys and quantum keys
     /** The shown private key, word grid or value box (secret). */
@@ -299,6 +334,11 @@ object Ids {
         SET_FEE_RATE, SET_GIFT, SET_PASSPHRASE_ENABLED, GENERATE_PASSPHRASE, COPY_PASSPHRASE, SET_PW_COST, SET_MLKEM, SHEET_DONE, SET_PAY_FROM,
         CHANGE_ADDRESS_FIELD, CHANGE_PICK, CONFIRM_BROADCAST, CONFIRM_SUMMARY, MODAL_OVERSIZE, OVERSIZE_BUMP, PAYFROM_EXPAND, TOGGLE_COIN,
         SET_COIN_STRATEGY, FUNDING_REFRESH,
+        COINS_SUMMARY, CONSOLIDATE_WALLET_OPEN, SPENDING_CONSOLIDATE_OPEN, SPENDING_SCAN_DEEP, REFRESH_COINS, SET_COINS_SEGMENT,
+        SWEEP_OPEN, SWEEP_SEND, SET_SWEEP_TIER, SWEEP_RATE_FIELD, SET_SWEEP_LOCKTIME, TOGGLE_SWEEP_FUND_EXTERNAL,
+        FUNDING_ADD, FUNDING_REMOVE, FUNDING_REFRESH_WALLET, FUNDING_RENAME, FUNDING_DESCRIPTOR_FIELD, FUNDING_FILE, FUNDING_SAVE,
+        MODAL_FUND_RENAME, MODAL_FUND_RENAME_FIELD, FUND_RENAME_SAVE, FUND_RENAME_CANCEL,
+        PSBT_BASE64, PSBT_SAVE, PSBT_GOTO_IMPORT, PSBT_COPY, PSBT_LOADED, PSBT_IMPORT_FILE, PSBT_IMPORT_FIELD,
         PRIVATE_KEY_VALUE, PRIVATE_KEY_QR, PRIVATE_KEY_COPY, PRIVATE_KEY_SEEDQR_TOGGLE,
         PQ_FINGERPRINT, PQ_COPY_PUBLIC, PQ_ADVANCED_TOGGLE, PQ_MY_KEY, PQ_IMPORTED_COPY_PUBLIC, PQ_EXTRA_FIELD, PQ_GENERATE,
         PQ_IMPORT_FIELD, PQ_IMPORT_PASTE, PQ_IMPORT_FILE, PQ_IMPORT_SUBMIT, PQ_ERROR, MODAL_PQ_REPLACE, PQ_REPLACE_CONFIRM, PQ_REPLACE_CANCEL,
