@@ -70,7 +70,7 @@ class RealModeNativeFlowTest {
     private fun isEnabled(tag: String): Boolean =
         rule.onNodeWithTag(tag).fetchSemanticsNode().config.contains(SemanticsProperties.Disabled).not()
 
-    private fun tap(tag: String) { rule.onNodeWithTag(tag).performClick() }
+    private fun tap(tag: String) { rule.onNodeWithTag(tag).settledClick(rule) }
 
     /** What a text field shows (its editable text). */
     private fun shown(tag: String): String =
@@ -120,7 +120,7 @@ class RealModeNativeFlowTest {
             rule.onNodeWithTag(Ids.quizWordField(i + 1)).performTextInput(words[p - 1])
         }
         rule.waitForIdle()
-        rule.onNodeWithTag(Ids.QUIZ_SUBMIT).assertIsEnabled().performClick()
+        rule.onNodeWithTag(Ids.QUIZ_SUBMIT).assertIsEnabled().settledClick(rule)
         waitRoute(Route.NOTEBOOKS)
         assertTrue("the key was created", RealEnv.cbLines().drop(from).any { it.contains("identity kind=mnemonic") })
     }
@@ -183,7 +183,7 @@ class RealModeNativeFlowTest {
         tap(Ids.BACKUP_CONTINUE)
         waitRoute(Route.QUIZ)
         model.app.quiz().quizPositions.forEachIndexed { i, p -> rule.onNodeWithTag(Ids.quizWordField(i + 1)).performTextInput(words[p - 1]) }
-        rule.onNodeWithTag(Ids.QUIZ_SUBMIT).performClick()
+        rule.onNodeWithTag(Ids.QUIZ_SUBMIT).settledClick(rule)
         waitRoute(Route.NOTEBOOKS)
         tap(Ids.CREATE_NOTEBOOK)
         waitRoute(Route.ACCOUNT_PICKER)

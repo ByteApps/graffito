@@ -75,7 +75,7 @@ class WaveOneScreensTest {
     private fun scrolled(n: androidx.compose.ui.test.SemanticsNodeInteraction) =
         try { n.performScrollTo() } catch (e: AssertionError) { n } // a fixed (non-scrolling) part of the screen
 
-    private fun tap(tag: String) { scrolled(rule.onNodeWithTag(tag)).performClick() }
+    private fun tap(tag: String) { scrolled(rule.onNodeWithTag(tag)).settledClick(rule) }
 
     private fun hideKeyboard() {
         scenario!!.onActivity {
@@ -89,7 +89,7 @@ class WaveOneScreensTest {
 
     private fun backSendsNavBack() {
         hideKeyboard()
-        rule.onNodeWithTag(Ids.NAV_BACK).performClick()
+        rule.onNodeWithTag(Ids.NAV_BACK).settledClick(rule)
         waitDispatched(listOf(Action.Ui(UiAction.NavBack)))
         model.app.clearDispatched()
         TestEnv.systemBack()
@@ -106,7 +106,7 @@ class WaveOneScreensTest {
         assertEquals("the menu is closed", 0, count(Ids.MORE_OPTIONS_MENU))
         tap(Ids.DOOR_IMPORT)
         waitDispatched(listOf(Action.Onboarding(OnboardingAction.DoorImport)))
-        rule.onNodeWithTag(Ids.MORE_OPTIONS).performClick()
+        rule.onNodeWithTag(Ids.MORE_OPTIONS).settledClick(rule)
         rule.onNodeWithTag(Ids.MORE_OPTIONS_MENU).assertIsDisplayed()
         for (t in listOf("Create with 12 words", "Create with 18 words", "Create with dice rolls…", "Add your own randomness…")) rule.onNodeWithText(t).assertIsDisplayed()
         scenario!!.close()
@@ -114,9 +114,9 @@ class WaveOneScreensTest {
         // path gets a fresh launch and must dispatch exactly one action.
         val paths: List<Pair<() -> Any, Action>> = listOf(
             ({ tap(Ids.DOOR_CREATE_DEVICE) } to Action.Onboarding(OnboardingAction.DoorCreateDevice(24))),
-            ({ rule.onNodeWithTag(Ids.MORE_OPTIONS).performClick(); rule.onNodeWithTag(Ids.CREATE_12).performClick() } to Action.Onboarding(OnboardingAction.DoorCreateDevice(12))),
-            ({ rule.onNodeWithTag(Ids.MORE_OPTIONS).performClick(); rule.onNodeWithTag(Ids.CREATE_18).performClick() } to Action.Onboarding(OnboardingAction.DoorCreateDevice(18))),
-            ({ rule.onNodeWithTag(Ids.MORE_OPTIONS).performClick(); rule.onNodeWithTag(Ids.CREATE_DICE).performClick() } to Action.Onboarding(OnboardingAction.DoorCreateDice(24))),
+            ({ rule.onNodeWithTag(Ids.MORE_OPTIONS).settledClick(rule); rule.onNodeWithTag(Ids.CREATE_12).settledClick(rule) } to Action.Onboarding(OnboardingAction.DoorCreateDevice(12))),
+            ({ rule.onNodeWithTag(Ids.MORE_OPTIONS).settledClick(rule); rule.onNodeWithTag(Ids.CREATE_18).settledClick(rule) } to Action.Onboarding(OnboardingAction.DoorCreateDevice(18))),
+            ({ rule.onNodeWithTag(Ids.MORE_OPTIONS).settledClick(rule); rule.onNodeWithTag(Ids.CREATE_DICE).settledClick(rule) } to Action.Onboarding(OnboardingAction.DoorCreateDice(24))),
         )
         for ((go, want) in paths) {
             launch("onboarding", Route.ONBOARDING)
@@ -128,12 +128,12 @@ class WaveOneScreensTest {
         }
         // Own randomness: Create is off until there is text; the text goes first as an input, then the action.
         launch("onboarding", Route.ONBOARDING)
-        rule.onNodeWithTag(Ids.MORE_OPTIONS).performClick()
-        rule.onNodeWithTag(Ids.OWN_RANDOMNESS).performClick()
+        rule.onNodeWithTag(Ids.MORE_OPTIONS).settledClick(rule)
+        rule.onNodeWithTag(Ids.OWN_RANDOMNESS).settledClick(rule)
         rule.onNodeWithTag(Ids.DOOR_CREATE_WITH_SALT).assertIsNotEnabled()
         rule.onNodeWithTag(Ids.RANDOMNESS_FIELD).performTextInput("dice 4 2 6")
         waitInputs(listOf(ViewInput.EntropySalt(RedactedSecret("dice 4 2 6"))))
-        rule.onNodeWithTag(Ids.DOOR_CREATE_WITH_SALT).assertIsEnabled().performClick()
+        rule.onNodeWithTag(Ids.DOOR_CREATE_WITH_SALT).assertIsEnabled().settledClick(rule)
         waitDispatched(listOf(Action.Onboarding(OnboardingAction.DoorCreateWithSalt(24))))
         assertTrue("no entropy-source pick on any create path", model.app.dispatched().none { it is Action.EntropySource })
     }
@@ -141,7 +141,7 @@ class WaveOneScreensTest {
     @Test fun aSecondTapOnCreateSendsNothing() {
         launch("onboarding", Route.ONBOARDING)
         tap(Ids.DOOR_CREATE_DEVICE)
-        rule.onNodeWithTag(Ids.DOOR_CREATE_DEVICE).performClick()
+        rule.onNodeWithTag(Ids.DOOR_CREATE_DEVICE).settledClick(rule)
         rule.waitForIdle()
         waitDispatched(listOf(Action.Onboarding(OnboardingAction.DoorCreateDevice(24))))
     }
@@ -184,8 +184,8 @@ class WaveOneScreensTest {
 
     @Test fun entropySourceScreenStillExistsForTheFixtureTour() {
         launch("entropy-source", Route.ENTROPY_SOURCE)
-        rule.onAllNodesWithTag(Ids.PICK_ENTROPY_SOURCE).filterToOne(hasText("This device", substring = true)).performClick()
-        rule.onAllNodesWithTag(Ids.PICK_ENTROPY_SOURCE).filterToOne(hasText("Dice rolls", substring = true)).performClick()
+        rule.onAllNodesWithTag(Ids.PICK_ENTROPY_SOURCE).filterToOne(hasText("This device", substring = true)).settledClick(rule)
+        rule.onAllNodesWithTag(Ids.PICK_ENTROPY_SOURCE).filterToOne(hasText("Dice rolls", substring = true)).settledClick(rule)
         waitDispatched(listOf(
             Action.EntropySource(EntropySourceAction.PickEntropySource("device")),
             Action.EntropySource(EntropySourceAction.PickEntropySource("dice")),
@@ -215,10 +215,10 @@ class WaveOneScreensTest {
     @Test fun diceWithRollsEnablesUndoAndStartOverAndAsksBeforeClearing() {
         launch("modal-dice-clear-confirm", Route.DICE)
         rule.waitUntil(WAIT_MS) { count(Ids.MODAL_DICE_CLEAR_CONFIRM) == 1 }
-        rule.onAllNodesWithTag(Ids.NAV_BACK).filterToOne(hasText("Cancel")).performClick()
+        rule.onAllNodesWithTag(Ids.NAV_BACK).filterToOne(hasText("Cancel")).settledClick(rule)
         rule.waitForIdle()
-        rule.onNodeWithTag(Ids.DICE_UNDO).assertIsEnabled().performClick()
-        rule.onNodeWithTag(Ids.OPEN_DICE_CLEAR_CONFIRM).assertIsEnabled().performClick()
+        rule.onNodeWithTag(Ids.DICE_UNDO).assertIsEnabled().settledClick(rule)
+        rule.onNodeWithTag(Ids.OPEN_DICE_CLEAR_CONFIRM).assertIsEnabled().settledClick(rule)
         waitDispatched(listOf(
             Action.Ui(UiAction.NavBack),
             Action.Dice(DiceAction.DICE_UNDO),
@@ -230,10 +230,10 @@ class WaveOneScreensTest {
         launch("modal-dice-clear-confirm")
         rule.waitUntil(WAIT_MS) { count(Ids.MODAL_DICE_CLEAR_CONFIRM) == 1 }
         rule.onNodeWithText("Start over?").assertIsDisplayed()
-        rule.onNodeWithTag(Ids.DICE_CLEAR).performClick()
+        rule.onNodeWithTag(Ids.DICE_CLEAR).settledClick(rule)
         waitDispatched(listOf(Action.Ui(UiAction.DiceClear)))
         model.app.clearDispatched()
-        rule.onAllNodesWithTag(Ids.NAV_BACK).filterToOne(hasText("Cancel")).performClick()
+        rule.onAllNodesWithTag(Ids.NAV_BACK).filterToOne(hasText("Cancel")).settledClick(rule)
         waitDispatched(listOf(Action.Ui(UiAction.NavBack)))
         model.app.clearDispatched()
         TestEnv.systemBack()
@@ -278,7 +278,7 @@ class WaveOneScreensTest {
             ViewInput.QuizAnswer(RedactedSecret("legal\nwinner\n")),
             ViewInput.QuizAnswer(RedactedSecret("legal\nwinner\nthank")),
         ))
-        rule.onNodeWithTag(Ids.QUIZ_SUBMIT).assertIsEnabled().performClick()
+        rule.onNodeWithTag(Ids.QUIZ_SUBMIT).assertIsEnabled().settledClick(rule)
         waitDispatched(listOf(Action.Quiz(QuizAction.QuizSubmit(RedactedSecret("legal\nwinner\nthank")))))
         model.app.clearDispatched()
         backSendsNavBack()
@@ -323,7 +323,7 @@ class WaveOneScreensTest {
         launch("import-key-valid", Route.IMPORT_KEY)
         val text = model.views.value!!.importKey.importText.reveal()
         rule.onNodeWithTag(Ids.IMPORT_FEEDBACK).assertTextContains("OK", substring = true)
-        rule.onNodeWithTag(Ids.IMPORT_CONFIRM).assertIsEnabled().performClick()
+        rule.onNodeWithTag(Ids.IMPORT_CONFIRM).assertIsEnabled().settledClick(rule)
         waitDispatched(listOf(Action.ImportKey(ImportKeyAction.ImportConfirm(RedactedSecret(text)))))
     }
 
@@ -364,7 +364,7 @@ class WaveOneScreensTest {
         assertTrue(cfg.contains(androidx.compose.ui.semantics.SemanticsProperties.Selected))
         assertEquals("no Prev / Next paging", 0, count(Ids.ACCOUNTS_PAGE))
         tap(Ids.accountRow(2))
-        rule.onNodeWithTag(Ids.ACCOUNTS_SHOW_MORE).performScrollTo().assertIsEnabled().performClick()
+        rule.onNodeWithTag(Ids.ACCOUNTS_SHOW_MORE).performScrollTo().assertIsEnabled().settledClick(rule)
         waitDispatched(listOf(
             Action.AccountPicker(AccountPickerAction.PickAccount(2)),
             Action.AccountPicker(AccountPickerAction.ShowMoreAccounts),

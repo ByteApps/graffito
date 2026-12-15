@@ -55,7 +55,7 @@ class ReviewRoundTwoTest {
     @Test fun aUiOnlyPublishLeavesTheCreateButtonDisabledUntilTheBackstop() {
         launch("onboarding")
         model.app.clearDispatched()
-        rule.onNodeWithTag(Ids.DOOR_CREATE_DEVICE).assertIsEnabled().performClick()
+        rule.onNodeWithTag(Ids.DOOR_CREATE_DEVICE).assertIsEnabled().settledClick(rule)
         rule.waitUntil(5_000) { model.app.dispatched().isNotEmpty() }
         val route = model.views.value!!.ui.screen
         val status = model.views.value!!.ui.status
@@ -65,7 +65,7 @@ class ReviewRoundTwoTest {
         assertEquals(Route.ONBOARDING, route)
         assertEquals(route, model.views.value!!.ui.screen)
         assertEquals(status, model.views.value!!.ui.status)
-        rule.onNodeWithTag(Ids.DOOR_CREATE_DEVICE).assertIsNotEnabled().performClick()
+        rule.onNodeWithTag(Ids.DOOR_CREATE_DEVICE).assertIsNotEnabled().settledClick(rule)
         assertEquals("a second tap sends nothing", listOf<Action>(Action.Onboarding(OnboardingAction.DoorCreateDevice(24))), model.app.dispatched())
         // The backstop (3 s) frees it.
         rule.waitUntil(6_000) { runCatching { rule.onNodeWithTag(Ids.DOOR_CREATE_DEVICE).assertIsEnabled() }.isSuccess }

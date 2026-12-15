@@ -105,8 +105,8 @@ class ReviewRoundOneTest {
         launch("onboarding")
         rule.waitForIdle()
         assertFalse("welcome itself is not secure", secure())
-        rule.onNodeWithTag(Ids.MORE_OPTIONS).performClick()
-        rule.onNodeWithTag(Ids.OWN_RANDOMNESS).performClick()
+        rule.onNodeWithTag(Ids.MORE_OPTIONS).settledClick(rule)
+        rule.onNodeWithTag(Ids.OWN_RANDOMNESS).settledClick(rule)
         rule.waitUntil(5_000) { rule.onAllNodesWithTag(Ids.RANDOMNESS_FIELD).fetchSemanticsNodes().isNotEmpty() }
         assertTrue("the randomness dialog window carries FLAG_SECURE", windowSecure(Ids.RANDOMNESS_FIELD))
     }
