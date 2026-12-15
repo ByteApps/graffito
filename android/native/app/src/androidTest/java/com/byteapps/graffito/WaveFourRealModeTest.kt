@@ -152,9 +152,12 @@ class WaveFourRealModeTest {
         rule.waitUntil(WAIT_MS) { model.app.compose().composeText == text }
         rule.waitUntil(60_000) { rule.onNodeWithTag(Ids.COMPOSE_SEND).fetchSemanticsNode().config.contains(SemanticsProperties.Disabled).not() }
         val before = RealEnv.cbLines().count { it.startsWith("confirm broadcast") }
+        val expected = if (model.app.compose().composePrivate) "Private note (encrypted)" else text
         tap(Ids.COMPOSE_SEND)
         waitRoute(Route.CONFIRM)
-        assertEquals("the Confirm screen shows the note", text, model.app.confirm().confirmNote)
+        // The Confirm screen shows what the signed transaction carries: a public note's text, and for a private note
+        // the shell's "Private note (encrypted)" (it decodes the bytes, and a private note's bytes are ciphertext).
+        assertEquals("the Confirm screen shows the note", expected, model.app.confirm().confirmNote)
         assertEquals("nothing is broadcast before the explicit action", before, RealEnv.cbLines().count { it.startsWith("confirm broadcast") })
         tap(Ids.CONFIRM_BROADCAST)
         rule.waitUntil(120_000) { RealEnv.cbLines().count { it.startsWith("confirm broadcast") } == before + 1 }

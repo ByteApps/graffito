@@ -151,6 +151,9 @@ class WaveFourScreenshotsTest {
         val dedup = ShotDedup.Pass()
         val overflows = ArrayList<String>()
         for ((i, s) in all.withIndex()) {
+            // Remembered UI choices (the open "Transaction details") live in prefs and outlive key(): clear them, or
+            // one shot's tap shows up in the next (confirm-details leaked into confirm-broadcast-failed).
+            scenario!!.onActivity { it.getSharedPreferences("graffito-ui", android.content.Context.MODE_PRIVATE).edit().clear().commit() }
             state.value = s.views
             shotNo.intValue = i
             rule.waitUntil(5_000) { rule.onAllNodesWithTag(Ids.screen(s.route)).fetchSemanticsNodes().size == 1 }

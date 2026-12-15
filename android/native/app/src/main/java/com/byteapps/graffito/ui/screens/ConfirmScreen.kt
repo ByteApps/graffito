@@ -75,6 +75,9 @@ fun ConfirmScreen(ui: UiView, view: ConfirmView, onBroadcast: () -> Unit, onBack
         bottomBar = {
             Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Next to the button, not at the end of the page: with the details open, a broadcast failure
+                    // at the end sat below the fold and the user never saw it.
+                    StatusLine(ui.status)
                     if (view.walletTxBusy) {
                         Text(
                             "Sending to your node. A weak connection can take up to 30 seconds.",
@@ -155,7 +158,6 @@ fun ConfirmScreen(ui: UiView, view: ConfirmView, onBroadcast: () -> Unit, onBack
                     }
                 }
             }
-            StatusLine(ui.status)
         }
     }
 }
