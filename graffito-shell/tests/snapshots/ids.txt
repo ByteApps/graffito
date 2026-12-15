@@ -23,6 +23,7 @@ coins.summary
 compose.add-recipient-open
 compose.card-row
 compose.card-toggle
+compose.change-fee
 compose.change-open
 compose.compose-defaults-return
 compose.compose-edit-defaults

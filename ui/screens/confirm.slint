@@ -7,8 +7,8 @@
 // only way out besides Cancel. Funding-unification follow-up,
 // 2026-07-17.
 
-import { Ui, Confirm } from "../globals.slint";
-import { Caption, PrimaryButton, Header, QrSpinner, TxConfirmView } from "../components.slint";
+import { Ui, Confirm, Compose } from "../globals.slint";
+import { Caption, PrimaryButton, GhostButton, Header, QrSpinner, TxConfirmView } from "../components.slint";
 import { Pal, Metrics } from "../theme.slint";
 
 export component ConfirmScreen inherits VerticalLayout { padding-top: Ui.safe-top + 14px; padding-bottom: Ui.safe-bottom;
@@ -59,4 +59,5 @@ export component ConfirmScreen inherits VerticalLayout { padding-top: Ui.safe-to
             text: "Sending to your node — a weak connection can take up to 30 seconds.";
         }
         if Ui.status != "": Caption { text: Ui.status; color: Pal.bad; }
+        if Ui.status-fee-too-low: GhostButton { text: "Change fee"; clicked => { Compose.change-fee(); } }
     }

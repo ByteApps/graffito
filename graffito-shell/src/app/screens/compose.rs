@@ -680,6 +680,18 @@ pub fn on_compose_card_row(&mut self, key: String) {
     }
 }
 
+/// "Change fee" (shown beside a node fee-too-low refusal): leave Review the
+/// way ConfirmCancel does, then open the fee sheet like a tap on the fee pill.
+pub fn on_compose_change_fee(&mut self) {
+    if self.view.ui.screen == Route::Confirm {
+        if self.wallet_tx_busy {
+            return;
+        }
+        self.on_confirm_cancel();
+    }
+    self.on_compose_card_row("fee".to_string());
+}
+
 /// A per-note sheet's Done button (2026-09-07 round 3). When
 /// `Compose.promote-default` is checked, this ALSO writes the Settings
 /// default — through the SAME handler/log line the Settings row itself
@@ -1900,7 +1912,7 @@ pub fn sync_and_finalize_payfrom(&mut self) {
 /// reimplemented in slint, same discipline as `pq-security-label`. Reuses
 /// the SAME text for a pill and its gear-card row (a deliberate scope
 /// simplification: the plan's mock shows slightly different wording per
-/// surface — e.g. a card row's "None" vs a pill's "PQ off" — but one
+/// surface — e.g. a card row's "None" vs a pill's "Quantum off" — but one
 /// Rust-computed string per setting keeps the two surfaces structurally
 /// unable to disagree, which matters more than matching the mock's exact
 /// off-state noun). Called from `sync_and_finalize_payfrom`'s tail, the
@@ -1946,7 +1958,7 @@ pub fn refresh_compose_pills(&mut self) {
 
     // ---- gear-card row values (Format C exactly, 2026-09-07 follow-up,
     // refined the same day: the values speak for themselves — "Private"/
-    // "Public", "None"/"Strong", "None"/"768+1024"/"no PQ key" — so the
+    // "Public", "None"/"Strong", "None"/"768+1024"/"No quantum key" — so the
     // redundant ✓ was removed; the row's own label plus the value text is
     // enough, and MenuValueRow keeps its chevron + tap-to-sheet behavior). ----
     st.view.compose.card_visibility_value = if st.view.compose.compose_private { "Private".into() } else { "Public".into() };
@@ -1963,13 +1975,13 @@ pub fn refresh_compose_pills(&mut self) {
 /// The gear card's Quantum row value (Format C): `(value, muted)`. Distinct
 /// from [`pq_pill_state`]'s pill wording: the row's own label ("Quantum
 /// encryption") already says what this is, so the value is bare "None"
-/// instead of "PQ off", and the level(s) alone instead of a leading "PQ "
+/// instead of "Quantum off", and the level(s) alone instead of a leading "PQ "
 /// on every state.
 pub fn pq_card_row_value(&self) -> (String, bool) {
     let st = self;
     let (label, muted, _eligible) = st.pq_pill_state();
     if muted {
-        // "no PQ key" / "no PQ key · X of Y" — identical wording to the
+        // "No quantum key" / "no PQ key · X of Y" — identical wording to the
         // pill; there is no "off" state to distinguish here.
         return (label, true);
     }
@@ -1980,7 +1992,7 @@ pub fn pq_card_row_value(&self) -> (String, bool) {
         // this is — the value is just the level(s), e.g. "768" / "768+1024"
         // (`label` is "PQ <levels>" from `pq_pill_state`; strip the
         // redundant "PQ " prefix).
-        (label.trim_start_matches("PQ ").to_string(), false)
+        (label.trim_start_matches("Quantum protection ").to_string(), false)
     } else {
         ("None".to_string(), false)
     }
@@ -1997,7 +2009,7 @@ pub fn pq_card_row_value(&self) -> (String, bool) {
 pub fn pq_pill_state(&self) -> (String, bool, bool) {
     let st = self;
     if !st.pq_compose_eligible() {
-        return ("PQ off".to_string(), true, false);
+        return ("Quantum off".to_string(), true, false);
     }
     let addrs = st.compose_pq_recipient_addrs();
     let available = st.view.compose.pq_mlkem_available;
@@ -2005,10 +2017,10 @@ pub fn pq_pill_state(&self) -> (String, bool, bool) {
     if addrs.len() >= 2 {
         let have = addrs.iter().filter(|a| st.resolve_pq_mlkem_eks(std::slice::from_ref(*a)).is_ok()).count();
         if have < addrs.len() {
-            return (format!("no PQ key · {have} of {}", addrs.len()), true, true);
+            return (format!("No quantum key · {have} of {}", addrs.len()), true, true);
         }
         if !enabled {
-            return ("PQ off".to_string(), false, true);
+            return ("Quantum off".to_string(), false, true);
         }
         let mut levels: Vec<&'static str> = Vec::new();
         for addr in &addrs {
@@ -2021,14 +2033,14 @@ pub fn pq_pill_state(&self) -> (String, bool, bool) {
                 }
             }
         }
-        return (format!("PQ {}", levels.join("+")), false, true);
+        return (format!("Quantum protection {}", levels.join("+")), false, true);
     }
     if !addrs.is_empty() {
         if !available {
-            return ("no PQ key".to_string(), true, true);
+            return ("No quantum key".to_string(), true, true);
         }
         if !enabled {
-            return ("PQ off".to_string(), false, true);
+            return ("Quantum off".to_string(), false, true);
         }
         let level = st
             .pq_recipient_cache
@@ -2037,13 +2049,13 @@ pub fn pq_pill_state(&self) -> (String, bool, bool) {
             .and_then(|r| r.as_ref().ok())
             .map(|(level, _)| pq_level_short(*level))
             .unwrap_or("");
-        return (format!("PQ {level}"), false, true);
+        return (format!("Quantum protection {level}"), false, true);
     }
     // Self-note: eligible only when a "My quantum key" is present.
     if !available {
-        return ("no PQ key".to_string(), true, true);
+        return ("No quantum key".to_string(), true, true);
     }
-    (if enabled { "PQ on".to_string() } else { "PQ off".to_string() }, false, true)
+    (if enabled { "Quantum protection on".to_string() } else { "Quantum off".to_string() }, false, true)
 }
 
 /// Short "<n> sats" figure for the compose compact "Pay from" row and the

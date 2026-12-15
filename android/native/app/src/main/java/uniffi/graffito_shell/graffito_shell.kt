@@ -5769,6 +5769,13 @@ data class UiView (
      * Native-only: the zoomed QR's modules (empty when none).
      */
     var `qrZoomQr`: QrMatrix
+    , 
+    /**
+     * `in`. True while `status` is the node's fee-too-low refusal
+     * (`copy::NODE_FEE_TOO_LOW`); derived from `status`, so it clears when
+     * the status is cleared or replaced. Native screens show "Change fee".
+     */
+    var `statusFeeTooLow`: kotlin.Boolean
     
 ){
     
@@ -5892,6 +5899,7 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterTypeQrMatrix.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -6002,7 +6010,8 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterInt.allocationSize(value.`navBackNonce`) +
             FfiConverterString.allocationSize(value.`qrZoomTitle`) +
             FfiConverterString.allocationSize(value.`qrZoomValue`) +
-            FfiConverterTypeQrMatrix.allocationSize(value.`qrZoomQr`)
+            FfiConverterTypeQrMatrix.allocationSize(value.`qrZoomQr`) +
+            FfiConverterBoolean.allocationSize(value.`statusFeeTooLow`)
     )
 
     override fun write(value: UiView, buf: ByteBuffer) {
@@ -6113,6 +6122,7 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterString.write(value.`qrZoomTitle`, buf)
             FfiConverterString.write(value.`qrZoomValue`, buf)
             FfiConverterTypeQrMatrix.write(value.`qrZoomQr`, buf)
+            FfiConverterBoolean.write(value.`statusFeeTooLow`, buf)
     }
 }
 
@@ -7494,6 +7504,13 @@ sealed class ComposeAction {
     object ComposeDefaultsReturn : ComposeAction()
     
     
+    /**
+     * "Change fee" after a node fee refusal: from Review, cancels the confirm
+     * (as ConfirmCancel) and opens the fee card; from Compose, opens it.
+     */
+    object ChangeFee : ComposeAction()
+    
+    
 
     
 
@@ -7561,6 +7578,7 @@ public object FfiConverterTypeComposeAction : FfiConverterRustBuffer<ComposeActi
                 FfiConverterBoolean.read(buf),
                 )
             26 -> ComposeAction.ComposeDefaultsReturn
+            27 -> ComposeAction.ChangeFee
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -7735,6 +7753,12 @@ public object FfiConverterTypeComposeAction : FfiConverterRustBuffer<ComposeActi
                 4UL
             )
         }
+        is ComposeAction.ChangeFee -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
     }
 
     override fun write(value: ComposeAction, buf: ByteBuffer) {
@@ -7854,6 +7878,10 @@ public object FfiConverterTypeComposeAction : FfiConverterRustBuffer<ComposeActi
             }
             is ComposeAction.ComposeDefaultsReturn -> {
                 buf.putInt(26)
+                Unit
+            }
+            is ComposeAction.ChangeFee -> {
+                buf.putInt(27)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

@@ -295,7 +295,14 @@ pub fn clear_note_secrets(&mut self) {
 ///   then Back) with nothing left re-opens the note by `note_view_id`.
 /// - The QR zoom closes on any route change, and its title, value and QR are
 ///   cleared whenever it is closed.
+/// Derived status flags: `status_fee_too_low` is true exactly while the
+/// status line carries the node's fee refusal, so it clears with the status.
+pub fn refresh_status_flags(&mut self) {
+    self.view.ui.status_fee_too_low = self.view.ui.status.contains(crate::copy::NODE_FEE_TOO_LOW);
+}
+
 pub fn settle_screens(&mut self) {
+    self.refresh_status_flags();
     let (was, now) = (self.settled_route, self.view.ui.screen);
     if was == Route::Note && now != Route::Note {
         self.clear_note_secrets();

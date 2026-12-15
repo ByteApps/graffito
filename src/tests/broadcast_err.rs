@@ -51,7 +51,7 @@ fn already_broadcast_reads_identically_regardless_of_wording() {
 fn fee_too_low_reads_identically_regardless_of_wording() {
     let core = "http: 400: min relay fee not met, 300 < 1000";
     let esplora_like = "http: 400 Bad Request: insufficient fee, rejecting replacement";
-    let expected = "fee too low — increase the fee and try again";
+    let expected = graffito_shell::copy::NODE_FEE_TOO_LOW;
     assert_eq!(friendly_broadcast_err(core, "bitcoind+http://127.0.0.1:8332"), expected);
     assert_eq!(friendly_broadcast_err(esplora_like, "https://mempool.space/api"), expected);
 }
@@ -85,6 +85,6 @@ fn a_429_sat_amount_in_a_fee_rejection_still_maps_to_fee_too_low_not_rate_limit(
     let e = "http: 400: sendrawtransaction min relay fee not met, 429 < 1000";
     assert_eq!(
         friendly_broadcast_err(e, "bitcoind+http://127.0.0.1:8332"),
-        "fee too low — increase the fee and try again"
+        graffito_shell::copy::NODE_FEE_TOO_LOW
     );
 }

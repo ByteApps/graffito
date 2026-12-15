@@ -290,7 +290,7 @@ pub fn map_broadcast_rejection(e: &str) -> Option<&'static str> {
     if ALREADY.iter().any(|s| lower.contains(s)) {
         Some("already broadcast — this transaction is already on the network")
     } else if LOW_FEE.iter().any(|s| lower.contains(s)) {
-        Some("fee too low — increase the fee and try again")
+        Some(crate::copy::NODE_FEE_TOO_LOW)
     } else if MISSING_INPUTS.iter().any(|s| lower.contains(s)) {
         Some("inputs missing or already spent — this transaction can't be sent")
     } else if NON_FINAL.iter().any(|s| lower.contains(s)) {

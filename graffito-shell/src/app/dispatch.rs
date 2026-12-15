@@ -220,6 +220,7 @@ impl State {
             ComposeAction::SheetDone => self.on_compose_sheet_done(),
             ComposeAction::CardToggle => self.on_compose_card_toggle(),
             ComposeAction::CardRow(a0) => self.on_compose_card_row(a0.into()),
+            ComposeAction::ChangeFee => self.on_compose_change_fee(),
             ComposeAction::ComposeResetOverrides => self.on_compose_reset_overrides(),
             ComposeAction::ComposeEditDefaults => self.on_compose_edit_defaults(),
             ComposeAction::SetComposeVisibility(a0) => self.on_set_compose_visibility(a0),
@@ -705,5 +706,69 @@ mod select_tab_tests {
     fn select_tab_is_a_plain_ui_action() {
         let a: Action = UiAction::SelectTab(ShellTab::Wallet).into();
         assert_eq!(a, Action::Ui(UiAction::SelectTab(ShellTab::Wallet)));
+    }
+
+    #[test]
+    fn fee_refusal_sets_flag_and_copy_other_rejections_do_not() {
+        let mut st = stub();
+        let base = "bitcoind+http://127.0.0.1:8332";
+        st.view.ui.status = format!(
+            "broadcast failed: {}",
+            crate::app::util::friendly_broadcast_err("http: 400: min relay fee not met, 300 < 1000", base)
+        );
+        st.refresh_status_flags();
+        assert!(st.view.ui.status_fee_too_low);
+        assert!(st.view.ui.status.contains("Your node turned this note down because the fee is too low."));
+        assert!(st.view.ui.status.contains("Go back and choose a higher fee."));
+        // Replaced by a different rejection: flag clears.
+        st.view.ui.status = format!(
+            "broadcast failed: {}",
+            crate::app::util::friendly_broadcast_err("http: 400: missingorspent", base)
+        );
+        st.refresh_status_flags();
+        assert!(!st.view.ui.status_fee_too_low);
+        // Cleared status: flag clears.
+        st.view.ui.status = format!("broadcast failed: {}", crate::copy::NODE_FEE_TOO_LOW);
+        st.refresh_status_flags();
+        assert!(st.view.ui.status_fee_too_low);
+        st.view.ui.status.clear();
+        st.refresh_status_flags();
+        assert!(!st.view.ui.status_fee_too_low);
+    }
+
+    #[test]
+    fn change_fee_from_confirm_returns_to_compose_with_fee_card_open() {
+        let mut st = stub();
+        st.view.ui.screen = Route::Confirm;
+        st.view.ui.status = crate::copy::NODE_FEE_TOO_LOW.to_string();
+        st.pending_broadcast = Some(PendingBroadcast {
+            kind: "consolidate",
+            raw_hex: String::new(),
+            txid: String::new(),
+            vsize: 0,
+            context: String::new(),
+            return_screen: Route::Compose,
+            payload: PendingPayload::Consolidate {
+                snap: crate::app::ConsolidateSnapshot {
+                    identity_addr: String::new(),
+                    value: 0,
+                    fee: 0,
+                    vsize: 0,
+                    raw_hex: String::new(),
+                    dest_spk_hex: String::new(),
+                    inputs: Vec::new(),
+                },
+            },
+        });
+        st.dispatch_compose(ComposeAction::ChangeFee);
+        assert_eq!(st.view.ui.screen, Route::Compose);
+        assert!(st.pending_broadcast.is_none());
+        assert_eq!(st.view.compose.sheet_kind, "fee");
+        assert!(st.view.ui.status.is_empty());
+        // From Compose it just opens the fee sheet.
+        st.view.compose.sheet_kind = String::new();
+        st.dispatch_compose(ComposeAction::ChangeFee);
+        assert_eq!(st.view.ui.screen, Route::Compose);
+        assert_eq!(st.view.compose.sheet_kind, "fee");
     }
 }

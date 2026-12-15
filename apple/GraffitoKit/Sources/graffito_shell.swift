@@ -6454,6 +6454,12 @@ public struct UiView: Equatable, Hashable {
      * Native-only: the zoomed QR's modules (empty when none).
      */
     public var qrZoomQr: QrMatrix
+    /**
+     * `in`. True while `status` is the node's fee-too-low refusal
+     * (`copy::NODE_FEE_TOO_LOW`); derived from `status`, so it clears when
+     * the status is cleared or replaced. Native screens show "Change fee".
+     */
+    public var statusFeeTooLow: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -6780,7 +6786,12 @@ public struct UiView: Equatable, Hashable {
          */qrZoomValue: String, 
         /**
          * Native-only: the zoomed QR's modules (empty when none).
-         */qrZoomQr: QrMatrix) {
+         */qrZoomQr: QrMatrix, 
+        /**
+         * `in`. True while `status` is the node's fee-too-low refusal
+         * (`copy::NODE_FEE_TOO_LOW`); derived from `status`, so it clears when
+         * the status is cleared or replaced. Native screens show "Change fee".
+         */statusFeeTooLow: Bool) {
         self.screen = screen
         self.status = status
         self.netBusy = netBusy
@@ -6888,6 +6899,7 @@ public struct UiView: Equatable, Hashable {
         self.qrZoomTitle = qrZoomTitle
         self.qrZoomValue = qrZoomValue
         self.qrZoomQr = qrZoomQr
+        self.statusFeeTooLow = statusFeeTooLow
     }
 
     
@@ -7012,7 +7024,8 @@ public struct FfiConverterTypeUiView: FfiConverterRustBuffer {
                 navBackNonce: FfiConverterInt32.read(from: &buf), 
                 qrZoomTitle: FfiConverterString.read(from: &buf), 
                 qrZoomValue: FfiConverterString.read(from: &buf), 
-                qrZoomQr: FfiConverterTypeQrMatrix.read(from: &buf)
+                qrZoomQr: FfiConverterTypeQrMatrix.read(from: &buf), 
+                statusFeeTooLow: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -7124,6 +7137,7 @@ public struct FfiConverterTypeUiView: FfiConverterRustBuffer {
         FfiConverterString.write(value.qrZoomTitle, into: &buf)
         FfiConverterString.write(value.qrZoomValue, into: &buf)
         FfiConverterTypeQrMatrix.write(value.qrZoomQr, into: &buf)
+        FfiConverterBool.write(value.statusFeeTooLow, into: &buf)
     }
 }
 
@@ -8116,6 +8130,11 @@ public enum ComposeAction: Equatable, Hashable {
      * Slint callback `compose-defaults-return`.
      */
     case composeDefaultsReturn
+    /**
+     * "Change fee" after a node fee refusal: from Review, cancels the confirm
+     * (as ConfirmCancel) and opens the fee card; from Compose, opens it.
+     */
+    case changeFee
 
 
 
@@ -8200,6 +8219,8 @@ public struct FfiConverterTypeComposeAction: FfiConverterRustBuffer {
         )
         
         case 26: return .composeDefaultsReturn
+        
+        case 27: return .changeFee
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -8324,6 +8345,10 @@ public struct FfiConverterTypeComposeAction: FfiConverterRustBuffer {
         
         case .composeDefaultsReturn:
             writeInt(&buf, Int32(26))
+        
+        
+        case .changeFee:
+            writeInt(&buf, Int32(27))
         
         }
     }

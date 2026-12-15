@@ -625,6 +625,7 @@ pub fn run() {
     // ---- compose-simplify (plans/PLAN-graffito-compose-simplify.md): status
     // strip pills, gear card, per-note override sheets. ----
     cb!(Compose, on_card_toggle, |w, s| { s.dispatch_compose(ComposeAction::CardToggle) });
+    cb!(Compose, on_change_fee, |w, s| { s.dispatch_compose(ComposeAction::ChangeFee) });
     cb!(Compose, on_card_row, |w, s, key: SharedString| { s.dispatch_compose(ComposeAction::CardRow(key.to_string())) });
     cb!(Compose, on_compose_reset_overrides, |w, s| { s.dispatch_compose(ComposeAction::ComposeResetOverrides) });
     cb!(Compose, on_compose_edit_defaults, |w, s| { s.dispatch_compose(ComposeAction::ComposeEditDefaults) });
