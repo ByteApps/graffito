@@ -715,6 +715,9 @@ pub(crate) fn pull_all(w: &AppWindow) -> Views {
         v.compose.pq_pw_cost_caption = g.get_pq_pw_cost_caption().to_string();
         v.compose.pay_from_label = g.get_pay_from_label().to_string();
         v.compose.payfrom_source_label = g.get_payfrom_source_label().to_string();
+        v.compose.shortfall_sats = g.get_shortfall_sats().to_string();
+        v.compose.oversize_offer_bump = g.get_oversize_offer_bump();
+        v.compose.oversize_over_chars = g.get_oversize_over_chars().to_string();
         v.compose.sheet_kind = g.get_sheet_kind().to_string();
         v.compose.card_open = g.get_card_open();
         v.compose.promote_default = g.get_promote_default();
@@ -2278,6 +2281,18 @@ pub(crate) fn push(w: &AppWindow, prev: &mut Views, next: &Views) {
             g.set_payfrom_source_label(next.compose.payfrom_source_label.as_str().into());
             prev.compose.payfrom_source_label = next.compose.payfrom_source_label.clone();
         }
+        if prev.compose.shortfall_sats != next.compose.shortfall_sats {
+            g.set_shortfall_sats(next.compose.shortfall_sats.as_str().into());
+            prev.compose.shortfall_sats = next.compose.shortfall_sats.clone();
+        }
+        if prev.compose.oversize_offer_bump != next.compose.oversize_offer_bump {
+            g.set_oversize_offer_bump(next.compose.oversize_offer_bump);
+            prev.compose.oversize_offer_bump = next.compose.oversize_offer_bump;
+        }
+        if prev.compose.oversize_over_chars != next.compose.oversize_over_chars {
+            g.set_oversize_over_chars(next.compose.oversize_over_chars.as_str().into());
+            prev.compose.oversize_over_chars = next.compose.oversize_over_chars.clone();
+        }
         if prev.compose.sheet_kind != next.compose.sheet_kind {
             g.set_sheet_kind(next.compose.sheet_kind.as_str().into());
             prev.compose.sheet_kind = next.compose.sheet_kind.clone();
@@ -3296,6 +3311,9 @@ mod tests {
         v.compose.pq_pw_cost_caption = "pq_pw_cost_caption-v".to_string();
         v.compose.pay_from_label = "pay_from_label-v".to_string();
         v.compose.payfrom_source_label = "payfrom_source_label-v".to_string();
+        v.compose.shortfall_sats = "shortfall_sats-v".to_string();
+        v.compose.oversize_offer_bump = !v.compose.oversize_offer_bump;
+        v.compose.oversize_over_chars = "oversize_over_chars-v".to_string();
         v.compose.sheet_kind = "sheet_kind-v".to_string();
         v.compose.card_open = !v.compose.card_open;
         v.compose.promote_default = !v.compose.promote_default;

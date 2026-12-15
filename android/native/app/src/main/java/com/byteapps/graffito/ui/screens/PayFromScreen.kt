@@ -32,6 +32,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -40,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import com.byteapps.graffito.Ids
 import com.byteapps.graffito.ui.ScreenScaffold
 import uniffi.graffito_shell.Action
+import uniffi.graffito_shell.ComposeAction
 import uniffi.graffito_shell.PayFromAction
 import uniffi.graffito_shell.PayFromView
 import uniffi.graffito_shell.Route
@@ -81,6 +83,10 @@ fun PayFromScreen(ui: UiView, view: PayFromView, dispatch: (Action) -> Unit, inp
                                 "The selected coins do not cover the note and its fee. Select more coins, or add funds.",
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer,
                             )
+                            TextButton(
+                                onClick = { dispatch(Action.Compose(ComposeAction.AddFunds)) },
+                                modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.COMPOSE_ADD_FUNDS),
+                            ) { Text("Add funds") }
                         }
                     }
                 }

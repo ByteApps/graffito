@@ -77,6 +77,14 @@ pub struct ComposeView {
     pub pay_from_label: String,
     /// `in`.
     pub payfrom_source_label: String,
+    /// `in`. What the current selection lacks for this note, "N" sats with thousands
+    /// separators (no unit); "" when funds suffice or the shortfall is unknown.
+    pub shortfall_sats: String,
+    /// `in`. True while the draft is over the size ceiling AND a larger chunk size would fit it
+    /// (mirrors `Modals.oversize-offer-bump`; the bump action is `ModalsAction::OversizeBump`).
+    pub oversize_offer_bump: bool,
+    /// `in`. How many characters too long the draft is at the current chunk size; "" when unknown.
+    pub oversize_over_chars: String,
     /// `in-out`.
     pub sheet_kind: String,
     /// `in-out`.
@@ -170,6 +178,9 @@ impl Default for ComposeView {
             pq_pw_cost_caption: Default::default(),
             pay_from_label: "Notebook".into(),
             payfrom_source_label: "Notebook".into(),
+            shortfall_sats: Default::default(),
+            oversize_offer_bump: false,
+            oversize_over_chars: Default::default(),
             sheet_kind: Default::default(),
             card_open: false,
             promote_default: false,

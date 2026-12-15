@@ -221,6 +221,7 @@ impl State {
             ComposeAction::CardToggle => self.on_compose_card_toggle(),
             ComposeAction::CardRow(a0) => self.on_compose_card_row(a0.into()),
             ComposeAction::ChangeFee => self.on_compose_change_fee(),
+            ComposeAction::AddFunds => self.on_compose_add_funds(),
             ComposeAction::ComposeResetOverrides => self.on_compose_reset_overrides(),
             ComposeAction::ComposeEditDefaults => self.on_compose_edit_defaults(),
             ComposeAction::SetComposeVisibility(a0) => self.on_set_compose_visibility(a0),
@@ -770,5 +771,64 @@ mod select_tab_tests {
         st.dispatch_compose(ComposeAction::ChangeFee);
         assert_eq!(st.view.ui.screen, Route::Compose);
         assert_eq!(st.view.compose.sheet_kind, "fee");
+    }
+
+    #[test]
+    fn add_funds_opens_the_receive_qr_over_compose_and_back_returns() {
+        let mut st = stub();
+        st.view.ui.screen = Route::Compose;
+        st.view.ui.address = "bcrt1qexample".to_string();
+        st.dispatch_compose(ComposeAction::AddFunds);
+        assert!(st.view.ui.qr_zoom_open);
+        assert_eq!(st.view.ui.qr_zoom_value, "bcrt1qexample");
+        assert_eq!(st.view.ui.screen, Route::Compose);
+        assert!(back(&mut st));
+        assert!(!st.view.ui.qr_zoom_open);
+        assert_eq!(st.view.ui.screen, Route::Compose);
+        // Same from Pay from; nothing opens elsewhere or without an address.
+        st.view.ui.screen = Route::PayFrom;
+        st.dispatch_compose(ComposeAction::AddFunds);
+        assert!(st.view.ui.qr_zoom_open);
+        st.view.ui.qr_zoom_open = false;
+        st.view.ui.screen = Route::Settings;
+        st.dispatch_compose(ComposeAction::AddFunds);
+        assert!(!st.view.ui.qr_zoom_open);
+        st.view.ui.screen = Route::Compose;
+        st.view.ui.address = String::new();
+        st.dispatch_compose(ComposeAction::AddFunds);
+        assert!(!st.view.ui.qr_zoom_open);
+    }
+
+    #[test]
+    fn shortfall_is_the_gap_and_empty_when_funds_suffice() {
+        use crate::app::screens::shortfall_text;
+        assert_eq!(shortfall_text(Some(12_345), 1_000, false), "11,345");
+        assert_eq!(shortfall_text(Some(1_000), 1_000, true), "");
+        assert_eq!(shortfall_text(Some(500), 1_000, true), "");
+        assert_eq!(shortfall_text(None, 0, false), "", "external-only: no sats comparison");
+    }
+
+    #[test]
+    fn oversize_fields_clear_with_the_draft_and_the_count_is_in_characters() {
+        use crate::app::screens::oversize_over_chars;
+        let mut st = stub();
+        st.view.compose.oversize_offer_bump = true;
+        st.view.compose.oversize_over_chars = "40".into();
+        st.compose_oversize = true;
+        st.sync_and_finalize_payfrom();
+        assert!(st.view.compose.oversize_offer_bump, "still oversize: kept");
+        assert_eq!(st.view.compose.oversize_over_chars, "40");
+        st.compose_oversize = false;
+        st.sync_and_finalize_payfrom();
+        assert!(!st.view.compose.oversize_offer_bump);
+        assert!(st.view.compose.oversize_over_chars.is_empty());
+        // A short note fits: nothing to cut. A huge one reports a count, fewer chars than bytes when multi-byte.
+        assert_eq!(oversize_over_chars(app_core::store::DEFAULT_CHUNK, "hi", false, 1, None, None), "");
+        let ascii = oversize_over_chars(app_core::store::DEFAULT_CHUNK, &"a".repeat(150_000), false, 1, None, None);
+        assert!(!ascii.is_empty());
+        let wide = oversize_over_chars(app_core::store::DEFAULT_CHUNK, &"\u{e9}".repeat(75_000), false, 1, None, None);
+        assert!(!wide.is_empty());
+        let n = |s: &str| s.replace(',', "").parse::<usize>().unwrap();
+        assert!(n(&wide) < n(&ascii), "2-byte chars: fewer to cut than ASCII for the same bytes");
     }
 }

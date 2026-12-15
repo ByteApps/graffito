@@ -716,6 +716,9 @@ export global Compose {
     callback pq-panel-toggled(bool);
     in property <string> pay-from-label: "Notebook";
     in property <string> payfrom-source-label: "Notebook";
+    in property <string> shortfall-sats;
+    in property <bool> oversize-offer-bump;
+    in property <string> oversize-over-chars;
     callback add-recipient-open();   // compose "+ Add recipient" → picker
     callback remove-chip(string);    // compose To-chip's × button
     callback set-fee-tier(int);
@@ -814,6 +817,7 @@ export global Compose {
     in property <bool> gift-valid: true;
     // Gear-card / pill taps.
     callback card-toggle();
+    callback add-funds();               // "Add funds" beside "Not enough funds": receive-address QR zoom
     callback change-fee();              // "Change fee" after a node fee refusal
     callback card-row(string);          // opens the sheet for this row's key
     callback compose-reset-overrides();

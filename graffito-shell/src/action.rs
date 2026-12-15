@@ -390,6 +390,9 @@ pub enum ComposeAction {
     /// "Change fee" after a node fee refusal: from Review, cancels the confirm
     /// (as ConfirmCancel) and opens the fee card; from Compose, opens it.
     ChangeFee,
+    /// "Add funds" beside "Not enough funds": opens the active notebook's receive-address QR zoom over the
+    /// current screen (Compose or Pay from); closing it (back) returns there.
+    AddFunds,
 }
 
 /// Callbacks of the Slint `Change` global.

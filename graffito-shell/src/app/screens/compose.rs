@@ -180,6 +180,54 @@ pub fn fit_check(
     }
 }
 
+/// "N" sats the selection lacks for the note (thousands separators, no unit), "" when funds suffice or the
+/// need is not a sats comparison (`required` None: external-only readiness).
+pub fn shortfall_text(required: Option<u64>, selected: u64, enough: bool) -> String {
+    match required {
+        Some(r) if !enough && r > selected => commas(r - selected),
+        _ => String::new(),
+    }
+}
+
+/// How many CHARACTERS must be cut from `text` for it to fit one standard transaction at `chunk_size`
+/// (binary search over the byte length, then counted in chars so multi-byte text is not over-reported).
+/// "" when not even a one-byte note fits (nothing sensible to say) or the text already fits.
+pub fn oversize_over_chars(
+    chunk_size: usize,
+    text: &str,
+    private: bool,
+    n_inputs: usize,
+    recipient_spk_len: Option<usize>,
+    change_spk_len: Option<usize>,
+) -> String {
+    let fits = |len: usize| {
+        note_est_at(chunk_size, len, private, n_inputs, recipient_spk_len, change_spk_len)
+            .map(|(_, vsize)| vsize <= MAX_STANDARD_TX_VSIZE)
+            .unwrap_or(false)
+    };
+    if text.len() < 2 || fits(text.len()) || !fits(1) {
+        return String::new();
+    }
+    let (mut lo, mut hi) = (1usize, text.len()); // lo fits, hi does not
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2;
+        if fits(mid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    while !text.is_char_boundary(lo) {
+        lo -= 1;
+    }
+    let over = text.chars().count() - text[..lo].chars().count();
+    if over == 0 {
+        String::new()
+    } else {
+        commas(over as u64)
+    }
+}
+
 /// Suggested coin selection over every SPENDABLE coin — unconfirmed
 /// included (Sal 2026-07-25). The old rule auto-selected CONFIRMED coins
 /// only, which left a freshly funded notebook (and, right after a note, its
@@ -678,6 +726,19 @@ pub fn on_compose_card_row(&mut self, key: String) {
     if key.as_str() == "passphrase" || key.as_str() == "quantum" {
         self.on_pq_panel_toggled(true);
     }
+}
+
+/// "Add funds" (beside "Not enough funds"): open the receive-address QR zoom for the active notebook over
+/// Compose / Pay from. Closing the zoom (back) lands on the same screen — it is an overlay, not a route.
+pub fn on_compose_add_funds(&mut self) {
+    if !matches!(self.view.ui.screen, Route::Compose | Route::PayFrom) || self.view.ui.address.is_empty() {
+        return;
+    }
+    println!("cb: open-qr-zoom title=Receive address (add-funds)");
+    self.view.ui.qr_zoom_title = "Receive address".to_string();
+    self.view.ui.qr_zoom_value = self.view.ui.address.clone();
+    self.view.ui.qr_zoom_qr = self.view.home.address_qr.clone();
+    self.view.ui.qr_zoom_open = true;
 }
 
 /// "Change fee" (shown beside a node fee-too-low refusal): leave Review the
@@ -1840,6 +1901,13 @@ pub fn sync_and_finalize_payfrom(&mut self) {
     // every branch's own `enough` computation.
     let enough = pf.enough && !st.compose_oversize;
     st.view.ui.spend_enough = enough;
+    // What the selection lacks for this note: only a sats comparison can say (an external-only
+    // selection has no up-front cost), and only while it really falls short.
+    st.view.compose.shortfall_sats = shortfall_text(pf.required, pf.selected, pf.enough);
+    if !st.compose_oversize {
+        st.view.compose.oversize_offer_bump = false;
+        st.view.compose.oversize_over_chars = String::new();
+    }
     st.view.pay_from.payfrom_required_line = pf.required_line.into();
     st.view.ui.payfrom_selected_line = format!("{} sats", commas(pf.selected)).into();
     st.view.compose.payfrom_source_label = pf.source_label.clone().into();
@@ -2371,6 +2439,14 @@ pub fn refresh_compose_inner(&mut self) {
             FitCheck::Ok => {}
         }
     }
+    // Mirror the oversize facts into the Compose view for the native bar: whether a larger chunk size
+    // would fit (the same offer the dialog makes) and how many characters to cut at the CURRENT size.
+    st.view.compose.oversize_offer_bump = over && matches!(fit, FitCheck::FitsAtStandard);
+    st.view.compose.oversize_over_chars = if over {
+        oversize_over_chars(store.chunk_size, &text, private, n, spk_len, change_spk_len)
+    } else {
+        String::new()
+    };
     st.compose_oversize = over;
     st.sync_and_finalize_payfrom();
 }
