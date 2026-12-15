@@ -91,6 +91,25 @@ class GateSelfTest {
         assertTrue("the gate must flag the paragraph with the protecting sentence, scrolled out of sight: $bad; saw ${TextOverflowCheck.describe(rule)}", bad.any { it.contains("Your notes and funds stay") })
     }
 
+    @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+    @Test fun clippedTextGateLetsABottomSheetScrollItsRows() {
+        // A long settings list in a bottom sheet scrolls at the largest font; its later rows are reachable, not hidden.
+        showAtLargestFont {
+            androidx.compose.material3.ModalBottomSheet(
+                onDismissRequest = {},
+                sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            ) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Use a different key?")
+                    for (i in 1..12) androidx.compose.material3.ListItem(headlineContent = { Text("Setting $i") }, supportingContent = { Text("Its current value") })
+                }
+            }
+        }
+        val bad = TextOverflowCheck.findOverflows(rule)
+        TestEnv.screenshot("gates/gate-long-sheet.png")
+        assertEquals("a scrolling bottom sheet is not a clipped dialog; saw ${TextOverflowCheck.describe(rule)}", emptyList<String>(), bad)
+    }
+
     @Test fun clippedTextGatePassesTheFixedResetDialog() {
         showAtLargestFont { ResetConfirmDialog(onConfirm = {}, onCancel = {}) }
         assertEquals(emptyList<String>(), TextOverflowCheck.findOverflows(rule))

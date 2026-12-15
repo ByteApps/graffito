@@ -45,6 +45,11 @@ import com.byteapps.graffito.ui.screens.ActivityCallbacks
 import com.byteapps.graffito.ui.screens.ActivityScreen
 import com.byteapps.graffito.ui.screens.BumpDialog
 import com.byteapps.graffito.ui.screens.HomeScreen
+import com.byteapps.graffito.ui.screens.ChangeScreen
+import com.byteapps.graffito.ui.screens.ComposeScreen
+import com.byteapps.graffito.ui.screens.ConfirmScreen
+import com.byteapps.graffito.ui.screens.OversizeDialog
+import com.byteapps.graffito.ui.screens.PayFromScreen
 import com.byteapps.graffito.ui.screens.NbRenameDialog
 import com.byteapps.graffito.ui.screens.NoteCallbacks
 import com.byteapps.graffito.ui.screens.NoteScreen
@@ -56,6 +61,7 @@ import com.byteapps.graffito.ui.screens.RemoveContactDialog
 import com.byteapps.graffito.ui.screens.RenameContactDialog
 import com.byteapps.graffito.ui.screens.ResetConfirmDialog
 import com.byteapps.graffito.ui.screens.SettingsScreen
+import uniffi.graffito_shell.ComposeAction
 import uniffi.graffito_shell.ContactsAction
 import com.byteapps.graffito.ui.screens.QrZoomDialog
 import uniffi.graffito_shell.ActivityAction
@@ -97,6 +103,11 @@ import uniffi.graffito_shell.NotebooksView
 import uniffi.graffito_shell.PublicKeysView
 import uniffi.graffito_shell.ModalsView
 import uniffi.graffito_shell.SettingsView
+import uniffi.graffito_shell.ComposeView
+import uniffi.graffito_shell.ChangeView
+import uniffi.graffito_shell.PayFromView
+import uniffi.graffito_shell.ConfirmView
+import uniffi.graffito_shell.ConfirmAction
 import uniffi.graffito_shell.Modal
 import uniffi.graffito_shell.OnboardingAction
 import uniffi.graffito_shell.OnboardingView
@@ -129,6 +140,10 @@ data class ScreenViews(
     val publicKeys: PublicKeysView,
     val modalsView: ModalsView,
     val settings: SettingsView,
+    val compose: ComposeView,
+    val change: ChangeView,
+    val payFrom: PayFromView,
+    val confirm: ConfirmView,
     /** Per section: how many inputs the shell had processed when that section's view was read (Contract 5, "Input sequence"). */
     val applied: Map<uniffi.graffito_ffi.ViewSection, Long> = emptyMap(),
     /** Per section: how many published snapshots re-read it. A screen's action guard watches this (see [rememberActionGuard]). */
@@ -171,6 +186,14 @@ data class ScreenViews(
         is ViewInput.ComposeDefaultPayfrom -> copy(settings = settings.copy(composeDefaultPayfrom = input.v1))
         is ViewInput.ComposeDefaultCoins -> copy(settings = settings.copy(composeDefaultCoins = input.v1))
         is ViewInput.ComposeDefaultPqMlkem -> copy(settings = settings.copy(composeDefaultPqMlkem = input.v1))
+        is ViewInput.ComposeText -> copy(compose = compose.copy(composeText = input.v1))
+        is ViewInput.RateText -> copy(compose = compose.copy(rateText = input.v1))
+        is ViewInput.GiftSats -> copy(compose = compose.copy(giftSats = input.v1))
+        is ViewInput.PqPassphraseText -> copy(compose = compose.copy(pqPassphraseText = input.v1))
+        is ViewInput.SheetKind -> copy(compose = compose.copy(sheetKind = input.v1))
+        is ViewInput.CardOpen -> copy(compose = compose.copy(cardOpen = input.v1))
+        is ViewInput.PromoteDefault -> copy(compose = compose.copy(promoteDefault = input.v1))
+        is ViewInput.ChangeAddress -> copy(ui = ui.copy(changeAddress = input.v1))
         else -> this
     }
 
@@ -182,6 +205,7 @@ data class ScreenViews(
                 app.ui(), app.openModals(), app.info(), app.terms(), app.onboarding(), app.entropySource(),
                 app.dice(), app.backupWords(), app.quiz(), app.importKey(), app.accountPicker(),
                 app.home(), app.note(), app.activity(), app.notebooks(), app.publicKeys(), app.modals(), app.settings(),
+                app.compose(), app.change(), app.payFrom(), app.confirm(),
                 applied = uniffi.graffito_ffi.ViewSection.values().associateWith { applied },
             )
         }
@@ -194,8 +218,11 @@ data class ScreenViews(
  */
 val SECURE_ROUTES = setOf(Route.BACKUP_WORDS, Route.PRIVATE_KEYS, Route.IMPORT_KEY, Route.QUIZ, Route.DICE)
 
-/** [SECURE_ROUTES], plus the note screen while the open note is private (its text is the secret). */
-fun isSecureRoute(route: Route, notePrivate: Boolean): Boolean = route in SECURE_ROUTES || (route == Route.NOTE && notePrivate)
+/** [SECURE_ROUTES], plus the note screen while the open note is private (its text is the secret), a private draft in compose, and a confirm screen that shows a note. */
+fun isSecureRoute(route: Route, notePrivate: Boolean, composePrivate: Boolean = false, confirmShowsNote: Boolean = false): Boolean =
+    route in SECURE_ROUTES || (route == Route.NOTE && notePrivate) ||
+        // Writing a private note: the draft is the secret. Confirm shows the note text it is about to publish.
+        (route == Route.COMPOSE && composePrivate) || (route == Route.CONFIRM && confirmShowsNote)
 
 /**
  * The last rolls for the dice screen: the tail of the rolls tapped on this screen while the list
@@ -290,7 +317,7 @@ fun GraffitoContent(
 
     // Screens that show key material are capture-proof (the Slint app's list).
     // A private note's detail is capture-proof too (plan decision 10): the Slint list plus the note text.
-    val secure = isSecureRoute(route, views.note.noteIsPrivate) || Modal.PQ_IMPORTED_PRIVATE in modals
+    val secure = isSecureRoute(route, views.note.noteIsPrivate, views.compose.composePrivate, views.confirm.confirmNote.isNotEmpty()) || Modal.PQ_IMPORTED_PRIVATE in modals
     LaunchedEffect(secure) { onSecureScreen(secure) }
     // The window flag itself does not wait for the shell: the UI holds it while any secure
     // content is composed (see SecureWindow). Without a host-owned one (tests, previews) the
@@ -320,7 +347,7 @@ fun GraffitoContent(
     LaunchedEffect(publishedSeq) {
         if (publishedSeq > shownSeq) {
             shownSeq = publishedSeq
-            snackbars.showSnackbar("Note published. It's pending until confirmed.", duration = SnackbarDuration.Short)
+            snackbars.showSnackbar("Note published.", duration = SnackbarDuration.Short)
         }
     }
 
@@ -375,7 +402,7 @@ fun GraffitoContent(
         ) { r ->
             val back = { dispatch(Action.Ui(UiAction.NavBack)) }
             // The outgoing screen stays composed through the exit transition, so it keeps the flag.
-            if (isSecureRoute(r, views.note.noteIsPrivate)) HoldSecure(sw)
+            if (isSecureRoute(r, views.note.noteIsPrivate, views.compose.composePrivate, views.confirm.confirmNote.isNotEmpty())) HoldSecure(sw)
             when (r) {
                 Route.INFO -> InfoScreen(views.info, onBack = back)
                 Route.TERMS -> {
@@ -523,6 +550,11 @@ fun GraffitoContent(
                         onBack = back,
                     ),
                 )
+                Route.COMPOSE -> ComposeScreen(ui, views.compose, views.change, dispatch, input, onBack = back)
+                Route.CONFIRM -> ConfirmScreen(ui, views.confirm, onBroadcast = { dispatch(Action.Confirm(ConfirmAction.CONFIRM_BROADCAST)) }, onBack = back,
+                    onChangeFee = { dispatch(Action.Compose(ComposeAction.ChangeFee)) })
+                Route.PAY_FROM -> PayFromScreen(ui, views.payFrom, dispatch, input, onBack = back)
+                Route.CHANGE -> ChangeScreen(ui, views.change, dispatch, input, onBack = back)
                 else -> PlaceholderScreen(
                     r, onBack = if (tab == null) back else null,
                     // The Coins screen is built in a later wave; until then the Wallet tab still reaches Transactions.
@@ -573,6 +605,13 @@ fun GraffitoContent(
             onRate = { val n = input(ViewInput.BumpRate(it)); dispatch(Action.Modals(ModalsAction.ActBumpRateChanged(it))); n },
             onConfirm = { dispatch(Action.Modals(ModalsAction.ActBumpConfirm)) },
             onCancel = { dispatch(Action.Ui(UiAction.NavBack)) },
+        )
+    }
+    if (Modal.OVERSIZE in modals) {
+        OversizeDialog(
+            views.modalsView,
+            onSwitch = { dispatch(Action.Modals(ModalsAction.OversizeBump)) },
+            onDismiss = { dispatch(Action.Ui(UiAction.NavBack)) },
         )
     }
     if (Modal.QR_ZOOM in modals) {

@@ -72,7 +72,7 @@ pub const MODALS: [&str; 16] = [
 /// Extra screen-state fixtures: a named state of a route that the plain
 /// `route_name` fixture does not show. Listed after the modals so every
 /// earlier fixture keeps its position.
-pub const VARIANTS: [&str; 23] = [
+pub const VARIANTS: [&str; 25] = [
     // First-run Terms: the accept gate (`terms_accept_mode`), not the
     // read-only re-view the plain `terms` fixture shows.
     "terms-accept",
@@ -116,6 +116,11 @@ pub const VARIANTS: [&str; 23] = [
     "settings-core-unreachable",
     "settings-core-rejected",
     "settings-custom-node-set",
+    // Wave 4 states (2026-12-14): Pay-from with the notebook section open on
+    // real coin rows (the plain pay-from fixture has none), and a public
+    // draft in Compose (the compose fixture's draft is private).
+    "pay-from-coins",
+    "compose-public",
 ];
 
 /// The kebab-case fixture name of a route.
@@ -133,7 +138,7 @@ pub fn fixture_names() -> &'static [&'static str] {
     &NAMES
 }
 
-const NAMES: [&str; 67] = [
+const NAMES: [&str; 69] = [
     "onboarding", "import-key", "backup-words", "quiz", "home", "note", "compose", "contacts",
     "settings", "account-picker", "coins", "activity", "funding-wallet", "export-psbt",
     "import-signed-psbt", "funding-wallets", "sweep", "notebooks", "public-keys", "private-keys",
@@ -148,6 +153,7 @@ const NAMES: [&str; 67] = [
     "home-only-filter", "home-filtered-empty", "import-key-incomplete", "settings-core-node",
     "settings-electrum-node", "contacts-sweep", "contacts-empty", "contacts-invalid-address",
     "settings-core-unreachable", "settings-core-rejected", "settings-custom-node-set",
+    "pay-from-coins", "compose-public",
 ];
 
 /// Which modals `ui/app.slint` would draw for these views, by fixture name.
@@ -299,6 +305,47 @@ fn variant(name: &str) -> Option<Views> {
             v.ui.node_health_warn = false;
             v.settings.compose_default_fee_tier = "custom".into();
             v.settings.compose_default_fee_rate = "3".into();
+        }
+        "pay-from-coins" => {
+            // Pay-from, notebook section expanded, shaped like
+            // `payfrom_panel_coins("notebook")`: store coins by ascending
+            // value; the title and the section balance (`balance_text_for`
+            // is the store's balance, 8,000 + 20,000) are derived from the
+            // same numbers. No change-chain coin here: the real balance
+            // does not count one, so a fixture with one contradicts itself.
+            v.ui.screen = Route::PayFrom;
+            v.ui.pay_from = "notebook".into();
+            let coin = |seed: u64, value: &str, confirmed: bool, selected: bool, tag: &str| SpendCoin {
+                outpoint: format!("{}:0", txid(seed)).into(),
+                value: value.into(),
+                confirmed,
+                selected,
+                txid_short: txid(seed)[..8].to_string().into(),
+                explorer: String::new(),
+                tag: tag.into(),
+            };
+            v.pay_from.nb_expanded = true;
+            v.pay_from.nb_panel_coins = vec![
+                coin(301, "8000", true, false, ""),
+                coin(302, "20000", false, true, ""),
+            ];
+            v.pay_from.nb_panel_title = "1 coin selected · 20,000 sats".into();
+            v.pay_from.funding_notebook_balance = "28,000 sats".into();
+        }
+        "compose-public" => {
+            // The compose fixture with the visibility flipped to Public, and
+            // every field `refresh_compose_pills` derives from it: the pill
+            // and gear-card value, and the quantum pill and row, which are
+            // muted and untappable off a private note (`pq_pill_state`).
+            v.ui.screen = Route::Compose;
+            v.compose.compose_private = false;
+            v.compose.pill_visibility = "Public".into();
+            v.compose.card_visibility_value = "Public".into();
+            v.compose.pill_quantum = "PQ off".into();
+            v.compose.pill_quantum_muted = true;
+            v.compose.pill_quantum_tappable = false;
+            v.compose.card_quantum_value = "PQ off".into();
+            v.compose.card_quantum_muted = true;
         }
         "contacts-empty" => {
             v.ui.screen = Route::Contacts;
@@ -708,6 +755,15 @@ fn base() -> Views {
     v.ui.to_label = "bcrt1pxs94vakt8gnq…rqmeyu58".into();
     v.compose.compose_text = "Happy birthday! Paid from cold storage.".into();
     v.compose.rate_text = "2".into();
+    // The fee reads the same on every surface: the pill and the sheet's rate field say 2 sat/vB, the Fee row of
+    // the options sheet adds the cost the breakdown shows, and Confirm's own line below says 2.0.
+    v.compose.pill_fee = "2 sat/vB".into();
+    v.compose.card_fee_value = "normal · 2 sat/vB · ~360 sats".into();
+    // Change goes back to the notebook (no spending wallet): the pick `update_change_label` resolves to, never empty.
+    v.ui.change_choice = "notebook".into();
+    v.ui.change_dest_label = "your notebook address".into();
+    v.change.change_default_choice = "notebook".into();
+    v.change.change_default_reason = "no spending wallet enabled".into();
     // Worst case on purpose: EVERY row of the structured cost card populated,
     // including the dust-rule fold split.
     v.compose.cost_line = String::new();
@@ -733,7 +789,8 @@ fn base() -> Views {
     v.export_psbt.psbt_frame_label = "frame 1 / 1".into();
 
     v.ui.psbt_signed = true;
-    v.confirm.confirm_note = "Happy birthday! Paid from cold storage.".into();
+    let note_text = "Happy birthday! Paid from cold storage.";
+    v.confirm.confirm_note = note_text.into();
     v.confirm.confirm_fee_line = "360 sats · 2.0 sat/vB".into();
     v.confirm.confirm_locktime_line = "Locktime 146209 · block height".into();
     v.ui.confirm_warn = String::new();
@@ -756,11 +813,12 @@ fn base() -> Views {
     }];
     v.confirm.confirm_outputs = vec![
         PsbtRow {
-            title: "PNTE100 note from android, yeah!!".into(),
-            subtitle: "OP_RETURN · PNTE note · public · 159 bytes".into(),
+            // The note output carries exactly what "Your note" shows.
+            title: note_text.into(),
+            subtitle: format!("OP_RETURN · PNTE note · public · {} bytes", 8 + note_text.len()).into(),
             amount: String::new(),
             kind: "note".into(),
-            detail: "504e5445313030206e6f74652066726f6d20616e64726f69642c20796561682121".into(),
+            detail: format!("PNTE100 {note_text}").bytes().map(|b| format!("{b:02x}")).collect::<String>().into(),
             address_full: String::new(),
         },
         PsbtRow { title: "bcrt1pxs94vakt8gnqrwhuxdscwkx5e…".into(), subtitle: "directed recipient".into(), amount: "330".into(), kind: "recipient".into(), detail: String::new(), address_full: "bcrt1pxs94vakt8gnqrwhuxdscwkx5eu7es6hrewe0q4zv5c3y2f8krqmeyu58".into() },

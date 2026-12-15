@@ -199,6 +199,48 @@ object Ids {
     const val REMOVE_CONTACT = "modals.remove-contact"
     const val CANCEL_REMOVE = "ui.cancel-remove"
 
+    // Wave 4 (write path): compose, its per-note sheets, confirm, pay from, change.
+    const val COMPOSE_TEXT = "compose.text-field"
+    const val COMPOSE_RECIPIENT = "compose.recipient-field"
+    const val COMPOSE_PASSPHRASE = "compose.passphrase-field"
+    const val ADD_RECIPIENT = "compose.add-recipient-open"
+    const val REMOVE_CHIP = "compose.remove-chip"
+    const val CARD_TOGGLE = "compose.card-toggle"
+    const val CARD_ROW = "compose.card-row"
+    const val COMPOSE_RESET = "compose.compose-reset-overrides"
+    const val COMPOSE_EDIT_DEFAULTS = "compose.compose-edit-defaults"
+    const val COMPOSE_CHANGE_FEE = "compose.change-fee"
+    const val COMPOSE_SEND = "compose.compose-send"
+    const val COMPOSE_SEND_SPENDING = "compose.spending-compose-send"
+    const val COMPOSE_SEND_MIXED = "compose.compose-send-mixed"
+    const val FUND_BUILD = "compose.fund-build"
+    const val OPEN_FUNDING = "ui.open-funding"
+    const val OPEN_FUNDING_SCREEN = "compose.open-funding-screen"
+    const val OPEN_CHANGE = "compose.change-open"
+    const val SET_VISIBILITY = "compose.set-compose-visibility"
+    const val SET_FEE_TIER = "compose.set-fee-tier"
+    const val SET_FEE_RATE = "compose.set-fee-rate"
+    const val SET_GIFT = "compose.set-compose-gift"
+    const val SET_PASSPHRASE_ENABLED = "compose.set-passphrase-enabled"
+    const val GENERATE_PASSPHRASE = "compose.pq-generate-passphrase"
+    const val COPY_PASSPHRASE = "compose.pq-passphrase-copy"
+    const val SET_PW_COST = "compose.pq-pw-cost-changed"
+    const val SET_MLKEM = "compose.pq-mlkem-toggled"
+    const val SHEET_DONE = "compose.sheet-done"
+    const val SET_PAY_FROM = "ui.set-pay-from"
+    /** The custom change address field (its edits send `UiAction::ComposeChanged`). */
+    const val CHANGE_ADDRESS_FIELD = "ui.compose-changed"
+    const val CHANGE_PICK = "change.change-pick"
+    const val CONFIRM_BROADCAST = "confirm.confirm-broadcast"
+    const val CONFIRM_SUMMARY = "confirm.summary"
+    const val MODAL_OVERSIZE = "modal.oversize"
+    const val OVERSIZE_BUMP = "modals.oversize-bump"
+    const val PAYFROM_EXPAND = "pay-from.payfrom-expand"
+    const val TOGGLE_COIN = "pay-from.toggle-coin"
+    const val SET_COIN_STRATEGY = "pay-from.set-coin-strategy"
+    const val FUNDING_REFRESH = "pay-from.funding-refresh"
+    fun payFromCoinRow(index: Int) = "pay-from.coin-row.$index"
+
     /** Every constant above, for the identifier test. */
     val constants: List<String> = listOf(
         NAV_BACK, TERMS_ACCEPT, TAB_NOTES, TAB_WALLET, TAB_SETTINGS,
@@ -223,5 +265,10 @@ object Ids {
         PICK_CONTACT, CONTACT_SCAN, CONFIRM_REMOVE, START_RENAME,
         MODAL_RESET_CONFIRM, RESET_IDENTITY, MODAL_RENAME_ADDRESS, MODAL_RENAME_ADDRESS_FIELD, SAVE_RENAME, CANCEL_RENAME,
         CONTACT_PQ_SET, CONTACT_PQ_REMOVE, CONTACT_PQ_FILE, MODAL_CONFIRM_REMOVE, REMOVE_CONTACT, CANCEL_REMOVE,
+        COMPOSE_TEXT, COMPOSE_RECIPIENT, COMPOSE_PASSPHRASE, ADD_RECIPIENT, REMOVE_CHIP, CARD_TOGGLE, CARD_ROW, COMPOSE_RESET, COMPOSE_EDIT_DEFAULTS, COMPOSE_CHANGE_FEE,
+        COMPOSE_SEND, COMPOSE_SEND_SPENDING, COMPOSE_SEND_MIXED, FUND_BUILD, OPEN_FUNDING, OPEN_FUNDING_SCREEN, OPEN_CHANGE, SET_VISIBILITY, SET_FEE_TIER,
+        SET_FEE_RATE, SET_GIFT, SET_PASSPHRASE_ENABLED, GENERATE_PASSPHRASE, COPY_PASSPHRASE, SET_PW_COST, SET_MLKEM, SHEET_DONE, SET_PAY_FROM,
+        CHANGE_ADDRESS_FIELD, CHANGE_PICK, CONFIRM_BROADCAST, CONFIRM_SUMMARY, MODAL_OVERSIZE, OVERSIZE_BUMP, PAYFROM_EXPAND, TOGGLE_COIN,
+        SET_COIN_STRATEGY, FUNDING_REFRESH,
     )
 }
