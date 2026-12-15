@@ -72,7 +72,7 @@ pub const MODALS: [&str; 16] = [
 /// Extra screen-state fixtures: a named state of a route that the plain
 /// `route_name` fixture does not show. Listed after the modals so every
 /// earlier fixture keeps its position.
-pub const VARIANTS: [&str; 23] = [
+pub const VARIANTS: [&str; 24] = [
     // First-run Terms: the accept gate (`terms_accept_mode`), not the
     // read-only re-view the plain `terms` fixture shows.
     "terms-accept",
@@ -116,6 +116,11 @@ pub const VARIANTS: [&str; 23] = [
     "settings-core-unreachable",
     "settings-core-rejected",
     "settings-custom-node-set",
+    // Review of a PRIVATE directed note this session just sealed
+    // (2026-12-14): the typed text under "Your note (encrypted on-chain)"
+    // and who can read it. The plain `confirm` fixture is a public note and
+    // carries no plaintext.
+    "confirm-private",
 ];
 
 /// The kebab-case fixture name of a route.
@@ -133,7 +138,7 @@ pub fn fixture_names() -> &'static [&'static str] {
     &NAMES
 }
 
-const NAMES: [&str; 67] = [
+const NAMES: [&str; 68] = [
     "onboarding", "import-key", "backup-words", "quiz", "home", "note", "compose", "contacts",
     "settings", "account-picker", "coins", "activity", "funding-wallet", "export-psbt",
     "import-signed-psbt", "funding-wallets", "sweep", "notebooks", "public-keys", "private-keys",
@@ -148,6 +153,7 @@ const NAMES: [&str; 67] = [
     "home-only-filter", "home-filtered-empty", "import-key-incomplete", "settings-core-node",
     "settings-electrum-node", "contacts-sweep", "contacts-empty", "contacts-invalid-address",
     "settings-core-unreachable", "settings-core-rejected", "settings-custom-node-set",
+    "confirm-private",
 ];
 
 /// Which modals `ui/app.slint` would draw for these views, by fixture name.
@@ -324,6 +330,20 @@ fn variant(name: &str) -> Option<Views> {
                 crate::copy::NODE_CREDENTIALS_REJECTED.to_string()
             };
             v.ui.node_health_warn = true;
+        }
+        "confirm-private" => {
+            v.ui.screen = Route::Confirm;
+            let c = &mut v.confirm;
+            c.confirm_context = "Directed note · regtest".into();
+            c.confirm_note = "Private note (encrypted)".into();
+            c.confirm_note_plaintext = "Bring the spare hardware wallet on Thursday, and the cable that fits it.".into();
+            c.confirm_private = true;
+            c.confirm_readers = "Only you and Bob can read it.".into();
+            if let Some(row) = c.confirm_outputs.iter_mut().find(|r| r.kind == "note") {
+                row.title = "PNTE103·····································".into();
+                row.subtitle = "OP_RETURN · PNTE note · encrypted · 131 bytes".into();
+                row.detail = "504e5445313033".into();
+            }
         }
         "settings-custom-node-set" => {
             v.ui.screen = Route::Settings;
@@ -746,6 +766,9 @@ fn base() -> Views {
     v.confirm.confirm_network = "regtest".into();
     v.confirm.confirm_recipient_name = "Bob".into();
     v.confirm.confirm_total_sats = "690".into();
+    v.confirm.confirm_readers = "Anyone can read it on the blockchain, forever.".into();
+    // Public: the text is `confirm_note`; no reviewed plaintext.
+    v.confirm.confirm_note_plaintext = Default::default();
     v.confirm.confirm_inputs = vec![PsbtRow {
         title: "bcrt1p2caqg0ht8m7dykfrx2lnrcc85kx…".into(),
         subtitle: "aaaaaaaa…aaaaaaaa : 0".into(),

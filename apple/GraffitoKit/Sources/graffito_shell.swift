@@ -2065,6 +2065,24 @@ public struct ConfirmView: Equatable, Hashable {
      */
     public var confirmTotalSats: String
     /**
+     * `in`. The text the user typed for the PRIVATE note this tx carries
+     * encrypted, shown on Review under "Your note (encrypted on-chain)".
+     * Filled ONLY for a tx this session's own compose built and signed in
+     * the same call that sealed this exact text (the `PendingPayload`
+     * carries both), and only while that tx is the one under review: empty
+     * for a public note, a non-note tx, an externally-signed PSBT, a
+     * rebroadcast/bump, and cleared on cancel, on Publish and on leaving
+     * the screen. Never logged; zeroized on drop.
+     */
+    public var confirmNotePlaintext: Secret
+    /**
+     * `in`. One truthful line on who can read the note, from the signed
+     * header's flags (byte truth): e.g. "Only you and Bob can read it." or,
+     * with the ML-KEM layer, "Only Bob can read it. You can't decrypt it
+     * from the chain after sending." Empty for a non-note tx.
+     */
+    public var confirmReaders: String
+    /**
      * `in-out`.
      */
     public var walletTxBusy: Bool
@@ -2113,6 +2131,22 @@ public struct ConfirmView: Equatable, Hashable {
          * amount is unknown. Decoded from the signed bytes.
          */confirmTotalSats: String, 
         /**
+         * `in`. The text the user typed for the PRIVATE note this tx carries
+         * encrypted, shown on Review under "Your note (encrypted on-chain)".
+         * Filled ONLY for a tx this session's own compose built and signed in
+         * the same call that sealed this exact text (the `PendingPayload`
+         * carries both), and only while that tx is the one under review: empty
+         * for a public note, a non-note tx, an externally-signed PSBT, a
+         * rebroadcast/bump, and cleared on cancel, on Publish and on leaving
+         * the screen. Never logged; zeroized on drop.
+         */confirmNotePlaintext: Secret, 
+        /**
+         * `in`. One truthful line on who can read the note, from the signed
+         * header's flags (byte truth): e.g. "Only you and Bob can read it." or,
+         * with the ML-KEM layer, "Only Bob can read it. You can't decrypt it
+         * from the chain after sending." Empty for a non-note tx.
+         */confirmReaders: String, 
+        /**
          * `in-out`.
          */walletTxBusy: Bool) {
         self.confirmInputs = confirmInputs
@@ -2127,6 +2161,8 @@ public struct ConfirmView: Equatable, Hashable {
         self.confirmNetwork = confirmNetwork
         self.confirmRecipientName = confirmRecipientName
         self.confirmTotalSats = confirmTotalSats
+        self.confirmNotePlaintext = confirmNotePlaintext
+        self.confirmReaders = confirmReaders
         self.walletTxBusy = walletTxBusy
     }
 
@@ -2158,6 +2194,8 @@ public struct FfiConverterTypeConfirmView: FfiConverterRustBuffer {
                 confirmNetwork: FfiConverterString.read(from: &buf), 
                 confirmRecipientName: FfiConverterString.read(from: &buf), 
                 confirmTotalSats: FfiConverterString.read(from: &buf), 
+                confirmNotePlaintext: FfiConverterTypeSecret.read(from: &buf), 
+                confirmReaders: FfiConverterString.read(from: &buf), 
                 walletTxBusy: FfiConverterBool.read(from: &buf)
         )
     }
@@ -2175,6 +2213,8 @@ public struct FfiConverterTypeConfirmView: FfiConverterRustBuffer {
         FfiConverterString.write(value.confirmNetwork, into: &buf)
         FfiConverterString.write(value.confirmRecipientName, into: &buf)
         FfiConverterString.write(value.confirmTotalSats, into: &buf)
+        FfiConverterTypeSecret.write(value.confirmNotePlaintext, into: &buf)
+        FfiConverterString.write(value.confirmReaders, into: &buf)
         FfiConverterBool.write(value.walletTxBusy, into: &buf)
     }
 }

@@ -864,6 +864,11 @@ export component CoinListPanel inherits VerticalLayout {
 // loading + validating the signed PSBT.
 export component TxConfirmView inherits Flickable {
     in property <string> note;
+    // The typed text of a private note this session just sealed; when set
+    // it replaces the "Private note (encrypted)" placeholder (Rust owns its
+    // lifetime — see `Confirm.confirm-note-plaintext`).
+    in property <string> note-plaintext;
+    in property <string> readers;   // "Only you and Bob can read it."
     in property <[PsbtRow]> inputs;
     in property <[PsbtRow]> outputs;
     // Which row's raw-byte detail is open (compared by content — two rows
@@ -898,7 +903,7 @@ export component TxConfirmView inherits Flickable {
             overflow: elide;
             wrap: no-wrap;
         }
-        if root.note != "": Rectangle {
+        if root.note != "" || root.note-plaintext != "": Rectangle {
             border-radius: 10px;
             background: Pal.accent.with-alpha(0.08);
             border-width: 1px;
@@ -907,8 +912,12 @@ export component TxConfirmView inherits Flickable {
             ncard := VerticalLayout {
                 padding: 14px;
                 spacing: 6px;
-                Caption { text: "NOTE"; color: Pal.accent; }
-                Body { text: root.note; }
+                Caption {
+                    text: root.note-plaintext != "" ? "YOUR NOTE (ENCRYPTED ON-CHAIN)" : "NOTE";
+                    color: Pal.accent;
+                }
+                Body { text: root.note-plaintext != "" ? root.note-plaintext : root.note; }
+                if root.readers != "": Caption { text: root.readers; }
             }
         }
         Caption { text: "INPUTS"; }

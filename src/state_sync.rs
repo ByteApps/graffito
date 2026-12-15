@@ -31,6 +31,9 @@ impl StateSync for State {
     }
 
     fn sync_out(&mut self, w: &AppWindow) {
+        // The Slint app has no driver `settle_screens`; enforce the Review
+        // plaintext's lifetime here so both front ends clear it alike.
+        self.settle_confirm_plaintext();
         // `push` records each field it writes into `pushed`, so unchanged
         // values (incl. secrets) are never re-cloned.
         shell_sync::push(w, &mut self.pushed, &self.view);

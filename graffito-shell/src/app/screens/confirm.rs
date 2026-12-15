@@ -2,6 +2,7 @@
 //! plans/PLAN-graffito-app-arch.md).
 
 use crate::app::*;
+use crate::secret::Secret;
 
 /// `ConfirmCtx.prevouts` for a notebook compose's spent coins — every input
 /// is this notebook's own single address (coin control only ever selects
@@ -86,6 +87,91 @@ pub(crate) fn confirm_facts(sum: &app_core::confirm::TxSummary, ctx: &app_core::
         directed: recipient_rows > 0,
         recipient_name,
         total_sats: sum.total_leaving.map(commas).unwrap_or_default(),
+    }
+}
+
+/// The text the user typed for the PRIVATE note `pending` is about to
+/// publish, or `None` when Review must not show one
+/// (`ConfirmView::confirm_note_plaintext`).
+///
+/// Binding: the three compose payloads carry `text` next to the signed
+/// `raw_hex` because ONE handler call built both — the text is the exact
+/// `&str` handed to the sealing builder (`compose_note`, the spending
+/// PSBT builder, `sealed_note_payloads[_multi]`), captured at sign time,
+/// never re-read from the live draft. On top of that, every condition here
+/// is checked against the decoded bytes (`sum`, from `pending.raw_hex`):
+/// - the signed header says private (FLAG_PRIVATE), and the payload agrees;
+/// - the payload's txid is the decoded tx's txid; for a notebook compose
+///   the `ComposedNote` that sealed the text must also hold these very
+///   bytes (`composed.tx.raw_hex == pending.raw_hex`).
+///
+/// Every other payload (externally-signed PSBT, sweep, consolidate,
+/// rebroadcast, bump) is not this session's freshly sealed draft and gets
+/// `None`. A public note gets `None` too: its text is already shown,
+/// decoded or previewed, as `confirm_note`.
+pub(crate) fn compose_plaintext(pending: &PendingBroadcast, sum: &app_core::confirm::TxSummary) -> Option<String> {
+    if !sum.private_note || pending.txid != sum.txid {
+        return None;
+    }
+    let text = match &pending.payload {
+        PendingPayload::Compose { composed, text, private, .. } => {
+            (*private && composed.tx.raw_hex == pending.raw_hex && composed.tx.txid_hex == sum.txid).then_some(text)
+        }
+        PendingPayload::ComposeSpending { text, private, .. } | PendingPayload::ComposeMixed { text, private, .. } => {
+            private.then_some(text)
+        }
+        _ => None,
+    }?;
+    (!text.is_empty()).then(|| text.clone())
+}
+
+/// Whether `payload` is one that can carry a reviewed plaintext at all.
+fn carries_plaintext(payload: &PendingPayload) -> bool {
+    matches!(
+        payload,
+        PendingPayload::Compose { .. } | PendingPayload::ComposeSpending { .. } | PendingPayload::ComposeMixed { .. }
+    )
+}
+
+/// One line on who can read the note in the tx under review
+/// (`ConfirmView::confirm_readers`), from the signed header only: `flags` and
+/// `multi` are `TxSummary::{note_flags, note_multi_count}`. `recipient_name`
+/// is the single named contact (`ConfirmFacts::recipient_name`) or "".
+///
+/// Truth table (notes-core pq.rs): the sender re-opens a directed note from
+/// the chain through the static-static ECDH secret, with the password when
+/// FLAG_PW is set; FLAG_MLKEM is encapsulated to the RECIPIENT's key, which
+/// the sender never holds, so the sender cannot decrypt it from the chain
+/// (`SenderCannotReopen`). A self note's ML-KEM layer is the author's own
+/// personal quantum key, so the author still reads it — with that key and
+/// the seed. Empty for a tx with no decodable note header.
+pub(crate) fn readers_line(flags: Option<u8>, multi: Option<u8>, recipient_name: &str) -> String {
+    use app_core::notes_core::envelope::{FLAG_DIRECTED, FLAG_MLKEM, FLAG_PRIVATE, FLAG_PW};
+    let Some(flags) = flags else { return String::new() };
+    if flags & FLAG_PRIVATE == 0 {
+        return "Anyone can read it on the blockchain, forever.".to_string();
+    }
+    let pw = flags & FLAG_PW != 0;
+    let kem = flags & FLAG_MLKEM != 0;
+    if flags & FLAG_DIRECTED == 0 {
+        return match (kem, pw) {
+            (false, false) => "Only you can read it, with your seed.",
+            (false, true) => "Only you can read it, with your seed and this password.",
+            (true, false) => "Only you can read it, with your seed and your quantum key.",
+            (true, true) => "Only you can read it, with your seed, your quantum key and this password.",
+        }
+        .to_string();
+    }
+    let who = match multi {
+        Some(n) => format!("the {n} recipients"),
+        None if !recipient_name.is_empty() => recipient_name.to_string(),
+        None => "the recipient".to_string(),
+    };
+    let pw_tail = if pw { ", with this password" } else { "" };
+    if kem {
+        format!("Only {who} can read it{pw_tail}. You can't decrypt it from the chain after sending.")
+    } else {
+        format!("Only you and {who} can read it{pw_tail}.")
     }
 }
 
@@ -525,8 +611,12 @@ pub fn show_confirm(&mut self, pending: PendingBroadcast, ctx: app_core::confirm
     st.view.confirm.confirm_private = facts.private;
     st.view.confirm.confirm_directed = facts.directed;
     st.view.confirm.confirm_network = st.network.as_str().to_string();
+    st.view.confirm.confirm_readers = readers_line(sum.note_flags, sum.note_multi_count, &facts.recipient_name);
     st.view.confirm.confirm_recipient_name = facts.recipient_name;
     st.view.confirm.confirm_total_sats = facts.total_sats;
+    // Always assigned (empty when not bound), so a previous review's text
+    // can never survive into this one. Never logged.
+    st.view.confirm.confirm_note_plaintext = compose_plaintext(&pending, &sum).map(Secret::from).unwrap_or_default();
     println!(
         "cb: confirm show kind={} txid={} fee={} vsize={} inputs={} outputs={} lock_time={} warn={}",
         pending.kind,
@@ -723,6 +813,30 @@ pub fn set_confirm_from_psbt(&mut self, psbt: bitcoin::Psbt) {
 }
 
 impl State {
+/// Drop the reviewed plaintext (`ConfirmView::confirm_note_plaintext`); the
+/// replaced `Secret` zeroizes its buffer.
+pub fn clear_confirm_plaintext(&mut self) {
+    if !self.view.confirm.confirm_note_plaintext.is_empty() {
+        self.view.confirm.confirm_note_plaintext = Secret::default();
+    }
+}
+
+/// Run before every publish (the native driver's `settle_screens`, the
+/// Slint app's `sync_out`): the reviewed plaintext lives only while Review
+/// is on screen with the compose payload it was bound to still pending.
+/// Leaving the screen by any path, Publish (which consumes the payload),
+/// cancel, or a different tx taking over Review clears it.
+pub fn settle_confirm_plaintext(&mut self) {
+    let live = self.view.ui.screen == Route::Confirm
+        && self
+            .pending_broadcast
+            .as_ref()
+            .is_some_and(|p| carries_plaintext(&p.payload) && p.txid == self.view.confirm.confirm_txid);
+    if !live {
+        self.clear_confirm_plaintext();
+    }
+}
+
 pub fn on_confirm_broadcast(&mut self) {
         if self.wallet_tx_busy {
             return;
@@ -782,6 +896,7 @@ pub fn on_confirm_broadcast(&mut self) {
                 }
                 self.save_contacts();
                 self.pending_broadcast = None;
+                self.clear_confirm_plaintext(); // the payload it was bound to is consumed
                 self.wallet_tx_busy = true;
                 self.view.confirm.wallet_tx_busy = true;
                 let note_id = composed.note_id.clone();
@@ -822,6 +937,7 @@ pub fn on_confirm_broadcast(&mut self) {
                 };
                 let net = self.network;
                 self.pending_broadcast = None;
+                self.clear_confirm_plaintext(); // the payload it was bound to is consumed
                 self.wallet_tx_busy = true;
                 self.view.confirm.wallet_tx_busy = true;
                 let raw = pending.raw_hex.clone();
@@ -880,6 +996,7 @@ pub fn on_confirm_broadcast(&mut self) {
                 };
                 let net = self.network;
                 self.pending_broadcast = None;
+                self.clear_confirm_plaintext(); // the payload it was bound to is consumed
                 self.wallet_tx_busy = true;
                 self.view.confirm.wallet_tx_busy = true;
                 let raw = pending.raw_hex.clone();
@@ -1149,6 +1266,8 @@ mod confirm_facts_tests {
             warn: None,
             private_note: private,
             total_leaving: leaving,
+            note_flags: None,
+            note_multi_count: None,
         }
     }
 

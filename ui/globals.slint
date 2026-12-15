@@ -956,6 +956,12 @@ export global Confirm {
     in property <string> confirm-network;      // "regtest" | "testnet4" | "mainnet" | ...
     in property <string> confirm-recipient-name; // single named contact recipient, else ""
     in property <string> confirm-total-sats;   // total leaving the user's wallets, "690"
+    // The typed text of a PRIVATE note this session's compose just sealed
+    // into the tx under review ("" otherwise: public, non-note, external
+    // PSBT, rebroadcast/bump). Rust clears it on cancel, Publish and
+    // leaving the screen. Display only: never copy it anywhere.
+    in property <string> confirm-note-plaintext;
+    in property <string> confirm-readers;      // "Only you and Bob can read it." (from the signed header)
     // CHANGE 4 (async wallet-tx broadcast, 2026-07-17): true while a
     // sweep/consolidate/wallet-consolidate/spending-consolidate/psbt-
     // broadcast has a POST in flight on a worker thread (build+sign stays
