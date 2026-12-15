@@ -47,6 +47,10 @@ import uniffi.graffito_shell.UiAction
 import uniffi.graffito_shell.UiView
 import uniffi.graffito_shell.ViewInput
 
+/** The shell sends a coin's value as bare digits ("35000"); show it with the locale's thousands separators. */
+private fun groupedSats(value: String): String =
+    value.toLongOrNull()?.let { java.text.NumberFormat.getIntegerInstance().format(it) } ?: value
+
 /**
  * Choose the coins a note spends: a summary of what is required against what is selected, then each source
  * (notebook, spending wallet, external wallets) as a section that opens on its own. A coin tap includes or
@@ -69,8 +73,8 @@ fun PayFromScreen(ui: UiView, view: PayFromView, dispatch: (Action) -> Unit, inp
                 colors = if (ui.spendEnough) CardDefaults.outlinedCardColors() else CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
             ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    LineRow("Required", view.payfromRequiredLine)
-                    LineRow("Selected", ui.payfromSelectedLine)
+                    if (view.payfromRequiredLine.isNotEmpty()) LineRow("Required", view.payfromRequiredLine)
+                    if (ui.payfromSelectedLine.isNotEmpty()) LineRow("Selected", ui.payfromSelectedLine)
                     if (!ui.spendEnough) {
                         Text(
                             "The selected coins do not cover the note and its fee. Select more coins, or add funds.",
@@ -148,13 +152,13 @@ private fun CoinPanel(title: String, coins: List<SpendCoin>, strategy: Int, sour
         )
         FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(strategy == 0, { dispatch(Action.PayFrom(PayFromAction.SetCoinStrategy(0))) }, { Text("Fewest coins") }, modifier = Modifier.testTag(Ids.SET_COIN_STRATEGY))
-            FilterChip(strategy == 1, { dispatch(Action.PayFrom(PayFromAction.SetCoinStrategy(1))) }, { Text("Combine coins") }, modifier = Modifier.testTag(Ids.SET_COIN_STRATEGY))
+            FilterChip(strategy == 1, { dispatch(Action.PayFrom(PayFromAction.SetCoinStrategy(1))) }, { Text("Use all coins") }, modifier = Modifier.testTag(Ids.SET_COIN_STRATEGY))
         }
         if (coins.isEmpty()) Text("No coins here yet.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
         coins.forEachIndexed { i, c ->
             ListItem(
                 leadingContent = { Checkbox(checked = c.selected, onCheckedChange = null) },
-                headlineContent = { Text("${c.value} sats") },
+                headlineContent = { Text("${groupedSats(c.value)} sats") },
                 supportingContent = {
                     Text(
                         (if (c.confirmed) "Confirmed" else "Unconfirmed") + (if (c.tag.isNotEmpty()) " · ${c.tag}" else "") + " · ${c.txidShort}",

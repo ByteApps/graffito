@@ -139,6 +139,9 @@ class WaveFourRealModeTest {
 
     private fun setVisibility(private: Boolean) {
         if (model.app.compose().composePrivate == private) return
+        // The Options row opens the sheet; its first row is Visibility (this notebook is not watch-only).
+        tap(Ids.CARD_TOGGLE)
+        rule.waitUntil(WAIT_MS) { rule.onAllNodesWithTag(Ids.CARD_ROW).fetchSemanticsNodes().isNotEmpty() }
         rule.onAllNodesWithTag(Ids.CARD_ROW)[0].settledClick(rule)
         rule.waitUntil(WAIT_MS) { rule.onAllNodesWithTag(Ids.SET_VISIBILITY).fetchSemanticsNodes().size == 2 }
         rule.onAllNodesWithTag(Ids.SET_VISIBILITY)[if (private) 0 else 1].settledClick(rule)
@@ -181,10 +184,13 @@ class WaveFourRealModeTest {
         val publicText = "gate public note"
         val pub = publish(publicText)
         assertTrue("the public note's text is in the transaction", pub.toString().contains(hexOf(publicText)))
+        // After the publish the shell returns to Home (not a capture-proof screen, unlike Compose and Confirm for a
+        // private note); wait for the new note's row so the shot shows the result, not a half-drawn screen.
+        waitRoute(Route.HOME)
+        rule.waitUntil(WAIT_MS) { rule.onAllNodesWithTag(Ids.homeNoteRow(0)).fetchSemanticsNodes().isNotEmpty() }
         TestEnv.screenshot("w4-real-public-confirmed.png")
 
         // A private note to yourself: encrypted, so the text is NOT in the transaction.
-        waitRoute(Route.HOME)
         goCompose("self")
         setVisibility(private = true)
         val privateText = "gate private note"

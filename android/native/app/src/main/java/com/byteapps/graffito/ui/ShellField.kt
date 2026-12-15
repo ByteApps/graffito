@@ -122,12 +122,14 @@ fun ShellTextField(
     isError: Boolean = false,
     sensitiveClipboard: Boolean = false,
     trailingIcon: (@Composable () -> Unit)? = null,
+    enabled: Boolean = true,
 ) {
     WithSensitiveToolbar(sensitiveClipboard, { state.value }, state::onUser) {
         OutlinedTextField(
             value = state.value,
             onValueChange = state::onUser,
             modifier = modifier.fillMaxWidth(),
+            enabled = enabled,
             label = label?.let { { Text(it) } },
             placeholder = placeholder?.let { { Text(it) } },
             singleLine = singleLine,

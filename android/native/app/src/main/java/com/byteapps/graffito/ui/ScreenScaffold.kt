@@ -47,6 +47,8 @@ fun ScreenScaffold(
     compact: Boolean = false,
     /** A bar pinned at the bottom, outside the scrolling content (the content is padded above it). */
     bottomBar: @Composable () -> Unit = {},
+    /** False greys the top-bar back button (a publish in progress cannot be left). */
+    backEnabled: Boolean = true,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val scroll = if (compact) TopAppBarDefaults.pinnedScrollBehavior() else TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -54,6 +56,7 @@ fun ScreenScaffold(
         if (onBack != null) {
             IconButton(
                 onClick = onBack,
+                enabled = backEnabled,
                 modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag(Ids.NAV_BACK),
             ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
         }

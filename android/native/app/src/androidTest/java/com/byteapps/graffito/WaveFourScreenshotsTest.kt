@@ -8,6 +8,8 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -67,6 +69,14 @@ class WaveFourScreenshotsTest {
         val typed = base.copy(compose = base.compose.copy(composeText = "Meet at the usual place on Friday. Bring the spare key."))
         fun sheet(kind: String, f: (uniffi.graffito_shell.ComposeView) -> uniffi.graffito_shell.ComposeView = { it }) =
             base.copy(compose = f(base.compose.copy(sheetKind = kind)))
+        // A per-setting sheet is reached the way a user reaches it: the Options sheet, then the setting's row. The
+        // views here are the shell's, so the row's tap changes nothing by itself; the sheet's own state follows it.
+        fun viaOptions(name: String, label: String, kind: String, f: (uniffi.graffito_shell.ComposeView) -> uniffi.graffito_shell.ComposeView = { it }) =
+            Shot(name, Route.COMPOSE, base.copy(compose = base.compose.copy(cardOpen = true))) { r ->
+                r.onNode(hasTestTag(Ids.CARD_ROW) and hasText(label)).settledClick(r)
+                state.value = sheet(kind, f)
+                Unit
+            }
         val costOpen = { r: ComposeTestRule -> r.onNodeWithText("Costs about", substring = true).settledClick(r); Unit }
         val conf = fixture("confirm")
         val cp = fixture("compose-public")
@@ -84,27 +94,27 @@ class WaveFourScreenshotsTest {
             Shot("compose-cost-open", Route.COMPOSE, typed, costOpen),
             // The shell's own public draft (fixture "compose-public"); the typed shot above is the private one.
             Shot("compose-public-draft", Route.COMPOSE, publicDraft),
-            Shot("compose-gear-menu", Route.COMPOSE, base.copy(compose = base.compose.copy(cardOpen = true))),
+            Shot("compose-options-sheet", Route.COMPOSE, base.copy(compose = base.compose.copy(cardOpen = true))),
             Shot("compose-external-wallet", Route.COMPOSE, c0),
             Shot("compose-watch-only", Route.COMPOSE, base.copy(ui = base.ui.copy(watchOnly = true, directed = false))),
             Shot("compose-signing", Route.COMPOSE, typed.copy(compose = typed.compose.copy(composeSending = true), ui = typed.ui.copy(composeStage = "signing"))),
             Shot("compose-broadcasting", Route.COMPOSE, typed.copy(compose = typed.compose.copy(composeSending = true), ui = typed.ui.copy(composeStage = "broadcasting"))),
             Shot("compose-insufficient-funds", Route.COMPOSE, typed.copy(ui = typed.ui.copy(spendEnough = false))),
-            Shot("compose-gift-too-small", Route.COMPOSE, typed.copy(compose = typed.compose.copy(giftValid = false, giftError = "below dust (330 sats)"))),
+            Shot("compose-gift-too-small", Route.COMPOSE, typed.copy(compose = typed.compose.copy(giftSats = "100", giftValid = false, giftError = "below dust (330 sats)"))),
             Shot("compose-too-large", Route.COMPOSE, typed.copy(compose = typed.compose.copy(costSize = "", costFee = "", costLine = "note is too large to broadcast"))),
             Shot("compose-send-failed", Route.COMPOSE, typed.copy(ui = typed.ui.copy(status = "broadcast failed: the node refused the transaction (min relay fee not met)"))),
             Shot("compose-discard-dialog", Route.COMPOSE, typed) { it.onNodeWithTag(Ids.NAV_BACK).settledClick(it); Unit },
             Shot("compose-oversize-dialog", Route.COMPOSE, fixture("modal-oversize")),
-            Shot("sheet-visibility", Route.COMPOSE, sheet("visibility")),
-            Shot("sheet-fee", Route.COMPOSE, sheet("fee")),
-            Shot("sheet-fee-bad-rate", Route.COMPOSE, sheet("fee") { it.copy(feeTier = 3, rateText = "0") }),
-            Shot("sheet-gift", Route.COMPOSE, sheet("gift")),
-            Shot("sheet-gift-error", Route.COMPOSE, sheet("gift") { it.copy(giftValid = false, giftError = "below dust (330 sats)") }),
-            Shot("sheet-pay-from", Route.COMPOSE, sheet("payfrom")),
-            Shot("sheet-change", Route.COMPOSE, sheet("change")),
-            Shot("sheet-passphrase-off", Route.COMPOSE, sheet("passphrase") { it.copy(pqPassphraseEnabled = false) }),
-            Shot("sheet-passphrase", Route.COMPOSE, sheet("passphrase") { it.copy(pqPassphraseEnabled = true, pqPassphraseText = RedactedSecret("correct horse battery staple")) }),
-            Shot("sheet-quantum", Route.COMPOSE, sheet("quantum")),
+            viaOptions("sheet-visibility", "Visibility", "visibility"),
+            viaOptions("sheet-fee", "Fee", "fee"),
+            viaOptions("sheet-fee-bad-rate", "Fee", "fee", { it.copy(feeTier = 3, rateText = "0") }),
+            viaOptions("sheet-gift", "Gift", "gift"),
+            viaOptions("sheet-gift-error", "Gift", "gift", { it.copy(giftSats = "100", giftValid = false, giftError = "below dust (330 sats)") }),
+            viaOptions("sheet-pay-from", "Pay from", "payfrom"),
+            viaOptions("sheet-change", "Change", "change"),
+            viaOptions("sheet-passphrase-off", "Passphrase", "passphrase", { it.copy(pqPassphraseEnabled = false) }),
+            viaOptions("sheet-passphrase", "Passphrase", "passphrase", { it.copy(pqPassphraseEnabled = true, pqPassphraseText = RedactedSecret("correct horse battery staple")) }),
+            viaOptions("sheet-quantum", "Quantum protection", "quantum"),
             Shot("confirm", Route.CONFIRM, conf),
             Shot("confirm-details", Route.CONFIRM, conf) { it.onNodeWithText("Transaction details").settledClick(it); Unit },
             Shot("confirm-broadcasting", Route.CONFIRM, conf.copy(confirm = conf.confirm.copy(walletTxBusy = true))),

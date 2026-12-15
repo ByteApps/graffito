@@ -254,8 +254,8 @@ Views {
         payfrom_expanded_source: "",
         payfrom_selected_line: "",
         mixed_linkage_hint: false,
-        change_dest_label: "Notebook",
-        change_choice: "",
+        change_dest_label: "your notebook address",
+        change_choice: "notebook",
         scanning: true,
         contacts: [
             ContactItem {
@@ -716,7 +716,7 @@ Views {
         ov_quantum: false,
         has_overrides: false,
         pill_visibility: "Private",
-        pill_fee: "1 sat/vB",
+        pill_fee: "2 sat/vB",
         pill_gift: "Gift 330",
         pill_payfrom: "Notebook",
         pill_passphrase: "Passphrase",
@@ -728,14 +728,14 @@ Views {
         card_passphrase_value: "None",
         card_quantum_value: "None",
         card_quantum_muted: false,
-        card_fee_value: "normal · 1 sat/vB",
+        card_fee_value: "normal · 2 sat/vB · ~360 sats",
         gift_error: "",
         gift_valid: true,
     },
     change: ChangeView {
         change_error: "",
-        change_default_choice: "",
-        change_default_reason: "",
+        change_default_choice: "notebook",
+        change_default_reason: "no spending wallet enabled",
         change_notebook_line: "",
         change_spending_line: "",
     },
@@ -790,11 +790,11 @@ Views {
         ],
         confirm_outputs: [
             PsbtRow {
-                title: "PNTE100 note from android, yeah!!",
-                subtitle: "OP_RETURN · PNTE note · public · 159 bytes",
+                title: "Happy birthday! Paid from cold storage.",
+                subtitle: "OP_RETURN · PNTE note · public · 47 bytes",
                 amount: "",
                 kind: "note",
-                detail: "504e5445313030206e6f74652066726f6d20616e64726f69642c20796561682121",
+                detail: "504e54453130302048617070792062697274686461792120506169642066726f6d20636f6c642073746f726167652e",
             },
             PsbtRow {
                 title: "bcrt1pxs94vakt8gnqrwhuxdscwkx5e…",

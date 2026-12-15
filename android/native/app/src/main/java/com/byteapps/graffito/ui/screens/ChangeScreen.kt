@@ -31,6 +31,9 @@ import uniffi.graffito_shell.UiView
 import uniffi.graffito_shell.ViewInput
 import com.byteapps.graffito.ui.ScreenScaffold
 
+/** The pick in force: an explicit one, else the shell's own default, else the notebook (the shell never leaves it empty once Change is built). */
+fun effectiveChangeChoice(ui: UiView, view: ChangeView): String = ui.changeChoice.ifEmpty { view.changeDefaultChoice.ifEmpty { "notebook" } }
+
 /**
  * Where the leftover coins of this note go. One choice, a row per place, each saying what that means; the
  * default is marked with the shell's own reason. A custom address is checked by the shell and the reason is
@@ -42,8 +45,9 @@ fun ChangeScreen(ui: UiView, view: ChangeView, dispatch: (Action) -> Unit, input
     // Picking "Custom address…" opens its field below the list; at large font sizes that is below the fold, so the
     // field (and the error under it) is brought into view when it opens and whenever the error changes.
     val customField = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
-    androidx.compose.runtime.LaunchedEffect(ui.changeChoice == "custom", view.changeError) {
-        if (ui.changeChoice == "custom") customField.bringIntoView()
+    val pick = effectiveChangeChoice(ui, view)
+    androidx.compose.runtime.LaunchedEffect(pick == "custom", view.changeError) {
+        if (pick == "custom") customField.bringIntoView()
     }
     ScreenScaffold(Route.CHANGE, "Change", onBack, compact = true) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
@@ -58,13 +62,13 @@ fun ChangeScreen(ui: UiView, view: ChangeView, dispatch: (Action) -> Unit, input
                         "spending", ui, view, dispatch,
                     )
                 }
-                Choice("Notebook", view.changeNotebookLine, "Reuses your public notebook address.", "notebook", ui, view, dispatch)
+                Choice("Back to your notebook", view.changeNotebookLine, "Leftover funds return to this notebook.", "notebook", ui, view, dispatch)
                 for (fw in ui.fundingWallets) {
-                    Choice("${fw.label} change", fw.changeAddr, "${fw.label}'s change chain.", "wallet:${fw.id}", ui, view, dispatch)
+                    Choice("Back to ${fw.label}", fw.changeAddr, "${fw.label}'s change chain.", "wallet:${fw.id}", ui, view, dispatch)
                 }
                 Choice("Custom address…", "", "Send it to an address you type.", "custom", ui, view, dispatch)
             }
-            if (ui.changeChoice == "custom") {
+            if (pick == "custom") {
                 Column(
                     Modifier.bringIntoViewRequester(customField).padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -74,7 +78,6 @@ fun ChangeScreen(ui: UiView, view: ChangeView, dispatch: (Action) -> Unit, input
             } else if (view.changeError.isNotEmpty()) {
                 Text(view.changeError, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
-            Text("Now: ${ui.changeDestLabel}", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium)
             StatusLine(ui.status, Modifier.padding(horizontal = 16.dp))
         }
     }
@@ -82,7 +85,7 @@ fun ChangeScreen(ui: UiView, view: ChangeView, dispatch: (Action) -> Unit, input
 
 @Composable
 private fun Choice(title: String, line: String, meaning: String, key: String, ui: UiView, view: ChangeView, dispatch: (Action) -> Unit) {
-    val selected = ui.changeChoice == key
+    val selected = effectiveChangeChoice(ui, view) == key
     ListItem(
         headlineContent = { Text(title + if (view.changeDefaultChoice == key) " (default)" else "") },
         supportingContent = {

@@ -3,6 +3,7 @@ package com.byteapps.graffito
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -66,14 +67,28 @@ class WaveFourScreensTest {
     private fun count(tag: String) = rule.onAllNodesWithTag(tag).fetchSemanticsNodes().size
     private fun onText(t: String) = rule.onAllNodesWithText(t).fetchSemanticsNodes().size
 
+    /** Taps the first node with exactly [text] that is on screen (the bottom bar and the page can both offer the same action). */
+    private fun tapDisplayed(text: String) {
+        val nodes = rule.onAllNodesWithText(text)
+        for (i in 0 until nodes.fetchSemanticsNodes().size) {
+            val shown = try { nodes[i].assertIsDisplayed(); true } catch (e: AssertionError) { false }
+            if (shown) { nodes[i].settledClick(rule); return }
+        }
+        throw AssertionError("no displayed node with the text \"$text\"")
+    }
+
     // ---- compose ---------------------------------------------------------------------------------
 
-    @Test fun composeShowsToNotePillsCostAndReview() {
+    @Test fun composeShowsToNoteCostOptionsAndReview() {
         val v = notebookCompose()
         show(v)
         rule.onNodeWithTag(Ids.COMPOSE_RECIPIENT).assertIsDisplayed()
         rule.onNodeWithTag(Ids.COMPOSE_TEXT).assertIsDisplayed()
-        assertTrue("pills for visibility, fee, gift, pay from at least", count(Ids.CARD_ROW) >= 4)
+        // One Options row, no pills and no gear: the settings are read in words and changed in the sheet.
+        rule.onNodeWithTag(Ids.CARD_TOGGLE).assertIsDisplayed()
+        rule.onNodeWithText("Options").assertIsDisplayed()
+        assertEquals("no pills in the page", 0, count(Ids.CARD_ROW))
+        assertTrue("the summary reads the settings in words", rule.onAllNodesWithText("Private", substring = true).fetchSemanticsNodes().isNotEmpty())
         rule.onNodeWithText("Costs about", substring = true).assertIsDisplayed()
         rule.onNodeWithTag(Ids.COMPOSE_SEND).assertIsDisplayed().assertIsEnabled()
         rule.onNodeWithText("Review").assertIsDisplayed()
@@ -112,7 +127,9 @@ class WaveFourScreensTest {
         show(v.copy(ui = v.ui.copy(spendEnough = false)))
         rule.onNodeWithText("Not enough funds for this note").performScrollTo().assertIsDisplayed()
         rule.onNodeWithTag(Ids.COMPOSE_SEND).assertIsNotEnabled()
-        rule.onNodeWithText("Choose coins").performScrollTo().settledClick(rule)
+        // The bottom bar carries the reason and the way out; the card in the page offers the same action.
+        rule.onNodeWithText("Not enough funds for this note.").assertIsDisplayed()
+        tapDisplayed("Choose coins")
         assertEquals(listOf<Action>(Action.Compose(ComposeAction.CardRow("payfrom"))), sent)
     }
 
@@ -123,6 +140,23 @@ class WaveFourScreensTest {
         rule.onNodeWithTag(Ids.COMPOSE_SEND).assertIsNotEnabled()
     }
 
+    @Test fun anOversizeNoteSaysSoInTheBarAndKeepsReviewOff() {
+        val v = notebookCompose()
+        show(v.copy(
+            ui = v.ui.copy(spendEnough = false),
+            compose = v.compose.copy(costSize = "", costFee = "", costLine = "3 chunk(s) · ~900 vB — too large to broadcast", composeText = "x"),
+        ))
+        rule.onNodeWithText("This note is too long to publish. Shorten it.").assertIsDisplayed()
+        rule.onNodeWithTag(Ids.COMPOSE_SEND).assertIsNotEnabled()
+        assertEquals("not a funds problem", 0, onText("Not enough funds for this note"))
+    }
+
+    @Test fun aWatchOnlyNotebookWarnsThatItsNotesArePublic() {
+        val v = notebookCompose()
+        show(v.copy(ui = v.ui.copy(watchOnly = true, directed = false), compose = v.compose.copy(composePrivate = true)))
+        rule.onNodeWithText("Public notes are world-readable, forever.").performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun typingTheNoteSendsTheInputThenTheChangeAction() {
         show(notebookCompose())
         rule.onNodeWithTag(Ids.COMPOSE_TEXT).performTextInput("hi")
@@ -130,23 +164,27 @@ class WaveFourScreensTest {
         assertTrue(sent.contains(Action.Ui(UiAction.ComposeChanged)))
     }
 
-    @Test fun aPillOpensItsSettingAndTheGearMenuListsTheRows() {
+    @Test fun theOptionsRowOpensTheSheetAndARowOpensItsSetting() {
         show(notebookCompose())
-        rule.onAllNodesWithTag(Ids.CARD_ROW)[0].settledClick(rule)
-        assertTrue(sent.single() is Action.Compose)
-        sent.clear()
         tap(Ids.CARD_TOGGLE)
         assertEquals(listOf<Action>(Action.Compose(ComposeAction.CardToggle)), sent)
+        sent.clear()
+        // The shell opens the sheet by setting cardOpen; show that state.
+        val v = notebookCompose()
+        views = v.copy(compose = v.compose.copy(cardOpen = true))
+        rule.waitUntil(WAIT_MS) { count(Ids.CARD_ROW) >= 4 }
+        rule.onAllNodesWithTag(Ids.CARD_ROW)[0].settledClick(rule)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.CardRow("visibility"))), sent)
     }
 
     @Test fun addRecipientAndEditDefaultsDispatch() {
         val v = notebookCompose()
         show(v.copy(ui = v.ui.copy(directed = true), compose = v.compose.copy(cardOpen = true)))
+        rule.waitUntil(WAIT_MS) { count(Ids.COMPOSE_EDIT_DEFAULTS) == 1 }
         tap(Ids.COMPOSE_EDIT_DEFAULTS)
         assertEquals(listOf<Action>(Action.Compose(ComposeAction.ComposeEditDefaults)), sent)
-        sent.clear()
-        tap(Ids.ADD_RECIPIENT)
-        // The menu covers it until dismissed; the add button is in the page behind, so only assert it exists.
+        // The sheet covers the page; the add button is behind it, so only assert it exists.
+        rule.onNodeWithTag(Ids.ADD_RECIPIENT).assertExists()
     }
 
     @Test fun backAsksBeforeDiscardingAWrittenNote() {
@@ -209,9 +247,16 @@ class WaveFourScreensTest {
         assertEquals(listOf<Action>(Action.Confirm(ConfirmAction.CONFIRM_BROADCAST)), sent)
     }
 
+    @Test fun confirmLeadsWithOneSentence() {
+        val v = fixture("confirm")
+        show(v)
+        rule.onNodeWithText("Publish a public note to", substring = true).assertIsDisplayed()
+    }
+
     @Test fun confirmWhileBroadcastingIsDisabledAndSaysPublishing() {
         val v = fixture("confirm")
         show(v.copy(confirm = v.confirm.copy(walletTxBusy = true)))
+        rule.onNodeWithTag(Ids.NAV_BACK).assertIsNotEnabled()
         rule.onNodeWithTag(Ids.CONFIRM_BROADCAST).assertIsNotEnabled()
         rule.onNodeWithText("Publishing…").assertIsDisplayed()
     }

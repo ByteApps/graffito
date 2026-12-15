@@ -1,5 +1,6 @@
 package com.byteapps.graffito.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -7,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -59,6 +61,35 @@ private fun kindLabel(kind: String): String = when (kind) {
     else -> "Other address"
 }
 
+/** Groups an address in fours ("bcrt 1pxs …") so it can be read and compared; a shortened one (ending in an ellipsis) is left alone. */
+private fun groupedAddress(a: String): String = if (a.endsWith("…")) a else a.chunked(4).joinToString(" ")
+
+/**
+ * The one sentence that says what pressing the button does, from the shell's own fields: the context line
+ * ("Directed note · regtest", "Private note · …", "Public note · …"), whether the note shows its text (public) or
+ * "Private note (encrypted)", and the recipient the compose screen picked. Null for anything that is not a note.
+ */
+fun confirmSentence(ui: UiView, view: ConfirmView): String? {
+    if (view.confirmNote.isEmpty()) return null
+    val ctx = view.confirmContext
+    val directed = ctx.startsWith("Directed note")
+    val private = ctx.startsWith("Private note") || (directed && view.confirmNote == "Private note (encrypted)")
+    if (!directed && !ctx.startsWith("Private note") && !ctx.startsWith("Public note")) return null
+    return when {
+        directed && private -> "Publish a private note to ${confirmRecipient(ui, view)}. Only you and they can read it."
+        directed -> "Publish a public note to ${confirmRecipient(ui, view)}. Anyone can read it, forever."
+        private -> "Publish a private note to your notebook. Only you can read it."
+        else -> "Publish a public note. Anyone can read it, forever."
+    }
+}
+
+private fun confirmRecipient(ui: UiView, view: ConfirmView): String =
+    ui.toLabel.ifEmpty { view.confirmOutputs.firstOrNull { it.kind == "recipient" }?.title ?: "the recipient" }
+
+/** The network after the context's " · ", when it is not mainnet (a small label; money is not at stake elsewhere). */
+private fun confirmNetwork(view: ConfirmView): String? =
+    view.confirmContext.substringAfterLast(" · ", "").takeIf { it.isNotEmpty() && it != "mainnet" }
+
 /**
  * The last look before anything is published: what the signed transaction really contains, decoded from its
  * own bytes by the shell. The sentence and the note come first, a warning is always visible, the technical
@@ -70,10 +101,13 @@ fun ConfirmScreen(ui: UiView, view: ConfirmView, onBroadcast: () -> Unit, onBack
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("graffito-ui", android.content.Context.MODE_PRIVATE) }
     var details by remember { mutableStateOf(prefs.getBoolean("confirm-details-open", false)) }
+    // A publish in progress cannot be cancelled from here: the system back is swallowed and the bar's is greyed.
+    BackHandler(enabled = view.walletTxBusy) { }
+    val sentence = confirmSentence(ui, view)
     ScreenScaffold(
-        Route.CONFIRM, "Review", onBack, compact = true,
+        Route.CONFIRM, "Review", onBack, compact = true, backEnabled = !view.walletTxBusy,
         bottomBar = {
-            Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
+            Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Next to the button, not at the end of the page: with the details open, a broadcast failure
                     // at the end sat below the fold and the user never saw it.
@@ -104,7 +138,12 @@ fun ConfirmScreen(ui: UiView, view: ConfirmView, onBroadcast: () -> Unit, onBack
             Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (view.confirmContext.isNotEmpty()) Text(view.confirmContext, style = MaterialTheme.typography.titleMedium)
+            if (sentence != null) {
+                Text(sentence, style = MaterialTheme.typography.titleMedium)
+                confirmNetwork(view)?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            } else if (view.confirmContext.isNotEmpty()) {
+                Text(view.confirmContext, style = MaterialTheme.typography.titleMedium)
+            }
             if (view.confirmNote.isNotEmpty()) {
                 Card(Modifier.fillMaxWidth(), colors = CardDefaults.outlinedCardColors()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -128,11 +167,6 @@ fun ConfirmScreen(ui: UiView, view: ConfirmView, onBroadcast: () -> Unit, onBack
             Card(Modifier.fillMaxWidth().testTag(Ids.CONFIRM_SUMMARY), colors = CardDefaults.outlinedCardColors()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     SummaryRow("Fee", view.confirmFeeLine)
-                    if (view.confirmLocktimeLine.isNotEmpty()) SummaryRow("Locktime", view.confirmLocktimeLine.removePrefix("Locktime ").trim())
-                    if (view.confirmTxid.isNotEmpty()) {
-                        Text("Transaction id", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        com.byteapps.graffito.ui.screens.MonoText(view.confirmTxid, middle = true)
-                    }
                 }
             }
             Card(Modifier.fillMaxWidth(), colors = CardDefaults.outlinedCardColors()) {
@@ -153,6 +187,16 @@ fun ConfirmScreen(ui: UiView, view: ConfirmView, onBroadcast: () -> Unit, onBack
                     )
                     if (details) {
                         HorizontalDivider()
+                        if (view.confirmLocktimeLine.isNotEmpty() || view.confirmTxid.isNotEmpty()) {
+                            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (view.confirmLocktimeLine.isNotEmpty()) SummaryRow("Locktime", view.confirmLocktimeLine.removePrefix("Locktime ").trim())
+                                if (view.confirmTxid.isNotEmpty()) {
+                                    Text("Transaction id", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    com.byteapps.graffito.ui.screens.MonoText(view.confirmTxid, middle = true)
+                                }
+                            }
+                            HorizontalDivider()
+                        }
                         for (r in view.confirmInputs) PsbtItem(r)
                         for (r in view.confirmOutputs) PsbtItem(r)
                     }
@@ -175,7 +219,11 @@ private fun PsbtItem(r: PsbtRow) {
     val foreign = r.kind == "other"
     ListItem(
         overlineContent = { Text(kindLabel(r.kind), color = if (foreign) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) },
-        headlineContent = { Text(r.title) },
+        headlineContent = {
+            // The shell sends a recipient, notebook or change address in full when it fits: show it grouped and monospaced.
+            if (r.kind == "recipient" || r.kind == "self" || r.kind == "change") com.byteapps.graffito.ui.screens.MonoText(groupedAddress(r.title), style = MaterialTheme.typography.bodyMedium)
+            else Text(r.title)
+        },
         supportingContent = {
             Column {
                 if (r.subtitle.isNotEmpty()) Text(r.subtitle)

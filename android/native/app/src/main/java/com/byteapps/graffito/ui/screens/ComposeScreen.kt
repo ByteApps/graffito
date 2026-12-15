@@ -3,7 +3,6 @@ package com.byteapps.graffito.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -13,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -26,19 +26,16 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -81,6 +78,7 @@ import com.byteapps.graffito.ui.LocalOverlaySecurity
 import com.byteapps.graffito.ui.ScreenScaffold
 import com.byteapps.graffito.ui.ShellFieldState
 import com.byteapps.graffito.ui.ShellTextField
+import com.byteapps.graffito.ui.TuneIcon
 import com.byteapps.graffito.ui.rememberShellField
 import com.byteapps.graffito.ui.secretKeyboard
 import uniffi.graffito_ffi.ViewSection
@@ -99,13 +97,16 @@ const val DUST_SATS = 330
 
 /** Whether the Review button can be pressed: the same rule the Slint button uses, per way of paying. */
 fun composeReviewEnabled(ui: UiView, view: ComposeView): Boolean {
-    val ready = ui.spendEnough && view.giftValid
+    val ready = ui.spendEnough && view.giftValid && !composeOversize(view)
     return when {
         view.composeSending -> false
         ui.fundExternal -> if (ui.fundingReady) ready else true // not ready: the button opens the funding wallets
         else -> ready && !ui.walletScanBusy
     }
 }
+
+/** The shell reports a note over the size ceiling as the cost line "... too large to broadcast" (and clears the cost card). */
+fun composeOversize(view: ComposeView): Boolean = view.costLine.contains("too large", ignoreCase = true)
 
 /** What the Review button says (UX plan: "Review"; watch-only and external signing continue to "Sign on another device"). */
 fun composeReviewLabel(ui: UiView, view: ComposeView): String = when {
@@ -132,12 +133,11 @@ private fun composeReviewTag(ui: UiView): String = when {
 }
 
 /**
- * Write a note: To, the note, a strip of status pills (each opens that setting's per-note sheet), the cost,
- * and a pinned Review button. The gear in the bar opens the options menu (one row per setting, reset, edit
- * defaults). Policy lives in Settings; whatever is changed here dies with the note (the shell resets it).
- * Back asks before it throws a draft away.
+ * Write a note: To, the note, one cost line, and ONE Options row that opens a sheet (one row per setting, reset,
+ * edit defaults), with a pinned Review button. Policy lives in Settings; whatever is changed here dies with the
+ * note (the shell resets it). Back asks before it throws a draft away.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ComposeScreen(
     ui: UiView,
@@ -155,19 +155,11 @@ fun ComposeScreen(
     var askDiscard by remember { mutableStateOf(false) }
     val dirty = text.text.isNotBlank()
     val requestBack = { if (dirty) askDiscard = true else onBack() }
-    // The gear menu and a sheet are windows of their own and take back themselves.
+    // The options sheet and a per-setting sheet are windows of their own and take back themselves.
     BackHandler(enabled = view.sheetKind.isEmpty() && !view.cardOpen) { requestBack() }
 
     ScreenScaffold(
         Route.COMPOSE, "New note", requestBack, compact = true,
-        actions = {
-            Box {
-                IconButton(onClick = { dispatch(Action.Compose(ComposeAction.CardToggle)) }, modifier = Modifier.size(48.dp).testTag(Ids.CARD_TOGGLE)) {
-                    Icon(Icons.Filled.Settings, contentDescription = "Options for this note")
-                }
-                OptionsMenu(ui, view, change, dispatch, input)
-            }
-        },
         bottomBar = { ReviewBar(ui, view, text.text.isNotBlank(), dispatch) },
     ) { pad ->
         Column(
@@ -182,32 +174,34 @@ fun ComposeScreen(
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                if (!ui.watchOnly) Pill(view.pillVisibility, view.ovVisibility, "visibility", false, dispatch)
-                if (ui.directed && view.pillQuantumTappable) Pill(view.pillQuantum, view.ovQuantum, "quantum", view.pillQuantumMuted, dispatch)
-                if (!ui.watchOnly && ui.payFrom == "notebook") Pill(view.pillPassphrase, view.ovPassphrase, "passphrase", false, dispatch)
-                Pill(view.pillFee, view.ovFee, "fee", false, dispatch)
-                if (ui.directed) Pill(view.pillGift, view.ovGift, "gift", false, dispatch)
-                if (!ui.fundExternal) Pill(view.pillPayfrom, view.ovPayfrom, "payfrom", false, dispatch)
-            }
             CostSection(ui, view)
+            OptionsRow(ui, view, dispatch)
             Problems(ui, view, text.text.isNotBlank(), dispatch)
+            // A watch-only notebook builds public notes only, whatever the (private) draft flag says.
+            val publicNote = ui.watchOnly || !view.composePrivate
             Text(
-                if (view.composePrivate) "Encrypted forever on-chain: only your key and the recipient can read it."
-                else "Public notes are world-readable, forever.",
+                if (publicNote) "Public notes are world-readable, forever."
+                else "Encrypted forever on-chain: only your key and the recipient can read it.",
                 style = MaterialTheme.typography.bodySmall,
-                color = if (view.composePrivate) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                color = if (publicNote) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
 
+    if (view.cardOpen && view.sheetKind.isEmpty()) OptionsSheet(ui, view, dispatch, input)
     if (view.sheetKind.isNotEmpty()) OverrideSheet(ui, view, change, dispatch, input)
     if (askDiscard) {
         AlertDialog(
             onDismissRequest = { askDiscard = false },
             title = { Text("Discard this note?") },
             text = { Text("What you have written will be lost.") },
-            confirmButton = { TextButton(onClick = { askDiscard = false; onBack() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Discard") } },
+            confirmButton = {
+                TextButton(
+                    onClick = { askDiscard = false; onBack() },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) { Text("Discard") }
+            },
             dismissButton = { TextButton(onClick = { askDiscard = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Keep writing") } },
         )
     }
@@ -257,57 +251,107 @@ private fun NoteField(text: ShellFieldState, secret: Boolean) {
     )
 }
 
-@Composable
-private fun Pill(label: String, overridden: Boolean, key: String, muted: Boolean, dispatch: (Action) -> Unit) {
-    AssistChip(
-        onClick = { dispatch(Action.Compose(ComposeAction.CardRow(key))) },
-        label = { Text(label) },
-        colors = if (overridden) AssistChipDefaults.assistChipColors(containerColor = MaterialTheme.colorScheme.secondaryContainer) else AssistChipDefaults.assistChipColors(),
-        modifier = Modifier
-            .testTag(Ids.CARD_ROW)
-            .semantics { if (overridden) stateDescription = "Changed for this note"; contentDescription = "$label. Change" },
-    )
+private val FEE_NAMES = listOf("Economy", "Normal", "Fast", "Custom")
+
+/** The shell's quantum pill/row wording ("PQ off", "PQ 768+1024", "no PQ key") as words. */
+private fun quantumWords(s: String): String = s.replace("no PQ key", "No quantum key").replace("PQ", "Quantum")
+
+private fun cap(s: String): String = s.replaceFirstChar { it.uppercase() }
+
+private fun passphraseOffered(ui: UiView) = !ui.watchOnly && ui.payFrom == "notebook"
+private fun quantumOffered(ui: UiView, view: ComposeView) = ui.directed && view.pillQuantumTappable
+
+private fun anyOverride(view: ComposeView) =
+    view.hasOverrides || view.ovVisibility || view.ovFee || view.ovGift || view.ovPayfrom || view.ovChange || view.ovPassphrase || view.ovQuantum
+
+/** "Private · Normal fee · Quantum off": this note's settings in words, from the shell's own strings. */
+private fun optionsSummary(ui: UiView, view: ComposeView): String {
+    val parts = ArrayList<String>()
+    parts += if (ui.watchOnly) "Public" else view.cardVisibilityValue.ifEmpty { if (view.composePrivate) "Private" else "Public" }
+    parts += (FEE_NAMES.getOrElse(view.feeTier) { "Normal" }) + " fee"
+    if (ui.directed && view.giftSats.isNotEmpty()) parts += "Gift ${view.giftSats} sats"
+    if (passphraseOffered(ui) && view.pqPassphraseEnabled) parts += "Passphrase"
+    if (quantumOffered(ui, view)) parts += quantumWords(view.pillQuantum)
+    return parts.joinToString(" · ")
 }
 
-/** The gear's menu: one row per setting with its current value, then Reset and Edit defaults. */
+/** The one Options row: what this note's settings are, and a way to change them. A dot says one differs from the defaults. */
 @Composable
-private fun OptionsMenu(ui: UiView, view: ComposeView, change: ChangeView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long) {
-    DropdownMenu(expanded = view.cardOpen, onDismissRequest = { input(ViewInput.CardOpen(false)) }) {
-        @Composable fun row(title: String, value: String, overridden: Boolean, key: String, muted: Boolean = false) {
-            DropdownMenuItem(
-                text = {
-                    Column {
-                        Text(title + if (overridden) " · changed" else "")
+private fun OptionsRow(ui: UiView, view: ComposeView, dispatch: (Action) -> Unit) {
+    val changed = anyOverride(view)
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.outlinedCardColors()) {
+        ListItem(
+            leadingContent = {
+                if (changed) BadgedBox(badge = { Badge() }) { Icon(TuneIcon, contentDescription = null) } else Icon(TuneIcon, contentDescription = null)
+            },
+            headlineContent = { Text("Options") },
+            supportingContent = { Text(optionsSummary(ui, view)) },
+            trailingContent = { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null) },
+            modifier = Modifier
+                .heightIn(min = 56.dp)
+                .clickable(role = Role.Button) { dispatch(Action.Compose(ComposeAction.CardToggle)) }
+                .testTag(Ids.CARD_TOGGLE)
+                .semantics { if (changed) stateDescription = "Changed for this note" },
+        )
+    }
+}
+
+/** The options sheet: one row per setting with its current value (each opens that setting's sheet), then Reset and Edit defaults. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OptionsSheet(ui: UiView, view: ComposeView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long) {
+    val overlay = LocalOverlaySecurity.current
+    val secure = overlay.windowsBound && overlay.overSecureScreen
+    ModalBottomSheet(
+        onDismissRequest = { input(ViewInput.CardOpen(false)) },
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        properties = ModalBottomSheetProperties(
+            securePolicy = if (secure) androidx.compose.ui.window.SecureFlagPolicy.SecureOn else androidx.compose.ui.window.SecureFlagPolicy.Inherit,
+        ),
+    ) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            Text("Options for this note", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
+            @Composable fun row(title: String, value: String, overridden: Boolean, key: String, muted: Boolean = false) {
+                ListItem(
+                    headlineContent = { Text(title) },
+                    supportingContent = {
                         Text(
-                            value, style = MaterialTheme.typography.bodySmall,
+                            value + if (overridden) " · changed for this note" else "",
                             color = if (muted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    }
-                },
-                onClick = { dispatch(Action.Compose(ComposeAction.CardRow(key))) },
-                modifier = Modifier.heightIn(min = 56.dp).testTag(Ids.CARD_ROW),
-            )
+                    },
+                    trailingContent = { Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null) },
+                    modifier = Modifier.heightIn(min = 56.dp).clickable(role = Role.Button) { dispatch(Action.Compose(ComposeAction.CardRow(key))) }.testTag(Ids.CARD_ROW),
+                )
+            }
+            if (!ui.watchOnly) row("Visibility", view.cardVisibilityValue, view.ovVisibility, "visibility")
+            row("Fee", cap(view.cardFeeValue), view.ovFee, "fee")
+            if (ui.directed) row("Gift", view.pillGift.removePrefix("Gift ").let { if (it.isNotEmpty() && it.all(Char::isDigit)) "$it sats" else it }, view.ovGift, "gift")
+            if (!ui.fundExternal) {
+                row("Pay from", view.pillPayfrom, view.ovPayfrom, "payfrom")
+            } else {
+                // Funded by an external wallet: nothing to choose here, so a row that only says which.
+                ListItem(
+                    headlineContent = { Text("Pay from") },
+                    supportingContent = { Text(view.payfromSourceLabel.ifEmpty { view.payFromLabel }) },
+                    modifier = Modifier.heightIn(min = 56.dp),
+                )
+            }
+            row("Change", ui.changeDestLabel, view.ovChange, "change")
+            if (passphraseOffered(ui)) row("Passphrase", view.cardPassphraseValue, view.ovPassphrase, "passphrase")
+            if (quantumOffered(ui, view)) row("Quantum protection", quantumWords(view.cardQuantumValue), view.ovQuantum, "quantum", view.cardQuantumMuted)
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            if (view.hasOverrides) {
+                TextButton(
+                    onClick = { dispatch(Action.Compose(ComposeAction.ComposeResetOverrides)) },
+                    modifier = Modifier.padding(horizontal = 8.dp).heightIn(min = 48.dp).testTag(Ids.COMPOSE_RESET),
+                ) { Text("Reset to defaults") }
+            }
+            TextButton(
+                onClick = { dispatch(Action.Compose(ComposeAction.ComposeEditDefaults)) },
+                modifier = Modifier.padding(horizontal = 8.dp).heightIn(min = 48.dp).testTag(Ids.COMPOSE_EDIT_DEFAULTS),
+            ) { Text("Edit writing defaults…") }
         }
-        if (!ui.watchOnly) row("New notes", view.cardVisibilityValue, view.ovVisibility, "visibility")
-        row("Fee", view.cardFeeValue, view.ovFee, "fee")
-        if (ui.directed) row("Gift to recipients", view.pillGift, view.ovGift, "gift")
-        if (!ui.fundExternal) row("Pay from", view.pillPayfrom, view.ovPayfrom, "payfrom")
-        row("Change", ui.changeDestLabel, view.ovChange, "change")
-        if (!ui.watchOnly && ui.payFrom == "notebook") row("Passphrase", view.cardPassphraseValue, view.ovPassphrase, "passphrase")
-        if (ui.directed && view.pillQuantumTappable) row("Quantum encryption", view.cardQuantumValue, view.ovQuantum, "quantum", view.cardQuantumMuted)
-        HorizontalDivider()
-        if (view.hasOverrides) {
-            DropdownMenuItem(
-                text = { Text("Reset this note to defaults") },
-                onClick = { dispatch(Action.Compose(ComposeAction.ComposeResetOverrides)) },
-                modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.COMPOSE_RESET),
-            )
-        }
-        DropdownMenuItem(
-            text = { Text("Edit writing defaults…") },
-            onClick = { dispatch(Action.Compose(ComposeAction.ComposeEditDefaults)) },
-            modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.COMPOSE_EDIT_DEFAULTS),
-        )
     }
 }
 
@@ -337,12 +381,9 @@ private fun CostSection(ui: UiView, view: ComposeView) {
                 }
             }
         }
-    } else if (view.costLine.isNotEmpty()) {
-        val bad = view.costLine.contains("too large", ignoreCase = true)
-        Text(
-            view.costLine, style = MaterialTheme.typography.bodyMedium,
-            color = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+    } else if (view.costLine.isNotEmpty() && !composeOversize(view)) {
+        // An oversize note says so in the bottom bar, next to the disabled button, not here.
+        Text(view.costLine, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -360,7 +401,8 @@ private fun CostRow(label: String, value: String) {
  */
 @Composable
 private fun Problems(ui: UiView, view: ComposeView, hasText: Boolean, dispatch: (Action) -> Unit) {
-    if (!ui.fundExternal && !ui.spendEnough && hasText) {
+    // An oversize note also fails the funds check (the shell folds one into the other); its reason is in the bar.
+    if (!ui.fundExternal && !ui.spendEnough && hasText && !composeOversize(view)) {
         Problem(
             "Not enough funds for this note",
             "Publishing costs a small network fee, and the selected coins do not cover it. Add funds to this notebook, or choose other coins.",
@@ -395,26 +437,32 @@ private fun Problem(title: String, detail: String, action: Pair<String, () -> Un
     }
 }
 
-/** The pinned primary action. */
+/** The pinned primary action, with the reason it is off (and the way out) next to it. */
 @Composable
 private fun ReviewBar(ui: UiView, view: ComposeView, hasText: Boolean, dispatch: (Action) -> Unit) {
     val enabled = composeReviewEnabled(ui, view)
     // The reason the button is off (or the shell's refusal) sits next to it: in the page, at large font sizes it
     // was below the fold, and the user saw a dead button with no reason. The full card stays in the page.
-    val reason = when {
-        ui.status.isNotEmpty() -> ui.status
-        !ui.fundExternal && !ui.spendEnough && hasText -> "Not enough funds for this note. See below."
-        ui.directed && !view.giftValid -> "The gift is too small. See below."
-        else -> ""
+    val chooseCoins: Pair<String, () -> Unit> = "Choose coins" to { dispatch(Action.Compose(ComposeAction.CardRow("payfrom"))) }
+    val fixGift: Pair<String, () -> Unit> = "Fix the gift" to { dispatch(Action.Compose(ComposeAction.CardRow("gift"))) }
+    val (reason: String, action: Pair<String, () -> Unit>?) = when {
+        ui.status.isNotEmpty() -> ui.status to null
+        composeOversize(view) -> "This note is too long to publish. Shorten it." to null
+        !ui.fundExternal && !ui.spendEnough && hasText -> "Not enough funds for this note." to chooseCoins
+        ui.directed && !view.giftValid -> "The gift is too small." to fixGift
+        else -> "" to null
     }
-    Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth().imePadding()) {
+    Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
       Column {
         // Only the shell's own status carries the STATUS tag (flows read it); the local reason is plain text.
         if (ui.status.isNotEmpty()) StatusLine(ui.status, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp))
-        else if (reason.isNotEmpty()) Text(
-            reason, Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
-        )
+        else if (reason.isNotEmpty()) Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(reason, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            if (action != null) TextButton(onClick = action.second, modifier = Modifier.heightIn(min = 48.dp)) { Text(action.first) }
+        }
         Button(
             onClick = { if (enabled) dispatch(composeReviewAction(ui)) },
             enabled = enabled,
@@ -523,7 +571,7 @@ private fun VisibilitySheet(ui: UiView, view: ComposeView, dispatch: (Action) ->
     }
 }
 
-private val FEE_TIERS = listOf("economy", "normal", "fast", "custom")
+private val FEE_TIERS = FEE_NAMES
 
 @Composable
 private fun FeeSheet(view: ComposeView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long) {
@@ -539,16 +587,18 @@ private fun FeeSheet(view: ComposeView, dispatch: (Action) -> Unit, input: (View
     val rate = rememberShellField(view.rateText, ViewSection.COMPOSE) { input(ViewInput.RateText(it)) }
     var focused by remember { mutableStateOf(false) }
     val bad = rate.text.toDoubleOrNull().let { it == null || it <= 0.0 }
+    // The rate is the tier's own unless Custom is picked; only then is it the user's to type.
+    val custom = view.feeTier == 3
     ShellTextField(
         rate,
         Modifier.testTag(Ids.SET_FEE_RATE).onFocusChanged { f ->
             if (focused && !f.isFocused && !bad) dispatch(Action.Compose(ComposeAction.SetFeeRate(rate.text)))
             focused = f.isFocused
         },
-        label = "Fee rate (sat/vB)", singleLine = true, isError = bad,
+        label = "Fee rate (sat/vB)", singleLine = true, isError = bad && custom, enabled = custom,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { if (!bad) dispatch(Action.Compose(ComposeAction.SetFeeRate(rate.text))) }),
-        supportingText = { Text(if (bad) "Enter a fee rate above 0. A note below the network's minimum is refused." else "Higher rates are confirmed sooner.") },
+        supportingText = { Text(if (!custom) "Pick Custom to set your own rate." else if (bad) "Enter a fee rate above 0. A note below the network's minimum is refused." else "Higher rates are confirmed sooner.") },
     )
 }
 
@@ -595,15 +645,14 @@ private fun PayFromSheet(ui: UiView, dispatch: (Action) -> Unit, input: (ViewInp
 private fun ChangeSheet(ui: UiView, change: ChangeView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long) {
     Column(Modifier.selectableGroup()) {
         if (ui.spendingCapable && ui.spendingEnabled) {
-            ChoiceRowItem("Spending wallet · fresh change", null, ui.changeChoice == "spending", Ids.CHANGE_PICK) {
+            ChoiceRowItem("Spending wallet · fresh change", null, effectiveChangeChoice(ui, change) == "spending", Ids.CHANGE_PICK) {
                 dispatch(Action.Change(ChangeAction.ChangePick("spending")))
             }
         }
-        ChoiceRowItem("Notebook", null, ui.changeChoice == "notebook", Ids.CHANGE_PICK) { dispatch(Action.Change(ChangeAction.ChangePick("notebook"))) }
-        ChoiceRowItem("Custom address…", null, ui.changeChoice == "custom", Ids.CHANGE_PICK) { dispatch(Action.Change(ChangeAction.ChangePick("custom"))) }
+        ChoiceRowItem("Back to your notebook", null, effectiveChangeChoice(ui, change) == "notebook", Ids.CHANGE_PICK) { dispatch(Action.Change(ChangeAction.ChangePick("notebook"))) }
+        ChoiceRowItem("Custom address…", null, effectiveChangeChoice(ui, change) == "custom", Ids.CHANGE_PICK) { dispatch(Action.Change(ChangeAction.ChangePick("custom"))) }
     }
-    if (ui.changeChoice == "custom") ChangeAddressField(ui, change, dispatch, input)
-    Text("Now: ${ui.changeDestLabel}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (effectiveChangeChoice(ui, change) == "custom") ChangeAddressField(ui, change, dispatch, input)
     if (ui.fundingWallets.isNotEmpty()) {
         TextButton(
             onClick = { input(ViewInput.SheetKind("")); dispatch(Action.Compose(ComposeAction.ChangeOpen)) },
@@ -639,7 +688,7 @@ private fun PassphraseSheet(view: ComposeView, dispatch: (Action) -> Unit, input
             .testTag(Ids.SET_PASSPHRASE_ENABLED),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("Ask for a passphrase", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Text("Lock with a passphrase", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
         Switch(checked = on, onCheckedChange = null)
     }
     if (!on) {
