@@ -131,7 +131,41 @@ jobs:
       - name: app-core Core RPC suite against the regtest node
         run: cargo test --locked -p app-core --test core_rpc_conformance -- --test-threads=1
 
+  # Which jobs a change needs. The Mac and iOS jobs build the shared Rust core for Apple, so they run on
+  # any change except one that touches only Android code, Android test scripts or docs (owner's call,
+  # 2026-12-14, while the native port works on Android first). Skipped jobs count as passed. The merge
+  # queue, pushes to main and manual runs always run everything.
+  changes:
+    name: Changed paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      apple: ${{ steps.paths.outputs.apple }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != pull_request ]; then echo "apple=true" >> "$GITHUB_OUTPUT"; echo "$EVENT: all jobs"; exit 0; fi
+          # A pull_request run checks out the merge commit: its first parent is the base, so this is the PR's change.
+          git diff --name-only HEAD^1 HEAD > changed.txt
+          echo "$(wc -l < changed.txt) changed files"
+          apple_relevant="$(grep -vE '^(android/|docs/|scripts/check-bare-clicks\.sh$|[^/]+\.md$)' changed.txt || true)"
+          if [ -n "$apple_relevant" ]; then
+            echo "apple=true" >> "$GITHUB_OUTPUT"
+            echo "Mac and iOS jobs run; first files that need them:"; echo "$apple_relevant" | head -5
+          else
+            echo "apple=false" >> "$GITHUB_OUTPUT"
+            echo "Android/docs-only change: Mac and iOS jobs skip"
+          fi
+
   macos-app:
+    needs: changes
+    if: ${{ needs.changes.outputs.apple == 'true' }}
     name: Mac app (build + tests)
     runs-on: macos-latest
     timeout-minutes: 60
@@ -156,6 +190,8 @@ jobs:
         run: cargo test --locked -p graffito-shell --features app
 
   ios-app:
+    needs: changes
+    if: ${{ needs.changes.outputs.apple == 'true' }}
     name: iOS app (build)
     runs-on: macos-latest
     timeout-minutes: 60
