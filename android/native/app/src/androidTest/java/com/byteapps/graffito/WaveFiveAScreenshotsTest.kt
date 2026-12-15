@@ -8,6 +8,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.ComposeTestRule
@@ -80,7 +81,10 @@ class WaveFiveAScreenshotsTest {
             Shot("sweep", Route.SWEEP, sweep),
             Shot("sweep-custom-rate", Route.SWEEP, sweep.copy(sweep = sweep.sweep.copy(sweepTier = 3, sweepRateText = "7"))),
             Shot("sweep-coins-open", Route.SWEEP, sweep.copy(sweep = sweep.sweep.copy(sweepInputsExpanded = true))),
-            Shot("sweep-locktime-open", Route.SWEEP, sweep.copy(sweep = sweep.sweep.copy(sweepLocktimeExpanded = true))),
+            Shot("sweep-locktime-open", Route.SWEEP, sweep.copy(sweep = sweep.sweep.copy(sweepLocktimeExpanded = true))) { r ->
+                // The open section sits below the fold at the largest font: show it, or the shot equals "sweep".
+                r.onAllNodesWithTag(Ids.SET_SWEEP_LOCKTIME).onFirst().performScrollTo()
+            },
             Shot("sweep-own-notebook", Route.SWEEP, sweep.copy(sweep = sweep.sweep.copy(
                 sweepDestNote = "Heads up: sweeping between your own notebooks publicly links their addresses on-chain."))),
             Shot("sweep-cant-cover-fee", Route.SWEEP, sweep.copy(sweep = sweep.sweep.copy(sweepCostLine = "balance 200 sats can't cover the ~290 sat fee"))),

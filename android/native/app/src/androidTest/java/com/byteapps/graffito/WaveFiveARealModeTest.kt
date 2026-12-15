@@ -17,6 +17,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
@@ -212,7 +213,12 @@ class WaveFiveARealModeTest {
         rule.waitUntil(WAIT_MS) { shown(Ids.homeNoteRow(0)) }
         tap(Ids.homeNoteRow(0))
         waitRoute(Route.NOTE)
-        rule.waitUntil(WAIT_MS) { shown(Ids.ACT_BUMP_OPEN) }
+        // On a timeout say why: the shell's own verdict on this note (status, bumpable) and its last lines.
+        try { rule.waitUntil(WAIT_MS) { shown(Ids.ACT_BUMP_OPEN) } } catch (e: Throwable) {
+            val n = model.app.note()
+            fail("Speed up never appeared: status=${n.noteStatus} bumpable=${n.noteBumpable} " +
+                "(home row 0 opened; txid $original); last core lines: ${RealEnv.cbLines().takeLast(8)}")
+        }
         TestEnv.screenshot("w5-real-note-pending.png")
         tap(Ids.ACT_BUMP_OPEN)
         rule.waitUntil(WAIT_MS) { shown(Ids.MODAL_BUMP) }
