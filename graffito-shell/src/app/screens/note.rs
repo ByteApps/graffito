@@ -232,6 +232,13 @@ pub fn fill_note_structured(&mut self, id: &str, keep_unlocked: bool) {
     let has_raw = n.raw_hex.as_deref().map(|r| !r.is_empty()).unwrap_or(false);
     let node = self.base_url().is_some() && !n.txids.is_empty();
     let bumpable = self.note_bumpable(store, &n);
+    // An own pending note that cannot be sped up says why (one line, no note content): otherwise a missing
+    // Speed up has no trace (Wave 5A's first real-mode run).
+    if own_pending && !bumpable && !self.ident.as_ref().map(|i| i.is_watch()).unwrap_or(false) {
+        if let Err(e) = app_core::compose::bump_refusal(store, &n) {
+            println!("cb: note-bump refused id={} reason={e}", n.note_id);
+        }
+    }
     // A Dropped note (the mempool lost it) needs its cached raw tx: the node no
     // longer has it, so case (b) could only fail.
     let can_resend = own_pending && (has_raw || (node && !n.dropped));

@@ -12,6 +12,9 @@ pub struct ExportPsbtView {
     pub psbt_frame_label: String,
     /// `in`.
     pub psbt_cost_line: String,
+    /// `in`. The unsigned PSBT as base64 (the text Copy puts on the clipboard), so a
+    /// client can show it, and a test can sign it elsewhere. Empty when no PSBT is built.
+    pub psbt_base64: String,
 }
 
 impl Default for ExportPsbtView {
@@ -20,6 +23,7 @@ impl Default for ExportPsbtView {
             psbt_qr: Default::default(),
             psbt_frame_label: Default::default(),
             psbt_cost_line: Default::default(),
+            psbt_base64: Default::default(),
         }
     }
 }

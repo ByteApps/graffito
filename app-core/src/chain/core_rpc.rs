@@ -1467,8 +1467,17 @@ impl CoreRpcTransport {
         let mut out = Vec::new();
         for e in list {
             if let Some(txid) = e.get("txid").and_then(|t| t.as_str()) {
+                let confirmations = e.get("confirmations").and_then(|c| c.as_i64()).unwrap_or(0);
+                // Negative confirmations = a CONFLICTED tx (replaced by a
+                // speed-up, or double-spent): in neither the mempool nor the
+                // chain, so `getrawtransaction` cannot return it and one such
+                // entry failed the whole history (every refresh after a
+                // Speed up, found by the native Android regtest test).
+                // Esplora and Electrum never list a replaced tx either.
+                if confirmations < 0 {
+                    continue;
+                }
                 if seen.insert(txid.to_string()) {
-                    let confirmations = e.get("confirmations").and_then(|c| c.as_i64()).unwrap_or(0);
                     out.push((txid.to_string(), confirmations > 0));
                 }
             }
@@ -2013,6 +2022,29 @@ mod tests {
             "must materialize only the 50-item page, not the wallet's other 12 txs"
         );
         assert_eq!(mock.call_count("listtransactions"), 1);
+    }
+
+    /// A tx replaced by a speed-up stays in Core's wallet list with
+    /// NEGATIVE confirmations (conflicted). It must not be listed, or
+    /// fetched: `getrawtransaction` cannot return it, and one such entry
+    /// used to fail the whole history, so every refresh after a Speed up
+    /// failed.
+    #[test]
+    fn txs_route_skips_a_replaced_conflicted_tx() {
+        let mock = MockRpcServer::start();
+        script_watch_ceremony(&mock);
+        let addr = test_addr();
+        let mut entries = listtransactions_entries(2, 1);
+        entries.as_array_mut().unwrap().push(serde_json::json!({"txid": "replaced", "confirmations": -1, "time": 5}));
+        mock.set("listtransactions", MockResponse::Ok(entries));
+        mock.set("getrawtransaction", MockResponse::Ok(always_touching_tx(&addr)));
+        let core = core_transport(&mock);
+
+        let json = core.get_text(&format!("/address/{addr}/txs")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v.as_array().unwrap().len(), 3, "two confirmed + one mempool; the replaced one is not history");
+        assert_eq!(mock.call_count("getrawtransaction"), 3, "the replaced tx is never fetched");
+        assert!(!json.contains("\"replaced\""), "{json}");
     }
 
     /// Same 60-confirmed-tx history, no mempool noise. A `/txs/chain/c1`

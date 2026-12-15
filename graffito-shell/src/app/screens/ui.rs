@@ -373,6 +373,7 @@ pub fn on_funding_clear(&mut self) {
         self.funding = None;
         self.funding_coins.clear();
         self.built_psbt = None;
+        self.view.export_psbt.psbt_base64 = "".into();
         self.signed_psbt = None;
         self.view.funding_wallet_screen.funding_descriptor = "".into();
         self.view.funding_wallet_screen.funding_feedback = "".into();

@@ -86,7 +86,7 @@ class WaveThreeRealModeTest {
         // A key first: import the public test phrase through the native import screen.
         tap(Ids.DOOR_IMPORT)
         waitRoute(Route.IMPORT_KEY)
-        rule.onNodeWithTag(Ids.IMPORT_FIELD).performTextReplacement(RealEnv.ABANDON)
+        rule.onNodeWithTag(Ids.IMPORT_FIELD).performTextReplacement(RealEnv.claimKey("WaveThreeRealModeTest", RealEnv.ABANDON))
         rule.waitUntil(WAIT_MS) { rule.onNodeWithTag(Ids.IMPORT_CONFIRM).fetchSemanticsNode().config.contains(SemanticsProperties.Disabled).not() }
         tap(Ids.IMPORT_CONFIRM)
         waitRoute(Route.NOTEBOOKS)
