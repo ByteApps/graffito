@@ -3,6 +3,7 @@ package com.byteapps.graffito
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -264,7 +265,8 @@ class WaveFourScreensTest {
         val v = fixture("confirm")
         show(v)
         rule.onNodeWithText("Transaction details").performScrollTo().settledClick(rule)
-        rule.onNodeWithText(v.confirm.confirmOutputs.first().title).performScrollTo().assertIsDisplayed()
+        // The note's text shows twice once the details are open ("Your note" and its output row): check the row.
+        rule.onAllNodesWithText(v.confirm.confirmOutputs.first().title).onLast().performScrollTo().assertIsDisplayed()
         tap(Ids.NAV_BACK)
         assertEquals(listOf<Action>(Action.Ui(UiAction.NavBack)), sent)
     }

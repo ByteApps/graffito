@@ -309,7 +309,10 @@ private fun OptionsSheet(ui: UiView, view: ComposeView, dispatch: (Action) -> Un
             securePolicy = if (secure) androidx.compose.ui.window.SecureFlagPolicy.SecureOn else androidx.compose.ui.window.SecureFlagPolicy.Inherit,
         ),
     ) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+        // The rows scroll; the two actions stay pinned under them, so at large font sizes they are never pushed
+        // below the sheet's edge.
+        Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+        Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())) {
             Text("Options for this note", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
             @Composable fun row(title: String, value: String, overridden: Boolean, key: String, muted: Boolean = false) {
                 ListItem(
@@ -340,6 +343,7 @@ private fun OptionsSheet(ui: UiView, view: ComposeView, dispatch: (Action) -> Un
             row("Change", ui.changeDestLabel, view.ovChange, "change")
             if (passphraseOffered(ui)) row("Passphrase", view.cardPassphraseValue, view.ovPassphrase, "passphrase")
             if (quantumOffered(ui, view)) row("Quantum protection", quantumWords(view.cardQuantumValue), view.ovQuantum, "quantum", view.cardQuantumMuted)
+        }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             if (view.hasOverrides) {
                 TextButton(
