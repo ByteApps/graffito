@@ -678,6 +678,8 @@ Views {
         cost_fee: "~360 sats (~$0.26)",
         cost_gift: "+330 sats",
         cost_dust: "+330 sats",
+        cost_total_with_gift: "~917 sats",
+        gift_recipient_count: 1,
         compose_sending: false,
         gift_sats: "330",
         gift_expanded: false,
@@ -782,6 +784,7 @@ Views {
                 amount: "200,000",
                 kind: "input",
                 detail: "",
+                address_full: "bcrt1p2caqg0ht8m7dykfrx2lnrcc85kxs09m3vgur9fl6emljxktnu7es6hrewe",
             },
         ],
         confirm_outputs: [
@@ -791,6 +794,7 @@ Views {
                 amount: "",
                 kind: "note",
                 detail: "504e54453130302048617070792062697274686461792120506169642066726f6d20636f6c642073746f726167652e",
+                address_full: "",
             },
             PsbtRow {
                 title: "bcrt1pxs94vakt8gnqrwhuxdscwkx5e…",
@@ -798,6 +802,7 @@ Views {
                 amount: "330",
                 kind: "recipient",
                 detail: "",
+                address_full: "bcrt1pxs94vakt8gnqrwhuxdscwkx5eu7es6hrewe0q4zv5c3y2f8krqmeyu58",
             },
             PsbtRow {
                 title: "bcrt1p8wpt9v4frpf3tkn0srd97pks…",
@@ -805,6 +810,7 @@ Views {
                 amount: "330",
                 kind: "self",
                 detail: "",
+                address_full: "bcrt1p8wpt9v4frpf3tkn0srd97pksgsxc5hs52lafxwru9kgeephvs7rqjeprhg",
             },
             PsbtRow {
                 title: "bcrt1p2caqg0ht8m7dykfrx2lnrcc…",
@@ -812,6 +818,7 @@ Views {
                 amount: "198,980",
                 kind: "change",
                 detail: "",
+                address_full: "bcrt1p2caqg0ht8m7dykfrx2lnrcc85kxs09m3vgur9fl6emljxktnu7es6hrewe",
             },
         ],
         confirm_note: "Happy birthday! Paid from cold storage.",
@@ -819,6 +826,11 @@ Views {
         confirm_locktime_line: "Locktime 146209 · block height",
         confirm_txid: "aaaaaaaabbbbbbbbccccccccddddddddaaaaaaaabbbbbbbbccccccccdddddddd",
         confirm_context: "Directed note · regtest",
+        confirm_private: false,
+        confirm_directed: true,
+        confirm_network: "regtest",
+        confirm_recipient_name: "Bob",
+        confirm_total_sats: "690",
         wallet_tx_busy: false,
     },
     coins: CoinsView {

@@ -60,6 +60,35 @@ pub fn labeled_prevouts(
         .collect()
 }
 
+/// The derived display facts `show_confirm` publishes next to the rows
+/// (`ConfirmView::confirm_private` etc.). Everything here reads the decoded
+/// [`app_core::confirm::TxSummary`] (byte truth); `ctx` only supplies the
+/// contact name for an address the bytes already identified as a recipient.
+pub(crate) struct ConfirmFacts {
+    pub private: bool,
+    pub directed: bool,
+    pub recipient_name: String,
+    pub total_sats: String,
+}
+
+pub(crate) fn confirm_facts(sum: &app_core::confirm::TxSummary, ctx: &app_core::confirm::ConfirmCtx) -> ConfirmFacts {
+    let recipient_rows = sum.outputs.iter().filter(|o| o.kind == "recipient").count();
+    // A name only for exactly ONE recipient output that has a contact name.
+    let recipient_name = if recipient_rows != 1 {
+        String::new()
+    } else if !ctx.recipients.is_empty() {
+        ctx.recipients.first().and_then(|(_, n)| n.clone()).unwrap_or_default()
+    } else {
+        ctx.recipient_name.clone().unwrap_or_default()
+    };
+    ConfirmFacts {
+        private: sum.private_note,
+        directed: recipient_rows > 0,
+        recipient_name,
+        total_sats: sum.total_leaving.map(commas).unwrap_or_default(),
+    }
+}
+
 impl State {
 /// Post-broadcast bookkeeping for a watch-mode compose: record the public
 /// note as Pending with the same ledger effects as a keyed compose —
@@ -480,6 +509,7 @@ pub fn show_confirm(&mut self, pending: PendingBroadcast, ctx: app_core::confirm
                 amount: r.amount.clone().into(),
                 kind: r.kind.clone().into(),
                 detail: r.detail.clone().into(),
+                address_full: r.address_full.clone(),
             })
             .collect()
     };
@@ -491,6 +521,12 @@ pub fn show_confirm(&mut self, pending: PendingBroadcast, ctx: app_core::confirm
     st.view.ui.confirm_warn = sum.warn.clone().unwrap_or_default().into();
     st.view.confirm.confirm_txid = sum.txid.clone().into();
     st.view.confirm.confirm_context = pending.context.clone().into();
+    let facts = confirm_facts(&sum, &ctx);
+    st.view.confirm.confirm_private = facts.private;
+    st.view.confirm.confirm_directed = facts.directed;
+    st.view.confirm.confirm_network = st.network.as_str().to_string();
+    st.view.confirm.confirm_recipient_name = facts.recipient_name;
+    st.view.confirm.confirm_total_sats = facts.total_sats;
     println!(
         "cb: confirm show kind={} txid={} fee={} vsize={} inputs={} outputs={} lock_time={} warn={}",
         pending.kind,
@@ -1079,5 +1115,90 @@ pub fn on_confirm_broadcast(&mut self) {
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod confirm_facts_tests {
+    use super::*;
+    use app_core::confirm::{ConfirmCtx, SummaryRow, TxSummary};
+
+    fn row(kind: &str, amount: &str) -> SummaryRow {
+        SummaryRow {
+            title: String::new(),
+            subtitle: String::new(),
+            amount: amount.into(),
+            kind: kind.into(),
+            detail: String::new(),
+            address_full: String::new(),
+        }
+    }
+
+    fn summary(outputs: Vec<SummaryRow>, private: bool, leaving: Option<u64>) -> TxSummary {
+        TxSummary {
+            txid: String::new(),
+            inputs: Vec::new(),
+            outputs,
+            total_in: Some(200_000),
+            total_out: 199_640,
+            fee: Some(360),
+            vsize: 180,
+            fee_line: String::new(),
+            lock_time: 0,
+            lock_time_line: String::new(),
+            warn: None,
+            private_note: private,
+            total_leaving: leaving,
+        }
+    }
+
+    fn ctx(recipient_name: Option<&str>) -> ConfirmCtx {
+        ConfirmCtx {
+            network: bitcoin::Network::Regtest,
+            prevouts: Default::default(),
+            self_spks: Vec::new(),
+            spending_spks: Vec::new(),
+            expected_change: None,
+            recipient: Some("bcrt1x".into()),
+            recipient_name: recipient_name.map(str::to_string),
+            recipients: Vec::new(),
+            note_preview: None,
+            tip_height: None,
+        }
+    }
+
+    /// The confirm fixture's shape: directed note, gift 330, fee 360 ->
+    /// 200,000 in, 330 + 198,980 back to the user -> 690 leaves.
+    #[test]
+    fn directed_private_note_with_named_contact() {
+        let sum = summary(
+            vec![row("note", ""), row("recipient", "330"), row("self", "330"), row("change", "198,980")],
+            true,
+            Some(690),
+        );
+        let f = confirm_facts(&sum, &ctx(Some("Bob")));
+        assert!(f.private && f.directed);
+        assert_eq!(f.recipient_name, "Bob");
+        assert_eq!(f.total_sats, "690");
+    }
+
+    #[test]
+    fn self_note_is_not_directed_and_unknown_total_is_empty() {
+        let sum = summary(vec![row("note", ""), row("self", "330"), row("change", "1,000")], false, None);
+        let f = confirm_facts(&sum, &ctx(Some("Bob")));
+        assert!(!f.private && !f.directed);
+        assert_eq!(f.recipient_name, "");
+        assert_eq!(f.total_sats, "");
+    }
+
+    #[test]
+    fn several_recipients_carry_no_single_name() {
+        let sum = summary(vec![row("recipient", "330"), row("recipient", "330")], true, Some(1_360));
+        let mut c = ctx(None);
+        c.recipients = vec![("a".into(), Some("Ann".into())), ("b".into(), None)];
+        let f = confirm_facts(&sum, &c);
+        assert!(f.directed);
+        assert_eq!(f.recipient_name, "");
+        assert_eq!(f.total_sats, "1,360");
     }
 }

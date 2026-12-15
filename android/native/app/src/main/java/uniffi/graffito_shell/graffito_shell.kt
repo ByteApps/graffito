@@ -1757,6 +1757,18 @@ data class ComposeView (
     var `costDust`: kotlin.String
     , 
     /**
+     * `in`. Headline total including the gift(s) to recipients: fee (with
+     * any folded dust) + gift sats, e.g. "~917 sats". `ui.cost_total` stays
+     * fee + folded dust only. Empty whenever the cost card is hidden.
+     */
+    var `costTotalWithGift`: kotlin.String
+    , 
+    /**
+     * `in`. Number of gift recipients priced in the card (0 when none).
+     */
+    var `giftRecipientCount`: kotlin.Int
+    , 
+    /**
      * `in`.
      */
     var `composeSending`: kotlin.Boolean
@@ -2026,6 +2038,8 @@ public object FfiConverterTypeComposeView: FfiConverterRustBuffer<ComposeView> {
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterInt.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
@@ -2089,6 +2103,8 @@ public object FfiConverterTypeComposeView: FfiConverterRustBuffer<ComposeView> {
             FfiConverterString.allocationSize(value.`costFee`) +
             FfiConverterString.allocationSize(value.`costGift`) +
             FfiConverterString.allocationSize(value.`costDust`) +
+            FfiConverterString.allocationSize(value.`costTotalWithGift`) +
+            FfiConverterInt.allocationSize(value.`giftRecipientCount`) +
             FfiConverterBoolean.allocationSize(value.`composeSending`) +
             FfiConverterString.allocationSize(value.`giftSats`) +
             FfiConverterBoolean.allocationSize(value.`giftExpanded`) +
@@ -2151,6 +2167,8 @@ public object FfiConverterTypeComposeView: FfiConverterRustBuffer<ComposeView> {
             FfiConverterString.write(value.`costFee`, buf)
             FfiConverterString.write(value.`costGift`, buf)
             FfiConverterString.write(value.`costDust`, buf)
+            FfiConverterString.write(value.`costTotalWithGift`, buf)
+            FfiConverterInt.write(value.`giftRecipientCount`, buf)
             FfiConverterBoolean.write(value.`composeSending`, buf)
             FfiConverterString.write(value.`giftSats`, buf)
             FfiConverterBoolean.write(value.`giftExpanded`, buf)
@@ -2245,6 +2263,35 @@ data class ConfirmView (
     var `confirmContext`: kotlin.String
     , 
     /**
+     * `in`. The note's body is encrypted (decoded from the signed tx's
+     * OP_RETURN header, not from `confirm_note`). False for non-notes.
+     */
+    var `confirmPrivate`: kotlin.Boolean
+    , 
+    /**
+     * `in`. The tx pays a directed-note recipient other than the user.
+     */
+    var `confirmDirected`: kotlin.Boolean
+    , 
+    /**
+     * `in`. Active network name: "mainnet", "testnet4", "signet", "regtest".
+     */
+    var `confirmNetwork`: kotlin.String
+    , 
+    /**
+     * `in`. Contact name of a single directed recipient; empty when the
+     * recipient is unnamed, there are several, or the tx is not directed.
+     */
+    var `confirmRecipientName`: kotlin.String
+    , 
+    /**
+     * `in`. Total leaving the user's wallets (fee + gifts + any payment to
+     * others), thousands-separated sats, e.g. "690"; empty when an input
+     * amount is unknown. Decoded from the signed bytes.
+     */
+    var `confirmTotalSats`: kotlin.String
+    , 
+    /**
      * `in-out`.
      */
     var `walletTxBusy`: kotlin.Boolean
@@ -2272,6 +2319,11 @@ public object FfiConverterTypeConfirmView: FfiConverterRustBuffer<ConfirmView> {
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -2283,6 +2335,11 @@ public object FfiConverterTypeConfirmView: FfiConverterRustBuffer<ConfirmView> {
             FfiConverterString.allocationSize(value.`confirmLocktimeLine`) +
             FfiConverterString.allocationSize(value.`confirmTxid`) +
             FfiConverterString.allocationSize(value.`confirmContext`) +
+            FfiConverterBoolean.allocationSize(value.`confirmPrivate`) +
+            FfiConverterBoolean.allocationSize(value.`confirmDirected`) +
+            FfiConverterString.allocationSize(value.`confirmNetwork`) +
+            FfiConverterString.allocationSize(value.`confirmRecipientName`) +
+            FfiConverterString.allocationSize(value.`confirmTotalSats`) +
             FfiConverterBoolean.allocationSize(value.`walletTxBusy`)
     )
 
@@ -2294,6 +2351,11 @@ public object FfiConverterTypeConfirmView: FfiConverterRustBuffer<ConfirmView> {
             FfiConverterString.write(value.`confirmLocktimeLine`, buf)
             FfiConverterString.write(value.`confirmTxid`, buf)
             FfiConverterString.write(value.`confirmContext`, buf)
+            FfiConverterBoolean.write(value.`confirmPrivate`, buf)
+            FfiConverterBoolean.write(value.`confirmDirected`, buf)
+            FfiConverterString.write(value.`confirmNetwork`, buf)
+            FfiConverterString.write(value.`confirmRecipientName`, buf)
+            FfiConverterString.write(value.`confirmTotalSats`, buf)
             FfiConverterBoolean.write(value.`walletTxBusy`, buf)
     }
 }
@@ -4031,6 +4093,13 @@ data class PsbtRow (
     var `kind`: kotlin.String
     , 
     var `detail`: kotlin.String
+    , 
+    /**
+     * The untruncated address for recipient/self/change/other output rows
+     * (and inputs whose address is known); empty for outpoint-only input
+     * rows and the OP_RETURN row. `title` is unchanged.
+     */
+    var `addressFull`: kotlin.String
     
 ){
     
@@ -4052,6 +4121,7 @@ public object FfiConverterTypePsbtRow: FfiConverterRustBuffer<PsbtRow> {
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -4060,7 +4130,8 @@ public object FfiConverterTypePsbtRow: FfiConverterRustBuffer<PsbtRow> {
             FfiConverterString.allocationSize(value.`subtitle`) +
             FfiConverterString.allocationSize(value.`amount`) +
             FfiConverterString.allocationSize(value.`kind`) +
-            FfiConverterString.allocationSize(value.`detail`)
+            FfiConverterString.allocationSize(value.`detail`) +
+            FfiConverterString.allocationSize(value.`addressFull`)
     )
 
     override fun write(value: PsbtRow, buf: ByteBuffer) {
@@ -4069,6 +4140,7 @@ public object FfiConverterTypePsbtRow: FfiConverterRustBuffer<PsbtRow> {
             FfiConverterString.write(value.`amount`, buf)
             FfiConverterString.write(value.`kind`, buf)
             FfiConverterString.write(value.`detail`, buf)
+            FfiConverterString.write(value.`addressFull`, buf)
     }
 }
 
