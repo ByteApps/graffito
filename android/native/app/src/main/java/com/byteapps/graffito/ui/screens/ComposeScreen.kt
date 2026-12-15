@@ -168,7 +168,7 @@ fun ComposeScreen(
                 OptionsMenu(ui, view, change, dispatch, input)
             }
         },
-        bottomBar = { ReviewBar(ui, view, dispatch) },
+        bottomBar = { ReviewBar(ui, view, text.text.isNotBlank(), dispatch) },
     ) { pad ->
         Column(
             Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
@@ -198,7 +198,6 @@ fun ComposeScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = if (view.composePrivate) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
             )
-            StatusLine(ui.status)
         }
     }
 
@@ -398,9 +397,24 @@ private fun Problem(title: String, detail: String, action: Pair<String, () -> Un
 
 /** The pinned primary action. */
 @Composable
-private fun ReviewBar(ui: UiView, view: ComposeView, dispatch: (Action) -> Unit) {
+private fun ReviewBar(ui: UiView, view: ComposeView, hasText: Boolean, dispatch: (Action) -> Unit) {
     val enabled = composeReviewEnabled(ui, view)
+    // The reason the button is off (or the shell's refusal) sits next to it: in the page, at large font sizes it
+    // was below the fold, and the user saw a dead button with no reason. The full card stays in the page.
+    val reason = when {
+        ui.status.isNotEmpty() -> ui.status
+        !ui.fundExternal && !ui.spendEnough && hasText -> "Not enough funds for this note. See below."
+        ui.directed && !view.giftValid -> "The gift is too small. See below."
+        else -> ""
+    }
     Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth().imePadding()) {
+      Column {
+        // Only the shell's own status carries the STATUS tag (flows read it); the local reason is plain text.
+        if (ui.status.isNotEmpty()) StatusLine(ui.status, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp))
+        else if (reason.isNotEmpty()) Text(
+            reason, Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
+        )
         Button(
             onClick = { if (enabled) dispatch(composeReviewAction(ui)) },
             enabled = enabled,
@@ -414,6 +428,7 @@ private fun ReviewBar(ui: UiView, view: ComposeView, dispatch: (Action) -> Unit)
                 Text(composeReviewLabel(ui, view))
             }
         }
+      }
     }
 }
 

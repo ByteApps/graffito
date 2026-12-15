@@ -228,7 +228,7 @@ class WaveFourScreensTest {
     @Test fun aBroadcastFailureIsShownWithTheShellsReason() {
         val v = fixture("confirm")
         show(v.copy(ui = v.ui.copy(status = "broadcast failed: the node refused the transaction (min relay fee not met)")))
-        rule.onNodeWithText("broadcast failed", substring = true).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("broadcast failed", substring = true).assertIsDisplayed()
         rule.onNodeWithTag(Ids.CONFIRM_BROADCAST).assertIsEnabled()
     }
 
