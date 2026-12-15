@@ -1260,6 +1260,34 @@ impl Store {
             }
         }
 
+        // The INPUTS of an own still-Pending note the chain has already seen
+        // (mempool): the chain source leaves mempool-spent coins out of the
+        // utxo set, but Speed up re-signs exactly those inputs and reads their
+        // values from here (`bump_refusal` / `bump_fee_build`), so dropping
+        // them made every pending note unbumpable after the first refresh.
+        // Kept locked (`pending_spend`: balance and coin selection skip them)
+        // and only while the note is Pending — it is confirmed above before
+        // this runs, so a mined note's inputs drop. A note the chain has NOT
+        // seen is left to the orphan rule below, unchanged.
+        let seen_pending_inputs: Vec<(String, u32)> = self
+            .notes
+            .iter()
+            .filter(|n| {
+                n.status == NoteStatus::Pending
+                    && !n.received
+                    && n.txids.iter().any(|t| known_txids.contains(t.as_str()))
+            })
+            .flat_map(|n| n.spent.iter().map(|op| (op.txid.clone(), op.vout)))
+            .collect();
+        for l in &self.utxos {
+            let keep = l.pending_spend
+                && seen_pending_inputs.iter().any(|(t, v)| t == &l.txid && *v == l.vout)
+                && !next.iter().any(|n| n.txid == l.txid && n.vout == l.vout);
+            if keep {
+                next.push(l.clone());
+            }
+        }
+
         let vanished: Vec<String> = self
             .utxos
             .iter()
