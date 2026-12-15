@@ -221,7 +221,6 @@ class WaveFiveARealModeTest {
         }
         tap(Ids.ACT_BUMP_OPEN)
         rule.waitUntil(WAIT_MS) { shown(Ids.MODAL_BUMP) }
-        TestEnv.screenshot("w5-real-speed-up-dialog.png")
         tap(Ids.ACT_BUMP_CONFIRM)
         waitRoute(Route.CONFIRM)
         val bumpSince = RealEnv.cbLines().size
