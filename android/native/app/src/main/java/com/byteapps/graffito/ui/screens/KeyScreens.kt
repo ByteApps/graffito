@@ -327,14 +327,14 @@ fun wordColumns(fontScale: Float): Int = when {
 
 /**
  * The recovery words, numbered, read down each column. The whole grid is one accessibility node
- * whose text is the plain words (tag `backup-words.words`).
+ * whose text is the plain words (tag [tag], `backup-words.words` by default).
  */
 @Composable
-fun WordGrid(words: List<String>) {
+fun WordGrid(words: List<String>, tag: String = Ids.BACKUP_WORDS) {
     val columns = wordColumns(LocalDensity.current.fontScale)
     val rows = (words.size + columns - 1) / columns
     Row(
-        Modifier.fillMaxWidth().clearAndSetSemantics { testTag = Ids.BACKUP_WORDS; text = AnnotatedString(words.joinToString(" ")) },
+        Modifier.fillMaxWidth().clearAndSetSemantics { testTag = tag; text = AnnotatedString(words.joinToString(" ")) },
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         for (c in 0 until columns) {

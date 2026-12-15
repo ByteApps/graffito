@@ -153,6 +153,17 @@ pub const EXTRA_IDS: &[(&str, &str)] = &[
     ("public-keys.share", "button: shares a public key row"),
     ("ui.sheet-close", "button: closes the open bottom sheet"),
     ("ui.status", "label: the status line"),
+    // Wave 6 (keys).
+    ("private-keys.format.<key>", "chip: show one private key format (recovery, xprv, hex, wif)"),
+    ("private-keys.notebook-row.<n>", "row: the notebook whose hex or WIF key is shown"),
+    ("private-keys.qr", "image: QR code of the shown private key or SeedQR (secret)"),
+    ("private-keys.seedqr-toggle", "button: shows the recovery phrase as SeedQR or as words"),
+    ("quantum-keys.advanced-toggle", "toggle: Advanced section (level, separate key, import)"),
+    ("quantum-keys.error", "label: why generating or importing a quantum key failed"),
+    ("quantum-keys.extra-field", "field: extra entropy mixed into Generate (secret)"),
+    ("quantum-keys.fingerprint", "label: fingerprint of the seed-derived quantum key"),
+    ("quantum-keys.level.<key>", "card: ML-KEM parameter level (512, 768, 1024)"),
+    ("quantum-keys.my-key", "label: level and fingerprint of the separate quantum key"),
 ];
 
 /// `Foo​Bar` to `foo-bar`.

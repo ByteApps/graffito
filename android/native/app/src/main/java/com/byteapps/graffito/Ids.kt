@@ -243,6 +243,33 @@ object Ids {
     const val FUNDING_REFRESH = "pay-from.funding-refresh"
     fun payFromCoinRow(index: Int) = "pay-from.coin-row.$index"
 
+    // ---- Wave 6: private keys and quantum keys
+    /** The shown private key, word grid or value box (secret). */
+    const val PRIVATE_KEY_VALUE = "private-keys.value"
+    const val PRIVATE_KEY_QR = "private-keys.qr"
+    const val PRIVATE_KEY_COPY = "private-keys.copy-secret"
+    const val PRIVATE_KEY_SEEDQR_TOGGLE = "private-keys.seedqr-toggle"
+    /** A format chip: recovery, xprv, hex or wif (the shell's `PrivateSelect` argument). */
+    fun privateKeyFormat(format: String) = "private-keys.format.$format"
+    fun privateKeyNotebookRow(index: Int) = "private-keys.notebook-row.$index"
+    const val PQ_FINGERPRINT = "quantum-keys.fingerprint"
+    const val PQ_COPY_PUBLIC = "quantum-keys.pq-copy-public"
+    const val PQ_ADVANCED_TOGGLE = "quantum-keys.advanced-toggle"
+    /** A level card: 512, 768 or 1024 (the shell's `PqSetLevel` argument). */
+    fun pqLevel(level: String) = "quantum-keys.level.$level"
+    const val PQ_MY_KEY = "quantum-keys.my-key"
+    const val PQ_IMPORTED_COPY_PUBLIC = "quantum-keys.pq-imported-copy-public"
+    const val PQ_EXTRA_FIELD = "quantum-keys.extra-field"
+    const val PQ_GENERATE = "quantum-keys.pq-generate"
+    const val PQ_IMPORT_FIELD = "quantum-keys.import-field"
+    const val PQ_IMPORT_PASTE = "quantum-keys.pq-import-paste"
+    const val PQ_IMPORT_FILE = "quantum-keys.pq-import-file"
+    const val PQ_IMPORT_SUBMIT = "quantum-keys.pq-import-submit"
+    const val PQ_ERROR = "quantum-keys.error"
+    const val MODAL_PQ_REPLACE = "modal.pq-replace-confirm"
+    const val PQ_REPLACE_CONFIRM = "ui.pq-replace-confirm"
+    const val PQ_REPLACE_CANCEL = "modals.pq-replace-cancel"
+
     /** Every constant above, for the identifier test. */
     val constants: List<String> = listOf(
         NAV_BACK, TERMS_ACCEPT, TAB_NOTES, TAB_WALLET, TAB_SETTINGS,
@@ -272,5 +299,8 @@ object Ids {
         SET_FEE_RATE, SET_GIFT, SET_PASSPHRASE_ENABLED, GENERATE_PASSPHRASE, COPY_PASSPHRASE, SET_PW_COST, SET_MLKEM, SHEET_DONE, SET_PAY_FROM,
         CHANGE_ADDRESS_FIELD, CHANGE_PICK, CONFIRM_BROADCAST, CONFIRM_SUMMARY, MODAL_OVERSIZE, OVERSIZE_BUMP, PAYFROM_EXPAND, TOGGLE_COIN,
         SET_COIN_STRATEGY, FUNDING_REFRESH,
+        PRIVATE_KEY_VALUE, PRIVATE_KEY_QR, PRIVATE_KEY_COPY, PRIVATE_KEY_SEEDQR_TOGGLE,
+        PQ_FINGERPRINT, PQ_COPY_PUBLIC, PQ_ADVANCED_TOGGLE, PQ_MY_KEY, PQ_IMPORTED_COPY_PUBLIC, PQ_EXTRA_FIELD, PQ_GENERATE,
+        PQ_IMPORT_FIELD, PQ_IMPORT_PASTE, PQ_IMPORT_FILE, PQ_IMPORT_SUBMIT, PQ_ERROR, MODAL_PQ_REPLACE, PQ_REPLACE_CONFIRM, PQ_REPLACE_CANCEL,
     )
 }

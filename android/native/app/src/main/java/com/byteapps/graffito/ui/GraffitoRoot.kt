@@ -42,6 +42,12 @@ import com.byteapps.graffito.AppViewModel
 import com.byteapps.graffito.Ids
 import com.byteapps.graffito.RedactedSecret
 import com.byteapps.graffito.ui.screens.ActivityCallbacks
+import com.byteapps.graffito.ui.screens.PQ_REPLACE_CANCEL_ACTION
+import com.byteapps.graffito.ui.screens.PQ_REPLACE_CONFIRM_ACTION
+import com.byteapps.graffito.ui.screens.PqReplaceConfirmDialog
+import com.byteapps.graffito.ui.screens.PrivateKeysScreen
+import com.byteapps.graffito.ui.screens.QuantumKeysScreen
+import com.byteapps.graffito.ui.screens.privateKeyCopyAction
 import com.byteapps.graffito.ui.screens.ActivityScreen
 import com.byteapps.graffito.ui.screens.BumpDialog
 import com.byteapps.graffito.ui.screens.HomeScreen
@@ -101,6 +107,9 @@ import uniffi.graffito_shell.NoteView
 import uniffi.graffito_shell.ActivityView
 import uniffi.graffito_shell.NotebooksView
 import uniffi.graffito_shell.PublicKeysView
+import uniffi.graffito_shell.PrivateKeysView
+import uniffi.graffito_shell.PrivateKeysAction
+import uniffi.graffito_shell.QuantumKeysView
 import uniffi.graffito_shell.ModalsView
 import uniffi.graffito_shell.SettingsView
 import uniffi.graffito_shell.ComposeView
@@ -144,6 +153,8 @@ data class ScreenViews(
     val change: ChangeView,
     val payFrom: PayFromView,
     val confirm: ConfirmView,
+    val privateKeys: PrivateKeysView,
+    val quantumKeys: QuantumKeysView,
     /** Per section: how many inputs the shell had processed when that section's view was read (Contract 5, "Input sequence"). */
     val applied: Map<uniffi.graffito_ffi.ViewSection, Long> = emptyMap(),
     /** Per section: how many published snapshots re-read it. A screen's action guard watches this (see [rememberActionGuard]). */
@@ -194,6 +205,9 @@ data class ScreenViews(
         is ViewInput.CardOpen -> copy(compose = compose.copy(cardOpen = input.v1))
         is ViewInput.PromoteDefault -> copy(compose = compose.copy(promoteDefault = input.v1))
         is ViewInput.ChangeAddress -> copy(ui = ui.copy(changeAddress = input.v1))
+        is ViewInput.RevealShowSeedqr -> copy(privateKeys = privateKeys.copy(revealShowSeedqr = input.v1))
+        is ViewInput.PqGenExtra -> copy(quantumKeys = quantumKeys.copy(pqGenExtra = input.v1))
+        is ViewInput.PqImportText -> copy(quantumKeys = quantumKeys.copy(pqImportText = input.v1))
         else -> this
     }
 
@@ -205,7 +219,7 @@ data class ScreenViews(
                 app.ui(), app.openModals(), app.info(), app.terms(), app.onboarding(), app.entropySource(),
                 app.dice(), app.backupWords(), app.quiz(), app.importKey(), app.accountPicker(),
                 app.home(), app.note(), app.activity(), app.notebooks(), app.publicKeys(), app.modals(), app.settings(),
-                app.compose(), app.change(), app.payFrom(), app.confirm(),
+                app.compose(), app.change(), app.payFrom(), app.confirm(), app.privateKeys(), app.quantumKeys(),
                 applied = uniffi.graffito_ffi.ViewSection.values().associateWith { applied },
             )
         }
@@ -214,9 +228,10 @@ data class ScreenViews(
 
 /**
  * Routes that show key material (recovery words, the roll fingerprint and last rolls, private keys,
- * the import and quiz fields): capture-proof, and so are the dialogs shown over them.
+ * the quantum keys screen with its secret import and extra-entropy fields, the import and quiz
+ * fields): capture-proof, and so are the dialogs shown over them.
  */
-val SECURE_ROUTES = setOf(Route.BACKUP_WORDS, Route.PRIVATE_KEYS, Route.IMPORT_KEY, Route.QUIZ, Route.DICE)
+val SECURE_ROUTES = setOf(Route.BACKUP_WORDS, Route.PRIVATE_KEYS, Route.QUANTUM_KEYS, Route.IMPORT_KEY, Route.QUIZ, Route.DICE)
 
 /** [SECURE_ROUTES], plus the note screen while the open note is private (its text is the secret), a private draft in compose, and a confirm screen that shows a note. */
 fun isSecureRoute(route: Route, notePrivate: Boolean, composePrivate: Boolean = false, confirmShowsNote: Boolean = false): Boolean =
@@ -555,6 +570,17 @@ fun GraffitoContent(
                     onChangeFee = { dispatch(Action.Compose(ComposeAction.ChangeFee)) })
                 Route.PAY_FROM -> PayFromScreen(ui, views.payFrom, dispatch, input, onBack = back)
                 Route.CHANGE -> ChangeScreen(ui, views.change, dispatch, input, onBack = back)
+                Route.PRIVATE_KEYS -> PrivateKeysScreen(
+                    ui, views.privateKeys,
+                    onSelect = { dispatch(Action.PrivateKeys(PrivateKeysAction.PrivateSelect(it))) },
+                    onPickNotebook = { dispatch(Action.PrivateKeys(PrivateKeysAction.PrivatePickNotebook(it))) },
+                    onShowSeedQr = { input(ViewInput.RevealShowSeedqr(it)) },
+                    // The value at the moment of the tap: the shell's own secret goes back to the shell, which writes
+                    // the clipboard through the host's sensitive path. Kotlin never reveals it for the copy.
+                    onCopy = { dispatch(privateKeyCopyAction(latest.value.privateKeys)) },
+                    onBack = back,
+                )
+                Route.QUANTUM_KEYS -> QuantumKeysScreen(ui, views.quantumKeys, dispatch, input, onBack = back)
                 else -> PlaceholderScreen(
                     r, onBack = if (tab == null) back else null,
                     // The Coins screen is built in a later wave; until then the Wallet tab still reaches Transactions.
@@ -571,6 +597,12 @@ fun GraffitoContent(
             onSave = { dispatch(Action.Modals(ModalsAction.NbRenameSave(it))) },
             onCancel = { dispatch(Action.Ui(UiAction.NbRenameCancel)) },
             onDismiss = { dispatch(Action.Ui(UiAction.NavBack)) },
+        )
+    }
+    if (Modal.PQ_REPLACE_CONFIRM in modals) {
+        PqReplaceConfirmDialog(
+            onReplace = { dispatch(PQ_REPLACE_CONFIRM_ACTION) },
+            onCancel = { dispatch(PQ_REPLACE_CANCEL_ACTION) },
         )
     }
     if (Modal.RESET_CONFIRM in modals) {

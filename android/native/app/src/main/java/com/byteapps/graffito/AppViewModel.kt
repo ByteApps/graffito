@@ -244,6 +244,8 @@ class AppViewModel(application: Application, private val options: StartOptions) 
             change = pick(ViewSection.CHANGE, cur?.change) { app.change() },
             payFrom = pick(ViewSection.PAY_FROM, cur?.payFrom) { app.payFrom() },
             confirm = pick(ViewSection.CONFIRM, cur?.confirm) { app.confirm() },
+            privateKeys = pick(ViewSection.PRIVATE_KEYS, cur?.privateKeys) { app.privateKeys() },
+            quantumKeys = pick(ViewSection.QUANTUM_KEYS, cur?.quantumKeys) { app.quantumKeys() },
             applied = appliedBySection,
         )
         lastRead = fresh
@@ -297,6 +299,8 @@ class AppViewModel(application: Application, private val options: StartOptions) 
         is ViewInput.ComposeText, is ViewInput.RateText, is ViewInput.GiftSats, is ViewInput.PqPassphraseText, is ViewInput.SheetKind,
         is ViewInput.CardOpen, is ViewInput.PromoteDefault -> ViewSection.COMPOSE
         is ViewInput.ChangeAddress -> ViewSection.UI
+        is ViewInput.RevealShowSeedqr -> ViewSection.PRIVATE_KEYS
+        is ViewInput.PqGenExtra, is ViewInput.PqImportText -> ViewSection.QUANTUM_KEYS
         else -> null
     }
 

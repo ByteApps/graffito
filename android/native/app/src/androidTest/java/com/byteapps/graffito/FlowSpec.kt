@@ -232,7 +232,8 @@ val stateVariantFixtures: Set<String> = setOf(
     "note-orphaned", "home-only-filter", "home-filtered-empty", "import-key-incomplete",
     "settings-core-node", "settings-electrum-node", "contacts-sweep", "contacts-empty",
     "contacts-invalid-address", "settings-core-unreachable", "settings-core-rejected", "settings-custom-node-set",
-    "pay-from-coins", "compose-public",
+    "pay-from-coins", "compose-public", "private-keys-hidden", "private-keys-recovery", "private-keys-wif",
+    "quantum-keys-no-key", "quantum-keys-has-key",
 )
 
 /** The fixtures that are one per route (the 28 screens). */
