@@ -361,14 +361,17 @@ jobs:
   # "not acquired by Runner of type hosted even after multiple attempts" and is cancelled (11 times on
   # 2026-12-14). This job re-runs just those jobs: it starts this workflow again on the same branch
   # with apple_only, up to 3 attempts. A job cancelled for another reason (a newer push replaced the
-  # run) is not re-run. A separate workflow_run workflow would be the usual tool, but that only runs
+  # run) is not re-run.
+  # A job that never got a runner reaches `needs` as a failure, not as cancelled (its check run says
+  # cancelled, the run says failed; #101's first shortage skipped this job), so both results qualify; the
+  # annotation check below is what decides. A separate workflow_run workflow would be the usual tool, but that only runs
   # from the default branch's copy.
   rerun-apple-on-runner-shortage:
     name: Re-run Apple jobs after a runner shortage
     needs: [macos-app, ios-app]
     if: >-
       always() && github.event_name != 'merge_group' && github.event_name != 'push' &&
-      (needs.macos-app.result == 'cancelled' || needs.ios-app.result == 'cancelled') &&
+      (contains(fromJSON('["cancelled","failure"]'), needs.macos-app.result) || contains(fromJSON('["cancelled","failure"]'), needs.ios-app.result)) &&
       (github.event_name != 'workflow_dispatch' || inputs.attempt < 3) &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
