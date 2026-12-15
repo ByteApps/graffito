@@ -38,9 +38,13 @@ pub fn electrum_connected(server_version: &str, tip_height: u64) -> String {
     format!("Connected \u{b7} Electrum server {v} \u{b7} block {}", commas(tip_height))
 }
 
+/// The node refused a broadcast because the fee is below its minimum.
+pub const NODE_FEE_TOO_LOW: &str = "Your node turned this note down because the fee is too low. Go back and choose a higher fee.";
+
 /// Gift amount under the dust floor.
 pub fn gift_below_dust(dust_sats: u64) -> String {
-    format!("Too small. The network accepts at least {dust_sats} sats.")
+    let n = commas(dust_sats);
+    format!("A gift must be at least {n} sats. Enter {n} or more.")
 }
 
 /// An address that does not parse for the active network.

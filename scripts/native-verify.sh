@@ -306,6 +306,9 @@ step_rust() {
     esac
   done
   cargo test --locked -p app-core --lib --bins "${args[@]}"
+  # The Slint app's tests, as CI's Mac job runs them: without SLINT_EMIT_DEBUG_INFO the UI harness tests
+  # (tests/ui_harness_*.rs) skip themselves, and a stale label there passed locally and failed CI (#107).
+  SLINT_EMIT_DEBUG_INFO=1 cargo test --locked -p graffito
 }
 
 # ---- contracts (fast mode: --contracts) -----------------------------------

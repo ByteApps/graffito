@@ -387,6 +387,9 @@ pub enum ComposeAction {
     SetPassphraseEnabled(bool),
     /// Slint callback `compose-defaults-return`.
     ComposeDefaultsReturn,
+    /// "Change fee" after a node fee refusal: from Review, cancels the confirm
+    /// (as ConfirmCancel) and opens the fee card; from Compose, opens it.
+    ChangeFee,
 }
 
 /// Callbacks of the Slint `Change` global.

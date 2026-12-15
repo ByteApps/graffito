@@ -281,6 +281,10 @@ pub struct UiView {
     pub qr_zoom_value: String,
     /// Native-only: the zoomed QR's modules (empty when none).
     pub qr_zoom_qr: crate::qr::QrMatrix,
+    /// `in`. True while `status` is the node's fee-too-low refusal
+    /// (`copy::NODE_FEE_TOO_LOW`); derived from `status`, so it clears when
+    /// the status is cleared or replaced. Native screens show "Change fee".
+    pub status_fee_too_low: bool,
 }
 
 impl Default for UiView {
@@ -288,6 +292,7 @@ impl Default for UiView {
         Self {
             screen: Route::Onboarding,
             status: Default::default(),
+            status_fee_too_low: false,
             net_busy: false,
             wallet_scan_busy: false,
             toast_text: Default::default(),

@@ -187,7 +187,7 @@ impl Default for ComposeView {
             pill_payfrom: "Notebook".into(),
             pill_passphrase: "Passphrase".into(),
             pill_passphrase_on: false,
-            pill_quantum: "PQ off".into(),
+            pill_quantum: "Quantum off".into(),
             pill_quantum_muted: false,
             pill_quantum_tappable: true,
             card_visibility_value: "Private".into(),

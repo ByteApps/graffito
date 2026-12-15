@@ -428,6 +428,7 @@ pub(crate) fn pull_all(w: &AppWindow) -> Views {
         let g = w.global::<Ui>();
         v.ui.screen = route_from_screen(g.get_screen());
         v.ui.status = g.get_status().to_string();
+        v.ui.status_fee_too_low = g.get_status_fee_too_low();
         v.ui.net_busy = g.get_net_busy();
         v.ui.wallet_scan_busy = g.get_wallet_scan_busy();
         v.ui.toast_text = g.get_toast_text().to_string();
@@ -1363,6 +1364,10 @@ pub(crate) fn push(w: &AppWindow, prev: &mut Views, next: &Views) {
         if prev.ui.apple_platform != next.ui.apple_platform {
             g.set_apple_platform(next.ui.apple_platform);
             prev.ui.apple_platform = next.ui.apple_platform;
+        }
+        if prev.ui.status_fee_too_low != next.ui.status_fee_too_low {
+            g.set_status_fee_too_low(next.ui.status_fee_too_low);
+            prev.ui.status_fee_too_low = next.ui.status_fee_too_low;
         }
         if prev.ui.desktop_platform != next.ui.desktop_platform {
             g.set_desktop_platform(next.ui.desktop_platform);
@@ -3073,6 +3078,7 @@ mod tests {
         v.ui.terms_accept_mode = !v.ui.terms_accept_mode;
         v.ui.apple_platform = !v.ui.apple_platform;
         v.ui.desktop_platform = !v.ui.desktop_platform;
+        v.ui.status_fee_too_low = !v.ui.status_fee_too_low;
         v.ui.biometric_name = "biometric_name-v".to_string();
         v.ui.backup_words = "backup_words-v".into();
         v.ui.backup_word_list = vec![
