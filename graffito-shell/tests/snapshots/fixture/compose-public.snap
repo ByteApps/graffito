@@ -513,6 +513,7 @@ Views {
         qr_zoom_title: "",
         qr_zoom_value: "",
         qr_zoom_qr: QrMatrix(0x0, fnv1a cbf29ce484222325),
+        status_fee_too_low: false,
     },
     modals: ModalsView {
         ready: true,

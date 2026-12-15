@@ -258,12 +258,12 @@ private fun NoteField(text: ShellFieldState, secret: Boolean) {
 
 private val FEE_NAMES = listOf("Economy", "Normal", "Fast", "Custom")
 
-/** The shell's quantum pill/row wording ("PQ off", "PQ 768+1024", "no PQ key") as words. */
+/** The shell's quantum pill/row wording ("Quantum off", "Quantum protection 768+1024", "No quantum key") as On/Off. */
 private fun quantumWords(s: String): String = when {
+    s.contains("no quantum key", ignoreCase = true) -> "No quantum key"
     s.contains("off", ignoreCase = true) -> "Off"
-    s.contains("no PQ key", ignoreCase = true) || s.contains("no quantum key", ignoreCase = true) -> "No quantum key"
-    s.contains("PQ") || s.startsWith("on", ignoreCase = true) -> "On"
-    else -> cap(s.replace("PQ", "Quantum"))
+    s.startsWith("Quantum protection", ignoreCase = true) || s.startsWith("on", ignoreCase = true) -> "On"
+    else -> cap(s)
 }
 
 private fun cap(s: String): String = s.replaceFirstChar { it.uppercase() }
@@ -477,8 +477,14 @@ private fun ReviewBar(ui: UiView, view: ComposeView, hasText: Boolean, dispatch:
     Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
       Column {
         // Only the shell's own status carries the STATUS tag (flows read it); the local reason is plain text.
-        if (ui.status.isNotEmpty()) StatusLine(ui.status, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp))
-        else if (reason.isNotEmpty()) Row(
+        if (ui.status.isNotEmpty()) {
+            StatusLine(ui.status, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp))
+            // The node refused the fee: the way out is the fee choice, one tap away.
+            if (ui.statusFeeTooLow) TextButton(
+                onClick = { dispatch(Action.Compose(ComposeAction.ChangeFee)) },
+                modifier = Modifier.padding(horizontal = 8.dp).heightIn(min = 48.dp).testTag(Ids.COMPOSE_CHANGE_FEE),
+            ) { Text("Change fee") }
+        } else if (reason.isNotEmpty()) Row(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

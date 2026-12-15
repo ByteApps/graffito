@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -96,7 +97,7 @@ private fun confirmNetwork(view: ConfirmView): String? =
  * button is pressed; back cancels (the shell's own `ConfirmCancel`).
  */
 @Composable
-fun ConfirmScreen(ui: UiView, view: ConfirmView, onBroadcast: () -> Unit, onBack: () -> Unit) {
+fun ConfirmScreen(ui: UiView, view: ConfirmView, onBroadcast: () -> Unit, onBack: () -> Unit, onChangeFee: () -> Unit = {}) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("graffito-ui", android.content.Context.MODE_PRIVATE) }
     var details by remember { mutableStateOf(prefs.getBoolean("confirm-details-open", false)) }
@@ -111,6 +112,11 @@ fun ConfirmScreen(ui: UiView, view: ConfirmView, onBroadcast: () -> Unit, onBack
                     // Next to the button, not at the end of the page: with the details open, a broadcast failure
                     // at the end sat below the fold and the user never saw it.
                     StatusLine(ui.status)
+                    // Publishing again would be refused the same way: offer the fee choice (back to the note, fee open).
+                    if (ui.statusFeeTooLow && !view.walletTxBusy) OutlinedButton(
+                        onClick = { onChangeFee() },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(Ids.COMPOSE_CHANGE_FEE),
+                    ) { Text("Change fee") }
                     if (view.walletTxBusy) {
                         Text(
                             "Sending to your node. A weak connection can take up to 30 seconds.",

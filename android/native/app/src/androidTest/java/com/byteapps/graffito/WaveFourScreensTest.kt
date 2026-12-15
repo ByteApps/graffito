@@ -271,6 +271,26 @@ class WaveFourScreensTest {
         rule.onNodeWithText("Publishing…").assertIsDisplayed()
     }
 
+    @Test fun aFeeRefusalOffersChangeFeeOnComposeAndReview() {
+        // The shell sets status_fee_too_low with its refusal text; both screens offer the way out next to it.
+        val refusal = "Your node turned this note down because the fee is too low. Go back and choose a higher fee."
+        val c = notebookCompose()
+        show(c.copy(ui = c.ui.copy(status = refusal, statusFeeTooLow = true)))
+        rule.onNodeWithText(refusal).assertIsDisplayed()
+        tap(Ids.COMPOSE_CHANGE_FEE)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.ChangeFee)), sent)
+        sent.clear()
+        val r = fixture("confirm")
+        views = r.copy(ui = r.ui.copy(status = refusal, statusFeeTooLow = true))
+        rule.waitForIdle()
+        tap(Ids.COMPOSE_CHANGE_FEE)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.ChangeFee)), sent)
+        // Any other status: no Change fee button.
+        views = r.copy(ui = r.ui.copy(status = "broadcast failed: missing inputs", statusFeeTooLow = false))
+        rule.waitForIdle()
+        assertEquals(0, count(Ids.COMPOSE_CHANGE_FEE))
+    }
+
     @Test fun confirmBackCancelsAndTheDetailsOpenOnDemand() {
         val v = fixture("confirm")
         show(v)

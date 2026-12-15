@@ -61,6 +61,7 @@ import com.byteapps.graffito.ui.screens.RemoveContactDialog
 import com.byteapps.graffito.ui.screens.RenameContactDialog
 import com.byteapps.graffito.ui.screens.ResetConfirmDialog
 import com.byteapps.graffito.ui.screens.SettingsScreen
+import uniffi.graffito_shell.ComposeAction
 import uniffi.graffito_shell.ContactsAction
 import com.byteapps.graffito.ui.screens.QrZoomDialog
 import uniffi.graffito_shell.ActivityAction
@@ -550,7 +551,8 @@ fun GraffitoContent(
                     ),
                 )
                 Route.COMPOSE -> ComposeScreen(ui, views.compose, views.change, dispatch, input, onBack = back)
-                Route.CONFIRM -> ConfirmScreen(ui, views.confirm, onBroadcast = { dispatch(Action.Confirm(ConfirmAction.CONFIRM_BROADCAST)) }, onBack = back)
+                Route.CONFIRM -> ConfirmScreen(ui, views.confirm, onBroadcast = { dispatch(Action.Confirm(ConfirmAction.CONFIRM_BROADCAST)) }, onBack = back,
+                    onChangeFee = { dispatch(Action.Compose(ComposeAction.ChangeFee)) })
                 Route.PAY_FROM -> PayFromScreen(ui, views.payFrom, dispatch, input, onBack = back)
                 Route.CHANGE -> ChangeScreen(ui, views.change, dispatch, input, onBack = back)
                 else -> PlaceholderScreen(
