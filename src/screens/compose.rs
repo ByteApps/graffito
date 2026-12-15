@@ -3311,7 +3311,7 @@ pub(crate) fn on_fund_build(&mut self, w: &AppWindow) {
                     let cost = format!(
                         "public note · fee {} sats · {n} funding input{} · sign with your external wallet{}",
                         built.fee,
-                        if n == 1 { "" } else { "self" },
+                        if n == 1 { "" } else { "s" },
                         gift_cost_suffix(nr, gift),
                     );
                     // plans/PLAN-pnte-redesign.md: the note id IS the txid.
@@ -3344,7 +3344,7 @@ pub(crate) fn on_fund_build(&mut self, w: &AppWindow) {
             Ok(built) => {
                 let n = coins.len();
                 let cost =
-                    format!("fee {} sats · {n} input{}", built.fee, if n == 1 { "" } else { "self" });
+                    format!("fee {} sats · {n} input{}", built.fee, if n == 1 { "" } else { "s" });
                 self.watch_spend = None; // this sign screen serves external funding
                 self.watch_note = None;
                 self.show_psbt_sign_screen(w, built, cost);
@@ -4224,7 +4224,7 @@ pub(crate) fn on_compose_send_mixed(&mut self, w: &AppWindow) {
             let cost = format!(
                 "mixed source · fee {} sats · {n} input{}{} · sign with your external wallet",
                 built.fee,
-                if n == 1 { "" } else { "self" },
+                if n == 1 { "" } else { "s" },
                 if nr >= 2 { gift_cost_suffix(nr, gift) } else { String::new() }
             );
             self.show_psbt_sign_screen(w, built, cost);
