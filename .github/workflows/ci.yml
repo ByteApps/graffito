@@ -398,7 +398,12 @@ jobs:
           disable-animations: true
           # The emulator reaches the runner's node through adb reverse; credentials go in as instrumentation
           # arguments (masked in the log) and require_node=1 turns a missing node into a failure, not a skip.
-          script: adb reverse tcp:18443 tcp:18443 && cd android/native && ./gradlew --console=plain -Pgraffito.abis=x86_64 -Pandroid.testInstrumentationRunnerArguments.node_port=18443 -Pandroid.testInstrumentationRunnerArguments.node_user="$CORE_RPC_USER" -Pandroid.testInstrumentationRunnerArguments.node_pass="$CORE_RPC_PASS" -Pandroid.testInstrumentationRunnerArguments.require_node=1 :app:connectedDebugAndroidTest
+          # The device log runs to a file for the whole suite (uploaded on failure): the core's lines reach it through
+          # RealEnv (tag GraffitoCore), so a failed run in CI says what the shell did.
+          script: |
+            mkdir -p "$GITHUB_WORKSPACE/android/native/app/build" && adb logcat -c || true
+            sh -c 'adb logcat -v threadtime > "$GITHUB_WORKSPACE/android/native/app/build/device-logcat.txt" 2>&1 &'
+            adb reverse tcp:18443 tcp:18443 && cd android/native && ./gradlew --console=plain -Pgraffito.abis=x86_64 -Pandroid.testInstrumentationRunnerArguments.node_port=18443 -Pandroid.testInstrumentationRunnerArguments.node_user="$CORE_RPC_USER" -Pandroid.testInstrumentationRunnerArguments.node_pass="$CORE_RPC_PASS" -Pandroid.testInstrumentationRunnerArguments.require_node=1 :app:connectedDebugAndroidTest
       - name: Test totals and floor
         # Runs after a failed emulator step too, so the log always says how many
         # tests ran. The floor exists so an empty or partial run cannot pass:
@@ -415,6 +420,7 @@ jobs:
             android/native/app/build/outputs/androidTest-results/
             android/native/app/build/outputs/connected_android_test_additional_output/
             android/native/app/build/reports/androidTests/
+            android/native/app/build/device-logcat.txt
           if-no-files-found: ignore
           retention-days: 7
 

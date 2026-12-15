@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ActivityScenario
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.fail
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -165,7 +166,16 @@ class WaveFourRealModeTest {
         tap(Ids.CONFIRM_BROADCAST)
         rule.waitUntil(120_000) { RealEnv.cbLines().count { it.startsWith("confirm broadcast") } == before + 1 }
         val txid = Regex("txid=([0-9a-f]{64})").find(RealEnv.cbLines().last { it.startsWith("confirm broadcast") })!!.groupValues[1]
-        rule.waitUntil(WAIT_MS) { runCatching { rpc!!.rawTx(txid) }.isSuccess }
+        // "confirm broadcast" is logged when the button is pressed; wait for the outcome the shell logs, and on a
+        // refusal fail with its reason (a bare timeout on the node says nothing about why).
+        val okLine = "txid=$txid"
+        rule.waitUntil(120_000) {
+            RealEnv.cbLines().any { (it.startsWith("compose ") && it.contains(okLine) && it.endsWith("broadcast=ok")) || it.startsWith("compose broadcast err=") }
+        }
+        RealEnv.cbLines().lastOrNull { it.startsWith("compose broadcast err=") }?.let {
+            fail("the broadcast was refused: $it (status: ${model.app.ui().status})")
+        }
+        rule.waitUntil(60_000) { runCatching { rpc!!.rawTx(txid) }.isSuccess }
         rpc!!.mine(1)
         val tx = rpc!!.rawTx(txid)
         assertTrue("the transaction is in a block", tx.optInt("confirmations", 0) >= 1)
