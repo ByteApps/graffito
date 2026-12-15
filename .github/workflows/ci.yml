@@ -189,10 +189,14 @@ jobs:
       - name: Shell tests with the app feature
         run: cargo test --locked -p graffito-shell --features app
       # The bridge crate links graffito-platform's keychain too (macOS, iOS
-      # and Android only), so its host tests run here, not on Linux. Its
+      # and Android only), so its unit tests run here, not on Linux. Their
       # fixture-count pin went stale through two waves before this ran.
-      - name: Bridge (graffito-ffi) tests
-        run: cargo test --locked -p graffito-ffi
+      # --lib only: tests/contract.rs reads UniFFI metadata out of the
+      # rlib, which works on the pinned local toolchain (1.96) and not on
+      # this job's stable (1.100); the contract itself is checked by
+      # scripts/build-bridge.sh --check on the pinned toolchain.
+      - name: Bridge (graffito-ffi) unit tests
+        run: cargo test --locked -p graffito-ffi --lib
 
   ios-app:
     needs: changes
