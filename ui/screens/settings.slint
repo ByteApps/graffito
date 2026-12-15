@@ -217,6 +217,11 @@ export component SettingsScreen inherits VerticalLayout { padding-top: Ui.safe-t
             }
             if (Settings.node-core-row-selected || Settings.node-electrum-row-selected) && Settings.node-health-text != "": Caption {
                 text: Settings.node-health-text;
+                color: Ui.node-health-warn && Settings.node-health-caveat == "" ? Pal.warn : Pal.muted;
+                wrap: word-wrap;
+            }
+            if (Settings.node-core-row-selected || Settings.node-electrum-row-selected) && Settings.node-health-caveat != "": Caption {
+                text: Settings.node-health-caveat;
                 color: Ui.node-health-warn ? Pal.warn : Pal.muted;
                 wrap: word-wrap;
             }

@@ -382,10 +382,10 @@ fn config_payload_never_carries_session_credentials() {
 #[test]
 fn prune_height_zero_is_not_alarming() {
     let status = NodeStatus { pruned: true, prune_height: Some(0), txindex: true, ..Default::default() };
-    let (text, warn) = format_node_status(&status);
-    assert!(!warn, "prune height 0 must not set the warn tint: {text}");
-    assert!(!text.contains("can't be recovered"), "prune height 0 must not claim data is lost: {text}");
-    assert!(text.contains("nothing pruned"), "expected an honest not-yet-pruned note: {text}");
+    let (text, caveat, warn) = format_node_status(&status);
+    assert!(!warn, "prune height 0 must not set the warn tint: {caveat}");
+    assert!(!caveat.contains("can't be recovered"), "prune height 0 must not claim data is lost: {caveat}");
+    assert!(caveat.contains("nothing pruned"), "expected an honest not-yet-pruned note: {caveat}");
 }
 
 /// Same honesty rule for the ABSENT case (`prune_height: None` while
@@ -395,9 +395,9 @@ fn prune_height_zero_is_not_alarming() {
 #[test]
 fn prune_height_absent_is_not_alarming() {
     let status = NodeStatus { pruned: true, prune_height: None, txindex: true, ..Default::default() };
-    let (text, warn) = format_node_status(&status);
-    assert!(!warn, "absent prune height must not set the warn tint: {text}");
-    assert!(!text.contains("can't be recovered"), "absent prune height must not claim data is lost: {text}");
+    let (text, caveat, warn) = format_node_status(&status);
+    assert!(!warn, "absent prune height must not set the warn tint: {caveat}");
+    assert!(!caveat.contains("can't be recovered"), "absent prune height must not claim data is lost: {caveat}");
 }
 
 /// A REAL nonzero prune height keeps the strong wording and the warn
@@ -406,10 +406,10 @@ fn prune_height_absent_is_not_alarming() {
 #[test]
 fn prune_height_nonzero_still_warns() {
     let status = NodeStatus { pruned: true, prune_height: Some(500), txindex: true, ..Default::default() };
-    let (text, warn) = format_node_status(&status);
-    assert!(warn, "a real prune height must still warn: {text}");
-    assert!(text.contains("pruned below block 500"), "expected the real height named: {text}");
-    assert!(text.contains("can't be recovered"), "expected the strong wording for a real prune: {text}");
+    let (text, caveat, warn) = format_node_status(&status);
+    assert!(warn, "a real prune height must still warn: {caveat}");
+    assert!(caveat.contains("Pruned below block 500"), "expected the real height named: {caveat}");
+    assert!(caveat.contains("can't be recovered"), "expected the strong wording for a real prune: {caveat}");
 }
 
 /// The exact scenario a locally-running pruned bitcoind hits moments
@@ -421,12 +421,13 @@ fn prune_height_nonzero_still_warns() {
 #[test]
 fn pruned_zero_plus_no_txindex_warns_from_txindex_only() {
     let status = NodeStatus { pruned: true, prune_height: Some(0), txindex: false, ..Default::default() };
-    let (text, warn) = format_node_status(&status);
-    assert!(warn, "missing txindex alone must still warn: {text}");
-    assert!(text.contains("nothing pruned"));
-    assert!(text.contains("no txindex"));
-    assert!(!text.trim_end().ends_with('·'), "no dangling separator: {text:?}");
-    assert!(!text.contains("  "), "no doubled-up spacing from an empty joined part: {text:?}");
+    let (text, caveat, warn) = format_node_status(&status);
+    assert!(warn, "missing txindex alone must still warn: {caveat}");
+    assert!(caveat.contains("nothing pruned"));
+    assert!(caveat.contains("txindex"));
+    assert!(!caveat.trim_end().ends_with('·'), "no dangling separator: {caveat:?}");
+    assert!(!caveat.contains("  "), "no doubled-up spacing from an empty joined part: {caveat:?}");
+    assert_eq!(text, "Connected · block 0", "the status stays a plain connection line");
 }
 
 /// A fully healthy node — the "previously invisible" one-line case
@@ -435,9 +436,10 @@ fn pruned_zero_plus_no_txindex_warns_from_txindex_only() {
 #[test]
 fn healthy_node_reports_connected_and_never_warns() {
     let status = NodeStatus { tip_height: 123_456, txindex: true, ..Default::default() };
-    let (text, warn) = format_node_status(&status);
+    let (text, caveat, warn) = format_node_status(&status);
     assert!(!warn);
-    assert_eq!(text, "connected · tip 123,456");
+    assert_eq!(text, "Connected · block 123,456");
+    assert_eq!(caveat, "", "a healthy node has no caveat");
 }
 
 /// A rescanning wallet must never look like a quiet/empty one — still
@@ -445,9 +447,10 @@ fn healthy_node_reports_connected_and_never_warns() {
 #[test]
 fn wallet_scanning_warns() {
     let status = NodeStatus { txindex: true, wallet_scanning: Some(true), ..Default::default() };
-    let (text, warn) = format_node_status(&status);
+    let (text, caveat, warn) = format_node_status(&status);
     assert!(warn, "{text}");
-    assert!(text.contains("rescanning"));
+    assert_eq!(text, "Connected · block 0");
+    assert!(caveat.contains("rescanning"), "{caveat}");
 }
 
 // ---- U11: strip inline creds from a LOADED config.json (defect 3) ----
@@ -791,7 +794,7 @@ fn format_electrum_status_warns_on_a_chain_mismatch_and_reports_the_tip() {
     };
     let (text, warn) = format_electrum_status(&ok, Network::Testnet4, expected_genesis_hex(Network::Testnet4));
     assert!(!warn, "{text}");
-    assert!(text.contains("electrs/0.10.10") && text.contains("151,262"), "{text}");
+    assert_eq!(text, "Connected · Electrum server 0.10.10 · block 151,262");
     let mainnet = app_core::chain::ElectrumStatus { genesis_hash: expected_genesis_hex(Network::Mainnet).to_string(), ..ok };
     let (text, warn) = format_electrum_status(&mainnet, Network::Testnet4, expected_genesis_hex(Network::Testnet4));
     assert!(warn, "{text}");

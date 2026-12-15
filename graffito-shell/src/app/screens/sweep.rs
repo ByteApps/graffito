@@ -261,7 +261,7 @@ pub fn build_sweep_confirm(&mut self, dest: String, rate: f64) {
         return;
     }
     let Ok(recipient) = Recipient::parse(net, &dest) else {
-        s.view.ui.status = format!("not a valid {} address", net.as_str()).into();
+        s.view.ui.status = crate::copy::invalid_address(net.as_str()).into();
         return;
     };
     let Some(material_str) = s.material.as_ref().map(|z| String::from(z.as_str())) else {
@@ -581,7 +581,7 @@ pub fn on_sweep_send(&mut self) {
         let dest = self.view.ui.sweep_dest.to_string();
         let net = self.network;
         let Ok(recipient) = Recipient::parse(net, &dest) else {
-            self.view.ui.status = format!("not a valid {} address", net.as_str()).into();
+            self.view.ui.status = crate::copy::invalid_address(net.as_str()).into();
             return;
         };
         let rate = self.resolve_sweep_rate();

@@ -5212,6 +5212,13 @@ public struct SettingsView: Equatable, Hashable {
      */
     public var nodeHealthText: String
     /**
+     * `in`. A note about a working connection (no txindex, pruned,
+     * syncing, rescanning); empty when there is none. Shown as its own line
+     * under `node_health_text`. `node_health_warn` is true when this holds
+     * a real warning, as it was when the caveat was part of the text.
+     */
+    public var nodeHealthCaveat: String
+    /**
      * `in`.
      */
     public var explorerOptions: [String]
@@ -5331,6 +5338,12 @@ public struct SettingsView: Equatable, Hashable {
          * `in`.
          */nodeHealthText: String, 
         /**
+         * `in`. A note about a working connection (no txindex, pruned,
+         * syncing, rescanning); empty when there is none. Shown as its own line
+         * under `node_health_text`. `node_health_warn` is true when this holds
+         * a real warning, as it was when the caveat was part of the text.
+         */nodeHealthCaveat: String, 
+        /**
          * `in`.
          */explorerOptions: [String], 
         /**
@@ -5390,6 +5403,7 @@ public struct SettingsView: Equatable, Hashable {
         self.nodeCorePass = nodeCorePass
         self.nodeCoreSaveCreds = nodeCoreSaveCreds
         self.nodeHealthText = nodeHealthText
+        self.nodeHealthCaveat = nodeHealthCaveat
         self.explorerOptions = explorerOptions
         self.explorerIndex = explorerIndex
         self.explorerCustomText = explorerCustomText
@@ -5442,6 +5456,7 @@ public struct FfiConverterTypeSettingsView: FfiConverterRustBuffer {
                 nodeCorePass: FfiConverterTypeSecret.read(from: &buf), 
                 nodeCoreSaveCreds: FfiConverterBool.read(from: &buf), 
                 nodeHealthText: FfiConverterString.read(from: &buf), 
+                nodeHealthCaveat: FfiConverterString.read(from: &buf), 
                 explorerOptions: FfiConverterSequenceString.read(from: &buf), 
                 explorerIndex: FfiConverterInt32.read(from: &buf), 
                 explorerCustomText: FfiConverterString.read(from: &buf), 
@@ -5480,6 +5495,7 @@ public struct FfiConverterTypeSettingsView: FfiConverterRustBuffer {
         FfiConverterTypeSecret.write(value.nodeCorePass, into: &buf)
         FfiConverterBool.write(value.nodeCoreSaveCreds, into: &buf)
         FfiConverterString.write(value.nodeHealthText, into: &buf)
+        FfiConverterString.write(value.nodeHealthCaveat, into: &buf)
         FfiConverterSequenceString.write(value.explorerOptions, into: &buf)
         FfiConverterInt32.write(value.explorerIndex, into: &buf)
         FfiConverterString.write(value.explorerCustomText, into: &buf)

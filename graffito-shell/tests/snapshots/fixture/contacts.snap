@@ -581,6 +581,7 @@ Views {
         node_core_pass: <redacted, 0 bytes>,
         node_core_save_creds: false,
         node_health_text: "",
+        node_health_caveat: "",
         explorer_options: [],
         explorer_index: 0,
         explorer_custom_text: "",

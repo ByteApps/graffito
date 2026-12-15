@@ -154,7 +154,7 @@ pub fn f03() -> Flow {
         Step::wait_for("settings.node-health", 30000),
         Step::text_non_empty("settings.node-health"),
         Step::text_contains("settings.node-health", "TODO")
-            .todo("format_node_status (settings.rs): all-clear is \"connected · tip N\", otherwise a joined list of warnings (no txindex, pruned, IBD, rescanning); which one a given node yields is a property of the node, so pin the test node's configuration first"),
+            .todo("format_node_status (settings.rs): status is \"Connected · block N\" with a separate caveat line (no txindex, pruned, IBD, rescanning); which one a given node yields is a property of the node, so pin the test node's configuration first"),
         Step::shot("f03-settings-node"),
     ]);
     flow("F03", "Settings: regtest, Core RPC node with credentials, health check", pre(true, true), s)

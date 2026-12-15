@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -425,22 +426,35 @@ private fun ConnectionSection(ui: UiView, view: SettingsView, dispatch: (Action)
     ExplorerBlock(view, dispatch, input)
 }
 
-/** One status line for a node check: a check mark when it is fine, a warning when the shell says so. */
+/**
+ * The node check: a status line (a check mark when connected, a warning in the error colour when the check
+ * failed) and, when the shell sends one, a separate caveat line about a working connection.
+ */
 @Composable
-private fun HealthLine(text: String, warn: Boolean) {
+private fun HealthLine(text: String, caveat: String, warn: Boolean) {
+    val connected = text.startsWith("Connected")
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top,
     ) {
-        val ok = !warn && text.startsWith("connected")
-        // A failed check is an error; a caveat on a working connection is only a caution.
-        val tone = if (ok || !warn) MaterialTheme.colorScheme.onSurfaceVariant
-            else if (text.startsWith("connected")) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error
-        if (warn) Icon(Icons.Filled.Warning, contentDescription = "Warning", tint = tone, modifier = Modifier.size(20.dp))
-        else if (ok) Icon(Icons.Filled.CheckCircle, contentDescription = "Connected", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+        // A failed check (warn with no connection) is an error; "checking" and the rest stay quiet.
+        val failed = warn && !connected
+        if (failed) Icon(Icons.Filled.Warning, contentDescription = "Warning", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
+        else if (connected) Icon(Icons.Filled.CheckCircle, contentDescription = "Connected", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
         Text(
             text, Modifier.weight(1f).testTag(Ids.NODE_HEALTH), style = MaterialTheme.typography.bodyMedium,
-            color = if (warn) tone else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    if (caveat.isNotEmpty()) Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top,
+    ) {
+        if (warn) Icon(Icons.Filled.Warning, contentDescription = "Warning", tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(20.dp))
+        else Spacer(Modifier.size(20.dp))
+        Text(
+            caveat, Modifier.weight(1f).testTag("settings.node-health-caveat"), style = MaterialTheme.typography.bodyMedium,
+            color = if (warn) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -499,7 +513,7 @@ private fun NodeBlock(ui: UiView, view: SettingsView, dispatch: (Action) -> Unit
         )
         SaveConnectionButton(valid, Ids.SET_NODE_CUSTOM) { dispatch(Action.Settings(SettingsAction.SetNodeCustom(url.text))) }
     }
-    if (view.nodeHealthText.isNotEmpty()) HealthLine(view.nodeHealthText, ui.nodeHealthWarn)
+    if (view.nodeHealthText.isNotEmpty()) HealthLine(view.nodeHealthText, view.nodeHealthCaveat, ui.nodeHealthWarn)
 }
 
 /**

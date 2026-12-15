@@ -4651,6 +4651,14 @@ data class SettingsView (
     var `nodeHealthText`: kotlin.String
     , 
     /**
+     * `in`. A note about a working connection (no txindex, pruned,
+     * syncing, rescanning); empty when there is none. Shown as its own line
+     * under `node_health_text`. `node_health_warn` is true when this holds
+     * a real warning, as it was when the caveat was part of the text.
+     */
+    var `nodeHealthCaveat`: kotlin.String
+    , 
+    /**
      * `in`.
      */
     var `explorerOptions`: List<kotlin.String>
@@ -4751,6 +4759,7 @@ public object FfiConverterTypeSettingsView: FfiConverterRustBuffer<SettingsView>
             FfiConverterTypeSecret.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
             FfiConverterSequenceString.read(buf),
             FfiConverterInt.read(buf),
             FfiConverterString.read(buf),
@@ -4789,6 +4798,7 @@ public object FfiConverterTypeSettingsView: FfiConverterRustBuffer<SettingsView>
             FfiConverterTypeSecret.allocationSize(value.`nodeCorePass`) +
             FfiConverterBoolean.allocationSize(value.`nodeCoreSaveCreds`) +
             FfiConverterString.allocationSize(value.`nodeHealthText`) +
+            FfiConverterString.allocationSize(value.`nodeHealthCaveat`) +
             FfiConverterSequenceString.allocationSize(value.`explorerOptions`) +
             FfiConverterInt.allocationSize(value.`explorerIndex`) +
             FfiConverterString.allocationSize(value.`explorerCustomText`) +
@@ -4826,6 +4836,7 @@ public object FfiConverterTypeSettingsView: FfiConverterRustBuffer<SettingsView>
             FfiConverterTypeSecret.write(value.`nodeCorePass`, buf)
             FfiConverterBoolean.write(value.`nodeCoreSaveCreds`, buf)
             FfiConverterString.write(value.`nodeHealthText`, buf)
+            FfiConverterString.write(value.`nodeHealthCaveat`, buf)
             FfiConverterSequenceString.write(value.`explorerOptions`, buf)
             FfiConverterInt.write(value.`explorerIndex`, buf)
             FfiConverterString.write(value.`explorerCustomText`, buf)

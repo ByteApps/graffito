@@ -116,10 +116,10 @@ class WaveThreeRealModeTest {
         assertFalse("the password is masked", shown.contains(PASS))
         tap(Ids.SET_NODE_CORE_CREDS)
 
-        // Health OK: "connected · tip N" (no warning), read from the node the shell probed.
-        rule.waitUntil(30_000) { model.app.settings().nodeHealthText.startsWith("connected") }
+        // Health OK: "Connected · block N" (no warning), read from the node the shell probed.
+        rule.waitUntil(30_000) { model.app.settings().nodeHealthText.startsWith("Connected") }
         rule.onNodeWithTag(Ids.NODE_HEALTH).performScrollTo()
-        assertEquals("connected · tip 4,603", textOf(Ids.NODE_HEALTH))
+        assertEquals("Connected · block 4,603", textOf(Ids.NODE_HEALTH))
         assertFalse("no warning", model.app.ui().nodeHealthWarn)
         // The stored address is the plain host:port; the shell sent the typed credentials, once the user hit Save.
         assertEquals("127.0.0.1:${node!!.port}", model.app.ui().nodeAddressText)
