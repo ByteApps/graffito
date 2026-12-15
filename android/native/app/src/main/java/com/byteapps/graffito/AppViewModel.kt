@@ -244,6 +244,8 @@ class AppViewModel(application: Application, private val options: StartOptions) 
             change = pick(ViewSection.CHANGE, cur?.change) { app.change() },
             payFrom = pick(ViewSection.PAY_FROM, cur?.payFrom) { app.payFrom() },
             confirm = pick(ViewSection.CONFIRM, cur?.confirm) { app.confirm() },
+            exportPsbt = pick(ViewSection.EXPORT_PSBT, cur?.exportPsbt) { app.exportPsbt() },
+            fundingWalletScreen = pick(ViewSection.FUNDING_WALLET_SCREEN, cur?.fundingWalletScreen) { app.fundingWalletScreen() },
             applied = appliedBySection,
         )
         lastRead = fresh
@@ -297,6 +299,8 @@ class AppViewModel(application: Application, private val options: StartOptions) 
         is ViewInput.ComposeText, is ViewInput.RateText, is ViewInput.GiftSats, is ViewInput.PqPassphraseText, is ViewInput.SheetKind,
         is ViewInput.CardOpen, is ViewInput.PromoteDefault -> ViewSection.COMPOSE
         is ViewInput.ChangeAddress -> ViewSection.UI
+        is ViewInput.FundingDescriptor -> ViewSection.FUNDING_WALLET_SCREEN
+        is ViewInput.FundRenameInput -> ViewSection.MODALS
         else -> null
     }
 

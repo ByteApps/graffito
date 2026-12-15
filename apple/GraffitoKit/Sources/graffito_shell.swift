@@ -2499,6 +2499,11 @@ public struct ExportPsbtView: Equatable, Hashable {
      * `in`.
      */
     public var psbtCostLine: String
+    /**
+     * `in`. The unsigned PSBT as base64 (the text Copy puts on the clipboard), so a
+     * client can show it, and a test can sign it elsewhere. Empty when no PSBT is built.
+     */
+    public var psbtBase64: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2511,10 +2516,15 @@ public struct ExportPsbtView: Equatable, Hashable {
          */psbtFrameLabel: String, 
         /**
          * `in`.
-         */psbtCostLine: String) {
+         */psbtCostLine: String, 
+        /**
+         * `in`. The unsigned PSBT as base64 (the text Copy puts on the clipboard), so a
+         * client can show it, and a test can sign it elsewhere. Empty when no PSBT is built.
+         */psbtBase64: String) {
         self.psbtQr = psbtQr
         self.psbtFrameLabel = psbtFrameLabel
         self.psbtCostLine = psbtCostLine
+        self.psbtBase64 = psbtBase64
     }
 
     
@@ -2535,7 +2545,8 @@ public struct FfiConverterTypeExportPsbtView: FfiConverterRustBuffer {
             try ExportPsbtView(
                 psbtQr: FfiConverterTypeQrMatrix.read(from: &buf), 
                 psbtFrameLabel: FfiConverterString.read(from: &buf), 
-                psbtCostLine: FfiConverterString.read(from: &buf)
+                psbtCostLine: FfiConverterString.read(from: &buf), 
+                psbtBase64: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -2543,6 +2554,7 @@ public struct FfiConverterTypeExportPsbtView: FfiConverterRustBuffer {
         FfiConverterTypeQrMatrix.write(value.psbtQr, into: &buf)
         FfiConverterString.write(value.psbtFrameLabel, into: &buf)
         FfiConverterString.write(value.psbtCostLine, into: &buf)
+        FfiConverterString.write(value.psbtBase64, into: &buf)
     }
 }
 

@@ -2587,6 +2587,12 @@ data class ExportPsbtView (
      * `in`.
      */
     var `psbtCostLine`: kotlin.String
+    , 
+    /**
+     * `in`. The unsigned PSBT as base64 (the text Copy puts on the clipboard), so a
+     * client can show it, and a test can sign it elsewhere. Empty when no PSBT is built.
+     */
+    var `psbtBase64`: kotlin.String
     
 ){
     
@@ -2606,19 +2612,22 @@ public object FfiConverterTypeExportPsbtView: FfiConverterRustBuffer<ExportPsbtV
             FfiConverterTypeQrMatrix.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
     override fun allocationSize(value: ExportPsbtView) = (
             FfiConverterTypeQrMatrix.allocationSize(value.`psbtQr`) +
             FfiConverterString.allocationSize(value.`psbtFrameLabel`) +
-            FfiConverterString.allocationSize(value.`psbtCostLine`)
+            FfiConverterString.allocationSize(value.`psbtCostLine`) +
+            FfiConverterString.allocationSize(value.`psbtBase64`)
     )
 
     override fun write(value: ExportPsbtView, buf: ByteBuffer) {
             FfiConverterTypeQrMatrix.write(value.`psbtQr`, buf)
             FfiConverterString.write(value.`psbtFrameLabel`, buf)
             FfiConverterString.write(value.`psbtCostLine`, buf)
+            FfiConverterString.write(value.`psbtBase64`, buf)
     }
 }
 

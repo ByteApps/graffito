@@ -78,6 +78,11 @@ import com.byteapps.graffito.ui.screens.ImportKeyScreen
 import com.byteapps.graffito.ui.screens.InfoScreen
 import com.byteapps.graffito.ui.screens.OnboardingScreen
 import com.byteapps.graffito.ui.screens.PlaceholderScreen
+import com.byteapps.graffito.ui.screens.FundingWalletsScreen
+import com.byteapps.graffito.ui.screens.FundingWalletScreen
+import com.byteapps.graffito.ui.screens.ExportPsbtScreen
+import com.byteapps.graffito.ui.screens.ImportSignedPsbtScreen
+import com.byteapps.graffito.ui.screens.FundRenameDialog
 import com.byteapps.graffito.ui.screens.QuizScreen
 import com.byteapps.graffito.ui.screens.TermsScreen
 import com.byteapps.graffito.ui.screens.WelcomeCallbacks
@@ -107,6 +112,8 @@ import uniffi.graffito_shell.ComposeView
 import uniffi.graffito_shell.ChangeView
 import uniffi.graffito_shell.PayFromView
 import uniffi.graffito_shell.ConfirmView
+import uniffi.graffito_shell.ExportPsbtView
+import uniffi.graffito_shell.FundingWalletScreenView
 import uniffi.graffito_shell.ConfirmAction
 import uniffi.graffito_shell.Modal
 import uniffi.graffito_shell.OnboardingAction
@@ -144,6 +151,8 @@ data class ScreenViews(
     val change: ChangeView,
     val payFrom: PayFromView,
     val confirm: ConfirmView,
+    val exportPsbt: ExportPsbtView,
+    val fundingWalletScreen: FundingWalletScreenView,
     /** Per section: how many inputs the shell had processed when that section's view was read (Contract 5, "Input sequence"). */
     val applied: Map<uniffi.graffito_ffi.ViewSection, Long> = emptyMap(),
     /** Per section: how many published snapshots re-read it. A screen's action guard watches this (see [rememberActionGuard]). */
@@ -194,6 +203,8 @@ data class ScreenViews(
         is ViewInput.CardOpen -> copy(compose = compose.copy(cardOpen = input.v1))
         is ViewInput.PromoteDefault -> copy(compose = compose.copy(promoteDefault = input.v1))
         is ViewInput.ChangeAddress -> copy(ui = ui.copy(changeAddress = input.v1))
+        is ViewInput.FundingDescriptor -> copy(fundingWalletScreen = fundingWalletScreen.copy(fundingDescriptor = input.v1))
+        is ViewInput.FundRenameInput -> copy(modalsView = modalsView.copy(fundRenameInput = input.v1))
         else -> this
     }
 
@@ -205,7 +216,7 @@ data class ScreenViews(
                 app.ui(), app.openModals(), app.info(), app.terms(), app.onboarding(), app.entropySource(),
                 app.dice(), app.backupWords(), app.quiz(), app.importKey(), app.accountPicker(),
                 app.home(), app.note(), app.activity(), app.notebooks(), app.publicKeys(), app.modals(), app.settings(),
-                app.compose(), app.change(), app.payFrom(), app.confirm(),
+                app.compose(), app.change(), app.payFrom(), app.confirm(), app.exportPsbt(), app.fundingWalletScreen(),
                 applied = uniffi.graffito_ffi.ViewSection.values().associateWith { applied },
             )
         }
@@ -216,7 +227,7 @@ data class ScreenViews(
  * Routes that show key material (recovery words, the roll fingerprint and last rolls, private keys,
  * the import and quiz fields): capture-proof, and so are the dialogs shown over them.
  */
-val SECURE_ROUTES = setOf(Route.BACKUP_WORDS, Route.PRIVATE_KEYS, Route.IMPORT_KEY, Route.QUIZ, Route.DICE)
+val SECURE_ROUTES = setOf(Route.BACKUP_WORDS, Route.PRIVATE_KEYS, Route.IMPORT_KEY, Route.QUIZ, Route.DICE, Route.EXPORT_PSBT, Route.IMPORT_SIGNED_PSBT)
 
 /** [SECURE_ROUTES], plus the note screen while the open note is private (its text is the secret), a private draft in compose, and a confirm screen that shows a note. */
 fun isSecureRoute(route: Route, notePrivate: Boolean, composePrivate: Boolean = false, confirmShowsNote: Boolean = false): Boolean =
@@ -555,6 +566,10 @@ fun GraffitoContent(
                     onChangeFee = { dispatch(Action.Compose(ComposeAction.ChangeFee)) })
                 Route.PAY_FROM -> PayFromScreen(ui, views.payFrom, dispatch, input, onBack = back)
                 Route.CHANGE -> ChangeScreen(ui, views.change, dispatch, input, onBack = back)
+                Route.FUNDING_WALLETS -> FundingWalletsScreen(ui, dispatch, onBack = back)
+                Route.FUNDING_WALLET -> FundingWalletScreen(ui, views.fundingWalletScreen, dispatch, input, onBack = back)
+                Route.EXPORT_PSBT -> ExportPsbtScreen(ui, views.exportPsbt, dispatch, share, onBack = back)
+                Route.IMPORT_SIGNED_PSBT -> ImportSignedPsbtScreen(ui, dispatch, onBack = back)
                 else -> PlaceholderScreen(
                     r, onBack = if (tab == null) back else null,
                     // The Coins screen is built in a later wave; until then the Wallet tab still reaches Transactions.
@@ -571,6 +586,14 @@ fun GraffitoContent(
             onSave = { dispatch(Action.Modals(ModalsAction.NbRenameSave(it))) },
             onCancel = { dispatch(Action.Ui(UiAction.NbRenameCancel)) },
             onDismiss = { dispatch(Action.Ui(UiAction.NavBack)) },
+        )
+    }
+    if (Modal.FUND_RENAME in modals) {
+        FundRenameDialog(
+            views.modalsView,
+            onInput = { input(ViewInput.FundRenameInput(it)) },
+            onSave = { dispatch(Action.Modals(ModalsAction.FundRenameSave(it))) },
+            onCancel = { dispatch(Action.Ui(UiAction.FundRenameCancel)) },
         )
     }
     if (Modal.RESET_CONFIRM in modals) {

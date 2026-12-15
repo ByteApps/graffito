@@ -11,6 +11,8 @@ let stateVariantFixtures: Set<String> = [
     "settings-core-node", "settings-electrum-node", "contacts-sweep", "contacts-empty",
     "contacts-invalid-address", "settings-core-unreachable", "settings-core-rejected", "settings-custom-node-set",
     "pay-from-coins", "compose-public",
+    "funding-wallets-empty", "funding-wallet-blank", "funding-wallet-invalid", "export-psbt-multiframe",
+    "import-signed-psbt-error",
 ]
 
 /// The fixtures that are one per route (the 28 screens).

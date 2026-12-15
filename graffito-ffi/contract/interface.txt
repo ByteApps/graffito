@@ -155,6 +155,7 @@ record ExportPsbtView
   psbt_qr: QrMatrix
   psbt_frame_label: String
   psbt_cost_line: String
+  psbt_base64: String
 record FileFilter
   label: String
   extensions: Vec<String>

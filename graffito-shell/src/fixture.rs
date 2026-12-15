@@ -72,7 +72,7 @@ pub const MODALS: [&str; 16] = [
 /// Extra screen-state fixtures: a named state of a route that the plain
 /// `route_name` fixture does not show. Listed after the modals so every
 /// earlier fixture keeps its position.
-pub const VARIANTS: [&str; 25] = [
+pub const VARIANTS: [&str; 30] = [
     // First-run Terms: the accept gate (`terms_accept_mode`), not the
     // read-only re-view the plain `terms` fixture shows.
     "terms-accept",
@@ -121,6 +121,14 @@ pub const VARIANTS: [&str; 25] = [
     // draft in Compose (the compose fixture's draft is private).
     "pay-from-coins",
     "compose-public",
+    // Wave 5B states (2026-12-15): the external wallet list with nothing saved,
+    // the add screen blank and with a refused entry, a PSBT too long for one
+    // QR frame, and a signed PSBT the shell refused.
+    "funding-wallets-empty",
+    "funding-wallet-blank",
+    "funding-wallet-invalid",
+    "export-psbt-multiframe",
+    "import-signed-psbt-error",
 ];
 
 /// The kebab-case fixture name of a route.
@@ -138,7 +146,7 @@ pub fn fixture_names() -> &'static [&'static str] {
     &NAMES
 }
 
-const NAMES: [&str; 69] = [
+const NAMES: [&str; 74] = [
     "onboarding", "import-key", "backup-words", "quiz", "home", "note", "compose", "contacts",
     "settings", "account-picker", "coins", "activity", "funding-wallet", "export-psbt",
     "import-signed-psbt", "funding-wallets", "sweep", "notebooks", "public-keys", "private-keys",
@@ -153,7 +161,8 @@ const NAMES: [&str; 69] = [
     "home-only-filter", "home-filtered-empty", "import-key-incomplete", "settings-core-node",
     "settings-electrum-node", "contacts-sweep", "contacts-empty", "contacts-invalid-address",
     "settings-core-unreachable", "settings-core-rejected", "settings-custom-node-set",
-    "pay-from-coins", "compose-public",
+    "pay-from-coins", "compose-public", "funding-wallets-empty", "funding-wallet-blank",
+    "funding-wallet-invalid", "export-psbt-multiframe", "import-signed-psbt-error",
 ];
 
 /// Which modals `ui/app.slint` would draw for these views, by fixture name.
@@ -346,6 +355,30 @@ fn variant(name: &str) -> Option<Views> {
             v.compose.pill_quantum_tappable = false;
             v.compose.card_quantum_value = "PQ off".into();
             v.compose.card_quantum_muted = true;
+        }
+        "funding-wallets-empty" => {
+            v.ui.screen = Route::FundingWallets;
+            v.ui.funding_wallets = Vec::new();
+        }
+        "funding-wallet-blank" => {
+            v.ui.screen = Route::FundingWallet;
+            v.funding_wallet_screen.funding_descriptor = String::new();
+            v.funding_wallet_screen.funding_feedback = String::new();
+            v.funding_wallet_screen.funding_valid = false;
+        }
+        "funding-wallet-invalid" => {
+            v.ui.screen = Route::FundingWallet;
+            v.funding_wallet_screen.funding_descriptor = "tr(not-a-key)".into();
+            v.funding_wallet_screen.funding_feedback = "not a valid descriptor, xpub or wallet export".into();
+            v.funding_wallet_screen.funding_valid = false;
+        }
+        "export-psbt-multiframe" => {
+            v.ui.screen = Route::ExportPsbt;
+            v.export_psbt.psbt_frame_label = "frame 1 / 6".into();
+        }
+        "import-signed-psbt-error" => {
+            v.ui.screen = Route::ImportSignedPsbt;
+            v.ui.status = "import: this PSBT is not signed, or was not made by this app".into();
         }
         "contacts-empty" => {
             v.ui.screen = Route::Contacts;
@@ -787,6 +820,7 @@ fn base() -> Views {
     v.export_psbt.psbt_qr = qr_matrix("UR:CRYPTO-PSBT/1-1/HKADCSJNCPFGAXHDMOCKPREVIEWFRAME");
     v.export_psbt.psbt_cost_line = "fee 360 sats · 1 input · 180 vB".into();
     v.export_psbt.psbt_frame_label = "frame 1 / 1".into();
+    v.export_psbt.psbt_base64 = "cHNidP8BAFICAAAAAZn4MOCKPREVIEWPSBTBASE64FIXTUREONLYAAAAAAAD9////AUBCDwAAAAAAFgAUMOCKPREVIEWFIXTUREZZZZZZZZAAAAAAAA==".into();
 
     v.ui.psbt_signed = true;
     let note_text = "Happy birthday! Paid from cold storage.";
