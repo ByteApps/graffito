@@ -468,6 +468,10 @@ export global Settings {
     // the warning tint for a caption that needs one (pruned, no txindex);
     // an all-clear line stays the muted caption color.
     in property <string> node-health-text;
+    // A note about a WORKING connection (no txindex, pruned, syncing,
+    // rescanning), shown as its own line under `node-health-text`; "" when
+    // there is none.
+    in property <string> node-health-caveat;
     // Block-explorer picker: same shape.
     in property <[string]> explorer-options;
     in-out property <int> explorer-index;

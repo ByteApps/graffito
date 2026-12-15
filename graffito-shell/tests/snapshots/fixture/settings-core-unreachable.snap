@@ -569,7 +569,8 @@ Views {
         node_core_user: "fixture-user",
         node_core_pass: <redacted, 22 bytes>,
         node_core_save_creds: false,
-        node_health_text: "couldn't reach the node — connection refused",
+        node_health_text: "Couldn't reach the node. Check the address and that the node is running.",
+        node_health_caveat: "",
         explorer_options: [
             "Custom…",
         ],

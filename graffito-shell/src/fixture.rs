@@ -285,7 +285,8 @@ fn variant(name: &str) -> Option<Views> {
             // A made-up placeholder, never a real credential.
             v.settings.node_core_pass = "fixture-not-a-password".into();
             v.settings.node_core_save_creds = true;
-            v.settings.node_health_text = "connected · tip 4603 · no txindex (sender names on external notes won't resolve)".into();
+            v.settings.node_health_text = crate::copy::core_connected(4603);
+            v.settings.node_health_caveat = crate::copy::CAVEAT_NO_TXINDEX.into();
             v.ui.node_health_warn = true;
         }
         "settings-electrum-node" => {
@@ -294,7 +295,7 @@ fn variant(name: &str) -> Option<Views> {
             v.ui.node_is_electrum = true;
             v.ui.node_backend_label = "Electrum server".into();
             v.ui.node_address_text = "192.168.1.10:60401".into();
-            v.settings.node_health_text = "connected · electrs 0.10.9 · tip 4603".into();
+            v.settings.node_health_text = crate::copy::electrum_connected("electrs 0.10.9", 4603);
             v.ui.node_health_warn = false;
             v.settings.compose_default_fee_tier = "custom".into();
             v.settings.compose_default_fee_rate = "3".into();
@@ -307,7 +308,7 @@ fn variant(name: &str) -> Option<Views> {
             v.ui.screen = Route::Contacts;
             v.ui.contacts = fixture_contacts();
             v.ui.contact_input = "bc1qnotanaddress".into();
-            v.ui.status = "not a valid regtest address".into();
+            v.ui.status = crate::copy::invalid_address("regtest").into();
         }
         "settings-core-unreachable" | "settings-core-rejected" => {
             v.ui.screen = Route::Settings;
@@ -318,9 +319,9 @@ fn variant(name: &str) -> Option<Views> {
             v.settings.node_core_user = "fixture-user".into();
             v.settings.node_core_pass = "fixture-not-a-password".into();
             v.settings.node_health_text = if name == "settings-core-unreachable" {
-                "couldn't reach the node — connection refused".into()
+                crate::copy::NODE_UNREACHABLE.to_string()
             } else {
-                "the node rejected these RPC credentials — check the username and password".into()
+                crate::copy::NODE_CREDENTIALS_REJECTED.to_string()
             };
             v.ui.node_health_warn = true;
         }
@@ -328,7 +329,7 @@ fn variant(name: &str) -> Option<Views> {
             v.ui.screen = Route::Settings;
             v.settings.node_custom_text = "https://mempool.example/api".into();
             v.settings.compose_default_gift = "100".into();
-            v.settings.compose_default_gift_error = "below dust (330 sats) — the network would reject the note".into();
+            v.settings.compose_default_gift_error = crate::copy::gift_below_dust(330);
         }
         "contacts-sweep" => {
             v.ui.screen = Route::Contacts;

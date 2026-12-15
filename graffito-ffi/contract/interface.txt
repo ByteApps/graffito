@@ -366,6 +366,7 @@ record SettingsView
   node_core_pass: Secret
   node_core_save_creds: bool
   node_health_text: String
+  node_health_caveat: String
   explorer_options: Vec<String>
   explorer_index: i32
   explorer_custom_text: String

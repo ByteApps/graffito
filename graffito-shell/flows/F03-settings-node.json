@@ -91,7 +91,7 @@
       "kind": "expect_text",
       "id": "settings.node-health",
       "contains": "TODO",
-      "todo": "format_node_status (settings.rs): all-clear is \"connected · tip N\", otherwise a joined list of warnings (no txindex, pruned, IBD, rescanning); which one a given node yields is a property of the node, so pin the test node's configuration first"
+      "todo": "format_node_status (settings.rs): status is \"Connected · block N\" with a separate caveat line (no txindex, pruned, IBD, rescanning); which one a given node yields is a property of the node, so pin the test node's configuration first"
     },
     {
       "kind": "screenshot",

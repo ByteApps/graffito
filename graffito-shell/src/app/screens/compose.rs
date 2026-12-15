@@ -479,7 +479,7 @@ pub fn add_recipient_chip(&mut self, addr: &str) {
                 }
                 Err(_) => {
                     println!("cb: add-chip err=bad-address");
-                    st.view.ui.status = format!("not a valid {} address", st.network.as_str()).into();
+                    st.view.ui.status = crate::copy::invalid_address(st.network.as_str()).into();
                     return;
                 }
             }
@@ -711,7 +711,7 @@ pub fn on_compose_sheet_done(&mut self) {
                     }
                     _ => {
                         println!("cb: compose-override gift=err below-dust");
-                        self.view.compose.gift_error = format!("below dust ({DUST_SATS} sats) — the network would reject the note").into();
+                        self.view.compose.gift_error = crate::copy::gift_below_dust(DUST_SATS).into();
                         self.view.compose.gift_valid = false;
                         return; // keep the sheet open — do not close on refusal
                     }
@@ -3009,7 +3009,7 @@ pub fn on_set_fee_tier(&mut self, tier: i32) {
             }
             _ => {
                 println!("cb: compose-override gift=err below-dust");
-                self.view.compose.gift_error = format!("below dust ({DUST_SATS} sats) — the network would reject the note").into();
+                self.view.compose.gift_error = crate::copy::gift_below_dust(DUST_SATS).into();
                 self.view.compose.gift_valid = false;
             }
         }

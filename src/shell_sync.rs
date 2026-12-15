@@ -607,6 +607,7 @@ pub(crate) fn pull_all(w: &AppWindow) -> Views {
         v.settings.node_core_pass = g.get_node_core_pass().as_str().into();
         v.settings.node_core_save_creds = g.get_node_core_save_creds();
         v.settings.node_health_text = g.get_node_health_text().to_string();
+        v.settings.node_health_caveat = g.get_node_health_caveat().to_string();
         v.settings.explorer_options = g.get_explorer_options()
             .iter()
             .map(|s| s.to_string())
@@ -1927,6 +1928,10 @@ pub(crate) fn push(w: &AppWindow, prev: &mut Views, next: &Views) {
             g.set_node_health_text(next.settings.node_health_text.as_str().into());
             prev.settings.node_health_text = next.settings.node_health_text.clone();
         }
+        if prev.settings.node_health_caveat != next.settings.node_health_caveat {
+            g.set_node_health_caveat(next.settings.node_health_caveat.as_str().into());
+            prev.settings.node_health_caveat = next.settings.node_health_caveat.clone();
+        }
         if prev.settings.explorer_options != next.settings.explorer_options {
             g.set_explorer_options(model_of(
                 next.settings.explorer_options
@@ -3168,6 +3173,7 @@ mod tests {
         v.settings.node_core_pass = "node_core_pass-v".into();
         v.settings.node_core_save_creds = !v.settings.node_core_save_creds;
         v.settings.node_health_text = "node_health_text-v".to_string();
+        v.settings.node_health_caveat = "node_health_caveat-v".to_string();
         v.settings.explorer_options = vec!["explorer_options-a".to_string(), "explorer_options-b".to_string()];
         v.settings.explorer_index = v.settings.explorer_index + 29;
         v.settings.explorer_custom_text = "explorer_custom_text-v".to_string();

@@ -95,6 +95,7 @@ pub fn apply_node_health_result(&mut self, r: NodeHealthResult) {
         return;
     }
     s.view.settings.node_health_text = r.text.to_string();
+    s.view.settings.node_health_caveat = r.caveat.to_string();
     s.view.ui.node_health_warn = r.warn;
 }
 

@@ -307,13 +307,13 @@ pub fn format_electrum_status(
             true,
         );
     }
-    (format!("{} · protocol {} · tip {}", status.server_version, status.protocol, commas(status.tip_height)), false)
+    (crate::copy::electrum_connected(&status.server_version, status.tip_height), false)
 }
 
 /// Render one [`app_core::chain::NodeStatus`] preflight (plan §2.2/§2.3) as
-/// a single honest caption line, plus whether it should use the warning
-/// tint. Every condition here is a WARNING, never something this app
-/// silently works around or hides — a pruned node's missing history, a
+/// a status line and a separate caveat line (empty when there is nothing to
+/// add), plus whether it should use the warning tint. Every condition here
+/// is a WARNING, never something this app silently works around or hides — a pruned node's missing history, a
 /// missing txindex's degraded sender attribution, and an in-progress
 /// rescan (which must never be mistaken for an empty wallet) all get named
 /// explicitly. An all-clear reports the tip height so "it's actually
@@ -327,45 +327,40 @@ pub fn format_electrum_status(
 /// missing) and actively misleading, so that case gets an honest,
 /// non-alarming note instead of the strong warning; only a real nonzero
 /// prune height gets the "can't be recovered" wording and the warn tint.
-pub fn format_node_status(status: &NodeStatus) -> (String, bool) {
-    let mut parts: Vec<String> = Vec::new();
+pub fn format_node_status(status: &NodeStatus) -> (String, String, bool) {
+    // A reachable node is always "Connected"; everything the user should
+    // know about it is a caveat, kept in its own field so a front end can
+    // show it as a separate line. `warn` is true when any caveat is a real
+    // warning (the pruned-capable note is informational only).
+    let mut caveats: Vec<String> = Vec::new();
     let mut warn = false;
     if status.pruned {
         match status.prune_height {
             Some(h) if h > 0 => {
                 warn = true;
-                parts.push(format!(
-                    "pruned below block {} — notes/history before it can't be recovered",
+                caveats.push(format!(
+                    "Pruned below block {}. Notes and history before it can't be recovered.",
                     commas(h)
                 ));
             }
-            _ => parts.push(
-                "pruned-capable — nothing pruned yet, all history still available".to_string(),
+            _ => caveats.push(
+                "Pruned-capable, nothing pruned yet. All history is still available.".to_string(),
             ),
         }
     }
     if !status.txindex {
         warn = true;
-        parts.push("no txindex — sender names on external notes may be missing".to_string());
+        caveats.push(crate::copy::CAVEAT_NO_TXINDEX.to_string());
     }
     if status.initial_block_download {
         warn = true;
-        parts.push("still syncing to the chain tip (initial block download)".to_string());
+        caveats.push("The node is still syncing to the chain tip.".to_string());
     }
     if status.wallet_scanning == Some(true) {
         warn = true;
-        parts.push("rescanning — balances/notes may be incomplete until it finishes".to_string());
+        caveats.push("The node is rescanning. Balances and notes may be incomplete until it finishes.".to_string());
     }
-    if parts.is_empty() {
-        parts.push(format!("connected · tip {}", commas(status.tip_height)));
-    }
-    // `parts` never contains an empty string, but filter defensively so a
-    // future condition that pushes "" can never leave a dangling `· `
-    // separator in the joined caption.
-    (
-        parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · "),
-        warn,
-    )
+    (crate::copy::core_connected(status.tip_height), caveats.join(" "), warn)
 }
 
 /// Task #14: one PENDING record's dropped-check inputs, snapshotted on the
@@ -680,6 +675,7 @@ pub fn update_node_backend_ui(&mut self) {
         // it saves, then refreshes health, and the refresh emptied both
         // fields even though the save had succeeded.
         st.view.settings.node_health_text = "".into();
+        st.view.settings.node_health_caveat = "".into();
         st.view.ui.node_health_warn = false;
     }
     // Credentials are per-NETWORK and independent of which backend is
@@ -746,6 +742,7 @@ pub fn refresh_node_health(&mut self) {
         // No credentials to wait for: dial the server, read its version and
         // tip, and refuse a server indexing another chain (genesis check).
         st.view.settings.node_health_text = "checking server…".into();
+        st.view.settings.node_health_caveat = "".into();
         st.view.ui.node_health_warn = false;
         let weak = st.poster.clone();
         let expected = expected_genesis_hex(network);
@@ -761,7 +758,7 @@ pub fn refresh_node_health(&mut self) {
                 },
                 Err(e) => (format!("couldn't reach the server — {e}"), true),
             };
-            let r = NodeHealthResult { network, base: base.clone(), text: text.into(), warn };
+            let r = NodeHealthResult { network, base: base.clone(), text: text.into(), caveat: String::new(), warn };
             post(&weak, move |st| st.apply_node_health_result(r));
         });
         return;
@@ -777,15 +774,17 @@ pub fn refresh_node_health(&mut self) {
     let creds = st.core_rpc_creds_for(&base, network);
     if creds.is_none() {
         st.view.settings.node_health_text = "enter RPC credentials to connect".into();
+        st.view.settings.node_health_caveat = "".into();
         st.view.ui.node_health_warn = true;
         return;
     }
     st.view.settings.node_health_text = "checking node…".into();
+        st.view.settings.node_health_caveat = "".into();
     st.view.ui.node_health_warn = false;
     let weak = st.poster.clone();
     std::thread::spawn(move || {
         let _net_guard = NetOpGuard::new(weak.clone());
-        let (text, warn) = match open_client(&base, network, creds) {
+        let (text, caveat, warn) = match open_client(&base, network, creds) {
             Ok(client) => match &client.transport {
                 AnyTransport::Core(t) => match t.preflight() {
                     Ok(status) => format_node_status(&status),
@@ -793,19 +792,24 @@ pub fn refresh_node_health(&mut self) {
                     // Saying "couldn't reach the node" there sends the user
                     // hunting the address and the network instead of the one
                     // thing that is wrong (Sal, Android pass 2026-09-10).
-                    Err(e) if e.is_auth_rejected() => (
-                        "the node rejected these RPC credentials — check the username and password".to_string(),
-                        true,
-                    ),
-                    Err(e) => (format!("couldn't reach the node — {e}"), true),
+                    Err(e) if e.is_auth_rejected() => {
+                        (crate::copy::NODE_CREDENTIALS_REJECTED.to_string(), String::new(), true)
+                    }
+                    Err(e) => {
+                        eprintln!("node-health: unreachable: {e}");
+                        (crate::copy::NODE_UNREACHABLE.to_string(), String::new(), true)
+                    }
                 },
                 // Unreachable: `base` was checked above to start with
                 // "bitcoind+", which `AnyTransport::new` always maps to Core.
-                AnyTransport::Esplora(_) | AnyTransport::Electrum(_) => (String::new(), false),
+                AnyTransport::Esplora(_) | AnyTransport::Electrum(_) => (String::new(), String::new(), false),
             },
-            Err(e) => (format!("couldn't reach the node — {e}"), true),
+            Err(e) => {
+                eprintln!("node-health: unreachable: {e}");
+                (crate::copy::NODE_UNREACHABLE.to_string(), String::new(), true)
+            }
         };
-        let r = NodeHealthResult { network, base: base.clone(), text: text.into(), warn };
+        let r = NodeHealthResult { network, base: base.clone(), text: text.into(), caveat, warn };
         post(&weak, move |st| st.apply_node_health_result(r));
     });
 }
@@ -861,7 +865,7 @@ pub fn on_set_compose_default_gift(&mut self, t: String) {
         }
         _ => {
             println!("cb: set-compose-default gift=err below-dust");
-            self.view.settings.compose_default_gift_error = format!("below dust ({DUST_SATS} sats) — the network would reject the note").into();
+            self.view.settings.compose_default_gift_error = crate::copy::gift_below_dust(DUST_SATS).into();
         }
     }
     // Always redisplay the STORED value (not necessarily what was just

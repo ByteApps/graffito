@@ -253,7 +253,7 @@ pub fn pick_contact_core(&mut self, addr: &str) {
                 a = lower;
             } else {
                 println!("cb: pick-contact err=bad-address");
-                st.view.ui.status = format!("not a valid {} address", st.network.as_str()).into();
+                st.view.ui.status = crate::copy::invalid_address(st.network.as_str()).into();
                 return;
             }
         }
@@ -357,7 +357,7 @@ pub fn on_pick_contact(&mut self, addr: String) {
                     a = lower;
                 } else {
                     println!("cb: sweep-pick err=bad-address");
-                    self.view.ui.status = format!("not a valid {} address", self.network.as_str()).into();
+                    self.view.ui.status = crate::copy::invalid_address(self.network.as_str()).into();
                     return;
                 }
             }

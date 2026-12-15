@@ -20,6 +20,7 @@ pub mod action;
 #[cfg(feature = "app")]
 pub mod app;
 pub mod back;
+pub mod copy;
 #[cfg(feature = "uniffi")]
 pub mod bridge;
 pub mod effect;

@@ -836,6 +836,7 @@ pub struct NodeHealthResult {
     pub network: Network,
     pub base: String,
     pub text: String,
+    pub caveat: String,
     pub warn: bool,
 }
 

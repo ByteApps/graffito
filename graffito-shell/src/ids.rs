@@ -126,6 +126,7 @@ pub const EXTRA_IDS: &[(&str, &str)] = &[
     ("settings.network", "label: selected network"),
     ("settings.node-address-field", "field: node URL"),
     ("settings.node-health", "label: result of the node health check"),
+    ("settings.node-health-caveat", "label: caveat about a working node connection"),
     ("settings.node-pass-field", "field: Core RPC password (secret)"),
     ("settings.node-user-field", "field: Core RPC user"),
     ("sweep.address-field", "field: destination address"),

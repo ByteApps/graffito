@@ -569,7 +569,8 @@ Views {
         node_core_user: "fixture-user",
         node_core_pass: <redacted, 22 bytes>,
         node_core_save_creds: true,
-        node_health_text: "connected · tip 4603 · no txindex (sender names on external notes won't resolve)",
+        node_health_text: "Connected · block 4,603",
+        node_health_caveat: "Senders of notes from outside the app won't show. Turn on txindex on your node to fix this.",
         explorer_options: [
             "Custom…",
         ],

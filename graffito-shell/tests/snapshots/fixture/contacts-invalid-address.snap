@@ -1,7 +1,7 @@
 Views {
     ui: UiView {
         screen: Contacts,
-        status: "not a valid regtest address",
+        status: "This isn't a regtest address. Check it and try again.",
         net_busy: false,
         wallet_scan_busy: false,
         toast_text: "",
@@ -581,6 +581,7 @@ Views {
         node_core_pass: <redacted, 0 bytes>,
         node_core_save_creds: false,
         node_health_text: "",
+        node_health_caveat: "",
         explorer_options: [],
         explorer_index: 0,
         explorer_custom_text: "",

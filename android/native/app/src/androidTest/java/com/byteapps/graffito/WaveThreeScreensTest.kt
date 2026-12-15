@@ -229,7 +229,7 @@ class WaveThreeScreensTest {
     @Test fun customNodeSetShowsItsHostAndAGiftBelowTheMinimumShowsItsError() {
         launch("settings-custom-node-set", Route.SETTINGS)
         assertTrue("the node row names the host", onText("Custom · mempool.example") >= 1)
-        rule.onNodeWithText("below dust (330 sats) — the network would reject the note").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Too small. The network accepts at least 330 sats.").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun coreNodeAddressCredentialsAreMaskedAndSavedInOrder() {
@@ -251,7 +251,11 @@ class WaveThreeScreensTest {
         // The health line is the shell's; a warning has its own icon.
         rule.onNodeWithContentDescription("Warning").performScrollTo().assertIsDisplayed()
         rule.onNodeWithTag(Ids.NODE_HEALTH).performScrollTo()
-        assertEquals("connected · tip 4603 · no txindex (sender names on external notes won't resolve)", textOf(Ids.NODE_HEALTH))
+        assertEquals("Connected · block 4,603", textOf(Ids.NODE_HEALTH))
+        assertEquals(
+            "Senders of notes from outside the app won't show. Turn on txindex on your node to fix this.",
+            textOf("settings.node-health-caveat"),
+        )
         // Remember the password: a switch (on in the fixture), sent as an input then an action.
         tap(Ids.SET_NODE_CORE_SAVE_CREDS)
         waitInputs(listOf(ViewInput.NodeCoreSaveCreds(false)))
@@ -274,7 +278,7 @@ class WaveThreeScreensTest {
         assertEquals("192.168.1.10:60401", editable(Ids.NODE_ADDRESS_FIELD))
         assertEquals("no credentials for an Electrum server", 0, count(Ids.NODE_PASS_FIELD))
         rule.onNodeWithTag(Ids.NODE_HEALTH).performScrollTo()
-        assertEquals("connected · electrs 0.10.9 · tip 4603", textOf(Ids.NODE_HEALTH))
+        assertEquals("Connected · Electrum server 0.10.9 · block 4,603", textOf(Ids.NODE_HEALTH))
         rule.onNodeWithContentDescription("Connected").assertIsDisplayed()
         tap(Ids.SET_NODE_ELECTRUM_ADDRESS)
         waitDispatched(listOf(Action.Settings(SettingsAction.SetNodeElectrumAddress("192.168.1.10:60401"))))
@@ -337,7 +341,7 @@ class WaveThreeScreensTest {
 
     @Test fun invalidAddressShowsTheShellsErrorUnderTheField() {
         launch("contacts-invalid-address", Route.CONTACTS)
-        rule.onNodeWithText("not a valid regtest address").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("This isn't a regtest address. Check it and try again.").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun emptyContactsShowNoRecentSection() {

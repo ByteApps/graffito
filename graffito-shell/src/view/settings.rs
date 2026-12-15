@@ -49,6 +49,11 @@ pub struct SettingsView {
     pub node_core_save_creds: bool,
     /// `in`.
     pub node_health_text: String,
+    /// `in`. A note about a working connection (no txindex, pruned,
+    /// syncing, rescanning); empty when there is none. Shown as its own line
+    /// under `node_health_text`. `node_health_warn` is true when this holds
+    /// a real warning, as it was when the caveat was part of the text.
+    pub node_health_caveat: String,
     /// `in`.
     pub explorer_options: Vec<String>,
     /// `in-out`.
@@ -101,6 +106,7 @@ impl Default for SettingsView {
             node_core_pass: Default::default(),
             node_core_save_creds: Default::default(),
             node_health_text: Default::default(),
+            node_health_caveat: Default::default(),
             explorer_options: Default::default(),
             explorer_index: Default::default(),
             explorer_custom_text: Default::default(),
