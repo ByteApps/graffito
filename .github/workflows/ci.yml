@@ -13,6 +13,15 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      apple_only:
+        description: Run only the Mac and iOS jobs (used by the automatic re-run after a runner shortage)
+        type: boolean
+        default: false
+      attempt:
+        description: Re-run attempt number (the automatic re-run stops after 3)
+        type: number
+        default: 0
 
 permissions:
   contents: read
@@ -30,6 +39,7 @@ env:
 
 jobs:
   core-tests:
+    if: ${{ !inputs.apple_only }}
     name: Core crates (Linux)
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -121,7 +131,41 @@ jobs:
       - name: app-core Core RPC suite against the regtest node
         run: cargo test --locked -p app-core --test core_rpc_conformance -- --test-threads=1
 
+  # Which jobs a change needs. The Mac and iOS jobs build the shared Rust core for Apple, so they run on
+  # any change except one that touches only Android code, Android test scripts or docs (owner's call,
+  # 2026-12-14, while the native port works on Android first). Skipped jobs count as passed. The merge
+  # queue, pushes to main and manual runs always run everything.
+  changes:
+    name: Changed paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      apple: ${{ steps.paths.outputs.apple }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != pull_request ]; then echo "apple=true" >> "$GITHUB_OUTPUT"; echo "$EVENT: all jobs"; exit 0; fi
+          # A pull_request run checks out the merge commit: its first parent is the base, so this is the PR's change.
+          git diff --name-only HEAD^1 HEAD > changed.txt
+          echo "$(wc -l < changed.txt) changed files"
+          apple_relevant="$(grep -vE '^(android/|docs/|scripts/check-bare-clicks\.sh$|[^/]+\.md$)' changed.txt || true)"
+          if [ -n "$apple_relevant" ]; then
+            echo "apple=true" >> "$GITHUB_OUTPUT"
+            echo "Mac and iOS jobs run; first files that need them:"; echo "$apple_relevant" | head -5
+          else
+            echo "apple=false" >> "$GITHUB_OUTPUT"
+            echo "Android/docs-only change: Mac and iOS jobs skip"
+          fi
+
   macos-app:
+    needs: changes
+    if: ${{ needs.changes.outputs.apple == 'true' }}
     name: Mac app (build + tests)
     runs-on: macos-latest
     timeout-minutes: 60
@@ -146,6 +190,8 @@ jobs:
         run: cargo test --locked -p graffito-shell --features app
 
   ios-app:
+    needs: changes
+    if: ${{ needs.changes.outputs.apple == 'true' }}
     name: iOS app (build)
     runs-on: macos-latest
     timeout-minutes: 60
@@ -161,6 +207,7 @@ jobs:
         run: cargo build --locked --bin graffito --target aarch64-apple-ios
 
   android-app:
+    if: ${{ !inputs.apple_only }}
     name: Android app (build)
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -196,6 +243,7 @@ jobs:
   # committed (scripts/build-bridge.sh --android regenerates them), so only
   # the .so is built. No node: the real-node suites are not part of it.
   native-android-app:
+    if: ${{ !inputs.apple_only }}
     name: Native Android app (build + instrumentation tests)
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -259,6 +307,26 @@ jobs:
           done
           echo "::error::Gradle dependency download failed 3 times."
           exit 1
+      # The emulator action downloads its system image without a retry; a truncated download ("Error reading
+      # Zip content", 2026-12-14) left no emulator and 0 tests. Install it here with retries first; the
+      # action then finds it installed.
+      - name: Install the emulator system image (retry downloads)
+        run: |
+          set -o pipefail
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          pkg='system-images;android-36;google_apis;x86_64'
+          for attempt in 1 2 3; do
+            if "$sdk/cmdline-tools/latest/bin/sdkmanager" --install "$pkg" emulator --channel=0 2>&1 | tee sdk.log | tail -3 \
+                && ! grep -qiE 'error occurred|Error reading Zip' sdk.log \
+                && [ -f "$sdk/system-images/android-36/google_apis/x86_64/system.img" ]; then
+              echo "system image ready (attempt $attempt)"; exit 0
+            fi
+            echo "::warning::system image download failed (attempt $attempt of 3); retrying"
+            rm -rf "$sdk/system-images/android-36/google_apis/x86_64"
+            sleep $((attempt * 20))
+          done
+          echo "::error::emulator system image download failed 3 times."
+          exit 1
       - name: Instrumentation tests (API 36, x86_64, Google APIs)
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -288,3 +356,49 @@ jobs:
             android/native/app/build/reports/androidTests/
           if-no-files-found: ignore
           retention-days: 7
+
+  # GitHub sometimes runs out of its macOS arm64 runners: a Mac or iOS job then waits ~15 min, is
+  # "not acquired by Runner of type hosted even after multiple attempts" and is cancelled (11 times on
+  # 2026-12-14). This job re-runs just those jobs: it starts this workflow again on the same branch
+  # with apple_only, up to 3 attempts. A job cancelled for another reason (a newer push replaced the
+  # run) is not re-run.
+  # A job that never got a runner reaches `needs` as a failure, not as cancelled (its check run says
+  # cancelled, the run says failed; #101's first shortage skipped this job), so both results qualify; the
+  # annotation check below is what decides. A separate workflow_run workflow would be the usual tool, but that only runs
+  # from the default branch's copy.
+  rerun-apple-on-runner-shortage:
+    name: Re-run Apple jobs after a runner shortage
+    needs: [macos-app, ios-app]
+    if: >-
+      always() && github.event_name != 'merge_group' && github.event_name != 'push' &&
+      (contains(fromJSON('["cancelled","failure"]'), needs.macos-app.result) || contains(fromJSON('["cancelled","failure"]'), needs.ios-app.result)) &&
+      (github.event_name != 'workflow_dispatch' || inputs.attempt < 3) &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+    steps:
+      - name: Re-run if a runner was never acquired
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          BRANCH: ${{ github.event_name == 'pull_request' && github.head_ref || github.ref_name }}
+          RUN_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          ATTEMPT: ${{ inputs.attempt || 0 }}
+        run: |
+          set -euo pipefail
+          # A newer commit on the branch means this run was superseded: nothing to re-run.
+          head="$(gh api "repos/$REPO/branches/$BRANCH" --jq .commit.sha)"
+          if [ "$head" != "$RUN_SHA" ]; then echo "branch moved on ($RUN_SHA -> $head); not re-running"; exit 0; fi
+          shortage=0
+          for url in $(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=50" \
+              --jq '.jobs[] | select((.name | test("^(Mac app|iOS app)")) and .conclusion == "cancelled") | .check_run_url'); do
+            if gh api "$url/annotations" --jq '.[].message' | grep -q 'not acquired by Runner'; then shortage=1; fi
+          done
+          if [ "$shortage" = 0 ]; then echo "cancelled for another reason (no runner-shortage annotation); not re-running"; exit 0; fi
+          next=$((ATTEMPT + 1))
+          echo "::warning::macOS runner shortage: starting the Apple jobs again on $BRANCH (attempt $next of 3)"
+          gh workflow run ci.yml --repo "$REPO" --ref "$BRANCH" -f apple_only=true -f attempt="$next"
