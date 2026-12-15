@@ -1390,6 +1390,16 @@ public struct ComposeView: Equatable, Hashable {
      */
     public var costDust: String
     /**
+     * `in`. Headline total including the gift(s) to recipients: fee (with
+     * any folded dust) + gift sats, e.g. "~917 sats". `ui.cost_total` stays
+     * fee + folded dust only. Empty whenever the cost card is hidden.
+     */
+    public var costTotalWithGift: String
+    /**
+     * `in`. Number of gift recipients priced in the card (0 when none).
+     */
+    public var giftRecipientCount: Int32
+    /**
      * `in`.
      */
     public var composeSending: Bool
@@ -1620,6 +1630,14 @@ public struct ComposeView: Equatable, Hashable {
          * `in`.
          */costDust: String, 
         /**
+         * `in`. Headline total including the gift(s) to recipients: fee (with
+         * any folded dust) + gift sats, e.g. "~917 sats". `ui.cost_total` stays
+         * fee + folded dust only. Empty whenever the cost card is hidden.
+         */costTotalWithGift: String, 
+        /**
+         * `in`. Number of gift recipients priced in the card (0 when none).
+         */giftRecipientCount: Int32, 
+        /**
          * `in`.
          */composeSending: Bool, 
         /**
@@ -1776,6 +1794,8 @@ public struct ComposeView: Equatable, Hashable {
         self.costFee = costFee
         self.costGift = costGift
         self.costDust = costDust
+        self.costTotalWithGift = costTotalWithGift
+        self.giftRecipientCount = giftRecipientCount
         self.composeSending = composeSending
         self.giftSats = giftSats
         self.giftExpanded = giftExpanded
@@ -1853,6 +1873,8 @@ public struct FfiConverterTypeComposeView: FfiConverterRustBuffer {
                 costFee: FfiConverterString.read(from: &buf), 
                 costGift: FfiConverterString.read(from: &buf), 
                 costDust: FfiConverterString.read(from: &buf), 
+                costTotalWithGift: FfiConverterString.read(from: &buf), 
+                giftRecipientCount: FfiConverterInt32.read(from: &buf), 
                 composeSending: FfiConverterBool.read(from: &buf), 
                 giftSats: FfiConverterString.read(from: &buf), 
                 giftExpanded: FfiConverterBool.read(from: &buf), 
@@ -1916,6 +1938,8 @@ public struct FfiConverterTypeComposeView: FfiConverterRustBuffer {
         FfiConverterString.write(value.costFee, into: &buf)
         FfiConverterString.write(value.costGift, into: &buf)
         FfiConverterString.write(value.costDust, into: &buf)
+        FfiConverterString.write(value.costTotalWithGift, into: &buf)
+        FfiConverterInt32.write(value.giftRecipientCount, into: &buf)
         FfiConverterBool.write(value.composeSending, into: &buf)
         FfiConverterString.write(value.giftSats, into: &buf)
         FfiConverterBool.write(value.giftExpanded, into: &buf)
@@ -2017,6 +2041,30 @@ public struct ConfirmView: Equatable, Hashable {
      */
     public var confirmContext: String
     /**
+     * `in`. The note's body is encrypted (decoded from the signed tx's
+     * OP_RETURN header, not from `confirm_note`). False for non-notes.
+     */
+    public var confirmPrivate: Bool
+    /**
+     * `in`. The tx pays a directed-note recipient other than the user.
+     */
+    public var confirmDirected: Bool
+    /**
+     * `in`. Active network name: "mainnet", "testnet4", "signet", "regtest".
+     */
+    public var confirmNetwork: String
+    /**
+     * `in`. Contact name of a single directed recipient; empty when the
+     * recipient is unnamed, there are several, or the tx is not directed.
+     */
+    public var confirmRecipientName: String
+    /**
+     * `in`. Total leaving the user's wallets (fee + gifts + any payment to
+     * others), thousands-separated sats, e.g. "690"; empty when an input
+     * amount is unknown. Decoded from the signed bytes.
+     */
+    public var confirmTotalSats: String
+    /**
      * `in-out`.
      */
     public var walletTxBusy: Bool
@@ -2046,6 +2094,25 @@ public struct ConfirmView: Equatable, Hashable {
          * `in`.
          */confirmContext: String, 
         /**
+         * `in`. The note's body is encrypted (decoded from the signed tx's
+         * OP_RETURN header, not from `confirm_note`). False for non-notes.
+         */confirmPrivate: Bool, 
+        /**
+         * `in`. The tx pays a directed-note recipient other than the user.
+         */confirmDirected: Bool, 
+        /**
+         * `in`. Active network name: "mainnet", "testnet4", "signet", "regtest".
+         */confirmNetwork: String, 
+        /**
+         * `in`. Contact name of a single directed recipient; empty when the
+         * recipient is unnamed, there are several, or the tx is not directed.
+         */confirmRecipientName: String, 
+        /**
+         * `in`. Total leaving the user's wallets (fee + gifts + any payment to
+         * others), thousands-separated sats, e.g. "690"; empty when an input
+         * amount is unknown. Decoded from the signed bytes.
+         */confirmTotalSats: String, 
+        /**
          * `in-out`.
          */walletTxBusy: Bool) {
         self.confirmInputs = confirmInputs
@@ -2055,6 +2122,11 @@ public struct ConfirmView: Equatable, Hashable {
         self.confirmLocktimeLine = confirmLocktimeLine
         self.confirmTxid = confirmTxid
         self.confirmContext = confirmContext
+        self.confirmPrivate = confirmPrivate
+        self.confirmDirected = confirmDirected
+        self.confirmNetwork = confirmNetwork
+        self.confirmRecipientName = confirmRecipientName
+        self.confirmTotalSats = confirmTotalSats
         self.walletTxBusy = walletTxBusy
     }
 
@@ -2081,6 +2153,11 @@ public struct FfiConverterTypeConfirmView: FfiConverterRustBuffer {
                 confirmLocktimeLine: FfiConverterString.read(from: &buf), 
                 confirmTxid: FfiConverterString.read(from: &buf), 
                 confirmContext: FfiConverterString.read(from: &buf), 
+                confirmPrivate: FfiConverterBool.read(from: &buf), 
+                confirmDirected: FfiConverterBool.read(from: &buf), 
+                confirmNetwork: FfiConverterString.read(from: &buf), 
+                confirmRecipientName: FfiConverterString.read(from: &buf), 
+                confirmTotalSats: FfiConverterString.read(from: &buf), 
                 walletTxBusy: FfiConverterBool.read(from: &buf)
         )
     }
@@ -2093,6 +2170,11 @@ public struct FfiConverterTypeConfirmView: FfiConverterRustBuffer {
         FfiConverterString.write(value.confirmLocktimeLine, into: &buf)
         FfiConverterString.write(value.confirmTxid, into: &buf)
         FfiConverterString.write(value.confirmContext, into: &buf)
+        FfiConverterBool.write(value.confirmPrivate, into: &buf)
+        FfiConverterBool.write(value.confirmDirected, into: &buf)
+        FfiConverterString.write(value.confirmNetwork, into: &buf)
+        FfiConverterString.write(value.confirmRecipientName, into: &buf)
+        FfiConverterString.write(value.confirmTotalSats, into: &buf)
         FfiConverterBool.write(value.walletTxBusy, into: &buf)
     }
 }
@@ -4416,15 +4498,27 @@ public struct PsbtRow: Equatable, Hashable {
     public var amount: String
     public var kind: String
     public var detail: String
+    /**
+     * The untruncated address for recipient/self/change/other output rows
+     * (and inputs whose address is known); empty for outpoint-only input
+     * rows and the OP_RETURN row. `title` is unchanged.
+     */
+    public var addressFull: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(title: String, subtitle: String, amount: String, kind: String, detail: String) {
+    public init(title: String, subtitle: String, amount: String, kind: String, detail: String, 
+        /**
+         * The untruncated address for recipient/self/change/other output rows
+         * (and inputs whose address is known); empty for outpoint-only input
+         * rows and the OP_RETURN row. `title` is unchanged.
+         */addressFull: String) {
         self.title = title
         self.subtitle = subtitle
         self.amount = amount
         self.kind = kind
         self.detail = detail
+        self.addressFull = addressFull
     }
 
     
@@ -4447,7 +4541,8 @@ public struct FfiConverterTypePsbtRow: FfiConverterRustBuffer {
                 subtitle: FfiConverterString.read(from: &buf), 
                 amount: FfiConverterString.read(from: &buf), 
                 kind: FfiConverterString.read(from: &buf), 
-                detail: FfiConverterString.read(from: &buf)
+                detail: FfiConverterString.read(from: &buf), 
+                addressFull: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -4457,6 +4552,7 @@ public struct FfiConverterTypePsbtRow: FfiConverterRustBuffer {
         FfiConverterString.write(value.amount, into: &buf)
         FfiConverterString.write(value.kind, into: &buf)
         FfiConverterString.write(value.detail, into: &buf)
+        FfiConverterString.write(value.addressFull, into: &buf)
     }
 }
 

@@ -645,6 +645,8 @@ export global Compose {
     in property <string> cost-fee;    // "~151 sats (~$0.00)" — NOMINAL fee
     in property <string> cost-gift;   // "+330 sats" (directed: recipient output)
     in property <string> cost-dust;   // "+330 sats" (funded shapes: dust-to-self)
+    in property <string> cost-total-with-gift;  // "~917 sats": fee + folded dust + gift(s)
+    in property <int> gift-recipient-count;     // recipients priced into the gift
     // Async sign+broadcast (2026-07-16): true while a compose send
     // (notebook/spending/mixed) is building or broadcasting — disables the
     // Sign button and swaps its caption; compose-stage names the phase.
@@ -949,6 +951,11 @@ export global Confirm {
     in property <string> confirm-locktime-line;
     in property <string> confirm-txid;         // decoded from the signed raw tx
     in property <string> confirm-context;      // one-liner under the header, e.g. "Public note · testnet4"
+    in property <bool> confirm-private;        // note body encrypted (from the signed tx header)
+    in property <bool> confirm-directed;       // pays a recipient other than the user
+    in property <string> confirm-network;      // "regtest" | "testnet4" | "mainnet" | ...
+    in property <string> confirm-recipient-name; // single named contact recipient, else ""
+    in property <string> confirm-total-sats;   // total leaving the user's wallets, "690"
     // CHANGE 4 (async wallet-tx broadcast, 2026-07-17): true while a
     // sweep/consolidate/wallet-consolidate/spending-consolidate/psbt-
     // broadcast has a POST in flight on a worker thread (build+sign stays

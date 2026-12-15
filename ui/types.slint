@@ -87,7 +87,7 @@ export struct SpendCoin { outpoint: string, value: string, confirmed: bool, sele
 // `detail` = the row's full byte truth (the OP_RETURN payload as hex),
 // revealed by tapping the row. Empty on every other row, which is what
 // TxConfirmView keys expandability off.
-export struct PsbtRow { title: string, subtitle: string, amount: string, kind: string, detail: string }
+export struct PsbtRow { title: string, subtitle: string, amount: string, kind: string, detail: string, address-full: string }
 // A saved funding wallet in the manager list.
 // `coins`/`coin-title` + `expanded` (independent-expand rework, 2026-07-18):
 // each row carries its OWN Pay-from screen (20) coin panel data — external

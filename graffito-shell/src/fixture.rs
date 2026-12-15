@@ -717,6 +717,9 @@ fn base() -> Views {
     v.compose.cost_dust = "+330 sats".into();
     v.ui.cost_fold = "+227 sats".into();
     v.ui.cost_total = "~587 sats".into();
+    // 587 (fee + folded dust) + one 330-sat gift.
+    v.compose.cost_total_with_gift = "~917 sats".into();
+    v.compose.gift_recipient_count = 1;
 
     v.ui.spend_coins = vec![
         SpendCoin { outpoint: "aa:0".into(), value: "200,000".into(), confirmed: true, selected: true, txid_short: "aaaa…aaaa".into(), explorer: String::new(), tag: String::new() },
@@ -736,12 +739,20 @@ fn base() -> Views {
     v.ui.confirm_warn = String::new();
     v.confirm.confirm_txid = "aaaaaaaabbbbbbbbccccccccddddddddaaaaaaaabbbbbbbbccccccccdddddddd".into();
     v.confirm.confirm_context = "Directed note · regtest".into();
+    // Public directed note to a named contact: fee 360 + gift 330 leave the
+    // user's wallets (200,000 in - 330 self dust - 198,980 change).
+    v.confirm.confirm_private = false;
+    v.confirm.confirm_directed = true;
+    v.confirm.confirm_network = "regtest".into();
+    v.confirm.confirm_recipient_name = "Bob".into();
+    v.confirm.confirm_total_sats = "690".into();
     v.confirm.confirm_inputs = vec![PsbtRow {
         title: "bcrt1p2caqg0ht8m7dykfrx2lnrcc85kx…".into(),
         subtitle: "aaaaaaaa…aaaaaaaa : 0".into(),
         amount: "200,000".into(),
         kind: "input".into(),
         detail: String::new(),
+        address_full: "bcrt1p2caqg0ht8m7dykfrx2lnrcc85kxs09m3vgur9fl6emljxktnu7es6hrewe".into(),
     }];
     v.confirm.confirm_outputs = vec![
         PsbtRow {
@@ -750,10 +761,11 @@ fn base() -> Views {
             amount: String::new(),
             kind: "note".into(),
             detail: "504e5445313030206e6f74652066726f6d20616e64726f69642c20796561682121".into(),
+            address_full: String::new(),
         },
-        PsbtRow { title: "bcrt1pxs94vakt8gnqrwhuxdscwkx5e…".into(), subtitle: "directed recipient".into(), amount: "330".into(), kind: "recipient".into(), detail: String::new() },
-        PsbtRow { title: "bcrt1p8wpt9v4frpf3tkn0srd97pks…".into(), subtitle: "your notebook (keeps the note yours)".into(), amount: "330".into(), kind: "self".into(), detail: String::new() },
-        PsbtRow { title: "bcrt1p2caqg0ht8m7dykfrx2lnrcc…".into(), subtitle: "change back to the funding wallet".into(), amount: "198,980".into(), kind: "change".into(), detail: String::new() },
+        PsbtRow { title: "bcrt1pxs94vakt8gnqrwhuxdscwkx5e…".into(), subtitle: "directed recipient".into(), amount: "330".into(), kind: "recipient".into(), detail: String::new(), address_full: "bcrt1pxs94vakt8gnqrwhuxdscwkx5eu7es6hrewe0q4zv5c3y2f8krqmeyu58".into() },
+        PsbtRow { title: "bcrt1p8wpt9v4frpf3tkn0srd97pks…".into(), subtitle: "your notebook (keeps the note yours)".into(), amount: "330".into(), kind: "self".into(), detail: String::new(), address_full: "bcrt1p8wpt9v4frpf3tkn0srd97pksgsxc5hs52lafxwru9kgeephvs7rqjeprhg".into() },
+        PsbtRow { title: "bcrt1p2caqg0ht8m7dykfrx2lnrcc…".into(), subtitle: "change back to the funding wallet".into(), amount: "198,980".into(), kind: "change".into(), detail: String::new(), address_full: "bcrt1p2caqg0ht8m7dykfrx2lnrcc85kxs09m3vgur9fl6emljxktnu7es6hrewe".into() },
     ];
 
     let fw = |id: &str, label: &str, meta: &str, active: bool, change: &str| FundingWalletRow {
