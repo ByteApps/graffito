@@ -243,6 +243,11 @@ step_preflight() {
   local min_gib="${NATIVE_VERIFY_MIN_FREE_GIB:-20}" free_gib
   free_gib=$(df -Pk "$ROOT" | awk 'NR==2{printf "%d", $4/1048576}')
   echo "free disk  ${free_gib} GiB on the volume of $ROOT (need >= ${min_gib})"
+  if [ "$free_gib" -lt "$min_gib" ] && [ "${NATIVE_VERIFY_RECLAIM:-1}" = 1 ]; then
+    reclaim_merged_targets
+    free_gib=$(df -Pk "$ROOT" | awk 'NR==2{printf "%d", $4/1048576}')
+    echo "free disk  ${free_gib} GiB after reclaiming"
+  fi
   if [ "$free_gib" -lt "$min_gib" ]; then
     echo "FAIL: only ${free_gib} GiB free, need ${min_gib} GiB (override: NATIVE_VERIFY_MIN_FREE_GIB)."
     echo "Biggest target dirs:"
@@ -259,6 +264,28 @@ step_preflight() {
   done
   [ $rc = 0 ] && echo "self-check: no signing/upload references in the scripts this loop calls"
   return $rc
+}
+
+# Build outputs of sibling worktrees whose branch is already merged into origin/native-ui: rebuildable, and the
+# usual reason the disk fills (three runs stopped on it on 2026-12-14). Never this worktree, never a worktree with
+# uncommitted changes, never the one a running verify holds the lock for. NATIVE_VERIFY_RECLAIM=0 turns it off;
+# NATIVE_VERIFY_RECLAIM_DRY=1 only lists.
+reclaim_merged_targets() {
+  local wt branch head held
+  held="$(awk '{print $2}' "$LOCK_DIR/run" 2>/dev/null || true)"
+  git -C "$ROOT" fetch -q origin native-ui 2>/dev/null || true
+  for wt in "$ROOT"/../graffito*/; do
+    wt="$(cd "$wt" && pwd)"
+    [ "$wt" = "$ROOT" ] && continue
+    [ -d "$wt/target" ] || continue
+    [ -n "$held" ] && [ "$wt" = "$held" ] && continue
+    head="$(git -C "$wt" rev-parse -q --verify HEAD 2>/dev/null)" || continue
+    [ -z "$(git -C "$wt" status --porcelain --untracked-files=no 2>/dev/null)" ] || continue
+    git -C "$ROOT" merge-base --is-ancestor "$head" origin/native-ui 2>/dev/null || continue
+    branch="$(git -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null)"
+    echo "reclaim: $(du -sk "$wt/target" | awk '{printf "%.1f GiB", $1/1048576}') in $wt/target ($branch, merged)"
+    [ "${NATIVE_VERIFY_RECLAIM_DRY:-0}" = 1 ] || rm -rf "$wt/target"
+  done
 }
 
 # ---- 2 rust ----------------------------------------------------------------
