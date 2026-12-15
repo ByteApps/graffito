@@ -240,6 +240,9 @@ class WaveFiveARealModeTest {
         assertTrue("the original never confirms", runCatching { node.rawTx(original) }.isFailure)
 
         // ---- Send all funds out: an address outside the app receives the balance less the fee ---
+        // The speed-up returns to the note (no tab bar): go back to a tab root first.
+        rule.waitUntil(WAIT_MS) { model.views.value?.ui?.screen != Route.CONFIRM }
+        repeat(4) { if (!shown(Ids.TAB_WALLET)) { model.dispatch(Action.Ui(UiAction.NavBack)); rule.waitForIdle() } }
         tap(Ids.TAB_WALLET)
         waitRoute(Route.COINS)
         tap(Ids.REFRESH_COINS)
