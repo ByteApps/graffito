@@ -67,7 +67,7 @@ class WaveFourScreenshotsTest {
         val typed = base.copy(compose = base.compose.copy(composeText = "Meet at the usual place on Friday. Bring the spare key."))
         fun sheet(kind: String, f: (uniffi.graffito_shell.ComposeView) -> uniffi.graffito_shell.ComposeView = { it }) =
             base.copy(compose = f(base.compose.copy(sheetKind = kind)))
-        val costOpen = { r: ComposeTestRule -> r.onNodeWithText("Costs about", substring = true).performScrollTo().performClick(); Unit }
+        val costOpen = { r: ComposeTestRule -> r.onNodeWithText("Costs about", substring = true).settledClick(r); Unit }
         val conf = fixture("confirm")
         val cp = fixture("compose-public")
         val publicDraft = cp.copy(
@@ -93,7 +93,7 @@ class WaveFourScreenshotsTest {
             Shot("compose-gift-too-small", Route.COMPOSE, typed.copy(compose = typed.compose.copy(giftValid = false, giftError = "below dust (330 sats)"))),
             Shot("compose-too-large", Route.COMPOSE, typed.copy(compose = typed.compose.copy(costSize = "", costFee = "", costLine = "note is too large to broadcast"))),
             Shot("compose-send-failed", Route.COMPOSE, typed.copy(ui = typed.ui.copy(status = "broadcast failed: the node refused the transaction (min relay fee not met)"))),
-            Shot("compose-discard-dialog", Route.COMPOSE, typed) { it.onNodeWithTag(Ids.NAV_BACK).performClick(); Unit },
+            Shot("compose-discard-dialog", Route.COMPOSE, typed) { it.onNodeWithTag(Ids.NAV_BACK).settledClick(it); Unit },
             Shot("compose-oversize-dialog", Route.COMPOSE, fixture("modal-oversize")),
             Shot("sheet-visibility", Route.COMPOSE, sheet("visibility")),
             Shot("sheet-fee", Route.COMPOSE, sheet("fee")),
@@ -106,7 +106,7 @@ class WaveFourScreenshotsTest {
             Shot("sheet-passphrase", Route.COMPOSE, sheet("passphrase") { it.copy(pqPassphraseEnabled = true, pqPassphraseText = RedactedSecret("correct horse battery staple")) }),
             Shot("sheet-quantum", Route.COMPOSE, sheet("quantum")),
             Shot("confirm", Route.CONFIRM, conf),
-            Shot("confirm-details", Route.CONFIRM, conf) { it.onNodeWithText("Transaction details").performScrollTo().performClick(); Unit },
+            Shot("confirm-details", Route.CONFIRM, conf) { it.onNodeWithText("Transaction details").settledClick(it); Unit },
             Shot("confirm-broadcasting", Route.CONFIRM, conf.copy(confirm = conf.confirm.copy(walletTxBusy = true))),
             Shot("confirm-broadcast-failed", Route.CONFIRM, conf.copy(ui = conf.ui.copy(status = "broadcast failed: the node refused the transaction (min relay fee not met)"))),
             Shot("pay-from", Route.PAY_FROM, pfCoins),
