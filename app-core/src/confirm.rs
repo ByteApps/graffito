@@ -74,6 +74,11 @@ pub struct SummaryRow {
     /// explorer shows once this is on chain). Empty elsewhere, which is how
     /// the UI knows a row is expandable.
     pub detail: String,
+    /// The untruncated address this row is about (inputs with a known
+    /// address, and every recipient/self/change/other output that decodes to
+    /// one); empty for outpoint-only input rows, the OP_RETURN row and
+    /// undecodable scripts. Additive: `title` is unchanged.
+    pub address_full: String,
 }
 
 pub struct TxSummary {
@@ -94,6 +99,14 @@ pub struct TxSummary {
     /// labeled a time, matching how consensus itself reads it.
     pub lock_time_line: String,
     pub warn: Option<String>, // set when something needs user attention (see rules)
+    /// Byte truth: the tx's first OP_RETURN header carries FLAG_PRIVATE.
+    pub private_note: bool,
+    /// Sats leaving the user's wallets: every input value minus every output
+    /// that returns to the user (kind "self" or "change", which includes a
+    /// chosen change address), i.e. fee + payments to others. All inputs
+    /// count, including ones from an external funding wallet. `None` when an
+    /// input amount is unknown.
+    pub total_leaving: Option<u64>,
 }
 
 /// Render a decoded `nLockTime` the way the confirm screen shows it: the
@@ -194,7 +207,7 @@ pub fn summarize_signed_tx(raw_hex: &str, ctx: &ConfirmCtx) -> Result<TxSummary,
                 sum_in += info.value;
                 let title = info.address.clone().unwrap_or_else(|| outpoint.clone());
                 let subtitle = if info.source.is_empty() { "source unknown".to_string() } else { info.source.clone() };
-                inputs.push(SummaryRow { title, subtitle, amount: commas(info.value), kind: "input".into(), detail: String::new() });
+                inputs.push(SummaryRow { title, subtitle, amount: commas(info.value), kind: "input".into(), detail: String::new(), address_full: info.address.clone().unwrap_or_default() });
             }
             None => {
                 any_prevout_missing = true;
@@ -204,6 +217,7 @@ pub fn summarize_signed_tx(raw_hex: &str, ctx: &ConfirmCtx) -> Result<TxSummary,
                     amount: "?".into(),
                     kind: "input".into(),
     detail: String::new(),
+                    address_full: String::new(),
                 });
             }
         }
@@ -223,6 +237,7 @@ pub fn summarize_signed_tx(raw_hex: &str, ctx: &ConfirmCtx) -> Result<TxSummary,
     let is_private_tx = first_header.is_some_and(|(flags, ..)| flags & envelope::FLAG_PRIVATE != 0);
     let mut outputs = Vec::with_capacity(tx.output.len());
     let mut total_out: u64 = 0;
+    let mut returning: u64 = 0;
     for txout in &tx.output {
         let value = txout.value.to_sat();
         total_out += value;
@@ -249,6 +264,7 @@ pub fn summarize_signed_tx(raw_hex: &str, ctx: &ConfirmCtx) -> Result<TxSummary,
                 amount: if value == 0 { String::new() } else { commas(value) },
                 kind: "note".into(),
                 detail: notes_core::confirm::payload_hex(payload),
+                address_full: String::new(),
             });
             continue;
         }
@@ -261,6 +277,7 @@ pub fn summarize_signed_tx(raw_hex: &str, ctx: &ConfirmCtx) -> Result<TxSummary,
                 amount: commas(value),
                 kind: "other".into(),
     detail: String::new(),
+                address_full: String::new(),
             });
             continue;
         };
@@ -282,7 +299,10 @@ pub fn summarize_signed_tx(raw_hex: &str, ctx: &ConfirmCtx) -> Result<TxSummary,
             ("other", "not one of your addresses".to_string())
         };
 
-        outputs.push(SummaryRow { title: addr.to_string(), subtitle, amount: commas(value), kind: kind.to_string(), detail: String::new() });
+        outputs.push(SummaryRow { title: addr.to_string(), subtitle, amount: commas(value), kind: kind.to_string(), detail: String::new(), address_full: addr.to_string() });
+        if matches!(kind, "self" | "change") {
+            returning += value;
+        }
     }
 
     let vsize = tx.vsize() as u64;
@@ -306,6 +326,7 @@ pub fn summarize_signed_tx(raw_hex: &str, ctx: &ConfirmCtx) -> Result<TxSummary,
         }
     };
 
+    let total_leaving = total_in.map(|ti| ti.saturating_sub(returning));
     Ok(TxSummary {
         txid: tx.compute_txid().to_string(),
         inputs,
@@ -318,6 +339,8 @@ pub fn summarize_signed_tx(raw_hex: &str, ctx: &ConfirmCtx) -> Result<TxSummary,
         lock_time,
         lock_time_line: lock_time_line(lock_time),
         warn: if warns.is_empty() { None } else { Some(warns.join("; ")) },
+        private_note: is_private_tx,
+        total_leaving,
     })
 }
 
@@ -459,9 +482,50 @@ mod tests {
         assert_eq!(sum.total_out, 99_330);
         let expected_fee = 100_000 - 99_330;
         assert_eq!(sum.fee, Some(expected_fee));
+        // Everything but the fee returns to the user (self dust + change).
+        assert_eq!(sum.total_leaving, Some(expected_fee));
+        assert!(!sum.private_note);
+        assert_eq!(sum.outputs[1].address_full, addr_of(&spk_a));
+        assert_eq!(sum.outputs[0].address_full, "");
+        assert_eq!(sum.inputs[0].address_full, addr_of(&spk_a));
         let expected_rate = expected_fee as f64 / vsize as f64;
         assert_eq!(sum.fee_line, format!("{} sats · {expected_rate:.1} sat/vB", commas(expected_fee)));
         assert!(sum.warn.is_none());
+    }
+
+    /// A private header (FLAG_PRIVATE) decodes `private_note`, and a tx that
+    /// pays a third party counts that payment plus the fee as leaving.
+    #[test]
+    fn private_flag_and_total_leaving_count_non_returning_outputs() {
+        let (_, spk_a) = notebook_spk(7);
+        let (_, spk_bob) = notebook_spk(9);
+        let payload = envelope::encode_outputs(envelope::FLAG_PRIVATE | envelope::FLAG_DIRECTED, None, &[1u8; 40], 100_000).unwrap();
+        let tx = Transaction {
+            version: bitcoin::transaction::Version::TWO,
+            lock_time: bitcoin::absolute::LockTime::ZERO,
+            input: vec![txin(1, 0)],
+            output: vec![
+                txout(0, op_return_script(&payload[0])),
+                txout(330, spk_bob.clone()),
+                txout(330, spk_a.clone()),
+                txout(98_980, spk_a.clone()),
+            ],
+        };
+        let mut ctx = base_ctx(vec![spk_a.clone()], vec![]);
+        ctx.recipient = Some(addr_of(&spk_bob));
+        ctx.prevouts.insert(
+            prevout_key(1, 0),
+            PrevoutInfo { value: 100_000, address: Some(addr_of(&spk_a)), source: "Notebook · Alice".into() },
+        );
+        let sum = summarize_signed_tx(&raw_hex(&tx), &ctx).unwrap();
+        assert!(sum.private_note);
+        // 100,000 in - 330 self - 98,980 change = 690 (360 fee + 330 gift).
+        assert_eq!(sum.fee, Some(360));
+        assert_eq!(sum.total_leaving, Some(690));
+        // A missing prevout makes the total unknowable.
+        ctx.prevouts.clear();
+        let unknown = summarize_signed_tx(&raw_hex(&tx), &ctx).unwrap();
+        assert_eq!(unknown.total_leaving, None);
     }
 
     /// Two input sources with different labels + change to the spending
@@ -537,6 +601,10 @@ mod tests {
         assert_eq!(recipient_row.title, bob_addr);
         assert_eq!(recipient_row.subtitle, "Bob");
         assert_eq!(recipient_row.amount, "5,000");
+        assert_eq!(recipient_row.address_full, bob_addr);
+        // 100,000 in - 94,500 back to the user = 5,000 gift + 500 fee.
+        assert_eq!(sum.fee, Some(500));
+        assert_eq!(sum.total_leaving, Some(5_500));
         assert!(sum.warn.is_none());
     }
 

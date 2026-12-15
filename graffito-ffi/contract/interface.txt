@@ -66,6 +66,8 @@ record ComposeView
   cost_fee: String
   cost_gift: String
   cost_dust: String
+  cost_total_with_gift: String
+  gift_recipient_count: i32
   compose_sending: bool
   gift_sats: String
   gift_expanded: bool
@@ -123,6 +125,11 @@ record ConfirmView
   confirm_locktime_line: String
   confirm_txid: String
   confirm_context: String
+  confirm_private: bool
+  confirm_directed: bool
+  confirm_network: String
+  confirm_recipient_name: String
+  confirm_total_sats: String
   wallet_tx_busy: bool
 record ContactItem
   address: String
@@ -307,6 +314,7 @@ record PsbtRow
   amount: String
   kind: String
   detail: String
+  address_full: String
 record PublicKeysView
   reveal_public_rows: Vec<RevealRow>
 record QrMatrixData

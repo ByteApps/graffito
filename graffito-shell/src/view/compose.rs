@@ -27,6 +27,12 @@ pub struct ComposeView {
     pub cost_gift: String,
     /// `in`.
     pub cost_dust: String,
+    /// `in`. Headline total including the gift(s) to recipients: fee (with
+    /// any folded dust) + gift sats, e.g. "~917 sats". `ui.cost_total` stays
+    /// fee + folded dust only. Empty whenever the cost card is hidden.
+    pub cost_total_with_gift: String,
+    /// `in`. Number of gift recipients priced in the card (0 when none).
+    pub gift_recipient_count: i32,
     /// `in`.
     pub compose_sending: bool,
     /// `in-out`.
@@ -140,6 +146,8 @@ impl Default for ComposeView {
             cost_fee: Default::default(),
             cost_gift: Default::default(),
             cost_dust: Default::default(),
+            cost_total_with_gift: Default::default(),
+            gift_recipient_count: Default::default(),
             compose_sending: Default::default(),
             gift_sats: Default::default(),
             gift_expanded: Default::default(),

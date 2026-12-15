@@ -322,12 +322,20 @@ pub fn set_cost_card(
     gift: String,
     dust: String,
     fold_total: Option<(u64, u64)>,
+    gift_recipients: usize,
+    fee_total_sats: u64,
+    gift_total_sats: u64,
 ) {
     v.compose.cost_line = "".into();
     v.compose.cost_size = size.into();
     v.compose.cost_fee = fee.into();
     v.compose.cost_gift = gift.into();
     v.compose.cost_dust = dust.into();
+    // Headline total INCLUDING the gift(s): the tx's total fee (nominal +
+    // any folded leftover) + gift sats. `ui.cost_total` below stays fee +
+    // fold only.
+    v.compose.gift_recipient_count = gift_recipients as i32;
+    v.compose.cost_total_with_gift = cost_total_with_gift(fee_total_sats, gift_total_sats).into();
     match fold_total {
         Some((folded, total)) => {
             v.ui.cost_fold = format!("+{} sats", commas(folded)).into();
@@ -340,6 +348,11 @@ pub fn set_cost_card(
     }
 }
 
+/// `compose.cost_total_with_gift`: "~N sats", same format as `ui.cost_total`.
+pub fn cost_total_with_gift(fee_total_sats: u64, gift_total_sats: u64) -> String {
+    format!("~{} sats", commas(fee_total_sats + gift_total_sats))
+}
+
 /// ERROR/status text under the rate box ("Too large to broadcast…",
 /// "~N sats fee minimum", "funded from the external wallet"): plain
 /// accent `cost_line` text, structured card hidden — these render exactly
@@ -349,6 +362,8 @@ pub fn set_cost_status(v: &mut crate::Views, text: String) {
     v.compose.cost_fee = "".into();
     v.compose.cost_gift = "".into();
     v.compose.cost_dust = "".into();
+    v.compose.cost_total_with_gift = "".into();
+    v.compose.gift_recipient_count = 0;
     v.ui.cost_fold = "".into();
     v.ui.cost_total = "".into();
     v.compose.cost_line = text.into();
@@ -2300,6 +2315,9 @@ pub fn refresh_compose_inner(&mut self) {
                 gift_line,
                 String::new(), // no dust-to-self on the self-funded notebook shape
                 fold.map(|(nominal, folded)| (folded, nominal + folded)),
+                n_recipients,
+                fold.map(|(nominal, folded)| nominal + folded).unwrap_or(fee),
+                sent,
             );
             st.view.ui.change_amount = format!("Change to {change_dest} · ~{change} sats").into();
         }
@@ -2647,6 +2665,9 @@ pub fn spending_compose_ui(&mut self, text: &str) {
                 if built.dust_to_self > 0 { format!("+{} sats", commas(built.dust_to_self)) } else { String::new() },
                 // Total = the byte-true fee the tx pays (nominal + leftover).
                 fold.map(|(_, folded)| (folded, built.fee)),
+                n_recipients,
+                built.fee,
+                built.sent_to_recipient,
             );
             st.view.ui.change_amount = if has_custom_change {
                     format!(
@@ -2823,6 +2844,9 @@ pub fn mixed_compose_ui(&mut self, text: &str) {
                 // Anchored (a notebook coin spends) → no dust output → row hidden.
                 if built.dust_to_self > 0 { format!("+{} sats", commas(built.dust_to_self)) } else { String::new() },
                 fold.map(|(_, folded)| (folded, built.fee)),
+                n_recipients,
+                built.fee,
+                built.sent_to_recipient,
             );
             st.view.ui.change_amount = format!("Change to {change_dest} · ~{} sats", commas(built.change)).into();
         }
@@ -4396,5 +4420,32 @@ pub fn pw_cost_caption(cost: app_core::notes_core::pq::PwCost) -> String {
         PwCost::Standard => format!("Argon2id, {mib} MiB × {t} passes — quick to unlock; each guess an attacker makes costs the same memory and time. No extra on-chain bytes or fee."),
         PwCost::Strong => format!("Argon2id, {mib} MiB × {t} passes — about a second to unlock on a phone. Recommended. No extra on-chain bytes or fee."),
         PwCost::Maximum => format!("Argon2id, {mib} MiB × {t} passes — a few seconds to unlock, and the most any guess can cost an attacker. No extra on-chain bytes or fee."),
+    }
+}
+
+#[cfg(test)]
+mod cost_total_with_gift_tests {
+    use super::*;
+
+    /// Fee 360 + folded 227 (= 587 byte-true fee) + one 330-sat gift = 917;
+    /// `ui.cost_total` keeps meaning fee + fold only.
+    #[test]
+    fn card_total_includes_the_gift_and_cost_total_does_not() {
+        let mut v = crate::Views::default();
+        set_cost_card(&mut v, String::new(), "~360 sats".into(), "+330 sats".into(), String::new(), Some((227, 587)), 1, 587, 330);
+        assert_eq!(v.compose.cost_total_with_gift, "~917 sats");
+        assert_eq!(v.compose.gift_recipient_count, 1);
+        assert_eq!(v.ui.cost_total, "~587 sats");
+        // No fold, two recipients at 330 each, fee 1,200: thousands separator.
+        set_cost_card(&mut v, String::new(), "~1,200 sats".into(), "2 × 330 = 660 sats".into(), String::new(), None, 2, 1_200, 660);
+        assert_eq!(v.compose.cost_total_with_gift, "~1,860 sats");
+        assert_eq!(v.compose.gift_recipient_count, 2);
+        assert_eq!(v.ui.cost_total, "");
+        // A self-note has no gift: the total is just the fee.
+        set_cost_card(&mut v, String::new(), "~151 sats".into(), String::new(), String::new(), None, 0, 151, 0);
+        assert_eq!(v.compose.cost_total_with_gift, "~151 sats");
+        set_cost_status(&mut v, "x".into());
+        assert_eq!(v.compose.cost_total_with_gift, "");
+        assert_eq!(v.compose.gift_recipient_count, 0);
     }
 }
