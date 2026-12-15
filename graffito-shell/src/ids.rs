@@ -85,6 +85,7 @@ pub const EXTRA_IDS: &[(&str, &str)] = &[
     ("funding-wallet.descriptor-field", "field: funding wallet descriptor or account"),
     ("funding-wallets.row.<key>", "row: one saved funding wallet"),
     ("home.address", "label: the notebook's receive address"),
+    ("import-signed-psbt.field", "field: the signed PSBT text"),
     ("home.balance", "label: balance and block height (\"N sats, block H\")"),
     ("home.notebook-title", "label: current notebook name"),
     ("home.note-row.<n>", "row: one note in the list"),

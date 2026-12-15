@@ -52,6 +52,50 @@ class RegtestRpc(private val port: Int, private val user: String, private val pa
 
     fun rawTx(txid: String): JSONObject = call("getrawtransaction", txid, true) as JSONObject
 
+    /** A fresh descriptor wallet that holds its own keys (an "other device" for the external-wallet gate). */
+    fun createWallet(name: String) {
+        // createwallet(name, disable_private_keys, blank, passphrase, avoid_reuse, descriptors)
+        call("createwallet", name, false, false, "", false, true)
+    }
+
+    /** The wallet's first taproot receive address. */
+    fun newAddress(wallet: String): String = call("getnewaddress", "", "bech32m", wallet = wallet) as String
+
+    /** The wallet's active receive descriptor for [type] ("tr", "wpkh", ...), public keys only, without the checksum. */
+    fun receiveDescriptor(wallet: String, type: String = "tr"): String {
+        val all = (call("listdescriptors", wallet = wallet) as JSONObject).getJSONArray("descriptors")
+        for (i in 0 until all.length()) {
+            val d = all.getJSONObject(i)
+            val desc = d.getString("desc")
+            if (desc.startsWith("$type(") && d.optBoolean("active") && !d.optBoolean("internal")) return desc.substringBefore('#')
+        }
+        throw AssertionError("wallet $wallet has no active receive $type descriptor")
+    }
+
+    /** What the wallet would sign, signed but NOT finalized (a signer's reply): the PSBT text. */
+    fun signPsbt(wallet: String, psbt: String): String {
+        // walletprocesspsbt(psbt, sign, sighashtype, bip32derivs, finalize)
+        val r = call("walletprocesspsbt", psbt, true, "DEFAULT", true, false, wallet = wallet) as JSONObject
+        return r.getString("psbt")
+    }
+
+    /** The wallet's spendable balance in sats (confirmed and unconfirmed). */
+    fun balanceSats(wallet: String): Long {
+        val r = call("getbalances", wallet = wallet) as JSONObject
+        val mine = r.getJSONObject("mine")
+        return Math.round((mine.getDouble("trusted") + mine.getDouble("untrusted_pending")) * 100_000_000.0)
+    }
+
+    /** Send everything in [wallet] to the node wallet, then unload it: the throwaway wallet leaves nothing behind. */
+    fun sweepBackAndUnload(wallet: String) {
+        runCatching {
+            val back = call("getnewaddress", "", "bech32m", wallet = WALLET) as String
+            call("sendall", JSONArray().put(back), wallet = wallet)
+            mine(1)
+        }
+        runCatching { call("unloadwallet", wallet) }
+    }
+
     companion object {
         const val WALLET = "testwallet"
 

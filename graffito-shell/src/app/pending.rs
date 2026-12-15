@@ -1514,6 +1514,7 @@ pub fn apply_psbt_broadcast_result(&mut self, r: PsbtBroadcastResult) {
             st.view.ui.status = format!("broadcast {}…", &txid[..12.min(txid.len())]).into();
             st.funding_coins.clear();
             st.built_psbt = None;
+            st.view.export_psbt.psbt_base64 = "".into();
             st.signed_psbt = None;
             st.ur_frames.clear();
             st.view.compose.compose_text = "".into();

@@ -246,6 +246,8 @@ class AppViewModel(application: Application, private val options: StartOptions) 
             confirm = pick(ViewSection.CONFIRM, cur?.confirm) { app.confirm() },
             coins = pick(ViewSection.COINS, cur?.coins) { app.coins() },
             sweep = pick(ViewSection.SWEEP, cur?.sweep) { app.sweep() },
+            exportPsbt = pick(ViewSection.EXPORT_PSBT, cur?.exportPsbt) { app.exportPsbt() },
+            fundingWalletScreen = pick(ViewSection.FUNDING_WALLET_SCREEN, cur?.fundingWalletScreen) { app.fundingWalletScreen() },
             applied = appliedBySection,
         )
         lastRead = fresh
@@ -301,6 +303,8 @@ class AppViewModel(application: Application, private val options: StartOptions) 
         is ViewInput.ChangeAddress -> ViewSection.UI
         is ViewInput.SweepRateText, is ViewInput.SweepInputsExpanded, is ViewInput.SweepFundExternal,
         is ViewInput.SweepLocktimeHeight, is ViewInput.SweepLocktimeExpanded -> ViewSection.SWEEP
+        is ViewInput.FundingDescriptor -> ViewSection.FUNDING_WALLET_SCREEN
+        is ViewInput.FundRenameInput -> ViewSection.MODALS
         else -> null
     }
 

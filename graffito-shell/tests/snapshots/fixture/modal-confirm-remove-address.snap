@@ -783,6 +783,7 @@ Views {
         psbt_qr: QrMatrix(29x29, fnv1a 4c99e6b5fd059723),
         psbt_frame_label: "frame 1 / 1",
         psbt_cost_line: "fee 360 sats · 1 input · 180 vB",
+        psbt_base64: "cHNidP8BAFICAAAAAZn4MOCKPREVIEWPSBTBASE64FIXTUREONLYAAAAAAAD9////AUBCDwAAAAAAFgAUMOCKPREVIEWFIXTUREZZZZZZZZAAAAAAAA==",
     },
     confirm: ConfirmView {
         confirm_inputs: [
