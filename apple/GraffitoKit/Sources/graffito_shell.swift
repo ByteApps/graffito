@@ -1488,6 +1488,20 @@ public struct ComposeView: Equatable, Hashable {
      */
     public var payfromSourceLabel: String
     /**
+     * `in`. What the current selection lacks for this note, "N" sats with thousands
+     * separators (no unit); "" when funds suffice or the shortfall is unknown.
+     */
+    public var shortfallSats: String
+    /**
+     * `in`. True while the draft is over the size ceiling AND a larger chunk size would fit it
+     * (mirrors `Modals.oversize-offer-bump`; the bump action is `ModalsAction::OversizeBump`).
+     */
+    public var oversizeOfferBump: Bool
+    /**
+     * `in`. How many characters too long the draft is at the current chunk size; "" when unknown.
+     */
+    public var oversizeOverChars: String
+    /**
      * `in-out`.
      */
     public var sheetKind: String
@@ -1704,6 +1718,17 @@ public struct ComposeView: Equatable, Hashable {
          * `in`.
          */payfromSourceLabel: String, 
         /**
+         * `in`. What the current selection lacks for this note, "N" sats with thousands
+         * separators (no unit); "" when funds suffice or the shortfall is unknown.
+         */shortfallSats: String, 
+        /**
+         * `in`. True while the draft is over the size ceiling AND a larger chunk size would fit it
+         * (mirrors `Modals.oversize-offer-bump`; the bump action is `ModalsAction::OversizeBump`).
+         */oversizeOfferBump: Bool, 
+        /**
+         * `in`. How many characters too long the draft is at the current chunk size; "" when unknown.
+         */oversizeOverChars: String, 
+        /**
          * `in-out`.
          */sheetKind: String, 
         /**
@@ -1818,6 +1843,9 @@ public struct ComposeView: Equatable, Hashable {
         self.pqPwCostCaption = pqPwCostCaption
         self.payFromLabel = payFromLabel
         self.payfromSourceLabel = payfromSourceLabel
+        self.shortfallSats = shortfallSats
+        self.oversizeOfferBump = oversizeOfferBump
+        self.oversizeOverChars = oversizeOverChars
         self.sheetKind = sheetKind
         self.cardOpen = cardOpen
         self.promoteDefault = promoteDefault
@@ -1897,6 +1925,9 @@ public struct FfiConverterTypeComposeView: FfiConverterRustBuffer {
                 pqPwCostCaption: FfiConverterString.read(from: &buf), 
                 payFromLabel: FfiConverterString.read(from: &buf), 
                 payfromSourceLabel: FfiConverterString.read(from: &buf), 
+                shortfallSats: FfiConverterString.read(from: &buf), 
+                oversizeOfferBump: FfiConverterBool.read(from: &buf), 
+                oversizeOverChars: FfiConverterString.read(from: &buf), 
                 sheetKind: FfiConverterString.read(from: &buf), 
                 cardOpen: FfiConverterBool.read(from: &buf), 
                 promoteDefault: FfiConverterBool.read(from: &buf), 
@@ -1962,6 +1993,9 @@ public struct FfiConverterTypeComposeView: FfiConverterRustBuffer {
         FfiConverterString.write(value.pqPwCostCaption, into: &buf)
         FfiConverterString.write(value.payFromLabel, into: &buf)
         FfiConverterString.write(value.payfromSourceLabel, into: &buf)
+        FfiConverterString.write(value.shortfallSats, into: &buf)
+        FfiConverterBool.write(value.oversizeOfferBump, into: &buf)
+        FfiConverterString.write(value.oversizeOverChars, into: &buf)
         FfiConverterString.write(value.sheetKind, into: &buf)
         FfiConverterBool.write(value.cardOpen, into: &buf)
         FfiConverterBool.write(value.promoteDefault, into: &buf)
@@ -8135,6 +8169,11 @@ public enum ComposeAction: Equatable, Hashable {
      * (as ConfirmCancel) and opens the fee card; from Compose, opens it.
      */
     case changeFee
+    /**
+     * "Add funds" beside "Not enough funds": opens the active notebook's receive-address QR zoom over the
+     * current screen (Compose or Pay from); closing it (back) returns there.
+     */
+    case addFunds
 
 
 
@@ -8221,6 +8260,8 @@ public struct FfiConverterTypeComposeAction: FfiConverterRustBuffer {
         case 26: return .composeDefaultsReturn
         
         case 27: return .changeFee
+        
+        case 28: return .addFunds
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -8349,6 +8390,10 @@ public struct FfiConverterTypeComposeAction: FfiConverterRustBuffer {
         
         case .changeFee:
             writeInt(&buf, Int32(27))
+        
+        
+        case .addFunds:
+            writeInt(&buf, Int32(28))
         
         }
     }

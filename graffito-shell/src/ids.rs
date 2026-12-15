@@ -70,6 +70,7 @@ pub const EXTRA_IDS: &[(&str, &str)] = &[
     ("backup-words.words", "label: the recovery phrase (secret)"),
     ("coins.row.<n>", "row: one coin"),
     ("coins.summary", "label: coin count and value"),
+    ("compose.larger-pieces", "button: the bottom bar's \"Use larger pieces\" for an oversize note"),
     ("compose.passphrase-field", "field: private-note passphrase"),
     ("compose.recipient-field", "field: recipient address"),
     ("compose.text-field", "field: note text"),

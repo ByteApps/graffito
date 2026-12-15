@@ -20,6 +20,7 @@ coins.row.<n>
 coins.spending-consolidate-open
 coins.spending-scan-deep
 coins.summary
+compose.add-funds
 compose.add-recipient-open
 compose.card-row
 compose.card-toggle
@@ -31,6 +32,7 @@ compose.compose-reset-overrides
 compose.compose-send
 compose.compose-send-mixed
 compose.fund-build
+compose.larger-pieces
 compose.open-funding-screen
 compose.passphrase-field
 compose.pq-generate-passphrase

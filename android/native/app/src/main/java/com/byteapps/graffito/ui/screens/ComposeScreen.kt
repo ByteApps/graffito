@@ -91,6 +91,7 @@ import uniffi.graffito_shell.ChangeAction
 import uniffi.graffito_shell.ChangeView
 import uniffi.graffito_shell.ComposeAction
 import uniffi.graffito_shell.ComposeView
+import uniffi.graffito_shell.ModalsAction
 import uniffi.graffito_shell.Route
 import uniffi.graffito_shell.UiAction
 import uniffi.graffito_shell.UiView
@@ -458,21 +459,28 @@ private fun Problem(title: String, detail: String, action: Pair<String, () -> Un
     }
 }
 
+/** A way out offered beside the reason Review is off. */
+private class BarAction(val label: String, val tag: String?, val onClick: () -> Unit)
+
 /** The pinned primary action, with the reason it is off (and the way out) next to it. */
 @Composable
 private fun ReviewBar(ui: UiView, view: ComposeView, hasText: Boolean, dispatch: (Action) -> Unit) {
     val enabled = composeReviewEnabled(ui, view, hasText)
     // The reason the button is off (or the shell's refusal) sits next to it: in the page, at large font sizes it
     // was below the fold, and the user saw a dead button with no reason. The full card stays in the page.
-    val chooseCoins: Pair<String, () -> Unit> = "Choose coins" to { dispatch(Action.Compose(ComposeAction.CardRow("payfrom"))) }
-    val fixGift: Pair<String, () -> Unit> = "Fix the gift" to { dispatch(Action.Compose(ComposeAction.CardRow("gift"))) }
-    val (reason: String, action: Pair<String, () -> Unit>?) = when {
-        ui.status.isNotEmpty() -> ui.status to null
-        !hasText -> "Write a note first." to null
-        composeOversize(view) -> "This note is too long to publish. Shorten it." to null
-        !ui.fundExternal && !ui.spendEnough && hasText -> "Not enough funds for this note." to chooseCoins
-        ui.directed && !view.giftValid -> "The gift is too small." to fixGift
-        else -> "" to null
+    val chooseCoins = BarAction("Choose coins", null) { dispatch(Action.Compose(ComposeAction.CardRow("payfrom"))) }
+    val addFunds = BarAction("Add funds", Ids.COMPOSE_ADD_FUNDS) { dispatch(Action.Compose(ComposeAction.AddFunds)) }
+    val useLarger = BarAction("Use larger pieces", Ids.COMPOSE_LARGER_PIECES) { dispatch(Action.Modals(ModalsAction.OversizeBump)) }
+    val fixGift = BarAction("Fix the gift", null) { dispatch(Action.Compose(ComposeAction.CardRow("gift"))) }
+    val over = if (view.oversizeOverChars.isNotEmpty()) " by ${view.oversizeOverChars} characters" else ""
+    val needs = if (view.shortfallSats.isNotEmpty()) " Needs about ${view.shortfallSats} more sats." else ""
+    val (reason: String, actions: List<BarAction>) = when {
+        ui.status.isNotEmpty() -> ui.status to emptyList()
+        !hasText -> "Write a note first." to emptyList()
+        composeOversize(view) -> "This note is too long to publish. Shorten it$over." to listOfNotNull(useLarger.takeIf { view.oversizeOfferBump })
+        !ui.fundExternal && !ui.spendEnough && hasText -> "Not enough funds for this note.$needs" to listOf(chooseCoins, addFunds)
+        ui.directed && !view.giftValid -> "The gift is too small." to listOf(fixGift)
+        else -> "" to emptyList()
     }
     Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
       Column {
@@ -484,12 +492,14 @@ private fun ReviewBar(ui: UiView, view: ComposeView, hasText: Boolean, dispatch:
                 onClick = { dispatch(Action.Compose(ComposeAction.ChangeFee)) },
                 modifier = Modifier.padding(horizontal = 8.dp).heightIn(min = 48.dp).testTag(Ids.COMPOSE_CHANGE_FEE),
             ) { Text("Change fee") }
-        } else if (reason.isNotEmpty()) Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(reason, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-            if (action != null) TextButton(onClick = action.second, modifier = Modifier.heightIn(min = 48.dp)) { Text(action.first) }
+        } else if (reason.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp)) {
+            Text(reason, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            if (actions.isNotEmpty()) Row {
+                for (a in actions) TextButton(
+                    onClick = a.onClick,
+                    modifier = Modifier.heightIn(min = 48.dp).let { m -> if (a.tag != null) m.testTag(a.tag) else m },
+                ) { Text(a.label) }
+            }
         }
         Button(
             onClick = { if (enabled) dispatch(composeReviewAction(ui)) },

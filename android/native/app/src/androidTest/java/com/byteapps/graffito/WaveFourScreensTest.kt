@@ -28,6 +28,7 @@ import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.ChangeAction
 import uniffi.graffito_shell.ComposeAction
 import uniffi.graffito_shell.ConfirmAction
+import uniffi.graffito_shell.ModalsAction
 import uniffi.graffito_shell.PayFromAction
 import uniffi.graffito_shell.UiAction
 import uniffi.graffito_shell.ViewInput
@@ -159,6 +160,48 @@ class WaveFourScreensTest {
         rule.onNodeWithText("This note is too long to publish. Shorten it.").assertIsDisplayed()
         rule.onNodeWithTag(Ids.COMPOSE_SEND).assertIsNotEnabled()
         assertEquals("not a funds problem", 0, onText("Not enough funds for this note"))
+    }
+
+    @Test fun insufficientFundsNamesTheShortfallAndOffersAddFunds() {
+        val v = notebookCompose()
+        show(v.copy(ui = v.ui.copy(spendEnough = false), compose = v.compose.copy(shortfallSats = "1,234")))
+        rule.onNodeWithText("Not enough funds for this note. Needs about 1,234 more sats.").assertIsDisplayed()
+        tapDisplayed("Choose coins")
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.CardRow("payfrom"))), sent)
+        sent.clear()
+        tap(Ids.COMPOSE_ADD_FUNDS)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.AddFunds)), sent)
+        // Unknown shortfall: the plain reason, still with both ways out.
+        sent.clear()
+        views = v.copy(ui = v.ui.copy(spendEnough = false), compose = v.compose.copy(shortfallSats = ""))
+        rule.waitForIdle()
+        rule.onNodeWithText("Not enough funds for this note.").assertIsDisplayed()
+        assertEquals(1, count(Ids.COMPOSE_ADD_FUNDS))
+    }
+
+    @Test fun anOversizeNoteThatLargerPiecesFixOffersThemAndSaysHowMuchToCut() {
+        val v = notebookCompose()
+        val over = v.copy(
+            ui = v.ui.copy(spendEnough = false),
+            compose = v.compose.copy(costSize = "", costFee = "", costLine = "3 chunk(s) · ~900 vB — too large to broadcast", composeText = "x",
+                oversizeOfferBump = true, oversizeOverChars = "1,200"),
+        )
+        show(over)
+        rule.onNodeWithText("This note is too long to publish. Shorten it by 1,200 characters.").assertIsDisplayed()
+        tap(Ids.COMPOSE_LARGER_PIECES)
+        assertEquals(listOf<Action>(Action.Modals(ModalsAction.OversizeBump)), sent)
+        // No offer: only the instruction.
+        views = over.copy(compose = over.compose.copy(oversizeOfferBump = false, oversizeOverChars = ""))
+        rule.waitForIdle()
+        rule.onNodeWithText("This note is too long to publish. Shorten it.").assertIsDisplayed()
+        assertEquals(0, count(Ids.COMPOSE_LARGER_PIECES))
+    }
+
+    @Test fun payFromInsufficientCardOffersAddFunds() {
+        val v = fixture("pay-from")
+        show(v.copy(ui = v.ui.copy(spendEnough = false)))
+        tap(Ids.COMPOSE_ADD_FUNDS)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.AddFunds)), sent)
     }
 
     @Test fun aWatchOnlyNotebookWarnsThatItsNotesArePublic() {

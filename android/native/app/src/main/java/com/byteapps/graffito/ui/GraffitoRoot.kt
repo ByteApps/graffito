@@ -620,7 +620,8 @@ fun GraffitoContent(
         val tapped = if (route == Route.PUBLIC_KEYS) rows.firstOrNull { it.label == zoomedKey } ?: rows.firstOrNull() else null
         QrZoomDialog(
             when (route) {
-                Route.HOME -> views.home.addressQr
+                // "Add funds" on Compose / Pay from zooms the same receive address.
+                Route.HOME, Route.COMPOSE, Route.PAY_FROM -> views.home.addressQr
                 Route.PUBLIC_KEYS -> tapped?.qr
                 else -> null
             },

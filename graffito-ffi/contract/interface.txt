@@ -90,6 +90,9 @@ record ComposeView
   pq_pw_cost_caption: String
   pay_from_label: String
   payfrom_source_label: String
+  shortfall_sats: String
+  oversize_offer_bump: bool
+  oversize_over_chars: String
   sheet_kind: String
   card_open: bool
   promote_default: bool
@@ -611,6 +614,7 @@ enum ComposeAction
   SetPassphraseEnabled(bool)
   ComposeDefaultsReturn
   ChangeFee
+  AddFunds
 enum ConfirmAction
   ConfirmBroadcast
 enum ContactsAction
