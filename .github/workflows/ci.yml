@@ -49,9 +49,9 @@ jobs:
         run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: notes-core and graffito-core
+      - name: notes-core, graffito-core, graffito-ffi and the shell
         run: |
-          cargo test --locked -p notes-core -p graffito-core
+          cargo test --locked -p notes-core -p graffito-core -p graffito-ffi
           cargo test --locked -p graffito-shell
           cargo test --locked -p graffito-shell --features uniffi
           cargo test --locked -p graffito-flows
