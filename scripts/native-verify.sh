@@ -126,6 +126,13 @@ acquire_lock() {
   local waited=0 age
   while ! mkdir "$LOCK_DIR" 2>/dev/null; do
     age="$(lock_age)"
+    # No heartbeat file: a run of the script from before the heartbeat (another worktree on an older branch).
+    # It never beats, so its age says nothing; wait for it (2026-12-14: treating its age as staleness broke
+    # into a live Wave 4 run 66 minutes in).
+    if [ ! -e "$LOCK_DIR/heartbeat" ]; then
+      age=0
+      [ $((waited % 300)) = 0 ] && echo "native-verify: the holder is an older script without a heartbeat; if that run is gone, remove $LOCK_DIR by hand"
+    fi
     if [ "$age" -gt "$LOCK_STALE_S" ]; then
       echo "native-verify: reclaiming a stale lock (no heartbeat for ${age}s; holder $(cat "$LOCK_DIR/run" 2>/dev/null || echo ?))"
       rm -rf "$LOCK_DIR" || { echo "native-verify: cannot remove $LOCK_DIR (sandboxed?); waiting"; sleep 5; waited=$((waited + 5)); }
@@ -444,6 +451,7 @@ step_android() {
   # The instrumented tests need the hooks-on .so (src/debug/jniLibs). Always
   # rebuild it (cargo is incremental, a no-op when nothing changed) so it
   # cannot be stale after a Rust change. The main .so is untouched.
+  scripts/check-bare-clicks.sh || return 1
   scripts/build-bridge.sh --android --test-hooks || return 1
   rm -f "$OUT/android.subset"
   local rc=0 cls="" c sub=()

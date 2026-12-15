@@ -74,7 +74,7 @@ class WaveTwoScreensTest {
     private fun tap(tag: String) {
         val n = rule.onNodeWithTag(tag)
         try { n.performScrollTo() } catch (e: AssertionError) { /* a fixed part of the screen */ }
-        n.performClick()
+        n.settledClick(rule)
     }
 
     private fun count(tag: String) = rule.onAllNodesWithTag(tag).fetchSemanticsNodes().size
@@ -83,7 +83,7 @@ class WaveTwoScreensTest {
         .getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text } ?: ""
 
     private fun backSendsNavBack() {
-        rule.onNodeWithTag(Ids.NAV_BACK).performClick()
+        rule.onNodeWithTag(Ids.NAV_BACK).settledClick(rule)
         waitDispatched(listOf(Action.Ui(UiAction.NavBack)))
         TestEnv.systemBack()
         waitDispatched(listOf(Action.Ui(UiAction.NavBack)))
@@ -103,9 +103,9 @@ class WaveTwoScreensTest {
         assertEquals("the archived notebook stays hidden until asked", 0, onText("Old experiments"))
         tap(Ids.notebookRow(1))
         // Rename and Archive are in each row's overflow menu.
-        rule.onAllNodesWithContentDescription("Notebook options")[0].performClick()
+        rule.onAllNodesWithContentDescription("Notebook options")[0].settledClick(rule)
         tap(Ids.NB_RENAME_START)
-        rule.onAllNodesWithContentDescription("Notebook options")[2].performClick()
+        rule.onAllNodesWithContentDescription("Notebook options")[2].settledClick(rule)
         tap(Ids.NB_ARCHIVE)
         tap(Ids.CREATE_NOTEBOOK)
         // No Transactions or Sync icon on the bar: pull to refresh syncs, and Transactions is the Wallet tab's.
@@ -120,9 +120,9 @@ class WaveTwoScreensTest {
             Action.Ui(UiAction.RefreshNotebooks),
         ))
         // The archived section: expanding it is a UI-written view field; Restore and the row dispatch.
-        rule.onNodeWithText("Archived (1)").performScrollTo().performClick()
+        rule.onNodeWithText("Archived (1)").performScrollTo().settledClick(rule)
         waitInputs(listOf(ViewInput.ShowArchived(true)))
-        rule.onNodeWithText("Old experiments").assertIsDisplayed().performClick()
+        rule.onNodeWithText("Old experiments").assertIsDisplayed().settledClick(rule)
         tap(Ids.NB_ARCHIVE)
         waitDispatched(listOf(
             Action.Notebooks(NotebooksAction.OpenNotebook(3)),
@@ -169,18 +169,18 @@ class WaveTwoScreensTest {
         assertEquals("an own public note", 1, onText("You · ${when_(0)} · Public"))
         assertEquals(0, onText("received private · block 214,540"))
         // One "From" chip opens the "Show notes from" sheet; choosing a sender excludes the others.
-        rule.onNodeWithText("From").assertIsDisplayed().performClick()
+        rule.onNodeWithText("From").assertIsDisplayed().settledClick(rule)
         rule.onNodeWithText("Show notes from").assertIsDisplayed()
         rule.onNodeWithText("Search senders").assertIsDisplayed()
         rule.onNodeWithText("All senders").assertIsDisplayed()
         // Checkbox rows keep the sheet open; Done closes it.
-        rule.onNodeWithText("Contact A").performClick()
+        rule.onNodeWithText("Contact A").settledClick(rule)
         rule.onNodeWithText("Show notes from").assertIsDisplayed()
-        rule.onNodeWithText("Done").performClick()
+        rule.onNodeWithText("Done").settledClick(rule)
         waitInputs(listOf(ViewInput.FilterExpanded(true), ViewInput.FilterExpanded(false)))
         // The publish Snackbar is for a note published while this is open, not for the list as it opens.
         assertEquals(0, onText("Note published. It's pending until confirmed."))
-        rule.onAllNodesWithTag(Ids.OPEN_NOTE)[0].performClick()
+        rule.onAllNodesWithTag(Ids.OPEN_NOTE)[0].settledClick(rule)
         tap(Ids.COMPOSE_OPEN)
         assertEquals("Transactions is not on the Notes bar", 0, count(Ids.OPEN_ACTIVITY))
         rule.onNodeWithTag(Ids.screen(Route.HOME)).performTouchInput { swipeDown(startY = height * 0.35f, endY = height * 0.9f) }
@@ -211,7 +211,7 @@ class WaveTwoScreensTest {
     @Test fun qrZoomModalShowsTheAddressQrAndClosesWithBack() {
         launch("modal-qr-zoom", Route.HOME)
         rule.waitUntil(WAIT_MS) { count(Ids.MODAL_QR_ZOOM) == 1 }
-        rule.onNodeWithText("Close").performClick()
+        rule.onNodeWithText("Close").settledClick(rule)
         waitDispatched(listOf(Action.Ui(UiAction.NavBack)))
     }
 
@@ -230,15 +230,15 @@ class WaveTwoScreensTest {
         assertEquals("no Speed up once confirmed", 0, count(Ids.ACT_BUMP_OPEN))
         tap(Ids.NOTE_REPLY)
         // Overflow: Copy text, Share (and Reply all, web viewer) but no Rebroadcast on a confirmed note.
-        rule.onNodeWithContentDescription("More options").performClick()
+        rule.onNodeWithContentDescription("More options").settledClick(rule)
         rule.onNodeWithText("Copy text").assertIsDisplayed()
         rule.onNodeWithText("Share").assertIsDisplayed()
         assertEquals("Send again is only offered while pending", 0, onText("Send again"))
-        rule.onNodeWithTag(Ids.COPY_TEXT).performClick()
-        rule.onNodeWithContentDescription("More options").performClick()
-        rule.onNodeWithTag(Ids.NOTE_TXID).performClick()
-        rule.onNodeWithContentDescription("More options").performClick()
-        rule.onNodeWithTag(Ids.NOTE_OPEN_WEB).performClick()
+        rule.onNodeWithTag(Ids.COPY_TEXT).settledClick(rule)
+        rule.onNodeWithContentDescription("More options").settledClick(rule)
+        rule.onNodeWithTag(Ids.NOTE_TXID).settledClick(rule)
+        rule.onNodeWithContentDescription("More options").settledClick(rule)
+        rule.onNodeWithTag(Ids.NOTE_OPEN_WEB).settledClick(rule)
         val want = mutableListOf<Action>(
             Action.Note(NoteAction.REPLY_TO_NOTE),
             Action.Ui(UiAction.CopyText("note-text", RedactedSecret(body))),
@@ -262,11 +262,11 @@ class WaveTwoScreensTest {
         rule.onNodeWithText("Combined coins").assertIsDisplayed()
         // Row 0: pending and bumpable: Speed up, Rebroadcast, explorer and copy are all offered.
         val r0 = v.ui.activity[0]
-        rule.onAllNodesWithContentDescription("Transaction options")[0].performClick()
+        rule.onAllNodesWithContentDescription("Transaction options")[0].settledClick(rule)
         tap(Ids.ACT_BUMP_OPEN)
-        rule.onAllNodesWithContentDescription("Transaction options")[0].performClick()
+        rule.onAllNodesWithContentDescription("Transaction options")[0].settledClick(rule)
         tap(Ids.ACT_RETRY)
-        rule.onAllNodesWithContentDescription("Transaction options")[0].performClick()
+        rule.onAllNodesWithContentDescription("Transaction options")[0].settledClick(rule)
         tap(Ids.COPY_VALUE)
         val expl = v.ui.activity.indexOfFirst { it.explorer.isNotEmpty() }
         val want = mutableListOf<Action>(
@@ -275,7 +275,7 @@ class WaveTwoScreensTest {
             Action.Ui(UiAction.CopyValue(r0.txid)),
         )
         if (expl >= 0) {
-            rule.onAllNodesWithContentDescription("Transaction options")[expl].performClick()
+            rule.onAllNodesWithContentDescription("Transaction options")[expl].settledClick(rule)
             tap(Ids.ACT_EXPLORER)
             want += Action.Ui(UiAction.ActExplorer(v.ui.activity[expl].explorer))
         }
@@ -284,7 +284,7 @@ class WaveTwoScreensTest {
         waitDispatched(listOf(Action.Ui(UiAction.RefreshNotebooks)))
         // A confirmed row offers no Speed up or Rebroadcast.
         val confirmed = v.ui.activity.indexOfFirst { !it.pending }
-        rule.onAllNodesWithContentDescription("Transaction options")[confirmed].performClick()
+        rule.onAllNodesWithContentDescription("Transaction options")[confirmed].settledClick(rule)
         assertEquals(0, count(Ids.ACT_BUMP_OPEN))
         assertEquals(0, count(Ids.ACT_RETRY))
         TestEnv.systemBack()
@@ -304,7 +304,7 @@ class WaveTwoScreensTest {
         waitDispatched(listOf(Action.Modals(ModalsAction.ActBumpRateChanged("4"))))
         tap(Ids.ACT_BUMP_CONFIRM)
         waitDispatched(listOf(Action.Modals(ModalsAction.ActBumpConfirm)))
-        rule.onAllNodesWithTag(Ids.NAV_BACK).filterToOne(hasText("Cancel")).performClick()
+        rule.onAllNodesWithTag(Ids.NAV_BACK).filterToOne(hasText("Cancel")).settledClick(rule)
         waitDispatched(listOf(Action.Ui(UiAction.NavBack)))
     }
 
@@ -320,9 +320,9 @@ class WaveTwoScreensTest {
         rule.onNodeWithContentDescription("QR code of Account xpub. Tap to enlarge.").assertIsDisplayed()
         assertEquals(1, count(Ids.PUBLIC_KEY_VALUE))
         tap(Ids.COPY_VALUE)
-        rule.onNodeWithText("Descriptor (tr)").performScrollTo().performClick()
+        rule.onNodeWithText("Descriptor (tr)").performScrollTo().settledClick(rule)
         rule.waitUntil(WAIT_MS) { count(Ids.PUBLIC_KEY_VALUE) == 2 }
-        rule.onAllNodesWithTag(Ids.COPY_VALUE)[1].performScrollTo().performClick()
+        rule.onAllNodesWithTag(Ids.COPY_VALUE)[1].performScrollTo().settledClick(rule)
         waitDispatched(listOf(
             Action.Ui(UiAction.CopyValue(rows[0].value)),
             Action.Ui(UiAction.CopyValue(rows[1].value)),

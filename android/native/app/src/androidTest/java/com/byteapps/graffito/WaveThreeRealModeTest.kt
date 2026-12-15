@@ -70,16 +70,16 @@ class WaveThreeRealModeTest {
     private fun tap(tag: String) {
         val n = rule.onNodeWithTag(tag)
         try { n.performScrollTo() } catch (e: AssertionError) { }
-        n.performClick()
+        n.settledClick(rule)
     }
 
     private fun textOf(tag: String): String = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().config
         .getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text } ?: ""
 
     private fun choose(title: String, option: String, tag: String) {
-        rule.onNodeWithText(title).performScrollTo().performClick()
+        rule.onNodeWithText(title).performScrollTo().settledClick(rule)
         rule.waitUntil(WAIT_MS) { rule.onAllNodes(hasTestTag(tag) and hasText(option)).fetchSemanticsNodes().isNotEmpty() }
-        rule.onNode(hasTestTag(tag) and hasText(option)).performClick()
+        rule.onNode(hasTestTag(tag) and hasText(option)).settledClick(rule)
     }
 
     @Test fun switchNetworkConfigureACoreNodeWithCredentialsAndSeeItsHealth() {

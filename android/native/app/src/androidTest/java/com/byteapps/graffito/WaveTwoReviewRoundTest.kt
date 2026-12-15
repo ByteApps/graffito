@@ -86,11 +86,11 @@ class WaveTwoReviewRoundTest {
         // "Only Contact A": the others excluded. Then a new sender (not excluded) shows up in the list.
         val extra = s[1].copy(key = "extra", label = "New sender", sub = "1 note", excluded = false)
         show(v.copy(ui = v.ui.copy(senders = listOf(s[0].copy(excluded = true), s[1], s[2].copy(excluded = true), extra))))
-        rule.onNodeWithText("From: 2 senders").assertIsDisplayed().performClick()
+        rule.onNodeWithText("From: 2 senders").assertIsDisplayed().settledClick(rule)
         rule.onNodeWithText("Show notes from").assertIsDisplayed()
         rule.onNodeWithText("2 senders hidden").assertIsDisplayed()
         // The first row is "All senders" (indeterminate here); tapping it shows everyone.
-        rule.onNodeWithText("All senders").assertIsDisplayed().performClick()
+        rule.onNodeWithText("All senders").assertIsDisplayed().settledClick(rule)
         // Only the excluded senders are touched.
         assertEquals(
             listOf<Action>(Action.Home(HomeAction.ToggleSender(s[0].key, false)), Action.Home(HomeAction.ToggleSender(s[2].key, false))),
@@ -110,7 +110,7 @@ class WaveTwoReviewRoundTest {
         show(v.copy(ui = v.ui.copy(notes = emptyList(), senders = listOf(v.ui.senders[1].copy(excluded = true), v.ui.senders[2].copy(excluded = true)))))
         rule.onNodeWithText("No notes to show. Every sender is hidden.").assertIsDisplayed()
         assertEquals("not the first-run text", 0, onText("No notes yet. Fund the address with Receive, then write one."))
-        rule.onNodeWithText("Show all senders").performClick()
+        rule.onNodeWithText("Show all senders").settledClick(rule)
         assertEquals(
             listOf<Action>(Action.Home(HomeAction.ToggleSender(v.ui.senders[1].key, false)), Action.Home(HomeAction.ToggleSender(v.ui.senders[2].key, false))),
             sent,
@@ -121,18 +121,18 @@ class WaveTwoReviewRoundTest {
         val v = fixture("home")
         val s = v.ui.senders
         show(v)
-        rule.onNodeWithText("From").performClick()
-        rule.onNodeWithText("Contact A").performClick()
+        rule.onNodeWithText("From").settledClick(rule)
+        rule.onNodeWithText("Contact A").settledClick(rule)
         rule.onNodeWithText("Show notes from").assertIsDisplayed()
         assertEquals(listOf<Action>(Action.Home(HomeAction.ToggleSender(s[1].key, true))), sent)
         // Partial now: "All senders" shows everyone again, one action for the one that changed.
-        rule.onNodeWithText("All senders").performClick()
+        rule.onNodeWithText("All senders").settledClick(rule)
         assertEquals(2, sent.size)
         assertEquals(Action.Home(HomeAction.ToggleSender(s[1].key, false)), sent[1])
         // All shown: tapping "All senders" again changes nothing.
-        rule.onNodeWithText("All senders").performClick()
+        rule.onNodeWithText("All senders").settledClick(rule)
         assertEquals(2, sent.size)
-        rule.onNodeWithText("Done").performClick()
+        rule.onNodeWithText("Done").settledClick(rule)
         rule.waitUntil(5_000) { onText("Show notes from") == 0 }
     }
 
@@ -145,7 +145,7 @@ class WaveTwoReviewRoundTest {
 
     @Test fun feeLineIsAMenuHeaderNotAnItem() {
         show(fixture("activity"))
-        rule.onAllNodesWithContentDescription("Transaction options")[0].performClick()
+        rule.onAllNodesWithContentDescription("Transaction options")[0].settledClick(rule)
         rule.onNodeWithText("Fee 396 sats · 2.0 sat/vB").assertIsDisplayed()
         assertEquals("fee helper", "Fee 396 sats · 2.0 sat/vB", com.byteapps.graffito.ui.screens.feeHeader("2.0 sat/vB · 396 sats"))
     }
@@ -207,7 +207,7 @@ class WaveTwoReviewRoundTest {
             val (refreshing, start) = rememberRefreshing(busy, giveUpMs = 1000)
             Column { Text(if (refreshing) "spinning" else "idle"); Button(onClick = start) { Text("pull") } }
         }
-        rule.onNodeWithText("pull").performClick()
+        rule.onNodeWithText("pull").settledClick(rule)
         rule.mainClock.advanceTimeBy(100)
         rule.onNodeWithText("spinning").assertIsDisplayed()
         rule.mainClock.advanceTimeBy(1500)
@@ -221,7 +221,7 @@ class WaveTwoReviewRoundTest {
             val (refreshing, start) = rememberRefreshing(busy, giveUpMs = 1000)
             Column { Text(if (refreshing) "spinning" else "idle"); Button(onClick = start) { Text("pull") } }
         }
-        rule.onNodeWithText("pull").performClick()
+        rule.onNodeWithText("pull").settledClick(rule)
         rule.mainClock.advanceTimeBy(100)
         busy = true
         rule.mainClock.advanceTimeBy(5000)
@@ -237,14 +237,14 @@ class WaveTwoReviewRoundTest {
         val v = fixture("public-keys")
         show(v)
         val rows = v.publicKeys.revealPublicRows
-        rule.onNodeWithText(rows[1].label).performScrollTo().performClick()
+        rule.onNodeWithText(rows[1].label).performScrollTo().settledClick(rule)
         assertEquals(2, count(Ids.PUBLIC_KEY_VALUE))
         // The same rows in the other order: each keeps its own open or closed state.
         rule.runOnIdle { views = v.copy(publicKeys = v.publicKeys.copy(revealPublicRows = rows.reversed())) }
         rule.waitForIdle()
         assertEquals(2, count(Ids.PUBLIC_KEY_VALUE))
         // Collapse the first-listed label: only the other stays open.
-        rule.onNodeWithText(rows[0].label).performScrollTo().performClick()
+        rule.onNodeWithText(rows[0].label).performScrollTo().settledClick(rule)
         assertEquals(1, count(Ids.PUBLIC_KEY_VALUE))
     }
 
@@ -252,8 +252,8 @@ class WaveTwoReviewRoundTest {
         val v = fixture("public-keys")
         show(v)
         val rows = v.publicKeys.revealPublicRows
-        rule.onNodeWithText(rows[1].label).performScrollTo().performClick()
-        rule.onNodeWithContentDescription("QR code of ${rows[1].label}. Tap to enlarge.").performScrollTo().performClick()
+        rule.onNodeWithText(rows[1].label).performScrollTo().settledClick(rule)
+        rule.onNodeWithContentDescription("QR code of ${rows[1].label}. Tap to enlarge.").performScrollTo().settledClick(rule)
         assertEquals(listOf<ViewInput>(ViewInput.QrZoomOpen(true)), inputs)
         rule.runOnIdle { views = v.copy(modals = listOf(Modal.QR_ZOOM)) }
         rule.waitForIdle()

@@ -129,16 +129,16 @@ class OnboardingScreenshotsTest {
         // Welcome, no saved key; then the menu and the dialog opened through the real controls.
         val welcome = fixture("onboarding")
         snap("welcome")
-        rule.onNodeWithTag(Ids.MORE_OPTIONS).performClick(); rule.waitForIdle(); Thread.sleep(700)
+        rule.onNodeWithTag(Ids.MORE_OPTIONS).settledClick(rule); rule.waitForIdle(); Thread.sleep(700)
         snap("more-options-menu")
         TestEnv.systemBack(); rule.waitForIdle(); Thread.sleep(400)
-        rule.onNodeWithTag(Ids.MORE_OPTIONS).performClick(); rule.waitForIdle()
-        rule.onNodeWithTag(Ids.OWN_RANDOMNESS).performClick(); rule.waitForIdle()
+        rule.onNodeWithTag(Ids.MORE_OPTIONS).settledClick(rule); rule.waitForIdle()
+        rule.onNodeWithTag(Ids.OWN_RANDOMNESS).settledClick(rule); rule.waitForIdle()
         rule.onNodeWithTag(Ids.RANDOMNESS_FIELD).performTextInput("tulip window 4 2 9")
         rule.waitForIdle(); Thread.sleep(700)
         snap("own-randomness-dialog")
         // Cancel by its button: a back press would leave the app if the keyboard were not up to absorb it.
-        rule.onNodeWithText("Cancel").performClick(); rule.waitForIdle(); Thread.sleep(400)
+        rule.onNodeWithText("Cancel").settledClick(rule); rule.waitForIdle(); Thread.sleep(400)
         show(fixture("onboarding-saved-key"))
         snap("welcome-saved-key")
 
@@ -178,7 +178,7 @@ class OnboardingScreenshotsTest {
         assertFalse("the incomplete and invalid feedback texts must differ: ${incomplete.first}", incomplete.first == invalid.first)
         assertFalse("the incomplete and invalid feedback areas must differ in pixels", incomplete.second.sameAs(invalid.second))
         // Keyboard up over the import screen: the pinned Import button stays visible above it.
-        rule.onNodeWithTag(Ids.IMPORT_FIELD).performClick(); rule.waitForIdle(); Thread.sleep(900)
+        rule.onNodeWithTag(Ids.IMPORT_FIELD).settledClick(rule); rule.waitForIdle(); Thread.sleep(900)
         snap("import-keyboard")
         scenario!!.onActivity { androidx.core.view.WindowCompat.getInsetsController(it.window, it.window.decorView).hide(androidx.core.view.WindowInsetsCompat.Type.ime()) }
         rule.waitForIdle(); Thread.sleep(800)
@@ -210,10 +210,10 @@ class OnboardingScreenshotsTest {
         show(dice(0, false))
         snap("dice-empty")
         val faces = listOf(3, 1, 6, 2, 5, 4)
-        for (k in 1..12) { rule.onNodeWithTag(Ids.diceFace(faces[k % 6])).performClick(); state.value = dice(k, false); rule.waitForIdle() }
+        for (k in 1..12) { rule.onNodeWithTag(Ids.diceFace(faces[k % 6])).settledClick(rule); state.value = dice(k, false); rule.waitForIdle() }
         Thread.sleep(500)
         snap("dice-mid")
-        for (k in 13..50) { rule.onNodeWithTag(Ids.diceFace(faces[k % 6])).performClick(); state.value = dice(k, k >= 50); rule.waitForIdle() }
+        for (k in 13..50) { rule.onNodeWithTag(Ids.diceFace(faces[k % 6])).settledClick(rule); state.value = dice(k, k >= 50); rule.waitForIdle() }
         Thread.sleep(500)
         snap("dice-ready")
         val ready = dice(50, true)
