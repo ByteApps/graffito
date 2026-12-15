@@ -49,9 +49,9 @@ jobs:
         run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: notes-core, graffito-core, graffito-ffi and the shell
+      - name: notes-core and graffito-core
         run: |
-          cargo test --locked -p notes-core -p graffito-core -p graffito-ffi
+          cargo test --locked -p notes-core -p graffito-core
           cargo test --locked -p graffito-shell
           cargo test --locked -p graffito-shell --features uniffi
           cargo test --locked -p graffito-flows
@@ -188,6 +188,11 @@ jobs:
       # keychain: macOS only. Without it only ~40 of ~150 shell tests run.
       - name: Shell tests with the app feature
         run: cargo test --locked -p graffito-shell --features app
+      # The bridge crate links graffito-platform's keychain too (macOS, iOS
+      # and Android only), so its host tests run here, not on Linux. Its
+      # fixture-count pin went stale through two waves before this ran.
+      - name: Bridge (graffito-ffi) tests
+        run: cargo test --locked -p graffito-ffi
 
   ios-app:
     needs: changes
