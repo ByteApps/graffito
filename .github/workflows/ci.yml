@@ -265,6 +265,8 @@ jobs:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v4
+      - name: No bare performClick in instrumentation tests
+        run: scripts/check-bare-clicks.sh
       - name: Build the UniFFI library with test hooks (x86_64)
         run: |
           # Same command as scripts/build-bridge.sh --android --test-hooks,

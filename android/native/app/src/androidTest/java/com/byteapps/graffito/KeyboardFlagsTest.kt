@@ -44,7 +44,7 @@ class KeyboardFlagsTest {
     }
 
     private fun focus(tag: String) {
-        rule.onNodeWithTag(tag).performClick()
+        rule.onNodeWithTag(tag).settledClick(rule)
         rule.onNodeWithTag(tag).performTextInput("a")
         rule.waitForIdle()
         Thread.sleep(800)
@@ -79,8 +79,8 @@ class KeyboardFlagsTest {
         focus(Ids.NOTE_PASSPHRASE)
         check("note passphrase", editorInfo())
         launch("onboarding", Ids.MORE_OPTIONS)
-        rule.onNodeWithTag(Ids.MORE_OPTIONS).performClick()
-        rule.onNodeWithTag(Ids.OWN_RANDOMNESS).performClick()
+        rule.onNodeWithTag(Ids.MORE_OPTIONS).settledClick(rule)
+        rule.onNodeWithTag(Ids.OWN_RANDOMNESS).settledClick(rule)
         rule.waitUntil(10_000) { rule.onAllNodesWithTagCount(Ids.RANDOMNESS_FIELD) > 0 }
         focus(Ids.RANDOMNESS_FIELD)
         check("randomness dialog", editorInfo())
@@ -106,8 +106,8 @@ class KeyboardFlagsTest {
         assertTrue("no autofill session is open for a secret field: $sessions", sessions.none { it.contains("mSessions=1") || Regex("Sessions? \\(?[1-9]").containsMatchIn(it) })
         // The randomness dialog is a window of its own.
         launch("onboarding", Ids.MORE_OPTIONS)
-        rule.onNodeWithTag(Ids.MORE_OPTIONS).performClick()
-        rule.onNodeWithTag(Ids.OWN_RANDOMNESS).performClick()
+        rule.onNodeWithTag(Ids.MORE_OPTIONS).settledClick(rule)
+        rule.onNodeWithTag(Ids.OWN_RANDOMNESS).settledClick(rule)
         rule.waitUntil(10_000) { rule.onAllNodesWithTagCount(Ids.RANDOMNESS_FIELD) > 0 }
         rule.waitForIdle()
         val dialogRoot = (rule.onNodeWithTag(Ids.RANDOMNESS_FIELD).fetchSemanticsNode().root as android.view.View).rootView

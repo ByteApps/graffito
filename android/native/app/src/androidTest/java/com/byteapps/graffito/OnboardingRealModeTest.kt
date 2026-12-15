@@ -69,33 +69,33 @@ class OnboardingRealModeTest {
     @Test fun everyCreatePathGoesStraightToItsScreenWithoutTheEntropySourceScreen() {
         val firstLine = RealEnv.cbLines().size // other tests of this process wrote earlier lines
         // Create a new key: 24 words from device randomness.
-        rule.onNodeWithTag(Ids.DOOR_CREATE_DEVICE).performClick()
+        rule.onNodeWithTag(Ids.DOOR_CREATE_DEVICE).settledClick(rule)
         waitRoute(Route.BACKUP_WORDS)
         assertEquals(24, words())
         backToWelcome()
         // More options: 12 words, then 18.
-        rule.onNodeWithTag(Ids.MORE_OPTIONS).performClick()
-        rule.onNodeWithTag(Ids.CREATE_12).performClick()
+        rule.onNodeWithTag(Ids.MORE_OPTIONS).settledClick(rule)
+        rule.onNodeWithTag(Ids.CREATE_12).settledClick(rule)
         waitRoute(Route.BACKUP_WORDS)
         assertEquals(12, words())
         backToWelcome()
-        rule.onNodeWithTag(Ids.MORE_OPTIONS).performClick()
-        rule.onNodeWithTag(Ids.CREATE_18).performClick()
+        rule.onNodeWithTag(Ids.MORE_OPTIONS).settledClick(rule)
+        rule.onNodeWithTag(Ids.CREATE_18).settledClick(rule)
         waitRoute(Route.BACKUP_WORDS)
         assertEquals(18, words())
         backToWelcome()
         // Dice rolls: straight to the dice screen, back is Welcome.
-        rule.onNodeWithTag(Ids.MORE_OPTIONS).performClick()
-        rule.onNodeWithTag(Ids.CREATE_DICE).performClick()
+        rule.onNodeWithTag(Ids.MORE_OPTIONS).settledClick(rule)
+        rule.onNodeWithTag(Ids.CREATE_DICE).settledClick(rule)
         waitRoute(Route.DICE)
         backToWelcome()
         // Own randomness, twice: the second create needs new text (the shell cleared the first).
         for (text in listOf("tulip window 4 2 9", "second round 77 apple")) {
-            rule.onNodeWithTag(Ids.MORE_OPTIONS).performClick()
-            rule.onNodeWithTag(Ids.OWN_RANDOMNESS).performClick()
+            rule.onNodeWithTag(Ids.MORE_OPTIONS).settledClick(rule)
+            rule.onNodeWithTag(Ids.OWN_RANDOMNESS).settledClick(rule)
             rule.onNodeWithTag(Ids.RANDOMNESS_FIELD).performTextInput(text)
             rule.waitForIdle()
-            rule.onNodeWithTag(Ids.DOOR_CREATE_WITH_SALT).performClick()
+            rule.onNodeWithTag(Ids.DOOR_CREATE_WITH_SALT).settledClick(rule)
             try { waitRoute(Route.BACKUP_WORDS) } catch (e: Throwable) {
                 throw AssertionError("create with '$text' did not reach the words: route=${model.app.route()} status='${model.app.ui().status}' dialog=${rule.onAllNodes(androidx.compose.ui.test.hasTestTag(Ids.DOOR_CREATE_WITH_SALT)).fetchSemanticsNodes().map { it.config }} salt='${model.views.value!!.backupWords.entropySalt.reveal()}' cb=${RealEnv.cbLines().takeLast(4)}", e)
             }

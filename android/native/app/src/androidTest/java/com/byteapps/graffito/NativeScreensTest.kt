@@ -63,7 +63,7 @@ class NativeScreensTest {
         assertTrue(rule.onAllNodesWithText(want.infoTitle).fetchSemanticsNodes().isNotEmpty())
         assertEquals(1, rule.onAllNodesWithText(want.infoBody).fetchSemanticsNodes().size)
         assertEquals(0, tagged(Ids.TERMS_ACCEPT))
-        rule.onNodeWithTag(Ids.NAV_BACK).performClick()
+        rule.onNodeWithTag(Ids.NAV_BACK).settledClick(rule)
         waitDispatched(listOf(Action.Ui(UiAction.NavBack)))
     }
 
@@ -125,7 +125,7 @@ class NativeScreensTest {
         assertTrue(rule.onAllNodesWithText("Terms & disclaimer").fetchSemanticsNodes().isNotEmpty())
         assertEquals(1, rule.onAllNodesWithText(want.disclaimerBody).fetchSemanticsNodes().size)
         assertEquals(0, tagged(Ids.TERMS_ACCEPT))
-        rule.onNodeWithTag(Ids.NAV_BACK).performClick()
+        rule.onNodeWithTag(Ids.NAV_BACK).settledClick(rule)
         waitDispatched(listOf(Action.Ui(UiAction.NavBack)))
     }
 
@@ -142,9 +142,9 @@ class NativeScreensTest {
         launch("notebooks")
         rule.onNodeWithTag(Ids.screen(Route.NOTEBOOKS)).assertIsDisplayed()
         // Notes is the selected tab: no action. The others send theirs.
-        rule.onNodeWithTag(Ids.TAB_NOTES).performClick()
-        rule.onNodeWithTag(Ids.TAB_WALLET).performClick()
-        rule.onNodeWithTag(Ids.TAB_SETTINGS).performClick()
+        rule.onNodeWithTag(Ids.TAB_NOTES).settledClick(rule)
+        rule.onNodeWithTag(Ids.TAB_WALLET).settledClick(rule)
+        rule.onNodeWithTag(Ids.TAB_SETTINGS).settledClick(rule)
         waitDispatched(listOf(
             Action.Ui(UiAction.SelectTab(ShellTab.WALLET)),
             Action.Ui(UiAction.SelectTab(ShellTab.SETTINGS)),
