@@ -530,6 +530,7 @@ record UiView
   qr_zoom_title: String
   qr_zoom_value: String
   qr_zoom_qr: QrMatrix
+  status_fee_too_low: bool
 enum AccountPickerAction
   AccountsPage(i32)
   PickAccount(i32)
@@ -609,6 +610,7 @@ enum ComposeAction
   SetComposeGift(String)
   SetPassphraseEnabled(bool)
   ComposeDefaultsReturn
+  ChangeFee
 enum ConfirmAction
   ConfirmBroadcast
 enum ContactsAction

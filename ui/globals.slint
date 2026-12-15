@@ -58,6 +58,8 @@ export global Ui {
     // where platform::pick_file/save_file return None and the QR + clipboard
     // paths carry the flows instead.
     in property <bool> desktop-platform: true;
+    // True while `status` is the node's fee-too-low refusal (Rust-derived).
+    in property <bool> status-fee-too-low: false;
     // What the reveal prompt authenticates with, per platform ("Touch ID" /
     // "Face ID" / "biometrics") — copy only, the gating is in keychain.rs.
     in property <string> biometric-name: "Touch ID";
@@ -780,7 +782,7 @@ export global Compose {
     in property <string> pill-payfrom: "Notebook";
     in property <string> pill-passphrase: "Passphrase";
     in property <bool> pill-passphrase-on: false;
-    in property <string> pill-quantum: "PQ off";
+    in property <string> pill-quantum: "Quantum off";
     // Grey/inert pill state ("no PQ key" — the sheet it opens explains why).
     in property <bool> pill-quantum-muted: false;
     // Whether PQ applies to this note AT ALL (`pq_compose_eligible`) — false
@@ -812,6 +814,7 @@ export global Compose {
     in property <bool> gift-valid: true;
     // Gear-card / pill taps.
     callback card-toggle();
+    callback change-fee();              // "Change fee" after a node fee refusal
     callback card-row(string);          // opens the sheet for this row's key
     callback compose-reset-overrides();
     callback compose-edit-defaults();   // → Settings, scrolled to Compose defaults

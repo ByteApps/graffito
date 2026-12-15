@@ -528,6 +528,7 @@ Views {
         qr_zoom_title: "",
         qr_zoom_value: "",
         qr_zoom_qr: QrMatrix(0x0, fnv1a cbf29ce484222325),
+        status_fee_too_low: false,
     },
     modals: ModalsView {
         ready: true,
@@ -723,7 +724,7 @@ Views {
         pill_payfrom: "Notebook",
         pill_passphrase: "Passphrase",
         pill_passphrase_on: false,
-        pill_quantum: "PQ off",
+        pill_quantum: "Quantum off",
         pill_quantum_muted: false,
         pill_quantum_tappable: true,
         card_visibility_value: "Private",

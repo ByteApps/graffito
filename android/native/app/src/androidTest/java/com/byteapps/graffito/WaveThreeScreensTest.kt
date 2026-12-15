@@ -229,7 +229,7 @@ class WaveThreeScreensTest {
     @Test fun customNodeSetShowsItsHostAndAGiftBelowTheMinimumShowsItsError() {
         launch("settings-custom-node-set", Route.SETTINGS)
         assertTrue("the node row names the host", onText("Custom · mempool.example") >= 1)
-        rule.onNodeWithText("Too small. The network accepts at least 330 sats.").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("A gift must be at least 330 sats. Enter 330 or more.").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun coreNodeAddressCredentialsAreMaskedAndSavedInOrder() {

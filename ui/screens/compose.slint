@@ -261,6 +261,7 @@ export component ComposeScreen inherits Rectangle {
             }
         }
         Caption { text: Ui.status; color: Pal.bad; }
+        if Ui.status-fee-too-low: GhostButton { text: "Change fee"; clicked => { Compose.change-fee(); } }
             }
         }
         }
