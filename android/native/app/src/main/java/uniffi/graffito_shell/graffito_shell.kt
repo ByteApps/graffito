@@ -1879,6 +1879,23 @@ data class ComposeView (
     var `payfromSourceLabel`: kotlin.String
     , 
     /**
+     * `in`. What the current selection lacks for this note, "N" sats with thousands
+     * separators (no unit); "" when funds suffice or the shortfall is unknown.
+     */
+    var `shortfallSats`: kotlin.String
+    , 
+    /**
+     * `in`. True while the draft is over the size ceiling AND a larger chunk size would fit it
+     * (mirrors `Modals.oversize-offer-bump`; the bump action is `ModalsAction::OversizeBump`).
+     */
+    var `oversizeOfferBump`: kotlin.Boolean
+    , 
+    /**
+     * `in`. How many characters too long the draft is at the current chunk size; "" when unknown.
+     */
+    var `oversizeOverChars`: kotlin.String
+    , 
+    /**
      * `in-out`.
      */
     var `sheetKind`: kotlin.String
@@ -2064,6 +2081,9 @@ public object FfiConverterTypeComposeView: FfiConverterRustBuffer<ComposeView> {
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
@@ -2127,6 +2147,9 @@ public object FfiConverterTypeComposeView: FfiConverterRustBuffer<ComposeView> {
             FfiConverterString.allocationSize(value.`pqPwCostCaption`) +
             FfiConverterString.allocationSize(value.`payFromLabel`) +
             FfiConverterString.allocationSize(value.`payfromSourceLabel`) +
+            FfiConverterString.allocationSize(value.`shortfallSats`) +
+            FfiConverterBoolean.allocationSize(value.`oversizeOfferBump`) +
+            FfiConverterString.allocationSize(value.`oversizeOverChars`) +
             FfiConverterString.allocationSize(value.`sheetKind`) +
             FfiConverterBoolean.allocationSize(value.`cardOpen`) +
             FfiConverterBoolean.allocationSize(value.`promoteDefault`) +
@@ -2191,6 +2214,9 @@ public object FfiConverterTypeComposeView: FfiConverterRustBuffer<ComposeView> {
             FfiConverterString.write(value.`pqPwCostCaption`, buf)
             FfiConverterString.write(value.`payFromLabel`, buf)
             FfiConverterString.write(value.`payfromSourceLabel`, buf)
+            FfiConverterString.write(value.`shortfallSats`, buf)
+            FfiConverterBoolean.write(value.`oversizeOfferBump`, buf)
+            FfiConverterString.write(value.`oversizeOverChars`, buf)
             FfiConverterString.write(value.`sheetKind`, buf)
             FfiConverterBoolean.write(value.`cardOpen`, buf)
             FfiConverterBoolean.write(value.`promoteDefault`, buf)
@@ -7511,6 +7537,13 @@ sealed class ComposeAction {
     object ChangeFee : ComposeAction()
     
     
+    /**
+     * "Add funds" beside "Not enough funds": opens the active notebook's receive-address QR zoom over the
+     * current screen (Compose or Pay from); closing it (back) returns there.
+     */
+    object AddFunds : ComposeAction()
+    
+    
 
     
 
@@ -7579,6 +7612,7 @@ public object FfiConverterTypeComposeAction : FfiConverterRustBuffer<ComposeActi
                 )
             26 -> ComposeAction.ComposeDefaultsReturn
             27 -> ComposeAction.ChangeFee
+            28 -> ComposeAction.AddFunds
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -7759,6 +7793,12 @@ public object FfiConverterTypeComposeAction : FfiConverterRustBuffer<ComposeActi
                 4UL
             )
         }
+        is ComposeAction.AddFunds -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
     }
 
     override fun write(value: ComposeAction, buf: ByteBuffer) {
@@ -7882,6 +7922,10 @@ public object FfiConverterTypeComposeAction : FfiConverterRustBuffer<ComposeActi
             }
             is ComposeAction.ChangeFee -> {
                 buf.putInt(27)
+                Unit
+            }
+            is ComposeAction.AddFunds -> {
+                buf.putInt(28)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
