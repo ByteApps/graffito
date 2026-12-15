@@ -453,7 +453,7 @@ private fun HealthLine(text: String, caveat: String, warn: Boolean) {
         if (warn) Icon(Icons.Filled.Warning, contentDescription = "Warning", tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(20.dp))
         else Spacer(Modifier.size(20.dp))
         Text(
-            caveat, Modifier.weight(1f).testTag("settings.node-health-caveat"), style = MaterialTheme.typography.bodyMedium,
+            caveat, Modifier.weight(1f).testTag(Ids.NODE_HEALTH_CAVEAT), style = MaterialTheme.typography.bodyMedium,
             color = if (warn) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }

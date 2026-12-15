@@ -241,6 +241,7 @@ screen.terms
 settings.network
 settings.node-address-field
 settings.node-health
+settings.node-health-caveat
 settings.node-pass-field
 settings.node-user-field
 settings.open-account-picker
