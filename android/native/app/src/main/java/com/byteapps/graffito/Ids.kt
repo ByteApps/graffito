@@ -243,6 +243,21 @@ object Ids {
     const val FUNDING_REFRESH = "pay-from.funding-refresh"
     fun payFromCoinRow(index: Int) = "pay-from.coin-row.$index"
 
+    // Coins (the Wallet tab) and the sweep / consolidate form.
+    const val COINS_SUMMARY = "coins.summary"
+    fun coinsRow(index: Int) = "coins.row.$index"
+    const val CONSOLIDATE_WALLET_OPEN = "coins.consolidate-wallet-open"
+    const val SPENDING_CONSOLIDATE_OPEN = "coins.spending-consolidate-open"
+    const val SPENDING_SCAN_DEEP = "coins.spending-scan-deep"
+    const val REFRESH_COINS = "ui.refresh-coins"
+    const val SET_COINS_SEGMENT = "ui.set-coins-segment"
+    const val SWEEP_OPEN = "settings.sweep-open"
+    const val SWEEP_SEND = "sweep.sweep-send"
+    const val SET_SWEEP_TIER = "sweep.set-sweep-tier"
+    const val SWEEP_RATE_FIELD = "sweep.rate-field"
+    const val SET_SWEEP_LOCKTIME = "sweep.set-sweep-locktime"
+    const val TOGGLE_SWEEP_FUND_EXTERNAL = "sweep.toggle-sweep-fund-external"
+
     /** Every constant above, for the identifier test. */
     val constants: List<String> = listOf(
         NAV_BACK, TERMS_ACCEPT, TAB_NOTES, TAB_WALLET, TAB_SETTINGS,
@@ -272,5 +287,7 @@ object Ids {
         SET_FEE_RATE, SET_GIFT, SET_PASSPHRASE_ENABLED, GENERATE_PASSPHRASE, COPY_PASSPHRASE, SET_PW_COST, SET_MLKEM, SHEET_DONE, SET_PAY_FROM,
         CHANGE_ADDRESS_FIELD, CHANGE_PICK, CONFIRM_BROADCAST, CONFIRM_SUMMARY, MODAL_OVERSIZE, OVERSIZE_BUMP, PAYFROM_EXPAND, TOGGLE_COIN,
         SET_COIN_STRATEGY, FUNDING_REFRESH,
+        COINS_SUMMARY, CONSOLIDATE_WALLET_OPEN, SPENDING_CONSOLIDATE_OPEN, SPENDING_SCAN_DEEP, REFRESH_COINS, SET_COINS_SEGMENT,
+        SWEEP_OPEN, SWEEP_SEND, SET_SWEEP_TIER, SWEEP_RATE_FIELD, SET_SWEEP_LOCKTIME, TOGGLE_SWEEP_FUND_EXTERNAL,
     )
 }

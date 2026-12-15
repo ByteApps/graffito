@@ -43,6 +43,13 @@ class RegtestRpc(private val port: Int, private val user: String, private val pa
         return call("sendtoaddress", address, btc.toDouble(), wallet = WALLET) as String
     }
 
+    /** A fresh taproot address of the node's own wallet: somewhere outside the app to send to. */
+    fun newAddress(): String = call("getnewaddress", "", "bech32m", wallet = WALLET) as String
+
+    /** Sats the node's wallet has received at [address] in at least [minConf] confirmations. */
+    fun receivedSats(address: String, minConf: Int = 1): Long =
+        Math.round((call("getreceivedbyaddress", address, minConf, wallet = WALLET) as Number).toDouble() * 100_000_000.0)
+
     fun rawTx(txid: String): JSONObject = call("getrawtransaction", txid, true) as JSONObject
 
     companion object {

@@ -72,7 +72,7 @@ pub const MODALS: [&str; 16] = [
 /// Extra screen-state fixtures: a named state of a route that the plain
 /// `route_name` fixture does not show. Listed after the modals so every
 /// earlier fixture keeps its position.
-pub const VARIANTS: [&str; 25] = [
+pub const VARIANTS: [&str; 28] = [
     // First-run Terms: the accept gate (`terms_accept_mode`), not the
     // read-only re-view the plain `terms` fixture shows.
     "terms-accept",
@@ -121,6 +121,13 @@ pub const VARIANTS: [&str; 25] = [
     // draft in Compose (the compose fixture's draft is private).
     "pay-from-coins",
     "compose-public",
+    // Wave 5 states (2026-12-15): the spending-wallet segment of Coins with
+    // its coin list, and the sweep and consolidate form with the data the
+    // shell fills in once a destination is picked (the plain sweep fixture
+    // carries only the funding summary).
+    "coins-spending",
+    "sweep-ready",
+    "consolidate-ready",
 ];
 
 /// The kebab-case fixture name of a route.
@@ -138,7 +145,7 @@ pub fn fixture_names() -> &'static [&'static str] {
     &NAMES
 }
 
-const NAMES: [&str; 69] = [
+const NAMES: [&str; 72] = [
     "onboarding", "import-key", "backup-words", "quiz", "home", "note", "compose", "contacts",
     "settings", "account-picker", "coins", "activity", "funding-wallet", "export-psbt",
     "import-signed-psbt", "funding-wallets", "sweep", "notebooks", "public-keys", "private-keys",
@@ -153,7 +160,7 @@ const NAMES: [&str; 69] = [
     "home-only-filter", "home-filtered-empty", "import-key-incomplete", "settings-core-node",
     "settings-electrum-node", "contacts-sweep", "contacts-empty", "contacts-invalid-address",
     "settings-core-unreachable", "settings-core-rejected", "settings-custom-node-set",
-    "pay-from-coins", "compose-public",
+    "pay-from-coins", "compose-public", "coins-spending", "sweep-ready", "consolidate-ready",
 ];
 
 /// Which modals `ui/app.slint` would draw for these views, by fixture name.
@@ -331,6 +338,67 @@ fn variant(name: &str) -> Option<Views> {
             ];
             v.pay_from.nb_panel_title = "1 coin selected · 20,000 sats".into();
             v.pay_from.funding_notebook_balance = "28,000 sats".into();
+        }
+        "coins-spending" => {
+            // Coins on the spending-wallet segment: shaped like `update_spending_ui`
+            // (balance line "<sats> sats · <n> coins", rows with a short address and
+            // bare-digit value).
+            v.ui.screen = Route::Coins;
+            v.ui.spending_capable = true;
+            v.ui.spending_enabled = true;
+            v.ui.coins_segment = "spending".into();
+            v.ui.spending_balance_line = "91,500 sats · 3 coins".into();
+            let row = |a: &str, val: &str, st: &str| SpendingCoinItem { address: a.into(), value: val.into(), status: st.into() };
+            v.coins.spending_coins_list = vec![
+                row("bcrt1q8c6f…q3w9ds", "50000", "confirmed"),
+                row("bcrt1qm2tz…x7kp4a", "36500", "confirmed"),
+                row("bcrt1qv9ey…n0hj2c", "5000", "unconfirmed"),
+            ];
+        }
+        "sweep-ready" | "consolidate-ready" => {
+            // The form as `set_sweep_dest` / `open_notebook_consolidate` leave it, then
+            // `update_sweep_screen`: tier Normal, the rate, the cost line, every coin
+            // (value as bare digits, ascending) and the locktime panel closed.
+            v.ui.screen = Route::Sweep;
+            let consolidate = name == "consolidate-ready";
+            v.ui.sweep_kind = if consolidate { "consolidate" } else { "sweep" }.into();
+            v.ui.sweep_dest = A1.into();
+            v.sweep.sweep_to_label = if consolidate {
+                format!("Consolidate within Daily notes · {}", addr_short(A0))
+            } else {
+                format!("Everything to: Contact A · {SENDER_A}")
+            };
+            v.sweep.sweep_dest_note = String::new();
+            v.sweep.sweep_tier = 1;
+            v.sweep.sweep_rate_text = "2".into();
+            v.sweep.sweep_fund_external = false;
+            v.sweep.sweep_inputs_expanded = false;
+            v.sweep.sweep_locktime_mode = "tip".into();
+            v.sweep.sweep_locktime_height = String::new();
+            v.sweep.sweep_locktime_effective = "Locktime 146209 (chain height)".into();
+            v.sweep.sweep_locktime_expanded = false;
+            v.sweep.sweep_locktime_warn = String::new();
+            let coin = |seed: u64, value: &str, confirmed: bool| SpendCoin {
+                outpoint: format!("{}:0", txid(seed)),
+                value: value.into(),
+                confirmed,
+                selected: true,
+                txid_short: txid(seed)[..8].to_string(),
+                explorer: format!("https://explorer.invalid/regtest/tx/{}", txid(seed)),
+                tag: String::new(),
+            };
+            v.sweep.sweep_coins = vec![
+                coin(304, "9870", false),
+                coin(303, "52000", true),
+                coin(302, "64220", true),
+                coin(301, "120000", true),
+            ];
+            v.sweep.sweep_inputs_title = "Inputs · 4 coins · 246090 sats (all)".into();
+            v.sweep.sweep_cost_line = if consolidate {
+                "combines 4 coins → 1 · fee ~536 sats · keeps 245554".into()
+            } else {
+                "sweeps 246090 sats · fee ~290 sats · destination receives 245800".into()
+            };
         }
         "compose-public" => {
             // The compose fixture with the visibility flipped to Public, and

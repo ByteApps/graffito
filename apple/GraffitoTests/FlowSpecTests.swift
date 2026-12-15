@@ -10,7 +10,7 @@ let stateVariantFixtures: Set<String> = [
     "note-orphaned", "home-only-filter", "home-filtered-empty", "import-key-incomplete",
     "settings-core-node", "settings-electrum-node", "contacts-sweep", "contacts-empty",
     "contacts-invalid-address", "settings-core-unreachable", "settings-core-rejected", "settings-custom-node-set",
-    "pay-from-coins", "compose-public",
+    "pay-from-coins", "compose-public", "coins-spending", "sweep-ready", "consolidate-ready",
 ]
 
 /// The fixtures that are one per route (the 28 screens).
