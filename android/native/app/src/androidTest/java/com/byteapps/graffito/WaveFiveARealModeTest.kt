@@ -219,7 +219,6 @@ class WaveFiveARealModeTest {
             fail("Speed up never appeared: status=${n.noteStatus} bumpable=${n.noteBumpable} " +
                 "(home row 0 opened; txid $original); last core lines: ${RealEnv.cbLines().takeLast(8)}")
         }
-        TestEnv.screenshot("w5-real-note-pending.png")
         tap(Ids.ACT_BUMP_OPEN)
         rule.waitUntil(WAIT_MS) { shown(Ids.MODAL_BUMP) }
         TestEnv.screenshot("w5-real-speed-up-dialog.png")
