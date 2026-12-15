@@ -367,7 +367,9 @@ jobs:
           echo "::add-mask::$pass"
           rpc=(-regtest -datadir="$datadir" -rpcuser=ci -rpcpassword="$pass" -rpcport=18443)
           "$bin/bitcoind" "${rpc[@]}" -daemon -txindex=1 -fallbackfee=0.0002 \
-            -rpcbind=127.0.0.1 -rpcallowip=127.0.0.1
+            -rpcbind=127.0.0.1 -rpcallowip=127.0.0.1 -datacarriersize=100000
+          # 29.0 relays OP_RETURN up to 83 bytes; Core 30+ (what local runs and current nodes use) up to 100,000.
+          # The app publishes at the newer policy, so this node does too (#105: the 29.0 default refused a note).
           cli=("$bin/bitcoin-cli" "${rpc[@]}" -rpcwait -rpcwaittimeout=60)
           "${cli[@]}" createwallet testwallet > /dev/null
           addr="$("${cli[@]}" -rpcwallet=testwallet getnewaddress "" bech32m)"
