@@ -14,6 +14,7 @@ use graffito_shell::scan::{Fed, Outcome, ScanRouter};
 use graffito_shell::{Action, ScanPurpose};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use zeroize::Zeroize;
 
 /// What one frame did to the scan.
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
@@ -67,7 +68,13 @@ impl ScanSession {
                 Err(reason) => return self.refuse(&reason),
                 Ok(Fed::Continue(pr)) => progress = progress.max(pr),
                 Ok(Fed::Done(outcome)) => {
-                    println!("cb: scan done purpose={} len={}", purpose.log_name(), p.len());
+                    // A key scan logs no length: it would tell a 12-word
+                    // phrase from a 24-word one, or a WIF from an xprv.
+                    if purpose.secure() {
+                        println!("cb: scan done purpose={}", purpose.log_name());
+                    } else {
+                        println!("cb: scan done purpose={} len={}", purpose.log_name(), p.len());
+                    }
                     self.finished.store(true, Ordering::SeqCst);
                     self.deliver(purpose, outcome);
                     return ScanStep::Done;
@@ -107,15 +114,19 @@ impl ScanSession {
                 });
             }
             Sink::Fixture(shared) => {
-                let action: Action = outcome.into_action();
+                let notice = outcome.notice();
+                let action: Option<Action> = outcome.into_action();
                 let changed = {
                     let mut st = shared.state.lock().unwrap();
                     let mut next = st.views.clone();
                     next.ui.scanning = false;
                     next.modals.scan_purpose = None;
+                    if let Some(n) = notice {
+                        next.import_key.import_notice = n.into();
+                    }
                     let changed = diff_sections(&st.views, &next);
                     st.views = next;
-                    if st.record {
+                    if let (true, Some(action)) = (st.record, action) {
                         if st.dispatched.len() == crate::app::DISPATCH_LOG_CAP {
                             st.dispatched.pop_front();
                         }
@@ -143,7 +154,9 @@ fn decode_frame(luma: &[u8], width: u32, height: u32, row_stride: u32) -> Result
     let mut prepared = rqrr::PreparedImage::prepare_from_greyscale(w, h, |x, y| luma[y * stride + x]);
     let mut out = Vec::new();
     for grid in prepared.detect_grids() {
-        let mut payload = Vec::new();
+        // Room for the largest QR (7089 numeric digits) up front, so a key's
+        // bytes are never left behind in a buffer the Vec grew out of.
+        let mut payload = Vec::with_capacity(8192);
         if grid.decode_to(&mut payload).is_ok() {
             out.push(payload);
         }
@@ -157,13 +170,14 @@ impl ScanSession {
     /// (one byte per pixel, `row_stride` bytes per row). Safe to call from the
     /// camera analysis thread. After `Done` or `Failed`, stop sending frames.
     pub fn push_frame(&self, luma: Vec<u8>, width: u32, height: u32, row_stride: u32) -> ScanStep {
+        // The picture of a key QR is the key: every frame is wiped when this
+        // returns, on every path (a public scan pays one memset, which keeps
+        // the rule unconditional).
+        let luma = zeroize::Zeroizing::new(luma);
         if self.finished.load(Ordering::SeqCst) {
             return ScanStep::Done;
         }
         let Some(purpose) = self.purpose else { return self.refuse("no scan open") };
-        if purpose == ScanPurpose::ImportKey {
-            return self.refuse("not supported");
-        }
         if let Sink::Real(link) = &self.sink {
             if !link.is_alive() {
                 return self.refuse("stopped");
@@ -174,7 +188,13 @@ impl ScanSession {
         }
         match decode_frame(&luma, width, height, row_stride) {
             Err(e) => self.refuse(&e),
-            Ok(payloads) => self.route(purpose, &payloads),
+            Ok(mut payloads) => {
+                let step = self.route(purpose, &payloads);
+                if purpose.secure() {
+                    payloads.iter_mut().for_each(|p| p.zeroize());
+                }
+                step
+            }
         }
     }
 }
@@ -214,9 +234,9 @@ impl GraffitoApp {
         }
         let session = self.scan_session();
         let Some(purpose) = session.purpose else { return session.refuse("no scan open") };
-        if purpose == ScanPurpose::ImportKey {
-            return session.refuse("not supported");
-        }
-        session.route(purpose, &[text.into_bytes()])
+        let mut payload = [text.into_bytes()];
+        let step = session.route(purpose, &payload);
+        payload[0].zeroize();
+        step
     }
 }

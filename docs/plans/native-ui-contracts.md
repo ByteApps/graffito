@@ -766,9 +766,9 @@ open). Both are shell-written.
 `ContactsAction::ContactScan` and `ImportSignedPsbtAction::PsbtImportScan` are
 now real in the native driver: they set `ui.scanning`, `modals.scan_hint` (the
 Slint app's strings), `modals.scan_progress = 0`, `modals.scan_purpose`, and
-start a new scan generation. `ImportKeyAction::ImportScan` stays a no-op and
-`ScanPurpose::ImportKey` routes nowhere: key scans are a separate, reviewed
-unit. `UiAction::CancelScan` (and back) closes the overlay and cancels the
+start a new scan generation. `ImportKeyAction::ImportScan` does the same for
+`ScanPurpose::ImportKey` (added 2026-12-15, the key-scan unit; see the table).
+`UiAction::CancelScan` (and back) closes the overlay and cancels the
 session.
 
 **Session.** `GraffitoApp::scan_session() -> ScanSession` reads the open
@@ -779,7 +779,7 @@ analysis thread with the Y plane (`row_stride >= width`). It decodes with
 onto the shell thread through the same queue the shell's worker threads use.
 The decoded text never crosses back to the native layer. `Failed` reasons:
 `cancelled` (cancel, back, or a newer scan started), `no scan open`,
-`not supported` (key scan), `stopped`, `bad frame size`, `bad frame buffer`.
+`stopped`, `bad frame size`, `bad frame buffer`.
 After `Done` or `Failed` the native side stops the camera. A frame with no QR
 is `Continue` (no dispatch).
 
@@ -789,9 +789,26 @@ is `Continue` (no dispatch).
 | Change | `normalize_addr` -> `ui.change_address`, `ui.change_expanded` -> `UiAction::ComposeChanged` |
 | Funding | `ur:` parts fed to the account UR decoder (progress reported); complete -> `UiAction::FundingImportUr(parts joined by a space)`; a non-UR text -> `extract_descriptor` -> `funding_descriptor` -> `FundingWalletScreenAction::FundingChanged` |
 | SignedPsbt | `ur:` parts fed to the `crypto-psbt` decoder (progress reported); complete -> `UiAction::PsbtLoaded(hex)`; a non-UR text is passed through as is |
+| ImportKey | `app_core::seedqr::decode` (standard digits or compact entropy bytes) -> the mnemonic, else the payload as UTF-8, trimmed -> a `Secret` -> `import_key.import_text` and `ImportKeyAction::ImportChanged(Secret)`, cleared `import_key.import_notice` (the paste path). An empty payload or bytes that are neither a SeedQR nor UTF-8 -> nothing written to the field, `import_key.import_notice = "scan: that QR code holds no key"`, scanner closed |
 
 Progress also lands in `modals.scan_progress`. Log: `cb: scan done
-purpose=<contact|change|funding|signed-psbt> len=<bytes>`, never the text.
+purpose=<contact|change|funding|signed-psbt> len=<bytes>`, never the text; a
+key scan logs `cb: scan done purpose=import-key` with no length (it would
+tell the kind of key and the word count).
+
+**Key scans.** The import field is the shell's `import_key.import_text`, which
+Kotlin/Swift already show in the import `TextField` for typed, pasted and
+file-read keys; a scanned key arrives there the same way and nowhere else. The
+scanner is `scan_secure` (capture-proof) while open, and the import screen is a
+capture-proof route. Wiped: the frame's luma copy on both sides (Kotlin
+`bytes.fill(0)` after `push_frame`; Rust zeroizes the frame and every decoded
+payload of a secure scan), the intermediate phrase in `seedqr::decode_standard`,
+and the `Secret` itself on drop. Not wiped: rqrr's internal image buffers, the
+uniffi `RustBuffer` the frame crosses in, the `bip39::Mnemonic` word indices
+(bip39's `zeroize` feature is off workspace-wide), and the toolkit's copy of the
+field text (as for typed keys). In fixture mode the result is recorded as
+`ImportChanged(Secret)` in `dispatched()`; a refusal records nothing and sets
+the notice.
 
 **Test hook.** `GraffitoApp::inject_scan(text) -> ScanStep` runs the same
 post-decode routing for the open scan. It works in fixture mode (the resulting
@@ -800,7 +817,7 @@ only when the library was built with `test-hooks` (like `storage_probe`; the
 call is always exported, and answers `Failed("test hook disabled")` elsewhere).
 
 **Fixtures.** `scanner-contact`, `scanner-change`, `scanner-funding`,
-`scanner-psbt-progress` (progress 0.5), and `change-custom` (Change with the custom-address field open); 82 in all. `modal-scanning` now also
+`scanner-psbt-progress` (progress 0.5), `change-custom` (Change with the custom-address field open), and `scanner-import-key` (the key scan over an empty import screen); 83 in all. `modal-scanning` now also
 carries `scan_purpose = Contact`. Bindings, golden dump and snapshots
 regenerated.
 
@@ -894,3 +911,4 @@ One line per contract change, newest last: date, what, the version after it.
 - 2026-12-15: fixtures only (no contract change), Wave 5 unit A: `coins-spending` (Coins on the spending-wallet segment with three coins), `sweep-ready` and `consolidate-ready` (the sweep / consolidate form as `set_sweep_dest` / `open_notebook_consolidate` leave it: tier, rate, cost line, four coins, locktime panel); fixture count 69 -> 72 in Kotlin and Swift contract tests and both FlowSpec name lists. Snapshots added.
 - 2026-12-15: additive (version stays 1), Wave 5B external wallets and the PSBT hand-off: `ExportPsbtView::psbt_base64` (the unsigned PSBT as base64, the text Copy puts on the clipboard; empty when none is built, cleared when the PSBT is discarded), five fixtures (`funding-wallets-empty`, `funding-wallet-blank`, `funding-wallet-invalid`, `export-psbt-multiframe`, `import-signed-psbt-error`; 74 in all), one identifier (`import-signed-psbt.field`). The signed-PSBT paste path is the existing `UiAction::PsbtLoaded(text)`. Bindings, golden dump and fixture snapshots regenerated.
 - 2026-12-15: additive (version stays 1), native QR scanner: `ScanPurpose`, `ScanStep`, `ScanSession` (`push_frame`), `GraffitoApp::{scan_session, inject_scan}`, `ModalsView::{scan_purpose, scan_secure}`, the four `*Scan` actions made real, five fixtures (82 in all). See "Contract additions (scanner)".
+- 2026-12-15: additive (version stays 1), key scan: `ImportKeyAction::ImportScan` opens the `ImportKey` scan; the result lands in the import field as a `Secret`, like a paste. One fixture, `scanner-import-key` (83 in all). See "Contract additions (scanner)".

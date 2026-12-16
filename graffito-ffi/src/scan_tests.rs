@@ -157,13 +157,92 @@ fn inject_scan_routes_each_purpose() {
     }
 }
 
+// ---- key scans (public test vectors only: BIP-39, BIP-32, the bitcoin wiki) ----
+
+pub(crate) const LEGAL: &str = "legal winner thank year wave sausage worth useful legal winner thank yellow";
+const ABANDON: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+const WIF: &str = "5HueCGU8rMjxEXxiPuD5BDku4MkFqeZyd4dZ1jvhTVqvbTLvyTJ";
+const XPRV: &str = "xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi";
+
+/// The BIP-39 test-vector entropy of `words` (16 x 0x7f, 16 x 0x00).
+fn entropy(words: &str) -> Vec<u8> {
+    match words {
+        LEGAL => vec![0x7f; 16],
+        ABANDON => vec![0; 16],
+        _ => panic!("not a test vector"),
+    }
+}
+
+/// The compact SeedQR payload of `words`, made with the encode helper.
+pub(crate) fn compact(words: &str) -> Vec<u8> {
+    let m = app_core::seedqr::decode_compact(&entropy(words)).unwrap();
+    assert_eq!(m.to_string(), words, "the vector");
+    let c = app_core::seedqr::encode_compact(&m);
+    assert_eq!(c, entropy(words));
+    c
+}
+
+/// The standard (digit) SeedQR payload of `words`.
+fn standard(words: &str) -> String {
+    app_core::seedqr::encode_standard(&app_core::seedqr::decode_compact(&entropy(words)).unwrap())
+}
+
+fn imported(words: &str) -> Vec<Action> {
+    vec![Action::ImportKey(ImportKeyAction::ImportChanged(Secret::from(words)))]
+}
+
 #[test]
-fn a_key_scan_is_not_routed() {
-    let mut views = graffito_shell::fixture("scanner-contact").unwrap();
-    views.modals.scan_purpose = Some(ScanPurpose::ImportKey);
-    views.modals.scan_secure = true;
-    let app = GraffitoApp::start(views, true);
-    let s = app.scan_session();
-    assert!(matches!(push(&s, ADDR.as_bytes(), 0), ScanStep::Failed { .. }));
-    assert!(app.dispatched().is_empty());
+fn the_key_scan_fixture_is_secure_over_an_empty_import_screen() {
+    let app = GraffitoApp::new_fixture("scanner-import-key".into()).unwrap();
+    assert_eq!(app.route(), Route::ImportKey);
+    assert!(app.ui().scanning);
+    let m = app.modals();
+    assert_eq!(m.scan_purpose, Some(ScanPurpose::ImportKey));
+    assert!(m.scan_secure);
+    assert_eq!(m.scan_hint, ScanPurpose::ImportKey.hint());
+    assert!(app.import_key().import_text.is_empty(), "no key in a fixture");
+}
+
+#[test]
+fn a_key_qr_in_every_accepted_form_routes_to_the_import_field() {
+    let cases: Vec<(Vec<u8>, &str)> = vec![
+        (standard(LEGAL).into_bytes(), LEGAL),
+        (compact(LEGAL), LEGAL),
+        (standard(ABANDON).into_bytes(), ABANDON),
+        (compact(ABANDON), ABANDON),
+        (format!(" {ABANDON}\n").into_bytes(), ABANDON),
+        (WIF.as_bytes().to_vec(), WIF),
+        (XPRV.as_bytes().to_vec(), XPRV),
+    ];
+    for (i, (payload, want)) in cases.iter().enumerate() {
+        let (app, s) = fixture("scanner-import-key");
+        assert_eq!(push(&s, payload, i), ScanStep::Done, "case {i}");
+        assert_eq!(app.dispatched(), imported(want), "case {i}");
+        assert!(!app.ui().scanning, "case {i}");
+        assert_eq!(app.modals().scan_purpose, None, "case {i}");
+        assert_eq!(app.import_key().import_notice, "", "case {i}");
+    }
+}
+
+#[test]
+fn a_qr_with_no_key_is_refused_and_writes_nothing_into_the_field() {
+    // 17 bytes that are neither UTF-8 nor a compact SeedQR (16/24/32 bytes).
+    let blob: Vec<u8> = (0..17u8).map(|i| 0x80 | i).collect();
+    let (app, s) = fixture("scanner-import-key");
+    assert_eq!(push(&s, &blob, 0), ScanStep::Done);
+    assert!(app.dispatched().is_empty(), "no import action");
+    assert!(app.import_key().import_text.is_empty());
+    assert_eq!(app.import_key().import_notice, graffito_shell::scan::IMPORT_SCAN_UNREADABLE);
+    assert!(!app.ui().scanning, "the scanner closes so the notice shows");
+}
+
+#[test]
+fn inject_scan_routes_a_key_scan_too() {
+    let app = GraffitoApp::new_fixture("scanner-import-key".into()).unwrap();
+    assert_eq!(app.inject_scan(LEGAL.into()), ScanStep::Done);
+    assert_eq!(app.dispatched(), imported(LEGAL));
+    assert!(!app.ui().scanning);
+    let app = GraffitoApp::new_fixture("scanner-import-key".into()).unwrap();
+    assert_eq!(app.inject_scan(standard(ABANDON)), ScanStep::Done);
+    assert_eq!(app.dispatched(), imported(ABANDON));
 }

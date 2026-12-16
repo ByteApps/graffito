@@ -496,11 +496,8 @@ fun GraffitoContent(
                         n
                     },
                     onPaste = { dispatch(Action.ImportKey(ImportKeyAction.PasteImport)) },
-                    // TODO(contract): camera frames need a Rust QR decoder on the bridge (see the Wave 1 report).
-                    onScan = {
-                        dispatch(Action.ImportKey(ImportKeyAction.ImportScan))
-                        notice = "QR scanning is not available in this build yet. Paste the key or open a file."
-                    },
+                    // Opens the capture-proof scanner; Rust decodes the key and puts it in the field like a paste.
+                    onScan = { dispatch(Action.ImportKey(ImportKeyAction.ImportScan)) },
                     onFile = { dispatch(Action.ImportKey(ImportKeyAction.ImportFile)) },
                     onConfirm = { dispatch(Action.ImportKey(ImportKeyAction.ImportConfirm(RedactedSecret(it)))) },
                     onBack = back,
