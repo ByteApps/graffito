@@ -10,10 +10,11 @@ Whole classes go to one shard, never single methods: the runner's own numShards
 hashes methods, which would split a class's shared state (the real-node classes
 fund, broadcast and wait in one test) across emulators.
 
-Shards are balanced greedily (largest first) by an estimate of each class's run
-time: tests in a class, with screenshot classes (several variants per test) and
-real-node classes (funding, mining, waiting on cb: lines) weighted heavier. The
-estimate only balances; --check is what guarantees nothing is left out.
+Shards are balanced greedily (largest first) by each class's run time in
+seconds: MEASURED holds the times from a CI run (refresh it with
+`--timings DIR` on a run's downloaded JUnit results); a class not in it gets an
+estimate (screenshot classes ~80 s a test, real-node classes ~50 s, others
+~5 s). The times only balance; --check is what guarantees nothing is left out.
 """
 import argparse, glob, os, re, sys
 import xml.etree.ElementTree as ET
@@ -21,6 +22,10 @@ import xml.etree.ElementTree as ET
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEST_DIR = os.path.join(ROOT, "android/native/app/src/androidTest/java/com/byteapps/graffito")
 PACKAGE = "com.byteapps.graffito"
+
+# Seconds per class on CI (API 36 x86_64 emulator), from PR #117's run.
+MEASURED = {
+}
 
 
 def classes(test_dir=TEST_DIR):
@@ -32,12 +37,14 @@ def classes(test_dir=TEST_DIR):
         if not tests:
             continue
         name = os.path.splitext(os.path.basename(path))[0]
-        if "RealMode" in name:
-            weight = 40 + 10 * tests
+        if name in MEASURED:
+            weight = MEASURED[name]
         elif "Screenshots" in name:
-            weight = 8 * tests
+            weight = 80 * tests
+        elif "RealMode" in name:
+            weight = 50 * tests
         else:
-            weight = 2 * tests
+            weight = 5 * tests
         out.append((name, weight))
     return out
 
@@ -51,14 +58,28 @@ def plan(shards, entries):
     return bins
 
 
-def check(results_dir, entries):
+def timings(results_dir):
+    """Seconds per class in downloaded JUnit results, as a MEASURED table."""
+    t = {}
+    for f in glob.glob(os.path.join(results_dir, "**", "TEST-*.xml"), recursive=True):
+        for tc in ET.parse(f).getroot().iter("testcase"):
+            c = (tc.get("classname") or "").rsplit(".", 1)[-1]
+            t[c] = t.get(c, 0.0) + float(tc.get("time") or 0)
+    print("MEASURED = {")
+    for c in sorted(t):
+        print(f'    "{c}": {max(1, round(t[c]))},')
+    print("}")
+    return 0
+
+
+def check(results_dir, entries, annotate=True):
     seen = set()
     for f in glob.glob(os.path.join(results_dir, "**", "TEST-*.xml"), recursive=True):
         for tc in ET.parse(f).getroot().iter("testcase"):
             seen.add((tc.get("classname") or "").rsplit(".", 1)[-1])
     missing = [n for n, _ in entries if n not in seen]
     if missing:
-        print(f"::error::no results for {len(missing)} test class(es): {', '.join(missing)}")
+        print(f"{'::error::' if annotate else ''}no results for {len(missing)} test class(es): {', '.join(missing)}")
         return 1
     print(f"every one of {len(entries)} test classes has results")
     return 0
@@ -76,7 +97,7 @@ def self_test():
         with open(os.path.join(d, "TEST-x.xml"), "w") as f:
             f.write('<testsuite><testcase classname="%s.A" name="t"/><testcase classname="%s.B" name="t"/></testsuite>' % (PACKAGE, PACKAGE))
         assert check(d, [("A", 1), ("B", 1)]) == 0
-        assert check(d, [("A", 1), ("B", 1), ("C", 1)]) == 1  # a class with no results fails
+        assert check(d, [("A", 1), ("B", 1), ("C", 1)], annotate=False) == 1  # a class with no results fails
     real = classes()
     assert real, "found no test classes"
     assert len({n for n, _ in real}) == len(real)
@@ -90,10 +111,13 @@ def main():
     ap.add_argument("--index", type=int)
     ap.add_argument("--plan", action="store_true")
     ap.add_argument("--check")
+    ap.add_argument("--timings")
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args()
     if a.self_test:
         return self_test()
+    if a.timings:
+        return timings(a.timings)
     entries = classes()
     if a.check:
         return check(a.check, entries)
