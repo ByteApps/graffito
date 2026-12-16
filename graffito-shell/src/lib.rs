@@ -32,6 +32,7 @@ pub mod items;
 pub mod modal;
 pub mod qr;
 pub mod route;
+pub mod scan;
 pub mod secret;
 pub mod view;
 
@@ -46,6 +47,7 @@ pub use items::*;
 pub use modal::Modal;
 pub use route::{NavStack, Route};
 pub use qr::{qr_matrix, secret_qr_matrix, QrMatrix, SecretQrMatrix};
+pub use scan::ScanPurpose;
 pub use secret::{Secret, SecretList};
 pub use view::*;
 

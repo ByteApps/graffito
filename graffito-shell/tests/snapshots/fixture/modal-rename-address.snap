@@ -537,6 +537,8 @@ Views {
         fund_rename_input: "",
         scan_progress: 0.0,
         scan_hint: "Point the QR code at the camera",
+        scan_purpose: None,
+        scan_secure: false,
         rename_input: "Contact A",
         rename_synced: true,
         rename_pq_input: "",

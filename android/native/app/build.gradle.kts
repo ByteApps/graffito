@@ -65,6 +65,11 @@ dependencies {
     implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.lifecycle.runtime.compose)
     implementation("${libs.jna.get()}@aar")
+    // The QR scanner: CameraX preview + luma analysis frames (decoded in Rust; no ML Kit, no Play Services).
+    implementation(libs.camerax.core)
+    implementation(libs.camerax.camera2)
+    implementation(libs.camerax.lifecycle)
+    implementation(libs.camerax.view)
 
     testImplementation(libs.junit)
 

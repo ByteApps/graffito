@@ -1309,3 +1309,56 @@ fn read_path_actions_run_through_the_real_driver() {
     assert_eq!(ui.qr_zoom_value, ui.address);
     assert_eq!(f.app.home().published_seq, 0, "nothing was published");
 }
+
+// ---- scanner (real mode) ----
+
+use crate::scan_tests::{push, ADDR};
+
+#[test]
+fn scan_actions_open_the_overlay_and_a_decoded_frame_closes_it_through_the_shell() {
+    let f = Fixture::start(true, false);
+    f.wait("terms", |a| a.route() == Route::Terms);
+    f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
+    f.wait("notebooks", |a| a.route() == Route::Notebooks);
+    f.app.dispatch(Action::Contacts(ContactsAction::ContactScan));
+    f.wait("overlay", |a| a.ui().scanning && a.modals().scan_purpose == Some(ScanPurpose::Contact));
+    let m = f.app.modals();
+    assert_eq!(m.scan_hint, ScanPurpose::Contact.hint());
+    assert!(!m.scan_secure);
+    let s = f.app.scan_session();
+    assert_eq!(push(&s, ADDR.as_bytes(), 3), ScanStep::Done);
+    f.wait("overlay closed by the shell", |a| !a.ui().scanning && a.modals().scan_purpose.is_none());
+
+    // Cancel: the session of a cancelled scan fails.
+    f.app.dispatch(Action::Change(ChangeAction::ChangeScan));
+    f.wait("overlay", |a| a.ui().scanning && a.modals().scan_purpose == Some(ScanPurpose::Change));
+    let s2 = f.app.scan_session();
+    f.app.dispatch(Action::Ui(UiAction::CancelScan));
+    f.wait("closed", |a| !a.ui().scanning);
+    assert_eq!(push(&s2, ADDR.as_bytes(), 0), ScanStep::Failed { reason: "cancelled".into() });
+    // A stale session from before a new scan is refused too.
+    f.app.dispatch(Action::Change(ChangeAction::ChangeScan));
+    f.wait("overlay", |a| a.ui().scanning);
+    assert_eq!(push(&s2, ADDR.as_bytes(), 0), ScanStep::Failed { reason: "cancelled".into() });
+    f.app.dispatch(Action::Ui(UiAction::CancelScan));
+}
+
+#[test]
+fn inject_scan_in_a_real_app_follows_the_test_hooks_feature() {
+    let f = Fixture::start(true, false);
+    f.wait("terms", |a| a.route() == Route::Terms);
+    f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
+    f.wait("notebooks", |a| a.route() == Route::Notebooks);
+    f.app.dispatch(Action::Contacts(ContactsAction::ContactScan));
+    f.wait("overlay", |a| a.ui().scanning);
+    let step = f.app.inject_scan(ADDR.into());
+    if cfg!(feature = "test-hooks") {
+        assert_eq!(step, ScanStep::Done);
+        f.wait("closed", |a| !a.ui().scanning);
+    } else {
+        assert!(matches!(step, ScanStep::Failed { .. }));
+        assert!(f.app.ui().scanning);
+        f.app.dispatch(Action::Ui(UiAction::CancelScan));
+    }
+}
+

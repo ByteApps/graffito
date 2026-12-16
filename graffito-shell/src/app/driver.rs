@@ -233,6 +233,25 @@ pub struct Driver {
     input_seq: Mutex<u64>,
     /// Dropping this wakes the auto-refresh ticker so it exits.
     _ticker_stop: Mutex<Option<Sender<()>>>,
+    scan: ScanLink,
+}
+
+/// What a native scan session needs from the actor: the way to post a job to
+/// it, the cancel flag `CancelScan`/back set, and the generation a new scan
+/// bumps (so a session from an earlier scan can tell it is stale).
+#[derive(Clone)]
+pub struct ScanLink {
+    pub poster: Poster,
+    pub cancel: Arc<AtomicBool>,
+    pub generation: Arc<AtomicU64>,
+    alive: Arc<AtomicBool>,
+}
+
+impl ScanLink {
+    /// True while the driver is running.
+    pub fn is_alive(&self) -> bool {
+        self.alive.load(Ordering::SeqCst)
+    }
 }
 
 impl Driver {
@@ -272,6 +291,13 @@ impl Driver {
             }
         }), epoch);
 
+        let scan = ScanLink {
+            poster: poster.clone(),
+            cancel: Arc::new(AtomicBool::new(true)),
+            generation: Arc::new(AtomicU64::new(0)),
+            alive: alive.clone(),
+        };
+        let scan_a = scan.clone();
         let snap = snapshot.clone();
         let alive_a = alive.clone();
         let failed = Arc::new(AtomicBool::new(false));
@@ -281,7 +307,7 @@ impl Driver {
             .spawn(move || {
                 let _live = LiveGuard;
                 let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    actor(&rx, host, opts, poster, alive_a.clone(), &snap, &on_change, ticker_rx, &wake_queued, dirty_a, busy_a)
+                    actor(&rx, host, opts, poster, alive_a.clone(), &snap, &on_change, ticker_rx, &wake_queued, dirty_a, busy_a, scan_a)
                 }));
                 alive_a.store(false, Ordering::SeqCst);
                 if run.is_err() {
@@ -306,7 +332,7 @@ impl Driver {
                 // `_live` frees the process-wide slot here.
             })
             .expect("spawn graffito-shell");
-        Ok(Driver { tx, snapshot, alive, failed, host_busy, dirty, input_seq: Mutex::new(0), _ticker_stop: Mutex::new(Some(ticker_stop)) })
+        Ok(Driver { tx, snapshot, alive, failed, host_busy, dirty, input_seq: Mutex::new(0), _ticker_stop: Mutex::new(Some(ticker_stop)), scan })
     }
 
     /// Queue `action`; returns at once. Safe from any thread. After a
@@ -380,6 +406,11 @@ impl Driver {
             .retain(|f, written| !(f.starts_with(&prefix) && written.current_in(seen) == *written));
     }
 
+    /// The handle a native scan session uses to hand its result to the actor.
+    pub fn scan_link(&self) -> ScanLink {
+        self.scan.clone()
+    }
+
     /// True until the actor has failed or been shut down.
     pub fn is_alive(&self) -> bool {
         self.alive.load(Ordering::SeqCst) && !self.failed.load(Ordering::SeqCst)
@@ -427,6 +458,7 @@ fn actor(
     wake_queued: &Arc<AtomicBool>,
     dirty: DirtyFields,
     host_busy: HostBusy,
+    scan: ScanLink,
 ) {
     if opts.fail_boot {
         // Give a test time to subscribe before the failure.
@@ -445,7 +477,8 @@ fn actor(
         toast_gen: Arc::new(AtomicU64::new(0)),
         poster,
         alive,
-        scan_cancel: Arc::new(AtomicBool::new(false)),
+        scan_cancel: scan.cancel.clone(),
+        scan_gen: scan.generation.clone(),
         gen_edit: Arc::new(AtomicU64::new(0)),
         gen_pass: Arc::new(AtomicU64::new(0)),
     };
@@ -545,6 +578,7 @@ struct Ctx {
     poster: Poster,
     alive: Arc<AtomicBool>,
     scan_cancel: Arc<AtomicBool>,
+    scan_gen: Arc<AtomicU64>,
     gen_edit: Arc<AtomicU64>,
     gen_pass: Arc<AtomicU64>,
 }
@@ -858,16 +892,33 @@ fn quantum_level_captions(v: &mut Views) {
 impl State {
     /// Route one [`Action`] to its handler, with the same hand-wired
     /// exceptions the Slint `run()` makes (see the header of `dispatch.rs`).
-    /// Camera scans are the native layer's job: it decodes frames itself and
-    /// dispatches the result (`ImportChanged`, `PsbtLoaded`, ...), so the
-    /// `*Scan` actions are no-ops here.
+    /// Camera scans: a `*Scan` action opens the overlay (hint, purpose, a
+    /// fresh generation); the native layer's `ScanSession` then decodes the
+    /// frames and posts the routed result back (`graffito_shell::scan`).
+    /// `ImportScan` stays a no-op (key scans are a separate unit).
     fn dispatch_action(&mut self, a: Action, ctx: &Ctx) {
         use crate::{ComposeAction, OnboardingAction, UiAction};
         match a {
             Action::Ui(UiAction::NavBack) => {
                 let _ = self.nav_back(&ctx.scan_cancel, &mut |_| {});
             }
+            Action::Change(crate::ChangeAction::ChangeScan)
+            | Action::FundingWalletScreen(crate::FundingWalletScreenAction::FundingScan)
+            | Action::Contacts(crate::ContactsAction::ContactScan)
+            | Action::ImportSignedPsbt(crate::ImportSignedPsbtAction::PsbtImportScan) => {
+                // A new scan: stale sessions see the generation move.
+                ctx.scan_gen.fetch_add(1, Ordering::SeqCst);
+                ctx.scan_cancel.store(false, Ordering::SeqCst);
+                match a {
+                    Action::Change(x) => self.dispatch_change(x),
+                    Action::FundingWalletScreen(x) => self.dispatch_funding_wallet_screen(x),
+                    Action::Contacts(x) => self.dispatch_contacts(x),
+                    Action::ImportSignedPsbt(x) => self.dispatch_import_signed_psbt(x),
+                    _ => {}
+                }
+            }
             Action::Ui(UiAction::CancelScan) => {
+                self.view.modals.scan_purpose = None;
                 ctx.scan_cancel.store(true, Ordering::Relaxed);
                 self.view.ui.scanning = false;
             }

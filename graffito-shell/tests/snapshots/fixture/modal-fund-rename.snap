@@ -522,6 +522,8 @@ Views {
         fund_rename_input: "Signer",
         scan_progress: 0.0,
         scan_hint: "Point the QR code at the camera",
+        scan_purpose: None,
+        scan_secure: false,
         rename_input: "",
         rename_synced: false,
         rename_pq_input: "",

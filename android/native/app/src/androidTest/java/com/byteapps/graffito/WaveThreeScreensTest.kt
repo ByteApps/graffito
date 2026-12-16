@@ -311,9 +311,8 @@ class WaveThreeScreensTest {
         assertEquals(1, count(Ids.contactRow(1)))
         // The contact with a quantum key says so in words, not with a badge; the other says nothing.
         assertEquals(1, onText("Quantum key"))
-        // Scanning is not offered until the scanner ships, so there is nothing to tap and no error to show.
-        assertEquals(0, count(Ids.CONTACT_SCAN))
-        assertEquals(0, onText("Scan"))
+        // The scanner ships, so the scan entry is offered once (its dispatch is ScannerScreensTest's).
+        assertEquals(1, count(Ids.CONTACT_SCAN))
         // Self, a recent contact and a typed address.
         rule.onNodeWithText("My notebook").assertIsDisplayed()
         rule.onAllNodesWithTag(Ids.PICK_CONTACT)[0].settledClick(rule)

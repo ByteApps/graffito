@@ -3111,6 +3111,17 @@ data class ModalsView (
     var `scanHint`: kotlin.String
     , 
     /**
+     * What the open scan is for; `None` when none is open. Shell-written.
+     */
+    var `scanPurpose`: ScanPurpose?
+    , 
+    /**
+     * True while the open scan reads secret material (hide the screen from
+     * screenshots). Shell-written.
+     */
+    var `scanSecure`: kotlin.Boolean
+    , 
+    /**
      * `in-out`.
      */
     var `renameInput`: kotlin.String
@@ -3201,6 +3212,8 @@ public object FfiConverterTypeModalsView: FfiConverterRustBuffer<ModalsView> {
             FfiConverterString.read(buf),
             FfiConverterFloat.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterOptionalTypeScanPurpose.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterString.read(buf),
@@ -3225,6 +3238,8 @@ public object FfiConverterTypeModalsView: FfiConverterRustBuffer<ModalsView> {
             FfiConverterString.allocationSize(value.`fundRenameInput`) +
             FfiConverterFloat.allocationSize(value.`scanProgress`) +
             FfiConverterString.allocationSize(value.`scanHint`) +
+            FfiConverterOptionalTypeScanPurpose.allocationSize(value.`scanPurpose`) +
+            FfiConverterBoolean.allocationSize(value.`scanSecure`) +
             FfiConverterString.allocationSize(value.`renameInput`) +
             FfiConverterBoolean.allocationSize(value.`renameSynced`) +
             FfiConverterString.allocationSize(value.`renamePqInput`) +
@@ -3248,6 +3263,8 @@ public object FfiConverterTypeModalsView: FfiConverterRustBuffer<ModalsView> {
             FfiConverterString.write(value.`fundRenameInput`, buf)
             FfiConverterFloat.write(value.`scanProgress`, buf)
             FfiConverterString.write(value.`scanHint`, buf)
+            FfiConverterOptionalTypeScanPurpose.write(value.`scanPurpose`, buf)
+            FfiConverterBoolean.write(value.`scanSecure`, buf)
             FfiConverterString.write(value.`renameInput`, buf)
             FfiConverterBoolean.write(value.`renameSynced`, buf)
             FfiConverterString.write(value.`renamePqInput`, buf)
@@ -10553,6 +10570,63 @@ public object FfiConverterTypeRoute: FfiConverterRustBuffer<Route> {
 
 
 /**
+ * What a scan is for. One value per `*Scan` action.
+ */
+
+enum class ScanPurpose {
+    
+    /**
+     * A key or SeedQR for the import screen. Secret material: the screen
+     * asks for `FLAG_SECURE`. Not routed by this unit (see
+     * `docs/plans/native-ui-contracts.md`, "Contract additions (scanner)").
+     */
+    IMPORT_KEY,
+    /**
+     * A recipient address for the contacts picker.
+     */
+    CONTACT,
+    /**
+     * A custom change address for Compose.
+     */
+    CHANGE,
+    /**
+     * A funding-wallet descriptor, xpub or account UR.
+     */
+    FUNDING,
+    /**
+     * A signed PSBT (single QR or animated `crypto-psbt`).
+     */
+    SIGNED_PSBT;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeScanPurpose: FfiConverterRustBuffer<ScanPurpose> {
+    override fun read(buf: ByteBuffer) = try {
+        ScanPurpose.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: ScanPurpose) = 4UL
+
+    override fun write(value: ScanPurpose, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
  * Who a note's sender is (`NoteItem.sender_kind`, `NoteView.note_sender_kind`).
  */
 
@@ -15492,6 +15566,38 @@ public object FfiConverterTypeViewInput : FfiConverterRustBuffer<ViewInput>{
 }
 
 
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeScanPurpose: FfiConverterRustBuffer<ScanPurpose?> {
+    override fun read(buf: ByteBuffer): ScanPurpose? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeScanPurpose.read(buf)
+    }
+
+    override fun allocationSize(value: ScanPurpose?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeScanPurpose.allocationSize(value)
+        }
+    }
+
+    override fun write(value: ScanPurpose?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeScanPurpose.write(value, buf)
+        }
+    }
+}
 
 
 
