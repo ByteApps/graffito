@@ -521,7 +521,7 @@ Views {
         oversize_message: "",
         fund_rename_input: "",
         scan_progress: 0.0,
-        scan_hint: "Point the change-address QR at the camera",
+        scan_hint: "Point the change address QR at the camera",
         scan_purpose: Some(
             Change,
         ),

@@ -33,8 +33,8 @@ impl ScanPurpose {
         match self {
             ScanPurpose::ImportKey => "Point your key or SeedQR at the camera",
             ScanPurpose::Contact => "Point the recipient's address QR at the camera",
-            ScanPurpose::Change => "Point the change-address QR at the camera",
-            ScanPurpose::Funding => "Point the funding-wallet QR at the camera",
+            ScanPurpose::Change => "Point the change address QR at the camera",
+            ScanPurpose::Funding => "Point the external wallet's QR at the camera",
             ScanPurpose::SignedPsbt => "Point the signed-transaction QR at the camera",
         }
     }

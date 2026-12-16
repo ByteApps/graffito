@@ -91,8 +91,8 @@ class ScannerScreensTest {
 
     private val scanners = listOf(
         Triple("scanner-contact", Route.CONTACTS, "Point the recipient's address QR at the camera"),
-        Triple("scanner-change", Route.CHANGE, "Point the change-address QR at the camera"),
-        Triple("scanner-funding", Route.FUNDING_WALLET, "Point the funding-wallet QR at the camera"),
+        Triple("scanner-change", Route.CHANGE, "Point the change address QR at the camera"),
+        Triple("scanner-funding", Route.FUNDING_WALLET, "Point the external wallet's QR at the camera"),
         Triple("scanner-psbt-progress", Route.IMPORT_SIGNED_PSBT, "Point the signed-transaction QR at the camera"),
     )
 
@@ -103,7 +103,8 @@ class ScannerScreensTest {
             rule.onNodeWithText(hint).assertIsDisplayed()
             assertEquals(hint, model.app.modals().scanHint)
             assertTrue("the hint has its own id", count(Ids.SCAN_HINT) == 1)
-            TestEnv.screenshot("scanner-$fx.png")
+            // Import signed PSBT is a capture-proof screen, so its shot would be black.
+            if (route != Route.IMPORT_SIGNED_PSBT) TestEnv.screenshot("scanner-$fx.png")
             tap(Ids.CANCEL_SCAN)
             assertEquals(listOf<Action>(Action.Ui(UiAction.CancelScan)), model.app.dispatched())
             scenario?.close()
@@ -130,7 +131,6 @@ class ScannerScreensTest {
     @Test fun anInjectedSignedCopyLoadsAndClosesTheScanner() {
         launch("scanner-psbt-progress", Route.IMPORT_SIGNED_PSBT)
         rule.waitUntil(10_000) { count(Ids.MODAL_SCANNING) == 1 }
-        TestEnv.screenshot("scanner-psbt-progress-shown.png")
         assertEquals(ScanStep.Done, model.app.injectScan("cHNidP8BAAA="))
         rule.waitUntil(10_000) { count(Ids.MODAL_SCANNING) == 0 }
         assertEquals(listOf<Action>(Action.Ui(UiAction.PsbtLoaded("cHNidP8BAAA="))), model.app.dispatched())
