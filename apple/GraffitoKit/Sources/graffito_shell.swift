@@ -3216,6 +3216,15 @@ public struct ModalsView: Equatable, Hashable {
      */
     public var scanHint: String
     /**
+     * What the open scan is for; `None` when none is open. Shell-written.
+     */
+    public var scanPurpose: ScanPurpose?
+    /**
+     * True while the open scan reads secret material (hide the screen from
+     * screenshots). Shell-written.
+     */
+    public var scanSecure: Bool
+    /**
      * `in-out`.
      */
     public var renameInput: String
@@ -3294,6 +3303,13 @@ public struct ModalsView: Equatable, Hashable {
          * `in`.
          */scanHint: String, 
         /**
+         * What the open scan is for; `None` when none is open. Shell-written.
+         */scanPurpose: ScanPurpose?, 
+        /**
+         * True while the open scan reads secret material (hide the screen from
+         * screenshots). Shell-written.
+         */scanSecure: Bool, 
+        /**
          * `in-out`.
          */renameInput: String, 
         /**
@@ -3341,6 +3357,8 @@ public struct ModalsView: Equatable, Hashable {
         self.fundRenameInput = fundRenameInput
         self.scanProgress = scanProgress
         self.scanHint = scanHint
+        self.scanPurpose = scanPurpose
+        self.scanSecure = scanSecure
         self.renameInput = renameInput
         self.renameSynced = renameSynced
         self.renamePqInput = renamePqInput
@@ -3379,6 +3397,8 @@ public struct FfiConverterTypeModalsView: FfiConverterRustBuffer {
                 fundRenameInput: FfiConverterString.read(from: &buf), 
                 scanProgress: FfiConverterFloat.read(from: &buf), 
                 scanHint: FfiConverterString.read(from: &buf), 
+                scanPurpose: FfiConverterOptionTypeScanPurpose.read(from: &buf), 
+                scanSecure: FfiConverterBool.read(from: &buf), 
                 renameInput: FfiConverterString.read(from: &buf), 
                 renameSynced: FfiConverterBool.read(from: &buf), 
                 renamePqInput: FfiConverterString.read(from: &buf), 
@@ -3403,6 +3423,8 @@ public struct FfiConverterTypeModalsView: FfiConverterRustBuffer {
         FfiConverterString.write(value.fundRenameInput, into: &buf)
         FfiConverterFloat.write(value.scanProgress, into: &buf)
         FfiConverterString.write(value.scanHint, into: &buf)
+        FfiConverterOptionTypeScanPurpose.write(value.scanPurpose, into: &buf)
+        FfiConverterBool.write(value.scanSecure, into: &buf)
         FfiConverterString.write(value.renameInput, into: &buf)
         FfiConverterBool.write(value.renameSynced, into: &buf)
         FfiConverterString.write(value.renamePqInput, into: &buf)
@@ -11017,6 +11039,113 @@ public func FfiConverterTypeRoute_lift(_ buf: RustBuffer) throws -> Route {
 
 
 /**
+ * What a scan is for. One value per `*Scan` action.
+ */
+
+public enum ScanPurpose: Equatable, Hashable {
+    
+    /**
+     * A key or SeedQR for the import screen. Secret material: the screen
+     * asks for `FLAG_SECURE`. Not routed by this unit (see
+     * `docs/plans/native-ui-contracts.md`, "Contract additions (scanner)").
+     */
+    case importKey
+    /**
+     * A recipient address for the contacts picker.
+     */
+    case contact
+    /**
+     * A custom change address for Compose.
+     */
+    case change
+    /**
+     * A funding-wallet descriptor, xpub or account UR.
+     */
+    case funding
+    /**
+     * A signed PSBT (single QR or animated `crypto-psbt`).
+     */
+    case signedPsbt
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ScanPurpose: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeScanPurpose: FfiConverterRustBuffer {
+    typealias SwiftType = ScanPurpose
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ScanPurpose {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .importKey
+        
+        case 2: return .contact
+        
+        case 3: return .change
+        
+        case 4: return .funding
+        
+        case 5: return .signedPsbt
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ScanPurpose, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .importKey:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .contact:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .change:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .funding:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .signedPsbt:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeScanPurpose_lift(_ buf: RustBuffer) throws -> ScanPurpose {
+    return try FfiConverterTypeScanPurpose.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeScanPurpose_lower(_ value: ScanPurpose) -> RustBuffer {
+    return FfiConverterTypeScanPurpose.lower(value)
+}
+
+
+
+/**
  * Who a note's sender is (`NoteItem.sender_kind`, `NoteView.note_sender_kind`).
  */
 
@@ -13631,6 +13760,30 @@ public func FfiConverterTypeViewInput_lift(_ buf: RustBuffer) throws -> ViewInpu
     return FfiConverterTypeViewInput.lower(value)
 }
 
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeScanPurpose: FfiConverterRustBuffer {
+    typealias SwiftType = ScanPurpose?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeScanPurpose.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeScanPurpose.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
 
 #if swift(>=5.8)
 @_documentation(visibility: private)

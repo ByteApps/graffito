@@ -9,6 +9,8 @@ mod app;
 pub use app::*;
 mod real;
 pub use real::*;
+mod scan;
+pub use scan::*;
 
 /// Crate version plus the bridge name.
 #[uniffi::export]
@@ -26,6 +28,8 @@ pub fn accessibility_ids() -> Vec<String> {
 
 #[cfg(test)]
 mod real_tests;
+#[cfg(test)]
+mod scan_tests;
 
 #[cfg(test)]
 mod tests {
@@ -353,7 +357,7 @@ mod shell_tests {
     #[test]
     fn every_fixture_loads_and_every_getter_equals_the_shell_view() {
         let names = fixture_names();
-        assert_eq!(names.len(), 77);
+        assert_eq!(names.len(), 82);
         for name in names {
             let app = GraffitoApp::new_fixture(name.clone()).unwrap_or_else(|e| panic!("{name}: {e}"));
             let v = graffito_shell::fixture(&name).unwrap();

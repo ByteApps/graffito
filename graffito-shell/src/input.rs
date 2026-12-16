@@ -191,6 +191,8 @@ pub const NOT_UI_WRITTEN: &[(&str, &str)] = &[
     ("ui.notebooks", "list built by the shell"),
     ("ui.senders", "list built by the shell"),
     ("modals.scan_progress", "written by the shell while scanning"),
+    ("modals.scan_purpose", "written by the shell while scanning"),
+    ("modals.scan_secure", "written by the shell while scanning"),
     ("home.hidden_senders_label", "derived by the shell"),
     ("settings.locktime_effective", "derived by the shell"),
     ("public_keys.reveal_public_rows", "rows built by the shell"),

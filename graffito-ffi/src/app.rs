@@ -253,11 +253,11 @@ fn detect_format(text: &str) -> String {
 /// How many dispatched actions the fixture-mode log keeps (the newest).
 pub const DISPATCH_LOG_CAP: usize = 256;
 
-struct State {
-    views: Views,
+pub(crate) struct State {
+    pub(crate) views: Views,
     /// Only filled when `record` is set (apps built by `new_fixture`).
-    record: bool,
-    dispatched: VecDeque<Action>,
+    pub(crate) record: bool,
+    pub(crate) dispatched: VecDeque<Action>,
     /// Fixture mode: the `set_input` log, like `dispatched`.
     inputs: VecDeque<ViewInput>,
     demo: DemoView,
@@ -266,9 +266,9 @@ struct State {
     inputs_applied: u64,
 }
 
-struct Shared {
+pub(crate) struct Shared {
     /// Never held while a listener runs.
-    state: Mutex<State>,
+    pub(crate) state: Mutex<State>,
     listeners: Mutex<Vec<Arc<dyn AppListener>>>,
     demo_listeners: Mutex<Vec<Arc<dyn DemoListener>>>,
 }
@@ -279,7 +279,7 @@ enum Job {
 }
 
 /// Tell every listener, shielding the shell thread from one that throws.
-fn notify(shared: &Shared, sections: Vec<ViewSection>) {
+pub(crate) fn notify(shared: &Shared, sections: Vec<ViewSection>) {
     let listeners: Vec<_> = shared.listeners.lock().unwrap().clone();
     for l in listeners {
         let s = sections.clone();
@@ -342,12 +342,12 @@ fn clear_own_presence_hook(slot: &Mutex<Option<PresenceToken>>) {
 /// before any listener is called.
 #[derive(uniffi::Object)]
 pub struct GraffitoApp {
-    shared: Arc<Shared>,
+    pub(crate) shared: Arc<Shared>,
     /// Feeds the one worker thread, which applies demo actions and fires
     /// listeners in order. It exits when this sender is dropped with the app.
     tx: Mutex<Sender<Job>>,
     /// Real mode: the shell driver. `None` in fixture mode.
-    real: Option<graffito_shell::app::driver::Driver>,
+    pub(crate) real: Option<graffito_shell::app::driver::Driver>,
     /// Real mode on Android: the presence hook this app installed.
     presence: Mutex<Option<PresenceToken>>,
 }
@@ -361,7 +361,7 @@ impl Drop for GraffitoApp {
 }
 
 impl GraffitoApp {
-    fn start(views: Views, record: bool) -> Arc<Self> {
+    pub(crate) fn start(views: Views, record: bool) -> Arc<Self> {
         Self::start_with(Self::new_shared(views, record), None)
     }
 

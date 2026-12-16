@@ -283,6 +283,13 @@ fun FundingWalletScreen(ui: UiView, view: FundingWalletScreenView, dispatch: (Ac
                 }
             }
             OutlinedButton(
+                onClick = { dispatch(Action.FundingWalletScreen(FundingWalletScreenAction.FundingScan)) },
+                modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.FUNDING_SCAN),
+            ) {
+                androidx.compose.material3.Icon(com.byteapps.graffito.ui.QrScannerIcon, contentDescription = null)
+                Text("Scan QR code", Modifier.padding(start = 8.dp))
+            }
+            OutlinedButton(
                 onClick = { dispatch(Action.FundingWalletScreen(FundingWalletScreenAction.FundingFile)) },
                 modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.FUNDING_FILE),
             ) { Text("Open a wallet export file…") }
@@ -443,6 +450,13 @@ fun ImportSignedPsbtScreen(ui: UiView, dispatch: (Action) -> Unit, onBack: () ->
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) { Text("Paste") }
+                OutlinedButton(
+                    onClick = { dispatch(Action.ImportSignedPsbt(ImportSignedPsbtAction.PSBT_IMPORT_SCAN)) },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.PSBT_IMPORT_SCAN),
+                ) {
+                    androidx.compose.material3.Icon(com.byteapps.graffito.ui.QrScannerIcon, contentDescription = null)
+                    Text("Scan QR code", Modifier.padding(start = 8.dp))
+                }
                 OutlinedButton(
                     onClick = { dispatch(Action.ImportSignedPsbt(ImportSignedPsbtAction.PSBT_IMPORT_FILE)) },
                     modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.PSBT_IMPORT_FILE),

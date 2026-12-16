@@ -418,6 +418,11 @@ pub struct ModalsView {
     pub scan_progress: f32,
     /// `in`.
     pub scan_hint: String,
+    /// What the open scan is for; `None` when none is open. Shell-written.
+    pub scan_purpose: Option<crate::scan::ScanPurpose>,
+    /// True while the open scan reads secret material (hide the screen from
+    /// screenshots). Shell-written.
+    pub scan_secure: bool,
     /// `in-out`.
     pub rename_input: String,
     /// `in-out`.
@@ -457,6 +462,8 @@ impl Default for ModalsView {
             fund_rename_input: Default::default(),
             scan_progress: Default::default(),
             scan_hint: "Point the QR code at the camera".into(),
+            scan_purpose: None,
+            scan_secure: false,
             rename_input: Default::default(),
             rename_synced: Default::default(),
             rename_pq_input: Default::default(),

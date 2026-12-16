@@ -73,14 +73,15 @@ class ContactsCallbacks(
     val onRename: (address: String, name: String, synced: Boolean) -> Unit,
     val onRemove: (address: String, name: String) -> Unit,
     val onBack: () -> Unit,
+    /** Open the QR scanner for a recipient address. */
+    val onScan: () -> Unit = {},
 )
 
 /**
  * Contacts (shell route `Contacts`): the recipient picker. A sectioned list: a note to yourself (not when
  * sweeping or adding an extra recipient), an address to send to (typed or pasted) and the recent
- * recipients, each with a Rename and Remove menu. Scanning a QR code is not offered until the scanner ships
- * (a shell action exists, but the bridge cannot decode camera frames yet), and the iCloud "Sync now" button
- * is Apple-only.
+ * recipients, each with a Rename and Remove menu. "Scan QR code" opens the camera scanner (a scanned address goes
+ * straight to Compose); the iCloud "Sync now" button is Apple-only.
  */
 @Composable
 fun ContactsScreen(ui: UiView, cb: ContactsCallbacks) {
@@ -117,6 +118,13 @@ fun ContactsScreen(ui: UiView, cb: ContactsCallbacks) {
                 onClick = { cb.onPick(address.text) }, enabled = address.text.isNotBlank(),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).heightIn(min = 48.dp).testTag(Ids.PICK_CONTACT),
             ) { Text(if (sweep) "Send all funds here" else "Use this address") }
+            androidx.compose.material3.OutlinedButton(
+                onClick = cb.onScan,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).heightIn(min = 48.dp).testTag(Ids.CONTACT_SCAN),
+            ) {
+                androidx.compose.material3.Icon(com.byteapps.graffito.ui.QrScannerIcon, contentDescription = null)
+                Text("Scan QR code", Modifier.padding(start = 8.dp))
+            }
             if (ui.contacts.isEmpty()) {
                 Text(
                     "People you write to appear here.", Modifier.padding(horizontal = 16.dp, vertical = 12.dp),

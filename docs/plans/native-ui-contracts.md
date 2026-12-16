@@ -749,6 +749,61 @@ are different elements).
 `update_home_notes` over the decrypted texts the store already holds, with
 its own count field; it needs no store change.
 
+## Contract additions (scanner, 2026-12-15)
+
+All additive: `CONTRACT_VERSION` stays 1. Slint keeps working: it never
+dispatches the `*Scan` actions (its per-purpose scan threads are unchanged)
+and ignores the two new `ModalsView` fields.
+
+**Types.** `ScanPurpose { ImportKey, Contact, Change, Funding, SignedPsbt }`
+(`graffito_shell::scan`), `ScanStep { Continue(progress), Done, Failed(reason) }`
+and the `ScanSession` object (`graffito-ffi`). `ModalsView::scan_purpose:
+Option<ScanPurpose>` (None while no scan is open) and `ModalsView::scan_secure:
+bool` (true only for `ImportKey`: hide the screen from screenshots while it is
+open). Both are shell-written.
+
+**Actions.** `ChangeAction::ChangeScan`, `FundingWalletScreenAction::FundingScan`,
+`ContactsAction::ContactScan` and `ImportSignedPsbtAction::PsbtImportScan` are
+now real in the native driver: they set `ui.scanning`, `modals.scan_hint` (the
+Slint app's strings), `modals.scan_progress = 0`, `modals.scan_purpose`, and
+start a new scan generation. `ImportKeyAction::ImportScan` stays a no-op and
+`ScanPurpose::ImportKey` routes nowhere: key scans are a separate, reviewed
+unit. `UiAction::CancelScan` (and back) closes the overlay and cancels the
+session.
+
+**Session.** `GraffitoApp::scan_session() -> ScanSession` reads the open
+purpose; create it when the scanner screen appears. `ScanSession::push_frame(
+luma, width, height, row_stride) -> ScanStep` is called from the camera
+analysis thread with the Y plane (`row_stride >= width`). It decodes with
+`rqrr`, routes the text through the shell, and on completion posts the result
+onto the shell thread through the same queue the shell's worker threads use.
+The decoded text never crosses back to the native layer. `Failed` reasons:
+`cancelled` (cancel, back, or a newer scan started), `no scan open`,
+`not supported` (key scan), `stopped`, `bad frame size`, `bad frame buffer`.
+After `Done` or `Failed` the native side stops the camera. A frame with no QR
+is `Continue` (no dispatch).
+
+| Purpose | Routing after decode |
+|---|---|
+| Contact | `normalize_addr` -> `ui.contact_input` -> `ContactsAction::PickContact` |
+| Change | `normalize_addr` -> `ui.change_address`, `ui.change_expanded` -> `UiAction::ComposeChanged` |
+| Funding | `ur:` parts fed to the account UR decoder (progress reported); complete -> `UiAction::FundingImportUr(parts joined by a space)`; a non-UR text -> `extract_descriptor` -> `funding_descriptor` -> `FundingWalletScreenAction::FundingChanged` |
+| SignedPsbt | `ur:` parts fed to the `crypto-psbt` decoder (progress reported); complete -> `UiAction::PsbtLoaded(hex)`; a non-UR text is passed through as is |
+
+Progress also lands in `modals.scan_progress`. Log: `cb: scan done
+purpose=<contact|change|funding|signed-psbt> len=<bytes>`, never the text.
+
+**Test hook.** `GraffitoApp::inject_scan(text) -> ScanStep` runs the same
+post-decode routing for the open scan. It works in fixture mode (the resulting
+action is recorded in `dispatched()` and the overlay closes) and in real mode
+only when the library was built with `test-hooks` (like `storage_probe`; the
+call is always exported, and answers `Failed("test hook disabled")` elsewhere).
+
+**Fixtures.** `scanner-contact`, `scanner-change`, `scanner-funding`,
+`scanner-psbt-progress` (progress 0.5), and `change-custom` (Change with the custom-address field open); 82 in all. `modal-scanning` now also
+carries `scan_purpose = Contact`. Bindings, golden dump and snapshots
+regenerated.
+
 ## Contract version
 
 `CONTRACT_VERSION` (`graffito-shell/src/lib.rs`), exposed as
@@ -838,3 +893,4 @@ One line per contract change, newest last: date, what, the version after it.
 - 2026-12-15: additive (version stays 1), actions for the two Compose dead ends: `ComposeView::shortfall_sats` (thousands-separated sats the selection lacks for this note, "" when funds suffice or no sats comparison exists, e.g. external-only), `ComposeView::oversize_offer_bump` (true while the draft is oversize AND a larger chunk size would fit; mirrors `ModalsView::oversize_offer_bump`, the action is the existing `ModalsAction::OversizeBump`), `ComposeView::oversize_over_chars` (characters to cut at the current chunk size, counted in characters not bytes; "" when not oversize) and `ComposeAction::AddFunds` (from Compose or Pay from, opens the receive-address QR zoom for the active notebook over the current screen; back closes it onto the same screen; id `compose.add-funds`, added to `ids.txt`). Bindings, golden dump and fixture snapshots regenerated.
 - 2026-12-15: fixtures only (no contract change), Wave 5 unit A: `coins-spending` (Coins on the spending-wallet segment with three coins), `sweep-ready` and `consolidate-ready` (the sweep / consolidate form as `set_sweep_dest` / `open_notebook_consolidate` leave it: tier, rate, cost line, four coins, locktime panel); fixture count 69 -> 72 in Kotlin and Swift contract tests and both FlowSpec name lists. Snapshots added.
 - 2026-12-15: additive (version stays 1), Wave 5B external wallets and the PSBT hand-off: `ExportPsbtView::psbt_base64` (the unsigned PSBT as base64, the text Copy puts on the clipboard; empty when none is built, cleared when the PSBT is discarded), five fixtures (`funding-wallets-empty`, `funding-wallet-blank`, `funding-wallet-invalid`, `export-psbt-multiframe`, `import-signed-psbt-error`; 74 in all), one identifier (`import-signed-psbt.field`). The signed-PSBT paste path is the existing `UiAction::PsbtLoaded(text)`. Bindings, golden dump and fixture snapshots regenerated.
+- 2026-12-15: additive (version stays 1), native QR scanner: `ScanPurpose`, `ScanStep`, `ScanSession` (`push_frame`), `GraffitoApp::{scan_session, inject_scan}`, `ModalsView::{scan_purpose, scan_secure}`, the four `*Scan` actions made real, five fixtures (82 in all). See "Contract additions (scanner)".

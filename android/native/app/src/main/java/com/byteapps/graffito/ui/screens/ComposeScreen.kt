@@ -719,6 +719,13 @@ fun ChangeAddressField(ui: UiView, change: ChangeView, dispatch: (Action) -> Uni
             Text(if (change.changeError.isEmpty()) "Leaves this wallet: the coin will not be tracked here." else changeErrorWithHint(change.changeError))
         },
     )
+    OutlinedButton(
+        onClick = { dispatch(Action.Change(ChangeAction.ChangeScan)) },
+        modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.CHANGE_SCAN),
+    ) {
+        androidx.compose.material3.Icon(com.byteapps.graffito.ui.QrScannerIcon, contentDescription = null)
+        Text("Scan QR code", Modifier.padding(start = 8.dp))
+    }
 }
 
 @Composable

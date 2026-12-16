@@ -37,7 +37,7 @@ fun effectiveChangeChoice(ui: UiView, view: ChangeView): String = ui.changeChoic
 /**
  * Where the leftover coins of this note go. One choice, a row per place, each saying what that means; the
  * default is marked with the shell's own reason. A custom address is checked by the shell and the reason is
- * shown under the field. (The Slint screen's scan button is not here: there is no camera scanner on Android yet.)
+ * shown under the field.
  */
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
