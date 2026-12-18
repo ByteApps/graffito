@@ -9,6 +9,7 @@
     <application
         android:name=".GraffitoApplication"
         android:label="Graffito (dev)"
+        android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="true"
         android:theme="@style/Theme.Graffito">

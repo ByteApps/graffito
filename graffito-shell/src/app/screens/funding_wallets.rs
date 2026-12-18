@@ -250,7 +250,7 @@ pub fn try_import_ur_account(&mut self, text: &str) -> bool {
         Ok(descs) if !descs.is_empty() => {
             let ds: Vec<String> = descs.iter().map(|d| d.descriptor.clone()).collect();
             let added = st.save_funding_descriptors(&ds);
-            st.view.ui.status = format!("imported {added} account(s) from {ty}").into();
+            st.view.ui.status = import_summary(added, ds.len()).into();
             true
         }
         Ok(_) => {
@@ -380,5 +380,32 @@ pub fn apply_funding_refresh(&mut self, gen: u64, id: String, result: Result<app
 pub fn on_fund_rename_start(&mut self, id: String, label: String) {
         self.view.modals.fund_rename_input = label.into();
         self.view.ui.fund_rename_id = id.into();
+    }
+}
+
+/// What a wallet-export import says: how many wallets it added, and plainly
+/// when every one was already in the list (a repeat scan added nothing).
+pub(crate) fn import_summary(added: usize, found: usize) -> String {
+    match (added, found) {
+        (0, 1) => "That wallet is already in your list.".into(),
+        (0, _) => "Those wallets are already in your list.".into(),
+        (1, _) => "Added 1 wallet.".into(),
+        (n, _) => format!("Added {n} wallets."),
+    }
+}
+
+#[cfg(test)]
+mod import_summary_tests {
+    use super::import_summary;
+
+    #[test]
+    fn a_repeat_import_says_the_wallet_is_already_listed() {
+        assert_eq!(import_summary(0, 1), "That wallet is already in your list.");
+        assert_eq!(import_summary(0, 3), "Those wallets are already in your list.");
+        assert_eq!(import_summary(1, 1), "Added 1 wallet.");
+        assert_eq!(import_summary(2, 3), "Added 2 wallets.");
+        for (a, f) in [(0, 1), (0, 2), (1, 1), (2, 2)] {
+            assert!(!import_summary(a, f).contains("0 "), "{a}/{f}");
+        }
     }
 }
