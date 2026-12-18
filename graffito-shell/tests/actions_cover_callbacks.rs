@@ -62,7 +62,7 @@ fn native_only(global: &str) -> &'static [&'static str] {
         "Home" => &["ShowOnlySenders"],
         // The "Block screenshots" switch exists only in the native apps (the Slint app's capture rules are unchanged).
         "Settings" => &["SetBlockScreenshots"],
-        "Ui" => &["OpenQrZoom", "SetPublicKeyRowExpanded", "SelectTab", "OpenResetConfirm", "OpenPqExportPrivateConfirm", "OpenDiceClearConfirm", "OpenPqBackupConfirm", "AppBackgrounded"],
+        "Ui" => &["OpenQrZoom", "SetPublicKeyRowExpanded", "SelectTab", "OpenResetConfirm", "OpenPqExportPrivateConfirm", "OpenDiceClearConfirm", "OpenPqBackupConfirm"],
         _ => &[],
     }
 }

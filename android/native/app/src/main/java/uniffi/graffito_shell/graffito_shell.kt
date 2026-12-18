@@ -12157,18 +12157,6 @@ sealed class UiAction {
         companion object
     }
     
-    /**
-     * The app went to the background (Android `onStop` on API 26-32, where
-     * the Recents thumbnail cannot be turned off and "Block screenshots" is
-     * off): wipe revealed key material the way leaving its screen does
-     * (private and public key reveals, the imported quantum private key,
-     * the dialogs that guard them) and leave the key-export screens for
-     * Settings, so the thumbnail holds no secret. Onboarding's recovery
-     * words are NOT wiped (the key is not saved yet). Native-only.
-     */
-    object AppBackgrounded : UiAction()
-    
-    
 
     
 
@@ -12278,7 +12266,6 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
                 FfiConverterInt.read(buf),
                 FfiConverterBoolean.read(buf),
                 )
-            52 -> UiAction.AppBackgrounded
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -12614,12 +12601,6 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
                 + FfiConverterBoolean.allocationSize(value.v2)
             )
         }
-        is UiAction.AppBackgrounded -> {
-            // Add the size for the Int that specifies the variant plus the size needed for all fields
-            (
-                4UL
-            )
-        }
     }
 
     override fun write(value: UiAction, buf: ByteBuffer) {
@@ -12850,10 +12831,6 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
                 buf.putInt(51)
                 FfiConverterInt.write(value.v1, buf)
                 FfiConverterBoolean.write(value.v2, buf)
-                Unit
-            }
-            is UiAction.AppBackgrounded -> {
-                buf.putInt(52)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

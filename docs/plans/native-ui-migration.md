@@ -100,8 +100,15 @@ against the interface file when it is first used.
 3. **Minimum OS: iOS 26 and macOS 26** (today iOS 16 and macOS 12), with
    iOS 27 and macOS 27 APIs behind `#available`. Liquid Glass does not exist
    before 26, and supporting older systems means a second visual design and a
-   second screenshot matrix. Android stays at `minSdk` 26. This drops
-   iOS 16–18 and macOS 12–15 users (accepted, Sal, 2026-12-11).
+   second screenshot matrix. This drops iOS 16–18 and macOS 12–15 users
+   (accepted, Sal, 2026-12-11). **Android: `minSdk` 34, Android 14** (Sal,
+   2026-12-18, "yes, set the minimum to Android 14"; it was 26). Google
+   stopped patching Android 13 in spring 2026, so 14 and later are the
+   releases still getting security fixes, and every one of them has
+   `setRecentsScreenshotEnabled`, so the Recents thumbnail is always blank
+   and "Block screenshots" means the same on every supported device (see
+   decision 10). The Slint Android build (`android/play`, cargo-apk) keeps
+   26 until the cutover replaces it.
 4. **One SwiftUI code base for iOS and macOS**, one multiplatform target,
    with platform-specific navigation containers and shared screen bodies.
 5. **Rust keeps the secrets, the network and the storage.** Key storage,
@@ -115,8 +122,8 @@ against the interface file when it is first used.
    and `strings.xml`; strings Rust formats (status lines, balances, badges)
    stay in Rust.
 8. **Android follows the wallpaper** (Sal, 2026-12-11): dynamic colour on
-   Android 12 and later, the default Material scheme below that (no orange:
-   see decision 9). Tests pin a fixed scheme so screenshots are comparable.
+   every supported release (Android 12+; `minSdk` is 34), the default
+   Material scheme when dynamic colour is off (no orange: see decision 9). Tests pin a fixed scheme so screenshots are comparable.
 9. **System accent, no orange** (Sal, 2026-12-13): every platform uses its
    own accent colour for primary actions, as the approved mockup shows.
 10. **Capture protection is wider than the Slint app's** (Sal, 2026-12-13):
@@ -130,10 +137,10 @@ against the interface file when it is first used.
     default to off, for all the app"). With it off no screen blocks
     capture; with it on, exactly the screens and dialogs above do.
     The Recents thumbnail is always blank, whatever the setting (Sal,
-    2026-12-18, "yes, always blank the recent-apps preview"): Android 13+
-    `setRecentsScreenshotEnabled(false)`; below that, with the setting off,
-    the activity's stop wipes revealed key material
-    (`UiAction::AppBackgrounded`).
+    2026-12-18, "yes, always blank the recent-apps preview"):
+    `setRecentsScreenshotEnabled(false)` in `onCreate`, unconditionally,
+    since the API (33) exists on every supported release (`minSdk` 34, see
+    decision 3). No stop-time wipe of revealed secrets is needed or done.
 11. **"From file…" stays on the import screen** (Sal, 2026-12-13), although
     the mockup does not show it.
 12. **One platform at a time, Android first** (Sal, 2026-12-13). The Apple
@@ -371,8 +378,8 @@ with glass controls.
 
 **Android (Material 3 Expressive).** A three-item navigation bar (Notes,
 Wallet, Settings). `MaterialExpressiveTheme` with the
-expressive motion scheme; dynamic colour on Android 12 and later, the
-default Material scheme below that. Edge to edge, predictive back, Navigation
+expressive motion scheme; dynamic colour (Android 12+, so every supported
+release: `minSdk` 34), the default Material scheme when it is off. Edge to edge, predictive back, Navigation
 3 bound to the shell's stack. Large flexible top app bars, a floating toolbar
 with the Compose FAB on the notes list, a FAB menu for New notebook and
 Restore, a button group for the fee choice, the morphing loading indicator

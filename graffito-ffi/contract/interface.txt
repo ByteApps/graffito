@@ -894,7 +894,6 @@ enum UiAction
   OpenPqBackupConfirm
   OpenQrZoom(QrZoomTarget)
   SetPublicKeyRowExpanded(i32, bool)
-  AppBackgrounded
 enum ViewInput
   Screen(Route)
   Status(String)

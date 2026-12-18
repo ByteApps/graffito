@@ -12231,16 +12231,6 @@ public enum UiAction: Equatable, Hashable {
      */
     case setPublicKeyRowExpanded(Int32,Bool
     )
-    /**
-     * The app went to the background (Android `onStop` on API 26-32, where
-     * the Recents thumbnail cannot be turned off and "Block screenshots" is
-     * off): wipe revealed key material the way leaving its screen does
-     * (private and public key reveals, the imported quantum private key,
-     * the dialogs that guard them) and leave the key-export screens for
-     * Settings, so the thumbnail holds no secret. Onboarding's recovery
-     * words are NOT wiped (the key is not saved yet). Native-only.
-     */
-    case appBackgrounded
 
 
 
@@ -12381,8 +12371,6 @@ public struct FfiConverterTypeUiAction: FfiConverterRustBuffer {
         
         case 51: return .setPublicKeyRowExpanded(try FfiConverterInt32.read(from: &buf), try FfiConverterBool.read(from: &buf)
         )
-        
-        case 52: return .appBackgrounded
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -12619,10 +12607,6 @@ public struct FfiConverterTypeUiAction: FfiConverterRustBuffer {
             FfiConverterInt32.write(v1, into: &buf)
             FfiConverterBool.write(v2, into: &buf)
             
-        
-        case .appBackgrounded:
-            writeInt(&buf, Int32(52))
-        
         }
     }
 }

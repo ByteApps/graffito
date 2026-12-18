@@ -145,14 +145,6 @@ pub enum UiAction {
     /// Write the expanded flag of public-keys row `index`. Out-of-range does
     /// nothing. Native-only (Slint writes the row itself).
     SetPublicKeyRowExpanded(i32, bool),
-    /// The app went to the background (Android `onStop` on API 26-32, where
-    /// the Recents thumbnail cannot be turned off and "Block screenshots" is
-    /// off): wipe revealed key material the way leaving its screen does
-    /// (private and public key reveals, the imported quantum private key,
-    /// the dialogs that guard them) and leave the key-export screens for
-    /// Settings, so the thumbnail holds no secret. Onboarding's recovery
-    /// words are NOT wiped (the key is not saved yet). Native-only.
-    AppBackgrounded,
 }
 
 /// Callbacks of the Slint `Modals` global.

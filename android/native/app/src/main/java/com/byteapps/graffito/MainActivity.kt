@@ -23,7 +23,7 @@ const val EXTRA_AUTH = "auth_answer"
 const val EXTRA_BLOCK_SCREENSHOTS = "block_screenshots"
 
 class MainActivity : ComponentActivity() {
-    /** Test surface: true once onCreate turned the Recents screenshot off (API 33+; there is no getter for it). */
+    /** Test surface: true once onCreate turned the Recents screenshot off (there is no getter for it). */
     internal var recentsScreenshotDisabled = false
         private set
 
@@ -43,12 +43,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Bound before the first frame, so secure content composed in it flags this window at once.
         model.host.secureWindow.bind(window)
-        // The Recents thumbnail is always blank (Sal, 2026-12-18), independent of "Block screenshots". Below API 33
-        // the call does not exist; onStop wipes revealed secrets instead (see wipeRevealsOnStop).
-        if (android.os.Build.VERSION.SDK_INT >= com.byteapps.graffito.ui.RECENTS_SCREENSHOT_API) {
-            setRecentsScreenshotEnabled(false)
-            recentsScreenshotDisabled = true
-        }
+        // The Recents thumbnail is always blank (Sal, 2026-12-18), independent of "Block screenshots". The call
+        // exists on every supported version: minSdk is 34 (Sal, 2026-12-18), the API is 33.
+        setRecentsScreenshotEnabled(false)
+        recentsScreenshotDisabled = true
         // Nothing in this app is a login or an address form that autofill could help with, and some fields hold
         // recovery words: the whole window is excluded from autofill, always (not only on secure routes).
         com.byteapps.graffito.ui.excludeFromAutofill(window.decorView)
@@ -63,9 +61,6 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        if (com.byteapps.graffito.ui.wipeRevealsOnStop(android.os.Build.VERSION.SDK_INT, model.blockScreenshotsNow(), isChangingConfigurations)) {
-            model.dispatch(uniffi.graffito_shell.Action.Ui(uniffi.graffito_shell.UiAction.AppBackgrounded))
-        }
         model.host.detach(this)
         super.onStop()
     }

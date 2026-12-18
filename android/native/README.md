@@ -25,7 +25,7 @@ No Navigation library: the shell owns navigation (below).
 | `ui/GraffitoRoot` | `GraffitoRoot(model)` collects the flows; `GraffitoContent(views, dispatch)` is stateless (tests and previews drive it). Renders `ui.screen`; system back becomes the shell's `NavBack`. |
 | `ui/Navigation` | Three-item navigation bar (`ShortNavigationBar`): Notes, Wallet, Settings. |
 | `ui/ScreenScaffold` | Large flexible top app bar + back control + the `screen.<route>` root tag. |
-| `ui/Theme` | `MaterialExpressiveTheme`; dynamic colour on Android 12+, otherwise hand-tuned light/dark schemes around `#F7931A`. |
+| `ui/Theme` | `MaterialExpressiveTheme`; dynamic colour (every supported release: minSdk 34, Android 14), otherwise hand-tuned light/dark schemes around `#F7931A`. |
 | `ui/screens/InfoScreen`, `TermsScreen` | The two real screens. |
 | `ui/screens/NotebooksScreen`, `HomeScreen`, `NoteScreen`, `ActivityScreen`, `PublicKeysScreen` | Wave 2 (read path): `ListItem` lists, `PullToRefreshBox`, overflow `DropdownMenu`s, the "Show notes from" and Receive `ModalBottomSheet`s. `NoteDetail` splits the shell's detail text into body and header facts. |
 | `ui/screens/WaveTwoDialogs` | Rename notebook, Speed up (fee bump) and QR zoom dialogs. |

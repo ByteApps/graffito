@@ -9,15 +9,11 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.Route
 import uniffi.graffito_shell.SettingsAction
-import uniffi.graffito_shell.UiAction
-import com.byteapps.graffito.ui.RECENTS_SCREENSHOT_API
-import com.byteapps.graffito.ui.wipeRevealsOnStop
 
 /**
  * The app-wide "Block screenshots" setting (Settings, OFF by default). Off: no screen, dialog or shell call flags
@@ -185,36 +181,16 @@ class ScreenshotSettingTest {
 
     // ---- Recents thumbnail: always blank (Sal, 2026-12-18) ------------------------------------------------------
 
-    @Test fun onApi33PlusRecentsScreenshotsAreOffWhateverTheSetting() {
-        assumeTrue("setRecentsScreenshotEnabled exists from API 33", android.os.Build.VERSION.SDK_INT >= RECENTS_SCREENSHOT_API)
-        // There is no public getter for the recents-screenshot state, so this only proves onCreate RAN the call (the
-        // activity records that it did); it cannot prove the system honoured it. The blank thumbnail is device-only.
+    @Test fun recentsScreenshotsAreOffWhateverTheSetting() {
+        // minSdk 34 (Sal, 2026-12-18), so setRecentsScreenshotEnabled (API 33) exists on every supported device and
+        // onCreate calls it unconditionally. There is no public getter for the recents-screenshot state, so this only
+        // proves onCreate RAN the call (the activity records that it did); it cannot prove the system honoured it.
+        // The blank thumbnail is device-only.
         for (block in listOf(null, false, true)) {
             launch("home", block)
             var off = false
             scenario!!.onActivity { off = it.recentsScreenshotDisabled }
             assertTrue("recents screenshot disabled (setting=$block)", off)
-            scenario!!.close(); scenario = null
-        }
-    }
-
-    @Test fun theStopTimeWipeRuleIsBelowApi33WithTheSettingOffOnly() {
-        assertTrue(wipeRevealsOnStop(sdk = 32, blockScreenshots = false, changingConfigurations = false))
-        assertTrue(wipeRevealsOnStop(sdk = 26, blockScreenshots = false, changingConfigurations = false))
-        assertFalse("on: FLAG_SECURE already blanks it", wipeRevealsOnStop(sdk = 32, blockScreenshots = true, changingConfigurations = false))
-        assertFalse("API 33+: the system blanks it", wipeRevealsOnStop(sdk = 33, blockScreenshots = false, changingConfigurations = false))
-        assertFalse("a rotation is not leaving", wipeRevealsOnStop(sdk = 32, blockScreenshots = false, changingConfigurations = true))
-    }
-
-    @Test fun stoppingTheActivityDispatchesTheWipeExactlyWhenTheRuleSays() {
-        val sdk = android.os.Build.VERSION.SDK_INT
-        for (block in listOf(false, true)) {
-            launch("private-keys", block)
-            model.app.clearDispatched()
-            scenario!!.moveToState(androidx.lifecycle.Lifecycle.State.CREATED) // runs onStop
-            rule.waitForIdle()
-            val wiped = model.app.dispatched().contains(Action.Ui(UiAction.AppBackgrounded))
-            assertEquals("API $sdk, setting $block", wipeRevealsOnStop(sdk, block, false), wiped)
             scenario!!.close(); scenario = null
         }
     }

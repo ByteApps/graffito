@@ -78,9 +78,6 @@ class AppViewModel(application: Application, private val options: StartOptions) 
     /** Test hooks only: the forced "Block screenshots" value ([StartOptions.blockScreenshots]); null in every other build. */
     val blockScreenshotsOverride: Boolean? = options.blockScreenshots?.takeIf { testHooksEnabled() }
 
-    /** The "Block screenshots" setting as the UI applies it now: the test override, else the latest views (off before the first read). */
-    fun blockScreenshotsNow(): Boolean = blockScreenshotsOverride ?: (_views.value?.settings?.blockScreenshots ?: false)
-
     private val _ready = MutableStateFlow(false)
     private val _failure = MutableStateFlow<String?>(null)
 

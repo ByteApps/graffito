@@ -211,14 +211,12 @@ fun secretKeyboard(ime: androidx.compose.ui.text.input.ImeAction = androidx.comp
     platformImeOptions = androidx.compose.ui.text.input.PlatformImeOptions("flagNoPersonalizedLearning"),
 )
 
-/** Writes text to the system clipboard marked sensitive (`EXTRA_IS_SENSITIVE`, honoured from API 33). */
+/** Writes text to the system clipboard marked sensitive (`ClipDescription.EXTRA_IS_SENSITIVE`, API 33; minSdk 34). */
 object SensitiveClip {
-    private const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
-
     fun put(context: android.content.Context, text: String) {
         val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager ?: return
         val clip = android.content.ClipData.newPlainText("Graffito", text)
-        clip.description.extras = android.os.PersistableBundle().apply { putBoolean(EXTRA_IS_SENSITIVE, true) }
+        clip.description.extras = android.os.PersistableBundle().apply { putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true) }
         try { cm.setPrimaryClip(clip) } catch (e: Exception) { /* a refused write copies nothing */ }
     }
 }

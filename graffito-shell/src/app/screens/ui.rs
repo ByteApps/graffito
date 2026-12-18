@@ -552,20 +552,6 @@ pub fn leave_screen_cleanup(&mut self) {
         self.view.ui.pq_show_export_private_confirm = false;
     }
 
-/// `UiAction::AppBackgrounded`: what a stop-time wipe must do so the Recents
-/// thumbnail (where the platform cannot blank it) shows no secret. The same
-/// cleanup as leaving through a tab, and the key-export screens go back to
-/// Settings like their back path does (a new reveal needs a new unlock: the
-/// cached formats are dropped). Onboarding's words stay: that key is unsaved.
-pub fn on_app_backgrounded(&mut self) {
-        let route = self.view.ui.screen;
-        self.leave_screen_cleanup();
-        if route == Route::PrivateKeys || route == Route::PublicKeys {
-            self.view.ui.screen = Route::Settings;
-        }
-        println!("cb: app-backgrounded wiped-reveals");
-    }
-
 /// `UiAction::SelectTab(Notes)`.
 pub fn on_select_tab_notes(&mut self) {
         self.leave_screen_cleanup();

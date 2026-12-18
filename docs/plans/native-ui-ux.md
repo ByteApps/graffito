@@ -186,7 +186,10 @@ which were sections of the Settings scroll.
 Every capability; the backup check; authentication before any private key is
 shown, one format at a time; the explicit final confirmation before anything
 is broadcast; capture-proof secret screens (behind the "Block screenshots"
-setting, off by default since 2026-12-18); the dice flow and its live hash;
+setting, off by default since 2026-12-18), with the Recents thumbnail always
+blank on Android: the native app's minimum is Android 14 (Sal, 2026-12-18,
+"yes, set the minimum to Android 14"), the releases still getting security
+fixes, and every one can turn the thumbnail off; the dice flow and its live hash;
 Compose defaults and per-note overrides that die with the note; the `cb:`
 log lines; everything in the three core crates and on chain.
 

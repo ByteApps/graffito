@@ -94,15 +94,3 @@ val LocalOverlaySecurity = androidx.compose.runtime.staticCompositionLocalOf { O
 @Composable
 fun secureDialogProperties(always: Boolean = false): androidx.compose.ui.window.DialogProperties =
     androidx.compose.ui.window.DialogProperties(securePolicy = LocalOverlaySecurity.current.policy(always))
-
-/**
- * The Recents thumbnail is always blank (Sal, 2026-12-18). API 33+: `setRecentsScreenshotEnabled(false)` in
- * `MainActivity.onCreate`, whatever the setting. Below 33 that API does not exist, so while "Block screenshots" is
- * off (on, FLAG_SECURE already blanks it) the activity's stop wipes revealed key material instead
- * (`UiAction.AppBackgrounded`). A configuration change (rotation) is not leaving the app and wipes nothing.
- */
-fun wipeRevealsOnStop(sdk: Int, blockScreenshots: Boolean, changingConfigurations: Boolean): Boolean =
-    sdk < RECENTS_SCREENSHOT_API && !blockScreenshots && !changingConfigurations
-
-/** `Activity.setRecentsScreenshotEnabled` exists from this API level (Android 13). */
-const val RECENTS_SCREENSHOT_API = 33
