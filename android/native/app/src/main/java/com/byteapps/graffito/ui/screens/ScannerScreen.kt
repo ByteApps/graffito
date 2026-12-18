@@ -58,7 +58,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** What the scanner can show: waiting for the answer to the permission prompt, the live camera, or a reason there is none. */
-private enum class CameraState { ASKING, DENIED, LIVE, UNAVAILABLE, FAILED }
+internal enum class CameraState { ASKING, DENIED, LIVE, UNAVAILABLE, FAILED }
 
 /**
  * The full-screen QR scanner (`Modal.SCANNING`). It owns the camera and nothing else: every frame's Y plane goes
