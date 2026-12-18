@@ -34,6 +34,8 @@ fn compose_est_predicts_fold_then_confirm_explains_it() {
     st.data_dir = dir;
     st.activate(MNEMONIC, false).expect("activate");
     st.fees_fetched_at = Some(std::time::Instant::now());
+    // The node answered with no estimates (case (c)): rates are KNOWN at the minimum relay rate, so money actions are not gated.
+    st.fees = Some(app_core::notes_core::bundle::FeeRates::default());
 
     // A single 400-sat coin (the Mac leg's exact amount, 0.000004 BTC) —
     // at ~1 sat/vB (no fees fetched, `pick_contact_core` falls back to the

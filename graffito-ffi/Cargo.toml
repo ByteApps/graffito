@@ -40,6 +40,7 @@ test-hooks = ["graffito-platform/ui-test-hooks"]
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
 ndk-context = "0.1"
+libc = "0.2"
 
 [dev-dependencies]
 qrcode = { version = "0.14", default-features = false }

@@ -28,7 +28,12 @@ fn walk_sources(root: std::path::PathBuf) -> Vec<(String, String)> {
                     continue; // this test file's own directory
                 }
                 stack.push(path);
-            } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+            } else if path.extension().and_then(|e| e.to_str()) == Some("rs")
+                // Test-only modules (`*_tests.rs`, e.g. the shell's
+                // net_thread_contract_tests.rs that names these calls as
+                // text) are not production wiring.
+                && !path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with("_tests.rs"))
+            {
                 let content = std::fs::read_to_string(&path)
                     .unwrap_or_else(|e| panic!("core-rpc wiring contract: read {path:?}: {e}"));
                 let rel = path.strip_prefix(&root).unwrap_or(&path).to_string_lossy().to_string();
