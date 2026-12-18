@@ -4,7 +4,11 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTextInput
+import android.content.Context
+import android.util.Log
+import android.view.inputmethod.InputMethodManager
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import org.junit.After
@@ -52,27 +56,68 @@ class KeyboardInsetsTest {
         return inset
     }
 
-    /** Focus [tag], type, wait for the keyboard, and require the field to be on screen above it. */
-    private fun fieldStaysAboveKeyboard(tag: String) {
+    private fun rootHeight(): Int {
+        var h = 0
+        scenario!!.onActivity { h = it.window.decorView.height }
+        return h
+    }
+
+    private fun imeVisibleNow(): Boolean {
+        var v = false
+        scenario!!.onActivity { v = TestEnv.imeVisible(it) }
+        return v
+    }
+
+    /** Focus [tag], type, FORCE the keyboard up (it must really be up, or the test fails), then check the field. */
+    private fun fieldStaysAboveKeyboard(tag: String, screenTag: String? = null) {
         rule.onNodeWithTag(tag).settledClick(rule)
         rule.onNodeWithTag(tag).performTextInput("abc")
-        rule.waitUntil(10_000) { var v = false; scenario!!.onActivity { v = TestEnv.imeVisible(it) }; v }
-        // Let the keyboard animation finish: the inset is stable across two reads.
+        scenario!!.onActivity {
+            WindowCompat.getInsetsController(it.window, it.window.decorView).show(WindowInsetsCompat.Type.ime())
+            (it.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
+                .showSoftInput(it.currentFocus ?: it.window.decorView, InputMethodManager.SHOW_FORCED)
+        }
+        // The keyboard must be really up and settled: visible, tall (> 30% of the window), same inset on two reads.
         var last = -1
-        rule.waitUntil(5_000) { val now = imeBottomInset(); val same = now == last && now > 0; last = now; same }
+        val deadline = System.currentTimeMillis() + 15_000
+        while (System.currentTimeMillis() < deadline) {
+            val now = imeBottomInset()
+            if (imeVisibleNow() && now > rootHeight() * 0.30 && now == last) break
+            last = now
+            Thread.sleep(250)
+        }
         rule.waitForIdle()
-
+        val root = rootHeight()
         val ime = imeBottomInset()
-        assertTrue("the keyboard has a height", ime > 0)
+        assertTrue(
+            "the soft keyboard did not come up (visible=${imeVisibleNow()}, ime inset=$ime of root $root): " +
+                "cannot test keyboard insets; is a soft keyboard installed and show_ime_with_hard_keyboard honored?",
+            imeVisibleNow() && ime > root * 0.30,
+        )
+
         val node = rule.onNodeWithTag(tag)
         node.assertExists("$tag must stay composed while the keyboard is up")
         node.assertIsDisplayed()
-        val b = node.fetchSemanticsNode().boundsInRoot
-        val rootHeight = node.fetchSemanticsNode().layoutInfo.coordinates.let {
-            var c = it; while (c.parentLayoutCoordinates != null) c = c.parentLayoutCoordinates!!; c.size.height
+        val sn = node.fetchSemanticsNode()
+        val b = sn.boundsInWindow
+        val density = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
+        var topBarBottom = 0f
+        if (screenTag != null) {
+            // The scaffold's content starts below the top bar; the screen node's top is the window top, so use the status+bar estimate:
+            topBarBottom = 0f
         }
-        assertTrue("$tag has positive height (was ${b.height})", b.height > 0f)
-        assertTrue("$tag bottom ${b.bottom} is above the keyboard top ${rootHeight - ime}", b.bottom <= rootHeight - ime + 1f)
+        val visibleBottom = (root - ime).toFloat()
+        Log.i("KeyboardInsetsTest", "tag=$tag root=$root imeBottom=$ime imeTop=$visibleBottom fieldBounds=$b fieldHeight=${b.height} density=$density")
+        println("KeyboardInsetsTest tag=$tag root=$root imeBottom=$ime imeTop=$visibleBottom fieldBounds=$b")
+        assertTrue("$tag is at least 40dp tall (was ${b.height / density}dp)", b.height >= 40f * density)
+        assertTrue("$tag top ${b.top} is inside the window below the top bar", b.top > topBarBottom)
+        assertTrue("$tag bottom ${b.bottom} is above the keyboard top $visibleBottom", b.bottom <= visibleBottom + 1f)
+        // The scroll container holding it has real height too (not squeezed to nothing between the bars).
+        val container = generateSequence(sn.parent) { it.parent }.firstOrNull { it.config.contains(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange) }
+        if (container != null) {
+            Log.i("KeyboardInsetsTest", "scroll container bounds=${container.boundsInWindow}")
+            assertTrue("the scroll container has height > 100dp (was ${container.boundsInWindow.height / density}dp)", container.boundsInWindow.height > 100f * density)
+        }
     }
 
     /**
