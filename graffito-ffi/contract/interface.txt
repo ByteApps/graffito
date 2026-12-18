@@ -193,6 +193,7 @@ record ImportKeyView
   import_ready: bool
   import_feedback_kind: ImportFeedbackKind
   import_notice: String
+  import_suggestion_words: SecretList
 record ImportSignedPsbtView
 record InfoView
   info_title: String

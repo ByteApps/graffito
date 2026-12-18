@@ -618,6 +618,7 @@ Views {
         import_ready: false,
         import_feedback_kind: Empty,
         import_notice: "",
+        import_suggestion_words: <redacted, 0 items>,
     },
     quiz: QuizView {
         quiz_prompt: "Type words #3, #7 and #11 (space separated):",
