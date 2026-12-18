@@ -183,3 +183,48 @@ fn the_toggle_logs_on_and_off() {
     let off = text.find("cb: block-screenshots off").unwrap_or_else(|| panic!("no 'off' line:\n{text}"));
     assert!(on < off, "on then off, in order:\n{text}");
 }
+
+// ---- Fable B1 (2026-12-18): an unrelated save must never freeze the build
+// default into a "choice". `config_payload` writes the key only after the
+// user flipped the switch.
+
+#[test]
+fn an_unrelated_save_never_writes_the_build_default() {
+    let dir = fresh_dir();
+    let mut st = boot_in(&dir); // debug default: off
+    st.dispatch_settings(SettingsAction::SetChunk("50".into()));
+    let saved = saved_config(&dir);
+    assert_eq!(saved["chunk"], serde_json::json!(50), "the chunk write happened");
+    assert!(saved.get("block_screenshots").is_none(), "no choice was made, so nothing is saved: {saved}");
+    drop(st);
+    // The same config under a release build: the release default applies.
+    let st = boot_release(&dir);
+    assert!(st.block_screenshots, "an unchosen debug default must not carry into a release build");
+}
+
+#[test]
+fn a_boot_migration_resave_never_writes_the_build_default() {
+    // A legacy top-level "pq_mlkem_off" makes boot migrate and resave config.json.
+    let dir = fresh_dir();
+    std::fs::write(dir.join("config.json"), serde_json::json!({ "network": "regtest", "pq_mlkem_off": true }).to_string())
+        .unwrap();
+    let before = std::fs::read_to_string(dir.join("config.json")).unwrap();
+    let st = boot_in(&dir);
+    drop(st);
+    let after = saved_config(&dir);
+    assert_ne!(before, after.to_string(), "boot did resave (otherwise this test proves nothing)");
+    assert!(after.get("block_screenshots").is_none(), "a migration resave saved the default: {after}");
+    let st = boot_release(&dir);
+    assert!(st.block_screenshots);
+}
+
+#[test]
+fn the_choice_is_written_only_once_made() {
+    let dir = fresh_dir();
+    let mut st = boot_release(&dir);
+    assert!(st.config_payload().get("block_screenshots").is_none());
+    st.dispatch_settings(SettingsAction::SetBlockScreenshots(false));
+    assert_eq!(saved_config(&dir)["block_screenshots"], serde_json::json!(false));
+    st.dispatch_settings(SettingsAction::SetChunk("50".into()));
+    assert_eq!(saved_config(&dir)["block_screenshots"], serde_json::json!(false), "the choice rides along later saves");
+}

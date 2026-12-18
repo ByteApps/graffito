@@ -513,11 +513,17 @@ pub struct State {
     /// AFTER the first frame — never on the launch path, or the Face ID
     /// prompt blocks launch and the watchdog kills the app.
     pub auto_unlock: bool,
-    /// Settings → "Block screenshots" (config.json "block_screenshots").
-    /// Off unless the user turned it on: a config without the key (every
-    /// install before the setting existed) reads as off. While on, the
-    /// native front ends hide their secret screens from capture.
+    /// Settings → "Block screenshots", the EFFECTIVE value: the saved choice
+    /// if there is one, else the front end's build-type default
+    /// (`BootOptions::block_screenshots_default`: on in a native Android
+    /// release build, off elsewhere). While on, the native front ends hide
+    /// their secret screens from capture.
     pub block_screenshots: bool,
+    /// The user's saved choice (config.json "block_screenshots"); `None` =
+    /// never chosen. Only `on_set_block_screenshots` sets it, and only a
+    /// `Some` is written back, so an unrelated config save never freezes the
+    /// build default into a "choice" (Fable B1, 2026-12-18).
+    pub block_screenshots_saved: Option<bool>,
     /// A saved identity exists in the keychain (probed WITHOUT unlocking it).
     /// Drives onboarding's "Restore saved key" door.
     pub saved_key_present: bool,
@@ -1409,7 +1415,7 @@ impl State {
     /// does NOT take `core_rpc_session_creds` as a parameter anywhere in
     /// this list — the absence is what keeps it out.
     pub fn config_payload(&self) -> serde_json::Value {
-        serde_json::json!({
+        let mut payload = serde_json::json!({
             "network": self.network.as_str(),
             "account": self.account,
             "index": self.nb_index,
@@ -1419,7 +1425,6 @@ impl State {
             "chunk": self.chunk,
             "terms_accepted": self.terms_accepted,
             "auto_unlock": self.auto_unlock,
-            "block_screenshots": self.block_screenshots,
             "locktime": self.lock_time_policy,
             "pq_level": self.pq_level,
             "pq_pw_cost": self.pq_pw_cost.as_str(),
@@ -1428,7 +1433,12 @@ impl State {
             // `boot::compose_defaults_from_config` migrates a legacy value on
             // load; once resaved through this function it never comes back.
             "compose": self.compose_defaults.to_json(),
-        })
+        });
+        // Only a choice the user made; absent = "use the build default".
+        if let Some(on) = self.block_screenshots_saved {
+            payload["block_screenshots"] = serde_json::Value::Bool(on);
+        }
+        payload
     }
 
     fn save_config(&self) {
@@ -1515,6 +1525,7 @@ impl State {
             terms_accepted: false,
             auto_unlock: false,
             block_screenshots: false,
+            block_screenshots_saved: None,
             saved_key_present: false,
             pending_import: None,
             pending_mnemonic: None,

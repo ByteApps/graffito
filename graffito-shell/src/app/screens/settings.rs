@@ -1061,13 +1061,15 @@ pub fn flush_core_rpc_migration(&mut self) {
 }
 
 impl State {
-/// Settings → "Block screenshots" (app-wide, off by default). Persists the
-/// choice and publishes it; the native front ends decide from
+/// Settings → "Block screenshots" (app-wide; with no saved choice, on in a
+/// native Android release build and off elsewhere). Persists the choice
+/// (the only writer of `block_screenshots_saved`) and publishes it; the native front ends decide from
 /// `SettingsView::block_screenshots` whether their secret screens are hidden
 /// from capture. A plain config write: no keychain call, no prompt.
 pub fn on_set_block_screenshots(&mut self, on: bool) {
     println!("cb: block-screenshots {}", if on { "on" } else { "off" });
     self.block_screenshots = on;
+    self.block_screenshots_saved = Some(on);
     self.view.settings.block_screenshots = on;
     self.save_config();
 }

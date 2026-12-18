@@ -44,9 +44,9 @@ pub struct AppConfig {
     pub network: Option<String>,
     /// "Block screenshots" when no choice is saved yet: `true` in a release
     /// build, `false` in a debuggable (debug / test) build (Sal,
-    /// 2026-12-18). Defaults to `false` so existing callers keep today's
-    /// behaviour.
-    #[uniffi(default = false)]
+    /// 2026-12-18). Deliberately NO binding default: every caller states it,
+    /// so a forgotten argument fails to compile instead of meaning "off"
+    /// (Fable F1).
     pub block_screenshots_default: bool,
 }
 

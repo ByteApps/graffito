@@ -4999,10 +4999,11 @@ data class AppConfig (
     /**
      * "Block screenshots" when no choice is saved yet: `true` in a release
      * build, `false` in a debuggable (debug / test) build (Sal,
-     * 2026-12-18). Defaults to `false` so existing callers keep today's
-     * behaviour.
+     * 2026-12-18). Deliberately NO binding default: every caller states it,
+     * so a forgotten argument fails to compile instead of meaning "off"
+     * (Fable F1).
      */
-    var `blockScreenshotsDefault`: kotlin.Boolean = false 
+    var `blockScreenshotsDefault`: kotlin.Boolean
     
 ){
     

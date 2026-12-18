@@ -18,7 +18,7 @@ import androidx.compose.runtime.DisposableEffect
  * strip the window while the old secure content is still fading out.
  *
  * Both sources are gated by the app-wide "Block screenshots" setting
- * ([setBlocking], from `SettingsView.blockScreenshots`, off by default): while
+ * ([setBlocking], from `SettingsView.blockScreenshots`; with no saved choice on in a release build, off in a debug / test build): while
  * it is off the window is never flagged, whatever holds it. See [blocksCapture].
  *
  * All methods run on the main thread.
@@ -60,7 +60,7 @@ fun HoldSecure(secure: SecureWindow) {
 
 /**
  * THE capture decision: every FLAG_SECURE / SecureFlagPolicy.SecureOn in the app comes from here.
- * [blockScreenshots] is the app-wide "Block screenshots" setting (off by default); [secret] says
+ * [blockScreenshots] is the app-wide "Block screenshots" setting (release default on, debug default off); [secret] says
  * whether the surface shows something that should be hidden from capture (the rules for which screens,
  * dialogs and sheets do are unchanged). Off means never, whatever the surface holds.
  */

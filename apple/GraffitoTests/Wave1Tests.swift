@@ -433,7 +433,7 @@ final class Wave1Tests: XCTestCase {
         let end = Date().addingTimeInterval(30)
         while true {
             do {
-                let app = try GraffitoApp.newReal(config: AppConfig(dataDir: dir, network: "regtest"), host: host)
+                let app = try GraffitoApp.newReal(config: AppConfig(dataDir: dir, network: "regtest", blockScreenshotsDefault: false), host: host)
                 return AppModel(app: app, isReal: true, host: host)
             } catch GraffitoError.AlreadyRunning where Date() < end {
                 try await Task.sleep(nanoseconds: 20_000_000)
@@ -460,7 +460,7 @@ final class Wave1Tests: XCTestCase {
     func testRealStartRetriesAlreadyRunningThenAttaches() async throws {
         let first = try await startReal()
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("graffito-w1-retry-\(UUID().uuidString)").path
-        let second = AppModel.real(config: AppConfig(dataDir: dir, network: "regtest"))
+        let second = AppModel.real(config: AppConfig(dataDir: dir, network: "regtest", blockScreenshotsDefault: false))
         XCTAssertFalse(second.isReal)
         XCTAssertNotNil(second.failure, "shows the starting state while the first app is alive")
         XCTAssertFalse(second.canRetry)
@@ -473,7 +473,7 @@ final class Wave1Tests: XCTestCase {
 
     func testStartErrorShowsRetry() async throws {
         try XCTSkipUnless(testHooksEnabled(), "real-mode tests need the test-hooks bridge")
-        let m = AppModel.real(config: AppConfig(dataDir: NSTemporaryDirectory() + "graffito-w1-bad", network: "not-a-network"))
+        let m = AppModel.real(config: AppConfig(dataDir: NSTemporaryDirectory() + "graffito-w1-bad", network: "not-a-network", blockScreenshotsDefault: false))
         XCTAssertFalse(m.isReal)
         XCTAssertNotNil(m.failure)
         XCTAssertTrue(m.canRetry)

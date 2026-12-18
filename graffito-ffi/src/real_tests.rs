@@ -1379,3 +1379,37 @@ fn inject_scan_in_a_real_app_follows_the_test_hooks_feature() {
     }
 }
 
+
+/// The build-type default reaches the shell through `AppConfig` (Fable F1,
+/// 2026-12-18): a fresh real app started with the release default publishes
+/// "Block screenshots" on, one started with the debug default publishes off.
+#[test]
+fn the_block_screenshots_build_default_reaches_the_published_view() {
+    let guard = REAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("GRAFFITO_KEYCHAIN_MEMORY", "1");
+    std::env::remove_var("APP_KEY");
+    for default in [true, false] {
+        let host = Arc::new(RecHost::default());
+        let dir = std::env::temp_dir().join(format!("graffito-ffi-shots-{default}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let app = start_app(
+            AppConfig {
+                data_dir: dir.to_string_lossy().into_owned(),
+                network: Some("testnet4".into()),
+                block_screenshots_default: default,
+            },
+            host,
+            RealOpts { offline: true, ..Default::default() },
+        )
+        .unwrap();
+        let end = Instant::now() + Duration::from_secs(30);
+        while app.route() != Route::Terms {
+            assert!(Instant::now() < end, "never booted");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(app.settings().block_screenshots, default, "default={default}");
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    drop(guard);
+}

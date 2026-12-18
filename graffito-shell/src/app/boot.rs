@@ -99,7 +99,8 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
         .unwrap_or(false);
     let auto_unlock = config.get("auto_unlock").and_then(|v| v.as_bool()).unwrap_or(false);
     // Absent (no saved choice) => the front end's build-type default.
-    let block_screenshots = block_screenshots_from_config(&config, opts.block_screenshots_default);
+    let block_screenshots_saved = saved_block_screenshots(&config);
+    let block_screenshots = block_screenshots_saved.unwrap_or(opts.block_screenshots_default);
     // Absent (every pre-2026-07-27 config) => Tip: existing installs adopt
     // anti-fee-sniping on upgrade rather than silently keeping locktime 0.
     let lock_time_policy: app_core::notes_core::tx::LockTimePolicy = config
@@ -231,6 +232,7 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
         terms_accepted,
         auto_unlock,
         block_screenshots,
+        block_screenshots_saved,
         saved_key_present: false,
         pending_import: None,
         pending_mnemonic: None,
@@ -369,7 +371,12 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
 /// another type reads as `default` (on in a native Android release build,
 /// off in a debug / test build and in every other front end).
 pub fn block_screenshots_from_config(config: &serde_json::Value, default: bool) -> bool {
-    config.get("block_screenshots").and_then(|v| v.as_bool()).unwrap_or(default)
+    saved_block_screenshots(config).unwrap_or(default)
+}
+
+/// The saved "Block screenshots" choice, if any: only a JSON bool counts.
+pub fn saved_block_screenshots(config: &serde_json::Value) -> Option<bool> {
+    config.get("block_screenshots").and_then(|v| v.as_bool())
 }
 
 /// Settings → "Compose defaults" (plans/PLAN-graffito-compose-simplify.md): parse

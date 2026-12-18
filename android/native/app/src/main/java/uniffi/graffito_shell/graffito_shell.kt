@@ -4877,7 +4877,9 @@ data class SettingsView (
     , 
     /**
      * Native-only: the app-wide "Block screenshots" setting (config.json
-     * `"block_screenshots"`, false when absent). While false no screen asks
+     * `"block_screenshots"`; with no saved choice, the front end's build
+     * default: on in a native Android release build, off elsewhere). While
+     * false no screen asks
      * the platform to hide it from capture; while true the screens that hold
      * secrets do. Shell-written; changed with
      * `SettingsAction::SetBlockScreenshots`.

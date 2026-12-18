@@ -247,7 +247,7 @@ final class AppModel {
             m.failure = "This Debug build will not open your real key and data. Start it with test hooks and GRAFFITO_KEYCHAIN_MEMORY=1 plus APP_DATA_DIR=<folder>, or set \(LaunchConfig.debugRealSwitch)=1 to use the separate Graffito-Debug folder (it still shares the Keychain with the installed app)."
             return m
         case .real(let dataDir, let network):
-            return real(config: AppConfig(dataDir: dataDir, network: network))
+            return real(config: AppConfig(dataDir: dataDir, network: network, blockScreenshotsDefault: false))
         }
     }
 
