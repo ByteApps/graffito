@@ -90,6 +90,28 @@ pub fn phrase_progress(text: &str) -> Option<String> {
     Some(format!("{finished} of {target} words"))
 }
 
+/// At most this many autocomplete words are offered.
+pub(crate) const IMPORT_SUGGESTION_MAX: usize = 6;
+
+/// BIP-39 English words completing the last whitespace-separated token of
+/// `text`: empty unless that token is at least two ASCII letters, and empty
+/// when it is already the one word it could complete to. Every element is a
+/// word from the list verbatim (lowercase letters only), at most
+/// `IMPORT_SUGGESTION_MAX` of them.
+pub(crate) fn import_suggestion_words(text: &str) -> Vec<&'static str> {
+    let last = text.split_whitespace().last().unwrap_or("");
+    if last.len() < 2 || !last.chars().all(|c| c.is_ascii_alphabetic()) {
+        return Vec::new();
+    }
+    let prefix = last.to_lowercase();
+    let matches = bip39::Language::English.words_by_prefix(&prefix);
+    if matches.len() > 1 || (matches.len() == 1 && matches[0] != last) {
+        matches.iter().take(IMPORT_SUGGESTION_MAX).copied().collect()
+    } else {
+        Vec::new()
+    }
+}
+
 impl State {
 pub fn on_import_changed(&mut self, text: String) {
         self.view.import_key.import_notice = "".into();
@@ -97,6 +119,7 @@ pub fn on_import_changed(&mut self, text: String) {
         if t.is_empty() {
             self.view.import_key.import_feedback = "".into();
             self.view.import_key.import_suggestions = "".into();
+            self.view.import_key.import_suggestion_words = Default::default();
             self.view.import_key.import_feedback_ok = false;
             self.view.import_key.import_ready = false;
             self.view.import_key.import_feedback_kind = crate::ImportFeedbackKind::Empty;
@@ -106,26 +129,19 @@ pub fn on_import_changed(&mut self, text: String) {
             // Far longer than any key or phrase: no parsing, no per-word work.
             let msg = KEY_INVALID.to_string();
             self.view.import_key.import_suggestions = "".into();
+            self.view.import_key.import_suggestion_words = Default::default();
             self.view.import_key.import_ready = false;
             self.view.import_key.import_feedback_ok = false;
             self.view.import_key.import_feedback_kind = crate::ImportFeedbackKind::Invalid(msg.clone());
             self.view.import_key.import_feedback = msg.into();
             return;
         }
-        // Word autocomplete for the mnemonic path.
-        let last = t.split_whitespace().last().unwrap_or("");
-        let sugg = if last.len() >= 2 && last.chars().all(|c| c.is_ascii_alphabetic()) {
-            let prefix = last.to_lowercase();
-            let matches = bip39::Language::English.words_by_prefix(&prefix);
-            if matches.len() > 1 || (matches.len() == 1 && matches[0] != last) {
-                format!("… {}", matches.iter().take(6).cloned().collect::<Vec<_>>().join(" · "))
-            } else {
-                String::new()
-            }
-        } else {
-            String::new()
-        };
+        // Word autocomplete for the mnemonic path: the structured word list
+        // for native chips, and the Slint app's display line built from it.
+        let words = import_suggestion_words(&t);
+        let sugg = if words.is_empty() { String::new() } else { format!("… {}", words.join(" · ")) };
         self.view.import_key.import_suggestions = sugg.into();
+        self.view.import_key.import_suggestion_words = words.into_iter().map(String::from).collect();
         // A root key (phrase or master xprv) opens account 0 and lands on the
         // notebook list, never an account picker.
         let parsed = parse_key_material(&t, self.network);

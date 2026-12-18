@@ -2946,7 +2946,8 @@ public struct ImportKeyView: Equatable, Hashable {
      */
     public var importFeedbackOk: Bool
     /**
-     * `in`.
+     * `in`. The Slint app's display line for the autocomplete words
+     * (`"… a · b"`). Native clients render `import_suggestion_words` instead.
      */
     public var importSuggestions: Secret
     /**
@@ -2967,6 +2968,13 @@ public struct ImportKeyView: Equatable, Hashable {
      * screen is left.
      */
     public var importNotice: String
+    /**
+     * `in`. The autocomplete words for the last typed token, one BIP-39
+     * English word per element (lowercase letters only, at most six, no
+     * separators); empty when there is nothing to suggest. Secret-typed
+     * because they reveal the user's partial word. One chip per element.
+     */
+    public var importSuggestionWords: SecretList
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2981,7 +2989,8 @@ public struct ImportKeyView: Equatable, Hashable {
          * `in`.
          */importFeedbackOk: Bool, 
         /**
-         * `in`.
+         * `in`. The Slint app's display line for the autocomplete words
+         * (`"… a · b"`). Native clients render `import_suggestion_words` instead.
          */importSuggestions: Secret, 
         /**
          * `in`. True when the text parses as importable key material, so an
@@ -2997,7 +3006,13 @@ public struct ImportKeyView: Equatable, Hashable {
          * the feedback; never touches `import_ready` or `import_feedback_kind`.
          * Cleared on the next edit, a successful paste or file read, and when the
          * screen is left.
-         */importNotice: String) {
+         */importNotice: String, 
+        /**
+         * `in`. The autocomplete words for the last typed token, one BIP-39
+         * English word per element (lowercase letters only, at most six, no
+         * separators); empty when there is nothing to suggest. Secret-typed
+         * because they reveal the user's partial word. One chip per element.
+         */importSuggestionWords: SecretList) {
         self.importText = importText
         self.importFeedback = importFeedback
         self.importFeedbackOk = importFeedbackOk
@@ -3005,6 +3020,7 @@ public struct ImportKeyView: Equatable, Hashable {
         self.importReady = importReady
         self.importFeedbackKind = importFeedbackKind
         self.importNotice = importNotice
+        self.importSuggestionWords = importSuggestionWords
     }
 
     
@@ -3029,7 +3045,8 @@ public struct FfiConverterTypeImportKeyView: FfiConverterRustBuffer {
                 importSuggestions: FfiConverterTypeSecret.read(from: &buf), 
                 importReady: FfiConverterBool.read(from: &buf), 
                 importFeedbackKind: FfiConverterTypeImportFeedbackKind.read(from: &buf), 
-                importNotice: FfiConverterString.read(from: &buf)
+                importNotice: FfiConverterString.read(from: &buf), 
+                importSuggestionWords: FfiConverterTypeSecretList.read(from: &buf)
         )
     }
 
@@ -3041,6 +3058,7 @@ public struct FfiConverterTypeImportKeyView: FfiConverterRustBuffer {
         FfiConverterBool.write(value.importReady, into: &buf)
         FfiConverterTypeImportFeedbackKind.write(value.importFeedbackKind, into: &buf)
         FfiConverterString.write(value.importNotice, into: &buf)
+        FfiConverterTypeSecretList.write(value.importSuggestionWords, into: &buf)
     }
 }
 

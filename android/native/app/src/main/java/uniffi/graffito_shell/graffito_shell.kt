@@ -2917,7 +2917,8 @@ data class ImportKeyView (
     var `importFeedbackOk`: kotlin.Boolean
     , 
     /**
-     * `in`.
+     * `in`. The Slint app's display line for the autocomplete words
+     * (`"… a · b"`). Native clients render `import_suggestion_words` instead.
      */
     var `importSuggestions`: Secret
     , 
@@ -2941,6 +2942,14 @@ data class ImportKeyView (
      * screen is left.
      */
     var `importNotice`: kotlin.String
+    , 
+    /**
+     * `in`. The autocomplete words for the last typed token, one BIP-39
+     * English word per element (lowercase letters only, at most six, no
+     * separators); empty when there is nothing to suggest. Secret-typed
+     * because they reveal the user's partial word. One chip per element.
+     */
+    var `importSuggestionWords`: SecretList
     
 ){
     
@@ -2964,6 +2973,7 @@ public object FfiConverterTypeImportKeyView: FfiConverterRustBuffer<ImportKeyVie
             FfiConverterBoolean.read(buf),
             FfiConverterTypeImportFeedbackKind.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterTypeSecretList.read(buf),
         )
     }
 
@@ -2974,7 +2984,8 @@ public object FfiConverterTypeImportKeyView: FfiConverterRustBuffer<ImportKeyVie
             FfiConverterTypeSecret.allocationSize(value.`importSuggestions`) +
             FfiConverterBoolean.allocationSize(value.`importReady`) +
             FfiConverterTypeImportFeedbackKind.allocationSize(value.`importFeedbackKind`) +
-            FfiConverterString.allocationSize(value.`importNotice`)
+            FfiConverterString.allocationSize(value.`importNotice`) +
+            FfiConverterTypeSecretList.allocationSize(value.`importSuggestionWords`)
     )
 
     override fun write(value: ImportKeyView, buf: ByteBuffer) {
@@ -2985,6 +2996,7 @@ public object FfiConverterTypeImportKeyView: FfiConverterRustBuffer<ImportKeyVie
             FfiConverterBoolean.write(value.`importReady`, buf)
             FfiConverterTypeImportFeedbackKind.write(value.`importFeedbackKind`, buf)
             FfiConverterString.write(value.`importNotice`, buf)
+            FfiConverterTypeSecretList.write(value.`importSuggestionWords`, buf)
     }
 }
 

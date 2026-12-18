@@ -401,6 +401,70 @@ fn import_readiness_and_kinds() {
     assert!(st.view.import_key.import_feedback.is_empty());
 }
 
+fn suggestion_words(st: &State) -> Vec<String> {
+    st.view.import_key.import_suggestion_words.iter().map(|w| w.as_str().to_string()).collect()
+}
+
+/// The structured suggestion list is words from the BIP-39 English list and
+/// nothing else: no ellipsis, no separator, no punctuation, at most six. A
+/// native client renders one chip per element, so a separator here becomes a
+/// chip that types itself into the phrase.
+#[test]
+fn import_suggestion_words_are_bare_bip39_words() {
+    let english = bip39::Language::English;
+    let mut st = stub();
+    st.view.ui.screen = Route::ImportKey;
+
+    typed(&mut st, "abandon le");
+    let words = suggestion_words(&st);
+    assert!(!words.is_empty(), "\"le\" has completions");
+    assert!(words.len() <= 6, "at most six: {}", words.len());
+    for w in &words {
+        assert!(!w.is_empty() && w.chars().all(|c| c.is_ascii_lowercase()), "not a bare word: {w:?}");
+        assert!(w.starts_with("le"), "does not complete the prefix: {w:?}");
+        assert!(english.find_word(w).is_some(), "not a BIP-39 word: {w:?}");
+    }
+    assert_eq!(words, english.words_by_prefix("le").iter().take(6).map(|w| w.to_string()).collect::<Vec<_>>());
+    // The Slint display line is unchanged and built from the same words.
+    assert_eq!(st.view.import_key.import_suggestions.as_str(), format!("… {}", words.join(" · ")));
+
+    // A complete word that is the only completion of itself: nothing.
+    typed(&mut st, "abandon zoo");
+    assert!(suggestion_words(&st).is_empty());
+    assert!(st.view.import_key.import_suggestions.is_empty());
+
+    // A non-alphabetic or one-letter last token: nothing.
+    for t in ["abandon le1", "abandon l", "abandon ·", "abandon …", "abandon le-"] {
+        typed(&mut st, t);
+        assert!(suggestion_words(&st).is_empty(), "{t:?} suggested {:?}", suggestion_words(&st));
+        assert!(st.view.import_key.import_suggestions.is_empty(), "{t:?}");
+    }
+
+    // Typing more refreshes, clearing the field clears, an oversized field clears.
+    typed(&mut st, "ab");
+    assert!(!suggestion_words(&st).is_empty());
+    typed(&mut st, "");
+    assert!(suggestion_words(&st).is_empty());
+    typed(&mut st, "ab");
+    typed(&mut st, &"ab ".repeat(2000));
+    assert!(suggestion_words(&st).is_empty());
+    assert!(st.view.import_key.import_suggestions.is_empty());
+}
+
+/// The suggestions reveal the user's partial word, so neither form may
+/// appear in any Debug output of the views (the snapshot and log surface).
+#[test]
+fn import_suggestions_never_appear_in_debug_output() {
+    let mut st = stub();
+    st.view.ui.screen = Route::ImportKey;
+    typed(&mut st, "abandon zebr");
+    assert_eq!(suggestion_words(&st), ["zebra"]);
+    assert!(st.view.import_key.import_suggestions.as_str().contains("zebra"));
+    let views = format!("{:?} {:#?}", st.view, st.view.import_key);
+    assert!(!views.contains("zebra"), "views Debug leaks a suggestion");
+    assert!(views.contains("<redacted, 1 items>"), "the word list is redacted, not missing");
+}
+
 #[test]
 fn a_root_key_import_copy_does_not_promise_an_account_picker() {
     let mut st = stub();
