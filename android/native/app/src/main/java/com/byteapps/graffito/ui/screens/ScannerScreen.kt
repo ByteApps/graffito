@@ -28,6 +28,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,12 +41,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.byteapps.graffito.Ids
+import com.byteapps.graffito.ui.scannerWindowProperties
 import uniffi.graffito_ffi.ScanSession
 import uniffi.graffito_ffi.ScanStep
 import java.util.concurrent.ExecutorService
@@ -116,6 +121,37 @@ fun ScannerScreen(
                 Text(hint, Modifier.fillMaxWidth().testTag(Ids.SCAN_HINT), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
                 if (progress > 0f) LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) }, Modifier.fillMaxWidth())
                 OutlinedButton(onClick = onCancel, Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(Ids.CANCEL_SCAN)) { Text("Cancel") }
+            }
+        }
+    }
+}
+
+/**
+ * [ScannerScreen] in a full-screen window of its own (see [scannerWindowProperties]). A Scan button can sit in a
+ * bottom sheet or a dialog, each a window above the activity's, so a scanner drawn in the activity window stayed
+ * under them and they took its touches (the change-address sheet on a Pixel). A window opened after them is
+ * stacked above them.
+ *
+ * Back sends [onCancel] (`CancelScan`, the same as the shell's back while scanning). The camera stays bound to the
+ * activity's lifecycle owner, as it was in the activity window: the owner is read here, outside the dialog, and
+ * provided inside it, so the binding never depends on which owner the dialog's own view tree resolves to.
+ *
+ * @param scanSecure the shell's `modals.scan_secure`: the window then always carries FLAG_SECURE
+ */
+@Composable
+fun ScannerWindow(
+    hint: String,
+    shellProgress: Float,
+    scanSecure: Boolean,
+    newSession: () -> ScanSession?,
+    onCancel: () -> Unit,
+) {
+    val owner = LocalLifecycleOwner.current
+    Dialog(onDismissRequest = onCancel, properties = scannerWindowProperties(scanSecure)) {
+        CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+            // A window of its own is a semantics root of its own: keep the tags readable as resource ids here too.
+            Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
+                ScannerScreen(hint, shellProgress, newSession, onCancel)
             }
         }
     }
