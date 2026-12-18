@@ -29,11 +29,13 @@ pub fn apply_restore_result(v: &mut crate::Views, r: Result<Option<String>, Stri
             None
         }
         // Same state as the boot unlock's (`apply_unlock_result`): the door
-        // goes away, the status says how to recover, nothing is deleted.
+        // goes away, the persistent key-lost card says how to recover,
+        // nothing is deleted. Not a status line: a later status would
+        // overwrite it.
         Err(e) if keychain::is_key_lost(&e) => {
             println!("cb: unlock key-lost");
             v.onboarding.saved_key_present = false;
-            v.ui.status = crate::copy::KEYSTORE_KEY_LOST.into();
+            v.onboarding.set_key_lost();
             None
         }
         Err(e) if e == "cancelled" => {

@@ -256,7 +256,12 @@ pub fn on_fund_rename_save(&mut self, text: String) {
 
 pub fn on_reset_identity(&mut self) {
         println!("cb: reset-identity");
-        let _ = keychain::delete_secret(KEYCHAIN_ACCOUNT);
+        // The key-lost state is about a saved blob; once the delete has
+        // removed it there is nothing left that is "lost". A failed delete
+        // leaves the blob, so it leaves the state too.
+        if keychain::delete_secret(KEYCHAIN_ACCOUNT).is_ok() {
+            self.view.onboarding.clear_key_lost();
+        }
         // Privacy: local stores cache decrypted note text — delete them.
         if let Ok(entries) = std::fs::read_dir(&self.data_dir) {
             for e in entries.flatten() {

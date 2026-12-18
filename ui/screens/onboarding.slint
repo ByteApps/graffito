@@ -34,6 +34,14 @@ export component OnboardingScreen inherits VerticalLayout { padding-top: Ui.safe
         // door, deliberately — ignore it and import or create instead, and
         // saving that new key overwrites this entry. Face ID fires only on the
         // tap; launch itself never unlocks.
+        // The persistent key-lost state: the saved wallet file is there but
+        // the phone's key store lost the key that opens it. Import below
+        // restores it; a create replaces the file.
+        if Onboarding.key-lost: VerticalLayout {
+            spacing: 4px;
+            Text { text: Onboarding.key-lost-title; color: Pal.bad; wrap: word-wrap; font-weight: 700; }
+            Caption { text: Onboarding.key-lost-body; }
+        }
         if Onboarding.saved-key-present: DoorCard {
             highlight: true;
             title: "Restore saved key";

@@ -3883,6 +3883,33 @@ data class OnboardingView (
      * `in`.
      */
     var `savedKeyPresent`: kotlin.Boolean
+    , 
+    /**
+     * `in`. True while the saved wallet's key is known to be gone from the
+     * phone's key store (an unlock, the restore door or a reveal got the
+     * keychain's "key lost" answer). Persistent: no status update clears
+     * it; only a successful create or import (an `activate` that saves the
+     * new key) does. Welcome shows the key-lost card while it is set.
+     */
+    var `keyLost`: kotlin.Boolean
+    , 
+    /**
+     * `in`. The key-lost card's title (`copy::KEYSTORE_KEY_LOST_TITLE`)
+     * while `key_lost`, else empty.
+     */
+    var `keyLostTitle`: kotlin.String
+    , 
+    /**
+     * `in`. The key-lost card's explanation (`copy::KEYSTORE_KEY_LOST_BODY`)
+     * while `key_lost`, else empty.
+     */
+    var `keyLostBody`: kotlin.String
+    , 
+    /**
+     * `in`. The warning the "Create a new wallet" confirmation shows
+     * (`copy::KEYSTORE_KEY_LOST_REPLACE_WARNING`) while `key_lost`, else empty.
+     */
+    var `keyLostReplaceWarning`: kotlin.String
     
 ){
     
@@ -3900,15 +3927,27 @@ public object FfiConverterTypeOnboardingView: FfiConverterRustBuffer<OnboardingV
     override fun read(buf: ByteBuffer): OnboardingView {
         return OnboardingView(
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
     override fun allocationSize(value: OnboardingView) = (
-            FfiConverterBoolean.allocationSize(value.`savedKeyPresent`)
+            FfiConverterBoolean.allocationSize(value.`savedKeyPresent`) +
+            FfiConverterBoolean.allocationSize(value.`keyLost`) +
+            FfiConverterString.allocationSize(value.`keyLostTitle`) +
+            FfiConverterString.allocationSize(value.`keyLostBody`) +
+            FfiConverterString.allocationSize(value.`keyLostReplaceWarning`)
     )
 
     override fun write(value: OnboardingView, buf: ByteBuffer) {
             FfiConverterBoolean.write(value.`savedKeyPresent`, buf)
+            FfiConverterBoolean.write(value.`keyLost`, buf)
+            FfiConverterString.write(value.`keyLostTitle`, buf)
+            FfiConverterString.write(value.`keyLostBody`, buf)
+            FfiConverterString.write(value.`keyLostReplaceWarning`, buf)
     }
 }
 

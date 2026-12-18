@@ -1091,6 +1091,12 @@ export global Onboarding {
     // A key is saved in this device's keychain (probed at boot WITHOUT
     // unlocking it — reading it would prompt for Face ID and block launch).
     in property <bool> saved-key-present;
+    // The saved wallet's key is gone from the phone's key store (mirrors the
+    // shell's persistent onboarding.key_lost; title and body come from
+    // graffito_shell::copy). No status update clears it.
+    in property <bool> key-lost;
+    in property <string> key-lost-title;
+    in property <string> key-lost-body;
     // Onboarding's "Restore saved key" door. The prompt happens on THIS tap,
     // never during launch.
     callback restore-saved-key();

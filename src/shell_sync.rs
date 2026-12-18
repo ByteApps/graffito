@@ -891,6 +891,9 @@ pub(crate) fn pull_all(w: &AppWindow) -> Views {
     {
         let g = w.global::<Onboarding>();
         v.onboarding.saved_key_present = g.get_saved_key_present();
+        v.onboarding.key_lost = g.get_key_lost();
+        v.onboarding.key_lost_title = g.get_key_lost_title().to_string();
+        v.onboarding.key_lost_body = g.get_key_lost_body().to_string();
     }
     {
         let g = w.global::<Dice>();
@@ -2776,6 +2779,18 @@ pub(crate) fn push(w: &AppWindow, prev: &mut Views, next: &Views) {
             g.set_saved_key_present(next.onboarding.saved_key_present);
             prev.onboarding.saved_key_present = next.onboarding.saved_key_present;
         }
+        if prev.onboarding.key_lost != next.onboarding.key_lost {
+            g.set_key_lost(next.onboarding.key_lost);
+            prev.onboarding.key_lost = next.onboarding.key_lost;
+        }
+        if prev.onboarding.key_lost_title != next.onboarding.key_lost_title {
+            g.set_key_lost_title(next.onboarding.key_lost_title.as_str().into());
+            prev.onboarding.key_lost_title = next.onboarding.key_lost_title.clone();
+        }
+        if prev.onboarding.key_lost_body != next.onboarding.key_lost_body {
+            g.set_key_lost_body(next.onboarding.key_lost_body.as_str().into());
+            prev.onboarding.key_lost_body = next.onboarding.key_lost_body.clone();
+        }
     }
     {
         let g = w.global::<Dice>();
@@ -3431,6 +3446,9 @@ mod tests {
         v.quantum_keys.pq_imported_public_qr = fill_qr(4);
         v.activity.activity_summary = "activity_summary-v".to_string();
         v.onboarding.saved_key_present = !v.onboarding.saved_key_present;
+        v.onboarding.key_lost = !v.onboarding.key_lost;
+        v.onboarding.key_lost_title = "key_lost_title-v".to_string();
+        v.onboarding.key_lost_body = "key_lost_body-v".to_string();
         v.dice.dice_needed = v.dice.dice_needed + 7;
         v.dice.dice_hash2 = "dice_hash2-v".into();
         v.dice.dice_ready = !v.dice.dice_ready;

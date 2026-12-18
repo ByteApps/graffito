@@ -1,7 +1,9 @@
 package com.byteapps.graffito
 
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -30,6 +32,11 @@ import uniffi.graffito_shell.Route
  * the alias. The last check is what the create-on-load mutant breaks: a load that generates a key puts the
  * alias back (and then fails on the GCM tag with a generic error instead).
  *
+ * The key-lost state is PERSISTENT (`OnboardingView.keyLost`): Welcome shows the key-lost card, not a status line.
+ * "Restore from backup" opens Import; "Create a new wallet" first asks to confirm that the saved wallet file is
+ * replaced, and nothing is created until that confirmation (no `door=create` line, still on Welcome). Starting a
+ * create does not end the state: only a saved new key does.
+ *
  * Same safety rules as the other real-mode tests (regtest, private data dir, refuses to run over a key it did not
  * create, wipes the blob and alias afterwards).
  */
@@ -42,8 +49,15 @@ class KeystoreKeyLostTest {
 
     private val alias = "graffito.identity-key"
 
-    /** Must equal graffito_shell::copy::KEYSTORE_KEY_LOST. */
-    private val keyLostCopy = "Your phone's key store no longer has the key for this wallet. Restore it from your recovery phrase."
+    /** Must equal graffito_shell::copy::KEYSTORE_KEY_LOST_TITLE. */
+    private val keyLostTitle = "This wallet's key is gone from your phone"
+
+    private fun shown(tag: String): Boolean = rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+
+    /** Text shown inside the key-lost card. */
+    private fun inCard(text: String): Boolean =
+        rule.onAllNodes(hasText(text, substring = true) and hasAnyAncestor(hasTestTag(Ids.KEY_LOST_CARD)), useUnmergedTree = true)
+            .fetchSemanticsNodes().isNotEmpty()
 
     @Before fun start() {
         RealEnv.requireNoKey()
@@ -114,14 +128,40 @@ class KeystoreKeyLostTest {
         assertArrayEquals("the blob is unchanged", blobBefore, RealEnv.blob.readBytes())
         assertTrue("auto-unlock stays set: ${config.readText()}", config.readText().contains("\"auto_unlock\":true"))
 
-        // What the user sees: Welcome with the recovery message and no "Continue with saved key" door.
+        // What the user sees: Welcome with the persistent key-lost card and no "Continue with saved key" door.
         waitRoute(Route.ONBOARDING)
-        rule.waitUntil(WAIT_MS) { model.views.value?.ui?.status == keyLostCopy }
-        assertEquals(keyLostCopy, model.app.ui().status)
-        assertFalse(model.app.onboarding().savedKeyPresent)
-        rule.waitUntil(WAIT_MS) { rule.onAllNodesWithTag(Ids.RESTORE_SAVED_KEY).fetchSemanticsNodes().isEmpty() }
-        val shown = rule.onAllNodesWithTag(Ids.STATUS, useUnmergedTree = true).fetchSemanticsNodes()
-            .flatMap { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
-        assertTrue("the status line shows the message: $shown", shown.any { it.contains(keyLostCopy) })
+        rule.waitUntil(WAIT_MS) { model.views.value?.onboarding?.keyLost == true && shown(Ids.KEY_LOST_CARD) }
+        val o = model.app.onboarding()
+        assertTrue(o.keyLost)
+        assertEquals(keyLostTitle, o.keyLostTitle)
+        assertFalse(o.savedKeyPresent)
+        val status = model.app.ui().status
+        assertFalse("the card, not the status line, carries it: $status", status == keyLostTitle || status.contains("key store"))
+        rule.waitUntil(WAIT_MS) { !shown(Ids.RESTORE_SAVED_KEY) }
+        assertFalse("the plain import door is replaced by Restore from backup", shown(Ids.DOOR_IMPORT))
+        assertFalse("the plain create door is replaced by Create a new wallet", shown(Ids.DOOR_CREATE_DEVICE))
+        assertTrue("the card shows the title", inCard(keyLostTitle))
+        assertTrue("the card names every backup kind", inCard("WIF, xprv or hex"))
+
+        // "Restore from backup" is the import flow; back returns to the same card.
+        tap(Ids.KEY_LOST_RESTORE)
+        waitRoute(Route.IMPORT_KEY)
+        tap(Ids.NAV_BACK)
+        waitRoute(Route.ONBOARDING)
+        rule.waitUntil(WAIT_MS) { shown(Ids.KEY_LOST_CARD) }
+
+        // "Create a new wallet" asks first: the dialog, still on Welcome, nothing created.
+        val beforeCreate = RealEnv.cbLines().size
+        tap(Ids.KEY_LOST_CREATE)
+        rule.waitUntil(WAIT_MS) { shown(Ids.KEY_LOST_CONFIRM) }
+        rule.waitForIdle()
+        assertEquals(Route.ONBOARDING, model.app.route())
+        assertFalse("no create before the confirmation", RealEnv.cbLines().drop(beforeCreate).any { it.startsWith("door=create") })
+        // Confirmed: the create starts. The key-lost state outlives it until a new key is actually saved.
+        tap(Ids.KEY_LOST_CONFIRM_CREATE)
+        waitRoute(Route.BACKUP_WORDS)
+        assertTrue("the confirmed create ran", RealEnv.cbLines().drop(beforeCreate).any { it == "door=create words=24 source=device" })
+        assertTrue("a create that saved nothing leaves the state set", model.app.onboarding().keyLost)
+        assertArrayEquals("starting a create does not touch the blob", blobBefore, RealEnv.blob.readBytes())
     }
 }

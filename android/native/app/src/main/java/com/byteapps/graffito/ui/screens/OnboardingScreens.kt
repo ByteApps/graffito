@@ -23,8 +23,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -78,6 +81,10 @@ class WelcomeCallbacks(
  * "More options" menu (12 or 18 words, dice, your own randomness). The page
  * scrolls, so nothing is clipped at the largest font. It is the root: back
  * leaves the app.
+ *
+ * While the shell reports the saved wallet's key as lost (`view.keyLost`, persistent until a new key is saved), the
+ * key-lost card replaces the doors: "Restore from backup" (the import flow) is primary, and every create path —
+ * "Create a new wallet" and each "More options" item — first asks to confirm that the saved wallet file is replaced.
  */
 @Composable
 fun OnboardingScreen(
@@ -92,6 +99,9 @@ fun OnboardingScreen(
     val once = rememberActionGuard()
     val saved = rememberActionGuard(ViewSection.ONBOARDING)
     val creating = once.busy
+    // A create waiting for the key-lost confirmation (null: no dialog). Every create path goes through [guardCreate].
+    var pendingCreate by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val guardCreate: (() -> Unit) -> Unit = { create -> if (view.keyLost) pendingCreate = create else create() }
     Surface(Modifier.fillMaxSize().testTag(Ids.screen(Route.ONBOARDING))) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
             val minHeight = maxHeight
@@ -118,7 +128,14 @@ fun OnboardingScreen(
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     StatusLine(status)
                     val create = Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                    if (view.savedKeyPresent) {
+                    if (view.keyLost) {
+                        KeyLostCard(view.keyLostTitle, view.keyLostBody)
+                        Button(onClick = { callbacks.onImport() }, modifier = create.testTag(Ids.KEY_LOST_RESTORE)) { Text("Restore from backup") }
+                        OutlinedButton(
+                            onClick = { guardCreate { once.run { callbacks.onCreateDevice(24) } } }, enabled = !creating,
+                            modifier = create.testTag(Ids.KEY_LOST_CREATE),
+                        ) { Text("Create a new wallet") }
+                    } else if (view.savedKeyPresent) {
                         Row(
                             Modifier.fillMaxWidth().testTag(Ids.SAVED_KEY_NOTICE),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -131,7 +148,9 @@ fun OnboardingScreen(
                     } else {
                         Button(onClick = { once.run { callbacks.onCreateDevice(24) } }, enabled = !creating, modifier = create.testTag(Ids.DOOR_CREATE_DEVICE)) { Text("Create a new key") }
                     }
-                    OutlinedButton(onClick = { callbacks.onImport() }, modifier = create.testTag(Ids.DOOR_IMPORT)) { Text("I already have a key") }
+                    if (!view.keyLost) {
+                        OutlinedButton(onClick = { callbacks.onImport() }, modifier = create.testTag(Ids.DOOR_IMPORT)) { Text("I already have a key") }
+                    }
                     Box {
                         TextButton(onClick = { menu = true }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.MORE_OPTIONS)) {
                             Text("More options")
@@ -140,15 +159,15 @@ fun OnboardingScreen(
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, modifier = Modifier.testTag(Ids.MORE_OPTIONS_MENU)) {
                             DropdownMenuItem(
                                 text = { Text("Create with 12 words") }, modifier = Modifier.testTag(Ids.CREATE_12),
-                                enabled = !creating, onClick = { menu = false; once.run { callbacks.onCreateDevice(12) } },
+                                enabled = !creating, onClick = { menu = false; guardCreate { once.run { callbacks.onCreateDevice(12) } } },
                             )
                             DropdownMenuItem(
                                 text = { Text("Create with 18 words") }, modifier = Modifier.testTag(Ids.CREATE_18),
-                                enabled = !creating, onClick = { menu = false; once.run { callbacks.onCreateDevice(18) } },
+                                enabled = !creating, onClick = { menu = false; guardCreate { once.run { callbacks.onCreateDevice(18) } } },
                             )
                             DropdownMenuItem(
                                 text = { Text("Create with dice rolls…") }, modifier = Modifier.testTag(Ids.CREATE_DICE),
-                                enabled = !creating, onClick = { menu = false; once.run { callbacks.onCreateDice(24) } },
+                                enabled = !creating, onClick = { menu = false; guardCreate { once.run { callbacks.onCreateDice(24) } } },
                             )
                             DropdownMenuItem(
                                 text = { Text("Add your own randomness…") }, modifier = Modifier.testTag(Ids.OWN_RANDOMNESS),
@@ -164,9 +183,50 @@ fun OnboardingScreen(
         RandomnessDialog(
             salt,
             onCancel = { randomness = false },
-            onCreate = { randomness = false; once.run { callbacks.onCreateWithSalt(24) } },
+            onCreate = { randomness = false; guardCreate { once.run { callbacks.onCreateWithSalt(24) } } },
         )
     }
+    pendingCreate?.let { create ->
+        KeyLostReplaceDialog(
+            warning = view.keyLostReplaceWarning,
+            onConfirm = { pendingCreate = null; create() },
+            onCancel = { pendingCreate = null },
+        )
+    }
+}
+
+/** The persistent key-lost card: the shell's title and explanation (`graffito_shell::copy`), never a status line. */
+@Composable
+private fun KeyLostCard(title: String, body: String) {
+    Card(
+        Modifier.fillMaxWidth().testTag(Ids.KEY_LOST_CARD),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+    ) {
+        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+            Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.size(24.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onErrorContainer)
+                Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer)
+            }
+        }
+    }
+}
+
+/** Before any create while the key is lost: the new key is saved over the old wallet file. */
+@Composable
+private fun KeyLostReplaceDialog(warning: String, onConfirm: () -> Unit, onCancel: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        modifier = Modifier.testTag(Ids.KEY_LOST_CONFIRM),
+        title = { Text("Replace the saved wallet?") },
+        text = { Text(warning, style = MaterialTheme.typography.bodyMedium) },
+        confirmButton = {
+            TextButton(onClick = onConfirm, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.KEY_LOST_CONFIRM_CREATE)) {
+                Text("Create a new wallet", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = { TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") } },
+    )
 }
 
 /**

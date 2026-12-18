@@ -4216,14 +4216,60 @@ public struct OnboardingView: Equatable, Hashable {
      * `in`.
      */
     public var savedKeyPresent: Bool
+    /**
+     * `in`. True while the saved wallet's key is known to be gone from the
+     * phone's key store (an unlock, the restore door or a reveal got the
+     * keychain's "key lost" answer). Persistent: no status update clears
+     * it; only a successful create or import (an `activate` that saves the
+     * new key) does. Welcome shows the key-lost card while it is set.
+     */
+    public var keyLost: Bool
+    /**
+     * `in`. The key-lost card's title (`copy::KEYSTORE_KEY_LOST_TITLE`)
+     * while `key_lost`, else empty.
+     */
+    public var keyLostTitle: String
+    /**
+     * `in`. The key-lost card's explanation (`copy::KEYSTORE_KEY_LOST_BODY`)
+     * while `key_lost`, else empty.
+     */
+    public var keyLostBody: String
+    /**
+     * `in`. The warning the "Create a new wallet" confirmation shows
+     * (`copy::KEYSTORE_KEY_LOST_REPLACE_WARNING`) while `key_lost`, else empty.
+     */
+    public var keyLostReplaceWarning: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(
         /**
          * `in`.
-         */savedKeyPresent: Bool) {
+         */savedKeyPresent: Bool, 
+        /**
+         * `in`. True while the saved wallet's key is known to be gone from the
+         * phone's key store (an unlock, the restore door or a reveal got the
+         * keychain's "key lost" answer). Persistent: no status update clears
+         * it; only a successful create or import (an `activate` that saves the
+         * new key) does. Welcome shows the key-lost card while it is set.
+         */keyLost: Bool, 
+        /**
+         * `in`. The key-lost card's title (`copy::KEYSTORE_KEY_LOST_TITLE`)
+         * while `key_lost`, else empty.
+         */keyLostTitle: String, 
+        /**
+         * `in`. The key-lost card's explanation (`copy::KEYSTORE_KEY_LOST_BODY`)
+         * while `key_lost`, else empty.
+         */keyLostBody: String, 
+        /**
+         * `in`. The warning the "Create a new wallet" confirmation shows
+         * (`copy::KEYSTORE_KEY_LOST_REPLACE_WARNING`) while `key_lost`, else empty.
+         */keyLostReplaceWarning: String) {
         self.savedKeyPresent = savedKeyPresent
+        self.keyLost = keyLost
+        self.keyLostTitle = keyLostTitle
+        self.keyLostBody = keyLostBody
+        self.keyLostReplaceWarning = keyLostReplaceWarning
     }
 
     
@@ -4242,12 +4288,20 @@ public struct FfiConverterTypeOnboardingView: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OnboardingView {
         return
             try OnboardingView(
-                savedKeyPresent: FfiConverterBool.read(from: &buf)
+                savedKeyPresent: FfiConverterBool.read(from: &buf), 
+                keyLost: FfiConverterBool.read(from: &buf), 
+                keyLostTitle: FfiConverterString.read(from: &buf), 
+                keyLostBody: FfiConverterString.read(from: &buf), 
+                keyLostReplaceWarning: FfiConverterString.read(from: &buf)
         )
     }
 
     public static func write(_ value: OnboardingView, into buf: inout [UInt8]) {
         FfiConverterBool.write(value.savedKeyPresent, into: &buf)
+        FfiConverterBool.write(value.keyLost, into: &buf)
+        FfiConverterString.write(value.keyLostTitle, into: &buf)
+        FfiConverterString.write(value.keyLostBody, into: &buf)
+        FfiConverterString.write(value.keyLostReplaceWarning, into: &buf)
     }
 }
 

@@ -1800,6 +1800,14 @@ pub fn activate(&mut self, material_str: &str, persist: bool) -> Result<(), Stri
     st.store = Some(store);
     st.save_store();
     st.save_config();
+    // The key-lost state ends only here: a new identity was created or
+    // imported AND its key saved (`persist`, after `store_secret_protected`
+    // succeeded and the whole activation went through). A plain
+    // re-activation (notebook / account / network switch, a restore of
+    // material already in hand) leaves it, and no status update touches it.
+    if persist {
+        st.view.onboarding.clear_key_lost();
+    }
     Ok(())
 }
 

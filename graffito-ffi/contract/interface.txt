@@ -286,6 +286,10 @@ record NotebooksView
   can_create_notebook: bool
 record OnboardingView
   saved_key_present: bool
+  key_lost: bool
+  key_lost_title: String
+  key_lost_body: String
+  key_lost_replace_warning: String
 record PayFromView
   coin_strategy: i32
   spending_summary: String

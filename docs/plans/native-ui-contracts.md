@@ -449,6 +449,25 @@ is cleared when the dice are used. The entropy-source route and
 action is `RestoreSavedKey`, `onboarding.restore-saved-key`). New fixture
 `onboarding-saved-key` has it true.
 
+**Key lost (2026-12-18).** `OnboardingView.key_lost: bool` plus
+`key_lost_title`, `key_lost_body` and `key_lost_replace_warning` (the copy
+from `graffito_shell::copy::KEYSTORE_KEY_LOST_*`, empty while `key_lost` is
+false). Set when the boot unlock, the restore door or a private-key reveal
+gets the keychain's key-lost answer (the saved blob is there, the phone's key
+store no longer has its key; step 0 of
+`plans/PLAN-graffito-android-keystore-hardening.md`). It is persistent: no
+status update writes or clears it, and it ends only when `activate` succeeds
+with `persist` (a create or import whose key was saved); a failed import, a
+started create and a notebook / account / network switch leave it set. The
+unlock and restore paths no longer write `ui.status` for it; a reveal still
+puts the title in `ui.status` (Settings has no card). Clients show a
+persistent card on Welcome while it is set, with "Restore from backup" (the
+existing `DoorImport`) and "Create a new wallet", whose create action is sent
+only after a confirmation showing `key_lost_replace_warning`. No new action.
+Identifiers `onboarding.key-lost-card`, `onboarding.key-lost-restore`,
+`onboarding.key-lost-create`, `onboarding.key-lost-confirm`,
+`onboarding.key-lost-confirm-create`; fixture `onboarding-key-lost`.
+
 **Quiz.** `QuizView.quiz_positions: Vec<i32>` (asked word numbers, 1-based,
 ascending; set when the quiz opens, cleared on a pass) and
 `quiz_wrong_positions: Vec<i32>` (after a failed `QuizSubmit`: which of them
@@ -906,3 +925,4 @@ One line per contract change, newest last: date, what, the version after it.
 - 2026-12-17: additive (version stays 1), async fee rates: `UiView::fees_pending` (default false; true while the fee rates are unknown — fetch running or failed — and the open screen's rate is not a custom one, so Sign / Combine are disabled; recomputed on every publish). No fixture change. Bindings, golden dump and snapshots regenerated.
 - 2026-12-18: semantics only (no field change, version stays 1): `UiView::fees_pending` is now true only while the fee fetch is still RUNNING; after a FAILED fetch it is false so Sign / Combine stay tappable and the tap shows the plain status and retries (the money gate itself stays closed). A node that answers with no estimate yields known rates at the minimum relay rate, never a gate.
 - 2026-12-17: additive (version stays 1), import autocomplete as data: `ImportKeyView::import_suggestion_words: SecretList` (the BIP-39 words for the last typed token, at most six, secret-typed like `import_suggestions`; Android renders one chip per element instead of splitting the Slint display line, whose "…" and "·" showed as chips and typed themselves into the phrase), one identifier (`import-key.suggestion.<n>`). No fixture change. Bindings and golden dump regenerated.
+- 2026-12-18: additive (version stays 1), persistent key-lost state: `OnboardingView::{key_lost, key_lost_title, key_lost_body, key_lost_replace_warning}` (defaults false / empty; set on a key-lost unlock, restore or reveal, cleared only by a saved create or import, never by a status update), five identifiers (`onboarding.key-lost-*`), fixture `onboarding-key-lost` (83 in all). Copy: `copy::KEYSTORE_KEY_LOST_{TITLE,BODY,REPLACE_WARNING}` replace `KEYSTORE_KEY_LOST`. Bindings, golden dump, `ids.txt` and fixture snapshots regenerated. See "Key lost" under the onboarding additions.
