@@ -311,11 +311,9 @@ type PresenceToken = graffito_platform::presence::UserPresenceHook;
 fn install_presence_hook(host: Arc<dyn PlatformHost>, busy: HostBusy) -> Option<PresenceToken> {
     Some(graffito_platform::keychain::install_user_presence_hook(Arc::new(move |reason: &str| {
         let _busy = busy.enter();
-        if host.authenticate(reason.to_string()) {
-            Ok(())
-        } else {
-            Err("not authenticated".to_string())
-        }
+        // A refusal reports "cancelled", as Apple's gate does, so the
+        // shell's cancel branches match it (graffito_platform::presence).
+        graffito_platform::presence::verdict(host.authenticate(reason.to_string()))
     })))
 }
 

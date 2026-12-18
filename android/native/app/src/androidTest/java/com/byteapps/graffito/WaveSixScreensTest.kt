@@ -4,6 +4,8 @@ import android.view.WindowManager
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -279,7 +281,8 @@ class WaveSixScreensTest {
         // A phone offers Copy only (the Slint app's Save… is desktop-only).
         assertEquals(0, textCount("Save"))
         rule.onNodeWithTag(Ids.PQ_BACKUP_COPY).settledClick(rule)
-        rule.onNodeWithTag(Ids.NAV_BACK).settledClick(rule)
+        // The screen's back chevron shares the tag: pick the dialog's Cancel.
+        rule.onAllNodesWithTag(Ids.NAV_BACK).filterToOne(hasText("Cancel")).settledClick(rule)
         waitDispatched(listOf(Action.Modals(ModalsAction.PqCopyPrivate), Action.Ui(UiAction.NavBack)))
     }
 
@@ -322,7 +325,8 @@ class WaveSixScreensTest {
         assertEquals(0, count(Ids.MODAL_PQ_EXPORTED))
         assertEquals(0, count(Ids.PQ_EXPORTED_COPY))
         rule.onNodeWithTag(Ids.PQ_EXPORT_REVEAL).settledClick(rule)
-        rule.onNodeWithTag(Ids.NAV_BACK).settledClick(rule)
+        // The screen's back chevron shares the tag: pick the dialog's Cancel.
+        rule.onAllNodesWithTag(Ids.NAV_BACK).filterToOne(hasText("Cancel")).settledClick(rule)
         waitDispatched(listOf(Action.Modals(ModalsAction.PqImportedRevealPrivate), Action.Ui(UiAction.NavBack)))
     }
 

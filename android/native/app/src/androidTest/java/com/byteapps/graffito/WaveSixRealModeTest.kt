@@ -6,6 +6,8 @@ import android.content.Context
 import android.view.WindowManager
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -179,8 +181,9 @@ class WaveSixRealModeTest {
         rule.waitUntil(WAIT_MS) { count(Ids.MODAL_PQ_EXPORT) == 1 }
         assertTrue(model.app.modals().pqImportedPrivateValue.isEmpty())
         assertEquals(0, count(Ids.PQ_EXPORTED_QR))
-        // Cancel closes it without revealing anything.
-        tap(Ids.NAV_BACK)
+        // Cancel closes it without revealing anything (the screen's back
+        // chevron shares the tag: pick the dialog's Cancel).
+        rule.onAllNodesWithTag(Ids.NAV_BACK).filterToOne(hasText("Cancel")).settledClick(rule)
         rule.waitUntil(WAIT_MS) { count(Ids.MODAL_PQ_EXPORT) == 0 }
         assertEquals(Route.QUANTUM_KEYS, model.app.route())
         assertTrue(model.app.modals().pqImportedPrivateValue.isEmpty())
