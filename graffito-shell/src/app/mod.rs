@@ -2420,6 +2420,8 @@ mod async_net_tests;
 mod net_thread_contract_tests;
 #[cfg(test)]
 mod block_screenshots_tests;
+#[cfg(test)]
+mod key_lost_tests;
 
 #[cfg(test)]
 mod send_probe {
