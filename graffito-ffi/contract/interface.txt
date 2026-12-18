@@ -38,6 +38,7 @@ record ActivityView
 record AppConfig
   data_dir: String
   network: Option<String>
+  block_screenshots_default: bool
 record BackupWordsView
   advanced_expanded: bool
   entropy_salt: Secret

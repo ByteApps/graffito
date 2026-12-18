@@ -1,6 +1,7 @@
 package com.byteapps.graffito
 
 import android.app.Application
+import android.content.pm.ApplicationInfo
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -67,6 +68,10 @@ data class StartOptions(
 class AppViewModel(application: Application, private val options: StartOptions) : ViewModel(), AppListener {
     val host = AndroidPlatformHost(application)
     private val dataDir = options.dataDir?.takeIf { testHooksEnabled() } ?: application.filesDir.absolutePath
+    /** Settings → "Block screenshots" when no choice is saved: on in a release build, off in a debuggable one. */
+    private val blockScreenshotsDefault = blockScreenshotsDefaultFor(
+        debuggable = (application.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0,
+    )
 
     @Volatile private var _app: GraffitoApp? = null
     val app: GraffitoApp get() = checkNotNull(_app) { "the app is not started yet" }
@@ -149,7 +154,7 @@ class AppViewModel(application: Application, private val options: StartOptions) 
             var tries = 0
             while (true) {
                 try {
-                    val app = GraffitoApp.newReal(AppConfig(dataDir, options.network.takeIf { testHooksEnabled() }), host)
+                    val app = GraffitoApp.newReal(AppConfig(dataDir, options.network.takeIf { testHooksEnabled() }, blockScreenshotsDefault), host)
                     attachIfCurrent(app, gen)
                     return@launch
                 } catch (e: GraffitoException.AlreadyRunning) {

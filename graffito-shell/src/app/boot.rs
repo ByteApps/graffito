@@ -16,6 +16,12 @@ pub struct BootOptions {
     pub data_dir: Option<PathBuf>,
     /// Replaces `APP_NETWORK` and the saved `config.json` network when set.
     pub network: Option<String>,
+    /// Settings → "Block screenshots" when `config.json` holds no choice:
+    /// the native Android app passes `true` for a release build and `false`
+    /// for a debuggable (debug / test) build (Sal, 2026-12-18). The Slint app
+    /// and the Apple app pass the default, `false`. An explicit saved choice
+    /// always wins.
+    pub block_screenshots_default: bool,
 }
 
 /// [`boot_state`] in the shape the Slint adapter holds it.
@@ -92,8 +98,8 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
     let auto_unlock = config.get("auto_unlock").and_then(|v| v.as_bool()).unwrap_or(false);
-    // Absent (every config written before the setting existed) => off.
-    let block_screenshots = block_screenshots_from_config(&config);
+    // Absent (no saved choice) => the front end's build-type default.
+    let block_screenshots = block_screenshots_from_config(&config, opts.block_screenshots_default);
     // Absent (every pre-2026-07-27 config) => Tip: existing installs adopt
     // anti-fee-sniping on upgrade rather than silently keeping locktime 0.
     let lock_time_policy: app_core::notes_core::tx::LockTimePolicy = config
@@ -359,10 +365,11 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
 }
 
 /// Settings → "Block screenshots": `config.json`'s `"block_screenshots"`.
-/// Only an explicit `true` turns it on; a missing key, `null`, or a value of
-/// another type reads as off.
-pub fn block_screenshots_from_config(config: &serde_json::Value) -> bool {
-    config.get("block_screenshots").and_then(|v| v.as_bool()).unwrap_or(false)
+/// A saved `true` / `false` wins; a missing key, `null`, or a value of
+/// another type reads as `default` (on in a native Android release build,
+/// off in a debug / test build and in every other front end).
+pub fn block_screenshots_from_config(config: &serde_json::Value, default: bool) -> bool {
+    config.get("block_screenshots").and_then(|v| v.as_bool()).unwrap_or(default)
 }
 
 /// Settings → "Compose defaults" (plans/PLAN-graffito-compose-simplify.md): parse

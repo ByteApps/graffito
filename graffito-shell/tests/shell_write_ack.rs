@@ -56,7 +56,7 @@ fn a_synchronous_read_inside_changed_acknowledges_every_shell_write() {
         c2.reads.fetch_add(1, Ordering::SeqCst);
     });
     let opts = DriverOptions {
-        boot: BootOptions { data_dir: Some(dir.clone()), network: Some("regtest".into()) },
+        boot: BootOptions { data_dir: Some(dir.clone()), network: Some("regtest".into()), ..Default::default() },
         offline: true,
         ..Default::default()
     };

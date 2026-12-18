@@ -1,5 +1,6 @@
-//! Settings → "Block screenshots": one app-wide switch, OFF by default for
-//! new and existing installs, persisted in `config.json` and published as
+//! Settings → "Block screenshots": one app-wide switch. With no saved choice
+//! it is ON in a native Android release build and OFF in a debug / test
+//! build and every other front end (Sal, 2026-12-18); persisted in `config.json` and published as
 //! `SettingsView::block_screenshots` (the native front ends gate every
 //! capture-blocking surface on it).
 
@@ -26,7 +27,7 @@ fn fresh_dir() -> PathBuf {
 fn boot_in(dir: &std::path::Path) -> State {
     boot_state(
         Arc::new(TestHost::new()),
-        BootOptions { data_dir: Some(dir.to_path_buf()), network: Some("regtest".into()) },
+        BootOptions { data_dir: Some(dir.to_path_buf()), network: Some("regtest".into()), ..Default::default() },
     )
 }
 
@@ -35,29 +36,73 @@ fn saved_config(dir: &std::path::Path) -> serde_json::Value {
 }
 
 #[test]
-fn parser_reads_only_an_explicit_true_as_on() {
-    assert!(!block_screenshots_from_config(&serde_json::Value::Null));
-    assert!(!block_screenshots_from_config(&serde_json::json!({})));
-    assert!(!block_screenshots_from_config(&serde_json::json!({ "block_screenshots": false })));
-    assert!(!block_screenshots_from_config(&serde_json::json!({ "block_screenshots": null })));
-    assert!(!block_screenshots_from_config(&serde_json::json!({ "block_screenshots": "true" })));
-    assert!(!block_screenshots_from_config(&serde_json::json!({ "block_screenshots": 1 })));
-    assert!(block_screenshots_from_config(&serde_json::json!({ "block_screenshots": true })));
+fn parser_reads_a_saved_choice_and_otherwise_the_build_default() {
+    for default in [false, true] {
+        // No saved choice (missing key, null, a wrong type): the build default.
+        assert_eq!(block_screenshots_from_config(&serde_json::Value::Null, default), default);
+        assert_eq!(block_screenshots_from_config(&serde_json::json!({}), default), default);
+        assert_eq!(block_screenshots_from_config(&serde_json::json!({ "block_screenshots": null }), default), default);
+        assert_eq!(block_screenshots_from_config(&serde_json::json!({ "block_screenshots": "true" }), default), default);
+        assert_eq!(block_screenshots_from_config(&serde_json::json!({ "block_screenshots": 1 }), default), default);
+        // A saved choice wins over either default.
+        assert!(!block_screenshots_from_config(&serde_json::json!({ "block_screenshots": false }), default));
+        assert!(block_screenshots_from_config(&serde_json::json!({ "block_screenshots": true }), default));
+    }
+}
+
+/// The real boot path with a release build's default (on).
+fn boot_release(dir: &std::path::Path) -> State {
+    boot_state(
+        Arc::new(TestHost::new()),
+        BootOptions {
+            data_dir: Some(dir.to_path_buf()),
+            network: Some("regtest".into()),
+            block_screenshots_default: true,
+        },
+    )
 }
 
 #[test]
-fn a_fresh_install_boots_with_screenshots_allowed() {
+fn a_fresh_release_install_blocks_screenshots() {
+    let dir = fresh_dir();
+    let st = boot_release(&dir);
+    assert!(st.block_screenshots, "a release build with no saved choice must block screenshots");
+    assert!(st.view.settings.block_screenshots, "the published view must say on");
+}
+
+#[test]
+fn a_saved_off_survives_a_release_build() {
+    let dir = fresh_dir();
+    std::fs::write(dir.join("config.json"), serde_json::json!({ "network": "regtest", "block_screenshots": false }).to_string())
+        .unwrap();
+    let st = boot_release(&dir);
+    assert!(!st.block_screenshots, "an explicit off must never be overridden by the release default");
+    assert!(!st.view.settings.block_screenshots);
+}
+
+#[test]
+fn an_existing_release_config_without_the_key_turns_on() {
+    let dir = fresh_dir();
+    std::fs::write(dir.join("config.json"), serde_json::json!({ "network": "regtest", "terms_accepted": true }).to_string())
+        .unwrap();
+    let st = boot_release(&dir);
+    assert!(st.terms_accepted, "the fixture config was read");
+    assert!(st.block_screenshots, "no saved choice: the release default applies");
+}
+
+#[test]
+fn a_fresh_debug_install_boots_with_screenshots_allowed() {
     let dir = fresh_dir();
     assert!(!dir.join("config.json").exists());
     let st = boot_in(&dir);
-    assert!(!st.block_screenshots, "a fresh install must not block screenshots");
+    assert!(!st.block_screenshots, "a fresh debug / test install must not block screenshots");
     assert!(!st.view.settings.block_screenshots, "the published view must say off");
     // And the default view (fixtures, a front end before its first read) says off too.
     assert!(!crate::Views::default().settings.block_screenshots);
 }
 
 #[test]
-fn an_existing_config_without_the_key_boots_off() {
+fn an_existing_debug_config_without_the_key_boots_off() {
     // A config.json as written before the setting existed: other settings, no "block_screenshots".
     let dir = fresh_dir();
     std::fs::write(
@@ -70,7 +115,7 @@ fn an_existing_config_without_the_key_boots_off() {
     .unwrap();
     let st = boot_in(&dir);
     assert!(st.terms_accepted && st.auto_unlock, "the fixture config was read");
-    assert!(!st.block_screenshots, "an upgrade must not turn blocking on");
+    assert!(!st.block_screenshots, "a debug / test build keeps the off default");
     assert!(!st.view.settings.block_screenshots);
 }
 
