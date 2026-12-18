@@ -107,7 +107,7 @@ fun composeReviewEnabled(ui: UiView, view: ComposeView, hasText: Boolean = true)
         view.composeSending -> false
         !hasText -> false // nothing to review: the bar says "Write a note first."
         ui.fundExternal -> if (ui.fundingReady) ready else true // not ready: the button opens the funding wallets
-        else -> ready && !ui.walletScanBusy
+        else -> ready && !ui.walletScanBusy && !ui.feesPending
     }
 }
 
@@ -119,6 +119,7 @@ fun composeReviewLabel(ui: UiView, view: ComposeView): String = when {
     view.composeSending -> if (ui.composeStage == "broadcasting") "Publishing…" else "Signing…"
     ui.fundExternal -> if (ui.fundingReady) "Sign on another device" else "Choose a funding wallet first"
     ui.walletScanBusy -> "Syncing…"
+    ui.feesPending -> "Loading fee rates…"
     ui.watchOnly -> "Sign on another device"
     else -> "Review"
 }

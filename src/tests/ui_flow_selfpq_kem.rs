@@ -41,6 +41,8 @@ fn self_note_kem_compose_reaches_confirm_with_layered_label_then_cancels() {
         pending_spend: false,
     });
     st.fees_fetched_at = Some(std::time::Instant::now());
+    // The node answered with no estimates (case (c)): rates are KNOWN at the minimum relay rate, so money actions are not gated.
+    st.fees = Some(app_core::notes_core::bundle::FeeRates::default());
     let app = AppWindow::new().expect("AppWindow");
 
     // Settings -> Quantum keys -> Generate (768, the Mac suite's default) —

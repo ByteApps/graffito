@@ -73,6 +73,11 @@ pub struct UiView {
     pub net_busy: bool,
     /// `in-out`.
     pub wallet_scan_busy: bool,
+    /// `in`. True while the fee rates are unknown and the fetch is still RUNNING
+    /// (a failed fetch leaves it false so a tap can retry) and the open
+    /// screen's rate is not a custom one: Sign / Combine are
+    /// disabled until they land or the user types a custom rate.
+    pub fees_pending: bool,
     /// `in-out`.
     pub toast_text: String,
     /// `in-out`.
@@ -295,6 +300,7 @@ impl Default for UiView {
             status_fee_too_low: false,
             net_busy: false,
             wallet_scan_busy: false,
+            fees_pending: false,
             toast_text: Default::default(),
             toast_open: Default::default(),
             toast_nonce: Default::default(),

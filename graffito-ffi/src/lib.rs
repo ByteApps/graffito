@@ -6,6 +6,8 @@
 uniffi::setup_scaffolding!();
 
 mod app;
+#[cfg(target_os = "android")]
+mod android_log;
 pub use app::*;
 mod real;
 pub use real::*;
@@ -256,6 +258,7 @@ pub extern "system" fn Java_com_byteapps_graffito_NativeBridge_nativeInit(
     _class: jni::objects::JClass,
     context: jni::objects::JObject,
 ) {
+    android_log::redirect_stdio_to_logcat();
     use std::sync::Once;
     static INIT: Once = Once::new();
     INIT.call_once(|| {

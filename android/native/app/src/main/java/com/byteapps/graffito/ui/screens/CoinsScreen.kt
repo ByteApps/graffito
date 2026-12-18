@@ -86,6 +86,7 @@ fun CoinsScreen(ui: UiView, view: CoinsView, cb: CoinsCallbacks) {
     val (refreshing, startRefresh) = rememberRefreshing(ui.netBusy)
     val reason = when {
         ui.walletScanBusy -> "Syncing your coins. Combine is available when it finishes."
+        ui.feesPending -> "Fee rates are loading. Combine is available when they arrive."
         count < 2 -> "Combining needs at least 2 coins."
         else -> ""
     }
