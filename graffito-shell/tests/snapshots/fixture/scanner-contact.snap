@@ -220,6 +220,7 @@ Views {
                 coins: [],
                 coin_title: "",
                 expanded: false,
+                busy: false,
             },
             FundingWalletRow {
                 id: "bb",
@@ -230,6 +231,7 @@ Views {
                 coins: [],
                 coin_title: "",
                 expanded: false,
+                busy: false,
             },
             FundingWalletRow {
                 id: "cc",
@@ -240,6 +242,7 @@ Views {
                 coins: [],
                 coin_title: "",
                 expanded: false,
+                busy: false,
             },
         ],
         fund_rename_id: "",
@@ -782,6 +785,7 @@ Views {
         funding_descriptor: "tr([a1b2c3d4/86h/1h/0h]tpub…/<0;1>/*)",
         funding_feedback: "Taproot wallet · fingerprint a1b2c3d4 · first address\nbcrt1p2caqg0ht8m7dykfrx2lnrcc85kxs09m3vgur9fl6emljxktnu7es6hrewe",
         funding_valid: true,
+        funding_busy: false,
     },
     export_psbt: ExportPsbtView {
         psbt_qr: QrMatrix(29x29, fnv1a 4c99e6b5fd059723),

@@ -186,6 +186,8 @@ pub struct FundingWalletRow {
     pub coins: Vec<SpendCoin>,
     pub coin_title: String,
     pub expanded: bool,
+    /// A scan of this wallet runs off the shell thread (its header and ↻ are disabled).
+    pub busy: bool,
 }
 
 /// Mirror of Slint `ActivityItem`.

@@ -245,6 +245,8 @@ fn funding_wallet_row_from_slint(i: FundingWalletRow) -> sh::FundingWalletRow {
         coins: i.coins.iter().map(spend_coin_from_slint).collect(),
         coin_title: i.coin_title.to_string(),
         expanded: i.expanded,
+        // The desktop Slint row has no busy state (only the native shells show one).
+        busy: false,
     }
 }
 
@@ -2954,6 +2956,7 @@ mod tests {
                 coins: fill_spend_coin(),
                 coin_title: "coin_title-1".to_string(),
                 expanded: true,
+                busy: false,
             },
             sh::FundingWalletRow {
                 id: "id-2".to_string(),
@@ -2964,6 +2967,7 @@ mod tests {
                 coins: fill_spend_coin(),
                 coin_title: "coin_title-2".to_string(),
                 expanded: false,
+                busy: false,
             },
         ]
     }

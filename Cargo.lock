@@ -3039,6 +3039,7 @@ dependencies = [
  "graffito-shell",
  "hex",
  "jni 0.21.1",
+ "libc",
  "ndk-context",
  "notes-core",
  "qrcode",

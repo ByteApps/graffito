@@ -1499,16 +1499,47 @@ pub fn payfrom_scan_wallet_for_display(&mut self, id: &str) {
         st.view.ui.status = "no Bitcoin node — set one in Settings".into();
         return;
     };
+    // A second header tap on the wallet already scanning is ignored.
+    if st.payfrom_scan.as_ref().map(|a| a.id.as_str()) == Some(id) {
+        return;
+    }
     st.view.ui.status = "scanning funding wallet…".into();
     let creds = st.core_rpc_creds_for(&base, net);
-    let client = match open_client(&base, net, creds) {
-        Ok(c) => c,
-        Err(e) => {
-            st.view.ui.status = format!("{e}").into();
-            return;
-        }
+    st.payfrom_scan_gen += 1;
+    let gen = st.payfrom_scan_gen;
+    let origin = st.view.ui.screen;
+    st.payfrom_scan = Some(FundingActivation { gen, id: id.to_string(), origin });
+    st.refresh_funding_list();
+    let poster = st.poster.clone();
+    let id_owned = id.to_string();
+    // Never block the shell thread on the scan: worker + `post` back, the
+    // same shape as `activate_funding_wallet`.
+    std::thread::spawn(move || {
+        let _net_guard = NetOpGuard::new(poster.clone());
+        let result = open_client(&base, net, creds)
+            .and_then(|client| client.scan_funding(&src, 20))
+            .map_err(|e| format!("{e}"));
+        post(&poster, move |st| st.apply_payfrom_wallet_scan(gen, id_owned, result));
+    });
+}
+
+/// Apply a finished [`payfrom_scan_wallet_for_display`] scan. A stale
+/// generation is dropped; a result that lands after the user left the
+/// Pay-from screen still caches the wallet's coins (display-only) but
+/// never navigates or changes the active funding source.
+pub fn apply_payfrom_wallet_scan(&mut self, gen: u64, id: String, result: Result<app_core::funding::FundingScan, String>) {
+    let st = self;
+    if st.payfrom_scan.as_ref().map(|a| a.gen) != Some(gen) {
+        println!("cb: payfrom wallet scan stale-drop");
+        return;
+    }
+    let origin = st.payfrom_scan.take().map(|a| a.origin);
+    let still_here = origin == Some(st.view.ui.screen);
+    let Some(idx) = st.funding_wallets.iter().position(|fw| fw.id == id) else {
+        st.view.ui.status = "".into();
+        return;
     };
-    match client.scan_funding(&src, 20) {
+    match result {
         Ok(scan) => {
             st.funding_wallets[idx].balance = scan.utxos.iter().map(|c| c.value).sum();
             st.funding_wallets[idx].coins = scan.utxos.len();
@@ -1516,13 +1547,16 @@ pub fn payfrom_scan_wallet_for_display(&mut self, id: &str) {
             st.funding_wallets[idx].next_change_index = scan.next_change_index;
             st.save_funding_wallets();
             let empty = scan.utxos.is_empty();
-            st.payfrom_wallet_coins.insert(id.to_string(), scan.utxos);
-            st.view.ui.status = if empty { "wallet has no spendable coins yet".to_string() } else { String::new() }.into();
+            st.payfrom_wallet_coins.insert(id, scan.utxos);
+            st.view.ui.status = if empty && still_here { "wallet has no spendable coins yet".to_string() } else { String::new() }.into();
         }
         Err(e) => {
-            st.view.ui.status = format!("{e}").into();
+            println!("cb: payfrom wallet scan err={e}");
+            st.view.ui.status = if still_here { format!("scan failed: {}", friendly_net_err(&e)) } else { String::new() }.into();
         }
     }
+    st.update_payfrom_panels();
+    st.refresh_funding_list();
 }
 
 /// Make a wallet the compose engine's active/primary pay-from source —

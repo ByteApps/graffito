@@ -2586,10 +2586,17 @@ public struct FundingWalletRow: Equatable, Hashable {
     public var coins: [SpendCoin]
     public var coinTitle: String
     public var expanded: Bool
+    /**
+     * A scan of this wallet runs off the shell thread (its header and ↻ are disabled).
+     */
+    public var busy: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, label: String, meta: String, active: Bool, changeAddr: String, coins: [SpendCoin], coinTitle: String, expanded: Bool) {
+    public init(id: String, label: String, meta: String, active: Bool, changeAddr: String, coins: [SpendCoin], coinTitle: String, expanded: Bool, 
+        /**
+         * A scan of this wallet runs off the shell thread (its header and ↻ are disabled).
+         */busy: Bool) {
         self.id = id
         self.label = label
         self.meta = meta
@@ -2598,6 +2605,7 @@ public struct FundingWalletRow: Equatable, Hashable {
         self.coins = coins
         self.coinTitle = coinTitle
         self.expanded = expanded
+        self.busy = busy
     }
 
     
@@ -2623,7 +2631,8 @@ public struct FfiConverterTypeFundingWalletRow: FfiConverterRustBuffer {
                 changeAddr: FfiConverterString.read(from: &buf), 
                 coins: FfiConverterSequenceTypeSpendCoin.read(from: &buf), 
                 coinTitle: FfiConverterString.read(from: &buf), 
-                expanded: FfiConverterBool.read(from: &buf)
+                expanded: FfiConverterBool.read(from: &buf), 
+                busy: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -2636,6 +2645,7 @@ public struct FfiConverterTypeFundingWalletRow: FfiConverterRustBuffer {
         FfiConverterSequenceTypeSpendCoin.write(value.coins, into: &buf)
         FfiConverterString.write(value.coinTitle, into: &buf)
         FfiConverterBool.write(value.expanded, into: &buf)
+        FfiConverterBool.write(value.busy, into: &buf)
     }
 }
 
@@ -2671,6 +2681,10 @@ public struct FundingWalletScreenView: Equatable, Hashable {
      * `in`.
      */
     public var fundingValid: Bool
+    /**
+     * `in`. True while the wallet's first scan runs (Save is disabled).
+     */
+    public var fundingBusy: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2683,10 +2697,14 @@ public struct FundingWalletScreenView: Equatable, Hashable {
          */fundingFeedback: String, 
         /**
          * `in`.
-         */fundingValid: Bool) {
+         */fundingValid: Bool, 
+        /**
+         * `in`. True while the wallet's first scan runs (Save is disabled).
+         */fundingBusy: Bool) {
         self.fundingDescriptor = fundingDescriptor
         self.fundingFeedback = fundingFeedback
         self.fundingValid = fundingValid
+        self.fundingBusy = fundingBusy
     }
 
     
@@ -2707,7 +2725,8 @@ public struct FfiConverterTypeFundingWalletScreenView: FfiConverterRustBuffer {
             try FundingWalletScreenView(
                 fundingDescriptor: FfiConverterString.read(from: &buf), 
                 fundingFeedback: FfiConverterString.read(from: &buf), 
-                fundingValid: FfiConverterBool.read(from: &buf)
+                fundingValid: FfiConverterBool.read(from: &buf), 
+                fundingBusy: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -2715,6 +2734,7 @@ public struct FfiConverterTypeFundingWalletScreenView: FfiConverterRustBuffer {
         FfiConverterString.write(value.fundingDescriptor, into: &buf)
         FfiConverterString.write(value.fundingFeedback, into: &buf)
         FfiConverterBool.write(value.fundingValid, into: &buf)
+        FfiConverterBool.write(value.fundingBusy, into: &buf)
     }
 }
 

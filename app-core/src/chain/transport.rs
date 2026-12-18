@@ -226,10 +226,10 @@ impl Transport for HttpTransport {
             if self.paced {
                 pace();
             }
-            let resp = self.client.get(&url).send().map_err(|e| Error::Transport(e.to_string()))?;
+            let resp = self.client.get(&url).send().map_err(|e| Error::Transport(describe_net_error(&e)))?;
             let status = resp.status();
             let retry_after = parse_retry_after(resp.headers().get(reqwest::header::RETRY_AFTER));
-            let text = resp.text().map_err(|e| Error::Transport(e.to_string()))?;
+            let text = resp.text().map_err(|e| Error::Transport(describe_net_error(&e)))?;
             if status.is_success() {
                 return Ok(text);
             }
@@ -259,10 +259,10 @@ impl Transport for HttpTransport {
                 .post(&url)
                 .body(body.clone())
                 .send()
-                .map_err(|e| Error::Transport(e.to_string()))?;
+                .map_err(|e| Error::Transport(describe_net_error(&e)))?;
             let status = resp.status();
             let retry_after = parse_retry_after(resp.headers().get(reqwest::header::RETRY_AFTER));
-            let text = resp.text().map_err(|e| Error::Transport(e.to_string()))?;
+            let text = resp.text().map_err(|e| Error::Transport(describe_net_error(&e)))?;
             if status.is_success() {
                 return Ok(text);
             }
@@ -374,9 +374,83 @@ pub fn node_backend_label(base: &str) -> &'static str {
     }
 }
 
+/// Full text of a transport error: the error's own message plus every
+/// `source()` below it, joined with ": ". reqwest's top-level Display is just
+/// "error sending request for url (...)" — the DNS / connect / TLS / timeout
+/// cause lives only in the chain. Any `scheme://user:pass@` userinfo in the
+/// text is stripped, so credentials can never reach a status line or log.
+pub(crate) fn describe_net_error(e: &(dyn std::error::Error + 'static)) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut cur: Option<&(dyn std::error::Error + 'static)> = Some(e);
+    while let Some(err) = cur {
+        let msg = err.to_string();
+        // Wrappers often repeat their source's text; keep each fragment once.
+        if !msg.is_empty() && !parts.iter().any(|p| p.contains(&msg)) {
+            parts.push(msg);
+        }
+        cur = err.source();
+    }
+    redact_userinfo(&parts.join(": "))
+}
+
+/// Drop `user[:pass]@` from every `scheme://` authority in `s`.
+pub(crate) fn redact_userinfo(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find("://") {
+        let (head, tail) = rest.split_at(i + 3);
+        out.push_str(head);
+        let end = tail.find(|c: char| c == '/' || c == '?' || c == '#' || c.is_whitespace() || c == ')').unwrap_or(tail.len());
+        let auth = &tail[..end];
+        match auth.rfind('@') {
+            Some(at) => out.push_str(&auth[at + 1..]),
+            None => out.push_str(auth),
+        }
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Debug)]
+    struct Layer(&'static str, Option<Box<Layer>>);
+    impl std::fmt::Display for Layer {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(self.0)
+        }
+    }
+    impl std::error::Error for Layer {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            self.1.as_deref().map(|l| l as &(dyn std::error::Error + 'static))
+        }
+    }
+
+    #[test]
+    fn net_error_keeps_the_whole_source_chain() {
+        let e = Layer(
+            "error sending request for url (https://mempool.space/api/x)",
+            Some(Box::new(Layer("client error (Connect)", Some(Box::new(Layer("dns error: failed to lookup address", None)))))),
+        );
+        assert_eq!(
+            describe_net_error(&e),
+            "error sending request for url (https://mempool.space/api/x): client error (Connect): dns error: failed to lookup address"
+        );
+    }
+
+    #[test]
+    fn net_error_never_carries_url_credentials() {
+        let e = Layer(
+            "error sending request for url (http://rpcuser:s3cret@10.0.0.5:8332/)",
+            Some(Box::new(Layer("connect to http://rpcuser:s3cret@10.0.0.5:8332 refused", None))),
+        );
+        let t = describe_net_error(&e);
+        assert!(!t.contains("s3cret") && !t.contains("rpcuser"), "{t}");
+        assert!(t.contains("10.0.0.5:8332"), "{t}");
+    }
 
     // ---- 429 handling: pure backoff schedule, body trimming, is_rate_limited ----
 
