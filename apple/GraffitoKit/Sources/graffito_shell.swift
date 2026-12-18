@@ -11148,7 +11148,8 @@ public enum ScanPurpose: Equatable, Hashable {
     
     /**
      * A key or SeedQR for the import screen. Secret material: the screen
-     * asks for `FLAG_SECURE`. Not routed by this unit (see
+     * asks for `FLAG_SECURE`, the decoded value moves as a [`crate::Secret`]
+     * and the `cb:` line names no length (see
      * `docs/plans/native-ui-contracts.md`, "Contract additions (scanner)").
      */
     case importKey

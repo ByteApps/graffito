@@ -14,7 +14,8 @@
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum ScanPurpose {
     /// A key or SeedQR for the import screen. Secret material: the screen
-    /// asks for `FLAG_SECURE`. Not routed by this unit (see
+    /// asks for `FLAG_SECURE`, the decoded value moves as a [`crate::Secret`]
+    /// and the `cb:` line names no length (see
     /// `docs/plans/native-ui-contracts.md`, "Contract additions (scanner)").
     ImportKey,
     /// A recipient address for the contacts picker.
@@ -65,7 +66,12 @@ mod routing {
     use super::ScanPurpose;
     use crate::app::util::{extract_descriptor, normalize_addr};
     use crate::app::State;
-    use crate::{ContactsAction, Effect, FundingWalletScreenAction, UiAction};
+    use crate::{ContactsAction, Effect, FundingWalletScreenAction, ImportKeyAction, Secret, UiAction};
+
+    /// The import screen's notice when a key scan read a QR code that holds
+    /// no key text (empty, or binary that is not a compact SeedQR). The
+    /// field keeps what it had; nothing scanned is written into it.
+    pub const IMPORT_SCAN_UNREADABLE: &str = "scan: that QR code holds no key";
 
     /// What a completed scan asks the shell to do. Holds decoded text, so it
     /// has no `Debug`; the shell consumes it with [`Outcome::apply`].
@@ -80,6 +86,11 @@ mod routing {
         FundingDescriptor(String),
         /// A signed PSBT, hex (or whatever a single non-UR QR carried).
         Psbt(String),
+        /// Key material for the import screen, exactly what a paste would
+        /// carry: a SeedQR as its mnemonic, else the QR's text, trimmed.
+        ImportKey(Secret),
+        /// A key scan read a QR code with no key text in it.
+        ImportUnreadable,
     }
 
     /// One payload's effect on a scan in progress.
@@ -115,14 +126,18 @@ mod routing {
         /// Route one decoded QR payload. `Err` is a reason the scan cannot
         /// complete at all (a purpose with no routing yet).
         pub fn feed(&mut self, payload: &[u8]) -> Result<Fed, String> {
+            // Before the lossy conversion below: a compact SeedQR is binary,
+            // and a key must not be copied into a plain `String`.
+            if self.purpose == ScanPurpose::ImportKey {
+                return Ok(Fed::Done(import_key(payload)));
+            }
             let text = String::from_utf8_lossy(payload);
             let t = text.trim();
             if t.is_empty() {
                 return Ok(Fed::Continue(self.progress()));
             }
             match self.purpose {
-                // Key material is a separate, reviewed unit.
-                ScanPurpose::ImportKey => Err("key scan is not routed here".into()),
+                ScanPurpose::ImportKey => unreachable!("routed above"),
                 ScanPurpose::Contact => Ok(Fed::Done(Outcome::Contact(normalize_addr(t)))),
                 ScanPurpose::Change => Ok(Fed::Done(Outcome::Change(normalize_addr(t)))),
                 ScanPurpose::Funding => {
@@ -168,15 +183,78 @@ mod routing {
         }
     }
 
+    /// A key scan's payload, as the Slint import scan read it
+    /// (`src/lib.rs`, `on_import_scan`): a SeedQR (standard digits or compact
+    /// entropy bytes, see [`key_scan_mnemonic`]) becomes its mnemonic,
+    /// anything else is the QR's text, trimmed. Unlike the Slint path, bytes that are neither a SeedQR nor
+    /// UTF-8 are refused instead of written into the field lossily.
+    fn import_key(payload: &[u8]) -> Outcome {
+        if let Some(m) = key_scan_mnemonic(payload) {
+            return Outcome::ImportKey(mnemonic_secret(&m));
+        }
+        match std::str::from_utf8(payload).map(str::trim) {
+            // Borrowed from the payload: the one copy is the `Secret`.
+            Ok(t) if !t.is_empty() => Outcome::ImportKey(Secret::from(t)),
+            _ => Outcome::ImportUnreadable,
+        }
+    }
+
+    /// A key scan's SeedQR, if the payload is one. Shared by both front
+    /// ends (this router and the Slint `on_import_scan`) so a QR imports the
+    /// same way everywhere.
+    ///
+    /// `seedqr::decode` reads ANY 16/24/32-byte payload as compact entropy,
+    /// so a printable text QR of that length (a hex id, a UUID, base64, a
+    /// Wi-Fi password) would become a valid phrase over entropy the QR's
+    /// author chose, where a paste of the same text is refused. A payload
+    /// that is entirely ASCII text (printable 0x20..=0x7E, plus tab, LF and
+    /// CR, so `echo 'fifteen-chars!!' | qrencode`'s trailing newline still
+    /// reads as text) is therefore never compact: it is routed as text, so
+    /// paste validation rejects it. A genuine 12-word compact SeedQR is all
+    /// such bytes with probability (98/256)^16, about 2.1e-7, and that user
+    /// can still type the words. Non-ASCII UTF-8 text is not covered.
+    pub fn key_scan_mnemonic(payload: &[u8]) -> Option<bip39::Mnemonic> {
+        let text = payload.iter().all(|&b| (0x20..=0x7e).contains(&b) || matches!(b, b'\t' | b'\n' | b'\r'));
+        if text && matches!(payload.len(), 16 | 24 | 32) {
+            return None;
+        }
+        app_core::seedqr::decode(payload).ok()
+    }
+
+    /// The mnemonic's words, space-separated, built in a buffer sized up
+    /// front so no growth leaves an unwiped copy behind.
+    fn mnemonic_secret(m: &bip39::Mnemonic) -> Secret {
+        let cap: usize = m.words().map(|w| w.len() + 1).sum();
+        let mut s = String::with_capacity(cap);
+        for (i, w) in m.words().enumerate() {
+            if i > 0 {
+                s.push(' ');
+            }
+            s.push_str(w);
+        }
+        Secret::from(s)
+    }
+
     impl Outcome {
-        /// The action a completed scan hands the shell.
-        pub fn into_action(self) -> crate::Action {
-            match self {
+        /// The action a completed scan hands the shell; `None` when it only
+        /// shows a notice ([`Outcome::notice`]).
+        pub fn into_action(self) -> Option<crate::Action> {
+            Some(match self {
                 Outcome::Contact(a) => ContactsAction::PickContact(a).into(),
                 Outcome::Change(_) => UiAction::ComposeChanged.into(),
                 Outcome::FundingUr(ur) => UiAction::FundingImportUr(ur).into(),
                 Outcome::FundingDescriptor(d) => FundingWalletScreenAction::FundingChanged(d).into(),
                 Outcome::Psbt(text) => UiAction::PsbtLoaded(text).into(),
+                Outcome::ImportKey(k) => ImportKeyAction::ImportChanged(k).into(),
+                Outcome::ImportUnreadable => return None,
+            })
+        }
+
+        /// The import screen's notice this outcome sets, if any.
+        pub fn notice(&self) -> Option<&'static str> {
+            match self {
+                Outcome::ImportUnreadable => Some(IMPORT_SCAN_UNREADABLE),
+                _ => None,
             }
         }
 
@@ -207,6 +285,16 @@ mod routing {
                 Outcome::Psbt(text) => {
                     s.effects.push(Effect::Invoke(UiAction::PsbtLoaded(text).into()));
                 }
+                // The paste path (`on_paste_import`): the field's text, then
+                // the live detection, deferred so it runs after this job.
+                Outcome::ImportKey(k) => {
+                    s.view.import_key.import_notice = "".into();
+                    s.view.import_key.import_text = k.clone();
+                    s.effects.push(Effect::Invoke(ImportKeyAction::ImportChanged(k).into()));
+                }
+                Outcome::ImportUnreadable => {
+                    s.view.import_key.import_notice = IMPORT_SCAN_UNREADABLE.into();
+                }
             }
         }
     }
@@ -226,6 +314,22 @@ mod routing {
 #[cfg(all(test, feature = "app"))]
 mod tests {
     use super::*;
+    use crate::app::State;
+    use crate::{Effect, ImportKeyAction, Secret};
+
+    /// A stub `State` (in-memory host, nothing written: these tests only
+    /// open the overlay and apply an outcome).
+    fn stub() -> State {
+        use std::collections::HashMap;
+        State::stub(
+            std::sync::Arc::new(crate::TestHost::new()),
+            app_core::notes_core::Network::Regtest,
+            HashMap::new(),
+            HashMap::new(),
+            HashMap::new(),
+            HashMap::new(),
+        )
+    }
 
     fn done(f: Result<Fed, String>) -> Outcome {
         match f.ok().expect("routed") {
@@ -258,10 +362,130 @@ mod tests {
     }
 
     #[test]
-    fn empty_payload_continues_and_import_key_routes_nowhere() {
+    fn empty_payload_continues() {
         let mut r = ScanRouter::new(ScanPurpose::Contact);
         assert!(matches!(r.feed(b"  "), Ok(Fed::Continue(_))));
-        assert!(ScanRouter::new(ScanPurpose::ImportKey).feed(b"x").is_err());
+    }
+
+    // Public test vectors only (BIP-39 / BIP-32 / bitcoin wiki), never a real key.
+    const ABANDON: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+    const LEGAL: &str = "legal winner thank year wave sausage worth useful legal winner thank yellow";
+
+    fn key(payload: &[u8]) -> Secret {
+        match done(ScanRouter::new(ScanPurpose::ImportKey).feed(payload)) {
+            Outcome::ImportKey(k) => k,
+            _ => panic!("expected a key"),
+        }
+    }
+
+    #[test]
+    fn a_key_scan_reads_both_seedqr_forms_as_the_mnemonic() {
+        for words in [ABANDON, LEGAL] {
+            let m = bip39::Mnemonic::parse(words).unwrap();
+            let standard = app_core::seedqr::encode_standard(&m);
+            assert!(standard.bytes().all(|b| b.is_ascii_digit()));
+            assert_eq!(key(standard.as_bytes()).as_str(), words);
+            let compact = app_core::seedqr::encode_compact(&m);
+            assert_eq!(compact.len(), 16);
+            assert_eq!(key(&compact).as_str(), words);
+        }
+    }
+
+    #[test]
+    fn a_key_scan_passes_text_keys_through_trimmed() {
+        let wif = "5HueCGU8rMjxEXxiPuD5BDku4MkFqeZyd4dZ1jvhTVqvbTLvyTJ";
+        let xprv = "xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi";
+        for (raw, want) in [
+            (format!("  {ABANDON}\n"), ABANDON),
+            (wif.to_string(), wif),
+            (format!("{xprv}\r\n"), xprv),
+        ] {
+            assert_eq!(key(raw.as_bytes()).as_str(), want);
+        }
+    }
+
+    #[test]
+    fn a_key_scan_refuses_an_empty_or_binary_qr_without_a_key() {
+        for bad in [&b""[..], b"   ", &[0xff, 0xfe, 0x00, 0x80, 0x81][..]] {
+            assert!(matches!(done(ScanRouter::new(ScanPurpose::ImportKey).feed(bad)), Outcome::ImportUnreadable));
+        }
+        // Any 16 bytes are a valid compact SeedQR; a 17-byte binary blob is
+        // not, and is refused rather than written into the field lossily.
+        let blob: Vec<u8> = (0..17u8).map(|i| 0x80 | i).collect();
+        assert!(matches!(done(ScanRouter::new(ScanPurpose::ImportKey).feed(&blob)), Outcome::ImportUnreadable));
+    }
+
+    #[test]
+    fn a_printable_text_qr_of_compact_length_is_text_not_a_seedqr() {
+        // A 32-char hex id, a 16-char ASCII string and a 24-char base64
+        // string: each is 32/16/24 bytes, the compact SeedQR lengths.
+        for text in [
+            "0123456789abcdef0123456789abcdef",
+            "Wifi-Pass_2024!!",
+            "QUJDREVGR0hJSktMTU5PUFFS",
+        ] {
+            assert!(matches!(text.len(), 16 | 24 | 32), "{text}");
+            assert!(app_core::seedqr::decode(text.as_bytes()).is_ok(), "the hazard is real: {text}");
+            assert!(key_scan_mnemonic(text.as_bytes()).is_none(), "{text}");
+            let k = key(text.as_bytes());
+            assert_eq!(k.as_str(), text, "routed as the QR's text");
+            for net in [app_core::notes_core::Network::Mainnet, app_core::notes_core::Network::Testnet4] {
+                assert!(app_core::identity::parse_key_material(k.as_str(), net).is_err(), "{text} is Invalid like a paste");
+            }
+        }
+        // Text with a trailing newline (`echo … | qrencode`), CRLF or a tab
+        // is still text: 15 + LF, 22 + CRLF and 31 + TAB land on 16/24/32.
+        for text in [
+            "fifteen-chars!!\n",
+            "twenty-two-characters!\r\n",
+            "thirty-one-characters-of-text!!\t",
+        ] {
+            assert!(matches!(text.len(), 16 | 24 | 32), "{text:?}");
+            assert!(app_core::seedqr::decode(text.as_bytes()).is_ok(), "the hazard is real: {text:?}");
+            assert!(key_scan_mnemonic(text.as_bytes()).is_none(), "{text:?}");
+            let k = key(text.as_bytes());
+            assert_eq!(k.as_str(), text.trim(), "routed as the QR's text");
+            for net in [app_core::notes_core::Network::Mainnet, app_core::notes_core::Network::Testnet4] {
+                assert!(app_core::identity::parse_key_material(k.as_str(), net).is_err(), "{text:?} is Invalid like a paste");
+            }
+        }
+        // Binary entropy (non-printable bytes) is still a compact SeedQR.
+        let m = bip39::Mnemonic::parse(LEGAL).unwrap();
+        assert_eq!(key(&app_core::seedqr::encode_compact(&m)).as_str(), LEGAL);
+        let e32: Vec<u8> = (0..32u8).map(|i| i.wrapping_mul(37) ^ 0x80).collect();
+        assert_eq!(key(&e32).as_str(), app_core::seedqr::decode_compact(&e32).unwrap().to_string());
+    }
+
+    #[test]
+    fn a_scanned_key_lands_in_the_import_field_like_a_paste() {
+        let mut s = stub();
+        s.begin_scan(ScanPurpose::ImportKey);
+        assert!(s.view.modals.scan_secure);
+        s.view.import_key.import_notice = "clipboard empty".into();
+        let o = done(ScanRouter::new(ScanPurpose::ImportKey).feed(LEGAL.as_bytes()));
+        assert!(o.notice().is_none());
+        o.apply(&mut s);
+        assert!(!s.view.ui.scanning);
+        assert_eq!(s.view.modals.scan_purpose, None);
+        assert_eq!(s.view.import_key.import_text.as_str(), LEGAL);
+        assert_eq!(s.view.import_key.import_notice, "");
+        let invoked: Vec<_> = s.effects.iter().map(|Effect::Invoke(a)| a.clone()).collect();
+        assert_eq!(invoked, vec![crate::Action::from(ImportKeyAction::ImportChanged(Secret::from(LEGAL)))]);
+    }
+
+    #[test]
+    fn a_refused_key_scan_leaves_the_field_and_shows_the_notice() {
+        let mut s = stub();
+        s.view.import_key.import_text = "abandon".into();
+        s.begin_scan(ScanPurpose::ImportKey);
+        let o = done(ScanRouter::new(ScanPurpose::ImportKey).feed(&[0xff, 0x00]));
+        assert_eq!(o.notice(), Some(IMPORT_SCAN_UNREADABLE));
+        o.apply(&mut s);
+        assert!(!s.view.ui.scanning);
+        assert_eq!(s.view.import_key.import_text.as_str(), "abandon", "field unchanged");
+        assert_eq!(s.view.import_key.import_notice, IMPORT_SCAN_UNREADABLE);
+        assert!(s.effects.is_empty());
+        assert!(done(ScanRouter::new(ScanPurpose::ImportKey).feed(b"")).into_action().is_none());
     }
 
     #[test]
