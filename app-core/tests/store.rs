@@ -444,6 +444,49 @@ fn bump_fee_renames_note_id_to_replacement_txid_same_inputs_higher_fee() {
     assert!(store.notes[0].raw_hex.is_none());
 }
 
+/// A pending note the chain has already SEEN (in the mempool) stays
+/// speed-up-able across a full refresh. The chain source leaves
+/// mempool-spent coins out of its utxo set, and the refresh used to drop the
+/// note's locked inputs with them, so `bump_refusal` answered "bumped input
+/// missing from ledger" for every pending note after the first refresh
+/// (found by the native Android regtest test, Wave 5). The inputs stay
+/// locked (not in the balance, not selectable) and drop once the note
+/// confirms.
+#[test]
+fn a_seen_pending_note_keeps_its_locked_inputs_across_a_full_refresh() {
+    use app_core::compose::{bump_fee, bump_refusal};
+    let a = alice();
+    let mut store = funded_store(&a);
+    let n1 = compose_and_record(
+        &mut store, &a, NET,
+        &ComposeRequest { text: "speed me up", private: true, recipient: None, extra_recipients: &[], change_to: None, coins: None, fee_rate: 1.0, gift_amount: None, lock_time: None, now: 1, pq_password: None, pq_pw_cost: notes_core::pq::PwCost::DEFAULT, pq_mlkem: None },
+    )
+    .unwrap();
+    let balance_pending = store.balance();
+
+    // The note is in the mempool: its tx is known without a height, the
+    // funding coin is absent (spent in the mempool), the change is present.
+    let mut seen = onchain(&n1.tx, 0, true, None, None);
+    seen.height = None;
+    seen.blocktime = None;
+    let b = bundle(vec![seen], vec![change_utxo(&n1.tx, None)], 110);
+    store.apply_bundle(&b, &a, NET, &[], &[], &[]).unwrap();
+    assert_eq!(store.notes[0].status, NoteStatus::Pending);
+    let input = (store.notes[0].spent[0].txid.clone(), store.notes[0].spent[0].vout);
+    let kept = store.utxos.iter().find(|u| u.txid == input.0 && u.vout == input.1);
+    assert!(kept.map(|u| u.pending_spend).unwrap_or(false), "the input stays, locked: {:?}", store.utxos);
+    assert_eq!(store.balance(), balance_pending, "a locked input is not in the balance");
+    bump_refusal(&store, &store.notes[0]).expect("a seen pending note can be sped up after a refresh");
+    let bumped = bump_fee(&mut store, &a, NET, &n1.note_id, 5.0).unwrap();
+    assert_eq!(bumped.tx.spent_outpoints, n1.tx.spent_outpoints, "same inputs");
+
+    // Once the replacement confirms, the inputs are gone for good.
+    let b = bundle(vec![onchain(&bumped.tx, 120, true, None, None)], vec![change_utxo(&bumped.tx, Some(120))], 120);
+    store.apply_bundle(&b, &a, NET, &[], &[], &[]).unwrap();
+    assert_eq!(store.notes[0].status, NoteStatus::Confirmed);
+    assert!(!store.utxos.iter().any(|u| u.txid == input.0 && u.vout == input.1), "a confirmed note's input drops");
+}
+
 #[test]
 fn orphaned_when_inputs_spent_elsewhere() {
     let a = alice();

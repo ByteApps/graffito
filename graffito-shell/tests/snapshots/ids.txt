@@ -20,9 +20,11 @@ coins.row.<n>
 coins.spending-consolidate-open
 coins.spending-scan-deep
 coins.summary
+compose.add-funds
 compose.add-recipient-open
 compose.card-row
 compose.card-toggle
+compose.change-fee
 compose.change-open
 compose.compose-defaults-return
 compose.compose-edit-defaults
@@ -30,6 +32,7 @@ compose.compose-reset-overrides
 compose.compose-send
 compose.compose-send-mixed
 compose.fund-build
+compose.larger-pieces
 compose.open-funding-screen
 compose.passphrase-field
 compose.pq-generate-passphrase
@@ -104,6 +107,8 @@ import-key.import-confirm
 import-key.import-file
 import-key.import-scan
 import-key.paste-import
+import-key.suggestion.<n>
+import-signed-psbt.field
 import-signed-psbt.psbt-import-file
 import-signed-psbt.psbt-import-scan
 modal.bump-dialog

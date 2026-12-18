@@ -71,6 +71,19 @@ object TextOverflowCheck {
         return false
     }
 
+    /**
+     * True inside a Material 3 bottom sheet (its pane title is "Bottom Sheet"). A sheet is a list of choices and may
+     * scroll; a dialog asks for a decision and must show all its text at once.
+     */
+    private fun inBottomSheet(n: SemanticsNode): Boolean {
+        var cur: SemanticsNode? = n
+        while (cur != null) {
+            if (cur.config.getOrNull(SemanticsProperties.PaneTitle)?.contains("Sheet", ignoreCase = true) == true) return true
+            cur = cur.parent
+        }
+        return false
+    }
+
     /** The nearest ancestor that scrolls vertically: the viewport the user can see of [n]. */
     private fun scrollViewport(n: SemanticsNode): SemanticsNode? {
         var cur = n.parent
@@ -96,6 +109,9 @@ object TextOverflowCheck {
         // surface), while `size` is the Text's own layout size: less of it is visible than there is of it when an
         // ancestor hides part, which is what text that is "visible only after scrolling" looks like.
         val visible = n.boundsInRoot.height
+        // A bottom sheet's rows may scroll (Wave 4's Options sheet has seven settings, which cannot all fit at font
+        // scale 2); a row it scrolls to is reachable. Text cut off by its own box still fails above.
+        if (inBottomSheet(n)) return null
         if (n.size.height - visible > 0.5f * line) return "partly out of sight (${visible.toInt()} of ${n.size.height}px visible; scrolled or clipped by its parent)"
         return null
     }

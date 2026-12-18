@@ -25,6 +25,8 @@ uniffi = { version = "0.33", features = ["cli"] }
 uniffi_bindgen = "=0.33.0"
 uniffi_meta = "=0.33.0"
 anyhow = "1"
+# QR decode of camera luma frames (the same version the Slint app uses).
+rqrr = "0.10"
 zeroize = "1"
 graffito-shell = { path = "../graffito-shell", features = ["uniffi", "app"] }
 graffito-platform = { path = "../graffito-platform" }
@@ -38,3 +40,8 @@ test-hooks = ["graffito-platform/ui-test-hooks"]
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
 ndk-context = "0.1"
+libc = "0.2"
+
+[dev-dependencies]
+qrcode = { version = "0.14", default-features = false }
+hex = "0.4"

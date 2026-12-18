@@ -161,6 +161,11 @@ cleanup() {
   fi
   stop_emulator
   [ -n "$NODE_ENV_FILE" ] && "$ROOT/scripts/regtest-node.sh" stop "$NODE_ENV_FILE" >>"$OUT/logs/node.log" 2>&1
+  # The throwaway node the android step started for itself (the step runs in a subshell, so it left the path in a file).
+  if [ -s "$OUT/android.node-env" ]; then
+    "$ROOT/scripts/regtest-node.sh" stop "$(cat "$OUT/android.node-env")" >>"$OUT/logs/node.log" 2>&1 || true
+    rm -f "$OUT/android.node-env"
+  fi
   rm -rf "$OUT/dd-ios" "$OUT/macos-scratch/derived" 2>/dev/null
   # Last: the next run may start only once this run's emulator is gone.
   release_lock
@@ -243,6 +248,11 @@ step_preflight() {
   local min_gib="${NATIVE_VERIFY_MIN_FREE_GIB:-20}" free_gib
   free_gib=$(df -Pk "$ROOT" | awk 'NR==2{printf "%d", $4/1048576}')
   echo "free disk  ${free_gib} GiB on the volume of $ROOT (need >= ${min_gib})"
+  if [ "$free_gib" -lt "$min_gib" ] && [ "${NATIVE_VERIFY_RECLAIM:-1}" = 1 ]; then
+    reclaim_merged_targets
+    free_gib=$(df -Pk "$ROOT" | awk 'NR==2{printf "%d", $4/1048576}')
+    echo "free disk  ${free_gib} GiB after reclaiming"
+  fi
   if [ "$free_gib" -lt "$min_gib" ]; then
     echo "FAIL: only ${free_gib} GiB free, need ${min_gib} GiB (override: NATIVE_VERIFY_MIN_FREE_GIB)."
     echo "Biggest target dirs:"
@@ -259,6 +269,28 @@ step_preflight() {
   done
   [ $rc = 0 ] && echo "self-check: no signing/upload references in the scripts this loop calls"
   return $rc
+}
+
+# Build outputs of sibling worktrees whose branch is already merged into origin/native-ui: rebuildable, and the
+# usual reason the disk fills (three runs stopped on it on 2026-12-14). Never this worktree, never a worktree with
+# uncommitted changes, never the one a running verify holds the lock for. NATIVE_VERIFY_RECLAIM=0 turns it off;
+# NATIVE_VERIFY_RECLAIM_DRY=1 only lists.
+reclaim_merged_targets() {
+  local wt branch head held
+  held="$(awk '{print $2}' "$LOCK_DIR/run" 2>/dev/null || true)"
+  git -C "$ROOT" fetch -q origin native-ui 2>/dev/null || true
+  for wt in "$ROOT"/../graffito*/; do
+    wt="$(cd "$wt" && pwd)"
+    [ "$wt" = "$ROOT" ] && continue
+    [ -d "$wt/target" ] || continue
+    [ -n "$held" ] && [ "$wt" = "$held" ] && continue
+    head="$(git -C "$wt" rev-parse -q --verify HEAD 2>/dev/null)" || continue
+    [ -z "$(git -C "$wt" status --porcelain --untracked-files=no 2>/dev/null)" ] || continue
+    git -C "$ROOT" merge-base --is-ancestor "$head" origin/native-ui 2>/dev/null || continue
+    branch="$(git -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null)"
+    echo "reclaim: $(du -sk "$wt/target" | awk '{printf "%.1f GiB", $1/1048576}') in $wt/target ($branch, merged)"
+    [ "${NATIVE_VERIFY_RECLAIM_DRY:-0}" = 1 ] || rm -rf "$wt/target"
+  done
 }
 
 # ---- 2 rust ----------------------------------------------------------------
@@ -279,6 +311,9 @@ step_rust() {
     esac
   done
   cargo test --locked -p app-core --lib --bins "${args[@]}"
+  # The Slint app's tests, as CI's Mac job runs them: without SLINT_EMIT_DEBUG_INFO the UI harness tests
+  # (tests/ui_harness_*.rs) skip themselves, and a stale label there passed locally and failed CI (#107).
+  SLINT_EMIT_DEBUG_INFO=1 cargo test --locked -p graffito
 }
 
 # ---- contracts (fast mode: --contracts) -----------------------------------
@@ -445,13 +480,34 @@ step_android() {
     sleep 3; t=$((t + 3))
   done
   echo "booted after ${t}s"
-  if [ -n "$NODE_PORT" ]; then adb -s "$serial" reverse "tcp:$NODE_PORT" "tcp:$NODE_PORT"; fi
+  # The write-path gate (WaveFourRealModeTest) broadcasts to a real regtest node. A run that did not take the
+  # `node` step starts its own throwaway node here (loopback only, random RPC password, stopped by cleanup) and
+  # hands the test its port and credentials as instrumentation arguments. They are never printed.
+  local node_args=()
+  if [ -z "$NODE_PORT" ] && [ "${NATIVE_VERIFY_ANDROID_NODE:-1}" != 0 ]; then
+    local nenv
+    nenv="$("$ROOT/scripts/regtest-node.sh" start --run-id "$RUN_ID-android")" || { echo "android: regtest node failed to start"; return 1; }
+    echo "$nenv" > "$OUT/android.node-env"
+    # shellcheck disable=SC1090
+    . "$nenv" || return 1
+    NODE_PORT="$CN_NODE_PORT"
+    echo "android: throwaway regtest node on 127.0.0.1:$NODE_PORT"
+  fi
+  if [ -n "$NODE_PORT" ]; then
+    adb -s "$serial" reverse "tcp:$NODE_PORT" "tcp:$NODE_PORT"
+    node_args=("-Pandroid.testInstrumentationRunnerArguments.node_port=$NODE_PORT"
+      "-Pandroid.testInstrumentationRunnerArguments.node_user=${CORE_RPC_USER:-}"
+      "-Pandroid.testInstrumentationRunnerArguments.node_pass=${CORE_RPC_PASS:-}"
+      "-Pandroid.testInstrumentationRunnerArguments.require_node=1")
+  fi
   # A stale screenshot baked into the AVD image makes the test's open() fail with EEXIST.
   adb -s "$serial" shell rm -rf /sdcard/Android/media/com.byteapps.graffito.dev || true
   # The instrumented tests need the hooks-on .so (src/debug/jniLibs). Always
   # rebuild it (cargo is incremental, a no-op when nothing changed) so it
   # cannot be stale after a Rust change. The main .so is untouched.
   scripts/check-bare-clicks.sh || return 1
+  python3 scripts/check-android-ids.py --self-test || return 1
+  python3 scripts/check-android-ids.py || return 1
   scripts/build-bridge.sh --android --test-hooks || return 1
   rm -f "$OUT/android.subset"
   local rc=0 cls="" c sub=()
@@ -471,7 +527,15 @@ step_android() {
   else
     echo "android tests: FULL suite"
   fi
-  ( cd android/native && ANDROID_SERIAL="$serial" ./gradlew --console=plain ${sub[@]+"${sub[@]}"} :app:connectedDebugAndroidTest ) || rc=$?
+  # The device log for the whole run (the core's lines reach it as tag GraffitoCore through RealEnv), kept in
+  # logs/: a failed real-mode test otherwise leaves no record of what the shell said (Wave 5A's first run).
+  # Our own emulator only (its serial); the reader stops with the run.
+  adb -s "$serial" logcat -c 2>/dev/null || true
+  adb -s "$serial" logcat -v threadtime > "$OUT/logs/device-logcat.txt" 2>&1 &
+  local logcat_pid=$!
+  ( cd android/native && ANDROID_SERIAL="$serial" ./gradlew --console=plain ${sub[@]+"${sub[@]}"} ${node_args[@]+"${node_args[@]}"} :app:connectedDebugAndroidTest ) || rc=$?
+  kill "$logcat_pid" 2>/dev/null || true
+  echo "device log: $OUT/logs/device-logcat.txt ($(grep -c GraffitoCore "$OUT/logs/device-logcat.txt" 2>/dev/null || true) core lines)"
   rm -rf "$OUT/shots/android"; mkdir -p "$OUT/shots/android"
   # Gate self-test images (GateSelfTest's deliberately broken screens) go to their own folder, so nobody
   # reviewing the product shots reads a negative control as a regression.

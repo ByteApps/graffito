@@ -228,8 +228,25 @@ impl Fixture {
         }
     }
 
+    /// Whether the listener has been told about section [s] so far (an
+    /// immediate read: the "was NOT told" checks need exactly this).
     fn heard(&self, s: ViewSection) -> bool {
         self.rec.log.lock().unwrap().iter().any(|(_, v)| v.contains(&s))
+    }
+
+    /// Waits up to 5 s for the listener to be told about section [s]. The
+    /// state a test just observed with `wait` is visible before the
+    /// listener's callback for that publish lands, so an immediate positive
+    /// read raced (two flakes, 2026-12-15 and 2026-12-17).
+    fn heard_soon(&self, s: ViewSection) -> bool {
+        let end = Instant::now() + Duration::from_secs(5);
+        while !self.heard(s.clone()) {
+            if Instant::now() >= end {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        true
     }
 }
 
@@ -246,7 +263,7 @@ fn boots_to_the_terms_gate_then_the_notebook_list() {
     let f = Fixture::start(true, false);
     f.wait("first publish (terms gate)", |a| a.route() == Route::Terms);
     assert!(f.app.ui().terms_accept_mode);
-    assert!(f.heard(ViewSection::Ui), "listener must hear the boot publish");
+    assert!(f.heard_soon(ViewSection::Ui), "listener must hear the boot publish");
     f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
     f.wait("notebook list after accepting terms", |a| a.route() == Route::Notebooks);
     assert!(!f.app.ui().terms_accept_mode);
@@ -542,7 +559,7 @@ fn navigation_changes_the_route_and_names_the_sections() {
     f.rec.log.lock().unwrap().clear();
     f.app.dispatch(Action::Notebooks(NotebooksAction::OpenNotebook(0)));
     f.wait("home", |a| a.route() == Route::Home);
-    assert!(f.heard(ViewSection::Ui), "route is in the Ui section");
+    assert!(f.heard_soon(ViewSection::Ui), "route is in the Ui section");
     f.rec.log.lock().unwrap().clear();
     f.app.dispatch(Action::Ui(UiAction::NavBack));
     f.wait("back to the list", |a| a.route() == Route::Notebooks);
@@ -589,9 +606,9 @@ fn worker_thread_results_reach_the_listener_through_the_queue() {
     let f = Fixture::start(false, false);
     graffito_platform::keychain::store_secret_protected("identity-key", TEST_WORDS, false).expect("memory keychain");
     f.wait("ready flag posted by a worker", |a| a.modals().ready);
-    assert!(f.heard(ViewSection::Modals));
+    assert!(f.heard_soon(ViewSection::Modals));
     f.wait("probe result posted by a worker", |a| a.onboarding().saved_key_present);
-    assert!(f.heard(ViewSection::Onboarding));
+    assert!(f.heard_soon(ViewSection::Onboarding));
     let me = thread::current().id();
     assert!(f.rec.log.lock().unwrap().iter().all(|(t, _)| *t != me));
     graffito_platform::keychain::delete_secret("identity-key").expect("cleanup");
@@ -874,7 +891,7 @@ fn tab_selection_and_confirm_dialogs_work_through_the_driver() {
     f.wait("wallet tab", |a| a.route() == Route::Coins);
     f.app.dispatch(Action::Ui(UiAction::SelectTab(ShellTab::Notes)));
     f.wait("notes tab", |a| a.route() == Route::Notebooks);
-    assert!(f.heard(ViewSection::Ui));
+    assert!(f.heard_soon(ViewSection::Ui));
     f.app.dispatch(Action::Ui(UiAction::OpenDiceClearConfirm));
     f.wait("dice confirm open", |a| a.ui().show_dice_clear_confirm);
 }
@@ -1309,3 +1326,56 @@ fn read_path_actions_run_through_the_real_driver() {
     assert_eq!(ui.qr_zoom_value, ui.address);
     assert_eq!(f.app.home().published_seq, 0, "nothing was published");
 }
+
+// ---- scanner (real mode) ----
+
+use crate::scan_tests::{push, ADDR};
+
+#[test]
+fn scan_actions_open_the_overlay_and_a_decoded_frame_closes_it_through_the_shell() {
+    let f = Fixture::start(true, false);
+    f.wait("terms", |a| a.route() == Route::Terms);
+    f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
+    f.wait("notebooks", |a| a.route() == Route::Notebooks);
+    f.app.dispatch(Action::Contacts(ContactsAction::ContactScan));
+    f.wait("overlay", |a| a.ui().scanning && a.modals().scan_purpose == Some(ScanPurpose::Contact));
+    let m = f.app.modals();
+    assert_eq!(m.scan_hint, ScanPurpose::Contact.hint());
+    assert!(!m.scan_secure);
+    let s = f.app.scan_session();
+    assert_eq!(push(&s, ADDR.as_bytes(), 3), ScanStep::Done);
+    f.wait("overlay closed by the shell", |a| !a.ui().scanning && a.modals().scan_purpose.is_none());
+
+    // Cancel: the session of a cancelled scan fails.
+    f.app.dispatch(Action::Change(ChangeAction::ChangeScan));
+    f.wait("overlay", |a| a.ui().scanning && a.modals().scan_purpose == Some(ScanPurpose::Change));
+    let s2 = f.app.scan_session();
+    f.app.dispatch(Action::Ui(UiAction::CancelScan));
+    f.wait("closed", |a| !a.ui().scanning);
+    assert_eq!(push(&s2, ADDR.as_bytes(), 0), ScanStep::Failed { reason: "cancelled".into() });
+    // A stale session from before a new scan is refused too.
+    f.app.dispatch(Action::Change(ChangeAction::ChangeScan));
+    f.wait("overlay", |a| a.ui().scanning);
+    assert_eq!(push(&s2, ADDR.as_bytes(), 0), ScanStep::Failed { reason: "cancelled".into() });
+    f.app.dispatch(Action::Ui(UiAction::CancelScan));
+}
+
+#[test]
+fn inject_scan_in_a_real_app_follows_the_test_hooks_feature() {
+    let f = Fixture::start(true, false);
+    f.wait("terms", |a| a.route() == Route::Terms);
+    f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
+    f.wait("notebooks", |a| a.route() == Route::Notebooks);
+    f.app.dispatch(Action::Contacts(ContactsAction::ContactScan));
+    f.wait("overlay", |a| a.ui().scanning);
+    let step = f.app.inject_scan(ADDR.into());
+    if cfg!(feature = "test-hooks") {
+        assert_eq!(step, ScanStep::Done);
+        f.wait("closed", |a| !a.ui().scanning);
+    } else {
+        assert!(matches!(step, ScanStep::Failed { .. }));
+        assert!(f.app.ui().scanning);
+        f.app.dispatch(Action::Ui(UiAction::CancelScan));
+    }
+}
+

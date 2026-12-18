@@ -28,6 +28,10 @@ android {
     packaging {
         jniLibs { useLegacyPackaging = false } // page-aligned, mmap'd from the APK
     }
+
+    // The launcher icon: the same resources the Play build and cargo-apk use
+    // (assets/icon/android/res, made by scripts/gen-icon-assets.sh), not a copy.
+    sourceSets.getByName("main").res.srcDir("../../../assets/icon/android/res")
 }
 
 // The androidTest SecretRedactionTest scans the app's own sources for raw
@@ -65,6 +69,11 @@ dependencies {
     implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.lifecycle.runtime.compose)
     implementation("${libs.jna.get()}@aar")
+    // The QR scanner: CameraX preview + luma analysis frames (decoded in Rust; no ML Kit, no Play Services).
+    implementation(libs.camerax.core)
+    implementation(libs.camerax.camera2)
+    implementation(libs.camerax.lifecycle)
+    implementation(libs.camerax.view)
 
     testImplementation(libs.junit)
 

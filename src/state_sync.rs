@@ -36,6 +36,7 @@ impl StateSync for State {
         self.settle_confirm_plaintext();
         // `push` records each field it writes into `pushed`, so unchanged
         // values (incl. secrets) are never re-cloned.
+        self.refresh_status_flags();
         shell_sync::push(w, &mut self.pushed, &self.view);
         for effect in std::mem::take(&mut self.effects) {
             effects::perform(w, effect);

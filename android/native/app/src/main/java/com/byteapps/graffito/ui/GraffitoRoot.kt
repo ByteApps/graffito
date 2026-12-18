@@ -45,17 +45,27 @@ import com.byteapps.graffito.ui.screens.ActivityCallbacks
 import com.byteapps.graffito.ui.screens.ActivityScreen
 import com.byteapps.graffito.ui.screens.BumpDialog
 import com.byteapps.graffito.ui.screens.HomeScreen
+import com.byteapps.graffito.ui.screens.ChangeScreen
+import com.byteapps.graffito.ui.screens.CoinsCallbacks
+import com.byteapps.graffito.ui.screens.CoinsScreen
+import com.byteapps.graffito.ui.screens.SweepScreen
+import com.byteapps.graffito.ui.screens.ComposeScreen
+import com.byteapps.graffito.ui.screens.ConfirmScreen
+import com.byteapps.graffito.ui.screens.OversizeDialog
+import com.byteapps.graffito.ui.screens.PayFromScreen
 import com.byteapps.graffito.ui.screens.NbRenameDialog
 import com.byteapps.graffito.ui.screens.NoteCallbacks
 import com.byteapps.graffito.ui.screens.NoteScreen
 import com.byteapps.graffito.ui.screens.NotebooksScreen
 import com.byteapps.graffito.ui.screens.PublicKeysScreen
 import com.byteapps.graffito.ui.screens.ContactsCallbacks
+import com.byteapps.graffito.ui.screens.ScannerScreen
 import com.byteapps.graffito.ui.screens.ContactsScreen
 import com.byteapps.graffito.ui.screens.RemoveContactDialog
 import com.byteapps.graffito.ui.screens.RenameContactDialog
 import com.byteapps.graffito.ui.screens.ResetConfirmDialog
 import com.byteapps.graffito.ui.screens.SettingsScreen
+import uniffi.graffito_shell.ComposeAction
 import uniffi.graffito_shell.ContactsAction
 import com.byteapps.graffito.ui.screens.QrZoomDialog
 import uniffi.graffito_shell.ActivityAction
@@ -72,6 +82,11 @@ import com.byteapps.graffito.ui.screens.ImportKeyScreen
 import com.byteapps.graffito.ui.screens.InfoScreen
 import com.byteapps.graffito.ui.screens.OnboardingScreen
 import com.byteapps.graffito.ui.screens.PlaceholderScreen
+import com.byteapps.graffito.ui.screens.FundingWalletsScreen
+import com.byteapps.graffito.ui.screens.FundingWalletScreen
+import com.byteapps.graffito.ui.screens.ExportPsbtScreen
+import com.byteapps.graffito.ui.screens.ImportSignedPsbtScreen
+import com.byteapps.graffito.ui.screens.FundRenameDialog
 import com.byteapps.graffito.ui.screens.QuizScreen
 import com.byteapps.graffito.ui.screens.TermsScreen
 import com.byteapps.graffito.ui.screens.WelcomeCallbacks
@@ -97,6 +112,17 @@ import uniffi.graffito_shell.NotebooksView
 import uniffi.graffito_shell.PublicKeysView
 import uniffi.graffito_shell.ModalsView
 import uniffi.graffito_shell.SettingsView
+import uniffi.graffito_shell.ComposeView
+import uniffi.graffito_shell.ChangeView
+import uniffi.graffito_shell.PayFromView
+import uniffi.graffito_shell.ConfirmView
+import uniffi.graffito_shell.ExportPsbtView
+import uniffi.graffito_shell.FundingWalletScreenView
+import uniffi.graffito_shell.ConfirmAction
+import uniffi.graffito_shell.CoinsAction
+import uniffi.graffito_shell.CoinsView
+import uniffi.graffito_shell.SweepView
+import uniffi.graffito_shell.SettingsAction
 import uniffi.graffito_shell.Modal
 import uniffi.graffito_shell.OnboardingAction
 import uniffi.graffito_shell.OnboardingView
@@ -129,6 +155,14 @@ data class ScreenViews(
     val publicKeys: PublicKeysView,
     val modalsView: ModalsView,
     val settings: SettingsView,
+    val compose: ComposeView,
+    val change: ChangeView,
+    val payFrom: PayFromView,
+    val confirm: ConfirmView,
+    val coins: CoinsView,
+    val sweep: SweepView,
+    val exportPsbt: ExportPsbtView,
+    val fundingWalletScreen: FundingWalletScreenView,
     /** Per section: how many inputs the shell had processed when that section's view was read (Contract 5, "Input sequence"). */
     val applied: Map<uniffi.graffito_ffi.ViewSection, Long> = emptyMap(),
     /** Per section: how many published snapshots re-read it. A screen's action guard watches this (see [rememberActionGuard]). */
@@ -171,6 +205,21 @@ data class ScreenViews(
         is ViewInput.ComposeDefaultPayfrom -> copy(settings = settings.copy(composeDefaultPayfrom = input.v1))
         is ViewInput.ComposeDefaultCoins -> copy(settings = settings.copy(composeDefaultCoins = input.v1))
         is ViewInput.ComposeDefaultPqMlkem -> copy(settings = settings.copy(composeDefaultPqMlkem = input.v1))
+        is ViewInput.ComposeText -> copy(compose = compose.copy(composeText = input.v1))
+        is ViewInput.RateText -> copy(compose = compose.copy(rateText = input.v1))
+        is ViewInput.GiftSats -> copy(compose = compose.copy(giftSats = input.v1))
+        is ViewInput.PqPassphraseText -> copy(compose = compose.copy(pqPassphraseText = input.v1))
+        is ViewInput.SheetKind -> copy(compose = compose.copy(sheetKind = input.v1))
+        is ViewInput.CardOpen -> copy(compose = compose.copy(cardOpen = input.v1))
+        is ViewInput.PromoteDefault -> copy(compose = compose.copy(promoteDefault = input.v1))
+        is ViewInput.ChangeAddress -> copy(ui = ui.copy(changeAddress = input.v1))
+        is ViewInput.SweepRateText -> copy(sweep = sweep.copy(sweepRateText = input.v1))
+        is ViewInput.SweepInputsExpanded -> copy(sweep = sweep.copy(sweepInputsExpanded = input.v1))
+        is ViewInput.SweepFundExternal -> copy(sweep = sweep.copy(sweepFundExternal = input.v1))
+        is ViewInput.SweepLocktimeHeight -> copy(sweep = sweep.copy(sweepLocktimeHeight = input.v1))
+        is ViewInput.SweepLocktimeExpanded -> copy(sweep = sweep.copy(sweepLocktimeExpanded = input.v1))
+        is ViewInput.FundingDescriptor -> copy(fundingWalletScreen = fundingWalletScreen.copy(fundingDescriptor = input.v1))
+        is ViewInput.FundRenameInput -> copy(modalsView = modalsView.copy(fundRenameInput = input.v1))
         else -> this
     }
 
@@ -182,6 +231,7 @@ data class ScreenViews(
                 app.ui(), app.openModals(), app.info(), app.terms(), app.onboarding(), app.entropySource(),
                 app.dice(), app.backupWords(), app.quiz(), app.importKey(), app.accountPicker(),
                 app.home(), app.note(), app.activity(), app.notebooks(), app.publicKeys(), app.modals(), app.settings(),
+                app.compose(), app.change(), app.payFrom(), app.confirm(), app.coins(), app.sweep(), app.exportPsbt(), app.fundingWalletScreen(),
                 applied = uniffi.graffito_ffi.ViewSection.values().associateWith { applied },
             )
         }
@@ -192,10 +242,13 @@ data class ScreenViews(
  * Routes that show key material (recovery words, the roll fingerprint and last rolls, private keys,
  * the import and quiz fields): capture-proof, and so are the dialogs shown over them.
  */
-val SECURE_ROUTES = setOf(Route.BACKUP_WORDS, Route.PRIVATE_KEYS, Route.IMPORT_KEY, Route.QUIZ, Route.DICE)
+val SECURE_ROUTES = setOf(Route.BACKUP_WORDS, Route.PRIVATE_KEYS, Route.IMPORT_KEY, Route.QUIZ, Route.DICE, Route.EXPORT_PSBT, Route.IMPORT_SIGNED_PSBT)
 
-/** [SECURE_ROUTES], plus the note screen while the open note is private (its text is the secret). */
-fun isSecureRoute(route: Route, notePrivate: Boolean): Boolean = route in SECURE_ROUTES || (route == Route.NOTE && notePrivate)
+/** [SECURE_ROUTES], plus the note screen while the open note is private (its text is the secret), a private draft in compose, and a confirm screen that shows a note. */
+fun isSecureRoute(route: Route, notePrivate: Boolean, composePrivate: Boolean = false, confirmShowsNote: Boolean = false): Boolean =
+    route in SECURE_ROUTES || (route == Route.NOTE && notePrivate) ||
+        // Writing a private note: the draft is the secret. Confirm shows the note text it is about to publish.
+        (route == Route.COMPOSE && composePrivate) || (route == Route.CONFIRM && confirmShowsNote)
 
 /**
  * The last rolls for the dice screen: the tail of the rolls tapped on this screen while the list
@@ -227,6 +280,7 @@ fun GraffitoRoot(model: AppViewModel) {
             dispatch = model::dispatch,
             input = model::input,
             reread = model::reread,
+            newScanSession = model::scanSession,
             // A real app routes the flag through the shell (UiAction::SecureScreenChanged
             // reaches PlatformHost.set_secure_screen); a fixture app has no host call.
             onSecureScreen = { on ->
@@ -274,6 +328,8 @@ fun GraffitoContent(
     reread: (ViewSection) -> Unit = {},
     onSecureScreen: (Boolean) -> Unit = {},
     secureWindow: SecureWindow? = null,
+    /** Makes the QR scan session for the scan that is open now (the camera feeds it); null in tests that never open the camera. */
+    newScanSession: () -> uniffi.graffito_ffi.ScanSession? = { null },
 ) {
     val ui = views.ui
     val modals = views.modals
@@ -290,7 +346,8 @@ fun GraffitoContent(
 
     // Screens that show key material are capture-proof (the Slint app's list).
     // A private note's detail is capture-proof too (plan decision 10): the Slint list plus the note text.
-    val secure = isSecureRoute(route, views.note.noteIsPrivate) || Modal.PQ_IMPORTED_PRIVATE in modals
+    val secure = isSecureRoute(route, views.note.noteIsPrivate, views.compose.composePrivate, views.confirm.confirmNote.isNotEmpty()) || Modal.PQ_IMPORTED_PRIVATE in modals ||
+        (Modal.SCANNING in modals && views.modalsView.scanSecure)
     LaunchedEffect(secure) { onSecureScreen(secure) }
     // The window flag itself does not wait for the shell: the UI holds it while any secure
     // content is composed (see SecureWindow). Without a host-owned one (tests, previews) the
@@ -301,7 +358,7 @@ fun GraffitoContent(
         val activity = androidx.compose.ui.platform.LocalContext.current.findActivity()
         androidx.compose.runtime.DisposableEffect(activity) { sw.bind(activity?.window); onDispose { sw.bind(null) } }
     }
-    if (Modal.PQ_IMPORTED_PRIVATE in modals) HoldSecure(sw)
+    if (Modal.PQ_IMPORTED_PRIVATE in modals || (Modal.SCANNING in modals && views.modalsView.scanSecure)) HoldSecure(sw)
 
     // The shell's toast (copy confirmations), and a local notice for what this
     // build cannot do yet.
@@ -320,7 +377,7 @@ fun GraffitoContent(
     LaunchedEffect(publishedSeq) {
         if (publishedSeq > shownSeq) {
             shownSeq = publishedSeq
-            snackbars.showSnackbar("Note published. It's pending until confirmed.", duration = SnackbarDuration.Short)
+            snackbars.showSnackbar("Note published.", duration = SnackbarDuration.Short)
         }
     }
 
@@ -375,7 +432,7 @@ fun GraffitoContent(
         ) { r ->
             val back = { dispatch(Action.Ui(UiAction.NavBack)) }
             // The outgoing screen stays composed through the exit transition, so it keeps the flag.
-            if (isSecureRoute(r, views.note.noteIsPrivate)) HoldSecure(sw)
+            if (isSecureRoute(r, views.note.noteIsPrivate, views.compose.composePrivate, views.confirm.confirmNote.isNotEmpty())) HoldSecure(sw)
             when (r) {
                 Route.INFO -> InfoScreen(views.info, onBack = back)
                 Route.TERMS -> {
@@ -520,18 +577,48 @@ fun GraffitoContent(
                         onAddress = { input(ViewInput.ContactInput(it)) },
                         onRename = { a, n, synced -> dispatch(Action.Ui(UiAction.StartRename(a, n, synced))) },
                         onRemove = { a, n -> dispatch(Action.Contacts(ContactsAction.ConfirmRemove(a, n))) },
+                        onScan = { dispatch(Action.Contacts(ContactsAction.ContactScan)) },
                         onBack = back,
                     ),
                 )
+                Route.COMPOSE -> ComposeScreen(ui, views.compose, views.change, dispatch, input, onBack = back)
+                Route.CONFIRM -> ConfirmScreen(ui, views.confirm, onBroadcast = { dispatch(Action.Confirm(ConfirmAction.CONFIRM_BROADCAST)) }, onBack = back,
+                    onChangeFee = { dispatch(Action.Compose(ComposeAction.ChangeFee)) })
+                Route.PAY_FROM -> PayFromScreen(ui, views.payFrom, dispatch, input, onBack = back)
+                Route.CHANGE -> ChangeScreen(ui, views.change, dispatch, input, onBack = back)
+                Route.COINS -> CoinsScreen(
+                    ui, views.coins,
+                    CoinsCallbacks(
+                        onSegment = { dispatch(Action.Ui(UiAction.SetCoinsSegment(it))) },
+                        onCombineWallet = { dispatch(Action.Coins(CoinsAction.CONSOLIDATE_WALLET_OPEN)) },
+                        onCombineSpending = { dispatch(Action.Coins(CoinsAction.SPENDING_CONSOLIDATE_OPEN)) },
+                        onScanDeep = { dispatch(Action.Coins(CoinsAction.SPENDING_SCAN_DEEP)) },
+                        onSendAllOut = { dispatch(Action.Settings(SettingsAction.SweepOpen)) },
+                        onTransactions = { dispatch(Action.Ui(UiAction.OpenActivity)) },
+                        onExternalWallets = { input(ViewInput.FundingReturn(Route.COINS)); dispatch(Action.Ui(UiAction.OpenFunding)) },
+                        onRefresh = { dispatch(Action.Ui(if (ui.netBusy) UiAction.SyncBusyToast else UiAction.RefreshCoins)) },
+                    ),
+                )
+                Route.SWEEP -> SweepScreen(ui, views.sweep, dispatch, input, onBack = back)
+                Route.FUNDING_WALLETS -> FundingWalletsScreen(ui, dispatch, onBack = back)
+                Route.FUNDING_WALLET -> FundingWalletScreen(ui, views.fundingWalletScreen, dispatch, input, onBack = back)
+                Route.EXPORT_PSBT -> ExportPsbtScreen(ui, views.exportPsbt, dispatch, share, onBack = back)
+                Route.IMPORT_SIGNED_PSBT -> ImportSignedPsbtScreen(ui, dispatch, onBack = back)
                 else -> PlaceholderScreen(
                     r, onBack = if (tab == null) back else null,
-                    // The Coins screen is built in a later wave; until then the Wallet tab still reaches Transactions.
-                    onTransactions = if (r == Route.COINS) ({ dispatch(Action.Ui(UiAction.OpenActivity)) }) else null,
                 )
             }
         }
     }
     // Dialogs stay inside the provider: their windows read the overlay security.
+    if (Modal.SCANNING in modals) {
+        ScannerScreen(
+            hint = views.modalsView.scanHint,
+            shellProgress = views.modalsView.scanProgress,
+            newSession = newScanSession,
+            onCancel = { dispatch(Action.Ui(UiAction.CancelScan)) },
+        )
+    }
     if (Modal.NB_RENAME in modals) {
         NbRenameDialog(
             views.modalsView,
@@ -539,6 +626,14 @@ fun GraffitoContent(
             onSave = { dispatch(Action.Modals(ModalsAction.NbRenameSave(it))) },
             onCancel = { dispatch(Action.Ui(UiAction.NbRenameCancel)) },
             onDismiss = { dispatch(Action.Ui(UiAction.NavBack)) },
+        )
+    }
+    if (Modal.FUND_RENAME in modals) {
+        FundRenameDialog(
+            views.modalsView,
+            onInput = { input(ViewInput.FundRenameInput(it)) },
+            onSave = { dispatch(Action.Modals(ModalsAction.FundRenameSave(it))) },
+            onCancel = { dispatch(Action.Ui(UiAction.FundRenameCancel)) },
         )
     }
     if (Modal.RESET_CONFIRM in modals) {
@@ -575,13 +670,21 @@ fun GraffitoContent(
             onCancel = { dispatch(Action.Ui(UiAction.NavBack)) },
         )
     }
+    if (Modal.OVERSIZE in modals) {
+        OversizeDialog(
+            views.modalsView,
+            onSwitch = { dispatch(Action.Modals(ModalsAction.OversizeBump)) },
+            onDismiss = { dispatch(Action.Ui(UiAction.NavBack)) },
+        )
+    }
     if (Modal.QR_ZOOM in modals) {
         val rows = views.publicKeys.revealPublicRows
         // The shell's zoom flag does not say which QR was tapped: Home zooms the address; Public keys zooms the row tapped here.
         val tapped = if (route == Route.PUBLIC_KEYS) rows.firstOrNull { it.label == zoomedKey } ?: rows.firstOrNull() else null
         QrZoomDialog(
             when (route) {
-                Route.HOME -> views.home.addressQr
+                // "Add funds" on Compose / Pay from zooms the same receive address.
+                Route.HOME, Route.COMPOSE, Route.PAY_FROM -> views.home.addressQr
                 Route.PUBLIC_KEYS -> tapped?.qr
                 else -> null
             },

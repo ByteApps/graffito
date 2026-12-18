@@ -245,6 +245,8 @@ fn funding_wallet_row_from_slint(i: FundingWalletRow) -> sh::FundingWalletRow {
         coins: i.coins.iter().map(spend_coin_from_slint).collect(),
         coin_title: i.coin_title.to_string(),
         expanded: i.expanded,
+        // The desktop Slint row has no busy state (only the native shells show one).
+        busy: false,
     }
 }
 
@@ -428,8 +430,10 @@ pub(crate) fn pull_all(w: &AppWindow) -> Views {
         let g = w.global::<Ui>();
         v.ui.screen = route_from_screen(g.get_screen());
         v.ui.status = g.get_status().to_string();
+        v.ui.status_fee_too_low = g.get_status_fee_too_low();
         v.ui.net_busy = g.get_net_busy();
         v.ui.wallet_scan_busy = g.get_wallet_scan_busy();
+        v.ui.fees_pending = g.get_fees_pending();
         v.ui.toast_text = g.get_toast_text().to_string();
         v.ui.toast_open = g.get_toast_open();
         v.ui.toast_nonce = g.get_toast_nonce();
@@ -714,6 +718,9 @@ pub(crate) fn pull_all(w: &AppWindow) -> Views {
         v.compose.pq_pw_cost_caption = g.get_pq_pw_cost_caption().to_string();
         v.compose.pay_from_label = g.get_pay_from_label().to_string();
         v.compose.payfrom_source_label = g.get_payfrom_source_label().to_string();
+        v.compose.shortfall_sats = g.get_shortfall_sats().to_string();
+        v.compose.oversize_offer_bump = g.get_oversize_offer_bump();
+        v.compose.oversize_over_chars = g.get_oversize_over_chars().to_string();
         v.compose.sheet_kind = g.get_sheet_kind().to_string();
         v.compose.card_open = g.get_card_open();
         v.compose.promote_default = g.get_promote_default();
@@ -1112,6 +1119,7 @@ pub(crate) fn copy_inout(src: &Views, dst: &mut Views) {
     dst.ui.status = src.ui.status.clone();
     dst.ui.net_busy = src.ui.net_busy.clone();
     dst.ui.wallet_scan_busy = src.ui.wallet_scan_busy.clone();
+    dst.ui.fees_pending = src.ui.fees_pending.clone();
     dst.ui.toast_text = src.ui.toast_text.clone();
     dst.ui.toast_open = src.ui.toast_open.clone();
     dst.ui.toast_nonce = src.ui.toast_nonce.clone();
@@ -1326,6 +1334,10 @@ pub(crate) fn push(w: &AppWindow, prev: &mut Views, next: &Views) {
             g.set_wallet_scan_busy(next.ui.wallet_scan_busy);
             prev.ui.wallet_scan_busy = next.ui.wallet_scan_busy;
         }
+        if prev.ui.fees_pending != next.ui.fees_pending {
+            g.set_fees_pending(next.ui.fees_pending);
+            prev.ui.fees_pending = next.ui.fees_pending;
+        }
         if prev.ui.toast_text != next.ui.toast_text {
             g.set_toast_text(next.ui.toast_text.as_str().into());
             prev.ui.toast_text = next.ui.toast_text.clone();
@@ -1365,6 +1377,10 @@ pub(crate) fn push(w: &AppWindow, prev: &mut Views, next: &Views) {
         if prev.ui.apple_platform != next.ui.apple_platform {
             g.set_apple_platform(next.ui.apple_platform);
             prev.ui.apple_platform = next.ui.apple_platform;
+        }
+        if prev.ui.status_fee_too_low != next.ui.status_fee_too_low {
+            g.set_status_fee_too_low(next.ui.status_fee_too_low);
+            prev.ui.status_fee_too_low = next.ui.status_fee_too_low;
         }
         if prev.ui.desktop_platform != next.ui.desktop_platform {
             g.set_desktop_platform(next.ui.desktop_platform);
@@ -2275,6 +2291,18 @@ pub(crate) fn push(w: &AppWindow, prev: &mut Views, next: &Views) {
             g.set_payfrom_source_label(next.compose.payfrom_source_label.as_str().into());
             prev.compose.payfrom_source_label = next.compose.payfrom_source_label.clone();
         }
+        if prev.compose.shortfall_sats != next.compose.shortfall_sats {
+            g.set_shortfall_sats(next.compose.shortfall_sats.as_str().into());
+            prev.compose.shortfall_sats = next.compose.shortfall_sats.clone();
+        }
+        if prev.compose.oversize_offer_bump != next.compose.oversize_offer_bump {
+            g.set_oversize_offer_bump(next.compose.oversize_offer_bump);
+            prev.compose.oversize_offer_bump = next.compose.oversize_offer_bump;
+        }
+        if prev.compose.oversize_over_chars != next.compose.oversize_over_chars {
+            g.set_oversize_over_chars(next.compose.oversize_over_chars.as_str().into());
+            prev.compose.oversize_over_chars = next.compose.oversize_over_chars.clone();
+        }
         if prev.compose.sheet_kind != next.compose.sheet_kind {
             g.set_sheet_kind(next.compose.sheet_kind.as_str().into());
             prev.compose.sheet_kind = next.compose.sheet_kind.clone();
@@ -2944,6 +2972,7 @@ mod tests {
                 coins: fill_spend_coin(),
                 coin_title: "coin_title-1".to_string(),
                 expanded: true,
+                busy: false,
             },
             sh::FundingWalletRow {
                 id: "id-2".to_string(),
@@ -2954,6 +2983,7 @@ mod tests {
                 coins: fill_spend_coin(),
                 coin_title: "coin_title-2".to_string(),
                 expanded: false,
+                busy: false,
             },
         ]
     }
@@ -3072,6 +3102,7 @@ mod tests {
         v.ui.status = "status-v".to_string();
         v.ui.net_busy = !v.ui.net_busy;
         v.ui.wallet_scan_busy = !v.ui.wallet_scan_busy;
+        v.ui.fees_pending = !v.ui.fees_pending;
         v.ui.toast_text = "toast_text-v".to_string();
         v.ui.toast_open = !v.ui.toast_open;
         v.ui.toast_nonce = v.ui.toast_nonce + 14;
@@ -3083,6 +3114,7 @@ mod tests {
         v.ui.terms_accept_mode = !v.ui.terms_accept_mode;
         v.ui.apple_platform = !v.ui.apple_platform;
         v.ui.desktop_platform = !v.ui.desktop_platform;
+        v.ui.status_fee_too_low = !v.ui.status_fee_too_low;
         v.ui.biometric_name = "biometric_name-v".to_string();
         v.ui.backup_words = "backup_words-v".into();
         v.ui.backup_word_list = vec![
@@ -3300,6 +3332,9 @@ mod tests {
         v.compose.pq_pw_cost_caption = "pq_pw_cost_caption-v".to_string();
         v.compose.pay_from_label = "pay_from_label-v".to_string();
         v.compose.payfrom_source_label = "payfrom_source_label-v".to_string();
+        v.compose.shortfall_sats = "shortfall_sats-v".to_string();
+        v.compose.oversize_offer_bump = !v.compose.oversize_offer_bump;
+        v.compose.oversize_over_chars = "oversize_over_chars-v".to_string();
         v.compose.sheet_kind = "sheet_kind-v".to_string();
         v.compose.card_open = !v.compose.card_open;
         v.compose.promote_default = !v.compose.promote_default;

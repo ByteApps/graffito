@@ -154,7 +154,7 @@ jobs:
           # A pull_request run checks out the merge commit: its first parent is the base, so this is the PR's change.
           git diff --name-only HEAD^1 HEAD > changed.txt
           echo "$(wc -l < changed.txt) changed files"
-          apple_relevant="$(grep -vE '^(android/|docs/|scripts/check-bare-clicks\.sh$|[^/]+\.md$)' changed.txt || true)"
+          apple_relevant="$(grep -vE '^(android/|docs/|scripts/check-bare-clicks\.sh$|scripts/check-android-ids\.py$|[^/]+\.md$)' changed.txt || true)"
           if [ -n "$apple_relevant" ]; then
             echo "apple=true" >> "$GITHUB_OUTPUT"
             echo "Mac and iOS jobs run; first files that need them:"; echo "$apple_relevant" | head -5
@@ -188,6 +188,16 @@ jobs:
       # keychain: macOS only. Without it only ~40 of ~150 shell tests run.
       - name: Shell tests with the app feature
         run: cargo test --locked -p graffito-shell --features app
+      # The bridge crate links graffito-platform's keychain too (macOS, iOS
+      # and Android only), so its unit tests run here, not on Linux. Their
+      # fixture-count pin went stale through two waves before this ran.
+      # tests/contract.rs checks the bridge interface against the golden
+      # dump here too: it finds the rlibs in both of cargo's build-dir
+      # layouts (flat deps/ up to 1.9x, per-unit build/<pkg>/<hash>/out/
+      # on current stable), so it runs on this job's stable as well as on
+      # the pinned local toolchain.
+      - name: Bridge (graffito-ffi) unit and contract tests
+        run: cargo test --locked -p graffito-ffi
 
   ios-app:
     needs: changes
@@ -241,12 +251,22 @@ jobs:
   # builds the test-hooks library for x86_64 and tells Gradle to package that
   # ABI; nothing here touches the arm64 jniLibs. The Kotlin bindings are
   # committed (scripts/build-bridge.sh --android regenerates them), so only
-  # the .so is built. No node: the real-node suites are not part of it.
-  native-android-app:
+  # the .so is built.
+  #
+  # The suite runs as 4 shards, each on its own runner, emulator and regtest
+  # node, with whole test classes assigned by scripts/android-test-shard.py
+  # (one emulator ran it in ~44 min; a failure re-ran all of it). The required
+  # check keeps its name: native-android-app below waits for every shard and
+  # checks the combined totals and that every class reported results.
+  native-android-shard:
     if: ${{ !inputs.apple_only }}
-    name: Native Android app (build + instrumentation tests)
+    name: Native Android tests (shard ${{ matrix.shard }} of 4)
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - name: Fetch git dependencies over https
@@ -267,6 +287,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: No bare performClick in instrumentation tests
         run: scripts/check-bare-clicks.sh
+      - name: Test tags come only from the generated identifier list (static IdentifiersTest)
+        run: python3 scripts/check-android-ids.py --self-test && python3 scripts/check-android-ids.py
       - name: Build the UniFFI library with test hooks (x86_64)
         run: |
           # Same command as scripts/build-bridge.sh --android --test-hooks,
@@ -327,6 +349,73 @@ jobs:
           done
           echo "::error::emulator system image download failed 3 times."
           exit 1
+      # The write-path gate (WaveFourRealModeTest) broadcasts and confirms notes on a real node. Same
+      # pinned, signature-checked recipe as the Core crates job.
+      - name: Start a regtest Bitcoin Core node
+        env:
+          BITCOIN_VERSION: "29.0"
+          # The release tarball's SHA-256, pinned once it passed the checks
+          # below. Both pins must match: SHA256SUMS must carry at least
+          # BITCOIN_MIN_SIGS good signatures from builder keys in
+          # bitcoin-core/guix.sigs at GUIX_SIGS_COMMIT, and the tarball must
+          # match both SHA256SUMS and BITCOIN_SHA256.
+          BITCOIN_SHA256: "a681e4f6ce524c338a105f214613605bac6c33d58c31dc5135bbc02bc458bb6c"
+          GUIX_SIGS_COMMIT: "5371b1aedc0e712bbac3d35c1e9b95f9028f4e96"
+          BITCOIN_MIN_SIGS: "3"
+        run: |
+          set -euo pipefail
+          tarball="bitcoin-${BITCOIN_VERSION}-x86_64-linux-gnu.tar.gz"
+          base="https://bitcoincore.org/bin/bitcoin-core-${BITCOIN_VERSION}"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o "$tarball" "$base/$tarball"
+          curl -fsSL --retry 3 -O "$base/SHA256SUMS"
+          curl -fsSL --retry 3 -O "$base/SHA256SUMS.asc"
+          git init --quiet guix.sigs
+          git -C guix.sigs fetch --quiet --depth 1 https://github.com/bitcoin-core/guix.sigs.git \
+            "${GUIX_SIGS_COMMIT:-HEAD}"
+          git -C guix.sigs checkout --quiet --detach FETCH_HEAD
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"; mkdir -m 700 "$GNUPGHOME"
+          gpg --quiet --import guix.sigs/builder-keys/*.gpg 2> /dev/null || true
+          good="$(gpg --status-fd 1 --verify SHA256SUMS.asc SHA256SUMS 2> /dev/null | grep -c '^\[GNUPG:\] GOODSIG' || true)"
+          echo "SHA256SUMS: $good good builder signatures (need $BITCOIN_MIN_SIGS)"
+          [ "$good" -ge "$BITCOIN_MIN_SIGS" ]
+          grep " $tarball\$" SHA256SUMS | sha256sum -c -
+          echo "$BITCOIN_SHA256  $tarball" | sha256sum -c -
+          tar -xzf "$tarball"
+          bin="$RUNNER_TEMP/bitcoin-${BITCOIN_VERSION}/bin"
+          datadir="$RUNNER_TEMP/bitcoind"
+          mkdir -p "$datadir"
+          pass="$(openssl rand -hex 16)"
+          echo "::add-mask::$pass"
+          rpc=(-regtest -datadir="$datadir" -rpcuser=ci -rpcpassword="$pass" -rpcport=18443)
+          "$bin/bitcoind" "${rpc[@]}" -daemon -txindex=1 -fallbackfee=0.0002 \
+            -rpcbind=127.0.0.1 -rpcallowip=127.0.0.1 -datacarriersize=100000
+          # 29.0 relays OP_RETURN up to 83 bytes; Core 30+ (what local runs and current nodes use) up to 100,000.
+          # The app publishes at the newer policy, so this node does too (#105: the 29.0 default refused a note).
+          cli=("$bin/bitcoin-cli" "${rpc[@]}" -rpcwait -rpcwaittimeout=60)
+          "${cli[@]}" createwallet testwallet > /dev/null
+          addr="$("${cli[@]}" -rpcwallet=testwallet getnewaddress "" bech32m)"
+          # 200 blocks: the first 100 coinbases mature, 5,000 BTC to spend.
+          "${cli[@]}" generatetoaddress 200 "$addr" > /dev/null
+          for _ in $(seq 60); do
+            [ "$("${cli[@]}" getindexinfo txindex | jq -r '.txindex.synced')" = true ] && break
+            sleep 1
+          done
+          echo "height $("${cli[@]}" getblockcount), testwallet $("${cli[@]}" -rpcwallet=testwallet getbalance) BTC"
+          {
+            echo "CN_NETWORK=regtest"
+            echo "CN_NODE_HOST=127.0.0.1"
+            echo "CN_NODE_PORT=18443"
+            echo "CORE_RPC_USER=ci"
+            echo "CORE_RPC_PASS=$pass"
+            echo "CN_WATCH_WALLET=ci-watch-${GITHUB_RUN_ID}"
+          } >> "$GITHUB_ENV"
+      - name: This shard's test classes
+        run: |
+          classes="$(python3 scripts/android-test-shard.py --shards 4 --index ${{ matrix.shard }})"
+          test -n "$classes"
+          echo "$classes" | tr ',' '\n'
+          echo "SHARD_CLASSES=$classes" >> "$GITHUB_ENV"
       - name: Instrumentation tests (API 36, x86_64, Google APIs)
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -337,25 +426,67 @@ jobs:
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           disable-animations: true
-          script: cd android/native && ./gradlew --console=plain -Pgraffito.abis=x86_64 :app:connectedDebugAndroidTest
+          # The emulator reaches the runner's node through adb reverse; credentials go in as instrumentation
+          # arguments (masked in the log) and require_node=1 turns a missing node into a failure, not a skip.
+          # The device log runs to a file for the whole suite (uploaded on failure): the core's lines reach it through
+          # RealEnv (tag GraffitoCore), so a failed run in CI says what the shell did.
+          script: |
+            mkdir -p "$GITHUB_WORKSPACE/android/native/app/build" && adb logcat -c || true
+            sh -c 'adb logcat -v threadtime > "$GITHUB_WORKSPACE/android/native/app/build/device-logcat.txt" 2>&1 &'
+            adb reverse tcp:18443 tcp:18443 && cd android/native && ./gradlew --console=plain -Pgraffito.abis=x86_64 -Pandroid.testInstrumentationRunnerArguments.node_port=18443 -Pandroid.testInstrumentationRunnerArguments.node_user="$CORE_RPC_USER" -Pandroid.testInstrumentationRunnerArguments.node_pass="$CORE_RPC_PASS" -Pandroid.testInstrumentationRunnerArguments.require_node=1 -Pandroid.testInstrumentationRunnerArguments.class="$SHARD_CLASSES" :app:connectedDebugAndroidTest
       - name: Test totals and floor
         # Runs after a failed emulator step too, so the log always says how many
-        # tests ran. The floor exists so an empty or partial run cannot pass:
-        # raise it as the suite grows (same number as ANDROID_TEST_FLOOR in
-        # scripts/native-verify.sh).
+        # tests ran. A shard that ran nothing fails here; the suite-wide floor
+        # and the every-class check are in native-android-app.
         if: always()
-        run: python3 scripts/junit-totals.py android/native/app/build/outputs/androidTest-results --floor 120
+        run: python3 scripts/junit-totals.py android/native/app/build/outputs/androidTest-results --floor 1
+      - name: Upload JUnit results for the combined check
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-android-junit-${{ matrix.shard }}
+          path: android/native/app/build/outputs/androidTest-results/
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Upload test results and screenshots
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: native-android-test-results
+          name: native-android-test-results-${{ matrix.shard }}
           path: |
             android/native/app/build/outputs/androidTest-results/
             android/native/app/build/outputs/connected_android_test_additional_output/
             android/native/app/build/reports/androidTests/
+            android/native/app/build/device-logcat.txt
           if-no-files-found: ignore
           retention-days: 7
+
+  # The required check: passes only when every shard passed, the shards
+  # together ran at least the floor (raise it as the suite grows; same number
+  # as ANDROID_TEST_FLOOR in scripts/native-verify.sh), and every test class
+  # in the suite reported results, so a class no shard ran cannot pass.
+  native-android-app:
+    if: ${{ always() && !inputs.apple_only }}
+    needs: native-android-shard
+    name: Native Android app (build + instrumentation tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-android-junit-*
+          path: junit
+      - name: Every shard passed
+        run: |
+          echo "shards: ${{ needs.native-android-shard.result }}"
+          test "${{ needs.native-android-shard.result }}" = success
+      - name: Shard plan self-test
+        run: python3 scripts/android-test-shard.py --self-test
+      - name: Combined totals and floor
+        run: python3 scripts/junit-totals.py junit --floor 120
+      - name: Every test class reported results
+        run: python3 scripts/android-test-shard.py --check junit
 
   # GitHub sometimes runs out of its macOS arm64 runners: a Mac or iOS job then waits ~15 min, is
   # "not acquired by Runner of type hosted even after multiple attempts" and is cancelled (11 times on
@@ -368,10 +499,14 @@ jobs:
   # from the default branch's copy.
   rerun-apple-on-runner-shortage:
     name: Re-run Apple jobs after a runner shortage
-    needs: [macos-app, ios-app]
+    needs: [changes, macos-app, ios-app]
+    # Any outcome but success when the Apple jobs were meant to run: a runner shortage came back as "cancelled" on
+    # #109 and a list match on ["cancelled","failure"] still skipped this job. The step below re-runs only when the
+    # "not acquired by Runner" annotation is there, so a broader condition costs one short job, never a stray re-run.
     if: >-
       always() && github.event_name != 'merge_group' && github.event_name != 'push' &&
-      (contains(fromJSON('["cancelled","failure"]'), needs.macos-app.result) || contains(fromJSON('["cancelled","failure"]'), needs.ios-app.result)) &&
+      (github.event_name != 'pull_request' || needs.changes.outputs.apple == 'true') &&
+      (needs.macos-app.result != 'success' || needs.ios-app.result != 'success') &&
       (github.event_name != 'workflow_dispatch' || inputs.attempt < 3) &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest

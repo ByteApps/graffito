@@ -179,7 +179,7 @@ class WaveTwoScreensTest {
         rule.onNodeWithText("Done").settledClick(rule)
         waitInputs(listOf(ViewInput.FilterExpanded(true), ViewInput.FilterExpanded(false)))
         // The publish Snackbar is for a note published while this is open, not for the list as it opens.
-        assertEquals(0, onText("Note published. It's pending until confirmed."))
+        assertEquals(0, onText("Note published."))
         rule.onAllNodesWithTag(Ids.OPEN_NOTE)[0].settledClick(rule)
         tap(Ids.COMPOSE_OPEN)
         assertEquals("Transactions is not on the Notes bar", 0, count(Ids.OPEN_ACTIVITY))

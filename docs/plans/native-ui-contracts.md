@@ -474,7 +474,14 @@ public key (watch-only)"), next to the unchanged `import_feedback` text and
 that leaves the text in the field unchanged, such as "clipboard empty" or an
 unreadable file; shown on the import screen, never in `ui.status`, and it
 does not touch `import_ready` / `import_feedback_kind`; cleared on the next
-edit, a successful paste or file read, and when the screen is left). A root key import lands on the notebook list; the
+edit, a successful paste or file read, and when the screen is left), and
+`import_suggestion_words: SecretList` (additive, 2026-12-17: the autocomplete
+words for the last typed token, one BIP-39 English word per element, at most
+six, no separators; empty when there is nothing to suggest; native clients
+render one chip per element. `import_suggestions` stays the Slint display
+line `"… a · b"` built from the same words, and must not be split into
+chips: its ellipsis and separators became chips that typed themselves into
+the phrase on Android). A root key import lands on the notebook list; the
 feedback no longer says the user will choose an account ("... OK — opens
 your notebooks"). Fixtures `import-key-valid`, `import-key-invalid`.
 **Import feedback, reworded (2026-12-13).** `ImportFeedbackKind::Incomplete(String)`
@@ -749,6 +756,61 @@ are different elements).
 `update_home_notes` over the decrypted texts the store already holds, with
 its own count field; it needs no store change.
 
+## Contract additions (scanner, 2026-12-15)
+
+All additive: `CONTRACT_VERSION` stays 1. Slint keeps working: it never
+dispatches the `*Scan` actions (its per-purpose scan threads are unchanged)
+and ignores the two new `ModalsView` fields.
+
+**Types.** `ScanPurpose { ImportKey, Contact, Change, Funding, SignedPsbt }`
+(`graffito_shell::scan`), `ScanStep { Continue(progress), Done, Failed(reason) }`
+and the `ScanSession` object (`graffito-ffi`). `ModalsView::scan_purpose:
+Option<ScanPurpose>` (None while no scan is open) and `ModalsView::scan_secure:
+bool` (true only for `ImportKey`: hide the screen from screenshots while it is
+open). Both are shell-written.
+
+**Actions.** `ChangeAction::ChangeScan`, `FundingWalletScreenAction::FundingScan`,
+`ContactsAction::ContactScan` and `ImportSignedPsbtAction::PsbtImportScan` are
+now real in the native driver: they set `ui.scanning`, `modals.scan_hint` (the
+Slint app's strings), `modals.scan_progress = 0`, `modals.scan_purpose`, and
+start a new scan generation. `ImportKeyAction::ImportScan` stays a no-op and
+`ScanPurpose::ImportKey` routes nowhere: key scans are a separate, reviewed
+unit. `UiAction::CancelScan` (and back) closes the overlay and cancels the
+session.
+
+**Session.** `GraffitoApp::scan_session() -> ScanSession` reads the open
+purpose; create it when the scanner screen appears. `ScanSession::push_frame(
+luma, width, height, row_stride) -> ScanStep` is called from the camera
+analysis thread with the Y plane (`row_stride >= width`). It decodes with
+`rqrr`, routes the text through the shell, and on completion posts the result
+onto the shell thread through the same queue the shell's worker threads use.
+The decoded text never crosses back to the native layer. `Failed` reasons:
+`cancelled` (cancel, back, or a newer scan started), `no scan open`,
+`not supported` (key scan), `stopped`, `bad frame size`, `bad frame buffer`.
+After `Done` or `Failed` the native side stops the camera. A frame with no QR
+is `Continue` (no dispatch).
+
+| Purpose | Routing after decode |
+|---|---|
+| Contact | `normalize_addr` -> `ui.contact_input` -> `ContactsAction::PickContact` |
+| Change | `normalize_addr` -> `ui.change_address`, `ui.change_expanded` -> `UiAction::ComposeChanged` |
+| Funding | `ur:` parts fed to the account UR decoder (progress reported); complete -> `UiAction::FundingImportUr(parts joined by a space)`; a non-UR text -> `extract_descriptor` -> `funding_descriptor` -> `FundingWalletScreenAction::FundingChanged` |
+| SignedPsbt | `ur:` parts fed to the `crypto-psbt` decoder (progress reported); complete -> `UiAction::PsbtLoaded(hex)`; a non-UR text is passed through as is |
+
+Progress also lands in `modals.scan_progress`. Log: `cb: scan done
+purpose=<contact|change|funding|signed-psbt> len=<bytes>`, never the text.
+
+**Test hook.** `GraffitoApp::inject_scan(text) -> ScanStep` runs the same
+post-decode routing for the open scan. It works in fixture mode (the resulting
+action is recorded in `dispatched()` and the overlay closes) and in real mode
+only when the library was built with `test-hooks` (like `storage_probe`; the
+call is always exported, and answers `Failed("test hook disabled")` elsewhere).
+
+**Fixtures.** `scanner-contact`, `scanner-change`, `scanner-funding`,
+`scanner-psbt-progress` (progress 0.5), and `change-custom` (Change with the custom-address field open); 82 in all. `modal-scanning` now also
+carries `scan_purpose = Contact`. Bindings, golden dump and snapshots
+regenerated.
+
 ## Contract version
 
 `CONTRACT_VERSION` (`graffito-shell/src/lib.rs`), exposed as
@@ -835,3 +897,13 @@ One line per contract change, newest last: date, what, the version after it.
 - 2026-12-14: additive (version stays 1), plain-language status copy: `SettingsView::node_health_caveat` (default empty; a note about a working node connection, shown as its own line under `node_health_text`; `UiView::node_health_warn` stays true when the caveat is a real warning or the check failed), and new wording for the node-health, dust-gift and invalid-address strings (`graffito_shell::copy`). Health status now reads "Connected · block 4,603" / "Connected · Electrum server 0.10.9 · block 4,603". Bindings, golden dump and fixture snapshots regenerated.
 - 2026-12-14: additive (version stays 1), structured confirm and compose facts so the native apps stop guessing from display strings: `ConfirmView::{confirm_private, confirm_directed, confirm_network, confirm_recipient_name, confirm_total_sats}` (private and directed come from the signed bytes; `confirm_total_sats` is every input minus the outputs that return to the user, i.e. fee plus gifts and any payment to others, empty when an input amount is unknown), `PsbtRow::address_full` (the untruncated address; empty for outpoint-only input rows and the OP_RETURN row), `ComposeView::{cost_total_with_gift, gift_recipient_count}` (`ui.cost_total` keeps meaning fee plus folded dust). Defaults are empty/false/0; fixtures `confirm*`/`compose*` carry consistent values; Swift, Kotlin and the golden interface dump regenerated together.
 - 2026-12-14: additive (version stays 1), Review shows a private note's typed text: `ConfirmView::confirm_note_plaintext: Secret` (the text of a PRIVATE note this session's compose sealed into the tx under review, bound to that compose payload and checked against the decoded bytes; empty for public notes, non-note txs, externally-signed PSBTs, rebroadcasts and bumps; cleared on cancel, on Publish and on leaving Review; render under "Your note (encrypted on-chain)", never copy it) and `ConfirmView::confirm_readers` (one line on who can read the note, from the signed header flags; an ML-KEM directed note says the sender cannot decrypt it from the chain); `TxSummary::{note_flags, note_multi_count}` in app-core; fixture `confirm-private` (68 in all), the `confirm` fixture carries the public readers line; Swift, Kotlin, Slint globals and the golden interface dump regenerated together.
+- 2026-12-14: additive (version stays 1), node fee refusal: `UiView::status_fee_too_low` (default false; derived from `ui.status`, true exactly while the status carries the node's fee-too-low refusal, so it clears when the status is cleared or replaced) and `ComposeAction::ChangeFee` (from Review it cancels the confirm exactly as `ConfirmCancel` does and then opens the fee card like `CardRow("fee")`; from Compose it just opens the fee card; id `compose.change-fee`, added to `ids.txt`). Wording: the fee refusal reads "Your node turned this note down because the fee is too low. Go back and choose a higher fee.", the gift minimum "A gift must be at least 330 sats. Enter 330 or more.", and the compose quantum pill/row copy says "Quantum off" / "Quantum protection 768+1024" / "No quantum key · X of Y" instead of "PQ …". Bindings, golden dump and fixture snapshots regenerated.
+- 2026-12-15: additive (version stays 1), actions for the two Compose dead ends: `ComposeView::shortfall_sats` (thousands-separated sats the selection lacks for this note, "" when funds suffice or no sats comparison exists, e.g. external-only), `ComposeView::oversize_offer_bump` (true while the draft is oversize AND a larger chunk size would fit; mirrors `ModalsView::oversize_offer_bump`, the action is the existing `ModalsAction::OversizeBump`), `ComposeView::oversize_over_chars` (characters to cut at the current chunk size, counted in characters not bytes; "" when not oversize) and `ComposeAction::AddFunds` (from Compose or Pay from, opens the receive-address QR zoom for the active notebook over the current screen; back closes it onto the same screen; id `compose.add-funds`, added to `ids.txt`). Bindings, golden dump and fixture snapshots regenerated.
+- 2026-12-15: fixtures only (no contract change), Wave 5 unit A: `coins-spending` (Coins on the spending-wallet segment with three coins), `sweep-ready` and `consolidate-ready` (the sweep / consolidate form as `set_sweep_dest` / `open_notebook_consolidate` leave it: tier, rate, cost line, four coins, locktime panel); fixture count 69 -> 72 in Kotlin and Swift contract tests and both FlowSpec name lists. Snapshots added.
+- 2026-12-15: additive (version stays 1), Wave 5B external wallets and the PSBT hand-off: `ExportPsbtView::psbt_base64` (the unsigned PSBT as base64, the text Copy puts on the clipboard; empty when none is built, cleared when the PSBT is discarded), five fixtures (`funding-wallets-empty`, `funding-wallet-blank`, `funding-wallet-invalid`, `export-psbt-multiframe`, `import-signed-psbt-error`; 74 in all), one identifier (`import-signed-psbt.field`). The signed-PSBT paste path is the existing `UiAction::PsbtLoaded(text)`. Bindings, golden dump and fixture snapshots regenerated.
+- 2026-12-15: additive (version stays 1), native QR scanner: `ScanPurpose`, `ScanStep`, `ScanSession` (`push_frame`), `GraffitoApp::{scan_session, inject_scan}`, `ModalsView::{scan_purpose, scan_secure}`, the four `*Scan` actions made real, five fixtures (82 in all). See "Contract additions (scanner)".
+- 2026-12-17: additive (version stays 1), async external-wallet scan: `FundingWalletScreenView::funding_busy` (default false; true while the first scan of a saved wallet runs off the shell thread, so Save is disabled; cleared on result or when the Add screen is reopened). No fixture change. Bindings, golden dump and snapshots regenerated.
+- 2026-12-17: additive (version stays 1), no more shell-thread network waits: `FundingWalletRow::busy` (default false; true while a Pay-from header-tap scan or an External wallets "Refresh balance" scan of that wallet runs off the shell thread, so its header and refresh item are disabled). The watch-mode bump fetch reuses the Activity row's existing `busy`. No fixture-count change. Bindings, golden dump and snapshots regenerated.
+- 2026-12-17: additive (version stays 1), async fee rates: `UiView::fees_pending` (default false; true while the fee rates are unknown — fetch running or failed — and the open screen's rate is not a custom one, so Sign / Combine are disabled; recomputed on every publish). No fixture change. Bindings, golden dump and snapshots regenerated.
+- 2026-12-18: semantics only (no field change, version stays 1): `UiView::fees_pending` is now true only while the fee fetch is still RUNNING; after a FAILED fetch it is false so Sign / Combine stay tappable and the tap shows the plain status and retries (the money gate itself stays closed). A node that answers with no estimate yields known rates at the minimum relay rate, never a gate.
+- 2026-12-17: additive (version stays 1), import autocomplete as data: `ImportKeyView::import_suggestion_words: SecretList` (the BIP-39 words for the last typed token, at most six, secret-typed like `import_suggestions`; Android renders one chip per element instead of splitting the Slint display line, whose "…" and "·" showed as chips and typed themselves into the phrase), one identifier (`import-key.suggestion.<n>`). No fixture change. Bindings and golden dump regenerated.

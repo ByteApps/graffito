@@ -76,6 +76,7 @@ object Ids {
     const val IMPORT_SCAN = "import-key.import-scan"
     const val IMPORT_FILE = "import-key.import-file"
     const val IMPORT_FEEDBACK = "import-key.feedback"
+    fun importSuggestion(n: Int) = "import-key.suggestion.$n"
 
     // Account picker. Previous and Next both send `accounts-page` (with -1 / +1).
     const val ACCOUNTS_PAGE = "account-picker.accounts-page"
@@ -199,6 +200,92 @@ object Ids {
     const val REMOVE_CONTACT = "modals.remove-contact"
     const val CANCEL_REMOVE = "ui.cancel-remove"
 
+    // Wave 4 (write path): compose, its per-note sheets, confirm, pay from, change.
+    const val COMPOSE_TEXT = "compose.text-field"
+    const val COMPOSE_RECIPIENT = "compose.recipient-field"
+    const val COMPOSE_PASSPHRASE = "compose.passphrase-field"
+    const val ADD_RECIPIENT = "compose.add-recipient-open"
+    const val REMOVE_CHIP = "compose.remove-chip"
+    const val CARD_TOGGLE = "compose.card-toggle"
+    const val CARD_ROW = "compose.card-row"
+    const val COMPOSE_RESET = "compose.compose-reset-overrides"
+    const val COMPOSE_EDIT_DEFAULTS = "compose.compose-edit-defaults"
+    const val COMPOSE_CHANGE_FEE = "compose.change-fee"
+    const val COMPOSE_LARGER_PIECES = "compose.larger-pieces"
+    const val COMPOSE_ADD_FUNDS = "compose.add-funds"
+    const val COMPOSE_SEND = "compose.compose-send"
+    const val COMPOSE_SEND_SPENDING = "compose.spending-compose-send"
+    const val COMPOSE_SEND_MIXED = "compose.compose-send-mixed"
+    const val FUND_BUILD = "compose.fund-build"
+    const val OPEN_FUNDING = "ui.open-funding"
+    const val OPEN_FUNDING_SCREEN = "compose.open-funding-screen"
+    const val OPEN_CHANGE = "compose.change-open"
+    const val SET_VISIBILITY = "compose.set-compose-visibility"
+    const val SET_FEE_TIER = "compose.set-fee-tier"
+    const val SET_FEE_RATE = "compose.set-fee-rate"
+    const val SET_GIFT = "compose.set-compose-gift"
+    const val SET_PASSPHRASE_ENABLED = "compose.set-passphrase-enabled"
+    const val GENERATE_PASSPHRASE = "compose.pq-generate-passphrase"
+    const val COPY_PASSPHRASE = "compose.pq-passphrase-copy"
+    const val SET_PW_COST = "compose.pq-pw-cost-changed"
+    const val SET_MLKEM = "compose.pq-mlkem-toggled"
+    const val SHEET_DONE = "compose.sheet-done"
+    const val SET_PAY_FROM = "ui.set-pay-from"
+    /** The custom change address field (its edits send `UiAction::ComposeChanged`). */
+    const val CHANGE_ADDRESS_FIELD = "ui.compose-changed"
+    const val CHANGE_PICK = "change.change-pick"
+    const val CONFIRM_BROADCAST = "confirm.confirm-broadcast"
+    const val CONFIRM_SUMMARY = "confirm.summary"
+    const val MODAL_OVERSIZE = "modal.oversize"
+    const val OVERSIZE_BUMP = "modals.oversize-bump"
+    const val PAYFROM_EXPAND = "pay-from.payfrom-expand"
+    const val TOGGLE_COIN = "pay-from.toggle-coin"
+    const val SET_COIN_STRATEGY = "pay-from.set-coin-strategy"
+    const val FUNDING_REFRESH = "pay-from.funding-refresh"
+    fun payFromCoinRow(index: Int) = "pay-from.coin-row.$index"
+    // External wallets, the PSBT hand-off (Wave 5B).
+    const val FUNDING_ADD = "funding-wallets.add-funding-wallet"
+    const val FUNDING_REMOVE = "funding-wallets.remove-funding-wallet"
+    const val FUNDING_REFRESH_WALLET = "funding-wallets.refresh-funding-wallet"
+    const val FUNDING_RENAME = "funding-wallets.fund-rename-start"
+    fun fundingWalletRow(key: String) = "funding-wallets.row.$key"
+    const val FUNDING_DESCRIPTOR_FIELD = "funding-wallet.descriptor-field"
+    const val FUNDING_FILE = "funding-wallet-screen.funding-file"
+    const val FUNDING_SAVE = "funding-wallet-screen.funding-use"
+    const val MODAL_FUND_RENAME = "modal.fund-rename"
+    const val MODAL_FUND_RENAME_FIELD = "modal.fund-rename.field"
+    const val FUND_RENAME_SAVE = "modals.fund-rename-save"
+    const val FUND_RENAME_CANCEL = "ui.fund-rename-cancel"
+    const val PSBT_BASE64 = "export-psbt.base64"
+    const val PSBT_SAVE = "export-psbt.psbt-save"
+    const val PSBT_GOTO_IMPORT = "export-psbt.psbt-goto-import"
+    const val PSBT_COPY = "ui.psbt-copy"
+    const val PSBT_LOADED = "ui.psbt-loaded"
+    const val PSBT_IMPORT_FILE = "import-signed-psbt.psbt-import-file"
+    const val PSBT_IMPORT_FIELD = "import-signed-psbt.field"
+    // QR scanning: the overlay, its hint and Cancel, and the scan buttons of the four screens that offer it.
+    const val MODAL_SCANNING = "modal.scanning"
+    const val SCAN_HINT = "modal.scanning.hint"
+    const val CANCEL_SCAN = "ui.cancel-scan"
+    const val CHANGE_SCAN = "change.change-scan"
+    const val FUNDING_SCAN = "funding-wallet-screen.funding-scan"
+    const val PSBT_IMPORT_SCAN = "import-signed-psbt.psbt-import-scan"
+
+    // Coins (the Wallet tab) and the sweep / consolidate form.
+    const val COINS_SUMMARY = "coins.summary"
+    fun coinsRow(index: Int) = "coins.row.$index"
+    const val CONSOLIDATE_WALLET_OPEN = "coins.consolidate-wallet-open"
+    const val SPENDING_CONSOLIDATE_OPEN = "coins.spending-consolidate-open"
+    const val SPENDING_SCAN_DEEP = "coins.spending-scan-deep"
+    const val REFRESH_COINS = "ui.refresh-coins"
+    const val SET_COINS_SEGMENT = "ui.set-coins-segment"
+    const val SWEEP_OPEN = "settings.sweep-open"
+    const val SWEEP_SEND = "sweep.sweep-send"
+    const val SET_SWEEP_TIER = "sweep.set-sweep-tier"
+    const val SWEEP_RATE_FIELD = "sweep.rate-field"
+    const val SET_SWEEP_LOCKTIME = "sweep.set-sweep-locktime"
+    const val TOGGLE_SWEEP_FUND_EXTERNAL = "sweep.toggle-sweep-fund-external"
+
     /** Every constant above, for the identifier test. */
     val constants: List<String> = listOf(
         NAV_BACK, TERMS_ACCEPT, TAB_NOTES, TAB_WALLET, TAB_SETTINGS,
@@ -223,5 +310,16 @@ object Ids {
         PICK_CONTACT, CONTACT_SCAN, CONFIRM_REMOVE, START_RENAME,
         MODAL_RESET_CONFIRM, RESET_IDENTITY, MODAL_RENAME_ADDRESS, MODAL_RENAME_ADDRESS_FIELD, SAVE_RENAME, CANCEL_RENAME,
         CONTACT_PQ_SET, CONTACT_PQ_REMOVE, CONTACT_PQ_FILE, MODAL_CONFIRM_REMOVE, REMOVE_CONTACT, CANCEL_REMOVE,
+        COMPOSE_TEXT, COMPOSE_RECIPIENT, COMPOSE_PASSPHRASE, ADD_RECIPIENT, REMOVE_CHIP, CARD_TOGGLE, CARD_ROW, COMPOSE_RESET, COMPOSE_EDIT_DEFAULTS, COMPOSE_CHANGE_FEE, COMPOSE_LARGER_PIECES, COMPOSE_ADD_FUNDS,
+        COMPOSE_SEND, COMPOSE_SEND_SPENDING, COMPOSE_SEND_MIXED, FUND_BUILD, OPEN_FUNDING, OPEN_FUNDING_SCREEN, OPEN_CHANGE, SET_VISIBILITY, SET_FEE_TIER,
+        SET_FEE_RATE, SET_GIFT, SET_PASSPHRASE_ENABLED, GENERATE_PASSPHRASE, COPY_PASSPHRASE, SET_PW_COST, SET_MLKEM, SHEET_DONE, SET_PAY_FROM,
+        CHANGE_ADDRESS_FIELD, CHANGE_PICK, CONFIRM_BROADCAST, CONFIRM_SUMMARY, MODAL_OVERSIZE, OVERSIZE_BUMP, PAYFROM_EXPAND, TOGGLE_COIN,
+        SET_COIN_STRATEGY, FUNDING_REFRESH,
+        COINS_SUMMARY, CONSOLIDATE_WALLET_OPEN, SPENDING_CONSOLIDATE_OPEN, SPENDING_SCAN_DEEP, REFRESH_COINS, SET_COINS_SEGMENT,
+        SWEEP_OPEN, SWEEP_SEND, SET_SWEEP_TIER, SWEEP_RATE_FIELD, SET_SWEEP_LOCKTIME, TOGGLE_SWEEP_FUND_EXTERNAL,
+        FUNDING_ADD, FUNDING_REMOVE, FUNDING_REFRESH_WALLET, FUNDING_RENAME, FUNDING_DESCRIPTOR_FIELD, FUNDING_FILE, FUNDING_SAVE,
+        MODAL_FUND_RENAME, MODAL_FUND_RENAME_FIELD, FUND_RENAME_SAVE, FUND_RENAME_CANCEL,
+        PSBT_BASE64, PSBT_SAVE, PSBT_GOTO_IMPORT, PSBT_COPY, PSBT_LOADED, PSBT_IMPORT_FILE, PSBT_IMPORT_FIELD,
+        MODAL_SCANNING, SCAN_HINT, CANCEL_SCAN, CHANGE_SCAN, FUNDING_SCAN, PSBT_IMPORT_SCAN,
     )
 }

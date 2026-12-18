@@ -10,6 +10,8 @@ pub struct FundingWalletScreenView {
     pub funding_feedback: String,
     /// `in`.
     pub funding_valid: bool,
+    /// `in`. True while the wallet's first scan runs (Save is disabled).
+    pub funding_busy: bool,
 }
 
 impl Default for FundingWalletScreenView {
@@ -18,6 +20,7 @@ impl Default for FundingWalletScreenView {
             funding_descriptor: Default::default(),
             funding_feedback: Default::default(),
             funding_valid: Default::default(),
+            funding_busy: Default::default(),
         }
     }
 }

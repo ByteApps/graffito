@@ -32,6 +32,8 @@ fn funded_stub(tag: &str) -> (State, AppWindow) {
         pending_spend: false,
     });
     st.fees_fetched_at = Some(std::time::Instant::now());
+    // The node answered with no estimates (case (c)): rates are KNOWN at the minimum relay rate, so money actions are not gated.
+    st.fees = Some(app_core::notes_core::bundle::FeeRates::default());
     let app = AppWindow::new().expect("AppWindow");
     (st, app)
 }
@@ -324,7 +326,7 @@ fn quantum_pill_states_single_recipient_keyed_and_unkeyed() {
     st.sync_in(&app);
     let (label, muted, eligible) = st.pq_pill_state();
     st.sync_out(&app);
-    assert_eq!(label, "no PQ key");
+    assert_eq!(label, "No quantum key");
     assert!(muted);
     assert!(eligible, "PQ still applies to this note — the sheet explains the missing key");
 
@@ -341,7 +343,7 @@ fn quantum_pill_states_single_recipient_keyed_and_unkeyed() {
     st.sync_in(&app);
     let (label, muted, eligible) = st.pq_pill_state();
     st.sync_out(&app);
-    assert_eq!(label, "PQ 768", "defaults ON once a key is available");
+    assert_eq!(label, "Quantum protection 768", "defaults ON once a key is available");
     assert!(!muted);
     assert!(eligible);
 
@@ -352,7 +354,7 @@ fn quantum_pill_states_single_recipient_keyed_and_unkeyed() {
     st.sync_in(&app);
     let (label, muted, eligible) = st.pq_pill_state();
     st.sync_out(&app);
-    assert_eq!(label, "PQ off");
+    assert_eq!(label, "Quantum off");
     assert!(!muted);
     assert!(eligible);
 }
@@ -398,7 +400,7 @@ fn quantum_pill_states_multi_recipient_partial_then_full_keying() {
     st.sync_in(&app);
     let (label, muted, eligible) = st.pq_pill_state();
     st.sync_out(&app);
-    assert_eq!(label, "no PQ key · 0 of 2");
+    assert_eq!(label, "No quantum key · 0 of 2");
     assert!(muted);
     assert!(eligible);
 
@@ -412,7 +414,7 @@ fn quantum_pill_states_multi_recipient_partial_then_full_keying() {
     st.sync_in(&app);
     let (label, muted, eligible) = st.pq_pill_state();
     st.sync_out(&app);
-    assert_eq!(label, "no PQ key · 1 of 2");
+    assert_eq!(label, "No quantum key · 1 of 2");
     assert!(muted);
     assert!(eligible);
 
@@ -426,7 +428,7 @@ fn quantum_pill_states_multi_recipient_partial_then_full_keying() {
     st.sync_in(&app);
     let (label, muted, eligible) = st.pq_pill_state();
     st.sync_out(&app);
-    assert_eq!(label, "PQ 768+1024", "both recipients keyed — mixed levels joined");
+    assert_eq!(label, "Quantum protection 768+1024", "both recipients keyed — mixed levels joined");
     assert!(!muted);
     assert!(eligible);
 }
@@ -499,12 +501,12 @@ fn card_quantum_row_on_off_and_no_key_text() {
     st.refresh_compose_pills(); // card-quantum-* is set here, not by refresh_compose_pq
     st.sync_out(&app);
 
-    // No key on file: grey "no PQ key".
+    // No key on file: grey "No quantum key".
     let (val, muted) = (
         app.global::<Compose>().get_card_quantum_value().to_string(),
         app.global::<Compose>().get_card_quantum_muted(),
     );
-    assert_eq!(val, "no PQ key");
+    assert_eq!(val, "No quantum key");
     assert!(muted);
 
     // Key present: defaults ON -> "768", not muted (the row's own label

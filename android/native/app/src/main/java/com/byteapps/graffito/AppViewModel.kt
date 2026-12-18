@@ -68,6 +68,9 @@ class AppViewModel(application: Application, private val options: StartOptions) 
 
     @Volatile private var _app: GraffitoApp? = null
     val app: GraffitoApp get() = checkNotNull(_app) { "the app is not started yet" }
+
+    /** A session for the scan that is open now (the scanner screen's camera frames go to it); null before the app starts. */
+    fun scanSession(): uniffi.graffito_ffi.ScanSession? = _app?.scanSession()
     val isReal: Boolean = !(options.fixture != null && testHooksEnabled())
 
     private val _ready = MutableStateFlow(false)
@@ -240,6 +243,14 @@ class AppViewModel(application: Application, private val options: StartOptions) 
             publicKeys = pick(ViewSection.PUBLIC_KEYS, cur?.publicKeys) { app.publicKeys() },
             modalsView = pick(ViewSection.MODALS, cur?.modalsView) { app.modals() },
             settings = pick(ViewSection.SETTINGS, cur?.settings) { app.settings() },
+            compose = pick(ViewSection.COMPOSE, cur?.compose) { app.compose() },
+            change = pick(ViewSection.CHANGE, cur?.change) { app.change() },
+            payFrom = pick(ViewSection.PAY_FROM, cur?.payFrom) { app.payFrom() },
+            confirm = pick(ViewSection.CONFIRM, cur?.confirm) { app.confirm() },
+            coins = pick(ViewSection.COINS, cur?.coins) { app.coins() },
+            sweep = pick(ViewSection.SWEEP, cur?.sweep) { app.sweep() },
+            exportPsbt = pick(ViewSection.EXPORT_PSBT, cur?.exportPsbt) { app.exportPsbt() },
+            fundingWalletScreen = pick(ViewSection.FUNDING_WALLET_SCREEN, cur?.fundingWalletScreen) { app.fundingWalletScreen() },
             applied = appliedBySection,
         )
         lastRead = fresh
@@ -290,6 +301,13 @@ class AppViewModel(application: Application, private val options: StartOptions) 
         is ViewInput.LocktimeMode, is ViewInput.LocktimeText, is ViewInput.ComposeDefaultVisibility, is ViewInput.ComposeDefaultFeeTier,
         is ViewInput.ComposeDefaultFeeRate, is ViewInput.ComposeDefaultGift, is ViewInput.ComposeDefaultPayfrom,
         is ViewInput.ComposeDefaultCoins, is ViewInput.ComposeDefaultPqMlkem -> ViewSection.SETTINGS
+        is ViewInput.ComposeText, is ViewInput.RateText, is ViewInput.GiftSats, is ViewInput.PqPassphraseText, is ViewInput.SheetKind,
+        is ViewInput.CardOpen, is ViewInput.PromoteDefault -> ViewSection.COMPOSE
+        is ViewInput.ChangeAddress -> ViewSection.UI
+        is ViewInput.SweepRateText, is ViewInput.SweepInputsExpanded, is ViewInput.SweepFundExternal,
+        is ViewInput.SweepLocktimeHeight, is ViewInput.SweepLocktimeExpanded -> ViewSection.SWEEP
+        is ViewInput.FundingDescriptor -> ViewSection.FUNDING_WALLET_SCREEN
+        is ViewInput.FundRenameInput -> ViewSection.MODALS
         else -> null
     }
 

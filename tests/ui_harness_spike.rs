@@ -90,7 +90,7 @@ fn findability_compose_status_strip_and_sheets() {
     // directed notes"). No `State`/Rust handlers are wired in this raw
     // AppWindow spike, so the Rust-computed pill labels sit at their
     // literal `globals.slint` defaults ("Private", "1 sat/vB", "Gift 330",
-    // "Notebook", "Passphrase", "PQ off") — exactly what a freshly opened
+    // "Notebook", "Passphrase", "Quantum off") — exactly what a freshly opened
     // compose screen would show before any refresh runs. The fee pill's
     // "1 sat/vB" (2026-09-07 follow-up 4, superseding the tier-name "normal"
     // this test asserted until then) is the EFFECTIVE RATE, never the tier
@@ -115,7 +115,7 @@ fn findability_compose_status_strip_and_sheets() {
     // text (`StatusPill.text`), since the pill IS the value, not a fixed
     // caption; a suite drives these by whatever `refresh_compose_pills`
     // last set, so this spike only proves the mechanism at its defaults.
-    for label in ["Private", "1 sat/vB", "Gift 330", "Notebook", "Passphrase", "PQ off"] {
+    for label in ["Private", "1 sat/vB", "Gift 330", "Notebook", "Passphrase", "Quantum off"] {
         assert!(
             ElementHandle::find_by_accessible_label(&app, label).count() >= 1,
             "compose status pill '{label}' not findable by accessible-label",

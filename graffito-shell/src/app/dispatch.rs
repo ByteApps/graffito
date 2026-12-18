@@ -220,6 +220,8 @@ impl State {
             ComposeAction::SheetDone => self.on_compose_sheet_done(),
             ComposeAction::CardToggle => self.on_compose_card_toggle(),
             ComposeAction::CardRow(a0) => self.on_compose_card_row(a0.into()),
+            ComposeAction::ChangeFee => self.on_compose_change_fee(),
+            ComposeAction::AddFunds => self.on_compose_add_funds(),
             ComposeAction::ComposeResetOverrides => self.on_compose_reset_overrides(),
             ComposeAction::ComposeEditDefaults => self.on_compose_edit_defaults(),
             ComposeAction::SetComposeVisibility(a0) => self.on_set_compose_visibility(a0),
@@ -234,8 +236,9 @@ impl State {
     pub fn dispatch_change(&mut self, a: ChangeAction) {
         match a {
             ChangeAction::ChangePick(a0) => self.on_change_pick(a0.into()),
-            // Hand-wired in `run()`; see the header.
-            ChangeAction::ChangeScan => {}
+            // The Slint app hand-wires this in `run()`; a native front end's
+            // bridge decodes the frames (`graffito_shell::scan`).
+            ChangeAction::ChangeScan => self.begin_scan(crate::ScanPurpose::Change),
         }
     }
 
@@ -263,8 +266,7 @@ impl State {
             FundingWalletScreenAction::FundingChanged(a0) => self.on_funding_changed(a0.into()),
             FundingWalletScreenAction::FundingFile => self.on_funding_file(),
             FundingWalletScreenAction::FundingUse => self.on_funding_use(),
-            // Hand-wired in `run()`; see the header.
-            FundingWalletScreenAction::FundingScan => {}
+            FundingWalletScreenAction::FundingScan => self.begin_scan(crate::ScanPurpose::Funding),
         }
     }
 
@@ -356,8 +358,7 @@ impl State {
             ContactsAction::SyncContactsNow => self.on_sync_contacts_now(),
             ContactsAction::PickContact(a0) => self.on_pick_contact(a0.into()),
             ContactsAction::ConfirmRemove(a0, a1) => self.on_confirm_remove(a0.into(), a1.into()),
-            // Hand-wired in `run()`; see the header.
-            ContactsAction::ContactScan => {}
+            ContactsAction::ContactScan => self.begin_scan(crate::ScanPurpose::Contact),
         }
     }
 
@@ -374,8 +375,7 @@ impl State {
     pub fn dispatch_import_signed_psbt(&mut self, a: ImportSignedPsbtAction) {
         match a {
             ImportSignedPsbtAction::PsbtImportFile => self.on_psbt_import_file(),
-            // Hand-wired in `run()`; see the header.
-            ImportSignedPsbtAction::PsbtImportScan => {}
+            ImportSignedPsbtAction::PsbtImportScan => self.begin_scan(crate::ScanPurpose::SignedPsbt),
         }
     }
 
@@ -463,6 +463,7 @@ impl State {
             // Same body as the hand-wired `Ui.cancel-scan` handler.
             scan_cancel.store(true, std::sync::atomic::Ordering::Relaxed);
             self.view.ui.scanning = false;
+            self.view.modals.scan_purpose = None;
         } else {
             self.dispatch_ui(a);
         }
@@ -705,5 +706,128 @@ mod select_tab_tests {
     fn select_tab_is_a_plain_ui_action() {
         let a: Action = UiAction::SelectTab(ShellTab::Wallet).into();
         assert_eq!(a, Action::Ui(UiAction::SelectTab(ShellTab::Wallet)));
+    }
+
+    #[test]
+    fn fee_refusal_sets_flag_and_copy_other_rejections_do_not() {
+        let mut st = stub();
+        let base = "bitcoind+http://127.0.0.1:8332";
+        st.view.ui.status = format!(
+            "broadcast failed: {}",
+            crate::app::util::friendly_broadcast_err("http: 400: min relay fee not met, 300 < 1000", base)
+        );
+        st.refresh_status_flags();
+        assert!(st.view.ui.status_fee_too_low);
+        assert!(st.view.ui.status.contains("Your node turned this note down because the fee is too low."));
+        assert!(st.view.ui.status.contains("Go back and choose a higher fee."));
+        // Replaced by a different rejection: flag clears.
+        st.view.ui.status = format!(
+            "broadcast failed: {}",
+            crate::app::util::friendly_broadcast_err("http: 400: missingorspent", base)
+        );
+        st.refresh_status_flags();
+        assert!(!st.view.ui.status_fee_too_low);
+        // Cleared status: flag clears.
+        st.view.ui.status = format!("broadcast failed: {}", crate::copy::NODE_FEE_TOO_LOW);
+        st.refresh_status_flags();
+        assert!(st.view.ui.status_fee_too_low);
+        st.view.ui.status.clear();
+        st.refresh_status_flags();
+        assert!(!st.view.ui.status_fee_too_low);
+    }
+
+    #[test]
+    fn change_fee_from_confirm_returns_to_compose_with_fee_card_open() {
+        let mut st = stub();
+        st.view.ui.screen = Route::Confirm;
+        st.view.ui.status = crate::copy::NODE_FEE_TOO_LOW.to_string();
+        st.pending_broadcast = Some(PendingBroadcast {
+            kind: "consolidate",
+            raw_hex: String::new(),
+            txid: String::new(),
+            vsize: 0,
+            context: String::new(),
+            return_screen: Route::Compose,
+            payload: PendingPayload::Consolidate {
+                snap: crate::app::ConsolidateSnapshot {
+                    identity_addr: String::new(),
+                    value: 0,
+                    fee: 0,
+                    vsize: 0,
+                    raw_hex: String::new(),
+                    dest_spk_hex: String::new(),
+                    inputs: Vec::new(),
+                },
+            },
+        });
+        st.dispatch_compose(ComposeAction::ChangeFee);
+        assert_eq!(st.view.ui.screen, Route::Compose);
+        assert!(st.pending_broadcast.is_none());
+        assert_eq!(st.view.compose.sheet_kind, "fee");
+        assert!(st.view.ui.status.is_empty());
+        // From Compose it just opens the fee sheet.
+        st.view.compose.sheet_kind = String::new();
+        st.dispatch_compose(ComposeAction::ChangeFee);
+        assert_eq!(st.view.ui.screen, Route::Compose);
+        assert_eq!(st.view.compose.sheet_kind, "fee");
+    }
+
+    #[test]
+    fn add_funds_opens_the_receive_qr_over_compose_and_back_returns() {
+        let mut st = stub();
+        st.view.ui.screen = Route::Compose;
+        st.view.ui.address = "bcrt1qexample".to_string();
+        st.dispatch_compose(ComposeAction::AddFunds);
+        assert!(st.view.ui.qr_zoom_open);
+        assert_eq!(st.view.ui.qr_zoom_value, "bcrt1qexample");
+        assert_eq!(st.view.ui.screen, Route::Compose);
+        assert!(back(&mut st));
+        assert!(!st.view.ui.qr_zoom_open);
+        assert_eq!(st.view.ui.screen, Route::Compose);
+        // Same from Pay from; nothing opens elsewhere or without an address.
+        st.view.ui.screen = Route::PayFrom;
+        st.dispatch_compose(ComposeAction::AddFunds);
+        assert!(st.view.ui.qr_zoom_open);
+        st.view.ui.qr_zoom_open = false;
+        st.view.ui.screen = Route::Settings;
+        st.dispatch_compose(ComposeAction::AddFunds);
+        assert!(!st.view.ui.qr_zoom_open);
+        st.view.ui.screen = Route::Compose;
+        st.view.ui.address = String::new();
+        st.dispatch_compose(ComposeAction::AddFunds);
+        assert!(!st.view.ui.qr_zoom_open);
+    }
+
+    #[test]
+    fn shortfall_is_the_gap_and_empty_when_funds_suffice() {
+        use crate::app::screens::shortfall_text;
+        assert_eq!(shortfall_text(Some(12_345), 1_000, false), "11,345");
+        assert_eq!(shortfall_text(Some(1_000), 1_000, true), "");
+        assert_eq!(shortfall_text(Some(500), 1_000, true), "");
+        assert_eq!(shortfall_text(None, 0, false), "", "external-only: no sats comparison");
+    }
+
+    #[test]
+    fn oversize_fields_clear_with_the_draft_and_the_count_is_in_characters() {
+        use crate::app::screens::oversize_over_chars;
+        let mut st = stub();
+        st.view.compose.oversize_offer_bump = true;
+        st.view.compose.oversize_over_chars = "40".into();
+        st.compose_oversize = true;
+        st.sync_and_finalize_payfrom();
+        assert!(st.view.compose.oversize_offer_bump, "still oversize: kept");
+        assert_eq!(st.view.compose.oversize_over_chars, "40");
+        st.compose_oversize = false;
+        st.sync_and_finalize_payfrom();
+        assert!(!st.view.compose.oversize_offer_bump);
+        assert!(st.view.compose.oversize_over_chars.is_empty());
+        // A short note fits: nothing to cut. A huge one reports a count, fewer chars than bytes when multi-byte.
+        assert_eq!(oversize_over_chars(app_core::store::DEFAULT_CHUNK, "hi", false, 1, None, None), "");
+        let ascii = oversize_over_chars(app_core::store::DEFAULT_CHUNK, &"a".repeat(150_000), false, 1, None, None);
+        assert!(!ascii.is_empty());
+        let wide = oversize_over_chars(app_core::store::DEFAULT_CHUNK, &"\u{e9}".repeat(75_000), false, 1, None, None);
+        assert!(!wide.is_empty());
+        let n = |s: &str| s.replace(',', "").parse::<usize>().unwrap();
+        assert!(n(&wide) < n(&ascii), "2-byte chars: fewer to cut than ASCII for the same bytes");
     }
 }

@@ -1,7 +1,7 @@
 //! View state of the Slint `ImportKey` global (generated layout, hand-maintained).
 
 use crate::items::ImportFeedbackKind;
-use crate::secret::{Secret};
+use crate::secret::{Secret, SecretList};
 
 /// View state of the Slint `ImportKey` global.
 #[derive(Clone, Debug, PartialEq)]
@@ -13,7 +13,8 @@ pub struct ImportKeyView {
     pub import_feedback: String,
     /// `in`.
     pub import_feedback_ok: bool,
-    /// `in`.
+    /// `in`. The Slint app's display line for the autocomplete words
+    /// (`"… a · b"`). Native clients render `import_suggestion_words` instead.
     pub import_suggestions: Secret,
     /// `in`. True when the text parses as importable key material, so an
     /// Import button may be enabled. False when empty or invalid.
@@ -27,6 +28,11 @@ pub struct ImportKeyView {
     /// Cleared on the next edit, a successful paste or file read, and when the
     /// screen is left.
     pub import_notice: String,
+    /// `in`. The autocomplete words for the last typed token, one BIP-39
+    /// English word per element (lowercase letters only, at most six, no
+    /// separators); empty when there is nothing to suggest. Secret-typed
+    /// because they reveal the user's partial word. One chip per element.
+    pub import_suggestion_words: SecretList,
 }
 
 impl Default for ImportKeyView {
@@ -39,6 +45,7 @@ impl Default for ImportKeyView {
             import_ready: Default::default(),
             import_feedback_kind: Default::default(),
             import_notice: Default::default(),
+            import_suggestion_words: Default::default(),
         }
     }
 }

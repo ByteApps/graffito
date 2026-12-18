@@ -10,18 +10,45 @@ use std::path::{Path, PathBuf};
 
 const GOLDEN: &str = "contract/interface.txt";
 
-/// The UniFFI metadata of the bridge: the newest rlib cargo built next to this
-/// test executable for each of the two crates that export types (the shell's
-/// metadata exists only in its `uniffi`-feature build, so a build without the
-/// feature is skipped).
+/// The directories cargo may have put `package`'s rlibs in, given this test
+/// executable's own directory. Cargo has two build-dir layouts:
+///
+/// - the flat one (cargo up to 1.9x): every unit of a profile lands in
+///   `<profile>/deps/`, test executables included, so the rlibs sit next to
+///   the executable;
+/// - the per-unit one (current stable, e.g. 1.100): each unit gets
+///   `<profile>/build/<package>/<hash>/out/`, so the executable is in
+///   `build/graffito-ffi/<hash>/out/` and `package`'s rlibs are in its own
+///   `build/<package>/*/out/` directories.
+///
+/// Both are searched, so the test reads the same rlibs on either toolchain.
+fn rlib_dirs(exe_dir: &Path, package: &str) -> Vec<PathBuf> {
+    let mut dirs = vec![exe_dir.to_path_buf()];
+    let build = exe_dir
+        .parent()
+        .and_then(Path::parent)
+        .filter(|_| exe_dir.file_name().is_some_and(|n| n == "out"))
+        .and_then(Path::parent)
+        .filter(|b| b.file_name().is_some_and(|n| n == "build"));
+    if let Some(units) = build.map(|b| b.join(package)).and_then(|p| std::fs::read_dir(p).ok()) {
+        dirs.extend(units.flatten().map(|u| u.path().join("out")).filter(|o| o.is_dir()));
+    }
+    dirs
+}
+
+/// The UniFFI metadata of the bridge: the newest rlib cargo built for each of
+/// the two crates that export types (the shell's metadata exists only in its
+/// `uniffi`-feature build, so a build without the feature is skipped).
 fn built_metadata() -> Vec<uniffi_meta::Metadata> {
     let exe = std::env::current_exe().unwrap();
-    let deps = exe.parent().unwrap();
+    let exe_dir = exe.parent().unwrap();
     let mut all = Vec::new();
-    for prefix in ["libgraffito_ffi", "libgraffito_shell"] {
-        let mut libs: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(deps)
-            .unwrap()
-            .flatten()
+    for (package, prefix) in [("graffito-ffi", "libgraffito_ffi"), ("graffito-shell", "libgraffito_shell")] {
+        let dirs = rlib_dirs(exe_dir, package);
+        let mut libs: Vec<(std::time::SystemTime, PathBuf)> = dirs
+            .iter()
+            .filter_map(|d| std::fs::read_dir(d).ok())
+            .flat_map(|rd| rd.flatten())
             .filter(|e| {
                 let n = e.file_name().to_string_lossy().into_owned();
                 n.starts_with(prefix) && n.ends_with(".rlib")
@@ -33,7 +60,9 @@ fn built_metadata() -> Vec<uniffi_meta::Metadata> {
         let found = libs
             .iter()
             .find_map(|(_, p)| contract_dump::metadata_of(p).ok().filter(|m| !m.is_empty()))
-            .unwrap_or_else(|| panic!("no {prefix}*.rlib with UniFFI metadata next to the test executable"));
+            .unwrap_or_else(|| {
+                panic!("no {prefix}*.rlib with UniFFI metadata among {} candidates in {dirs:?}", libs.len())
+            });
         all.extend(found);
     }
     all

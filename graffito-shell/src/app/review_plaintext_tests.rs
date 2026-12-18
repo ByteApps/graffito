@@ -48,6 +48,7 @@ fn compose_to_review(st: &mut State, text: &str, private: bool) {
     st.settle_screens();
     st.view.compose.compose_text = text.into();
     st.view.compose.compose_private = private;
+    st.view.compose.fee_tier = 3; // a custom rate: the fee gate (#123) waits on fetched rates otherwise
     st.view.compose.rate_text = "2".into();
     st.payfrom_active_source = "notebook".into();
     st.selected_coins = vec![("cd".repeat(32), 0)];
@@ -293,6 +294,7 @@ fn fill_draft(st: &mut State, text: &str, private: bool, to: Option<&str>) {
     st.settle_screens();
     st.view.compose.compose_text = text.into();
     st.view.compose.compose_private = private;
+    st.view.compose.fee_tier = 3; // a custom rate: the fee gate (#123) waits on fetched rates otherwise
     st.view.compose.rate_text = "2".into();
     st.to_address = to.map(str::to_string);
 }

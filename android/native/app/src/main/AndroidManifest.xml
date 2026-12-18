@@ -2,9 +2,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- The shell reads the chain and broadcasts over plain sockets to the node the user configures in Settings. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- QR scanning only; asked the first time a scan is opened. Devices without a camera still install. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <application
         android:name=".GraffitoApplication"
         android:label="Graffito (dev)"
+        android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="true"
         android:theme="@style/Theme.Graffito">

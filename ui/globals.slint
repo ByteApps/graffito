@@ -36,6 +36,10 @@ export global Ui {
     in-out property <bool> toast-open;
     in-out property <int> toast-nonce;
     in-out property <int> toast-ticks;
+    // True while the fee rates are still loading and the open screen's rate is
+    // not a custom one (mirrors the shell's ui.fees_pending; the native app
+    // disables Sign / Combine on it).
+    in property <bool> fees-pending;
     // Shared "busy tap" toast for every header SyncButton (2026-07-22):
     // tapping the ↻ while `net-busy` is true doesn't fire another sync
     // (the SCAN_LANE would coalesce it anyway) — it just tells the user
@@ -58,6 +62,8 @@ export global Ui {
     // where platform::pick_file/save_file return None and the QR + clipboard
     // paths carry the flows instead.
     in property <bool> desktop-platform: true;
+    // True while `status` is the node's fee-too-low refusal (Rust-derived).
+    in property <bool> status-fee-too-low: false;
     // What the reveal prompt authenticates with, per platform ("Touch ID" /
     // "Face ID" / "biometrics") — copy only, the gating is in keychain.rs.
     in property <string> biometric-name: "Touch ID";
@@ -714,6 +720,9 @@ export global Compose {
     callback pq-panel-toggled(bool);
     in property <string> pay-from-label: "Notebook";
     in property <string> payfrom-source-label: "Notebook";
+    in property <string> shortfall-sats;
+    in property <bool> oversize-offer-bump;
+    in property <string> oversize-over-chars;
     callback add-recipient-open();   // compose "+ Add recipient" → picker
     callback remove-chip(string);    // compose To-chip's × button
     callback set-fee-tier(int);
@@ -780,7 +789,7 @@ export global Compose {
     in property <string> pill-payfrom: "Notebook";
     in property <string> pill-passphrase: "Passphrase";
     in property <bool> pill-passphrase-on: false;
-    in property <string> pill-quantum: "PQ off";
+    in property <string> pill-quantum: "Quantum off";
     // Grey/inert pill state ("no PQ key" — the sheet it opens explains why).
     in property <bool> pill-quantum-muted: false;
     // Whether PQ applies to this note AT ALL (`pq_compose_eligible`) — false
@@ -812,6 +821,8 @@ export global Compose {
     in property <bool> gift-valid: true;
     // Gear-card / pill taps.
     callback card-toggle();
+    callback add-funds();               // "Add funds" beside "Not enough funds": receive-address QR zoom
+    callback change-fee();              // "Change fee" after a node fee refusal
     callback card-row(string);          // opens the sheet for this row's key
     callback compose-reset-overrides();
     callback compose-edit-defaults();   // → Settings, scrolled to Compose defaults

@@ -73,13 +73,15 @@ class GateSelfTest {
         scenario?.close()
         TestEnv.shell("settings put system font_scale 2.0")
         scenario = ActivityScenario.launch(ComponentActivity::class.java)
-        rule.waitUntil(10_000) {
+        rule.waitUntil(30_000) {
             var ok = false
             scenario!!.onActivity { ok = Math.abs(it.resources.configuration.fontScale - 2.0f) < 0.01f }
             ok
         }
         scenario!!.onActivity { a -> a.setContent { GraffitoTheme { content() } } }
-        rule.waitUntil(10_000) { rule.onAllNodesWithText("Use a different key?").fetchSemanticsNodes().isNotEmpty() }
+        // 30 s, not 10: a bottom sheet opens in its own window with an entrance animation, and on CI's software-
+        // rendered emulator that once took longer than 10 s (#110). A pass returns as soon as the text is there.
+        rule.waitUntil(30_000) { rule.onAllNodesWithText("Use a different key?", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         rule.waitForIdle()
         Thread.sleep(800)
     }
@@ -89,6 +91,25 @@ class GateSelfTest {
         val bad = TextOverflowCheck.findOverflows(rule)
         TestEnv.screenshot("gates/gate-legacy-reset-dialog.png")
         assertTrue("the gate must flag the paragraph with the protecting sentence, scrolled out of sight: $bad; saw ${TextOverflowCheck.describe(rule)}", bad.any { it.contains("Your notes and funds stay") })
+    }
+
+    @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+    @Test fun clippedTextGateLetsABottomSheetScrollItsRows() {
+        // A long settings list in a bottom sheet scrolls at the largest font; its later rows are reachable, not hidden.
+        showAtLargestFont {
+            androidx.compose.material3.ModalBottomSheet(
+                onDismissRequest = {},
+                sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            ) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Use a different key?")
+                    for (i in 1..12) androidx.compose.material3.ListItem(headlineContent = { Text("Setting $i") }, supportingContent = { Text("Its current value") })
+                }
+            }
+        }
+        val bad = TextOverflowCheck.findOverflows(rule)
+        TestEnv.screenshot("gates/gate-long-sheet.png")
+        assertEquals("a scrolling bottom sheet is not a clipped dialog; saw ${TextOverflowCheck.describe(rule)}", emptyList<String>(), bad)
     }
 
     @Test fun clippedTextGatePassesTheFixedResetDialog() {

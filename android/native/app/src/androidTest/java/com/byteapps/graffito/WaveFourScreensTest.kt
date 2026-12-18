@@ -1,0 +1,385 @@
+package com.byteapps.graffito
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import com.byteapps.graffito.ui.GraffitoContent
+import com.byteapps.graffito.ui.GraffitoTheme
+import com.byteapps.graffito.ui.ScreenViews
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import uniffi.graffito_ffi.GraffitoApp
+import uniffi.graffito_shell.Action
+import uniffi.graffito_shell.ChangeAction
+import uniffi.graffito_shell.ComposeAction
+import uniffi.graffito_shell.ConfirmAction
+import uniffi.graffito_shell.ModalsAction
+import uniffi.graffito_shell.PayFromAction
+import uniffi.graffito_shell.UiAction
+import uniffi.graffito_shell.ViewInput
+
+/**
+ * Wave 4 screens (compose and its per-note sheets, confirm, pay from, change) through the stateless
+ * [GraffitoContent] on the shell's fixture views, with a recording dispatch: what is shown, what each control
+ * sends, and what the bad states say. Every click is a [settledClick].
+ */
+class WaveFourScreensTest {
+    @get:Rule val rule = createComposeRule()
+    private val apps = mutableListOf<GraffitoApp>()
+    private val sent = mutableListOf<Action>()
+    private val inputs = mutableListOf<ViewInput>()
+    private var views by mutableStateOf<ScreenViews?>(null)
+
+    @After fun close() { apps.forEach { it.close() } }
+
+    private fun fixture(name: String): ScreenViews {
+        val a = GraffitoApp.newFixture(name).also { apps += it }
+        return ScreenViews.of(a)
+    }
+
+    /** The compose fixture is a worst case paying from an external wallet; this is the ordinary notebook note. */
+    private fun notebookCompose(): ScreenViews {
+        val v = fixture("compose")
+        return v.copy(ui = v.ui.copy(fundExternal = false, payFrom = "notebook", spendEnough = true, mixedLinkageHint = false, watchOnly = false, status = ""),
+            compose = v.compose.copy(giftValid = true, giftError = "", composeSending = false, sheetKind = "", cardOpen = false))
+    }
+
+    private fun show(v: ScreenViews) {
+        views = v
+        rule.setContent { GraffitoTheme { GraffitoContent(views!!, sent::add, { inputs.add(it); 0L }) } }
+    }
+
+    private fun tap(tag: String) = rule.onNodeWithTag(tag).settledClick(rule)
+    private fun count(tag: String) = rule.onAllNodesWithTag(tag).fetchSemanticsNodes().size
+    private fun onText(t: String) = rule.onAllNodesWithText(t).fetchSemanticsNodes().size
+
+    /** Taps the first node with exactly [text] that is on screen (the bottom bar and the page can both offer the same action). */
+    private fun tapDisplayed(text: String) {
+        val nodes = rule.onAllNodesWithText(text)
+        for (i in 0 until nodes.fetchSemanticsNodes().size) {
+            val shown = try { nodes[i].assertIsDisplayed(); true } catch (e: AssertionError) { false }
+            if (shown) { nodes[i].settledClick(rule); return }
+        }
+        throw AssertionError("no displayed node with the text \"$text\"")
+    }
+
+    // ---- compose ---------------------------------------------------------------------------------
+
+    @Test fun composeShowsToNoteCostOptionsAndReview() {
+        val v = notebookCompose()
+        show(v)
+        rule.onNodeWithTag(Ids.COMPOSE_RECIPIENT).assertIsDisplayed()
+        rule.onNodeWithTag(Ids.COMPOSE_TEXT).assertIsDisplayed()
+        // One Options row, no pills and no gear: the settings are read in words and changed in the sheet.
+        rule.onNodeWithTag(Ids.CARD_TOGGLE).assertIsDisplayed()
+        rule.onNodeWithText("Options").assertIsDisplayed()
+        assertEquals("no pills in the page", 0, count(Ids.CARD_ROW))
+        assertTrue("the summary reads the settings in words", rule.onAllNodesWithText("Private", substring = true).fetchSemanticsNodes().isNotEmpty())
+        rule.onNodeWithText("Costs about", substring = true).assertIsDisplayed()
+        rule.onNodeWithTag(Ids.COMPOSE_SEND).assertIsDisplayed().assertIsEnabled()
+        rule.onNodeWithText("Review").assertIsDisplayed()
+    }
+
+    @Test fun reviewSendsTheActionForTheWayOfPaying() {
+        show(notebookCompose())
+        tap(Ids.COMPOSE_SEND)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.ComposeSend)), sent)
+    }
+
+    @Test fun spendingWalletReviewSendsSpendingCompose() {
+        val v = notebookCompose()
+        show(v.copy(ui = v.ui.copy(payFrom = "spending")))
+        tap(Ids.COMPOSE_SEND_SPENDING)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.SpendingComposeSend)), sent)
+    }
+
+    @Test fun anExternalWalletOnlyReviewsOnceItsFundingIsReady() {
+        val v = fixture("compose")
+        show(v.copy(ui = v.ui.copy(fundExternal = true, fundingReady = false), compose = v.compose.copy(composeSending = false)))
+        rule.onNodeWithText("Choose a funding wallet first").assertIsDisplayed()
+        tap(Ids.OPEN_FUNDING)
+        assertEquals(listOf<Action>(Action.Ui(UiAction.OpenFunding)), sent)
+    }
+
+    @Test fun reviewIsDisabledWhileSigningAndSaysSo() {
+        val v = notebookCompose()
+        show(v.copy(compose = v.compose.copy(composeSending = true), ui = v.ui.copy(composeStage = "signing")))
+        rule.onNodeWithTag(Ids.COMPOSE_SEND).assertIsNotEnabled()
+        rule.onNodeWithText("Signing…").assertIsDisplayed()
+    }
+
+    @Test fun insufficientFundsSaysWhatHappenedAndWhatToDo() {
+        val v = notebookCompose()
+        show(v.copy(ui = v.ui.copy(spendEnough = false)))
+        rule.onNodeWithTag(Ids.COMPOSE_SEND).assertIsNotEnabled()
+        // The bottom bar carries the reason and the way out, once: there is no second card in the page.
+        rule.onNodeWithText("Not enough funds for this note.").assertIsDisplayed()
+        assertEquals("the reason is not repeated in the page", 0, onText("Not enough funds for this note"))
+        tapDisplayed("Choose coins")
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.CardRow("payfrom"))), sent)
+    }
+
+    @Test fun aGiftBelowDustIsExplainedAndBlocksReview() {
+        val v = notebookCompose()
+        show(v.copy(compose = v.compose.copy(giftValid = false, giftError = "below dust (330 sats)")))
+        rule.onNodeWithText("The gift is too small.").assertIsDisplayed()
+        assertEquals("the reason is not repeated in the page", 0, onText("The gift is too small"))
+        rule.onNodeWithTag(Ids.COMPOSE_SEND).assertIsNotEnabled()
+        tapDisplayed("Fix the gift")
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.CardRow("gift"))), sent)
+    }
+
+    @Test fun anEmptyNoteCannotBeReviewedAndTheBarSaysWhy() {
+        val v = notebookCompose()
+        show(v.copy(compose = v.compose.copy(composeText = "")))
+        rule.onNodeWithText("Write a note first.").assertIsDisplayed()
+        rule.onNodeWithTag(Ids.COMPOSE_SEND).assertIsNotEnabled()
+    }
+
+    @Test fun anOversizeNoteSaysSoInTheBarAndKeepsReviewOff() {
+        val v = notebookCompose()
+        show(v.copy(
+            ui = v.ui.copy(spendEnough = false),
+            compose = v.compose.copy(costSize = "", costFee = "", costLine = "3 chunk(s) · ~900 vB — too large to broadcast", composeText = "x"),
+        ))
+        rule.onNodeWithText("This note is too long to publish. Shorten it.").assertIsDisplayed()
+        rule.onNodeWithTag(Ids.COMPOSE_SEND).assertIsNotEnabled()
+        assertEquals("not a funds problem", 0, onText("Not enough funds for this note"))
+    }
+
+    @Test fun insufficientFundsNamesTheShortfallAndOffersAddFunds() {
+        val v = notebookCompose()
+        show(v.copy(ui = v.ui.copy(spendEnough = false), compose = v.compose.copy(shortfallSats = "1,234")))
+        rule.onNodeWithText("Not enough funds for this note. Needs about 1,234 more sats.").assertIsDisplayed()
+        tapDisplayed("Choose coins")
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.CardRow("payfrom"))), sent)
+        sent.clear()
+        tap(Ids.COMPOSE_ADD_FUNDS)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.AddFunds)), sent)
+        // Unknown shortfall: the plain reason, still with both ways out.
+        sent.clear()
+        views = v.copy(ui = v.ui.copy(spendEnough = false), compose = v.compose.copy(shortfallSats = ""))
+        rule.waitForIdle()
+        rule.onNodeWithText("Not enough funds for this note.").assertIsDisplayed()
+        assertEquals(1, count(Ids.COMPOSE_ADD_FUNDS))
+    }
+
+    @Test fun anOversizeNoteThatLargerPiecesFixOffersThemAndSaysHowMuchToCut() {
+        val v = notebookCompose()
+        val over = v.copy(
+            ui = v.ui.copy(spendEnough = false),
+            compose = v.compose.copy(costSize = "", costFee = "", costLine = "3 chunk(s) · ~900 vB — too large to broadcast", composeText = "x",
+                oversizeOfferBump = true, oversizeOverChars = "1,200"),
+        )
+        show(over)
+        rule.onNodeWithText("This note is too long to publish. Shorten it by 1,200 characters.").assertIsDisplayed()
+        tap(Ids.COMPOSE_LARGER_PIECES)
+        assertEquals(listOf<Action>(Action.Modals(ModalsAction.OversizeBump)), sent)
+        // No offer: only the instruction.
+        views = over.copy(compose = over.compose.copy(oversizeOfferBump = false, oversizeOverChars = ""))
+        rule.waitForIdle()
+        rule.onNodeWithText("This note is too long to publish. Shorten it.").assertIsDisplayed()
+        assertEquals(0, count(Ids.COMPOSE_LARGER_PIECES))
+    }
+
+    @Test fun payFromInsufficientCardOffersAddFunds() {
+        val v = fixture("pay-from")
+        show(v.copy(ui = v.ui.copy(spendEnough = false)))
+        tap(Ids.COMPOSE_ADD_FUNDS)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.AddFunds)), sent)
+    }
+
+    @Test fun aWatchOnlyNotebookWarnsThatItsNotesArePublic() {
+        val v = notebookCompose()
+        show(v.copy(ui = v.ui.copy(watchOnly = true, directed = false), compose = v.compose.copy(composePrivate = true)))
+        rule.onNodeWithText("Public notes are world-readable, forever.").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun typingTheNoteSendsTheInputThenTheChangeAction() {
+        show(notebookCompose())
+        rule.onNodeWithTag(Ids.COMPOSE_TEXT).performTextInput("hi")
+        rule.waitUntil(WAIT_MS) { inputs.any { it is ViewInput.ComposeText } }
+        assertTrue(sent.contains(Action.Ui(UiAction.ComposeChanged)))
+    }
+
+    @Test fun theOptionsRowOpensTheSheetAndARowOpensItsSetting() {
+        show(notebookCompose())
+        tap(Ids.CARD_TOGGLE)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.CardToggle)), sent)
+        sent.clear()
+        // The shell opens the sheet by setting cardOpen; show that state.
+        val v = notebookCompose()
+        views = v.copy(compose = v.compose.copy(cardOpen = true))
+        rule.waitUntil(WAIT_MS) { count(Ids.CARD_ROW) >= 4 }
+        rule.onAllNodesWithTag(Ids.CARD_ROW)[0].settledClick(rule)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.CardRow("visibility"))), sent)
+    }
+
+    @Test fun addRecipientAndEditDefaultsDispatch() {
+        val v = notebookCompose()
+        show(v.copy(ui = v.ui.copy(directed = true), compose = v.compose.copy(cardOpen = true)))
+        rule.waitUntil(WAIT_MS) { count(Ids.COMPOSE_EDIT_DEFAULTS) == 1 }
+        tap(Ids.COMPOSE_EDIT_DEFAULTS)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.ComposeEditDefaults)), sent)
+        // The sheet covers the page; the add button is behind it, so only assert it exists.
+        rule.onNodeWithTag(Ids.ADD_RECIPIENT).assertExists()
+    }
+
+    @Test fun backAsksBeforeDiscardingAWrittenNote() {
+        val v = notebookCompose()
+        show(v.copy(compose = v.compose.copy(composeText = "a draft")))
+        tap(Ids.NAV_BACK)
+        rule.onNodeWithText("Discard this note?").assertIsDisplayed()
+        assertTrue("nothing left yet", sent.isEmpty())
+        rule.onNodeWithText("Discard").settledClick(rule)
+        assertEquals(listOf<Action>(Action.Ui(UiAction.NavBack)), sent)
+    }
+
+    @Test fun backWithNothingWrittenLeavesAtOnce() {
+        val v = notebookCompose()
+        show(v.copy(compose = v.compose.copy(composeText = "")))
+        tap(Ids.NAV_BACK)
+        assertEquals(listOf<Action>(Action.Ui(UiAction.NavBack)), sent)
+    }
+
+    // ---- sheets ----------------------------------------------------------------------------------
+
+    private fun withSheet(kind: String): ScreenViews { val v = notebookCompose(); return v.copy(compose = v.compose.copy(sheetKind = kind)) }
+
+    @Test fun visibilitySheetPicksAndDoneCommits() {
+        show(withSheet("visibility"))
+        rule.waitUntil(WAIT_MS) { count(Ids.SET_VISIBILITY) > 0 }
+        rule.onAllNodesWithTag(Ids.SET_VISIBILITY)[1].settledClick(rule)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.SetComposeVisibility(false))), sent)
+        sent.clear()
+        tap(Ids.SHEET_DONE)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.SheetDone)), sent)
+    }
+
+    @Test fun feeSheetTiersDispatch() {
+        show(withSheet("fee"))
+        rule.waitUntil(WAIT_MS) { count(Ids.SET_FEE_TIER) == 4 }
+        rule.onAllNodesWithTag(Ids.SET_FEE_TIER)[2].settledClick(rule)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.SetFeeTier(2))), sent)
+    }
+
+    @Test fun passphraseSheetMasksTheSecretAndOffersShowHide() {
+        val v = withSheet("passphrase")
+        show(v.copy(compose = v.compose.copy(pqPassphraseEnabled = true, pqPassphraseText = RedactedSecret("correct horse battery"))))
+        rule.waitUntil(WAIT_MS) { count(Ids.COMPOSE_PASSPHRASE) == 1 }
+        rule.onNodeWithContentDescription("Show passphrase").assertIsDisplayed()
+        rule.onNodeWithText("Graffito never stores this passphrase", substring = true).assertIsDisplayed()
+        tap(Ids.GENERATE_PASSPHRASE)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.PqGeneratePassphrase)), sent)
+    }
+
+    // ---- confirm ---------------------------------------------------------------------------------
+
+    @Test fun confirmShowsTheNoteWarningAndPublishesOnlyOnTheButton() {
+        val v = fixture("confirm")
+        show(v)
+        assertTrue(onText(v.confirm.confirmNote) >= 1)
+        assertTrue("nothing sent before the explicit action", sent.isEmpty())
+        rule.onNodeWithText("Publish note").assertIsDisplayed()
+        tap(Ids.CONFIRM_BROADCAST)
+        assertEquals(listOf<Action>(Action.Confirm(ConfirmAction.CONFIRM_BROADCAST)), sent)
+    }
+
+    @Test fun confirmLeadsWithOneSentence() {
+        val v = fixture("confirm")
+        show(v)
+        rule.onNodeWithText("Publish a public note to", substring = true).assertIsDisplayed()
+    }
+
+    @Test fun confirmWhileBroadcastingIsDisabledAndSaysPublishing() {
+        val v = fixture("confirm")
+        show(v.copy(confirm = v.confirm.copy(walletTxBusy = true)))
+        rule.onNodeWithTag(Ids.NAV_BACK).assertIsNotEnabled()
+        rule.onNodeWithTag(Ids.CONFIRM_BROADCAST).assertIsNotEnabled()
+        rule.onNodeWithText("Publishing…").assertIsDisplayed()
+    }
+
+    @Test fun aFeeRefusalOffersChangeFeeOnComposeAndReview() {
+        // The shell sets status_fee_too_low with its refusal text; both screens offer the way out next to it.
+        val refusal = "Your node turned this note down because the fee is too low. Go back and choose a higher fee."
+        val c = notebookCompose()
+        show(c.copy(ui = c.ui.copy(status = refusal, statusFeeTooLow = true)))
+        rule.onNodeWithText(refusal).assertIsDisplayed()
+        tap(Ids.COMPOSE_CHANGE_FEE)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.ChangeFee)), sent)
+        sent.clear()
+        val r = fixture("confirm")
+        views = r.copy(ui = r.ui.copy(status = refusal, statusFeeTooLow = true))
+        rule.waitForIdle()
+        tap(Ids.COMPOSE_CHANGE_FEE)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.ChangeFee)), sent)
+        // Any other status: no Change fee button.
+        views = r.copy(ui = r.ui.copy(status = "broadcast failed: missing inputs", statusFeeTooLow = false))
+        rule.waitForIdle()
+        assertEquals(0, count(Ids.COMPOSE_CHANGE_FEE))
+    }
+
+    @Test fun confirmBackCancelsAndTheDetailsOpenOnDemand() {
+        val v = fixture("confirm")
+        show(v)
+        rule.onNodeWithText("Transaction details").performScrollTo().settledClick(rule)
+        // The note's text shows twice once the details are open ("Your note" and its output row): check the row.
+        rule.onAllNodesWithText(v.confirm.confirmOutputs.first().title).onLast().performScrollTo().assertIsDisplayed()
+        tap(Ids.NAV_BACK)
+        assertEquals(listOf<Action>(Action.Ui(UiAction.NavBack)), sent)
+    }
+
+    @Test fun aBroadcastFailureIsShownWithTheShellsReason() {
+        val v = fixture("confirm")
+        show(v.copy(ui = v.ui.copy(status = "broadcast failed: the node refused the transaction (min relay fee not met)")))
+        rule.onNodeWithText("broadcast failed", substring = true).assertIsDisplayed()
+        rule.onNodeWithTag(Ids.CONFIRM_BROADCAST).assertIsEnabled()
+    }
+
+    // ---- pay from --------------------------------------------------------------------------------
+
+    @Test fun payFromTogglesCoinsAndExpandsSources() {
+        // The shell's own expanded state with coin rows (the plain "pay-from" fixture lists none).
+        val v = fixture("pay-from-coins")
+        show(v)
+        rule.waitUntil(WAIT_MS) { count(Ids.payFromCoinRow(0)) == 1 }
+        rule.onNodeWithTag(Ids.payFromCoinRow(0)).settledClick(rule)
+        val coin = v.payFrom.nbPanelCoins[0]
+        assertEquals(listOf<Action>(Action.PayFrom(PayFromAction.ToggleCoin("notebook", coin.outpoint))), sent)
+        sent.clear()
+        rule.onAllNodesWithTag(Ids.PAYFROM_EXPAND)[0].settledClick(rule)
+        assertEquals(listOf<Action>(Action.PayFrom(PayFromAction.PayfromExpand("notebook"))), sent)
+    }
+
+    @Test fun payFromInsufficientSelectionSaysSo() {
+        val v = fixture("pay-from")
+        show(v.copy(ui = v.ui.copy(spendEnough = false)))
+        rule.onNodeWithText("do not cover", substring = true).assertIsDisplayed()
+    }
+
+    // ---- change ----------------------------------------------------------------------------------
+
+    @Test fun changePicksADestinationAndShowsTheShellsError() {
+        val v = fixture("change")
+        show(v.copy(ui = v.ui.copy(changeChoice = "custom"), change = v.change.copy(changeError = "not a valid regtest address")))
+        rule.onNodeWithText("not a valid regtest address. Check the address and paste it again.").assertIsDisplayed()
+        rule.onAllNodesWithTag(Ids.CHANGE_PICK)[0].settledClick(rule)
+        assertTrue(sent.single() is Action.Change)
+        assertTrue((sent.single() as Action.Change).v1 is ChangeAction.ChangePick)
+    }
+}

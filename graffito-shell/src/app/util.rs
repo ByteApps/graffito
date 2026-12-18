@@ -211,6 +211,43 @@ pub fn html_tag_start(s: &str) -> Option<usize> {
     })
 }
 
+/// "couldn't reach <host>: <cause>" for a transport error whose chain names a
+/// recognisable cause (timeout / DNS / refused / TLS); `None` otherwise.
+fn friendly_transport_err(raw: &str) -> Option<String> {
+    let lower = raw.to_ascii_lowercase();
+    if !(lower.starts_with("transport:") || lower.contains("error sending request")) {
+        return None;
+    }
+    let cause = if lower.contains("timed out") || lower.contains("timeout") || lower.contains("deadline has elapsed") {
+        "timed out"
+    } else if lower.contains("dns error")
+        || lower.contains("failed to lookup")
+        || lower.contains("name or service not known")
+        || lower.contains("nodename nor servname")
+        || lower.contains("no address associated")
+        || lower.contains("name resolution")
+    {
+        "name lookup failed"
+    } else if lower.contains("connection refused") {
+        "connection refused"
+    } else if lower.contains("certificate") || lower.contains("tls") || lower.contains("ssl") || lower.contains("handshake") {
+        "secure connection failed"
+    } else {
+        return None;
+    };
+    // Host from the "(scheme://host…)" reqwest puts in the message, if any.
+    let host = raw.find("://").map(|i| {
+        let rest = &raw[i + 3..];
+        let end = rest.find(|c: char| c == '/' || c == ')' || c == '?' || c.is_whitespace()).unwrap_or(rest.len());
+        let auth = &rest[..end];
+        auth.rsplit('@').next().unwrap_or(auth).to_string()
+    });
+    Some(match host.filter(|h| !h.is_empty()) {
+        Some(h) => format!("couldn't reach {h}: {cause}"),
+        None => format!("couldn't reach the server: {cause}"),
+    })
+}
+
 pub fn friendly_net_err(raw: &str) -> String {
     // Anchored to the Error formats, NOT a bare `contains("429")` — server
     // rejection bodies embed literal sat amounts ("min relay fee not met,
@@ -220,6 +257,11 @@ pub fn friendly_net_err(raw: &str) -> String {
     // `http: ` — so a real rate limit is only ever `429…` or `http: 429…`.
     if raw.starts_with("429") || raw.starts_with("http: 429") {
         return "server is busy — retrying shortly".to_string();
+    }
+    // Transport failures (no HTTP status at all): name the host only — never
+    // the path or query — and say the common causes plainly.
+    if let Some(msg) = friendly_transport_err(raw) {
+        return msg;
     }
     // Strip from the first '<' that actually opens a tag (`<html`, `</`,
     // `<!DOCTYPE`) — a bare comparison in a rejection body ("min relay fee
@@ -290,7 +332,7 @@ pub fn map_broadcast_rejection(e: &str) -> Option<&'static str> {
     if ALREADY.iter().any(|s| lower.contains(s)) {
         Some("already broadcast — this transaction is already on the network")
     } else if LOW_FEE.iter().any(|s| lower.contains(s)) {
-        Some("fee too low — increase the fee and try again")
+        Some(crate::copy::NODE_FEE_TOO_LOW)
     } else if MISSING_INPUTS.iter().any(|s| lower.contains(s)) {
         Some("inputs missing or already spent — this transaction can't be sent")
     } else if NON_FINAL.iter().any(|s| lower.contains(s)) {
@@ -538,5 +580,38 @@ pub mod counters {
     }
     pub fn home_updates() -> usize {
         HOME_UPDATES.with(|c| c.get())
+    }
+}
+
+#[cfg(test)]
+mod friendly_transport_tests {
+    use super::friendly_net_err;
+
+    #[test]
+    fn transport_causes_are_plain_and_name_only_the_host() {
+        let base = "transport: error sending request for url (https://mempool.space/api/address/bc1qxyz/utxo)";
+        assert_eq!(
+            friendly_net_err(&format!("{base}: client error (Connect): dns error: failed to lookup address")),
+            "couldn't reach mempool.space: name lookup failed"
+        );
+        assert_eq!(friendly_net_err(&format!("{base}: operation timed out")), "couldn't reach mempool.space: timed out");
+        assert_eq!(
+            friendly_net_err(&format!("{base}: client error (Connect): tcp connect error: Connection refused (os error 111)")),
+            "couldn't reach mempool.space: connection refused"
+        );
+        assert_eq!(
+            friendly_net_err(&format!("{base}: invalid peer certificate: UnknownIssuer")),
+            "couldn't reach mempool.space: secure connection failed"
+        );
+        assert_eq!(
+            friendly_net_err("transport: error sending request for url (http://u:p@10.0.0.5:8332/): Connection refused"),
+            "couldn't reach 10.0.0.5:8332: connection refused"
+        );
+    }
+
+    #[test]
+    fn unrecognised_transport_errors_keep_the_length_cap() {
+        let long = format!("transport: error sending request {}", "x".repeat(300));
+        assert!(friendly_net_err(&long).chars().count() <= 123);
     }
 }

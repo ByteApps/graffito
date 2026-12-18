@@ -5,7 +5,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.onAllNodesWithText
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -64,6 +66,44 @@ class OnboardingRealModeTest {
         try { waitRoute(Route.ONBOARDING) } catch (e: Throwable) {
             throw AssertionError("back did not reach Welcome: route=${model.app.route()} trace=${model.routeTrace.toList()} tags=${rule.onAllNodes(androidx.compose.ui.test.SemanticsMatcher("screen") { n -> n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.TestTag)?.startsWith("screen.") == true }).fetchSemanticsNodes().map { it.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.TestTag) }}", e)
         }
+    }
+
+    private fun importFieldText(): String =
+        rule.onNodeWithTag(Ids.IMPORT_FIELD).fetchSemanticsNode().config.getOrNull(SemanticsProperties.EditableText)?.text
+            ?: error("the import field has no editable text")
+
+    private fun suggestionChips(): List<String> = generateSequence(0) { it + 1 }
+        .map { i -> rule.onAllNodes(androidx.compose.ui.test.hasTestTag(Ids.importSuggestion(i))).fetchSemanticsNodes() }
+        .takeWhile { it.isNotEmpty() }
+        .map { nodes ->
+            assertEquals("one chip per index", 1, nodes.size)
+            nodes[0].config.getOrNull(SemanticsProperties.Text).orEmpty().joinToString("") { it.text }
+        }
+        .toList()
+
+    /**
+     * Sal's phone (2026-12-17): the chips came from splitting the Slint display line "… a · b", so "…" and "·"
+     * showed as chips and tapping "·" typed it into the recovery phrase. Through the real shell: every chip is a
+     * bare BIP-39 word completing the typed prefix, and a tap replaces the prefix with the word and a space.
+     */
+    @Test fun importSuggestionChipsAreOnlyWordsAndATapTypesTheWord() {
+        rule.onNodeWithTag(Ids.DOOR_IMPORT).settledClick(rule)
+        waitRoute(Route.IMPORT_KEY)
+        rule.onNodeWithTag(Ids.IMPORT_FIELD).performTextInput("abandon le")
+        rule.waitUntil(WAIT_MS) { suggestionChips().isNotEmpty() }
+        val chips = suggestionChips()
+        // The first six BIP-39 English words starting "le", in list order (the shell offers at most six).
+        assertEquals(listOf("leader", "leaf", "learn", "leave", "lecture", "left"), chips)
+        for (c in chips) assertTrue("not a bare word: '$c'", Regex("^[a-z]+$").matches(c) && c.startsWith("le"))
+        for (punct in listOf("…", "·")) {
+            assertEquals("no '$punct' on the screen", 0, rule.onAllNodesWithText(punct).fetchSemanticsNodes().size)
+        }
+        assertEquals(chips, model.views.value!!.importKey.importSuggestionWords.reveal())
+        rule.onNodeWithTag(Ids.importSuggestion(2)).settledClick(rule)
+        rule.waitUntil(WAIT_MS) { importFieldText() == "abandon learn " }
+        assertEquals("abandon learn ", importFieldText())
+        // "learn" is complete and the only word it starts: no more chips.
+        rule.waitUntil(WAIT_MS) { suggestionChips().isEmpty() }
     }
 
     @Test fun everyCreatePathGoesStraightToItsScreenWithoutTheEntropySourceScreen() {

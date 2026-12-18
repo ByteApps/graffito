@@ -1488,6 +1488,20 @@ public struct ComposeView: Equatable, Hashable {
      */
     public var payfromSourceLabel: String
     /**
+     * `in`. What the current selection lacks for this note, "N" sats with thousands
+     * separators (no unit); "" when funds suffice or the shortfall is unknown.
+     */
+    public var shortfallSats: String
+    /**
+     * `in`. True while the draft is over the size ceiling AND a larger chunk size would fit it
+     * (mirrors `Modals.oversize-offer-bump`; the bump action is `ModalsAction::OversizeBump`).
+     */
+    public var oversizeOfferBump: Bool
+    /**
+     * `in`. How many characters too long the draft is at the current chunk size; "" when unknown.
+     */
+    public var oversizeOverChars: String
+    /**
      * `in-out`.
      */
     public var sheetKind: String
@@ -1704,6 +1718,17 @@ public struct ComposeView: Equatable, Hashable {
          * `in`.
          */payfromSourceLabel: String, 
         /**
+         * `in`. What the current selection lacks for this note, "N" sats with thousands
+         * separators (no unit); "" when funds suffice or the shortfall is unknown.
+         */shortfallSats: String, 
+        /**
+         * `in`. True while the draft is over the size ceiling AND a larger chunk size would fit it
+         * (mirrors `Modals.oversize-offer-bump`; the bump action is `ModalsAction::OversizeBump`).
+         */oversizeOfferBump: Bool, 
+        /**
+         * `in`. How many characters too long the draft is at the current chunk size; "" when unknown.
+         */oversizeOverChars: String, 
+        /**
          * `in-out`.
          */sheetKind: String, 
         /**
@@ -1818,6 +1843,9 @@ public struct ComposeView: Equatable, Hashable {
         self.pqPwCostCaption = pqPwCostCaption
         self.payFromLabel = payFromLabel
         self.payfromSourceLabel = payfromSourceLabel
+        self.shortfallSats = shortfallSats
+        self.oversizeOfferBump = oversizeOfferBump
+        self.oversizeOverChars = oversizeOverChars
         self.sheetKind = sheetKind
         self.cardOpen = cardOpen
         self.promoteDefault = promoteDefault
@@ -1897,6 +1925,9 @@ public struct FfiConverterTypeComposeView: FfiConverterRustBuffer {
                 pqPwCostCaption: FfiConverterString.read(from: &buf), 
                 payFromLabel: FfiConverterString.read(from: &buf), 
                 payfromSourceLabel: FfiConverterString.read(from: &buf), 
+                shortfallSats: FfiConverterString.read(from: &buf), 
+                oversizeOfferBump: FfiConverterBool.read(from: &buf), 
+                oversizeOverChars: FfiConverterString.read(from: &buf), 
                 sheetKind: FfiConverterString.read(from: &buf), 
                 cardOpen: FfiConverterBool.read(from: &buf), 
                 promoteDefault: FfiConverterBool.read(from: &buf), 
@@ -1962,6 +1993,9 @@ public struct FfiConverterTypeComposeView: FfiConverterRustBuffer {
         FfiConverterString.write(value.pqPwCostCaption, into: &buf)
         FfiConverterString.write(value.payFromLabel, into: &buf)
         FfiConverterString.write(value.payfromSourceLabel, into: &buf)
+        FfiConverterString.write(value.shortfallSats, into: &buf)
+        FfiConverterBool.write(value.oversizeOfferBump, into: &buf)
+        FfiConverterString.write(value.oversizeOverChars, into: &buf)
         FfiConverterString.write(value.sheetKind, into: &buf)
         FfiConverterBool.write(value.cardOpen, into: &buf)
         FfiConverterBool.write(value.promoteDefault, into: &buf)
@@ -2513,6 +2547,11 @@ public struct ExportPsbtView: Equatable, Hashable {
      * `in`.
      */
     public var psbtCostLine: String
+    /**
+     * `in`. The unsigned PSBT as base64 (the text Copy puts on the clipboard), so a
+     * client can show it, and a test can sign it elsewhere. Empty when no PSBT is built.
+     */
+    public var psbtBase64: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2525,10 +2564,15 @@ public struct ExportPsbtView: Equatable, Hashable {
          */psbtFrameLabel: String, 
         /**
          * `in`.
-         */psbtCostLine: String) {
+         */psbtCostLine: String, 
+        /**
+         * `in`. The unsigned PSBT as base64 (the text Copy puts on the clipboard), so a
+         * client can show it, and a test can sign it elsewhere. Empty when no PSBT is built.
+         */psbtBase64: String) {
         self.psbtQr = psbtQr
         self.psbtFrameLabel = psbtFrameLabel
         self.psbtCostLine = psbtCostLine
+        self.psbtBase64 = psbtBase64
     }
 
     
@@ -2549,7 +2593,8 @@ public struct FfiConverterTypeExportPsbtView: FfiConverterRustBuffer {
             try ExportPsbtView(
                 psbtQr: FfiConverterTypeQrMatrix.read(from: &buf), 
                 psbtFrameLabel: FfiConverterString.read(from: &buf), 
-                psbtCostLine: FfiConverterString.read(from: &buf)
+                psbtCostLine: FfiConverterString.read(from: &buf), 
+                psbtBase64: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -2557,6 +2602,7 @@ public struct FfiConverterTypeExportPsbtView: FfiConverterRustBuffer {
         FfiConverterTypeQrMatrix.write(value.psbtQr, into: &buf)
         FfiConverterString.write(value.psbtFrameLabel, into: &buf)
         FfiConverterString.write(value.psbtCostLine, into: &buf)
+        FfiConverterString.write(value.psbtBase64, into: &buf)
     }
 }
 
@@ -2588,10 +2634,17 @@ public struct FundingWalletRow: Equatable, Hashable {
     public var coins: [SpendCoin]
     public var coinTitle: String
     public var expanded: Bool
+    /**
+     * A scan of this wallet runs off the shell thread (its header and ↻ are disabled).
+     */
+    public var busy: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, label: String, meta: String, active: Bool, changeAddr: String, coins: [SpendCoin], coinTitle: String, expanded: Bool) {
+    public init(id: String, label: String, meta: String, active: Bool, changeAddr: String, coins: [SpendCoin], coinTitle: String, expanded: Bool, 
+        /**
+         * A scan of this wallet runs off the shell thread (its header and ↻ are disabled).
+         */busy: Bool) {
         self.id = id
         self.label = label
         self.meta = meta
@@ -2600,6 +2653,7 @@ public struct FundingWalletRow: Equatable, Hashable {
         self.coins = coins
         self.coinTitle = coinTitle
         self.expanded = expanded
+        self.busy = busy
     }
 
     
@@ -2625,7 +2679,8 @@ public struct FfiConverterTypeFundingWalletRow: FfiConverterRustBuffer {
                 changeAddr: FfiConverterString.read(from: &buf), 
                 coins: FfiConverterSequenceTypeSpendCoin.read(from: &buf), 
                 coinTitle: FfiConverterString.read(from: &buf), 
-                expanded: FfiConverterBool.read(from: &buf)
+                expanded: FfiConverterBool.read(from: &buf), 
+                busy: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -2638,6 +2693,7 @@ public struct FfiConverterTypeFundingWalletRow: FfiConverterRustBuffer {
         FfiConverterSequenceTypeSpendCoin.write(value.coins, into: &buf)
         FfiConverterString.write(value.coinTitle, into: &buf)
         FfiConverterBool.write(value.expanded, into: &buf)
+        FfiConverterBool.write(value.busy, into: &buf)
     }
 }
 
@@ -2673,6 +2729,10 @@ public struct FundingWalletScreenView: Equatable, Hashable {
      * `in`.
      */
     public var fundingValid: Bool
+    /**
+     * `in`. True while the wallet's first scan runs (Save is disabled).
+     */
+    public var fundingBusy: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2685,10 +2745,14 @@ public struct FundingWalletScreenView: Equatable, Hashable {
          */fundingFeedback: String, 
         /**
          * `in`.
-         */fundingValid: Bool) {
+         */fundingValid: Bool, 
+        /**
+         * `in`. True while the wallet's first scan runs (Save is disabled).
+         */fundingBusy: Bool) {
         self.fundingDescriptor = fundingDescriptor
         self.fundingFeedback = fundingFeedback
         self.fundingValid = fundingValid
+        self.fundingBusy = fundingBusy
     }
 
     
@@ -2709,7 +2773,8 @@ public struct FfiConverterTypeFundingWalletScreenView: FfiConverterRustBuffer {
             try FundingWalletScreenView(
                 fundingDescriptor: FfiConverterString.read(from: &buf), 
                 fundingFeedback: FfiConverterString.read(from: &buf), 
-                fundingValid: FfiConverterBool.read(from: &buf)
+                fundingValid: FfiConverterBool.read(from: &buf), 
+                fundingBusy: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -2717,6 +2782,7 @@ public struct FfiConverterTypeFundingWalletScreenView: FfiConverterRustBuffer {
         FfiConverterString.write(value.fundingDescriptor, into: &buf)
         FfiConverterString.write(value.fundingFeedback, into: &buf)
         FfiConverterBool.write(value.fundingValid, into: &buf)
+        FfiConverterBool.write(value.fundingBusy, into: &buf)
     }
 }
 
@@ -2948,7 +3014,8 @@ public struct ImportKeyView: Equatable, Hashable {
      */
     public var importFeedbackOk: Bool
     /**
-     * `in`.
+     * `in`. The Slint app's display line for the autocomplete words
+     * (`"… a · b"`). Native clients render `import_suggestion_words` instead.
      */
     public var importSuggestions: Secret
     /**
@@ -2969,6 +3036,13 @@ public struct ImportKeyView: Equatable, Hashable {
      * screen is left.
      */
     public var importNotice: String
+    /**
+     * `in`. The autocomplete words for the last typed token, one BIP-39
+     * English word per element (lowercase letters only, at most six, no
+     * separators); empty when there is nothing to suggest. Secret-typed
+     * because they reveal the user's partial word. One chip per element.
+     */
+    public var importSuggestionWords: SecretList
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2983,7 +3057,8 @@ public struct ImportKeyView: Equatable, Hashable {
          * `in`.
          */importFeedbackOk: Bool, 
         /**
-         * `in`.
+         * `in`. The Slint app's display line for the autocomplete words
+         * (`"… a · b"`). Native clients render `import_suggestion_words` instead.
          */importSuggestions: Secret, 
         /**
          * `in`. True when the text parses as importable key material, so an
@@ -2999,7 +3074,13 @@ public struct ImportKeyView: Equatable, Hashable {
          * the feedback; never touches `import_ready` or `import_feedback_kind`.
          * Cleared on the next edit, a successful paste or file read, and when the
          * screen is left.
-         */importNotice: String) {
+         */importNotice: String, 
+        /**
+         * `in`. The autocomplete words for the last typed token, one BIP-39
+         * English word per element (lowercase letters only, at most six, no
+         * separators); empty when there is nothing to suggest. Secret-typed
+         * because they reveal the user's partial word. One chip per element.
+         */importSuggestionWords: SecretList) {
         self.importText = importText
         self.importFeedback = importFeedback
         self.importFeedbackOk = importFeedbackOk
@@ -3007,6 +3088,7 @@ public struct ImportKeyView: Equatable, Hashable {
         self.importReady = importReady
         self.importFeedbackKind = importFeedbackKind
         self.importNotice = importNotice
+        self.importSuggestionWords = importSuggestionWords
     }
 
     
@@ -3031,7 +3113,8 @@ public struct FfiConverterTypeImportKeyView: FfiConverterRustBuffer {
                 importSuggestions: FfiConverterTypeSecret.read(from: &buf), 
                 importReady: FfiConverterBool.read(from: &buf), 
                 importFeedbackKind: FfiConverterTypeImportFeedbackKind.read(from: &buf), 
-                importNotice: FfiConverterString.read(from: &buf)
+                importNotice: FfiConverterString.read(from: &buf), 
+                importSuggestionWords: FfiConverterTypeSecretList.read(from: &buf)
         )
     }
 
@@ -3043,6 +3126,7 @@ public struct FfiConverterTypeImportKeyView: FfiConverterRustBuffer {
         FfiConverterBool.write(value.importReady, into: &buf)
         FfiConverterTypeImportFeedbackKind.write(value.importFeedbackKind, into: &buf)
         FfiConverterString.write(value.importNotice, into: &buf)
+        FfiConverterTypeSecretList.write(value.importSuggestionWords, into: &buf)
     }
 }
 
@@ -3218,6 +3302,15 @@ public struct ModalsView: Equatable, Hashable {
      */
     public var scanHint: String
     /**
+     * What the open scan is for; `None` when none is open. Shell-written.
+     */
+    public var scanPurpose: ScanPurpose?
+    /**
+     * True while the open scan reads secret material (hide the screen from
+     * screenshots). Shell-written.
+     */
+    public var scanSecure: Bool
+    /**
      * `in-out`.
      */
     public var renameInput: String
@@ -3296,6 +3389,13 @@ public struct ModalsView: Equatable, Hashable {
          * `in`.
          */scanHint: String, 
         /**
+         * What the open scan is for; `None` when none is open. Shell-written.
+         */scanPurpose: ScanPurpose?, 
+        /**
+         * True while the open scan reads secret material (hide the screen from
+         * screenshots). Shell-written.
+         */scanSecure: Bool, 
+        /**
          * `in-out`.
          */renameInput: String, 
         /**
@@ -3343,6 +3443,8 @@ public struct ModalsView: Equatable, Hashable {
         self.fundRenameInput = fundRenameInput
         self.scanProgress = scanProgress
         self.scanHint = scanHint
+        self.scanPurpose = scanPurpose
+        self.scanSecure = scanSecure
         self.renameInput = renameInput
         self.renameSynced = renameSynced
         self.renamePqInput = renamePqInput
@@ -3381,6 +3483,8 @@ public struct FfiConverterTypeModalsView: FfiConverterRustBuffer {
                 fundRenameInput: FfiConverterString.read(from: &buf), 
                 scanProgress: FfiConverterFloat.read(from: &buf), 
                 scanHint: FfiConverterString.read(from: &buf), 
+                scanPurpose: FfiConverterOptionTypeScanPurpose.read(from: &buf), 
+                scanSecure: FfiConverterBool.read(from: &buf), 
                 renameInput: FfiConverterString.read(from: &buf), 
                 renameSynced: FfiConverterBool.read(from: &buf), 
                 renamePqInput: FfiConverterString.read(from: &buf), 
@@ -3405,6 +3509,8 @@ public struct FfiConverterTypeModalsView: FfiConverterRustBuffer {
         FfiConverterString.write(value.fundRenameInput, into: &buf)
         FfiConverterFloat.write(value.scanProgress, into: &buf)
         FfiConverterString.write(value.scanHint, into: &buf)
+        FfiConverterOptionTypeScanPurpose.write(value.scanPurpose, into: &buf)
+        FfiConverterBool.write(value.scanSecure, into: &buf)
         FfiConverterString.write(value.renameInput, into: &buf)
         FfiConverterBool.write(value.renameSynced, into: &buf)
         FfiConverterString.write(value.renamePqInput, into: &buf)
@@ -6089,6 +6195,13 @@ public struct UiView: Equatable, Hashable {
      */
     public var walletScanBusy: Bool
     /**
+     * `in`. True while the fee rates are unknown and the fetch is still RUNNING
+     * (a failed fetch leaves it false so a tap can retry) and the open
+     * screen's rate is not a custom one: Sign / Combine are
+     * disabled until they land or the user types a custom rate.
+     */
+    public var feesPending: Bool
+    /**
      * `in-out`.
      */
     public var toastText: String
@@ -6502,6 +6615,12 @@ public struct UiView: Equatable, Hashable {
      * Native-only: the zoomed QR's modules (empty when none).
      */
     public var qrZoomQr: QrMatrix
+    /**
+     * `in`. True while `status` is the node's fee-too-low refusal
+     * (`copy::NODE_FEE_TOO_LOW`); derived from `status`, so it clears when
+     * the status is cleared or replaced. Native screens show "Change fee".
+     */
+    public var statusFeeTooLow: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -6518,6 +6637,12 @@ public struct UiView: Equatable, Hashable {
         /**
          * `in-out`.
          */walletScanBusy: Bool, 
+        /**
+         * `in`. True while the fee rates are unknown and the fetch is still RUNNING
+         * (a failed fetch leaves it false so a tap can retry) and the open
+         * screen's rate is not a custom one: Sign / Combine are
+         * disabled until they land or the user types a custom rate.
+         */feesPending: Bool, 
         /**
          * `in-out`.
          */toastText: String, 
@@ -6828,11 +6953,17 @@ public struct UiView: Equatable, Hashable {
          */qrZoomValue: String, 
         /**
          * Native-only: the zoomed QR's modules (empty when none).
-         */qrZoomQr: QrMatrix) {
+         */qrZoomQr: QrMatrix, 
+        /**
+         * `in`. True while `status` is the node's fee-too-low refusal
+         * (`copy::NODE_FEE_TOO_LOW`); derived from `status`, so it clears when
+         * the status is cleared or replaced. Native screens show "Change fee".
+         */statusFeeTooLow: Bool) {
         self.screen = screen
         self.status = status
         self.netBusy = netBusy
         self.walletScanBusy = walletScanBusy
+        self.feesPending = feesPending
         self.toastText = toastText
         self.toastOpen = toastOpen
         self.toastNonce = toastNonce
@@ -6936,6 +7067,7 @@ public struct UiView: Equatable, Hashable {
         self.qrZoomTitle = qrZoomTitle
         self.qrZoomValue = qrZoomValue
         self.qrZoomQr = qrZoomQr
+        self.statusFeeTooLow = statusFeeTooLow
     }
 
     
@@ -6958,6 +7090,7 @@ public struct FfiConverterTypeUiView: FfiConverterRustBuffer {
                 status: FfiConverterString.read(from: &buf), 
                 netBusy: FfiConverterBool.read(from: &buf), 
                 walletScanBusy: FfiConverterBool.read(from: &buf), 
+                feesPending: FfiConverterBool.read(from: &buf), 
                 toastText: FfiConverterString.read(from: &buf), 
                 toastOpen: FfiConverterBool.read(from: &buf), 
                 toastNonce: FfiConverterInt32.read(from: &buf), 
@@ -7060,7 +7193,8 @@ public struct FfiConverterTypeUiView: FfiConverterRustBuffer {
                 navBackNonce: FfiConverterInt32.read(from: &buf), 
                 qrZoomTitle: FfiConverterString.read(from: &buf), 
                 qrZoomValue: FfiConverterString.read(from: &buf), 
-                qrZoomQr: FfiConverterTypeQrMatrix.read(from: &buf)
+                qrZoomQr: FfiConverterTypeQrMatrix.read(from: &buf), 
+                statusFeeTooLow: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -7069,6 +7203,7 @@ public struct FfiConverterTypeUiView: FfiConverterRustBuffer {
         FfiConverterString.write(value.status, into: &buf)
         FfiConverterBool.write(value.netBusy, into: &buf)
         FfiConverterBool.write(value.walletScanBusy, into: &buf)
+        FfiConverterBool.write(value.feesPending, into: &buf)
         FfiConverterString.write(value.toastText, into: &buf)
         FfiConverterBool.write(value.toastOpen, into: &buf)
         FfiConverterInt32.write(value.toastNonce, into: &buf)
@@ -7172,6 +7307,7 @@ public struct FfiConverterTypeUiView: FfiConverterRustBuffer {
         FfiConverterString.write(value.qrZoomTitle, into: &buf)
         FfiConverterString.write(value.qrZoomValue, into: &buf)
         FfiConverterTypeQrMatrix.write(value.qrZoomQr, into: &buf)
+        FfiConverterBool.write(value.statusFeeTooLow, into: &buf)
     }
 }
 
@@ -8164,6 +8300,16 @@ public enum ComposeAction: Equatable, Hashable {
      * Slint callback `compose-defaults-return`.
      */
     case composeDefaultsReturn
+    /**
+     * "Change fee" after a node fee refusal: from Review, cancels the confirm
+     * (as ConfirmCancel) and opens the fee card; from Compose, opens it.
+     */
+    case changeFee
+    /**
+     * "Add funds" beside "Not enough funds": opens the active notebook's receive-address QR zoom over the
+     * current screen (Compose or Pay from); closing it (back) returns there.
+     */
+    case addFunds
 
 
 
@@ -8248,6 +8394,10 @@ public struct FfiConverterTypeComposeAction: FfiConverterRustBuffer {
         )
         
         case 26: return .composeDefaultsReturn
+        
+        case 27: return .changeFee
+        
+        case 28: return .addFunds
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -8372,6 +8522,14 @@ public struct FfiConverterTypeComposeAction: FfiConverterRustBuffer {
         
         case .composeDefaultsReturn:
             writeInt(&buf, Int32(26))
+        
+        
+        case .changeFee:
+            writeInt(&buf, Int32(27))
+        
+        
+        case .addFunds:
+            writeInt(&buf, Int32(28))
         
         }
     }
@@ -10978,6 +11136,113 @@ public func FfiConverterTypeRoute_lift(_ buf: RustBuffer) throws -> Route {
 #endif
 @Sendable public func FfiConverterTypeRoute_lower(_ value: Route) -> RustBuffer {
     return FfiConverterTypeRoute.lower(value)
+}
+
+
+
+/**
+ * What a scan is for. One value per `*Scan` action.
+ */
+
+public enum ScanPurpose: Equatable, Hashable {
+    
+    /**
+     * A key or SeedQR for the import screen. Secret material: the screen
+     * asks for `FLAG_SECURE`. Not routed by this unit (see
+     * `docs/plans/native-ui-contracts.md`, "Contract additions (scanner)").
+     */
+    case importKey
+    /**
+     * A recipient address for the contacts picker.
+     */
+    case contact
+    /**
+     * A custom change address for Compose.
+     */
+    case change
+    /**
+     * A funding-wallet descriptor, xpub or account UR.
+     */
+    case funding
+    /**
+     * A signed PSBT (single QR or animated `crypto-psbt`).
+     */
+    case signedPsbt
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ScanPurpose: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeScanPurpose: FfiConverterRustBuffer {
+    typealias SwiftType = ScanPurpose
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ScanPurpose {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .importKey
+        
+        case 2: return .contact
+        
+        case 3: return .change
+        
+        case 4: return .funding
+        
+        case 5: return .signedPsbt
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ScanPurpose, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .importKey:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .contact:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .change:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .funding:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .signedPsbt:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeScanPurpose_lift(_ buf: RustBuffer) throws -> ScanPurpose {
+    return try FfiConverterTypeScanPurpose.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeScanPurpose_lower(_ value: ScanPurpose) -> RustBuffer {
+    return FfiConverterTypeScanPurpose.lower(value)
 }
 
 
@@ -13597,6 +13862,30 @@ public func FfiConverterTypeViewInput_lift(_ buf: RustBuffer) throws -> ViewInpu
     return FfiConverterTypeViewInput.lower(value)
 }
 
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeScanPurpose: FfiConverterRustBuffer {
+    typealias SwiftType = ScanPurpose?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeScanPurpose.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeScanPurpose.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
 
 #if swift(>=5.8)
 @_documentation(visibility: private)

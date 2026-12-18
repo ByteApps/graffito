@@ -180,6 +180,54 @@ pub fn fit_check(
     }
 }
 
+/// "N" sats the selection lacks for the note (thousands separators, no unit), "" when funds suffice or the
+/// need is not a sats comparison (`required` None: external-only readiness).
+pub fn shortfall_text(required: Option<u64>, selected: u64, enough: bool) -> String {
+    match required {
+        Some(r) if !enough && r > selected => commas(r - selected),
+        _ => String::new(),
+    }
+}
+
+/// How many CHARACTERS must be cut from `text` for it to fit one standard transaction at `chunk_size`
+/// (binary search over the byte length, then counted in chars so multi-byte text is not over-reported).
+/// "" when not even a one-byte note fits (nothing sensible to say) or the text already fits.
+pub fn oversize_over_chars(
+    chunk_size: usize,
+    text: &str,
+    private: bool,
+    n_inputs: usize,
+    recipient_spk_len: Option<usize>,
+    change_spk_len: Option<usize>,
+) -> String {
+    let fits = |len: usize| {
+        note_est_at(chunk_size, len, private, n_inputs, recipient_spk_len, change_spk_len)
+            .map(|(_, vsize)| vsize <= MAX_STANDARD_TX_VSIZE)
+            .unwrap_or(false)
+    };
+    if text.len() < 2 || fits(text.len()) || !fits(1) {
+        return String::new();
+    }
+    let (mut lo, mut hi) = (1usize, text.len()); // lo fits, hi does not
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2;
+        if fits(mid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    while !text.is_char_boundary(lo) {
+        lo -= 1;
+    }
+    let over = text.chars().count() - text[..lo].chars().count();
+    if over == 0 {
+        String::new()
+    } else {
+        commas(over as u64)
+    }
+}
+
 /// Suggested coin selection over every SPENDABLE coin — unconfirmed
 /// included (Sal 2026-07-25). The old rule auto-selected CONFIRMED coins
 /// only, which left a freshly funded notebook (and, right after a note, its
@@ -678,6 +726,31 @@ pub fn on_compose_card_row(&mut self, key: String) {
     if key.as_str() == "passphrase" || key.as_str() == "quantum" {
         self.on_pq_panel_toggled(true);
     }
+}
+
+/// "Add funds" (beside "Not enough funds"): open the receive-address QR zoom for the active notebook over
+/// Compose / Pay from. Closing the zoom (back) lands on the same screen — it is an overlay, not a route.
+pub fn on_compose_add_funds(&mut self) {
+    if !matches!(self.view.ui.screen, Route::Compose | Route::PayFrom) || self.view.ui.address.is_empty() {
+        return;
+    }
+    println!("cb: open-qr-zoom title=Receive address (add-funds)");
+    self.view.ui.qr_zoom_title = "Receive address".to_string();
+    self.view.ui.qr_zoom_value = self.view.ui.address.clone();
+    self.view.ui.qr_zoom_qr = self.view.home.address_qr.clone();
+    self.view.ui.qr_zoom_open = true;
+}
+
+/// "Change fee" (shown beside a node fee-too-low refusal): leave Review the
+/// way ConfirmCancel does, then open the fee sheet like a tap on the fee pill.
+pub fn on_compose_change_fee(&mut self) {
+    if self.view.ui.screen == Route::Confirm {
+        if self.wallet_tx_busy {
+            return;
+        }
+        self.on_confirm_cancel();
+    }
+    self.on_compose_card_row("fee".to_string());
 }
 
 /// A per-note sheet's Done button (2026-09-07 round 3). When
@@ -1426,16 +1499,47 @@ pub fn payfrom_scan_wallet_for_display(&mut self, id: &str) {
         st.view.ui.status = "no Bitcoin node — set one in Settings".into();
         return;
     };
+    // A second header tap on the wallet already scanning is ignored.
+    if st.payfrom_scan.as_ref().map(|a| a.id.as_str()) == Some(id) {
+        return;
+    }
     st.view.ui.status = "scanning funding wallet…".into();
     let creds = st.core_rpc_creds_for(&base, net);
-    let client = match open_client(&base, net, creds) {
-        Ok(c) => c,
-        Err(e) => {
-            st.view.ui.status = format!("{e}").into();
-            return;
-        }
+    st.payfrom_scan_gen += 1;
+    let gen = st.payfrom_scan_gen;
+    let origin = st.view.ui.screen;
+    st.payfrom_scan = Some(FundingActivation { gen, id: id.to_string(), origin });
+    st.refresh_funding_list();
+    let poster = st.poster.clone();
+    let id_owned = id.to_string();
+    // Never block the shell thread on the scan: worker + `post` back, the
+    // same shape as `activate_funding_wallet`.
+    std::thread::spawn(move || {
+        let _net_guard = NetOpGuard::new(poster.clone());
+        let result = open_client(&base, net, creds)
+            .and_then(|client| client.scan_funding(&src, 20))
+            .map_err(|e| format!("{e}"));
+        post(&poster, move |st| st.apply_payfrom_wallet_scan(gen, id_owned, result));
+    });
+}
+
+/// Apply a finished [`payfrom_scan_wallet_for_display`] scan. A stale
+/// generation is dropped; a result that lands after the user left the
+/// Pay-from screen still caches the wallet's coins (display-only) but
+/// never navigates or changes the active funding source.
+pub fn apply_payfrom_wallet_scan(&mut self, gen: u64, id: String, result: Result<app_core::funding::FundingScan, String>) {
+    let st = self;
+    if st.payfrom_scan.as_ref().map(|a| a.gen) != Some(gen) {
+        println!("cb: payfrom wallet scan stale-drop");
+        return;
+    }
+    let origin = st.payfrom_scan.take().map(|a| a.origin);
+    let still_here = origin == Some(st.view.ui.screen);
+    let Some(idx) = st.funding_wallets.iter().position(|fw| fw.id == id) else {
+        st.view.ui.status = "".into();
+        return;
     };
-    match client.scan_funding(&src, 20) {
+    match result {
         Ok(scan) => {
             st.funding_wallets[idx].balance = scan.utxos.iter().map(|c| c.value).sum();
             st.funding_wallets[idx].coins = scan.utxos.len();
@@ -1443,13 +1547,16 @@ pub fn payfrom_scan_wallet_for_display(&mut self, id: &str) {
             st.funding_wallets[idx].next_change_index = scan.next_change_index;
             st.save_funding_wallets();
             let empty = scan.utxos.is_empty();
-            st.payfrom_wallet_coins.insert(id.to_string(), scan.utxos);
-            st.view.ui.status = if empty { "wallet has no spendable coins yet".to_string() } else { String::new() }.into();
+            st.payfrom_wallet_coins.insert(id, scan.utxos);
+            st.view.ui.status = if empty && still_here { "wallet has no spendable coins yet".to_string() } else { String::new() }.into();
         }
         Err(e) => {
-            st.view.ui.status = format!("{e}").into();
+            println!("cb: payfrom wallet scan err={e}");
+            st.view.ui.status = if still_here { format!("scan failed: {}", friendly_net_err(&e)) } else { String::new() }.into();
         }
     }
+    st.update_payfrom_panels();
+    st.refresh_funding_list();
 }
 
 /// Make a wallet the compose engine's active/primary pay-from source —
@@ -1828,6 +1935,13 @@ pub fn sync_and_finalize_payfrom(&mut self) {
     // every branch's own `enough` computation.
     let enough = pf.enough && !st.compose_oversize;
     st.view.ui.spend_enough = enough;
+    // What the selection lacks for this note: only a sats comparison can say (an external-only
+    // selection has no up-front cost), and only while it really falls short.
+    st.view.compose.shortfall_sats = shortfall_text(pf.required, pf.selected, pf.enough);
+    if !st.compose_oversize {
+        st.view.compose.oversize_offer_bump = false;
+        st.view.compose.oversize_over_chars = String::new();
+    }
     st.view.pay_from.payfrom_required_line = pf.required_line.into();
     st.view.ui.payfrom_selected_line = format!("{} sats", commas(pf.selected)).into();
     st.view.compose.payfrom_source_label = pf.source_label.clone().into();
@@ -1900,7 +2014,7 @@ pub fn sync_and_finalize_payfrom(&mut self) {
 /// reimplemented in slint, same discipline as `pq-security-label`. Reuses
 /// the SAME text for a pill and its gear-card row (a deliberate scope
 /// simplification: the plan's mock shows slightly different wording per
-/// surface — e.g. a card row's "None" vs a pill's "PQ off" — but one
+/// surface — e.g. a card row's "None" vs a pill's "Quantum off" — but one
 /// Rust-computed string per setting keeps the two surfaces structurally
 /// unable to disagree, which matters more than matching the mock's exact
 /// off-state noun). Called from `sync_and_finalize_payfrom`'s tail, the
@@ -1946,7 +2060,7 @@ pub fn refresh_compose_pills(&mut self) {
 
     // ---- gear-card row values (Format C exactly, 2026-09-07 follow-up,
     // refined the same day: the values speak for themselves — "Private"/
-    // "Public", "None"/"Strong", "None"/"768+1024"/"no PQ key" — so the
+    // "Public", "None"/"Strong", "None"/"768+1024"/"No quantum key" — so the
     // redundant ✓ was removed; the row's own label plus the value text is
     // enough, and MenuValueRow keeps its chevron + tap-to-sheet behavior). ----
     st.view.compose.card_visibility_value = if st.view.compose.compose_private { "Private".into() } else { "Public".into() };
@@ -1963,13 +2077,13 @@ pub fn refresh_compose_pills(&mut self) {
 /// The gear card's Quantum row value (Format C): `(value, muted)`. Distinct
 /// from [`pq_pill_state`]'s pill wording: the row's own label ("Quantum
 /// encryption") already says what this is, so the value is bare "None"
-/// instead of "PQ off", and the level(s) alone instead of a leading "PQ "
+/// instead of "Quantum off", and the level(s) alone instead of a leading "PQ "
 /// on every state.
 pub fn pq_card_row_value(&self) -> (String, bool) {
     let st = self;
     let (label, muted, _eligible) = st.pq_pill_state();
     if muted {
-        // "no PQ key" / "no PQ key · X of Y" — identical wording to the
+        // "No quantum key" / "no PQ key · X of Y" — identical wording to the
         // pill; there is no "off" state to distinguish here.
         return (label, true);
     }
@@ -1980,7 +2094,7 @@ pub fn pq_card_row_value(&self) -> (String, bool) {
         // this is — the value is just the level(s), e.g. "768" / "768+1024"
         // (`label` is "PQ <levels>" from `pq_pill_state`; strip the
         // redundant "PQ " prefix).
-        (label.trim_start_matches("PQ ").to_string(), false)
+        (label.trim_start_matches("Quantum protection ").to_string(), false)
     } else {
         ("None".to_string(), false)
     }
@@ -1997,7 +2111,7 @@ pub fn pq_card_row_value(&self) -> (String, bool) {
 pub fn pq_pill_state(&self) -> (String, bool, bool) {
     let st = self;
     if !st.pq_compose_eligible() {
-        return ("PQ off".to_string(), true, false);
+        return ("Quantum off".to_string(), true, false);
     }
     let addrs = st.compose_pq_recipient_addrs();
     let available = st.view.compose.pq_mlkem_available;
@@ -2005,10 +2119,10 @@ pub fn pq_pill_state(&self) -> (String, bool, bool) {
     if addrs.len() >= 2 {
         let have = addrs.iter().filter(|a| st.resolve_pq_mlkem_eks(std::slice::from_ref(*a)).is_ok()).count();
         if have < addrs.len() {
-            return (format!("no PQ key · {have} of {}", addrs.len()), true, true);
+            return (format!("No quantum key · {have} of {}", addrs.len()), true, true);
         }
         if !enabled {
-            return ("PQ off".to_string(), false, true);
+            return ("Quantum off".to_string(), false, true);
         }
         let mut levels: Vec<&'static str> = Vec::new();
         for addr in &addrs {
@@ -2021,14 +2135,14 @@ pub fn pq_pill_state(&self) -> (String, bool, bool) {
                 }
             }
         }
-        return (format!("PQ {}", levels.join("+")), false, true);
+        return (format!("Quantum protection {}", levels.join("+")), false, true);
     }
     if !addrs.is_empty() {
         if !available {
-            return ("no PQ key".to_string(), true, true);
+            return ("No quantum key".to_string(), true, true);
         }
         if !enabled {
-            return ("PQ off".to_string(), false, true);
+            return ("Quantum off".to_string(), false, true);
         }
         let level = st
             .pq_recipient_cache
@@ -2037,13 +2151,13 @@ pub fn pq_pill_state(&self) -> (String, bool, bool) {
             .and_then(|r| r.as_ref().ok())
             .map(|(level, _)| pq_level_short(*level))
             .unwrap_or("");
-        return (format!("PQ {level}"), false, true);
+        return (format!("Quantum protection {level}"), false, true);
     }
     // Self-note: eligible only when a "My quantum key" is present.
     if !available {
-        return ("no PQ key".to_string(), true, true);
+        return ("No quantum key".to_string(), true, true);
     }
-    (if enabled { "PQ on".to_string() } else { "PQ off".to_string() }, false, true)
+    (if enabled { "Quantum protection on".to_string() } else { "Quantum off".to_string() }, false, true)
 }
 
 /// Short "<n> sats" figure for the compose compact "Pay from" row and the
@@ -2359,6 +2473,14 @@ pub fn refresh_compose_inner(&mut self) {
             FitCheck::Ok => {}
         }
     }
+    // Mirror the oversize facts into the Compose view for the native bar: whether a larger chunk size
+    // would fit (the same offer the dialog makes) and how many characters to cut at the CURRENT size.
+    st.view.compose.oversize_offer_bump = over && matches!(fit, FitCheck::FitsAtStandard);
+    st.view.compose.oversize_over_chars = if over {
+        oversize_over_chars(store.chunk_size, &text, private, n, spk_len, change_spk_len)
+    } else {
+        String::new()
+    };
     st.compose_oversize = over;
     st.sync_and_finalize_payfrom();
 }
@@ -3208,6 +3330,9 @@ pub fn on_change_open(&mut self) {
     }
 
 pub fn on_fund_build(&mut self) {
+        if self.fees_gate_refuses("fund-build") {
+            return;
+        }
         let text = self.view.compose.compose_text.to_string();
         let private = self.view.compose.compose_private;
         let rate: f64 = self.view.compose.rate_text.trim().parse().unwrap_or(0.0);
@@ -3311,7 +3436,7 @@ pub fn on_fund_build(&mut self) {
                     let cost = format!(
                         "public note · fee {} sats · {n} funding input{} · sign with your external wallet{}",
                         built.fee,
-                        if n == 1 { "" } else { "self" },
+                        if n == 1 { "" } else { "s" },
                         gift_cost_suffix(nr, gift),
                     );
                     // plans/PLAN-pnte-redesign.md: the note id IS the txid.
@@ -3344,7 +3469,7 @@ pub fn on_fund_build(&mut self) {
             Ok(built) => {
                 let n = coins.len();
                 let cost =
-                    format!("fee {} sats · {n} input{}", built.fee, if n == 1 { "" } else { "self" });
+                    format!("fee {} sats · {n} input{}", built.fee, if n == 1 { "" } else { "s" });
                 self.watch_spend = None; // this sign screen serves external funding
                 self.watch_note = None;
                 self.show_psbt_sign_screen(built, cost);
@@ -3364,6 +3489,9 @@ pub fn on_compose_send(&mut self) {
         if self.view.ui.wallet_scan_busy {
             println!("cb: sign-gate busy kind=compose");
             self.view.ui.status = "still syncing — one moment".into();
+            return;
+        }
+        if self.fees_gate_refuses("compose") {
             return;
         }
         // Force a synchronous refresh before trusting `spend_enough`/
@@ -3688,6 +3816,9 @@ pub fn on_spending_compose_send(&mut self) {
             self.view.ui.status = "still syncing — one moment".into();
             return;
         }
+        if self.fees_gate_refuses("spending-compose") {
+            return;
+        }
         let text = self.view.compose.compose_text.to_string();
         let private = self.view.compose.compose_private;
         let rate: f64 = self.view.compose.rate_text.trim().parse().unwrap_or(0.0);
@@ -3933,6 +4064,9 @@ pub fn on_compose_send_mixed(&mut self) {
         if self.view.ui.wallet_scan_busy {
             println!("cb: sign-gate busy kind=mixed-compose");
             self.view.ui.status = "still syncing — one moment".into();
+            return;
+        }
+        if self.fees_gate_refuses("mixed-compose") {
             return;
         }
         let text = self.view.compose.compose_text.to_string();
@@ -4220,7 +4354,7 @@ pub fn on_compose_send_mixed(&mut self) {
             let cost = format!(
                 "mixed source · fee {} sats · {n} input{}{} · sign with your external wallet",
                 built.fee,
-                if n == 1 { "" } else { "self" },
+                if n == 1 { "" } else { "s" },
                 if nr >= 2 { gift_cost_suffix(nr, gift) } else { String::new() }
             );
             self.show_psbt_sign_screen(built, cost);

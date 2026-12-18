@@ -198,6 +198,12 @@ pub fn on_pick_account(&mut self, idx: i32) {
             // the trigger now (the confirm modal is gone) — build + sign
             // (or, watch, build the external-sign PSBT) right here.
             let index = idx.max(0) as u32;
+            // Priced at `fees.hour` below — never at a fallback rate. The
+            // pick stays pending (wconsol kept) so a retap works.
+            self.refresh_fees_price();
+            if self.wconsol.is_some() && self.fees_gate_refuses("wallet-consolidate") {
+                return;
+            }
             let Some(mut wc) = self.wconsol.take() else { return };
             // An archived destination un-archives: the wallet's coin must
             // never land in a hidden notebook.
@@ -225,7 +231,7 @@ pub fn on_pick_account(&mut self, idx: i32) {
             let n: usize = wc.sources.iter().map(|(_, c, _)| c.len()).sum();
             let total: u64 = wc.sources.iter().map(|(_, _, v)| *v).sum();
             let vsize = app_core::notes_core::tx::estimate_sweep_vsize(n, 34);
-            let rate = self.fees.as_ref().map(|f| f.hour).unwrap_or(1.0).max(1.0);
+            let rate = self.fees.as_ref().map(|f| f.hour).unwrap_or(MIN_RELAY_SAT_VB).max(MIN_RELAY_SAT_VB);
             let fee = (vsize as f64 * rate).ceil() as u64;
             if total <= fee || total - fee < DUST_SATS {
                 self.view.ui.status = "not enough across the wallet to cover the fee".into();
