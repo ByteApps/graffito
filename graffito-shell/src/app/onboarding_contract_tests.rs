@@ -465,6 +465,50 @@ fn import_suggestions_never_appear_in_debug_output() {
     assert!(views.contains("<redacted, 1 items>"), "the word list is redacted, not missing");
 }
 
+/// A valid 12-word phrase whose last word ("act") is a strict prefix of
+/// other BIP-39 words, so the suggestion chips are showing when it is
+/// confirmed. Found by trying the eleventh word; never a real seed.
+fn phrase_ending_in_act() -> String {
+    let english = bip39::Language::English;
+    for w in english.word_list() {
+        let p = format!("{} {w} act", ["abandon"; 10].join(" "));
+        if bip39::Mnemonic::parse_in_normalized(english, &p).is_ok() {
+            return p;
+        }
+    }
+    panic!("no valid phrase ending in \"act\"");
+}
+
+/// The suggestions reveal the last typed word, so leaving the import screen
+/// by a successful confirm or by an identity reset must clear both forms,
+/// as `import_text` is cleared.
+#[test]
+fn import_suggestions_are_cleared_on_confirm_and_reset() {
+    let phrase = phrase_ending_in_act();
+    let mut st = stub();
+    st.view.ui.screen = Route::ImportKey;
+    typed(&mut st, &phrase);
+    assert!(st.view.import_key.import_ready);
+    assert!(suggestion_words(&st).contains(&"action".to_string()), "{:?}", suggestion_words(&st));
+    assert!(!st.view.import_key.import_suggestions.is_empty());
+    run(&mut st, ImportKeyAction::ImportConfirm(crate::Secret::from(phrase.as_str())));
+    assert_eq!(st.view.ui.screen, Route::Notebooks);
+    assert!(st.view.import_key.import_text.is_empty());
+    assert!(suggestion_words(&st).is_empty(), "confirm left {:?}", suggestion_words(&st));
+    assert!(st.view.import_key.import_suggestions.is_empty(), "confirm left the display line");
+
+    // Reset: suggestions showing for a partial phrase, then the identity goes.
+    st.view.ui.screen = Route::ImportKey;
+    typed(&mut st, "abandon act");
+    assert!(!suggestion_words(&st).is_empty());
+    assert!(!st.view.import_key.import_suggestions.is_empty());
+    st.on_reset_identity();
+    assert_eq!(st.view.ui.screen, Route::Onboarding);
+    assert!(st.view.import_key.import_text.is_empty());
+    assert!(suggestion_words(&st).is_empty(), "reset left {:?}", suggestion_words(&st));
+    assert!(st.view.import_key.import_suggestions.is_empty(), "reset left the display line");
+}
+
 #[test]
 fn a_root_key_import_copy_does_not_promise_an_account_picker() {
     let mut st = stub();

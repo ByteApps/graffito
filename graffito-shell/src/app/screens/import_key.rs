@@ -213,6 +213,8 @@ pub fn on_import_confirm(&mut self, text: String) {
             Ok(()) => {
                 println!("cb: import ok");
                 self.view.import_key.import_text = "".into();
+                self.view.import_key.import_suggestions = "".into();
+                self.view.import_key.import_suggestion_words = Default::default();
                 self.view.import_key.import_ready = false;
                 self.view.import_key.import_feedback_kind = crate::ImportFeedbackKind::Empty;
                 if hierarchical {
