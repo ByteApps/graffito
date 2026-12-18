@@ -72,7 +72,7 @@ pub const MODALS: [&str; 16] = [
 /// Extra screen-state fixtures: a named state of a route that the plain
 /// `route_name` fixture does not show. Listed after the modals so every
 /// earlier fixture keeps its position.
-pub const VARIANTS: [&str; 38] = [
+pub const VARIANTS: [&str; 39] = [
     // First-run Terms: the accept gate (`terms_accept_mode`), not the
     // read-only re-view the plain `terms` fixture shows.
     "terms-accept",
@@ -144,6 +144,9 @@ pub const VARIANTS: [&str; 38] = [
     "scanner-psbt-progress",
     // Change with the custom-address field open (its Scan QR code button).
     "change-custom",
+    // The key scan open over the import screen (capture-proof; the field is
+    // empty, no key in the fixture).
+    "scanner-import-key",
 ];
 
 /// The kebab-case fixture name of a route.
@@ -161,7 +164,7 @@ pub fn fixture_names() -> &'static [&'static str] {
     &NAMES
 }
 
-const NAMES: [&str; 82] = [
+const NAMES: [&str; 83] = [
     "onboarding", "import-key", "backup-words", "quiz", "home", "note", "compose", "contacts",
     "settings", "account-picker", "coins", "activity", "funding-wallet", "export-psbt",
     "import-signed-psbt", "funding-wallets", "sweep", "notebooks", "public-keys", "private-keys",
@@ -180,7 +183,7 @@ const NAMES: [&str; 82] = [
     "funding-wallets-empty", "funding-wallet-blank",
     "funding-wallet-invalid", "export-psbt-multiframe", "import-signed-psbt-error",
     "scanner-contact", "scanner-change", "scanner-funding", "scanner-psbt-progress",
-    "change-custom",
+    "change-custom", "scanner-import-key",
 ];
 
 /// Which modals `ui/app.slint` would draw for these views, by fixture name.
@@ -463,8 +466,10 @@ fn variant(name: &str) -> Option<Views> {
             v.ui.screen = Route::Change;
             v.ui.change_choice = "custom".into();
         }
-        "scanner-contact" | "scanner-change" | "scanner-funding" | "scanner-psbt-progress" => {
+        "scanner-contact" | "scanner-change" | "scanner-funding" | "scanner-psbt-progress"
+        | "scanner-import-key" => {
             let (screen, purpose, progress) = match name {
+                "scanner-import-key" => (Route::ImportKey, crate::ScanPurpose::ImportKey, 0.0),
                 "scanner-contact" => (Route::Contacts, crate::ScanPurpose::Contact, 0.0),
                 "scanner-change" => (Route::Change, crate::ScanPurpose::Change, 0.0),
                 "scanner-funding" => (Route::FundingWallet, crate::ScanPurpose::Funding, 0.0),

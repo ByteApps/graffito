@@ -313,8 +313,8 @@ class WaveOneScreensTest {
             Action.ImportKey(ImportKeyAction.ImportScan),
             Action.ImportKey(ImportKeyAction.ImportFile),
         ))
-        // Camera scanning is not wired: the build says so instead of doing nothing.
-        rule.onNodeWithTag(Ids.MODAL_TOAST_TEXT).assertIsDisplayed()
+        // The scan opens the scanner (ScannerScreensTest); no "not available" notice any more.
+        assertEquals(0, rule.onAllNodesWithTag(Ids.MODAL_TOAST_TEXT).fetchSemanticsNodes().size)
         model.app.clearDispatched()
         backSendsNavBack()
     }

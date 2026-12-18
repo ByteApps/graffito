@@ -158,7 +158,14 @@ private fun CameraPreview(newSession: () -> ScanSession?, onProgress: (Float) ->
                         val plane = image.planes[0]
                         val buffer = plane.buffer
                         val bytes = ByteArray(buffer.remaining()).also { buffer.get(it) }
-                        when (val step = session.pushFrame(bytes, image.width.toUInt(), image.height.toUInt(), plane.rowStride.toUInt())) {
+                        // A frame of a key QR is the key: this copy is wiped as soon as Rust has it, and no
+                        // frame is kept anywhere (no ImageCapture use case; the preview only draws).
+                        val step = try {
+                            session.pushFrame(bytes, image.width.toUInt(), image.height.toUInt(), plane.rowStride.toUInt())
+                        } finally {
+                            bytes.fill(0)
+                        }
+                        when (step) {
                             is ScanStep.Continue -> onProgress(step.progress)
                             is ScanStep.Done -> stopped.set(true) // the shell closes this screen
                             is ScanStep.Failed -> {
