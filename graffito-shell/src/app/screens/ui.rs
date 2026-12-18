@@ -121,6 +121,18 @@ pub fn apply_unlock_result(&mut self, r: Result<Option<String>, String>) {
         // rendered. We know an item exists: that is why we tried to unlock
         // it. (Until 2026-07-26 the separate "Restore from iCloud" door
         // accidentally covered this, but only for a SYNCED key.)
+        // The saved blob is still on disk but the phone's key store no longer
+        // has the key that opens it (alias gone, key invalidated or
+        // unrecoverable). Retrying cannot help, so the "Continue with saved
+        // key" door is HIDDEN and the status says how to recover. The blob
+        // is not touched and `auto_unlock` stays set: this is a soft failure,
+        // and a later import overwrites the blob under a new key.
+        Err(e) if keychain::is_key_lost(&e) => {
+            println!("cb: unlock key-lost");
+            s.saved_key_present = false;
+            s.view.onboarding.saved_key_present = false;
+            s.view.ui.status = crate::copy::KEYSTORE_KEY_LOST.into();
+        }
         Err(e) if e == "cancelled" => {
             // Left on onboarding with the door there, so a mis-tapped or
             // timed-out prompt is one tap from retrying.

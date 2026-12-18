@@ -1605,6 +1605,10 @@ pub fn on_reveal_public(&mut self) {
                 println!("cb: reveal-private no-key");
                 self.view.ui.status = "(no key in keychain — APP_KEY env session?)".into();
             }
+            Err(e) if keychain::is_key_lost(&e) => {
+                println!("cb: reveal-private key-lost");
+                self.view.ui.status = crate::copy::KEYSTORE_KEY_LOST.into();
+            }
             Err(e) if e == "cancelled" => {
                 println!("cb: reveal-private cancelled");
                 self.view.ui.status = "authentication cancelled".into();

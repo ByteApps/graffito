@@ -51,3 +51,9 @@ pub fn gift_below_dust(dust_sats: u64) -> String {
 pub fn invalid_address(network: &str) -> String {
     format!("This isn't a {network} address. Check it and try again.")
 }
+
+/// The phone's key store lost the key that wraps the saved wallet key (the
+/// blob is still there but cannot be opened). Shown on Welcome; the way back
+/// is importing the key again. Step 0 of
+/// plans/PLAN-graffito-android-keystore-hardening.md.
+pub const KEYSTORE_KEY_LOST: &str = "Your phone's key store no longer has the key for this wallet. Restore it from your recovery phrase.";

@@ -2400,6 +2400,8 @@ mod fees_async_tests;
 mod async_net_tests;
 #[cfg(test)]
 mod net_thread_contract_tests;
+#[cfg(test)]
+mod key_lost_tests;
 
 #[cfg(test)]
 mod send_probe {
