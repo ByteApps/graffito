@@ -298,6 +298,8 @@ pub fn on_reset_identity(&mut self) {
         self.clear_reveal();
         self.view.ui.status = "".into();
         self.view.import_key.import_text = "".into();
+        self.view.import_key.import_suggestions = "".into();
+        self.view.import_key.import_suggestion_words = Default::default();
         self.view.ui.screen = Route::Onboarding;
     }
 

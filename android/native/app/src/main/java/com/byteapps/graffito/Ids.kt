@@ -76,6 +76,7 @@ object Ids {
     const val IMPORT_SCAN = "import-key.import-scan"
     const val IMPORT_FILE = "import-key.import-file"
     const val IMPORT_FEEDBACK = "import-key.feedback"
+    fun importSuggestion(n: Int) = "import-key.suggestion.$n"
 
     // Account picker. Previous and Next both send `accounts-page` (with -1 / +1).
     const val ACCOUNTS_PAGE = "account-picker.accounts-page"

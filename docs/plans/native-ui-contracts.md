@@ -474,7 +474,14 @@ public key (watch-only)"), next to the unchanged `import_feedback` text and
 that leaves the text in the field unchanged, such as "clipboard empty" or an
 unreadable file; shown on the import screen, never in `ui.status`, and it
 does not touch `import_ready` / `import_feedback_kind`; cleared on the next
-edit, a successful paste or file read, and when the screen is left). A root key import lands on the notebook list; the
+edit, a successful paste or file read, and when the screen is left), and
+`import_suggestion_words: SecretList` (additive, 2026-12-17: the autocomplete
+words for the last typed token, one BIP-39 English word per element, at most
+six, no separators; empty when there is nothing to suggest; native clients
+render one chip per element. `import_suggestions` stays the Slint display
+line `"… a · b"` built from the same words, and must not be split into
+chips: its ellipsis and separators became chips that typed themselves into
+the phrase on Android). A root key import lands on the notebook list; the
 feedback no longer says the user will choose an account ("... OK — opens
 your notebooks"). Fixtures `import-key-valid`, `import-key-invalid`.
 **Import feedback, reworded (2026-12-13).** `ImportFeedbackKind::Incomplete(String)`
@@ -898,4 +905,5 @@ One line per contract change, newest last: date, what, the version after it.
 - 2026-12-17: additive (version stays 1), no more shell-thread network waits: `FundingWalletRow::busy` (default false; true while a Pay-from header-tap scan or an External wallets "Refresh balance" scan of that wallet runs off the shell thread, so its header and refresh item are disabled). The watch-mode bump fetch reuses the Activity row's existing `busy`. No fixture-count change. Bindings, golden dump and snapshots regenerated.
 - 2026-12-17: additive (version stays 1), async fee rates: `UiView::fees_pending` (default false; true while the fee rates are unknown — fetch running or failed — and the open screen's rate is not a custom one, so Sign / Combine are disabled; recomputed on every publish). No fixture change. Bindings, golden dump and snapshots regenerated.
 - 2026-12-18: semantics only (no field change, version stays 1): `UiView::fees_pending` is now true only while the fee fetch is still RUNNING; after a FAILED fetch it is false so Sign / Combine stay tappable and the tap shows the plain status and retries (the money gate itself stays closed). A node that answers with no estimate yields known rates at the minimum relay rate, never a gate.
+- 2026-12-17: additive (version stays 1), import autocomplete as data: `ImportKeyView::import_suggestion_words: SecretList` (the BIP-39 words for the last typed token, at most six, secret-typed like `import_suggestions`; Android renders one chip per element instead of splitting the Slint display line, whose "…" and "·" showed as chips and typed themselves into the phrase), one identifier (`import-key.suggestion.<n>`). No fixture change. Bindings and golden dump regenerated.
 - 2026-12-18: additive (version stays 1), capture protection becomes an opt-in setting (Sal, 2026-12-18): `SettingsView::block_screenshots` (default false; native-only, shell-written, persisted as `config.json` `"block_screenshots"`, a config without the key reads as off) and `SettingsAction::SetBlockScreenshots(bool)` at the end of the enum (native-only, logs `cb: block-screenshots on|off`). While it is off a native front end flags no window and asks nothing of `set_secure_screen`; while on, the same screens and dialogs as before are capture-proof. Identifier `settings.set-block-screenshots`. No fixture-count change. Bindings, golden dump and snapshots regenerated.
