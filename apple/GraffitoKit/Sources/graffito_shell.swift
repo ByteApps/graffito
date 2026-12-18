@@ -5454,6 +5454,14 @@ public struct SettingsView: Equatable, Hashable {
      * `in-out`.
      */
     public var composeDefaultPqMlkem: String
+    /**
+     * Native-only: the app-wide "Block screenshots" setting (config.json
+     * `"block_screenshots"`, false when absent). While false no screen asks
+     * the platform to hide it from capture; while true the screens that hold
+     * secrets do. Shell-written; changed with
+     * `SettingsAction::SetBlockScreenshots`.
+     */
+    public var blockScreenshots: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5565,7 +5573,14 @@ public struct SettingsView: Equatable, Hashable {
          */composeDefaultCoins: String, 
         /**
          * `in-out`.
-         */composeDefaultPqMlkem: String) {
+         */composeDefaultPqMlkem: String, 
+        /**
+         * Native-only: the app-wide "Block screenshots" setting (config.json
+         * `"block_screenshots"`, false when absent). While false no screen asks
+         * the platform to hide it from capture; while true the screens that hold
+         * secrets do. Shell-written; changed with
+         * `SettingsAction::SetBlockScreenshots`.
+         */blockScreenshots: Bool) {
         self.settingsComposeOnly = settingsComposeOnly
         self.settingsScrollY = settingsScrollY
         self.spendingAddress = spendingAddress
@@ -5601,6 +5616,7 @@ public struct SettingsView: Equatable, Hashable {
         self.composeDefaultPayfrom = composeDefaultPayfrom
         self.composeDefaultCoins = composeDefaultCoins
         self.composeDefaultPqMlkem = composeDefaultPqMlkem
+        self.blockScreenshots = blockScreenshots
     }
 
     
@@ -5653,7 +5669,8 @@ public struct FfiConverterTypeSettingsView: FfiConverterRustBuffer {
                 composeDefaultGiftError: FfiConverterString.read(from: &buf), 
                 composeDefaultPayfrom: FfiConverterString.read(from: &buf), 
                 composeDefaultCoins: FfiConverterString.read(from: &buf), 
-                composeDefaultPqMlkem: FfiConverterString.read(from: &buf)
+                composeDefaultPqMlkem: FfiConverterString.read(from: &buf), 
+                blockScreenshots: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -5693,6 +5710,7 @@ public struct FfiConverterTypeSettingsView: FfiConverterRustBuffer {
         FfiConverterString.write(value.composeDefaultPayfrom, into: &buf)
         FfiConverterString.write(value.composeDefaultCoins, into: &buf)
         FfiConverterString.write(value.composeDefaultPqMlkem, into: &buf)
+        FfiConverterBool.write(value.blockScreenshots, into: &buf)
     }
 }
 
@@ -11424,6 +11442,16 @@ public enum SettingsAction: Equatable, Hashable {
      */
     case setComposeDefaultPqMlkem(String
     )
+    /**
+     * Settings switch "Block screenshots": hide the app's secret screens
+     * (recovery words, keys, private notes, secret dialogs) from
+     * screenshots and screen recordings. Off by default; persisted in
+     * `config.json` as `"block_screenshots"`. (The Recents thumbnail is
+     * blanked whatever this says.)
+     * Native-only (the Slint app's capture rules are unchanged).
+     */
+    case setBlockScreenshots(Bool
+    )
 
 
 
@@ -11518,6 +11546,9 @@ public struct FfiConverterTypeSettingsAction: FfiConverterRustBuffer {
         )
         
         case 28: return .setComposeDefaultPqMlkem(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 29: return .setBlockScreenshots(try FfiConverterBool.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -11660,6 +11691,11 @@ public struct FfiConverterTypeSettingsAction: FfiConverterRustBuffer {
         case let .setComposeDefaultPqMlkem(v1):
             writeInt(&buf, Int32(28))
             FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .setBlockScreenshots(v1):
+            writeInt(&buf, Int32(29))
+            FfiConverterBool.write(v1, into: &buf)
             
         }
     }
@@ -12195,6 +12231,16 @@ public enum UiAction: Equatable, Hashable {
      */
     case setPublicKeyRowExpanded(Int32,Bool
     )
+    /**
+     * The app went to the background (Android `onStop` on API 26-32, where
+     * the Recents thumbnail cannot be turned off and "Block screenshots" is
+     * off): wipe revealed key material the way leaving its screen does
+     * (private and public key reveals, the imported quantum private key,
+     * the dialogs that guard them) and leave the key-export screens for
+     * Settings, so the thumbnail holds no secret. Onboarding's recovery
+     * words are NOT wiped (the key is not saved yet). Native-only.
+     */
+    case appBackgrounded
 
 
 
@@ -12335,6 +12381,8 @@ public struct FfiConverterTypeUiAction: FfiConverterRustBuffer {
         
         case 51: return .setPublicKeyRowExpanded(try FfiConverterInt32.read(from: &buf), try FfiConverterBool.read(from: &buf)
         )
+        
+        case 52: return .appBackgrounded
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -12571,6 +12619,10 @@ public struct FfiConverterTypeUiAction: FfiConverterRustBuffer {
             FfiConverterInt32.write(v1, into: &buf)
             FfiConverterBool.write(v2, into: &buf)
             
+        
+        case .appBackgrounded:
+            writeInt(&buf, Int32(52))
+        
         }
     }
 }

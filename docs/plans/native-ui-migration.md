@@ -124,6 +124,16 @@ against the interface file when it is first used.
     block screenshots and recording on the import screen, the backup quiz
     and private note detail. The dice screen and the own-randomness prompt
     are protected too, since they show material the key is made from.
+    **Amended (Sal, 2026-12-18): capture protection is an app-wide
+    setting, "Block screenshots", OFF by default** ("all the screens that
+    have block screenshot wrap it up and add an optional setting for this,
+    default to off, for all the app"). With it off no screen blocks
+    capture; with it on, exactly the screens and dialogs above do.
+    The Recents thumbnail is always blank, whatever the setting (Sal,
+    2026-12-18, "yes, always blank the recent-apps preview"): Android 13+
+    `setRecentsScreenshotEnabled(false)`; below that, with the setting off,
+    the activity's stop wipes revealed key material
+    (`UiAction::AppBackgrounded`).
 11. **"From file…" stays on the import screen** (Sal, 2026-12-13), although
     the mockup does not show it.
 12. **One platform at a time, Android first** (Sal, 2026-12-13). The Apple
@@ -234,7 +244,7 @@ Platform services:
 | Key storage (Android) | Rust JNI to the Keystore, blob file | Unchanged code and file format; `ndk-context` is initialised from a small JNI `init(context)` because there is no `NativeActivity` any more |
 | Auth prompt | Rust (LocalAuthentication; dex-loaded `BiometricBridge.java`) | `PlatformHost.authenticate`: LocalAuthentication in Swift, `BiometricPrompt` in Kotlin |
 | QR scan | Rust captures frames and decodes with `rqrr` | Native live preview. Apple decodes with Vision. Android sends CameraX luma frames to `rqrr` over the bridge, so no ML Kit or Play Services dependency |
-| Capture-proof screens | Rust platform code | `PlatformHost.set_secure_screen`: `FLAG_SECURE` on Android, the existing technique reimplemented in Swift |
+| Capture-proof screens | Rust platform code | `PlatformHost.set_secure_screen`: `FLAG_SECURE` on Android, the existing technique reimplemented in Swift; only while the opt-in "Block screenshots" setting is on (decision 10) |
 | Clipboard, files, URLs | `src/platform.rs` (1,184 lines) | `PlatformHost` |
 | iCloud backup | `src/icloud.rs` | Unchanged at first; revisit after cutover |
 | Networking | Rust `reqwest` + rustls | Unchanged, so ATS and Android cleartext policy do not apply to node connections |
@@ -500,7 +510,7 @@ screen count.
   and removes no capability.
 - **Security steps stay**: the backup check, authentication before
   revealing keys, the explicit broadcast confirmation, capture-proof secret
-  screens.
+  screens (opt-in since 2026-12-18, decision 10).
 - **Nothing in the three core crates and nothing on chain changes.**
 - **The `cb:` log contract stays**, so the prime workspace's suites keep
   their assertions.

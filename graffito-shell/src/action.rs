@@ -145,6 +145,14 @@ pub enum UiAction {
     /// Write the expanded flag of public-keys row `index`. Out-of-range does
     /// nothing. Native-only (Slint writes the row itself).
     SetPublicKeyRowExpanded(i32, bool),
+    /// The app went to the background (Android `onStop` on API 26-32, where
+    /// the Recents thumbnail cannot be turned off and "Block screenshots" is
+    /// off): wipe revealed key material the way leaving its screen does
+    /// (private and public key reveals, the imported quantum private key,
+    /// the dialogs that guard them) and leave the key-export screens for
+    /// Settings, so the thumbnail holds no secret. Onboarding's recovery
+    /// words are NOT wiped (the key is not saved yet). Native-only.
+    AppBackgrounded,
 }
 
 /// Callbacks of the Slint `Modals` global.
@@ -262,6 +270,13 @@ pub enum SettingsAction {
     SetComposeDefaultCoins(String),
     /// Slint callback `set-compose-default-pq-mlkem`.
     SetComposeDefaultPqMlkem(String),
+    /// Settings switch "Block screenshots": hide the app's secret screens
+    /// (recovery words, keys, private notes, secret dialogs) from
+    /// screenshots and screen recordings. Off by default; persisted in
+    /// `config.json` as `"block_screenshots"`. (The Recents thumbnail is
+    /// blanked whatever this says.)
+    /// Native-only (the Slint app's capture rules are unchanged).
+    SetBlockScreenshots(bool),
 }
 
 /// Callbacks of the Slint `BackupWords` global.

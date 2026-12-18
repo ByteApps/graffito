@@ -255,6 +255,7 @@ settings.open-pq-keys
 settings.open-source
 settings.reveal-private
 settings.reveal-public
+settings.set-block-screenshots
 settings.set-chunk
 settings.set-compose-default-coins
 settings.set-compose-default-fee
@@ -287,6 +288,7 @@ terms.accept-terms
 ui.account-cancel
 ui.act-explorer
 ui.act-retry
+ui.app-backgrounded
 ui.apply-pending
 ui.back-logged
 ui.cancel-remove

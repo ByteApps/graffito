@@ -20,10 +20,15 @@ const val STABLE_MS = 200L
 object TestEnv {
     private val inst get() = InstrumentationRegistry.getInstrumentation()
 
-    fun intent(fixture: String?): Intent =
+    /**
+     * [blockScreenshots] forces the app-wide "Block screenshots" setting (off by default, and a fixture app never
+     * applies the settings action); null leaves the setting as the views say.
+     */
+    fun intent(fixture: String?, blockScreenshots: Boolean? = null): Intent =
         Intent(inst.targetContext, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             .apply { if (fixture != null) putExtra(EXTRA_FIXTURE, fixture) }
+            .apply { if (blockScreenshots != null) putExtra(EXTRA_BLOCK_SCREENSHOTS, blockScreenshots) }
 
     /** A real (non-fixture) app in a private data dir on regtest; `authenticate` answers [auth] without a prompt. */
     fun realIntent(dataDir: String, auth: Boolean = true): Intent =

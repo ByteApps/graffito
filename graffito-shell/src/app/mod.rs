@@ -513,6 +513,11 @@ pub struct State {
     /// AFTER the first frame — never on the launch path, or the Face ID
     /// prompt blocks launch and the watchdog kills the app.
     pub auto_unlock: bool,
+    /// Settings → "Block screenshots" (config.json "block_screenshots").
+    /// Off unless the user turned it on: a config without the key (every
+    /// install before the setting existed) reads as off. While on, the
+    /// native front ends hide their secret screens from capture.
+    pub block_screenshots: bool,
     /// A saved identity exists in the keychain (probed WITHOUT unlocking it).
     /// Drives onboarding's "Restore saved key" door.
     pub saved_key_present: bool,
@@ -1414,6 +1419,7 @@ impl State {
             "chunk": self.chunk,
             "terms_accepted": self.terms_accepted,
             "auto_unlock": self.auto_unlock,
+            "block_screenshots": self.block_screenshots,
             "locktime": self.lock_time_policy,
             "pq_level": self.pq_level,
             "pq_pw_cost": self.pq_pw_cost.as_str(),
@@ -1508,6 +1514,7 @@ impl State {
             icloud_backup: false,
             terms_accepted: false,
             auto_unlock: false,
+            block_screenshots: false,
             saved_key_present: false,
             pending_import: None,
             pending_mnemonic: None,
@@ -2400,6 +2407,10 @@ mod fees_async_tests;
 mod async_net_tests;
 #[cfg(test)]
 mod net_thread_contract_tests;
+#[cfg(test)]
+mod block_screenshots_tests;
+#[cfg(test)]
+mod app_backgrounded_tests;
 
 #[cfg(test)]
 mod send_probe {

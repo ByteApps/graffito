@@ -4862,6 +4862,15 @@ data class SettingsView (
      * `in-out`.
      */
     var `composeDefaultPqMlkem`: kotlin.String
+    , 
+    /**
+     * Native-only: the app-wide "Block screenshots" setting (config.json
+     * `"block_screenshots"`, false when absent). While false no screen asks
+     * the platform to hide it from capture; while true the screens that hold
+     * secrets do. Shell-written; changed with
+     * `SettingsAction::SetBlockScreenshots`.
+     */
+    var `blockScreenshots`: kotlin.Boolean
     
 ){
     
@@ -4913,6 +4922,7 @@ public object FfiConverterTypeSettingsView: FfiConverterRustBuffer<SettingsView>
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -4951,7 +4961,8 @@ public object FfiConverterTypeSettingsView: FfiConverterRustBuffer<SettingsView>
             FfiConverterString.allocationSize(value.`composeDefaultGiftError`) +
             FfiConverterString.allocationSize(value.`composeDefaultPayfrom`) +
             FfiConverterString.allocationSize(value.`composeDefaultCoins`) +
-            FfiConverterString.allocationSize(value.`composeDefaultPqMlkem`)
+            FfiConverterString.allocationSize(value.`composeDefaultPqMlkem`) +
+            FfiConverterBoolean.allocationSize(value.`blockScreenshots`)
     )
 
     override fun write(value: SettingsView, buf: ByteBuffer) {
@@ -4990,6 +5001,7 @@ public object FfiConverterTypeSettingsView: FfiConverterRustBuffer<SettingsView>
             FfiConverterString.write(value.`composeDefaultPayfrom`, buf)
             FfiConverterString.write(value.`composeDefaultCoins`, buf)
             FfiConverterString.write(value.`composeDefaultPqMlkem`, buf)
+            FfiConverterBoolean.write(value.`blockScreenshots`, buf)
     }
 }
 
@@ -10999,6 +11011,23 @@ sealed class SettingsAction {
         companion object
     }
     
+    /**
+     * Settings switch "Block screenshots": hide the app's secret screens
+     * (recovery words, keys, private notes, secret dialogs) from
+     * screenshots and screen recordings. Off by default; persisted in
+     * `config.json` as `"block_screenshots"`. (The Recents thumbnail is
+     * blanked whatever this says.)
+     * Native-only (the Slint app's capture rules are unchanged).
+     */
+    data class SetBlockScreenshots(
+        val v1: kotlin.Boolean) : SettingsAction()
+        
+    {
+        
+
+        companion object
+    }
+    
 
     
 
@@ -11083,6 +11112,9 @@ public object FfiConverterTypeSettingsAction : FfiConverterRustBuffer<SettingsAc
                 )
             28 -> SettingsAction.SetComposeDefaultPqMlkem(
                 FfiConverterString.read(buf),
+                )
+            29 -> SettingsAction.SetBlockScreenshots(
+                FfiConverterBoolean.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
@@ -11279,6 +11311,13 @@ public object FfiConverterTypeSettingsAction : FfiConverterRustBuffer<SettingsAc
                 + FfiConverterString.allocationSize(value.v1)
             )
         }
+        is SettingsAction.SetBlockScreenshots -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
     }
 
     override fun write(value: SettingsAction, buf: ByteBuffer) {
@@ -11415,6 +11454,11 @@ public object FfiConverterTypeSettingsAction : FfiConverterRustBuffer<SettingsAc
             is SettingsAction.SetComposeDefaultPqMlkem -> {
                 buf.putInt(28)
                 FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is SettingsAction.SetBlockScreenshots -> {
+                buf.putInt(29)
+                FfiConverterBoolean.write(value.v1, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -12113,6 +12157,18 @@ sealed class UiAction {
         companion object
     }
     
+    /**
+     * The app went to the background (Android `onStop` on API 26-32, where
+     * the Recents thumbnail cannot be turned off and "Block screenshots" is
+     * off): wipe revealed key material the way leaving its screen does
+     * (private and public key reveals, the imported quantum private key,
+     * the dialogs that guard them) and leave the key-export screens for
+     * Settings, so the thumbnail holds no secret. Onboarding's recovery
+     * words are NOT wiped (the key is not saved yet). Native-only.
+     */
+    object AppBackgrounded : UiAction()
+    
+    
 
     
 
@@ -12222,6 +12278,7 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
                 FfiConverterInt.read(buf),
                 FfiConverterBoolean.read(buf),
                 )
+            52 -> UiAction.AppBackgrounded
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -12557,6 +12614,12 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
                 + FfiConverterBoolean.allocationSize(value.v2)
             )
         }
+        is UiAction.AppBackgrounded -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
     }
 
     override fun write(value: UiAction, buf: ByteBuffer) {
@@ -12787,6 +12850,10 @@ public object FfiConverterTypeUiAction : FfiConverterRustBuffer<UiAction>{
                 buf.putInt(51)
                 FfiConverterInt.write(value.v1, buf)
                 FfiConverterBoolean.write(value.v2, buf)
+                Unit
+            }
+            is UiAction.AppBackgrounded -> {
+                buf.putInt(52)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

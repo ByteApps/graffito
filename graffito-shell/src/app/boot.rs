@@ -92,6 +92,8 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
     let auto_unlock = config.get("auto_unlock").and_then(|v| v.as_bool()).unwrap_or(false);
+    // Absent (every config written before the setting existed) => off.
+    let block_screenshots = block_screenshots_from_config(&config);
     // Absent (every pre-2026-07-27 config) => Tip: existing installs adopt
     // anti-fee-sniping on upgrade rather than silently keeping locktime 0.
     let lock_time_policy: app_core::notes_core::tx::LockTimePolicy = config
@@ -222,6 +224,7 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
         icloud_backup: false,
         terms_accepted,
         auto_unlock,
+        block_screenshots,
         saved_key_present: false,
         pending_import: None,
         pending_mnemonic: None,
@@ -293,6 +296,7 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
     // rewritten — do that now. A plain file write, not a Keychain/network
     // call, so it's safe on the launch path; the Keychain side
     // (`flush_core_rpc_migration`) is deliberately NOT called here.
+    st.view.settings.block_screenshots = st.block_screenshots;
     if core_rpc_migrated {
         st.save_config();
         println!("cb: core-rpc-migrate config-resaved");
@@ -352,6 +356,13 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
         s.last_sync.set(if s.host.icloud_available() { SyncStatus::Ok } else { SyncStatus::Failed });
     }
     st
+}
+
+/// Settings → "Block screenshots": `config.json`'s `"block_screenshots"`.
+/// Only an explicit `true` turns it on; a missing key, `null`, or a value of
+/// another type reads as off.
+pub fn block_screenshots_from_config(config: &serde_json::Value) -> bool {
+    config.get("block_screenshots").and_then(|v| v.as_bool()).unwrap_or(false)
 }
 
 /// Settings → "Compose defaults" (plans/PLAN-graffito-compose-simplify.md): parse

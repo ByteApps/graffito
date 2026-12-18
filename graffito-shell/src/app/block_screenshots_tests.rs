@@ -1,0 +1,140 @@
+//! Settings → "Block screenshots": one app-wide switch, OFF by default for
+//! new and existing installs, persisted in `config.json` and published as
+//! `SettingsView::block_screenshots` (the native front ends gate every
+//! capture-blocking surface on it).
+
+use super::boot::{block_screenshots_from_config, boot_state, BootOptions};
+use super::*;
+use crate::{SettingsAction, TestHost};
+use std::sync::Arc;
+
+static DIRS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// A private, empty data directory for one test.
+fn fresh_dir() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "graffito-block-screenshots-tests-{}-{}",
+        std::process::id(),
+        DIRS.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// The real boot path on [dir] (no keychain, no network).
+fn boot_in(dir: &std::path::Path) -> State {
+    boot_state(
+        Arc::new(TestHost::new()),
+        BootOptions { data_dir: Some(dir.to_path_buf()), network: Some("regtest".into()) },
+    )
+}
+
+fn saved_config(dir: &std::path::Path) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(dir.join("config.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn parser_reads_only_an_explicit_true_as_on() {
+    assert!(!block_screenshots_from_config(&serde_json::Value::Null));
+    assert!(!block_screenshots_from_config(&serde_json::json!({})));
+    assert!(!block_screenshots_from_config(&serde_json::json!({ "block_screenshots": false })));
+    assert!(!block_screenshots_from_config(&serde_json::json!({ "block_screenshots": null })));
+    assert!(!block_screenshots_from_config(&serde_json::json!({ "block_screenshots": "true" })));
+    assert!(!block_screenshots_from_config(&serde_json::json!({ "block_screenshots": 1 })));
+    assert!(block_screenshots_from_config(&serde_json::json!({ "block_screenshots": true })));
+}
+
+#[test]
+fn a_fresh_install_boots_with_screenshots_allowed() {
+    let dir = fresh_dir();
+    assert!(!dir.join("config.json").exists());
+    let st = boot_in(&dir);
+    assert!(!st.block_screenshots, "a fresh install must not block screenshots");
+    assert!(!st.view.settings.block_screenshots, "the published view must say off");
+    // And the default view (fixtures, a front end before its first read) says off too.
+    assert!(!crate::Views::default().settings.block_screenshots);
+}
+
+#[test]
+fn an_existing_config_without_the_key_boots_off() {
+    // A config.json as written before the setting existed: other settings, no "block_screenshots".
+    let dir = fresh_dir();
+    std::fs::write(
+        dir.join("config.json"),
+        serde_json::json!({
+            "network": "regtest", "account": 0, "index": 0, "terms_accepted": true, "auto_unlock": true,
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let st = boot_in(&dir);
+    assert!(st.terms_accepted && st.auto_unlock, "the fixture config was read");
+    assert!(!st.block_screenshots, "an upgrade must not turn blocking on");
+    assert!(!st.view.settings.block_screenshots);
+}
+
+#[test]
+fn the_toggle_persists_across_a_reload_both_ways() {
+    let dir = fresh_dir();
+    let mut st = boot_in(&dir);
+    st.dispatch_settings(SettingsAction::SetBlockScreenshots(true));
+    assert!(st.block_screenshots && st.view.settings.block_screenshots, "on at once, in state and view");
+    assert_eq!(saved_config(&dir)["block_screenshots"], serde_json::json!(true));
+    assert_eq!(st.config_payload()["block_screenshots"], serde_json::json!(true));
+    drop(st);
+
+    let mut st = boot_in(&dir);
+    assert!(st.block_screenshots, "on survives a restart");
+    assert!(st.view.settings.block_screenshots, "and is published at boot");
+
+    st.dispatch_settings(SettingsAction::SetBlockScreenshots(false));
+    assert!(!st.block_screenshots && !st.view.settings.block_screenshots);
+    assert_eq!(saved_config(&dir)["block_screenshots"], serde_json::json!(false));
+    drop(st);
+
+    let st = boot_in(&dir);
+    assert!(!st.block_screenshots, "off survives a restart");
+    assert!(!st.view.settings.block_screenshots);
+}
+
+#[test]
+fn another_settings_save_keeps_the_choice() {
+    // Any other config write (here: the chunk setting) re-serialises the whole payload; the choice rides along.
+    let dir = fresh_dir();
+    let mut st = boot_in(&dir);
+    st.dispatch_settings(SettingsAction::SetBlockScreenshots(true));
+    st.dispatch_settings(SettingsAction::SetChunk("50".into()));
+    assert_eq!(saved_config(&dir)["chunk"], serde_json::json!(50), "the chunk write happened");
+    assert_eq!(saved_config(&dir)["block_screenshots"], serde_json::json!(true));
+}
+
+/// Runs in a child process (see the next test) with stdout NOT captured.
+#[test]
+fn block_screenshots_log_child() {
+    if std::env::var("GRAFFITO_BLOCK_SHOTS_CHILD").is_err() {
+        return;
+    }
+    let dir = fresh_dir();
+    let mut st = boot_in(&dir);
+    st.dispatch_settings(SettingsAction::SetBlockScreenshots(true));
+    st.dispatch_settings(SettingsAction::SetBlockScreenshots(false));
+}
+
+#[test]
+fn the_toggle_logs_on_and_off() {
+    if std::env::var("GRAFFITO_BLOCK_SHOTS_CHILD").is_ok() {
+        return;
+    }
+    let exe = std::env::current_exe().unwrap();
+    let out = std::process::Command::new(exe)
+        .args(["--exact", "app::block_screenshots_tests::block_screenshots_log_child", "--nocapture", "--test-threads=1"])
+        .env("GRAFFITO_BLOCK_SHOTS_CHILD", "1")
+        .output()
+        .unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "child failed: {text}");
+    let on = text.find("cb: block-screenshots on").unwrap_or_else(|| panic!("no 'on' line:\n{text}"));
+    let off = text.find("cb: block-screenshots off").unwrap_or_else(|| panic!("no 'off' line:\n{text}"));
+    assert!(on < off, "on then off, in order:\n{text}");
+}

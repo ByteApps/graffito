@@ -60,7 +60,9 @@ fn native_only(global: &str) -> &'static [&'static str] {
     match global {
         "Onboarding" => &["DoorCreateDevice", "DoorCreateDice", "DoorCreateWithSalt"],
         "Home" => &["ShowOnlySenders"],
-        "Ui" => &["OpenQrZoom", "SetPublicKeyRowExpanded", "SelectTab", "OpenResetConfirm", "OpenPqExportPrivateConfirm", "OpenDiceClearConfirm", "OpenPqBackupConfirm"],
+        // The "Block screenshots" switch exists only in the native apps (the Slint app's capture rules are unchanged).
+        "Settings" => &["SetBlockScreenshots"],
+        "Ui" => &["OpenQrZoom", "SetPublicKeyRowExpanded", "SelectTab", "OpenResetConfirm", "OpenPqExportPrivateConfirm", "OpenDiceClearConfirm", "OpenPqBackupConfirm", "AppBackgrounded"],
         _ => &[],
     }
 }

@@ -88,6 +88,7 @@ impl State {
             UiAction::NotesLoadMore => self.on_notes_load_more(),
             UiAction::OpenQrZoom(target) => self.on_open_qr_zoom(target),
             UiAction::SetPublicKeyRowExpanded(i, e) => self.on_set_public_key_row_expanded(i, e),
+            UiAction::AppBackgrounded => self.on_app_backgrounded(),
             // Hand-wired in `run()`; see the header.
             UiAction::SyncBusyToast
             | UiAction::CancelScan
@@ -154,6 +155,7 @@ impl State {
             SettingsAction::SetComposeDefaultPayfrom(a0) => self.on_set_compose_default_payfrom(a0.into()),
             SettingsAction::SetComposeDefaultCoins(a0) => self.on_set_compose_default_coins(a0.into()),
             SettingsAction::SetComposeDefaultPqMlkem(a0) => self.on_set_compose_default_pq_mlkem(a0.into()),
+            SettingsAction::SetBlockScreenshots(on) => self.on_set_block_screenshots(on),
         }
     }
 

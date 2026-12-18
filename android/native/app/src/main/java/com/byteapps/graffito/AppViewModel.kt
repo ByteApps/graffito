@@ -45,6 +45,8 @@ data class StartOptions(
     val network: String? = null,
     /** Test hook: the answer `PlatformHost.authenticate` gives instead of showing a prompt. */
     val authAnswer: Boolean? = null,
+    /** Test hook: forces the "Block screenshots" setting on or off (fixture apps never apply a settings action). `null` reads the setting. */
+    val blockScreenshots: Boolean? = null,
 )
 
 /**
@@ -72,6 +74,12 @@ class AppViewModel(application: Application, private val options: StartOptions) 
     /** A session for the scan that is open now (the scanner screen's camera frames go to it); null before the app starts. */
     fun scanSession(): uniffi.graffito_ffi.ScanSession? = _app?.scanSession()
     val isReal: Boolean = !(options.fixture != null && testHooksEnabled())
+
+    /** Test hooks only: the forced "Block screenshots" value ([StartOptions.blockScreenshots]); null in every other build. */
+    val blockScreenshotsOverride: Boolean? = options.blockScreenshots?.takeIf { testHooksEnabled() }
+
+    /** The "Block screenshots" setting as the UI applies it now: the test override, else the latest views (off before the first read). */
+    fun blockScreenshotsNow(): Boolean = blockScreenshotsOverride ?: (_views.value?.settings?.blockScreenshots ?: false)
 
     private val _ready = MutableStateFlow(false)
     private val _failure = MutableStateFlow<String?>(null)

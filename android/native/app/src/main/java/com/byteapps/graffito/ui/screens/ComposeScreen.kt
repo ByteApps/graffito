@@ -326,13 +326,10 @@ private fun OptionsRow(ui: UiView, view: ComposeView, dispatch: (Action) -> Unit
 @Composable
 private fun OptionsSheet(ui: UiView, view: ComposeView, change: ChangeView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long) {
     val overlay = LocalOverlaySecurity.current
-    val secure = overlay.windowsBound && overlay.overSecureScreen
     ModalBottomSheet(
         onDismissRequest = { input(ViewInput.CardOpen(false)) },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        properties = ModalBottomSheetProperties(
-            securePolicy = if (secure) androidx.compose.ui.window.SecureFlagPolicy.SecureOn else androidx.compose.ui.window.SecureFlagPolicy.Inherit,
-        ),
+        properties = ModalBottomSheetProperties(securePolicy = overlay.policy()),
     ) {
         // The rows scroll; the two actions stay pinned under them, so at large font sizes they are never pushed
         // below the sheet's edge.
@@ -539,13 +536,10 @@ private fun OverrideSheet(ui: UiView, view: ComposeView, change: ChangeView, dis
     val kind = view.sheetKind
     val overlay = LocalOverlaySecurity.current
     // The passphrase sheet holds a secret; every other sheet sits over the compose screen, which is capture-proof for a private note.
-    val secure = overlay.windowsBound && (kind == "passphrase" || overlay.overSecureScreen)
     ModalBottomSheet(
         onDismissRequest = { input(ViewInput.SheetKind("")) },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        properties = ModalBottomSheetProperties(
-            securePolicy = if (secure) androidx.compose.ui.window.SecureFlagPolicy.SecureOn else androidx.compose.ui.window.SecureFlagPolicy.Inherit,
-        ),
+        properties = ModalBottomSheetProperties(securePolicy = overlay.policy(always = kind == "passphrase")),
     ) {
         if (kind == "passphrase") ExcludeFromAutofill()
         Column(

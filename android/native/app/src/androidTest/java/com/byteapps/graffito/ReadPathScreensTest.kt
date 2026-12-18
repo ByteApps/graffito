@@ -35,8 +35,10 @@ class ReadPathScreensTest {
 
     @After fun tearDown() { scenario?.close() }
 
+    // "Block screenshots" forced ON, so the capture-protection tests below keep asserting the secure rules (the
+    // setting is off by default; ScreenshotSettingTest covers both states).
     private fun launch(fixture: String, route: Route) {
-        scenario = ActivityScenario.launch<MainActivity>(TestEnv.intent(fixture)).also { s -> s.onActivity { model = it.model } }
+        scenario = ActivityScenario.launch<MainActivity>(TestEnv.intent(fixture, blockScreenshots = true)).also { s -> s.onActivity { model = it.model } }
         rule.waitUntil(10_000) { model.ready.value }
         rule.onNodeWithTag(Ids.screen(route)).assertIsDisplayed()
         model.app.clearDispatched()

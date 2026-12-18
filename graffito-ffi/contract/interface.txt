@@ -396,6 +396,7 @@ record SettingsView
   compose_default_payfrom: String
   compose_default_coins: String
   compose_default_pq_mlkem: String
+  block_screenshots: bool
 record SpendCoin
   outpoint: String
   value: String
@@ -828,6 +829,7 @@ enum SettingsAction
   SetComposeDefaultPayfrom(String)
   SetComposeDefaultCoins(String)
   SetComposeDefaultPqMlkem(String)
+  SetBlockScreenshots(bool)
 enum ShellTab
   Notes
   Wallet
@@ -892,6 +894,7 @@ enum UiAction
   OpenPqBackupConfirm
   OpenQrZoom(QrZoomTarget)
   SetPublicKeyRowExpanded(i32, bool)
+  AppBackgrounded
 enum ViewInput
   Screen(Route)
   Status(String)
