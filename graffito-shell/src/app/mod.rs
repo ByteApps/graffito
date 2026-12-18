@@ -724,6 +724,15 @@ pub struct State {
     pub funding_act: Option<FundingActivation>,
     /// Generation counter for `funding_act`; a stale generation's result is dropped.
     pub funding_act_gen: u64,
+    /// In-flight Pay-from header-tap wallet scan (off the shell thread), if any.
+    pub payfrom_scan: Option<FundingActivation>,
+    pub payfrom_scan_gen: u64,
+    /// In-flight "Refresh balance" scan on the External wallets list, if any.
+    pub refresh_scan: Option<FundingActivation>,
+    pub refresh_scan_gen: u64,
+    /// In-flight watch-mode bump fetch (`fetch_tx_io`) on a worker: (gen, ref id).
+    pub bump_fetch: Option<(u64, String)>,
+    pub bump_fetch_gen: u64,
     /// CHANGE 5 (activate()-spending-cache fix, 2026-07-17): true once the
     /// user has EXPLICITLY picked a "Pay from" source this compose session
     /// (the compact picker or the Pay-from screen's row tap) — guards a
@@ -1520,6 +1529,12 @@ impl State {
             act_pending_ref: None,
             funding_act: None,
             funding_act_gen: 0,
+            payfrom_scan: None,
+            payfrom_scan_gen: 0,
+            refresh_scan: None,
+            refresh_scan_gen: 0,
+            bump_fetch: None,
+            bump_fetch_gen: 0,
             payfrom_manual: false,
             wallet_tx_busy: false,
             scan_gate: app_core::scan_gate::ScanGate::new(),
@@ -2352,6 +2367,10 @@ mod onboarding_contract_tests;
 mod read_path_tests;
 #[cfg(test)]
 mod funding_activation_tests;
+#[cfg(test)]
+mod async_net_tests;
+#[cfg(test)]
+mod net_thread_contract_tests;
 
 #[cfg(test)]
 mod send_probe {

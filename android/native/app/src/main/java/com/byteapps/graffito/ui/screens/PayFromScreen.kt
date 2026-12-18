@@ -102,7 +102,7 @@ fun PayFromScreen(ui: UiView, view: PayFromView, dispatch: (Action) -> Unit, inp
                 }
             }
             for (fw in ui.fundingWallets) {
-                Source(fw.label, walletSubtitle(fw.meta), fw.expanded, "wallet:${fw.id}", dispatch) {
+                Source(fw.label, if (fw.busy) "Scanning…" else walletSubtitle(fw.meta), fw.expanded, "wallet:${fw.id}", dispatch, enabled = !fw.busy) {
                     CoinPanel(fw.coinTitle, fw.coins, view.coinStrategy, "wallet:${fw.id}", dispatch)
                 }
             }
@@ -148,14 +148,14 @@ private fun walletSubtitle(meta: String): String =
 
 /** One source: a header that shows or hides its coins, never selects. */
 @Composable
-private fun Source(title: String, summary: String, expanded: Boolean, key: String, dispatch: (Action) -> Unit, content: @Composable () -> Unit) {
+private fun Source(title: String, summary: String, expanded: Boolean, key: String, dispatch: (Action) -> Unit, enabled: Boolean = true, content: @Composable () -> Unit) {
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column {
             ListItem(
                 headlineContent = { Text(title) },
                 supportingContent = summary.takeIf { it.isNotEmpty() }?.let { s -> { Text(s) } },
                 trailingContent = { Icon(if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, contentDescription = if (expanded) "Hide coins" else "Show coins") },
-                modifier = Modifier.heightIn(min = 56.dp).clickable { dispatch(Action.PayFrom(PayFromAction.PayfromExpand(key))) }.testTag(Ids.PAYFROM_EXPAND),
+                modifier = Modifier.heightIn(min = 56.dp).clickable(enabled = enabled) { dispatch(Action.PayFrom(PayFromAction.PayfromExpand(key))) }.testTag(Ids.PAYFROM_EXPAND),
             )
             if (expanded) {
                 HorizontalDivider()

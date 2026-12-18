@@ -170,7 +170,7 @@ private fun WalletRow(fw: FundingWalletRow, dispatch: (Action) -> Unit, onRemove
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(
-                            text = { Text("Refresh balance") }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.FUNDING_REFRESH_WALLET),
+                            text = { Text(if (fw.busy) "Scanning…" else "Refresh balance") }, enabled = !fw.busy, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.FUNDING_REFRESH_WALLET),
                             onClick = { menu = false; dispatch(Action.FundingWallets(FundingWalletsAction.RefreshFundingWallet(fw.id))) },
                         )
                         DropdownMenuItem(

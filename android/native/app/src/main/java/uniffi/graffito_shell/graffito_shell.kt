@@ -2652,6 +2652,11 @@ data class FundingWalletRow (
     var `coinTitle`: kotlin.String
     , 
     var `expanded`: kotlin.Boolean
+    , 
+    /**
+     * A scan of this wallet runs off the shell thread (its header and ↻ are disabled).
+     */
+    var `busy`: kotlin.Boolean
     
 ){
     
@@ -2676,6 +2681,7 @@ public object FfiConverterTypeFundingWalletRow: FfiConverterRustBuffer<FundingWa
             FfiConverterSequenceTypeSpendCoin.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -2687,7 +2693,8 @@ public object FfiConverterTypeFundingWalletRow: FfiConverterRustBuffer<FundingWa
             FfiConverterString.allocationSize(value.`changeAddr`) +
             FfiConverterSequenceTypeSpendCoin.allocationSize(value.`coins`) +
             FfiConverterString.allocationSize(value.`coinTitle`) +
-            FfiConverterBoolean.allocationSize(value.`expanded`)
+            FfiConverterBoolean.allocationSize(value.`expanded`) +
+            FfiConverterBoolean.allocationSize(value.`busy`)
     )
 
     override fun write(value: FundingWalletRow, buf: ByteBuffer) {
@@ -2699,6 +2706,7 @@ public object FfiConverterTypeFundingWalletRow: FfiConverterRustBuffer<FundingWa
             FfiConverterSequenceTypeSpendCoin.write(value.`coins`, buf)
             FfiConverterString.write(value.`coinTitle`, buf)
             FfiConverterBoolean.write(value.`expanded`, buf)
+            FfiConverterBoolean.write(value.`busy`, buf)
     }
 }
 

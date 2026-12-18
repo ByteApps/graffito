@@ -17,11 +17,11 @@ use std::time::{Duration, Instant};
 
 const TPUB: &str = "tpubDDfvzhdVV4unsoKt5aE6dcsNsfeWbTgmLZPi8LQDYU2xixrYemMfWJ3BaVneH3u7DBQePdTwhpybaKRU95pi6PMUtLPBJLVQRpzEnjfjZzX";
 
-static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(super) static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(7_000);
 
 /// A node that holds every request until `release` flips, then answers 500.
-fn slow_node() -> (String, Arc<AtomicBool>) {
+pub(super) fn slow_node() -> (String, Arc<AtomicBool>) {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
     let release = Arc::new(AtomicBool::new(false));
@@ -44,7 +44,7 @@ fn slow_node() -> (String, Arc<AtomicBool>) {
     (url, release)
 }
 
-fn state_with_wallet(node: &str) -> (State, String) {
+pub(super) fn state_with_wallet(node: &str) -> (State, String) {
     let mut st =
         State::stub(Arc::new(TestHost::new()), Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
     st.poster = Poster::with_epoch(Arc::new(|| {}), EPOCH.fetch_add(1, Ordering::SeqCst));

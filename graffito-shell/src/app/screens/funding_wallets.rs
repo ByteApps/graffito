@@ -59,6 +59,7 @@ pub fn refresh_funding_list(&mut self) {
                     .collect(),
                 coin_title: coin_title.into(),
                 expanded: st.payfrom_expanded_source == source_key,
+                busy: st.payfrom_scan.as_ref().map_or(false, |a| a.id == fw.id) || st.refresh_scan.as_ref().map_or(false, |a| a.id == fw.id),
             }
         })
         .collect();
@@ -325,18 +326,54 @@ pub fn on_refresh_funding_wallet(&mut self, id: String) {
             return;
         };
         let Ok(src) = FundingSource::parse(&descriptor, net) else { return };
+        // A second tap while a refresh is running is ignored.
+        if self.refresh_scan.is_some() {
+            return;
+        }
         self.view.ui.status = "scanning…".into();
         let creds = self.core_rpc_creds_for(&base, net);
-        if let Ok(client) = open_client(&base, net, creds) {
-            if let Ok(scan) = client.scan_funding(&src, 20) {
-                self.funding_wallets[idx].balance = scan.utxos.iter().map(|c| c.value).sum();
-                self.funding_wallets[idx].coins = scan.utxos.len();
-                self.funding_wallets[idx].scanned = true;
-                self.funding_wallets[idx].next_change_index = scan.next_change_index;
-                self.save_funding_wallets();
+        self.refresh_scan_gen += 1;
+        let gen = self.refresh_scan_gen;
+        let origin = self.view.ui.screen;
+        self.refresh_scan = Some(FundingActivation { gen, id: id.clone(), origin });
+        self.refresh_funding_list();
+        let poster = self.poster.clone();
+        // Worker + `post` back, same shape as `activate_funding_wallet`.
+        std::thread::spawn(move || {
+            let _net_guard = NetOpGuard::new(poster.clone());
+            let result = open_client(&base, net, creds)
+                .and_then(|client| client.scan_funding(&src, 20))
+                .map_err(|e| format!("{e}"));
+            post(&poster, move |st| st.apply_funding_refresh(gen, id, result));
+        });
+    }
+
+/// Apply a finished [`on_refresh_funding_wallet`] scan (stale generation dropped).
+pub fn apply_funding_refresh(&mut self, gen: u64, id: String, result: Result<app_core::funding::FundingScan, String>) {
+        if self.refresh_scan.as_ref().map(|a| a.gen) != Some(gen) {
+            println!("cb: funding-wallet refresh stale-drop");
+            return;
+        }
+        let origin = self.refresh_scan.take().map(|a| a.origin);
+        let still_here = origin == Some(self.view.ui.screen);
+        self.view.ui.status = "".into();
+        if let Some(idx) = self.funding_wallets.iter().position(|fw| fw.id == id.as_str()) {
+            match result {
+                Ok(scan) => {
+                    self.funding_wallets[idx].balance = scan.utxos.iter().map(|c| c.value).sum();
+                    self.funding_wallets[idx].coins = scan.utxos.len();
+                    self.funding_wallets[idx].scanned = true;
+                    self.funding_wallets[idx].next_change_index = scan.next_change_index;
+                    self.save_funding_wallets();
+                }
+                Err(e) => {
+                    println!("cb: funding-wallet refresh err={e}");
+                    if still_here {
+                        self.view.ui.status = format!("scan failed: {}", friendly_net_err(&e)).into();
+                    }
+                }
             }
         }
-        self.view.ui.status = "".into();
         self.refresh_funding_list();
     }
 

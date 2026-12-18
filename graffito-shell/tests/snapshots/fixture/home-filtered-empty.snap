@@ -72,6 +72,7 @@ Views {
                 coins: [],
                 coin_title: "",
                 expanded: false,
+                busy: false,
             },
             FundingWalletRow {
                 id: "bb",
@@ -82,6 +83,7 @@ Views {
                 coins: [],
                 coin_title: "",
                 expanded: false,
+                busy: false,
             },
             FundingWalletRow {
                 id: "cc",
@@ -92,6 +94,7 @@ Views {
                 coins: [],
                 coin_title: "",
                 expanded: false,
+                busy: false,
             },
         ],
         fund_rename_id: "",
