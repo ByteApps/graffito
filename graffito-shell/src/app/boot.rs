@@ -197,6 +197,7 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
         fees_inflight: None,
         fees_fetch_gen: 0,
         fees_failed: false,
+        fees_node: None,
         fees_no_estimate: false,
         fees_inflight_since: None,
         bump_after_fees: None,

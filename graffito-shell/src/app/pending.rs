@@ -2664,6 +2664,24 @@ pub fn fees_gate_refuses(&mut self, kind: &str) -> bool {
 
 /// Push the gate to the UI (`ui.fees_pending`); called on every publish.
 pub fn update_fees_gate(&mut self) {
+    // Rates cached for another node or network are not this node's: drop
+    // them (and the 60 s cache stamp) so the gate waits for this node's.
+    let here = self.base_url().map(|b| (self.network, b));
+    if self.fees_node.is_some() && self.fees_node != here {
+        println!("cb: fees node-changed, dropping cached rates");
+        self.fees = None;
+        self.fees_node = None;
+        self.fees_fetched_at = None;
+        self.fees_failed = false;
+        self.fees_no_estimate = false;
+    }
+    // Nothing else may start a fetch once a node appears (screens only
+    // prefetch on open, and a disabled button can't tap the retry), so a
+    // gate that is waiting with nothing in flight starts one itself. Not
+    // after a failure: that retries on the user's tap, never in a loop.
+    if self.fees_gate_blocks() && self.fees_inflight.is_none() && !self.fees_failed {
+        self.refresh_fees_price();
+    }
     // Only a fetch still LOADING disables the UI buttons. After a FAILED
     // fetch the gate stays closed (`fees_gate_refuses` says so plainly and
     // kicks a retry) but the button must stay tappable — a disabled button
@@ -2717,6 +2735,7 @@ pub fn apply_fees_result(&mut self, gen: u64, base: String, network: Network, r:
             println!("cb: fees ok hour={} no_estimate={none}", f.hour);
             st.fees = Some(f);
             st.fees_failed = false;
+            st.fees_node = Some((network, base.clone()));
             st.fees_fetched_at = Some(std::time::Instant::now());
         }
         Err(e) => {

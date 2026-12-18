@@ -281,3 +281,56 @@ fn a_lost_fetch_does_not_wedge_the_gate_forever() {
     st.apply_fees_result(9, "http://127.0.0.1:1".into(), Network::Regtest, FeesResult { fees: Ok(FeeRates { hour: 4.0, ..Default::default() }), usd: Ok(None) });
     assert!(st.fees.is_none());
 }
+
+/// Found on the emulator (2026-12-18, WaveFiveARealModeTest): once the user
+/// sets a node, nothing started a fee fetch (screens only prefetch on open,
+/// and the disabled Combine button could not tap the retry), so the gate
+/// stayed closed. A waiting gate now starts the fetch itself.
+#[test]
+fn setting_a_node_starts_the_fee_fetch_without_any_screen_open() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = take_all();
+    let (url, release) = fee_node();
+    let (mut st, _id) = state_with_wallet(&url);
+    st.view.ui.screen = Route::Coins;
+    st.view.compose.fee_tier = 1;
+    assert!(st.fees_inflight.is_none(), "no fetch before the gate looks");
+    st.update_fees_gate();
+    assert!(st.fees_inflight.is_some(), "a waiting gate must start the fetch itself");
+    assert!(st.view.ui.fees_pending);
+    release.store(true, Ordering::SeqCst);
+    drain_while(&mut st, |s| s.fees_inflight.is_some());
+    st.update_fees_gate();
+    assert_eq!(st.fees.as_ref().map(|f| f.hour), Some(4.0));
+    assert!(!st.view.ui.fees_pending, "the gate opens once this node's rates land");
+}
+
+/// Switching node drops rates cached for the old one and fetches again; a
+/// failed fetch is never retried in a loop (only on the user's tap).
+#[test]
+fn switching_node_drops_the_old_rates_and_a_failure_does_not_loop() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = take_all();
+    let (url, release) = fee_node();
+    release.store(true, Ordering::SeqCst);
+    let (mut st, _id) = state_with_wallet(&url);
+    st.view.ui.screen = Route::Coins;
+    st.view.compose.fee_tier = 1;
+    st.update_fees_gate();
+    drain_while(&mut st, |s| s.fees_inflight.is_some());
+    assert!(st.fees.is_some());
+    // Point the network at a node that refuses: the old rates must go.
+    let (dead, dead_release) = slow_node();
+    dead_release.store(true, Ordering::SeqCst); // answers 500 at once
+    let net = st.network.as_str().to_string();
+    st.node_urls.insert(net, dead);
+    st.update_fees_gate();
+    assert!(st.fees.is_none(), "rates from the previous node must not price this one");
+    assert!(st.fees_inflight.is_some(), "the new node's fetch starts at once");
+    drain_while(&mut st, |s| s.fees_inflight.is_some());
+    assert!(st.fees_failed);
+    let gen = st.fees_fetch_gen;
+    st.update_fees_gate();
+    st.update_fees_gate();
+    assert_eq!(st.fees_fetch_gen, gen, "a failed fetch must not retry on every publish");
+}

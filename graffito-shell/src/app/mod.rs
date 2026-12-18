@@ -376,6 +376,10 @@ pub struct State {
     /// The last fetch failed and `fees` is still unknown: money actions stay
     /// gated (unless the user picked a custom rate) and a plain status shows.
     pub fees_failed: bool,
+    /// The (network, node base) the current `fees` came from. When the user
+    /// switches node or network the cached rates belong to the old one, so
+    /// `update_fees_gate` drops them and fetches again.
+    pub fees_node: Option<(Network, String)>,
     /// The last fetch succeeded but the node gave no usable estimate: `fees` holds the
     /// minimum relay rate ([`pending::MIN_RELAY_SAT_VB`]) and the UI says so.
     pub fees_no_estimate: bool,
@@ -1479,6 +1483,7 @@ impl State {
             fees_inflight: None,
             fees_fetch_gen: 0,
             fees_failed: false,
+            fees_node: None,
             fees_no_estimate: false,
             fees_inflight_since: None,
             bump_after_fees: None,
