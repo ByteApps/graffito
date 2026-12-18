@@ -207,7 +207,9 @@ pub fn back_step(ui: &UiView) -> BackStep {
     }
     if s == Route::QuantumKeys {
         // (the backup / export dialogs are overlays above; only the replace
-        // dialog's flag can still be set here)
+        // dialog's flag can still be set here). The screen's secret fields
+        // (`pq_import_text`, `pq_gen_extra`) live outside the `Ui` view, so
+        // `State::nav_back` wipes them once this step has left the screen.
         return Seq(vec![BackOp::Set(P::PqShowReplaceConfirm(false)), BackOp::Set(P::Screen(Route::Settings))]);
     }
     if s == Route::Terms {

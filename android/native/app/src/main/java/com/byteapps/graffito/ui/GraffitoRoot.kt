@@ -44,6 +44,11 @@ import com.byteapps.graffito.RedactedSecret
 import com.byteapps.graffito.ui.screens.ActivityCallbacks
 import com.byteapps.graffito.ui.screens.PQ_REPLACE_CANCEL_ACTION
 import com.byteapps.graffito.ui.screens.PQ_REPLACE_CONFIRM_ACTION
+import com.byteapps.graffito.ui.screens.PQ_BACKUP_COPY_ACTION
+import com.byteapps.graffito.ui.screens.PQ_EXPORTED_COPY_ACTION
+import com.byteapps.graffito.ui.screens.PQ_EXPORT_REVEAL_ACTION
+import com.byteapps.graffito.ui.screens.PqBackupConfirmDialog
+import com.byteapps.graffito.ui.screens.PqExportPrivateDialog
 import com.byteapps.graffito.ui.screens.PqReplaceConfirmDialog
 import com.byteapps.graffito.ui.screens.PrivateKeysScreen
 import com.byteapps.graffito.ui.screens.QuantumKeysScreen
@@ -646,6 +651,21 @@ fun GraffitoContent(
             onInput = { input(ViewInput.FundRenameInput(it)) },
             onSave = { dispatch(Action.Modals(ModalsAction.FundRenameSave(it))) },
             onCancel = { dispatch(Action.Ui(UiAction.FundRenameCancel)) },
+        )
+    }
+    if (Modal.PQ_BACKUP_CONFIRM in modals) {
+        PqBackupConfirmDialog(
+            onCopy = { dispatch(PQ_BACKUP_COPY_ACTION) },
+            onCancel = { dispatch(Action.Ui(UiAction.NavBack)) },
+        )
+    }
+    // One dialog for both steps: the shell's warning, then (after Reveal) the armor's QR.
+    if (Modal.PQ_EXPORT_PRIVATE_CONFIRM in modals || Modal.PQ_IMPORTED_PRIVATE in modals) {
+        PqExportPrivateDialog(
+            views.modalsView,
+            onReveal = { dispatch(PQ_EXPORT_REVEAL_ACTION) },
+            onCopy = { dispatch(PQ_EXPORTED_COPY_ACTION) },
+            onClose = { dispatch(Action.Ui(UiAction.NavBack)) },
         )
     }
     if (Modal.PQ_REPLACE_CONFIRM in modals) {

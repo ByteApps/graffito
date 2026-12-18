@@ -122,6 +122,7 @@ modal.oversize
 modal.pq-backup-confirm
 modal.pq-export-private-confirm
 modal.pq-imported-private
+modal.pq-imported-private.qr
 modal.pq-replace-confirm
 modal.qr-zoom
 modal.rename-address
@@ -218,6 +219,9 @@ quantum-keys.pq-save-public
 quantum-keys.pq-set-level
 quantum-keys.private-value
 quantum-keys.public-value
+quantum-keys.remove-cancel
+quantum-keys.remove-confirm
+quantum-keys.remove-key
 quiz.answer-field
 quiz.prompt
 quiz.quiz-submit

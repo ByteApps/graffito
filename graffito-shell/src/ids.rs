@@ -165,6 +165,10 @@ pub const EXTRA_IDS: &[(&str, &str)] = &[
     ("quantum-keys.fingerprint", "label: fingerprint of the seed-derived quantum key"),
     ("quantum-keys.level.<key>", "card: ML-KEM parameter level (512, 768, 1024)"),
     ("quantum-keys.my-key", "label: level and fingerprint of the separate quantum key"),
+    ("quantum-keys.remove-key", "button: asks to remove the separate quantum key"),
+    ("quantum-keys.remove-confirm", "dialog: confirms removing the separate quantum key"),
+    ("quantum-keys.remove-cancel", "button: keeps the separate quantum key"),
+    ("modal.pq-imported-private.qr", "image: QR code of the exported quantum private key (secret)"),
 ];
 
 /// `Foo​Bar` to `foo-bar`.

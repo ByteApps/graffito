@@ -304,7 +304,7 @@ impl State {
         match a {
             PrivateKeysAction::PrivateSelect(a0) => self.on_private_select(a0.into()),
             PrivateKeysAction::PrivatePickNotebook(a0) => self.on_private_pick_notebook(a0),
-            PrivateKeysAction::CopySecret(a0) => self.on_copy_secret(a0.as_str().into()),
+            PrivateKeysAction::CopySecret(a0) => self.on_copy_secret(&a0),
         }
     }
 
@@ -419,6 +419,11 @@ impl State {
             }
             if from == Route::BackupWords && self.view.ui.screen == Route::Onboarding {
                 self.view.backup_words.entropy_salt = "".into();
+            }
+            // Leaving Quantum keys drops its two secret fields: a pasted
+            // private key and the extra entropy (both zeroize on drop).
+            if from == Route::QuantumKeys && self.view.ui.screen != Route::QuantumKeys {
+                self.clear_pq_secret_fields();
             }
         }
         moved
@@ -652,6 +657,129 @@ mod select_tab_tests {
             assert!(!st.view.ui.pq_show_backup_confirm && !st.view.ui.pq_show_replace_confirm, "{tab:?}");
             assert!(!st.view.ui.pq_show_export_private_confirm, "{tab:?}");
         }
+    }
+
+    /// Quantum keys with a pasted key (the shell's own Paste, from the host
+    /// clipboard) and typed extra entropy (the input path the native UIs use).
+    fn quantum_keys_with_secret_fields() -> (State, Arc<TestHost>) {
+        let host = Arc::new(TestHost::new());
+        let mut st =
+            State::stub(host.clone(), Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
+        st.view.ui.screen = Route::QuantumKeys;
+        host.set_clipboard("FIXTURE-NOT-A-KEY-pasted-quantum-private");
+        st.dispatch_quantum_keys(crate::QuantumKeysAction::PqImportPaste);
+        crate::ViewInput::PqGenExtra(crate::Secret::from("invented dice 123456")).apply(&mut st.view);
+        assert!(!st.view.quantum_keys.pq_import_text.is_empty(), "precondition: the paste landed");
+        assert!(!st.view.quantum_keys.pq_gen_extra.is_empty(), "precondition: the entropy landed");
+        (st, host)
+    }
+
+    #[test]
+    fn back_from_quantum_keys_wipes_its_secret_fields() {
+        let (mut st, _host) = quantum_keys_with_secret_fields();
+        assert!(back(&mut st));
+        assert_eq!(st.view.ui.screen, Route::Settings);
+        assert!(st.view.quantum_keys.pq_import_text.is_empty(), "pasted key survived back");
+        assert!(st.view.quantum_keys.pq_gen_extra.is_empty(), "extra entropy survived back");
+    }
+
+    #[test]
+    fn back_inside_quantum_keys_keeps_the_fields() {
+        // Back that only closes a dialog does not leave the screen: the
+        // half-typed import stays (negative control for the wipe above).
+        let (mut st, _host) = quantum_keys_with_secret_fields();
+        st.view.ui.pq_show_backup_confirm = true;
+        assert!(back(&mut st));
+        assert_eq!(st.view.ui.screen, Route::QuantumKeys);
+        assert!(!st.view.quantum_keys.pq_import_text.is_empty());
+        assert!(!st.view.quantum_keys.pq_gen_extra.is_empty());
+    }
+
+    #[test]
+    fn select_tab_from_quantum_keys_wipes_its_secret_fields() {
+        for tab in [ShellTab::Notes, ShellTab::Wallet, ShellTab::Settings] {
+            let (mut st, _host) = quantum_keys_with_secret_fields();
+            st.dispatch_ui(UiAction::SelectTab(tab));
+            assert_ne!(st.view.ui.screen, Route::QuantumKeys, "{tab:?}");
+            assert!(st.view.quantum_keys.pq_import_text.is_empty(), "{tab:?}: pasted key survived");
+            assert!(st.view.quantum_keys.pq_gen_extra.is_empty(), "{tab:?}: extra entropy survived");
+        }
+    }
+
+    const ABANDON: &str =
+        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+
+    #[test]
+    fn pick_notebook_shows_the_picked_notebooks_key() {
+        let mut st = stub();
+        st.view.ui.screen = Route::PrivateKeys;
+        st.material = Some(zeroize::Zeroizing::new(ABANDON.to_string()));
+        st.dispatch_private_keys(crate::PrivateKeysAction::PrivateSelect("wif".into()));
+        assert_eq!(st.view.ui.reveal_private_format.as_str(), "wif");
+        for index in [0i32, 1] {
+            st.dispatch_private_keys(crate::PrivateKeysAction::PrivatePickNotebook(index));
+            let want = app_core::keyexport::export_formats(ABANDON, Network::Regtest, st.account, index as u32)
+                .unwrap()
+                .leaf_wif
+                .unwrap();
+            assert_eq!(st.view.private_keys.reveal_private_value.as_str(), want.as_str(), "index {index}");
+            assert_eq!(st.view.private_keys.reveal_private_qr, crate::qr::secret_qr_matrix(&want), "index {index}");
+        }
+    }
+
+    /// The Android `WaveSixRealModeTest` key (a public BIP-39 test vector,
+    /// not a wallet) and the regtest WIF of its notebook 1 that test pins.
+    const WAVE6_MNEMONIC: &str = "scheme spot photo card baby mountain device kick cradle pact join borrow";
+    const WAVE6_NB1_WIF: &str = "cPQhPePrcLHM9NvYrJj6F7S9hsSq91kq6u6CxrsNJTg5Qg8NLhWU";
+
+    #[test]
+    fn wave_six_android_vector_matches_an_independent_bip86_derivation() {
+        use app_core::bitcoin::bip32::{DerivationPath, Xpriv};
+        use app_core::bitcoin::secp256k1::Secp256k1;
+        use std::str::FromStr;
+        let m = bip39::Mnemonic::parse(WAVE6_MNEMONIC).unwrap();
+        let secp = Secp256k1::new();
+        let master = Xpriv::new_master(app_core::bitcoin::Network::Regtest, &m.to_seed("")).unwrap();
+        let leaf = master.derive_priv(&secp, &DerivationPath::from_str("m/86'/1'/0'/0/1").unwrap()).unwrap();
+        let wif = app_core::bitcoin::PrivateKey::new(leaf.private_key, app_core::bitcoin::Network::Regtest).to_wif();
+        assert_eq!(wif, WAVE6_NB1_WIF);
+        // And the screen shows exactly that for notebook 1 (account 0).
+        let mut st = stub();
+        assert_eq!(st.account, 0);
+        st.material = Some(zeroize::Zeroizing::new(WAVE6_MNEMONIC.to_string()));
+        st.dispatch_private_keys(crate::PrivateKeysAction::PrivateSelect("wif".into()));
+        st.dispatch_private_keys(crate::PrivateKeysAction::PrivatePickNotebook(1));
+        assert_eq!(st.view.private_keys.reveal_private_value.as_str(), WAVE6_NB1_WIF);
+    }
+
+    #[test]
+    fn pick_notebook_whose_derive_fails_clears_the_previous_key() {
+        let mut st = stub();
+        st.view.ui.screen = Route::PrivateKeys;
+        st.material = Some(zeroize::Zeroizing::new(ABANDON.to_string()));
+        st.dispatch_private_keys(crate::PrivateKeysAction::PrivateSelect("hex".into()));
+        st.dispatch_private_keys(crate::PrivateKeysAction::PrivatePickNotebook(0));
+        assert!(!st.view.private_keys.reveal_private_value.is_empty(), "precondition: notebook 0's key is shown");
+        // The session material is gone (the derive for the next pick fails):
+        // notebook 0's key must not stay on screen under notebook 1's row.
+        st.material = None;
+        st.dispatch_private_keys(crate::PrivateKeysAction::PrivatePickNotebook(1));
+        assert_eq!(st.view.private_keys.reveal_nb_index, 1);
+        assert!(st.view.private_keys.reveal_private_value.is_empty(), "previous notebook's key still shown");
+        assert_eq!(st.view.private_keys.reveal_private_qr, Default::default(), "previous notebook's QR still shown");
+    }
+
+    #[test]
+    fn copy_secret_hands_the_secret_to_the_sensitive_clipboard() {
+        let host = Arc::new(TestHost::new());
+        let mut st =
+            State::stub(host.clone(), Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
+        st.dispatch_private_keys(crate::PrivateKeysAction::CopySecret(crate::Secret::from("FIXTURE-NOT-A-KEY")));
+        assert!(
+            host.calls().contains(&crate::HostCall::SetClipboardSecret("FIXTURE-NOT-A-KEY".len())),
+            "{:?}",
+            host.calls()
+        );
     }
 
     /// Review sequence 1: Notebooks -> Wallet -> Settings -> back.

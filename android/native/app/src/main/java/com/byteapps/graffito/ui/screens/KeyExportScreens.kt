@@ -55,8 +55,8 @@ import uniffi.graffito_ffi.ViewSection
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.ModalsAction
 import uniffi.graffito_shell.PrivateKeysAction
+import uniffi.graffito_shell.ModalsView
 import uniffi.graffito_shell.PrivateKeysView
-import uniffi.graffito_shell.QrMatrixData
 import uniffi.graffito_shell.QuantumKeysAction
 import uniffi.graffito_shell.QuantumKeysView
 import uniffi.graffito_shell.Route
@@ -178,7 +178,7 @@ fun PrivateKeysScreen(
                         val qr = view.revealSeedqrImage
                         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                             // Drawn from the shell's secret matrix at this point only; not remembered.
-                            QrCode(QrMatrixData(qr.width, qr.reveal()), 264.dp, Modifier.testTag(Ids.PRIVATE_KEY_QR), description = "SeedQR of your recovery phrase")
+                            QrCode(qr, 264.dp, Modifier.testTag(Ids.PRIVATE_KEY_QR), description = "SeedQR of your recovery phrase")
                         }
                     } else {
                         WordGrid(view.revealWordList.reveal(), tag = Ids.PRIVATE_KEY_VALUE)
@@ -203,7 +203,7 @@ fun PrivateKeysScreen(
                     val qr = view.revealPrivateQr
                     if (!qr.isEmpty()) {
                         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                            QrCode(QrMatrixData(qr.width, qr.reveal()), 248.dp, Modifier.testTag(Ids.PRIVATE_KEY_QR), description = "QR code of the private key")
+                            QrCode(qr, 248.dp, Modifier.testTag(Ids.PRIVATE_KEY_QR), description = "QR code of the private key")
                         }
                     }
                 }
@@ -231,7 +231,13 @@ private fun levelDescription(view: QuantumKeysView, level: String): String = whe
  * public half (`PqImportedCopyPublic` and its public QR), Generate with optional extra entropy (`PqGenerate`, the
  * shell asks to replace an existing key first) and Import (`PqImport*`). The extra-entropy and import fields are
  * secret fields of the shell (`pq_gen_extra`, `pq_import_text`), written as [ViewInput]s like the import screen's.
- * The private-key backup and export and Remove are not on this screen yet (they are the shell's own dialogs).
+ *
+ * Backups, as the Slint screen: the seed-derived key's optional "Backup private key…" (`OpenPqBackupConfirm`, then
+ * the shell's Copy through the sensitive clipboard; no Save on a phone, as the Slint mobile build), and for "my
+ * quantum key" — which is NOT seed-derived, so this is its only backup — "Export private key…"
+ * (`OpenPqExportPrivateConfirm`: a warning, then the shell's reveal of the armor as a QR with Copy) and "Remove my
+ * quantum key" (`PqImportRemove`, behind a confirm dialog this screen adds). The dialogs are drawn at the root
+ * ([PqBackupConfirmDialog], [PqExportPrivateDialog]); the remove confirm is local to this screen.
  */
 @Composable
 fun QuantumKeysScreen(
@@ -243,6 +249,8 @@ fun QuantumKeysScreen(
 ) {
     val hasDerived = view.pqKeyFingerprint.isNotEmpty()
     var advanced by rememberSaveable { mutableStateOf(false) }
+    // The remove confirm (local: the shell removes at once on `PqImportRemove`). Not secret.
+    var confirmRemove by rememberSaveable { mutableStateOf(false) }
     // A failed generate or import says why inside Advanced: keep it open while there is a message.
     val open = advanced || view.pqImportError.isNotEmpty()
     val extra = rememberShellField(view.pqGenExtra.reveal(), ViewSection.QUANTUM_KEYS) { input(ViewInput.PqGenExtra(RedactedSecret(it))) }
@@ -283,6 +291,15 @@ fun QuantumKeysScreen(
                         )
                     }
                 }
+                Text("Backup", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Optional — this key already recovers from your seed phrase. Only do this if you want a separate copy outside the app.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(
+                    onClick = { dispatch(Action.Ui(UiAction.OpenPqBackupConfirm)) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(Ids.PQ_OPEN_BACKUP),
+                ) { Text("Backup private key…") }
             }
             ListItem(
                 headlineContent = { Text("Advanced", style = MaterialTheme.typography.titleMedium) },
@@ -323,6 +340,19 @@ fun QuantumKeysScreen(
                                 onClick = { dispatch(Action.QuantumKeys(QuantumKeysAction.PqImportedCopyPublic)) },
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(Ids.PQ_IMPORTED_COPY_PUBLIC),
                             ) { Text("Copy public key") }
+                            OutlinedButton(
+                                onClick = { dispatch(Action.Ui(UiAction.OpenPqExportPrivateConfirm)) },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(Ids.PQ_OPEN_EXPORT),
+                            ) { Text("Export private key…") }
+                            HorizontalDivider()
+                            Text(
+                                "Removing this key permanently loses access to any notes sealed to it, unless you exported it first.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                            )
+                            TextButton(
+                                onClick = { confirmRemove = true },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(Ids.PQ_REMOVE_KEY),
+                            ) { Text("Remove my quantum key", color = MaterialTheme.colorScheme.error) }
                         }
                     }
                 }
@@ -372,11 +402,117 @@ fun QuantumKeysScreen(
             StatusLine(ui.status)
         }
     }
+    if (confirmRemove && ui.pqImportFp.isNotEmpty()) {
+        PqRemoveConfirmDialog(
+            onRemove = { confirmRemove = false; dispatch(Action.QuantumKeys(QuantumKeysAction.PqImportRemove)) },
+            onCancel = { confirmRemove = false },
+        )
+    }
+}
+
+/** Confirms "Remove my quantum key" (`PqImportRemove`): the shell deletes the key at once and for good. */
+@Composable
+fun PqRemoveConfirmDialog(onRemove: () -> Unit, onCancel: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        properties = secureDialogProperties(),
+        modifier = Modifier.testTag(Ids.PQ_REMOVE_DIALOG),
+        title = { Text("Remove your quantum key?") },
+        text = {
+            Text(
+                "Notes sealed to this key become permanently unreadable unless you exported it first (Export private key…). This cannot be undone.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onRemove, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.PQ_REMOVE_CONFIRM)) {
+                Text("Remove", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.PQ_REMOVE_CANCEL)) { Text("Cancel") }
+        },
+    )
+}
+
+/**
+ * The seed-derived key's backup confirmation (`Modal::PqBackupConfirm`), the Slint dialog's copy. Copy is the shell's
+ * `PqCopyPrivate`: it derives the armor and writes it through the host's sensitive clipboard; nothing secret is drawn
+ * here. Cancel is the shell's back (which closes the dialog).
+ */
+@Composable
+fun PqBackupConfirmDialog(onCopy: () -> Unit, onCancel: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        properties = secureDialogProperties(),
+        modifier = Modifier.testTag(Ids.MODAL_PQ_BACKUP),
+        title = { Text("Back up your quantum private key?") },
+        text = {
+            Text(
+                "Anyone who gets this key can read notes sealed to it. It already recovers from your seed phrase — only do this if you want a separate copy.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onCopy, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.PQ_BACKUP_COPY)) { Text("Copy") }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.NAV_BACK)) { Text("Cancel") }
+        },
+    )
+}
+
+/**
+ * Export of "my quantum key" (`Modal::PqExportPrivateConfirm`, then `Modal::PqImportedPrivate`), the Slint dialog's
+ * two steps and copy: a warning with Reveal (`PqImportedRevealPrivate`), and only after it the armor as a QR with Copy
+ * (`PqImportedCopyPrivate`, the shell's sensitive clipboard) and Done. Cancel and Done are the shell's back, which
+ * hides the revealed armor (`PqImportedHidePrivate`) and closes the dialog. The armor text itself is never drawn (as
+ * Slint: QR and Copy only); the QR is read from the shell's secret matrix only here. The revealed step's window is
+ * always capture-proof.
+ */
+@Composable
+fun PqExportPrivateDialog(view: ModalsView, onReveal: () -> Unit, onCopy: () -> Unit, onClose: () -> Unit) {
+    val revealed = !view.pqImportedPrivateValue.isEmpty()
+    AlertDialog(
+        onDismissRequest = onClose,
+        properties = secureDialogProperties(always = revealed),
+        modifier = Modifier.testTag(if (revealed) Ids.MODAL_PQ_EXPORTED else Ids.MODAL_PQ_EXPORT),
+        title = { Text(if (revealed) "Your quantum private key" else "Export your quantum private key?") },
+        text = {
+            if (revealed) {
+                val qr = view.pqImportedPrivateQr
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (!qr.isEmpty()) {
+                        QrCode(qr, 232.dp, Modifier.testTag(Ids.PQ_EXPORTED_QR), description = "QR code of your quantum private key")
+                    }
+                }
+            } else {
+                Text(
+                    "Anyone who gets this can read every quantum-sealed note you have. Use this to back it up, or to mirror the key onto another device — the Prime app imports this same armor.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        },
+        confirmButton = {
+            if (revealed) {
+                TextButton(onClick = onCopy, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.PQ_EXPORTED_COPY)) { Text("Copy") }
+            } else {
+                TextButton(onClick = onReveal, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.PQ_EXPORT_REVEAL)) { Text("Reveal") }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onClose,
+                modifier = Modifier.heightIn(min = 48.dp).testTag(if (revealed) Ids.PQ_EXPORTED_DONE else Ids.NAV_BACK),
+            ) { Text(if (revealed) "Done" else "Cancel") }
+        },
+    )
 }
 
 /**
  * The shell's guard before Generate or Import replaces "my quantum key" (`Modal::PqReplaceConfirm`). Its copy is
- * the Slint dialog's. A secure window over the secure quantum-keys screen.
+ * the Slint dialog's, plus where the export lives (the screen's "Export private key…", above). A secure window over
+ * the secure quantum-keys screen.
  */
 @Composable
 fun PqReplaceConfirmDialog(onReplace: () -> Unit, onCancel: () -> Unit) {
@@ -387,7 +523,7 @@ fun PqReplaceConfirmDialog(onReplace: () -> Unit, onCancel: () -> Unit) {
         title = { Text("Replace your quantum key?") },
         text = {
             Text(
-                "Notes sealed to your CURRENT key become permanently unreadable unless you exported it first. This cannot be undone.",
+                "Notes sealed to your CURRENT key become permanently unreadable unless you exported it first (Export private key…). This cannot be undone.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         },
@@ -408,3 +544,8 @@ val PQ_REPLACE_CANCEL_ACTION: Action = Action.Modals(ModalsAction.PqReplaceCance
 
 /** Copy of the shown private key: the shell's own secret value goes back to the shell, never revealed here. */
 fun privateKeyCopyAction(view: PrivateKeysView): Action = Action.PrivateKeys(PrivateKeysAction.CopySecret(view.revealPrivateValue))
+
+/** The actions of [PqBackupConfirmDialog] and [PqExportPrivateDialog]. Cancel and Done are `NavBack`. */
+val PQ_BACKUP_COPY_ACTION: Action = Action.Modals(ModalsAction.PqCopyPrivate)
+val PQ_EXPORT_REVEAL_ACTION: Action = Action.Modals(ModalsAction.PqImportedRevealPrivate)
+val PQ_EXPORTED_COPY_ACTION: Action = Action.Modals(ModalsAction.PqImportedCopyPrivate)

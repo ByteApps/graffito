@@ -115,26 +115,104 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
         null
     } }
 
-    override fun setClipboardText(text: String): Boolean = guarded(false) { putClip(text, sensitive = false) }
+    override fun setClipboardText(text: String): Boolean = guarded(false) {
+        synchronized(clipLock) {
+            val ok = putClip(text, token = null)
+            // A plain copy replaced any secret clip of ours: nothing is left to expire.
+            if (ok) dropSecretClip()
+            ok
+        }
+    }
 
     /**
      * Marks the clip sensitive (`ClipDescription.EXTRA_IS_SENSITIVE`, honoured
-     * from API 33; the same key is set on older releases, where it is ignored).
-     * Like the Slint Android platform code this has no expiry: the value stays
-     * on the system clipboard until something replaces it.
+     * from API 33; the same key is set on older releases, where it is ignored)
+     * and expires it after [secretClipTtlMs] (60 s, the Apple paths' expiry):
+     * the clip is cleared then if it is still the one written here (a random
+     * token in its description says so), never another app's or a later copy.
+     *
+     * Android 10+ lets only the focused app read the clipboard, so ownership
+     * cannot be checked while the app is in the background: an expiry that
+     * falls there is carried out when the window next gains focus
+     * ([onWindowFocused]). Until then the system's own handling applies (the
+     * sensitive flag hides the preview; Android 13+ clears old clips itself).
      */
-    override fun setClipboardSecret(text: Secret): Boolean = guarded(false) { putClip(text.reveal(), sensitive = true) }
+    override fun setClipboardSecret(text: Secret): Boolean = guarded(false) {
+        synchronized(clipLock) {
+            val token = java.util.UUID.randomUUID().toString()
+            val ok = putClip(text.reveal(), token = token)
+            if (ok) {
+                secretClipToken = token
+                secretClipDue = false
+                main.removeCallbacks(expireSecretClip)
+                main.postDelayed(expireSecretClip, secretClipTtlMs)
+            }
+            ok
+        }
+    }
 
-    private fun putClip(text: String, sensitive: Boolean): Boolean = try {
+    /** A non-null [token] marks the clip sensitive and as this app's secret copy. */
+    private fun putClip(text: String, token: String?): Boolean = try {
         val clip = ClipData.newPlainText("Graffito", text)
-        if (sensitive) {
-            clip.description.extras = PersistableBundle().apply { putBoolean(EXTRA_IS_SENSITIVE, true) }
+        if (token != null) {
+            clip.description.extras = PersistableBundle().apply {
+                putBoolean(EXTRA_IS_SENSITIVE, true)
+                putString(EXTRA_SECRET_CLIP_TOKEN, token)
+            }
         }
         clipboard()?.setPrimaryClip(clip) != null
     } catch (e: Exception) {
         Log.w(TAG, "clipboard write failed: ${e.javaClass.simpleName}")
         false
     }
+
+    // ---- secret clip expiry (state guarded by clipLock) -------------------------
+
+    private val clipLock = Any()
+    /** The token of the last secret clip written here and not yet expired or replaced. */
+    private var secretClipToken: String? = null
+    /** Its time is up; it is cleared at the first moment ownership can be checked. */
+    private var secretClipDue = false
+    private val expireSecretClip = Runnable { synchronized(clipLock) { secretClipDue = true; expireIfOurs() } }
+
+    /** How long a secret copy stays on the clipboard. A test hook may shorten it; the shipped value is 60 s. */
+    @Volatile var secretClipTtlMs: Long = SECRET_CLIP_TTL_MS
+
+    /** The activity's window gained focus (main thread): carry out an expiry that fell while the app was away. */
+    fun onWindowFocused() {
+        synchronized(clipLock) { if (secretClipDue) expireIfOurs() }
+    }
+
+    private fun dropSecretClip() {
+        secretClipToken = null
+        secretClipDue = false
+        main.removeCallbacks(expireSecretClip)
+    }
+
+    /** Under [clipLock]. Clears the primary clip only when it still carries our token. */
+    private fun expireIfOurs() {
+        val token = secretClipToken ?: run { secretClipDue = false; return }
+        try {
+            val cm = clipboard() ?: return
+            val desc = cm.primaryClipDescription
+            if (desc == null) {
+                // Empty, or (Android 10+) a read refused to an app without focus: only the first is final.
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || hasFocus()) dropSecretClip()
+                return
+            }
+            if (desc.extras?.getString(EXTRA_SECRET_CLIP_TOKEN) == token) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) cm.clearPrimaryClip()
+                else cm.setPrimaryClip(ClipData.newPlainText("", ""))
+                Log.i(TAG, "secret clip expired")
+            }
+            // Ours and now cleared, or replaced by someone else: either way nothing is left to do.
+            dropSecretClip()
+        } catch (e: Exception) {
+            Log.w(TAG, "clipboard expiry failed: ${e.javaClass.simpleName}")
+        }
+    }
+
+    private fun hasFocus(): Boolean = activityRef?.get()?.hasWindowFocus() == true
 
     // ---- files (Storage Access Framework; content, never a path) -----------------
 
@@ -350,6 +428,10 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
     private companion object {
         const val TAG = "GraffitoHost"
         const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
+        /** Our own description extra: which secret copy a clip is (a random token, not the secret). */
+        const val EXTRA_SECRET_CLIP_TOKEN = "com.byteapps.graffito.extra.SECRET_CLIP_TOKEN"
+        /** Same as the Apple paths' secret clipboard expiry (`SECRET_CLIPBOARD_TTL_SECS`, `SecretClipboard.ttl`). */
+        const val SECRET_CLIP_TTL_MS = 60_000L
         const val MAX_FILE_BYTES = 16 * 1024 * 1024
         const val AUTH_TIMEOUT_MS = 60_000L
     }

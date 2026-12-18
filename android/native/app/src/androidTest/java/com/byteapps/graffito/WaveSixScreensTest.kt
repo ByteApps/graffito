@@ -261,4 +261,86 @@ class WaveSixScreensTest {
             Action.Ui(UiAction.PqReplaceConfirm),
         ))
     }
+
+    // ---- quantum key backups: derived backup, "my quantum key" export and remove -------------
+
+    @Test fun theDerivedKeyOffersItsOptionalBackup() {
+        launch("quantum-keys-no-key", Route.QUANTUM_KEYS)
+        rule.onNodeWithText("Optional — this key already recovers from your seed phrase", substring = true).assertExists()
+        tap(Ids.PQ_OPEN_BACKUP)
+        waitDispatched(listOf(Action.Ui(UiAction.OpenPqBackupConfirm)))
+    }
+
+    @Test fun theBackupDialogIsASecureWindowAndCopiesThroughTheShell() {
+        launch("modal-pq-backup-confirm", Route.QUANTUM_KEYS)
+        rule.waitUntil(WAIT_MS) { count(Ids.MODAL_PQ_BACKUP) == 1 }
+        assertTrue("the dialog window carries FLAG_SECURE", windowSecure(Ids.MODAL_PQ_BACKUP))
+        rule.onNodeWithText("Back up your quantum private key?").assertIsDisplayed()
+        // A phone offers Copy only (the Slint app's Save… is desktop-only).
+        assertEquals(0, textCount("Save"))
+        rule.onNodeWithTag(Ids.PQ_BACKUP_COPY).settledClick(rule)
+        rule.onNodeWithTag(Ids.NAV_BACK).settledClick(rule)
+        waitDispatched(listOf(Action.Modals(ModalsAction.PqCopyPrivate), Action.Ui(UiAction.NavBack)))
+    }
+
+    @Test fun aSeparateQuantumKeyOffersExportAndRemovesOnlyAfterAConfirm() {
+        launch("quantum-keys-has-key", Route.QUANTUM_KEYS)
+        tap(Ids.PQ_ADVANCED_TOGGLE)
+        rule.waitUntil(WAIT_MS) { count(Ids.PQ_MY_KEY) == 1 }
+        tap(Ids.PQ_OPEN_EXPORT)
+        waitDispatched(listOf(Action.Ui(UiAction.OpenPqExportPrivateConfirm)))
+        // Remove asks first; Cancel sends nothing.
+        tap(Ids.PQ_REMOVE_KEY)
+        rule.waitUntil(WAIT_MS) { count(Ids.PQ_REMOVE_DIALOG) == 1 }
+        assertTrue("the confirm is a secure window over the secure screen", windowSecure(Ids.PQ_REMOVE_DIALOG))
+        rule.waitForIdle()
+        assertEquals("opening the confirm removes nothing", emptyList<Action>(), model.app.dispatched())
+        rule.onNodeWithTag(Ids.PQ_REMOVE_CANCEL).settledClick(rule)
+        rule.waitUntil(WAIT_MS) { count(Ids.PQ_REMOVE_DIALOG) == 0 }
+        rule.waitForIdle()
+        assertEquals("Cancel removes nothing", emptyList<Action>(), model.app.dispatched())
+        tap(Ids.PQ_REMOVE_KEY)
+        rule.waitUntil(WAIT_MS) { count(Ids.PQ_REMOVE_DIALOG) == 1 }
+        rule.onNodeWithTag(Ids.PQ_REMOVE_CONFIRM).settledClick(rule)
+        waitDispatched(listOf(Action.QuantumKeys(QuantumKeysAction.PqImportRemove)))
+        rule.waitUntil(WAIT_MS) { count(Ids.PQ_REMOVE_DIALOG) == 0 }
+    }
+
+    @Test fun noSeparateKeyMeansNoExportOrRemove() {
+        launch("quantum-keys-no-key", Route.QUANTUM_KEYS)
+        tap(Ids.PQ_ADVANCED_TOGGLE)
+        rule.waitUntil(WAIT_MS) { count(Ids.PQ_GENERATE) == 1 }
+        assertEquals(0, count(Ids.PQ_OPEN_EXPORT))
+        assertEquals(0, count(Ids.PQ_REMOVE_KEY))
+    }
+
+    @Test fun theExportWarningShowsNothingSecretUntilReveal() {
+        launch("modal-pq-export-private-confirm", Route.QUANTUM_KEYS)
+        rule.waitUntil(WAIT_MS) { count(Ids.MODAL_PQ_EXPORT) == 1 }
+        rule.onNodeWithText("Export your quantum private key?").assertIsDisplayed()
+        assertEquals("no QR before Reveal", 0, count(Ids.PQ_EXPORTED_QR))
+        assertEquals(0, count(Ids.MODAL_PQ_EXPORTED))
+        assertEquals(0, count(Ids.PQ_EXPORTED_COPY))
+        rule.onNodeWithTag(Ids.PQ_EXPORT_REVEAL).settledClick(rule)
+        rule.onNodeWithTag(Ids.NAV_BACK).settledClick(rule)
+        waitDispatched(listOf(Action.Modals(ModalsAction.PqImportedRevealPrivate), Action.Ui(UiAction.NavBack)))
+    }
+
+    @Test fun theRevealedExportIsASecureWindowWithQrAndCopyButNoArmorText() {
+        launch("modal-pq-imported-private", Route.QUANTUM_KEYS)
+        rule.waitUntil(WAIT_MS) { count(Ids.MODAL_PQ_EXPORTED) == 1 }
+        assertTrue("the revealed dialog carries FLAG_SECURE", windowSecure(Ids.MODAL_PQ_EXPORTED))
+        assertTrue("the screen under it is secure too", secure())
+        assertEquals(1, count(Ids.PQ_EXPORTED_QR))
+        assertEquals("the armor is not drawn as text (QR and Copy only, as Slint)", 0, textCount("FIXTURE-NOT-A-KEY"))
+        rule.onNodeWithTag(Ids.PQ_EXPORTED_COPY).settledClick(rule)
+        rule.onNodeWithTag(Ids.PQ_EXPORTED_DONE).settledClick(rule)
+        waitDispatched(listOf(Action.Modals(ModalsAction.PqImportedCopyPrivate), Action.Ui(UiAction.NavBack)))
+    }
+
+    @Test fun theReplaceDialogSaysWhereTheExportIs() {
+        launch("modal-pq-replace-confirm", Route.QUANTUM_KEYS)
+        rule.waitUntil(WAIT_MS) { count(Ids.MODAL_PQ_REPLACE) == 1 }
+        rule.onNodeWithText("Export private key…", substring = true).assertIsDisplayed()
+    }
 }

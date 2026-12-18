@@ -304,6 +304,22 @@ object Ids {
     const val MODAL_PQ_REPLACE = "modal.pq-replace-confirm"
     const val PQ_REPLACE_CONFIRM = "ui.pq-replace-confirm"
     const val PQ_REPLACE_CANCEL = "modals.pq-replace-cancel"
+    // The seed-derived key's optional backup (Copy only on a phone, as the Slint app's mobile build).
+    const val PQ_OPEN_BACKUP = "ui.open-pq-backup-confirm"
+    const val MODAL_PQ_BACKUP = "modal.pq-backup-confirm"
+    const val PQ_BACKUP_COPY = "modals.pq-copy-private"
+    // "My quantum key": export (warning, then reveal) and remove.
+    const val PQ_OPEN_EXPORT = "ui.open-pq-export-private-confirm"
+    const val MODAL_PQ_EXPORT = "modal.pq-export-private-confirm"
+    const val PQ_EXPORT_REVEAL = "modals.pq-imported-reveal-private"
+    const val MODAL_PQ_EXPORTED = "modal.pq-imported-private"
+    const val PQ_EXPORTED_QR = "modal.pq-imported-private.qr"
+    const val PQ_EXPORTED_COPY = "modals.pq-imported-copy-private"
+    const val PQ_EXPORTED_DONE = "ui.pq-imported-hide-private"
+    const val PQ_REMOVE_KEY = "quantum-keys.remove-key"
+    const val PQ_REMOVE_DIALOG = "quantum-keys.remove-confirm"
+    const val PQ_REMOVE_CONFIRM = "quantum-keys.pq-import-remove"
+    const val PQ_REMOVE_CANCEL = "quantum-keys.remove-cancel"
 
     /** Every constant above, for the identifier test. */
     val constants: List<String> = listOf(
@@ -342,5 +358,7 @@ object Ids {
         PRIVATE_KEY_VALUE, PRIVATE_KEY_QR, PRIVATE_KEY_COPY, PRIVATE_KEY_SEEDQR_TOGGLE,
         PQ_FINGERPRINT, PQ_COPY_PUBLIC, PQ_ADVANCED_TOGGLE, PQ_MY_KEY, PQ_IMPORTED_COPY_PUBLIC, PQ_EXTRA_FIELD, PQ_GENERATE,
         PQ_IMPORT_FIELD, PQ_IMPORT_PASTE, PQ_IMPORT_FILE, PQ_IMPORT_SUBMIT, PQ_ERROR, MODAL_PQ_REPLACE, PQ_REPLACE_CONFIRM, PQ_REPLACE_CANCEL,
+        PQ_OPEN_BACKUP, MODAL_PQ_BACKUP, PQ_BACKUP_COPY, PQ_OPEN_EXPORT, MODAL_PQ_EXPORT, PQ_EXPORT_REVEAL, MODAL_PQ_EXPORTED,
+        PQ_EXPORTED_QR, PQ_EXPORTED_COPY, PQ_EXPORTED_DONE, PQ_REMOVE_KEY, PQ_REMOVE_DIALOG, PQ_REMOVE_CONFIRM, PQ_REMOVE_CANCEL,
     )
 }
