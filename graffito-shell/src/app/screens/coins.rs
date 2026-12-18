@@ -547,6 +547,11 @@ pub fn on_spending_consolidate_open(&mut self) {
         // The fee rate used to build this tx comes from `s.fees.hour`
         // below — lazily (re)fetch first (network-efficiency, 2026-07-23).
         self.refresh_fees_price();
+        // Priced at `fees.hour` below: wait for the rates rather than build at
+        // a fallback 1 sat/vB (the Coins button is disabled on `fees_pending`).
+        if self.fees_gate_refuses("spending-consolidate") {
+            return;
+        }
         self.ensure_spending_source();
         let Some(src) = self.spending_source.clone() else {
             self.view.ui.status = "spending wallet unavailable for this identity".into();

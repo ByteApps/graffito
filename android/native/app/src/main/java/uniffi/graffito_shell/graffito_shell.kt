@@ -5322,6 +5322,13 @@ data class UiView (
     var `walletScanBusy`: kotlin.Boolean
     , 
     /**
+     * `in`. True while the fee rates are unknown (fetch running or failed)
+     * and the open screen's rate is not a custom one: Sign / Combine are
+     * disabled until they land or the user types a custom rate.
+     */
+    var `feesPending`: kotlin.Boolean
+    , 
+    /**
      * `in-out`.
      */
     var `toastText`: kotlin.String
@@ -5864,6 +5871,7 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterInt.read(buf),
@@ -5976,6 +5984,7 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterString.allocationSize(value.`status`) +
             FfiConverterBoolean.allocationSize(value.`netBusy`) +
             FfiConverterBoolean.allocationSize(value.`walletScanBusy`) +
+            FfiConverterBoolean.allocationSize(value.`feesPending`) +
             FfiConverterString.allocationSize(value.`toastText`) +
             FfiConverterBoolean.allocationSize(value.`toastOpen`) +
             FfiConverterInt.allocationSize(value.`toastNonce`) +
@@ -6087,6 +6096,7 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterString.write(value.`status`, buf)
             FfiConverterBoolean.write(value.`netBusy`, buf)
             FfiConverterBoolean.write(value.`walletScanBusy`, buf)
+            FfiConverterBoolean.write(value.`feesPending`, buf)
             FfiConverterString.write(value.`toastText`, buf)
             FfiConverterBoolean.write(value.`toastOpen`, buf)
             FfiConverterInt.write(value.`toastNonce`, buf)

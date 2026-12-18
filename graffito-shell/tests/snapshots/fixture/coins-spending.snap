@@ -4,6 +4,7 @@ Views {
         status: "",
         net_busy: false,
         wallet_scan_busy: false,
+        fees_pending: false,
         toast_text: "",
         toast_open: false,
         toast_nonce: 0,

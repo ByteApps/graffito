@@ -198,6 +198,12 @@ pub fn on_pick_account(&mut self, idx: i32) {
             // the trigger now (the confirm modal is gone) — build + sign
             // (or, watch, build the external-sign PSBT) right here.
             let index = idx.max(0) as u32;
+            // Priced at `fees.hour` below — never at a fallback rate. The
+            // pick stays pending (wconsol kept) so a retap works.
+            self.refresh_fees_price();
+            if self.wconsol.is_some() && self.fees_gate_refuses("wallet-consolidate") {
+                return;
+            }
             let Some(mut wc) = self.wconsol.take() else { return };
             // An archived destination un-archives: the wallet's coin must
             // never land in a hidden notebook.

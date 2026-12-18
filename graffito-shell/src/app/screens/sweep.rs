@@ -578,6 +578,9 @@ pub fn on_sweep_send(&mut self) {
             self.view.ui.status = "still syncing — one moment".into();
             return;
         }
+        if self.fees_gate_refuses("sweep") {
+            return;
+        }
         let dest = self.view.ui.sweep_dest.to_string();
         let net = self.network;
         let Ok(recipient) = Recipient::parse(net, &dest) else {

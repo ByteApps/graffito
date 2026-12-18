@@ -368,6 +368,17 @@ pub struct State {
     /// so a repeat open within ~60s is a free cache hit instead of another
     /// pair of requests. `None` = never fetched this session.
     pub fees_fetched_at: Option<std::time::Instant>,
+    /// Generation of the fee/price fetch running on a worker, if any (at most
+    /// one; a duplicate request while it runs is coalesced). A result whose
+    /// generation is not this one is dropped.
+    pub fees_inflight: Option<u64>,
+    pub fees_fetch_gen: u64,
+    /// The last fetch failed and `fees` is still unknown: money actions stay
+    /// gated (unless the user picked a custom rate) and a plain status shows.
+    pub fees_failed: bool,
+    /// Speed-up the user asked for before any fee rate was known; opened when
+    /// the fetch lands (ref, is_note, screen it was asked from).
+    pub bump_after_fees: Option<(String, bool, Route)>,
     pub to_address: Option<String>, // None = self-note
     /// Multi-recipient directed notes: EXTRA recipient addresses beyond
     /// `to_address` (the compose screen's removable To-chips). Empty =
@@ -1460,6 +1471,10 @@ impl State {
             fees: None,
             usd: None,
             fees_fetched_at: None,
+            fees_inflight: None,
+            fees_fetch_gen: 0,
+            fees_failed: false,
+            bump_after_fees: None,
             to_address: None,
             to_addresses_extra: Vec::new(),
             picking_extra: false,
@@ -2367,6 +2382,8 @@ mod onboarding_contract_tests;
 mod read_path_tests;
 #[cfg(test)]
 mod funding_activation_tests;
+#[cfg(test)]
+mod fees_async_tests;
 #[cfg(test)]
 mod async_net_tests;
 #[cfg(test)]

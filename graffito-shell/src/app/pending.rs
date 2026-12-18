@@ -321,6 +321,12 @@ pub fn spawn_scan_lane_worker(id: app_core::netq::JobId, key: String, job: Box<d
     });
 }
 
+/// A finished fee/price fetch, waiting to be applied on the shell thread.
+pub struct FeesResult {
+    pub fees: Result<app_core::notes_core::bundle::FeeRates, String>,
+    pub usd: Result<Option<f64>, String>,
+}
+
 /// One finished background scan, waiting to be applied on the UI thread.
 /// `address` guards staleness: if the user switched notebooks while the
 /// worker ran, the result is dropped (apply_bundle would refuse anyway —
@@ -1521,12 +1527,12 @@ pub fn apply_psbt_broadcast_result(&mut self, r: PsbtBroadcastResult) {
             st.view.ui.fund_external = false;
             st.view.ui.psbt_signed = false;
             if wallet_flow {
-                st.refresh(); // active store first — the list rows read disk + memory
+                st.refresh_async(); // active store first — the list rows read disk + memory
                 st.update_notebook_list();
                 st.view.ui.screen = Route::Notebooks;
             } else {
                 st.view.ui.screen = Route::Home;
-                st.refresh();
+                st.refresh_async();
             }
         }
         Err(e) => {
@@ -2562,114 +2568,21 @@ pub fn apply_wallet_stores_refresh_result(&mut self, r: WalletStoresRefreshResul
     }
 }
 
-pub fn refresh(&mut self) {
-    let st = self;
-    if st.ident.is_none() || st.store.is_none() {
-        return;
-    }
-    st.maybe_start_discovery();
-    let Some(base) = st.base_url() else {
-        st.view.ui.status = "no Bitcoin node for this network — set one in Settings".into();
-        return;
-    };
-    let creds = st.core_rpc_creds_for(&base, st.network);
-    let client = match open_client_watched(&base, st.network, creds, &st.core_rpc_watch) {
-        Ok(c) => c,
-        Err(e) => {
-            println!("cb: refresh err={e}");
-            st.view.ui.status = "couldn't reach the network — tap refresh to retry".into();
-            st.update_home();
-            return;
-        }
-    };
-    let address = st.ident.as_ref().unwrap().address.clone();
-    let dropped_checks = gather_dropped_checks(st.store.as_ref().unwrap());
-    match client.build_bundle(&address) {
-        Ok(bundle) => {
-            // st.fees/st.usd NOT stamped from a scan — see the matching
-            // comment in `apply_active_bundle` (network-efficiency,
-            // 2026-07-23); the fee-showing screens fetch both lazily.
-            let keyed = st.ident.as_ref().unwrap().full().map(|i| i.clone_fields());
-            let output_x = st.ident.as_ref().unwrap().output_x();
-            let network = st.network;
-            let notebook_spks = st.notebook_spks_for();
-            // Spending-self-notes fix (Unit A) — see the matching comment
-            // in `apply_active_bundle`.
-            let spending_window_spks = st.spending_window_spks_for();
-            let mlkem_secrets = mlkem_secrets_for(st.ident.as_ref().unwrap(), st.pq_imported.as_ref());
-            let applied = match &keyed {
-                Some(identity) => st.store.as_mut().unwrap().apply_bundle(
-                    &bundle,
-                    identity,
-                    network,
-                    &notebook_spks,
-                    &spending_window_spks,
-                    &mlkem_secrets,
-                ),
-                None => st.store.as_mut().unwrap().apply_bundle_watch(
-                    &bundle,
-                    &output_x,
-                    network,
-                    &notebook_spks,
-                    &spending_window_spks,
-                ),
-            };
-            match applied {
-                Ok(stats) => {
-                    // Sweep/consolidate records settle on REAL confirmation
-                    // (any of their txids in a block), asked of the node —
-                    // mempool acceptance alone keeps them Pending so
-                    // Speed-up/Rebroadcast stay available while RBF is.
-                    let n = st
-                        .store
-                        .as_mut()
-                        .unwrap()
-                        .resolve_spend_statuses(|t| client.fetch_tx_status(t));
-                    if n > 0 {
-                        println!("cb: spend-confirmed n={n}");
-                    }
-                    let (dropped_lookup, dropped_unspent) =
-                        fetch_dropped_checks(&client, &address, &dropped_checks);
-                    apply_dropped_checks(st.store.as_mut().unwrap(), &dropped_lookup, &dropped_unspent);
-                    if stats.reclassified > 0 {
-                        println!("cb: refresh reclassified n={}", stats.reclassified);
-                    }
-                    println!(
-                        "cb: refresh notes={} new={} orphaned={} balance={} tip={}",
-                        stats.notes_seen,
-                        stats.notes_new,
-                        stats.orphaned,
-                        st.store.as_ref().unwrap().balance(),
-                        st.store.as_ref().unwrap().tip_height
-                    );
-                    st.save_store();
-                    st.view.ui.status = format!("synced · {} notes", stats.notes_seen).into();
-                }
-                Err(e) => st.view.ui.status = format!("apply failed: {e}").into(),
-            }
-        }
-        Err(e) => {
-            println!("cb: refresh err={e}");
-            st.view.ui.status = "couldn't reach the network — tap refresh to retry".into();
-        }
-    }
-    st.update_home();
-}
-
 /// Network-efficiency (2026-07-23): `st.fees`/`st.usd` are read ONLY by the
 /// fee-showing screens — compose (6), sweep/consolidate (16), pay-from
 /// (20), and the Speed-up/bump dialogs — never by the notebook/spending
-/// scan path, so they no longer ride along with every scan (see
-/// `refresh_async`'s short-circuit branch and `chain::build_bundle`'s
-/// dropped `btc_usd()` call). Call this at the START of every callback that
-/// opens one of those screens; a call within ~60s of the last one is a free
-/// cache hit (`fees_fetched_at`), so it's fine to call it more than
-/// strictly needed. Synchronous, matching how these screen-open handlers
-/// already run (no async worker/trampoline for a couple of GET requests —
-/// same shape as the synchronous [`refresh`] above, which also has no
-/// `NetOpGuard`). A failed/offline fetch just leaves `st.fees`/`st.usd`
-/// whatever they were (the cost lines already `unwrap_or` a default rate /
-/// hide the USD suffix) — never errors the screen.
+/// scan path. Call this at the START of every callback that opens one of
+/// those screens; a call within ~60s of the last successful fetch is a
+/// free cache hit (`fees_fetched_at`).
+///
+/// ASYNC (2026-12-17, shell-thread freeze on Compose open): the two GETs run
+/// on a worker, coalesced to ONE in flight, and [`apply_fees_result`] repaints
+/// whatever screen is current when they land. Until then `st.fees` keeps
+/// whatever it was (None on a cold start), and every money action that needs
+/// a rate is gated by [`fees_gate_blocks`] — nothing is built, signed or
+/// broadcast at a fallback rate the old synchronous fetch would not have
+/// used. A failed fetch keeps the gate closed (visible status) until a retry
+/// (re-opening the screen) lands or the user picks a custom rate.
 pub fn refresh_fees_price(&mut self) {
     let st = self;
     if let Some(t) = st.fees_fetched_at {
@@ -2677,35 +2590,152 @@ pub fn refresh_fees_price(&mut self) {
             return;
         }
     }
+    if st.fees_inflight.is_some() {
+        return;
+    }
     let Some(base) = st.base_url() else { return };
-    let creds = st.core_rpc_creds_for(&base, st.network);
-    let Ok(client) = open_client(&base, st.network, creds) else { return };
-    let mut fetched = false;
-    if let Ok(fees) = client.fee_rates() {
-        st.fees = Some(fees);
-        fetched = true;
+    let network = st.network;
+    let creds = st.core_rpc_creds_for(&base, network);
+    st.fees_fetch_gen += 1;
+    let gen = st.fees_fetch_gen;
+    st.fees_inflight = Some(gen);
+    let poster = st.poster.clone();
+    std::thread::spawn(move || {
+        let _net_guard = NetOpGuard::new(poster.clone());
+        let result = match open_client(&base, network, creds) {
+            Ok(client) => FeesResult {
+                fees: client.fee_rates().map_err(|e| e.to_string()),
+                usd: client.btc_usd().map_err(|e| e.to_string()),
+            },
+            Err(e) => FeesResult { fees: Err(e.to_string()), usd: Err(e.to_string()) },
+        };
+        post(&poster, move |st| st.apply_fees_result(gen, base, network, result));
+    });
+}
+
+/// True when a money action that prices off the fee rates must wait: no
+/// rate has ever been fetched this session (`st.fees` is None), a node is
+/// configured (without one nothing can be broadcast anyway), and the open
+/// screen's rate is not the user's own custom one (a typed rate needs no
+/// fetch).
+pub fn fees_gate_blocks(&self) -> bool {
+    let custom = match self.view.ui.screen {
+        Route::Sweep => self.view.sweep.sweep_tier == 3,
+        _ => self.view.compose.fee_tier == 3,
+    };
+    self.fees.is_none() && self.base_url().is_some() && !custom
+}
+
+/// The Sign-side check: refuse (status + log) while [`fees_gate_blocks`].
+/// Called next to every scan-freshness check on a money action; also kicks a
+/// retry when the last fetch failed and nothing is in flight.
+pub fn fees_gate_refuses(&mut self, kind: &str) -> bool {
+    if !self.fees_gate_blocks() {
+        return false;
+    }
+    println!("cb: fees-gate blocked kind={kind}");
+    self.view.ui.status = self.fees_gate_status().into();
+    self.refresh_fees_price();
+    true
+}
+
+/// Push the gate to the UI (`ui.fees_pending`); called on every publish.
+pub fn update_fees_gate(&mut self) {
+    let blocked = self.fees_gate_blocks();
+    if blocked != self.view.ui.fees_pending {
+        println!("cb: fees-gate pending={blocked}");
+        self.view.ui.fees_pending = blocked;
+    }
+}
+
+/// Status line for a money action that was refused by the fee gate.
+pub fn fees_gate_status(&self) -> &'static str {
+    if self.fees_failed && self.fees_inflight.is_none() {
+        "couldn't load fee rates — enter a custom rate or try again"
+    } else {
+        "loading fee rates — one moment"
+    }
+}
+
+/// Apply a finished [`refresh_fees_price`] fetch on the shell thread. A stale
+/// generation, or a result for a node/network the user has since switched
+/// away from, is dropped. Re-derives every tier-derived rate field and
+/// repaints the open fee screen.
+pub fn apply_fees_result(&mut self, gen: u64, base: String, network: Network, r: FeesResult) {
+    let st = self;
+    if st.fees_inflight != Some(gen) {
+        println!("cb: fees stale-drop");
+        return;
+    }
+    st.fees_inflight = None;
+    if st.network != network || st.base_url().as_deref() != Some(base.as_str()) {
+        println!("cb: fees stale-drop (node changed)");
+        st.fees_fetched_at = None;
+        return;
+    }
+    match r.fees {
+        Ok(f) => {
+            st.fees = Some(f);
+            st.fees_failed = false;
+            st.fees_fetched_at = Some(std::time::Instant::now());
+        }
+        Err(e) => {
+            println!("cb: fees err={e}");
+            st.fees_failed = true;
+        }
     }
     // A personal Bitcoin Core / Electrum node has no price oracle —
-    // `btc_usd()` errors by construction (`/v1/prices` never makes a
-    // network call there, see core_rpc.rs/electrum.rs). That Err must
-    // CLEAR any USD price left over from a prior Esplora session — leaving
-    // it unchanged (the old behavior here) showed a stale, and on a
-    // backend switch increasingly wrong, dollar figure on every fee line
-    // even though the active backend can no longer confirm it. `Ok(v)`
-    // (Esplora, price present or genuinely absent) sets it directly.
-    match client.btc_usd() {
-        Ok(usd) => {
-            st.usd = usd;
-            fetched = true;
-        }
+    // `btc_usd()` errors by construction. That Err must CLEAR any USD price
+    // left over from a prior Esplora session (see the compose.rs fiat doc).
+    match r.usd {
+        Ok(usd) => st.usd = usd,
         Err(_) => st.usd = None,
     }
-    // No repaint here — this is synchronous, and every call site runs it
-    // BEFORE its own screen-paint call (refresh_compose/update_sweep_screen/
-    // etc.), which reads the now-current st.fees/st.usd for free.
-    if fetched {
-        st.fees_fetched_at = Some(std::time::Instant::now());
+    st.fees_landed();
+}
+
+/// Everything that must follow new fee rates (or a failed fetch): restamp
+/// the tier-derived rate fields (Custom is never touched), repaint the open
+/// fee screen, open a deferred Speed-up, and say plainly when there are
+/// still no rates.
+pub fn fees_landed(&mut self) {
+    let st = self;
+    if let Some(f) = st.fees.clone() {
+        let pick = |tier: i32| match tier {
+            0 => f.economy,
+            2 => f.fastest,
+            _ => f.hour,
+        }
+        .max(1.0);
+        let t = st.view.compose.fee_tier;
+        if t != 3 {
+            st.view.compose.rate_text = format!("{}", pick(t)).into();
+        }
+        let t = st.view.sweep.sweep_tier;
+        if t != 3 {
+            st.view.sweep.sweep_rate_text = format!("{}", pick(t)).into();
+        }
     }
+    match st.view.ui.screen {
+        Route::Compose | Route::PayFrom | Route::FundingWallets => st.refresh_compose(),
+        Route::Sweep => st.update_sweep_screen(),
+        _ => {}
+    }
+    if let Some((ref_id, is_note, origin)) = st.bump_after_fees.take() {
+        if st.fees.is_some() && st.view.ui.screen == origin {
+            st.on_act_bump_open(ref_id, is_note);
+        } else if st.fees.is_none() && st.view.ui.screen == origin {
+            st.view.ui.status = "couldn't load fee rates — try Speed up again".into();
+        }
+    }
+    let on_fee_screen =
+        matches!(st.view.ui.screen, Route::Compose | Route::PayFrom | Route::Sweep | Route::Coins);
+    if st.fees.is_none() && st.fees_failed && on_fee_screen {
+        st.view.ui.status = st.fees_gate_status().into();
+    } else if st.fees.is_some() && on_fee_screen && st.view.ui.status.as_str().starts_with("couldn't load fee rates") {
+        st.view.ui.status = "".into();
+    }
+    st.update_fees_gate();
 }
 
 /// Kick off a spending-wallet coin scan on a worker thread (funding-

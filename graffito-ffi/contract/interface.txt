@@ -435,6 +435,7 @@ record UiView
   status: String
   net_busy: bool
   wallet_scan_busy: bool
+  fees_pending: bool
   toast_text: String
   toast_open: bool
   toast_nonce: i32
