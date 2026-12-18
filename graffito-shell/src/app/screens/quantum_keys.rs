@@ -118,7 +118,7 @@ pub fn do_pq_generate(&mut self) {
     let extra = zeroize::Zeroizing::new(s.view.quantum_keys.pq_gen_extra.as_str().to_string());
     s.view.quantum_keys.pq_import_error = "".into();
     let (kp, armor) = match app_core::pqkeys::generate_native_private(level, extra.as_bytes()) {
-        Ok(v) => v,
+        Ok((kp, armor)) => (kp, zeroize::Zeroizing::new(armor)),
         Err(e) => {
             println!("cb: pq-key-generate err={e}");
             s.view.quantum_keys.pq_import_error = e.to_string().into();
@@ -159,7 +159,7 @@ pub fn do_pq_import(&mut self) {
         }
     };
     let (kp, armor) = match app_core::pqkeys::import_to_native_private(&imported) {
-        Ok(v) => v,
+        Ok((kp, armor)) => (kp, zeroize::Zeroizing::new(armor)),
         Err(e) => {
             println!("cb: pq-key-import err={e}");
             s.view.quantum_keys.pq_import_error = e.into();

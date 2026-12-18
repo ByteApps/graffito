@@ -14,9 +14,11 @@ import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.util.Log
 import android.webkit.MimeTypeMap
+import androidx.annotation.VisibleForTesting
 import java.lang.ref.WeakReference
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -144,6 +146,7 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
             if (ok) {
                 secretClipToken = token
                 secretClipDue = false
+                secretClipDeadline = SystemClock.elapsedRealtime() + secretClipTtlMs
                 main.removeCallbacks(expireSecretClip)
                 main.postDelayed(expireSecretClip, secretClipTtlMs)
             }
@@ -173,19 +176,30 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
     private var secretClipToken: String? = null
     /** Its time is up; it is cleared at the first moment ownership can be checked. */
     private var secretClipDue = false
+    /**
+     * `elapsedRealtime()` at which the clip's time is up. Unlike the
+     * `postDelayed` timer (uptime-based, paused in deep sleep) this clock keeps
+     * counting while the device sleeps, so a sleep cannot extend the clip's life.
+     */
+    private var secretClipDeadline = 0L
     private val expireSecretClip = Runnable { synchronized(clipLock) { secretClipDue = true; expireIfOurs() } }
 
     /** How long a secret copy stays on the clipboard. A test hook may shorten it; the shipped value is 60 s. */
-    @Volatile var secretClipTtlMs: Long = SECRET_CLIP_TTL_MS
+    @VisibleForTesting
+    @Volatile internal var secretClipTtlMs: Long = SECRET_CLIP_TTL_MS
 
     /** The activity's window gained focus (main thread): carry out an expiry that fell while the app was away. */
     fun onWindowFocused() {
-        synchronized(clipLock) { if (secretClipDue) expireIfOurs() }
+        synchronized(clipLock) {
+            if (secretClipToken != null && SystemClock.elapsedRealtime() >= secretClipDeadline) secretClipDue = true
+            if (secretClipDue) expireIfOurs()
+        }
     }
 
     private fun dropSecretClip() {
         secretClipToken = null
         secretClipDue = false
+        secretClipDeadline = 0L
         main.removeCallbacks(expireSecretClip)
     }
 
@@ -197,10 +211,12 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
             val desc = cm.primaryClipDescription
             if (desc == null) {
                 // Empty, or (Android 10+) a read refused to an app without focus: only the first is final.
+                // minSdk 34 (separate PR) removes this
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || hasFocus()) dropSecretClip()
                 return
             }
             if (desc.extras?.getString(EXTRA_SECRET_CLIP_TOKEN) == token) {
+                // minSdk 34 (separate PR) removes this
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) cm.clearPrimaryClip()
                 else cm.setPrimaryClip(ClipData.newPlainText("", ""))
                 Log.i(TAG, "secret clip expired")
