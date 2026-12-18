@@ -249,9 +249,10 @@ fn inject_scan_routes_a_key_scan_too() {
 
 /// Every byte of `v`'s allocation (length and spare capacity) is zero.
 fn whole_capacity_zero(v: &Vec<u8>) -> bool {
-    // SAFETY: the bytes past `len` were written by `Zeroize` (it zeroes the
-    // spare capacity) or by the test's own writes before it, and the pointer
-    // and capacity are the live allocation's.
+    // SAFETY: call only after `Zeroize` has run on `v`: it zeroes the spare
+    // capacity, so every byte up to `capacity` is initialised; before that,
+    // bytes past `len` may be uninitialised and reading them is UB. The
+    // pointer and capacity are the live allocation's.
     unsafe { std::slice::from_raw_parts(v.as_ptr(), v.capacity()) }.iter().all(|&b| b == 0)
 }
 
@@ -287,4 +288,20 @@ fn decoded_payloads_are_wiped_after_routing_whatever_the_purpose() {
     assert!(payloads[0].is_empty());
     assert!(payloads[0].capacity() >= LEGAL.len());
     assert!(whole_capacity_zero(&payloads[0]), "a decoded payload outlived its routing");
+}
+
+#[test]
+fn decoded_payloads_are_wiped_even_when_routing_panics() {
+    let (luma, w, h, st) = frame(LEGAL.as_bytes(), 0);
+    let mut payloads = crate::scan::decode_frame(&luma, w, h, st).unwrap();
+    assert_eq!(payloads.len(), 1);
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        crate::scan::use_then_wipe(&mut payloads, |p| -> () {
+            assert_eq!(p[0], LEGAL.as_bytes());
+            panic!("routing panicked");
+        })
+    }));
+    assert!(r.is_err(), "the closure panicked");
+    assert!(payloads[0].is_empty(), "the wipe ran on unwind");
+    assert!(whole_capacity_zero(&payloads[0]), "a panicking route left key bytes behind");
 }

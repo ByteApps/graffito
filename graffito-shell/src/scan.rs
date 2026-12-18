@@ -207,13 +207,15 @@ mod routing {
     /// so a printable text QR of that length (a hex id, a UUID, base64, a
     /// Wi-Fi password) would become a valid phrase over entropy the QR's
     /// author chose, where a paste of the same text is refused. A payload
-    /// that is entirely printable ASCII (0x20..=0x7E) is therefore never
-    /// compact: it is routed as text, so paste validation rejects it. A
-    /// genuine compact SeedQR is all printable with probability
-    /// (95/256)^16, about 1.3e-7, and that user can still type the words.
+    /// that is entirely ASCII text (printable 0x20..=0x7E, plus tab, LF and
+    /// CR, so `echo 'fifteen-chars!!' | qrencode`'s trailing newline still
+    /// reads as text) is therefore never compact: it is routed as text, so
+    /// paste validation rejects it. A genuine 12-word compact SeedQR is all
+    /// such bytes with probability (98/256)^16, about 2.1e-7, and that user
+    /// can still type the words. Non-ASCII UTF-8 text is not covered.
     pub fn key_scan_mnemonic(payload: &[u8]) -> Option<bip39::Mnemonic> {
-        let printable = payload.iter().all(|b| (0x20..=0x7e).contains(b));
-        if printable && matches!(payload.len(), 16 | 24 | 32) {
+        let text = payload.iter().all(|&b| (0x20..=0x7e).contains(&b) || matches!(b, b'\t' | b'\n' | b'\r'));
+        if text && matches!(payload.len(), 16 | 24 | 32) {
             return None;
         }
         app_core::seedqr::decode(payload).ok()
@@ -429,6 +431,22 @@ mod tests {
             assert_eq!(k.as_str(), text, "routed as the QR's text");
             for net in [app_core::notes_core::Network::Mainnet, app_core::notes_core::Network::Testnet4] {
                 assert!(app_core::identity::parse_key_material(k.as_str(), net).is_err(), "{text} is Invalid like a paste");
+            }
+        }
+        // Text with a trailing newline (`echo … | qrencode`), CRLF or a tab
+        // is still text: 15 + LF, 22 + CRLF and 31 + TAB land on 16/24/32.
+        for text in [
+            "fifteen-chars!!\n",
+            "twenty-two-characters!\r\n",
+            "thirty-one-characters-of-text!!\t",
+        ] {
+            assert!(matches!(text.len(), 16 | 24 | 32), "{text:?}");
+            assert!(app_core::seedqr::decode(text.as_bytes()).is_ok(), "the hazard is real: {text:?}");
+            assert!(key_scan_mnemonic(text.as_bytes()).is_none(), "{text:?}");
+            let k = key(text.as_bytes());
+            assert_eq!(k.as_str(), text.trim(), "routed as the QR's text");
+            for net in [app_core::notes_core::Network::Mainnet, app_core::notes_core::Network::Testnet4] {
+                assert!(app_core::identity::parse_key_material(k.as_str(), net).is_err(), "{text:?} is Invalid like a paste");
             }
         }
         // Binary entropy (non-printable bytes) is still a compact SeedQR.

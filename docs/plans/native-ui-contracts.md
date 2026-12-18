@@ -792,9 +792,10 @@ is `Continue` (no dispatch).
 | ImportKey | `app_core::seedqr::decode` (standard digits or compact entropy bytes) -> the mnemonic, else the payload as UTF-8, trimmed -> a `Secret` -> `import_key.import_text` and `ImportKeyAction::ImportChanged(Secret)`, cleared `import_key.import_notice` (the paste path). An empty payload or bytes that are neither a SeedQR nor UTF-8 -> nothing written to the field, `import_key.import_notice = "scan: that QR code holds no key"`, scanner closed |
 
 Progress also lands in `modals.scan_progress`. Log: `cb: scan done
-purpose=<contact|change|funding|signed-psbt> len=<bytes>`, never the text; a
-key scan logs `cb: scan done purpose=import-key` with no length (it would
-tell the kind of key and the word count).
+purpose=<contact|change|funding|signed-psbt|import-key>`, never the text and
+never a length, for any purpose (a key's length would tell the kind of key
+and the word count, and the purpose logged is the view's snapshot, so a key
+QR routed under a stale public purpose must not print one either).
 
 **Key scans.** The import field is the shell's `import_key.import_text`, which
 Kotlin/Swift already show in the import `TextField` for typed, pasted and
@@ -811,12 +812,20 @@ the payload), the uniffi `RustBuffer` the frame crosses in, the
 workspace-wide), the plain `String`s `on_import_changed` makes of the field text
 (`dispatch.rs` copies the `Secret`'s text into one, and the handler trims it
 into another), the same as
-for a paste, and the toolkit's copy of the field text (as for typed keys).
+for a paste, the toolkit's copy of the field text (as for typed keys), and,
+in one race, a transient outcome: `scan_session` pairs the view's snapshot of
+the purpose with the live scan generation, so a key QR scanned while that
+snapshot is still a stale public purpose is routed as public and builds a
+plain `String` outcome (an address, a descriptor, a PSBT text), which
+`deliver` then drops unwiped because the purpose no longer matches.
 
 A key scan reads a SeedQR the way both front ends do
 (`graffito_shell::scan::key_scan_mnemonic`): standard digits, or compact
-entropy bytes, except that a 16/24/32-byte payload that is all printable ASCII
-(0x20..=0x7E) is never compact. It is the QR's text and goes through paste
+entropy bytes, except that a 16/24/32-byte payload that is all ASCII text
+(printable 0x20..=0x7E, plus tab, LF and CR, so a trailing newline from
+`echo … | qrencode` still counts) is never compact. A genuine 12-word compact
+SeedQR is all such bytes with probability (98/256)^16, about 2.1e-7; that user
+can type the words. Non-ASCII UTF-8 text of compact length is not covered. It is the QR's text and goes through paste
 validation, so a hex id, a UUID, base64 or a Wi-Fi password is refused instead
 of becoming a recovery phrase of entropy someone else chose. In fixture mode the result is recorded as
 `ImportChanged(Secret)` in `dispatched()`; a refusal records nothing and sets

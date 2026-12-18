@@ -68,13 +68,11 @@ impl ScanSession {
                 Err(reason) => return self.refuse(&reason),
                 Ok(Fed::Continue(pr)) => progress = progress.max(pr),
                 Ok(Fed::Done(outcome)) => {
-                    // A key scan logs no length: it would tell a 12-word
-                    // phrase from a 24-word one, or a WIF from an xprv.
-                    if purpose.secure() {
-                        println!("cb: scan done purpose={}", purpose.log_name());
-                    } else {
-                        println!("cb: scan done purpose={} len={}", purpose.log_name(), p.len());
-                    }
+                    // No scan logs a length: a key's would tell a 12-word
+                    // phrase from a 24-word one, or a WIF from an xprv, and
+                    // `purpose` is the view's snapshot, so a key QR routed
+                    // under a stale public purpose must not leak one either.
+                    println!("cb: scan done purpose={}", purpose.log_name());
                     self.finished.store(true, Ordering::SeqCst);
                     self.deliver(purpose, outcome);
                     return ScanStep::Done;
@@ -177,11 +175,17 @@ pub(crate) fn decode_into(payload: &mut Vec<u8>, decode: impl FnOnce(&mut Vec<u8
 
 /// Hand a frame's decoded payloads to `f`, then wipe every one of them
 /// (whole capacity), whatever the scan's purpose: a public scan pays one
-/// memset, which keeps the rule unconditional, like the frame wipe.
+/// memset, which keeps the rule unconditional, like the frame wipe. The wipe
+/// runs from a drop guard, so it also runs if `f` panics.
 pub(crate) fn use_then_wipe<R>(payloads: &mut [Vec<u8>], f: impl FnOnce(&[Vec<u8>]) -> R) -> R {
-    let r = f(payloads);
-    payloads.iter_mut().for_each(|p| p.zeroize());
-    r
+    struct Wipe<'a>(&'a mut [Vec<u8>]);
+    impl Drop for Wipe<'_> {
+        fn drop(&mut self) {
+            self.0.iter_mut().for_each(|p| p.zeroize());
+        }
+    }
+    let guard = Wipe(payloads);
+    f(guard.0)
 }
 
 #[uniffi::export]
