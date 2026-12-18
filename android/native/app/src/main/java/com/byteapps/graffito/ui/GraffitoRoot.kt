@@ -333,7 +333,7 @@ fun GraffitoContent(
     /** Makes the QR scan session for the scan that is open now (the camera feeds it); null in tests that never open the camera. */
     newScanSession: () -> uniffi.graffito_ffi.ScanSession? = { null },
     /**
-     * The app-wide "Block screenshots" setting (Settings, off by default). The ONE input every capture
+     * The app-wide "Block screenshots" setting (Settings; with no saved choice on in a release build, off in a debug / test build). The ONE input every capture
      * decision below reads: the window flag ([SecureWindow.setBlocking]), the shell's secure-screen call and
      * every dialog and sheet policy ([OverlaySecurity.policy]). Off: nothing is hidden from capture.
      */
