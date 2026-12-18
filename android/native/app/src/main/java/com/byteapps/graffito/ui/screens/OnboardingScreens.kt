@@ -72,6 +72,11 @@ class WelcomeCallbacks(
     val onCreateWithSalt: (words: Int) -> Unit,
     /** The randomness dialog is about to open: re-read the field it writes (the shell may have cleared it). */
     val onOpenRandomness: () -> Unit = {},
+    /**
+     * The key-lost confirmation was accepted: `OnboardingAction.KeyLostAcknowledgeReplace`. The shell refuses every
+     * create while key-lost without it, so it is sent BEFORE the create (actions are applied in order).
+     */
+    val onAcknowledgeReplace: () -> Unit = {},
 )
 
 /**
@@ -189,7 +194,7 @@ fun OnboardingScreen(
     pendingCreate?.let { create ->
         KeyLostReplaceDialog(
             warning = view.keyLostReplaceWarning,
-            onConfirm = { pendingCreate = null; create() },
+            onConfirm = { pendingCreate = null; callbacks.onAcknowledgeReplace(); create() },
             onCancel = { pendingCreate = null },
         )
     }
@@ -225,7 +230,8 @@ private fun KeyLostReplaceDialog(warning: String, onConfirm: () -> Unit, onCance
                 Text("Create a new wallet", color = MaterialTheme.colorScheme.error)
             }
         },
-        dismissButton = { TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") } },
+        // Cancel carries the back tag, as in ResetConfirmDialog (Welcome has no back control of its own).
+        dismissButton = { TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.NAV_BACK)) { Text("Cancel") } },
     )
 }
 

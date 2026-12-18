@@ -34,8 +34,9 @@ import uniffi.graffito_shell.Route
  *
  * The key-lost state is PERSISTENT (`OnboardingView.keyLost`): Welcome shows the key-lost card, not a status line.
  * "Restore from backup" opens Import; "Create a new wallet" first asks to confirm that the saved wallet file is
- * replaced, and nothing is created until that confirmation (no `door=create` line, still on Welcome). Starting a
- * create does not end the state: only a saved new key does.
+ * replaced, and nothing is created until that confirmation (no `door=create` line, still on Welcome); Cancel leaves
+ * the card. The confirmation sends `KeyLostAcknowledgeReplace` before the create, which the shell requires while
+ * key-lost. Starting a create does not end the state: only a saved new key does.
  *
  * Same safety rules as the other real-mode tests (regtest, private data dir, refuses to run over a key it did not
  * create, wipes the blob and alias afterwards).
@@ -150,6 +151,20 @@ class KeystoreKeyLostTest {
         waitRoute(Route.ONBOARDING)
         rule.waitUntil(WAIT_MS) { shown(Ids.KEY_LOST_CARD) }
 
+        // Cancel leg: "Create a new wallet", then Cancel. Nothing is created and the card stays.
+        val beforeCancel = RealEnv.cbLines().size
+        tap(Ids.KEY_LOST_CREATE)
+        rule.waitUntil(WAIT_MS) { shown(Ids.KEY_LOST_CONFIRM) }
+        tap(Ids.NAV_BACK)
+        rule.waitUntil(WAIT_MS) { !shown(Ids.KEY_LOST_CONFIRM) }
+        rule.waitForIdle()
+        assertEquals(Route.ONBOARDING, model.app.route())
+        val afterCancel = RealEnv.cbLines().drop(beforeCancel)
+        assertFalse("a cancelled confirm creates nothing: $afterCancel", afterCancel.any { it.startsWith("door=create") })
+        assertFalse("a cancelled confirm sends no acknowledgement: $afterCancel", afterCancel.any { it.startsWith("key-lost acknowledge-replace") })
+        assertTrue("the card is still shown after Cancel", shown(Ids.KEY_LOST_CARD))
+        assertTrue(model.app.onboarding().keyLost)
+
         // "Create a new wallet" asks first: the dialog, still on Welcome, nothing created.
         val beforeCreate = RealEnv.cbLines().size
         tap(Ids.KEY_LOST_CREATE)
@@ -160,7 +175,10 @@ class KeystoreKeyLostTest {
         // Confirmed: the create starts. The key-lost state outlives it until a new key is actually saved.
         tap(Ids.KEY_LOST_CONFIRM_CREATE)
         waitRoute(Route.BACKUP_WORDS)
-        assertTrue("the confirmed create ran", RealEnv.cbLines().drop(beforeCreate).any { it == "door=create words=24 source=device" })
+        val created = RealEnv.cbLines().drop(beforeCreate)
+        assertTrue("the confirm acknowledged first: $created", created.contains("key-lost acknowledge-replace"))
+        assertFalse("the shell guard was satisfied: $created", created.contains("door-create refused key-lost"))
+        assertTrue("the confirmed create ran: $created", created.any { it == "door=create words=24 source=device" })
         assertTrue("a create that saved nothing leaves the state set", model.app.onboarding().keyLost)
         assertArrayEquals("starting a create does not touch the blob", blobBefore, RealEnv.blob.readBytes())
     }

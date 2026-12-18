@@ -158,6 +158,20 @@ pub fn ensure_first_onboarded_notebook(&mut self) {
 }
 
 impl State {
+/// `OnboardingAction::KeyLostAcknowledgeReplace`: the user confirmed on the
+/// key-lost card that a new wallet replaces the saved wallet file, so the
+/// create doors open (see [`State::create_refused_key_lost`]). Ignored
+/// outside the key-lost state, so a stale acknowledgement can never carry
+/// over into a later one.
+pub fn on_key_lost_acknowledge_replace(&mut self) {
+        if !self.view.onboarding.key_lost {
+            println!("cb: key-lost acknowledge-replace ignored");
+            return;
+        }
+        println!("cb: key-lost acknowledge-replace");
+        self.key_lost_replace_ok = true;
+    }
+
 pub fn on_door_import(&mut self) {
         println!("cb: door=import");
         self.dice_rolls = Zeroizing::new(String::new());
@@ -177,6 +191,9 @@ pub fn on_door_import(&mut self) {
     }
 
 pub fn on_door_create(&mut self, words: i32) {
+        if self.create_refused_key_lost() {
+            return;
+        }
         println!("cb: door=create words={words}");
         self.view.backup_words.entropy_salt = "".into();
         self.new_word_count = words as usize;
@@ -214,6 +231,9 @@ fn begin_direct_create(&mut self, words: i32, keep_dice: bool) -> bool {
 /// words, from device randomness only. ONE action, so no intermediate route
 /// is ever published (the driver publishes after the handler returns).
 pub fn on_door_create_device(&mut self, words: i32) {
+        if self.create_refused_key_lost() {
+            return;
+        }
         if !self.begin_direct_create(words, false) {
             return;
         }
@@ -231,6 +251,9 @@ pub fn on_door_create_device(&mut self, words: i32) {
 /// System back from it returns to Welcome (`ui.return_screen = Onboarding`
 /// is the marker `back_step` reads).
 pub fn on_door_create_dice(&mut self, words: i32) {
+        if self.create_refused_key_lost() {
+            return;
+        }
         if !self.begin_direct_create(words, true) {
             return;
         }
@@ -246,6 +269,9 @@ pub fn on_door_create_dice(&mut self, words: i32) {
 /// `backup_words.entropy_salt` the UI wrote before this action. Nothing about
 /// it (not even its length) is logged.
 pub fn on_door_create_with_salt(&mut self, words: i32) {
+        if self.create_refused_key_lost() {
+            return;
+        }
         if !matches!(words, 12 | 18 | 24) {
             let _ = self.begin_direct_create(words, false);
             return;

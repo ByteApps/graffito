@@ -150,6 +150,7 @@ fn reveal_key_lost_shows_the_title_and_sets_the_state() {
 #[test]
 fn the_state_survives_a_later_status_update() {
     let mut st = lost_at_boot();
+    run(&mut st, crate::OnboardingAction::KeyLostAcknowledgeReplace);
     run(&mut st, crate::OnboardingAction::DoorCreateDevice(13));
     assert!(!st.view.ui.status.is_empty(), "the refused create wrote a status");
     assert_key_lost(&st, "after a status update");
@@ -181,6 +182,7 @@ fn a_successful_import_clears_the_state() {
 #[test]
 fn a_successful_create_clears_the_state() {
     let mut st = lost_at_boot();
+    run(&mut st, crate::OnboardingAction::KeyLostAcknowledgeReplace);
     run(&mut st, crate::OnboardingAction::DoorCreateDevice(12));
     run(&mut st, crate::BackupWordsAction::BackupContinue);
     assert_eq!(st.view.ui.screen, Route::Quiz);
@@ -223,13 +225,17 @@ fn the_copy_names_every_backup_kind() {
     for kind in ["recovery phrase", "WIF", "xprv", "hex"] {
         assert!(KEYSTORE_KEY_LOST_BODY.contains(kind), "{kind}");
     }
-    assert!(KEYSTORE_KEY_LOST_BODY.contains("left untouched"));
+    assert!(KEYSTORE_KEY_LOST_BODY.contains("Nothing has been deleted."));
+    assert!(KEYSTORE_KEY_LOST_BODY.contains("replaces the saved wallet file"));
+    assert!(!KEYSTORE_KEY_LOST_BODY.contains("left untouched"), "restoring or creating DOES replace the file");
 }
 
 /// Reset deletes the saved blob, so the key-lost state (which is about that
-/// blob) ends with it. Only the success path is tested: the stub's memory
-/// keychain has no fault seam for `delete_secret`, so the "failed delete
-/// leaves the state set" branch is not covered here.
+/// blob) ends with it: the clear runs once the delete was attempted and
+/// returned Ok. Only that path is tested: the stub's memory keychain has no
+/// fault seam for `delete_secret`, and Android's `delete_secret` discards its
+/// errors and always returns Ok today (a later keystore step), so the Err
+/// branch is unreachable there.
 #[test]
 fn a_reset_that_deletes_the_key_clears_the_state() {
     let mut st = stub();
@@ -238,4 +244,106 @@ fn a_reset_that_deletes_the_key_clears_the_state() {
     st.on_reset_identity();
     assert_eq!(st.view.ui.screen, Route::Onboarding);
     assert_not_key_lost(&st, "after a reset that deleted the key");
+    assert!(!st.key_lost_replace_ok, "the acknowledgement ends with the state");
+}
+
+// ---- the create guard (enforced in the shell, for every client) ---------------
+
+/// Every create action a client can send while key-lost, with the route it
+/// lands on once allowed. `PickEntropySource` is reached through
+/// `DoorCreate` (Slint), so it is driven from the entropy-source screen.
+fn create_actions() -> Vec<(&'static str, Vec<Action>, Route)> {
+    use crate::{EntropySourceAction, OnboardingAction as O};
+    vec![
+        ("device-24", vec![O::DoorCreateDevice(24).into()], Route::BackupWords),
+        ("device-12", vec![O::DoorCreateDevice(12).into()], Route::BackupWords),
+        ("device-18", vec![O::DoorCreateDevice(18).into()], Route::BackupWords),
+        ("dice", vec![O::DoorCreateDice(24).into()], Route::Dice),
+        ("salt", vec![O::DoorCreateWithSalt(24).into()], Route::BackupWords),
+        ("slint-door", vec![O::DoorCreate(24).into()], Route::EntropySource),
+        ("pick-device", vec![EntropySourceAction::PickEntropySource("device".into()).into()], Route::BackupWords),
+        ("pick-dice", vec![EntropySourceAction::PickEntropySource("dice".into()).into()], Route::Dice),
+    ]
+}
+
+fn with_salt(st: &mut State) {
+    st.view.backup_words.entropy_salt = "my own randomness".into();
+}
+
+#[test]
+fn every_create_is_refused_while_key_lost_without_the_acknowledgement() {
+    for (name, actions, _) in create_actions() {
+        let mut st = lost_at_boot();
+        with_salt(&mut st);
+        st.new_word_count = 24;
+        let before = st.view.clone();
+        for a in actions {
+            run(&mut st, a);
+        }
+        assert_eq!(st.view, before, "{name}: a refused create changes nothing");
+        assert!(st.pending_mnemonic.is_none(), "{name}: no phrase was generated");
+        assert_eq!(st.view.ui.screen, Route::Onboarding, "{name}");
+    }
+}
+
+#[test]
+fn every_create_runs_after_the_acknowledgement() {
+    for (name, actions, lands) in create_actions() {
+        let mut st = lost_at_boot();
+        with_salt(&mut st);
+        st.new_word_count = 24;
+        run(&mut st, crate::OnboardingAction::KeyLostAcknowledgeReplace);
+        assert!(st.key_lost_replace_ok, "{name}");
+        for a in actions {
+            run(&mut st, a);
+        }
+        assert_eq!(st.view.ui.screen, lands, "{name}");
+        assert_key_lost(&st, name);
+    }
+}
+
+/// Negative control: without the key-lost state the creates need no
+/// acknowledgement, and an acknowledgement sent then is ignored (it cannot
+/// pre-open the guard for a later key-lost).
+#[test]
+fn creates_are_not_guarded_outside_key_lost_and_a_stale_ack_is_ignored() {
+    for (name, actions, lands) in create_actions() {
+        let mut st = opted_in();
+        with_salt(&mut st);
+        st.new_word_count = 24;
+        for a in actions {
+            run(&mut st, a);
+        }
+        assert_eq!(st.view.ui.screen, lands, "{name}");
+    }
+    let mut st = opted_in();
+    run(&mut st, crate::OnboardingAction::KeyLostAcknowledgeReplace);
+    assert!(!st.key_lost_replace_ok, "ignored outside key-lost");
+    st.apply_unlock_result(Err(keychain::KEY_LOST.to_string()));
+    run(&mut st, crate::OnboardingAction::DoorCreateDevice(24));
+    assert_eq!(st.view.ui.screen, Route::Onboarding, "the stale ack did not open the guard");
+}
+
+#[test]
+fn import_is_never_blocked_by_the_guard() {
+    let mut st = lost_at_boot();
+    run(&mut st, crate::OnboardingAction::DoorImport);
+    assert_eq!(st.view.ui.screen, Route::ImportKey);
+    run(&mut st, crate::ImportKeyAction::ImportConfirm(crate::Secret::from(ABANDON)));
+    assert_eq!(st.view.ui.screen, Route::Notebooks);
+    assert_not_key_lost(&st, "after the import");
+}
+
+/// The acknowledgement dies with the state: after a saved import ends it, a
+/// new key-lost needs a new acknowledgement.
+#[test]
+fn the_acknowledgement_ends_with_the_state() {
+    let mut st = lost_at_boot();
+    run(&mut st, crate::OnboardingAction::KeyLostAcknowledgeReplace);
+    st.activate(ABANDON, true).expect("save a new key");
+    assert!(!st.key_lost_replace_ok);
+    st.view.ui.screen = Route::Onboarding;
+    st.apply_reveal_private(Err(keychain::KEY_LOST.to_string()));
+    run(&mut st, crate::OnboardingAction::DoorCreateDevice(24));
+    assert_eq!(st.view.ui.screen, Route::Onboarding, "refused: the old ack is gone");
 }

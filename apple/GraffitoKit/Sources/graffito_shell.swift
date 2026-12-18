@@ -10309,6 +10309,14 @@ public enum OnboardingAction: Equatable, Hashable {
      */
     case doorCreateWithSalt(Int32
     )
+    /**
+     * Slint callback `key-lost-acknowledge-replace`. Welcome's key-lost
+     * card: the user confirmed that a new wallet replaces the saved wallet
+     * file. While `OnboardingView::key_lost` is set every create door
+     * (`DoorCreate*`, `EntropySourceAction::PickEntropySource`) is refused
+     * without it. Send it, then the create. Ignored when not key-lost.
+     */
+    case keyLostAcknowledgeReplace
 
 
 
@@ -10346,6 +10354,8 @@ public struct FfiConverterTypeOnboardingAction: FfiConverterRustBuffer {
         case 6: return .doorCreateWithSalt(try FfiConverterInt32.read(from: &buf)
         )
         
+        case 7: return .keyLostAcknowledgeReplace
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -10381,6 +10391,10 @@ public struct FfiConverterTypeOnboardingAction: FfiConverterRustBuffer {
             writeInt(&buf, Int32(6))
             FfiConverterInt32.write(v1, into: &buf)
             
+        
+        case .keyLostAcknowledgeReplace:
+            writeInt(&buf, Int32(7))
+        
         }
     }
 }

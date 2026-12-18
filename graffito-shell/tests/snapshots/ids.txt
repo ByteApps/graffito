@@ -179,6 +179,7 @@ onboarding.door-create-device
 onboarding.door-create-dice
 onboarding.door-create-with-salt
 onboarding.door-import
+onboarding.key-lost-acknowledge-replace
 onboarding.key-lost-card
 onboarding.key-lost-confirm
 onboarding.key-lost-confirm-create

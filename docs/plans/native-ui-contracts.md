@@ -463,7 +463,17 @@ unlock and restore paths no longer write `ui.status` for it; a reveal still
 puts the title in `ui.status` (Settings has no card). Clients show a
 persistent card on Welcome while it is set, with "Restore from backup" (the
 existing `DoorImport`) and "Create a new wallet", whose create action is sent
-only after a confirmation showing `key_lost_replace_warning`. No new action.
+only after a confirmation showing `key_lost_replace_warning`. The shell
+enforces that confirmation for every client: while `key_lost` is set, every
+create action (`DoorCreate`, `DoorCreateDevice`, `DoorCreateDice`,
+`DoorCreateWithSalt`, `EntropySourceAction::PickEntropySource`) is refused
+(`cb: door-create refused key-lost`, nothing else changes) unless
+`OnboardingAction::KeyLostAcknowledgeReplace` (`onboarding.key-lost-acknowledge-replace`,
+Slint `key-lost-acknowledge-replace`) came first; clients send it, then the
+create. The acknowledgement is State-only, ignored outside key-lost, and ends
+with the key-lost state. Import is never guarded. A successful identity reset
+also ends the state (the clear runs once `delete_secret` returns Ok; Android's
+`delete_secret` discards its errors today).
 Identifiers `onboarding.key-lost-card`, `onboarding.key-lost-restore`,
 `onboarding.key-lost-create`, `onboarding.key-lost-confirm`,
 `onboarding.key-lost-confirm-create`; fixture `onboarding-key-lost`.
@@ -926,3 +936,4 @@ One line per contract change, newest last: date, what, the version after it.
 - 2026-12-18: semantics only (no field change, version stays 1): `UiView::fees_pending` is now true only while the fee fetch is still RUNNING; after a FAILED fetch it is false so Sign / Combine stay tappable and the tap shows the plain status and retries (the money gate itself stays closed). A node that answers with no estimate yields known rates at the minimum relay rate, never a gate.
 - 2026-12-17: additive (version stays 1), import autocomplete as data: `ImportKeyView::import_suggestion_words: SecretList` (the BIP-39 words for the last typed token, at most six, secret-typed like `import_suggestions`; Android renders one chip per element instead of splitting the Slint display line, whose "…" and "·" showed as chips and typed themselves into the phrase), one identifier (`import-key.suggestion.<n>`). No fixture change. Bindings and golden dump regenerated.
 - 2026-12-18: additive (version stays 1), persistent key-lost state: `OnboardingView::{key_lost, key_lost_title, key_lost_body, key_lost_replace_warning}` (defaults false / empty; set on a key-lost unlock, restore or reveal, cleared only by a saved create or import, never by a status update), five identifiers (`onboarding.key-lost-*`), fixture `onboarding-key-lost` (83 in all). Copy: `copy::KEYSTORE_KEY_LOST_{TITLE,BODY,REPLACE_WARNING}` replace `KEYSTORE_KEY_LOST`. Bindings, golden dump, `ids.txt` and fixture snapshots regenerated. See "Key lost" under the onboarding additions.
+- 2026-12-18: additive (version stays 1), key-lost create guard: `OnboardingAction::KeyLostAcknowledgeReplace` at the end of the enum (id `onboarding.key-lost-acknowledge-replace`, Slint callback `key-lost-acknowledge-replace`); while `OnboardingView::key_lost` is set the shell refuses every create action without it (`cb: door-create refused key-lost`); a successful reset ends the key-lost state. Copy: the key-lost body now ends "Nothing has been deleted. Restoring or creating a wallet replaces the saved wallet file." Bindings, golden dump, `ids.txt` and fixture snapshots regenerated.

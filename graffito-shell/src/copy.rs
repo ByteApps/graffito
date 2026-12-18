@@ -61,7 +61,7 @@ pub fn invalid_address(network: &str) -> String {
 pub const KEYSTORE_KEY_LOST_TITLE: &str = "This wallet's key is gone from your phone";
 
 /// The key-lost card's explanation (`OnboardingView::key_lost_body`).
-pub const KEYSTORE_KEY_LOST_BODY: &str = "Your phone's key store no longer has the key that unlocks this wallet, so it can't be opened here. Restore it from your recovery phrase or key backup (WIF, xprv or hex). The saved wallet file is left untouched.";
+pub const KEYSTORE_KEY_LOST_BODY: &str = "Your phone's key store no longer has the key that unlocks this wallet, so it can't be opened here. Restore it from your recovery phrase or key backup (WIF, xprv or hex). Nothing has been deleted. Restoring or creating a wallet replaces the saved wallet file.";
 
 /// The confirmation before "Create a new wallet" from the key-lost card
 /// (`OnboardingView::key_lost_replace_warning`): creating saves a new key

@@ -41,6 +41,7 @@ export component OnboardingScreen inherits VerticalLayout { padding-top: Ui.safe
             spacing: 4px;
             Text { text: Onboarding.key-lost-title; color: Pal.bad; wrap: word-wrap; font-weight: 700; }
             Caption { text: Onboarding.key-lost-body; }
+            Caption { text: Onboarding.key-lost-replace-warning; color: Pal.bad; }
         }
         if Onboarding.saved-key-present: DoorCard {
             highlight: true;
@@ -61,17 +62,17 @@ export component OnboardingScreen inherits VerticalLayout { padding-top: Ui.safe
         DoorCard {
             title: "Create a new 24-word seed";
             subtitle: "Recommended — fresh identity with the strongest phrase (256-bit), backed up on paper. For everyone without a hardware wallet.";
-            clicked => { Onboarding.door-create(24); }
+            clicked => { if Onboarding.key-lost { Onboarding.key-lost-acknowledge-replace(); } Onboarding.door-create(24); }
         }
         DoorCard {
             title: "Create a new 12-word seed";
             subtitle: "Shorter phrase (128-bit) — less to write down.";
-            clicked => { Onboarding.door-create(12); }
+            clicked => { if Onboarding.key-lost { Onboarding.key-lost-acknowledge-replace(); } Onboarding.door-create(12); }
         }
         DoorCard {
             title: "Create a new 18-word seed";
             subtitle: "In between (192-bit).";
-            clicked => { Onboarding.door-create(18); }
+            clicked => { if Onboarding.key-lost { Onboarding.key-lost-acknowledge-replace(); } Onboarding.door-create(18); }
         }
         // NO separate "Restore from iCloud" door (removed 2026-07-26): an
         // iCloud-synced key IS a saved key on this device — `identity_exists`

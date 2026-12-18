@@ -735,6 +735,7 @@ enum OnboardingAction
   DoorCreateDevice(i32)
   DoorCreateDice(i32)
   DoorCreateWithSalt(i32)
+  KeyLostAcknowledgeReplace
 enum PayFromAction
   ToggleCoin(String, String)
   SetCoinStrategy(i32)

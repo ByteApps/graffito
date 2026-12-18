@@ -516,6 +516,12 @@ pub struct State {
     /// A saved identity exists in the keychain (probed WITHOUT unlocking it).
     /// Drives onboarding's "Restore saved key" door.
     pub saved_key_present: bool,
+    /// The user confirmed, on Welcome's key-lost card, that a new wallet
+    /// replaces the saved wallet file (`OnboardingAction::KeyLostAcknowledgeReplace`).
+    /// While `view.onboarding.key_lost` is set every create door is refused
+    /// without it. Cleared whenever key_lost clears ([`State::end_key_lost`]).
+    /// Never published, never persisted.
+    pub(crate) key_lost_replace_ok: bool,
     pub(crate) pending_import: Option<Zeroizing<String>>, // hierarchical import awaiting account pick
     pub(crate) pending_mnemonic: Option<String>,
     /// Dice rolls typed on screen 28. These ARE the seed for a dice
@@ -1509,6 +1515,7 @@ impl State {
             terms_accepted: false,
             auto_unlock: false,
             saved_key_present: false,
+            key_lost_replace_ok: false,
             pending_import: None,
             pending_mnemonic: None,
             dice_rolls: Zeroizing::new(String::new()),
@@ -1806,9 +1813,29 @@ pub fn activate(&mut self, material_str: &str, persist: bool) -> Result<(), Stri
     // re-activation (notebook / account / network switch, a restore of
     // material already in hand) leaves it, and no status update touches it.
     if persist {
-        st.view.onboarding.clear_key_lost();
+        st.end_key_lost();
     }
     Ok(())
+}
+
+/// Leave the key-lost state: the published flag and its copy, and the
+/// State-only create acknowledgement with them (it must never outlive the
+/// state it acknowledged).
+pub(crate) fn end_key_lost(&mut self) {
+    self.view.onboarding.clear_key_lost();
+    self.key_lost_replace_ok = false;
+}
+
+/// The create guard of the key-lost state: while `view.onboarding.key_lost`
+/// is set, a create door runs only after `KeyLostAcknowledgeReplace` (the
+/// user saw that a new wallet replaces the saved wallet file). `true` means
+/// refused: the caller returns at once and changes nothing.
+pub(crate) fn create_refused_key_lost(&self) -> bool {
+    if self.view.onboarding.key_lost && !self.key_lost_replace_ok {
+        println!("cb: door-create refused key-lost");
+        return true;
+    }
+    false
 }
 
 /// A (possibly inactive) notebook's store (by receive index within the

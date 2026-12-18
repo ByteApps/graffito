@@ -9862,6 +9862,16 @@ sealed class OnboardingAction {
         companion object
     }
     
+    /**
+     * Slint callback `key-lost-acknowledge-replace`. Welcome's key-lost
+     * card: the user confirmed that a new wallet replaces the saved wallet
+     * file. While `OnboardingView::key_lost` is set every create door
+     * (`DoorCreate*`, `EntropySourceAction::PickEntropySource`) is refused
+     * without it. Send it, then the create. Ignored when not key-lost.
+     */
+    object KeyLostAcknowledgeReplace : OnboardingAction()
+    
+    
 
     
 
@@ -9892,6 +9902,7 @@ public object FfiConverterTypeOnboardingAction : FfiConverterRustBuffer<Onboardi
             6 -> OnboardingAction.DoorCreateWithSalt(
                 FfiConverterInt.read(buf),
                 )
+            7 -> OnboardingAction.KeyLostAcknowledgeReplace
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -9937,6 +9948,12 @@ public object FfiConverterTypeOnboardingAction : FfiConverterRustBuffer<Onboardi
                 + FfiConverterInt.allocationSize(value.v1)
             )
         }
+        is OnboardingAction.KeyLostAcknowledgeReplace -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
     }
 
     override fun write(value: OnboardingAction, buf: ByteBuffer) {
@@ -9967,6 +9984,10 @@ public object FfiConverterTypeOnboardingAction : FfiConverterRustBuffer<Onboardi
             is OnboardingAction.DoorCreateWithSalt -> {
                 buf.putInt(6)
                 FfiConverterInt.write(value.v1, buf)
+                Unit
+            }
+            is OnboardingAction.KeyLostAcknowledgeReplace -> {
+                buf.putInt(7)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
