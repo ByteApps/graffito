@@ -961,7 +961,7 @@ export global Confirm {
     // PSBT, rebroadcast/bump). Rust clears it on cancel, Publish and
     // leaving the screen. Display only: never copy it anywhere.
     in property <string> confirm-note-plaintext;
-    in property <string> confirm-readers;      // "Only you and Bob can read it." (from the signed header)
+    in property <string> confirm-readers;      // "Only you and “Bob” can read it." (from the signed header)
     // CHANGE 4 (async wallet-tx broadcast, 2026-07-17): true while a
     // sweep/consolidate/wallet-consolidate/spending-consolidate/psbt-
     // broadcast has a POST in flight on a worker thread (build+sign stays

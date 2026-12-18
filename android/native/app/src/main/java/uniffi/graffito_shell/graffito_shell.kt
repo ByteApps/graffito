@@ -2299,15 +2299,19 @@ data class ConfirmView (
      * carries both), and only while that tx is the one under review: empty
      * for a public note, a non-note tx, an externally-signed PSBT, a
      * rebroadcast/bump, and cleared on cancel, on Publish and on leaving
-     * the screen. Never logged; zeroized on drop.
+     * the screen. A note with no ML-KEM or passphrase layer is also
+     * re-opened from the signed bytes with this device's key, and shows
+     * nothing unless that yields exactly this text. Never logged; zeroized
+     * on drop.
      */
     var `confirmNotePlaintext`: Secret
     , 
     /**
      * `in`. One truthful line on who can read the note, from the signed
-     * header's flags (byte truth): e.g. "Only you and Bob can read it." or,
-     * with the ML-KEM layer, "Only Bob can read it. You can't decrypt it
-     * from the chain after sending." Empty for a non-note tx.
+     * header's flags (byte truth): e.g. "Only you and “Bob” can read it."
+     * or, with the ML-KEM layer, "Only “Bob” can read it. You can't
+     * decrypt it from the chain after sending." A contact name is always in
+     * curly quotes. Empty for a non-note tx.
      */
     var `confirmReaders`: kotlin.String
     , 

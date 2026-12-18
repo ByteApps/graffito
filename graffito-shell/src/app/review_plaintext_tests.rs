@@ -183,7 +183,7 @@ fn only_a_matching_private_compose_payload_yields_text() {
     let spending = |private: bool| PendingBroadcast {
         kind: "compose-spending",
         payload: PendingPayload::ComposeSpending {
-            text: SECRET_TEXT.into(),
+            text: Zeroizing::new(SECRET_TEXT.into()),
             private,
             to: None,
             recipients: Vec::new(),
@@ -212,16 +212,25 @@ fn readers_line_is_truthful_for_every_header_shape() {
         (Some(P | W), None, "", "Only you can read it, with your seed and this password."),
         (Some(P | K), None, "", "Only you can read it, with your seed and your quantum key."),
         (Some(P | K | W), None, "", "Only you can read it, with your seed, your quantum key and this password."),
-        (Some(P | D), None, "Bob", "Only you and Bob can read it."),
+        (Some(P | D), None, "Bob", "Only you and \u{201c}Bob\u{201d} can read it."),
         (Some(P | D), None, "", "Only you and the recipient can read it."),
-        (Some(P | D | W), None, "Bob", "Only you and Bob can read it, with this password."),
+        (Some(P | D | W), None, "Bob", "Only you and \u{201c}Bob\u{201d} can read it, with this password."),
         // ML-KEM: the sender cannot re-open (notes-core SenderCannotReopen).
-        (Some(P | D | K), None, "Bob", "Only Bob can read it. You can't decrypt it from the chain after sending."),
+        (Some(P | D | K), None, "Bob", "Only \u{201c}Bob\u{201d} can read it. You can't decrypt it from the chain after sending."),
         (
             Some(P | D | K | W),
             None,
             "",
             "Only the recipient can read it, with this password. You can't decrypt it from the chain after sending.",
+        ),
+        // A contact name is quoted: a contact called "everyone" can't make
+        // the line read as a claim about who can open the note.
+        (Some(P | D), None, "everyone", "Only you and \u{201c}everyone\u{201d} can read it."),
+        (
+            Some(P | D | K),
+            None,
+            "everyone",
+            "Only \u{201c}everyone\u{201d} can read it. You can't decrypt it from the chain after sending.",
         ),
         (Some(P | D | M), Some(3), "", "Only you and the 3 recipients can read it."),
         (
@@ -238,4 +247,188 @@ fn readers_line_is_truthful_for_every_header_shape() {
     for f in [P | D | K, P | D | K | W, P | D | M | K] {
         assert!(!readers_line(Some(f), None, "Bob").contains("you and"), "{f:#x}");
     }
+}
+
+// --- Spending-wallet and mixed-source compose (Fable review of #108) -------
+//
+// `compose_plaintext` binds these two payloads by `private` + txid only, so
+// the property is held by the handlers themselves: they must hand the exact
+// sealed `&str` to the payload. These drive the real handlers to Review.
+
+/// Leading/trailing spaces on purpose: a handler that trimmed (or otherwise
+/// rewrote) the text it stores in the payload shows a different string.
+const PADDED_TEXT: &str = "  meet at the north gate, 7pm  ";
+
+/// A recipient: the secp256k1 generator's x as a taproot output key (a
+/// valid point, so ECDH sealing succeeds; nobody holds its tweak).
+fn recipient_addr() -> String {
+    let x: [u8; 32] = hex::decode("79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798")
+        .unwrap()
+        .try_into()
+        .unwrap();
+    app_core::notes_core::address::taproot_address(Network::Regtest, &x)
+}
+
+/// `funded()` plus a derived spending wallet holding one confirmed coin.
+fn funded_with_spending() -> State {
+    let mut st = funded();
+    st.spending_capable = true;
+    st.ensure_spending_source();
+    let src = st.spending_source.clone().expect("spending source from the seed");
+    let a = src.derive(0, 0).unwrap();
+    st.spending_coins.push(app_core::funding::FundingUtxo {
+        txid: "ab".repeat(32),
+        vout: 0,
+        value: 200_000,
+        address: a.address,
+        chain: 0,
+        index: 0,
+        confirmed: true,
+    });
+    st
+}
+
+fn fill_draft(st: &mut State, text: &str, private: bool, to: Option<&str>) {
+    st.view.ui.screen = Route::Compose;
+    st.settle_screens();
+    st.view.compose.compose_text = text.into();
+    st.view.compose.compose_private = private;
+    st.view.compose.rate_text = "2".into();
+    st.to_address = to.map(str::to_string);
+}
+
+fn spending_to_review(st: &mut State, text: &str, private: bool, to: Option<&str>) {
+    fill_draft(st, text, private, to);
+    st.on_spending_compose_send();
+    assert_eq!(st.view.ui.screen, Route::Confirm, "status: {}", st.view.ui.status);
+    assert_eq!(st.pending_broadcast.as_ref().unwrap().kind, "compose-spending");
+    st.settle_screens();
+}
+
+fn mixed_to_review(st: &mut State, text: &str, private: bool, to: Option<&str>) {
+    fill_draft(st, text, private, to);
+    st.mixed_selected = vec![("notebook".into(), "cd".repeat(32), 0), ("spending".into(), "ab".repeat(32), 0)];
+    st.on_compose_send_mixed();
+    assert_eq!(st.view.ui.screen, Route::Confirm, "status: {}", st.view.ui.status);
+    assert_eq!(st.pending_broadcast.as_ref().unwrap().kind, "compose-mixed");
+    st.settle_screens();
+}
+
+#[test]
+fn a_spending_funded_private_note_reviews_exactly_its_typed_text() {
+    let mut st = funded_with_spending();
+    spending_to_review(&mut st, PADDED_TEXT, true, None);
+    assert!(st.view.confirm.confirm_private);
+    assert_eq!(st.view.confirm.confirm_note_plaintext.as_str(), PADDED_TEXT);
+    assert_eq!(st.view.confirm.confirm_readers, "Only you can read it, with your seed.");
+    st.on_confirm_cancel();
+
+    // Directed to one recipient: still the exact text, re-opened author-side.
+    let to = recipient_addr();
+    spending_to_review(&mut st, PADDED_TEXT, true, Some(&to));
+    assert!(st.view.confirm.confirm_directed);
+    assert_eq!(st.view.confirm.confirm_note_plaintext.as_str(), PADDED_TEXT);
+    assert_eq!(st.view.confirm.confirm_readers, "Only you and the recipient can read it.");
+    st.on_confirm_cancel();
+
+    // Public: shown as `confirm_note`, never as the private plaintext.
+    spending_to_review(&mut st, "hello, chain", false, None);
+    assert!(st.view.confirm.confirm_note_plaintext.is_empty());
+}
+
+#[test]
+fn a_mixed_source_private_note_reviews_exactly_its_typed_text() {
+    let mut st = funded_with_spending();
+    mixed_to_review(&mut st, PADDED_TEXT, true, None);
+    assert!(st.view.confirm.confirm_private);
+    assert_eq!(st.view.confirm.confirm_note_plaintext.as_str(), PADDED_TEXT);
+    st.on_confirm_cancel();
+
+    let to = recipient_addr();
+    mixed_to_review(&mut st, PADDED_TEXT, true, Some(&to));
+    assert!(st.view.confirm.confirm_directed);
+    assert_eq!(st.view.confirm.confirm_note_plaintext.as_str(), PADDED_TEXT);
+}
+
+#[test]
+fn a_stale_draft_edit_never_changes_a_spending_or_mixed_review() {
+    let mut st = funded_with_spending();
+    spending_to_review(&mut st, PADDED_TEXT, true, None);
+    st.view.compose.compose_text = "something else entirely".into();
+    st.settle_screens();
+    assert_eq!(st.view.confirm.confirm_note_plaintext.as_str(), PADDED_TEXT);
+    st.on_confirm_cancel();
+
+    mixed_to_review(&mut st, PADDED_TEXT, true, None);
+    st.view.compose.compose_text = "something else entirely".into();
+    st.settle_screens();
+    assert_eq!(st.view.confirm.confirm_note_plaintext.as_str(), PADDED_TEXT);
+}
+
+/// Byte truth: the signed bytes re-open to the typed text, and a payload
+/// whose text differs from what was sealed shows nothing on Review.
+#[test]
+fn review_shows_no_plaintext_when_the_signed_bytes_do_not_reopen_to_it() {
+    let mut st = funded_with_spending();
+    spending_to_review(&mut st, PADDED_TEXT, true, None);
+    let pending = st.pending_broadcast.clone().unwrap();
+    let identity = st.ident.as_ref().unwrap().full().unwrap().clone_fields();
+    let opened = reopen_own_note(&pending.raw_hex, &identity, Network::Regtest, None).expect("own self note opens");
+    assert_eq!(opened.as_str(), PADDED_TEXT);
+    let flags = Some(app_core::notes_core::envelope::FLAG_PRIVATE);
+    assert!(st.plaintext_reopens(&pending, flags, PADDED_TEXT));
+    assert!(!st.plaintext_reopens(&pending, flags, PADDED_TEXT.trim()), "a rewritten text must not pass");
+
+    // The full path: a payload carrying other text than it sealed.
+    st.on_confirm_cancel();
+    let mut forged = pending.clone();
+    if let PendingPayload::ComposeSpending { text, .. } = &mut forged.payload {
+        *text = Zeroizing::new("not what was sealed".into());
+    }
+    let ctx = app_core::confirm::ConfirmCtx {
+        network: bitcoin::Network::Regtest,
+        prevouts: Default::default(),
+        self_spks: Vec::new(),
+        spending_spks: Vec::new(),
+        expected_change: None,
+        recipient: None,
+        recipient_name: None,
+        recipients: Vec::new(),
+        note_preview: Some("Private note (encrypted)".into()),
+        tip_height: None,
+    };
+    st.show_confirm(forged, ctx);
+    assert_eq!(st.view.ui.screen, Route::Confirm);
+    assert!(st.view.confirm.confirm_private);
+    assert!(st.view.confirm.confirm_note_plaintext.is_empty(), "mismatch: no plaintext");
+}
+
+/// Multi-recipient (FLAG_MULTI, no pq layer) on all three compose paths: the
+/// re-open finds the recipients at `output_addrs[0..count]`, the same rule
+/// the chain scan uses, so Review still shows the exact typed text.
+#[test]
+fn a_multi_recipient_private_note_reviews_its_text_on_every_compose_path() {
+    let x2: [u8; 32] = hex::decode("c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5")
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let second = app_core::notes_core::address::taproot_address(Network::Regtest, &x2);
+    let to = recipient_addr();
+    let mut st = funded_with_spending();
+    st.to_addresses_extra = vec![second];
+
+    spending_to_review(&mut st, PADDED_TEXT, true, Some(&to));
+    assert_eq!(st.view.confirm.confirm_readers, "Only you and the 2 recipients can read it.");
+    assert_eq!(st.view.confirm.confirm_note_plaintext.as_str(), PADDED_TEXT, "spending");
+    st.on_confirm_cancel();
+
+    mixed_to_review(&mut st, PADDED_TEXT, true, Some(&to));
+    assert_eq!(st.view.confirm.confirm_note_plaintext.as_str(), PADDED_TEXT, "mixed");
+    st.on_confirm_cancel();
+
+    st.mixed_selected.clear();
+    st.to_address = Some(to.clone());
+    compose_to_review(&mut st, PADDED_TEXT, true);
+    assert_eq!(st.view.confirm.confirm_readers, "Only you and the 2 recipients can read it.");
+    assert_eq!(st.view.confirm.confirm_note_plaintext.as_str(), PADDED_TEXT, "notebook");
 }

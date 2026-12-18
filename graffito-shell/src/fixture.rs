@@ -338,7 +338,7 @@ fn variant(name: &str) -> Option<Views> {
             c.confirm_note = "Private note (encrypted)".into();
             c.confirm_note_plaintext = "Bring the spare hardware wallet on Thursday, and the cable that fits it.".into();
             c.confirm_private = true;
-            c.confirm_readers = "Only you and Bob can read it.".into();
+            c.confirm_readers = "Only you and \u{201c}Bob\u{201d} can read it.".into();
             if let Some(row) = c.confirm_outputs.iter_mut().find(|r| r.kind == "note") {
                 row.title = "PNTE103·····································".into();
                 row.subtitle = "OP_RETURN · PNTE note · encrypted · 131 bytes".into();

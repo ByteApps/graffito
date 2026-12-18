@@ -105,6 +105,10 @@ pub(crate) fn confirm_facts(sum: &app_core::confirm::TxSummary, ctx: &app_core::
 ///   the `ComposedNote` that sealed the text must also hold these very
 ///   bytes (`composed.tx.raw_hex == pending.raw_hex`).
 ///
+/// `show_confirm` then also re-opens the signed bytes ([`reopen_own_note`],
+/// via `State::plaintext_reopens`) for a note without an ML-KEM or passphrase
+/// layer and shows nothing unless they yield exactly this text.
+///
 /// Every other payload (externally-signed PSBT, sweep, consolidate,
 /// rebroadcast, bump) is not this session's freshly sealed draft and gets
 /// `None`. A public note gets `None` too: its text is already shown,
@@ -122,7 +126,55 @@ pub(crate) fn compose_plaintext(pending: &PendingBroadcast, sum: &app_core::conf
         }
         _ => None,
     }?;
-    (!text.is_empty()).then(|| text.clone())
+    (!text.is_empty()).then(|| String::clone(text))
+}
+
+/// Byte truth for the reviewed plaintext: re-open the note in the signed tx
+/// `raw_hex` the way this device opens its own sent notes from the chain
+/// (`bundle::extract_notes`, author side) and return the text it yields, or
+/// `None` when it does not open. `to` is the single directed recipient, if
+/// any. Only meaningful for a note with neither FLAG_PW nor FLAG_MLKEM: an
+/// ML-KEM layer is sealed to the recipient (the sender can never re-open it)
+/// and a passphrase layer would need the password kept through Review plus a
+/// second Argon2id run, so those stay bound by construction only.
+pub(crate) fn reopen_own_note(
+    raw_hex: &str,
+    identity: &app_core::notes_core::bundle::Identity,
+    network: app_core::notes_core::Network,
+    to: Option<&str>,
+) -> Option<Zeroizing<String>> {
+    use app_core::bitcoin;
+    use app_core::notes_core::bundle::{extract_notes, OnchainTx, SyncBundle};
+    let tx: bitcoin::Transaction = bitcoin::consensus::encode::deserialize_hex(raw_hex).ok()?;
+    let btc = app_core::derive::btc_network(network);
+    let first = tx.input.first()?.previous_output;
+    let payloads = tx
+        .output
+        .iter()
+        .filter_map(|o| app_core::notes_core::tx::op_return_payload(o.script_pubkey.as_bytes()).map(hex::encode))
+        .collect();
+    let output_addrs = tx
+        .output
+        .iter()
+        .filter(|o| !o.script_pubkey.is_op_return())
+        .filter_map(|o| bitcoin::Address::from_script(&o.script_pubkey, btc).ok().map(|a| a.to_string()))
+        .collect();
+    let onchain = OnchainTx {
+        txid: tx.compute_txid().to_string(),
+        height: None,
+        blocktime: None,
+        spends_from_self: true, // this device authored it
+        payloads,
+        pays_self: false,
+        sender: None,
+        author_candidates: Vec::new(),
+        recipient: to.map(str::to_string),
+        input_prevout_spks: Vec::new(),
+        output_addrs,
+        first_input_outpoint: Some(format!("{}:{}", first.txid, first.vout)),
+    };
+    let bundle = SyncBundle { notes_onchain: vec![onchain], ..Default::default() };
+    extract_notes(&bundle, identity, network).into_iter().next()?.text.map(Zeroizing::new)
 }
 
 /// Whether `payload` is one that can carry a reviewed plaintext at all.
@@ -164,7 +216,9 @@ pub(crate) fn readers_line(flags: Option<u8>, multi: Option<u8>, recipient_name:
     }
     let who = match multi {
         Some(n) => format!("the {n} recipients"),
-        None if !recipient_name.is_empty() => recipient_name.to_string(),
+        // Quoted, so a contact named e.g. "everyone" reads as a name and
+        // never as a claim about who can read the note.
+        None if !recipient_name.is_empty() => format!("\u{201c}{recipient_name}\u{201d}"),
         None => "the recipient".to_string(),
     };
     let pw_tail = if pw { ", with this password" } else { "" };
@@ -616,7 +670,10 @@ pub fn show_confirm(&mut self, pending: PendingBroadcast, ctx: app_core::confirm
     st.view.confirm.confirm_total_sats = facts.total_sats;
     // Always assigned (empty when not bound), so a previous review's text
     // can never survive into this one. Never logged.
-    st.view.confirm.confirm_note_plaintext = compose_plaintext(&pending, &sum).map(Secret::from).unwrap_or_default();
+    st.view.confirm.confirm_note_plaintext = compose_plaintext(&pending, &sum)
+        .filter(|text| st.plaintext_reopens(&pending, sum.note_flags, text))
+        .map(Secret::from)
+        .unwrap_or_default();
     println!(
         "cb: confirm show kind={} txid={} fee={} vsize={} inputs={} outputs={} lock_time={} warn={}",
         pending.kind,
@@ -813,6 +870,28 @@ pub fn set_confirm_from_psbt(&mut self, psbt: bitcoin::Psbt) {
 }
 
 impl State {
+/// Whether the signed bytes of `pending` re-open to exactly `text`
+/// ([`reopen_own_note`]); always true for an ML-KEM or passphrase note,
+/// which stays bound by construction. A mismatch logs one line, no text.
+pub(crate) fn plaintext_reopens(&self, pending: &PendingBroadcast, flags: Option<u8>, text: &str) -> bool {
+    use app_core::notes_core::envelope::{FLAG_MLKEM, FLAG_PW};
+    if flags.is_some_and(|f| f & (FLAG_MLKEM | FLAG_PW) != 0) {
+        return true;
+    }
+    let to = match &pending.payload {
+        PendingPayload::Compose { to, .. }
+        | PendingPayload::ComposeSpending { to, .. }
+        | PendingPayload::ComposeMixed { to, .. } => to.as_deref(),
+        _ => None,
+    };
+    let opened = self.ident.as_ref().and_then(|i| i.full()).and_then(|id| reopen_own_note(&pending.raw_hex, id, self.network, to));
+    let ok = opened.is_some_and(|o| o.as_str() == text);
+    if !ok {
+        println!("cb: confirm plaintext-mismatch kind={} txid={}", pending.kind, pending.txid);
+    }
+    ok
+}
+
 /// Drop the reviewed plaintext (`ConfirmView::confirm_note_plaintext`); the
 /// replaced `Secret` zeroizes its buffer.
 pub fn clear_confirm_plaintext(&mut self) {
@@ -951,7 +1030,9 @@ pub fn on_confirm_broadcast(&mut self) {
                         .map_err(|e| e.to_string())
                         .and_then(|client| client.broadcast(&raw).map_err(|e| format!("{e}")));
                     let r = SpendingComposeResult {
-                        text,
+                        // The store records the text once sent; the copy that
+                        // waited through Review is wiped when `text` drops.
+                        text: (*text).clone(),
                         private,
                         to,
                         recipients,
@@ -1010,7 +1091,9 @@ pub fn on_confirm_broadcast(&mut self) {
                         .map_err(|e| e.to_string())
                         .and_then(|client| client.broadcast(&raw).map_err(|e| format!("{e}")));
                     let r = MixedComposeResult {
-                        text,
+                        // The store records the text once sent; the copy that
+                        // waited through Review is wiped when `text` drops.
+                        text: (*text).clone(),
                         private,
                         to,
                         recipients,

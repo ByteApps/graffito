@@ -868,7 +868,7 @@ export component TxConfirmView inherits Flickable {
     // it replaces the "Private note (encrypted)" placeholder (Rust owns its
     // lifetime — see `Confirm.confirm-note-plaintext`).
     in property <string> note-plaintext;
-    in property <string> readers;   // "Only you and Bob can read it."
+    in property <string> readers;   // "Only you and “Bob” can read it."
     in property <[PsbtRow]> inputs;
     in property <[PsbtRow]> outputs;
     // Which row's raw-byte detail is open (compared by content — two rows

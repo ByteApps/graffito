@@ -821,7 +821,7 @@ Views {
         confirm_recipient_name: "Bob",
         confirm_total_sats: "690",
         confirm_note_plaintext: <redacted, 72 bytes>,
-        confirm_readers: "Only you and Bob can read it.",
+        confirm_readers: "Only you and “Bob” can read it.",
         wallet_tx_busy: false,
     },
     coins: CoinsView {

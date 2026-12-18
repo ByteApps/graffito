@@ -842,7 +842,8 @@ pub enum PendingPayload {
     /// spawns the SAME broadcast worker pushing `NotebookComposeResult`.
     Compose {
         composed: app_core::compose::ComposedNote,
-        text: String,
+        /// The typed text, as sealed (Review shows it; zeroized on drop).
+        text: Zeroizing<String>,
         private: bool,
         change_to: Option<String>,
         created_at: u64,
@@ -854,7 +855,8 @@ pub enum PendingPayload {
     /// fields `SpendingComposeResult` needs minus `result`/`raw`/`txid`/
     /// `vsize` (those live on `PendingBroadcast` itself).
     ComposeSpending {
-        text: String,
+        /// The typed text, as sealed (Review shows it; zeroized on drop).
+        text: Zeroizing<String>,
         private: bool,
         to: Option<String>,
         /// Multi-recipient (2+ only, empty for a self-note or an ordinary
@@ -874,7 +876,8 @@ pub enum PendingPayload {
     /// shape as spending — stage B is the pre-existing thread-spawn
     /// verbatim.
     ComposeMixed {
-        text: String,
+        /// The typed text, as sealed (Review shows it; zeroized on drop).
+        text: Zeroizing<String>,
         private: bool,
         to: Option<String>,
         /// Multi-recipient (2+ only) — see `ComposeSpending.recipients`.
