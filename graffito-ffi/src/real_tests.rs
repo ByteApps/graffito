@@ -1380,6 +1380,106 @@ fn inject_scan_in_a_real_app_follows_the_test_hooks_feature() {
 }
 
 
+// ---- key scan (real mode) ----
+
+use crate::scan_tests::{compact, LEGAL};
+
+/// The key scan end to end against the real shell: the overlay opens
+/// capture-proof, a compact SeedQR frame lands in the import field as the
+/// mnemonic and runs the live detection, and a QR with no key leaves the
+/// field alone and shows the notice.
+fn key_scan_flow(f: &Fixture) {
+    f.wait("terms", |a| a.route() == Route::Terms);
+    f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
+    f.wait("onboarding", |a| a.route() == Route::Onboarding);
+    f.app.dispatch(Action::ImportKey(ImportKeyAction::ImportScan));
+    f.wait("overlay", |a| a.ui().scanning && a.modals().scan_purpose == Some(ScanPurpose::ImportKey));
+    let m = f.app.modals();
+    assert!(m.scan_secure, "a key scan is capture-proof");
+    assert_eq!(m.scan_hint, ScanPurpose::ImportKey.hint());
+    let s = f.app.scan_session();
+    assert_eq!(push(&s, &compact(LEGAL), 5), ScanStep::Done);
+    f.wait("closed", |a| !a.ui().scanning && a.modals().scan_purpose.is_none());
+    f.wait("the mnemonic in the field", |a| a.import_key().import_text.as_str() == LEGAL);
+    f.wait("live detection ran", |a| a.import_key().import_ready);
+    assert!(matches!(f.app.import_key().import_feedback_kind, ImportFeedbackKind::Valid(_)));
+
+    // The standard (digit) SeedQR of the same phrase, over a typed value.
+    f.app.dispatch(Action::ImportKey(ImportKeyAction::ImportChanged(Secret::from("abandon"))));
+    f.app.dispatch(Action::ImportKey(ImportKeyAction::ImportScan));
+    f.wait("overlay", |a| a.ui().scanning);
+    let s = f.app.scan_session();
+    assert_eq!(push(&s, legal_digits().as_bytes(), 0), ScanStep::Done);
+    f.wait("the scan replaced the typed text", |a| a.import_key().import_text.as_str() == LEGAL);
+
+    // A QR with no key: the field keeps the phrase, the notice says why.
+    f.app.dispatch(Action::ImportKey(ImportKeyAction::ImportScan));
+    f.wait("overlay again", |a| a.ui().scanning);
+    let s = f.app.scan_session();
+    let blob: Vec<u8> = (0..17u8).map(|i| 0x80 | i).collect();
+    assert_eq!(push(&s, &blob, 0), ScanStep::Done);
+    f.wait("notice", |a| a.import_key().import_notice == graffito_shell::scan::IMPORT_SCAN_UNREADABLE);
+    assert!(!f.app.ui().scanning);
+    assert_eq!(f.app.import_key().import_text.as_str(), LEGAL, "field unchanged");
+}
+
+/// The standard SeedQR digits of [`LEGAL`] (entropy 16 x 0x7f).
+fn legal_digits() -> String {
+    app_core::seedqr::encode_standard(&app_core::seedqr::decode_compact(&[0x7f; 16]).unwrap())
+}
+
+#[test]
+fn a_key_scan_lands_in_the_import_field_through_the_real_shell() {
+    let f = Fixture::start(false, false);
+    key_scan_flow(&f);
+}
+
+/// Runs in a child process (see the next test) with stdout NOT captured.
+#[test]
+fn key_scan_child() {
+    if std::env::var("GRAFFITO_KEY_SCAN_CHILD").is_err() {
+        return;
+    }
+    let f = Fixture::start(false, false);
+    key_scan_flow(&f);
+}
+
+/// Nothing a key scan prints names the key: not the words, not the SeedQR
+/// digits or entropy, not even the payload length.
+#[test]
+fn a_key_scan_never_reaches_stdout() {
+    if std::env::var("GRAFFITO_KEY_SCAN_CHILD").is_ok() {
+        return;
+    }
+    let exe = std::env::current_exe().unwrap();
+    let out = std::process::Command::new(exe)
+        .args(["--exact", "real_tests::key_scan_child", "--nocapture", "--test-threads=1"])
+        .env("GRAFFITO_KEY_SCAN_CHILD", "1")
+        .output()
+        .unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "child failed: {text}");
+    // The child really ran the flow (a skipped child would pass the checks below).
+    assert!(text.contains("1 passed"), "{text}");
+    let done: Vec<&str> = text.lines().filter(|l| l.contains("cb: scan done")).collect();
+    assert_eq!(done, vec!["cb: scan done purpose=import-key"; 3], "{text}");
+    let digits = legal_digits();
+    for leak in ["legal", "winner", "yellow", "7f7f", digits.as_str(), &digits[..16]] {
+        assert!(!text.contains(leak), "{leak:?} reached a log line:\n{text}");
+    }
+    // The compact payload's raw bytes (a run of 0x7f), in either stream.
+    for stream in [&out.stdout, &out.stderr] {
+        assert!(!stream.windows(8).any(|w| w == [0x7f; 8]), "the raw entropy reached a log:\n{text}");
+    }
+    // No "redacted" placeholder (a Secret's Debug form) and no length of any
+    // payload or of the phrase it became: compact (16), the digits (48), the
+    // phrase, or the 17-byte refused blob.
+    assert!(!text.contains("redacted"), "a redacted secret reached a log:\n{text}");
+    for n in [16, 17, digits.len(), LEGAL.len()] {
+        assert!(!text.contains(&format!("len={n}")), "a key length (len={n}) reached a log:\n{text}");
+    }
+}
+
 /// The build-type default reaches the shell through `AppConfig` (Fable F1,
 /// 2026-12-18): a fresh real app started with the release default publishes
 /// "Block screenshots" on, one started with the debug default publishes off.

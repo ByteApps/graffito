@@ -21,7 +21,7 @@ object TestEnv {
     private val inst get() = InstrumentationRegistry.getInstrumentation()
 
     /**
-     * [blockScreenshots] forces the app-wide "Block screenshots" setting (off by default, and a fixture app never
+     * [blockScreenshots] forces the app-wide "Block screenshots" setting (off by default in a debug / test build, and a fixture app never
      * applies the settings action); null leaves the setting as the views say.
      */
     fun intent(fixture: String?, blockScreenshots: Boolean? = null): Intent =

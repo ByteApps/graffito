@@ -90,6 +90,29 @@ data class OverlaySecurity(
 
 val LocalOverlaySecurity = androidx.compose.runtime.staticCompositionLocalOf { OverlaySecurity() }
 
+/**
+ * The QR scanner's window: full screen, edge to edge, above every sheet and dialog (it opens from inside them, and
+ * an activity-window scanner drew under them). Back dismisses it; a touch outside cannot, there is no outside.
+ *
+ * Gated by the app-wide "Block screenshots" setting like every other surface: while it is off the scanner window is
+ * never flagged. While it is on, secure whenever the scan itself is ([scanSecure], `modals.scan_secure`: the
+ * import-key route), and never left to [OverlaySecurity.windowsBound] for that case, so it is never weaker than the
+ * activity window it replaces (which holds the flag for a secure scan). Otherwise secure over a secure screen, like
+ * every other overlay; `Inherit` leaves the platform's default, the parent window's flag at creation.
+ */
+@Composable
+fun scannerWindowProperties(scanSecure: Boolean): androidx.compose.ui.window.DialogProperties {
+    val o = LocalOverlaySecurity.current
+    val on = blocksCapture(o.blockScreenshots, scanSecure || (o.windowsBound && o.overSecureScreen))
+    return androidx.compose.ui.window.DialogProperties(
+        dismissOnBackPress = true,
+        dismissOnClickOutside = false,
+        securePolicy = if (on) androidx.compose.ui.window.SecureFlagPolicy.SecureOn else androidx.compose.ui.window.SecureFlagPolicy.Inherit,
+        usePlatformDefaultWidth = false,
+        decorFitsSystemWindows = false,
+    )
+}
+
 /** A dialog's properties: secure over a secure screen, or always when [always] (the dialog itself holds a secret); see [OverlaySecurity.policy]. */
 @Composable
 fun secureDialogProperties(always: Boolean = false): androidx.compose.ui.window.DialogProperties =
