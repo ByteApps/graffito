@@ -765,6 +765,7 @@ Views {
         funding_descriptor: "tr(not-a-key)",
         funding_feedback: "not a valid descriptor, xpub or wallet export",
         funding_valid: false,
+        funding_busy: false,
     },
     export_psbt: ExportPsbtView {
         psbt_qr: QrMatrix(29x29, fnv1a 4c99e6b5fd059723),

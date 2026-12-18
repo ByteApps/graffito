@@ -246,6 +246,15 @@ pub enum SyncStatus {
 /// armor parsed (inner `Result`).
 pub type PqRecipientCacheEntry = (String, Option<Result<(app_core::passphrase::MlKemLevel, String), String>>);
 
+/// An external-wallet activation scan running on a worker thread.
+#[derive(Clone, Debug)]
+pub struct FundingActivation {
+    pub gen: u64,
+    pub id: String,
+    /// The screen the user tapped from; a result lands only if still there.
+    pub origin: Route,
+}
+
 pub struct State {
     pub data_dir: PathBuf,
     pub network: Network,
@@ -711,6 +720,10 @@ pub struct State {
     /// button shows the busy state and is disabled; other rows stay
     /// tappable. None when nothing is in flight.
     pub act_pending_ref: Option<String>,
+    /// In-flight `activate_funding_wallet` scan (off the shell thread), if any.
+    pub funding_act: Option<FundingActivation>,
+    /// Generation counter for `funding_act`; a stale generation's result is dropped.
+    pub funding_act_gen: u64,
     /// CHANGE 5 (activate()-spending-cache fix, 2026-07-17): true once the
     /// user has EXPLICITLY picked a "Pay from" source this compose session
     /// (the compact picker or the Pay-from screen's row tap) — guards a
@@ -1505,6 +1518,8 @@ impl State {
             change_choice: String::new(),
             compose_busy: false,
             act_pending_ref: None,
+            funding_act: None,
+            funding_act_gen: 0,
             payfrom_manual: false,
             wallet_tx_busy: false,
             scan_gate: app_core::scan_gate::ScanGate::new(),
@@ -2335,6 +2350,8 @@ pub fn getrandom_fill(buf: &mut [u8]) -> Result<(), ()> {
 mod onboarding_contract_tests;
 #[cfg(test)]
 mod read_path_tests;
+#[cfg(test)]
+mod funding_activation_tests;
 
 #[cfg(test)]
 mod send_probe {

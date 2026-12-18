@@ -172,6 +172,7 @@ record FundingWalletScreenView
   funding_descriptor: String
   funding_feedback: String
   funding_valid: bool
+  funding_busy: bool
 record FundingWalletsView
 record HomeView
   address_qr: QrMatrix

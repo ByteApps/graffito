@@ -2671,6 +2671,10 @@ public struct FundingWalletScreenView: Equatable, Hashable {
      * `in`.
      */
     public var fundingValid: Bool
+    /**
+     * `in`. True while the wallet's first scan runs (Save is disabled).
+     */
+    public var fundingBusy: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2683,10 +2687,14 @@ public struct FundingWalletScreenView: Equatable, Hashable {
          */fundingFeedback: String, 
         /**
          * `in`.
-         */fundingValid: Bool) {
+         */fundingValid: Bool, 
+        /**
+         * `in`. True while the wallet's first scan runs (Save is disabled).
+         */fundingBusy: Bool) {
         self.fundingDescriptor = fundingDescriptor
         self.fundingFeedback = fundingFeedback
         self.fundingValid = fundingValid
+        self.fundingBusy = fundingBusy
     }
 
     
@@ -2707,7 +2715,8 @@ public struct FfiConverterTypeFundingWalletScreenView: FfiConverterRustBuffer {
             try FundingWalletScreenView(
                 fundingDescriptor: FfiConverterString.read(from: &buf), 
                 fundingFeedback: FfiConverterString.read(from: &buf), 
-                fundingValid: FfiConverterBool.read(from: &buf)
+                fundingValid: FfiConverterBool.read(from: &buf), 
+                fundingBusy: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -2715,6 +2724,7 @@ public struct FfiConverterTypeFundingWalletScreenView: FfiConverterRustBuffer {
         FfiConverterString.write(value.fundingDescriptor, into: &buf)
         FfiConverterString.write(value.fundingFeedback, into: &buf)
         FfiConverterBool.write(value.fundingValid, into: &buf)
+        FfiConverterBool.write(value.fundingBusy, into: &buf)
     }
 }
 

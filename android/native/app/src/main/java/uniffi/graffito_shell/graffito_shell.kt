@@ -2722,6 +2722,11 @@ data class FundingWalletScreenView (
      * `in`.
      */
     var `fundingValid`: kotlin.Boolean
+    , 
+    /**
+     * `in`. True while the wallet's first scan runs (Save is disabled).
+     */
+    var `fundingBusy`: kotlin.Boolean
     
 ){
     
@@ -2741,19 +2746,22 @@ public object FfiConverterTypeFundingWalletScreenView: FfiConverterRustBuffer<Fu
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
     override fun allocationSize(value: FundingWalletScreenView) = (
             FfiConverterString.allocationSize(value.`fundingDescriptor`) +
             FfiConverterString.allocationSize(value.`fundingFeedback`) +
-            FfiConverterBoolean.allocationSize(value.`fundingValid`)
+            FfiConverterBoolean.allocationSize(value.`fundingValid`) +
+            FfiConverterBoolean.allocationSize(value.`fundingBusy`)
     )
 
     override fun write(value: FundingWalletScreenView, buf: ByteBuffer) {
             FfiConverterString.write(value.`fundingDescriptor`, buf)
             FfiConverterString.write(value.`fundingFeedback`, buf)
             FfiConverterBoolean.write(value.`fundingValid`, buf)
+            FfiConverterBoolean.write(value.`fundingBusy`, buf)
     }
 }
 

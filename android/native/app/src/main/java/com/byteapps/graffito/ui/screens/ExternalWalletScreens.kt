@@ -231,6 +231,8 @@ fun FundingWalletScreen(ui: UiView, view: FundingWalletScreenView, dispatch: (Ac
     val blank = view.fundingDescriptor.isBlank() && field.text.isBlank()
     val entered = field.text.isNotBlank()
     val valid = view.fundingValid && entered
+    // The first scan runs off the shell thread; Save waits for it.
+    val busy = view.fundingBusy
     // The shell's verdict without its own "first address …" part: the card below shows that address in full.
     val firstLine = view.fundingFeedback.substringBefore('\n').split(" · ").filterNot { it.startsWith("first address") }.joinToString(" · ")
     val address = view.fundingFeedback.substringAfter('\n', "").trim()
@@ -242,7 +244,7 @@ fun FundingWalletScreen(ui: UiView, view: FundingWalletScreenView, dispatch: (Ac
                     WalletStatus(ui.status)
                     Button(
                         onClick = { dispatch(Action.FundingWalletScreen(FundingWalletScreenAction.FundingUse)) },
-                        enabled = valid,
+                        enabled = valid && !busy,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(Ids.FUNDING_SAVE),
                     ) { Text("Save and use this wallet") }
                     if (!valid) {

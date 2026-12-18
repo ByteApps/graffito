@@ -262,6 +262,8 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
         change_choice: String::new(),
         compose_busy: false,
         act_pending_ref: None,
+        funding_act: None,
+        funding_act_gen: 0,
         payfrom_manual: false,
         wallet_tx_busy: false,
         scan_gate: app_core::scan_gate::ScanGate::new(),
