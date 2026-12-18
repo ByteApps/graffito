@@ -13,6 +13,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import uniffi.graffito_shell.Action
+import uniffi.graffito_shell.Route
 import uniffi.graffito_shell.SettingsAction
 import uniffi.graffito_shell.UiAction
 import com.byteapps.graffito.ui.RECENTS_SCREENSHOT_API
@@ -54,6 +55,32 @@ class ScreenshotSettingTest {
     /** Screens that hold secrets: recovery words, key import, quiz, dice, a private note, an imported quantum private key. */
     private val secretFixtures = listOf("import-key", "quiz", "backup-words", "dice", "note", "modal-pq-imported-private")
 
+    /** The screen each secret fixture lands on (the pq modal sits over the quantum keys screen). */
+    private val fixtureRoute = mapOf(
+        "import-key" to Route.IMPORT_KEY, "quiz" to Route.QUIZ, "backup-words" to Route.BACKUP_WORDS,
+        "dice" to Route.DICE, "note" to Route.NOTE, "modal-pq-imported-private" to Route.QUANTUM_KEYS,
+    )
+
+    /** The non-secret fixture loaded between secret ones, so no fixture inherits the previous one's flag. */
+    private fun loadNeutral() {
+        model.loadFixture("onboarding")
+        waitScreen(Route.ONBOARDING)
+        rule.waitUntil(5_000) { !secure() }
+    }
+
+    /** Waits until [r] is the published screen AND its tagged root is composed, so the assertion is about [r]. */
+    private fun waitScreen(r: Route) {
+        rule.waitUntil(WAIT_MS) { model.views.value?.ui?.screen == r && rule.onAllNodesWithTag(Ids.screen(r)).fetchSemanticsNodes().size == 1 }
+        rule.waitForIdle()
+    }
+
+    /** Loads [f] after a neutral screen and waits for its own screen, so a secure() read is about [f] alone. */
+    private fun loadSecret(f: String) {
+        loadNeutral()
+        model.loadFixture(f)
+        waitScreen(fixtureRoute.getValue(f))
+    }
+
     /** Gives a wrongly set flag time to land before asserting it is absent. */
     private fun settle() { rule.waitForIdle(); Thread.sleep(500); rule.waitForIdle() }
 
@@ -67,7 +94,9 @@ class ScreenshotSettingTest {
         settle()
         assertFalse("import-key with the setting off (default)", secure())
         for (f in secretFixtures) {
-            model.loadFixture(f)
+            // Wait for the fixture's own screen first: a flag that is already clear would otherwise pass before the
+            // screen that might set it is even composed.
+            loadSecret(f)
             settle()
             assertFalse("$f must not set FLAG_SECURE with the setting off", secure())
         }
@@ -76,7 +105,7 @@ class ScreenshotSettingTest {
     @Test fun offExplicitlyNoSecretScreenIsFlagged() {
         launch("import-key", block = false)
         for (f in secretFixtures) {
-            model.loadFixture(f)
+            loadSecret(f)
             settle()
             assertFalse("$f must not set FLAG_SECURE with the setting off", secure())
         }
@@ -85,8 +114,10 @@ class ScreenshotSettingTest {
     @Test fun onEverySecretScreenIsFlagged() {
         launch("import-key", block = true)
         for (f in secretFixtures) {
-            model.loadFixture(f)
-            rule.waitUntil(5_000) { secure() }
+            // Each fixture is proven on its own: the neutral screen clears the previous fixture's flag first, so a
+            // fixture that never sets it fails here instead of riding on its predecessor's.
+            loadSecret(f)
+            try { rule.waitUntil(5_000) { secure() } } catch (e: Throwable) { throw AssertionError("$f never set FLAG_SECURE with the setting on", e) }
             assertTrue("$f sets FLAG_SECURE with the setting on", secure())
         }
         model.loadFixture("onboarding")
@@ -156,7 +187,8 @@ class ScreenshotSettingTest {
 
     @Test fun onApi33PlusRecentsScreenshotsAreOffWhateverTheSetting() {
         assumeTrue("setRecentsScreenshotEnabled exists from API 33", android.os.Build.VERSION.SDK_INT >= RECENTS_SCREENSHOT_API)
-        // There is no public getter; this proves onCreate made the call. The blank thumbnail itself is device-only.
+        // There is no public getter for the recents-screenshot state, so this only proves onCreate RAN the call (the
+        // activity records that it did); it cannot prove the system honoured it. The blank thumbnail is device-only.
         for (block in listOf(null, false, true)) {
             launch("home", block)
             var off = false
