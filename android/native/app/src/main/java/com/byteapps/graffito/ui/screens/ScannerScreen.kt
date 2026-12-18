@@ -157,9 +157,16 @@ fun ScannerWindow(
     }
 }
 
-/** The CameraX preview plus the luma analysis that feeds the Rust session. Reports why it cannot run through [onUnavailable]. */
+/**
+ * The CameraX preview plus the luma analysis that feeds the Rust session. Reports why it cannot run through [onUnavailable].
+ *
+ * The provider arrives asynchronously (a cold CameraX init can take a while), so the scanner can be gone before it
+ * does. The listener then binds nothing: it checks the effect's own `disposed` flag first, which `onDispose` sets on
+ * the same main thread the listener runs on. Dispose unbinds only the two use cases this preview bound and clears
+ * its analyzer. `internal` for the dispose test (CameraPreviewDisposeTest).
+ */
 @Composable
-private fun CameraPreview(newSession: () -> ScanSession?, onProgress: (Float) -> Unit, onUnavailable: (CameraState) -> Unit) {
+internal fun CameraPreview(newSession: () -> ScanSession?, onProgress: (Float) -> Unit, onUnavailable: (CameraState) -> Unit) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val previewView = remember { PreviewView(context).apply { implementationMode = PreviewView.ImplementationMode.COMPATIBLE } }
@@ -167,9 +174,15 @@ private fun CameraPreview(newSession: () -> ScanSession?, onProgress: (Float) ->
     val stopped = remember { AtomicBoolean(false) }
     val session = remember { newSession() }
     DisposableEffect(lifecycleOwner, session) {
+        // This effect's own flag: [stopped] is shared across restarts and is also set by a finished scan.
+        val disposed = AtomicBoolean(false)
         var provider: ProcessCameraProvider? = null
+        var boundPreview: Preview? = null
+        var boundAnalysis: ImageAnalysis? = null
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
+            // The scanner closed before the provider arrived: bind nothing, report nothing.
+            if (disposed.get()) return@addListener
             try {
                 val p = future.get()
                 provider = p
@@ -208,14 +221,20 @@ private fun CameraPreview(newSession: () -> ScanSession?, onProgress: (Float) ->
                     }
                 }
                 p.unbindAll()
+                // Recorded before binding, so dispose unbinds them even if binding threw part way.
+                boundPreview = preview
+                boundAnalysis = analysis
                 p.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
             } catch (e: Exception) {
                 onUnavailable(CameraState.FAILED)
             }
         }, ContextCompat.getMainExecutor(context))
         onDispose {
+            disposed.set(true)
             stopped.set(true)
-            provider?.unbindAll()
+            boundAnalysis?.clearAnalyzer()
+            val bound = listOfNotNull(boundPreview, boundAnalysis)
+            if (bound.isNotEmpty()) provider?.unbind(*bound.toTypedArray())
             executor.shutdown()
         }
     }

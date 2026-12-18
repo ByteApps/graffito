@@ -39,7 +39,9 @@ import uniffi.graffito_shell.ViewInput
  * skips the window stack, so it reached the buried Cancel button before the fix too. [tapOnScreen] injects a real
  * touch through the input system at the button's screen position, which the top-most window there receives.
  *
- * UNVERIFIED by the author of this file: written without a Gradle or emulator run; the orchestrator runs it.
+ * Verified on the Pixel_6_API_36 emulator 2026-12-18. Mutation: with the scanner back in the activity window,
+ * [cancelOnTheScannerOpenedFromTheChangeSheetTakesTheTouch] fails. [theSignedPsbtScanIsSecureThroughItsScreen]
+ * was added after that run and is not yet run on an emulator.
  */
 class ScannerWindowTest {
     @get:Rule val rule = createComposeRule()
@@ -140,6 +142,20 @@ class ScannerWindowTest {
         assertTrue("the scanner's own window carries FLAG_SECURE", windowSecure(Ids.MODAL_SCANNING))
         // The activity window keeps its flag too (HoldSecure), as before the scanner had a window of its own.
         assertTrue("the activity window carries FLAG_SECURE", windowSecure(Ids.screen(Route.COMPOSE)))
+    }
+
+    @Test fun theSignedPsbtScanIsSecureThroughItsScreen() {
+        // `scan_secure` is false for a signed copy: its window is secure only because the import-signed-psbt route
+        // is (overSecureScreen with the windows bound). This pins that second path, which the cases above never take.
+        val v = ScreenViews.of(GraffitoApp.newFixture("scanner-psbt-progress").also { apps += it })
+        assertFalse("precondition: the signed-PSBT scan is not secure by itself", v.modalsView.scanSecure)
+        assertEquals(Route.IMPORT_SIGNED_PSBT, v.ui.screen)
+        views = v
+        rule.setContent { GraffitoTheme { GraffitoContent(views!!, sent::add, { inputs.add(it); 0L }) } }
+        rule.waitUntil(WAIT_MS) { count(Ids.MODAL_SCANNING) == 1 }
+        rule.waitForIdle()
+        assertTrue("the signed-PSBT scanner's window carries FLAG_SECURE", windowSecure(Ids.MODAL_SCANNING))
+        assertTrue("the activity window under it carries FLAG_SECURE", windowSecure(Ids.screen(Route.IMPORT_SIGNED_PSBT)))
     }
 
     @Test fun anOrdinaryScanOverAnOrdinaryScreenIsNotFlagged() {
