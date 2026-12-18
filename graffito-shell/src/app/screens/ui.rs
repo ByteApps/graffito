@@ -468,6 +468,8 @@ pub fn on_confirm_cancel(&mut self) {
         self.view.confirm.confirm_txid = "".into();
         self.view.confirm.confirm_context = "".into();
         self.view.confirm.confirm_note = "".into();
+        self.clear_confirm_plaintext();
+        self.view.confirm.confirm_readers = String::new();
         self.view.confirm.confirm_inputs = Vec::new();
         self.view.confirm.confirm_outputs = Vec::new();
         self.view.ui.status = "".into();

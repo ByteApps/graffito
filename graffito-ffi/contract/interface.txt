@@ -133,6 +133,8 @@ record ConfirmView
   confirm_network: String
   confirm_recipient_name: String
   confirm_total_sats: String
+  confirm_note_plaintext: Secret
+  confirm_readers: String
   wallet_tx_busy: bool
 record ContactItem
   address: String

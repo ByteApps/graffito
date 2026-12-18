@@ -11,7 +11,7 @@ final class ShellContractTests: XCTestCase {
 
     func testEveryFixtureLoadsAndRecordsADispatch() throws {
         let names = fixtureNames()
-        XCTAssertEqual(names.count, 83)
+        XCTAssertEqual(names.count, 84)
         let app = try GraffitoApp.newFixture(name: names[0])
         var sent = 0
         for name in names {

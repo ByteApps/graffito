@@ -2318,6 +2318,30 @@ data class ConfirmView (
     var `confirmTotalSats`: kotlin.String
     , 
     /**
+     * `in`. The text the user typed for the PRIVATE note this tx carries
+     * encrypted, shown on Review under "Your note (encrypted on-chain)".
+     * Filled ONLY for a tx this session's own compose built and signed in
+     * the same call that sealed this exact text (the `PendingPayload`
+     * carries both), and only while that tx is the one under review: empty
+     * for a public note, a non-note tx, an externally-signed PSBT, a
+     * rebroadcast/bump, and cleared on cancel, on Publish and on leaving
+     * the screen. A note with no ML-KEM or passphrase layer is also
+     * re-opened from the signed bytes with this device's key, and shows
+     * nothing unless that yields exactly this text. Never logged; zeroized
+     * on drop.
+     */
+    var `confirmNotePlaintext`: Secret
+    , 
+    /**
+     * `in`. One truthful line on who can read the note, from the signed
+     * header's flags (byte truth): e.g. "Only you and “Bob” can read it."
+     * or, with the ML-KEM layer, "Only “Bob” can read it. You can't
+     * decrypt it from the chain after sending." A contact name is always in
+     * curly quotes. Empty for a non-note tx.
+     */
+    var `confirmReaders`: kotlin.String
+    , 
+    /**
      * `in-out`.
      */
     var `walletTxBusy`: kotlin.Boolean
@@ -2349,6 +2373,8 @@ public object FfiConverterTypeConfirmView: FfiConverterRustBuffer<ConfirmView> {
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterTypeSecret.read(buf),
+            FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
         )
     }
@@ -2366,6 +2392,8 @@ public object FfiConverterTypeConfirmView: FfiConverterRustBuffer<ConfirmView> {
             FfiConverterString.allocationSize(value.`confirmNetwork`) +
             FfiConverterString.allocationSize(value.`confirmRecipientName`) +
             FfiConverterString.allocationSize(value.`confirmTotalSats`) +
+            FfiConverterTypeSecret.allocationSize(value.`confirmNotePlaintext`) +
+            FfiConverterString.allocationSize(value.`confirmReaders`) +
             FfiConverterBoolean.allocationSize(value.`walletTxBusy`)
     )
 
@@ -2382,6 +2410,8 @@ public object FfiConverterTypeConfirmView: FfiConverterRustBuffer<ConfirmView> {
             FfiConverterString.write(value.`confirmNetwork`, buf)
             FfiConverterString.write(value.`confirmRecipientName`, buf)
             FfiConverterString.write(value.`confirmTotalSats`, buf)
+            FfiConverterTypeSecret.write(value.`confirmNotePlaintext`, buf)
+            FfiConverterString.write(value.`confirmReaders`, buf)
             FfiConverterBoolean.write(value.`walletTxBusy`, buf)
     }
 }
