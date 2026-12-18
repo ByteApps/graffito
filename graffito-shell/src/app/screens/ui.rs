@@ -122,8 +122,9 @@ pub fn apply_unlock_result(&mut self, r: Result<Option<String>, String>) {
         // it. (Until 2026-07-26 the separate "Restore from iCloud" door
         // accidentally covered this, but only for a SYNCED key.)
         // The saved blob is still on disk but the phone's key store no longer
-        // has the key that opens it (alias gone, key invalidated or
-        // unrecoverable). Retrying cannot help, so the "Continue with saved
+        // has the key that opens it (positively established: `getKey`
+        // returned null, or the key was permanently invalidated; anything
+        // ambiguous arrives as a generic error instead). Retrying cannot help, so the "Continue with saved
         // key" door is HIDDEN and the status says how to recover. The blob
         // is not touched and `auto_unlock` stays set: this is a soft failure,
         // and a later import overwrites the blob under a new key.

@@ -291,6 +291,26 @@ pub extern "system" fn Java_com_byteapps_graffito_NativeBridge_nativeInit(
     }
 }
 
+/// Test hooks only (absent from every other build, so no production
+/// surface): JNI entry for the instrumented `KeystoreFaultClassifierTest`'s
+/// `nativeClassify(Throwable): String`. Runs the keystore backend's
+/// exception classifier on a REAL Java throwable and returns the load outcome
+/// it leads to (`"key-lost:invalidated"`, `"failed"`, ...), so a misspelt
+/// exception class constant cannot silently read as "other".
+#[cfg(all(target_os = "android", feature = "test-hooks"))]
+#[no_mangle]
+pub extern "system" fn Java_com_byteapps_graffito_KeystoreFaultClassifierTest_nativeClassify<'l>(
+    mut env: jni::JNIEnv<'l>,
+    _class: jni::objects::JClass<'l>,
+    throwable: jni::objects::JObject<'l>,
+) -> jni::sys::jstring {
+    let out = graffito_platform::keychain::test_classify_throwable(&mut env, &throwable);
+    match env.new_string(out) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
 #[cfg(test)]
 mod shell_tests {
     use super::*;

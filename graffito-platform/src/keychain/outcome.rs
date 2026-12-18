@@ -13,14 +13,25 @@
 //! for Android, so the decision table lives here, where host tests run it, and
 //! the Android backend calls it rather than restating it.
 //!
-//! | blob on disk | alias in Keystore | Java exception (by class)            | outcome            |
-//! |--------------|-------------------|--------------------------------------|--------------------|
-//! | absent       | any               | any                                  | `NotFound` (as before: `Ok(None)`, no Keystore call) |
-//! | present      | absent (or `getKey` null) | none                         | `KeyLost(AliasMissing)` |
-//! | present      | present           | `KeyPermanentlyInvalidatedException` | `KeyLost(Invalidated)` |
-//! | present      | present           | `UnrecoverableKeyException`          | `KeyLost(Unrecoverable)` |
-//! | present      | present           | any other (e.g. `AEADBadTagException`) | `Failed` (generic error, as before) |
-//! | present      | present           | none                                 | `Decrypted`        |
+//! "Key lost" is only ever POSITIVELY established: its message tells the
+//! user to restore, and Welcome's create/import then overwrites a blob that
+//! might still open. Anything ambiguous is `Failed`, which keeps the
+//! "Continue with saved key" door for a retry.
+//!
+//! | blob on disk | `getKey` (no `containsAlias` pre-check) | Java exception (by class, cause chain searched) | outcome |
+//! |---|---|---|---|
+//! | absent  | not called | none | `NotFound` (as before: `Ok(None)`, no Keystore call) |
+//! | present | null (KEY_NOT_FOUND) | none | `KeyLost(AliasMissing)` |
+//! | present | any | `KeyPermanentlyInvalidatedException` anywhere in the chain | `KeyLost(Invalidated)` |
+//! | present | throws | `UnrecoverableKeyException` with no such cause | `Failed` (generic error, door stays) |
+//! | present | any | any other (e.g. `AEADBadTagException`) | `Failed` (generic error, as before) |
+//! | present | key | none | `Decrypted` |
+//!
+//! Why `UnrecoverableKeyException` alone is not "lost" (Keystore2 behaviour as
+//! recalled in review, NOT verified against AOSP source): `getKey` returns
+//! null only for KEY_NOT_FOUND and throws `UnrecoverableKeyException` for
+//! every other keystore error, transient ones included; and `containsAlias`
+//! returns false on ANY error, which is why loads do not consult it.
 //!
 //! A bad GCM tag with the alias present stays a generic failure: it can be a
 //! damaged blob as well as a wrong key, and a phone that already hit B4 holds
@@ -45,7 +56,9 @@ pub enum KeystoreFault {
     None,
     /// `android.security.keystore.KeyPermanentlyInvalidatedException`.
     PermanentlyInvalidated,
-    /// `java.security.UnrecoverableKeyException`.
+    /// `java.security.UnrecoverableKeyException` with no
+    /// `KeyPermanentlyInvalidatedException` in its cause chain. Ambiguous
+    /// (transient keystore errors throw it too), so NOT "key lost".
     Unrecoverable,
     /// Any other exception, or a JNI failure with none pending.
     Other,
@@ -54,9 +67,10 @@ pub enum KeystoreFault {
 /// Why the key counts as lost.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LostReason {
+    /// `getKey` returned null (KEY_NOT_FOUND).
     AliasMissing,
+    /// `KeyPermanentlyInvalidatedException`, directly or as a cause.
     Invalidated,
-    Unrecoverable,
 }
 
 impl LostReason {
@@ -65,7 +79,6 @@ impl LostReason {
         match self {
             LostReason::AliasMissing => "alias-missing",
             LostReason::Invalidated => "invalidated",
-            LostReason::Unrecoverable => "unrecoverable",
         }
     }
 }
@@ -84,8 +97,8 @@ pub enum LoadOutcome {
 }
 
 /// The decision table in the module doc. `alias_present` is false only when
-/// the get-only lookup positively reported no key (`containsAlias` false or
-/// `getKey` null); a lookup that threw passes `true` with its fault.
+/// the get-only lookup positively reported no key (`getKey` returned null);
+/// a lookup that threw passes `true` with its fault.
 pub fn classify_load(blob_present: bool, alias_present: bool, fault: KeystoreFault) -> LoadOutcome {
     if !blob_present {
         return LoadOutcome::NotFound;
@@ -96,7 +109,8 @@ pub fn classify_load(blob_present: bool, alias_present: bool, fault: KeystoreFau
     match fault {
         KeystoreFault::None => LoadOutcome::Decrypted,
         KeystoreFault::PermanentlyInvalidated => LoadOutcome::KeyLost(LostReason::Invalidated),
-        KeystoreFault::Unrecoverable => LoadOutcome::KeyLost(LostReason::Unrecoverable),
+        // Ambiguous: also every transient keystore error. Never "lost".
+        KeystoreFault::Unrecoverable => LoadOutcome::Failed,
         KeystoreFault::Other => LoadOutcome::Failed,
     }
 }
@@ -129,7 +143,6 @@ mod tests {
     fn the_table() {
         assert_eq!(classify_load(true, false, F::None), LoadOutcome::KeyLost(LostReason::AliasMissing));
         assert_eq!(classify_load(true, true, F::PermanentlyInvalidated), LoadOutcome::KeyLost(LostReason::Invalidated));
-        assert_eq!(classify_load(true, true, F::Unrecoverable), LoadOutcome::KeyLost(LostReason::Unrecoverable));
         assert_eq!(classify_load(true, true, F::None), LoadOutcome::Decrypted);
     }
 
@@ -145,6 +158,10 @@ mod tests {
         }
         assert_eq!(classify_load(true, true, F::Other), LoadOutcome::Failed);
         assert!(!matches!(classify_load(true, true, F::Other), LoadOutcome::KeyLost(_)));
+        // A bare UnrecoverableKeyException is ambiguous (transient keystore
+        // errors throw it too): a generic failure, never "lost", so Welcome
+        // keeps the retry door and nothing invites overwriting the blob.
+        assert_eq!(classify_load(true, true, F::Unrecoverable), LoadOutcome::Failed);
     }
 
     #[test]
@@ -160,8 +177,8 @@ mod tests {
     fn log_line_names_the_class_not_the_account() {
         assert_eq!(key_lost_log_line("identity-key", LostReason::AliasMissing), "cb: keystore key-lost account=seed reason=alias-missing");
         assert_eq!(key_lost_log_line("pq-imported", LostReason::Invalidated), "cb: keystore key-lost account=quantum reason=invalidated");
-        let l = key_lost_log_line("rpc-creds-testnet4", LostReason::Unrecoverable);
-        assert_eq!(l, "cb: keystore key-lost account=rpc reason=unrecoverable");
+        let l = key_lost_log_line("rpc-creds-testnet4", LostReason::AliasMissing);
+        assert_eq!(l, "cb: keystore key-lost account=rpc reason=alias-missing");
         assert!(!l.contains("testnet4"));
         assert_eq!(account_class("bridge-test-x"), "other");
     }

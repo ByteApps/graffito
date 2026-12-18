@@ -31,11 +31,18 @@
 //! LOADS NEVER CREATE A KEY (step 0 of
 //! `plans/PLAN-graffito-android-keystore-hardening.md`, finding B4). Only
 //! `store_secret_protected` may generate one (`get_or_create_key`); every load
-//! goes through the get-only `load_key`. A blob whose key is gone (alias
-//! missing, `KeyPermanentlyInvalidatedException`, `UnrecoverableKeyException`,
-//! detected by exception class) returns the `KEY_LOST` sentinel and logs
-//! `cb: keystore key-lost account=<class>`; the blob is left as it is. The
-//! decision table is `super::outcome`, which host tests cover.
+//! goes through the get-only `load_key`. "Key lost" must be POSITIVELY
+//! established, because its message tells the user to restore and Welcome's
+//! create/import then overwrites the blob: only `getKey` returning null
+//! (KEY_NOT_FOUND; no `containsAlias` pre-check on loads, since that returns
+//! false on ANY keystore error) or a `KeyPermanentlyInvalidatedException` in
+//! the cause chain (detected by class) returns the `KEY_LOST` sentinel and
+//! logs `cb: keystore key-lost account=<class>`. A bare
+//! `UnrecoverableKeyException` (also every transient keystore error) stays a
+//! generic failure. The blob is left as it is either way. The decision table
+//! is `super::outcome`, which host tests cover; `classify_throwable` runs on
+//! real Java throwables in the instrumented `KeystoreFaultClassifierTest`
+//! (through the test-hooks-only JNI entry below).
 
 use std::path::PathBuf;
 
@@ -102,18 +109,18 @@ fn load_keystore<'e>(env: &mut JNIEnv<'e>) -> jni::errors::Result<JObject<'e>> {
     Ok(ks)
 }
 
-/// The existing SecretKey for `alias`, or `None` when the Keystore has no
-/// such entry (`containsAlias` false, or `getKey` returned null). GET ONLY:
-/// it never generates. Exceptions (`UnrecoverableKeyException` from
-/// `getKey`, ...) propagate as a pending Java exception.
+/// The existing SecretKey for `alias`, or `None` when `getKey` returns null,
+/// which (per Keystore2, recalled, not verified against AOSP source) it does
+/// only for KEY_NOT_FOUND; every other keystore error, transient ones
+/// included, throws `UnrecoverableKeyException`. Deliberately NO
+/// `containsAlias` pre-check: that returns false on ANY keystore error, so it
+/// cannot establish absence. GET ONLY: it never generates. Exceptions
+/// propagate as a pending Java exception.
 fn get_key<'e>(
     env: &mut JNIEnv<'e>,
     ks: &JObject,
     alias_str: &str,
 ) -> jni::errors::Result<Option<JObject<'e>>> {
-    if !contains_alias(env, ks, alias_str)? {
-        return Ok(None);
-    }
     let alias_j = jstr(env, alias_str)?;
     let key = env
         .call_method(
@@ -331,8 +338,13 @@ fn instance_of(env: &mut JNIEnv, obj: &JObject, class: &str) -> bool {
     }
 }
 
+/// The whole cause chain (up to [`CAUSE_DEPTH`]) is searched for
+/// `KeyPermanentlyInvalidatedException` FIRST: an `UnrecoverableKeyException`
+/// that wraps one is an invalidated key, a bare one is only `Unrecoverable`
+/// (which the table treats as a generic failure).
 fn classify_throwable(env: &mut JNIEnv, t: &JObject) -> KeystoreFault {
     let mut cur: Option<JObject> = None;
+    let mut unrecoverable = false;
     for depth in 0..CAUSE_DEPTH {
         let obj: &JObject = if depth == 0 { t } else { match cur.as_ref() { Some(c) => c, None => break } };
         if obj.is_null() {
@@ -342,7 +354,7 @@ fn classify_throwable(env: &mut JNIEnv, t: &JObject) -> KeystoreFault {
             return KeystoreFault::PermanentlyInvalidated;
         }
         if instance_of(env, obj, UNRECOVERABLE_CLASS) {
-            return KeystoreFault::Unrecoverable;
+            unrecoverable = true;
         }
         let next = match env.call_method(obj, "getCause", "()Ljava/lang/Throwable;", &[]).and_then(|v| v.l()) {
             Ok(n) => n,
@@ -353,7 +365,21 @@ fn classify_throwable(env: &mut JNIEnv, t: &JObject) -> KeystoreFault {
         };
         cur = Some(next);
     }
-    KeystoreFault::Other
+    if unrecoverable { KeystoreFault::Unrecoverable } else { KeystoreFault::Other }
+}
+
+/// Test hooks only: run [`classify_throwable`] on a real Java throwable and
+/// name the load outcome it leads to (`classify_load(true, true, fault)`):
+/// `"key-lost:invalidated"`, `"failed"` or `"decrypted"`. Called only from
+/// graffito-ffi's test-hooks JNI entry; compiled out of every other build.
+#[cfg(feature = "ui-test-hooks")]
+pub fn test_classify_throwable(env: &mut JNIEnv, t: &JObject) -> String {
+    match classify_load(true, true, classify_throwable(env, t)) {
+        LoadOutcome::KeyLost(r) => format!("key-lost:{}", r.as_str()),
+        LoadOutcome::Failed => "failed".into(),
+        LoadOutcome::Decrypted => "decrypted".into(),
+        LoadOutcome::NotFound => "not-found".into(),
+    }
 }
 
 fn throwable_string(env: &mut JNIEnv, t: &JObject) -> String {
