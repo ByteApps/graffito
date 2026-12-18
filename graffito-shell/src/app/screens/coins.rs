@@ -142,7 +142,7 @@ pub fn open_notebook_consolidate(&mut self) {
         .unwrap_or_else(|| "this notebook".into());
     st.view.sweep.sweep_to_label = format!("Consolidate within {nb_name} · {}", addr_short(&addr)).into();
     st.view.sweep.sweep_tier = 1;
-    let rate = st.fees.as_ref().map(|f| f.hour).unwrap_or(1.0).max(1.0);
+    let rate = st.fees.as_ref().map(|f| f.hour).unwrap_or(MIN_RELAY_SAT_VB).max(MIN_RELAY_SAT_VB);
     st.view.sweep.sweep_rate_text = format!("{rate}").into();
     st.view.sweep.sweep_fund_external = false;
     st.view.sweep.sweep_inputs_expanded = false;
@@ -576,7 +576,7 @@ pub fn on_spending_consolidate_open(&mut self) {
             self.view.ui.status = "couldn't derive the destination address".into();
             return;
         };
-        let rate = self.fees.as_ref().map(|f| f.hour).unwrap_or(1.0).max(1.0);
+        let rate = self.fees.as_ref().map(|f| f.hour).unwrap_or(MIN_RELAY_SAT_VB).max(MIN_RELAY_SAT_VB);
         let account = self.account;
         // Deliberately the device default, not `effective_lock_time()`:
         // this is the Coins screen's direct "Consolidate spending coins…"

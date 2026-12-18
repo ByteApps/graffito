@@ -143,7 +143,10 @@ fn a_failed_fetch_says_so_and_keeps_money_actions_gated_until_a_retry_lands() {
     assert_eq!(st.view.ui.status.as_str(), "couldn't load fee rates — enter a custom rate or try again");
     assert!(st.fees_fetched_at.is_none(), "a failure must not stamp the cache");
     st.update_fees_gate();
-    assert!(st.view.ui.fees_pending, "money actions must stay gated after a failed fetch");
+    // The gate stays CLOSED (money actions refuse below) but the UI button is
+    // tappable: a disabled one could never reach the refusal that retries.
+    assert!(st.fees_gate_blocks(), "money actions must stay gated after a failed fetch");
+    assert!(!st.view.ui.fees_pending, "a failed fetch must leave the button tappable so a tap can retry");
     st.on_compose_send();
     assert_eq!(st.view.ui.status.as_str(), "couldn't load fee rates — enter a custom rate or try again");
     // The refused tap kicked a retry.
@@ -188,4 +191,93 @@ fn a_speed_up_asked_before_any_rate_opens_when_the_rates_land() {
     assert!(st.bump_after_fees.is_none());
     assert_eq!(st.view.ui.status.as_str(), "couldn't load fee rates — try Speed up again");
     assert!(!st.view.ui.show_bump_dialog);
+}
+
+/// Answers the Esplora fee route with a node that has NO estimate (all-zero
+/// tiers, what an Esplora-shaped server returns for a fresh node).
+fn empty_estimate_node() -> String {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for conn in l.incoming() {
+            let Ok(mut c) = conn else { break };
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 2048];
+                let n = c.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let body = if req.contains("/v1/fees/recommended") {
+                    r#"{"fastestFee":0,"halfHourFee":0,"hourFee":0,"economyFee":0,"minimumFee":0}"#
+                } else {
+                    r#"{}"#
+                };
+                let _ = write!(
+                    c,
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            });
+        }
+    });
+    url
+}
+
+#[test]
+fn a_node_with_no_fee_estimate_means_the_minimum_rate_known_not_a_gate() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = take_all();
+    let url = empty_estimate_node();
+    let (mut st, _id) = state_with_wallet(&url);
+    st.view.ui.screen = Route::Coins;
+    st.view.compose.fee_tier = 1;
+    st.refresh_fees_price();
+    drain_while(&mut st, |s| s.fees_inflight.is_some());
+    assert!(!st.fees_failed, "an ANSWER with no estimate is not a failed fetch");
+    let f = st.fees.clone().expect("fees are KNOWN after an answer with no estimates");
+    assert_eq!((f.fastest, f.half_hour, f.hour, f.economy), (MIN_RELAY_SAT_VB, MIN_RELAY_SAT_VB, MIN_RELAY_SAT_VB, MIN_RELAY_SAT_VB));
+    assert!(st.fees_no_estimate);
+    assert!(!st.fees_gate_blocks(), "no estimate must not gate money actions");
+    st.update_fees_gate();
+    assert!(!st.view.ui.fees_pending);
+    assert_eq!(st.view.ui.status.as_str(), FEES_NO_ESTIMATE_STATUS);
+    assert!(!st.fees_gate_refuses("test"));
+    // Consolidate proceeds past the fee gate (it stops later, on its own
+    // preconditions — never on the rates).
+    st.view.ui.status = "".into();
+    st.on_spending_consolidate_open();
+    assert!(
+        !st.view.ui.status.as_str().contains("fee rates"),
+        "consolidate was refused for fees: {:?}",
+        st.view.ui.status.as_str()
+    );
+    // The tier-derived rate is the minimum, shown as such.
+    st.view.ui.screen = Route::Compose;
+    st.fees_landed();
+    assert_eq!(st.view.compose.rate_text.as_str(), "1");
+}
+
+#[test]
+fn a_real_estimate_clears_the_no_estimate_status() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut st, _id) = state_with_wallet("http://127.0.0.1:1");
+    st.view.ui.screen = Route::Coins;
+    st.fees_inflight = Some(1);
+    st.apply_fees_result(1, "http://127.0.0.1:1".into(), Network::Regtest, FeesResult { fees: Ok(FeeRates::default()), usd: Ok(None) });
+    assert_eq!(st.view.ui.status.as_str(), FEES_NO_ESTIMATE_STATUS);
+    st.fees_inflight = Some(2);
+    st.apply_fees_result(2, "http://127.0.0.1:1".into(), Network::Regtest, FeesResult { fees: Ok(FeeRates { hour: 4.0, ..Default::default() }), usd: Ok(None) });
+    assert!(!st.fees_no_estimate);
+    assert_eq!(st.view.ui.status.as_str(), "");
+}
+
+#[test]
+fn a_lost_fetch_does_not_wedge_the_gate_forever() {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut st, _id) = state_with_wallet("http://127.0.0.1:1");
+    st.fees_inflight = Some(9);
+    st.fees_inflight_since = Some(Instant::now() - FEES_FETCH_DEADLINE - Duration::from_secs(1));
+    st.refresh_fees_price();
+    assert!(st.fees_inflight.is_some() && st.fees_inflight != Some(9), "an abandoned fetch was not replaced");
+    // A late result of the abandoned generation is dropped.
+    st.apply_fees_result(9, "http://127.0.0.1:1".into(), Network::Regtest, FeesResult { fees: Ok(FeeRates { hour: 4.0, ..Default::default() }), usd: Ok(None) });
+    assert!(st.fees.is_none());
 }

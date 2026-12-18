@@ -42,6 +42,8 @@ fn funded_stub(tag: &str) -> (State, AppWindow) {
         pending_spend: false,
     });
     st.fees_fetched_at = Some(std::time::Instant::now());
+    // The node answered with no estimates (case (c)): rates are KNOWN at the minimum relay rate, so money actions are not gated.
+    st.fees = Some(app_core::notes_core::bundle::FeeRates::default());
     let app = AppWindow::new().expect("AppWindow");
     (st, app)
 }

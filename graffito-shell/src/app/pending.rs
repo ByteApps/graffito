@@ -92,6 +92,22 @@ pub fn post(poster: &Poster, job: impl FnOnce(&mut State) + Send + 'static) {
     poster.wake();
 }
 
+/// The minimum relay rate (sat/vB) every fee path floors to — the single
+/// source for "the node gave no estimate, so the least it will relay". Used
+/// when a node answers with no/zero estimates (shown plainly, never gated)
+/// and as the floor under every tier-derived rate.
+pub const MIN_RELAY_SAT_VB: f64 = 1.0;
+
+/// A fee fetch in flight for longer than this is presumed lost (worker hung
+/// or its result never applied): the next request starts a fresh one and a
+/// late result of the old generation is dropped as stale. Above the HTTP/RPC
+/// timeouts so a merely slow node is not raced.
+pub const FEES_FETCH_DEADLINE: std::time::Duration = std::time::Duration::from_secs(45);
+
+/// Status shown when the node answered with no usable fee estimate.
+pub const FEES_NO_ESTIMATE_STATUS: &str =
+    "no fee estimate from your node — using the minimum 1 sat/vB";
+
 /// "A [`NetOpGuard`] transition is waiting to be shown": a dirty flag, not a
 /// value. The value itself is read from the authoritative [`NET_OPS`] counter
 /// when [`State::apply_pending`] runs, so two worker threads storing in a
@@ -2591,7 +2607,13 @@ pub fn refresh_fees_price(&mut self) {
         }
     }
     if st.fees_inflight.is_some() {
-        return;
+        match st.fees_inflight_since {
+            Some(t) if t.elapsed() > FEES_FETCH_DEADLINE => {
+                println!("cb: fees inflight abandoned gen={:?}", st.fees_inflight);
+                st.fees_inflight = None;
+            }
+            _ => return,
+        }
     }
     let Some(base) = st.base_url() else { return };
     let network = st.network;
@@ -2599,6 +2621,7 @@ pub fn refresh_fees_price(&mut self) {
     st.fees_fetch_gen += 1;
     let gen = st.fees_fetch_gen;
     st.fees_inflight = Some(gen);
+    st.fees_inflight_since = Some(std::time::Instant::now());
     let poster = st.poster.clone();
     std::thread::spawn(move || {
         let _net_guard = NetOpGuard::new(poster.clone());
@@ -2641,7 +2664,11 @@ pub fn fees_gate_refuses(&mut self, kind: &str) -> bool {
 
 /// Push the gate to the UI (`ui.fees_pending`); called on every publish.
 pub fn update_fees_gate(&mut self) {
-    let blocked = self.fees_gate_blocks();
+    // Only a fetch still LOADING disables the UI buttons. After a FAILED
+    // fetch the gate stays closed (`fees_gate_refuses` says so plainly and
+    // kicks a retry) but the button must stay tappable — a disabled button
+    // could never reach that retry.
+    let blocked = self.fees_gate_blocks() && !(self.fees_failed && self.fees_inflight.is_none());
     if blocked != self.view.ui.fees_pending {
         println!("cb: fees-gate pending={blocked}");
         self.view.ui.fees_pending = blocked;
@@ -2674,7 +2701,20 @@ pub fn apply_fees_result(&mut self, gen: u64, base: String, network: Network, r:
         return;
     }
     match r.fees {
-        Ok(f) => {
+        Ok(mut f) => {
+            // (c) The node ANSWERED but has no usable estimate (all-zero
+            // `FeeRates`, e.g. a fresh Core node): the rates are KNOWN at the
+            // minimum relay rate — never a gate, and never silent.
+            let none = [f.fastest, f.half_hour, f.hour, f.economy].iter().all(|r| !(*r > 0.0));
+            if none {
+                f.fastest = MIN_RELAY_SAT_VB;
+                f.half_hour = MIN_RELAY_SAT_VB;
+                f.hour = MIN_RELAY_SAT_VB;
+                f.economy = MIN_RELAY_SAT_VB;
+                f.minimum = MIN_RELAY_SAT_VB;
+            }
+            st.fees_no_estimate = none;
+            println!("cb: fees ok hour={} no_estimate={none}", f.hour);
             st.fees = Some(f);
             st.fees_failed = false;
             st.fees_fetched_at = Some(std::time::Instant::now());
@@ -2732,8 +2772,16 @@ pub fn fees_landed(&mut self) {
         matches!(st.view.ui.screen, Route::Compose | Route::PayFrom | Route::Sweep | Route::Coins);
     if st.fees.is_none() && st.fees_failed && on_fee_screen {
         st.view.ui.status = st.fees_gate_status().into();
-    } else if st.fees.is_some() && on_fee_screen && st.view.ui.status.as_str().starts_with("couldn't load fee rates") {
-        st.view.ui.status = "".into();
+    } else if st.fees.is_some() && on_fee_screen {
+        let cur = st.view.ui.status.as_str();
+        if st.fees_no_estimate {
+            // Say it plainly, but never over some other message.
+            if cur.is_empty() || cur.starts_with("couldn't load fee rates") || cur.starts_with("loading fee rates") {
+                st.view.ui.status = FEES_NO_ESTIMATE_STATUS.into();
+            }
+        } else if cur.starts_with("couldn't load fee rates") || cur == FEES_NO_ESTIMATE_STATUS {
+            st.view.ui.status = "".into();
+        }
     }
     st.update_fees_gate();
 }

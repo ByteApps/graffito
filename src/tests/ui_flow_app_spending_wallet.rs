@@ -33,6 +33,8 @@ fn toggle_on_sets_config_and_flags_then_empty_still_defaults_to_notebook() {
     st.data_dir = dir;
     st.activate(MNEMONIC, false).expect("activate");
     st.fees_fetched_at = Some(std::time::Instant::now());
+    // The node answered with no estimates (case (c)): rates are KNOWN at the minimum relay rate, so money actions are not gated.
+    st.fees = Some(app_core::notes_core::bundle::FeeRates::default());
     assert!(st.spending_capable, "a BIP-39 mnemonic must be spending-capable");
     assert!(
         !st.store.as_ref().unwrap().spending.enabled,

@@ -210,7 +210,7 @@ pub fn set_sweep_dest(&mut self, a: String) {
     }
     st.view.ui.sweep_dest = a.into();
     st.view.sweep.sweep_tier = 1;
-    let rate = st.fees.as_ref().map(|f| f.hour).unwrap_or(1.0).max(1.0);
+    let rate = st.fees.as_ref().map(|f| f.hour).unwrap_or(MIN_RELAY_SAT_VB).max(MIN_RELAY_SAT_VB);
     st.view.sweep.sweep_rate_text = format!("{rate}").into();
     st.view.sweep.sweep_fund_external = false;
     st.view.sweep.sweep_inputs_expanded = false;

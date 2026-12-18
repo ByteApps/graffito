@@ -376,6 +376,11 @@ pub struct State {
     /// The last fetch failed and `fees` is still unknown: money actions stay
     /// gated (unless the user picked a custom rate) and a plain status shows.
     pub fees_failed: bool,
+    /// The last fetch succeeded but the node gave no usable estimate: `fees` holds the
+    /// minimum relay rate ([`pending::MIN_RELAY_SAT_VB`]) and the UI says so.
+    pub fees_no_estimate: bool,
+    /// When the in-flight fetch started (watchdog, [`pending::FEES_FETCH_DEADLINE`]).
+    pub fees_inflight_since: Option<std::time::Instant>,
     /// Speed-up the user asked for before any fee rate was known; opened when
     /// the fetch lands (ref, is_note, screen it was asked from).
     pub bump_after_fees: Option<(String, bool, Route)>,
@@ -1474,6 +1479,8 @@ impl State {
             fees_inflight: None,
             fees_fetch_gen: 0,
             fees_failed: false,
+            fees_no_estimate: false,
+            fees_inflight_since: None,
             bump_after_fees: None,
             to_address: None,
             to_addresses_extra: Vec::new(),

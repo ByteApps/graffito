@@ -36,6 +36,10 @@ export global Ui {
     in-out property <bool> toast-open;
     in-out property <int> toast-nonce;
     in-out property <int> toast-ticks;
+    // True while the fee rates are still loading and the open screen's rate is
+    // not a custom one (mirrors the shell's ui.fees_pending; the native app
+    // disables Sign / Combine on it).
+    in property <bool> fees-pending;
     // Shared "busy tap" toast for every header SyncButton (2026-07-22):
     // tapping the ↻ while `net-busy` is true doesn't fire another sync
     // (the SCAN_LANE would coalesce it anyway) — it just tells the user

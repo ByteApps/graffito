@@ -38,6 +38,8 @@ fn one_cross_wallet_verdict_across_the_four_shapes() {
     st.data_dir = dir;
     st.activate(MNEMONIC, false).expect("activate");
     st.fees_fetched_at = Some(std::time::Instant::now());
+    // The node answered with no estimates (case (c)): rates are KNOWN at the minimum relay rate, so money actions are not gated.
+    st.fees = Some(app_core::notes_core::bundle::FeeRates::default());
 
     // Notebook coin (50,000 sats) — the identity's own store.
     st.store.as_mut().unwrap().utxos.push(app_core::store::LedgerUtxo {

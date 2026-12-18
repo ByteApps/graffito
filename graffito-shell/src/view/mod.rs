@@ -73,8 +73,9 @@ pub struct UiView {
     pub net_busy: bool,
     /// `in-out`.
     pub wallet_scan_busy: bool,
-    /// `in`. True while the fee rates are unknown (fetch running or failed)
-    /// and the open screen's rate is not a custom one: Sign / Combine are
+    /// `in`. True while the fee rates are unknown and the fetch is still RUNNING
+    /// (a failed fetch leaves it false so a tap can retry) and the open
+    /// screen's rate is not a custom one: Sign / Combine are
     /// disabled until they land or the user types a custom rate.
     pub fees_pending: bool,
     /// `in-out`.
