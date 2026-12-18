@@ -170,7 +170,7 @@ fun ComposeScreen(
         bottomBar = { ReviewBar(ui, view, text.text.isNotBlank(), dispatch) },
     ) { pad ->
         Column(
-            Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             ToSection(ui, view, dispatch)
