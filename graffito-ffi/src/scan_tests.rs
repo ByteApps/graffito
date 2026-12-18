@@ -246,3 +246,45 @@ fn inject_scan_routes_a_key_scan_too() {
     assert_eq!(app.inject_scan(standard(ABANDON)), ScanStep::Done);
     assert_eq!(app.dispatched(), imported(ABANDON));
 }
+
+/// Every byte of `v`'s allocation (length and spare capacity) is zero.
+fn whole_capacity_zero(v: &Vec<u8>) -> bool {
+    // SAFETY: the bytes past `len` were written by `Zeroize` (it zeroes the
+    // spare capacity) or by the test's own writes before it, and the pointer
+    // and capacity are the live allocation's.
+    unsafe { std::slice::from_raw_parts(v.as_ptr(), v.capacity()) }.iter().all(|&b| b == 0)
+}
+
+#[test]
+fn a_failed_grid_decode_wipes_what_it_wrote() {
+    // A decode that writes part of a key and then fails, as rqrr's can.
+    let mut payload = Vec::with_capacity(8192);
+    let ok = crate::scan::decode_into(&mut payload, |p| {
+        p.extend_from_slice(LEGAL.as_bytes());
+        false
+    });
+    assert!(!ok);
+    assert!(payload.is_empty());
+    assert_eq!(payload.capacity(), 8192, "the same allocation, not a fresh one");
+    assert!(whole_capacity_zero(&payload), "a failed decode left key bytes behind");
+    // A successful decode keeps its content for routing.
+    let mut payload = Vec::with_capacity(64);
+    assert!(crate::scan::decode_into(&mut payload, |p| {
+        p.extend_from_slice(b"key");
+        true
+    }));
+    assert_eq!(payload, b"key");
+}
+
+#[test]
+fn decoded_payloads_are_wiped_after_routing_whatever_the_purpose() {
+    // A real frame through the real decoder, then the push_frame wipe.
+    let (luma, w, h, st) = frame(LEGAL.as_bytes(), 0);
+    let mut payloads = crate::scan::decode_frame(&luma, w, h, st).unwrap();
+    assert_eq!(payloads.len(), 1);
+    let seen = crate::scan::use_then_wipe(&mut payloads, |p| p[0].clone());
+    assert_eq!(seen, LEGAL.as_bytes(), "routing saw the payload");
+    assert!(payloads[0].is_empty());
+    assert!(payloads[0].capacity() >= LEGAL.len());
+    assert!(whole_capacity_zero(&payloads[0]), "a decoded payload outlived its routing");
+}

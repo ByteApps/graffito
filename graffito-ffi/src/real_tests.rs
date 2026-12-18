@@ -1454,4 +1454,11 @@ fn a_key_scan_never_reaches_stdout() {
     for stream in [&out.stdout, &out.stderr] {
         assert!(!stream.windows(8).any(|w| w == [0x7f; 8]), "the raw entropy reached a log:\n{text}");
     }
+    // No "redacted" placeholder (a Secret's Debug form) and no length of any
+    // payload or of the phrase it became: compact (16), the digits (48), the
+    // phrase, or the 17-byte refused blob.
+    assert!(!text.contains("redacted"), "a redacted secret reached a log:\n{text}");
+    for n in [16, 17, digits.len(), LEGAL.len()] {
+        assert!(!text.contains(&format!("len={n}")), "a key length (len={n}) reached a log:\n{text}");
+    }
 }

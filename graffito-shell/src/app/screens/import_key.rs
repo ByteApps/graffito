@@ -250,7 +250,7 @@ pub fn on_import_file(&mut self) {
             match read {
                 Ok(text) => {
                     self.view.import_key.import_notice = "".into();
-                    println!("cb: import-file len={}", text.trim().len());
+                    println!("cb: import-file");
                     self.view.import_key.import_text = text.trim().into();
                     // Deferred like the paste path: `import-changed` is
                     // itself a State-borrowing handler, so invoking it from

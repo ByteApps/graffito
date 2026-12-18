@@ -185,11 +185,11 @@ mod routing {
 
     /// A key scan's payload, as the Slint import scan read it
     /// (`src/lib.rs`, `on_import_scan`): a SeedQR (standard digits or compact
-    /// entropy bytes) becomes its mnemonic, anything else is the QR's text,
-    /// trimmed. Unlike the Slint path, bytes that are neither a SeedQR nor
+    /// entropy bytes, see [`key_scan_mnemonic`]) becomes its mnemonic,
+    /// anything else is the QR's text, trimmed. Unlike the Slint path, bytes that are neither a SeedQR nor
     /// UTF-8 are refused instead of written into the field lossily.
     fn import_key(payload: &[u8]) -> Outcome {
-        if let Ok(m) = app_core::seedqr::decode(payload) {
+        if let Some(m) = key_scan_mnemonic(payload) {
             return Outcome::ImportKey(mnemonic_secret(&m));
         }
         match std::str::from_utf8(payload).map(str::trim) {
@@ -197,6 +197,26 @@ mod routing {
             Ok(t) if !t.is_empty() => Outcome::ImportKey(Secret::from(t)),
             _ => Outcome::ImportUnreadable,
         }
+    }
+
+    /// A key scan's SeedQR, if the payload is one. Shared by both front
+    /// ends (this router and the Slint `on_import_scan`) so a QR imports the
+    /// same way everywhere.
+    ///
+    /// `seedqr::decode` reads ANY 16/24/32-byte payload as compact entropy,
+    /// so a printable text QR of that length (a hex id, a UUID, base64, a
+    /// Wi-Fi password) would become a valid phrase over entropy the QR's
+    /// author chose, where a paste of the same text is refused. A payload
+    /// that is entirely printable ASCII (0x20..=0x7E) is therefore never
+    /// compact: it is routed as text, so paste validation rejects it. A
+    /// genuine compact SeedQR is all printable with probability
+    /// (95/256)^16, about 1.3e-7, and that user can still type the words.
+    pub fn key_scan_mnemonic(payload: &[u8]) -> Option<bip39::Mnemonic> {
+        let printable = payload.iter().all(|b| (0x20..=0x7e).contains(b));
+        if printable && matches!(payload.len(), 16 | 24 | 32) {
+            return None;
+        }
+        app_core::seedqr::decode(payload).ok()
     }
 
     /// The mnemonic's words, space-separated, built in a buffer sized up
@@ -391,6 +411,31 @@ mod tests {
         // not, and is refused rather than written into the field lossily.
         let blob: Vec<u8> = (0..17u8).map(|i| 0x80 | i).collect();
         assert!(matches!(done(ScanRouter::new(ScanPurpose::ImportKey).feed(&blob)), Outcome::ImportUnreadable));
+    }
+
+    #[test]
+    fn a_printable_text_qr_of_compact_length_is_text_not_a_seedqr() {
+        // A 32-char hex id, a 16-char ASCII string and a 24-char base64
+        // string: each is 32/16/24 bytes, the compact SeedQR lengths.
+        for text in [
+            "0123456789abcdef0123456789abcdef",
+            "Wifi-Pass_2024!!",
+            "QUJDREVGR0hJSktMTU5PUFFS",
+        ] {
+            assert!(matches!(text.len(), 16 | 24 | 32), "{text}");
+            assert!(app_core::seedqr::decode(text.as_bytes()).is_ok(), "the hazard is real: {text}");
+            assert!(key_scan_mnemonic(text.as_bytes()).is_none(), "{text}");
+            let k = key(text.as_bytes());
+            assert_eq!(k.as_str(), text, "routed as the QR's text");
+            for net in [app_core::notes_core::Network::Mainnet, app_core::notes_core::Network::Testnet4] {
+                assert!(app_core::identity::parse_key_material(k.as_str(), net).is_err(), "{text} is Invalid like a paste");
+            }
+        }
+        // Binary entropy (non-printable bytes) is still a compact SeedQR.
+        let m = bip39::Mnemonic::parse(LEGAL).unwrap();
+        assert_eq!(key(&app_core::seedqr::encode_compact(&m)).as_str(), LEGAL);
+        let e32: Vec<u8> = (0..32u8).map(|i| i.wrapping_mul(37) ^ 0x80).collect();
+        assert_eq!(key(&e32).as_str(), app_core::seedqr::decode_compact(&e32).unwrap().to_string());
     }
 
     #[test]

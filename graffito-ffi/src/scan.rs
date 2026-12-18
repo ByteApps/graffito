@@ -143,7 +143,7 @@ impl ScanSession {
 }
 
 /// Decode every QR in a luma frame. `row_stride` may exceed `width`.
-fn decode_frame(luma: &[u8], width: u32, height: u32, row_stride: u32) -> Result<Vec<Vec<u8>>, String> {
+pub(crate) fn decode_frame(luma: &[u8], width: u32, height: u32, row_stride: u32) -> Result<Vec<Vec<u8>>, String> {
     if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {
         return Err("bad frame size".into());
     }
@@ -157,11 +157,31 @@ fn decode_frame(luma: &[u8], width: u32, height: u32, row_stride: u32) -> Result
         // Room for the largest QR (7089 numeric digits) up front, so a key's
         // bytes are never left behind in a buffer the Vec grew out of.
         let mut payload = Vec::with_capacity(8192);
-        if grid.decode_to(&mut payload).is_ok() {
+        if decode_into(&mut payload, |p| grid.decode_to(p).is_ok()) {
             out.push(payload);
         }
     }
     Ok(out)
+}
+
+/// Run one grid decode into `payload`. rqrr writes content as it decodes, so
+/// a decode that fails part-way can leave part of a key in the buffer: a
+/// failed decode wipes it (its whole capacity) before the buffer is dropped.
+pub(crate) fn decode_into(payload: &mut Vec<u8>, decode: impl FnOnce(&mut Vec<u8>) -> bool) -> bool {
+    let ok = decode(payload);
+    if !ok {
+        payload.zeroize();
+    }
+    ok
+}
+
+/// Hand a frame's decoded payloads to `f`, then wipe every one of them
+/// (whole capacity), whatever the scan's purpose: a public scan pays one
+/// memset, which keeps the rule unconditional, like the frame wipe.
+pub(crate) fn use_then_wipe<R>(payloads: &mut [Vec<u8>], f: impl FnOnce(&[Vec<u8>]) -> R) -> R {
+    let r = f(payloads);
+    payloads.iter_mut().for_each(|p| p.zeroize());
+    r
 }
 
 #[uniffi::export]
@@ -188,13 +208,7 @@ impl ScanSession {
         }
         match decode_frame(&luma, width, height, row_stride) {
             Err(e) => self.refuse(&e),
-            Ok(mut payloads) => {
-                let step = self.route(purpose, &payloads);
-                if purpose.secure() {
-                    payloads.iter_mut().for_each(|p| p.zeroize());
-                }
-                step
-            }
+            Ok(mut payloads) => use_then_wipe(&mut payloads, |p| self.route(purpose, p)),
         }
     }
 }

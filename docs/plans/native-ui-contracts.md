@@ -802,11 +802,23 @@ file-read keys; a scanned key arrives there the same way and nowhere else. The
 scanner is `scan_secure` (capture-proof) while open, and the import screen is a
 capture-proof route. Wiped: the frame's luma copy on both sides (Kotlin
 `bytes.fill(0)` after `push_frame`; Rust zeroizes the frame and every decoded
-payload of a secure scan), the intermediate phrase in `seedqr::decode_standard`,
-and the `Secret` itself on drop. Not wiped: rqrr's internal image buffers, the
-uniffi `RustBuffer` the frame crosses in, the `bip39::Mnemonic` word indices
-(bip39's `zeroize` feature is off workspace-wide), and the toolkit's copy of the
-field text (as for typed keys). In fixture mode the result is recorded as
+payload of every scan, including a grid whose decode failed part-way, since rqrr
+writes content as it decodes), the intermediate phrase in
+`seedqr::decode_standard`, and the `Secret` itself on drop. Not wiped: rqrr's
+internal image buffers and its decode-stage codeword/data buffers (they hold
+the payload), the uniffi `RustBuffer` the frame crosses in, the
+`bip39::Mnemonic` word indices (bip39's `zeroize` feature is off
+workspace-wide), the plain `String`s `on_import_changed` makes of the field text
+(`dispatch.rs` copies the `Secret`'s text into one, and the handler trims it
+into another), the same as
+for a paste, and the toolkit's copy of the field text (as for typed keys).
+
+A key scan reads a SeedQR the way both front ends do
+(`graffito_shell::scan::key_scan_mnemonic`): standard digits, or compact
+entropy bytes, except that a 16/24/32-byte payload that is all printable ASCII
+(0x20..=0x7E) is never compact. It is the QR's text and goes through paste
+validation, so a hex id, a UUID, base64 or a Wi-Fi password is refused instead
+of becoming a recovery phrase of entropy someone else chose. In fixture mode the result is recorded as
 `ImportChanged(Secret)` in `dispatched()`; a refusal records nothing and sets
 the notice.
 

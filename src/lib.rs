@@ -554,9 +554,11 @@ pub fn run() {
             std::thread::spawn(move || {
                 let preview = scan_preview(weak.clone());
                 let text = match camera::capture_and_decode(30, &cancel, preview) {
-                    Ok(Some(payload)) => match app_core::seedqr::decode(&payload) {
-                        Ok(m) => m.to_string(),
-                        Err(_) => String::from_utf8_lossy(&payload).to_string(),
+                    // The shell router's SeedQR rule, so a printable text QR
+                    // of compact length is text here too, not a phrase.
+                    Ok(Some(payload)) => match graffito_shell::scan::key_scan_mnemonic(&payload) {
+                        Some(m) => m.to_string(),
+                        None => String::from_utf8_lossy(&payload).to_string(),
                     },
                     Ok(None) => String::new(),
                     Err(e) => {
@@ -567,7 +569,7 @@ pub fn run() {
                 post_via(&weak, move |s| {
                     s.view.ui.scanning = false;
                     if !text.is_empty() {
-                        println!("cb: import-scan ok len={}", text.len());
+                        println!("cb: import-scan ok");
                         s.view.import_key.import_text = text.as_str().into();
                         // The callback re-enters State, so it runs after this job (borrow) ends.
                         s.effects.push(graffito_shell::Effect::Invoke(graffito_shell::ImportKeyAction::ImportChanged(graffito_shell::Secret::from(text.as_str())).into()));
