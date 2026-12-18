@@ -33,8 +33,6 @@ const SPAWN_MARKERS: &[&str] = &["thread::spawn(", ".spawn(move ||", "let job = 
 /// (enclosing fn, why it is still synchronous).
 const KNOWN_BLOCKING: &[(&str, &str)] = &[
     ("open_client_watched", "constructor wrapper; every caller is checked on its own"),
-    ("refresh_fees_price", "documented synchronous fee/price lazy fetch at ~8 screen-open handlers; needs an async + repaint design (tx builders read st.fees right after)"),
-    ("refresh", "synchronous post-broadcast resync (pending.rs); runs inside the broadcast-result post, not a tap, but still on the shell thread"),
 ];
 
 fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {

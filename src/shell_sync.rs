@@ -433,6 +433,7 @@ pub(crate) fn pull_all(w: &AppWindow) -> Views {
         v.ui.status_fee_too_low = g.get_status_fee_too_low();
         v.ui.net_busy = g.get_net_busy();
         v.ui.wallet_scan_busy = g.get_wallet_scan_busy();
+        v.ui.fees_pending = g.get_fees_pending();
         v.ui.toast_text = g.get_toast_text().to_string();
         v.ui.toast_open = g.get_toast_open();
         v.ui.toast_nonce = g.get_toast_nonce();
@@ -1116,6 +1117,7 @@ pub(crate) fn copy_inout(src: &Views, dst: &mut Views) {
     dst.ui.status = src.ui.status.clone();
     dst.ui.net_busy = src.ui.net_busy.clone();
     dst.ui.wallet_scan_busy = src.ui.wallet_scan_busy.clone();
+    dst.ui.fees_pending = src.ui.fees_pending.clone();
     dst.ui.toast_text = src.ui.toast_text.clone();
     dst.ui.toast_open = src.ui.toast_open.clone();
     dst.ui.toast_nonce = src.ui.toast_nonce.clone();
@@ -1329,6 +1331,10 @@ pub(crate) fn push(w: &AppWindow, prev: &mut Views, next: &Views) {
         if prev.ui.wallet_scan_busy != next.ui.wallet_scan_busy {
             g.set_wallet_scan_busy(next.ui.wallet_scan_busy);
             prev.ui.wallet_scan_busy = next.ui.wallet_scan_busy;
+        }
+        if prev.ui.fees_pending != next.ui.fees_pending {
+            g.set_fees_pending(next.ui.fees_pending);
+            prev.ui.fees_pending = next.ui.fees_pending;
         }
         if prev.ui.toast_text != next.ui.toast_text {
             g.set_toast_text(next.ui.toast_text.as_str().into());
@@ -3086,6 +3092,7 @@ mod tests {
         v.ui.status = "status-v".to_string();
         v.ui.net_busy = !v.ui.net_busy;
         v.ui.wallet_scan_busy = !v.ui.wallet_scan_busy;
+        v.ui.fees_pending = !v.ui.fees_pending;
         v.ui.toast_text = "toast_text-v".to_string();
         v.ui.toast_open = !v.ui.toast_open;
         v.ui.toast_nonce = v.ui.toast_nonce + 14;

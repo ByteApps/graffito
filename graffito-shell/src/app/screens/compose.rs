@@ -3330,6 +3330,9 @@ pub fn on_change_open(&mut self) {
     }
 
 pub fn on_fund_build(&mut self) {
+        if self.fees_gate_refuses("fund-build") {
+            return;
+        }
         let text = self.view.compose.compose_text.to_string();
         let private = self.view.compose.compose_private;
         let rate: f64 = self.view.compose.rate_text.trim().parse().unwrap_or(0.0);
@@ -3486,6 +3489,9 @@ pub fn on_compose_send(&mut self) {
         if self.view.ui.wallet_scan_busy {
             println!("cb: sign-gate busy kind=compose");
             self.view.ui.status = "still syncing — one moment".into();
+            return;
+        }
+        if self.fees_gate_refuses("compose") {
             return;
         }
         // Force a synchronous refresh before trusting `spend_enough`/
@@ -3810,6 +3816,9 @@ pub fn on_spending_compose_send(&mut self) {
             self.view.ui.status = "still syncing — one moment".into();
             return;
         }
+        if self.fees_gate_refuses("spending-compose") {
+            return;
+        }
         let text = self.view.compose.compose_text.to_string();
         let private = self.view.compose.compose_private;
         let rate: f64 = self.view.compose.rate_text.trim().parse().unwrap_or(0.0);
@@ -4055,6 +4064,9 @@ pub fn on_compose_send_mixed(&mut self) {
         if self.view.ui.wallet_scan_busy {
             println!("cb: sign-gate busy kind=mixed-compose");
             self.view.ui.status = "still syncing — one moment".into();
+            return;
+        }
+        if self.fees_gate_refuses("mixed-compose") {
             return;
         }
         let text = self.view.compose.compose_text.to_string();

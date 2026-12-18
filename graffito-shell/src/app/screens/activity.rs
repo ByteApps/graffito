@@ -396,6 +396,14 @@ pub fn on_act_bump_open(&mut self, ref_id: String, is_note: bool) {
         // 2026-07-23). `watch_bump_open` also calls this — the 60s cache
         // makes the second call here-or-there free either way.
         self.refresh_fees_price();
+        // The dialog's recommended rate is the network's fastest tier: with
+        // no rate yet, wait for it (opened by `fees_landed`) instead of
+        // recommending the bare minimum bump.
+        if self.fees.is_none() && self.base_url().is_some() {
+            self.bump_after_fees = Some((ref_id, is_note, self.view.ui.screen));
+            self.view.ui.status = self.fees_gate_status().into();
+            return;
+        }
         if self.ident.as_ref().map(|i| i.is_watch()).unwrap_or(false) {
             self.watch_bump_open(ref_id.to_string(), is_note);
             return;
