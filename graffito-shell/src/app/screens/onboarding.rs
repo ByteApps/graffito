@@ -28,6 +28,14 @@ pub fn apply_restore_result(v: &mut crate::Views, r: Result<Option<String>, Stri
             v.onboarding.saved_key_present = false;
             None
         }
+        // Same state as the boot unlock's (`apply_unlock_result`): the door
+        // goes away, the status says how to recover, nothing is deleted.
+        Err(e) if keychain::is_key_lost(&e) => {
+            println!("cb: unlock key-lost");
+            v.onboarding.saved_key_present = false;
+            v.ui.status = crate::copy::KEYSTORE_KEY_LOST.into();
+            None
+        }
         Err(e) if e == "cancelled" => {
             println!("cb: unlock cancelled");
             v.ui.status = "unlock cancelled — tap Restore to try again".into();
