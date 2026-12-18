@@ -966,6 +966,7 @@ fn base() -> Views {
         coins: Vec::new(),
         coin_title: String::new(),
         expanded: false,
+        busy: false,
     };
     v.ui.funding_wallets = vec![
         fw("aa", "Signer · bc1p5cyxnux…", "taproot · 220,000 sats · 2 coins", true, "bc1p3qkhfe…uhk7"),

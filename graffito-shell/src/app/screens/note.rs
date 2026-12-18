@@ -310,6 +310,7 @@ pub fn refresh_status_flags(&mut self) {
 
 pub fn settle_screens(&mut self) {
     self.refresh_status_flags();
+    self.update_fees_gate();
     let (was, now) = (self.settled_route, self.view.ui.screen);
     if was == Route::Note && now != Route::Note {
         self.clear_note_secrets();

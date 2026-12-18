@@ -88,16 +88,54 @@ pub fn watch_bump_open(&mut self, ref_id: String, is_note: bool) {
     // rebuild derives every input's spk/key-origin from that index.
     let index_by_addr: HashMap<String, u32> =
         st.nb_addrs.iter().map(|(i, a, _)| (a.clone(), *i)).collect();
+    // A second tap while this fetch runs is ignored.
+    if st.bump_fetch.is_some() {
+        return;
+    }
     let creds = st.core_rpc_creds_for(&base, st.network);
-    let client = match open_client(&base, st.network, creds) {
-        Ok(c) => c,
-        Err(e) => {
-            st.view.ui.status = format!("{e}").into();
-            return;
-        }
-    };
-    match client.fetch_tx_io(&txid, |a| index_by_addr.get(a).copied()) {
-        Ok((coins, outputs, confirmed)) => {
+    let net = st.network;
+    st.view.ui.status = "fetching the pending transaction…".into();
+    st.bump_fetch_gen += 1;
+    let gen = st.bump_fetch_gen;
+    st.bump_fetch = Some((gen, ref_id.clone()));
+    st.act_pending_ref = Some(ref_id.clone());
+    st.update_activity();
+    let poster = st.poster.clone();
+    // Never block the shell thread on the node: worker + `post` back, the
+    // same shape as the rebroadcast fetch (`on_act_retry`).
+    std::thread::spawn(move || {
+        let _net_guard = NetOpGuard::new(poster.clone());
+        let result = open_client(&base, net, creds)
+            .and_then(|client| client.fetch_tx_io(&txid, |a| index_by_addr.get(a).copied()))
+            .map(|(coins, outputs, confirmed)| (txid.clone(), coins, outputs, confirmed))
+            .map_err(|e| e.to_string());
+        post(&poster, move |st| st.apply_watch_bump_fetch(gen, ref_id, is_note, result));
+    });
+}
+
+/// Apply a finished [`watch_bump_open`] fetch: a stale generation is dropped;
+/// a result that lands after the user left Activity never opens the dialog.
+pub fn apply_watch_bump_fetch(
+    &mut self,
+    gen: u64,
+    ref_id: String,
+    is_note: bool,
+    result: Result<(String, Vec<WatchCoin>, Vec<(Vec<u8>, u64)>, bool), String>,
+) {
+    let st = self;
+    if st.bump_fetch.as_ref().map(|b| b.0) != Some(gen) {
+        println!("cb: bump-fetch stale-drop");
+        return;
+    }
+    st.bump_fetch = None;
+    st.act_pending_ref = None;
+    st.update_activity();
+    st.view.ui.status = "".into();
+    if st.view.ui.screen != Route::Activity {
+        return;
+    }
+    match result {
+        Ok((txid, coins, outputs, confirmed)) => {
             if confirmed {
                 st.view.ui.status = "already confirmed — nothing to speed up".into();
                 return;
@@ -122,7 +160,7 @@ pub fn watch_bump_open(&mut self, ref_id: String, is_note: bool) {
             st.watch_bump = Some(WatchBump { ref_id, is_note, txid, coins, outputs, old_fee, vsize });
             st.view.ui.show_bump_dialog = true;
         }
-        Err(e) => st.view.ui.status = format!("can't fetch the pending tx: {}", friendly_net_err(&e.to_string())).into(),
+        Err(e) => st.view.ui.status = format!("can't fetch the pending tx: {}", friendly_net_err(&e)).into(),
     }
 }
 
@@ -358,6 +396,14 @@ pub fn on_act_bump_open(&mut self, ref_id: String, is_note: bool) {
         // 2026-07-23). `watch_bump_open` also calls this — the 60s cache
         // makes the second call here-or-there free either way.
         self.refresh_fees_price();
+        // The dialog's recommended rate is the network's fastest tier: with
+        // no rate yet, wait for it (opened by `fees_landed`) instead of
+        // recommending the bare minimum bump.
+        if self.fees.is_none() && self.base_url().is_some() {
+            self.bump_after_fees = Some((ref_id, is_note, self.view.ui.screen));
+            self.view.ui.status = self.fees_gate_status().into();
+            return;
+        }
         if self.ident.as_ref().map(|i| i.is_watch()).unwrap_or(false) {
             self.watch_bump_open(ref_id.to_string(), is_note);
             return;

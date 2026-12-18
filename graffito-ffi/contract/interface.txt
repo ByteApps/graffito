@@ -168,10 +168,12 @@ record FundingWalletRow
   coins: Vec<SpendCoin>
   coin_title: String
   expanded: bool
+  busy: bool
 record FundingWalletScreenView
   funding_descriptor: String
   funding_feedback: String
   funding_valid: bool
+  funding_busy: bool
 record FundingWalletsView
 record HomeView
   address_qr: QrMatrix
@@ -434,6 +436,7 @@ record UiView
   status: String
   net_busy: bool
   wallet_scan_busy: bool
+  fees_pending: bool
   toast_text: String
   toast_open: bool
   toast_nonce: i32

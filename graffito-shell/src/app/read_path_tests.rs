@@ -1162,14 +1162,27 @@ fn the_activity_fixture_rows_are_what_update_activity_builds_from_matching_recor
 
 // ---- round 3 ---------------------------------------------------------------------
 
+static FEE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Open an own pending note on the Note screen, price a speed-up through the
 /// real handlers and stop on the confirm screen. Returns the note id.
 fn bump_to_confirm(st: &mut State, id: &str) {
-    st.node_urls.insert("regtest".into(), "http://127.0.0.1:1".into());
+    // The fee rates now load off the shell thread and the dialog opens when
+    // they land (never at a fallback rate): serve real rates and wait for
+    // the posted result, like the app's event loop does.
+    let (url, release) = super::fees_async_tests::fee_node();
+    release.store(true, std::sync::atomic::Ordering::SeqCst);
+    st.node_urls.insert("regtest".into(), url);
+    st.poster = Poster::with_epoch(Arc::new(|| {}), 8_100 + id.len() as u64 + FEE_EPOCH.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
     st.on_open_note(id.into());
     st.view.ui.screen = Route::Note;
     st.settle_screens();
     st.on_act_bump_open(id.into(), true);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !st.view.ui.show_bump_dialog && std::time::Instant::now() < deadline {
+        st.drain_pending(&mut |_| {}, &mut |_| {});
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     assert!(st.view.ui.show_bump_dialog, "the speed-up dialog opened");
     st.view.modals.bump_rate = "50".into();
     st.on_act_bump_confirm();

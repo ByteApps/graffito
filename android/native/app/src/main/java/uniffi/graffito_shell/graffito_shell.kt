@@ -2652,6 +2652,11 @@ data class FundingWalletRow (
     var `coinTitle`: kotlin.String
     , 
     var `expanded`: kotlin.Boolean
+    , 
+    /**
+     * A scan of this wallet runs off the shell thread (its header and ↻ are disabled).
+     */
+    var `busy`: kotlin.Boolean
     
 ){
     
@@ -2676,6 +2681,7 @@ public object FfiConverterTypeFundingWalletRow: FfiConverterRustBuffer<FundingWa
             FfiConverterSequenceTypeSpendCoin.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -2687,7 +2693,8 @@ public object FfiConverterTypeFundingWalletRow: FfiConverterRustBuffer<FundingWa
             FfiConverterString.allocationSize(value.`changeAddr`) +
             FfiConverterSequenceTypeSpendCoin.allocationSize(value.`coins`) +
             FfiConverterString.allocationSize(value.`coinTitle`) +
-            FfiConverterBoolean.allocationSize(value.`expanded`)
+            FfiConverterBoolean.allocationSize(value.`expanded`) +
+            FfiConverterBoolean.allocationSize(value.`busy`)
     )
 
     override fun write(value: FundingWalletRow, buf: ByteBuffer) {
@@ -2699,6 +2706,7 @@ public object FfiConverterTypeFundingWalletRow: FfiConverterRustBuffer<FundingWa
             FfiConverterSequenceTypeSpendCoin.write(value.`coins`, buf)
             FfiConverterString.write(value.`coinTitle`, buf)
             FfiConverterBoolean.write(value.`expanded`, buf)
+            FfiConverterBoolean.write(value.`busy`, buf)
     }
 }
 
@@ -2722,6 +2730,11 @@ data class FundingWalletScreenView (
      * `in`.
      */
     var `fundingValid`: kotlin.Boolean
+    , 
+    /**
+     * `in`. True while the wallet's first scan runs (Save is disabled).
+     */
+    var `fundingBusy`: kotlin.Boolean
     
 ){
     
@@ -2741,19 +2754,22 @@ public object FfiConverterTypeFundingWalletScreenView: FfiConverterRustBuffer<Fu
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
     override fun allocationSize(value: FundingWalletScreenView) = (
             FfiConverterString.allocationSize(value.`fundingDescriptor`) +
             FfiConverterString.allocationSize(value.`fundingFeedback`) +
-            FfiConverterBoolean.allocationSize(value.`fundingValid`)
+            FfiConverterBoolean.allocationSize(value.`fundingValid`) +
+            FfiConverterBoolean.allocationSize(value.`fundingBusy`)
     )
 
     override fun write(value: FundingWalletScreenView, buf: ByteBuffer) {
             FfiConverterString.write(value.`fundingDescriptor`, buf)
             FfiConverterString.write(value.`fundingFeedback`, buf)
             FfiConverterBoolean.write(value.`fundingValid`, buf)
+            FfiConverterBoolean.write(value.`fundingBusy`, buf)
     }
 }
 
@@ -5318,6 +5334,14 @@ data class UiView (
     var `walletScanBusy`: kotlin.Boolean
     , 
     /**
+     * `in`. True while the fee rates are unknown and the fetch is still RUNNING
+     * (a failed fetch leaves it false so a tap can retry) and the open
+     * screen's rate is not a custom one: Sign / Combine are
+     * disabled until they land or the user types a custom rate.
+     */
+    var `feesPending`: kotlin.Boolean
+    , 
+    /**
      * `in-out`.
      */
     var `toastText`: kotlin.String
@@ -5860,6 +5884,7 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterInt.read(buf),
@@ -5972,6 +5997,7 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterString.allocationSize(value.`status`) +
             FfiConverterBoolean.allocationSize(value.`netBusy`) +
             FfiConverterBoolean.allocationSize(value.`walletScanBusy`) +
+            FfiConverterBoolean.allocationSize(value.`feesPending`) +
             FfiConverterString.allocationSize(value.`toastText`) +
             FfiConverterBoolean.allocationSize(value.`toastOpen`) +
             FfiConverterInt.allocationSize(value.`toastNonce`) +
@@ -6083,6 +6109,7 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterString.write(value.`status`, buf)
             FfiConverterBoolean.write(value.`netBusy`, buf)
             FfiConverterBoolean.write(value.`walletScanBusy`, buf)
+            FfiConverterBoolean.write(value.`feesPending`, buf)
             FfiConverterString.write(value.`toastText`, buf)
             FfiConverterBoolean.write(value.`toastOpen`, buf)
             FfiConverterInt.write(value.`toastNonce`, buf)
