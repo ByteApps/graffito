@@ -541,6 +541,22 @@ fileprivate struct FfiConverterUInt64: FfiConverterPrimitive {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterFloat: FfiConverterPrimitive {
+    typealias FfiType = Float
+    typealias SwiftType = Float
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Float {
+        return try lift(readFloat(&buf))
+    }
+
+    public static func write(_ value: Float, into buf: inout [UInt8]) {
+        writeFloat(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterBool : FfiConverter {
     typealias FfiType = Int8
     typealias SwiftType = Bool
@@ -1225,6 +1241,20 @@ public protocol GraffitoAppProtocol: AnyObject, Sendable {
     
     func ui()  -> UiView
     
+    /**
+     * Test hook: route `text` as if the camera had decoded it, for the scan
+     * that is open now. Works in fixture mode and in builds with the
+     * `test-hooks` feature; elsewhere it does nothing and answers `Failed`.
+     */
+    func injectScan(text: String)  -> ScanStep
+    
+    /**
+     * Start a scan session for the scan that is open now (`modals().scan_purpose`).
+     * Call it when the scanner screen appears. With no scan open, the
+     * session's first frame answers `Failed`.
+     */
+    func scanSession()  -> ScanSession
+    
 }
 /**
  * The app object. `Send + Sync`; state sits behind a mutex that is released
@@ -1814,6 +1844,35 @@ open func ui() -> UiView  {
     return try!  FfiConverterTypeUiView_lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_graffito_ffi_fn_method_graffitoapp_ui(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Test hook: route `text` as if the camera had decoded it, for the scan
+     * that is open now. Works in fixture mode and in builds with the
+     * `test-hooks` feature; elsewhere it does nothing and answers `Failed`.
+     */
+open func injectScan(text: String) -> ScanStep  {
+    return try!  FfiConverterTypeScanStep_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_inject_scan(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(text),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Start a scan session for the scan that is open now (`modals().scan_purpose`).
+     * Call it when the scanner screen appears. With no scan open, the
+     * session's first frame answers `Failed`.
+     */
+open func scanSession() -> ScanSession  {
+    return try!  FfiConverterTypeScanSession_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_graffitoapp_scan_session(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -2648,6 +2707,145 @@ public func FfiConverterTypePlatformHost_lift(_ handle: UInt64) throws -> Platfo
 
 
 
+
+
+/**
+ * One open scan. Create it with `GraffitoApp::scan_session()` when the
+ * scanner screen appears; feed it frames from the camera analysis thread.
+ */
+public protocol ScanSessionProtocol: AnyObject, Sendable {
+    
+    /**
+     * Decode one camera frame and route what it holds. `luma` is the Y plane
+     * (one byte per pixel, `row_stride` bytes per row). Safe to call from the
+     * camera analysis thread. After `Done` or `Failed`, stop sending frames.
+     */
+    func pushFrame(luma: Data, width: UInt32, height: UInt32, rowStride: UInt32)  -> ScanStep
+    
+}
+/**
+ * One open scan. Create it with `GraffitoApp::scan_session()` when the
+ * scanner screen appears; feed it frames from the camera analysis thread.
+ */
+open class ScanSession: ScanSessionProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_graffito_ffi_fn_clone_scansession(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_graffito_ffi_fn_free_scansession(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * Decode one camera frame and route what it holds. `luma` is the Y plane
+     * (one byte per pixel, `row_stride` bytes per row). Safe to call from the
+     * camera analysis thread. After `Done` or `Failed`, stop sending frames.
+     */
+open func pushFrame(luma: Data, width: UInt32, height: UInt32, rowStride: UInt32) -> ScanStep  {
+    return try!  FfiConverterTypeScanStep_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_graffito_ffi_fn_method_scansession_push_frame(
+            self.uniffiCloneHandle(),
+        FfiConverterData.lower(luma),
+        FfiConverterUInt32.lower(width),
+        FfiConverterUInt32.lower(height),
+        FfiConverterUInt32.lower(rowStride),uniffiCallStatus
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeScanSession: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = ScanSession
+
+    public static func lift(_ handle: UInt64) throws -> ScanSession {
+        return ScanSession(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: ScanSession) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ScanSession {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: ScanSession, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeScanSession_lift(_ handle: UInt64) throws -> ScanSession {
+    return try FfiConverterTypeScanSession.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeScanSession_lower(_ value: ScanSession) -> UInt64 {
+    return FfiConverterTypeScanSession.lower(value)
+}
+
+
+
+
 /**
  * Start-up configuration of a real (non-fixture) app.
  */
@@ -3228,6 +3426,99 @@ public func FfiConverterTypeGraffitoError_lift(_ buf: RustBuffer) throws -> Graf
 @Sendable public func FfiConverterTypeGraffitoError_lower(_ value: GraffitoError) -> RustBuffer {
     return FfiConverterTypeGraffitoError.lower(value)
 }
+
+
+/**
+ * What one frame did to the scan.
+ */
+
+public enum ScanStep: Equatable, Hashable {
+    
+    /**
+     * Nothing complete yet; keep sending frames. `progress` is the fraction
+     * of an animated QR reassembled so far (0 for a plain QR).
+     */
+    case `continue`(progress: Float
+    )
+    /**
+     * The scan completed and its result went into the shell. Stop the camera.
+     */
+    case done
+    /**
+     * The scan cannot complete (cancelled, not open, not supported, a bad
+     * frame). Stop the camera; `reason` is for a log, not for the user.
+     */
+    case failed(reason: String
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ScanStep: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeScanStep: FfiConverterRustBuffer {
+    typealias SwiftType = ScanStep
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ScanStep {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .`continue`(progress: try FfiConverterFloat.read(from: &buf)
+        )
+        
+        case 2: return .done
+        
+        case 3: return .failed(reason: try FfiConverterString.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ScanStep, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .`continue`(progress):
+            writeInt(&buf, Int32(1))
+            FfiConverterFloat.write(progress, into: &buf)
+            
+        
+        case .done:
+            writeInt(&buf, Int32(2))
+        
+        
+        case let .failed(reason):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(reason, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeScanStep_lift(_ buf: RustBuffer) throws -> ScanStep {
+    return try FfiConverterTypeScanStep.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeScanStep_lower(_ value: ScanStep) -> RustBuffer {
+    return FfiConverterTypeScanStep.lower(value)
+}
+
 
 
 /**
@@ -4037,6 +4328,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_ui() != 42491) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_inject_scan() != 26394) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_scan_session() != 47791) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_graffito_ffi_checksum_method_platformhost_clipboard_text() != 10028) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4074,6 +4371,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_method_platformhost_set_secure_screen() != 25024) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_graffito_ffi_checksum_method_scansession_push_frame() != 61767) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_constructor_graffitoapp_new() != 31223) {

@@ -236,8 +236,9 @@ impl State {
     pub fn dispatch_change(&mut self, a: ChangeAction) {
         match a {
             ChangeAction::ChangePick(a0) => self.on_change_pick(a0.into()),
-            // Hand-wired in `run()`; see the header.
-            ChangeAction::ChangeScan => {}
+            // The Slint app hand-wires this in `run()`; a native front end's
+            // bridge decodes the frames (`graffito_shell::scan`).
+            ChangeAction::ChangeScan => self.begin_scan(crate::ScanPurpose::Change),
         }
     }
 
@@ -265,8 +266,7 @@ impl State {
             FundingWalletScreenAction::FundingChanged(a0) => self.on_funding_changed(a0.into()),
             FundingWalletScreenAction::FundingFile => self.on_funding_file(),
             FundingWalletScreenAction::FundingUse => self.on_funding_use(),
-            // Hand-wired in `run()`; see the header.
-            FundingWalletScreenAction::FundingScan => {}
+            FundingWalletScreenAction::FundingScan => self.begin_scan(crate::ScanPurpose::Funding),
         }
     }
 
@@ -358,8 +358,7 @@ impl State {
             ContactsAction::SyncContactsNow => self.on_sync_contacts_now(),
             ContactsAction::PickContact(a0) => self.on_pick_contact(a0.into()),
             ContactsAction::ConfirmRemove(a0, a1) => self.on_confirm_remove(a0.into(), a1.into()),
-            // Hand-wired in `run()`; see the header.
-            ContactsAction::ContactScan => {}
+            ContactsAction::ContactScan => self.begin_scan(crate::ScanPurpose::Contact),
         }
     }
 
@@ -376,8 +375,7 @@ impl State {
     pub fn dispatch_import_signed_psbt(&mut self, a: ImportSignedPsbtAction) {
         match a {
             ImportSignedPsbtAction::PsbtImportFile => self.on_psbt_import_file(),
-            // Hand-wired in `run()`; see the header.
-            ImportSignedPsbtAction::PsbtImportScan => {}
+            ImportSignedPsbtAction::PsbtImportScan => self.begin_scan(crate::ScanPurpose::SignedPsbt),
         }
     }
 
@@ -470,6 +468,7 @@ impl State {
             // Same body as the hand-wired `Ui.cancel-scan` handler.
             scan_cancel.store(true, std::sync::atomic::Ordering::Relaxed);
             self.view.ui.scanning = false;
+            self.view.modals.scan_purpose = None;
         } else {
             self.dispatch_ui(a);
         }

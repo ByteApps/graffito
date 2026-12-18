@@ -235,6 +235,7 @@ val stateVariantFixtures: Set<String> = setOf(
     "pay-from-coins", "compose-public", "coins-spending", "sweep-ready", "consolidate-ready",
     "funding-wallets-empty", "funding-wallet-blank", "funding-wallet-invalid", "export-psbt-multiframe",
     "import-signed-psbt-error",
+    "scanner-contact", "scanner-change", "scanner-funding", "scanner-psbt-progress", "change-custom",
     "private-keys-hidden", "private-keys-recovery", "private-keys-wif",
     "quantum-keys-no-key", "quantum-keys-has-key",
 )

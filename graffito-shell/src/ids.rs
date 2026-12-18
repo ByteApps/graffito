@@ -93,6 +93,7 @@ pub const EXTRA_IDS: &[(&str, &str)] = &[
     ("home.note-row.<n>.text", "label: note text preview"),
     ("import-key.feedback", "label: what the typed key is, or why it is refused"),
     ("import-key.field", "field: key material to import"),
+    ("import-key.suggestion.<n>", "button: autocomplete word <n> (0-based) for the last typed word"),
     ("modal.bump-dialog.rate-field", "field: replacement fee rate"),
     ("modal.fund-rename.field", "field: funding wallet name"),
     ("modal.nb-rename.field", "field: notebook name"),

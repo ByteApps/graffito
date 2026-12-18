@@ -161,8 +161,13 @@ class WaveFiveBRealModeTest {
         rule.onNodeWithTag(Ids.FUNDING_DESCRIPTOR_FIELD).performTextInput(descriptor)
         rule.waitUntil(WAIT_MS) { model.views.value!!.fundingWalletScreen.fundingValid }
         tap(Ids.FUNDING_SAVE)
-        // Saving scans the wallet and returns to Compose with external funding armed; a refusal stays on the screen.
-        rule.waitUntil(180_000) { model.views.value?.ui?.screen == Route.COMPOSE || model.views.value?.ui?.status?.isNotEmpty() == true }
+        // Saving scans the wallet in the background ("scanning funding wallet…" shows at once, Save is disabled) and
+        // returns to Compose with external funding armed; a refusal stays on the screen with its reason.
+        rule.waitUntil(WAIT_MS) { model.views.value!!.fundingWalletScreen.fundingBusy || model.views.value?.ui?.screen == Route.COMPOSE }
+        rule.waitUntil(180_000) {
+            val v = model.views.value
+            v?.ui?.screen == Route.COMPOSE || (v != null && !v.fundingWalletScreen.fundingBusy && v.ui.status.isNotEmpty())
+        }
         if (model.views.value?.ui?.screen != Route.COMPOSE) fail("the wallet was not accepted. ${why()}")
         waitRoute(Route.COMPOSE)
         assertTrue("paying from the external wallet", model.views.value!!.ui.fundExternal)

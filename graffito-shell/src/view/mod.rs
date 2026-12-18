@@ -73,6 +73,11 @@ pub struct UiView {
     pub net_busy: bool,
     /// `in-out`.
     pub wallet_scan_busy: bool,
+    /// `in`. True while the fee rates are unknown and the fetch is still RUNNING
+    /// (a failed fetch leaves it false so a tap can retry) and the open
+    /// screen's rate is not a custom one: Sign / Combine are
+    /// disabled until they land or the user types a custom rate.
+    pub fees_pending: bool,
     /// `in-out`.
     pub toast_text: String,
     /// `in-out`.
@@ -295,6 +300,7 @@ impl Default for UiView {
             status_fee_too_low: false,
             net_busy: false,
             wallet_scan_busy: false,
+            fees_pending: false,
             toast_text: Default::default(),
             toast_open: Default::default(),
             toast_nonce: Default::default(),
@@ -418,6 +424,11 @@ pub struct ModalsView {
     pub scan_progress: f32,
     /// `in`.
     pub scan_hint: String,
+    /// What the open scan is for; `None` when none is open. Shell-written.
+    pub scan_purpose: Option<crate::scan::ScanPurpose>,
+    /// True while the open scan reads secret material (hide the screen from
+    /// screenshots). Shell-written.
+    pub scan_secure: bool,
     /// `in-out`.
     pub rename_input: String,
     /// `in-out`.
@@ -457,6 +468,8 @@ impl Default for ModalsView {
             fund_rename_input: Default::default(),
             scan_progress: Default::default(),
             scan_hint: "Point the QR code at the camera".into(),
+            scan_purpose: None,
+            scan_secure: false,
             rename_input: Default::default(),
             rename_synced: Default::default(),
             rename_pq_input: Default::default(),

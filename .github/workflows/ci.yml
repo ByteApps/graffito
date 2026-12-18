@@ -191,12 +191,13 @@ jobs:
       # The bridge crate links graffito-platform's keychain too (macOS, iOS
       # and Android only), so its unit tests run here, not on Linux. Their
       # fixture-count pin went stale through two waves before this ran.
-      # --lib only: tests/contract.rs reads UniFFI metadata out of the
-      # rlib, which works on the pinned local toolchain (1.96) and not on
-      # this job's stable (1.100); the contract itself is checked by
-      # scripts/build-bridge.sh --check on the pinned toolchain.
-      - name: Bridge (graffito-ffi) unit tests
-        run: cargo test --locked -p graffito-ffi --lib
+      # tests/contract.rs checks the bridge interface against the golden
+      # dump here too: it finds the rlibs in both of cargo's build-dir
+      # layouts (flat deps/ up to 1.9x, per-unit build/<pkg>/<hash>/out/
+      # on current stable), so it runs on this job's stable as well as on
+      # the pinned local toolchain.
+      - name: Bridge (graffito-ffi) unit and contract tests
+        run: cargo test --locked -p graffito-ffi
 
   ios-app:
     needs: changes
@@ -250,12 +251,22 @@ jobs:
   # builds the test-hooks library for x86_64 and tells Gradle to package that
   # ABI; nothing here touches the arm64 jniLibs. The Kotlin bindings are
   # committed (scripts/build-bridge.sh --android regenerates them), so only
-  # the .so is built. No node: the real-node suites are not part of it.
-  native-android-app:
+  # the .so is built.
+  #
+  # The suite runs as 4 shards, each on its own runner, emulator and regtest
+  # node, with whole test classes assigned by scripts/android-test-shard.py
+  # (one emulator ran it in ~44 min; a failure re-ran all of it). The required
+  # check keeps its name: native-android-app below waits for every shard and
+  # checks the combined totals and that every class reported results.
+  native-android-shard:
     if: ${{ !inputs.apple_only }}
-    name: Native Android app (build + instrumentation tests)
+    name: Native Android tests (shard ${{ matrix.shard }} of 4)
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - name: Fetch git dependencies over https
@@ -399,6 +410,12 @@ jobs:
             echo "CORE_RPC_PASS=$pass"
             echo "CN_WATCH_WALLET=ci-watch-${GITHUB_RUN_ID}"
           } >> "$GITHUB_ENV"
+      - name: This shard's test classes
+        run: |
+          classes="$(python3 scripts/android-test-shard.py --shards 4 --index ${{ matrix.shard }})"
+          test -n "$classes"
+          echo "$classes" | tr ',' '\n'
+          echo "SHARD_CLASSES=$classes" >> "$GITHUB_ENV"
       - name: Instrumentation tests (API 36, x86_64, Google APIs)
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -416,19 +433,26 @@ jobs:
           script: |
             mkdir -p "$GITHUB_WORKSPACE/android/native/app/build" && adb logcat -c || true
             sh -c 'adb logcat -v threadtime > "$GITHUB_WORKSPACE/android/native/app/build/device-logcat.txt" 2>&1 &'
-            adb reverse tcp:18443 tcp:18443 && cd android/native && ./gradlew --console=plain -Pgraffito.abis=x86_64 -Pandroid.testInstrumentationRunnerArguments.node_port=18443 -Pandroid.testInstrumentationRunnerArguments.node_user="$CORE_RPC_USER" -Pandroid.testInstrumentationRunnerArguments.node_pass="$CORE_RPC_PASS" -Pandroid.testInstrumentationRunnerArguments.require_node=1 :app:connectedDebugAndroidTest
+            adb reverse tcp:18443 tcp:18443 && cd android/native && ./gradlew --console=plain -Pgraffito.abis=x86_64 -Pandroid.testInstrumentationRunnerArguments.node_port=18443 -Pandroid.testInstrumentationRunnerArguments.node_user="$CORE_RPC_USER" -Pandroid.testInstrumentationRunnerArguments.node_pass="$CORE_RPC_PASS" -Pandroid.testInstrumentationRunnerArguments.require_node=1 -Pandroid.testInstrumentationRunnerArguments.class="$SHARD_CLASSES" :app:connectedDebugAndroidTest
       - name: Test totals and floor
         # Runs after a failed emulator step too, so the log always says how many
-        # tests ran. The floor exists so an empty or partial run cannot pass:
-        # raise it as the suite grows (same number as ANDROID_TEST_FLOOR in
-        # scripts/native-verify.sh).
+        # tests ran. A shard that ran nothing fails here; the suite-wide floor
+        # and the every-class check are in native-android-app.
         if: always()
-        run: python3 scripts/junit-totals.py android/native/app/build/outputs/androidTest-results --floor 120
+        run: python3 scripts/junit-totals.py android/native/app/build/outputs/androidTest-results --floor 1
+      - name: Upload JUnit results for the combined check
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-android-junit-${{ matrix.shard }}
+          path: android/native/app/build/outputs/androidTest-results/
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Upload test results and screenshots
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: native-android-test-results
+          name: native-android-test-results-${{ matrix.shard }}
           path: |
             android/native/app/build/outputs/androidTest-results/
             android/native/app/build/outputs/connected_android_test_additional_output/
@@ -436,6 +460,33 @@ jobs:
             android/native/app/build/device-logcat.txt
           if-no-files-found: ignore
           retention-days: 7
+
+  # The required check: passes only when every shard passed, the shards
+  # together ran at least the floor (raise it as the suite grows; same number
+  # as ANDROID_TEST_FLOOR in scripts/native-verify.sh), and every test class
+  # in the suite reported results, so a class no shard ran cannot pass.
+  native-android-app:
+    if: ${{ always() && !inputs.apple_only }}
+    needs: native-android-shard
+    name: Native Android app (build + instrumentation tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-android-junit-*
+          path: junit
+      - name: Every shard passed
+        run: |
+          echo "shards: ${{ needs.native-android-shard.result }}"
+          test "${{ needs.native-android-shard.result }}" = success
+      - name: Shard plan self-test
+        run: python3 scripts/android-test-shard.py --self-test
+      - name: Combined totals and floor
+        run: python3 scripts/junit-totals.py junit --floor 120
+      - name: Every test class reported results
+        run: python3 scripts/android-test-shard.py --check junit
 
   # GitHub sometimes runs out of its macOS arm64 runners: a Mac or iOS job then waits ~15 min, is
   # "not acquired by Runner of type hosted even after multiple attempts" and is cancelled (11 times on

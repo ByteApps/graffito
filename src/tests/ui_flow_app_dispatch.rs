@@ -39,6 +39,8 @@ fn deselect_spending_last_signs_via_notebook_branch_no_bail() {
     st.data_dir = dir;
     st.activate(MNEMONIC, false).expect("activate");
     st.fees_fetched_at = Some(std::time::Instant::now());
+    // The node answered with no estimates (case (c)): rates are KNOWN at the minimum relay rate, so money actions are not gated.
+    st.fees = Some(app_core::notes_core::bundle::FeeRates::default());
 
     st.store.as_mut().unwrap().utxos.push(app_core::store::LedgerUtxo {
         txid: NB_TXID.to_string(),

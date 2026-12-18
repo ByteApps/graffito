@@ -68,6 +68,9 @@ class AppViewModel(application: Application, private val options: StartOptions) 
 
     @Volatile private var _app: GraffitoApp? = null
     val app: GraffitoApp get() = checkNotNull(_app) { "the app is not started yet" }
+
+    /** A session for the scan that is open now (the scanner screen's camera frames go to it); null before the app starts. */
+    fun scanSession(): uniffi.graffito_ffi.ScanSession? = _app?.scanSession()
     val isReal: Boolean = !(options.fixture != null && testHooksEnabled())
 
     private val _ready = MutableStateFlow(false)

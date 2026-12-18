@@ -72,7 +72,7 @@ pub const MODALS: [&str; 16] = [
 /// Extra screen-state fixtures: a named state of a route that the plain
 /// `route_name` fixture does not show. Listed after the modals so every
 /// earlier fixture keeps its position.
-pub const VARIANTS: [&str; 38] = [
+pub const VARIANTS: [&str; 43] = [
     // First-run Terms: the accept gate (`terms_accept_mode`), not the
     // read-only re-view the plain `terms` fixture shows.
     "terms-accept",
@@ -136,6 +136,14 @@ pub const VARIANTS: [&str; 38] = [
     "funding-wallet-invalid",
     "export-psbt-multiframe",
     "import-signed-psbt-error",
+    // Native QR scanner (2026-12-15): the scan overlay open for each routed
+    // purpose, and an animated signed-PSBT scan part-way through.
+    "scanner-contact",
+    "scanner-change",
+    "scanner-funding",
+    "scanner-psbt-progress",
+    // Change with the custom-address field open (its Scan QR code button).
+    "change-custom",
     // Wave 6 key states (2026-12-15): Private keys right after the shell's
     // auth step with no format picked yet (nothing secret on screen), the
     // recovery phrase picked, and a notebook's WIF picked (notebook picker
@@ -164,7 +172,7 @@ pub fn fixture_names() -> &'static [&'static str] {
     &NAMES
 }
 
-const NAMES: [&str; 82] = [
+const NAMES: [&str; 87] = [
     "onboarding", "import-key", "backup-words", "quiz", "home", "note", "compose", "contacts",
     "settings", "account-picker", "coins", "activity", "funding-wallet", "export-psbt",
     "import-signed-psbt", "funding-wallets", "sweep", "notebooks", "public-keys", "private-keys",
@@ -182,6 +190,8 @@ const NAMES: [&str; 82] = [
     "pay-from-coins", "compose-public", "coins-spending", "sweep-ready", "consolidate-ready",
     "funding-wallets-empty", "funding-wallet-blank",
     "funding-wallet-invalid", "export-psbt-multiframe", "import-signed-psbt-error",
+    "scanner-contact", "scanner-change", "scanner-funding", "scanner-psbt-progress",
+    "change-custom",
     "private-keys-hidden", "private-keys-recovery",
     "private-keys-wif", "quantum-keys-no-key", "quantum-keys-has-key",
 ];
@@ -461,6 +471,24 @@ fn variant(name: &str) -> Option<Views> {
         "import-signed-psbt-error" => {
             v.ui.screen = Route::ImportSignedPsbt;
             v.ui.status = "import: this PSBT is not signed, or was not made by this app".into();
+        }
+        "change-custom" => {
+            v.ui.screen = Route::Change;
+            v.ui.change_choice = "custom".into();
+        }
+        "scanner-contact" | "scanner-change" | "scanner-funding" | "scanner-psbt-progress" => {
+            let (screen, purpose, progress) = match name {
+                "scanner-contact" => (Route::Contacts, crate::ScanPurpose::Contact, 0.0),
+                "scanner-change" => (Route::Change, crate::ScanPurpose::Change, 0.0),
+                "scanner-funding" => (Route::FundingWallet, crate::ScanPurpose::Funding, 0.0),
+                _ => (Route::ImportSignedPsbt, crate::ScanPurpose::SignedPsbt, 0.5),
+            };
+            v.ui.screen = screen;
+            v.ui.scanning = true;
+            v.modals.scan_purpose = Some(purpose);
+            v.modals.scan_secure = purpose.secure();
+            v.modals.scan_hint = purpose.hint().into();
+            v.modals.scan_progress = progress;
         }
         "contacts-empty" => {
             v.ui.screen = Route::Contacts;
@@ -1019,6 +1047,7 @@ fn base() -> Views {
         coins: Vec::new(),
         coin_title: String::new(),
         expanded: false,
+        busy: false,
     };
     v.ui.funding_wallets = vec![
         fw("aa", "Signer · bc1p5cyxnux…", "taproot · 220,000 sats · 2 coins", true, "bc1p3qkhfe…uhk7"),
@@ -1215,6 +1244,7 @@ fn modal(name: &str) -> Option<Views> {
             v.ui.scanning = true;
             v.modals.scan_progress = 0.4;
             v.modals.scan_hint = "Point the QR code at the camera".into();
+            v.modals.scan_purpose = Some(crate::ScanPurpose::Contact);
         }
         "modal-fund-rename" => {
             screen(&mut v, Route::FundingWallets);

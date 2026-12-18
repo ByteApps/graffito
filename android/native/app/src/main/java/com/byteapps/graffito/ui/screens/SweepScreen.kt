@@ -113,11 +113,16 @@ fun SweepScreen(ui: UiView, view: SweepView, dispatch: (Action) -> Unit, input: 
     val needsFunding = view.sweepFundExternal && !ui.fundingReady
     val label = when {
         ui.walletScanBusy -> "Syncing…"
+        ui.feesPending -> "Loading fee rates…"
         needsFunding -> "Choose a funding wallet first"
         ui.watchOnly || view.sweepFundExternal -> "Sign on another device"
         else -> "Review"
     }
-    val reason = if (ui.walletScanBusy) "Syncing your coins. This is available when it finishes." else ""
+    val reason = when {
+        ui.walletScanBusy -> "Syncing your coins. This is available when it finishes."
+        ui.feesPending -> "Fee rates are loading. Enter your own rate to continue now."
+        else -> ""
+    }
     ScreenScaffold(
         Route.SWEEP, title, onBack, compact = true,
         bottomBar = {
@@ -130,7 +135,7 @@ fun SweepScreen(ui: UiView, view: SweepView, dispatch: (Action) -> Unit, input: 
                             if (needsFunding) { input(ViewInput.FundingReturn(Route.SWEEP)); dispatch(Action.Ui(UiAction.OpenFunding)) }
                             else dispatch(Action.Sweep(SweepAction.SweepSend))
                         },
-                        enabled = !ui.walletScanBusy,
+                        enabled = !ui.walletScanBusy && !ui.feesPending,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(if (needsFunding) Ids.OPEN_FUNDING else Ids.SWEEP_SEND),
                     ) { Text(label) }
                 }

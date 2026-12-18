@@ -76,6 +76,7 @@ object Ids {
     const val IMPORT_SCAN = "import-key.import-scan"
     const val IMPORT_FILE = "import-key.import-file"
     const val IMPORT_FEEDBACK = "import-key.feedback"
+    fun importSuggestion(n: Int) = "import-key.suggestion.$n"
 
     // Account picker. Previous and Next both send `accounts-page` (with -1 / +1).
     const val ACCOUNTS_PAGE = "account-picker.accounts-page"
@@ -262,6 +263,13 @@ object Ids {
     const val PSBT_LOADED = "ui.psbt-loaded"
     const val PSBT_IMPORT_FILE = "import-signed-psbt.psbt-import-file"
     const val PSBT_IMPORT_FIELD = "import-signed-psbt.field"
+    // QR scanning: the overlay, its hint and Cancel, and the scan buttons of the four screens that offer it.
+    const val MODAL_SCANNING = "modal.scanning"
+    const val SCAN_HINT = "modal.scanning.hint"
+    const val CANCEL_SCAN = "ui.cancel-scan"
+    const val CHANGE_SCAN = "change.change-scan"
+    const val FUNDING_SCAN = "funding-wallet-screen.funding-scan"
+    const val PSBT_IMPORT_SCAN = "import-signed-psbt.psbt-import-scan"
 
     // Coins (the Wallet tab) and the sweep / consolidate form.
     const val COINS_SUMMARY = "coins.summary"
@@ -355,6 +363,7 @@ object Ids {
         FUNDING_ADD, FUNDING_REMOVE, FUNDING_REFRESH_WALLET, FUNDING_RENAME, FUNDING_DESCRIPTOR_FIELD, FUNDING_FILE, FUNDING_SAVE,
         MODAL_FUND_RENAME, MODAL_FUND_RENAME_FIELD, FUND_RENAME_SAVE, FUND_RENAME_CANCEL,
         PSBT_BASE64, PSBT_SAVE, PSBT_GOTO_IMPORT, PSBT_COPY, PSBT_LOADED, PSBT_IMPORT_FILE, PSBT_IMPORT_FIELD,
+        MODAL_SCANNING, SCAN_HINT, CANCEL_SCAN, CHANGE_SCAN, FUNDING_SCAN, PSBT_IMPORT_SCAN,
         PRIVATE_KEY_VALUE, PRIVATE_KEY_QR, PRIVATE_KEY_COPY, PRIVATE_KEY_SEEDQR_TOGGLE,
         PQ_FINGERPRINT, PQ_COPY_PUBLIC, PQ_ADVANCED_TOGGLE, PQ_MY_KEY, PQ_IMPORTED_COPY_PUBLIC, PQ_EXTRA_FIELD, PQ_GENERATE,
         PQ_IMPORT_FIELD, PQ_IMPORT_PASTE, PQ_IMPORT_FILE, PQ_IMPORT_SUBMIT, PQ_ERROR, MODAL_PQ_REPLACE, PQ_REPLACE_CONFIRM, PQ_REPLACE_CANCEL,

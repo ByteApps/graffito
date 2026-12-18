@@ -517,10 +517,14 @@ fun ImportKeyScreen(
                 modifier = Modifier.padding(horizontal = 16.dp),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            val suggestions = view.importSuggestions.reveal().trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            // The shell's structured list: one BIP-39 word per element, never the Slint display line
+            // (its "…" and "·" would become chips that type themselves into the phrase).
+            val suggestions = view.importSuggestionWords.reveal()
             if (suggestions.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (s in suggestions) SuggestionChip(onClick = { field.set(applySuggestion(field.text, s)) }, label = { Text(s) })
+                    suggestions.forEachIndexed { i, s ->
+                        SuggestionChip(onClick = { field.set(applySuggestion(field.text, s)) }, label = { Text(s) }, modifier = Modifier.testTag(Ids.importSuggestion(i)))
+                    }
                 }
             }
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer), modifier = Modifier.fillMaxWidth()) {

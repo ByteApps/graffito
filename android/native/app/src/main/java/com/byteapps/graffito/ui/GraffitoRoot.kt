@@ -70,6 +70,7 @@ import com.byteapps.graffito.ui.screens.NoteScreen
 import com.byteapps.graffito.ui.screens.NotebooksScreen
 import com.byteapps.graffito.ui.screens.PublicKeysScreen
 import com.byteapps.graffito.ui.screens.ContactsCallbacks
+import com.byteapps.graffito.ui.screens.ScannerScreen
 import com.byteapps.graffito.ui.screens.ContactsScreen
 import com.byteapps.graffito.ui.screens.RemoveContactDialog
 import com.byteapps.graffito.ui.screens.RenameContactDialog
@@ -299,6 +300,7 @@ fun GraffitoRoot(model: AppViewModel) {
             dispatch = model::dispatch,
             input = model::input,
             reread = model::reread,
+            newScanSession = model::scanSession,
             // A real app routes the flag through the shell (UiAction::SecureScreenChanged
             // reaches PlatformHost.set_secure_screen); a fixture app has no host call.
             onSecureScreen = { on ->
@@ -346,6 +348,8 @@ fun GraffitoContent(
     reread: (ViewSection) -> Unit = {},
     onSecureScreen: (Boolean) -> Unit = {},
     secureWindow: SecureWindow? = null,
+    /** Makes the QR scan session for the scan that is open now (the camera feeds it); null in tests that never open the camera. */
+    newScanSession: () -> uniffi.graffito_ffi.ScanSession? = { null },
 ) {
     val ui = views.ui
     val modals = views.modals
@@ -362,7 +366,8 @@ fun GraffitoContent(
 
     // Screens that show key material are capture-proof (the Slint app's list).
     // A private note's detail is capture-proof too (plan decision 10): the Slint list plus the note text.
-    val secure = isSecureRoute(route, views.note.noteIsPrivate, views.compose.composePrivate, views.confirm.confirmNote.isNotEmpty()) || Modal.PQ_IMPORTED_PRIVATE in modals
+    val secure = isSecureRoute(route, views.note.noteIsPrivate, views.compose.composePrivate, views.confirm.confirmNote.isNotEmpty()) || Modal.PQ_IMPORTED_PRIVATE in modals ||
+        (Modal.SCANNING in modals && views.modalsView.scanSecure)
     LaunchedEffect(secure) { onSecureScreen(secure) }
     // The window flag itself does not wait for the shell: the UI holds it while any secure
     // content is composed (see SecureWindow). Without a host-owned one (tests, previews) the
@@ -373,7 +378,7 @@ fun GraffitoContent(
         val activity = androidx.compose.ui.platform.LocalContext.current.findActivity()
         androidx.compose.runtime.DisposableEffect(activity) { sw.bind(activity?.window); onDispose { sw.bind(null) } }
     }
-    if (Modal.PQ_IMPORTED_PRIVATE in modals) HoldSecure(sw)
+    if (Modal.PQ_IMPORTED_PRIVATE in modals || (Modal.SCANNING in modals && views.modalsView.scanSecure)) HoldSecure(sw)
 
     // The shell's toast (copy confirmations), and a local notice for what this
     // build cannot do yet.
@@ -592,6 +597,7 @@ fun GraffitoContent(
                         onAddress = { input(ViewInput.ContactInput(it)) },
                         onRename = { a, n, synced -> dispatch(Action.Ui(UiAction.StartRename(a, n, synced))) },
                         onRemove = { a, n -> dispatch(Action.Contacts(ContactsAction.ConfirmRemove(a, n))) },
+                        onScan = { dispatch(Action.Contacts(ContactsAction.ContactScan)) },
                         onBack = back,
                     ),
                 )
@@ -636,6 +642,14 @@ fun GraffitoContent(
         }
     }
     // Dialogs stay inside the provider: their windows read the overlay security.
+    if (Modal.SCANNING in modals) {
+        ScannerScreen(
+            hint = views.modalsView.scanHint,
+            shellProgress = views.modalsView.scanProgress,
+            newSession = newScanSession,
+            onCancel = { dispatch(Action.Ui(UiAction.CancelScan)) },
+        )
+    }
     if (Modal.NB_RENAME in modals) {
         NbRenameDialog(
             views.modalsView,

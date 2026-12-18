@@ -246,6 +246,15 @@ pub enum SyncStatus {
 /// armor parsed (inner `Result`).
 pub type PqRecipientCacheEntry = (String, Option<Result<(app_core::passphrase::MlKemLevel, String), String>>);
 
+/// An external-wallet activation scan running on a worker thread.
+#[derive(Clone, Debug)]
+pub struct FundingActivation {
+    pub gen: u64,
+    pub id: String,
+    /// The screen the user tapped from; a result lands only if still there.
+    pub origin: Route,
+}
+
 pub struct State {
     pub data_dir: PathBuf,
     pub network: Network,
@@ -359,6 +368,26 @@ pub struct State {
     /// so a repeat open within ~60s is a free cache hit instead of another
     /// pair of requests. `None` = never fetched this session.
     pub fees_fetched_at: Option<std::time::Instant>,
+    /// Generation of the fee/price fetch running on a worker, if any (at most
+    /// one; a duplicate request while it runs is coalesced). A result whose
+    /// generation is not this one is dropped.
+    pub fees_inflight: Option<u64>,
+    pub fees_fetch_gen: u64,
+    /// The last fetch failed and `fees` is still unknown: money actions stay
+    /// gated (unless the user picked a custom rate) and a plain status shows.
+    pub fees_failed: bool,
+    /// The (network, node base) the current `fees` came from. When the user
+    /// switches node or network the cached rates belong to the old one, so
+    /// `update_fees_gate` drops them and fetches again.
+    pub fees_node: Option<(Network, String)>,
+    /// The last fetch succeeded but the node gave no usable estimate: `fees` holds the
+    /// minimum relay rate ([`pending::MIN_RELAY_SAT_VB`]) and the UI says so.
+    pub fees_no_estimate: bool,
+    /// When the in-flight fetch started (watchdog, [`pending::FEES_FETCH_DEADLINE`]).
+    pub fees_inflight_since: Option<std::time::Instant>,
+    /// Speed-up the user asked for before any fee rate was known; opened when
+    /// the fetch lands (ref, is_note, screen it was asked from).
+    pub bump_after_fees: Option<(String, bool, Route)>,
     pub to_address: Option<String>, // None = self-note
     /// Multi-recipient directed notes: EXTRA recipient addresses beyond
     /// `to_address` (the compose screen's removable To-chips). Empty =
@@ -711,6 +740,19 @@ pub struct State {
     /// button shows the busy state and is disabled; other rows stay
     /// tappable. None when nothing is in flight.
     pub act_pending_ref: Option<String>,
+    /// In-flight `activate_funding_wallet` scan (off the shell thread), if any.
+    pub funding_act: Option<FundingActivation>,
+    /// Generation counter for `funding_act`; a stale generation's result is dropped.
+    pub funding_act_gen: u64,
+    /// In-flight Pay-from header-tap wallet scan (off the shell thread), if any.
+    pub payfrom_scan: Option<FundingActivation>,
+    pub payfrom_scan_gen: u64,
+    /// In-flight "Refresh balance" scan on the External wallets list, if any.
+    pub refresh_scan: Option<FundingActivation>,
+    pub refresh_scan_gen: u64,
+    /// In-flight watch-mode bump fetch (`fetch_tx_io`) on a worker: (gen, ref id).
+    pub bump_fetch: Option<(u64, String)>,
+    pub bump_fetch_gen: u64,
     /// CHANGE 5 (activate()-spending-cache fix, 2026-07-17): true once the
     /// user has EXPLICITLY picked a "Pay from" source this compose session
     /// (the compact picker or the Pay-from screen's row tap) — guards a
@@ -1438,6 +1480,13 @@ impl State {
             fees: None,
             usd: None,
             fees_fetched_at: None,
+            fees_inflight: None,
+            fees_fetch_gen: 0,
+            fees_failed: false,
+            fees_node: None,
+            fees_no_estimate: false,
+            fees_inflight_since: None,
+            bump_after_fees: None,
             to_address: None,
             to_addresses_extra: Vec::new(),
             picking_extra: false,
@@ -1505,6 +1554,14 @@ impl State {
             change_choice: String::new(),
             compose_busy: false,
             act_pending_ref: None,
+            funding_act: None,
+            funding_act_gen: 0,
+            payfrom_scan: None,
+            payfrom_scan_gen: 0,
+            refresh_scan: None,
+            refresh_scan_gen: 0,
+            bump_fetch: None,
+            bump_fetch_gen: 0,
             payfrom_manual: false,
             wallet_tx_busy: false,
             scan_gate: app_core::scan_gate::ScanGate::new(),
@@ -2335,6 +2392,14 @@ pub fn getrandom_fill(buf: &mut [u8]) -> Result<(), ()> {
 mod onboarding_contract_tests;
 #[cfg(test)]
 mod read_path_tests;
+#[cfg(test)]
+mod funding_activation_tests;
+#[cfg(test)]
+mod fees_async_tests;
+#[cfg(test)]
+mod async_net_tests;
+#[cfg(test)]
+mod net_thread_contract_tests;
 
 #[cfg(test)]
 mod send_probe {

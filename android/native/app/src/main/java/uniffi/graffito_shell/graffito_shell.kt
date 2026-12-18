@@ -2652,6 +2652,11 @@ data class FundingWalletRow (
     var `coinTitle`: kotlin.String
     , 
     var `expanded`: kotlin.Boolean
+    , 
+    /**
+     * A scan of this wallet runs off the shell thread (its header and ↻ are disabled).
+     */
+    var `busy`: kotlin.Boolean
     
 ){
     
@@ -2676,6 +2681,7 @@ public object FfiConverterTypeFundingWalletRow: FfiConverterRustBuffer<FundingWa
             FfiConverterSequenceTypeSpendCoin.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -2687,7 +2693,8 @@ public object FfiConverterTypeFundingWalletRow: FfiConverterRustBuffer<FundingWa
             FfiConverterString.allocationSize(value.`changeAddr`) +
             FfiConverterSequenceTypeSpendCoin.allocationSize(value.`coins`) +
             FfiConverterString.allocationSize(value.`coinTitle`) +
-            FfiConverterBoolean.allocationSize(value.`expanded`)
+            FfiConverterBoolean.allocationSize(value.`expanded`) +
+            FfiConverterBoolean.allocationSize(value.`busy`)
     )
 
     override fun write(value: FundingWalletRow, buf: ByteBuffer) {
@@ -2699,6 +2706,7 @@ public object FfiConverterTypeFundingWalletRow: FfiConverterRustBuffer<FundingWa
             FfiConverterSequenceTypeSpendCoin.write(value.`coins`, buf)
             FfiConverterString.write(value.`coinTitle`, buf)
             FfiConverterBoolean.write(value.`expanded`, buf)
+            FfiConverterBoolean.write(value.`busy`, buf)
     }
 }
 
@@ -2722,6 +2730,11 @@ data class FundingWalletScreenView (
      * `in`.
      */
     var `fundingValid`: kotlin.Boolean
+    , 
+    /**
+     * `in`. True while the wallet's first scan runs (Save is disabled).
+     */
+    var `fundingBusy`: kotlin.Boolean
     
 ){
     
@@ -2741,19 +2754,22 @@ public object FfiConverterTypeFundingWalletScreenView: FfiConverterRustBuffer<Fu
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
     override fun allocationSize(value: FundingWalletScreenView) = (
             FfiConverterString.allocationSize(value.`fundingDescriptor`) +
             FfiConverterString.allocationSize(value.`fundingFeedback`) +
-            FfiConverterBoolean.allocationSize(value.`fundingValid`)
+            FfiConverterBoolean.allocationSize(value.`fundingValid`) +
+            FfiConverterBoolean.allocationSize(value.`fundingBusy`)
     )
 
     override fun write(value: FundingWalletScreenView, buf: ByteBuffer) {
             FfiConverterString.write(value.`fundingDescriptor`, buf)
             FfiConverterString.write(value.`fundingFeedback`, buf)
             FfiConverterBoolean.write(value.`fundingValid`, buf)
+            FfiConverterBoolean.write(value.`fundingBusy`, buf)
     }
 }
 
@@ -2917,7 +2933,8 @@ data class ImportKeyView (
     var `importFeedbackOk`: kotlin.Boolean
     , 
     /**
-     * `in`.
+     * `in`. The Slint app's display line for the autocomplete words
+     * (`"… a · b"`). Native clients render `import_suggestion_words` instead.
      */
     var `importSuggestions`: Secret
     , 
@@ -2941,6 +2958,14 @@ data class ImportKeyView (
      * screen is left.
      */
     var `importNotice`: kotlin.String
+    , 
+    /**
+     * `in`. The autocomplete words for the last typed token, one BIP-39
+     * English word per element (lowercase letters only, at most six, no
+     * separators); empty when there is nothing to suggest. Secret-typed
+     * because they reveal the user's partial word. One chip per element.
+     */
+    var `importSuggestionWords`: SecretList
     
 ){
     
@@ -2964,6 +2989,7 @@ public object FfiConverterTypeImportKeyView: FfiConverterRustBuffer<ImportKeyVie
             FfiConverterBoolean.read(buf),
             FfiConverterTypeImportFeedbackKind.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterTypeSecretList.read(buf),
         )
     }
 
@@ -2974,7 +3000,8 @@ public object FfiConverterTypeImportKeyView: FfiConverterRustBuffer<ImportKeyVie
             FfiConverterTypeSecret.allocationSize(value.`importSuggestions`) +
             FfiConverterBoolean.allocationSize(value.`importReady`) +
             FfiConverterTypeImportFeedbackKind.allocationSize(value.`importFeedbackKind`) +
-            FfiConverterString.allocationSize(value.`importNotice`)
+            FfiConverterString.allocationSize(value.`importNotice`) +
+            FfiConverterTypeSecretList.allocationSize(value.`importSuggestionWords`)
     )
 
     override fun write(value: ImportKeyView, buf: ByteBuffer) {
@@ -2985,6 +3012,7 @@ public object FfiConverterTypeImportKeyView: FfiConverterRustBuffer<ImportKeyVie
             FfiConverterBoolean.write(value.`importReady`, buf)
             FfiConverterTypeImportFeedbackKind.write(value.`importFeedbackKind`, buf)
             FfiConverterString.write(value.`importNotice`, buf)
+            FfiConverterTypeSecretList.write(value.`importSuggestionWords`, buf)
     }
 }
 
@@ -3111,6 +3139,17 @@ data class ModalsView (
     var `scanHint`: kotlin.String
     , 
     /**
+     * What the open scan is for; `None` when none is open. Shell-written.
+     */
+    var `scanPurpose`: ScanPurpose?
+    , 
+    /**
+     * True while the open scan reads secret material (hide the screen from
+     * screenshots). Shell-written.
+     */
+    var `scanSecure`: kotlin.Boolean
+    , 
+    /**
      * `in-out`.
      */
     var `renameInput`: kotlin.String
@@ -3201,6 +3240,8 @@ public object FfiConverterTypeModalsView: FfiConverterRustBuffer<ModalsView> {
             FfiConverterString.read(buf),
             FfiConverterFloat.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterOptionalTypeScanPurpose.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterString.read(buf),
@@ -3225,6 +3266,8 @@ public object FfiConverterTypeModalsView: FfiConverterRustBuffer<ModalsView> {
             FfiConverterString.allocationSize(value.`fundRenameInput`) +
             FfiConverterFloat.allocationSize(value.`scanProgress`) +
             FfiConverterString.allocationSize(value.`scanHint`) +
+            FfiConverterOptionalTypeScanPurpose.allocationSize(value.`scanPurpose`) +
+            FfiConverterBoolean.allocationSize(value.`scanSecure`) +
             FfiConverterString.allocationSize(value.`renameInput`) +
             FfiConverterBoolean.allocationSize(value.`renameSynced`) +
             FfiConverterString.allocationSize(value.`renamePqInput`) +
@@ -3248,6 +3291,8 @@ public object FfiConverterTypeModalsView: FfiConverterRustBuffer<ModalsView> {
             FfiConverterString.write(value.`fundRenameInput`, buf)
             FfiConverterFloat.write(value.`scanProgress`, buf)
             FfiConverterString.write(value.`scanHint`, buf)
+            FfiConverterOptionalTypeScanPurpose.write(value.`scanPurpose`, buf)
+            FfiConverterBoolean.write(value.`scanSecure`, buf)
             FfiConverterString.write(value.`renameInput`, buf)
             FfiConverterBoolean.write(value.`renameSynced`, buf)
             FfiConverterString.write(value.`renamePqInput`, buf)
@@ -5289,6 +5334,14 @@ data class UiView (
     var `walletScanBusy`: kotlin.Boolean
     , 
     /**
+     * `in`. True while the fee rates are unknown and the fetch is still RUNNING
+     * (a failed fetch leaves it false so a tap can retry) and the open
+     * screen's rate is not a custom one: Sign / Combine are
+     * disabled until they land or the user types a custom rate.
+     */
+    var `feesPending`: kotlin.Boolean
+    , 
+    /**
      * `in-out`.
      */
     var `toastText`: kotlin.String
@@ -5831,6 +5884,7 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterInt.read(buf),
@@ -5943,6 +5997,7 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterString.allocationSize(value.`status`) +
             FfiConverterBoolean.allocationSize(value.`netBusy`) +
             FfiConverterBoolean.allocationSize(value.`walletScanBusy`) +
+            FfiConverterBoolean.allocationSize(value.`feesPending`) +
             FfiConverterString.allocationSize(value.`toastText`) +
             FfiConverterBoolean.allocationSize(value.`toastOpen`) +
             FfiConverterInt.allocationSize(value.`toastNonce`) +
@@ -6054,6 +6109,7 @@ public object FfiConverterTypeUiView: FfiConverterRustBuffer<UiView> {
             FfiConverterString.write(value.`status`, buf)
             FfiConverterBoolean.write(value.`netBusy`, buf)
             FfiConverterBoolean.write(value.`walletScanBusy`, buf)
+            FfiConverterBoolean.write(value.`feesPending`, buf)
             FfiConverterString.write(value.`toastText`, buf)
             FfiConverterBoolean.write(value.`toastOpen`, buf)
             FfiConverterInt.write(value.`toastNonce`, buf)
@@ -10544,6 +10600,63 @@ public object FfiConverterTypeRoute: FfiConverterRustBuffer<Route> {
     override fun allocationSize(value: Route) = 4UL
 
     override fun write(value: Route, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * What a scan is for. One value per `*Scan` action.
+ */
+
+enum class ScanPurpose {
+    
+    /**
+     * A key or SeedQR for the import screen. Secret material: the screen
+     * asks for `FLAG_SECURE`. Not routed by this unit (see
+     * `docs/plans/native-ui-contracts.md`, "Contract additions (scanner)").
+     */
+    IMPORT_KEY,
+    /**
+     * A recipient address for the contacts picker.
+     */
+    CONTACT,
+    /**
+     * A custom change address for Compose.
+     */
+    CHANGE,
+    /**
+     * A funding-wallet descriptor, xpub or account UR.
+     */
+    FUNDING,
+    /**
+     * A signed PSBT (single QR or animated `crypto-psbt`).
+     */
+    SIGNED_PSBT;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeScanPurpose: FfiConverterRustBuffer<ScanPurpose> {
+    override fun read(buf: ByteBuffer) = try {
+        ScanPurpose.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: ScanPurpose) = 4UL
+
+    override fun write(value: ScanPurpose, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }
@@ -15492,6 +15605,38 @@ public object FfiConverterTypeViewInput : FfiConverterRustBuffer<ViewInput>{
 }
 
 
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeScanPurpose: FfiConverterRustBuffer<ScanPurpose?> {
+    override fun read(buf: ByteBuffer): ScanPurpose? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeScanPurpose.read(buf)
+    }
+
+    override fun allocationSize(value: ScanPurpose?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeScanPurpose.allocationSize(value)
+        }
+    }
+
+    override fun write(value: ScanPurpose?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeScanPurpose.write(value, buf)
+        }
+    }
+}
 
 
 

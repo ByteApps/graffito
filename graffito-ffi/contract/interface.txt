@@ -168,10 +168,12 @@ record FundingWalletRow
   coins: Vec<SpendCoin>
   coin_title: String
   expanded: bool
+  busy: bool
 record FundingWalletScreenView
   funding_descriptor: String
   funding_feedback: String
   funding_valid: bool
+  funding_busy: bool
 record FundingWalletsView
 record HomeView
   address_qr: QrMatrix
@@ -191,6 +193,7 @@ record ImportKeyView
   import_ready: bool
   import_feedback_kind: ImportFeedbackKind
   import_notice: String
+  import_suggestion_words: SecretList
 record ImportSignedPsbtView
 record InfoView
   info_title: String
@@ -203,6 +206,8 @@ record ModalsView
   fund_rename_input: String
   scan_progress: f32
   scan_hint: String
+  scan_purpose: Option<ScanPurpose>
+  scan_secure: bool
   rename_input: String
   rename_synced: bool
   rename_pq_input: String
@@ -431,6 +436,7 @@ record UiView
   status: String
   net_busy: bool
   wallet_scan_busy: bool
+  fees_pending: bool
   toast_text: String
   toast_open: bool
   toast_nonce: i32
@@ -778,6 +784,16 @@ enum Route
   EntropySource
   Dice
   QuantumKeys
+enum ScanPurpose
+  ImportKey
+  Contact
+  Change
+  Funding
+  SignedPsbt
+enum ScanStep
+  Continue(progress: f32)
+  Done
+  Failed(reason: String)
 enum SenderKind
   Own
   SelfOther
@@ -1060,6 +1076,7 @@ object GraffitoApp
   method import_key() -> ImportKeyView
   method import_signed_psbt() -> ImportSignedPsbtView
   method info() -> InfoView
+  method inject_scan(text: String) -> ScanStep
   method inputs() -> Vec<ViewInput>
   method inputs_applied() -> u64
   method is_alive() -> bool
@@ -1075,6 +1092,7 @@ object GraffitoApp
   method quantum_keys() -> QuantumKeysView
   method quiz() -> QuizView
   method route() -> Route
+  method scan_session() -> ScanSession
   method set_input(input: ViewInput) -> u64
   method settings() -> SettingsView
   method shutdown()
@@ -1097,6 +1115,8 @@ trait PlatformHost
   method word_columns() -> i32
   method authenticate(reason: String) -> bool
   method set_secure_screen(on: bool)
+object ScanSession
+  method push_frame(luma: Vec<u8>, width: u32, height: u32, row_stride: u32) -> ScanStep
 fn accessibility_ids() -> Vec<String>
 fn bridge_version() -> String
 fn contract_version() -> u32

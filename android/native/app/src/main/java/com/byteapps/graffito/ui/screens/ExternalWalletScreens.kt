@@ -170,7 +170,7 @@ private fun WalletRow(fw: FundingWalletRow, dispatch: (Action) -> Unit, onRemove
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(
-                            text = { Text("Refresh balance") }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.FUNDING_REFRESH_WALLET),
+                            text = { Text(if (fw.busy) "Scanning…" else "Refresh balance") }, enabled = !fw.busy, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.FUNDING_REFRESH_WALLET),
                             onClick = { menu = false; dispatch(Action.FundingWallets(FundingWalletsAction.RefreshFundingWallet(fw.id))) },
                         )
                         DropdownMenuItem(
@@ -231,6 +231,8 @@ fun FundingWalletScreen(ui: UiView, view: FundingWalletScreenView, dispatch: (Ac
     val blank = view.fundingDescriptor.isBlank() && field.text.isBlank()
     val entered = field.text.isNotBlank()
     val valid = view.fundingValid && entered
+    // The first scan runs off the shell thread; Save waits for it.
+    val busy = view.fundingBusy
     // The shell's verdict without its own "first address …" part: the card below shows that address in full.
     val firstLine = view.fundingFeedback.substringBefore('\n').split(" · ").filterNot { it.startsWith("first address") }.joinToString(" · ")
     val address = view.fundingFeedback.substringAfter('\n', "").trim()
@@ -242,7 +244,7 @@ fun FundingWalletScreen(ui: UiView, view: FundingWalletScreenView, dispatch: (Ac
                     WalletStatus(ui.status)
                     Button(
                         onClick = { dispatch(Action.FundingWalletScreen(FundingWalletScreenAction.FundingUse)) },
-                        enabled = valid,
+                        enabled = valid && !busy,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(Ids.FUNDING_SAVE),
                     ) { Text("Save and use this wallet") }
                     if (!valid) {
@@ -281,6 +283,13 @@ fun FundingWalletScreen(ui: UiView, view: FundingWalletScreenView, dispatch: (Ac
                         SelectionContainer { MonoText(address.chunked(4).joinToString(" "), style = MaterialTheme.typography.bodySmall) }
                     }
                 }
+            }
+            OutlinedButton(
+                onClick = { dispatch(Action.FundingWalletScreen(FundingWalletScreenAction.FundingScan)) },
+                modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.FUNDING_SCAN),
+            ) {
+                androidx.compose.material3.Icon(com.byteapps.graffito.ui.QrScannerIcon, contentDescription = null)
+                Text("Scan QR code", Modifier.padding(start = 8.dp))
             }
             OutlinedButton(
                 onClick = { dispatch(Action.FundingWalletScreen(FundingWalletScreenAction.FundingFile)) },
@@ -443,6 +452,13 @@ fun ImportSignedPsbtScreen(ui: UiView, dispatch: (Action) -> Unit, onBack: () ->
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) { Text("Paste") }
+                OutlinedButton(
+                    onClick = { dispatch(Action.ImportSignedPsbt(ImportSignedPsbtAction.PSBT_IMPORT_SCAN)) },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.PSBT_IMPORT_SCAN),
+                ) {
+                    androidx.compose.material3.Icon(com.byteapps.graffito.ui.QrScannerIcon, contentDescription = null)
+                    Text("Scan QR code", Modifier.padding(start = 8.dp))
+                }
                 OutlinedButton(
                     onClick = { dispatch(Action.ImportSignedPsbt(ImportSignedPsbtAction.PSBT_IMPORT_FILE)) },
                     modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.PSBT_IMPORT_FILE),
