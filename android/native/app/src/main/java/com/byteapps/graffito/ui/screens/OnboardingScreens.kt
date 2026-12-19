@@ -252,7 +252,7 @@ private fun KeyLostReplaceDialog(title: String, warning: String, onConfirm: () -
         text = { Text(warning, style = MaterialTheme.typography.bodyMedium) },
         confirmButton = {
             TextButton(onClick = onConfirm, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.KEY_LOST_CONFIRM_CREATE)) {
-                Text("Create a new wallet", color = MaterialTheme.colorScheme.error)
+                Text("Replace wallet", color = MaterialTheme.colorScheme.error)
             }
         },
         // Cancel carries the back tag, as in ResetConfirmDialog (Welcome has no back control of its own).

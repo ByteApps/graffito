@@ -90,7 +90,7 @@ struct OnboardingScreen: View {
             model.onboarding.createReplaceTitle.isEmpty ? "Replace the saved wallet?" : model.onboarding.createReplaceTitle,
             isPresented: Binding(get: { pendingCreate != nil }, set: { if !$0 { pendingCreate = nil } })
         ) {
-            Button("Create a new key", role: .destructive) {
+            Button("Replace wallet", role: .destructive) {
                 let create = pendingCreate
                 pendingCreate = nil
                 model.dispatch(.onboarding(.createAcknowledgeReplace))
