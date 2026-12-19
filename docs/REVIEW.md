@@ -31,6 +31,8 @@ Look at:
 
 For any UI change, run the `design-reviewer` subagent on a native-verify run directory. The agent is a generic user-level Claude Code agent of the maintainer's, not part of this repo (a contributor without it asks the maintainer to run it); it reads Graffito's profile in [docs/DESIGN-REVIEW.md](DESIGN-REVIEW.md). A check a review round missed goes into that profile.
 
+Changes to [docs/DESIGN.md](DESIGN.md), the living design guide, get the same reviewer, whoever wrote them: the agent reviews the diff against the code and the plans, and the change merges only once it approves. UI work itself is usually written by the `design-implementer` subagent, which reads DESIGN.md and DESIGN-REVIEW.md first.
+
 Findings come back as **blocker**, **fix** or **note**. UI work is done at zero blockers and zero open fixes. Every fixed blocker gets a screenshot of the state it fixed, at the largest font too.
 
 The reviewer needs real flows, not only fixtures. Before any phone hand-test, run a scripted emulator walk-through on the real shell of every flow under test, and hand its ordered screenshots and the launcher icon to the reviewer. See "Design review" in `docs/native-verify.md`.
