@@ -37,6 +37,9 @@ impl StateSync for State {
         // `push` records each field it writes into `pushed`, so unchanged
         // values (incl. secrets) are never re-cloned.
         self.refresh_status_flags();
+        // The create guard's published flag and copy, as the driver's
+        // `settle_screens` does for the native apps.
+        self.settle_create_guard();
         shell_sync::push(w, &mut self.pushed, &self.view);
         for effect in std::mem::take(&mut self.effects) {
             effects::perform(w, effect);

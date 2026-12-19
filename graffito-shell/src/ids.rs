@@ -123,7 +123,7 @@ pub const EXTRA_IDS: &[(&str, &str)] = &[
     ("onboarding.saved-key-notice", "label: a saved key was found on this device"),
     ("onboarding.key-lost-card", "card: the saved wallet's key is gone from the phone's key store"),
     ("onboarding.key-lost-restore", "button: Restore from backup (opens Import)"),
-    ("onboarding.key-lost-create", "button: Create a new wallet (asks to confirm first)"),
+    ("onboarding.key-lost-create", "button: Create a new key (asks to confirm first)"),
     ("onboarding.key-lost-confirm", "dialog: confirm replacing the saved wallet file"),
     ("onboarding.key-lost-confirm-create", "button: confirm and create a new wallet"),
     ("quiz.answer-field", "field: the quiz answer"),

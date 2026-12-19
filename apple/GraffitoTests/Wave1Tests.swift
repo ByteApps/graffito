@@ -452,6 +452,9 @@ final class Wave1Tests: XCTestCase {
     private func acceptTermsIfShown(_ m: AppModel) async throws {
         try await wait("first screen") { m.route == .terms || m.route == .onboarding }
         if m.route == .terms { m.dispatch(.terms(.acceptTerms)); try await wait("onboarding") { m.route == .onboarding } }
+        // Until the boot check of the saved wallet answers the shell refuses a
+        // create (a saved wallet may be there); Welcome holds a tap the same way.
+        try await wait("boot check") { !m.onboarding.createGuardPending }
     }
 
     /// A second real start while the first app is alive waits (bounded) and then

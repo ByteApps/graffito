@@ -293,6 +293,11 @@ record OnboardingView
   key_lost_title: String
   key_lost_body: String
   key_lost_replace_warning: String
+  create_replaces_saved: bool
+  create_replace_title: String
+  create_replace_warning: String
+  create_guard_pending: bool
+  pending_create_words: i32
 record PayFromView
   coin_strategy: i32
   spending_summary: String
@@ -701,6 +706,7 @@ enum Modal
   QrZoom
   Toast
   Splash
+  OnboardingReplaceConfirm
 enum ModalsAction
   ContactPqFile
   PqCopyPrivate
@@ -740,6 +746,7 @@ enum OnboardingAction
   DoorCreateDice(i32)
   DoorCreateWithSalt(i32)
   KeyLostAcknowledgeReplace
+  CreateAcknowledgeReplace
 enum PayFromAction
   ToggleCoin(String, String)
   SetCoinStrategy(i32)

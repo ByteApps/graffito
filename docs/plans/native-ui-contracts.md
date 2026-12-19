@@ -462,7 +462,7 @@ started create and a notebook / account / network switch leave it set. The
 unlock and restore paths no longer write `ui.status` for it; a reveal still
 puts the title in `ui.status` (Settings has no card). Clients show a
 persistent card on Welcome while it is set, with "Restore from backup" (the
-existing `DoorImport`) and "Create a new wallet", whose create action is sent
+existing `DoorImport`) and "Create a new key", whose create action is sent
 only after a confirmation showing `key_lost_replace_warning`. The shell
 enforces that confirmation for every client: while `key_lost` is set, every
 create action (`DoorCreate`, `DoorCreateDevice`, `DoorCreateDice`,
@@ -477,6 +477,34 @@ also ends the state (the clear runs once `delete_secret` returns Ok; Android's
 Identifiers `onboarding.key-lost-card`, `onboarding.key-lost-restore`,
 `onboarding.key-lost-create`, `onboarding.key-lost-confirm`,
 `onboarding.key-lost-confirm-create`; fixture `onboarding-key-lost`.
+
+Saved-wallet create guard (Sal, 2026-12-18), which widens the one above: a
+create must be confirmed WHENEVER it would replace a saved wallet, not only
+while key-lost (the key-lost flag lives in memory, so a relaunch forgot it).
+`OnboardingView::create_replaces_saved` is true while a saved wallet was found
+(the boot file probe or the restore door), while the boot check of the saved
+wallet has not answered yet (the auto-unlock when opted in, the presence probe
+otherwise; the window is covered without any extra keychain call), or while
+`key_lost`. `OnboardingView::create_guard_pending` is true during that boot
+check: a client holds a create tapped then until it clears, and confirms only
+if `create_replaces_saved` is still set (else it just creates), so a phone with
+no saved wallet never sees a needless confirmation. While it is set every create action
+listed above is refused (`cb: door-create refused saved-wallet`, or
+`... refused key-lost` while key-lost) unless
+`OnboardingAction::CreateAcknowledgeReplace` (`onboarding.create-acknowledge-replace`,
+Slint `create-acknowledge-replace`) came first; `KeyLostAcknowledgeReplace`
+stays as an alias with the same handler. The same refusal covers the rest of
+the create flow, which mints or stages a phrase: `BackupWordsAction::RegenerateWords`
+and `DiceAction::DiceContinue` (the rolls are kept, so a confirmed retry
+continues). An acknowledgement sent while the guard holds ONLY because the
+boot check is pending (`create_guard_pending`, no wallet known yet) is ignored
+(`cb: create acknowledge-replace ignored pending`): send it after the check
+answers. An acknowledgement given before key-lost does not cover key-lost. It is dropped when the guard stops applying
+(published-state settle), when an identity activates and on reset. The
+confirmation shows `OnboardingView::create_replace_title` and
+`create_replace_warning` (the key-lost wording while key-lost, else
+`copy::SAVED_WALLET_REPLACE_WARNING`). Import is never guarded. Fixture
+`onboarding-saved-key` carries the flag and copy.
 
 **Quiz.** `QuizView.quiz_positions: Vec<i32>` (asked word numbers, 1-based,
 ascending; set when the quiz opens, cleared on a pass) and
