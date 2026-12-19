@@ -1,5 +1,27 @@
 # native-verify
 
+## Before every push: the host check
+
+`scripts/host-check.sh` runs every test and lint that needs no emulator or
+simulator (the Rust test suites, the bridge `--check`, the id, click and
+changelog lints), checks each step's exit code, and fails below a floor of
+passed Rust tests, so a run that tested nothing cannot pass. CI runs the same
+checks; this catches a failure before it costs a CI run.
+
+The repo's `pre-push` hook (`scripts/hooks/pre-push`) runs it on every push
+whose commits change more than Markdown. git never installs hooks on clone, so
+`scripts/ensure-git-hooks.sh` turns them on for the clone (all its worktrees)
+the first time you run `scripts/build-bridge.sh`, the native-verify preflight,
+or `wt add` (`.worktree-setup`). To turn them on by hand in a fresh clone:
+
+    git config core.hooksPath scripts/hooks
+
+It never overrides a different `core.hooksPath`; it warns instead. In a fresh worktree
+the first host check builds everything (10 to 15 minutes), and git keeps the
+remote connection open while the hook runs, so run `scripts/host-check.sh` once
+before the first push there; then confirm `git status -sb` is not "ahead". Read the
+emulator verdict before you push, and never chain a push with a verify run.
+
 ## Verification loop
 
 `scripts/native-verify.sh` runs the whole local verification loop for the
@@ -37,7 +59,8 @@ go to the terminal; a failed step prints the tail of its log.
 ### Design review
 
 After a run that produced screenshots, run the `design-reviewer` subagent
-(`.claude/agents/design-reviewer.md`) on the run directory: it reads
+(kept in the maintainer's Claude Code workspace that contains this repo, not
+in this repo, so there is one copy) on the run directory: it reads
 `sheets/` and `shots/<platform>/` and returns a review classed blocker, fix
 or note, covering platform fidelity, ergonomics, ease of use and
 intuitiveness (rubric: `docs/plans/native-ui-migration.md`, "Verification

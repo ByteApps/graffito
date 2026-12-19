@@ -51,7 +51,7 @@ ALL_STEPS="preflight rust node bridge ios android macos slint sheets"
 # selfcheck-allow: the deny-lists themselves
 DENY_VARS='^(ANDROID_UPLOAD_.*|APP_STORE_CONNECT_.*|ASC_.*|FASTLANE_.*|MATCH_.*|GH_TOKEN|GITHUB_TOKEN)$' # selfcheck-allow
 DENY_WORDS='signing\.env|\.\./private|appstore/|fastlane|archive-upload|play-release|testflight|ANDROID_UPLOAD|APP_STORE_CONNECT' # selfcheck-allow
-CALLED_SCRIPTS="scripts/native-verify.sh scripts/port-locks.sh scripts/dir-lock.sh scripts/regtest-node.sh scripts/build-bridge.sh scripts/gather-contract-changelog.sh scripts/check-release-no-hooks.sh scripts/ensure-apple-hooks.sh scripts/render-all.sh scripts/tests/mac-driver-test.sh scripts/mac_driver.py scripts/check-shots.sh scripts/junit-totals.py"
+CALLED_SCRIPTS="scripts/native-verify.sh scripts/port-locks.sh scripts/dir-lock.sh scripts/regtest-node.sh scripts/build-bridge.sh scripts/gather-contract-changelog.sh scripts/check-release-no-hooks.sh scripts/ensure-apple-hooks.sh scripts/render-all.sh scripts/tests/mac-driver-test.sh scripts/mac_driver.py scripts/check-shots.sh scripts/junit-totals.py scripts/ensure-git-hooks.sh"
 
 # Runs before any step, whatever --only/--skip say; names only, never values.
 deny_vars_check() {
@@ -231,6 +231,9 @@ port_free() { ! (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
 step_preflight() {
   local n rc=0
   echo "no credential variables set (checked before every run)"
+  # The pre-push host check (scripts/hooks): turned on here if a clone lacks it,
+  # reported either way, warned about when core.hooksPath points elsewhere.
+  "$ROOT/scripts/ensure-git-hooks.sh" --report || true
   local sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
   for n in cargo xcodebuild xcodegen python3 bitcoind adb magick java; do
     if command -v "$n" >/dev/null 2>&1; then

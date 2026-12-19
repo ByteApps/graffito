@@ -52,6 +52,9 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+# Every native build passes through here, so this is where a fresh clone gets
+# the pre-push host check turned on (no-op once set, and in CI).
+scripts/ensure-git-hooks.sh || true
 export PATH="$HOME/.cargo/bin:$PATH"
 
 DO_APPLE=0; DO_ANDROID=0; CHECK=0; HOOKS=0; CONTRACT=0
