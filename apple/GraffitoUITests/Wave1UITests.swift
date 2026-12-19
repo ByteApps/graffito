@@ -63,6 +63,9 @@ final class Wave1UITests: XCTestCase {
         el.tap()
     }
 
+    /// Screenshots are kept with the test results. Some show a freshly generated
+    /// recovery phrase from a throwaway test key: a phrase works on every network,
+    /// so never post those images publicly as if they were harmless.
     private func attach(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = name
