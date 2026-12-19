@@ -26,14 +26,14 @@ Principles, each with the rule it implies:
 | Platform-correct beats identical | Same content, words and flow everywhere. Look, navigation and feedback follow each platform. |
 | Viewer first, one main action | A screen shows its content first and has one main action. Everything else is secondary, in a menu, or one level down. |
 | Seamless over prompts | Do not ask what the app can decide. A confirmation dialog is only for a choice that cannot be undone; never confirm a safe action. (A dialog that takes input, such as rename, is a form, not a confirmation.) |
-| Plain words | Say what happens to the user's note or money, not how. App-invented and developer terms go. Standard Bitcoin terms (coins, PSBT, xpub, descriptor, sweep and consolidate as captions) stay, but only where a wallet user looks for them: Wallet, External wallets, key export, Advanced. They never appear in Notes, Write, Review or the default first-run path. |
+| Plain words | Say what happens to the user's note or money, not how. App-invented and developer terms go. Standard Bitcoin terms (coins, PSBT, xpub, descriptor, sweep and consolidate as captions) stay, but only where a wallet user looks for them: Wallet, External wallets, key export, Advanced. They never appear on the main surface of Notes, Write or Review, or on the default first-run path. Inside those areas they may appear only behind Options → Pay from, inside Transaction details, and in the Sign on another device steps. |
 | The key is the user's only copy | The recovery phrase has no Copy and no regenerate, on any screen. Secret screens are protected from capture ([Capture protection](#capture-protection)). A private key shows only after device authentication, one format at a time. |
 | Money moves only after a review | Every publish and send ends on Review, which states in one sentence what will happen, with the destination and cost visible. Nothing is broadcast before its button is pressed. |
 | Visibility is never implied | Private or Public is written as a word wherever a note is written, reviewed, listed or read. Review says who can read it ("Only you can read it." / "Anyone can read it, forever."). |
 | Layout explains, not paragraphs | One sentence behind an info button at the term. No blocks of grey explanatory text. |
 | Explain money where it matters | An empty notebook says a note costs a small network fee and shows how to fund it. Cost is one line that expands. |
 | Every error is actionable | An error says what happened and what to do, next to its cause, with the action if one exists. |
-| The shell owns shared words | Security copy, statuses and errors come from the shell (`graffito-shell/src/copy.rs`, `graffito-core/`). A front end draws views and sends actions. |
+| The shell owns shared words | Security copy, statuses, errors, and the capture setting's label and caption for each platform come from the shell (`graffito-shell/src/copy.rs`, `graffito-core/`). A front end draws views and sends actions. |
 
 Every screen change is measured against six common tasks. Targets are from `native-ui-ux.md` ("The six common tasks"), typing excluded:
 
@@ -86,13 +86,13 @@ First run has no tabs or sidebar: terms on its own page with its own "I understa
 
 The shell owns navigation. A front end derives its stack from the shell's route and sends back as an action; it keeps no navigation state of its own (`apple/Graffito/Navigation.swift`, `ui/Navigation.kt`).
 
-Android cells describe code. Apple cells end with **built** or **plan** (decided in the plans or the mockup, not built).
+Android cells describe code. Apple cells end with **built**, **plan** (decided in the plans or the mockup, not built) or **guide** (this guide's choice where the plans are silent, not built).
 
 | | iPhone | iPad | Mac | Android phone |
 |---|---|---|---|---|
 | Top level | `TabView`, three tabs, minimises on scroll (`apple/Graffito/RootView_iOS.swift`): built | Sidebar, as on Mac: plan | `NavigationSplitView`, sidebar with Notebooks and a Wallet group (Coins, Transactions, External wallets) (`apple/Graffito/RootView_macOS.swift`): built | `ShortNavigationBar`, three items |
 | Drill-in | `NavigationStack` per tab, swipe back: built. Large titles: plan | Sidebar, list, reading pane: plan | Sidebar and detail with a back button: built. Third (list) column: plan | `ScreenScaffold` with a collapsing large top bar; system and predictive back |
-| Settings | Tab: built. Grouped list, one level of push: plan | Last sidebar item, grouped list: plan | `Settings` scene (⌘,): built, with a placeholder General tab and About. One tab per Settings group, About inside General: plan | Tab; sectioned list |
+| Settings | Tab: built. Grouped list, one level of push: plan | Last sidebar item, grouped list: plan | `Settings` scene (⌘,): built, with a placeholder General tab and About. One tab per Settings group, About inside General: guide | Tab; sectioned list |
 | Write | Full-height sheet over the list: plan | Form sheet: plan | Sheet on the window; ⌘N, ⌘Return: plan | Full screen from the FAB |
 | Review | Pushed inside the Write sheet: plan | Same: plan | Same sheet; Publish is the default button: plan | Pushed screen, button pinned in the bottom bar |
 | Create action | Main button in the bottom toolbar: plan | Toolbar button: plan | Toolbar button: plan | FAB on a notebook; extended FAB on Notebooks |
@@ -121,7 +121,7 @@ What each recurring element is on each platform. Android cells describe code. Ap
 | Text fields | `TextField` in a `Form`, monospaced for keys: built. `TextEditor` for the note: plan | `OutlinedTextField` through `ui/ShellField.kt`, which keeps typing in step with the shell |
 | Secret input | Autocorrection and capitalisation off: built | `ShellField` with `sensitiveClipboard` |
 | Toggles and choices | `Toggle`: built. `Picker`: plan | `Switch`, `RadioButton`, `Checkbox`, `FilterChip` |
-| Feedback after an action | No toast. The result appears where the user is looking (the note lands in the list as pending; a Copy button reads "Copied" for two seconds), with `.sensoryFeedback` on iPhone and a VoiceOver announcement carrying the shell's message: decided | `Snackbar` for "Note published." (above the FAB) and for the shell's result and failure messages (sent again, sped up, failed, "Copy failed"). None for a successful Copy |
+| Feedback after an action | No toast. The result appears where the user is looking (the note lands in the list as pending; a Copy button reads "Copied" for two seconds), with `.sensoryFeedback` on iPhone and a VoiceOver announcement carrying the shell's message: decided | `Snackbar` for "Note published." (above the FAB) and for the shell's result and failure messages (sent again, sped up, failed, "Copy failed"). None for a successful Copy. A failure snackbar carries its action (for example "Send again") and stays until dismissed; the failure also remains as the status line on the screen the user lands on |
 | Progress | `ProgressView` inside the busy button with a busy label ("Publishing…"); determinate `ProgressView(value:)` for a multi-part scan: guide | `CircularProgressIndicator` in the busy button; `LinearProgressIndicator` for a multi-part scan |
 | Field or form error | Status line under the controls: built. Section footer under the field; the reason a main button is disabled beside that button: guide | `supportingText` with `isError`; the reason a main button is disabled sits in the bottom bar |
 | App cannot continue | `ContentUnavailableView` with "Try again" (`apple/Graffito/Screens/RootOverlays.swift`): built | Full-screen message with a restart action (`FailedScreen` in `ui/GraffitoRoot.kt`) |
@@ -143,15 +143,15 @@ Rules that go with the table:
 - A dialog has one commit button, and it commits every field in the dialog.
 - Anything that can open from inside a sheet or dialog (the scanner) opens above it.
 - Creating a key while a saved key or wallet file exists asks first ("Replace the saved key?"), on every platform.
-- The no-Copy rule for the recovery phrase wins over "Copy on key export": on the export screen the recovery-phrase format has no Copy; the other formats keep it.
+- The no-Copy rule for the recovery phrase wins over "Copy on key export": on the export screen the recovery-phrase format has no Copy; the other formats keep it. The phrase is for paper; xprv, WIF and hex are machine formats nobody copies by hand. The shell decides: its view says whether Copy is offered for the format shown, and it refuses a copy of the recovery-phrase format. Front ends only draw what the view says.
 
 ## Visual system
 
-Both apps use platform defaults plus one brand colour. Add nothing else without recording it here first.
+Both apps use platform defaults plus one brand colour and one success colour. Add nothing else without recording it here first.
 
 ### Colour
 
-**Decided 2026-12-19: the brand pair marks the main action on every platform, and nothing else.** The brand pair is the literal `#F7931A` fill with a black label (about 9:1; white would be about 2.2:1). It is used only by each platform's shared main-button helper: `primaryButton()` on Apple (`apple/Graffito/Theme.swift`, built), and on Android one helper to add, used by the pinned main button and by the FAB and extended FAB, because create is that screen's main action. One per screen. The literal orange is never text, an icon, a selection or a status. This reverses the migration plan's "orange is not used for controls".
+**Decided 2026-12-19: the brand pair marks the main action on every platform, and nothing else.** The brand pair is the literal `#F7931A` fill with a black label (about 9:1; the fill is about 2.3:1 against white, so a white label would fail). It is used only by each platform's shared main-button helper: `primaryButton()` on Apple (`apple/Graffito/Theme.swift`, built), and on Android one helper to add, used by the pinned main button and by the FAB and extended FAB, because create is that screen's main action. One per screen. The literal orange is never text, an icon, a selection or a status. This reverses the migration plan's "orange is not used for controls".
 
 **Decided 2026-12-19: Android turns dynamic colour off** and ships fixed light and dark schemes. Reasons: what design review sees is what every user sees; status hues stop depending on the wallpaper; the app matches its icon and the Apple apps.
 
@@ -186,7 +186,7 @@ System text styles only, so text follows the user's size setting. No custom font
 **Decided 2026-12-19: adopt each platform's own scale, no shared custom one.** Reason: native controls already carry their platform's spacing, and a shared scale would make custom views disagree with the controls beside them.
 
 - SwiftUI: let `Form`, `List`, stacks and `.padding()` use their defaults. Give a number only inside a custom view, from 4, 8, 12, 16, 20, 24. Corners come from the control; a custom shape uses a continuous rounded rectangle.
-- Compose: the 4 dp grid (4, 8, 12, 16, 24). The screen margin is Material's: 16 dp on a compact-width window, 24 dp on wider ones, set once in the shared column (`ScreenColumn` in `ui/screens/Common.kt`), not in each screen. Corners come from `MaterialTheme.shapes`.
+- Compose: the 4 dp grid (4, 8, 12, 16, 24). The screen margin is Material's: 16 dp on a compact-width window, 24 dp at a window width of 600 dp or more (medium and expanded), set once in the shared column (`ScreenColumn` in `ui/screens/Common.kt`) and used by every screen and pinned bar; none sets its own horizontal padding. Corners come from `MaterialTheme.shapes`.
 - Glass (iOS and macOS 26) belongs to bars, floating buttons and sheets, never to content.
 
 ## Accessibility baseline
@@ -204,8 +204,12 @@ A secret screen is hidden from capture as far as each platform allows. The setti
 | Platform | Always on | Setting: label and what it controls |
 |---|---|---|
 | Android | The Recents thumbnail is blank | "Block screenshots". `FLAG_SECURE` on the window, and on dialog and scanner windows, while a secret screen is shown: no screenshots, recording or casting (`ui/SecureWindow.kt`) |
-| iPhone, iPad | Nothing | "Hide in app switcher", captioned "iPhone can't block screenshots. This hides secret screens in the app switcher." ("iPad" on iPad). An opaque cover while the app is not active (`SecureCover`) |
+| iPhone, iPad | Nothing | "Hide in App Switcher", captioned "iPhone can't block screenshots. This hides secret screens in the App Switcher and while the screen is recorded or mirrored." ("iPad" on iPad). An opaque cover while the app is not active (`SecureCover`), and while the scene reports it is being captured (recording, AirPlay mirroring) |
 | Mac | Nothing | "Block screenshots". The window is excluded from screenshots and screen recording while a secret screen is shown (`apple/Graffito/PlatformHost.swift`) |
+
+The shell supplies the setting's label and caption for each platform; a front end does not write its own.
+
+**Decided 2026-12-19:** on iPhone and iPad, secret screens are also covered while the screen is recorded or mirrored, under the same setting. On the Mac a private note counts as a secret screen like on Android, so the window leaves screenshots and screen sharing while one is open.
 
 Which screens are secret. "Android" and "Apple" say what code protects today.
 
@@ -231,7 +235,7 @@ For the design pass. Each is a place where code and guide disagree today.
 1. Apple recovery-phrase screen (`apple/Graffito/Screens/BackupWordsScreen.swift`) has a Copy button. Remove it, and remove the shell's now-dead "Recovery phrase copied" string (`graffito-shell/src/app/screens/ui.rs`).
 2. The same screen has an "Advanced" disclosure with "Generate new words" and text that says "entropy" and "RNG". No regenerate once the words are shown; the randomness option belongs under "More options" on Welcome, as on Android.
 3. Apple Welcome (`apple/Graffito/Screens/OnboardingScreen.swift`) says "Create my key". It is "Create a new key".
-4. Apple Welcome's main action opens the entropy-source page (`apple/Graffito/Screens/EntropySourceScreen.swift`) before the recovery phrase. It goes straight to the phrase; that page leaves the flow.
+4. Apple Welcome's main action opens the entropy-source page (`apple/Graffito/Screens/EntropySourceScreen.swift`) before the recovery phrase. It goes straight to the phrase: Apple sends the create action Android uses (`DoorCreateDevice`), and that page leaves the flow. Apple's dice door goes through the same route today (it sends the create action, then picks "dice"); it sends `DoorCreateDice` instead.
 5. Apple offers a saved key as a "Use it" row. It is the main action, "Continue with saved key", as on Android.
 6. Apple's recovery-phrase title is "Write these words down". Change it to "Write down your recovery phrase".
 7. Apple's recovery-phrase warning is a red triangle. A warning is the triangle in `.primary`.
@@ -245,12 +249,22 @@ For the design pass. Each is a place where code and guide disagree today.
 15. Android has no brand main button, FABs use scheme colours, and dynamic colour is on with the stock baseline as fallback (`ui/Theme.kt`). Build the Colour section.
 16. Android's `statusColor` (`ui/screens/HomeScreen.kt`) maps confirmed to `primary` and pending to `tertiary`, and warnings use `tertiary`. Make confirmed and pending neutral, warnings `onSurface`, and add `success`.
 17. Android sets type inline: `20.sp` with `30.sp` line height on the note body (`ui/screens/NoteScreen.kt`) and `22.sp` line height on the address line (`ui/screens/HomeScreen.kt`). Move both to named styles in the theme.
-18. Android's shared column uses a 20 dp margin (`ui/screens/Common.kt`). Make it 16 dp, 24 dp on wider windows.
+18. Android's shared column uses a 20 dp margin (`ui/screens/Common.kt`). Make it 16 dp, 24 dp at 600 dp or wider, and make every pinned bar and screen that sets its own horizontal padding use the shared margin (for example the pinned bar at 24 dp in `ui/screens/KeyExportScreens.kt`).
 19. Android shows a snackbar for "Address copied", "Txid copied" and "Note copied" (`ui/GraffitoRoot.kt`, text from `graffito-shell/src/app/screens/ui.rs`). Add the toast kind to the shell and drop the snackbar for a successful copy.
-20. Android's key export has a pinned Copy for every format (`ui/screens/KeyExportScreens.kt`). Hide it for the recovery-phrase format.
+20. Android's key export has a pinned Copy for every format (`ui/screens/KeyExportScreens.kt`). The shell's view states whether Copy is offered for the format shown, the shell refuses a copy of the recovery-phrase format, and the front end draws only what the view says. This is secret-showing code, so the change goes through the key-code review path ([REVIEW.md](REVIEW.md)).
 21. Android's quantum keys screen (`ui/screens/KeyExportScreens.kt`) says "post-quantum", "seed", "seed phrase" and "Extra entropy". Use "quantum", "key", "recovery phrase" and "Extra randomness".
 22. "Consolidate to" is the account-picker title on both platforms (`apple/Graffito/Screens/AccountPickerScreen.swift`, `ui/screens/KeyScreens.kt`). It reads "Combine coins into".
-23. The shell's toast text (`graffito-shell/src/app/pending.rs`) says "Rebroadcast ok", "Rebroadcast failed", "Consolidated", "Speed-up broadcast failed", "Broadcast failed" and "Broadcast failed — note saved. Retry from this list." Use "Sent again", "Coins combined", "Could not send again", "Could not speed up", "Could not publish", each failure with what to do ("The note is saved. Send it again from this list.").
+23. The shell's result messages (`graffito-shell/src/app/pending.rs`) use old words and do not say what to do. Replace them as in the table. The two status lines there change the same way: "consolidate failed: …" becomes "Could not combine coins: …", and "broadcast failed: … — note saved, retry from here" becomes "Could not publish: … The note is saved. Send it again from this list."
+
+    | Today | Becomes |
+    |---|---|
+    | "Rebroadcast ok · …" | "Sent again · …" |
+    | "Rebroadcast failed" | "Could not send again. Check your connection and try again." |
+    | "Speed-up broadcast failed" | "Could not speed up. Check your connection and try again." |
+    | "Consolidated · …" | "Coins combined · …" |
+    | "Broadcast failed" (after Combine coins) | "Could not combine coins. Try again." |
+    | "Broadcast failed — note saved. Retry from this list." | "Could not publish. The note is saved. Send it again from this list." |
+
 24. Android empty states for Transactions and Pay from are bare text (`ui/screens/ActivityScreen.kt`, `ui/screens/PayFromScreen.kt`). Give them the title, sentence and action form.
 
 ## Changing this guide
