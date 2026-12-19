@@ -136,7 +136,7 @@ fun ScannerScreen(
  * activity's lifecycle owner, as it was in the activity window: the owner is read here, outside the dialog, and
  * provided inside it, so the binding never depends on which owner the dialog's own view tree resolves to.
  *
- * @param scanSecure the shell's `modals.scan_secure`: the window then always carries FLAG_SECURE
+ * @param scanSecure the shell's `modals.scan_secure`: while Block screenshots is on, the window then always carries FLAG_SECURE
  */
 @Composable
 fun ScannerWindow(

@@ -173,8 +173,11 @@ if [ $DO_ANDROID = 1 ]; then
   # hooks-on build has its own cargo target dir, like the Apple one.
   FEAT=""; ATD="target"
   if [ $HOOKS = 1 ]; then FEAT="--features test-hooks"; ATD="target/test-hooks"; fi
+  # --platform 34: the native app's minSdk (Android 14, Sal 2026-12-18), so
+  # the .so links against the API-34 sysroot; keep in step with
+  # android/native/app/build.gradle.kts.
   # shellcheck disable=SC2086
-  cargo ndk -t arm64-v8a -o "$OUT" build --locked --release -p $CRATE --target-dir "$ATD" $FEAT
+  cargo ndk -t arm64-v8a --platform 34 -o "$OUT" build --locked --release -p $CRATE --target-dir "$ATD" $FEAT
   SO="$OUT/arm64-v8a/libgraffito_ffi.so"
   # The built artifact must match the requested mode. The marker string is
   # compiled in only with `test-hooks` and survives strip (see

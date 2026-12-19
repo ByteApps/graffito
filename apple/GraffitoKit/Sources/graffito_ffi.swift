@@ -2861,6 +2861,14 @@ public struct AppConfig: Equatable, Hashable {
      * a first run then starts on mainnet in a release build.
      */
     public var network: String?
+    /**
+     * "Block screenshots" when no choice is saved yet: `true` in a release
+     * build, `false` in a debuggable (debug / test) build (Sal,
+     * 2026-12-18). Deliberately NO binding default: every caller states it,
+     * so a forgotten argument fails to compile instead of meaning "off"
+     * (Fable F1).
+     */
+    public var blockScreenshotsDefault: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2873,9 +2881,17 @@ public struct AppConfig: Equatable, Hashable {
          * Overrides the saved network (`mainnet`, `testnet4`, `signet`,
          * `regtest`) when set. Pass `None` so Settings' choice survives restarts;
          * a first run then starts on mainnet in a release build.
-         */network: String?) {
+         */network: String?, 
+        /**
+         * "Block screenshots" when no choice is saved yet: `true` in a release
+         * build, `false` in a debuggable (debug / test) build (Sal,
+         * 2026-12-18). Deliberately NO binding default: every caller states it,
+         * so a forgotten argument fails to compile instead of meaning "off"
+         * (Fable F1).
+         */blockScreenshotsDefault: Bool) {
         self.dataDir = dataDir
         self.network = network
+        self.blockScreenshotsDefault = blockScreenshotsDefault
     }
 
     
@@ -2895,13 +2911,15 @@ public struct FfiConverterTypeAppConfig: FfiConverterRustBuffer {
         return
             try AppConfig(
                 dataDir: FfiConverterString.read(from: &buf), 
-                network: FfiConverterOptionString.read(from: &buf)
+                network: FfiConverterOptionString.read(from: &buf), 
+                blockScreenshotsDefault: FfiConverterBool.read(from: &buf)
         )
     }
 
     public static func write(_ value: AppConfig, into buf: inout [UInt8]) {
         FfiConverterString.write(value.dataDir, into: &buf)
         FfiConverterOptionString.write(value.network, into: &buf)
+        FfiConverterBool.write(value.blockScreenshotsDefault, into: &buf)
     }
 }
 

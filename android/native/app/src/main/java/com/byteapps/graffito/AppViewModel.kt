@@ -1,6 +1,7 @@
 package com.byteapps.graffito
 
 import android.app.Application
+import android.content.pm.ApplicationInfo
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -45,6 +46,8 @@ data class StartOptions(
     val network: String? = null,
     /** Test hook: the answer `PlatformHost.authenticate` gives instead of showing a prompt. */
     val authAnswer: Boolean? = null,
+    /** Test hook: forces the "Block screenshots" setting on or off (fixture apps never apply a settings action). `null` reads the setting. */
+    val blockScreenshots: Boolean? = null,
 )
 
 /**
@@ -65,6 +68,10 @@ data class StartOptions(
 class AppViewModel(application: Application, private val options: StartOptions) : ViewModel(), AppListener {
     val host = AndroidPlatformHost(application)
     private val dataDir = options.dataDir?.takeIf { testHooksEnabled() } ?: application.filesDir.absolutePath
+    /** Settings → "Block screenshots" when no choice is saved: on in a release build, off in a debuggable one. */
+    private val blockScreenshotsDefault = blockScreenshotsDefaultFor(
+        debuggable = (application.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0,
+    )
 
     @Volatile private var _app: GraffitoApp? = null
     val app: GraffitoApp get() = checkNotNull(_app) { "the app is not started yet" }
@@ -72,6 +79,9 @@ class AppViewModel(application: Application, private val options: StartOptions) 
     /** A session for the scan that is open now (the scanner screen's camera frames go to it); null before the app starts. */
     fun scanSession(): uniffi.graffito_ffi.ScanSession? = _app?.scanSession()
     val isReal: Boolean = !(options.fixture != null && testHooksEnabled())
+
+    /** Test hooks only: the forced "Block screenshots" value ([StartOptions.blockScreenshots]); null in every other build. */
+    val blockScreenshotsOverride: Boolean? = options.blockScreenshots?.takeIf { testHooksEnabled() }
 
     private val _ready = MutableStateFlow(false)
     private val _failure = MutableStateFlow<String?>(null)
@@ -144,7 +154,7 @@ class AppViewModel(application: Application, private val options: StartOptions) 
             var tries = 0
             while (true) {
                 try {
-                    val app = GraffitoApp.newReal(AppConfig(dataDir, options.network.takeIf { testHooksEnabled() }), host)
+                    val app = GraffitoApp.newReal(AppConfig(dataDir, options.network.takeIf { testHooksEnabled() }, blockScreenshotsDefault), host)
                     attachIfCurrent(app, gen)
                     return@launch
                 } catch (e: GraffitoException.AlreadyRunning) {

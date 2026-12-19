@@ -1,7 +1,6 @@
 package com.byteapps.graffito.ui
 
 import android.app.Activity
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -17,8 +16,8 @@ import androidx.core.view.WindowCompat
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
-// Fallback schemes for devices without dynamic colour (before Android 12): the stock Material
-// baseline palette. Dynamic colour replaces them everywhere it exists.
+// Schemes for when dynamic colour is off: the stock Material baseline palette. Dynamic colour
+// (Android 12+, so every supported release: minSdk 34) replaces them when it is on.
 private val LightScheme = lightColorScheme()
 private val DarkScheme = darkColorScheme()
 
@@ -26,7 +25,7 @@ private val DarkScheme = darkColorScheme()
 fun graffitoColorScheme(dark: Boolean, dynamic: Boolean): ColorScheme {
     val ctx = LocalContext.current
     return when {
-        dynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+        dynamic ->
             if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
         dark -> DarkScheme
         else -> LightScheme

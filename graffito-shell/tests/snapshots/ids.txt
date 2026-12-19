@@ -256,6 +256,7 @@ settings.open-pq-keys
 settings.open-source
 settings.reveal-private
 settings.reveal-public
+settings.set-block-screenshots
 settings.set-chunk
 settings.set-compose-default-coins
 settings.set-compose-default-fee

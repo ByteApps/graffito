@@ -50,7 +50,7 @@ class ScannerScreensTest {
     @After fun tearDown() { scenario?.close() }
 
     private fun launch(fixture: String, route: Route) {
-        scenario = ActivityScenario.launch<MainActivity>(TestEnv.intent(fixture)).also { s -> s.onActivity { model = it.model } }
+        scenario = ActivityScenario.launch<MainActivity>(TestEnv.intent(fixture, blockScreenshots = true)).also { s -> s.onActivity { model = it.model } }
         rule.waitUntil(10_000) { model.ready.value }
         rule.onNodeWithTag(Ids.screen(route)).assertIsDisplayed()
         model.app.clearDispatched()

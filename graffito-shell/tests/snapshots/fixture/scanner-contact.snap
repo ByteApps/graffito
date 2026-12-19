@@ -604,6 +604,7 @@ Views {
         compose_default_payfrom: "notebook",
         compose_default_coins: "fewest",
         compose_default_pq_mlkem: "on",
+        block_screenshots: false,
     },
     backup_words: BackupWordsView {
         advanced_expanded: false,

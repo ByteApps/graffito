@@ -34,7 +34,7 @@ import uniffi.graffito_shell.Route
  * scale, and dark with the largest font scale, taken from the display with the system's own night mode
  * and font scale (restored afterwards).
  *
- * The recovery phrase, import and quiz screens set FLAG_SECURE in the real activity, which turns a
+ * With "Block screenshots" on, the recovery phrase, import and quiz screens set FLAG_SECURE in the real activity, which turns a
  * screenshot black. Here the production composables are rendered by [GraffitoContent] in a plain
  * test activity with an UNBOUND [SecureWindow] (the content still asks for the flag, but the flag has
  * no window to land on), so the capture shows the screen. The real activity's flag is asserted in
