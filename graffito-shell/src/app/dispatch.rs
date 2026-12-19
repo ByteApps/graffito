@@ -337,6 +337,7 @@ impl State {
             OnboardingAction::DoorCreateDevice(a0) => self.on_door_create_device(a0),
             OnboardingAction::DoorCreateDice(a0) => self.on_door_create_dice(a0),
             OnboardingAction::DoorCreateWithSalt(a0) => self.on_door_create_with_salt(a0),
+            OnboardingAction::KeyLostAcknowledgeReplace => self.on_key_lost_acknowledge_replace(),
             // Hand-wired in `run()`; see the header.
             OnboardingAction::RestoreSavedKey => {}
         }

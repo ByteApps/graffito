@@ -296,10 +296,15 @@ reclaim_merged_targets() {
 # ---- 2 rust ----------------------------------------------------------------
 step_rust() {
   cargo test --locked -p notes-core -p graffito-core -p graffito-ffi -p graffito-flows
-  # graffito-shell twice: its UniFFI wire tests (bridge.rs) exist only with
-  # the `uniffi` feature, which no other test run enables for this crate.
+  # graffito-shell three times: its UniFFI wire tests (bridge.rs) exist only
+  # with the `uniffi` feature, which no other test run enables for this crate,
+  # and its State tests only with `app`.
   cargo test --locked -p graffito-shell
   cargo test --locked -p graffito-shell --features uniffi
+  # The shell's State, handlers and their tests (onboarding, key lost, read
+  # path, ...) are behind `app`, as in .github/workflows/ci.yml: without it
+  # only the view/fixture tests run.
+  cargo test --locked -p graffito-shell --features app
   # Mirrors .github/workflows/ci.yml: every app-core test file except the two
   # node suites (core_rpc_conformance runs in the node step).
   local args=() f n
@@ -320,6 +325,10 @@ step_rust() {
 step_contracts() {
   cargo test --locked -p graffito-shell
   cargo test --locked -p graffito-shell --features uniffi
+  # The shell's State, handlers and their tests (onboarding, key lost, read
+  # path, ...) are behind `app`, as in .github/workflows/ci.yml: without it
+  # only the view/fixture tests run.
+  cargo test --locked -p graffito-shell --features app
   cargo test --locked -p graffito-ffi
   cargo test --locked -p graffito-flows
   local n; n="$(cargo tree --locked -p graffito-shell --prefix none --format '{p}' | grep -ciE '^(slint|uniffi)' || true)"

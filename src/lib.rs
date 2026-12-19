@@ -471,6 +471,7 @@ pub fn run() {
     // the user the one choice they may actually care about — where the
     // randomness came from.
     cb!(Onboarding, on_door_create, |w, s, words: i32| { s.dispatch_onboarding(OnboardingAction::DoorCreate(words)) });
+    cb!(Onboarding, on_key_lost_acknowledge_replace, |w, s| { s.dispatch_onboarding(OnboardingAction::KeyLostAcknowledgeReplace) });
 
     cb!(EntropySource, on_pick_entropy_source, |w, s, kind: SharedString| { s.dispatch_entropy_source(EntropySourceAction::PickEntropySource(kind.to_string())) });
 

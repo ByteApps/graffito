@@ -16,7 +16,7 @@ const SALT_MARK: &str = "zq-salt-marker-7731";
 
 impl State {
     /// The handlers the driver routes these actions to, without its `Ctx`.
-    fn dispatch_for_test(&mut self, a: Action) {
+    pub(super) fn dispatch_for_test(&mut self, a: Action) {
         match a {
             Action::Onboarding(x) => self.dispatch_onboarding(x),
             Action::BackupWords(x) => self.dispatch_backup_words(x),

@@ -3913,6 +3913,33 @@ data class OnboardingView (
      * `in`.
      */
     var `savedKeyPresent`: kotlin.Boolean
+    , 
+    /**
+     * `in`. True while the saved wallet's key is known to be gone from the
+     * phone's key store (an unlock, the restore door or a reveal got the
+     * keychain's "key lost" answer). Persistent: no status update clears
+     * it; only a successful create or import (an `activate` that saves the
+     * new key) does. Welcome shows the key-lost card while it is set.
+     */
+    var `keyLost`: kotlin.Boolean
+    , 
+    /**
+     * `in`. The key-lost card's title (`copy::KEYSTORE_KEY_LOST_TITLE`)
+     * while `key_lost`, else empty.
+     */
+    var `keyLostTitle`: kotlin.String
+    , 
+    /**
+     * `in`. The key-lost card's explanation (`copy::KEYSTORE_KEY_LOST_BODY`)
+     * while `key_lost`, else empty.
+     */
+    var `keyLostBody`: kotlin.String
+    , 
+    /**
+     * `in`. The warning the "Create a new wallet" confirmation shows
+     * (`copy::KEYSTORE_KEY_LOST_REPLACE_WARNING`) while `key_lost`, else empty.
+     */
+    var `keyLostReplaceWarning`: kotlin.String
     
 ){
     
@@ -3930,15 +3957,27 @@ public object FfiConverterTypeOnboardingView: FfiConverterRustBuffer<OnboardingV
     override fun read(buf: ByteBuffer): OnboardingView {
         return OnboardingView(
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
     override fun allocationSize(value: OnboardingView) = (
-            FfiConverterBoolean.allocationSize(value.`savedKeyPresent`)
+            FfiConverterBoolean.allocationSize(value.`savedKeyPresent`) +
+            FfiConverterBoolean.allocationSize(value.`keyLost`) +
+            FfiConverterString.allocationSize(value.`keyLostTitle`) +
+            FfiConverterString.allocationSize(value.`keyLostBody`) +
+            FfiConverterString.allocationSize(value.`keyLostReplaceWarning`)
     )
 
     override fun write(value: OnboardingView, buf: ByteBuffer) {
             FfiConverterBoolean.write(value.`savedKeyPresent`, buf)
+            FfiConverterBoolean.write(value.`keyLost`, buf)
+            FfiConverterString.write(value.`keyLostTitle`, buf)
+            FfiConverterString.write(value.`keyLostBody`, buf)
+            FfiConverterString.write(value.`keyLostReplaceWarning`, buf)
     }
 }
 
@@ -9867,6 +9906,16 @@ sealed class OnboardingAction {
         companion object
     }
     
+    /**
+     * Slint callback `key-lost-acknowledge-replace`. Welcome's key-lost
+     * card: the user confirmed that a new wallet replaces the saved wallet
+     * file. While `OnboardingView::key_lost` is set every create door
+     * (`DoorCreate*`, `EntropySourceAction::PickEntropySource`) is refused
+     * without it. Send it, then the create. Ignored when not key-lost.
+     */
+    object KeyLostAcknowledgeReplace : OnboardingAction()
+    
+    
 
     
 
@@ -9897,6 +9946,7 @@ public object FfiConverterTypeOnboardingAction : FfiConverterRustBuffer<Onboardi
             6 -> OnboardingAction.DoorCreateWithSalt(
                 FfiConverterInt.read(buf),
                 )
+            7 -> OnboardingAction.KeyLostAcknowledgeReplace
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -9942,6 +9992,12 @@ public object FfiConverterTypeOnboardingAction : FfiConverterRustBuffer<Onboardi
                 + FfiConverterInt.allocationSize(value.v1)
             )
         }
+        is OnboardingAction.KeyLostAcknowledgeReplace -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
     }
 
     override fun write(value: OnboardingAction, buf: ByteBuffer) {
@@ -9972,6 +10028,10 @@ public object FfiConverterTypeOnboardingAction : FfiConverterRustBuffer<Onboardi
             is OnboardingAction.DoorCreateWithSalt -> {
                 buf.putInt(6)
                 FfiConverterInt.write(value.v1, buf)
+                Unit
+            }
+            is OnboardingAction.KeyLostAcknowledgeReplace -> {
+                buf.putInt(7)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

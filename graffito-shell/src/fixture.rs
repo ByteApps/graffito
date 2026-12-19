@@ -72,7 +72,7 @@ pub const MODALS: [&str; 16] = [
 /// Extra screen-state fixtures: a named state of a route that the plain
 /// `route_name` fixture does not show. Listed after the modals so every
 /// earlier fixture keeps its position.
-pub const VARIANTS: [&str; 45] = [
+pub const VARIANTS: [&str; 46] = [
     // First-run Terms: the accept gate (`terms_accept_mode`), not the
     // read-only re-view the plain `terms` fixture shows.
     "terms-accept",
@@ -152,6 +152,9 @@ pub const VARIANTS: [&str; 45] = [
     // and who can read it. The plain `confirm` fixture is a public note and
     // carries no plaintext.
     "confirm-private",
+    // Welcome after the phone's key store lost the saved wallet's key
+    // (2026-12-18): the persistent key-lost card, no saved-key door.
+    "onboarding-key-lost",
     // Wave 6 key states (2026-12-15): Private keys right after the shell's
     // auth step with no format picked yet (nothing secret on screen), the
     // recovery phrase picked, and a notebook's WIF picked (notebook picker
@@ -180,7 +183,7 @@ pub fn fixture_names() -> &'static [&'static str] {
     &NAMES
 }
 
-const NAMES: [&str; 89] = [
+const NAMES: [&str; 90] = [
     "onboarding", "import-key", "backup-words", "quiz", "home", "note", "compose", "contacts",
     "settings", "account-picker", "coins", "activity", "funding-wallet", "export-psbt",
     "import-signed-psbt", "funding-wallets", "sweep", "notebooks", "public-keys", "private-keys",
@@ -200,7 +203,7 @@ const NAMES: [&str; 89] = [
     "funding-wallet-invalid", "export-psbt-multiframe", "import-signed-psbt-error",
     "scanner-contact", "scanner-change", "scanner-funding", "scanner-psbt-progress",
     "change-custom", "scanner-import-key",
-        "confirm-private",
+        "confirm-private", "onboarding-key-lost",
     "private-keys-hidden", "private-keys-recovery", "private-keys-wif", "quantum-keys-no-key", "quantum-keys-has-key",
 ];
 
@@ -293,6 +296,11 @@ fn variant(name: &str) -> Option<Views> {
         "onboarding-saved-key" => {
             v.ui.screen = Route::Onboarding;
             v.onboarding.saved_key_present = true;
+        }
+        "onboarding-key-lost" => {
+            v.ui.screen = Route::Onboarding;
+            v.onboarding.saved_key_present = false;
+            v.onboarding.set_key_lost();
         }
         "quiz-one-wrong" => {
             v.ui.screen = Route::Quiz;

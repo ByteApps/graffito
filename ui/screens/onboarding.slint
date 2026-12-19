@@ -34,6 +34,15 @@ export component OnboardingScreen inherits VerticalLayout { padding-top: Ui.safe
         // door, deliberately — ignore it and import or create instead, and
         // saving that new key overwrites this entry. Face ID fires only on the
         // tap; launch itself never unlocks.
+        // The persistent key-lost state: the saved wallet file is there but
+        // the phone's key store lost the key that opens it. Import below
+        // restores it; a create replaces the file.
+        if Onboarding.key-lost: VerticalLayout {
+            spacing: 4px;
+            Text { text: Onboarding.key-lost-title; color: Pal.bad; wrap: word-wrap; font-weight: 700; }
+            Caption { text: Onboarding.key-lost-body; }
+            Caption { text: Onboarding.key-lost-replace-warning; color: Pal.bad; }
+        }
         if Onboarding.saved-key-present: DoorCard {
             highlight: true;
             title: "Restore saved key";
@@ -53,17 +62,17 @@ export component OnboardingScreen inherits VerticalLayout { padding-top: Ui.safe
         DoorCard {
             title: "Create a new 24-word seed";
             subtitle: "Recommended — fresh identity with the strongest phrase (256-bit), backed up on paper. For everyone without a hardware wallet.";
-            clicked => { Onboarding.door-create(24); }
+            clicked => { if Onboarding.key-lost { Onboarding.key-lost-acknowledge-replace(); } Onboarding.door-create(24); }
         }
         DoorCard {
             title: "Create a new 12-word seed";
             subtitle: "Shorter phrase (128-bit) — less to write down.";
-            clicked => { Onboarding.door-create(12); }
+            clicked => { if Onboarding.key-lost { Onboarding.key-lost-acknowledge-replace(); } Onboarding.door-create(12); }
         }
         DoorCard {
             title: "Create a new 18-word seed";
             subtitle: "In between (192-bit).";
-            clicked => { Onboarding.door-create(18); }
+            clicked => { if Onboarding.key-lost { Onboarding.key-lost-acknowledge-replace(); } Onboarding.door-create(18); }
         }
         // NO separate "Restore from iCloud" door (removed 2026-07-26): an
         // iCloud-synced key IS a saved key on this device — `identity_exists`

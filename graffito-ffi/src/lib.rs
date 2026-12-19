@@ -338,6 +338,12 @@ mod shell_tests {
         assert!(a.onboarding().saved_key_present);
         assert_eq!(a.route(), Route::Onboarding);
         assert!(!GraffitoApp::new_fixture("onboarding".into()).unwrap().onboarding().saved_key_present);
+        let o = GraffitoApp::new_fixture("onboarding-key-lost".into()).unwrap().onboarding();
+        assert!(o.key_lost && !o.saved_key_present);
+        assert_eq!(o.key_lost_title, graffito_shell::copy::KEYSTORE_KEY_LOST_TITLE);
+        assert_eq!(o.key_lost_body, graffito_shell::copy::KEYSTORE_KEY_LOST_BODY);
+        assert_eq!(o.key_lost_replace_warning, graffito_shell::copy::KEYSTORE_KEY_LOST_REPLACE_WARNING);
+        assert!(!GraffitoApp::new_fixture("onboarding".into()).unwrap().onboarding().key_lost);
 
         let q = GraffitoApp::new_fixture("quiz".into()).unwrap().quiz();
         assert_eq!(q.quiz_positions, vec![3, 7, 11]);
@@ -380,7 +386,7 @@ mod shell_tests {
     #[test]
     fn every_fixture_loads_and_every_getter_equals_the_shell_view() {
         let names = fixture_names();
-        assert_eq!(names.len(), 89);
+        assert_eq!(names.len(), 90);
         for name in names {
             let app = GraffitoApp::new_fixture(name.clone()).unwrap_or_else(|e| panic!("{name}: {e}"));
             let v = graffito_shell::fixture(&name).unwrap();

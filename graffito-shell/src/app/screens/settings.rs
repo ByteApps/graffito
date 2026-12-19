@@ -1620,7 +1620,10 @@ pub fn on_reveal_public(&mut self) {
             }
             Err(e) if keychain::is_key_lost(&e) => {
                 println!("cb: reveal-private key-lost");
-                self.view.ui.status = crate::copy::KEYSTORE_KEY_LOST.into();
+                // Settings has no key-lost card: the status names the state
+                // here, and the persistent flag carries it to Welcome.
+                self.view.ui.status = crate::copy::KEYSTORE_KEY_LOST_TITLE.into();
+                self.view.onboarding.set_key_lost();
             }
             Err(e) if e == "cancelled" => {
                 println!("cb: reveal-private cancelled");
