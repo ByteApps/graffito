@@ -326,7 +326,8 @@ def real_create(bin_, sockdir, scratch, shots, dice=False):
         if dice:
             # Welcome has no dice button on screen until "More options" opens.
             check(f"{name}: more options", tap(r.sock, "onboarding.more-options"))
-            check(f"{name}: dice tap", tap(r.sock, "onboarding.door-create-dice"))
+            check(f"{name}: dice row appears", wait_for(r.sock, "onboarding.create-dice", 5), str(r.state()))
+            check(f"{name}: dice tap", tap(r.sock, "onboarding.create-dice"))
         else:
             check(f"{name}: create tap", tap(r.sock, "onboarding.door-create-device"))
         if dice:

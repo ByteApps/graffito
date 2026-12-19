@@ -84,13 +84,11 @@ final class Wave1UITests: XCTestCase {
         tapID(app, "onboarding.door-import")
         expect(app, "doorImport")
         app.buttons["More options"].tap()
-        app.buttons["12 or 18 words"].tap()
-        app.buttons["12 words"].tap()
+        app.buttons["Create with 12 words"].tap()
         expect(app, "doorCreateDevice(12)")
-        app.buttons["12 or 18 words"].tap()
-        app.buttons["18 words"].tap()
+        app.buttons["Create with 18 words"].tap()
         expect(app, "doorCreateDevice(18)")
-        app.buttons["Roll dice for your key"].tap()
+        app.buttons["Create with dice rolls…"].tap()
         expect(app, "doorCreateDice(24)")
     }
 
@@ -288,6 +286,47 @@ final class Wave1UITests: XCTestCase {
         }
     }
 
+    /// Welcome in both states: light, dark, largest text, scrolled to the
+    /// bottom at the largest text, "More options" open, the replace-key alert
+    /// and one landscape shot.
+    func testWelcomeScreenshots() {
+        for (state, fixture, env) in [("fresh", "onboarding", [String: String]()),
+                                      ("saved", "onboarding", ["GRAFFITO_PREVIEW_SAVED_KEY": "1"])] {
+            for (label, dark, size) in [("light", false, nil), ("dark", true, nil), ("ax", false, Self.largest)] as [(String, Bool, String?)] {
+                XCUIDevice.shared.appearance = dark ? .dark : .light
+                let app = launch(fixture, size: size, env: env)
+                _ = root(app, "onboarding")
+                attach(app, "welcome-\(state)-\(label)")
+                if size != nil {
+                    app.swipeUp(velocity: .fast); app.swipeUp(velocity: .fast)
+                    attach(app, "welcome-\(state)-\(label)-bottom")
+                }
+                app.terminate()
+                let open = launch(fixture, size: size, env: env)
+                _ = root(open, "onboarding")
+                open.buttons["More options"].tap()
+                if size != nil { open.swipeUp(velocity: .fast); open.swipeUp(velocity: .fast) }
+                _ = open.buttons["Create with dice rolls…"].waitForExistence(timeout: 5)
+                attach(open, "welcome-\(state)-\(label)-more")
+                open.terminate()
+            }
+        }
+        XCUIDevice.shared.appearance = .light
+        let alert = launch("onboarding-saved-key")
+        _ = root(alert, "onboarding")
+        tapID(alert, "onboarding.door-create-device")
+        _ = alert.alerts.firstMatch.waitForExistence(timeout: 5)
+        attach(alert, "welcome-replace-alert")
+        alert.terminate()
+        let land = launch("onboarding", env: ["GRAFFITO_PREVIEW_SAVED_KEY": "1"])
+        _ = root(land, "onboarding")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        Thread.sleep(forTimeInterval: 2)
+        attach(land, "welcome-saved-landscape")
+        land.terminate()
+        XCUIDevice.shared.orientation = .portrait
+    }
+
     // MARK: real mode (real shell, in-memory keychain, temp directory, regtest)
 
     private func launchReal() -> XCUIApplication {
@@ -312,8 +351,7 @@ final class Wave1UITests: XCTestCase {
         let app = launchReal()
         acceptTerms(app)
         app.buttons["More options"].tap()
-        app.buttons["12 or 18 words"].tap()
-        app.buttons["12 words"].tap()
+        app.buttons["Create with 12 words"].tap()
         _ = root(app, "backup-words")
         let cells = app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES %@", "^[0-9]+, [a-z]+$"))
         XCTAssertTrue(cells.element(boundBy: 11).waitForExistence(timeout: 10))
@@ -366,7 +404,7 @@ final class Wave1UITests: XCTestCase {
         let app = launchReal()
         acceptTerms(app)
         app.buttons["More options"].tap()
-        app.buttons["Roll dice for your key"].tap()
+        app.buttons["Create with dice rolls…"].tap()
         _ = root(app, "dice")
         for i in 0..<130 { app.buttons["dice.face.\((i % 6) + 1)"].tap() }
         XCTAssertTrue(app.staticTexts["Enough for 24 words. Keep going if you like, more rolls never hurt."].waitForExistence(timeout: 10))

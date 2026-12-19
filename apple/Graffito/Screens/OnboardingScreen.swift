@@ -5,7 +5,7 @@ import SwiftUI
 /// the main action ("Continue with saved key" when a key was found, else
 /// "Create a new key"), "Create a new key" as the secondary beside a saved
 /// key, "I already have a key" and a "More options" disclosure holding
-/// "12 or 18 words" and "Roll dice for your key". Create sends
+/// "Create with 12 words", "Create with 18 words" and "Create with dice rolls…". Create sends
 /// doorCreateDevice(words) and dice sends doorCreateDice(24), as Android
 /// does, so the entropy-source page is never reached from Welcome.
 ///
@@ -18,6 +18,13 @@ import SwiftUI
 struct OnboardingScreen: View {
     let model: AppModel
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    /// A create or Continue was sent and the shell has not left Welcome yet:
+    /// every create and Continue is disabled, as on Android. Reset when the
+    /// route changes, a status comes back, a fixture records the action, or
+    /// after a bound so the screen can never stay disabled.
+    @State private var busy = false
+    @State private var continuing = false
     @State private var moreOpen = false
     /// A create waiting for the replace confirmation (nil: no alert).
     @State private var pendingCreate: (() -> Void)?
@@ -37,11 +44,26 @@ struct OnboardingScreen: View {
         }
     }
 
+    /// Marks the screen busy for a create or Continue that is being sent.
+    private func send(_ action: OnboardingAction, continuing isContinue: Bool = false) {
+        busy = true
+        continuing = isContinue
+        model.dispatch(.onboarding(action))
+        Task {
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            busy = false; continuing = false
+        }
+    }
+
+    private func resetBusy() { busy = false; continuing = false }
+
     private func releaseHeldCreate() {
         guard let held = heldCreate, !model.onboarding.createGuardPending else { return }
         heldCreate = nil
         if model.onboarding.createReplacesSaved { pendingCreate = held } else { held() }
     }
+
+    private var pinnedActions: Bool { !typeSize.isAccessibilitySize && verticalSizeClass == .regular }
 
     private var saved: Bool { model.onboarding.savedKeyPresent || AppModel.previewSavedKey }
 
@@ -56,13 +78,17 @@ struct OnboardingScreen: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 12) {
-                Spacer(minLength: 24)
-                Image(systemName: "square.and.pencil")
-                    .font(.system(size: 48, weight: .regular))
-                    .foregroundStyle(.white)
-                    .frame(width: 96, height: 96)
-                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .accessibilityHidden(true)
+                Spacer(minLength: typeSize.isAccessibilitySize ? 0 : 24)
+                // At the accessibility sizes the tile is dropped so the main
+                // button is on the first screen.
+                if !typeSize.isAccessibilitySize {
+                    Image(systemName: "square.and.pencil")
+                        .font(.system(size: 48, weight: .regular))
+                        .foregroundStyle(.white)
+                        .frame(width: 96, height: 96)
+                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                        .accessibilityHidden(true)
+                }
                 Text("Graffito")
                     .font(.largeTitle.bold())
                     .padding(.top, 8)
@@ -74,19 +100,22 @@ struct OnboardingScreen: View {
                     .multilineTextAlignment(.center)
                     .driverText("Write notes that live on Bitcoin.")
                 StatusLine(model: model)
-                // At the accessibility sizes the buttons would cover most of
-                // the screen, so they scroll with the page instead.
-                if typeSize.isAccessibilitySize { actions.padding(.top, 12) }
+                // At the accessibility sizes and on short (landscape) heights the
+                // buttons would cover most of the screen, so they scroll instead.
+                if !pinnedActions { actions.padding(.top, 12) }
             }
             .padding()
             .readableColumn(520)
         }
-        .modifier(PinnedActions(pinned: !typeSize.isAccessibilitySize) { actions })
+        .modifier(PinnedActions(pinned: pinnedActions) { actions })
         #if os(iOS)
         .navigationBarHidden(true)
         #endif
         .screenRoot(.onboarding, readout: model.testReadout)
         .onChange(of: model.onboarding.createGuardPending) { releaseHeldCreate() }
+        .onChange(of: model.route) { resetBusy() }
+        .onChange(of: model.ui.status) { resetBusy() }
+        .onChange(of: model.testReadout) { resetBusy() }
         .alert(
             model.onboarding.createReplaceTitle.isEmpty ? "Replace the saved key?" : model.onboarding.createReplaceTitle,
             isPresented: Binding(get: { pendingCreate != nil }, set: { if !$0 { pendingCreate = nil } })
@@ -108,60 +137,79 @@ struct OnboardingScreen: View {
         VStack(spacing: 10) {
             if saved {
                 savedKeyNotice
-                Button { model.dispatch(.onboarding(.restoreSavedKey)) } label: {
-                    Text("Continue with saved key").frame(maxWidth: .infinity)
+                Button { send(.restoreSavedKey, continuing: true) } label: {
+                    if continuing {
+                        HStack(spacing: 8) { ProgressView(); Text("Opening…") }.frame(maxWidth: .infinity)
+                    } else {
+                        Text("Continue with saved key").frame(maxWidth: .infinity)
+                    }
                 }
                 .primaryButton()
+                .disabled(busy)
                 .driverID("onboarding.restore-saved-key")
-                Button { guardCreate { model.dispatch(.onboarding(.doorCreateDevice(24))) } } label: {
-                    Text("Create a new key").frame(maxWidth: .infinity, minHeight: 32)
+                Button { guardCreate { send(.doorCreateDevice(24)) } } label: {
+                    Text("Create a new key").frame(maxWidth: .infinity)
                 }
                 .secondaryButton()
                 .controlSize(.large)
+                .disabled(busy)
                 .driverID("onboarding.door-create-device")
             } else {
-                Button { guardCreate { model.dispatch(.onboarding(.doorCreateDevice(24))) } } label: {
+                Button { guardCreate { send(.doorCreateDevice(24)) } } label: {
                     Text("Create a new key").frame(maxWidth: .infinity)
                 }
                 .primaryButton()
+                .disabled(busy)
                 .driverID("onboarding.door-create-device")
             }
             Button { model.dispatch(.onboarding(.doorImport)) } label: {
-                Text("I already have a key").frame(maxWidth: .infinity, minHeight: 32)
+                Text("I already have a key").frame(maxWidth: .infinity)
             }
             .secondaryButton()
             .controlSize(.large)
             .driverID("onboarding.door-import")
-            DisclosureGroup("More options", isExpanded: $moreOpen) {
+            DisclosureGroup(isExpanded: $moreOpen) {
                 VStack(spacing: 0) {
-                    Menu {
-                        Button("12 words") { guardCreate { model.dispatch(.onboarding(.doorCreateDevice(12))) } }
-                        Button("18 words") { guardCreate { model.dispatch(.onboarding(.doorCreateDevice(18))) } }
-                    } label: {
-                        Text("12 or 18 words").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    }
-                    Button {
-                        guardCreate { model.dispatch(.onboarding(.doorCreateDice(24))) }
-                    } label: {
-                        Text("Roll dice for your key").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    }
-                    .driverID("onboarding.door-create-dice")
+                    moreRow("Create with 12 words") { send(.doorCreateDevice(12)) }
+                        .driverID("onboarding.create-12")
+                    moreRow("Create with 18 words") { send(.doorCreateDevice(18)) }
+                        .driverID("onboarding.create-18")
+                    moreRow("Create with dice rolls…") { send(.doorCreateDice(24)) }
+                        .driverID("onboarding.create-dice")
                 }
                 .tint(.primary)
+            } label: {
+                Text("More options")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    #if os(macOS)
+                    // The Mac disclosure only toggles from its chevron; the whole label row toggles too.
+                    .onTapGesture { moreOpen.toggle() }
+                    #endif
+                    .driverID("onboarding.more-options")
             }
             .tint(.primary)
             .frame(minHeight: 44)
-            .driverID("onboarding.more-options")
         }
+    }
+
+    private func moreRow(_ title: String, _ create: @escaping () -> Void) -> some View {
+        Button { guardCreate(create) } label: {
+            Text(title).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        }
+        .disabled(busy)
     }
 
     /// The saved-key line: key glyph and one sentence. The action itself is
     /// the main button below it.
     private var savedKeyNotice: some View {
-        Label("A saved key was found on this \(deviceName)", systemImage: "key")
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .combine)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "key").foregroundStyle(.secondary)
+            Text("A saved key was found on this \(deviceName).").foregroundStyle(.primary)
+        }
+        .font(.subheadline)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .driverID("onboarding.saved-key-notice")
     }
 }

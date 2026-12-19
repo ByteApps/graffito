@@ -56,6 +56,7 @@ Use the left column on every platform.
 | Create a new key | Create my key | Decided. The welcome screen's main action on every platform. |
 | I already have a key | Import a key (as the headline) | Says the user's situation, not the mechanism. The import screen itself can say "key". |
 | Continue with saved key | Use it, Restore | The main action when a saved key is found. |
+| Create with 12 words, Create with 18 words, Create with dice rolls…, Add your own randomness… | "12 or 18 words" as a control label, Roll dice for your key, entropy | Each item says what the tap does and matches "Create a new key". They sit under "More options" on Welcome. |
 | recovery phrase; its parts are "words" | mnemonic, seed phrase, entropy, RNG | Decided 2026-12-19, below. |
 | Check your backup | Spot check, quiz | Names the purpose. Fields are "Word 3", "Word 7". |
 | Review | Sign + review, Build transaction | The screen before anything is published. Watch-only continues to "Sign on another device". |
@@ -103,7 +104,7 @@ Android cells describe code. Apple cells end with **built**, **plan** (decided i
 
 Android tablets and foldables are not designed. The phone layout runs there until they are.
 
-Built today: Android has every screen. Apple has first run (welcome, terms, entropy source, recovery phrase, backup check, dice, import, account picker, info); every other route shows `apple/Graffito/Screens/PlaceholderScreen.swift`.
+Built today: Android has every screen. Apple has first run (welcome, terms, recovery phrase, backup check, dice, import, account picker, info); every other route shows `apple/Graffito/Screens/PlaceholderScreen.swift`.
 
 ## Native controls
 
@@ -234,9 +235,7 @@ For the design pass. Each is a place where code and guide disagree today.
 
 1. Apple recovery-phrase screen (`apple/Graffito/Screens/BackupWordsScreen.swift`) has a Copy button. Remove it, and remove the shell's now-dead "Recovery phrase copied" string (`graffito-shell/src/app/screens/ui.rs`).
 2. The same screen has an "Advanced" disclosure with "Generate new words" and text that says "entropy" and "RNG". No regenerate once the words are shown; the randomness option belongs under "More options" on Welcome, as on Android.
-3. Apple Welcome (`apple/Graffito/Screens/OnboardingScreen.swift`) says "Create my key". It is "Create a new key".
-4. Apple Welcome's main action opens the entropy-source page (`apple/Graffito/Screens/EntropySourceScreen.swift`) before the recovery phrase. It goes straight to the phrase: Apple sends the create action Android uses (`DoorCreateDevice`), and that page leaves the flow. Apple's dice door goes through the same route today (it sends the create action, then picks "dice"); it sends `DoorCreateDice` instead.
-5. Apple offers a saved key as a "Use it" row. It is the main action, "Continue with saved key", as on Android.
+4. The entropy-source page (`apple/Graffito/Screens/EntropySourceScreen.swift`) is no longer reached from Welcome. Remove it from the flow and from the first-run list when the shell stops publishing the route.
 6. Apple's recovery-phrase title is "Write these words down". Change it to "Write down your recovery phrase".
 7. Apple's recovery-phrase warning is a red triangle. A warning is the triangle in `.primary`.
 8. Apple capture protection: the default is off in every build (`apple/Graffito/AppModel.swift`), protection ignores the setting, and only backup words and private keys are covered. Wire the setting and its default, and add the routes in the table above. On iPhone and iPad, also show the cover while the scene reports it is being captured.
