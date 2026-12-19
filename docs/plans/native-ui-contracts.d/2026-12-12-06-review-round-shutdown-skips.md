@@ -1,0 +1,1 @@
+2026-12-12: additive (version stays 1), review round 2: no wire change. Shutdown skips queued work, `NavBack` dropped during a host call, toast auto-close, clipboard text is `Zeroizing`, word columns clamped, presence hook ownership.

@@ -1,0 +1,1 @@
+2026-12-15: additive (version stays 1), native QR scanner: `ScanPurpose`, `ScanStep`, `ScanSession` (`push_frame`), `GraffitoApp::{scan_session, inject_scan}`, `ModalsView::{scan_purpose, scan_secure}`, the four `*Scan` actions made real, five fixtures (82 in all). See "Contract additions (scanner)".

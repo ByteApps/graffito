@@ -1,0 +1,1 @@
+2026-12-18: behaviour only (no type change), saved-wallet create guard round 2: `RegenerateWords` and `DiceContinue` are refused like the create doors while `create_replaces_saved` holds without an acknowledgement; `CreateAcknowledgeReplace` is ignored while only the pending boot check holds (`create_guard_pending`).

@@ -91,8 +91,14 @@ jobs:
           curl -fsSL --retry 3 -O "$base/SHA256SUMS"
           curl -fsSL --retry 3 -O "$base/SHA256SUMS.asc"
           git init --quiet guix.sigs
-          git -C guix.sigs fetch --quiet --depth 1 https://github.com/bitcoin-core/guix.sigs.git \
-            "${GUIX_SIGS_COMMIT:-HEAD}"
+          # Retried: a runner once could not reach github.com for a moment and the job died on this fetch.
+          for attempt in 1 2 3; do
+            git -C guix.sigs fetch --quiet --depth 1 https://github.com/bitcoin-core/guix.sigs.git \
+              "${GUIX_SIGS_COMMIT:-HEAD}" && break
+            [ "$attempt" = 3 ] && { echo "::error::guix.sigs fetch failed 3 times."; exit 1; }
+            echo "::warning::guix.sigs fetch failed (attempt $attempt of 3); retrying in $((attempt * 15))s."
+            sleep $((attempt * 15))
+          done
           git -C guix.sigs checkout --quiet --detach FETCH_HEAD
           export GNUPGHOME="$RUNNER_TEMP/gnupg"; mkdir -m 700 "$GNUPGHOME"
           gpg --quiet --import guix.sigs/builder-keys/*.gpg 2> /dev/null || true
@@ -287,6 +293,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: No bare performClick in instrumentation tests
         run: scripts/check-bare-clicks.sh
+      - name: Contract changelog files are well formed
+        run: scripts/gather-contract-changelog.sh --check
       - name: Test tags come only from the generated identifier list (static IdentifiersTest)
         run: python3 scripts/check-android-ids.py --self-test && python3 scripts/check-android-ids.py
       - name: Build the UniFFI library with test hooks (x86_64)
@@ -320,7 +328,7 @@ jobs:
             if ./gradlew --console=plain -Pgraffito.abis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"; then
               exit 0
             fi
-            if ! grep -qE 'Could not (resolve|find|GET|HEAD|download)|Read timed out|Connection reset|status code 5[0-9][0-9]' "$RUNNER_TEMP/gradle-build.log"; then
+            if ! grep -qE 'Could not (resolve|find|GET|HEAD|download)|was not found in any of the following sources|Read timed out|Connection reset|Connection refused|Connection timed out|ConnectException|SocketTimeoutException|UnknownHostException|Could not connect|Failed to connect|Temporary failure in name resolution|status code 5[0-9][0-9]' "$RUNNER_TEMP/gradle-build.log"; then
               echo "::error::Gradle build failed (not a download failure); not retrying."
               exit 1
             fi
@@ -371,8 +379,14 @@ jobs:
           curl -fsSL --retry 3 -O "$base/SHA256SUMS"
           curl -fsSL --retry 3 -O "$base/SHA256SUMS.asc"
           git init --quiet guix.sigs
-          git -C guix.sigs fetch --quiet --depth 1 https://github.com/bitcoin-core/guix.sigs.git \
-            "${GUIX_SIGS_COMMIT:-HEAD}"
+          # Retried: a runner once could not reach github.com for a moment and the job died on this fetch.
+          for attempt in 1 2 3; do
+            git -C guix.sigs fetch --quiet --depth 1 https://github.com/bitcoin-core/guix.sigs.git \
+              "${GUIX_SIGS_COMMIT:-HEAD}" && break
+            [ "$attempt" = 3 ] && { echo "::error::guix.sigs fetch failed 3 times."; exit 1; }
+            echo "::warning::guix.sigs fetch failed (attempt $attempt of 3); retrying in $((attempt * 15))s."
+            sleep $((attempt * 15))
+          done
           git -C guix.sigs checkout --quiet --detach FETCH_HEAD
           export GNUPGHOME="$RUNNER_TEMP/gnupg"; mkdir -m 700 "$GNUPGHOME"
           gpg --quiet --import guix.sigs/builder-keys/*.gpg 2> /dev/null || true
