@@ -6,7 +6,7 @@ How the native Graffito apps look, read and behave: SwiftUI on iPhone, iPad and 
 - **[DESIGN-REVIEW.md](DESIGN-REVIEW.md) is the reviewer's checklist**, including the checks learned from past rounds. They are not repeated here.
 - **Paths.** Short Kotlin paths (`ui/...`, `Ids.kt`) are under `android/native/app/src/main/java/com/byteapps/graffito/`. The Slint app's `ui/theme.slint` is at the repo root.
 - **Every change to this file is reviewed by the `design-reviewer` agent** before it merges, like any UI change.
-- An item marked **recommended, pending owner OK** is this guide's proposal. It waits for the owner: do not build it until the owner answers, then replace the mark with the answer. Two of them reverse a decision recorded in the plans (orange on controls, Android dynamic colour) and say so.
+- An item marked **recommended, pending owner OK** is this guide's proposal. It waits for the owner: do not build it until the owner answers, then replace the mark with the answer. None is open as of 2026-12-19.
 
 ## Point of view
 
@@ -65,7 +65,7 @@ Use the left column on every platform.
 | My notebook | Self, an empty To field | The To field's first token and the sender label for the user's own notes. |
 | Use a different key… | Switch identity, Reset | Last in Settings, destructive, confirmed. |
 
-**Recommended, pending owner OK: "recovery phrase".** The secret is called the *recovery phrase*; "words" names its parts ("Write down your recovery phrase", "Enter words 3, 7 and 11 of your recovery phrase"). Reason: the shell's copy, DESIGN-REVIEW.md and Android already say it, it is the term other wallets and their help pages use, and a single noun reads as one thing to protect. Apple's title "Write these words down" becomes "Write down your recovery phrase".
+**Decided 2026-12-19: "recovery phrase".** The secret is called the *recovery phrase*; "words" names its parts ("Write down your recovery phrase", "Enter words 3, 7 and 11 of your recovery phrase"). Reason: the shell's copy, DESIGN-REVIEW.md and Android already say it, it is the term other wallets and their help pages use, and a single noun reads as one thing to protect. Apple's title "Write these words down" becomes "Write down your recovery phrase".
 
 Android's Settings sections are current: Key and account, Notes, Connection, Advanced, General. Apple's Settings uses the same groups when it is built. Log names, Rust identifiers and file formats keep their old words; they are not user-facing.
 
@@ -88,7 +88,7 @@ The shell owns navigation. A front end derives its stack from the shell's route 
 | Terms | Full-screen cover on first run | Same | Sheet | Full screen |
 | First run | Full-screen pages | Centred readable column | Whole window, centred column, Return advances | Full-screen pages |
 
-**Recommended, pending owner OK: iPad.** No iPad-specific layout is in code. At regular width use the Mac's `NavigationSplitView`; at compact width (Slide Over, narrow Split View) fall back to the iPhone tabs. Sheets are form sheets. This departs from the approved mockup in one place: the mockup gives iPad a tabbed settings window like the Mac's, but iPadOS has no Settings scene, so Settings is the last sidebar item and opens a grouped list. Reason: one structure for two platforms, and the compact fallback is what the system expects of a split view.
+**Decided 2026-12-19: iPad.** No iPad-specific layout is in code. At regular width use the Mac's `NavigationSplitView`; at compact width (Slide Over, narrow Split View) fall back to the iPhone tabs. Sheets are form sheets. This departs from the approved mockup in one place: the mockup gives iPad a tabbed settings window like the Mac's, but iPadOS has no Settings scene, so Settings is the last sidebar item and opens a grouped list. Reason: one structure for two platforms, and the compact fallback is what the system expects of a split view.
 
 Android tablets and foldables are not designed. The phone layout runs there until they are.
 
@@ -96,7 +96,7 @@ Built today: Android has every screen. Apple has first run (welcome, terms, reco
 
 ## Native controls
 
-What each recurring element is on each platform. Android cells describe code. Apple cells end with their state: **built** (in code today), **plan** (decided in the plans or the approved mockup, not built), or **rec.** (**recommended, pending owner OK**, because Android's choice exists and Apple's does not).
+What each recurring element is on each platform. Android cells describe code. Apple cells end with their state: **built** (in code today), **plan** (decided in the plans or the approved mockup, not built), or **decided** (chosen for this guide on 2026-12-19, not built yet).
 
 | Element | SwiftUI | Compose (Material 3) |
 |---|---|---|
@@ -105,16 +105,16 @@ What each recurring element is on each platform. Android cells describe code. Ap
 | Secondary action | `secondaryButton()` (`.bordered`) and `Menu`: built. Toolbar items: plan | `OutlinedButton` or `FilledTonalButton`; `TextButton` inline; `DropdownMenu` for overflow |
 | Destructive action | `Button(role: .destructive)`, last in its group: built (in the replace-key alert) | Row or button in `colorScheme.error`, last in its group |
 | Confirm (cannot be undone) | `.alert` for a warning with two outcomes; `.confirmationDialog` for discard: built | `AlertDialog`; the destructive button in the error colour |
-| Sheets and pickers | `.sheet`: built (scanner, Mac terms). Detents `.medium` for a picker, `.large` for a task: rec. | `ModalBottomSheet` |
+| Sheets and pickers | `.sheet`: built (scanner, Mac terms). Detents `.medium` for a picker, `.large` for a task: decided | `ModalBottomSheet` |
 | Options hidden by default | `DisclosureGroup`: built | Expandable `ListItem`, open state remembered; `DropdownMenu` for "More options" |
 | Text fields | `TextField` in a `Form`, monospaced for keys: built. `TextEditor` for the note: plan | `OutlinedTextField` through `ui/ShellField.kt`, which keeps typing in step with the shell |
 | Secret input | Autocorrection and capitalisation off: built | `ShellField` with `sensitiveClipboard` |
 | Toggles and choices | `Toggle`: built. `Picker`: plan | `Switch`, `RadioButton`, `Checkbox`, `FilterChip` |
-| Feedback after an action | No toast. The result appears where the user is looking (the note lands in the list as pending; a Copy button reads "Copied" for two seconds), with `.sensoryFeedback` on iPhone and a VoiceOver announcement carrying the shell's message: rec. (the plan says only "inline feedback with a haptic") | `Snackbar`: "Note published." above the FAB, and the shell's toast text (copied, sent again, sped up, failed) |
-| Progress | `ProgressView` inside the busy button with a busy label ("Publishing…"); determinate `ProgressView(value:)` for a multi-part scan: rec. | `CircularProgressIndicator` in the busy button; `LinearProgressIndicator` for a multi-part scan |
-| Field or form error | Status line under the controls: built. Section footer under the field; the reason a main button is disabled beside that button: rec. | `supportingText` with `isError`; the reason a main button is disabled sits in the bottom bar |
+| Feedback after an action | No toast. The result appears where the user is looking (the note lands in the list as pending; a Copy button reads "Copied" for two seconds), with `.sensoryFeedback` on iPhone and a VoiceOver announcement carrying the shell's message: decided (the plan says only "inline feedback with a haptic") | `Snackbar`: "Note published." above the FAB, and the shell's toast text (copied, sent again, sped up, failed) |
+| Progress | `ProgressView` inside the busy button with a busy label ("Publishing…"); determinate `ProgressView(value:)` for a multi-part scan: decided | `CircularProgressIndicator` in the busy button; `LinearProgressIndicator` for a multi-part scan |
+| Field or form error | Status line under the controls: built. Section footer under the field; the reason a main button is disabled beside that button: decided | `supportingText` with `isError`; the reason a main button is disabled sits in the bottom bar |
 | App cannot continue | `ContentUnavailableView` with "Try again" (`apple/Graffito/Screens/RootOverlays.swift`): built | Full-screen message with a restart action (`FailedScreen` in `ui/GraffitoRoot.kt`) |
-| Empty state | `ContentUnavailableView`, saying what belongs here, with one action: rec. | Title, one sentence, one action, centred (External wallets does this; some lists show bare text, see defects) |
+| Empty state | `ContentUnavailableView`, saying what belongs here, with one action: decided | Title, one sentence, one action, centred (External wallets does this; some lists show bare text, see defects) |
 | Refresh | `.refreshable`: plan | `PullToRefreshBox` |
 | Filter and search | `.searchable` plus a filter `Menu`: plan | One "From" `FilterChip` opening a sheet with search |
 | QR scanner | Camera preview in a large sheet (`apple/Graffito/Screens/QRScanner.swift`): built | CameraX in a full-screen window of its own, so it opens above any sheet or dialog |
@@ -124,7 +124,7 @@ What each recurring element is on each platform. Android cells describe code. Ap
 | Addresses, txids, keys | `MonoLine` (monospaced, one line, middle-truncated, selectable): built | `MonoText` in `ui/screens/Common.kt` |
 | Back | System back and swipe; `BackButton` carries the id: built | System and predictive back, routed to the shell |
 
-**Recommended, pending owner OK: Android drops its snackbar for Copy.** The system shows its own clipboard confirmation on every supported release, so the app's "Address copied" is a second message for one tap. This reverses the migration plan's "snackbars for Copied". Snackbars stay for results the system does not announce.
+**Decided 2026-12-19: Android drops its snackbar for Copy.** The system shows its own clipboard confirmation on every supported release, so the app's "Address copied" is a second message for one tap. This reverses the migration plan's "snackbars for Copied". Snackbars stay for results the system does not announce.
 
 Rules that go with the table:
 
@@ -148,11 +148,11 @@ Both apps use platform defaults plus one brand colour. Add nothing else without 
 
 The migration plan said orange is not used for controls. The Apple code since made it the main action, and that is the better call: the one main action gets the same face everywhere. This guide follows the code.
 
-**Recommended, pending owner OK: orange marks the main action on every platform, and nothing else.** One filled orange button with a black label per screen. Never orange text, icons, selection or status: orange text on a light background fails contrast. Android gets one shared main-button helper with those two colours.
+**Decided 2026-12-19: orange marks the main action on every platform, and nothing else.** One filled orange button with a black label per screen. Never orange text, icons, selection or status: orange text on a light background fails contrast. Android gets one shared main-button helper with those two colours.
 
-**Recommended, pending owner OK: Android turns dynamic colour off** and ships fixed light and dark schemes generated from the orange seed, written out in `Theme.kt`. Reasons: (1) what design review sees is what every user sees, where dynamic colour gives each phone a palette nobody reviewed; (2) status hues stop depending on the wallpaper; (3) the app matches its icon and the Apple apps. A fixed brand scheme is still fully Material. If the owner keeps dynamic colour, the orange main button and the status table below still apply.
+**Decided 2026-12-19: Android turns dynamic colour off** and ships fixed light and dark schemes generated from the orange seed, written out in `Theme.kt`. Reasons: (1) what design review sees is what every user sees, where dynamic colour gives each phone a palette nobody reviewed; (2) status hues stop depending on the wallpaper; (3) the app matches its icon and the Apple apps. A fixed brand scheme is still fully Material. 
 
-**Recommended, pending owner OK: status colours.** A status is always an icon and a word. Colour goes on the icon; the words stay in the label colour. The normal state is quiet, so a list of healthy notes carries no colour.
+**Decided 2026-12-19: status colours.** A status is always an icon and a word. Colour goes on the icon; the words stay in the label colour. The normal state is quiet, so a list of healthy notes carries no colour.
 
 | Meaning | Apple | Android | Shown as |
 |---|---|---|---|
@@ -171,11 +171,11 @@ A warning is carried by its icon and sentence, not a hue: yellow fails icon cont
 System text styles only, so text follows the user's size setting. No custom fonts. Emphasis by weight, not colour.
 
 - SwiftUI: `.largeTitle`, `.title2`, `.headline`, `.body`, `.subheadline`, `.footnote`; `.system(.body, design: .monospaced)` for keys and words. `.system(size:)` is for decorative symbols only.
-- Compose: `MaterialTheme.typography` roles (`headlineMedium`, `titleMedium`, `bodyLarge`, `bodyMedium`, `bodySmall`, `labelLarge`). No `sp` literal in a screen; a size the roles lack (the note's reading size) is defined once in the theme and named (rec.).
+- Compose: `MaterialTheme.typography` roles (`headlineMedium`, `titleMedium`, `bodyLarge`, `bodyMedium`, `bodySmall`, `labelLarge`). No `sp` literal in a screen; a size the roles lack (the note's reading size) is defined once in the theme and named (decided).
 
 ### Spacing and shape
 
-**Recommended, pending owner OK: adopt each platform's own scale, no shared custom one.** Reason: native controls already carry their platform's spacing, and a shared scale would make custom views disagree with the controls beside them.
+**Decided 2026-12-19: adopt each platform's own scale, no shared custom one.** Reason: native controls already carry their platform's spacing, and a shared scale would make custom views disagree with the controls beside them.
 
 - SwiftUI: let `Form`, `List`, stacks and `.padding()` use their defaults. Give a number only inside a custom view, from 4, 8, 12, 16, 20, 24. Corners come from the control; a custom shape uses a continuous rounded rectangle.
 - Compose: the 4 dp grid (4, 8, 12, 16, 24). Screen margins come from the shared column in `ui/screens/Common.kt`, not from each screen. Corners come from `MaterialTheme.shapes`.
@@ -202,7 +202,7 @@ For the design pass. Each is a place where code and guide disagree today.
 3. Apple Welcome (`apple/Graffito/Screens/OnboardingScreen.swift`) says "Create my key". It is "Create a new key".
 4. Apple offers a saved key as a "Use it" row. It should be the main action, "Continue with saved key", as on Android.
 5. Apple's recovery-phrase title is "Write these words down" (pending the recovery-phrase decision).
-6. Apple passes "Block screenshots" off as its default in every build (`apple/Graffito/AppModel.swift`), and the shell's comment says on for Android release builds only. Owner question: does "on by default in release builds" include Apple?
+6. Apple passes "Block screenshots" off as its default in every build (`apple/Graffito/AppModel.swift`), and the shell's comment says on for Android release builds only. Decided 2026-12-19: Apple matches Android (on in release builds, off in debug and test builds), doing what each platform allows.
 7. Apple shows the shell's toast message nowhere. Build the feedback row of the control table.
 8. The Mac sidebar is hand-built rows and the Mac main button is a custom button style, because the test driver's in-process render cannot draw the native ones. Both break "native controls". Fix the driver, then use a sidebar `List` and the system button.
 9. Apple's dice count (`apple/Graffito/Screens/DiceScreen.swift`) is fixed 44 pt text; it does not scale.
