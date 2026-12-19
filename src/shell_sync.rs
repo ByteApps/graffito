@@ -828,6 +828,8 @@ pub(crate) fn pull_all(w: &AppWindow) -> Views {
         v.confirm.confirm_network = g.get_confirm_network().to_string();
         v.confirm.confirm_recipient_name = g.get_confirm_recipient_name().to_string();
         v.confirm.confirm_total_sats = g.get_confirm_total_sats().to_string();
+        v.confirm.confirm_note_plaintext = g.get_confirm_note_plaintext().as_str().into();
+        v.confirm.confirm_readers = g.get_confirm_readers().to_string();
         v.confirm.wallet_tx_busy = g.get_wallet_tx_busy();
     }
     {
@@ -2623,6 +2625,14 @@ pub(crate) fn push(w: &AppWindow, prev: &mut Views, next: &Views) {
             g.set_confirm_total_sats(next.confirm.confirm_total_sats.as_str().into());
             prev.confirm.confirm_total_sats = next.confirm.confirm_total_sats.clone();
         }
+        if prev.confirm.confirm_note_plaintext != next.confirm.confirm_note_plaintext {
+            g.set_confirm_note_plaintext(next.confirm.confirm_note_plaintext.as_str().into());
+            prev.confirm.confirm_note_plaintext = next.confirm.confirm_note_plaintext.clone();
+        }
+        if prev.confirm.confirm_readers != next.confirm.confirm_readers {
+            g.set_confirm_readers(next.confirm.confirm_readers.as_str().into());
+            prev.confirm.confirm_readers = next.confirm.confirm_readers.clone();
+        }
         if prev.confirm.wallet_tx_busy != next.confirm.wallet_tx_busy {
             g.set_wallet_tx_busy(next.confirm.wallet_tx_busy);
             prev.confirm.wallet_tx_busy = next.confirm.wallet_tx_busy;
@@ -3420,6 +3430,8 @@ mod tests {
         v.confirm.confirm_network = "confirm_network-v".to_string();
         v.confirm.confirm_recipient_name = "confirm_recipient_name-v".to_string();
         v.confirm.confirm_total_sats = "confirm_total_sats-v".to_string();
+        v.confirm.confirm_note_plaintext = "confirm_note_plaintext-v".into();
+        v.confirm.confirm_readers = "confirm_readers-v".to_string();
         v.confirm.wallet_tx_busy = !v.confirm.wallet_tx_busy;
         v.coins.spending_coins_list = fill_spending_coin_item();
         v.account_picker.accounts = fill_account_item();

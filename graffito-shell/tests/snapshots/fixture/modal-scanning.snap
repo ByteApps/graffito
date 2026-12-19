@@ -850,6 +850,8 @@ Views {
         confirm_network: "regtest",
         confirm_recipient_name: "Bob",
         confirm_total_sats: "690",
+        confirm_note_plaintext: <redacted, 0 bytes>,
+        confirm_readers: "Anyone can read it on the blockchain, forever.",
         wallet_tx_busy: false,
     },
     coins: CoinsView {

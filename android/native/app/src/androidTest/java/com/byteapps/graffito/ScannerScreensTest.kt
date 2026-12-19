@@ -6,9 +6,11 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
+import android.view.WindowManager
 import androidx.test.core.app.ActivityScenario
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -18,6 +20,7 @@ import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.ChangeAction
 import uniffi.graffito_shell.ContactsAction
 import uniffi.graffito_shell.FundingWalletScreenAction
+import uniffi.graffito_shell.ImportKeyAction
 import uniffi.graffito_shell.ImportSignedPsbtAction
 import uniffi.graffito_shell.Route
 import uniffi.graffito_shell.ScanPurpose
@@ -94,6 +97,7 @@ class ScannerScreensTest {
         Triple("scanner-change", Route.CHANGE, "Point the change address QR at the camera"),
         Triple("scanner-funding", Route.FUNDING_WALLET, "Point the external wallet's QR at the camera"),
         Triple("scanner-psbt-progress", Route.IMPORT_SIGNED_PSBT, "Point the signed-transaction QR at the camera"),
+        Triple("scanner-import-key", Route.IMPORT_KEY, "Point your key or SeedQR at the camera"),
     )
 
     @Test fun eachScanOpensTheScannerWithItsHintAndCancelCloses() {
@@ -103,8 +107,8 @@ class ScannerScreensTest {
             rule.onNodeWithText(hint).assertIsDisplayed()
             assertEquals(hint, model.app.modals().scanHint)
             assertTrue("the hint has its own id", count(Ids.SCAN_HINT) == 1)
-            // Import signed PSBT is a capture-proof screen, so its shot would be black.
-            if (route != Route.IMPORT_SIGNED_PSBT) TestEnv.screenshot("scanner-$fx.png")
+            // Import signed PSBT and the key scan are capture-proof, so their shots would be black.
+            if (route != Route.IMPORT_SIGNED_PSBT && route != Route.IMPORT_KEY) TestEnv.screenshot("scanner-$fx.png")
             tap(Ids.CANCEL_SCAN)
             assertEquals(listOf<Action>(Action.Ui(UiAction.CancelScan)), model.app.dispatched())
             scenario?.close()
@@ -134,6 +138,61 @@ class ScannerScreensTest {
         assertEquals(ScanStep.Done, model.app.injectScan("cHNidP8BAAA="))
         rule.waitUntil(10_000) { count(Ids.MODAL_SCANNING) == 0 }
         assertEquals(listOf<Action>(Action.Ui(UiAction.PsbtLoaded("cHNidP8BAAA="))), model.app.dispatched())
+    }
+
+    // ---- the key scan ---------------------------------------------------------------------------
+
+    // The public BIP-39 test vector (entropy 16 x 0x7f); not a real key.
+    private val testWords = "legal winner thank year wave sausage worth useful legal winner thank yellow"
+
+    private fun windowSecure(): Boolean {
+        var on = false
+        scenario!!.onActivity { on = it.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0 }
+        return on
+    }
+
+    @Test fun theImportScreensScanButtonSendsImportScanAndNoNotice() {
+        launch("import-key", Route.IMPORT_KEY)
+        tap(Ids.IMPORT_SCAN)
+        assertEquals(listOf<Action>(Action.ImportKey(ImportKeyAction.ImportScan)), model.app.dispatched())
+        rule.waitForIdle()
+        assertEquals("no 'not available' toast", 0, count(Ids.MODAL_TOAST_TEXT))
+    }
+
+    @Test fun theKeyScannerIsCaptureProofAndAPublicOneIsNot() {
+        launch("scanner-import-key", Route.IMPORT_KEY)
+        rule.waitUntil(10_000) { count(Ids.MODAL_SCANNING) == 1 }
+        assertEquals(ScanPurpose.IMPORT_KEY, model.app.modals().scanPurpose)
+        assertTrue("the shell marks the key scan secure", model.app.modals().scanSecure)
+        rule.waitUntil(5_000) { windowSecure() }
+        assertTrue("FLAG_SECURE while the key scanner is up", windowSecure())
+        scenario?.close()
+        // Control: a contact scan over the (public) contacts screen leaves the window capturable.
+        launch("scanner-contact", Route.CONTACTS)
+        rule.waitUntil(10_000) { count(Ids.MODAL_SCANNING) == 1 }
+        assertFalse(model.app.modals().scanSecure)
+        rule.waitForIdle()
+        assertFalse("a public scan is not FLAG_SECURE", windowSecure())
+    }
+
+    @Test fun anInjectedMnemonicGoesToTheImportFieldAndClosesTheScanner() {
+        launch("scanner-import-key", Route.IMPORT_KEY)
+        rule.waitUntil(10_000) { count(Ids.MODAL_SCANNING) == 1 }
+        assertEquals(ScanStep.Done, model.app.injectScan(testWords))
+        rule.waitUntil(10_000) { count(Ids.MODAL_SCANNING) == 0 }
+        // Asserted on the dispatch (the shell's ImportChanged), not on text read off the screen.
+        assertEquals(listOf<Action>(Action.ImportKey(ImportKeyAction.ImportChanged(RedactedSecret(testWords)))), model.app.dispatched())
+        rule.onNodeWithTag(Ids.screen(Route.IMPORT_KEY)).assertIsDisplayed()
+    }
+
+    @Test fun aKeyScanWithNothingInItIsRefusedWithANotice() {
+        launch("scanner-import-key", Route.IMPORT_KEY)
+        rule.waitUntil(10_000) { count(Ids.MODAL_SCANNING) == 1 }
+        assertEquals(ScanStep.Done, model.app.injectScan("   "))
+        rule.waitUntil(10_000) { count(Ids.MODAL_SCANNING) == 0 }
+        assertTrue("nothing goes into the field", model.app.dispatched().isEmpty())
+        assertTrue(model.app.importKey().importText.isEmpty())
+        assertEquals("scan: that QR code holds no key", model.app.importKey().importNotice)
     }
 
     @Test fun withNoScanOpenInjectingDoesNothing() {

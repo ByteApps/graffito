@@ -59,7 +59,7 @@ import com.byteapps.graffito.ui.screens.NoteScreen
 import com.byteapps.graffito.ui.screens.NotebooksScreen
 import com.byteapps.graffito.ui.screens.PublicKeysScreen
 import com.byteapps.graffito.ui.screens.ContactsCallbacks
-import com.byteapps.graffito.ui.screens.ScannerScreen
+import com.byteapps.graffito.ui.screens.ScannerWindow
 import com.byteapps.graffito.ui.screens.ContactsScreen
 import com.byteapps.graffito.ui.screens.RemoveContactDialog
 import com.byteapps.graffito.ui.screens.RenameContactDialog
@@ -497,11 +497,8 @@ fun GraffitoContent(
                         n
                     },
                     onPaste = { dispatch(Action.ImportKey(ImportKeyAction.PasteImport)) },
-                    // TODO(contract): camera frames need a Rust QR decoder on the bridge (see the Wave 1 report).
-                    onScan = {
-                        dispatch(Action.ImportKey(ImportKeyAction.ImportScan))
-                        notice = "QR scanning is not available in this build yet. Paste the key or open a file."
-                    },
+                    // Opens the capture-proof scanner; Rust decodes the key and puts it in the field like a paste.
+                    onScan = { dispatch(Action.ImportKey(ImportKeyAction.ImportScan)) },
                     onFile = { dispatch(Action.ImportKey(ImportKeyAction.ImportFile)) },
                     onConfirm = { dispatch(Action.ImportKey(ImportKeyAction.ImportConfirm(RedactedSecret(it)))) },
                     onBack = back,
@@ -612,10 +609,13 @@ fun GraffitoContent(
         }
     }
     // Dialogs stay inside the provider: their windows read the overlay security.
+    // The scanner is a window of its own too, above any sheet or dialog its Scan button sat in; HoldSecure above
+    // still flags the activity window for a secure scan, and the scanner's window carries the flag itself.
     if (Modal.SCANNING in modals) {
-        ScannerScreen(
+        ScannerWindow(
             hint = views.modalsView.scanHint,
             shellProgress = views.modalsView.scanProgress,
+            scanSecure = views.modalsView.scanSecure,
             newSession = newScanSession,
             onCancel = { dispatch(Action.Ui(UiAction.CancelScan)) },
         )

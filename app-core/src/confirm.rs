@@ -107,6 +107,12 @@ pub struct TxSummary {
     /// count, including ones from an external funding wallet. `None` when an
     /// input amount is unknown.
     pub total_leaving: Option<u64>,
+    /// Byte truth: the first OP_RETURN's PNTE header flags
+    /// (`envelope::FLAG_*`), `None` when the tx carries no decodable note
+    /// header (sweeps, consolidations, foreign OP_RETURNs).
+    pub note_flags: Option<u8>,
+    /// Byte truth: the header's recipient count, only for a FLAG_MULTI note.
+    pub note_multi_count: Option<u8>,
 }
 
 /// Render a decoded `nLockTime` the way the confirm screen shows it: the
@@ -341,6 +347,8 @@ pub fn summarize_signed_tx(raw_hex: &str, ctx: &ConfirmCtx) -> Result<TxSummary,
         warn: if warns.is_empty() { None } else { Some(warns.join("; ")) },
         private_note: is_private_tx,
         total_leaving,
+        note_flags: first_header.map(|(flags, ..)| flags),
+        note_multi_count: first_header.and_then(|(_, multi, _)| multi),
     })
 }
 
@@ -519,6 +527,8 @@ mod tests {
         );
         let sum = summarize_signed_tx(&raw_hex(&tx), &ctx).unwrap();
         assert!(sum.private_note);
+        assert_eq!(sum.note_flags, Some(envelope::FLAG_PRIVATE | envelope::FLAG_DIRECTED));
+        assert_eq!(sum.note_multi_count, None);
         // 100,000 in - 330 self - 98,980 change = 690 (360 fee + 330 gift).
         assert_eq!(sum.fee, Some(360));
         assert_eq!(sum.total_leaving, Some(690));
@@ -606,6 +616,38 @@ mod tests {
         assert_eq!(sum.fee, Some(500));
         assert_eq!(sum.total_leaving, Some(5_500));
         assert!(sum.warn.is_none());
+    }
+
+    /// The header flags and FLAG_MULTI count are read off the wire for a
+    /// pq multi-recipient note, and are `None` for a public note's absent
+    /// multi count and for a tx with no note at all.
+    #[test]
+    fn note_flags_and_multi_count_are_byte_truth() {
+        let (_, spk_a) = notebook_spk(7);
+        let flags = envelope::FLAG_PRIVATE | envelope::FLAG_DIRECTED | envelope::FLAG_MULTI | envelope::FLAG_MLKEM;
+        let payload = envelope::encode_outputs(flags, Some(2), &[1u8; 40], 100_000).unwrap();
+        let mk = |outs: Vec<TxOut>| Transaction {
+            version: bitcoin::transaction::Version::TWO,
+            lock_time: bitcoin::absolute::LockTime::ZERO,
+            input: vec![txin(1, 0)],
+            output: outs,
+        };
+        let ctx = base_ctx(vec![spk_a.clone()], vec![]);
+        let pq = summarize_signed_tx(
+            &raw_hex(&mk(vec![txout(0, op_return_script(&payload[0])), txout(99_000, spk_a.clone())])),
+            &ctx,
+        )
+        .unwrap();
+        assert_eq!(pq.note_flags, Some(flags));
+        assert_eq!(pq.note_multi_count, Some(2));
+        let public =
+            summarize_signed_tx(&raw_hex(&mk(vec![txout(0, pnte_op_return("hi")), txout(99_000, spk_a.clone())])), &ctx)
+                .unwrap();
+        assert_eq!(public.note_flags, Some(0));
+        assert_eq!(public.note_multi_count, None);
+        let none = summarize_signed_tx(&raw_hex(&mk(vec![txout(99_000, spk_a.clone())])), &ctx).unwrap();
+        assert_eq!(none.note_flags, None);
+        assert!(!none.private_note);
     }
 
     /// Multi-recipient (FLAG_MULTI) directed note: N recipient outputs,

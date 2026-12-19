@@ -302,6 +302,8 @@ pub fn clear_note_secrets(&mut self) {
 ///   then Back) with nothing left re-opens the note by `note_view_id`.
 /// - The QR zoom closes on any route change, and its title, value and QR are
 ///   cleared whenever it is closed.
+/// - The Review screen's plaintext of a private note is dropped unless
+///   Review is up with its bound compose payload (`settle_confirm_plaintext`).
 /// Derived status flags: `status_fee_too_low` is true exactly while the
 /// status line carries the node's fee refusal, so it clears with the status.
 pub fn refresh_status_flags(&mut self) {
@@ -332,6 +334,7 @@ pub fn settle_screens(&mut self) {
         self.view.ui.qr_zoom_value = String::new();
         self.view.ui.qr_zoom_qr = Default::default();
     }
+    self.settle_confirm_plaintext();
     self.settled_route = self.view.ui.screen;
 }
 

@@ -28,6 +28,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,12 +41,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.byteapps.graffito.Ids
+import com.byteapps.graffito.ui.scannerWindowProperties
 import uniffi.graffito_ffi.ScanSession
 import uniffi.graffito_ffi.ScanStep
 import java.util.concurrent.ExecutorService
@@ -53,7 +58,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** What the scanner can show: waiting for the answer to the permission prompt, the live camera, or a reason there is none. */
-private enum class CameraState { ASKING, DENIED, LIVE, UNAVAILABLE, FAILED }
+internal enum class CameraState { ASKING, DENIED, LIVE, UNAVAILABLE, FAILED }
 
 /**
  * The full-screen QR scanner (`Modal.SCANNING`). It owns the camera and nothing else: every frame's Y plane goes
@@ -121,9 +126,47 @@ fun ScannerScreen(
     }
 }
 
-/** The CameraX preview plus the luma analysis that feeds the Rust session. Reports why it cannot run through [onUnavailable]. */
+/**
+ * [ScannerScreen] in a full-screen window of its own (see [scannerWindowProperties]). A Scan button can sit in a
+ * bottom sheet or a dialog, each a window above the activity's, so a scanner drawn in the activity window stayed
+ * under them and they took its touches (the change-address sheet on a Pixel). A window opened after them is
+ * stacked above them.
+ *
+ * Back sends [onCancel] (`CancelScan`, the same as the shell's back while scanning). The camera stays bound to the
+ * activity's lifecycle owner, as it was in the activity window: the owner is read here, outside the dialog, and
+ * provided inside it, so the binding never depends on which owner the dialog's own view tree resolves to.
+ *
+ * @param scanSecure the shell's `modals.scan_secure`: the window then always carries FLAG_SECURE
+ */
 @Composable
-private fun CameraPreview(newSession: () -> ScanSession?, onProgress: (Float) -> Unit, onUnavailable: (CameraState) -> Unit) {
+fun ScannerWindow(
+    hint: String,
+    shellProgress: Float,
+    scanSecure: Boolean,
+    newSession: () -> ScanSession?,
+    onCancel: () -> Unit,
+) {
+    val owner = LocalLifecycleOwner.current
+    Dialog(onDismissRequest = onCancel, properties = scannerWindowProperties(scanSecure)) {
+        CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+            // A window of its own is a semantics root of its own: keep the tags readable as resource ids here too.
+            Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
+                ScannerScreen(hint, shellProgress, newSession, onCancel)
+            }
+        }
+    }
+}
+
+/**
+ * The CameraX preview plus the luma analysis that feeds the Rust session. Reports why it cannot run through [onUnavailable].
+ *
+ * The provider arrives asynchronously (a cold CameraX init can take a while), so the scanner can be gone before it
+ * does. The listener then binds nothing: it checks the effect's own `disposed` flag first, which `onDispose` sets on
+ * the same main thread the listener runs on. Dispose unbinds only the two use cases this preview bound and clears
+ * its analyzer. `internal` for the dispose test (CameraPreviewDisposeTest).
+ */
+@Composable
+internal fun CameraPreview(newSession: () -> ScanSession?, onProgress: (Float) -> Unit, onUnavailable: (CameraState) -> Unit) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val previewView = remember { PreviewView(context).apply { implementationMode = PreviewView.ImplementationMode.COMPATIBLE } }
@@ -131,9 +174,15 @@ private fun CameraPreview(newSession: () -> ScanSession?, onProgress: (Float) ->
     val stopped = remember { AtomicBoolean(false) }
     val session = remember { newSession() }
     DisposableEffect(lifecycleOwner, session) {
+        // This effect's own flag: [stopped] is shared across restarts and is also set by a finished scan.
+        val disposed = AtomicBoolean(false)
         var provider: ProcessCameraProvider? = null
+        var boundPreview: Preview? = null
+        var boundAnalysis: ImageAnalysis? = null
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
+            // The scanner closed before the provider arrived: bind nothing, report nothing.
+            if (disposed.get()) return@addListener
             try {
                 val p = future.get()
                 provider = p
@@ -158,7 +207,14 @@ private fun CameraPreview(newSession: () -> ScanSession?, onProgress: (Float) ->
                         val plane = image.planes[0]
                         val buffer = plane.buffer
                         val bytes = ByteArray(buffer.remaining()).also { buffer.get(it) }
-                        when (val step = session.pushFrame(bytes, image.width.toUInt(), image.height.toUInt(), plane.rowStride.toUInt())) {
+                        // A frame of a key QR is the key: this copy is wiped as soon as Rust has it, and no
+                        // frame is kept anywhere (no ImageCapture use case; the preview only draws).
+                        val step = try {
+                            session.pushFrame(bytes, image.width.toUInt(), image.height.toUInt(), plane.rowStride.toUInt())
+                        } finally {
+                            bytes.fill(0)
+                        }
+                        when (step) {
                             is ScanStep.Continue -> onProgress(step.progress)
                             is ScanStep.Done -> stopped.set(true) // the shell closes this screen
                             is ScanStep.Failed -> {
@@ -172,14 +228,20 @@ private fun CameraPreview(newSession: () -> ScanSession?, onProgress: (Float) ->
                     }
                 }
                 p.unbindAll()
+                // Recorded before binding, so dispose unbinds them even if binding threw part way.
+                boundPreview = preview
+                boundAnalysis = analysis
                 p.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
             } catch (e: Exception) {
                 onUnavailable(CameraState.FAILED)
             }
         }, ContextCompat.getMainExecutor(context))
         onDispose {
+            disposed.set(true)
             stopped.set(true)
-            provider?.unbindAll()
+            boundAnalysis?.clearAnalyzer()
+            val bound = listOfNotNull(boundPreview, boundAnalysis)
+            if (bound.isNotEmpty()) provider?.unbind(*bound.toTypedArray())
             executor.shutdown()
         }
     }

@@ -14,6 +14,7 @@ use graffito_shell::scan::{Fed, Outcome, ScanRouter};
 use graffito_shell::{Action, ScanPurpose};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use zeroize::Zeroize;
 
 /// What one frame did to the scan.
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
@@ -67,7 +68,11 @@ impl ScanSession {
                 Err(reason) => return self.refuse(&reason),
                 Ok(Fed::Continue(pr)) => progress = progress.max(pr),
                 Ok(Fed::Done(outcome)) => {
-                    println!("cb: scan done purpose={} len={}", purpose.log_name(), p.len());
+                    // No scan logs a length: a key's would tell a 12-word
+                    // phrase from a 24-word one, or a WIF from an xprv, and
+                    // `purpose` is the view's snapshot, so a key QR routed
+                    // under a stale public purpose must not leak one either.
+                    println!("cb: scan done purpose={}", purpose.log_name());
                     self.finished.store(true, Ordering::SeqCst);
                     self.deliver(purpose, outcome);
                     return ScanStep::Done;
@@ -107,15 +112,19 @@ impl ScanSession {
                 });
             }
             Sink::Fixture(shared) => {
-                let action: Action = outcome.into_action();
+                let notice = outcome.notice();
+                let action: Option<Action> = outcome.into_action();
                 let changed = {
                     let mut st = shared.state.lock().unwrap();
                     let mut next = st.views.clone();
                     next.ui.scanning = false;
                     next.modals.scan_purpose = None;
+                    if let Some(n) = notice {
+                        next.import_key.import_notice = n.into();
+                    }
                     let changed = diff_sections(&st.views, &next);
                     st.views = next;
-                    if st.record {
+                    if let (true, Some(action)) = (st.record, action) {
                         if st.dispatched.len() == crate::app::DISPATCH_LOG_CAP {
                             st.dispatched.pop_front();
                         }
@@ -132,7 +141,7 @@ impl ScanSession {
 }
 
 /// Decode every QR in a luma frame. `row_stride` may exceed `width`.
-fn decode_frame(luma: &[u8], width: u32, height: u32, row_stride: u32) -> Result<Vec<Vec<u8>>, String> {
+pub(crate) fn decode_frame(luma: &[u8], width: u32, height: u32, row_stride: u32) -> Result<Vec<Vec<u8>>, String> {
     if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {
         return Err("bad frame size".into());
     }
@@ -143,12 +152,40 @@ fn decode_frame(luma: &[u8], width: u32, height: u32, row_stride: u32) -> Result
     let mut prepared = rqrr::PreparedImage::prepare_from_greyscale(w, h, |x, y| luma[y * stride + x]);
     let mut out = Vec::new();
     for grid in prepared.detect_grids() {
-        let mut payload = Vec::new();
-        if grid.decode_to(&mut payload).is_ok() {
+        // Room for the largest QR (7089 numeric digits) up front, so a key's
+        // bytes are never left behind in a buffer the Vec grew out of.
+        let mut payload = Vec::with_capacity(8192);
+        if decode_into(&mut payload, |p| grid.decode_to(p).is_ok()) {
             out.push(payload);
         }
     }
     Ok(out)
+}
+
+/// Run one grid decode into `payload`. rqrr writes content as it decodes, so
+/// a decode that fails part-way can leave part of a key in the buffer: a
+/// failed decode wipes it (its whole capacity) before the buffer is dropped.
+pub(crate) fn decode_into(payload: &mut Vec<u8>, decode: impl FnOnce(&mut Vec<u8>) -> bool) -> bool {
+    let ok = decode(payload);
+    if !ok {
+        payload.zeroize();
+    }
+    ok
+}
+
+/// Hand a frame's decoded payloads to `f`, then wipe every one of them
+/// (whole capacity), whatever the scan's purpose: a public scan pays one
+/// memset, which keeps the rule unconditional, like the frame wipe. The wipe
+/// runs from a drop guard, so it also runs if `f` panics.
+pub(crate) fn use_then_wipe<R>(payloads: &mut [Vec<u8>], f: impl FnOnce(&[Vec<u8>]) -> R) -> R {
+    struct Wipe<'a>(&'a mut [Vec<u8>]);
+    impl Drop for Wipe<'_> {
+        fn drop(&mut self) {
+            self.0.iter_mut().for_each(|p| p.zeroize());
+        }
+    }
+    let guard = Wipe(payloads);
+    f(guard.0)
 }
 
 #[uniffi::export]
@@ -157,13 +194,14 @@ impl ScanSession {
     /// (one byte per pixel, `row_stride` bytes per row). Safe to call from the
     /// camera analysis thread. After `Done` or `Failed`, stop sending frames.
     pub fn push_frame(&self, luma: Vec<u8>, width: u32, height: u32, row_stride: u32) -> ScanStep {
+        // The picture of a key QR is the key: every frame is wiped when this
+        // returns, on every path (a public scan pays one memset, which keeps
+        // the rule unconditional).
+        let luma = zeroize::Zeroizing::new(luma);
         if self.finished.load(Ordering::SeqCst) {
             return ScanStep::Done;
         }
         let Some(purpose) = self.purpose else { return self.refuse("no scan open") };
-        if purpose == ScanPurpose::ImportKey {
-            return self.refuse("not supported");
-        }
         if let Sink::Real(link) = &self.sink {
             if !link.is_alive() {
                 return self.refuse("stopped");
@@ -174,7 +212,7 @@ impl ScanSession {
         }
         match decode_frame(&luma, width, height, row_stride) {
             Err(e) => self.refuse(&e),
-            Ok(payloads) => self.route(purpose, &payloads),
+            Ok(mut payloads) => use_then_wipe(&mut payloads, |p| self.route(purpose, p)),
         }
     }
 }
@@ -214,9 +252,9 @@ impl GraffitoApp {
         }
         let session = self.scan_session();
         let Some(purpose) = session.purpose else { return session.refuse("no scan open") };
-        if purpose == ScanPurpose::ImportKey {
-            return session.refuse("not supported");
-        }
-        session.route(purpose, &[text.into_bytes()])
+        let mut payload = [text.into_bytes()];
+        let step = session.route(purpose, &payload);
+        payload[0].zeroize();
+        step
     }
 }
