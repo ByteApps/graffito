@@ -11,7 +11,12 @@ final class ShellContractTests: XCTestCase {
 
     func testEveryFixtureLoadsAndRecordsADispatch() throws {
         let names = fixtureNames()
-        XCTAssertEqual(names.count, 91)
+        // No typed count: each fixture listed once, plus the anchors every
+        // platform relies on (the Rust test pins the exact list vs the shell).
+        XCTAssertEqual(names.count, Set(names).count, "duplicate fixture names")
+        for anchor in ["onboarding", "home", "terms-accept", "modal-toast"] {
+            XCTAssertTrue(names.contains(anchor), anchor)
+        }
         let app = try GraffitoApp.newFixture(name: names[0])
         var sent = 0
         for name in names {

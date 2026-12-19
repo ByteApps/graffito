@@ -50,7 +50,7 @@ pub const SCREENS: [(Route, &str); 28] = [
 
 /// Every modal fixture name, in the order `ui/app.slint` stacks them, plus
 /// the revealed state of the private-key modal and the splash cover.
-pub const MODALS: [&str; 17] = [
+pub const MODALS: &[&str] = &[
     "modal-scanning",
     "modal-fund-rename",
     "modal-rename-address",
@@ -73,7 +73,7 @@ pub const MODALS: [&str; 17] = [
 /// Extra screen-state fixtures: a named state of a route that the plain
 /// `route_name` fixture does not show. Listed after the modals so every
 /// earlier fixture keeps its position.
-pub const VARIANTS: [&str; 46] = [
+pub const VARIANTS: &[&str] = &[
     // First-run Terms: the accept gate (`terms_accept_mode`), not the
     // read-only re-view the plain `terms` fixture shows.
     "terms-accept",
@@ -181,10 +181,10 @@ pub fn route_by_name(name: &str) -> Option<Route> {
 
 /// All fixture names: the 28 screens, then the modals, then [`VARIANTS`].
 pub fn fixture_names() -> &'static [&'static str] {
-    &NAMES
+    NAMES
 }
 
-const NAMES: [&str; 91] = [
+const NAMES: &[&str] = &[
     "onboarding", "import-key", "backup-words", "quiz", "home", "note", "compose", "contacts",
     "settings", "account-picker", "coins", "activity", "funding-wallet", "export-psbt",
     "import-signed-psbt", "funding-wallets", "sweep", "notebooks", "public-keys", "private-keys",

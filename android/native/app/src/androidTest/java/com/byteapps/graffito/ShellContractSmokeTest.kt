@@ -28,7 +28,11 @@ class ShellContractSmokeTest {
     @Test
     fun everyFixtureLoadsAndRecordsADispatch() {
         val names = fixtureNames()
-        assertEquals(91, names.size)
+        // No typed count: the bridge must list each fixture once and include
+        // the anchors every platform relies on (the Rust test pins the exact
+        // list against the shell; this catches a bridge that drops or repeats).
+        assertEquals("duplicate fixture names", names.size, names.toSet().size)
+        assertTrue(names.containsAll(listOf("onboarding", "home", "terms-accept", "modal-toast")))
         val app = GraffitoApp.newFixture(names.first())
         var sent = 0
         for (name in names) {

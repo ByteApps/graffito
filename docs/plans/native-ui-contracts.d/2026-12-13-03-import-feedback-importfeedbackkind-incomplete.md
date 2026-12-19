@@ -1,0 +1,1 @@
+2026-12-13: additive (version stays 1), import feedback: `ImportFeedbackKind::Incomplete(String)` at the end of the enum, plain-language `Invalid` messages, fixture `import-key-incomplete` (59 in all). See the onboarding additions.
