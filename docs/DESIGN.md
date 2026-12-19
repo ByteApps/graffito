@@ -239,7 +239,7 @@ For the design pass. Each is a place where code and guide disagree today.
 5. Apple offers a saved key as a "Use it" row. It is the main action, "Continue with saved key", as on Android.
 6. Apple's recovery-phrase title is "Write these words down". Change it to "Write down your recovery phrase".
 7. Apple's recovery-phrase warning is a red triangle. A warning is the triangle in `.primary`.
-8. Apple capture protection: the default is off in every build (`apple/Graffito/AppModel.swift`), protection ignores the setting, and only backup words and private keys are covered. Wire the setting and its default, and add the routes in the table above.
+8. Apple capture protection: the default is off in every build (`apple/Graffito/AppModel.swift`), protection ignores the setting, and only backup words and private keys are covered. Wire the setting and its default, and add the routes in the table above. On iPhone and iPad, also show the cover while the scene reports it is being captured.
 9. Apple shows the shell's toast message nowhere. Build the feedback row of the control table.
 10. The Mac sidebar is hand-built rows and the Mac main button is a custom button style, because the test driver's in-process render cannot draw the native ones. Both break "native controls". Fix the driver, then use a sidebar `List` and the system button.
 11. The Mac split view has two columns, not three, and its Settings tabs are a placeholder.
