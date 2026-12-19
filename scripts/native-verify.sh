@@ -51,7 +51,7 @@ ALL_STEPS="preflight rust node bridge ios android macos slint sheets"
 # selfcheck-allow: the deny-lists themselves
 DENY_VARS='^(ANDROID_UPLOAD_.*|APP_STORE_CONNECT_.*|ASC_.*|FASTLANE_.*|MATCH_.*|GH_TOKEN|GITHUB_TOKEN)$' # selfcheck-allow
 DENY_WORDS='signing\.env|\.\./private|appstore/|fastlane|archive-upload|play-release|testflight|ANDROID_UPLOAD|APP_STORE_CONNECT' # selfcheck-allow
-CALLED_SCRIPTS="scripts/native-verify.sh scripts/port-locks.sh scripts/dir-lock.sh scripts/regtest-node.sh scripts/build-bridge.sh scripts/check-release-no-hooks.sh scripts/ensure-apple-hooks.sh scripts/render-all.sh scripts/tests/mac-driver-test.sh scripts/mac_driver.py scripts/check-shots.sh scripts/junit-totals.py"
+CALLED_SCRIPTS="scripts/native-verify.sh scripts/port-locks.sh scripts/dir-lock.sh scripts/regtest-node.sh scripts/build-bridge.sh scripts/gather-contract-changelog.sh scripts/check-release-no-hooks.sh scripts/ensure-apple-hooks.sh scripts/render-all.sh scripts/tests/mac-driver-test.sh scripts/mac_driver.py scripts/check-shots.sh scripts/junit-totals.py"
 
 # Runs before any step, whatever --only/--skip say; names only, never values.
 deny_vars_check() {
@@ -334,6 +334,7 @@ step_contracts() {
   local n; n="$(cargo tree --locked -p graffito-shell --prefix none --format '{p}' | grep -ciE '^(slint|uniffi)' || true)"
   echo "graffito-shell default tree: $n slint/uniffi lines"
   [ "$n" = 0 ]
+  scripts/gather-contract-changelog.sh --check
   scripts/build-bridge.sh --check --contract
 }
 

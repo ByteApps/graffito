@@ -386,7 +386,10 @@ mod shell_tests {
     #[test]
     fn every_fixture_loads_and_every_getter_equals_the_shell_view() {
         let names = fixture_names();
-        assert_eq!(names.len(), 90);
+        // The bridge lists exactly the shell's fixtures, each once (no typed count to bump).
+        assert_eq!(names.len(), graffito_shell::fixture_names().len());
+        assert_eq!(names.iter().map(String::as_str).collect::<Vec<_>>(), graffito_shell::fixture_names());
+        assert_eq!(names.iter().collect::<std::collections::HashSet<_>>().len(), names.len(), "duplicate fixture name");
         for name in names {
             let app = GraffitoApp::new_fixture(name.clone()).unwrap_or_else(|e| panic!("{name}: {e}"));
             let v = graffito_shell::fixture(&name).unwrap();

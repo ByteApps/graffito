@@ -1,0 +1,1 @@
+2026-12-12: additive (version stays 1), review fixes: `AccountPickerAction::ShowMoreAccountsFrom(i32)` (internal second step of `ShowMoreAccounts`, clients never send it), quiz answer format (newline-joined fields), `entropy_salt` cleared on a quiz pass, Back to Welcome or another door, `ImportKeyView::import_notice`. Bindings and golden dump regenerated.

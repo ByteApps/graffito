@@ -1,0 +1,1 @@
+2026-12-13: no wire change, ordering: the driver records unseen-shell-write marks before it stores and announces the views, and a read acks only a snapshot that holds the written value (Contract 5, "Ordering"). A client that reads inside `changed` needs no extra re-read.

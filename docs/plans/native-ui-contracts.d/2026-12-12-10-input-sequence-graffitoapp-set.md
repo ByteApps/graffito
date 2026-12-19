@@ -1,0 +1,1 @@
+2026-12-12: additive (version stays 1), input sequence: `GraffitoApp::set_input` returns `u64` (the input's sequence number), new `GraffitoApp::inputs_applied() -> u64`; the shell driver's `OnChange` carries the count. Rule for clients in Contract 5 ("Input sequence"). Bindings and golden dump regenerated.

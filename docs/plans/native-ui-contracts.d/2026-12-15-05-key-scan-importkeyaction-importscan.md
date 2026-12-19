@@ -1,0 +1,1 @@
+2026-12-15: additive (version stays 1), key scan: `ImportKeyAction::ImportScan` opens the `ImportKey` scan; the result lands in the import field as a `Secret`, like a paste. One fixture, `scanner-import-key` (83 in all). See "Contract additions (scanner)".

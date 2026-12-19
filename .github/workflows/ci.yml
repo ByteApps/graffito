@@ -287,6 +287,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: No bare performClick in instrumentation tests
         run: scripts/check-bare-clicks.sh
+      - name: Contract changelog files are well formed
+        run: scripts/gather-contract-changelog.sh --check
       - name: Test tags come only from the generated identifier list (static IdentifiersTest)
         run: python3 scripts/check-android-ids.py --self-test && python3 scripts/check-android-ids.py
       - name: Build the UniFFI library with test hooks (x86_64)
@@ -320,7 +322,7 @@ jobs:
             if ./gradlew --console=plain -Pgraffito.abis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"; then
               exit 0
             fi
-            if ! grep -qE 'Could not (resolve|find|GET|HEAD|download)|Read timed out|Connection reset|status code 5[0-9][0-9]' "$RUNNER_TEMP/gradle-build.log"; then
+            if ! grep -qE 'Could not (resolve|find|GET|HEAD|download)|was not found in any of the following sources|Read timed out|Connection reset|status code 5[0-9][0-9]' "$RUNNER_TEMP/gradle-build.log"; then
               echo "::error::Gradle build failed (not a download failure); not retrying."
               exit 1
             fi

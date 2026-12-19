@@ -1,0 +1,1 @@
+2026-12-17: additive (version stays 1), async fee rates: `UiView::fees_pending` (default false; true while the fee rates are unknown — fetch running or failed — and the open screen's rate is not a custom one, so Sign / Combine are disabled; recomputed on every publish). No fixture change. Bindings, golden dump and snapshots regenerated.

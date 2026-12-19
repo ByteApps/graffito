@@ -69,6 +69,10 @@ fn names_are_unique_and_all_load() {
     let names = fixture_names();
     let set: HashSet<&&str> = names.iter().collect();
     assert_eq!(set.len(), names.len(), "duplicate fixture name");
+    // NAMES is the authoritative list; it must be exactly screens + modals + variants.
+    let expected: HashSet<&str> = SCREENS.iter().map(|(_, n)| *n).chain(MODALS.iter().copied()).chain(VARIANTS.iter().copied()).collect();
+    let actual: HashSet<&str> = names.iter().copied().collect();
+    assert_eq!(actual, expected, "fixture_names() must be exactly SCREENS + MODALS + VARIANTS");
     assert_eq!(names.len(), SCREENS.len() + MODALS.len() + VARIANTS.len());
     for n in names {
         assert!(fixture(n).is_some(), "{n} must load");
@@ -102,7 +106,7 @@ fn every_route_has_a_fixture_named_after_it() {
 
 #[test]
 fn every_modal_has_a_fixture_that_opens_exactly_it() {
-    for name in MODALS {
+    for name in MODALS.iter().copied() {
         let v = fixture(name).unwrap_or_else(|| panic!("{name} missing"));
         assert_eq!(open_modals(&v), vec![Modal::from_fixture_name(name).expect("name derivable from the enum")], "{name} must open exactly its own modal");
     }
