@@ -938,6 +938,11 @@ Views {
         key_lost_title: "",
         key_lost_body: "",
         key_lost_replace_warning: "",
+        create_replaces_saved: false,
+        create_replace_title: "",
+        create_replace_warning: "",
+        create_guard_pending: false,
+        pending_create_words: 0,
     },
     dice: DiceView {
         dice_needed: 50,

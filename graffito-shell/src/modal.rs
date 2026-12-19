@@ -22,11 +22,13 @@ pub enum Modal {
     QrZoom,
     Toast,
     Splash,
+    /// The "Replace wallet?" confirmation a create door opens while a create would replace a saved wallet.
+    OnboardingReplaceConfirm,
 }
 
 impl Modal {
     /// Every modal, in the order `ui/app.slint` stacks them.
-    pub const ALL: [Modal; 16] = [
+    pub const ALL: [Modal; 17] = [
         Modal::Scanning,
         Modal::FundRename,
         Modal::RenameAddress,
@@ -43,6 +45,7 @@ impl Modal {
         Modal::QrZoom,
         Modal::Toast,
         Modal::Splash,
+        Modal::OnboardingReplaceConfirm,
     ];
 
     /// The fixture that opens exactly this modal.
@@ -64,6 +67,7 @@ impl Modal {
             Modal::QrZoom => "modal-qr-zoom",
             Modal::Toast => "modal-toast",
             Modal::Splash => "modal-splash",
+            Modal::OnboardingReplaceConfirm => "modal-onboarding-replace-confirm",
         }
     }
 

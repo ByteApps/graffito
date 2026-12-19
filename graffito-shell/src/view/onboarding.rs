@@ -18,9 +18,36 @@ pub struct OnboardingView {
     /// `in`. The key-lost card's explanation (`copy::KEYSTORE_KEY_LOST_BODY`)
     /// while `key_lost`, else empty.
     pub key_lost_body: String,
-    /// `in`. The warning the "Create a new wallet" confirmation shows
+    /// `in`. The warning the "Create a new key" confirmation shows
     /// (`copy::KEYSTORE_KEY_LOST_REPLACE_WARNING`) while `key_lost`, else empty.
     pub key_lost_replace_warning: String,
+    /// `in`. True while a create replaces a saved wallet: a saved wallet file
+    /// was found on this phone (the boot probe or the restore door), the boot
+    /// auto-unlock has not answered yet, or `key_lost`. While it is set the
+    /// shell refuses every create action (`OnboardingAction::DoorCreate*`,
+    /// `EntropySourceAction::PickEntropySource`) until
+    /// `OnboardingAction::CreateAcknowledgeReplace` came first, so a client
+    /// asks the user to confirm, then sends the acknowledgement, then the
+    /// create. Recomputed by the shell before every publish.
+    pub create_replaces_saved: bool,
+    /// `in`. The confirmation's title (`copy::SAVED_WALLET_REPLACE_TITLE`)
+    /// while `create_replaces_saved`, else empty.
+    pub create_replace_title: String,
+    /// `in`. The confirmation's warning while `create_replaces_saved`, else
+    /// empty: `copy::KEYSTORE_KEY_LOST_REPLACE_WARNING` while `key_lost`,
+    /// otherwise `copy::SAVED_WALLET_REPLACE_WARNING`.
+    pub create_replace_warning: String,
+    /// `in`. True while the boot check of the saved wallet (the auto-unlock,
+    /// or the presence probe) has not answered. `create_replaces_saved` is
+    /// set meanwhile (a saved wallet may be there), but a client should not
+    /// ask yet: it holds a create tapped now until this clears, then confirms
+    /// only if `create_replaces_saved` is still set (else it just creates).
+    pub create_guard_pending: bool,
+    /// `in-out`. The create door waiting for the replace confirmation: 0 when
+    /// the dialog is closed, else the word count the user tapped (Slint's
+    /// `Onboarding.pending-create-words`, mirrored so the dialog is a view
+    /// state a fixture can open). The shell never sets it outside fixtures.
+    pub pending_create_words: i32,
 }
 
 impl Default for OnboardingView {
@@ -31,6 +58,11 @@ impl Default for OnboardingView {
             key_lost_title: Default::default(),
             key_lost_body: Default::default(),
             key_lost_replace_warning: Default::default(),
+            create_replaces_saved: Default::default(),
+            create_replace_title: Default::default(),
+            create_replace_warning: Default::default(),
+            create_guard_pending: Default::default(),
+            pending_create_words: Default::default(),
         }
     }
 }
@@ -51,5 +83,24 @@ impl OnboardingView {
         self.key_lost_title = String::new();
         self.key_lost_body = String::new();
         self.key_lost_replace_warning = String::new();
+    }
+
+    /// Publish whether a create replaces a saved wallet, with the
+    /// confirmation's copy (the key-lost wording while `key_lost`). Called by
+    /// `State::settle_create_guard` (and by fixtures) after `key_lost` is set.
+    pub fn set_create_replaces_saved(&mut self, applies: bool) {
+        self.create_replaces_saved = applies;
+        if applies {
+            self.create_replace_title = crate::copy::SAVED_WALLET_REPLACE_TITLE.into();
+            self.create_replace_warning = if self.key_lost {
+                crate::copy::KEYSTORE_KEY_LOST_REPLACE_WARNING
+            } else {
+                crate::copy::SAVED_WALLET_REPLACE_WARNING
+            }
+            .into();
+        } else {
+            self.create_replace_title = String::new();
+            self.create_replace_warning = String::new();
+        }
     }
 }

@@ -13,6 +13,35 @@ use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 static REAL_LOCK: Mutex<()> = Mutex::new(());
+
+/// The in-memory test keychain, and only that. `GRAFFITO_KEYCHAIN_MEMORY` is
+/// honoured only while the platform's test hooks are on (debug, or the
+/// `test-hooks` feature); in a build without them (`--release`) every
+/// keychain call below would reach the developer's REAL keychain, so this
+/// panics first. Every direct keychain call in this file goes through it.
+fn memory_keychain() {
+    assert!(
+        graffito_platform::test_hooks_enabled(),
+        "real_tests need the platform test hooks (a debug build or --features test-hooks): \
+         without them the keychain calls here would reach the real keychain"
+    );
+    std::env::set_var("GRAFFITO_KEYCHAIN_MEMORY", "1");
+}
+
+fn mem_store_key(secret: &str) {
+    memory_keychain();
+    graffito_platform::keychain::store_secret_protected("identity-key", secret, false).expect("memory keychain");
+}
+
+fn mem_load_key() -> Option<String> {
+    memory_keychain();
+    graffito_platform::keychain::load_secret_protected("identity-key", "test").expect("memory keychain")
+}
+
+fn mem_delete_key() {
+    memory_keychain();
+    graffito_platform::keychain::delete_secret("identity-key").expect("memory keychain");
+}
 static DIRS: AtomicUsize = AtomicUsize::new(0);
 
 /// The public BIP-39 test vector. Not a real key.
@@ -165,13 +194,22 @@ struct Fixture {
     dir: std::path::PathBuf,
     reentrant_rx: std::sync::mpsc::Receiver<()>,
     /// Last field: fields drop in order, so the lock outlives `app`'s join.
-    _guard: MutexGuard<'static, ()>,
+    /// `Option` only so [`Fixture::into_guard`] can keep the lock across a
+    /// relaunch; always `Some` while the fixture lives.
+    _guard: Option<MutexGuard<'static, ()>>,
 }
 
 impl Fixture {
     /// `key`: boot with `APP_KEY` (a loaded identity) or without (onboarding).
     fn start(key: bool, reentrant: bool) -> Fixture {
         let guard = REAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if !key {
+            // A keyless boot starts with no saved wallet: the process-wide
+            // memory keychain keeps what an earlier test saved (an import, a
+            // finished create), and a saved wallet now guards every create.
+            // Here, under the lock and before any trace starts.
+            mem_delete_key();
+        }
         Self::start_locked(guard, key, reentrant, false)
     }
 
@@ -187,7 +225,7 @@ impl Fixture {
         panic_first: bool,
         toast_tick: Option<Duration>,
     ) -> Fixture {
-        std::env::set_var("GRAFFITO_KEYCHAIN_MEMORY", "1");
+        memory_keychain();
         if key {
             std::env::set_var("APP_KEY", TEST_WORDS);
         } else {
@@ -217,7 +255,15 @@ impl Fixture {
         .expect("start_real");
         let _ = rec.app.set(Arc::downgrade(&app));
         app.subscribe(rec.clone());
-        Fixture { app, host, rec, dir, reentrant_rx, _guard: guard }
+        Fixture { app, host, rec, dir, reentrant_rx, _guard: Some(guard) }
+    }
+
+    /// End this app (its actor joins) but keep `REAL_LOCK`, so a relaunch
+    /// sees exactly what this run left (the memory keychain).
+    fn into_guard(mut self) -> MutexGuard<'static, ()> {
+        let guard = self._guard.take().expect("guard");
+        drop(self);
+        guard
     }
 
     fn wait(&self, what: &str, cond: impl Fn(&GraffitoApp) -> bool) {
@@ -277,7 +323,7 @@ fn without_a_key_accepting_terms_lands_on_onboarding() {
     let f = Fixture::start(false, false);
     f.wait("terms gate", |a| a.route() == Route::Terms);
     f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
-    f.wait("onboarding", |a| a.route() == Route::Onboarding);
+    f.wait("onboarding", |a| on_welcome(a));
 }
 
 /// Records the route each notification carries. Read on the shell thread
@@ -300,11 +346,19 @@ impl AppListener for RouteTrace {
     }
 }
 
+/// Welcome, once the boot check of the saved wallet has answered
+/// (`create_guard_pending` false). Until then the shell refuses a create (a
+/// saved wallet may be there) and a native client holds the tap, so a test
+/// that creates waits for it the same way.
+fn on_welcome(a: &GraffitoApp) -> bool {
+    a.route() == Route::Onboarding && !a.onboarding().create_guard_pending
+}
+
 fn welcome() -> (Fixture, Arc<RouteTrace>) {
     let f = Fixture::start(false, false);
     f.wait("terms gate", |a| a.route() == Route::Terms);
     f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
-    f.wait("onboarding", |a| a.route() == Route::Onboarding);
+    f.wait("onboarding", |a| on_welcome(a));
     let trace = Arc::new(RouteTrace { app: OnceLock::new(), seen: Mutex::new(Vec::new()) });
     let _ = trace.app.set(Arc::downgrade(&f.app));
     f.app.subscribe(trace.clone());
@@ -361,7 +415,7 @@ fn direct_dice_and_own_randomness_skip_the_entropy_source_screen() {
     f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateDice(12)));
     f.wait("dice", |a| a.route() == Route::Dice);
     f.app.dispatch(Action::Ui(UiAction::NavBack));
-    f.wait("welcome", |a| a.route() == Route::Onboarding);
+    f.wait("welcome", |a| on_welcome(a));
 
     // The salt travels as the secret input, never in the action.
     let marker = "zq-bridge-salt-marker-5521";
@@ -372,7 +426,7 @@ fn direct_dice_and_own_randomness_skip_the_entropy_source_screen() {
     assert!(!format!("{:?}", f.app.backup_words()).contains(marker), "salt shown by Debug");
     assert!(f.host.calls().iter().all(|c| !c.contains(marker)), "salt reached the host");
     f.app.dispatch(Action::Ui(UiAction::NavBack));
-    f.wait("welcome", |a| a.route() == Route::Onboarding);
+    f.wait("welcome", |a| on_welcome(a));
     let seen = trace.seen.lock().unwrap().clone();
     assert!(!seen.contains(&Route::EntropySource), "{seen:?}");
 }
@@ -393,7 +447,7 @@ fn quiz_import_and_accounts_fields_cross_the_bridge_in_real_mode() {
 
     f.app.dispatch(Action::Ui(UiAction::NavBack));
     f.app.dispatch(Action::Ui(UiAction::NavBack));
-    f.wait("welcome", |a| a.route() == Route::Onboarding);
+    f.wait("welcome", |a| on_welcome(a));
     f.app.dispatch(Action::Onboarding(OnboardingAction::DoorImport));
     f.wait("import", |a| a.route() == Route::ImportKey);
     assert!(!f.app.import_key().import_ready);
@@ -588,7 +642,7 @@ fn effects_are_re_dispatched_after_the_handler() {
     let f = Fixture::start(false, false);
     f.wait("terms", |a| a.route() == Route::Terms);
     f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
-    f.wait("onboarding", |a| a.route() == Route::Onboarding);
+    f.wait("onboarding", |a| on_welcome(a));
     *f.host.clipboard.lock().unwrap() = Some(TEST_WORDS.into());
     // PasteImport queues Effect::Invoke(ImportChanged(text)); only that
     // second handler writes the feedback line.
@@ -604,14 +658,14 @@ fn worker_thread_results_reach_the_listener_through_the_queue() {
     // State through `post`; the saved-key probe is a keychain worker doing the
     // same. Both are offline.
     let f = Fixture::start(false, false);
-    graffito_platform::keychain::store_secret_protected("identity-key", TEST_WORDS, false).expect("memory keychain");
+    mem_store_key(TEST_WORDS);
     f.wait("ready flag posted by a worker", |a| a.modals().ready);
     assert!(f.heard_soon(ViewSection::Modals));
     f.wait("probe result posted by a worker", |a| a.onboarding().saved_key_present);
     assert!(f.heard_soon(ViewSection::Onboarding));
     let me = thread::current().id();
     assert!(f.rec.log.lock().unwrap().iter().all(|(t, _)| *t != me));
-    graffito_platform::keychain::delete_secret("identity-key").expect("cleanup");
+    mem_delete_key();
 }
 
 #[test]
@@ -664,7 +718,7 @@ fn constructing_and_booting_make_no_keychain_call_on_the_callers_thread() {
     // test (and no earlier app: its workers check liveness before touching
     // the keychain) can record into it.
     let guard = REAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    std::env::set_var("GRAFFITO_KEYCHAIN_MEMORY", "1");
+    memory_keychain();
     graffito_platform::trace::start();
     let _stop = StopTrace;
     let f = Fixture::start_locked(guard, false, false, false);
@@ -843,7 +897,7 @@ fn key_file_import_arrives_as_a_secret_and_never_as_a_path() {
     let f = Fixture::start(false, false);
     f.wait("terms", |a| a.route() == Route::Terms);
     f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
-    f.wait("onboarding", |a| a.route() == Route::Onboarding);
+    f.wait("onboarding", |a| on_welcome(a));
     *f.host.secret_pick.lock().unwrap() =
         Some(PickedSecret { name: "key.txt".into(), text: Secret::from(format!("{TEST_WORDS}\n")) });
     f.app.dispatch(Action::ImportKey(ImportKeyAction::ImportFile));
@@ -858,7 +912,7 @@ fn dropping_the_app_while_the_actor_is_parked_in_a_host_call_does_not_block() {
     let f = Fixture::start(false, false);
     f.wait("terms", |a| a.route() == Route::Terms);
     f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
-    f.wait("onboarding", |a| a.route() == Route::Onboarding);
+    f.wait("onboarding", |a| on_welcome(a));
     let (entered_tx, entered_rx) = channel();
     let (release_tx, release_rx) = channel();
     *f.host.park.lock().unwrap() = Some((entered_tx, release_rx));
@@ -911,7 +965,7 @@ fn shutdown_skips_everything_queued_behind_a_parked_host_call() {
     let f = Fixture::start(false, false);
     f.wait("terms", |a| a.route() == Route::Terms);
     f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
-    f.wait("onboarding", |a| a.route() == Route::Onboarding);
+    f.wait("onboarding", |a| on_welcome(a));
     let release = park_in_host(&f);
     for _ in 0..5 {
         f.app.dispatch(Action::Ui(UiAction::DiceRoll(1)));
@@ -1210,7 +1264,7 @@ fn the_salt_is_cleared_after_a_create_and_a_new_one_applies_after_the_read_insid
     assert_eq!(f.app.backup_words().entropy_salt.as_str(), "my own words", "kept for Regenerate");
     let before = l.done.load(Ordering::SeqCst);
     f.app.dispatch(Action::Ui(UiAction::NavBack));
-    f.wait("welcome", |a| a.route() == Route::Onboarding);
+    f.wait("welcome", |a| on_welcome(a));
     f.wait("notified after the clear", |_| l.done.load(Ordering::SeqCst) > before);
     f.wait("salt spent by Back", |a| a.backup_words().entropy_salt.as_str().is_empty());
     // A second create without new text fails with err=empty.
@@ -1238,7 +1292,7 @@ fn a_client_that_never_reads_has_its_input_for_a_cleared_salt_rejected() {
     f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateWithSalt(12)));
     f.wait("words", |a| a.route() == Route::BackupWords);
     f.app.dispatch(Action::Ui(UiAction::NavBack));
-    f.wait("welcome", |a| a.route() == Route::Onboarding);
+    f.wait("welcome", |a| on_welcome(a));
     f.wait("salt spent by Back", |_| f.heard(ViewSection::BackupWords));
     let lost = f.app.set_input(ViewInput::EntropySalt(Secret::from("lost")));
     f.wait("lost processed", |a| a.inputs_applied() >= lost);
@@ -1295,7 +1349,7 @@ fn an_import_paste_error_is_a_notice_that_back_clears() {
     assert!(!f.app.import_key().import_ready);
     assert!(f.app.ui().status.is_empty(), "not the status path");
     f.app.dispatch(Action::Ui(UiAction::NavBack));
-    f.wait("welcome", |a| a.route() == Route::Onboarding);
+    f.wait("welcome", |a| on_welcome(a));
     f.wait("cleared", |a| a.import_key().import_notice.is_empty());
     assert!(f.app.ui().status.is_empty());
 }
@@ -1391,7 +1445,7 @@ use crate::scan_tests::{compact, LEGAL};
 fn key_scan_flow(f: &Fixture) {
     f.wait("terms", |a| a.route() == Route::Terms);
     f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
-    f.wait("onboarding", |a| a.route() == Route::Onboarding);
+    f.wait("onboarding", |a| on_welcome(a));
     f.app.dispatch(Action::ImportKey(ImportKeyAction::ImportScan));
     f.wait("overlay", |a| a.ui().scanning && a.modals().scan_purpose == Some(ScanPurpose::ImportKey));
     let m = f.app.modals();
@@ -1512,4 +1566,49 @@ fn the_block_screenshots_build_default_reaches_the_published_view() {
         let _ = std::fs::remove_dir_all(&dir);
     }
     drop(guard);
+}
+
+/// The saved-wallet guard across a real relaunch (Fable note 9): a key saved
+/// by one run, a keyless relaunch that does NOT clear the memory keychain
+/// (auto-unlock off, so the boot probe finds it), and the create refused
+/// until the acknowledgement. One `REAL_LOCK` hold from the save to the
+/// cleanup, so no other test's keyless start can delete the key in between.
+#[test]
+fn a_relaunch_with_a_saved_key_refuses_a_create_until_acknowledged() {
+    let guard = REAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    mem_delete_key();
+    // Run 1: import, which saves the key.
+    let f = Fixture::start_locked(guard, false, false, false);
+    f.wait("terms", |a| a.route() == Route::Terms);
+    f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
+    f.wait("welcome", |a| on_welcome(a));
+    f.app.dispatch(Action::ImportKey(ImportKeyAction::ImportConfirm(Secret::from(TEST_WORDS))));
+    f.wait("notebooks", |a| a.route() == Route::Notebooks);
+    let saved = mem_load_key().expect("the import saved the key");
+    let guard = f.into_guard();
+
+    // Run 2: keyless relaunch (fresh data dir, so auto-unlock is off and the
+    // probe runs), memory keychain kept.
+    let f = Fixture::start_locked(guard, false, false, false);
+    f.wait("terms", |a| a.route() == Route::Terms);
+    f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
+    f.wait("welcome with the saved key found", |a| on_welcome(a) && a.onboarding().saved_key_present);
+    let o = f.app.onboarding();
+    assert!(o.create_replaces_saved && !o.create_guard_pending, "guarded by the found file, not the pending check");
+
+    // Refused: an ordered marker after the create proves it was handled.
+    let dice = f.app.ui().dice_count;
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateDevice(12)));
+    f.app.dispatch(Action::Ui(UiAction::DiceRoll(1)));
+    f.wait("the marker after the create", |a| a.ui().dice_count == dice + 1);
+    assert_eq!(f.app.route(), Route::Onboarding, "the create was refused");
+    assert_eq!(mem_load_key().as_deref(), Some(saved.as_str()), "the saved key is unchanged");
+
+    // Acknowledged: the create proceeds.
+    f.app.dispatch(Action::Onboarding(OnboardingAction::CreateAcknowledgeReplace));
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateDevice(12)));
+    f.wait("backup words after the acknowledgement", |a| a.route() == Route::BackupWords);
+    assert_eq!(mem_load_key().as_deref(), Some(saved.as_str()), "nothing is saved before the quiz");
+    // Cleanup while the lock is still held.
+    mem_delete_key();
 }

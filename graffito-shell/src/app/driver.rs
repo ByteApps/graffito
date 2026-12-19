@@ -828,6 +828,10 @@ fn startup(st: &mut State, ctx: &Ctx) {
         }
     } else if st.auto_unlock {
         println!("cb: boot auto-unlock=1");
+        // Until the result arrives the saved wallet it unlocks counts as
+        // present, so a create in that window asks first (no probe: the
+        // launch path makes no extra keychain call).
+        st.begin_boot_saved_key_check();
         // Opted in: unlock after the first frame, off every UI-facing thread.
         ctx.off_thread(
             BOOT_DEFERRED_DELAY,
@@ -836,7 +840,10 @@ fn startup(st: &mut State, ctx: &Ctx) {
         );
     } else {
         println!("cb: boot auto-unlock=0");
-        // Not opted in: only learn whether to offer "Restore saved key".
+        // Not opted in: only learn whether to offer "Restore saved key". Until
+        // the probe answers, a create asks first (the saved wallet may be
+        // there; no extra keychain call).
+        st.begin_boot_saved_key_check();
         ctx.off_thread(
             BOOT_DEFERRED_DELAY,
             || {
@@ -844,7 +851,7 @@ fn startup(st: &mut State, ctx: &Ctx) {
                 println!("cb: probe saved-key={}", u8::from(found));
                 found
             },
-            |s, found| s.view.onboarding.saved_key_present = found,
+            |s, found| s.apply_saved_key_probe(found),
         );
     }
 

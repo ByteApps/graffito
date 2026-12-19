@@ -39,6 +39,8 @@ fn opted_in() -> State {
     st.auto_unlock = true;
     st.save_config();
     st.view.ui.screen = Route::Onboarding;
+    // What startup does in the opted-in branch before the worker reads the key.
+    st.begin_boot_saved_key_check();
     st
 }
 
@@ -226,7 +228,7 @@ fn the_copy_names_every_backup_kind() {
         assert!(KEYSTORE_KEY_LOST_BODY.contains(kind), "{kind}");
     }
     assert!(KEYSTORE_KEY_LOST_BODY.contains("Nothing has been deleted."));
-    assert!(KEYSTORE_KEY_LOST_BODY.contains("replaces the saved wallet file"));
+    assert!(KEYSTORE_KEY_LOST_BODY.contains("replaces the saved key"));
     assert!(!KEYSTORE_KEY_LOST_BODY.contains("left untouched"), "restoring or creating DOES replace the file");
 }
 
@@ -244,7 +246,7 @@ fn a_reset_that_deletes_the_key_clears_the_state() {
     st.on_reset_identity();
     assert_eq!(st.view.ui.screen, Route::Onboarding);
     assert_not_key_lost(&st, "after a reset that deleted the key");
-    assert!(!st.key_lost_replace_ok, "the acknowledgement ends with the state");
+    assert_eq!(st.create_replace_ack, CreateReplaceAck::None, "the acknowledgement ends with the state");
 }
 
 // ---- the create guard (enforced in the shell, for every client) ---------------
@@ -293,7 +295,7 @@ fn every_create_runs_after_the_acknowledgement() {
         with_salt(&mut st);
         st.new_word_count = 24;
         run(&mut st, crate::OnboardingAction::KeyLostAcknowledgeReplace);
-        assert!(st.key_lost_replace_ok, "{name}");
+        assert_eq!(st.create_replace_ack, CreateReplaceAck::KeyLost, "{name}");
         for a in actions {
             run(&mut st, a);
         }
@@ -309,6 +311,8 @@ fn every_create_runs_after_the_acknowledgement() {
 fn creates_are_not_guarded_outside_key_lost_and_a_stale_ack_is_ignored() {
     for (name, actions, lands) in create_actions() {
         let mut st = opted_in();
+        // The unlock found no saved key: nothing to replace, no guard.
+        st.apply_unlock_result(Ok(None));
         with_salt(&mut st);
         st.new_word_count = 24;
         for a in actions {
@@ -317,8 +321,9 @@ fn creates_are_not_guarded_outside_key_lost_and_a_stale_ack_is_ignored() {
         assert_eq!(st.view.ui.screen, lands, "{name}");
     }
     let mut st = opted_in();
+    st.apply_unlock_result(Ok(None));
     run(&mut st, crate::OnboardingAction::KeyLostAcknowledgeReplace);
-    assert!(!st.key_lost_replace_ok, "ignored outside key-lost");
+    assert_eq!(st.create_replace_ack, CreateReplaceAck::None, "ignored outside key-lost");
     st.apply_unlock_result(Err(keychain::KEY_LOST.to_string()));
     run(&mut st, crate::OnboardingAction::DoorCreateDevice(24));
     assert_eq!(st.view.ui.screen, Route::Onboarding, "the stale ack did not open the guard");
@@ -341,7 +346,7 @@ fn the_acknowledgement_ends_with_the_state() {
     let mut st = lost_at_boot();
     run(&mut st, crate::OnboardingAction::KeyLostAcknowledgeReplace);
     st.activate(ABANDON, true).expect("save a new key");
-    assert!(!st.key_lost_replace_ok);
+    assert_eq!(st.create_replace_ack, CreateReplaceAck::None);
     st.view.ui.screen = Route::Onboarding;
     st.apply_reveal_private(Err(keychain::KEY_LOST.to_string()));
     run(&mut st, crate::OnboardingAction::DoorCreateDevice(24));

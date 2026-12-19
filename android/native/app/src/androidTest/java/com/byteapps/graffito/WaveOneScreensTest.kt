@@ -182,6 +182,25 @@ class WaveOneScreensTest {
         waitDispatched(listOf(Action.Onboarding(OnboardingAction.RestoreSavedKey)))
     }
 
+    /**
+     * Sal, 2026-12-18: with a saved wallet on the phone (`createReplacesSaved`), "Create a new key" first asks to confirm
+     * replacing it. Cancel sends nothing; Confirm sends the acknowledgement and then the create, in that order.
+     */
+    @Test fun withASavedKeyCreateAsksToReplaceTheSavedWalletFirst() {
+        launch("onboarding-saved-key", Route.ONBOARDING)
+        model.app.clearDispatched()
+        tap(Ids.DOOR_CREATE_DEVICE)
+        rule.onNodeWithTag(Ids.KEY_LOST_CONFIRM).assertIsDisplayed()
+        rule.onNodeWithText("This phone already has a saved key.", substring = true).assertIsDisplayed()
+        rule.onNodeWithTag(Ids.NAV_BACK).settledClick(rule)
+        rule.waitForIdle()
+        assertEquals("Cancel sends nothing", 0, count(Ids.KEY_LOST_CONFIRM))
+        assertTrue("Cancel sends nothing: ${model.app.dispatched()}", model.app.dispatched().isEmpty())
+        tap(Ids.DOOR_CREATE_DEVICE)
+        rule.onNodeWithTag(Ids.KEY_LOST_CONFIRM_CREATE).settledClick(rule)
+        waitDispatched(listOf(Action.Onboarding(OnboardingAction.CreateAcknowledgeReplace), Action.Onboarding(OnboardingAction.DoorCreateDevice(24))))
+    }
+
     @Test fun entropySourceScreenStillExistsForTheFixtureTour() {
         launch("entropy-source", Route.ENTROPY_SOURCE)
         rule.onAllNodesWithTag(Ids.PICK_ENTROPY_SOURCE).filterToOne(hasText("This device", substring = true)).settledClick(rule)

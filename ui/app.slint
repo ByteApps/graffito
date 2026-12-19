@@ -44,7 +44,7 @@ import { ConfirmScreen } from "screens/confirm.slint";
 import { EntropySourceScreen } from "screens/entropy-source.slint";
 import { DiceScreen } from "screens/dice.slint";
 import { QuantumKeysScreen } from "screens/quantum-keys.slint";
-import { ScanningModal, FundRenameModal, RenameAddressModal, NbRenameModal, ConfirmRemoveAddressModal, DiceClearConfirmModal, PqBackupConfirmModal, PqReplaceConfirmModal, PqExportPrivateConfirmModal, ResetConfirmModal, OversizeModal, BumpDialogModal, QrZoomModal, ToastModal, SplashModal } from "modals.slint";
+import { ScanningModal, FundRenameModal, RenameAddressModal, NbRenameModal, ConfirmRemoveAddressModal, DiceClearConfirmModal, PqBackupConfirmModal, PqReplaceConfirmModal, PqExportPrivateConfirmModal, ResetConfirmModal, OnboardingReplaceConfirmModal, OversizeModal, BumpDialogModal, QrZoomModal, ToastModal, SplashModal } from "modals.slint";
 // Rust (src/lib.rs, via slint::include_modules!()) needs these re-exported
 // from the entry-point file.
 export { Metrics, EditOps, Screen, NoteItem, NotebookItem, SenderItem, ContactItem, RevealRow, NbPickRow, AccountItem, CoinItem, SpendingCoinItem, SpendCoin, PsbtRow, FundingWalletRow, ActivityItem, Ui, Modals, Info, Terms, Settings, BackupWords, ImportKey, Quiz, Home, Note, Compose, Change, PayFrom, Sweep, FundingWalletScreen, ExportPsbt, Confirm, Coins, AccountPicker, PublicKeys, PrivateKeys, QuantumKeys, Activity, Onboarding, Dice, EntropySource, Contacts, FundingWallets, ImportSignedPsbt, Notebooks }
@@ -213,6 +213,8 @@ export component AppWindow inherits Window {
     if Ui.pq-show-export-private-confirm: PqExportPrivateConfirmModal { }
 
     if Ui.show-reset-confirm: ResetConfirmModal { }
+
+    if Onboarding.pending-create-words > 0: OnboardingReplaceConfirmModal { }
 
     if Ui.show-oversize-modal: OversizeModal { }
 

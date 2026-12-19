@@ -362,6 +362,9 @@ pub fn run() {
             // presents the prompt itself; it needs nothing from us.) The
             // result comes back via `post` (U5) — the same trampoline shape
             // the async scans use.
+            // Until the result arrives the saved wallet counts as present, so
+            // a create in that window asks first (no extra keychain call).
+            s.begin_boot_saved_key_check();
             let w = window.as_weak();
             slint::Timer::single_shot(std::time::Duration::from_millis(700), move || {
                 let weak = w.clone();
@@ -377,7 +380,9 @@ pub fn run() {
             // Not opted in: we still need to know whether to offer the
             // "Restore saved key" door — but off the main thread and after the
             // first frame, same reasoning. The door just appears a moment
-            // after onboarding paints.
+            // after onboarding paints. Until the probe answers, a create asks
+            // first (no extra keychain call).
+            s.begin_boot_saved_key_check();
             let w = window.as_weak();
             slint::Timer::single_shot(std::time::Duration::from_millis(700), move || {
                 let weak = w.clone();
@@ -385,7 +390,7 @@ pub fn run() {
                     let found = keychain::identity_exists(KEYCHAIN_ACCOUNT);
                     println!("cb: probe saved-key={}", u8::from(found));
                     // Window-only: no State borrow crosses the thread.
-                    post_via(&weak, move |s| s.view.onboarding.saved_key_present = found);
+                    post_via(&weak, move |s| s.apply_saved_key_probe(found));
                 });
             });
         }
@@ -472,6 +477,7 @@ pub fn run() {
     // randomness came from.
     cb!(Onboarding, on_door_create, |w, s, words: i32| { s.dispatch_onboarding(OnboardingAction::DoorCreate(words)) });
     cb!(Onboarding, on_key_lost_acknowledge_replace, |w, s| { s.dispatch_onboarding(OnboardingAction::KeyLostAcknowledgeReplace) });
+    cb!(Onboarding, on_create_acknowledge_replace, |w, s| { s.dispatch_onboarding(OnboardingAction::CreateAcknowledgeReplace) });
 
     cb!(EntropySource, on_pick_entropy_source, |w, s, kind: SharedString| { s.dispatch_entropy_source(EntropySourceAction::PickEntropySource(kind.to_string())) });
 

@@ -337,12 +337,19 @@ mod shell_tests {
         let a = GraffitoApp::new_fixture("onboarding-saved-key".into()).unwrap();
         assert!(a.onboarding().saved_key_present);
         assert_eq!(a.route(), Route::Onboarding);
+        assert!(a.onboarding().create_replaces_saved, "a saved key: a create replaces it");
+        assert_eq!(a.onboarding().create_replace_title, graffito_shell::copy::SAVED_WALLET_REPLACE_TITLE);
+        assert_eq!(a.onboarding().create_replace_warning, graffito_shell::copy::SAVED_WALLET_REPLACE_WARNING);
+        let none = GraffitoApp::new_fixture("onboarding".into()).unwrap().onboarding();
+        assert!(!none.create_replaces_saved && none.create_replace_warning.is_empty());
         assert!(!GraffitoApp::new_fixture("onboarding".into()).unwrap().onboarding().saved_key_present);
         let o = GraffitoApp::new_fixture("onboarding-key-lost".into()).unwrap().onboarding();
         assert!(o.key_lost && !o.saved_key_present);
         assert_eq!(o.key_lost_title, graffito_shell::copy::KEYSTORE_KEY_LOST_TITLE);
         assert_eq!(o.key_lost_body, graffito_shell::copy::KEYSTORE_KEY_LOST_BODY);
         assert_eq!(o.key_lost_replace_warning, graffito_shell::copy::KEYSTORE_KEY_LOST_REPLACE_WARNING);
+        assert!(o.create_replaces_saved);
+        assert_eq!(o.create_replace_warning, graffito_shell::copy::KEYSTORE_KEY_LOST_REPLACE_WARNING, "key-lost keeps its wording");
         assert!(!GraffitoApp::new_fixture("onboarding".into()).unwrap().onboarding().key_lost);
 
         let q = GraffitoApp::new_fixture("quiz".into()).unwrap().quiz();
@@ -386,7 +393,7 @@ mod shell_tests {
     #[test]
     fn every_fixture_loads_and_every_getter_equals_the_shell_view() {
         let names = fixture_names();
-        assert_eq!(names.len(), 90);
+        assert_eq!(names.len(), 91);
         for name in names {
             let app = GraffitoApp::new_fixture(name.clone()).unwrap_or_else(|e| panic!("{name}: {e}"));
             let v = graffito_shell::fixture(&name).unwrap();

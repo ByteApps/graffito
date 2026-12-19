@@ -50,7 +50,7 @@ pub const SCREENS: [(Route, &str); 28] = [
 
 /// Every modal fixture name, in the order `ui/app.slint` stacks them, plus
 /// the revealed state of the private-key modal and the splash cover.
-pub const MODALS: [&str; 16] = [
+pub const MODALS: [&str; 17] = [
     "modal-scanning",
     "modal-fund-rename",
     "modal-rename-address",
@@ -67,6 +67,7 @@ pub const MODALS: [&str; 16] = [
     "modal-qr-zoom",
     "modal-toast",
     "modal-splash",
+    "modal-onboarding-replace-confirm",
 ];
 
 /// Extra screen-state fixtures: a named state of a route that the plain
@@ -183,7 +184,7 @@ pub fn fixture_names() -> &'static [&'static str] {
     &NAMES
 }
 
-const NAMES: [&str; 90] = [
+const NAMES: [&str; 91] = [
     "onboarding", "import-key", "backup-words", "quiz", "home", "note", "compose", "contacts",
     "settings", "account-picker", "coins", "activity", "funding-wallet", "export-psbt",
     "import-signed-psbt", "funding-wallets", "sweep", "notebooks", "public-keys", "private-keys",
@@ -192,7 +193,7 @@ const NAMES: [&str; 90] = [
     "modal-confirm-remove-address", "modal-dice-clear-confirm", "modal-pq-backup-confirm",
     "modal-pq-replace-confirm", "modal-pq-export-private-confirm", "modal-pq-imported-private",
     "modal-reset-confirm", "modal-oversize", "modal-bump-dialog", "modal-qr-zoom", "modal-toast",
-    "modal-splash", "terms-accept", "onboarding-saved-key", "quiz-one-wrong", "import-key-valid",
+    "modal-splash", "modal-onboarding-replace-confirm", "terms-accept", "onboarding-saved-key", "quiz-one-wrong", "import-key-valid",
     "import-key-invalid", "account-picker-switch", "account-picker-loading", "note-own-pending",
     "note-sent-two-recipients", "note-received-unconfirmed", "note-locked", "note-orphaned",
     "home-only-filter", "home-filtered-empty", "import-key-incomplete", "settings-core-node",
@@ -262,6 +263,9 @@ pub fn open_modals(v: &Views) -> Vec<Modal> {
     if !v.modals.ready {
         out.push(Modal::Splash);
     }
+    if v.onboarding.pending_create_words > 0 {
+        out.push(Modal::OnboardingReplaceConfirm);
+    }
     out
 }
 
@@ -296,11 +300,13 @@ fn variant(name: &str) -> Option<Views> {
         "onboarding-saved-key" => {
             v.ui.screen = Route::Onboarding;
             v.onboarding.saved_key_present = true;
+            v.onboarding.set_create_replaces_saved(true);
         }
         "onboarding-key-lost" => {
             v.ui.screen = Route::Onboarding;
             v.onboarding.saved_key_present = false;
             v.onboarding.set_key_lost();
+            v.onboarding.set_create_replaces_saved(true);
         }
         "quiz-one-wrong" => {
             v.ui.screen = Route::Quiz;
@@ -1331,6 +1337,13 @@ fn modal(name: &str) -> Option<Views> {
             let fake = "FIXTURE-NOT-A-KEY-mlkem-private-placeholder";
             v.modals.pq_imported_private_value = fake.into();
             v.modals.pq_imported_private_qr = secret_qr_matrix(fake);
+        }
+        "modal-onboarding-replace-confirm" => {
+            v.ui.screen = Route::Onboarding;
+            v.onboarding.saved_key_present = true;
+            v.onboarding.set_create_replaces_saved(true);
+            // The create door the user tapped (24 words); the dialog is open.
+            v.onboarding.pending_create_words = 24;
         }
         "modal-reset-confirm" => {
             screen(&mut v, Route::Settings);

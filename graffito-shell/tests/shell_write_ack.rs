@@ -67,7 +67,9 @@ fn a_synchronous_read_inside_changed_acknowledges_every_shell_write() {
     let settle = |from: usize| wait("a notification", || c.reads.load(Ordering::SeqCst) > from);
     wait("terms", || view().ui.screen == Route::Terms);
     d.dispatch(Action::Terms(graffito_shell::TermsAction::AcceptTerms));
-    wait("onboarding", || view().ui.screen == Route::Onboarding);
+    // Welcome once the boot check of the saved wallet has answered: until then
+    // the shell refuses a create (a saved wallet may be there).
+    wait("onboarding", || view().ui.screen == Route::Onboarding && !view().onboarding.create_guard_pending);
 
     // 0. A fresh app: the boot publish created no marks, so a client that has
     //    read nothing yet has its first input to any section accepted.
