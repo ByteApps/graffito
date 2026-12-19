@@ -20,6 +20,12 @@ import java.io.File
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.OnboardingAction
 
+/** Quantum-keys controls inside the screen's Advanced disclosure (closed until tapped). */
+private val QUANTUM_ADVANCED = setOf(
+    Ids.PQ_GENERATE, Ids.PQ_EXTRA_FIELD, Ids.PQ_IMPORT_FIELD, Ids.PQ_IMPORT_PASTE, Ids.PQ_IMPORT_FILE, Ids.PQ_IMPORT_SUBMIT,
+    Ids.PQ_IMPORTED_COPY_PUBLIC,
+)
+
 /**
  * The flow runner's [AppDriver] over the REAL [MainActivity] with Compose UI
  * test: `load_fixture` hooks the activity's own view model, `wait_for` looks
@@ -112,6 +118,15 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
             vm().dispatch(Action.Onboarding(OnboardingAction.DoorCreate(args["words"]?.toInt() ?: 24)))
             idle()
             return
+        }
+        // Private keys: the spec's one `private-select` with a format argument is one chip per format natively.
+        if (id == "private-keys.private-select") return tap(Ids.privateKeyFormat(args["format"] ?: ""), emptyMap())
+        // Quantum keys: Generate, the level cards and import sit in the Advanced disclosure; open it first.
+        if (id in QUANTUM_ADVANCED && rule.onAllNodesWithTag(id).fetchSemanticsNodes().isEmpty() &&
+            rule.onAllNodesWithTag(Ids.PQ_ADVANCED_TOGGLE).fetchSemanticsNodes().isNotEmpty()
+        ) {
+            rule.onNodeWithTag(Ids.PQ_ADVANCED_TOGGLE).performScrollTo().performClick()
+            idle()
         }
         if (rule.onAllNodesWithTag(id).fetchSemanticsNodes().isEmpty()) {
             // A real app moves on its own thread: give the control a moment before calling it missing.

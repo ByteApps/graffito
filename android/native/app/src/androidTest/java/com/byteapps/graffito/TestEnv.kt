@@ -31,8 +31,8 @@ object TestEnv {
             .apply { if (blockScreenshots != null) putExtra(EXTRA_BLOCK_SCREENSHOTS, blockScreenshots) }
 
     /** A real (non-fixture) app in a private data dir on regtest; `authenticate` answers [auth] without a prompt. */
-    fun realIntent(dataDir: String, auth: Boolean = true): Intent =
-        intent(null).putExtra(EXTRA_DATA_DIR, dataDir).putExtra(EXTRA_NETWORK, "regtest").putExtra(EXTRA_AUTH, auth)
+    fun realIntent(dataDir: String, auth: Boolean = true, blockScreenshots: Boolean? = null): Intent =
+        intent(null, blockScreenshots).putExtra(EXTRA_DATA_DIR, dataDir).putExtra(EXTRA_NETWORK, "regtest").putExtra(EXTRA_AUTH, auth)
 
     /** Where AGP pulls files from after the run (additionalTestOutput). */
     private fun outDir(): File? =

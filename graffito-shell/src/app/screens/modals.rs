@@ -328,7 +328,7 @@ pub fn on_pq_copy_private(&mut self) {
         }) else {
             return;
         };
-        let armor = app_core::pqkeys::export_private_armor(&kp);
+        let armor = zeroize::Zeroizing::new(app_core::pqkeys::export_private_armor(&kp));
         let ok = self.host.set_clipboard_secret(&armor);
         println!("cb: pq-key-export private len={}", armor.len());
         self.view.ui.pq_show_backup_confirm = false;
@@ -341,7 +341,7 @@ pub fn on_pq_save_private(&mut self) {
         }) else {
             return;
         };
-        let armor = app_core::pqkeys::export_private_armor(&kp);
+        let armor = zeroize::Zeroizing::new(app_core::pqkeys::export_private_armor(&kp));
         self.view.ui.pq_show_backup_confirm = false;
         match self.host.save_file("quantum-private-key.asc", armor.as_bytes(), true) {
             Ok(true) => {

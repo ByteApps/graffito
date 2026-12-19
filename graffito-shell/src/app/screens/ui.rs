@@ -571,9 +571,18 @@ pub fn on_open_notebooks(&mut self) {
 pub fn leave_screen_cleanup(&mut self) {
         self.clear_reveal();
         self.on_pq_imported_hide_private();
+        self.clear_pq_secret_fields();
         self.view.ui.pq_show_backup_confirm = false;
         self.view.ui.pq_show_replace_confirm = false;
         self.view.ui.pq_show_export_private_confirm = false;
+    }
+
+/// Wipe Quantum keys' secret input fields (`pq_import_text`, a pasted
+/// private key; `pq_gen_extra`, the user's extra entropy). Run when the
+/// screen is left by back or by a tab.
+pub fn clear_pq_secret_fields(&mut self) {
+        self.view.quantum_keys.pq_import_text = "".into();
+        self.view.quantum_keys.pq_gen_extra = "".into();
     }
 
 /// `UiAction::SelectTab(Notes)`.

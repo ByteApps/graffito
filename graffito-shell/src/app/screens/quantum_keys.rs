@@ -115,10 +115,10 @@ pub fn do_pq_generate(&mut self) {
     // Same level as the notebook's derived key — the screen has ONE
     // Parameter level picker for both keys.
     let level = s.pq_level;
-    let extra = s.view.quantum_keys.pq_gen_extra.as_str().to_string();
+    let extra = zeroize::Zeroizing::new(s.view.quantum_keys.pq_gen_extra.as_str().to_string());
     s.view.quantum_keys.pq_import_error = "".into();
     let (kp, armor) = match app_core::pqkeys::generate_native_private(level, extra.as_bytes()) {
-        Ok(v) => v,
+        Ok((kp, armor)) => (kp, zeroize::Zeroizing::new(armor)),
         Err(e) => {
             println!("cb: pq-key-generate err={e}");
             s.view.quantum_keys.pq_import_error = e.to_string().into();
@@ -148,7 +148,7 @@ pub fn do_pq_generate(&mut self) {
 /// `on_pq_replace_confirm` after the replace guard fires.
 pub fn do_pq_import(&mut self) {
     let s = self;
-    let text = s.view.quantum_keys.pq_import_text.as_str().to_string();
+    let text = zeroize::Zeroizing::new(s.view.quantum_keys.pq_import_text.as_str().to_string());
     s.view.quantum_keys.pq_import_error = "".into();
     let imported = match app_core::pgp_import::parse_mlkem_key(&text) {
         Ok(v) => v,
@@ -159,7 +159,7 @@ pub fn do_pq_import(&mut self) {
         }
     };
     let (kp, armor) = match app_core::pqkeys::import_to_native_private(&imported) {
-        Ok(v) => v,
+        Ok((kp, armor)) => (kp, zeroize::Zeroizing::new(armor)),
         Err(e) => {
             println!("cb: pq-key-import err={e}");
             s.view.quantum_keys.pq_import_error = e.into();
@@ -186,14 +186,14 @@ pub fn do_pq_import(&mut self) {
 /// the session-cached material (no re-auth) — shared by `private-select`
 /// (switching format pills) and `private-pick-notebook` (switching
 /// notebooks), so whichever changes last always shows the right value.
-pub fn derive_leaf_value(&self, which: &str) -> Option<String> {
+pub fn derive_leaf_value(&self, which: &str) -> Option<zeroize::Zeroizing<String>> {
     let s = self;
-    let material = s.material.as_ref().map(|z| String::from(z.as_str()))?;
+    let material = s.material.as_ref().map(|z| zeroize::Zeroizing::new(String::from(z.as_str())))?;
     let index = s.view.private_keys.reveal_nb_index as u32;
     let f = app_core::keyexport::export_formats(&material, s.network, s.account, index).ok()?;
     match which {
-        "hex" => f.leaf_hex.as_ref().map(|z| z.as_str().to_string()),
-        "wif" => f.leaf_wif.as_ref().map(|z| z.as_str().to_string()),
+        "hex" => f.leaf_hex.as_ref().map(|z| zeroize::Zeroizing::new(z.as_str().to_string())),
+        "wif" => f.leaf_wif.as_ref().map(|z| zeroize::Zeroizing::new(z.as_str().to_string())),
         _ => None,
     }
 }

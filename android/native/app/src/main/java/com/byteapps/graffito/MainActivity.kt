@@ -60,6 +60,12 @@ class MainActivity : ComponentActivity() {
         model.host.attach(this, { types -> openDocument.launch(types) }, { name -> createDocument.launch(name) })
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // The clipboard is readable again: a secret copy whose time ran out meanwhile is cleared now.
+        if (hasFocus) model.host.onWindowFocused()
+    }
+
     override fun onStop() {
         model.host.detach(this)
         super.onStop()

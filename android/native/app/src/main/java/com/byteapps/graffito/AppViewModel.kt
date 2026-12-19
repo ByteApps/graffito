@@ -261,6 +261,8 @@ class AppViewModel(application: Application, private val options: StartOptions) 
             sweep = pick(ViewSection.SWEEP, cur?.sweep) { app.sweep() },
             exportPsbt = pick(ViewSection.EXPORT_PSBT, cur?.exportPsbt) { app.exportPsbt() },
             fundingWalletScreen = pick(ViewSection.FUNDING_WALLET_SCREEN, cur?.fundingWalletScreen) { app.fundingWalletScreen() },
+            privateKeys = pick(ViewSection.PRIVATE_KEYS, cur?.privateKeys) { app.privateKeys() },
+            quantumKeys = pick(ViewSection.QUANTUM_KEYS, cur?.quantumKeys) { app.quantumKeys() },
             applied = appliedBySection,
         )
         lastRead = fresh
@@ -318,6 +320,8 @@ class AppViewModel(application: Application, private val options: StartOptions) 
         is ViewInput.SweepLocktimeHeight, is ViewInput.SweepLocktimeExpanded -> ViewSection.SWEEP
         is ViewInput.FundingDescriptor -> ViewSection.FUNDING_WALLET_SCREEN
         is ViewInput.FundRenameInput -> ViewSection.MODALS
+        is ViewInput.RevealShowSeedqr -> ViewSection.PRIVATE_KEYS
+        is ViewInput.PqGenExtra, is ViewInput.PqImportText -> ViewSection.QUANTUM_KEYS
         else -> null
     }
 

@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.byteapps.graffito.RedactedSecretQr
 import uniffi.graffito_shell.QrMatrix
 
 /**
@@ -29,28 +30,36 @@ import uniffi.graffito_shell.QrMatrix
  */
 @Composable
 fun QrCode(matrix: QrMatrix, size: Dp, modifier: Modifier = Modifier, description: String = "QR code", pad: Dp = 16.dp) {
-    val w = matrix.width.toInt()
-    QrCanvas(matrix, w, modifier.size(size), description, pad)
+    QrCanvas(matrix.modules, matrix.width.toInt(), modifier.size(size), description, pad)
+}
+
+/**
+ * A QR code that encodes a secret (the shell's [RedactedSecretQr]). The modules are read with `reveal()` inside the
+ * drawing only: no printable [QrMatrix] data class (whose `toString` would print the modules) is ever built from it.
+ */
+@Composable
+fun QrCode(secret: RedactedSecretQr, size: Dp, modifier: Modifier = Modifier, description: String = "QR code", pad: Dp = 16.dp) {
+    QrCanvas(secret.reveal(), secret.width.toInt(), modifier.size(size), description, pad)
 }
 
 /** The same drawing filling the width it is given as a square (the zoom dialog). */
 @Composable
 fun QrCodeFill(matrix: QrMatrix, modifier: Modifier = Modifier, description: String = "QR code", pad: Dp = 16.dp) {
-    QrCanvas(matrix, matrix.width.toInt(), modifier.aspectRatio(1f), description, pad)
+    QrCanvas(matrix.modules, matrix.width.toInt(), modifier.aspectRatio(1f), description, pad)
 }
 
 const val QUIET = 4
 
 @Composable
-private fun QrCanvas(matrix: QrMatrix, w: Int, modifier: Modifier, description: String, pad: Dp) {
+private fun QrCanvas(modules: List<Boolean>, w: Int, modifier: Modifier, description: String, pad: Dp) {
     // A 16 dp white margin as well as the 4-module quiet zone: the rounded corners only ever clip white.
     Canvas(
         modifier.clip(RoundedCornerShape(16.dp)).background(Color.White).padding(pad).semantics { contentDescription = description },
     ) {
-        if (w <= 0 || matrix.modules.size < w * w) return@Canvas
+        if (w <= 0 || modules.size < w * w) return@Canvas
         val cell = this.size.minDimension / (w + 2 * QUIET)
         for (y in 0 until w) for (x in 0 until w) {
-            if (matrix.modules[y * w + x]) {
+            if (modules[y * w + x]) {
                 drawRect(
                     Color.Black,
                     topLeft = Offset((x + QUIET) * cell, (y + QUIET) * cell),
