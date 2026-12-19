@@ -61,10 +61,14 @@ fn staged() -> State {
     st
 }
 
-/// Back out of the create flow to Welcome, as the header chevron does.
+/// Back out of the create flow to Welcome with the header chevron: the same
+/// `nav_back` the driver's `UiAction::NavBack` arm runs (the test `run`
+/// helper does not route Ui actions, and a Driver is one-per-process).
 fn back_to_welcome(st: &mut State) {
-    st.view.ui.screen = Route::Onboarding;
+    assert_eq!(st.view.ui.screen, Route::BackupWords);
+    assert!(st.nav_back(&std::sync::atomic::AtomicBool::new(false), &mut |_| {}));
     st.settle_screens();
+    assert_eq!(st.view.ui.screen, Route::Onboarding);
 }
 
 /// Nothing of a staged phrase is left: neither the State copy nor the
@@ -74,6 +78,7 @@ fn assert_no_phrase(st: &State, ctx: &str) {
     assert!(st.pending_mnemonic_for_test().is_none(), "{ctx}");
     assert!(st.view.ui.backup_words.is_empty(), "{ctx}: the word grid still shows the phrase");
     assert!(st.view.ui.backup_word_list.is_empty(), "{ctx}: the word list still holds the phrase");
+    assert!(st.view.quiz.quiz_answer.is_empty(), "{ctx}: the quiz answer still holds three words");
 }
 
 fn quiz_answer(st: &State) -> crate::Secret {
@@ -86,8 +91,10 @@ fn quiz_answer(st: &State) -> crate::Secret {
 
 #[test]
 fn importing_a_different_key_drops_the_staged_phrase() {
+    // No hop back to Welcome first: that alone drops the phrase now, and
+    // this test is about the import's own clear (any route that reaches
+    // ImportConfirm with a phrase still staged).
     let mut st = staged();
-    back_to_welcome(&mut st);
     run(&mut st, O::DoorImport);
     assert_eq!(st.view.ui.screen, Route::ImportKey);
     run(&mut st, crate::ImportKeyAction::ImportConfirm(crate::Secret::from(ABANDON)));
@@ -96,18 +103,39 @@ fn importing_a_different_key_drops_the_staged_phrase() {
     assert_no_phrase(&st, "after an import");
 }
 
-/// A failed import activates nothing, so the create the user backed out of
-/// is still theirs to resume: the phrase stays.
+/// Handler-level control: the import handler clears only after a
+/// SUCCESSFUL activate, never before it. A user cannot reach import with a
+/// phrase staged any more (back to Welcome drops it), so this sends the
+/// failing ImportConfirm straight from the staged state.
 #[test]
-fn a_failed_import_keeps_the_staged_phrase() {
+fn a_failed_import_does_not_clear_before_activating() {
     let mut st = staged();
     let phrase = st.pending_mnemonic.clone();
-    back_to_welcome(&mut st);
-    run(&mut st, O::DoorImport);
     run(&mut st, crate::ImportKeyAction::ImportConfirm(crate::Secret::from("abandon abandon zzzz")));
     assert!(!st.has_material());
-    assert_eq!(st.pending_mnemonic, phrase);
-    assert_eq!(st.view.ui.backup_word_list.len(), 12, "the grid is kept for the resume");
+    assert_eq!(st.pending_mnemonic, phrase, "a failed import leaves the state as it was");
+}
+
+/// Back from the write-it-down screen to Welcome: nothing can resume that
+/// phrase (every create door stages a new one), so it goes with its grid.
+#[test]
+fn back_to_welcome_drops_the_staged_phrase() {
+    let mut st = staged();
+    back_to_welcome(&mut st);
+    assert_no_phrase(&st, "after back to Welcome");
+}
+
+/// Three words of the now-live seed sat in the quiz answer after the pass.
+#[test]
+fn the_quiz_pass_wipes_the_typed_answer() {
+    let mut st = staged();
+    run(&mut st, crate::BackupWordsAction::BackupContinue);
+    let answer = quiz_answer(&st);
+    crate::ViewInput::QuizAnswer(answer.clone()).apply(&mut st.view);
+    assert!(!st.view.quiz.quiz_answer.is_empty());
+    run(&mut st, crate::QuizAction::QuizSubmit(answer));
+    assert_eq!(st.view.ui.screen, Route::Notebooks);
+    assert_no_phrase(&st, "after the quiz pass");
 }
 
 #[test]
@@ -123,8 +151,9 @@ fn an_identity_reset_drops_the_staged_phrase() {
 
 #[test]
 fn restoring_the_saved_key_from_the_onboarding_door_drops_the_staged_phrase() {
+    // No hop back to Welcome first (that alone drops the phrase now); the
+    // restore's own clear is what is under test.
     let mut st = staged();
-    back_to_welcome(&mut st);
     // What `RestoreSavedKey`'s worker hands back on success.
     st.activate_restored(ABANDON.to_string(), true);
     assert_eq!(st.material_for_test(), Some(ABANDON));

@@ -1165,14 +1165,17 @@ impl State {
     /// Drop (and so zeroize) the staged recovery phrase. Called on every exit
     /// from the create flow: the quiz pass, a successful activation of any
     /// other key (import, saved-key restore or auto-unlock, account-picker
-    /// switch) and an identity reset. Never on navigation inside the create
-    /// flow (backup words, quiz, regenerate), which still needs it.
+    /// switch), an identity reset, and back from the backup words to Welcome.
+    /// Never on navigation inside the create flow (backup words, quiz,
+    /// regenerate), which still needs it.
     pub(crate) fn clear_pending_mnemonic(&mut self) {
         drop(self.pending_mnemonic.take());
         // The write-it-down grid holds the same words (`set_backup_words`);
         // both are wipe-on-drop types, so replacing them zeroizes the copy.
         self.view.ui.backup_words = Default::default();
         self.view.ui.backup_word_list = Default::default();
+        // The quiz answer is three words of the same phrase.
+        self.view.quiz.quiz_answer = Default::default();
     }
 
     /// Test-only borrow of the dice rolls (they ARE the seed).
