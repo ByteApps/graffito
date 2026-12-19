@@ -4,7 +4,8 @@ Graffito's project profile for the `design-reviewer` subagent. The agent's
 general rubric (platform fidelity, ergonomics, ease of use, intuitiveness)
 is generic; it reads this file for what is specific to Graffito and lets it
 override the general rubric where they differ. When a review round misses
-something, add the check to the last list here. How to run a review:
+something, add the check to the last list here. The living design guide it
+checks against: [docs/DESIGN.md](DESIGN.md). How to run a review:
 [docs/native-verify.md](native-verify.md), "Design review"; the merge bar:
 [docs/REVIEW.md](REVIEW.md).
 

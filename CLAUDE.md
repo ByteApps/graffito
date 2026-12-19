@@ -16,6 +16,7 @@ built on the `native-ui` branch over a shared, UI-free shell.
 | Which test lives where, and how to run it | [docs/TESTING.md](docs/TESTING.md) |
 | What a PR must pass, and the gate list | [docs/REVIEW.md](docs/REVIEW.md) |
 | How the crates and front ends fit | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| How the app should look, read and behave | [docs/DESIGN.md](docs/DESIGN.md) |
 | A design review of UI work | [docs/DESIGN-REVIEW.md](docs/DESIGN-REVIEW.md) |
 | The emulator and simulator verification loop | [docs/native-verify.md](docs/native-verify.md) |
 | The native-UI plan and the bridge contract | `docs/plans/native-ui-migration.md`, `docs/plans/native-ui-contracts.md` |
