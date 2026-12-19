@@ -5,6 +5,12 @@ use crate::app::*;
 
 impl State {
 pub fn on_regenerate_words(&mut self) {
+        // Mints a new phrase, so it is a create: the same guard as the doors
+        // (the quiz would otherwise activate it over a saved wallet with no
+        // acknowledgement).
+        if self.create_refused() {
+            return;
+        }
         let count = self
             .pending_mnemonic
             .as_ref()

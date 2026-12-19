@@ -897,6 +897,11 @@ pub(crate) fn pull_all(w: &AppWindow) -> Views {
         v.onboarding.key_lost_title = g.get_key_lost_title().to_string();
         v.onboarding.key_lost_body = g.get_key_lost_body().to_string();
         v.onboarding.key_lost_replace_warning = g.get_key_lost_replace_warning().to_string();
+        v.onboarding.create_replaces_saved = g.get_create_replaces_saved();
+        v.onboarding.create_replace_title = g.get_create_replace_title().to_string();
+        v.onboarding.create_replace_warning = g.get_create_replace_warning().to_string();
+        v.onboarding.create_guard_pending = g.get_create_guard_pending();
+        v.onboarding.pending_create_words = g.get_pending_create_words();
     }
     {
         let g = w.global::<Dice>();
@@ -2806,6 +2811,26 @@ pub(crate) fn push(w: &AppWindow, prev: &mut Views, next: &Views) {
             g.set_key_lost_replace_warning(next.onboarding.key_lost_replace_warning.as_str().into());
             prev.onboarding.key_lost_replace_warning = next.onboarding.key_lost_replace_warning.clone();
         }
+        if prev.onboarding.create_replaces_saved != next.onboarding.create_replaces_saved {
+            g.set_create_replaces_saved(next.onboarding.create_replaces_saved);
+            prev.onboarding.create_replaces_saved = next.onboarding.create_replaces_saved;
+        }
+        if prev.onboarding.create_replace_title != next.onboarding.create_replace_title {
+            g.set_create_replace_title(next.onboarding.create_replace_title.as_str().into());
+            prev.onboarding.create_replace_title = next.onboarding.create_replace_title.clone();
+        }
+        if prev.onboarding.create_replace_warning != next.onboarding.create_replace_warning {
+            g.set_create_replace_warning(next.onboarding.create_replace_warning.as_str().into());
+            prev.onboarding.create_replace_warning = next.onboarding.create_replace_warning.clone();
+        }
+        if prev.onboarding.create_guard_pending != next.onboarding.create_guard_pending {
+            g.set_create_guard_pending(next.onboarding.create_guard_pending);
+            prev.onboarding.create_guard_pending = next.onboarding.create_guard_pending;
+        }
+        if prev.onboarding.pending_create_words != next.onboarding.pending_create_words {
+            g.set_pending_create_words(next.onboarding.pending_create_words);
+            prev.onboarding.pending_create_words = next.onboarding.pending_create_words;
+        }
     }
     {
         let g = w.global::<Dice>();
@@ -3467,6 +3492,11 @@ mod tests {
         v.onboarding.key_lost_title = "key_lost_title-v".to_string();
         v.onboarding.key_lost_body = "key_lost_body-v".to_string();
         v.onboarding.key_lost_replace_warning = "key_lost_replace_warning-v".to_string();
+        v.onboarding.create_replaces_saved = !v.onboarding.create_replaces_saved;
+        v.onboarding.create_replace_title = "create_replace_title-v".to_string();
+        v.onboarding.create_replace_warning = "create_replace_warning-v".to_string();
+        v.onboarding.create_guard_pending = !v.onboarding.create_guard_pending;
+        v.onboarding.pending_create_words = v.onboarding.pending_create_words + 7;
         v.dice.dice_needed = v.dice.dice_needed + 7;
         v.dice.dice_hash2 = "dice_hash2-v".into();
         v.dice.dice_ready = !v.dice.dice_ready;

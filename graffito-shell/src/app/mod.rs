@@ -255,6 +255,18 @@ pub struct FundingActivation {
     pub origin: Route,
 }
 
+/// [`State::create_replace_ack`]: which create confirmation the user
+/// accepted. A saved-wallet acknowledgement does not cover a later key-lost
+/// state (that warning says something different).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum CreateReplaceAck {
+    None,
+    /// Accepted while a saved wallet was present and not key-lost.
+    SavedWallet,
+    /// Accepted while key-lost.
+    KeyLost,
+}
+
 pub struct State {
     pub data_dir: PathBuf,
     pub network: Network,
@@ -527,12 +539,21 @@ pub struct State {
     /// A saved identity exists in the keychain (probed WITHOUT unlocking it).
     /// Drives onboarding's "Restore saved key" door.
     pub saved_key_present: bool,
-    /// The user confirmed, on Welcome's key-lost card, that a new wallet
-    /// replaces the saved wallet file (`OnboardingAction::KeyLostAcknowledgeReplace`).
-    /// While `view.onboarding.key_lost` is set every create door is refused
-    /// without it. Cleared whenever key_lost clears ([`State::end_key_lost`]).
-    /// Never published, never persisted.
-    pub(crate) key_lost_replace_ok: bool,
+    /// What the user confirmed with `OnboardingAction::CreateAcknowledgeReplace`
+    /// (or its alias `KeyLostAcknowledgeReplace`): that a new wallet replaces
+    /// the saved wallet. While [`State::create_replaces_saved`] holds every
+    /// create is refused without it, and while key-lost only a key-lost
+    /// acknowledgement counts. Cleared when the guard stops applying
+    /// ([`State::settle_create_guard`]), when key-lost ends
+    /// ([`State::end_key_lost`]) and when an identity activates. Never
+    /// published, never persisted.
+    pub(crate) create_replace_ack: CreateReplaceAck,
+    /// A boot check of the saved wallet is in flight: the auto-unlock (opted
+    /// in) or the presence probe (not opted in) was started and its result
+    /// has not arrived. Until then a saved wallet counts as present, so a
+    /// create in that window is guarded too, without an extra keychain call.
+    /// Cleared by `apply_unlock_result` / `apply_saved_key_probe`.
+    pub(crate) boot_check_pending: bool,
     pub(crate) pending_import: Option<Zeroizing<String>>, // hierarchical import awaiting account pick
     pub(crate) pending_mnemonic: Option<String>,
     /// Dice rolls typed on screen 28. These ARE the seed for a dice
@@ -1536,7 +1557,8 @@ impl State {
             block_screenshots: false,
             block_screenshots_saved: None,
             saved_key_present: false,
-            key_lost_replace_ok: false,
+            create_replace_ack: CreateReplaceAck::None,
+            boot_check_pending: false,
             pending_import: None,
             pending_mnemonic: None,
             dice_rolls: Zeroizing::new(String::new()),
@@ -1833,6 +1855,9 @@ pub fn activate(&mut self, material_str: &str, persist: bool) -> Result<(), Stri
     // succeeded and the whole activation went through). A plain
     // re-activation (notebook / account / network switch, a restore of
     // material already in hand) leaves it, and no status update touches it.
+    // A new identity is active: whatever was acknowledged before is about a
+    // wallet that is no longer the one on screen.
+    st.create_replace_ack = CreateReplaceAck::None;
     if persist {
         st.end_key_lost();
     }
@@ -1844,16 +1869,71 @@ pub fn activate(&mut self, material_str: &str, persist: bool) -> Result<(), Stri
 /// state it acknowledged).
 pub(crate) fn end_key_lost(&mut self) {
     self.view.onboarding.clear_key_lost();
-    self.key_lost_replace_ok = false;
+    self.create_replace_ack = CreateReplaceAck::None;
+    self.settle_create_guard();
 }
 
-/// The create guard of the key-lost state: while `view.onboarding.key_lost`
-/// is set, a create door runs only after `KeyLostAcknowledgeReplace` (the
-/// user saw that a new wallet replaces the saved wallet file). `true` means
-/// refused: the caller returns at once and changes nothing.
-pub(crate) fn create_refused_key_lost(&self) -> bool {
-    if self.view.onboarding.key_lost && !self.key_lost_replace_ok {
-        println!("cb: door-create refused key-lost");
+/// A boot check of the saved wallet is about to run (the auto-unlock, or the
+/// presence probe when not opted in): until its result arrives
+/// (`apply_unlock_result` / `apply_saved_key_probe`) the saved wallet counts
+/// as present (see [`State::create_replaces_saved`]). Sets a flag only; no
+/// keychain call. Both boot paths (the driver's `startup`, the Slint `run()`)
+/// call it in both branches. Inside that window a create is refused and an
+/// acknowledgement is ignored (`create_guard_pending` is published, so
+/// clients hold the tap until the answer and ask only if a wallet is there).
+pub fn begin_boot_saved_key_check(&mut self) {
+    self.boot_check_pending = true;
+    self.settle_create_guard();
+}
+
+/// The boot presence probe answered (auto-unlock off): publish whether the
+/// "Continue with saved key" door shows, and end the boot check.
+pub fn apply_saved_key_probe(&mut self, found: bool) {
+    self.boot_check_pending = false;
+    self.view.onboarding.saved_key_present = found;
+}
+
+/// Whether a create would replace a saved wallet on this phone: the saved
+/// wallet was found (the boot probe or the restore door write the view
+/// field, `activate` with `persist` and the unlock results the State field),
+/// the boot auto-unlock has not answered yet, or the saved wallet's key is
+/// reported lost. Every input is already known without a keychain call.
+pub(crate) fn create_replaces_saved(&self) -> bool {
+    let o = &self.view.onboarding;
+    o.key_lost || o.saved_key_present || self.saved_key_present || self.boot_check_pending
+}
+
+/// Publish [`State::create_replaces_saved`] (`OnboardingView::create_replaces_saved`
+/// and its copy) and drop an acknowledgement the guard no longer covers.
+/// Runs before every publish (the driver's `settle_screens`, Slint's
+/// `sync_out`), so the client's dialog and the shell's refusal follow the
+/// same predicate.
+pub fn settle_create_guard(&mut self) {
+    let applies = self.create_replaces_saved();
+    if !applies && self.create_replace_ack != CreateReplaceAck::None {
+        println!("cb: create acknowledge-replace cleared");
+        self.create_replace_ack = CreateReplaceAck::None;
+    }
+    self.view.onboarding.set_create_replaces_saved(applies);
+    self.view.onboarding.create_guard_pending = self.boot_check_pending;
+}
+
+/// The create guard: while [`State::create_replaces_saved`] holds, a create
+/// runs only after `CreateAcknowledgeReplace` (the user saw that a new wallet
+/// replaces the saved one); while key-lost, only an acknowledgement given in
+/// the key-lost state counts. `true` means refused: the caller returns at
+/// once and changes nothing. Evaluated from the source fields, never from
+/// the published flag.
+pub(crate) fn create_refused(&self) -> bool {
+    if self.view.onboarding.key_lost {
+        if self.create_replace_ack != CreateReplaceAck::KeyLost {
+            println!("cb: door-create refused key-lost");
+            return true;
+        }
+        return false;
+    }
+    if self.create_replaces_saved() && self.create_replace_ack == CreateReplaceAck::None {
+        println!("cb: door-create refused saved-wallet");
         return true;
     }
     false
@@ -2462,6 +2542,8 @@ mod net_thread_contract_tests;
 mod block_screenshots_tests;
 #[cfg(test)]
 mod key_lost_tests;
+#[cfg(test)]
+mod create_guard_tests;
 
 #[cfg(test)]
 mod send_probe {

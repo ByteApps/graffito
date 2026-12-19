@@ -489,7 +489,7 @@ fun GraffitoContent(
                         onCreateDice = { dispatch(Action.Onboarding(OnboardingAction.DoorCreateDice(it))) },
                         onCreateWithSalt = { dispatch(Action.Onboarding(OnboardingAction.DoorCreateWithSalt(it))) },
                         onOpenRandomness = { reread(ViewSection.BACKUP_WORDS) },
-                        onAcknowledgeReplace = { dispatch(Action.Onboarding(OnboardingAction.KeyLostAcknowledgeReplace)) },
+                        onAcknowledgeReplace = { dispatch(Action.Onboarding(OnboardingAction.CreateAcknowledgeReplace)) },
                     ),
                     salt = rememberShellField(views.backupWords.entropySalt.reveal(), ViewSection.BACKUP_WORDS) { input(ViewInput.EntropySalt(RedactedSecret(it))) },
                 )

@@ -158,18 +158,37 @@ pub fn ensure_first_onboarded_notebook(&mut self) {
 }
 
 impl State {
-/// `OnboardingAction::KeyLostAcknowledgeReplace`: the user confirmed on the
-/// key-lost card that a new wallet replaces the saved wallet file, so the
-/// create doors open (see [`State::create_refused_key_lost`]). Ignored
-/// outside the key-lost state, so a stale acknowledgement can never carry
-/// over into a later one.
-pub fn on_key_lost_acknowledge_replace(&mut self) {
-        if !self.view.onboarding.key_lost {
-            println!("cb: key-lost acknowledge-replace ignored");
+/// `OnboardingAction::CreateAcknowledgeReplace` (and its alias
+/// `KeyLostAcknowledgeReplace`): the user confirmed that a new wallet
+/// replaces the saved one, so the creates open (see
+/// [`State::create_refused`]). Ignored while no create replaces a saved
+/// wallet, so a stale acknowledgement can never pre-open a later guard, and
+/// ignored while the guard holds ONLY because the boot check has not answered
+/// (`create_guard_pending`): the user cannot have seen what the create would
+/// replace, and an acknowledgement accepted blind would survive an answer
+/// that says a wallet is there. Clients hold a create until the check
+/// answers, then ask. The kind is recorded: one given before key-lost does
+/// not cover key-lost.
+pub fn on_create_acknowledge_replace(&mut self) {
+        // Accepted only for a KNOWN reason: [`State::create_replaces_saved`]
+        // minus the pending boot check.
+        let o = &self.view.onboarding;
+        if !(o.key_lost || o.saved_key_present || self.saved_key_present) {
+            if self.boot_check_pending {
+                println!("cb: create acknowledge-replace ignored pending");
+            } else {
+                println!("cb: create acknowledge-replace ignored");
+            }
             return;
         }
-        println!("cb: key-lost acknowledge-replace");
-        self.key_lost_replace_ok = true;
+        if self.view.onboarding.key_lost {
+            // The line KeystoreKeyLostTest reads.
+            println!("cb: key-lost acknowledge-replace");
+            self.create_replace_ack = CreateReplaceAck::KeyLost;
+        } else {
+            println!("cb: create acknowledge-replace saved-wallet");
+            self.create_replace_ack = CreateReplaceAck::SavedWallet;
+        }
     }
 
 pub fn on_door_import(&mut self) {
@@ -191,7 +210,7 @@ pub fn on_door_import(&mut self) {
     }
 
 pub fn on_door_create(&mut self, words: i32) {
-        if self.create_refused_key_lost() {
+        if self.create_refused() {
             return;
         }
         println!("cb: door=create words={words}");
@@ -231,7 +250,7 @@ fn begin_direct_create(&mut self, words: i32, keep_dice: bool) -> bool {
 /// words, from device randomness only. ONE action, so no intermediate route
 /// is ever published (the driver publishes after the handler returns).
 pub fn on_door_create_device(&mut self, words: i32) {
-        if self.create_refused_key_lost() {
+        if self.create_refused() {
             return;
         }
         if !self.begin_direct_create(words, false) {
@@ -251,7 +270,7 @@ pub fn on_door_create_device(&mut self, words: i32) {
 /// System back from it returns to Welcome (`ui.return_screen = Onboarding`
 /// is the marker `back_step` reads).
 pub fn on_door_create_dice(&mut self, words: i32) {
-        if self.create_refused_key_lost() {
+        if self.create_refused() {
             return;
         }
         if !self.begin_direct_create(words, true) {
@@ -269,7 +288,7 @@ pub fn on_door_create_dice(&mut self, words: i32) {
 /// `backup_words.entropy_salt` the UI wrote before this action. Nothing about
 /// it (not even its length) is logged.
 pub fn on_door_create_with_salt(&mut self, words: i32) {
-        if self.create_refused_key_lost() {
+        if self.create_refused() {
             return;
         }
         if !matches!(words, 12 | 18 | 24) {
