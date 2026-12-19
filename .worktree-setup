@@ -5,3 +5,17 @@ set -uo pipefail
 if [ -x scripts/ensure-git-hooks.sh ]; then
   scripts/ensure-git-hooks.sh --report
 fi
+
+# Carry the main checkout's local-only docs (CLAUDE.local.md,
+# DEVELOPMENT.local.md) into the new worktree, so its Claude Code sessions
+# get the same private notes. Only gitignored names are linked, never a
+# tracked file, and a missing source is skipped.
+main="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
+for name in CLAUDE.local.md DEVELOPMENT.local.md; do
+  src="$main/$name"
+  [ -e "$src" ] || continue
+  [ -e "$name" ] && continue
+  git check-ignore -q "$name" || continue
+  if [ -L "$src" ]; then ln -s "$(readlink "$src")" "$name"; else ln -s "$src" "$name"; fi
+  echo "linked $name"
+done
