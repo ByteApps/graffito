@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Run by `wt add` in each new worktree (cwd = the new worktree).
+# Turns on the repo's git hooks (the pre-push host check) for the clone.
+set -uo pipefail
+if [ -x scripts/ensure-git-hooks.sh ]; then
+  scripts/ensure-git-hooks.sh --report
+fi

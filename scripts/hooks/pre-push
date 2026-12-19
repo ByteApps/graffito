@@ -23,4 +23,16 @@ if [ $code_changed -eq 0 ]; then
   exit 0
 fi
 echo "pre-push: running scripts/host-check.sh (a few minutes)"
-exec "$ROOT/scripts/host-check.sh"
+start=$SECONDS
+"$ROOT/scripts/host-check.sh"
+rc=$?
+took=$((SECONDS - start))
+# git holds the connection to the remote open while this hook runs. A cold
+# build (a fresh worktree) once took 14 minutes, the remote dropped the idle
+# connection, and the push failed after a PASS. Say so loudly.
+if [ $rc -eq 0 ] && [ $took -gt 300 ]; then
+  echo "pre-push: WARNING: the host check took ${took}s; the remote may have dropped the connection." >&2
+  echo "pre-push: check that the push landed (git status -sb must not say 'ahead'); if not, push again (the build is warm now)." >&2
+  echo "pre-push: in a fresh worktree, run scripts/host-check.sh once before the first push." >&2
+fi
+exit $rc
