@@ -3,7 +3,7 @@
 // gated the same way it always was; app.slint instantiates them, in the
 // same order, as the LAST children of the window (z-order matters).
 
-import { Ui, Modals, Note } from "globals.slint";
+import { Ui, Modals, Note, Onboarding } from "globals.slint";
 import { Body, Caption, Mono, PrimaryButton, GhostButton, IconButton, QrArea } from "components.slint";
 import { EditField } from "edit.slint";
 import { Pal, Metrics } from "theme.slint";
@@ -624,6 +624,51 @@ export component ResetConfirmModal inherits Rectangle {
                         tint: Pal.bad;
                         tint-hover: #ff6b62;
                         clicked => { Modals.reset-identity(); }
+                    }
+                }
+            }
+        }
+    }
+
+// OnboardingReplaceConfirmModal: confirm before a create door replaces a
+// saved wallet (Sal, 2026-12-18; the Android/SwiftUI dialog).
+export component OnboardingReplaceConfirmModal inherits Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #000000.with-alpha(0.55);
+        TouchArea { clicked => { Onboarding.cancel-create(); } }
+        Rectangle {
+            width: 400px;
+            height: rl.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: 200px;
+            border-radius: 14px;
+            background: Pal.card;
+            border-width: 1px;
+            border-color: Pal.line;
+            TouchArea { }
+            rl := VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+                Text {
+                    text: Onboarding.create-replace-title;
+                    font-size: 16px * Metrics.type-scale;
+                    font-weight: 700;
+                    color: Pal.text;
+                    wrap: word-wrap;
+                }
+                Body {
+                    text: Onboarding.create-replace-warning;
+                    font-size: 12px * Metrics.type-scale;
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    GhostButton { text: "Cancel"; clicked => { Onboarding.cancel-create(); } }
+                    PrimaryButton {
+                        text: "Create a new key";
+                        tint: Pal.bad;
+                        tint-hover: #ff6b62;
+                        clicked => { Onboarding.confirm-create(); }
                     }
                 }
             }

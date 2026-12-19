@@ -44,15 +44,91 @@ fn a_saved_key_publishes_the_warning_and_guards_the_create_doors() {
     assert_eq!(app.global::<Ui>().get_screen(), Screen::EntropySource);
 }
 
-/// The doors send the acknowledgement on `create-replaces-saved`, not only on
-/// `key-lost` (a source check: the test backend does not click Slint doors).
+/// Every create door goes through `Onboarding.request-create` (the global's
+/// own logic is exercised below; this pins the doors to it).
 #[test]
-fn the_create_doors_acknowledge_on_create_replaces_saved() {
+fn every_create_door_goes_through_request_create() {
     let src = include_str!("../../ui/screens/onboarding.slint");
-    let doors = src.matches("Onboarding.door-create(").count();
-    let guarded = src
-        .matches("if Onboarding.create-replaces-saved && !Onboarding.create-guard-pending { Onboarding.create-acknowledge-replace(); } Onboarding.door-create(")
-        .count();
+    let doors = src.matches("Onboarding.request-create(").count();
     assert!(doors >= 3, "{doors} create doors");
-    assert_eq!(guarded, doors, "every create door sends the acknowledgement first");
+    assert!(!src.contains("Onboarding.door-create("), "a door bypasses the confirm dialog");
+}
+
+/// Records the sequence of callbacks the Slint side sends.
+fn record(app: &AppWindow) -> std::rc::Rc<std::cell::RefCell<Vec<String>>> {
+    let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let g = app.global::<Onboarding>();
+    let l = log.clone();
+    g.on_create_acknowledge_replace(move || l.borrow_mut().push("ack".into()));
+    let l = log.clone();
+    g.on_door_create(move |n| l.borrow_mut().push(format!("create{n}")));
+    log
+}
+
+fn onboarding_app(saved: bool, pending: bool) -> (AppWindow, std::rc::Rc<std::cell::RefCell<Vec<String>>>) {
+    i_slint_backend_testing::init_no_event_loop();
+    let mut st = State::test_stub(Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
+    let dir = std::env::temp_dir().join(format!("graffito-ui-saved-wallet-guard-dlg-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    st.data_dir = dir;
+    let app = AppWindow::new().expect("AppWindow");
+    st.view.ui.screen = Route::Onboarding;
+    st.view.onboarding.saved_key_present = saved;
+    st.sync_out(&app);
+    let g = app.global::<Onboarding>();
+    assert_eq!(g.get_create_replaces_saved(), saved);
+    g.set_create_guard_pending(pending);
+    let log = record(&app);
+    (app, log)
+}
+
+#[test]
+fn with_a_saved_wallet_a_door_opens_the_dialog_and_sends_nothing() {
+    let (app, log) = onboarding_app(true, false);
+    let g = app.global::<Onboarding>();
+    g.invoke_request_create(24);
+    assert_eq!(g.get_pending_create_words(), 24, "the dialog is open for the tapped door");
+    assert!(log.borrow().is_empty(), "nothing is sent before the confirmation: {:?}", log.borrow());
+
+    // Cancel closes it and sends nothing.
+    g.invoke_cancel_create();
+    assert_eq!(g.get_pending_create_words(), 0);
+    assert!(log.borrow().is_empty(), "cancel sends nothing: {:?}", log.borrow());
+
+    // Confirm sends the acknowledgement, then the create tapped.
+    g.invoke_request_create(24);
+    g.invoke_confirm_create();
+    assert_eq!(*log.borrow(), vec!["ack".to_string(), "create24".to_string()]);
+    assert_eq!(g.get_pending_create_words(), 0);
+}
+
+#[test]
+fn a_more_options_door_creates_the_word_count_it_was_tapped_for() {
+    let (app, log) = onboarding_app(true, false);
+    let g = app.global::<Onboarding>();
+    g.invoke_request_create(12);
+    assert_eq!(g.get_pending_create_words(), 12);
+    assert!(log.borrow().is_empty());
+    g.invoke_cancel_create();
+    g.invoke_request_create(18);
+    g.invoke_confirm_create();
+    assert_eq!(*log.borrow(), vec!["ack".to_string(), "create18".to_string()]);
+}
+
+#[test]
+fn without_a_saved_wallet_a_door_creates_directly() {
+    let (app, log) = onboarding_app(false, false);
+    let g = app.global::<Onboarding>();
+    g.invoke_request_create(24);
+    assert_eq!(g.get_pending_create_words(), 0, "no dialog");
+    assert_eq!(*log.borrow(), vec!["create24".to_string()], "no acknowledgement either");
+}
+
+#[test]
+fn while_the_boot_check_is_pending_a_door_does_nothing() {
+    let (app, log) = onboarding_app(true, true);
+    let g = app.global::<Onboarding>();
+    g.invoke_request_create(24);
+    assert_eq!(g.get_pending_create_words(), 0);
+    assert!(log.borrow().is_empty(), "{:?}", log.borrow());
 }

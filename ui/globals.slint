@@ -1127,6 +1127,25 @@ export global Onboarding {
     // The user saw create-replace-warning and still chose a create door. Sent
     // just before door-create while create-replaces-saved.
     callback create-acknowledge-replace();
+    // The create door waiting for the replace confirmation (0: no dialog open;
+    // else the word count the user tapped). Slint-side state only.
+    in-out property <int> pending-create-words: 0;
+    // Every create door goes through here. While a create would replace a
+    // saved wallet the dialog opens instead; while the boot check is pending
+    // the door does nothing; otherwise it creates directly.
+    public function request-create(words: int) {
+        if (create-guard-pending) { return; }
+        if (create-replaces-saved) { pending-create-words = words; } else { door-create(words); }
+    }
+    // The dialog's destructive button: acknowledge, then the remembered create.
+    public function confirm-create() {
+        if (pending-create-words > 0) {
+            create-acknowledge-replace();
+            door-create(pending-create-words);
+        }
+        pending-create-words = 0;
+    }
+    public function cancel-create() { pending-create-words = 0; }
 }
 
 export global Dice {
