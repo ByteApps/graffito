@@ -2318,6 +2318,30 @@ data class ConfirmView (
     var `confirmTotalSats`: kotlin.String
     , 
     /**
+     * `in`. The text the user typed for the PRIVATE note this tx carries
+     * encrypted, shown on Review under "Your note (encrypted on-chain)".
+     * Filled ONLY for a tx this session's own compose built and signed in
+     * the same call that sealed this exact text (the `PendingPayload`
+     * carries both), and only while that tx is the one under review: empty
+     * for a public note, a non-note tx, an externally-signed PSBT, a
+     * rebroadcast/bump, and cleared on cancel, on Publish and on leaving
+     * the screen. A note with no ML-KEM or passphrase layer is also
+     * re-opened from the signed bytes with this device's key, and shows
+     * nothing unless that yields exactly this text. Never logged; zeroized
+     * on drop.
+     */
+    var `confirmNotePlaintext`: Secret
+    , 
+    /**
+     * `in`. One truthful line on who can read the note, from the signed
+     * header's flags (byte truth): e.g. "Only you and “Bob” can read it."
+     * or, with the ML-KEM layer, "Only “Bob” can read it. You can't
+     * decrypt it from the chain after sending." A contact name is always in
+     * curly quotes. Empty for a non-note tx.
+     */
+    var `confirmReaders`: kotlin.String
+    , 
+    /**
      * `in-out`.
      */
     var `walletTxBusy`: kotlin.Boolean
@@ -2349,6 +2373,8 @@ public object FfiConverterTypeConfirmView: FfiConverterRustBuffer<ConfirmView> {
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterTypeSecret.read(buf),
+            FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
         )
     }
@@ -2366,6 +2392,8 @@ public object FfiConverterTypeConfirmView: FfiConverterRustBuffer<ConfirmView> {
             FfiConverterString.allocationSize(value.`confirmNetwork`) +
             FfiConverterString.allocationSize(value.`confirmRecipientName`) +
             FfiConverterString.allocationSize(value.`confirmTotalSats`) +
+            FfiConverterTypeSecret.allocationSize(value.`confirmNotePlaintext`) +
+            FfiConverterString.allocationSize(value.`confirmReaders`) +
             FfiConverterBoolean.allocationSize(value.`walletTxBusy`)
     )
 
@@ -2382,6 +2410,8 @@ public object FfiConverterTypeConfirmView: FfiConverterRustBuffer<ConfirmView> {
             FfiConverterString.write(value.`confirmNetwork`, buf)
             FfiConverterString.write(value.`confirmRecipientName`, buf)
             FfiConverterString.write(value.`confirmTotalSats`, buf)
+            FfiConverterTypeSecret.write(value.`confirmNotePlaintext`, buf)
+            FfiConverterString.write(value.`confirmReaders`, buf)
             FfiConverterBoolean.write(value.`walletTxBusy`, buf)
     }
 }
@@ -4874,6 +4904,17 @@ data class SettingsView (
      * `in-out`.
      */
     var `composeDefaultPqMlkem`: kotlin.String
+    , 
+    /**
+     * Native-only: the app-wide "Block screenshots" setting (config.json
+     * `"block_screenshots"`; with no saved choice, the front end's build
+     * default: on in a native Android release build, off elsewhere). While
+     * false no screen asks
+     * the platform to hide it from capture; while true the screens that hold
+     * secrets do. Shell-written; changed with
+     * `SettingsAction::SetBlockScreenshots`.
+     */
+    var `blockScreenshots`: kotlin.Boolean
     
 ){
     
@@ -4925,6 +4966,7 @@ public object FfiConverterTypeSettingsView: FfiConverterRustBuffer<SettingsView>
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -4963,7 +5005,8 @@ public object FfiConverterTypeSettingsView: FfiConverterRustBuffer<SettingsView>
             FfiConverterString.allocationSize(value.`composeDefaultGiftError`) +
             FfiConverterString.allocationSize(value.`composeDefaultPayfrom`) +
             FfiConverterString.allocationSize(value.`composeDefaultCoins`) +
-            FfiConverterString.allocationSize(value.`composeDefaultPqMlkem`)
+            FfiConverterString.allocationSize(value.`composeDefaultPqMlkem`) +
+            FfiConverterBoolean.allocationSize(value.`blockScreenshots`)
     )
 
     override fun write(value: SettingsView, buf: ByteBuffer) {
@@ -5002,6 +5045,7 @@ public object FfiConverterTypeSettingsView: FfiConverterRustBuffer<SettingsView>
             FfiConverterString.write(value.`composeDefaultPayfrom`, buf)
             FfiConverterString.write(value.`composeDefaultCoins`, buf)
             FfiConverterString.write(value.`composeDefaultPqMlkem`, buf)
+            FfiConverterBoolean.write(value.`blockScreenshots`, buf)
     }
 }
 
@@ -10616,7 +10660,8 @@ enum class ScanPurpose {
     
     /**
      * A key or SeedQR for the import screen. Secret material: the screen
-     * asks for `FLAG_SECURE`. Not routed by this unit (see
+     * asks for `FLAG_SECURE`, the decoded value moves as a [`crate::Secret`]
+     * and the `cb:` line names no length (see
      * `docs/plans/native-ui-contracts.md`, "Contract additions (scanner)").
      */
     IMPORT_KEY,
@@ -11011,6 +11056,23 @@ sealed class SettingsAction {
         companion object
     }
     
+    /**
+     * Settings switch "Block screenshots": hide the app's secret screens
+     * (recovery words, keys, private notes, secret dialogs) from
+     * screenshots and screen recordings. Off by default; persisted in
+     * `config.json` as `"block_screenshots"`. (The Recents thumbnail is
+     * blanked whatever this says.)
+     * Native-only (the Slint app's capture rules are unchanged).
+     */
+    data class SetBlockScreenshots(
+        val v1: kotlin.Boolean) : SettingsAction()
+        
+    {
+        
+
+        companion object
+    }
+    
 
     
 
@@ -11095,6 +11157,9 @@ public object FfiConverterTypeSettingsAction : FfiConverterRustBuffer<SettingsAc
                 )
             28 -> SettingsAction.SetComposeDefaultPqMlkem(
                 FfiConverterString.read(buf),
+                )
+            29 -> SettingsAction.SetBlockScreenshots(
+                FfiConverterBoolean.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
@@ -11291,6 +11356,13 @@ public object FfiConverterTypeSettingsAction : FfiConverterRustBuffer<SettingsAc
                 + FfiConverterString.allocationSize(value.v1)
             )
         }
+        is SettingsAction.SetBlockScreenshots -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.v1)
+            )
+        }
     }
 
     override fun write(value: SettingsAction, buf: ByteBuffer) {
@@ -11427,6 +11499,11 @@ public object FfiConverterTypeSettingsAction : FfiConverterRustBuffer<SettingsAc
             is SettingsAction.SetComposeDefaultPqMlkem -> {
                 buf.putInt(28)
                 FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is SettingsAction.SetBlockScreenshots -> {
+                buf.putInt(29)
+                FfiConverterBoolean.write(value.v1, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

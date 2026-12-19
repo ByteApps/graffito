@@ -42,6 +42,12 @@ pub struct AppConfig {
     /// `regtest`) when set. Pass `None` so Settings' choice survives restarts;
     /// a first run then starts on mainnet in a release build.
     pub network: Option<String>,
+    /// "Block screenshots" when no choice is saved yet: `true` in a release
+    /// build, `false` in a debuggable (debug / test) build (Sal,
+    /// 2026-12-18). Deliberately NO binding default: every caller states it,
+    /// so a forgotten argument fails to compile instead of meaning "off"
+    /// (Fable F1).
+    pub block_screenshots_default: bool,
 }
 
 /// Services only the native UI layer can provide, implemented in Swift and

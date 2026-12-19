@@ -451,7 +451,11 @@ impl GraffitoApp {
         let failed_shared = Arc::clone(&shared);
         let on_failed: Arc<dyn Fn() + Send + Sync> = Arc::new(move || notify(&failed_shared, vec![ViewSection::Failed]));
         let opts = DriverOptions {
-            boot: BootOptions { data_dir: Some(config.data_dir.into()), network: config.network },
+            boot: BootOptions {
+                data_dir: Some(config.data_dir.into()),
+                network: config.network,
+                block_screenshots_default: config.block_screenshots_default,
+            },
             fail_boot: test.fail_boot,
             offline: test.offline,
             host_busy: busy.clone(),

@@ -513,6 +513,17 @@ pub struct State {
     /// AFTER the first frame — never on the launch path, or the Face ID
     /// prompt blocks launch and the watchdog kills the app.
     pub auto_unlock: bool,
+    /// Settings → "Block screenshots", the EFFECTIVE value: the saved choice
+    /// if there is one, else the front end's build-type default
+    /// (`BootOptions::block_screenshots_default`: on in a native Android
+    /// release build, off elsewhere). While on, the native front ends hide
+    /// their secret screens from capture.
+    pub block_screenshots: bool,
+    /// The user's saved choice (config.json "block_screenshots"); `None` =
+    /// never chosen. Only `on_set_block_screenshots` sets it, and only a
+    /// `Some` is written back, so an unrelated config save never freezes the
+    /// build default into a "choice" (Fable B1, 2026-12-18).
+    pub block_screenshots_saved: Option<bool>,
     /// A saved identity exists in the keychain (probed WITHOUT unlocking it).
     /// Drives onboarding's "Restore saved key" door.
     pub saved_key_present: bool,
@@ -884,7 +895,8 @@ pub enum PendingPayload {
     /// spawns the SAME broadcast worker pushing `NotebookComposeResult`.
     Compose {
         composed: app_core::compose::ComposedNote,
-        text: String,
+        /// The typed text, as sealed (Review shows it; zeroized on drop).
+        text: Zeroizing<String>,
         private: bool,
         change_to: Option<String>,
         created_at: u64,
@@ -896,7 +908,8 @@ pub enum PendingPayload {
     /// fields `SpendingComposeResult` needs minus `result`/`raw`/`txid`/
     /// `vsize` (those live on `PendingBroadcast` itself).
     ComposeSpending {
-        text: String,
+        /// The typed text, as sealed (Review shows it; zeroized on drop).
+        text: Zeroizing<String>,
         private: bool,
         to: Option<String>,
         /// Multi-recipient (2+ only, empty for a self-note or an ordinary
@@ -916,7 +929,8 @@ pub enum PendingPayload {
     /// shape as spending — stage B is the pre-existing thread-spawn
     /// verbatim.
     ComposeMixed {
-        text: String,
+        /// The typed text, as sealed (Review shows it; zeroized on drop).
+        text: Zeroizing<String>,
         private: bool,
         to: Option<String>,
         /// Multi-recipient (2+ only) — see `ComposeSpending.recipients`.
@@ -1404,7 +1418,7 @@ impl State {
     /// does NOT take `core_rpc_session_creds` as a parameter anywhere in
     /// this list — the absence is what keeps it out.
     pub fn config_payload(&self) -> serde_json::Value {
-        serde_json::json!({
+        let mut payload = serde_json::json!({
             "network": self.network.as_str(),
             "account": self.account,
             "index": self.nb_index,
@@ -1422,7 +1436,12 @@ impl State {
             // `boot::compose_defaults_from_config` migrates a legacy value on
             // load; once resaved through this function it never comes back.
             "compose": self.compose_defaults.to_json(),
-        })
+        });
+        // Only a choice the user made; absent = "use the build default".
+        if let Some(on) = self.block_screenshots_saved {
+            payload["block_screenshots"] = serde_json::Value::Bool(on);
+        }
+        payload
     }
 
     fn save_config(&self) {
@@ -1508,6 +1527,8 @@ impl State {
             icloud_backup: false,
             terms_accepted: false,
             auto_unlock: false,
+            block_screenshots: false,
+            block_screenshots_saved: None,
             saved_key_present: false,
             pending_import: None,
             pending_mnemonic: None,
@@ -2393,6 +2414,8 @@ mod onboarding_contract_tests;
 #[cfg(test)]
 mod read_path_tests;
 #[cfg(test)]
+mod review_plaintext_tests;
+#[cfg(test)]
 mod funding_activation_tests;
 #[cfg(test)]
 mod fees_async_tests;
@@ -2400,6 +2423,10 @@ mod fees_async_tests;
 mod async_net_tests;
 #[cfg(test)]
 mod net_thread_contract_tests;
+#[cfg(test)]
+mod block_screenshots_tests;
+#[cfg(test)]
+mod key_lost_tests;
 
 #[cfg(test)]
 mod send_probe {

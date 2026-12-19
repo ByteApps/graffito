@@ -50,7 +50,7 @@ class WaveSixRealModeTest {
         RealEnv.requireNoKey()
         RealEnv.startCapture()
         dataDir = RealEnv.newDataDir().also { RealEnv.acceptTerms(it) }
-        scenario = ActivityScenario.launch<MainActivity>(TestEnv.realIntent(dataDir!!.absolutePath)).also { s -> s.onActivity { model = it.model } }
+        scenario = ActivityScenario.launch<MainActivity>(TestEnv.realIntent(dataDir!!.absolutePath, blockScreenshots = true)).also { s -> s.onActivity { model = it.model } }
         rule.waitUntil(WAIT_MS) { model.ready.value && model.app.route() == Route.ONBOARDING }
     }
 

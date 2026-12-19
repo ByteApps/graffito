@@ -15,6 +15,11 @@
 //! `app_core::secret_file::write_atomic` (temp file + rename), so an
 //! interrupted store leaves the previous file intact.
 
+// Platform-independent: the "key lost" decision table and its sentinel
+// (Android uses it; the shell matches the sentinel on every platform).
+mod outcome;
+pub use outcome::*;
+
 #[cfg(target_vendor = "apple")]
 mod apple;
 #[cfg(target_vendor = "apple")]

@@ -3789,7 +3789,7 @@ pub fn on_compose_send(&mut self) {
                     return_screen: Route::Compose, // overwritten by show_confirm
                     payload: PendingPayload::Compose {
                         composed,
-                        text: text.clone(),
+                        text: Zeroizing::new(text.clone()),
                         private,
                         change_to,
                         created_at,
@@ -4039,7 +4039,7 @@ pub fn on_spending_compose_send(&mut self) {
             context: note_context(to.is_some(), private, net),
             return_screen: Route::Compose, // overwritten by show_confirm
             payload: PendingPayload::ComposeSpending {
-                text: text.clone(),
+                text: Zeroizing::new(text.clone()),
                 private,
                 to: to.clone(),
                 recipients: recipient_addrs,
@@ -4486,7 +4486,7 @@ pub fn on_compose_send_mixed(&mut self) {
             context: note_context(to.is_some(), private, net),
             return_screen: Route::Compose, // overwritten by show_confirm
             payload: PendingPayload::ComposeMixed {
-                text: text.clone(),
+                text: Zeroizing::new(text.clone()),
                 private,
                 to: to.clone(),
                 recipients: recipient_addrs,

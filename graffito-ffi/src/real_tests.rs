@@ -210,7 +210,7 @@ impl Fixture {
             panic_first: std::sync::atomic::AtomicBool::new(panic_first),
         });
         let app = start_app(
-            AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: Some("testnet4".into()) },
+            AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: Some("testnet4".into()), block_screenshots_default: false },
             host.clone(),
             RealOpts { offline: true, fail_boot: false, toast_tick },
         )
@@ -688,7 +688,7 @@ fn constructing_and_booting_make_no_keychain_call_on_the_callers_thread() {
 fn a_second_real_app_is_refused_and_fixture_apps_refuse_nothing() {
     let f = Fixture::start(false, false);
     let second = GraffitoApp::start_real(
-        AppConfig { data_dir: f.dir.to_string_lossy().into_owned(), network: None },
+        AppConfig { data_dir: f.dir.to_string_lossy().into_owned(), network: None, block_screenshots_default: false },
         f.host.clone(),
         RealOpts { offline: true, fail_boot: false, ..Default::default() },
     );
@@ -713,7 +713,7 @@ fn network_names_are_validated_never_defaulted() {
     let host = Arc::new(RecHost::default());
     for bad in ["Testnet4", "main", "testnet3", "", "MAINNET"] {
         let r = GraffitoApp::start_real(
-            AppConfig { data_dir: "/nonexistent-never-created".into(), network: Some(bad.into()) },
+            AppConfig { data_dir: "/nonexistent-never-created".into(), network: Some(bad.into()), block_screenshots_default: false },
             host.clone(),
             RealOpts { offline: true, fail_boot: false, ..Default::default() },
         );
@@ -738,7 +738,7 @@ fn a_dead_actor_is_visible_and_keeps_the_slot_until_shutdown() {
     std::env::set_var("GRAFFITO_KEYCHAIN_MEMORY", "1");
     let host = Arc::new(RecHost::default());
     let dir = std::env::temp_dir().join(format!("graffito-ffi-dead-{}", std::process::id()));
-    let cfg = AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: None };
+    let cfg = AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: None, block_screenshots_default: false };
     let app = start_app(cfg.clone(), host.clone(), RealOpts { offline: true, fail_boot: true, ..Default::default() }).expect("start");
     struct Failed(Mutex<Sender<Vec<ViewSection>>>);
     impl AppListener for Failed {
@@ -923,7 +923,7 @@ fn shutdown_skips_everything_queued_behind_a_parked_host_call() {
     let t0 = Instant::now();
     let dir = std::env::temp_dir().join(format!("graffito-ffi-sd-{}", std::process::id()));
     let again = start_app(
-        AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: None },
+        AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: None, block_screenshots_default: false },
         f.host.clone(),
         RealOpts { offline: true, ..Default::default() },
     )
@@ -977,7 +977,7 @@ fn a_late_subscriber_hears_the_current_state_without_any_action() {
     let dir = std::env::temp_dir().join(format!("graffito-ffi-late-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let app = start_app(
-        AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: Some("testnet4".into()) },
+        AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: Some("testnet4".into()), block_screenshots_default: false },
         host,
         RealOpts { offline: true, ..Default::default() },
     )
@@ -1029,7 +1029,7 @@ fn nothing_is_published_after_shutdown_even_by_a_handler_that_was_parked() {
     // Wait for the shell thread to be gone (the slot frees), then compare.
     let dir = std::env::temp_dir().join(format!("graffito-ffi-quiet-{}", std::process::id()));
     let again = start_app(
-        AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: None },
+        AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: None, block_screenshots_default: false },
         f.host.clone(),
         RealOpts { offline: true, ..Default::default() },
     )
@@ -1379,3 +1379,137 @@ fn inject_scan_in_a_real_app_follows_the_test_hooks_feature() {
     }
 }
 
+
+// ---- key scan (real mode) ----
+
+use crate::scan_tests::{compact, LEGAL};
+
+/// The key scan end to end against the real shell: the overlay opens
+/// capture-proof, a compact SeedQR frame lands in the import field as the
+/// mnemonic and runs the live detection, and a QR with no key leaves the
+/// field alone and shows the notice.
+fn key_scan_flow(f: &Fixture) {
+    f.wait("terms", |a| a.route() == Route::Terms);
+    f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
+    f.wait("onboarding", |a| a.route() == Route::Onboarding);
+    f.app.dispatch(Action::ImportKey(ImportKeyAction::ImportScan));
+    f.wait("overlay", |a| a.ui().scanning && a.modals().scan_purpose == Some(ScanPurpose::ImportKey));
+    let m = f.app.modals();
+    assert!(m.scan_secure, "a key scan is capture-proof");
+    assert_eq!(m.scan_hint, ScanPurpose::ImportKey.hint());
+    let s = f.app.scan_session();
+    assert_eq!(push(&s, &compact(LEGAL), 5), ScanStep::Done);
+    f.wait("closed", |a| !a.ui().scanning && a.modals().scan_purpose.is_none());
+    f.wait("the mnemonic in the field", |a| a.import_key().import_text.as_str() == LEGAL);
+    f.wait("live detection ran", |a| a.import_key().import_ready);
+    assert!(matches!(f.app.import_key().import_feedback_kind, ImportFeedbackKind::Valid(_)));
+
+    // The standard (digit) SeedQR of the same phrase, over a typed value.
+    f.app.dispatch(Action::ImportKey(ImportKeyAction::ImportChanged(Secret::from("abandon"))));
+    f.app.dispatch(Action::ImportKey(ImportKeyAction::ImportScan));
+    f.wait("overlay", |a| a.ui().scanning);
+    let s = f.app.scan_session();
+    assert_eq!(push(&s, legal_digits().as_bytes(), 0), ScanStep::Done);
+    f.wait("the scan replaced the typed text", |a| a.import_key().import_text.as_str() == LEGAL);
+
+    // A QR with no key: the field keeps the phrase, the notice says why.
+    f.app.dispatch(Action::ImportKey(ImportKeyAction::ImportScan));
+    f.wait("overlay again", |a| a.ui().scanning);
+    let s = f.app.scan_session();
+    let blob: Vec<u8> = (0..17u8).map(|i| 0x80 | i).collect();
+    assert_eq!(push(&s, &blob, 0), ScanStep::Done);
+    f.wait("notice", |a| a.import_key().import_notice == graffito_shell::scan::IMPORT_SCAN_UNREADABLE);
+    assert!(!f.app.ui().scanning);
+    assert_eq!(f.app.import_key().import_text.as_str(), LEGAL, "field unchanged");
+}
+
+/// The standard SeedQR digits of [`LEGAL`] (entropy 16 x 0x7f).
+fn legal_digits() -> String {
+    app_core::seedqr::encode_standard(&app_core::seedqr::decode_compact(&[0x7f; 16]).unwrap())
+}
+
+#[test]
+fn a_key_scan_lands_in_the_import_field_through_the_real_shell() {
+    let f = Fixture::start(false, false);
+    key_scan_flow(&f);
+}
+
+/// Runs in a child process (see the next test) with stdout NOT captured.
+#[test]
+fn key_scan_child() {
+    if std::env::var("GRAFFITO_KEY_SCAN_CHILD").is_err() {
+        return;
+    }
+    let f = Fixture::start(false, false);
+    key_scan_flow(&f);
+}
+
+/// Nothing a key scan prints names the key: not the words, not the SeedQR
+/// digits or entropy, not even the payload length.
+#[test]
+fn a_key_scan_never_reaches_stdout() {
+    if std::env::var("GRAFFITO_KEY_SCAN_CHILD").is_ok() {
+        return;
+    }
+    let exe = std::env::current_exe().unwrap();
+    let out = std::process::Command::new(exe)
+        .args(["--exact", "real_tests::key_scan_child", "--nocapture", "--test-threads=1"])
+        .env("GRAFFITO_KEY_SCAN_CHILD", "1")
+        .output()
+        .unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "child failed: {text}");
+    // The child really ran the flow (a skipped child would pass the checks below).
+    assert!(text.contains("1 passed"), "{text}");
+    let done: Vec<&str> = text.lines().filter(|l| l.contains("cb: scan done")).collect();
+    assert_eq!(done, vec!["cb: scan done purpose=import-key"; 3], "{text}");
+    let digits = legal_digits();
+    for leak in ["legal", "winner", "yellow", "7f7f", digits.as_str(), &digits[..16]] {
+        assert!(!text.contains(leak), "{leak:?} reached a log line:\n{text}");
+    }
+    // The compact payload's raw bytes (a run of 0x7f), in either stream.
+    for stream in [&out.stdout, &out.stderr] {
+        assert!(!stream.windows(8).any(|w| w == [0x7f; 8]), "the raw entropy reached a log:\n{text}");
+    }
+    // No "redacted" placeholder (a Secret's Debug form) and no length of any
+    // payload or of the phrase it became: compact (16), the digits (48), the
+    // phrase, or the 17-byte refused blob.
+    assert!(!text.contains("redacted"), "a redacted secret reached a log:\n{text}");
+    for n in [16, 17, digits.len(), LEGAL.len()] {
+        assert!(!text.contains(&format!("len={n}")), "a key length (len={n}) reached a log:\n{text}");
+    }
+}
+
+/// The build-type default reaches the shell through `AppConfig` (Fable F1,
+/// 2026-12-18): a fresh real app started with the release default publishes
+/// "Block screenshots" on, one started with the debug default publishes off.
+#[test]
+fn the_block_screenshots_build_default_reaches_the_published_view() {
+    let guard = REAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("GRAFFITO_KEYCHAIN_MEMORY", "1");
+    std::env::remove_var("APP_KEY");
+    for default in [true, false] {
+        let host = Arc::new(RecHost::default());
+        let dir = std::env::temp_dir().join(format!("graffito-ffi-shots-{default}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let app = start_app(
+            AppConfig {
+                data_dir: dir.to_string_lossy().into_owned(),
+                network: Some("testnet4".into()),
+                block_screenshots_default: default,
+            },
+            host,
+            RealOpts { offline: true, ..Default::default() },
+        )
+        .unwrap();
+        let end = Instant::now() + Duration::from_secs(30);
+        while app.route() != Route::Terms {
+            assert!(Instant::now() < end, "never booted");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(app.settings().block_screenshots, default, "default={default}");
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    drop(guard);
+}

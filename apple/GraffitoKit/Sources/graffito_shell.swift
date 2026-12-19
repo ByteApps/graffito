@@ -2099,6 +2099,28 @@ public struct ConfirmView: Equatable, Hashable {
      */
     public var confirmTotalSats: String
     /**
+     * `in`. The text the user typed for the PRIVATE note this tx carries
+     * encrypted, shown on Review under "Your note (encrypted on-chain)".
+     * Filled ONLY for a tx this session's own compose built and signed in
+     * the same call that sealed this exact text (the `PendingPayload`
+     * carries both), and only while that tx is the one under review: empty
+     * for a public note, a non-note tx, an externally-signed PSBT, a
+     * rebroadcast/bump, and cleared on cancel, on Publish and on leaving
+     * the screen. A note with no ML-KEM or passphrase layer is also
+     * re-opened from the signed bytes with this device's key, and shows
+     * nothing unless that yields exactly this text. Never logged; zeroized
+     * on drop.
+     */
+    public var confirmNotePlaintext: Secret
+    /**
+     * `in`. One truthful line on who can read the note, from the signed
+     * header's flags (byte truth): e.g. "Only you and “Bob” can read it."
+     * or, with the ML-KEM layer, "Only “Bob” can read it. You can't
+     * decrypt it from the chain after sending." A contact name is always in
+     * curly quotes. Empty for a non-note tx.
+     */
+    public var confirmReaders: String
+    /**
      * `in-out`.
      */
     public var walletTxBusy: Bool
@@ -2147,6 +2169,26 @@ public struct ConfirmView: Equatable, Hashable {
          * amount is unknown. Decoded from the signed bytes.
          */confirmTotalSats: String, 
         /**
+         * `in`. The text the user typed for the PRIVATE note this tx carries
+         * encrypted, shown on Review under "Your note (encrypted on-chain)".
+         * Filled ONLY for a tx this session's own compose built and signed in
+         * the same call that sealed this exact text (the `PendingPayload`
+         * carries both), and only while that tx is the one under review: empty
+         * for a public note, a non-note tx, an externally-signed PSBT, a
+         * rebroadcast/bump, and cleared on cancel, on Publish and on leaving
+         * the screen. A note with no ML-KEM or passphrase layer is also
+         * re-opened from the signed bytes with this device's key, and shows
+         * nothing unless that yields exactly this text. Never logged; zeroized
+         * on drop.
+         */confirmNotePlaintext: Secret, 
+        /**
+         * `in`. One truthful line on who can read the note, from the signed
+         * header's flags (byte truth): e.g. "Only you and “Bob” can read it."
+         * or, with the ML-KEM layer, "Only “Bob” can read it. You can't
+         * decrypt it from the chain after sending." A contact name is always in
+         * curly quotes. Empty for a non-note tx.
+         */confirmReaders: String, 
+        /**
          * `in-out`.
          */walletTxBusy: Bool) {
         self.confirmInputs = confirmInputs
@@ -2161,6 +2203,8 @@ public struct ConfirmView: Equatable, Hashable {
         self.confirmNetwork = confirmNetwork
         self.confirmRecipientName = confirmRecipientName
         self.confirmTotalSats = confirmTotalSats
+        self.confirmNotePlaintext = confirmNotePlaintext
+        self.confirmReaders = confirmReaders
         self.walletTxBusy = walletTxBusy
     }
 
@@ -2192,6 +2236,8 @@ public struct FfiConverterTypeConfirmView: FfiConverterRustBuffer {
                 confirmNetwork: FfiConverterString.read(from: &buf), 
                 confirmRecipientName: FfiConverterString.read(from: &buf), 
                 confirmTotalSats: FfiConverterString.read(from: &buf), 
+                confirmNotePlaintext: FfiConverterTypeSecret.read(from: &buf), 
+                confirmReaders: FfiConverterString.read(from: &buf), 
                 walletTxBusy: FfiConverterBool.read(from: &buf)
         )
     }
@@ -2209,6 +2255,8 @@ public struct FfiConverterTypeConfirmView: FfiConverterRustBuffer {
         FfiConverterString.write(value.confirmNetwork, into: &buf)
         FfiConverterString.write(value.confirmRecipientName, into: &buf)
         FfiConverterString.write(value.confirmTotalSats, into: &buf)
+        FfiConverterTypeSecret.write(value.confirmNotePlaintext, into: &buf)
+        FfiConverterString.write(value.confirmReaders, into: &buf)
         FfiConverterBool.write(value.walletTxBusy, into: &buf)
     }
 }
@@ -5472,6 +5520,16 @@ public struct SettingsView: Equatable, Hashable {
      * `in-out`.
      */
     public var composeDefaultPqMlkem: String
+    /**
+     * Native-only: the app-wide "Block screenshots" setting (config.json
+     * `"block_screenshots"`; with no saved choice, the front end's build
+     * default: on in a native Android release build, off elsewhere). While
+     * false no screen asks
+     * the platform to hide it from capture; while true the screens that hold
+     * secrets do. Shell-written; changed with
+     * `SettingsAction::SetBlockScreenshots`.
+     */
+    public var blockScreenshots: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5583,7 +5641,16 @@ public struct SettingsView: Equatable, Hashable {
          */composeDefaultCoins: String, 
         /**
          * `in-out`.
-         */composeDefaultPqMlkem: String) {
+         */composeDefaultPqMlkem: String, 
+        /**
+         * Native-only: the app-wide "Block screenshots" setting (config.json
+         * `"block_screenshots"`; with no saved choice, the front end's build
+         * default: on in a native Android release build, off elsewhere). While
+         * false no screen asks
+         * the platform to hide it from capture; while true the screens that hold
+         * secrets do. Shell-written; changed with
+         * `SettingsAction::SetBlockScreenshots`.
+         */blockScreenshots: Bool) {
         self.settingsComposeOnly = settingsComposeOnly
         self.settingsScrollY = settingsScrollY
         self.spendingAddress = spendingAddress
@@ -5619,6 +5686,7 @@ public struct SettingsView: Equatable, Hashable {
         self.composeDefaultPayfrom = composeDefaultPayfrom
         self.composeDefaultCoins = composeDefaultCoins
         self.composeDefaultPqMlkem = composeDefaultPqMlkem
+        self.blockScreenshots = blockScreenshots
     }
 
     
@@ -5671,7 +5739,8 @@ public struct FfiConverterTypeSettingsView: FfiConverterRustBuffer {
                 composeDefaultGiftError: FfiConverterString.read(from: &buf), 
                 composeDefaultPayfrom: FfiConverterString.read(from: &buf), 
                 composeDefaultCoins: FfiConverterString.read(from: &buf), 
-                composeDefaultPqMlkem: FfiConverterString.read(from: &buf)
+                composeDefaultPqMlkem: FfiConverterString.read(from: &buf), 
+                blockScreenshots: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -5711,6 +5780,7 @@ public struct FfiConverterTypeSettingsView: FfiConverterRustBuffer {
         FfiConverterString.write(value.composeDefaultPayfrom, into: &buf)
         FfiConverterString.write(value.composeDefaultCoins, into: &buf)
         FfiConverterString.write(value.composeDefaultPqMlkem, into: &buf)
+        FfiConverterBool.write(value.blockScreenshots, into: &buf)
     }
 }
 
@@ -11100,7 +11170,8 @@ public enum ScanPurpose: Equatable, Hashable {
     
     /**
      * A key or SeedQR for the import screen. Secret material: the screen
-     * asks for `FLAG_SECURE`. Not routed by this unit (see
+     * asks for `FLAG_SECURE`, the decoded value moves as a [`crate::Secret`]
+     * and the `cb:` line names no length (see
      * `docs/plans/native-ui-contracts.md`, "Contract additions (scanner)").
      */
     case importKey
@@ -11442,6 +11513,16 @@ public enum SettingsAction: Equatable, Hashable {
      */
     case setComposeDefaultPqMlkem(String
     )
+    /**
+     * Settings switch "Block screenshots": hide the app's secret screens
+     * (recovery words, keys, private notes, secret dialogs) from
+     * screenshots and screen recordings. Off by default; persisted in
+     * `config.json` as `"block_screenshots"`. (The Recents thumbnail is
+     * blanked whatever this says.)
+     * Native-only (the Slint app's capture rules are unchanged).
+     */
+    case setBlockScreenshots(Bool
+    )
 
 
 
@@ -11536,6 +11617,9 @@ public struct FfiConverterTypeSettingsAction: FfiConverterRustBuffer {
         )
         
         case 28: return .setComposeDefaultPqMlkem(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 29: return .setBlockScreenshots(try FfiConverterBool.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -11678,6 +11762,11 @@ public struct FfiConverterTypeSettingsAction: FfiConverterRustBuffer {
         case let .setComposeDefaultPqMlkem(v1):
             writeInt(&buf, Int32(28))
             FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .setBlockScreenshots(v1):
+            writeInt(&buf, Int32(29))
+            FfiConverterBool.write(v1, into: &buf)
             
         }
     }

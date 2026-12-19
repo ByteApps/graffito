@@ -9,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.hardware.biometrics.BiometricPrompt
 import android.net.Uri
-import android.os.Build
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
@@ -128,7 +127,7 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
 
     /**
      * Marks the clip sensitive (`ClipDescription.EXTRA_IS_SENSITIVE`, honoured
-     * from API 33; the same key is set on older releases, where it is ignored)
+     * on every supported release: API 33, minSdk 34)
      * and expires it after [secretClipTtlMs] (60 s, the Apple paths' expiry):
      * the clip is cleared then if it is still the one written here (a random
      * token in its description says so), never another app's or a later copy.
@@ -159,7 +158,7 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
         val clip = ClipData.newPlainText("Graffito", text)
         if (token != null) {
             clip.description.extras = PersistableBundle().apply {
-                putBoolean(EXTRA_IS_SENSITIVE, true)
+                putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
                 putString(EXTRA_SECRET_CLIP_TOKEN, token)
             }
         }
@@ -210,15 +209,12 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
             val cm = clipboard() ?: return
             val desc = cm.primaryClipDescription
             if (desc == null) {
-                // Empty, or (Android 10+) a read refused to an app without focus: only the first is final.
-                // minSdk 34 (separate PR) removes this
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || hasFocus()) dropSecretClip()
+                // Empty, or a read refused to an app without focus (Android 10+, so always here): only the first is final.
+                if (hasFocus()) dropSecretClip()
                 return
             }
             if (desc.extras?.getString(EXTRA_SECRET_CLIP_TOKEN) == token) {
-                // minSdk 34 (separate PR) removes this
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) cm.clearPrimaryClip()
-                else cm.setPrimaryClip(ClipData.newPlainText("", ""))
+                cm.clearPrimaryClip()
                 Log.i(TAG, "secret clip expired")
             }
             // Ours and now cleared, or replaced by someone else: either way nothing is left to do.
@@ -328,19 +324,8 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
         return if (types.isEmpty() || types.any { it == null }) arrayOf("*/*") else types.filterNotNull().distinct().toTypedArray()
     }
 
-    /** At most [limit] bytes of [input], read in chunks (InputStream.readNBytes is API 33; minSdk is 26). */
-    private fun readBounded(input: java.io.InputStream, limit: Int): ByteArray {
-        val out = java.io.ByteArrayOutputStream()
-        val buf = ByteArray(64 * 1024)
-        var total = 0
-        while (total < limit) {
-            val n = input.read(buf, 0, minOf(buf.size, limit - total))
-            if (n < 0) break
-            out.write(buf, 0, n)
-            total += n
-        }
-        return out.toByteArray()
-    }
+    /** At most [limit] bytes of [input] (InputStream.readNBytes(int) is API 33; minSdk is 34). */
+    private fun readBounded(input: java.io.InputStream, limit: Int): ByteArray = input.readNBytes(limit)
 
     private fun failed(msg: String): Nothing? { notify(msg); return null }
     private fun failedBool(msg: String): Boolean { notify(msg); return false }
@@ -365,11 +350,7 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
 
     override fun appVersion(): String? = try { packageInfo().versionName?.takeIf { it.isNotEmpty() } } catch (e: Throwable) { null }
 
-    @Suppress("DEPRECATION")
-    override fun buildNumber(): String? = try {
-        val p = packageInfo()
-        (if (Build.VERSION.SDK_INT >= 28) p.longVersionCode else p.versionCode.toLong()).toString()
-    } catch (e: Throwable) { null }
+    override fun buildNumber(): String? = try { packageInfo().longVersionCode.toString() } catch (e: Throwable) { null }
 
     /** 2 on a phone-width window, 3 once there is room (the shell clamps to 2..3). */
     override fun wordColumns(): Int = guarded(2) { if (app.resources.configuration.screenWidthDp >= 600) 3 else 2 }
@@ -381,17 +362,15 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
      * Same shape as the Slint app's `BiometricBridge`: the framework
      * `BiometricPrompt`, title "Reveal secret", the reason as subtitle, a
      * 60 s timeout, and denial as the default for every failure. One
-     * difference: on API 29+ the device PIN/pattern/password is accepted too
-     * (the Slint prompt only offers a Cancel button), so a phone with no
-     * biometric enrolled can still restore its key; below that the prompt
-     * keeps the Cancel button.
+     * difference: the device PIN/pattern/password is accepted too (the Slint
+     * prompt only offers a Cancel button), so a phone with no biometric
+     * enrolled can still restore its key.
      */
     override fun authenticate(reason: String): Boolean = guarded(false) { authenticateImpl(reason) }
 
     private fun authenticateImpl(reason: String): Boolean {
         authenticateStub?.let { return it }
         check(Looper.myLooper() != Looper.getMainLooper()) { "host calls run on the shell thread" }
-        if (Build.VERSION.SDK_INT < 28) return false
         val latch = CountDownLatch(1)
         val signal = CancellationSignal()
         val ok = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -407,14 +386,10 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { ok.set(true); latch.countDown() }
                     override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) { latch.countDown() }
                 }
-                when {
-                    Build.VERSION.SDK_INT >= 30 -> builder.setAllowedAuthenticators(
-                        android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                            android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL,
-                    )
-                    Build.VERSION.SDK_INT == 29 -> @Suppress("DEPRECATION") builder.setDeviceCredentialAllowed(true)
-                    else -> builder.setNegativeButton("Cancel", executor) { _, _ -> latch.countDown() }
-                }
+                builder.setAllowedAuthenticators(
+                    android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                        android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+                )
                 builder.build().authenticate(signal, executor, callback)
             } catch (e: Throwable) {
                 Log.w(TAG, "biometric prompt failed: ${e.javaClass.simpleName}")
@@ -443,7 +418,6 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
 
     private companion object {
         const val TAG = "GraffitoHost"
-        const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
         /** Our own description extra: which secret copy a clip is (a random token, not the secret). */
         const val EXTRA_SECRET_CLIP_TOKEN = "com.byteapps.graffito.extra.SECRET_CLIP_TOKEN"
         /** Same as the Apple paths' secret clipboard expiry (`SECRET_CLIPBOARD_TTL_SECS`, `SecretClipboard.ttl`). */

@@ -1,6 +1,7 @@
 //! View state of the Slint `Confirm` global (generated layout, hand-maintained).
 
 use crate::items::*;
+use crate::secret::Secret;
 
 /// View state of the Slint `Confirm` global.
 #[derive(Clone, Debug, PartialEq)]
@@ -34,6 +35,24 @@ pub struct ConfirmView {
     /// others), thousands-separated sats, e.g. "690"; empty when an input
     /// amount is unknown. Decoded from the signed bytes.
     pub confirm_total_sats: String,
+    /// `in`. The text the user typed for the PRIVATE note this tx carries
+    /// encrypted, shown on Review under "Your note (encrypted on-chain)".
+    /// Filled ONLY for a tx this session's own compose built and signed in
+    /// the same call that sealed this exact text (the `PendingPayload`
+    /// carries both), and only while that tx is the one under review: empty
+    /// for a public note, a non-note tx, an externally-signed PSBT, a
+    /// rebroadcast/bump, and cleared on cancel, on Publish and on leaving
+    /// the screen. A note with no ML-KEM or passphrase layer is also
+    /// re-opened from the signed bytes with this device's key, and shows
+    /// nothing unless that yields exactly this text. Never logged; zeroized
+    /// on drop.
+    pub confirm_note_plaintext: Secret,
+    /// `in`. One truthful line on who can read the note, from the signed
+    /// header's flags (byte truth): e.g. "Only you and “Bob” can read it."
+    /// or, with the ML-KEM layer, "Only “Bob” can read it. You can't
+    /// decrypt it from the chain after sending." A contact name is always in
+    /// curly quotes. Empty for a non-note tx.
+    pub confirm_readers: String,
     /// `in-out`.
     pub wallet_tx_busy: bool,
 }
@@ -53,6 +72,8 @@ impl Default for ConfirmView {
             confirm_network: Default::default(),
             confirm_recipient_name: Default::default(),
             confirm_total_sats: Default::default(),
+            confirm_note_plaintext: Default::default(),
+            confirm_readers: Default::default(),
             wallet_tx_busy: Default::default(),
         }
     }

@@ -50,7 +50,7 @@ class WaveSixScreensTest {
     @After fun tearDown() { scenario?.close() }
 
     private fun launch(fixture: String, route: Route? = null) {
-        scenario = ActivityScenario.launch<MainActivity>(TestEnv.intent(fixture)).also { s -> s.onActivity { model = it.model } }
+        scenario = ActivityScenario.launch<MainActivity>(TestEnv.intent(fixture, blockScreenshots = true)).also { s -> s.onActivity { model = it.model } }
         rule.waitUntil(10_000) { model.ready.value }
         if (route != null) rule.onNodeWithTag(Ids.screen(route)).assertIsDisplayed()
         model.app.clearDispatched()

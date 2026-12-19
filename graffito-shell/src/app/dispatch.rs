@@ -154,6 +154,7 @@ impl State {
             SettingsAction::SetComposeDefaultPayfrom(a0) => self.on_set_compose_default_payfrom(a0.into()),
             SettingsAction::SetComposeDefaultCoins(a0) => self.on_set_compose_default_coins(a0.into()),
             SettingsAction::SetComposeDefaultPqMlkem(a0) => self.on_set_compose_default_pq_mlkem(a0.into()),
+            SettingsAction::SetBlockScreenshots(on) => self.on_set_block_screenshots(on),
         }
     }
 
@@ -170,8 +171,9 @@ impl State {
             ImportKeyAction::ImportConfirm(a0) => self.on_import_confirm(a0.as_str().into()),
             ImportKeyAction::ImportFile => self.on_import_file(),
             ImportKeyAction::PasteImport => self.on_paste_import(),
-            // Hand-wired in `run()`; see the header.
-            ImportKeyAction::ImportScan => {}
+            // The Slint `run()` still hand-wires its own (see the header);
+            // the native driver opens the overlay here, like the other scans.
+            ImportKeyAction::ImportScan => self.begin_scan(crate::ScanPurpose::ImportKey),
         }
     }
 

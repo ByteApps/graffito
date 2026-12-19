@@ -157,13 +157,151 @@ fn inject_scan_routes_each_purpose() {
     }
 }
 
+// ---- key scans (public test vectors only: BIP-39, BIP-32, the bitcoin wiki) ----
+
+pub(crate) const LEGAL: &str = "legal winner thank year wave sausage worth useful legal winner thank yellow";
+const ABANDON: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+const WIF: &str = "5HueCGU8rMjxEXxiPuD5BDku4MkFqeZyd4dZ1jvhTVqvbTLvyTJ";
+const XPRV: &str = "xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi";
+
+/// The BIP-39 test-vector entropy of `words` (16 x 0x7f, 16 x 0x00).
+fn entropy(words: &str) -> Vec<u8> {
+    match words {
+        LEGAL => vec![0x7f; 16],
+        ABANDON => vec![0; 16],
+        _ => panic!("not a test vector"),
+    }
+}
+
+/// The compact SeedQR payload of `words`, made with the encode helper.
+pub(crate) fn compact(words: &str) -> Vec<u8> {
+    let m = app_core::seedqr::decode_compact(&entropy(words)).unwrap();
+    assert_eq!(m.to_string(), words, "the vector");
+    let c = app_core::seedqr::encode_compact(&m);
+    assert_eq!(c, entropy(words));
+    c
+}
+
+/// The standard (digit) SeedQR payload of `words`.
+fn standard(words: &str) -> String {
+    app_core::seedqr::encode_standard(&app_core::seedqr::decode_compact(&entropy(words)).unwrap())
+}
+
+fn imported(words: &str) -> Vec<Action> {
+    vec![Action::ImportKey(ImportKeyAction::ImportChanged(Secret::from(words)))]
+}
+
 #[test]
-fn a_key_scan_is_not_routed() {
-    let mut views = graffito_shell::fixture("scanner-contact").unwrap();
-    views.modals.scan_purpose = Some(ScanPurpose::ImportKey);
-    views.modals.scan_secure = true;
-    let app = GraffitoApp::start(views, true);
-    let s = app.scan_session();
-    assert!(matches!(push(&s, ADDR.as_bytes(), 0), ScanStep::Failed { .. }));
-    assert!(app.dispatched().is_empty());
+fn the_key_scan_fixture_is_secure_over_an_empty_import_screen() {
+    let app = GraffitoApp::new_fixture("scanner-import-key".into()).unwrap();
+    assert_eq!(app.route(), Route::ImportKey);
+    assert!(app.ui().scanning);
+    let m = app.modals();
+    assert_eq!(m.scan_purpose, Some(ScanPurpose::ImportKey));
+    assert!(m.scan_secure);
+    assert_eq!(m.scan_hint, ScanPurpose::ImportKey.hint());
+    assert!(app.import_key().import_text.is_empty(), "no key in a fixture");
+}
+
+#[test]
+fn a_key_qr_in_every_accepted_form_routes_to_the_import_field() {
+    let cases: Vec<(Vec<u8>, &str)> = vec![
+        (standard(LEGAL).into_bytes(), LEGAL),
+        (compact(LEGAL), LEGAL),
+        (standard(ABANDON).into_bytes(), ABANDON),
+        (compact(ABANDON), ABANDON),
+        (format!(" {ABANDON}\n").into_bytes(), ABANDON),
+        (WIF.as_bytes().to_vec(), WIF),
+        (XPRV.as_bytes().to_vec(), XPRV),
+    ];
+    for (i, (payload, want)) in cases.iter().enumerate() {
+        let (app, s) = fixture("scanner-import-key");
+        assert_eq!(push(&s, payload, i), ScanStep::Done, "case {i}");
+        assert_eq!(app.dispatched(), imported(want), "case {i}");
+        assert!(!app.ui().scanning, "case {i}");
+        assert_eq!(app.modals().scan_purpose, None, "case {i}");
+        assert_eq!(app.import_key().import_notice, "", "case {i}");
+    }
+}
+
+#[test]
+fn a_qr_with_no_key_is_refused_and_writes_nothing_into_the_field() {
+    // 17 bytes that are neither UTF-8 nor a compact SeedQR (16/24/32 bytes).
+    let blob: Vec<u8> = (0..17u8).map(|i| 0x80 | i).collect();
+    let (app, s) = fixture("scanner-import-key");
+    assert_eq!(push(&s, &blob, 0), ScanStep::Done);
+    assert!(app.dispatched().is_empty(), "no import action");
+    assert!(app.import_key().import_text.is_empty());
+    assert_eq!(app.import_key().import_notice, graffito_shell::scan::IMPORT_SCAN_UNREADABLE);
+    assert!(!app.ui().scanning, "the scanner closes so the notice shows");
+}
+
+#[test]
+fn inject_scan_routes_a_key_scan_too() {
+    let app = GraffitoApp::new_fixture("scanner-import-key".into()).unwrap();
+    assert_eq!(app.inject_scan(LEGAL.into()), ScanStep::Done);
+    assert_eq!(app.dispatched(), imported(LEGAL));
+    assert!(!app.ui().scanning);
+    let app = GraffitoApp::new_fixture("scanner-import-key".into()).unwrap();
+    assert_eq!(app.inject_scan(standard(ABANDON)), ScanStep::Done);
+    assert_eq!(app.dispatched(), imported(ABANDON));
+}
+
+/// Every byte of `v`'s allocation (length and spare capacity) is zero.
+fn whole_capacity_zero(v: &Vec<u8>) -> bool {
+    // SAFETY: call only after `Zeroize` has run on `v`: it zeroes the spare
+    // capacity, so every byte up to `capacity` is initialised; before that,
+    // bytes past `len` may be uninitialised and reading them is UB. The
+    // pointer and capacity are the live allocation's.
+    unsafe { std::slice::from_raw_parts(v.as_ptr(), v.capacity()) }.iter().all(|&b| b == 0)
+}
+
+#[test]
+fn a_failed_grid_decode_wipes_what_it_wrote() {
+    // A decode that writes part of a key and then fails, as rqrr's can.
+    let mut payload = Vec::with_capacity(8192);
+    let ok = crate::scan::decode_into(&mut payload, |p| {
+        p.extend_from_slice(LEGAL.as_bytes());
+        false
+    });
+    assert!(!ok);
+    assert!(payload.is_empty());
+    assert_eq!(payload.capacity(), 8192, "the same allocation, not a fresh one");
+    assert!(whole_capacity_zero(&payload), "a failed decode left key bytes behind");
+    // A successful decode keeps its content for routing.
+    let mut payload = Vec::with_capacity(64);
+    assert!(crate::scan::decode_into(&mut payload, |p| {
+        p.extend_from_slice(b"key");
+        true
+    }));
+    assert_eq!(payload, b"key");
+}
+
+#[test]
+fn decoded_payloads_are_wiped_after_routing_whatever_the_purpose() {
+    // A real frame through the real decoder, then the push_frame wipe.
+    let (luma, w, h, st) = frame(LEGAL.as_bytes(), 0);
+    let mut payloads = crate::scan::decode_frame(&luma, w, h, st).unwrap();
+    assert_eq!(payloads.len(), 1);
+    let seen = crate::scan::use_then_wipe(&mut payloads, |p| p[0].clone());
+    assert_eq!(seen, LEGAL.as_bytes(), "routing saw the payload");
+    assert!(payloads[0].is_empty());
+    assert!(payloads[0].capacity() >= LEGAL.len());
+    assert!(whole_capacity_zero(&payloads[0]), "a decoded payload outlived its routing");
+}
+
+#[test]
+fn decoded_payloads_are_wiped_even_when_routing_panics() {
+    let (luma, w, h, st) = frame(LEGAL.as_bytes(), 0);
+    let mut payloads = crate::scan::decode_frame(&luma, w, h, st).unwrap();
+    assert_eq!(payloads.len(), 1);
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        crate::scan::use_then_wipe(&mut payloads, |p| -> () {
+            assert_eq!(p[0], LEGAL.as_bytes());
+            panic!("routing panicked");
+        })
+    }));
+    assert!(r.is_err(), "the closure panicked");
+    assert!(payloads[0].is_empty(), "the wipe ran on unwind");
+    assert!(whole_capacity_zero(&payloads[0]), "a panicking route left key bytes behind");
 }

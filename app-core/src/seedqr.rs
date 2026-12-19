@@ -27,7 +27,9 @@ pub fn decode_standard(digits: &str) -> Result<Mnemonic, Error> {
         }
         words.push(list[idx]);
     }
-    Mnemonic::parse_in_normalized(Language::English, &words.join(" "))
+    // The joined phrase is the secret: wiped when this returns.
+    let phrase = zeroize::Zeroizing::new(words.join(" "));
+    Mnemonic::parse_in_normalized(Language::English, &phrase)
         .map_err(|_| Error::SeedQr("checksum failed"))
 }
 

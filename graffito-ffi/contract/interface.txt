@@ -38,6 +38,7 @@ record ActivityView
 record AppConfig
   data_dir: String
   network: Option<String>
+  block_screenshots_default: bool
 record BackupWordsView
   advanced_expanded: bool
   entropy_salt: Secret
@@ -133,6 +134,8 @@ record ConfirmView
   confirm_network: String
   confirm_recipient_name: String
   confirm_total_sats: String
+  confirm_note_plaintext: Secret
+  confirm_readers: String
   wallet_tx_busy: bool
 record ContactItem
   address: String
@@ -397,6 +400,7 @@ record SettingsView
   compose_default_payfrom: String
   compose_default_coins: String
   compose_default_pq_mlkem: String
+  block_screenshots: bool
 record SpendCoin
   outpoint: String
   value: String
@@ -829,6 +833,7 @@ enum SettingsAction
   SetComposeDefaultPayfrom(String)
   SetComposeDefaultCoins(String)
   SetComposeDefaultPqMlkem(String)
+  SetBlockScreenshots(bool)
 enum ShellTab
   Notes
   Wallet

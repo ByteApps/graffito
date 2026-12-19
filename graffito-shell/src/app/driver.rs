@@ -895,7 +895,8 @@ impl State {
     /// Camera scans: a `*Scan` action opens the overlay (hint, purpose, a
     /// fresh generation); the native layer's `ScanSession` then decodes the
     /// frames and posts the routed result back (`graffito_shell::scan`).
-    /// `ImportScan` stays a no-op (key scans are a separate unit).
+    /// `ImportScan` is one of them: the key arrives in the import field the
+    /// way a paste does, as a `Secret`.
     fn dispatch_action(&mut self, a: Action, ctx: &Ctx) {
         use crate::{ComposeAction, OnboardingAction, UiAction};
         match a {
@@ -905,7 +906,8 @@ impl State {
             Action::Change(crate::ChangeAction::ChangeScan)
             | Action::FundingWalletScreen(crate::FundingWalletScreenAction::FundingScan)
             | Action::Contacts(crate::ContactsAction::ContactScan)
-            | Action::ImportSignedPsbt(crate::ImportSignedPsbtAction::PsbtImportScan) => {
+            | Action::ImportSignedPsbt(crate::ImportSignedPsbtAction::PsbtImportScan)
+            | Action::ImportKey(crate::ImportKeyAction::ImportScan) => {
                 // A new scan: stale sessions see the generation move.
                 ctx.scan_gen.fetch_add(1, Ordering::SeqCst);
                 ctx.scan_cancel.store(false, Ordering::SeqCst);
@@ -914,6 +916,7 @@ impl State {
                     Action::FundingWalletScreen(x) => self.dispatch_funding_wallet_screen(x),
                     Action::Contacts(x) => self.dispatch_contacts(x),
                     Action::ImportSignedPsbt(x) => self.dispatch_import_signed_psbt(x),
+                    Action::ImportKey(x) => self.dispatch_import_key(x),
                     _ => {}
                 }
             }

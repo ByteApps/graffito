@@ -27,11 +27,29 @@
 //! The doc above says the key is hardware-backed; note the code requests
 //! neither `setIsStrongBoxBacked` nor verifies `KeyInfo.getSecurityLevel()`,
 //! so TEE backing is what devices do in practice, not something asserted here.
+//!
+//! LOADS NEVER CREATE A KEY (step 0 of
+//! `plans/PLAN-graffito-android-keystore-hardening.md`, finding B4). Only
+//! `store_secret_protected` may generate one (`get_or_create_key`); every load
+//! goes through the get-only `load_key`. "Key lost" must be POSITIVELY
+//! established, because its message tells the user to restore and Welcome's
+//! create/import then overwrites the blob: only `getKey` returning null
+//! (KEY_NOT_FOUND; no `containsAlias` pre-check on loads, since that returns
+//! false on ANY keystore error) or a `KeyPermanentlyInvalidatedException` in
+//! the cause chain (detected by class) returns the `KEY_LOST` sentinel and
+//! logs `cb: keystore key-lost account=<class>`. A bare
+//! `UnrecoverableKeyException` (also every transient keystore error) stays a
+//! generic failure. The blob is left as it is either way. The decision table
+//! is `super::outcome`, which host tests cover; `classify_throwable` runs on
+//! real Java throwables in the instrumented `KeystoreFaultClassifierTest`
+//! (through the test-hooks-only JNI entry below).
 
 use std::path::PathBuf;
 
 use jni::objects::{JByteArray, JClass, JObject, JString, JValue};
 use jni::JNIEnv;
+
+use super::outcome::{classify_load, is_key_lost, key_lost_log_line, KeystoreFault, LoadOutcome, KEY_LOST};
 
 // KeyProperties.PURPOSE_ENCRYPT (1) | PURPOSE_DECRYPT (2)
 const PURPOSE_ENCRYPT_DECRYPT: i32 = 3;
@@ -91,29 +109,69 @@ fn load_keystore<'e>(env: &mut JNIEnv<'e>) -> jni::errors::Result<JObject<'e>> {
     Ok(ks)
 }
 
-/// Fetch the existing SecretKey for `alias`, or generate a fresh AES-GCM
-/// key under it inside the keystore.
+/// The existing SecretKey for `alias`, or `None` when `getKey` returns null,
+/// which (per Keystore2, recalled, not verified against AOSP source) it does
+/// only for KEY_NOT_FOUND; every other keystore error, transient ones
+/// included, throws `UnrecoverableKeyException`. Deliberately NO
+/// `containsAlias` pre-check: that returns false on ANY keystore error, so it
+/// cannot establish absence. GET ONLY: it never generates. Exceptions
+/// propagate as a pending Java exception.
+fn get_key<'e>(
+    env: &mut JNIEnv<'e>,
+    ks: &JObject,
+    alias_str: &str,
+) -> jni::errors::Result<Option<JObject<'e>>> {
+    let alias_j = jstr(env, alias_str)?;
+    let key = env
+        .call_method(
+            ks,
+            "getKey",
+            "(Ljava/lang/String;[C)Ljava/security/Key;",
+            &[JValue::Object(&alias_j), JValue::Object(&JObject::null())],
+        )?
+        .l()?;
+    Ok(if key.is_null() { None } else { Some(key) })
+}
+
+fn contains_alias(env: &mut JNIEnv, ks: &JObject, alias_str: &str) -> jni::errors::Result<bool> {
+    let alias_j = jstr(env, alias_str)?;
+    env.call_method(ks, "containsAlias", "(Ljava/lang/String;)Z", &[JValue::Object(&alias_j)])?.z()
+}
+
+/// STORE PATH ONLY: the existing key for `alias`, or a fresh one generated
+/// under it. Never call this from a load: a load that creates a key replaces
+/// a lost one with a key that cannot open the blob (B4).
+///
+/// Generates ONLY when `containsAlias` is false, as before step 0. An entry
+/// that exists but whose `getKey` is null is an error here, never a reason to
+/// generate over a present alias.
 fn get_or_create_key<'e>(
     env: &mut JNIEnv<'e>,
     ks: &JObject,
     alias_str: &str,
 ) -> jni::errors::Result<JObject<'e>> {
-    let alias_j = jstr(env, alias_str)?;
-    let exists = env
-        .call_method(ks, "containsAlias", "(Ljava/lang/String;)Z", &[JValue::Object(&alias_j)])?
-        .z()?;
-    if exists {
-        let alias_j = jstr(env, alias_str)?;
-        return env
-            .call_method(
-                ks,
-                "getKey",
-                "(Ljava/lang/String;[C)Ljava/security/Key;",
-                &[JValue::Object(&alias_j), JValue::Object(&JObject::null())],
-            )?
-            .l();
+    if !contains_alias(env, ks, alias_str)? {
+        return create_key(env, alias_str);
     }
+    match get_key(env, ks, alias_str)? {
+        Some(key) => Ok(key),
+        None => Err(jni::errors::Error::NullPtr("getKey returned null for an existing alias")),
+    }
+}
 
+/// The key a LOAD decrypts with: get-only. This one line is the step-0 fix;
+/// the instrumented test's mutant is `get_or_create_key(env, ks, alias_str).map(Some)`.
+fn load_key<'e>(
+    env: &mut JNIEnv<'e>,
+    ks: &JObject,
+    alias_str: &str,
+) -> jni::errors::Result<Option<JObject<'e>>> {
+    get_key(env, ks, alias_str)
+}
+
+/// Generate a fresh AES-GCM key under `alias` inside the keystore. Key
+/// parameters are unchanged by step 0.
+fn create_key<'e>(env: &mut JNIEnv<'e>, alias_str: &str) -> jni::errors::Result<JObject<'e>> {
     // new KeyGenParameterSpec.Builder(alias, ENCRYPT|DECRYPT)
     //   .setBlockModes("GCM").setEncryptionPaddings("NoPadding").build()
     let alias_j = jstr(env, alias_str)?;
@@ -227,6 +285,115 @@ fn with_env<T>(f: impl FnOnce(&mut JNIEnv) -> jni::errors::Result<T>) -> Result<
     }
 }
 
+/// [`with_env`], but a failure also reports WHICH Java exception it was, by
+/// class: the throwable is captured with `ExceptionOccurred` before the
+/// exception is cleared, and only then tested with `IsInstanceOf` (JNI does
+/// not allow FindClass / IsInstanceOf while an exception is pending; CheckJNI
+/// aborts the process on it). Nothing here reads the message text.
+fn with_env_fault<T>(
+    f: impl FnOnce(&mut JNIEnv) -> jni::errors::Result<T>,
+) -> Result<T, (KeystoreFault, String)> {
+    let ctx = ndk_context::android_context();
+    let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }
+        .map_err(|e| (KeystoreFault::Other, format!("JavaVM: {e}")))?;
+    let mut env = vm.attach_current_thread().map_err(|e| (KeystoreFault::Other, format!("attach: {e}")))?;
+    match f(&mut env) {
+        Ok(v) => Ok(v),
+        Err(e) => {
+            let (fault, desc) = take_exception(&mut env);
+            Err((fault, format!("{e} :: {desc}")))
+        }
+    }
+}
+
+const KPIE_CLASS: &str = "android/security/keystore/KeyPermanentlyInvalidatedException";
+const UNRECOVERABLE_CLASS: &str = "java/security/UnrecoverableKeyException";
+/// How far down the `getCause()` chain to look for the two classes (a
+/// provider can wrap them).
+const CAUSE_DEPTH: usize = 4;
+
+/// Capture, clear and classify the pending exception (if any).
+fn take_exception(env: &mut JNIEnv) -> (KeystoreFault, String) {
+    if !env.exception_check().unwrap_or(false) {
+        return (KeystoreFault::Other, "no pending exception".into());
+    }
+    let t = env.exception_occurred().ok();
+    let _ = env.exception_clear();
+    let Some(t) = t else { return (KeystoreFault::Other, "java exception".into()) };
+    let t: JObject = t.into();
+    let fault = classify_throwable(env, &t);
+    let desc = throwable_string(env, &t);
+    (fault, desc)
+}
+
+/// `true` when `obj` is an instance of `class`; any JNI failure (the class
+/// missing on this API level, ...) counts as `false` and is cleared.
+fn instance_of(env: &mut JNIEnv, obj: &JObject, class: &str) -> bool {
+    match env.is_instance_of(obj, class) {
+        Ok(b) => b,
+        Err(_) => {
+            let _ = env.exception_clear();
+            false
+        }
+    }
+}
+
+/// The whole cause chain (up to [`CAUSE_DEPTH`]) is searched for
+/// `KeyPermanentlyInvalidatedException` FIRST: an `UnrecoverableKeyException`
+/// that wraps one is an invalidated key, a bare one is only `Unrecoverable`
+/// (which the table treats as a generic failure).
+fn classify_throwable(env: &mut JNIEnv, t: &JObject) -> KeystoreFault {
+    let mut cur: Option<JObject> = None;
+    let mut unrecoverable = false;
+    for depth in 0..CAUSE_DEPTH {
+        let obj: &JObject = if depth == 0 { t } else { match cur.as_ref() { Some(c) => c, None => break } };
+        if obj.is_null() {
+            break;
+        }
+        if instance_of(env, obj, KPIE_CLASS) {
+            return KeystoreFault::PermanentlyInvalidated;
+        }
+        if instance_of(env, obj, UNRECOVERABLE_CLASS) {
+            unrecoverable = true;
+        }
+        let next = match env.call_method(obj, "getCause", "()Ljava/lang/Throwable;", &[]).and_then(|v| v.l()) {
+            Ok(n) => n,
+            Err(_) => {
+                let _ = env.exception_clear();
+                break;
+            }
+        };
+        cur = Some(next);
+    }
+    if unrecoverable { KeystoreFault::Unrecoverable } else { KeystoreFault::Other }
+}
+
+/// Test hooks only: run [`classify_throwable`] on a real Java throwable and
+/// name the load outcome it leads to (`classify_load(true, true, fault)`):
+/// `"key-lost:invalidated"`, `"failed"` or `"decrypted"`. Called only from
+/// graffito-ffi's test-hooks JNI entry; compiled out of every other build.
+#[cfg(feature = "ui-test-hooks")]
+pub fn test_classify_throwable(env: &mut JNIEnv, t: &JObject) -> String {
+    match classify_load(true, true, classify_throwable(env, t)) {
+        LoadOutcome::KeyLost(r) => format!("key-lost:{}", r.as_str()),
+        LoadOutcome::Failed => "failed".into(),
+        LoadOutcome::Decrypted => "decrypted".into(),
+        LoadOutcome::NotFound => "not-found".into(),
+    }
+}
+
+fn throwable_string(env: &mut JNIEnv, t: &JObject) -> String {
+    if let Ok(msg) = env.call_method(t, "toString", "()Ljava/lang/String;", &[]) {
+        if let Ok(obj) = msg.l() {
+            if let Ok(s) = env.get_string(&JString::from(obj)) {
+                return s.to_string_lossy().into_owned();
+            }
+        }
+    }
+    let _ = env.exception_clear();
+    "java exception".into()
+}
+
 fn describe_exception(env: &mut JNIEnv) -> String {
     if env.exception_check().unwrap_or(false) {
         let t = env.exception_occurred().ok();
@@ -279,17 +446,40 @@ pub fn icloud_available() -> bool {
 pub fn load_secret_protected(account: &str, _prompt: &str) -> Result<Option<String>, String> {
     crate::trace::call();
     let path = blob_path(account);
+    // No blob: "not found", exactly as before step 0, with no Keystore call
+    // (the table's first row, `classify_load(false, ..) == NotFound`).
     let blob = match std::fs::read(&path) {
         Ok(b) => b,
         Err(_) => return Ok(None),
     };
     let (iv, ct) = app_core::secret_file::split_wrapped_blob(&blob)?;
     let alias_str = alias(account);
-    let pt = with_env(|env| {
+    // Get-only (step 0): a load NEVER creates a key, and it never deletes or
+    // rewrites the blob. `Ok(None)` = the lookup found no key.
+    let res = with_env_fault(|env| {
         let ks = load_keystore(env)?;
-        let key = get_or_create_key(env, &ks, &alias_str)?;
-        decrypt(env, &key, iv, ct)
-    })?;
+        match load_key(env, &ks, &alias_str)? {
+            Some(key) => decrypt(env, &key, iv, ct).map(Some),
+            None => Ok(None),
+        }
+    });
+    let (alias_present, fault, pt, err) = match res {
+        Ok(Some(pt)) => (true, KeystoreFault::None, Some(pt), None),
+        Ok(None) => (false, KeystoreFault::None, None, None),
+        Err((fault, msg)) => (true, fault, None, Some(msg)),
+    };
+    let pt = match classify_load(true, alias_present, fault) {
+        LoadOutcome::KeyLost(reason) => {
+            eprintln!("{}", key_lost_log_line(account, reason));
+            return Err(KEY_LOST.to_string());
+        }
+        LoadOutcome::Failed => return Err(err.unwrap_or_else(|| "keystore failure".into())),
+        LoadOutcome::NotFound => return Ok(None), // unreachable: the blob was read above
+        LoadOutcome::Decrypted => match pt {
+            Some(pt) => pt,
+            None => return Err(err.unwrap_or_else(|| "keystore failure".into())),
+        },
+    };
     let s = String::from_utf8(pt).map_err(|_| "decrypted bytes not utf-8".to_string())?;
     log_len("load", s.len());
     Ok(Some(s))
@@ -577,7 +767,14 @@ pub fn store_rpc_creds(network: &str, user: &str, pass: &str) -> Result<(), Stri
 
 pub fn load_rpc_creds(network: &str) -> Result<Option<(String, String)>, String> {
     crate::trace::call();
-    Ok(load_secret_protected(&rpc_account(network), "")?.and_then(|v| decode_rpc_creds(&v)))
+    // A lost key behaves like "no stored credentials" (the load already
+    // logged `cb: keystore key-lost account=rpc`): the user retypes them and
+    // the next store creates a new key. These are network credentials, not
+    // key material, so there is nothing to recover.
+    match load_secret_protected(&rpc_account(network), "") {
+        Err(e) if is_key_lost(&e) => Ok(None),
+        r => Ok(r?.and_then(|v| decode_rpc_creds(&v))),
+    }
 }
 
 pub fn delete_rpc_creds(network: &str) -> Result<(), String> {

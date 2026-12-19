@@ -178,7 +178,7 @@ fun DiceScreen(
             }
         },
     ) { pad ->
-        ScreenColumn(pad) {
+        ScreenColumn(pad, ime = false) {
             Text("Roll a real die, then tap the number you rolled.", style = MaterialTheme.typography.bodyLarge)
             val needed = view.diceNeeded
             val line = when {
@@ -286,7 +286,7 @@ fun BackupWordsScreen(
             }
         },
     ) { pad ->
-        ScreenColumn(pad) {
+        ScreenColumn(pad, ime = false) {
             Text("Write down your recovery phrase", style = MaterialTheme.typography.headlineMedium)
             Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
                 Text(

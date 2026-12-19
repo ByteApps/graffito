@@ -297,7 +297,7 @@ jobs:
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           export CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
           out=android/native/app/src/debug/jniLibs
-          cargo ndk -t x86_64 -o "$out" build --locked --release -p graffito-ffi \
+          cargo ndk -t x86_64 --platform 34 -o "$out" build --locked --release -p graffito-ffi \
             --target-dir target/test-hooks --features test-hooks
           so="$out/x86_64/libgraffito_ffi.so"
           grep -aqF "graffito-ffi:test-hooks=on" "$so" || { echo "test-hooks marker missing in $so"; exit 1; }

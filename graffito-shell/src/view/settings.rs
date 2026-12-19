@@ -80,6 +80,14 @@ pub struct SettingsView {
     pub compose_default_coins: String,
     /// `in-out`.
     pub compose_default_pq_mlkem: String,
+    /// Native-only: the app-wide "Block screenshots" setting (config.json
+    /// `"block_screenshots"`; with no saved choice, the front end's build
+    /// default: on in a native Android release build, off elsewhere). While
+    /// false no screen asks
+    /// the platform to hide it from capture; while true the screens that hold
+    /// secrets do. Shell-written; changed with
+    /// `SettingsAction::SetBlockScreenshots`.
+    pub block_screenshots: bool,
 }
 
 impl Default for SettingsView {
@@ -120,6 +128,7 @@ impl Default for SettingsView {
             compose_default_payfrom: "notebook".into(),
             compose_default_coins: "fewest".into(),
             compose_default_pq_mlkem: "on".into(),
+            block_screenshots: false,
         }
     }
 }
