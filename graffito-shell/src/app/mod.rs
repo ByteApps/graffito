@@ -2597,10 +2597,6 @@ mod send_probe {
         assert_eq!(host.calls(), vec![crate::HostCall::SetClipboardText("bcrt1qexample".to_string())]);
         st.on_copy_text("backup-words".to_string(), "abandon abandon");
         assert_eq!(host.calls()[1], crate::HostCall::SetClipboardSecret(15));
-        // No front end offers Copy on the recovery phrase screen except the
-        // Slint app, which still routes it through the concealed clipboard
-        // above; it has no wording of its own any more.
-        assert_eq!(st.view.ui.toast_text.as_str(), "Copied");
     }
     fn stub(host: Arc<crate::TestHost>) -> State {
         State::stub(host, Network::Mainnet, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new())

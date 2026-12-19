@@ -57,10 +57,12 @@ extension View {
 }
 
 /// The recovery words as numbered cells, in the host's column count (2 on a
-/// phone, 3 on a Mac window, one column at the accessibility sizes). The one
-/// custom view of the backup screen: no native control shows a numbered grid.
-/// Each cell is one accessibility element ("1, abandon") so VoiceOver reads
-/// the phrase in order; nothing here logs or copies the words.
+/// phone, 3 on a Mac window, one column at the accessibility sizes), filled
+/// down each column (cell `c * rows + r`) as they are copied from paper, the
+/// same order as Android. The one custom view of the backup screen: no native
+/// control shows a numbered grid. Each cell is one accessibility element
+/// ("1, abandon") and the columns are read in turn, so VoiceOver reads the
+/// phrase in order; nothing here logs or copies the words.
 struct WordGrid: View {
     let words: [String]
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -74,27 +76,41 @@ struct WordGrid: View {
         #endif
     }
 
+    /// Word indexes per column, filled down each column.
+    static func columnIndexes(count: Int, columns: Int) -> [[Int]] {
+        let cols = max(1, columns)
+        let rows = (count + cols - 1) / cols
+        return (0..<cols).map { c in (0..<rows).map { c * rows + $0 }.filter { $0 < count } }
+    }
+
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .leading), count: columns), alignment: .leading, spacing: 8) {
-            ForEach(Array(words.enumerated()), id: \.offset) { i, word in
-                HStack(spacing: 6) {
-                    Text("\(i + 1)")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .frame(minWidth: 22, alignment: .trailing)
-                    Text(word)
-                        .font(.system(.body, design: .monospaced).weight(.medium))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+        HStack(alignment: .top, spacing: 8) {
+            ForEach(Array(Self.columnIndexes(count: words.count, columns: columns).enumerated()), id: \.offset) { _, column in
+                VStack(spacing: 8) {
+                    ForEach(column, id: \.self) { i in cell(i) }
                 }
-                .padding(.horizontal, 10)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.06)))
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(i + 1), \(word)")
+                .frame(maxWidth: .infinity, alignment: .top)
             }
         }
         .privacySensitive()
+    }
+
+    private func cell(_ i: Int) -> some View {
+        HStack(spacing: 6) {
+            Text("\(i + 1)")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 22, alignment: .trailing)
+            Text(words[i])
+                .font(.system(.body, design: .monospaced).weight(.medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.06)))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(i + 1), \(words[i])")
     }
 }
 

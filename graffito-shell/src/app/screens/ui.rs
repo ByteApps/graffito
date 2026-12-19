@@ -173,6 +173,7 @@ pub fn on_copy_text(&mut self, kind: String, text: &str) {
         let msg = if ok {
             match kind.as_str() {
                 "address" => "Address copied",
+                "backup-words" => "Recovery phrase copied",
                 "note-text" => "Note copied",
                 "txid" => "Txid copied",
                 _ => "Copied",

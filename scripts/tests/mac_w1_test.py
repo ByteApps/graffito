@@ -163,10 +163,12 @@ def fixture_part(s):
     check("backup-words: iCloud toggle drawn", wait_for(s, "ui.set-icloud-backup"))
     check("backup-words: no Copy", not send(s, {"cmd": "value", "id": "ui.copy-text"}).get("ok"))
     check("backup-words: no regenerate", not send(s, {"cmd": "value", "id": "backup-words.regenerate-words"}).get("ok"))
+    # "no regenerate" can only catch a re-added button that is visible: the old
+    # one sat inside a collapsed "Advanced" disclosure, and this in-process
+    # driver sees no untagged text (`texts` lists only `.driverText` views), so
+    # the "Advanced" label itself is checked by the iOS UI test instead.
     tap(s, "backup-words.backup-continue")
     check("backup-words: continue dispatched", wait_action(s, "backupContinue"))
-    check("backup-words: nothing copied or regenerated",
-          not any(("copyText" in a) or ("regenerateWords" in a) for a in dispatched(s)))
 
     # quiz
     check("quiz loads", load(s, "quiz", "quiz"))

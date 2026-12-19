@@ -1,20 +1,34 @@
 import SwiftUI
 
 /// The recovery phrase. The words are shown as numbered cells (`WordGrid`, the
-/// one custom view here). There is no Copy and no way to regenerate: the phrase
-/// is for paper (docs/DESIGN.md, "Native controls"), and extra randomness is
-/// chosen before the words exist, under "More options" on Welcome. The window
-/// is capture-proof while this is up (`AppModel.secureScreen` tells the shell,
+/// one custom view here), filled down each column as they are copied from
+/// paper. There is no Copy and no way to regenerate once the words are shown:
+/// the phrase is for paper (docs/DESIGN.md, "Native controls"). The window is
+/// capture-proof while this is up (`AppModel.secureScreen` tells the shell,
 /// which asks the host). The footer is honest about provenance for a dice seed.
+/// On iOS the title is the first row of the content, so it wraps at the largest
+/// text sizes instead of being cut off in the bar; macOS keeps the window title.
 struct BackupWordsScreen: View {
     let model: AppModel
     var showsBack = true
+
+    private static let title = "Write down your recovery phrase"
 
     private var fromDice: Bool { model.backupWords.seedFromDice }
     private var words: [String] { model.ui.backupWordList.reveal() }
 
     var body: some View {
         Form {
+            #if os(iOS)
+            Section {
+                Text(Self.title)
+                    .font(.title2.bold())
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+            }
+            #endif
             Section {
                 Label {
                     Text("Anyone with these words can spend your funds and read every private note. Write them on paper, never a screenshot.")
@@ -22,6 +36,7 @@ struct BackupWordsScreen: View {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.primary)
                 }
                 .font(.subheadline)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility2)
             }
             Section {
                 WordGrid(words: words)
@@ -29,8 +44,8 @@ struct BackupWordsScreen: View {
                     .driverID("backup-words.words", value: "\(words.count) words")
             } footer: {
                 Text(fromDice
-                     ? "Built from your dice rolls alone; this device added nothing. It still lives on an online device, so treat it as a hot wallet and keep only note-fee amounts here. You can view these words again later in Settings."
-                     : "Generated on this online device, so treat it as a hot wallet and keep only note-fee amounts here. For real savings, use a hardware wallet and import it as watch-only. You can also view these words again later in Settings.")
+                     ? "Made from your dice rolls alone; this device added nothing. It still lives on a device that's online, so keep only small amounts here. You can see these words again in Settings."
+                     : "This key lives on a device that's online, so keep only small amounts here. You can see these words again in Settings.")
             }
             Section {
                 Toggle("Back up to iCloud", isOn: Binding(
@@ -46,9 +61,11 @@ struct BackupWordsScreen: View {
         }
         .formStyle(.grouped)
         .readableColumn(640)
-        .navigationTitle("Write down your recovery phrase")
         #if os(iOS)
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
+        #else
+        .navigationTitle(Self.title)
         #endif
         .bottomAction {
             Button { model.dispatch(.backupWords(.backupContinue)) } label: {
