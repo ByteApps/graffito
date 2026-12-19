@@ -18,6 +18,11 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 export PATH="$HOME/.cargo/bin:$PATH"
+# Apple's /usr/bin/git shim exports SDKROOT (the CommandLineTools macOS SDK),
+# CPATH and LIBRARY_PATH to hooks; an iOS-simulator link under them pulls in
+# macOS frameworks and fails (seen on the first hooked push, once the bridge
+# build was not cached). Each target picks its own SDK through xcrun.
+unset SDKROOT CPATH LIBRARY_PATH
 PASS_FLOOR=840
 LOG="${LOG:-$(mktemp -t graffito-host-check.XXXXXX)}"
 : > "$LOG"
