@@ -1,0 +1,1 @@
+2026-12-11: contract version 1: all 30 views, 13 item structs, `Route`, 28 per-global action enums and `Action` cross the bridge; `GraffitoApp` fixture mode, `Section`/`AppListener`, golden interface dump (version 1).

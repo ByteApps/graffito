@@ -1,0 +1,1 @@
+2026-12-13: no wire change, round 3: a speed-up carries the open note id and the unaccepted mark across the rename; only-mode with unknown keys is show-all; boot creates no unseen-write marks; import line `Keep typing…` and no "mnemonic" in the valid line; Slint Activity hides Speed up on notes it would refuse (Slint behaviour change).

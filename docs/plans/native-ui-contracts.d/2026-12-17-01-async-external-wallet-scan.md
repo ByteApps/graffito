@@ -1,0 +1,1 @@
+2026-12-17: additive (version stays 1), async external-wallet scan: `FundingWalletScreenView::funding_busy` (default false; true while the first scan of a saved wallet runs off the shell thread, so Save is disabled; cleared on result or when the Add screen is reopened). No fixture change. Bindings, golden dump and snapshots regenerated.

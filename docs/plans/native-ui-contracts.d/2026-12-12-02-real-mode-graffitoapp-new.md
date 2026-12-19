@@ -1,0 +1,1 @@
+2026-12-12: additive (version stays 1): real mode. `GraffitoApp::new_real`, `AppConfig`, `FileFilter`, `PlatformHost` (foreign trait), `GraffitoError::{AlreadyRunning, NotFixtureMode}`; `Host::set_secure_screen` (default no-op) in the shell; bindings and golden dump regenerated.
