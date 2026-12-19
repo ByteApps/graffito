@@ -15,14 +15,16 @@
 #
 # Usage: scripts/ensure-disk-space.sh            # check, reclaim, fail below the floor
 #        scripts/ensure-disk-space.sh --dry-run  # list what would be reclaimed
+#        scripts/ensure-disk-space.sh --reclaim  # reclaim merged worktrees' target/ even above the floor
 # Env:   GRAFFITO_MIN_FREE_GIB (default 20; NATIVE_VERIFY_MIN_FREE_GIB still read)
 #        GRAFFITO_RECLAIM=0 turns reclaiming off (NATIVE_VERIFY_RECLAIM still read)
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MIN_GIB="${GRAFFITO_MIN_FREE_GIB:-${NATIVE_VERIFY_MIN_FREE_GIB:-20}}"
 RECLAIM="${GRAFFITO_RECLAIM:-${NATIVE_VERIFY_RECLAIM:-1}}"
-DRY=0
+DRY=0 ALWAYS=0
 [ "${1:-}" = "--dry-run" ] && DRY=1
+[ "${1:-}" = "--reclaim" ] && ALWAYS=1
 [ "${NATIVE_VERIFY_RECLAIM_DRY:-0}" = 1 ] && DRY=1
 LOCK_DIR="${NATIVE_VERIFY_LOCK:-/tmp/graffito-native-verify.lock}"
 
@@ -49,7 +51,7 @@ reclaim_merged_targets() {
 free="$(free_gib)"
 echo "free disk  ${free} GiB on the volume of $ROOT (need >= ${MIN_GIB})"
 if [ "$DRY" = 1 ]; then reclaim_merged_targets; exit 0; fi
-if [ "$free" -lt "$MIN_GIB" ] && [ "$RECLAIM" = 1 ]; then
+if { [ "$free" -lt "$MIN_GIB" ] || [ "$ALWAYS" = 1 ]; } && [ "$RECLAIM" = 1 ]; then
   reclaim_merged_targets
   free="$(free_gib)"
   echo "free disk  ${free} GiB after reclaiming"
