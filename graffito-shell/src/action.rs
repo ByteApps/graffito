@@ -262,6 +262,13 @@ pub enum SettingsAction {
     SetComposeDefaultCoins(String),
     /// Slint callback `set-compose-default-pq-mlkem`.
     SetComposeDefaultPqMlkem(String),
+    /// Settings switch "Block screenshots": hide the app's secret screens
+    /// (recovery words, keys, private notes, secret dialogs) from
+    /// screenshots and screen recordings. Off by default; persisted in
+    /// `config.json` as `"block_screenshots"`. (The Recents thumbnail is
+    /// blanked whatever this says.)
+    /// Native-only (the Slint app's capture rules are unchanged).
+    SetBlockScreenshots(bool),
 }
 
 /// Callbacks of the Slint `BackupWords` global.

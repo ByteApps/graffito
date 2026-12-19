@@ -357,6 +357,12 @@ private fun KeyAndAccountSection(ui: UiView, view: SettingsView, dispatch: (Acti
         "Quantum protection", "Add post-quantum encryption to a directed note when the recipient has a quantum key.", pqOn,
         { v -> setPq(v); dispatch(Action.Settings(SettingsAction.SetComposeDefaultPqMlkem(if (v) "on" else "off"))) }, Ids.SET_COMPOSE_DEFAULT_PQ_MLKEM,
     )
+    HorizontalDivider()
+    // App-wide, off by default. The shell owns the value (config.json) and republishes it; the switch shows what it holds.
+    SwitchRow(
+        "Block screenshots", "Block screenshots and screen recordings of this app.",
+        view.blockScreenshots, { v -> dispatch(Action.Settings(SettingsAction.SetBlockScreenshots(v))) }, Ids.SET_BLOCK_SCREENSHOTS,
+    )
 }
 
 // ---- Notes -------------------------------------------------------------------------------------

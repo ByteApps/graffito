@@ -281,6 +281,8 @@ fun GraffitoRoot(model: AppViewModel) {
             input = model::input,
             reread = model::reread,
             newScanSession = model::scanSession,
+            // The app-wide "Block screenshots" setting; a test-hooks build may force it (StartOptions.blockScreenshots).
+            blockScreenshots = model.blockScreenshotsOverride ?: views!!.settings.blockScreenshots,
             // A real app routes the flag through the shell (UiAction::SecureScreenChanged
             // reaches PlatformHost.set_secure_screen); a fixture app has no host call.
             onSecureScreen = { on ->
@@ -330,6 +332,12 @@ fun GraffitoContent(
     secureWindow: SecureWindow? = null,
     /** Makes the QR scan session for the scan that is open now (the camera feeds it); null in tests that never open the camera. */
     newScanSession: () -> uniffi.graffito_ffi.ScanSession? = { null },
+    /**
+     * The app-wide "Block screenshots" setting (Settings; with no saved choice on in a release build, off in a debug / test build). The ONE input every capture
+     * decision below reads: the window flag ([SecureWindow.setBlocking]), the shell's secure-screen call and
+     * every dialog and sheet policy ([OverlaySecurity.policy]). Off: nothing is hidden from capture.
+     */
+    blockScreenshots: Boolean = views.settings.blockScreenshots,
 ) {
     val ui = views.ui
     val modals = views.modals
@@ -344,11 +352,13 @@ fun GraffitoContent(
         )
     BackHandler(enabled = shellHandlesBack) { dispatch(Action.Ui(UiAction.NavBack)) }
 
-    // Screens that show key material are capture-proof (the Slint app's list).
+    // Screens that show key material are capture-proof (the Slint app's list) while "Block screenshots" is on.
     // A private note's detail is capture-proof too (plan decision 10): the Slint list plus the note text.
     val secure = isSecureRoute(route, views.note.noteIsPrivate, views.compose.composePrivate, views.confirm.confirmNote.isNotEmpty()) || Modal.PQ_IMPORTED_PRIVATE in modals ||
         (Modal.SCANNING in modals && views.modalsView.scanSecure)
-    LaunchedEffect(secure) { onSecureScreen(secure) }
+    // What the shell is told is already gated by the setting (the window gates it again in SecureWindow).
+    val blocked = blocksCapture(blockScreenshots, secure)
+    LaunchedEffect(blocked) { onSecureScreen(blocked) }
     // The window flag itself does not wait for the shell: the UI holds it while any secure
     // content is composed (see SecureWindow). Without a host-owned one (tests, previews) the
     // content binds its own to the activity's window.
@@ -358,6 +368,8 @@ fun GraffitoContent(
         val activity = androidx.compose.ui.platform.LocalContext.current.findActivity()
         androidx.compose.runtime.DisposableEffect(activity) { sw.bind(activity?.window); onDispose { sw.bind(null) } }
     }
+    // The setting reaches the window in the same apply phase as the holders below, before the frame draws.
+    androidx.compose.runtime.SideEffect { sw.setBlocking(blockScreenshots) }
     if (Modal.PQ_IMPORTED_PRIVATE in modals || (Modal.SCANNING in modals && views.modalsView.scanSecure)) HoldSecure(sw)
 
     // The shell's toast (copy confirmations), and a local notice for what this
@@ -410,7 +422,11 @@ fun GraffitoContent(
         LocalInputApplied provides { section -> views.applied[section] ?: 0L },
         LocalSectionChanges provides { section -> views.changes[section] ?: 0L },
         LocalUiStatus provides ui.status,
-        LocalOverlaySecurity provides OverlaySecurity(overSecureScreen = secure, windowsBound = secureWindow == null || secureWindow.isBound()),
+        LocalOverlaySecurity provides OverlaySecurity(
+            overSecureScreen = secure,
+            windowsBound = secureWindow == null || secureWindow.isBound(),
+            blockScreenshots = blockScreenshots,
+        ),
     ) {
     Scaffold(
         modifier = Modifier.semantics { testTagsAsResourceId = true },

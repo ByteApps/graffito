@@ -25,8 +25,10 @@ class ReviewRoundOneTest {
 
     @After fun tearDown() { scenario?.close() }
 
+    // The secure-flag tests here run with "Block screenshots" ON (the setting is off by default; with it off nothing is
+    // flagged, see ScreenshotSettingTest). With it on, the rules asserted here are the ones before the setting existed.
     private fun launch(fixture: String) {
-        scenario = ActivityScenario.launch<MainActivity>(TestEnv.intent(fixture)).also { s -> s.onActivity { model = it.model } }
+        scenario = ActivityScenario.launch<MainActivity>(TestEnv.intent(fixture, blockScreenshots = true)).also { s -> s.onActivity { model = it.model } }
         rule.waitUntil(10_000) { model.ready.value }
     }
 

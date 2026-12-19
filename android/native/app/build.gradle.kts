@@ -13,7 +13,9 @@ android {
     defaultConfig {
         // Spike id; the shipping app keeps com.byteapps.graffito.
         applicationId = "com.byteapps.graffito.dev"
-        minSdk = 26
+        // Android 14 (Sal, 2026-12-18: "yes, set the minimum to Android 14"): the versions still getting
+        // security fixes, and every one has setRecentsScreenshotEnabled, so Recents is always blank.
+        minSdk = 34
         targetSdk = 36
         versionCode = 1
         versionName = "0.0.1"

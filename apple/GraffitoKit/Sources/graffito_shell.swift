@@ -5574,6 +5574,16 @@ public struct SettingsView: Equatable, Hashable {
      * `in-out`.
      */
     public var composeDefaultPqMlkem: String
+    /**
+     * Native-only: the app-wide "Block screenshots" setting (config.json
+     * `"block_screenshots"`; with no saved choice, the front end's build
+     * default: on in a native Android release build, off elsewhere). While
+     * false no screen asks
+     * the platform to hide it from capture; while true the screens that hold
+     * secrets do. Shell-written; changed with
+     * `SettingsAction::SetBlockScreenshots`.
+     */
+    public var blockScreenshots: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5685,7 +5695,16 @@ public struct SettingsView: Equatable, Hashable {
          */composeDefaultCoins: String, 
         /**
          * `in-out`.
-         */composeDefaultPqMlkem: String) {
+         */composeDefaultPqMlkem: String, 
+        /**
+         * Native-only: the app-wide "Block screenshots" setting (config.json
+         * `"block_screenshots"`; with no saved choice, the front end's build
+         * default: on in a native Android release build, off elsewhere). While
+         * false no screen asks
+         * the platform to hide it from capture; while true the screens that hold
+         * secrets do. Shell-written; changed with
+         * `SettingsAction::SetBlockScreenshots`.
+         */blockScreenshots: Bool) {
         self.settingsComposeOnly = settingsComposeOnly
         self.settingsScrollY = settingsScrollY
         self.spendingAddress = spendingAddress
@@ -5721,6 +5740,7 @@ public struct SettingsView: Equatable, Hashable {
         self.composeDefaultPayfrom = composeDefaultPayfrom
         self.composeDefaultCoins = composeDefaultCoins
         self.composeDefaultPqMlkem = composeDefaultPqMlkem
+        self.blockScreenshots = blockScreenshots
     }
 
     
@@ -5773,7 +5793,8 @@ public struct FfiConverterTypeSettingsView: FfiConverterRustBuffer {
                 composeDefaultGiftError: FfiConverterString.read(from: &buf), 
                 composeDefaultPayfrom: FfiConverterString.read(from: &buf), 
                 composeDefaultCoins: FfiConverterString.read(from: &buf), 
-                composeDefaultPqMlkem: FfiConverterString.read(from: &buf)
+                composeDefaultPqMlkem: FfiConverterString.read(from: &buf), 
+                blockScreenshots: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -5813,6 +5834,7 @@ public struct FfiConverterTypeSettingsView: FfiConverterRustBuffer {
         FfiConverterString.write(value.composeDefaultPayfrom, into: &buf)
         FfiConverterString.write(value.composeDefaultCoins, into: &buf)
         FfiConverterString.write(value.composeDefaultPqMlkem, into: &buf)
+        FfiConverterBool.write(value.blockScreenshots, into: &buf)
     }
 }
 
@@ -11559,6 +11581,16 @@ public enum SettingsAction: Equatable, Hashable {
      */
     case setComposeDefaultPqMlkem(String
     )
+    /**
+     * Settings switch "Block screenshots": hide the app's secret screens
+     * (recovery words, keys, private notes, secret dialogs) from
+     * screenshots and screen recordings. Off by default; persisted in
+     * `config.json` as `"block_screenshots"`. (The Recents thumbnail is
+     * blanked whatever this says.)
+     * Native-only (the Slint app's capture rules are unchanged).
+     */
+    case setBlockScreenshots(Bool
+    )
 
 
 
@@ -11653,6 +11685,9 @@ public struct FfiConverterTypeSettingsAction: FfiConverterRustBuffer {
         )
         
         case 28: return .setComposeDefaultPqMlkem(try FfiConverterString.read(from: &buf)
+        )
+        
+        case 29: return .setBlockScreenshots(try FfiConverterBool.read(from: &buf)
         )
         
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -11795,6 +11830,11 @@ public struct FfiConverterTypeSettingsAction: FfiConverterRustBuffer {
         case let .setComposeDefaultPqMlkem(v1):
             writeInt(&buf, Int32(28))
             FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .setBlockScreenshots(v1):
+            writeInt(&buf, Int32(29))
+            FfiConverterBool.write(v1, into: &buf)
             
         }
     }

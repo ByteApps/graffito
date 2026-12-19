@@ -75,13 +75,16 @@ class ScannerWindowTest {
         modalsView = v.modalsView.copy(scanSecure = secure, scanHint = hint, scanProgress = 0f),
     )
 
+    /** The app-wide "Block screenshots" setting for this test's content: on, so the FLAG_SECURE asserts mean something (debug builds default it off). */
+    private var blockScreenshots = true
+
     private fun count(tag: String) = rule.onAllNodesWithTag(tag).fetchSemanticsNodes().size
 
     /** The sheet first, then the scanner opened from it: the order a user gets, and the order the windows stack in. */
     private fun openScannerOverTheSheet(secure: Boolean) {
         val v = composeWithChangeSheet()
         views = v
-        rule.setContent { GraffitoTheme { GraffitoContent(views!!, sent::add, { inputs.add(it); 0L }) } }
+        rule.setContent { GraffitoTheme { GraffitoContent(views!!, sent::add, { inputs.add(it); 0L }, blockScreenshots = blockScreenshots) } }
         rule.waitUntil(WAIT_MS) { count(Ids.CHANGE_SCAN) == 1 }
         rule.onNodeWithTag(Ids.CHANGE_SCAN).assertExists()
         views = scanning(v, secure)
@@ -151,7 +154,7 @@ class ScannerWindowTest {
         assertFalse("precondition: the signed-PSBT scan is not secure by itself", v.modalsView.scanSecure)
         assertEquals(Route.IMPORT_SIGNED_PSBT, v.ui.screen)
         views = v
-        rule.setContent { GraffitoTheme { GraffitoContent(views!!, sent::add, { inputs.add(it); 0L }) } }
+        rule.setContent { GraffitoTheme { GraffitoContent(views!!, sent::add, { inputs.add(it); 0L }, blockScreenshots = blockScreenshots) } }
         rule.waitUntil(WAIT_MS) { count(Ids.MODAL_SCANNING) == 1 }
         rule.waitForIdle()
         assertTrue("the signed-PSBT scanner's window carries FLAG_SECURE", windowSecure(Ids.MODAL_SCANNING))
@@ -163,5 +166,13 @@ class ScannerWindowTest {
         openScannerOverTheSheet(secure = false)
         assertFalse("an ordinary scan's window is capturable", windowSecure(Ids.MODAL_SCANNING))
         assertFalse("an ordinary compose screen is capturable", windowSecure(Ids.screen(Route.COMPOSE)))
+    }
+
+    @Test fun withBlockScreenshotsOffEvenASecureScanIsNotFlagged() {
+        // The setting gates the scanner window like every other surface (Sal, 2026-12-18).
+        blockScreenshots = false
+        openScannerOverTheSheet(secure = true)
+        assertFalse("Block screenshots off: the scanner's window is capturable", windowSecure(Ids.MODAL_SCANNING))
+        assertFalse("Block screenshots off: the activity window is capturable", windowSecure(Ids.screen(Route.COMPOSE)))
     }
 }

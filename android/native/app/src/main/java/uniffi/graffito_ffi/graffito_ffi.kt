@@ -4995,6 +4995,15 @@ data class AppConfig (
      * a first run then starts on mainnet in a release build.
      */
     var `network`: kotlin.String?
+    , 
+    /**
+     * "Block screenshots" when no choice is saved yet: `true` in a release
+     * build, `false` in a debuggable (debug / test) build (Sal,
+     * 2026-12-18). Deliberately NO binding default: every caller states it,
+     * so a forgotten argument fails to compile instead of meaning "off"
+     * (Fable F1).
+     */
+    var `blockScreenshotsDefault`: kotlin.Boolean
     
 ){
     
@@ -5013,17 +5022,20 @@ public object FfiConverterTypeAppConfig: FfiConverterRustBuffer<AppConfig> {
         return AppConfig(
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
     override fun allocationSize(value: AppConfig) = (
             FfiConverterString.allocationSize(value.`dataDir`) +
-            FfiConverterOptionalString.allocationSize(value.`network`)
+            FfiConverterOptionalString.allocationSize(value.`network`) +
+            FfiConverterBoolean.allocationSize(value.`blockScreenshotsDefault`)
     )
 
     override fun write(value: AppConfig, buf: ByteBuffer) {
             FfiConverterString.write(value.`dataDir`, buf)
             FfiConverterOptionalString.write(value.`network`, buf)
+            FfiConverterBoolean.write(value.`blockScreenshotsDefault`, buf)
     }
 }
 

@@ -19,7 +19,14 @@ const val EXTRA_DATA_DIR = "data_dir"
 const val EXTRA_NETWORK = "network"
 const val EXTRA_AUTH = "auth_answer"
 
+/** Test hooks only: forces the "Block screenshots" setting (boolean); absent reads the user's setting. */
+const val EXTRA_BLOCK_SCREENSHOTS = "block_screenshots"
+
 class MainActivity : ComponentActivity() {
+    /** Test surface: true once onCreate turned the Recents screenshot off (there is no getter for it). */
+    internal var recentsScreenshotDisabled = false
+        private set
+
     internal val model: AppViewModel by viewModels {
         AppViewModel.Factory(application, startOptions(intent))
     }
@@ -36,6 +43,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Bound before the first frame, so secure content composed in it flags this window at once.
         model.host.secureWindow.bind(window)
+        // The Recents thumbnail is always blank (Sal, 2026-12-18), independent of "Block screenshots". The call
+        // exists on every supported version: minSdk is 34 (Sal, 2026-12-18), the API is 33.
+        setRecentsScreenshotEnabled(false)
+        recentsScreenshotDisabled = true
         // Nothing in this app is a login or an address form that autofill could help with, and some fields hold
         // recovery words: the whole window is excluded from autofill, always (not only on secure routes).
         com.byteapps.graffito.ui.excludeFromAutofill(window.decorView)
@@ -69,6 +80,7 @@ class MainActivity : ComponentActivity() {
             dataDir = intent.getStringExtra(EXTRA_DATA_DIR),
             network = intent.getStringExtra(EXTRA_NETWORK),
             authAnswer = if (intent.hasExtra(EXTRA_AUTH)) intent.getBooleanExtra(EXTRA_AUTH, false) else null,
+            blockScreenshots = if (intent.hasExtra(EXTRA_BLOCK_SCREENSHOTS)) intent.getBooleanExtra(EXTRA_BLOCK_SCREENSHOTS, false) else null,
         )
     }
 }

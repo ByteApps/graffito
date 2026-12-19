@@ -32,7 +32,7 @@ fn inputs_are_numbered_and_every_snapshot_carries_the_count_applied() {
     let on_change: graffito_shell::app::driver::OnChange =
         Arc::new(move |_old, new, applied| s2.lock().unwrap().push((applied, new.clone())));
     let opts = DriverOptions {
-        boot: BootOptions { data_dir: Some(dir.clone()), network: Some("regtest".into()) },
+        boot: BootOptions { data_dir: Some(dir.clone()), network: Some("regtest".into()), ..Default::default() },
         offline: true,
         ..Default::default()
     };
