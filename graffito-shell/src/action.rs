@@ -575,6 +575,12 @@ pub enum OnboardingAction {
     /// to the secret input `ViewInput::EntropySalt`. The salt never travels
     /// in an action and is never logged. Native-only.
     DoorCreateWithSalt(i32),
+    /// Slint callback `key-lost-acknowledge-replace`. Welcome's key-lost
+    /// card: the user confirmed that a new wallet replaces the saved wallet
+    /// file. While `OnboardingView::key_lost` is set every create door
+    /// (`DoorCreate*`, `EntropySourceAction::PickEntropySource`) is refused
+    /// without it. Send it, then the create. Ignored when not key-lost.
+    KeyLostAcknowledgeReplace,
 }
 
 /// Callbacks of the Slint `Dice` global.

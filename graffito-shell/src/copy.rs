@@ -53,7 +53,17 @@ pub fn invalid_address(network: &str) -> String {
 }
 
 /// The phone's key store lost the key that wraps the saved wallet key (the
-/// blob is still there but cannot be opened). Shown on Welcome; the way back
-/// is importing the key again. Step 0 of
+/// blob is still there but cannot be opened). Title of the persistent
+/// key-lost card on Welcome (`OnboardingView::key_lost_title`), and the
+/// status line of a reveal that hits the same state. Worded for every import
+/// kind, not only recovery phrases. Step 0 of
 /// plans/PLAN-graffito-android-keystore-hardening.md.
-pub const KEYSTORE_KEY_LOST: &str = "Your phone's key store no longer has the key for this wallet. Restore it from your recovery phrase.";
+pub const KEYSTORE_KEY_LOST_TITLE: &str = "This wallet's key is gone from your phone";
+
+/// The key-lost card's explanation (`OnboardingView::key_lost_body`).
+pub const KEYSTORE_KEY_LOST_BODY: &str = "Your phone's key store no longer has the key that unlocks this wallet, so it can't be opened here. Restore it from your recovery phrase or key backup (WIF, xprv or hex). Nothing has been deleted. Restoring or creating a wallet replaces the saved wallet file.";
+
+/// The confirmation before "Create a new wallet" from the key-lost card
+/// (`OnboardingView::key_lost_replace_warning`): creating saves a new key
+/// over the old wallet file.
+pub const KEYSTORE_KEY_LOST_REPLACE_WARNING: &str = "A new wallet replaces the saved wallet file on this phone. The old wallet can then only come back from its recovery phrase or key backup.";

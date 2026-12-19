@@ -237,6 +237,7 @@ val stateVariantFixtures: Set<String> = setOf(
     "import-signed-psbt-error",
     "scanner-contact", "scanner-change", "scanner-funding", "scanner-psbt-progress", "change-custom", "scanner-import-key",
     "confirm-private",
+    "onboarding-key-lost",
 )
 
 /** The fixtures that are one per route (the 28 screens). */

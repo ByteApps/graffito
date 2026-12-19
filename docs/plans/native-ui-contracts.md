@@ -449,6 +449,35 @@ is cleared when the dice are used. The entropy-source route and
 action is `RestoreSavedKey`, `onboarding.restore-saved-key`). New fixture
 `onboarding-saved-key` has it true.
 
+**Key lost (2026-12-18).** `OnboardingView.key_lost: bool` plus
+`key_lost_title`, `key_lost_body` and `key_lost_replace_warning` (the copy
+from `graffito_shell::copy::KEYSTORE_KEY_LOST_*`, empty while `key_lost` is
+false). Set when the boot unlock, the restore door or a private-key reveal
+gets the keychain's key-lost answer (the saved blob is there, the phone's key
+store no longer has its key; step 0 of
+`plans/PLAN-graffito-android-keystore-hardening.md`). It is persistent: no
+status update writes or clears it, and it ends only when `activate` succeeds
+with `persist` (a create or import whose key was saved); a failed import, a
+started create and a notebook / account / network switch leave it set. The
+unlock and restore paths no longer write `ui.status` for it; a reveal still
+puts the title in `ui.status` (Settings has no card). Clients show a
+persistent card on Welcome while it is set, with "Restore from backup" (the
+existing `DoorImport`) and "Create a new wallet", whose create action is sent
+only after a confirmation showing `key_lost_replace_warning`. The shell
+enforces that confirmation for every client: while `key_lost` is set, every
+create action (`DoorCreate`, `DoorCreateDevice`, `DoorCreateDice`,
+`DoorCreateWithSalt`, `EntropySourceAction::PickEntropySource`) is refused
+(`cb: door-create refused key-lost`, nothing else changes) unless
+`OnboardingAction::KeyLostAcknowledgeReplace` (`onboarding.key-lost-acknowledge-replace`,
+Slint `key-lost-acknowledge-replace`) came first; clients send it, then the
+create. The acknowledgement is State-only, ignored outside key-lost, and ends
+with the key-lost state. Import is never guarded. A successful identity reset
+also ends the state (the clear runs once `delete_secret` returns Ok; Android's
+`delete_secret` discards its errors today).
+Identifiers `onboarding.key-lost-card`, `onboarding.key-lost-restore`,
+`onboarding.key-lost-create`, `onboarding.key-lost-confirm`,
+`onboarding.key-lost-confirm-create`; fixture `onboarding-key-lost`.
+
 **Quiz.** `QuizView.quiz_positions: Vec<i32>` (asked word numbers, 1-based,
 ascending; set when the quiz opens, cleared on a pass) and
 `quiz_wrong_positions: Vec<i32>` (after a failed `QuizSubmit`: which of them
@@ -948,3 +977,5 @@ One line per contract change, newest last: date, what, the version after it.
 - 2026-12-17: additive (version stays 1), import autocomplete as data: `ImportKeyView::import_suggestion_words: SecretList` (the BIP-39 words for the last typed token, at most six, secret-typed like `import_suggestions`; Android renders one chip per element instead of splitting the Slint display line, whose "…" and "·" showed as chips and typed themselves into the phrase), one identifier (`import-key.suggestion.<n>`). No fixture change. Bindings and golden dump regenerated.
 - 2026-12-18: additive (version stays 1), capture protection becomes an opt-in setting (Sal, 2026-12-18): `SettingsView::block_screenshots` (default false; native-only, shell-written, persisted as `config.json` `"block_screenshots"`, a config without the key reads as off) and `SettingsAction::SetBlockScreenshots(bool)` at the end of the enum (native-only, logs `cb: block-screenshots on|off`). While it is off a native front end flags no window and asks nothing of `set_secure_screen`; while on, the same screens and dialogs as before are capture-proof. Identifier `settings.set-block-screenshots`. No fixture-count change. Bindings, golden dump and snapshots regenerated.
 - 2026-12-18: additive (version stays 1), build-type default for "Block screenshots" (Sal, 2026-12-18): `AppConfig::block_screenshots_default` (UniFFI default false; the native Android app passes true in a release build and false in a debuggable build) becomes the value of `SettingsView::block_screenshots` when `config.json` holds no saved choice. A saved true/false always wins. Apple and Slint keep false. No fixture change. Bindings and golden dump regenerated.
+- 2026-12-18: additive (version stays 1), persistent key-lost state: `OnboardingView::{key_lost, key_lost_title, key_lost_body, key_lost_replace_warning}` (defaults false / empty; set on a key-lost unlock, restore or reveal, cleared only by a saved create or import, never by a status update), five identifiers (`onboarding.key-lost-*`), fixture `onboarding-key-lost` (83 in all). Copy: `copy::KEYSTORE_KEY_LOST_{TITLE,BODY,REPLACE_WARNING}` replace `KEYSTORE_KEY_LOST`. Bindings, golden dump, `ids.txt` and fixture snapshots regenerated. See "Key lost" under the onboarding additions.
+- 2026-12-18: additive (version stays 1), key-lost create guard: `OnboardingAction::KeyLostAcknowledgeReplace` at the end of the enum (id `onboarding.key-lost-acknowledge-replace`, Slint callback `key-lost-acknowledge-replace`); while `OnboardingView::key_lost` is set the shell refuses every create action without it (`cb: door-create refused key-lost`); a successful reset ends the key-lost state. Copy: the key-lost body now ends "Nothing has been deleted. Restoring or creating a wallet replaces the saved wallet file." Bindings, golden dump, `ids.txt` and fixture snapshots regenerated.

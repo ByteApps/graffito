@@ -951,6 +951,10 @@ Views {
     },
     onboarding: OnboardingView {
         saved_key_present: false,
+        key_lost: false,
+        key_lost_title: "",
+        key_lost_body: "",
+        key_lost_replace_warning: "",
     },
     dice: DiceView {
         dice_needed: 50,

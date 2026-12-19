@@ -42,6 +42,12 @@ object Ids {
     const val OWN_RANDOMNESS = "onboarding.own-randomness"
     const val RANDOMNESS_FIELD = "onboarding.randomness-field"
     const val SAVED_KEY_NOTICE = "onboarding.saved-key-notice"
+    /** The persistent key-lost card on Welcome (`OnboardingView.keyLost`). */
+    const val KEY_LOST_CARD = "onboarding.key-lost-card"
+    const val KEY_LOST_RESTORE = "onboarding.key-lost-restore"
+    const val KEY_LOST_CREATE = "onboarding.key-lost-create"
+    const val KEY_LOST_CONFIRM = "onboarding.key-lost-confirm"
+    const val KEY_LOST_CONFIRM_CREATE = "onboarding.key-lost-confirm-create"
 
     const val PICK_ENTROPY_SOURCE = "entropy-source.pick-entropy-source"
     const val ENTROPY_DEVICE_ROW = "entropy-source.device-row"
@@ -291,7 +297,8 @@ object Ids {
     val constants: List<String> = listOf(
         NAV_BACK, TERMS_ACCEPT, TAB_NOTES, TAB_WALLET, TAB_SETTINGS,
         DOOR_CREATE_DEVICE, DOOR_CREATE_DICE, DOOR_CREATE_WITH_SALT, MORE_OPTIONS, MORE_OPTIONS_MENU, CREATE_12, CREATE_18, CREATE_DICE,
-        OWN_RANDOMNESS, RANDOMNESS_FIELD, SAVED_KEY_NOTICE, ENTROPY_DEVICE_ROW, ENTROPY_DICE_ROW, QUIZ_WORD_1, QUIZ_WORD_2, QUIZ_WORD_3,
+        OWN_RANDOMNESS, RANDOMNESS_FIELD, SAVED_KEY_NOTICE, KEY_LOST_CARD, KEY_LOST_RESTORE, KEY_LOST_CREATE, KEY_LOST_CONFIRM,
+        KEY_LOST_CONFIRM_CREATE, ENTROPY_DEVICE_ROW, ENTROPY_DICE_ROW, QUIZ_WORD_1, QUIZ_WORD_2, QUIZ_WORD_3,
         IMPORT_FEEDBACK, ACCOUNTS_SHOW_MORE, ACCOUNT_NAME_FIELD,
         DOOR_CREATE, DOOR_IMPORT, RESTORE_SAVED_KEY, STATUS, PICK_ENTROPY_SOURCE,
         DICE_COUNT, DICE_UNDO, DICE_CONTINUE, DICE_CLEAR, OPEN_DICE_CLEAR_CONFIRM,

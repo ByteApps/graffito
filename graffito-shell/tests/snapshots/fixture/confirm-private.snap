@@ -587,6 +587,7 @@ Views {
         compose_default_payfrom: "notebook",
         compose_default_coins: "fewest",
         compose_default_pq_mlkem: "on",
+        block_screenshots: false,
     },
     backup_words: BackupWordsView {
         advanced_expanded: false,
@@ -931,6 +932,10 @@ Views {
     },
     onboarding: OnboardingView {
         saved_key_present: false,
+        key_lost: false,
+        key_lost_title: "",
+        key_lost_body: "",
+        key_lost_replace_warning: "",
     },
     dice: DiceView {
         dice_needed: 50,

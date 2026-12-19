@@ -234,6 +234,7 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
         block_screenshots,
         block_screenshots_saved,
         saved_key_present: false,
+        key_lost_replace_ok: false,
         pending_import: None,
         pending_mnemonic: None,
         dice_rolls: Zeroizing::new(String::new()),

@@ -256,7 +256,14 @@ pub fn on_fund_rename_save(&mut self, text: String) {
 
 pub fn on_reset_identity(&mut self) {
         println!("cb: reset-identity");
-        let _ = keychain::delete_secret(KEYCHAIN_ACCOUNT);
+        // The key-lost state is about the saved blob, which this delete
+        // removes, so the state ends once the delete has been attempted and
+        // reported Ok. An Err would leave the state set, but on Android
+        // `delete_secret` currently discards its errors and always returns
+        // Ok (a later keystore step), so there the state always clears.
+        if keychain::delete_secret(KEYCHAIN_ACCOUNT).is_ok() {
+            self.end_key_lost();
+        }
         // Privacy: local stores cache decrypted note text — delete them.
         if let Ok(entries) = std::fs::read_dir(&self.data_dir) {
             for e in entries.flatten() {

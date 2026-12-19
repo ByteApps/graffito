@@ -5,6 +5,11 @@ use crate::app::*;
 
 impl State {
 pub fn on_pick_entropy_source(&mut self, kind: String) {
+        // Reached only through `DoorCreate`, which is guarded too; checked
+        // again so no create path skips the key-lost acknowledgement.
+        if self.create_refused_key_lost() {
+            return;
+        }
         let words = self.new_word_count;
         println!("cb: entropy-source {kind} words={words}");
         match kind.as_str() {
