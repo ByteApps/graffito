@@ -191,7 +191,7 @@ class WaveOneScreensTest {
         model.app.clearDispatched()
         tap(Ids.DOOR_CREATE_DEVICE)
         rule.onNodeWithTag(Ids.KEY_LOST_CONFIRM).assertIsDisplayed()
-        rule.onNodeWithText("This phone already has a saved wallet.", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("This phone already has a saved key.", substring = true).assertIsDisplayed()
         rule.onNodeWithTag(Ids.NAV_BACK).settledClick(rule)
         rule.waitForIdle()
         assertEquals("Cancel sends nothing", 0, count(Ids.KEY_LOST_CONFIRM))

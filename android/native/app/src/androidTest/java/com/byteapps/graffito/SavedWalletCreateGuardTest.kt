@@ -45,7 +45,7 @@ class SavedWalletCreateGuardTest {
     private var dataDir: File? = null
 
     /** Must equal graffito_shell::copy::SAVED_WALLET_REPLACE_WARNING's first sentence. */
-    private val savedWarning = "This phone already has a saved wallet."
+    private val savedWarning = "This phone already has a saved key."
 
     private fun shown(tag: String): Boolean = rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
 
