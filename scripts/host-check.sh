@@ -27,6 +27,11 @@ PASS_FLOOR=840
 LOG="${LOG:-$(mktemp -t graffito-host-check.XXXXXX)}"
 : > "$LOG"
 
+# Gate: enough free disk before building anything. A cold build in a fresh
+# worktree filled the disk on 2026-12-19 and the push failed with no command
+# able to run; this reclaims merged worktrees' target/ and fails early instead.
+if ! scripts/ensure-disk-space.sh; then echo "host check: FAIL (disk)"; exit 1; fi
+
 steps=(
   "cargo test -p graffito-platform -p graffito-shell -p graffito-ffi"
   "cargo test -p graffito-shell --features app --lib"

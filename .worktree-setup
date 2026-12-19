@@ -2,6 +2,10 @@
 # Run by `wt add` in each new worktree (cwd = the new worktree).
 # Turns on the repo's git hooks (the pre-push host check) for the clone.
 set -uo pipefail
+# A new worktree means a cold build soon: always reclaim merged worktrees'
+# target/ here, whatever the free space, so build output never piles up; only
+# warns when still below the floor (the host check fails on it).
+[ -x scripts/ensure-disk-space.sh ] && { scripts/ensure-disk-space.sh --reclaim || echo "warning: low disk; free space before building"; }
 if [ -x scripts/ensure-git-hooks.sh ]; then
   scripts/ensure-git-hooks.sh --report
 fi

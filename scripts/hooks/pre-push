@@ -28,11 +28,13 @@ start=$SECONDS
 rc=$?
 took=$((SECONDS - start))
 # git holds the connection to the remote open while this hook runs. A cold
-# build (a fresh worktree) once took 14 minutes, the remote dropped the idle
-# connection, and the push failed after a PASS. Say so loudly.
+# build (a fresh worktree) took 14 minutes twice (2026-12-18, 2026-12-19); the
+# remote dropped the idle connection and the push failed quietly after a PASS.
+# So a slow PASS aborts the push on purpose, with a clear message: the build
+# is warm now and the next push's check takes a minute or two.
 if [ $rc -eq 0 ] && [ $took -gt 300 ]; then
-  echo "pre-push: WARNING: the host check took ${took}s; the remote may have dropped the connection." >&2
-  echo "pre-push: check that the push landed (git status -sb must not say 'ahead'); if not, push again (the build is warm now)." >&2
-  echo "pre-push: in a fresh worktree, run scripts/host-check.sh once before the first push." >&2
+  echo "pre-push: the host check PASSED but took ${took}s, long enough for the remote to drop the connection." >&2
+  echo "pre-push: push aborted on purpose. Push again: the build is warm, the check will be quick." >&2
+  rc=1
 fi
 exit $rc

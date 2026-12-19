@@ -12,6 +12,7 @@ Each slice of work is its own PR into `native-ui`.
 4. When CI is green, merge with:
    `gh pr merge N -R ByteApps/graffito --merge --match-head-commit <sha>`
    The sha pins the merge to the commit you reviewed.
+5. Remove the merged PR's worktree with `wt rm <name>`. Each worktree keeps its own Rust build output (often 5-15 GiB), and about 45 of them filled the disk on 2026-12-19. `wt add` also reclaims merged worktrees' `target/`, and the host check refuses to build below 20 GiB free.
 
 Push with an explicit target, `git push origin HEAD:<remote-branch>`. Never filter push output to nothing, and check `git status -sb` is not "ahead" before you say a fix is in CI.
 
@@ -117,8 +118,11 @@ Gates added so far, newest first, with the failure that prompted each:
 - A protocol change met an older copy of itself (#99's heartbeat lock read a pre-heartbeat holder's age as staleness and broke into a live run). An absent heartbeat now means "older holder", so wait (#103). Any change to a cross-worktree protocol must handle the old side.
 - A gate test skipped where its precondition was missing (Wave 4's write-path test had no node in CI). CI and native-verify pass `require_node=1`, and a missing node fails instead of skipping.
 - A truncated emulator system-image download (0 tests, #101's first run). CI installs the image with retries before the emulator step.
+- An APK install that failed before any test ran ("Can't find service: package", #133's shard 1): the emulator had booted but its package service was not up. The emulator script waits for `adb shell pm path android` (180 s cap) and fails by name.
 - A dependency download outage failed the required check with zero tests run (twice in one day). CI builds the APKs first and retries download failures only (#98). Workflow shells here are `bash -e` without pipefail: set it before piping a command whose status matters.
 - A merge was refused as "base branch policy prohibits" with the required check green (#94): stale cancelled or failed runs on the head. Merge `native-ui` into the branch locally, push, and let CI run fresh.
 - Two verify runs at once (two workers' pgrep checks raced). `native-verify.sh` holds a machine-wide lock, and a later run waits.
 - A full disk failed a build deep in cargo (370 MiB free). Preflight fails below 20 GiB free and names the biggest target dirs.
+- A push that failed quietly after a 701 s PASS (2026-12-19; also 2026-12-18): the remote drops the idle connection during a cold build. A host check over 300 s now aborts the push on purpose with "push again"; the build is warm by then.
+- A pre-push host check in a fresh worktree filled the disk completely, the push failed and no command could run (2026-12-19): the floor and the reclaim lived only in native-verify. `scripts/ensure-disk-space.sh` now runs in the host check (so on every push), in native-verify's preflight and in `wt add`.
 - A push silently failed (#93: the local branch was `agent/...`, the remote `native-ui-...`, so a bare `git push` refuses, and a grep filter hid the error). Always push with an explicit `HEAD:<remote-branch>`, never filter push output to nothing, and confirm `git status -sb` is not "ahead" before saying a fix is in CI.

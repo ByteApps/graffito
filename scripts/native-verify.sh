@@ -51,7 +51,7 @@ ALL_STEPS="preflight rust node bridge ios android macos slint sheets"
 # selfcheck-allow: the deny-lists themselves
 DENY_VARS='^(ANDROID_UPLOAD_.*|APP_STORE_CONNECT_.*|ASC_.*|FASTLANE_.*|MATCH_.*|GH_TOKEN|GITHUB_TOKEN)$' # selfcheck-allow
 DENY_WORDS='signing\.env|\.\./private|appstore/|fastlane|archive-upload|play-release|testflight|ANDROID_UPLOAD|APP_STORE_CONNECT' # selfcheck-allow
-CALLED_SCRIPTS="scripts/native-verify.sh scripts/port-locks.sh scripts/dir-lock.sh scripts/regtest-node.sh scripts/build-bridge.sh scripts/gather-contract-changelog.sh scripts/check-release-no-hooks.sh scripts/ensure-apple-hooks.sh scripts/render-all.sh scripts/tests/mac-driver-test.sh scripts/mac_driver.py scripts/check-shots.sh scripts/junit-totals.py scripts/ensure-git-hooks.sh"
+CALLED_SCRIPTS="scripts/native-verify.sh scripts/port-locks.sh scripts/dir-lock.sh scripts/regtest-node.sh scripts/build-bridge.sh scripts/gather-contract-changelog.sh scripts/check-release-no-hooks.sh scripts/ensure-apple-hooks.sh scripts/render-all.sh scripts/tests/mac-driver-test.sh scripts/mac_driver.py scripts/check-shots.sh scripts/junit-totals.py scripts/ensure-git-hooks.sh scripts/ensure-disk-space.sh"
 
 # Runs before any step, whatever --only/--skip say; names only, never values.
 deny_vars_check() {
@@ -246,24 +246,8 @@ step_preflight() {
   { cargo --version; rustc --version; xcodebuild -version | head -2; xcodegen --version
     python3 --version; bitcoind --version | head -1; adb version | head -1
     magick -version | head -1; java -version 2>&1 | head -1; } 2>&1 | sed 's/^/  /'
-  # Gate: enough free disk. A full disk surfaces as "No space left on device"
-  # deep inside cargo or the emulator, long after the run started.
-  local min_gib="${NATIVE_VERIFY_MIN_FREE_GIB:-20}" free_gib
-  free_gib=$(df -Pk "$ROOT" | awk 'NR==2{printf "%d", $4/1048576}')
-  echo "free disk  ${free_gib} GiB on the volume of $ROOT (need >= ${min_gib})"
-  if [ "$free_gib" -lt "$min_gib" ] && [ "${NATIVE_VERIFY_RECLAIM:-1}" = 1 ]; then
-    reclaim_merged_targets
-    free_gib=$(df -Pk "$ROOT" | awk 'NR==2{printf "%d", $4/1048576}')
-    echo "free disk  ${free_gib} GiB after reclaiming"
-  fi
-  if [ "$free_gib" -lt "$min_gib" ]; then
-    echo "FAIL: only ${free_gib} GiB free, need ${min_gib} GiB (override: NATIVE_VERIFY_MIN_FREE_GIB)."
-    echo "Biggest target dirs:"
-    du -sk "$ROOT"/../graffito*/target 2>/dev/null | sort -rn | head -8 \
-      | awk '{printf "  %6.1f GiB  %s\n", $1/1048576, $2}'
-    echo "Hint: delete the target/ of merged worktrees (wt ls; rm -rf ../<merged-worktree>/target)."
-    rc=1
-  fi
+  # Gate: enough free disk (reclaims merged worktrees' target/ first). Shared with host-check and wt add.
+  "$ROOT/scripts/ensure-disk-space.sh" || rc=1
   # Self-check: signing/upload words must not appear outside comments.
   local f hits
   for f in $CALLED_SCRIPTS; do
@@ -272,28 +256,6 @@ step_preflight() {
   done
   [ $rc = 0 ] && echo "self-check: no signing/upload references in the scripts this loop calls"
   return $rc
-}
-
-# Build outputs of sibling worktrees whose branch is already merged into origin/native-ui: rebuildable, and the
-# usual reason the disk fills (three runs stopped on it on 2026-12-14). Never this worktree, never a worktree with
-# uncommitted changes, never the one a running verify holds the lock for. NATIVE_VERIFY_RECLAIM=0 turns it off;
-# NATIVE_VERIFY_RECLAIM_DRY=1 only lists.
-reclaim_merged_targets() {
-  local wt branch head held
-  held="$(awk '{print $2}' "$LOCK_DIR/run" 2>/dev/null || true)"
-  git -C "$ROOT" fetch -q origin native-ui 2>/dev/null || true
-  for wt in "$ROOT"/../graffito*/; do
-    wt="$(cd "$wt" && pwd)"
-    [ "$wt" = "$ROOT" ] && continue
-    [ -d "$wt/target" ] || continue
-    [ -n "$held" ] && [ "$wt" = "$held" ] && continue
-    head="$(git -C "$wt" rev-parse -q --verify HEAD 2>/dev/null)" || continue
-    [ -z "$(git -C "$wt" status --porcelain --untracked-files=no 2>/dev/null)" ] || continue
-    git -C "$ROOT" merge-base --is-ancestor "$head" origin/native-ui 2>/dev/null || continue
-    branch="$(git -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null)"
-    echo "reclaim: $(du -sk "$wt/target" | awk '{printf "%.1f GiB", $1/1048576}') in $wt/target ($branch, merged)"
-    [ "${NATIVE_VERIFY_RECLAIM_DRY:-0}" = 1 ] || rm -rf "$wt/target"
-  done
 }
 
 # ---- 2 rust ----------------------------------------------------------------
