@@ -12,9 +12,10 @@
 # Internal docs kept in the private workspace companion
 # (prime/private/graffito) — not published in this (public-ready)
 # repo. Copies live there; these are the working-tree originals a local
-# checkout may still have on disk from before the move.
-/CLAUDE.md
-/DEVELOPMENT.md
+# checkout may still have on disk from before the move. CLAUDE.md and
+# DEVELOPMENT.md are public; their private counterparts link in as *.local.md.
+/CLAUDE.local.md
+/DEVELOPMENT.local.md
 /EXTERNAL-FUNDING-STATUS.md
 /SIGNING-NOTARIZATION.md
 /UPSTREAM-ISSUES.md

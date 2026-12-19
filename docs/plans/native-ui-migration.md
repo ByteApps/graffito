@@ -715,7 +715,7 @@ build and test logs in files and only verdict lines on the terminal.
 9. **Contact sheet.** ImageMagick builds one image per screen, Slint, iOS,
    macOS, Android side by side, and an `index.html` over all 28.
 10. **Review.** I run the `design-reviewer` subagent
-    (kept in the enclosing Claude Code workspace, not this repo) on the run directory and save its
+    (a user-level agent, which reads this repo's `docs/DESIGN-REVIEW.md`) on the run directory and save its
     review as `review.md` there, one entry per screen and platform, against
     this rubric: content parity with the Slint screen (every value and
     control present or listed as moved); hierarchy and one clear primary
