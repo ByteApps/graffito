@@ -1,0 +1,124 @@
+# Review: what a change must pass before it merges
+
+This is the bar for a pull request into `native-ui`. See `DEVELOPMENT.md` for setup and `docs/TESTING.md` for the test suites. Mechanics of the emulator run are in `docs/native-verify.md`. The contract rules are in `docs/plans/native-ui-contracts.md`.
+
+## 1. The merge loop
+
+Each slice of work is its own PR into `native-ui`.
+
+1. Run `scripts/host-check.sh` before every push. `scripts/hooks/pre-push` does it for you once `git config core.hooksPath scripts/hooks` is set.
+2. Open the PR. Review it: code review (section 2), design review for UI (section 3), key and encryption review where it applies (section 4), a `scripts/native-verify.sh` run on the emulator, and PR CI (section 5).
+3. Fix every finding, then re-run what the fix touches.
+4. When CI is green, merge with:
+   `gh pr merge N -R ByteApps/graffito --merge --match-head-commit <sha>`
+   The sha pins the merge to the commit you reviewed.
+
+Push with an explicit target, `git push origin HEAD:<remote-branch>`. Never filter push output to nothing, and check `git status -sb` is not "ahead" before you say a fix is in CI.
+
+Anything that merges into `main` or ships to testers is a maintainer decision. It is never automatic. The `Deliver` workflow (`.github/workflows/deliver.yml`) runs on every push to `main`.
+
+## 2. Code review
+
+Look at:
+
+- **Correctness.** Does it do what the PR says, including the error and exit paths?
+- **Contracts are additive.** A change to the bridge between shell and native UI only adds (a field with a default, a variant at the end, a new action or fixture). Each contract change is its own PR with a new file in `docs/plans/native-ui-contracts.d/`. A screen PR never edits `graffito-shell`, a fixture or a snapshot. See "Rules for changing a contract" in `docs/plans/native-ui-contracts.md`.
+- **No secrets in logs.** No seed, key, passphrase or decrypted note text in `cb:` lines, logcat, errors or screenshots.
+- **Tests that fail without the fix.** Revert the fix and check the new test goes red.
+- **Test state comes from the shell.** Fixtures and `copy()` with named fields, never hand-built lists, and never a route assigned by hand.
+
+## 3. Design review
+
+For any UI change, run the `design-reviewer` subagent on a native-verify run directory. The agent is a generic user-level Claude Code agent of the maintainer's, not part of this repo (a contributor without it asks the maintainer to run it); it reads Graffito's profile in [docs/DESIGN-REVIEW.md](DESIGN-REVIEW.md). A check a review round missed goes into that profile.
+
+Changes to [docs/DESIGN.md](DESIGN.md), the living design guide, get the same reviewer, whoever wrote them: the agent reviews the diff against the code and the plans, and the change merges only once it approves. UI work itself is usually written by the `design-implementer` subagent, which reads DESIGN.md and DESIGN-REVIEW.md first.
+
+Findings come back as **blocker**, **fix** or **note**. UI work is done at zero blockers and zero open fixes. Every fixed blocker gets a screenshot of the state it fixed, at the largest font too.
+
+The reviewer needs real flows, not only fixtures. Before any phone hand-test, run a scripted emulator walk-through on the real shell of every flow under test, and hand its ordered screenshots and the launcher icon to the reviewer. See "Design review" in `docs/native-verify.md`.
+
+## 4. Key and encryption code
+
+Any change to key material or encryption code, however small, is implemented by the `key-crypto-implementer` subagent and reviewed by the `key-crypto-reviewer` subagent before it merges. Both are generic user-level agents of the maintainer's; they read the path list below.
+
+The paths:
+
+- `notes-core/`
+- `graffito-core/` (the seclabel module)
+- `app-core/`: identity, derive, keyexport, passphrase, pqkeys, secret_file, seedqr, spending, and the compose and confirm signing paths
+- `graffito-platform/`: keychain, data_protection, presence
+- native code that stores or shows secrets
+
+Split such work so the key or crypto edit is its own unit. Any diff that touches these paths gets the reviewer, whoever wrote it. If the reviewer is unavailable, the review waits and the change does not merge. It is never reviewed by a substitute.
+
+## 5. CI
+
+Workflow: `.github/workflows/ci.yml`. On a PR it runs:
+
+| Job | What it proves | What it does not |
+| --- | --- | --- |
+| Core crates (Linux) | `notes-core`, `graffito-core`, `graffito-shell` (also with `uniffi`), `graffito-flows` and `app-core` tests pass, plus the Core RPC conformance test. | Anything that links the keychain or the Slint app. |
+| Changed paths | Decides which of the app jobs the PR needs. | Nothing by itself. |
+| Mac app (build + tests) | The Slint app builds and its tests pass, including `graffito-shell --features app` and `graffito-ffi` (including the contract test). | Signing, Keychain with a signed build, device behaviour. |
+| iOS app (build) | The Slint app compiles for iOS. | That it runs. |
+| Android app (build) | The Slint app builds for Android. | That it runs. |
+| Native Android tests (4 shards) | The Compose UI against the real and fixture shell on an emulator, with a test count floor per run. | Real devices, the Apple UI, mainnet. |
+| Native Android app | The APK builds and the shard results are complete and balanced. | Release signing. |
+| Re-run Apple jobs after a runner shortage | Retries Apple jobs when the runner pool, not the code, failed them. | Code quality. |
+
+What CI never covers: the SwiftUI app on a simulator (run `scripts/native-verify.sh`, see `docs/native-verify.md`), real hardware, and anything that needs a signed build.
+
+Babysit every run to the end. A red run is not "probably a flake": read the failure, fix it, and add a gate (next section). A flake gets a gate too.
+
+## 6. Every failure tightens a gate
+
+When a PR fails CI, or comes back from code or design review, the fix is not done until the gate that should have caught it earlier is tightened too. That can be a test, a check in `scripts/native-verify.sh` or CI, a line in the design reviewer's rubric, or a rule in a worker brief. Each round should make the next one faster.
+
+Gates added so far, newest first, with the failure that prompted each:
+
+- A test helper set the route by hand instead of dispatching the real action, which hid an exit path (pending-mnemonic: Back to Welcome kept the staged phrase; the key and encryption reviewer caught it). A test of a navigation or exit path dispatches the real action (`UiAction::NavBack`, the door, the confirm), never assigns `screen` or the route directly. Implementer briefs say so.
+- Pushes skipped part of the host set (the modal-fixture gate in #128 and stale fixture snapshots in #125), and a hand-typed zsh loop "ran" the set with every command "not found". The set now lives in `scripts/host-check.sh` (step exit codes plus a passed-test floor), and `scripts/hooks/pre-push` runs it on every push once `git config core.hooksPath scripts/hooks` is set (#129). Read the emulator verdict before pushing, and never chain a push with a verify run.
+- An Android shard failed after 14 minutes with no test named in the log (W6). `junit-totals.py` now names every failing test as an `::error` annotation and exits 1, so `--log-failed` shows it (#129).
+- Network flakes outside the retry patterns: a Gradle wrapper download "Connection refused", "was not found in any of the following sources", and a signature-repo fetch that could not reach github.com. The Gradle retry now matches connect errors too, and that fetch retries (#129). Every failure, flake included, gets a fix like these.
+- Black screenshots of capture-protected screens (read path, #89 round 1). Screenshot tests use an unbound `SecureWindow`, and native-verify fails a near-uniform shot.
+- Text cut off at the largest font (#89 rounds 1-2). Largest-font screenshots are mandatory per screen, and a test asserts no text overflow at font scale 2.
+- A filter bug that was really hand-built test state (#89). Test and screenshot states come from shell fixtures, changing only named fields with `copy()`. Never hand-assemble lists.
+- 112 of 152 shell tests never ran in CI (#93). CI now runs `graffito-shell --features app` (in the Mac job, because the feature does not build on Linux), and test jobs print their totals.
+- A CI job with no test count (#90). Test jobs print totals and fail below a floor, so an empty run cannot pass.
+- Debug Mac builds shared the real data and Keychain (#92). A Debug build now refuses to start without an explicit opt-in.
+- A warning scrolled out of a fixed-height dialog at the largest font (the Wave 3 reset dialog; the truncation check could not see it). The overflow check also flags dialog text outside its scroll viewport.
+- A dialog with two commit buttons dropped a pasted field on Save (Wave 3 rename contact). One Save commits every field, with a test.
+- A blocker fix was verified only in code (Wave 3 round 2: the rename dialog's invalid-key state had no shot). Every fixed blocker gets a screenshot of the state it fixed, at the largest font too.
+- Two screenshots of the same state under different names (Wave 3 contacts and contacts-recent). Duplicate captures now fail the pass.
+- A tap right after typing hit the keyboard instead of the button (F02, then `WaveThreeScreensTest.customNodeRow...`). Screen tests click through `settledClick` (keyboard settled, scrolled into view, bounds still). For a flake that only passes when it wins a race, make it lose the race on purpose first, so the fix is proven and not waited out.
+- A liveness check could not see other processes (a sandboxed `kill -0` called a live verify run's lock dead). The lock now uses a heartbeat file (#99).
+- An error, or the reason for a disabled main button, sat in the page body, below the fold at large fonts or with a section open (Wave 4 Confirm and Compose, caught by the duplicate-screenshot gate). Such text goes in the bottom bar next to the button.
+- A test skipped itself locally without a CI-only env var (the Slint UI harness needs `SLINT_EMIT_DEBUG_INFO=1`). native-verify now runs it with the same env as CI (#107). Worker done-commands must too.
+- A test failed in CI with no reason (a wait timed out). Wait on the outcome line, fail with its message, and keep the device log (#105).
+- The test environment differed between local and CI (CI's Core 29.0 node refused a multi-recipient note that the local 31.1 node accepts). The CI node is pinned to the same relay policy, and the version is in the log.
+- A CI condition matched a list of outcomes and missed the real one (#109: a runner shortage came back as "cancelled" and the re-run was skipped). Condition on "not success" and let the step check the evidence.
+- A local command blocked forever on a missing device (`adb -s <serial> ...` waits for it). Never address a device you did not start, and confirm a background run actually started (check its log) before waiting.
+- A merge was refused for the token's missing `workflow` scope (#110). When the base changed `ci.yml` after a PR branched, merge the base into the branch locally and push over SSH first, so GitHub's merge writes no new workflow file. Order PRs that touch `ci.yml` one at a time.
+- Two tests shared state on a node that keeps it for the run (#113: Wave 5B's 330-sat note marker on the key every real-mode class imported broke Wave 4's exact-balance wait; local subsets never ran both). Use one key per real-mode class, claimed through `RealEnv.claimKey`, which fails the run by name on a reuse. Run a new real-mode class locally together with the existing ones before the PR.
+- A Speed up that vanished, and a Core refresh that failed after one, both in the shipping app (#112, found by Wave 5A's regtest test). The app logs why a pending note cannot be sped up (`cb: note-bump refused`), and native-verify keeps the device log locally too (`logs/device-logcat.txt`).
+- A test no gate ran (graffito-ffi's fixture count sat at 67 while the shell had 69, then 77: CI's Core crates job skipped the crate, and local subset runs skip native-verify's rust step). CI's Mac job now tests graffito-ffi (#113; it links the keychain, so it does not build on Linux, which the first try missed). A crate with tests must be in some CI job that can build it. A wave that adds fixtures runs the rust step before its PR.
+- A test passed only on one toolchain (graffito-ffi's `tests/contract.rs` looked for rlibs next to its executable; cargo on stable 1.100 moved each unit into `build/<pkg>/<hash>/out/`, so CI found none while the pinned 1.96.1 passed). Fixed in #115 by searching both layouts. CI's Mac job runs the full crate on stable, so a layout or toolchain drift fails a PR instead of a local upgrade.
+- CI on native-UI PRs crept from 5-14 min to 40-65 min unnoticed: one job ran the whole emulator suite (about 250 tests, 44 min) and every failure re-ran all of it. It is now 4 class shards (#117, 20 min wall clock), balanced by measured seconds in `scripts/android-test-shard.py`, and the required check fails unless every class reported results. When a run's slowest shard is more than about 5 min over the others, refresh `MEASURED` with `--timings` on that run's JUnit artifacts.
+- A shell change broke the root crate's `core_rpc_wiring_contract` (it walks `graffito-shell/src/app`) and the implementer never saw it: the done-command ran only `cargo check --bin graffito`, not the root lib tests. Any brief that touches `graffito-shell/src/app` includes `cargo test --locked -p graffito --lib` in its done-command.
+- graffito-ffi `real_tests` flaked twice: a positive "the listener heard section X" was read the instant `wait()` saw the state, but the callback for that publish lands later. A positive assertion on asynchronous delivery polls with a deadline (`heard_soon`). Only a "was NOT delivered" check reads immediately.
+- The phone test kit sent the tester to screens that don't exist (a Settings path, Network on the import screen, a "Contacts" screen), written from memory of the Slint app instead of from the native UI. Every step in a hand-test script names the path as the native screens label it, checked against the Kotlin source (or walked on the emulator) before it goes to the tester.
+- The first phone hand-test found five bugs no review caught, because the design reviewer only ever saw fixture screenshots, one window at a time, with no real shell, no network and no flow. Before any phone hand-test, run a scripted emulator walk-through on the real shell of every flow under test (real typing, the scanner from every place it opens including inside sheets, Save and Cancel). Its ordered screenshots plus the launcher icon go to the design reviewer, and one real testnet4 network call runs from the emulator.
+- Save on Add external wallet froze for 30 s a tap on a real phone: the funding scan ran on the shell thread (copied as-is from the Slint app), and no native test ever made a real network call, so the first real HTTPS request happened on the phone. The error also dropped reqwest's cause, and the `cb:` log never reached logcat. Gates: no network call on the shell thread (a flow test with a slow mock transport checks the screen stays live); transport errors keep their source chain; one real-network smoke on a device or emulator before a phone hand-test.
+- The scanner opened under the compose options sheet on a real phone: the scanner was a composable in the activity window, and every sheet or dialog is its own window above it. Tests only opened the scanner from full screens. An overlay that can be opened from inside a sheet or dialog gets its own window, and a test opens it from inside a sheet and clicks its controls.
+- Import-screen word chips showed "..." and "·" on a real phone: the shell sent a display string built for Slint, and Android split it on spaces; no test looked at the chips' text. A view field a native UI parses must be structured (a list, not a formatted line), and the import test asserts every chip is a word-list word.
+- A full disk stopped verify runs three times in a day. Preflight now reclaims merged worktrees' `target/` itself (#106).
+- A gate rule was too broad for a new pattern (the overflow gate treated a scrolling bottom sheet like a dialog). Narrow it with a self-test for both sides and a mutation run, never an allow-list entry.
+- A CI job's trigger condition was never exercised (#101's re-run job skipped its first real shortage: `needs` reported failure, not cancelled). Test a workflow job's `if:` against the event that should fire it, not only its script body.
+- A protocol change met an older copy of itself (#99's heartbeat lock read a pre-heartbeat holder's age as staleness and broke into a live run). An absent heartbeat now means "older holder", so wait (#103). Any change to a cross-worktree protocol must handle the old side.
+- A gate test skipped where its precondition was missing (Wave 4's write-path test had no node in CI). CI and native-verify pass `require_node=1`, and a missing node fails instead of skipping.
+- A truncated emulator system-image download (0 tests, #101's first run). CI installs the image with retries before the emulator step.
+- A dependency download outage failed the required check with zero tests run (twice in one day). CI builds the APKs first and retries download failures only (#98). Workflow shells here are `bash -e` without pipefail: set it before piping a command whose status matters.
+- A merge was refused as "base branch policy prohibits" with the required check green (#94): stale cancelled or failed runs on the head. Merge `native-ui` into the branch locally, push, and let CI run fresh.
+- Two verify runs at once (two workers' pgrep checks raced). `native-verify.sh` holds a machine-wide lock, and a later run waits.
+- A full disk failed a build deep in cargo (370 MiB free). Preflight fails below 20 GiB free and names the biggest target dirs.
+- A push silently failed (#93: the local branch was `agent/...`, the remote `native-ui-...`, so a bare `git push` refuses, and a grep filter hid the error). Always push with an explicit `HEAD:<remote-branch>`, never filter push output to nothing, and confirm `git status -sb` is not "ahead" before saying a fix is in CI.

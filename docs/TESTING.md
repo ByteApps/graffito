@@ -1,0 +1,286 @@
+# Testing
+
+A map of every test layer: where it lives, what it proves, how to run it.
+All commands run from the repo root with `export PATH="$HOME/.cargo/bin:$PATH"`.
+
+Run everything that needs no emulator or simulator with
+`scripts/host-check.sh` (the pre-push hook does). The emulator and simulator
+layers run through `scripts/native-verify.sh`; see
+[native-verify.md](native-verify.md). Setup and push rules:
+[../DEVELOPMENT.md](../DEVELOPMENT.md).
+
+## Layer table
+
+Times are only given where measured. "Warm" means a warm `target/`.
+
+| Layer | Lives in | Proves | Command |
+|---|---|---|---|
+| Shell unit and integration | `graffito-shell/src`, `graffito-shell/tests/` | The UI-free shell: routes, actions, fixtures, ids, secret fields, dependency rules | `cargo test --locked -p graffito-shell` |
+| Shell with UniFFI | same | The bridge wire types and the "action covers callbacks" test | `cargo test --locked -p graffito-shell --features uniffi` |
+| Shell app feature | same | The real shell (`app` feature, tests in `src`) | `cargo test -p graffito-shell --features app --lib` |
+| Bridge | `graffito-ffi/src`, `graffito-ffi/tests/contract.rs` | Bridge types, fixture list, golden interface dump | `cargo test --locked -p graffito-ffi` |
+| Platform | `graffito-platform/src` (tests inline) | The platform wrappers (for example presence) | `cargo test -p graffito-platform` |
+| Slint UI flows | `src/tests/` (root crate `graffito`), `tests/` | The Slint app's screens and source contracts | `SLINT_EMIT_DEBUG_INFO=1 cargo test --locked -p graffito` |
+| Flow specs | `graffito-flows/`, `graffito-shell/flows/F01..F14-*.json` | Flow JSON matches the Rust definitions, every flow is valid, F14 runs headless | `cargo test --locked -p graffito-flows` |
+| Crypto and chain | `notes-core/`, `graffito-core/`, `app-core/tests/` | Envelope, keys, seeds, store, chain clients | `cargo test --locked -p notes-core -p graffito-core` and `cargo test --locked -p app-core` |
+| Lints | `scripts/check-android-ids.py`, `scripts/check-bare-clicks.sh` | Android test tags and clicks follow the rules | see below |
+| Android instrumentation | `android/native/app/src/androidTest` | The native Android app on an emulator | `scripts/native-verify.sh` (below) |
+| Apple tests | `apple/GraffitoTests`, `apple/GraffitoUITests` | The native Apple app on a simulator or in-process on macOS | `scripts/native-verify.sh --only preflight,bridge,ios` |
+| Regtest end to end | `scripts/regtest-e2e.sh` | The full pipeline against a real node | below |
+
+`host-check.sh` runs these steps, in order: the shell, ffi and platform
+tests; the shell `app` feature tests; the root crate lib tests; the flow
+tests; the bridge `--check`; the two lints; the contract change-log check. It
+fails if fewer Rust tests pass than its floor (`PASS_FLOOR` in the script).
+Raise the floor when the suite grows.
+
+## Rust layers
+
+### graffito-shell
+
+- Integration tests: `graffito-shell/tests/` (`fixture_snapshots.rs`,
+  `ids_snapshot.rs`, `actions_cover_callbacks.rs`, `input_sequence.rs`,
+  `secret_fields_contract.rs`, `shell_write_ack.rs`,
+  `dependency_contract.rs`).
+- `fixture_snapshots.rs` holds the fixture gates:
+  - `snapshots_match`: every fixture equals its file under
+    `graffito-shell/tests/snapshots/`.
+  - `every_route_has_a_fixture_named_after_it`.
+  - `every_modal_has_a_fixture_that_opens_exactly_it`.
+  - `every_modal_in_the_ui_has_a_fixture`: see "The fixture gate".
+  - `fixtures_are_deterministic`, `fixtures_hold_no_full_mainnet_address`,
+    `modal_enum_matches_the_fixture_names`.
+- `ids_snapshot.rs` pins the accessibility id list in
+  `tests/snapshots/ids.txt`.
+- `dependency_contract.rs` keeps `graffito-shell` free of Slint and UniFFI in
+  its default build. The same check by hand:
+  `cargo tree -p graffito-shell --prefix none --format '{p}' | grep -ciE '^(slint|uniffi)'`
+  must print `0`.
+
+Regenerate snapshots only on purpose, then read the diff:
+
+    UPDATE_SNAPSHOTS=1 cargo test -p graffito-shell --test fixture_snapshots
+    UPDATE_SNAPSHOTS=1 cargo test -p graffito-shell --test ids_snapshot
+
+### graffito-ffi
+
+`cargo test --locked -p graffito-ffi`, also with `--features test-hooks`.
+
+- `tests/contract.rs`: the built bridge metadata equals the golden dump
+  `graffito-ffi/contract/interface.txt`. It reads built libraries, so it
+  needs the toolchain that built them; CI runs it on stable.
+- In `src/lib.rs`: the bridge's `fixture_names()` equals
+  `graffito_shell::fixture_names()`. A fixture added to the shell fails this test
+  until the bridge list matches.
+- `src/real_tests.rs`: the real shell through the bridge. A positive check on
+  asynchronous delivery polls with a deadline (`heard_soon`); only a "was not
+  delivered" check reads once.
+
+This crate links the keychain, so it does not build on Linux. CI tests it on
+the Mac job.
+
+### graffito-platform
+
+Tests are inline in `graffito-platform/src` (for example `presence.rs`).
+`cargo test -p graffito-platform`.
+
+### Root crate: Slint UI flow tests
+
+`cargo test --locked -p graffito --lib` runs `src/tests/`. The `ui_flow_*`
+files drive the Slint UI headlessly. Several `*_contract.rs` files read the
+source text and fail on a forbidden pattern (for example
+`core_rpc_wiring_contract` walks `graffito-shell/src/app`). A change under
+`graffito-shell/src/app` can break these without touching the root crate, so
+run this command for any such change.
+
+The UI harness needs `SLINT_EMIT_DEBUG_INFO=1` or it skips itself. CI and
+`native-verify.sh` set it:
+
+    SLINT_EMIT_DEBUG_INFO=1 cargo test --locked -p graffito
+
+The files in `tests/` (`ui_harness_*`, `ui_measure_*`, `qr_roundtrip`,
+`type_scale_contract`) run with the same command.
+
+### graffito-flows
+
+Flow specs are data: `graffito-shell/flows/F01-create-seed.json` to
+`F14-screen-tour.json`. The Rust definitions in `graffito-flows/src/defs.rs`
+are the source of truth, and the JSON is generated from them.
+
+    cargo test --locked -p graffito-flows
+    UPDATE_SNAPSHOTS=1 cargo test -p graffito-flows    # regenerate JSON and summary
+
+The tests fail if the JSON drifted, if a flow names an unknown accessibility
+id, or if F14 does not run green headless. The Swift (`FlowSpecTests`) and
+Kotlin (`FlowSpecTest`) decoders read the same JSON on the simulator and
+emulator.
+
+### Crypto and chain crates
+
+- `cargo test --locked -p notes-core -p graffito-core`
+- `cargo test --locked -p app-core --lib --bins` plus each test file under
+  `app-core/tests/`. Two files need a live node and are left out of the
+  default set: `core_rpc_conformance` (run with `--test-threads=1`) and
+  `electrum_conformance`.
+- `core_rpc_conformance` needs a node and fails without one. It is not a
+  skip. A run that finishes in under a second did not run.
+
+Changes to key, signing or encryption code have extra review rules; see
+[REVIEW.md](REVIEW.md).
+
+### Contract-only fast run
+
+`scripts/native-verify.sh --contracts` runs only the contract checks (shell,
+ffi, flows, the dependency check, the golden dump). About 45 seconds warm.
+Run it before opening a screen or contract pull request.
+
+## Lints
+
+    python3 scripts/check-android-ids.py
+    scripts/check-bare-clicks.sh
+
+- `check-android-ids.py`: every test tag in the Android app comes from
+  `graffito-shell/tests/snapshots/ids.txt`. It runs in under a second. The
+  emulator twin is `IdentifiersTest`, which needs a full build first.
+- `check-bare-clicks.sh`: no bare `.performClick()` in the instrumentation
+  tests. Use `settledClick(rule)` (`SettledClick.kt`). Opt out on one line
+  with `// bare-click-ok: <reason>`.
+
+## Android instrumentation tests
+
+Tests: `android/native/app/src/androidTest/java/com/byteapps/graffito/`.
+They drive the real activity on an emulator against the hooks-on `.so`
+(`scripts/build-bridge.sh --android --test-hooks`).
+
+Run the whole suite, or a subset by class name:
+
+    scripts/native-verify.sh --only preflight,bridge,android
+    NATIVE_VERIFY_ANDROID_TESTS="ReadPathScreensTest,StorageTest" \
+      scripts/native-verify.sh --only preflight,bridge,android
+
+- Simple class names get the `com.byteapps.graffito` package.
+- A full run fails below a floor (`ANDROID_TEST_FLOOR` in the script). A
+  subset skips the floor.
+- Needs `ANDROID_HOME`, `ANDROID_NDK_HOME` and an AVD. The script starts its
+  own headless emulator and never touches one that is already attached.
+- Results: `android/native/app/build/outputs/androidTest-results/connected/debug/`
+  (JUnit XML). Summarize with
+  `python3 scripts/junit-totals.py <dir> --floor 1`: it prints an `::error`
+  line for each failing test.
+- Logs and screenshots: the run directory under
+  `${TMPDIR:-/tmp}/graffito-verify/<run id>` (`logs/`, `shots/android/`,
+  `summary.txt`). The device log is kept there too.
+- Time: one emulator ran the whole suite (about 250 tests) in about 44 minutes. CI's 4 shards finish in about 20 minutes wall clock.
+- In CI the suite runs as 4 shards, each on its own runner, emulator and
+  node. `scripts/android-test-shard.py` assigns whole classes by measured
+  seconds (`--plan` prints the assignment, `--timings` refreshes the
+  numbers, `--check` verifies that every class reported). The required check
+  fails unless every class reported. When the slowest shard is more than
+  about 5 minutes over the others, refresh the timings.
+- A new test class must be picked up by the shard plan; run
+  `python3 scripts/android-test-shard.py --plan` and check it appears.
+
+Two helpers every screen test uses:
+
+- `settledClick` clicks after the keyboard has settled and the target is
+  scrolled into view. It exists because a tap right after typing hit the
+  keyboard.
+- Real-mode tests that share a node claim their key through
+  `RealEnv.claimKey`, which fails by name on a second use of the same key.
+  Run a new real-mode class together with the existing ones before the pull
+  request.
+
+## Apple tests
+
+- `apple/GraffitoTests`: unit tests on the bridge, model, ids and flow specs
+  (`ShellContractTests`, `FlowSpecTests`, `NativeSkeletonTests`,
+  `Wave1Tests`).
+- `apple/GraffitoUITests`: XCUITest for iOS (`GraffitoUITests`,
+  `Wave1UITests`).
+- macOS: `scripts/tests/mac-driver-test.sh` drives the app in process, with
+  no real pointer or keyboard.
+
+Run through the loop:
+
+    scripts/native-verify.sh --only preflight,bridge,ios
+    scripts/native-verify.sh --only preflight,bridge,macos
+
+The `ios` step runs `xcodegen generate` and `xcodebuild test` on a
+simulator. Override the device with `NATIVE_VERIFY_IOS_DEVICE`.
+
+## Regtest end to end
+
+`scripts/regtest-e2e.sh` drives the pipeline (compose, sign, broadcast, scan,
+sweep) against a real node. It starts no node itself. It reads a shared
+regtest node supplied through environment variables: `CN_NETWORK`,
+`CN_NODE_HOST`, `CN_NODE_PORT`, `CORE_RPC_USER`, `CORE_RPC_PASS`. The
+credentials are required and have no default. Never put them on a command
+line or in a file in the repo.
+
+    scripts/regtest-e2e.sh --dry-run            # parse arguments and preflight, then stop
+    scripts/regtest-e2e.sh --core-rpc           # backend: the app talks Core RPC directly
+
+Options: `--esplora` (default), `--core-rpc` or `--electrum` for the backend,
+and `--network regtest|testnet4`. `--dry-run` stops before any funding or
+broadcast leg. The script header documents the rest, including the extra
+opt-in a testnet4 spend needs.
+
+For a throwaway local regtest node (the one `native-verify.sh` and CI use),
+`scripts/regtest-node.sh start` prints the path of an env file with the
+variables above. It needs `bitcoind` and `bitcoin-cli` on `PATH`.
+
+## The fixture gate
+
+Every modal drawn in `ui/app.slint` needs two things, or
+`every_modal_in_the_ui_has_a_fixture` fails:
+
+1. a `graffito_shell::Modal` variant, and
+2. a fixture named `modal-<kebab>`, where `<kebab>` is the component name
+   without the `Modal` suffix, in kebab case. `DeleteContactModal` becomes
+   `modal-delete-contact`.
+
+Then regenerate the snapshots (`UPDATE_SNAPSHOTS=1 cargo test -p
+graffito-shell --test fixture_snapshots`), re-run
+`scripts/build-bridge.sh --android --apple --contract`, and add the contract
+change-log file. The bridge's fixture list must equal the shell's, so the
+`graffito-ffi` test fails until both agree.
+
+## Mutation-check a new test
+
+A test that never failed proves nothing. For every new test:
+
+1. Write the test and the fix. Run it green.
+2. Remove the fix (revert the one change it covers).
+3. Run the test. It must fail, and fail for the reason you expect.
+4. Restore the fix and `touch` the restored file, so cargo rebuilds it.
+5. Run the test green again.
+
+A flake that only passes when it wins a race: make it lose the race on
+purpose first, so the fix is proven, not waited out. A conformance or
+integration run that finishes in under a second probably skipped.
+
+## Tests of navigation and exit paths
+
+A test of a navigation or exit path dispatches the real action
+(`UiAction::NavBack`, the door, the confirm button), never assigns the route
+or `screen` field by hand. A hand-set route hides exit paths: one test passed
+while Back to Welcome kept a staged recovery phrase, because the test never
+took the Back path.
+
+Build test and screenshot states from shell fixtures and change only named
+fields with `copy()`. Do not hand-assemble lists.
+
+## Tests that must not skip
+
+A test whose precondition is missing must fail, not skip. A skip reads as
+green.
+
+- Android real-mode tests take the instrumentation argument `require_node=1`
+  (CI and `native-verify.sh` pass it). A missing node then fails the test.
+- `core_rpc_conformance` fails without a node.
+- CI test jobs print their totals and fail below a floor, so an empty run
+  cannot pass.
+- The Slint UI harness needs `SLINT_EMIT_DEBUG_INFO=1`; set it in every
+  done-command, as CI does.
+- Poll with a deadline when a result arrives asynchronously, and fail with a
+  message that names what never arrived.

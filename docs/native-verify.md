@@ -59,8 +59,8 @@ go to the terminal; a failed step prints the tail of its log.
 ### Design review
 
 After a run that produced screenshots, run the `design-reviewer` subagent
-(kept in the maintainer's Claude Code workspace that contains this repo, not
-in this repo, so there is one copy) on the run directory: it reads
+(a user-level Claude Code agent, not kept in this repo; it reads
+`docs/DESIGN-REVIEW.md` and `docs/DESIGN.md`) on the run directory: it reads
 `sheets/` and `shots/<platform>/` and returns a review classed blocker, fix
 or note, covering platform fidelity, ergonomics, ease of use and
 intuitiveness (rubric: `docs/plans/native-ui-migration.md`, "Verification
