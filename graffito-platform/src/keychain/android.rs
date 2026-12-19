@@ -658,19 +658,12 @@ fn user_presence_check_activity(reason: &str) -> Result<(), String> {
     })?;
 
     match outcome {
-        1 => {
-            eprintln!("cb: keychain user-presence ok");
-            Ok(())
-        }
-        -1 => {
-            eprintln!("cb: keychain user-presence unavailable=api<28");
-            Err("biometric prompt needs Android 9 or newer".into())
-        }
-        other => {
-            eprintln!("cb: keychain user-presence denied result={other}");
-            Err("not authenticated".into())
-        }
+        crate::presence::BRIDGE_SUCCEEDED => eprintln!("cb: keychain user-presence ok"),
+        crate::presence::BRIDGE_API_TOO_OLD => eprintln!("cb: keychain user-presence unavailable=api<28"),
+        other => eprintln!("cb: keychain user-presence denied result={other}"),
     }
+    // A refusal reports "cancelled", as Apple's gate does (presence.rs).
+    crate::presence::bridge_outcome(outcome)
 }
 
 /// Reveal path — gated on the system biometric prompt, like Apple's.

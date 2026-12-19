@@ -4,6 +4,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import org.junit.After
@@ -84,6 +85,15 @@ class KeyboardFlagsTest {
         rule.waitUntil(10_000) { rule.onAllNodesWithTagCount(Ids.RANDOMNESS_FIELD) > 0 }
         focus(Ids.RANDOMNESS_FIELD)
         check("randomness dialog", editorInfo())
+        // Quantum keys, Advanced: the extra entropy for Generate and the private key to import.
+        launch("quantum-keys-no-key", Ids.PQ_ADVANCED_TOGGLE)
+        rule.onNodeWithTag(Ids.PQ_ADVANCED_TOGGLE).performScrollTo().settledClick(rule)
+        rule.waitUntil(10_000) { rule.onAllNodesWithTagCount(Ids.PQ_EXTRA_FIELD) > 0 }
+        for ((tag, name) in listOf(Ids.PQ_EXTRA_FIELD to "quantum extra entropy", Ids.PQ_IMPORT_FIELD to "quantum key import")) {
+            rule.onNodeWithTag(tag).performScrollTo()
+            focus(tag)
+            check(name, editorInfo())
+        }
     }
 
     private fun autofillFlag(root: android.view.View) = root.importantForAutofill

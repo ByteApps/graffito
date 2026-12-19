@@ -72,7 +72,7 @@ pub const MODALS: [&str; 16] = [
 /// Extra screen-state fixtures: a named state of a route that the plain
 /// `route_name` fixture does not show. Listed after the modals so every
 /// earlier fixture keeps its position.
-pub const VARIANTS: [&str; 41] = [
+pub const VARIANTS: [&str; 46] = [
     // First-run Terms: the accept gate (`terms_accept_mode`), not the
     // read-only re-view the plain `terms` fixture shows.
     "terms-accept",
@@ -155,6 +155,17 @@ pub const VARIANTS: [&str; 41] = [
     // Welcome after the phone's key store lost the saved wallet's key
     // (2026-12-18): the persistent key-lost card, no saved-key door.
     "onboarding-key-lost",
+    // Wave 6 key states (2026-12-15): Private keys right after the shell's
+    // auth step with no format picked yet (nothing secret on screen), the
+    // recovery phrase picked, and a notebook's WIF picked (notebook picker
+    // and QR). Quantum keys with the seed-derived key only, and with a
+    // separate "my quantum key" present. Secret values are the existing
+    // reveal phrase or obviously fake placeholders, never key-shaped.
+    "private-keys-hidden",
+    "private-keys-recovery",
+    "private-keys-wif",
+    "quantum-keys-no-key",
+    "quantum-keys-has-key",
 ];
 
 /// The kebab-case fixture name of a route.
@@ -172,7 +183,7 @@ pub fn fixture_names() -> &'static [&'static str] {
     &NAMES
 }
 
-const NAMES: [&str; 85] = [
+const NAMES: [&str; 90] = [
     "onboarding", "import-key", "backup-words", "quiz", "home", "note", "compose", "contacts",
     "settings", "account-picker", "coins", "activity", "funding-wallet", "export-psbt",
     "import-signed-psbt", "funding-wallets", "sweep", "notebooks", "public-keys", "private-keys",
@@ -193,6 +204,7 @@ const NAMES: [&str; 85] = [
     "scanner-contact", "scanner-change", "scanner-funding", "scanner-psbt-progress",
     "change-custom", "scanner-import-key",
         "confirm-private", "onboarding-key-lost",
+    "private-keys-hidden", "private-keys-recovery", "private-keys-wif", "quantum-keys-no-key", "quantum-keys-has-key",
 ];
 
 /// Which modals `ui/app.slint` would draw for these views, by fixture name.
@@ -593,9 +605,77 @@ fn variant(name: &str) -> Option<Views> {
             v.home.hidden_senders_label = "3 senders hidden".into();
             v.home.filter_expanded = true;
         }
+        "private-keys-hidden" | "private-keys-recovery" | "private-keys-wif" => {
+            private_keys_variant(&mut v, name);
+        }
+        "quantum-keys-no-key" | "quantum-keys-has-key" => {
+            quantum_keys_variant(&mut v, name == "quantum-keys-has-key");
+        }
         _ => return None,
     }
     Some(v)
+}
+
+/// Private keys after the shell's auth step (`apply_reveal_private`): every
+/// format available, the account's notebooks in the hex/WIF picker, and the
+/// one picked format's value (none for `private-keys-hidden`). The values are
+/// the existing reveal phrase or obviously fake placeholders, not keys.
+fn private_keys_variant(v: &mut Views, name: &str) {
+    v.ui.screen = Route::PrivateKeys;
+    v.ui.reveal_fingerprint = "73c5da0a · account 0".into();
+    let p = &mut v.private_keys;
+    p.reveal_has_recovery = true;
+    p.reveal_has_xprv = true;
+    p.reveal_has_hex = true;
+    p.reveal_has_wif = true;
+    p.reveal_nb_rows = [("Daily notes", A0), ("Receipts", A1), ("Travel log", A2)]
+        .iter()
+        .enumerate()
+        .map(|(i, (n, a))| NbPickRow { index: i as i32, name: (*n).into(), addr: addr_short(a) })
+        .collect();
+    p.reveal_nb_index = 0;
+    p.reveal_show_seedqr = false;
+    p.reveal_private_value = "".into();
+    p.reveal_private_qr = Default::default();
+    p.reveal_word_list = Default::default();
+    p.reveal_seedqr_image = Default::default();
+    match name {
+        "private-keys-recovery" => {
+            v.ui.reveal_private_format = "recovery".into();
+            p.reveal_word_list = REVEAL_PHRASE.split_whitespace().map(String::from).collect();
+            p.reveal_private_value = REVEAL_PHRASE.into();
+            p.reveal_seedqr_image = secret_qr_matrix("FIXTURE-NOT-A-SEEDQR-placeholder");
+        }
+        "private-keys-wif" => {
+            v.ui.reveal_private_format = "wif".into();
+            p.reveal_nb_index = 1;
+            let fake = "FIXTURE-NOT-A-KEY-wif-placeholder";
+            p.reveal_private_value = fake.into();
+            p.reveal_private_qr = secret_qr_matrix(fake);
+        }
+        // Nothing picked yet: the screen shows the format choices only.
+        _ => v.ui.reveal_private_format = "".into(),
+    }
+}
+
+/// Quantum keys as `update_pq_keys_screen` paints them: the level picker at
+/// the 768 default with its pinned captions (`quantum_level_captions`), the
+/// seed-derived key's fingerprint, and with [has_key] a separate "my quantum
+/// key" (`ui.pq_import_fp`, its source line and its public QR). Fingerprints
+/// are invented; the QR encodes an obviously fake placeholder.
+fn quantum_keys_variant(v: &mut Views, has_key: bool) {
+    v.ui.screen = Route::QuantumKeys;
+    let q = &mut v.quantum_keys;
+    q.pq_key_level = "768".into();
+    q.pq_key_fingerprint = "3f9a 51c2 0be4 7d18".into();
+    q.pq_desc_512 = "Lowest parameter size; offers security roughly comparable to AES-128. On-chain: +769 bytes in every note sealed to this key (0.71× the 768 size).".into();
+    q.pq_desc_768 = "Standard recommendation for most general applications; provides security comparable to AES-192. On-chain: +1089 bytes in every note sealed to this key (the baseline).".into();
+    q.pq_desc_1024 = "Highest parameter size; offers security comparable to AES-256 for maximum long-term protection. On-chain: +1569 bytes in every note sealed to this key (1.44× the 768 size).".into();
+    if has_key {
+        v.ui.pq_import_fp = "ML-KEM-768 · 8c27 e0d4 a913 5b66".into();
+        v.ui.pq_import_source = "Generated on this device".into();
+        q.pq_imported_public_qr = qr_matrix("FIXTURE-NOT-A-KEY-mlkem-public-placeholder");
+    }
 }
 
 /// The note screen for one of the read-path states. Starts from the base

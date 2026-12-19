@@ -25,6 +25,10 @@ object RealEnv {
 
     val blob: File get() = File(ctx.filesDir, "kc-identity_key.bin")
 
+    /** "My quantum key" (the shell's `pq-imported` keychain account), which a real-mode test may generate. */
+    val pqBlob: File get() = File(ctx.filesDir, "kc-pq_imported.bin")
+    private const val PQ_ALIAS = "graffito.pq-imported"
+
     /** A fresh private data directory for one test run (not `filesDir` itself, so no real notes are touched). */
     fun newDataDir(): File = File(ctx.filesDir, "w1-test-${System.nanoTime()}").also { it.mkdirs() }
 
@@ -41,6 +45,13 @@ object RealEnv {
      * marker and within [STALE_WINDOW_MS] of it; anything else is refused, never deleted.
      */
     fun requireNoKey() {
+        // A quantum key with no identity is never a test's own leftover alone: refuse it like a key.
+        if (pqBlob.exists() && !blob.exists()) {
+            val stale = marker.exists() && pqBlob.lastModified() >= marker.lastModified() &&
+                pqBlob.lastModified() - marker.lastModified() <= STALE_WINDOW_MS
+            check(stale) { "refusing to run a real-mode test: ${pqBlob.name} already exists (not created by a test run)" }
+            wipeKey()
+        }
         if (blob.exists()) {
             val stale = marker.exists() && blob.lastModified() >= marker.lastModified() &&
                 blob.lastModified() - marker.lastModified() <= STALE_WINDOW_MS
@@ -63,9 +74,11 @@ object RealEnv {
     fun wipeKey() {
         if (!marker.exists()) return
         blob.delete()
+        pqBlob.delete()
         try {
             val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
             if (ks.containsAlias(ALIAS)) ks.deleteEntry(ALIAS)
+            if (ks.containsAlias(PQ_ALIAS)) ks.deleteEntry(PQ_ALIAS)
         } catch (e: Exception) {
             android.util.Log.w("GraffitoTest", "keystore wipe: ${e.javaClass.simpleName}")
         }
@@ -118,6 +131,10 @@ object RealEnv {
     const val WAVE4_MNEMONIC = "legal winner thank year wave sausage worth useful legal winner thank yellow"
     const val WAVE5A_MNEMONIC = "letter advice cage absurd amount doctor acoustic avoid letter advice cage above"
     const val WAVE5B_MNEMONIC = "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong"
+    /** Wave 6 (key export, no node). Its notebook-1 regtest WIF is pinned in graffito-shell (`WAVE6_NB1_WIF`). */
+    const val WAVE6_MNEMONIC = "scheme spot photo card baby mountain device kick cradle pact join borrow"
+    /** m/86'/1'/0'/0/1 of [WAVE6_MNEMONIC], regtest WIF; cross-checked against rust-bitcoin in graffito-shell. */
+    const val WAVE6_NB1_WIF = "cPQhPePrcLHM9NvYrJj6F7S9hsSq91kq6u6CxrsNJTg5Qg8NLhWU"
 
     private val claimed = java.util.concurrent.ConcurrentHashMap<String, String>()
 

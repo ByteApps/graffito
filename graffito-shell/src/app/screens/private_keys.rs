@@ -81,7 +81,7 @@ pub fn on_private_select(&mut self, fmt: String) {
             let Some(v) = self.derive_leaf_value(fmt) else { return };
             self.view.private_keys.reveal_show_seedqr = false;
             self.view.private_keys.reveal_private_qr = qr::secret_qr_matrix(&v);
-            self.view.private_keys.reveal_private_value = v.into();
+            self.view.private_keys.reveal_private_value = v.as_str().into();
             self.view.ui.reveal_private_format = fmt.into();
             println!("cb: private-select fmt={fmt}");
             return;
@@ -90,7 +90,7 @@ pub fn on_private_select(&mut self, fmt: String) {
         self.view.private_keys.reveal_show_seedqr = false;
         match fmt {
             "recovery" => {
-                let Some(words) = f.mnemonic.as_ref().map(|z| z.as_str().to_string()) else {
+                let Some(words) = f.mnemonic.as_ref().map(|z| zeroize::Zeroizing::new(z.as_str().to_string())) else {
                     return;
                 };
                 let list: Vec<&str> = words.split_whitespace().collect();
@@ -104,19 +104,19 @@ pub fn on_private_select(&mut self, fmt: String) {
                 self.view.private_keys.reveal_words_col1 = col(0..half).into();
                 self.view.private_keys.reveal_words_col2 = col(half..list.len()).into();
                 set_reveal_word_list(&mut self.view.private_keys, &words);
-                if let Ok(m) = bip39::Mnemonic::parse(&words) {
+                if let Ok(m) = bip39::Mnemonic::parse(words.as_str()) {
                     let digits = app_core::seedqr::encode_standard(&m);
                     self.view.private_keys.reveal_seedqr_image = qr::secret_qr_matrix(&digits);
                 }
-                self.view.private_keys.reveal_private_value = words.into();
+                self.view.private_keys.reveal_private_value = words.as_str().into();
                 self.view.private_keys.reveal_private_qr = Default::default();
             }
             "xprv" => {
-                let Some(v) = f.account_xprv.as_ref().map(|z| z.as_str().to_string()) else {
+                let Some(v) = f.account_xprv.as_ref().map(|z| zeroize::Zeroizing::new(z.as_str().to_string())) else {
                     return;
                 };
                 self.view.private_keys.reveal_private_qr = qr::secret_qr_matrix(&v);
-                self.view.private_keys.reveal_private_value = v.into();
+                self.view.private_keys.reveal_private_value = v.as_str().into();
             }
             // hex/wif are handled above (picker-aware, returns early).
             _ => return,
@@ -132,12 +132,18 @@ pub fn on_private_pick_notebook(&mut self, index: i32) {
         if fmt != "hex" && fmt != "wif" {
             return;
         }
-        let Some(v) = self.derive_leaf_value(&fmt) else { return };
+        // A failed derive must not leave the previous notebook's key on
+        // screen under the new selection: clear the value and its QR.
+        let Some(v) = self.derive_leaf_value(&fmt) else {
+            self.view.private_keys.reveal_private_value = "".into();
+            self.view.private_keys.reveal_private_qr = Default::default();
+            return;
+        };
         self.view.private_keys.reveal_private_qr = qr::secret_qr_matrix(&v);
-        self.view.private_keys.reveal_private_value = v.into();
+        self.view.private_keys.reveal_private_value = v.as_str().into();
     }
 
-pub fn on_copy_secret(&mut self, value: String) {
+pub fn on_copy_secret(&mut self, value: &crate::Secret) {
         let ok = self.host.set_clipboard_secret(value.as_str());
         println!("cb: copy-secret len={}", value.len());
         show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });

@@ -16,6 +16,7 @@ let stateVariantFixtures: Set<String> = [
     "scanner-contact", "scanner-change", "scanner-funding", "scanner-psbt-progress", "change-custom", "scanner-import-key",
     "confirm-private",
     "onboarding-key-lost",
+    "private-keys-hidden", "private-keys-recovery", "private-keys-wif", "quantum-keys-no-key", "quantum-keys-has-key",
 ]
 
 /// The fixtures that are one per route (the 28 screens).

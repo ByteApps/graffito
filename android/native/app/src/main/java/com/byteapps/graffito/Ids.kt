@@ -293,6 +293,49 @@ object Ids {
     const val SET_SWEEP_LOCKTIME = "sweep.set-sweep-locktime"
     const val TOGGLE_SWEEP_FUND_EXTERNAL = "sweep.toggle-sweep-fund-external"
 
+    // ---- Wave 6: private keys and quantum keys
+    /** The shown private key, word grid or value box (secret). */
+    const val PRIVATE_KEY_VALUE = "private-keys.value"
+    const val PRIVATE_KEY_QR = "private-keys.qr"
+    const val PRIVATE_KEY_COPY = "private-keys.copy-secret"
+    const val PRIVATE_KEY_SEEDQR_TOGGLE = "private-keys.seedqr-toggle"
+    /** A format chip: recovery, xprv, hex or wif (the shell's `PrivateSelect` argument). */
+    fun privateKeyFormat(format: String) = "private-keys.format.$format"
+    fun privateKeyNotebookRow(index: Int) = "private-keys.notebook-row.$index"
+    const val PQ_FINGERPRINT = "quantum-keys.fingerprint"
+    const val PQ_COPY_PUBLIC = "quantum-keys.pq-copy-public"
+    const val PQ_ADVANCED_TOGGLE = "quantum-keys.advanced-toggle"
+    /** A level card: 512, 768 or 1024 (the shell's `PqSetLevel` argument). */
+    fun pqLevel(level: String) = "quantum-keys.level.$level"
+    const val PQ_MY_KEY = "quantum-keys.my-key"
+    const val PQ_IMPORTED_COPY_PUBLIC = "quantum-keys.pq-imported-copy-public"
+    const val PQ_EXTRA_FIELD = "quantum-keys.extra-field"
+    const val PQ_GENERATE = "quantum-keys.pq-generate"
+    const val PQ_IMPORT_FIELD = "quantum-keys.import-field"
+    const val PQ_IMPORT_PASTE = "quantum-keys.pq-import-paste"
+    const val PQ_IMPORT_FILE = "quantum-keys.pq-import-file"
+    const val PQ_IMPORT_SUBMIT = "quantum-keys.pq-import-submit"
+    const val PQ_ERROR = "quantum-keys.error"
+    const val MODAL_PQ_REPLACE = "modal.pq-replace-confirm"
+    const val PQ_REPLACE_CONFIRM = "ui.pq-replace-confirm"
+    const val PQ_REPLACE_CANCEL = "modals.pq-replace-cancel"
+    // The seed-derived key's optional backup (Copy only on a phone, as the Slint app's mobile build).
+    const val PQ_OPEN_BACKUP = "ui.open-pq-backup-confirm"
+    const val MODAL_PQ_BACKUP = "modal.pq-backup-confirm"
+    const val PQ_BACKUP_COPY = "modals.pq-copy-private"
+    // "My quantum key": export (warning, then reveal) and remove.
+    const val PQ_OPEN_EXPORT = "ui.open-pq-export-private-confirm"
+    const val MODAL_PQ_EXPORT = "modal.pq-export-private-confirm"
+    const val PQ_EXPORT_REVEAL = "modals.pq-imported-reveal-private"
+    const val MODAL_PQ_EXPORTED = "modal.pq-imported-private"
+    const val PQ_EXPORTED_QR = "modal.pq-imported-private.qr"
+    const val PQ_EXPORTED_COPY = "modals.pq-imported-copy-private"
+    const val PQ_EXPORTED_DONE = "ui.pq-imported-hide-private"
+    const val PQ_REMOVE_KEY = "quantum-keys.remove-key"
+    const val PQ_REMOVE_DIALOG = "quantum-keys.remove-confirm"
+    const val PQ_REMOVE_CONFIRM = "quantum-keys.pq-import-remove"
+    const val PQ_REMOVE_CANCEL = "quantum-keys.remove-cancel"
+
     /** Every constant above, for the identifier test. */
     val constants: List<String> = listOf(
         NAV_BACK, TERMS_ACCEPT, TAB_NOTES, TAB_WALLET, TAB_SETTINGS,
@@ -329,5 +372,10 @@ object Ids {
         MODAL_FUND_RENAME, MODAL_FUND_RENAME_FIELD, FUND_RENAME_SAVE, FUND_RENAME_CANCEL,
         PSBT_BASE64, PSBT_SAVE, PSBT_GOTO_IMPORT, PSBT_COPY, PSBT_LOADED, PSBT_IMPORT_FILE, PSBT_IMPORT_FIELD,
         MODAL_SCANNING, SCAN_HINT, CANCEL_SCAN, CHANGE_SCAN, FUNDING_SCAN, PSBT_IMPORT_SCAN,
+        PRIVATE_KEY_VALUE, PRIVATE_KEY_QR, PRIVATE_KEY_COPY, PRIVATE_KEY_SEEDQR_TOGGLE,
+        PQ_FINGERPRINT, PQ_COPY_PUBLIC, PQ_ADVANCED_TOGGLE, PQ_MY_KEY, PQ_IMPORTED_COPY_PUBLIC, PQ_EXTRA_FIELD, PQ_GENERATE,
+        PQ_IMPORT_FIELD, PQ_IMPORT_PASTE, PQ_IMPORT_FILE, PQ_IMPORT_SUBMIT, PQ_ERROR, MODAL_PQ_REPLACE, PQ_REPLACE_CONFIRM, PQ_REPLACE_CANCEL,
+        PQ_OPEN_BACKUP, MODAL_PQ_BACKUP, PQ_BACKUP_COPY, PQ_OPEN_EXPORT, MODAL_PQ_EXPORT, PQ_EXPORT_REVEAL, MODAL_PQ_EXPORTED,
+        PQ_EXPORTED_QR, PQ_EXPORTED_COPY, PQ_EXPORTED_DONE, PQ_REMOVE_KEY, PQ_REMOVE_DIALOG, PQ_REMOVE_CONFIRM, PQ_REMOVE_CANCEL,
     )
 }
