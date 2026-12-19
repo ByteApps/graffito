@@ -43,6 +43,11 @@ pub struct OnboardingView {
     /// ask yet: it holds a create tapped now until this clears, then confirms
     /// only if `create_replaces_saved` is still set (else it just creates).
     pub create_guard_pending: bool,
+    /// `in-out`. The create door waiting for the replace confirmation: 0 when
+    /// the dialog is closed, else the word count the user tapped (Slint's
+    /// `Onboarding.pending-create-words`, mirrored so the dialog is a view
+    /// state a fixture can open). The shell never sets it outside fixtures.
+    pub pending_create_words: i32,
 }
 
 impl Default for OnboardingView {
@@ -57,6 +62,7 @@ impl Default for OnboardingView {
             create_replace_title: Default::default(),
             create_replace_warning: Default::default(),
             create_guard_pending: Default::default(),
+            pending_create_words: Default::default(),
         }
     }
 }

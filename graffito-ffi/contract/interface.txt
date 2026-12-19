@@ -297,6 +297,7 @@ record OnboardingView
   create_replace_title: String
   create_replace_warning: String
   create_guard_pending: bool
+  pending_create_words: i32
 record PayFromView
   coin_strategy: i32
   spending_summary: String
@@ -705,6 +706,7 @@ enum Modal
   QrZoom
   Toast
   Splash
+  OnboardingReplaceConfirm
 enum ModalsAction
   ContactPqFile
   PqCopyPrivate

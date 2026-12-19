@@ -3974,6 +3974,14 @@ data class OnboardingView (
      * only if `create_replaces_saved` is still set (else it just creates).
      */
     var `createGuardPending`: kotlin.Boolean
+    , 
+    /**
+     * `in-out`. The create door waiting for the replace confirmation: 0 when
+     * the dialog is closed, else the word count the user tapped (Slint's
+     * `Onboarding.pending-create-words`, mirrored so the dialog is a view
+     * state a fixture can open). The shell never sets it outside fixtures.
+     */
+    var `pendingCreateWords`: kotlin.Int
     
 ){
     
@@ -3999,6 +4007,7 @@ public object FfiConverterTypeOnboardingView: FfiConverterRustBuffer<OnboardingV
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterInt.read(buf),
         )
     }
 
@@ -4011,7 +4020,8 @@ public object FfiConverterTypeOnboardingView: FfiConverterRustBuffer<OnboardingV
             FfiConverterBoolean.allocationSize(value.`createReplacesSaved`) +
             FfiConverterString.allocationSize(value.`createReplaceTitle`) +
             FfiConverterString.allocationSize(value.`createReplaceWarning`) +
-            FfiConverterBoolean.allocationSize(value.`createGuardPending`)
+            FfiConverterBoolean.allocationSize(value.`createGuardPending`) +
+            FfiConverterInt.allocationSize(value.`pendingCreateWords`)
     )
 
     override fun write(value: OnboardingView, buf: ByteBuffer) {
@@ -4024,6 +4034,7 @@ public object FfiConverterTypeOnboardingView: FfiConverterRustBuffer<OnboardingV
             FfiConverterString.write(value.`createReplaceTitle`, buf)
             FfiConverterString.write(value.`createReplaceWarning`, buf)
             FfiConverterBoolean.write(value.`createGuardPending`, buf)
+            FfiConverterInt.write(value.`pendingCreateWords`, buf)
     }
 }
 
@@ -9257,7 +9268,11 @@ enum class Modal {
     BUMP_DIALOG,
     QR_ZOOM,
     TOAST,
-    SPLASH;
+    SPLASH,
+    /**
+     * The "Replace wallet?" confirmation a create door opens while a create would replace a saved wallet.
+     */
+    ONBOARDING_REPLACE_CONFIRM;
 
     
 

@@ -4317,6 +4317,13 @@ public struct OnboardingView: Equatable, Hashable {
      * only if `create_replaces_saved` is still set (else it just creates).
      */
     public var createGuardPending: Bool
+    /**
+     * `in-out`. The create door waiting for the replace confirmation: 0 when
+     * the dialog is closed, else the word count the user tapped (Slint's
+     * `Onboarding.pending-create-words`, mirrored so the dialog is a view
+     * state a fixture can open). The shell never sets it outside fixtures.
+     */
+    public var pendingCreateWords: Int32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -4368,7 +4375,13 @@ public struct OnboardingView: Equatable, Hashable {
          * set meanwhile (a saved wallet may be there), but a client should not
          * ask yet: it holds a create tapped now until this clears, then confirms
          * only if `create_replaces_saved` is still set (else it just creates).
-         */createGuardPending: Bool) {
+         */createGuardPending: Bool, 
+        /**
+         * `in-out`. The create door waiting for the replace confirmation: 0 when
+         * the dialog is closed, else the word count the user tapped (Slint's
+         * `Onboarding.pending-create-words`, mirrored so the dialog is a view
+         * state a fixture can open). The shell never sets it outside fixtures.
+         */pendingCreateWords: Int32) {
         self.savedKeyPresent = savedKeyPresent
         self.keyLost = keyLost
         self.keyLostTitle = keyLostTitle
@@ -4378,6 +4391,7 @@ public struct OnboardingView: Equatable, Hashable {
         self.createReplaceTitle = createReplaceTitle
         self.createReplaceWarning = createReplaceWarning
         self.createGuardPending = createGuardPending
+        self.pendingCreateWords = pendingCreateWords
     }
 
     
@@ -4404,7 +4418,8 @@ public struct FfiConverterTypeOnboardingView: FfiConverterRustBuffer {
                 createReplacesSaved: FfiConverterBool.read(from: &buf), 
                 createReplaceTitle: FfiConverterString.read(from: &buf), 
                 createReplaceWarning: FfiConverterString.read(from: &buf), 
-                createGuardPending: FfiConverterBool.read(from: &buf)
+                createGuardPending: FfiConverterBool.read(from: &buf), 
+                pendingCreateWords: FfiConverterInt32.read(from: &buf)
         )
     }
 
@@ -4418,6 +4433,7 @@ public struct FfiConverterTypeOnboardingView: FfiConverterRustBuffer {
         FfiConverterString.write(value.createReplaceTitle, into: &buf)
         FfiConverterString.write(value.createReplaceWarning, into: &buf)
         FfiConverterBool.write(value.createGuardPending, into: &buf)
+        FfiConverterInt32.write(value.pendingCreateWords, into: &buf)
     }
 }
 
@@ -9741,6 +9757,10 @@ public enum Modal: Equatable, Hashable {
     case qrZoom
     case toast
     case splash
+    /**
+     * The "Replace wallet?" confirmation a create door opens while a create would replace a saved wallet.
+     */
+    case onboardingReplaceConfirm
 
 
 
@@ -9793,6 +9813,8 @@ public struct FfiConverterTypeModal: FfiConverterRustBuffer {
         case 15: return .toast
         
         case 16: return .splash
+        
+        case 17: return .onboardingReplaceConfirm
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -9864,6 +9886,10 @@ public struct FfiConverterTypeModal: FfiConverterRustBuffer {
         
         case .splash:
             writeInt(&buf, Int32(16))
+        
+        
+        case .onboardingReplaceConfirm:
+            writeInt(&buf, Int32(17))
         
         }
     }

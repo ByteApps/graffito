@@ -975,6 +975,7 @@ Views {
         create_replace_title: "",
         create_replace_warning: "",
         create_guard_pending: false,
+        pending_create_words: 0,
     },
     dice: DiceView {
         dice_needed: 50,

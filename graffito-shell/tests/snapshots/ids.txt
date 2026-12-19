@@ -119,6 +119,7 @@ modal.fund-rename
 modal.fund-rename.field
 modal.nb-rename
 modal.nb-rename.field
+modal.onboarding-replace-confirm
 modal.oversize
 modal.pq-backup-confirm
 modal.pq-export-private-confirm
