@@ -23,8 +23,59 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEST_DIR = os.path.join(ROOT, "android/native/app/src/androidTest/java/com/byteapps/graffito")
 PACKAGE = "com.byteapps.graffito"
 
-# Seconds per class on CI (API 36 x86_64 emulator), from PR #117's run.
+# Seconds per class on CI (API 36 x86_64 emulator), from PR #134's run (2026-12-19).
+# The plan refuses to run when this covers less than MIN_MEASURED of the classes.
+MIN_MEASURED = 0.8
 MEASURED = {
+    "CameraPreviewDisposeTest": 18,
+    "FlowSpecTest": 2,
+    "GateSelfTest": 35,
+    "IdentifiersTest": 1,
+    "KeyboardFlagsTest": 85,
+    "KeyboardInsetsTest": 29,
+    "KeystoreFaultClassifierTest": 1,
+    "KeystoreKeyLostTest": 19,
+    "LargeFontSenderSheetTest": 18,
+    "NativeFlowTest": 10,
+    "NativeScreensTest": 50,
+    "OnboardingRealModeTest": 49,
+    "OnboardingScreenshotsTest": 465,
+    "ReadPathScreensTest": 27,
+    "RealEnvSafetyTest": 1,
+    "RealModeFlowTest": 56,
+    "RealModeNativeFlowTest": 59,
+    "ReviewRoundOneTest": 38,
+    "ReviewRoundTwoTest": 12,
+    "SavedWalletCreateGuardTest": 16,
+    "ScannerScreensTest": 135,
+    "ScannerWindowTest": 16,
+    "ScreenshotSettingRealModeTest": 12,
+    "ScreenshotSettingTest": 41,
+    "ScreenshotsTest": 27,
+    "SecretRedactionTest": 1,
+    "ShellContractSmokeTest": 1,
+    "StorageTest": 1,
+    "TermsAcceptModeTest": 4,
+    "WaveFiveARealModeTest": 50,
+    "WaveFiveAScreensTest": 62,
+    "WaveFiveAScreenshotsTest": 210,
+    "WaveFiveBRealModeTest": 33,
+    "WaveFiveBScreensTest": 47,
+    "WaveFiveBScreenshotsTest": 143,
+    "WaveFourRealModeTest": 42,
+    "WaveFourScreensTest": 113,
+    "WaveFourScreenshotsTest": 324,
+    "WaveOneScreensTest": 147,
+    "WaveSixRealModeTest": 58,
+    "WaveSixScreensTest": 99,
+    "WaveSixScreenshotsTest": 155,
+    "WaveThreeRealModeTest": 16,
+    "WaveThreeScreensTest": 113,
+    "WaveThreeScreenshotsTest": 279,
+    "WaveTwoPendingNoteTest": 41,
+    "WaveTwoReviewRoundTest": 40,
+    "WaveTwoScreensTest": 90,
+    "WaveTwoScreenshotsTest": 351,
 }
 
 
@@ -121,6 +172,19 @@ def main():
     entries = classes()
     if a.check:
         return check(a.check, entries)
+    # Gate: the plan must come from measured times. MEASURED shipped empty in
+    # #117, every class fell back to a guess, and shards drifted to 19 vs 31
+    # minutes unnoticed (2026-12-19). New classes may be missing until the next
+    # refresh; most of the suite may not.
+    names = [n for n, _ in entries]
+    have = sum(1 for n in names if n in MEASURED)
+    if names and have / len(names) < MIN_MEASURED:
+        print(f"::error::MEASURED covers {have} of {len(names)} test classes (need {MIN_MEASURED:.0%}); "
+              "refresh it with --timings on a CI run's JUnit results", file=sys.stderr)
+        return 1
+    missing = [n for n in names if n not in MEASURED]
+    if missing:
+        print(f"::warning::not in MEASURED (estimated): {' '.join(missing)}", file=sys.stderr)
     bins = plan(a.shards, entries)
     if a.plan:
         for i, (w, ns) in enumerate(bins):
