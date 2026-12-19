@@ -167,27 +167,28 @@ final class Wave1UITests: XCTestCase {
 
     // MARK: backup-words
 
-    func testBackupWordsShowsTheGridAndSendsContinueCopyAndRegenerate() {
+    /// The recovery phrase is for paper: no Copy and no "Advanced" regenerate
+    /// once the words are shown (docs/DESIGN.md, "Native controls"). The same
+    /// queries found both controls before they were removed.
+    func testBackupWordsShowsTheGridWithoutCopyOrRegenerateAndSendsContinue() {
         let app = launch("backup-words")
         _ = root(app, "backup-words")
         let cells = app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES %@", "^[0-9]+, [a-z]+$"))
         XCTAssertEqual(cells.count, 12, "twelve numbered word cells")
         XCTAssertTrue(id(app, "backup-words.words").exists)
-        tapID(app, "ui.copy-text")
-        expect(app, "copyText")
-        let adv = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Advanced'")).firstMatch
+        XCTAssertTrue(app.navigationBars["Write down your recovery phrase"].waitForExistence(timeout: 5), app.debugDescription)
         app.swipeUp(); app.swipeUp()
-        XCTAssertTrue(adv.waitForExistence(timeout: 5))
-        adv.tap()
-        let field = app.textFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
-        field.tap()
-        field.typeText("dice 4 4 2")
-        expect(app, "entropySalt(<redacted>)")
-        tapID(app, "backup-words.regenerate-words")
-        expect(app, "regenerateWords")
+        XCTAssertTrue(id(app, "ui.set-icloud-backup").waitForExistence(timeout: 5), "scrolled to the last section")
+        XCTAssertFalse(id(app, "ui.copy-text").exists, "no Copy for the recovery phrase")
+        XCTAssertFalse(app.buttons["Copy"].exists, "no Copy for the recovery phrase")
+        XCTAssertFalse(id(app, "backup-words.regenerate-words").exists, "no regenerate once the words are shown")
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Advanced'")).firstMatch.exists,
+                       "no Advanced section")
+        XCTAssertEqual(app.textFields.count, 0, "no extra-entropy field")
         tapID(app, "backup-words.backup-continue")
         expect(app, "backupContinue")
+        XCTAssertFalse(readout(app).contains("copyText"), readout(app))
+        XCTAssertFalse(readout(app).contains("regenerateWords"), readout(app))
     }
 
     // MARK: quiz

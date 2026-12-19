@@ -663,8 +663,8 @@ final class Wave1Tests: XCTestCase {
         for template in ["dice.face.<n>", "account-picker.row.<n>"] {
             XCTAssertTrue(Flows.isKnown(ids, template.replacingOccurrences(of: "<n>", with: "3")), template)
         }
-        for id in ["entropy-source.pick-entropy-source", "account-picker.accounts-page", "ui.copy-text", "ui.dice-clear",
-                   "ui.open-dice-clear-confirm", "ui.cancel-scan", "ui.set-icloud-backup", "backup-words.regenerate-words",
+        for id in ["entropy-source.pick-entropy-source", "account-picker.accounts-page", "ui.dice-clear",
+                   "ui.open-dice-clear-confirm", "ui.cancel-scan", "ui.set-icloud-backup",
                    "import-key.import-file", "import-key.paste-import", "import-key.import-scan", "onboarding.restore-saved-key"] {
             XCTAssertTrue(ids.contains(id), id)
         }

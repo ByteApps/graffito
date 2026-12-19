@@ -159,10 +159,14 @@ def fixture_part(s):
     check("backup-words: word grid", wait_for(s, "backup-words.words"))
     check("backup-words: grid reports 12 words", send(s, {"cmd": "value", "id": "backup-words.words"}).get("value") == "12 words")
     appearances(s, "backup-words")
-    tap(s, "ui.copy-text")
-    check("backup-words: copy dispatched", wait_action(s, "copyText"))
+    # The recovery phrase is for paper: no Copy, no regenerate once shown.
+    check("backup-words: iCloud toggle drawn", wait_for(s, "ui.set-icloud-backup"))
+    check("backup-words: no Copy", not send(s, {"cmd": "value", "id": "ui.copy-text"}).get("ok"))
+    check("backup-words: no regenerate", not send(s, {"cmd": "value", "id": "backup-words.regenerate-words"}).get("ok"))
     tap(s, "backup-words.backup-continue")
     check("backup-words: continue dispatched", wait_action(s, "backupContinue"))
+    check("backup-words: nothing copied or regenerated",
+          not any(("copyText" in a) or ("regenerateWords" in a) for a in dispatched(s)))
 
     # quiz
     check("quiz loads", load(s, "quiz", "quiz"))

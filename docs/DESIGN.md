@@ -232,13 +232,9 @@ On Apple, protection is driven by the route alone and ignores the setting (`appl
 
 For the design pass. Each is a place where code and guide disagree today.
 
-1. Apple recovery-phrase screen (`apple/Graffito/Screens/BackupWordsScreen.swift`) has a Copy button. Remove it, and remove the shell's now-dead "Recovery phrase copied" string (`graffito-shell/src/app/screens/ui.rs`).
-2. The same screen has an "Advanced" disclosure with "Generate new words" and text that says "entropy" and "RNG". No regenerate once the words are shown; the randomness option belongs under "More options" on Welcome, as on Android.
 3. Apple Welcome (`apple/Graffito/Screens/OnboardingScreen.swift`) says "Create my key". It is "Create a new key".
 4. Apple Welcome's main action opens the entropy-source page (`apple/Graffito/Screens/EntropySourceScreen.swift`) before the recovery phrase. It goes straight to the phrase: Apple sends the create action Android uses (`DoorCreateDevice`), and that page leaves the flow. Apple's dice door goes through the same route today (it sends the create action, then picks "dice"); it sends `DoorCreateDice` instead.
 5. Apple offers a saved key as a "Use it" row. It is the main action, "Continue with saved key", as on Android.
-6. Apple's recovery-phrase title is "Write these words down". Change it to "Write down your recovery phrase".
-7. Apple's recovery-phrase warning is a red triangle. A warning is the triangle in `.primary`.
 8. Apple capture protection: the default is off in every build (`apple/Graffito/AppModel.swift`), protection ignores the setting, and only backup words and private keys are covered. Wire the setting and its default, and add the routes in the table above. On iPhone and iPad, also show the cover while the scene reports it is being captured.
 9. Apple shows the shell's toast message nowhere. Build the feedback row of the control table.
 10. The Mac sidebar is hand-built rows and the Mac main button is a custom button style, because the test driver's in-process render cannot draw the native ones. Both break "native controls". Fix the driver, then use a sidebar `List` and the system button.
