@@ -77,25 +77,31 @@ final class Wave1UITests: XCTestCase {
         _ = root(app, "onboarding")
         XCTAssertTrue(app.staticTexts["Graffito"].exists)
         XCTAssertFalse(id(app, "onboarding.restore-saved-key").exists, "no saved key in this fixture")
-        tapID(app, "onboarding.door-create")
-        expect(app, "doorCreate(24)")
+        XCTAssertTrue(app.buttons["Create a new key"].exists, "main action label")
+        XCTAssertFalse(app.buttons["Create my key"].exists)
+        tapID(app, "onboarding.door-create-device")
+        expect(app, "doorCreateDevice(24)")
         tapID(app, "onboarding.door-import")
         expect(app, "doorImport")
         app.buttons["More options"].tap()
         app.buttons["12 or 18 words"].tap()
         app.buttons["12 words"].tap()
-        expect(app, "doorCreate(12)")
+        expect(app, "doorCreateDevice(12)")
         app.buttons["12 or 18 words"].tap()
         app.buttons["18 words"].tap()
-        expect(app, "doorCreate(18)")
+        expect(app, "doorCreateDevice(18)")
         app.buttons["Roll dice for your key"].tap()
-        expect(app, "pickEntropySource(\"dice\")")
+        expect(app, "doorCreateDice(24)")
     }
 
-    func testSavedKeyRowOffersRestore() {
+    func testSavedKeyIsTheMainAction() {
         let app = launch("onboarding", env: ["GRAFFITO_PREVIEW_SAVED_KEY": "1"])
         _ = root(app, "onboarding")
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'A saved key was found on this'")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Continue with saved key"].exists, "main action label")
+        XCTAssertFalse(app.buttons["Use it"].exists)
+        XCTAssertTrue(app.buttons["Create a new key"].exists, "create stays as the secondary")
+        XCTAssertLessThan(id(app, "onboarding.restore-saved-key").frame.minY, id(app, "onboarding.door-create-device").frame.minY, "saved key is above create")
         tapID(app, "onboarding.restore-saved-key")
         expect(app, "restoreSavedKey")
     }
@@ -308,8 +314,6 @@ final class Wave1UITests: XCTestCase {
         app.buttons["More options"].tap()
         app.buttons["12 or 18 words"].tap()
         app.buttons["12 words"].tap()
-        _ = root(app, "entropy-source")
-        app.buttons.containing(NSPredicate(format: "label CONTAINS 'This device'")).firstMatch.tap()
         _ = root(app, "backup-words")
         let cells = app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES %@", "^[0-9]+, [a-z]+$"))
         XCTAssertTrue(cells.element(boundBy: 11).waitForExistence(timeout: 10))
@@ -357,25 +361,22 @@ final class Wave1UITests: XCTestCase {
         _ = root(app, "notebooks")
     }
 
-    /// F02 (dice row): 50 rolls, continue, back up, quiz.
+    /// F02 (dice row, 24 words): 130 rolls, continue, back up, quiz.
     func testRealDiceCreateLandsOnNotebooks() throws {
         let app = launchReal()
         acceptTerms(app)
         app.buttons["More options"].tap()
-        app.buttons["12 or 18 words"].tap()
-        app.buttons["12 words"].tap()
-        _ = root(app, "entropy-source")
-        app.buttons.containing(NSPredicate(format: "label CONTAINS 'Dice rolls'")).firstMatch.tap()
+        app.buttons["Roll dice for your key"].tap()
         _ = root(app, "dice")
-        for i in 0..<50 { app.buttons["dice.face.\((i % 6) + 1)"].tap() }
-        XCTAssertTrue(app.staticTexts["Enough for 12 words. Keep going if you like, more rolls never hurt."].waitForExistence(timeout: 10))
+        for i in 0..<130 { app.buttons["dice.face.\((i % 6) + 1)"].tap() }
+        XCTAssertTrue(app.staticTexts["Enough for 24 words. Keep going if you like, more rolls never hurt."].waitForExistence(timeout: 10))
         attach(app, "real-dice-ready")
         tapID(app, "dice.dice-continue")
         _ = root(app, "backup-words")
         let cells = app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES %@", "^[0-9]+, [a-z]+$"))
-        XCTAssertTrue(cells.element(boundBy: 11).waitForExistence(timeout: 10))
+        XCTAssertTrue(cells.element(boundBy: 23).waitForExistence(timeout: 10))
         var words: [Int: String] = [:]
-        for i in 0..<12 {
+        for i in 0..<24 {
             let parts = cells.element(boundBy: i).label.components(separatedBy: ", ")
             words[Int(parts[0])!] = parts[1]
         }

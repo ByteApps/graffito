@@ -108,12 +108,12 @@ def appearances(sock, name):
 def fixture_part(s):
     # onboarding
     check("onboarding loads", load(s, "onboarding", "onboarding"))
-    for i in ("onboarding.door-create", "onboarding.door-import"):
+    for i in ("onboarding.door-create-device", "onboarding.door-import"):
         check(f"onboarding has {i}", wait_for(s, i))
     check("onboarding: no saved-key door in this fixture", gone(s, "onboarding.restore-saved-key", 1))
     appearances(s, "onboarding")
-    check("onboarding: create tap", tap(s, "onboarding.door-create"))
-    check("onboarding: create dispatched doorCreate(24)", wait_action(s, "doorCreate(24)"), str(dispatched(s)))
+    check("onboarding: create tap", tap(s, "onboarding.door-create-device"))
+    check("onboarding: create dispatched doorCreateDevice(24)", wait_action(s, "doorCreateDevice(24)"), str(dispatched(s)))
     check("onboarding: import tap", tap(s, "onboarding.door-import"))
     check("onboarding: import dispatched doorImport", wait_action(s, "doorImport"))
 
@@ -323,12 +323,15 @@ def real_create(bin_, sockdir, scratch, shots, dice=False):
         check(f"{name}: real mode", st.get("real") is True, str(st))
         accept_terms(r, name)
         shot(r.sock, f"w1-real-{name}-onboarding-light.png")
-        check(f"{name}: create tap", tap(r.sock, "onboarding.door-create"))
-        check(f"{name}: entropy-source", r.wait_route("entropy-source"))
-        tap(r.sock, "entropy-source.pick-entropy-source|" + ("dice" if dice else "device"))
+        if dice:
+            # Welcome has no dice button on screen until "More options" opens.
+            check(f"{name}: more options", tap(r.sock, "onboarding.more-options"))
+            check(f"{name}: dice tap", tap(r.sock, "onboarding.door-create-dice"))
+        else:
+            check(f"{name}: create tap", tap(r.sock, "onboarding.door-create-device"))
         if dice:
             check(f"{name}: dice screen", r.wait_route("dice"))
-            # "Create my key" is the 24-word path: tap until the shell says ready.
+            # "Roll dice" is the 24-word path: tap until the shell says ready.
             for i in range(130):
                 if r.state().get("dice_ready"):
                     break

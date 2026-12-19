@@ -507,10 +507,7 @@ final class Wave1Tests: XCTestCase {
         let m = try await startReal(host)
         defer { m.shutdown() }
         try await acceptTermsIfShown(m)
-        m.dispatch(.onboarding(.doorCreate(12)))
-        try await wait("entropy-source") { m.route == .entropySource }
-        XCTAssertEqual(m.ui.newWordCount, 12)
-        m.dispatch(.entropySource(.pickEntropySource("device")))
+        m.dispatch(.onboarding(.doorCreateDevice(12)))
         try await wait("backup-words") { m.route == .backupWords }
         let words = m.ui.backupWordList.reveal()
         XCTAssertEqual(words.count, 12)
@@ -595,9 +592,7 @@ final class Wave1Tests: XCTestCase {
         let m = try await startReal(host)
         defer { m.shutdown() }
         try await acceptTermsIfShown(m)
-        m.dispatch(.onboarding(.doorCreate(12)))
-        try await wait("entropy-source") { m.route == .entropySource }
-        m.dispatch(.entropySource(.pickEntropySource("dice")))
+        m.dispatch(.onboarding(.doorCreateDice(12)))
         try await wait("dice") { m.route == .dice }
         XCTAssertFalse(m.dice.diceReady)
         for i in 0..<50 { m.dispatch(.ui(.diceRoll(Int32(i % 6 + 1)))) }

@@ -1,12 +1,13 @@
 import SwiftUI
 
 /// First run, built to the approved mockup's Welcome board: app tile, name,
-/// one line, then (bottom) the saved-key row when the shell reports one, the
-/// primary "Create my key", the secondary "I already have a key" and a "More
-/// options" disclosure holding "12 or 18 words" and "Roll dice for your key".
-/// Every button sends the shell's existing action; "Roll dice" is
-/// doorCreate(24) followed by pickEntropySource("dice"), so the entropy
-/// screen is skipped on that path and still reached by 12/18 words.
+/// one line, then (bottom) the saved-key notice when the shell reports one,
+/// the main action ("Continue with saved key" when a key was found, else
+/// "Create a new key"), "Create a new key" as the secondary beside a saved
+/// key, "I already have a key" and a "More options" disclosure holding
+/// "12 or 18 words" and "Roll dice for your key". Create sends
+/// doorCreateDevice(words) and dice sends doorCreateDice(24), as Android
+/// does, so the entropy-source page is never reached from Welcome.
 ///
 /// While the shell reports that a create would replace a saved wallet
 /// (`onboarding.createReplacesSaved`: a saved key was found, the boot check
@@ -105,12 +106,26 @@ struct OnboardingScreen: View {
     @ViewBuilder
     private var actions: some View {
         VStack(spacing: 10) {
-            if saved { savedKeyRow }
-            Button { guardCreate { model.dispatch(.onboarding(.doorCreate(24))) } } label: {
-                Text("Create my key").frame(maxWidth: .infinity)
+            if saved {
+                savedKeyNotice
+                Button { model.dispatch(.onboarding(.restoreSavedKey)) } label: {
+                    Text("Continue with saved key").frame(maxWidth: .infinity)
+                }
+                .primaryButton()
+                .driverID("onboarding.restore-saved-key")
+                Button { guardCreate { model.dispatch(.onboarding(.doorCreateDevice(24))) } } label: {
+                    Text("Create a new key").frame(maxWidth: .infinity, minHeight: 32)
+                }
+                .secondaryButton()
+                .controlSize(.large)
+                .driverID("onboarding.door-create-device")
+            } else {
+                Button { guardCreate { model.dispatch(.onboarding(.doorCreateDevice(24))) } } label: {
+                    Text("Create a new key").frame(maxWidth: .infinity)
+                }
+                .primaryButton()
+                .driverID("onboarding.door-create-device")
             }
-            .primaryButton()
-            .driverID("onboarding.door-create")
             Button { model.dispatch(.onboarding(.doorImport)) } label: {
                 Text("I already have a key").frame(maxWidth: .infinity, minHeight: 32)
             }
@@ -120,47 +135,33 @@ struct OnboardingScreen: View {
             DisclosureGroup("More options", isExpanded: $moreOpen) {
                 VStack(spacing: 0) {
                     Menu {
-                        Button("12 words") { guardCreate { model.dispatch(.onboarding(.doorCreate(12))) } }
-                        Button("18 words") { guardCreate { model.dispatch(.onboarding(.doorCreate(18))) } }
+                        Button("12 words") { guardCreate { model.dispatch(.onboarding(.doorCreateDevice(12))) } }
+                        Button("18 words") { guardCreate { model.dispatch(.onboarding(.doorCreateDevice(18))) } }
                     } label: {
                         Text("12 or 18 words").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     }
                     Button {
-                        guardCreate {
-                            model.dispatch(.onboarding(.doorCreate(24)))
-                            model.dispatch(.entropySource(.pickEntropySource("dice")))
-                        }
+                        guardCreate { model.dispatch(.onboarding(.doorCreateDice(24))) }
                     } label: {
                         Text("Roll dice for your key").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     }
+                    .driverID("onboarding.door-create-dice")
                 }
                 .tint(.primary)
             }
             .tint(.primary)
             .frame(minHeight: 44)
+            .driverID("onboarding.more-options")
         }
     }
 
-    /// The mockup's saved-key row, as a native grouped box with a labelled
-    /// row: key glyph and one line on the leading side, "Use it" trailing.
-    private var savedKeyRow: some View {
-        GroupBox {
-            let useIt = Button { model.dispatch(.onboarding(.restoreSavedKey)) } label: {
-                Text("Use it").fontWeight(.semibold).frame(minHeight: 44)
-            }
-            .contentShape(Rectangle())
-            .driverID("onboarding.restore-saved-key")
-            // At the accessibility sizes the line needs the full width, so
-            // the button drops below it instead of squeezing the text.
-            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-                                                      : AnyLayout(HStackLayout(spacing: 12))
-            layout {
-                Label("A saved key was found on this \(deviceName)", systemImage: "key")
-                    .font(.subheadline)
-                if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
-                useIt
-            }
+    /// The saved-key line: key glyph and one sentence. The action itself is
+    /// the main button below it.
+    private var savedKeyNotice: some View {
+        Label("A saved key was found on this \(deviceName)", systemImage: "key")
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
-        }
+            .accessibilityElement(children: .combine)
     }
 }
