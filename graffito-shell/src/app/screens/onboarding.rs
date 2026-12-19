@@ -162,11 +162,23 @@ impl State {
 /// `KeyLostAcknowledgeReplace`): the user confirmed that a new wallet
 /// replaces the saved one, so the creates open (see
 /// [`State::create_refused`]). Ignored while no create replaces a saved
-/// wallet, so a stale acknowledgement can never pre-open a later guard. The
-/// kind is recorded: one given before key-lost does not cover key-lost.
+/// wallet, so a stale acknowledgement can never pre-open a later guard, and
+/// ignored while the guard holds ONLY because the boot check has not answered
+/// (`create_guard_pending`): the user cannot have seen what the create would
+/// replace, and an acknowledgement accepted blind would survive an answer
+/// that says a wallet is there. Clients hold a create until the check
+/// answers, then ask. The kind is recorded: one given before key-lost does
+/// not cover key-lost.
 pub fn on_create_acknowledge_replace(&mut self) {
-        if !self.create_replaces_saved() {
-            println!("cb: create acknowledge-replace ignored");
+        // Accepted only for a KNOWN reason: [`State::create_replaces_saved`]
+        // minus the pending boot check.
+        let o = &self.view.onboarding;
+        if !(o.key_lost || o.saved_key_present || self.saved_key_present) {
+            if self.boot_check_pending {
+                println!("cb: create acknowledge-replace ignored pending");
+            } else {
+                println!("cb: create acknowledge-replace ignored");
+            }
             return;
         }
         if self.view.onboarding.key_lost {

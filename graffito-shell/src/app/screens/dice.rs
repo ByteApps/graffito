@@ -48,6 +48,11 @@ pub fn on_dice_undo(&mut self) {
     }
 
 pub fn on_dice_continue(&mut self) {
+        // Stages a new phrase, so it is a create: the same guard as the doors.
+        // The rolls stay, so the user can continue once they confirm.
+        if self.create_refused() {
+            return;
+        }
         let words = self.new_word_count;
         let rolls = self.dice_rolls.clone();
         match app_core::identity::mnemonic_from_dice(&rolls, words) {

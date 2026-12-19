@@ -1878,8 +1878,9 @@ pub(crate) fn end_key_lost(&mut self) {
 /// (`apply_unlock_result` / `apply_saved_key_probe`) the saved wallet counts
 /// as present (see [`State::create_replaces_saved`]). Sets a flag only; no
 /// keychain call. Both boot paths (the driver's `startup`, the Slint `run()`)
-/// call it in both branches. The cost: a create tapped inside that window on a
-/// phone with no saved wallet asks a confirmation it did not need.
+/// call it in both branches. Inside that window a create is refused and an
+/// acknowledgement is ignored (`create_guard_pending` is published, so
+/// clients hold the tap until the answer and ask only if a wallet is there).
 pub fn begin_boot_saved_key_check(&mut self) {
     self.boot_check_pending = true;
     self.settle_create_guard();
