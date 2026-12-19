@@ -412,7 +412,10 @@ final class Wave1UITests: XCTestCase {
         _ = root(app, "backup-words")
         let cells = app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES %@", "^[0-9]+, [a-z]+$"))
         let firstCell = cells.matching(NSPredicate(format: "label BEGINSWITH '1, '")).firstMatch
-        for _ in 0..<8 where !(firstCell.exists && firstCell.isHittable) { app.swipeUp() }
+        XCTAssertTrue(firstCell.waitForExistence(timeout: 5))
+        // Scroll until word 1 sits in the top half (the title and warning fill
+        // the first screen at this size).
+        for _ in 0..<8 where firstCell.frame.minY > app.frame.height * 0.45 { app.swipeUp() }
         attach(app, "backup-words-ax-grid")
         for _ in 0..<12 { app.swipeUp() }
         XCTAssertTrue(id(app, "ui.set-icloud-backup").exists, "scrolled to the bottom")
