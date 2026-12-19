@@ -933,12 +933,12 @@ Views {
     onboarding: OnboardingView {
         saved_key_present: false,
         key_lost: true,
-        key_lost_title: "This wallet's key is gone from your phone",
-        key_lost_body: "Your phone's key store no longer has the key that unlocks this wallet, so it can't be opened here. Restore it from your recovery phrase or key backup (WIF, xprv or hex). Nothing has been deleted. Restoring or creating a wallet replaces the saved wallet file.",
-        key_lost_replace_warning: "A new wallet replaces the saved wallet file on this phone. The old wallet can then only come back from its recovery phrase or key backup.",
+        key_lost_title: "Your saved key can't be opened on this phone",
+        key_lost_body: "Your phone's key store no longer has what unlocks your saved key. Restore it from your recovery phrase or key backup (WIF, xprv or hex). Nothing has been deleted. Restoring or creating a key replaces the saved key.",
+        key_lost_replace_warning: "A new key replaces the saved key on this phone. The old key can then only come back from its recovery phrase or key backup.",
         create_replaces_saved: true,
-        create_replace_title: "Replace the saved wallet?",
-        create_replace_warning: "A new wallet replaces the saved wallet file on this phone. The old wallet can then only come back from its recovery phrase or key backup.",
+        create_replace_title: "Replace the saved key?",
+        create_replace_warning: "A new key replaces the saved key on this phone. The old key can then only come back from its recovery phrase or key backup.",
         create_guard_pending: false,
     },
     dice: DiceView {

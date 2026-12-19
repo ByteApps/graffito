@@ -4283,7 +4283,7 @@ public struct OnboardingView: Equatable, Hashable {
      */
     public var keyLostBody: String
     /**
-     * `in`. The warning the "Create a new wallet" confirmation shows
+     * `in`. The warning the "Create a new key" confirmation shows
      * (`copy::KEYSTORE_KEY_LOST_REPLACE_WARNING`) while `key_lost`, else empty.
      */
     public var keyLostReplaceWarning: String
@@ -4340,7 +4340,7 @@ public struct OnboardingView: Equatable, Hashable {
          * while `key_lost`, else empty.
          */keyLostBody: String, 
         /**
-         * `in`. The warning the "Create a new wallet" confirmation shows
+         * `in`. The warning the "Create a new key" confirmation shows
          * (`copy::KEYSTORE_KEY_LOST_REPLACE_WARNING`) while `key_lost`, else empty.
          */keyLostReplaceWarning: String, 
         /**

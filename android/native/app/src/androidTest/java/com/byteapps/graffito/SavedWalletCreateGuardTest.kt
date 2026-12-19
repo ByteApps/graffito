@@ -142,7 +142,7 @@ class SavedWalletCreateGuardTest {
         tap(Ids.DOOR_CREATE_DEVICE)
         rule.waitUntil(WAIT_MS) { shown(Ids.KEY_LOST_CONFIRM) }
         assertTrue("the dialog shows the saved-wallet warning", inDialog(savedWarning))
-        assertTrue("the dialog shows the shell's title", inDialog("Replace the saved wallet?"))
+        assertTrue("the dialog shows the shell's title", inDialog("Replace the saved key?"))
         tap(Ids.NAV_BACK)
         rule.waitUntil(WAIT_MS) { !shown(Ids.KEY_LOST_CONFIRM) }
         // And from a "More options" create.

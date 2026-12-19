@@ -58,22 +58,22 @@ pub fn invalid_address(network: &str) -> String {
 /// status line of a reveal that hits the same state. Worded for every import
 /// kind, not only recovery phrases. Step 0 of
 /// plans/PLAN-graffito-android-keystore-hardening.md.
-pub const KEYSTORE_KEY_LOST_TITLE: &str = "This wallet's key is gone from your phone";
+pub const KEYSTORE_KEY_LOST_TITLE: &str = "Your saved key can't be opened on this phone";
 
 /// The key-lost card's explanation (`OnboardingView::key_lost_body`).
-pub const KEYSTORE_KEY_LOST_BODY: &str = "Your phone's key store no longer has the key that unlocks this wallet, so it can't be opened here. Restore it from your recovery phrase or key backup (WIF, xprv or hex). Nothing has been deleted. Restoring or creating a wallet replaces the saved wallet file.";
+pub const KEYSTORE_KEY_LOST_BODY: &str = "Your phone's key store no longer has what unlocks your saved key. Restore it from your recovery phrase or key backup (WIF, xprv or hex). Nothing has been deleted. Restoring or creating a key replaces the saved key.";
 
-/// The confirmation before "Create a new wallet" from the key-lost card
+/// The confirmation before "Create a new key" from the key-lost card
 /// (`OnboardingView::key_lost_replace_warning`): creating saves a new key
 /// over the old wallet file.
-pub const KEYSTORE_KEY_LOST_REPLACE_WARNING: &str = "A new wallet replaces the saved wallet file on this phone. The old wallet can then only come back from its recovery phrase or key backup.";
+pub const KEYSTORE_KEY_LOST_REPLACE_WARNING: &str = "A new key replaces the saved key on this phone. The old key can then only come back from its recovery phrase or key backup.";
 
 /// The title of the confirmation before any create while a saved wallet is
 /// on this phone (`OnboardingView::create_replace_title`), key-lost or not.
-pub const SAVED_WALLET_REPLACE_TITLE: &str = "Replace the saved wallet?";
+pub const SAVED_WALLET_REPLACE_TITLE: &str = "Replace the saved key?";
 
 /// The confirmation's warning when this phone has a saved wallet that is not
 /// known to be lost (`OnboardingView::create_replace_warning`): a relaunch
 /// with auto-unlock off, or before the boot unlock has answered. Creating
 /// saves the new key over it.
-pub const SAVED_WALLET_REPLACE_WARNING: &str = "This phone already has a saved wallet. A new key replaces it, and the old wallet can then only come back from its recovery phrase or key backup.";
+pub const SAVED_WALLET_REPLACE_WARNING: &str = "This phone already has a saved key. A new key replaces it. The old key can then only come back from its recovery phrase or key backup.";

@@ -18,7 +18,7 @@ pub struct OnboardingView {
     /// `in`. The key-lost card's explanation (`copy::KEYSTORE_KEY_LOST_BODY`)
     /// while `key_lost`, else empty.
     pub key_lost_body: String,
-    /// `in`. The warning the "Create a new wallet" confirmation shows
+    /// `in`. The warning the "Create a new key" confirmation shows
     /// (`copy::KEYSTORE_KEY_LOST_REPLACE_WARNING`) while `key_lost`, else empty.
     pub key_lost_replace_warning: String,
     /// `in`. True while a create replaces a saved wallet: a saved wallet file

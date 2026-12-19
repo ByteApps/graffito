@@ -228,7 +228,7 @@ fn the_copy_names_every_backup_kind() {
         assert!(KEYSTORE_KEY_LOST_BODY.contains(kind), "{kind}");
     }
     assert!(KEYSTORE_KEY_LOST_BODY.contains("Nothing has been deleted."));
-    assert!(KEYSTORE_KEY_LOST_BODY.contains("replaces the saved wallet file"));
+    assert!(KEYSTORE_KEY_LOST_BODY.contains("replaces the saved key"));
     assert!(!KEYSTORE_KEY_LOST_BODY.contains("left untouched"), "restoring or creating DOES replace the file");
 }
 

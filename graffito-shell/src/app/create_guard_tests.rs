@@ -408,8 +408,8 @@ fn the_published_flag_and_copy_follow_the_predicate() {
 
 #[test]
 fn the_copy_says_what_a_create_does() {
-    assert_eq!(SAVED_WALLET_REPLACE_TITLE, "Replace the saved wallet?");
-    assert!(SAVED_WALLET_REPLACE_WARNING.starts_with("This phone already has a saved wallet."));
+    assert_eq!(SAVED_WALLET_REPLACE_TITLE, "Replace the saved key?");
+    assert!(SAVED_WALLET_REPLACE_WARNING.starts_with("This phone already has a saved key."));
     assert!(SAVED_WALLET_REPLACE_WARNING.contains("recovery phrase or key backup"));
 }
 

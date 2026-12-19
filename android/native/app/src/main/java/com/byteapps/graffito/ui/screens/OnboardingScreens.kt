@@ -92,7 +92,7 @@ class WelcomeCallbacks(
  * key-lost card replaces the doors: "Restore from backup" (the import flow) is primary.
  *
  * While a create would replace a saved wallet (`view.createReplacesSaved`: a saved wallet was found, the boot unlock
- * has not answered yet, or key-lost) every create path — "Create a new key" / "Create a new wallet", each "More
+ * has not answered yet, or key-lost) every create path — "Create a new key" / "Create a new key", each "More
  * options" item and "Add your own randomness" — first asks to confirm, with the shell's title and warning.
  */
 @Composable
@@ -160,7 +160,7 @@ fun OnboardingScreen(
                         OutlinedButton(
                             onClick = { guardCreate { once.run { callbacks.onCreateDevice(24) } } }, enabled = !creating,
                             modifier = create.testTag(Ids.KEY_LOST_CREATE),
-                        ) { Text("Create a new wallet") }
+                        ) { Text("Create a new key") }
                     } else if (view.savedKeyPresent) {
                         Row(
                             Modifier.fillMaxWidth().testTag(Ids.SAVED_KEY_NOTICE),
@@ -248,11 +248,11 @@ private fun KeyLostReplaceDialog(title: String, warning: String, onConfirm: () -
     AlertDialog(
         onDismissRequest = onCancel,
         modifier = Modifier.testTag(Ids.KEY_LOST_CONFIRM),
-        title = { Text(title.ifEmpty { "Replace the saved wallet?" }) },
+        title = { Text(title.ifEmpty { "Replace the saved key?" }) },
         text = { Text(warning, style = MaterialTheme.typography.bodyMedium) },
         confirmButton = {
             TextButton(onClick = onConfirm, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.KEY_LOST_CONFIRM_CREATE)) {
-                Text("Replace wallet", color = MaterialTheme.colorScheme.error)
+                Text("Replace key", color = MaterialTheme.colorScheme.error)
             }
         },
         // Cancel carries the back tag, as in ResetConfirmDialog (Welcome has no back control of its own).

@@ -3936,7 +3936,7 @@ data class OnboardingView (
     var `keyLostBody`: kotlin.String
     , 
     /**
-     * `in`. The warning the "Create a new wallet" confirmation shows
+     * `in`. The warning the "Create a new key" confirmation shows
      * (`copy::KEYSTORE_KEY_LOST_REPLACE_WARNING`) while `key_lost`, else empty.
      */
     var `keyLostReplaceWarning`: kotlin.String
