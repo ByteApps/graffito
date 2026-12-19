@@ -55,6 +55,15 @@ export component OnboardingScreen inherits VerticalLayout { padding-top: Ui.safe
             subtitle: "Any mnemonic, xprv, WIF, or 32-byte hex key — e.g. a BIP-85 child from your hardware wallet. An account xpub imports as watch-only. Type, scan, or open a file.";
             clicked => { Onboarding.door-import(); }
         }
+        // A saved wallet is on this device (not key-lost: that card above
+        // already says it): a create replaces it. The create doors below send
+        // the acknowledgement the shell requires, then the create. While the
+        // boot check has not answered the warning waits and the doors send no
+        // acknowledgement (the shell refuses them; they work a moment later).
+        if Onboarding.create-replaces-saved && !Onboarding.key-lost && !Onboarding.create-guard-pending: Caption {
+            text: Onboarding.create-replace-warning;
+            color: Pal.bad;
+        }
         // 24 words FIRST (2026-09-05): every key in the app derives from the
         // seed, so the phrase length is the ceiling on all of it — 24 words
         // is 256 bits of entropy, 12 is 128. The shorter phrases stay as
@@ -62,17 +71,17 @@ export component OnboardingScreen inherits VerticalLayout { padding-top: Ui.safe
         DoorCard {
             title: "Create a new 24-word seed";
             subtitle: "Recommended — fresh identity with the strongest phrase (256-bit), backed up on paper. For everyone without a hardware wallet.";
-            clicked => { if Onboarding.key-lost { Onboarding.key-lost-acknowledge-replace(); } Onboarding.door-create(24); }
+            clicked => { if Onboarding.create-replaces-saved && !Onboarding.create-guard-pending { Onboarding.create-acknowledge-replace(); } Onboarding.door-create(24); }
         }
         DoorCard {
             title: "Create a new 12-word seed";
             subtitle: "Shorter phrase (128-bit) — less to write down.";
-            clicked => { if Onboarding.key-lost { Onboarding.key-lost-acknowledge-replace(); } Onboarding.door-create(12); }
+            clicked => { if Onboarding.create-replaces-saved && !Onboarding.create-guard-pending { Onboarding.create-acknowledge-replace(); } Onboarding.door-create(12); }
         }
         DoorCard {
             title: "Create a new 18-word seed";
             subtitle: "In between (192-bit).";
-            clicked => { if Onboarding.key-lost { Onboarding.key-lost-acknowledge-replace(); } Onboarding.door-create(18); }
+            clicked => { if Onboarding.create-replaces-saved && !Onboarding.create-guard-pending { Onboarding.create-acknowledge-replace(); } Onboarding.door-create(18); }
         }
         // NO separate "Restore from iCloud" door (removed 2026-07-26): an
         // iCloud-synced key IS a saved key on this device — `identity_exists`

@@ -35,8 +35,8 @@ import uniffi.graffito_shell.Route
  * The key-lost state is PERSISTENT (`OnboardingView.keyLost`): Welcome shows the key-lost card, not a status line.
  * "Restore from backup" opens Import; "Create a new wallet" first asks to confirm that the saved wallet file is
  * replaced, and nothing is created until that confirmation (no `door=create` line, still on Welcome); Cancel leaves
- * the card. The confirmation sends `KeyLostAcknowledgeReplace` before the create, which the shell requires while
- * key-lost. Starting a create does not end the state: only a saved new key does.
+ * the card. The confirmation sends `CreateAcknowledgeReplace` (formerly `KeyLostAcknowledgeReplace`, kept as an
+ * alias) before the create, which the shell requires while key-lost. Starting a create does not end the state: only a saved new key does.
  *
  * Same safety rules as the other real-mode tests (regtest, private data dir, refuses to run over a key it did not
  * create, wipes the blob and alias afterwards).
@@ -109,10 +109,21 @@ class KeystoreKeyLostTest {
         val blobBefore = RealEnv.blob.readBytes()
         val from = RealEnv.cbLines().size
 
-        // 3. Relaunch: the boot auto-unlock runs off the launch path and reports the lost key.
+        // 3. Relaunch: the boot auto-unlock runs off the launch path and reports the lost key. Before its result
+        //    (and after it, key-lost) every sample of Welcome reports that a create replaces the saved wallet: the
+        //    shell guards the pending-unlock window too, without any extra keychain call.
         launch()
+        val unguarded = mutableListOf<Int>()
+        var samples = 0
         try {
-            rule.waitUntil(WAIT_MS) { RealEnv.cbLines().drop(from).any { it.startsWith("unlock ") } }
+            rule.waitUntil(WAIT_MS) {
+                samples++
+                // Only views the boot has published: before that the snapshot is the default views (route
+                // Onboarding, nothing set). Startup's first publish sets the platform's biometric name.
+                if (model.app.ui().biometricName == "biometrics" && model.app.route() == Route.ONBOARDING &&
+                    !model.app.onboarding().createReplacesSaved) unguarded += samples
+                RealEnv.cbLines().drop(from).any { it.startsWith("unlock ") }
+            }
         } catch (e: Throwable) {
             throw AssertionError("no unlock result after relaunch: cb=${RealEnv.cbLines().drop(from).takeLast(8)}", e)
         }
@@ -122,6 +133,7 @@ class KeystoreKeyLostTest {
         assertTrue("the backend logged the lost key by class: $mine", mine.contains("keystore key-lost account=seed reason=alias-missing"))
         assertTrue("the shell took the key-lost branch: $mine", mine.contains("unlock key-lost"))
         assertFalse("no generic unlock error: $mine", mine.any { it.startsWith("unlock err=") })
+        assertTrue("Welcome was guarded at every sample before the result ($samples samples): $unguarded", unguarded.isEmpty())
 
         // The load never created a key (the create-on-load mutant fails here) and never touched the blob.
         assertFalse("a load must not recreate the alias", keystore().containsAlias(alias))

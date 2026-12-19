@@ -131,6 +131,8 @@ mod ui_flow_app_spending_wallet;
 mod ui_flow_app_payfrom_state;
 mod ui_flow_app_dispatch;
 mod ui_flow_app_subdust_fold;
+/// The saved-wallet create guard's Slint mirror (Sal, 2026-12-18).
+mod ui_flow_saved_wallet_guard;
 /// History-scaling U-notes-window: Home's notes list windows to
 /// `NOTES_WINDOW` rows + `notes-load-more` growth instead of instantiating
 /// every note. Same real State/AppWindow flow as `ui_flow_app_notebooks`.

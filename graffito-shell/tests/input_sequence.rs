@@ -45,6 +45,9 @@ fn inputs_are_numbered_and_every_snapshot_carries_the_count_applied() {
     // 1. A shell write publishes at the current count; park the actor so an
     //    input can be queued behind it. The snapshot that carries count 0 is
     //    STALE relative to the input sent next (sent 1 > applied 0).
+    //    A create waits for the boot check of the saved wallet first (the
+    //    shell refuses one meanwhile), as a native client does.
+    wait("boot check answered", &seen, |s| s.last().map_or(false, |(_, v)| !v.onboarding.create_guard_pending));
     d.dispatch(Action::Onboarding(OnboardingAction::DoorCreateDevice(0))); // sets ui.status
     wait("status written", &seen, |s| s.iter().any(|(_, v)| v.ui.status.contains("0-word")));
     let (park_tx, park_rx): (_, Receiver<()>) = channel();

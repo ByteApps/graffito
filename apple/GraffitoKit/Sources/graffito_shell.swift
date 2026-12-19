@@ -4287,6 +4287,36 @@ public struct OnboardingView: Equatable, Hashable {
      * (`copy::KEYSTORE_KEY_LOST_REPLACE_WARNING`) while `key_lost`, else empty.
      */
     public var keyLostReplaceWarning: String
+    /**
+     * `in`. True while a create replaces a saved wallet: a saved wallet file
+     * was found on this phone (the boot probe or the restore door), the boot
+     * auto-unlock has not answered yet, or `key_lost`. While it is set the
+     * shell refuses every create action (`OnboardingAction::DoorCreate*`,
+     * `EntropySourceAction::PickEntropySource`) until
+     * `OnboardingAction::CreateAcknowledgeReplace` came first, so a client
+     * asks the user to confirm, then sends the acknowledgement, then the
+     * create. Recomputed by the shell before every publish.
+     */
+    public var createReplacesSaved: Bool
+    /**
+     * `in`. The confirmation's title (`copy::SAVED_WALLET_REPLACE_TITLE`)
+     * while `create_replaces_saved`, else empty.
+     */
+    public var createReplaceTitle: String
+    /**
+     * `in`. The confirmation's warning while `create_replaces_saved`, else
+     * empty: `copy::KEYSTORE_KEY_LOST_REPLACE_WARNING` while `key_lost`,
+     * otherwise `copy::SAVED_WALLET_REPLACE_WARNING`.
+     */
+    public var createReplaceWarning: String
+    /**
+     * `in`. True while the boot check of the saved wallet (the auto-unlock,
+     * or the presence probe) has not answered. `create_replaces_saved` is
+     * set meanwhile (a saved wallet may be there), but a client should not
+     * ask yet: it holds a create tapped now until this clears, then confirms
+     * only if `create_replaces_saved` is still set (else it just creates).
+     */
+    public var createGuardPending: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -4312,12 +4342,42 @@ public struct OnboardingView: Equatable, Hashable {
         /**
          * `in`. The warning the "Create a new wallet" confirmation shows
          * (`copy::KEYSTORE_KEY_LOST_REPLACE_WARNING`) while `key_lost`, else empty.
-         */keyLostReplaceWarning: String) {
+         */keyLostReplaceWarning: String, 
+        /**
+         * `in`. True while a create replaces a saved wallet: a saved wallet file
+         * was found on this phone (the boot probe or the restore door), the boot
+         * auto-unlock has not answered yet, or `key_lost`. While it is set the
+         * shell refuses every create action (`OnboardingAction::DoorCreate*`,
+         * `EntropySourceAction::PickEntropySource`) until
+         * `OnboardingAction::CreateAcknowledgeReplace` came first, so a client
+         * asks the user to confirm, then sends the acknowledgement, then the
+         * create. Recomputed by the shell before every publish.
+         */createReplacesSaved: Bool, 
+        /**
+         * `in`. The confirmation's title (`copy::SAVED_WALLET_REPLACE_TITLE`)
+         * while `create_replaces_saved`, else empty.
+         */createReplaceTitle: String, 
+        /**
+         * `in`. The confirmation's warning while `create_replaces_saved`, else
+         * empty: `copy::KEYSTORE_KEY_LOST_REPLACE_WARNING` while `key_lost`,
+         * otherwise `copy::SAVED_WALLET_REPLACE_WARNING`.
+         */createReplaceWarning: String, 
+        /**
+         * `in`. True while the boot check of the saved wallet (the auto-unlock,
+         * or the presence probe) has not answered. `create_replaces_saved` is
+         * set meanwhile (a saved wallet may be there), but a client should not
+         * ask yet: it holds a create tapped now until this clears, then confirms
+         * only if `create_replaces_saved` is still set (else it just creates).
+         */createGuardPending: Bool) {
         self.savedKeyPresent = savedKeyPresent
         self.keyLost = keyLost
         self.keyLostTitle = keyLostTitle
         self.keyLostBody = keyLostBody
         self.keyLostReplaceWarning = keyLostReplaceWarning
+        self.createReplacesSaved = createReplacesSaved
+        self.createReplaceTitle = createReplaceTitle
+        self.createReplaceWarning = createReplaceWarning
+        self.createGuardPending = createGuardPending
     }
 
     
@@ -4340,7 +4400,11 @@ public struct FfiConverterTypeOnboardingView: FfiConverterRustBuffer {
                 keyLost: FfiConverterBool.read(from: &buf), 
                 keyLostTitle: FfiConverterString.read(from: &buf), 
                 keyLostBody: FfiConverterString.read(from: &buf), 
-                keyLostReplaceWarning: FfiConverterString.read(from: &buf)
+                keyLostReplaceWarning: FfiConverterString.read(from: &buf), 
+                createReplacesSaved: FfiConverterBool.read(from: &buf), 
+                createReplaceTitle: FfiConverterString.read(from: &buf), 
+                createReplaceWarning: FfiConverterString.read(from: &buf), 
+                createGuardPending: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -4350,6 +4414,10 @@ public struct FfiConverterTypeOnboardingView: FfiConverterRustBuffer {
         FfiConverterString.write(value.keyLostTitle, into: &buf)
         FfiConverterString.write(value.keyLostBody, into: &buf)
         FfiConverterString.write(value.keyLostReplaceWarning, into: &buf)
+        FfiConverterBool.write(value.createReplacesSaved, into: &buf)
+        FfiConverterString.write(value.createReplaceTitle, into: &buf)
+        FfiConverterString.write(value.createReplaceWarning, into: &buf)
+        FfiConverterBool.write(value.createGuardPending, into: &buf)
     }
 }
 
@@ -10380,13 +10448,21 @@ public enum OnboardingAction: Equatable, Hashable {
     case doorCreateWithSalt(Int32
     )
     /**
-     * Slint callback `key-lost-acknowledge-replace`. Welcome's key-lost
-     * card: the user confirmed that a new wallet replaces the saved wallet
-     * file. While `OnboardingView::key_lost` is set every create door
-     * (`DoorCreate*`, `EntropySourceAction::PickEntropySource`) is refused
-     * without it. Send it, then the create. Ignored when not key-lost.
+     * Slint callback `key-lost-acknowledge-replace`. Kept as an alias of
+     * [`OnboardingAction::CreateAcknowledgeReplace`] (same handler, same
+     * rules); new clients send that one.
      */
     case keyLostAcknowledgeReplace
+    /**
+     * Slint callback `create-acknowledge-replace`. The user confirmed that a
+     * new wallet replaces the saved wallet on this phone. While
+     * `OnboardingView::create_replaces_saved` is set every create
+     * (`DoorCreate*`, `EntropySourceAction::PickEntropySource`) is refused
+     * without it. Send it, then the create. Ignored while
+     * `create_replaces_saved` is false; an acknowledgement given before the
+     * key was reported lost does not cover the key-lost state.
+     */
+    case createAcknowledgeReplace
 
 
 
@@ -10426,6 +10502,8 @@ public struct FfiConverterTypeOnboardingAction: FfiConverterRustBuffer {
         
         case 7: return .keyLostAcknowledgeReplace
         
+        case 8: return .createAcknowledgeReplace
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -10464,6 +10542,10 @@ public struct FfiConverterTypeOnboardingAction: FfiConverterRustBuffer {
         
         case .keyLostAcknowledgeReplace:
             writeInt(&buf, Int32(7))
+        
+        
+        case .createAcknowledgeReplace:
+            writeInt(&buf, Int32(8))
         
         }
     }

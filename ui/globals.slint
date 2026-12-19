@@ -1105,6 +1105,16 @@ export global Onboarding {
     in property <string> key-lost-body;
     // Shown under the key-lost text: what a create does to the saved file.
     in property <string> key-lost-replace-warning;
+    // A create replaces a saved wallet on this device (a saved key was found,
+    // the boot unlock has not answered yet, or key-lost). Mirrors the shell's
+    // onboarding.create_replaces_saved; while it is set the shell refuses
+    // every create without create-acknowledge-replace first.
+    in property <bool> create-replaces-saved;
+    in property <string> create-replace-title;
+    in property <string> create-replace-warning;
+    // The boot check of the saved wallet has not answered yet: the doors do
+    // nothing meanwhile (the shell would refuse them) and the warning waits.
+    in property <bool> create-guard-pending;
     // Onboarding's "Restore saved key" door. The prompt happens on THIS tap,
     // never during launch.
     callback restore-saved-key();
@@ -1114,6 +1124,9 @@ export global Onboarding {
     // the shell refuses every create while key-lost without it. Sent just
     // before door-create.
     callback key-lost-acknowledge-replace();
+    // The user saw create-replace-warning and still chose a create door. Sent
+    // just before door-create while create-replaces-saved.
+    callback create-acknowledge-replace();
 }
 
 export global Dice {

@@ -7,10 +7,40 @@ import SwiftUI
 /// Every button sends the shell's existing action; "Roll dice" is
 /// doorCreate(24) followed by pickEntropySource("dice"), so the entropy
 /// screen is skipped on that path and still reached by 12/18 words.
+///
+/// While the shell reports that a create would replace a saved wallet
+/// (`onboarding.createReplacesSaved`: a saved key was found, the boot check
+/// has not answered yet, or key-lost), every create first asks to confirm,
+/// with the shell's title and warning; the confirm sends
+/// `createAcknowledgeReplace`, then the create (the shell refuses a create
+/// without it).
 struct OnboardingScreen: View {
     let model: AppModel
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var moreOpen = false
+    /// A create waiting for the replace confirmation (nil: no alert).
+    @State private var pendingCreate: (() -> Void)?
+    /// A create tapped before the boot check of the saved wallet answered
+    /// (`createGuardPending`): held, then confirmed only if a saved wallet is
+    /// really there, else run as tapped.
+    @State private var heldCreate: (() -> Void)?
+
+    /// Every create path goes through here.
+    private func guardCreate(_ create: @escaping () -> Void) {
+        if model.onboarding.createGuardPending {
+            heldCreate = create
+        } else if model.onboarding.createReplacesSaved {
+            pendingCreate = create
+        } else {
+            create()
+        }
+    }
+
+    private func releaseHeldCreate() {
+        guard let held = heldCreate, !model.onboarding.createGuardPending else { return }
+        heldCreate = nil
+        if model.onboarding.createReplacesSaved { pendingCreate = held } else { held() }
+    }
 
     private var saved: Bool { model.onboarding.savedKeyPresent || AppModel.previewSavedKey }
 
@@ -55,13 +85,28 @@ struct OnboardingScreen: View {
         .navigationBarHidden(true)
         #endif
         .screenRoot(.onboarding, readout: model.testReadout)
+        .onChange(of: model.onboarding.createGuardPending) { releaseHeldCreate() }
+        .alert(
+            model.onboarding.createReplaceTitle.isEmpty ? "Replace the saved wallet?" : model.onboarding.createReplaceTitle,
+            isPresented: Binding(get: { pendingCreate != nil }, set: { if !$0 { pendingCreate = nil } })
+        ) {
+            Button("Create a new key", role: .destructive) {
+                let create = pendingCreate
+                pendingCreate = nil
+                model.dispatch(.onboarding(.createAcknowledgeReplace))
+                create?()
+            }
+            Button("Cancel", role: .cancel) { pendingCreate = nil }
+        } message: {
+            Text(model.onboarding.createReplaceWarning)
+        }
     }
 
     @ViewBuilder
     private var actions: some View {
         VStack(spacing: 10) {
             if saved { savedKeyRow }
-            Button { model.dispatch(.onboarding(.doorCreate(24))) } label: {
+            Button { guardCreate { model.dispatch(.onboarding(.doorCreate(24))) } } label: {
                 Text("Create my key").frame(maxWidth: .infinity)
             }
             .primaryButton()
@@ -75,14 +120,16 @@ struct OnboardingScreen: View {
             DisclosureGroup("More options", isExpanded: $moreOpen) {
                 VStack(spacing: 0) {
                     Menu {
-                        Button("12 words") { model.dispatch(.onboarding(.doorCreate(12))) }
-                        Button("18 words") { model.dispatch(.onboarding(.doorCreate(18))) }
+                        Button("12 words") { guardCreate { model.dispatch(.onboarding(.doorCreate(12))) } }
+                        Button("18 words") { guardCreate { model.dispatch(.onboarding(.doorCreate(18))) } }
                     } label: {
                         Text("12 or 18 words").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     }
                     Button {
-                        model.dispatch(.onboarding(.doorCreate(24)))
-                        model.dispatch(.entropySource(.pickEntropySource("dice")))
+                        guardCreate {
+                            model.dispatch(.onboarding(.doorCreate(24)))
+                            model.dispatch(.entropySource(.pickEntropySource("dice")))
+                        }
                     } label: {
                         Text("Roll dice for your key").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     }

@@ -67,3 +67,13 @@ pub const KEYSTORE_KEY_LOST_BODY: &str = "Your phone's key store no longer has t
 /// (`OnboardingView::key_lost_replace_warning`): creating saves a new key
 /// over the old wallet file.
 pub const KEYSTORE_KEY_LOST_REPLACE_WARNING: &str = "A new wallet replaces the saved wallet file on this phone. The old wallet can then only come back from its recovery phrase or key backup.";
+
+/// The title of the confirmation before any create while a saved wallet is
+/// on this phone (`OnboardingView::create_replace_title`), key-lost or not.
+pub const SAVED_WALLET_REPLACE_TITLE: &str = "Replace the saved wallet?";
+
+/// The confirmation's warning when this phone has a saved wallet that is not
+/// known to be lost (`OnboardingView::create_replace_warning`): a relaunch
+/// with auto-unlock off, or before the boot unlock has answered. Creating
+/// saves the new key over it.
+pub const SAVED_WALLET_REPLACE_WARNING: &str = "This phone already has a saved wallet. A new key replaces it, and the old wallet can then only come back from its recovery phrase or key backup.";

@@ -478,6 +478,29 @@ Identifiers `onboarding.key-lost-card`, `onboarding.key-lost-restore`,
 `onboarding.key-lost-create`, `onboarding.key-lost-confirm`,
 `onboarding.key-lost-confirm-create`; fixture `onboarding-key-lost`.
 
+Saved-wallet create guard (Sal, 2026-12-18), which widens the one above: a
+create must be confirmed WHENEVER it would replace a saved wallet, not only
+while key-lost (the key-lost flag lives in memory, so a relaunch forgot it).
+`OnboardingView::create_replaces_saved` is true while a saved wallet was found
+(the boot file probe or the restore door), while the boot check of the saved
+wallet has not answered yet (the auto-unlock when opted in, the presence probe
+otherwise; the window is covered without any extra keychain call), or while
+`key_lost`. `OnboardingView::create_guard_pending` is true during that boot
+check: a client holds a create tapped then until it clears, and confirms only
+if `create_replaces_saved` is still set (else it just creates), so a phone with
+no saved wallet never sees a needless confirmation. While it is set every create action
+listed above is refused (`cb: door-create refused saved-wallet`, or
+`... refused key-lost` while key-lost) unless
+`OnboardingAction::CreateAcknowledgeReplace` (`onboarding.create-acknowledge-replace`,
+Slint `create-acknowledge-replace`) came first; `KeyLostAcknowledgeReplace`
+stays as an alias with the same handler. An acknowledgement given before
+key-lost does not cover key-lost. It is dropped when the guard stops applying
+(published-state settle), when an identity activates and on reset. The
+confirmation shows `OnboardingView::create_replace_title` and
+`create_replace_warning` (the key-lost wording while key-lost, else
+`copy::SAVED_WALLET_REPLACE_WARNING`). Import is never guarded. Fixture
+`onboarding-saved-key` carries the flag and copy.
+
 **Quiz.** `QuizView.quiz_positions: Vec<i32>` (asked word numbers, 1-based,
 ascending; set when the quiz opens, cleared on a pass) and
 `quiz_wrong_positions: Vec<i32>` (after a failed `QuizSubmit`: which of them
@@ -979,3 +1002,4 @@ One line per contract change, newest last: date, what, the version after it.
 - 2026-12-18: additive (version stays 1), build-type default for "Block screenshots" (Sal, 2026-12-18): `AppConfig::block_screenshots_default` (UniFFI default false; the native Android app passes true in a release build and false in a debuggable build) becomes the value of `SettingsView::block_screenshots` when `config.json` holds no saved choice. A saved true/false always wins. Apple and Slint keep false. No fixture change. Bindings and golden dump regenerated.
 - 2026-12-18: additive (version stays 1), persistent key-lost state: `OnboardingView::{key_lost, key_lost_title, key_lost_body, key_lost_replace_warning}` (defaults false / empty; set on a key-lost unlock, restore or reveal, cleared only by a saved create or import, never by a status update), five identifiers (`onboarding.key-lost-*`), fixture `onboarding-key-lost` (83 in all). Copy: `copy::KEYSTORE_KEY_LOST_{TITLE,BODY,REPLACE_WARNING}` replace `KEYSTORE_KEY_LOST`. Bindings, golden dump, `ids.txt` and fixture snapshots regenerated. See "Key lost" under the onboarding additions.
 - 2026-12-18: additive (version stays 1), key-lost create guard: `OnboardingAction::KeyLostAcknowledgeReplace` at the end of the enum (id `onboarding.key-lost-acknowledge-replace`, Slint callback `key-lost-acknowledge-replace`); while `OnboardingView::key_lost` is set the shell refuses every create action without it (`cb: door-create refused key-lost`); a successful reset ends the key-lost state. Copy: the key-lost body now ends "Nothing has been deleted. Restoring or creating a wallet replaces the saved wallet file." Bindings, golden dump, `ids.txt` and fixture snapshots regenerated.
+- 2026-12-18: additive (version stays 1), saved-wallet create guard: `OnboardingView::{create_replaces_saved, create_replace_title, create_replace_warning, create_guard_pending}` at the end of the struct (defaults false / empty; recomputed by the shell before every publish) and `OnboardingAction::CreateAcknowledgeReplace` at the end of the enum (id `onboarding.create-acknowledge-replace`, Slint callback `create-acknowledge-replace`); `KeyLostAcknowledgeReplace` is kept as an alias. While `create_replaces_saved` the shell refuses every create action without the acknowledgement (`cb: door-create refused saved-wallet`). Copy: `SAVED_WALLET_REPLACE_TITLE` "Replace the saved wallet?", `SAVED_WALLET_REPLACE_WARNING`. Bindings, golden dump, `ids.txt` and fixture snapshots regenerated.

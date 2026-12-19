@@ -39,6 +39,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -73,8 +74,8 @@ class WelcomeCallbacks(
     /** The randomness dialog is about to open: re-read the field it writes (the shell may have cleared it). */
     val onOpenRandomness: () -> Unit = {},
     /**
-     * The key-lost confirmation was accepted: `OnboardingAction.KeyLostAcknowledgeReplace`. The shell refuses every
-     * create while key-lost without it, so it is sent BEFORE the create (actions are applied in order).
+     * The replace confirmation was accepted: `OnboardingAction.CreateAcknowledgeReplace`. The shell refuses every
+     * create while `view.createReplacesSaved` without it, so it is sent BEFORE the create (actions are applied in order).
      */
     val onAcknowledgeReplace: () -> Unit = {},
 )
@@ -88,8 +89,11 @@ class WelcomeCallbacks(
  * leaves the app.
  *
  * While the shell reports the saved wallet's key as lost (`view.keyLost`, persistent until a new key is saved), the
- * key-lost card replaces the doors: "Restore from backup" (the import flow) is primary, and every create path —
- * "Create a new wallet" and each "More options" item — first asks to confirm that the saved wallet file is replaced.
+ * key-lost card replaces the doors: "Restore from backup" (the import flow) is primary.
+ *
+ * While a create would replace a saved wallet (`view.createReplacesSaved`: a saved wallet was found, the boot unlock
+ * has not answered yet, or key-lost) every create path — "Create a new key" / "Create a new wallet", each "More
+ * options" item and "Add your own randomness" — first asks to confirm, with the shell's title and warning.
  */
 @Composable
 fun OnboardingScreen(
@@ -104,9 +108,26 @@ fun OnboardingScreen(
     val once = rememberActionGuard()
     val saved = rememberActionGuard(ViewSection.ONBOARDING)
     val creating = once.busy
-    // A create waiting for the key-lost confirmation (null: no dialog). Every create path goes through [guardCreate].
+    // A create waiting for the replace confirmation (null: no dialog). Every create path goes through [guardCreate].
+    // Keyed on the shell's `createReplacesSaved`, the same predicate its refusal uses.
     var pendingCreate by remember { mutableStateOf<(() -> Unit)?>(null) }
-    val guardCreate: (() -> Unit) -> Unit = { create -> if (view.keyLost) pendingCreate = create else create() }
+    // A create tapped while the boot check of the saved wallet has not answered (`createGuardPending`): held until it
+    // does, then confirmed only if a saved wallet is really there, else run as tapped.
+    var heldCreate by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val guardCreate: (() -> Unit) -> Unit = { create ->
+        when {
+            view.createGuardPending -> heldCreate = create
+            view.createReplacesSaved -> pendingCreate = create
+            else -> create()
+        }
+    }
+    LaunchedEffect(view.createGuardPending, view.createReplacesSaved) {
+        val held = heldCreate
+        if (held != null && !view.createGuardPending) {
+            heldCreate = null
+            if (view.createReplacesSaved) pendingCreate = held else held()
+        }
+    }
     Surface(Modifier.fillMaxSize().testTag(Ids.screen(Route.ONBOARDING))) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
             val minHeight = maxHeight
@@ -149,9 +170,9 @@ fun OnboardingScreen(
                             Text("A saved key was found on this phone.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Button(onClick = { saved.run { callbacks.onContinueSaved() } }, enabled = !saved.busy, modifier = create.testTag(Ids.RESTORE_SAVED_KEY)) { Text("Continue with saved key") }
-                        OutlinedButton(onClick = { once.run { callbacks.onCreateDevice(24) } }, enabled = !creating, modifier = create.testTag(Ids.DOOR_CREATE_DEVICE)) { Text("Create a new key") }
+                        OutlinedButton(onClick = { guardCreate { once.run { callbacks.onCreateDevice(24) } } }, enabled = !creating, modifier = create.testTag(Ids.DOOR_CREATE_DEVICE)) { Text("Create a new key") }
                     } else {
-                        Button(onClick = { once.run { callbacks.onCreateDevice(24) } }, enabled = !creating, modifier = create.testTag(Ids.DOOR_CREATE_DEVICE)) { Text("Create a new key") }
+                        Button(onClick = { guardCreate { once.run { callbacks.onCreateDevice(24) } } }, enabled = !creating, modifier = create.testTag(Ids.DOOR_CREATE_DEVICE)) { Text("Create a new key") }
                     }
                     if (!view.keyLost) {
                         OutlinedButton(onClick = { callbacks.onImport() }, modifier = create.testTag(Ids.DOOR_IMPORT)) { Text("I already have a key") }
@@ -193,7 +214,8 @@ fun OnboardingScreen(
     }
     pendingCreate?.let { create ->
         KeyLostReplaceDialog(
-            warning = view.keyLostReplaceWarning,
+            title = view.createReplaceTitle,
+            warning = view.createReplaceWarning,
             onConfirm = { pendingCreate = null; callbacks.onAcknowledgeReplace(); create() },
             onCancel = { pendingCreate = null },
         )
@@ -217,13 +239,16 @@ private fun KeyLostCard(title: String, body: String) {
     }
 }
 
-/** Before any create while the key is lost: the new key is saved over the old wallet file. */
+/**
+ * Before any create while a saved wallet is on the phone (key-lost or not): the new key is saved over the old wallet
+ * file. Title and warning come from the shell (`graffito_shell::copy`); the tags keep their key-lost names.
+ */
 @Composable
-private fun KeyLostReplaceDialog(warning: String, onConfirm: () -> Unit, onCancel: () -> Unit) {
+private fun KeyLostReplaceDialog(title: String, warning: String, onConfirm: () -> Unit, onCancel: () -> Unit) {
     AlertDialog(
         onDismissRequest = onCancel,
         modifier = Modifier.testTag(Ids.KEY_LOST_CONFIRM),
-        title = { Text("Replace the saved wallet?") },
+        title = { Text(title.ifEmpty { "Replace the saved wallet?" }) },
         text = { Text(warning, style = MaterialTheme.typography.bodyMedium) },
         confirmButton = {
             TextButton(onClick = onConfirm, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.KEY_LOST_CONFIRM_CREATE)) {

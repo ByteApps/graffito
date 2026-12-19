@@ -284,11 +284,13 @@ fn variant(name: &str) -> Option<Views> {
         "onboarding-saved-key" => {
             v.ui.screen = Route::Onboarding;
             v.onboarding.saved_key_present = true;
+            v.onboarding.set_create_replaces_saved(true);
         }
         "onboarding-key-lost" => {
             v.ui.screen = Route::Onboarding;
             v.onboarding.saved_key_present = false;
             v.onboarding.set_key_lost();
+            v.onboarding.set_create_replaces_saved(true);
         }
         "quiz-one-wrong" => {
             v.ui.screen = Route::Quiz;

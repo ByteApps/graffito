@@ -106,7 +106,9 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
             // shape; the native Welcome has no such control (every native create path is one action:
             // `door-create-device` / `-dice` / `-with-salt`, covered by OnboardingRealModeTest). The spec
             // is driven through the shell action it names; the entropy-source screen that follows is then
-            // operated through its own UI.
+            // operated through its own UI. Like the native Welcome, it waits for the boot check of the saved
+            // wallet first: until that answers the shell refuses a create (a saved wallet may be there).
+            if (real) rule.waitUntil(WAIT_MS) { !vm().app.onboarding().createGuardPending }
             vm().dispatch(Action.Onboarding(OnboardingAction.DoorCreate(args["words"]?.toInt() ?: 24)))
             idle()
             return

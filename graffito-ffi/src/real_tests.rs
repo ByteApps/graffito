@@ -172,6 +172,14 @@ impl Fixture {
     /// `key`: boot with `APP_KEY` (a loaded identity) or without (onboarding).
     fn start(key: bool, reentrant: bool) -> Fixture {
         let guard = REAL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if !key {
+            // A keyless boot starts with no saved wallet: the process-wide
+            // memory keychain keeps what an earlier test saved (an import, a
+            // finished create), and a saved wallet now guards every create.
+            // Here, under the lock and before any trace starts.
+            std::env::set_var("GRAFFITO_KEYCHAIN_MEMORY", "1");
+            let _ = graffito_platform::keychain::delete_secret("identity-key");
+        }
         Self::start_locked(guard, key, reentrant, false)
     }
 
@@ -277,7 +285,7 @@ fn without_a_key_accepting_terms_lands_on_onboarding() {
     let f = Fixture::start(false, false);
     f.wait("terms gate", |a| a.route() == Route::Terms);
     f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
-    f.wait("onboarding", |a| a.route() == Route::Onboarding);
+    f.wait("onboarding", |a| on_welcome(a));
 }
 
 /// Records the route each notification carries. Read on the shell thread
@@ -300,11 +308,19 @@ impl AppListener for RouteTrace {
     }
 }
 
+/// Welcome, once the boot check of the saved wallet has answered
+/// (`create_guard_pending` false). Until then the shell refuses a create (a
+/// saved wallet may be there) and a native client holds the tap, so a test
+/// that creates waits for it the same way.
+fn on_welcome(a: &GraffitoApp) -> bool {
+    a.route() == Route::Onboarding && !a.onboarding().create_guard_pending
+}
+
 fn welcome() -> (Fixture, Arc<RouteTrace>) {
     let f = Fixture::start(false, false);
     f.wait("terms gate", |a| a.route() == Route::Terms);
     f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
-    f.wait("onboarding", |a| a.route() == Route::Onboarding);
+    f.wait("onboarding", |a| on_welcome(a));
     let trace = Arc::new(RouteTrace { app: OnceLock::new(), seen: Mutex::new(Vec::new()) });
     let _ = trace.app.set(Arc::downgrade(&f.app));
     f.app.subscribe(trace.clone());
@@ -361,7 +377,7 @@ fn direct_dice_and_own_randomness_skip_the_entropy_source_screen() {
     f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateDice(12)));
     f.wait("dice", |a| a.route() == Route::Dice);
     f.app.dispatch(Action::Ui(UiAction::NavBack));
-    f.wait("welcome", |a| a.route() == Route::Onboarding);
+    f.wait("welcome", |a| on_welcome(a));
 
     // The salt travels as the secret input, never in the action.
     let marker = "zq-bridge-salt-marker-5521";
@@ -372,7 +388,7 @@ fn direct_dice_and_own_randomness_skip_the_entropy_source_screen() {
     assert!(!format!("{:?}", f.app.backup_words()).contains(marker), "salt shown by Debug");
     assert!(f.host.calls().iter().all(|c| !c.contains(marker)), "salt reached the host");
     f.app.dispatch(Action::Ui(UiAction::NavBack));
-    f.wait("welcome", |a| a.route() == Route::Onboarding);
+    f.wait("welcome", |a| on_welcome(a));
     let seen = trace.seen.lock().unwrap().clone();
     assert!(!seen.contains(&Route::EntropySource), "{seen:?}");
 }
@@ -393,7 +409,7 @@ fn quiz_import_and_accounts_fields_cross_the_bridge_in_real_mode() {
 
     f.app.dispatch(Action::Ui(UiAction::NavBack));
     f.app.dispatch(Action::Ui(UiAction::NavBack));
-    f.wait("welcome", |a| a.route() == Route::Onboarding);
+    f.wait("welcome", |a| on_welcome(a));
     f.app.dispatch(Action::Onboarding(OnboardingAction::DoorImport));
     f.wait("import", |a| a.route() == Route::ImportKey);
     assert!(!f.app.import_key().import_ready);
@@ -588,7 +604,7 @@ fn effects_are_re_dispatched_after_the_handler() {
     let f = Fixture::start(false, false);
     f.wait("terms", |a| a.route() == Route::Terms);
     f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
-    f.wait("onboarding", |a| a.route() == Route::Onboarding);
+    f.wait("onboarding", |a| on_welcome(a));
     *f.host.clipboard.lock().unwrap() = Some(TEST_WORDS.into());
     // PasteImport queues Effect::Invoke(ImportChanged(text)); only that
     // second handler writes the feedback line.
@@ -843,7 +859,7 @@ fn key_file_import_arrives_as_a_secret_and_never_as_a_path() {
     let f = Fixture::start(false, false);
     f.wait("terms", |a| a.route() == Route::Terms);
     f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
-    f.wait("onboarding", |a| a.route() == Route::Onboarding);
+    f.wait("onboarding", |a| on_welcome(a));
     *f.host.secret_pick.lock().unwrap() =
         Some(PickedSecret { name: "key.txt".into(), text: Secret::from(format!("{TEST_WORDS}\n")) });
     f.app.dispatch(Action::ImportKey(ImportKeyAction::ImportFile));
@@ -858,7 +874,7 @@ fn dropping_the_app_while_the_actor_is_parked_in_a_host_call_does_not_block() {
     let f = Fixture::start(false, false);
     f.wait("terms", |a| a.route() == Route::Terms);
     f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
-    f.wait("onboarding", |a| a.route() == Route::Onboarding);
+    f.wait("onboarding", |a| on_welcome(a));
     let (entered_tx, entered_rx) = channel();
     let (release_tx, release_rx) = channel();
     *f.host.park.lock().unwrap() = Some((entered_tx, release_rx));
@@ -911,7 +927,7 @@ fn shutdown_skips_everything_queued_behind_a_parked_host_call() {
     let f = Fixture::start(false, false);
     f.wait("terms", |a| a.route() == Route::Terms);
     f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
-    f.wait("onboarding", |a| a.route() == Route::Onboarding);
+    f.wait("onboarding", |a| on_welcome(a));
     let release = park_in_host(&f);
     for _ in 0..5 {
         f.app.dispatch(Action::Ui(UiAction::DiceRoll(1)));
@@ -1210,7 +1226,7 @@ fn the_salt_is_cleared_after_a_create_and_a_new_one_applies_after_the_read_insid
     assert_eq!(f.app.backup_words().entropy_salt.as_str(), "my own words", "kept for Regenerate");
     let before = l.done.load(Ordering::SeqCst);
     f.app.dispatch(Action::Ui(UiAction::NavBack));
-    f.wait("welcome", |a| a.route() == Route::Onboarding);
+    f.wait("welcome", |a| on_welcome(a));
     f.wait("notified after the clear", |_| l.done.load(Ordering::SeqCst) > before);
     f.wait("salt spent by Back", |a| a.backup_words().entropy_salt.as_str().is_empty());
     // A second create without new text fails with err=empty.
@@ -1238,7 +1254,7 @@ fn a_client_that_never_reads_has_its_input_for_a_cleared_salt_rejected() {
     f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateWithSalt(12)));
     f.wait("words", |a| a.route() == Route::BackupWords);
     f.app.dispatch(Action::Ui(UiAction::NavBack));
-    f.wait("welcome", |a| a.route() == Route::Onboarding);
+    f.wait("welcome", |a| on_welcome(a));
     f.wait("salt spent by Back", |_| f.heard(ViewSection::BackupWords));
     let lost = f.app.set_input(ViewInput::EntropySalt(Secret::from("lost")));
     f.wait("lost processed", |a| a.inputs_applied() >= lost);
@@ -1295,7 +1311,7 @@ fn an_import_paste_error_is_a_notice_that_back_clears() {
     assert!(!f.app.import_key().import_ready);
     assert!(f.app.ui().status.is_empty(), "not the status path");
     f.app.dispatch(Action::Ui(UiAction::NavBack));
-    f.wait("welcome", |a| a.route() == Route::Onboarding);
+    f.wait("welcome", |a| on_welcome(a));
     f.wait("cleared", |a| a.import_key().import_notice.is_empty());
     assert!(f.app.ui().status.is_empty());
 }
@@ -1391,7 +1407,7 @@ use crate::scan_tests::{compact, LEGAL};
 fn key_scan_flow(f: &Fixture) {
     f.wait("terms", |a| a.route() == Route::Terms);
     f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
-    f.wait("onboarding", |a| a.route() == Route::Onboarding);
+    f.wait("onboarding", |a| on_welcome(a));
     f.app.dispatch(Action::ImportKey(ImportKeyAction::ImportScan));
     f.wait("overlay", |a| a.ui().scanning && a.modals().scan_purpose == Some(ScanPurpose::ImportKey));
     let m = f.app.modals();

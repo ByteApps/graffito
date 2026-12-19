@@ -106,9 +106,16 @@ pub fn apply_node_health_result(&mut self, r: NodeHealthResult) {
 /// now that [`post`] only ever schedules a job when there IS a result).
 pub fn apply_unlock_result(&mut self, r: Result<Option<String>, String>) {
     let s = self;
+    // The boot unlock answered: from here the branches below say whether a
+    // saved wallet is there (`create_replaces_saved` reads them).
+    s.boot_check_pending = false;
     match r {
-        // Boot path, not onboarding: never create a notebook here.
-        Ok(Some(m)) => s.activate_restored(m, false),
+        // Boot path, not onboarding: never create a notebook here. A key was
+        // read, so a saved wallet exists even if activating it fails.
+        Ok(Some(m)) => {
+            s.saved_key_present = true;
+            s.activate_restored(m, false)
+        }
         Ok(None) => {
             println!("cb: unlock none");
             s.saved_key_present = false;

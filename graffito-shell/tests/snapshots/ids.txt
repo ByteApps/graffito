@@ -173,6 +173,7 @@ notebooks.row.<n>.name
 notebooks.settings-open
 onboarding.create-12
 onboarding.create-18
+onboarding.create-acknowledge-replace
 onboarding.create-dice
 onboarding.door-create
 onboarding.door-create-device

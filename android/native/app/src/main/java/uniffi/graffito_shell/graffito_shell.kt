@@ -3940,6 +3940,40 @@ data class OnboardingView (
      * (`copy::KEYSTORE_KEY_LOST_REPLACE_WARNING`) while `key_lost`, else empty.
      */
     var `keyLostReplaceWarning`: kotlin.String
+    , 
+    /**
+     * `in`. True while a create replaces a saved wallet: a saved wallet file
+     * was found on this phone (the boot probe or the restore door), the boot
+     * auto-unlock has not answered yet, or `key_lost`. While it is set the
+     * shell refuses every create action (`OnboardingAction::DoorCreate*`,
+     * `EntropySourceAction::PickEntropySource`) until
+     * `OnboardingAction::CreateAcknowledgeReplace` came first, so a client
+     * asks the user to confirm, then sends the acknowledgement, then the
+     * create. Recomputed by the shell before every publish.
+     */
+    var `createReplacesSaved`: kotlin.Boolean
+    , 
+    /**
+     * `in`. The confirmation's title (`copy::SAVED_WALLET_REPLACE_TITLE`)
+     * while `create_replaces_saved`, else empty.
+     */
+    var `createReplaceTitle`: kotlin.String
+    , 
+    /**
+     * `in`. The confirmation's warning while `create_replaces_saved`, else
+     * empty: `copy::KEYSTORE_KEY_LOST_REPLACE_WARNING` while `key_lost`,
+     * otherwise `copy::SAVED_WALLET_REPLACE_WARNING`.
+     */
+    var `createReplaceWarning`: kotlin.String
+    , 
+    /**
+     * `in`. True while the boot check of the saved wallet (the auto-unlock,
+     * or the presence probe) has not answered. `create_replaces_saved` is
+     * set meanwhile (a saved wallet may be there), but a client should not
+     * ask yet: it holds a create tapped now until this clears, then confirms
+     * only if `create_replaces_saved` is still set (else it just creates).
+     */
+    var `createGuardPending`: kotlin.Boolean
     
 ){
     
@@ -3961,6 +3995,10 @@ public object FfiConverterTypeOnboardingView: FfiConverterRustBuffer<OnboardingV
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -3969,7 +4007,11 @@ public object FfiConverterTypeOnboardingView: FfiConverterRustBuffer<OnboardingV
             FfiConverterBoolean.allocationSize(value.`keyLost`) +
             FfiConverterString.allocationSize(value.`keyLostTitle`) +
             FfiConverterString.allocationSize(value.`keyLostBody`) +
-            FfiConverterString.allocationSize(value.`keyLostReplaceWarning`)
+            FfiConverterString.allocationSize(value.`keyLostReplaceWarning`) +
+            FfiConverterBoolean.allocationSize(value.`createReplacesSaved`) +
+            FfiConverterString.allocationSize(value.`createReplaceTitle`) +
+            FfiConverterString.allocationSize(value.`createReplaceWarning`) +
+            FfiConverterBoolean.allocationSize(value.`createGuardPending`)
     )
 
     override fun write(value: OnboardingView, buf: ByteBuffer) {
@@ -3978,6 +4020,10 @@ public object FfiConverterTypeOnboardingView: FfiConverterRustBuffer<OnboardingV
             FfiConverterString.write(value.`keyLostTitle`, buf)
             FfiConverterString.write(value.`keyLostBody`, buf)
             FfiConverterString.write(value.`keyLostReplaceWarning`, buf)
+            FfiConverterBoolean.write(value.`createReplacesSaved`, buf)
+            FfiConverterString.write(value.`createReplaceTitle`, buf)
+            FfiConverterString.write(value.`createReplaceWarning`, buf)
+            FfiConverterBoolean.write(value.`createGuardPending`, buf)
     }
 }
 
@@ -9907,13 +9953,23 @@ sealed class OnboardingAction {
     }
     
     /**
-     * Slint callback `key-lost-acknowledge-replace`. Welcome's key-lost
-     * card: the user confirmed that a new wallet replaces the saved wallet
-     * file. While `OnboardingView::key_lost` is set every create door
-     * (`DoorCreate*`, `EntropySourceAction::PickEntropySource`) is refused
-     * without it. Send it, then the create. Ignored when not key-lost.
+     * Slint callback `key-lost-acknowledge-replace`. Kept as an alias of
+     * [`OnboardingAction::CreateAcknowledgeReplace`] (same handler, same
+     * rules); new clients send that one.
      */
     object KeyLostAcknowledgeReplace : OnboardingAction()
+    
+    
+    /**
+     * Slint callback `create-acknowledge-replace`. The user confirmed that a
+     * new wallet replaces the saved wallet on this phone. While
+     * `OnboardingView::create_replaces_saved` is set every create
+     * (`DoorCreate*`, `EntropySourceAction::PickEntropySource`) is refused
+     * without it. Send it, then the create. Ignored while
+     * `create_replaces_saved` is false; an acknowledgement given before the
+     * key was reported lost does not cover the key-lost state.
+     */
+    object CreateAcknowledgeReplace : OnboardingAction()
     
     
 
@@ -9947,6 +10003,7 @@ public object FfiConverterTypeOnboardingAction : FfiConverterRustBuffer<Onboardi
                 FfiConverterInt.read(buf),
                 )
             7 -> OnboardingAction.KeyLostAcknowledgeReplace
+            8 -> OnboardingAction.CreateAcknowledgeReplace
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -9998,6 +10055,12 @@ public object FfiConverterTypeOnboardingAction : FfiConverterRustBuffer<Onboardi
                 4UL
             )
         }
+        is OnboardingAction.CreateAcknowledgeReplace -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
     }
 
     override fun write(value: OnboardingAction, buf: ByteBuffer) {
@@ -10032,6 +10095,10 @@ public object FfiConverterTypeOnboardingAction : FfiConverterRustBuffer<Onboardi
             }
             is OnboardingAction.KeyLostAcknowledgeReplace -> {
                 buf.putInt(7)
+                Unit
+            }
+            is OnboardingAction.CreateAcknowledgeReplace -> {
+                buf.putInt(8)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
