@@ -16,7 +16,10 @@ or `wt add` (`.worktree-setup`). To turn them on by hand in a fresh clone:
 
     git config core.hooksPath scripts/hooks
 
-It never overrides a different `core.hooksPath`; it warns instead. Read the
+It never overrides a different `core.hooksPath`; it warns instead. In a fresh worktree
+the first host check builds everything (10 to 15 minutes), and git keeps the
+remote connection open while the hook runs, so run `scripts/host-check.sh` once
+before the first push there; then confirm `git status -sb` is not "ahead". Read the
 emulator verdict before you push, and never chain a push with a verify run.
 
 ## Verification loop
