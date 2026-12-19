@@ -278,6 +278,7 @@ pub fn on_reset_identity(&mut self) {
         self.ident = None;
         self.store = None;
         self.material = None;
+        self.clear_pending_mnemonic();
         self.only_senders.clear();
         self.unaccepted.clear();
         self.clear_note_secrets();

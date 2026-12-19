@@ -25,7 +25,7 @@ pub fn on_regenerate_words(&mut self) {
                 }
                 println!("cb: regenerate-words count={count}");
                 set_backup_words(&*self.host, &mut self.view, &phrase);
-                self.pending_mnemonic = Some(phrase);
+                self.pending_mnemonic = Some(Zeroizing::new(phrase));
             }
             Err(e) => self.view.ui.status = format!("{e}").into(),
         }

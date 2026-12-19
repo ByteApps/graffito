@@ -54,7 +54,7 @@ pub fn on_quiz_submit(&mut self, answer: String) {
                 self.view.quiz.quiz_positions = Vec::new();
                 // The salt did its job; it must not seed the next create.
                 self.view.backup_words.entropy_salt = "".into();
-                self.pending_mnemonic = None;
+                self.clear_pending_mnemonic();
                 self.view.ui.status = "".into();
                 // Onboarding unification (Sal 2026-07-21, superseding the
                 // 2026-07-11 empty-list rule): creating a seed behaves

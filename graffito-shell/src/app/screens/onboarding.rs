@@ -59,6 +59,8 @@ pub fn activate_restored(&mut self, material: String, onboarding: bool) {
     let s = self;
     match s.activate(&material, false) {
         Ok(()) => {
+            // The saved key is live: drop any phrase a create door staged.
+            s.clear_pending_mnemonic();
             if !s.auto_unlock {
                 s.auto_unlock = true;
                 s.save_config();
@@ -133,7 +135,7 @@ pub fn stage_new_mnemonic(&mut self, phrase: String) {
         println!("cb-test: words={phrase}");
     }
     set_backup_words(&*s.host, &mut s.view, &phrase);
-    s.pending_mnemonic = Some(phrase);
+    s.pending_mnemonic = Some(Zeroizing::new(phrase));
     // New key on an online device → default the iCloud backup ON when iCloud
     // is available (the user can still turn it off).
     let avail = keychain::icloud_available();

@@ -297,6 +297,7 @@ pub fn on_pick_account(&mut self, idx: i32) {
         println!("cb: pick-account {}", self.account);
         match self.activate(&material, false) {
             Ok(()) => {
+                self.clear_pending_mnemonic();
                 // Settings account switch: the account is a wallet — land on
                 // ITS notebook list. A fresh/empty account (no notebooks at
                 // all) auto-creates its first one so the switch never lands
