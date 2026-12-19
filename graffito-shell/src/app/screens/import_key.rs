@@ -212,6 +212,9 @@ pub fn on_import_confirm(&mut self, text: String) {
         match self.activate(text.trim(), true) {
             Ok(()) => {
                 println!("cb: import ok");
+                // A different key is live: a phrase staged on a create door
+                // must not outlive it.
+                self.clear_pending_mnemonic();
                 self.view.import_key.import_text = "".into();
                 self.view.import_key.import_suggestions = "".into();
                 self.view.import_key.import_suggestion_words = Default::default();

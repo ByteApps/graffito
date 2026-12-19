@@ -555,7 +555,11 @@ pub struct State {
     /// Cleared by `apply_unlock_result` / `apply_saved_key_probe`.
     pub(crate) boot_check_pending: bool,
     pub(crate) pending_import: Option<Zeroizing<String>>, // hierarchical import awaiting account pick
-    pub(crate) pending_mnemonic: Option<String>,
+    /// A freshly generated recovery phrase between the create door and the
+    /// quiz. Zeroized on drop; `clear_pending_mnemonic` drops it on every
+    /// exit from the create flow (quiz pass, activating any other key,
+    /// identity reset) so a stale phrase never outlives its create.
+    pub(crate) pending_mnemonic: Option<Zeroizing<String>>,
     /// Dice rolls typed on screen 28. These ARE the seed for a dice
     /// identity, so they are held Zeroizing and never logged — only the
     /// count and the (public, on-screen) hash ever reach a log line.
@@ -1155,7 +1159,23 @@ impl State {
     /// Test-only borrow of the staged (not yet confirmed) recovery phrase.
     #[doc(hidden)]
     pub fn pending_mnemonic_for_test(&self) -> Option<&str> {
-        self.pending_mnemonic.as_deref()
+        self.pending_mnemonic.as_ref().map(|m| m.as_str())
+    }
+
+    /// Drop (and so zeroize) the staged recovery phrase. Called on every exit
+    /// from the create flow: the quiz pass, a successful activation of any
+    /// other key (import, saved-key restore or auto-unlock, account-picker
+    /// switch), an identity reset, and back from the backup words to Welcome.
+    /// Never on navigation inside the create flow (backup words, quiz,
+    /// regenerate), which still needs it.
+    pub(crate) fn clear_pending_mnemonic(&mut self) {
+        drop(self.pending_mnemonic.take());
+        // The write-it-down grid holds the same words (`set_backup_words`);
+        // both are wipe-on-drop types, so replacing them zeroizes the copy.
+        self.view.ui.backup_words = Default::default();
+        self.view.ui.backup_word_list = Default::default();
+        // The quiz answer is three words of the same phrase.
+        self.view.quiz.quiz_answer = Default::default();
     }
 
     /// Test-only borrow of the dice rolls (they ARE the seed).
@@ -2544,6 +2564,8 @@ mod block_screenshots_tests;
 mod key_lost_tests;
 #[cfg(test)]
 mod create_guard_tests;
+#[cfg(test)]
+mod pending_mnemonic_tests;
 
 #[cfg(test)]
 mod send_probe {

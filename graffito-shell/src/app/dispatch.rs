@@ -422,6 +422,9 @@ impl State {
             }
             if from == Route::BackupWords && self.view.ui.screen == Route::Onboarding {
                 self.view.backup_words.entropy_salt = "".into();
+                // Nothing resumes this phrase (every door stages a new one),
+                // so it and its grid copies go now.
+                self.clear_pending_mnemonic();
             }
             // Leaving Quantum keys drops its two secret fields: a pasted
             // private key and the extra entropy (both zeroize on drop).
