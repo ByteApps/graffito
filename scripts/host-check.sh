@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# The full host check: every test and lint that runs without an emulator or a
+# simulator. Run it before every push (scripts/hooks/pre-push does, once
+# `git config core.hooksPath scripts/hooks` is set).
+#
+# Why it exists: pushes that skipped part of this set failed CI twice
+# (the modal-fixture gate in graffito-shell's integration tests, and stale
+# fixture snapshots), and a hand-typed loop over these commands once "ran"
+# nothing at all (zsh does not split "$cmd", so every command was "not found")
+# and looked green. So the list lives here, each step's exit status is
+# checked, and the Rust test count must reach PASS_FLOOR: a run that tested
+# nothing fails. Raise PASS_FLOOR as the suite grows.
+#
+# Usage: scripts/host-check.sh            # everything
+#        LOG=path scripts/host-check.sh   # keep the full log there
+# Needs no sandbox: build-bridge.sh --check uses mktemp.
+set -uo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+export PATH="$HOME/.cargo/bin:$PATH"
+PASS_FLOOR=840
+LOG="${LOG:-$(mktemp -t graffito-host-check.XXXXXX)}"
+: > "$LOG"
+
+steps=(
+  "cargo test -p graffito-platform -p graffito-shell -p graffito-ffi"
+  "cargo test -p graffito-shell --features app --lib"
+  "cargo test -p graffito --lib"
+  "cargo test -p graffito-flows"
+  "scripts/build-bridge.sh --android --apple --contract --check"
+  "python3 scripts/check-android-ids.py"
+  "scripts/check-bare-clicks.sh"
+  "scripts/gather-contract-changelog.sh --check"
+)
+
+rc=0
+for step in "${steps[@]}"; do
+  echo "### $step" >> "$LOG"
+  start=$SECONDS
+  bash -c "$step" >> "$LOG" 2>&1
+  s=$?
+  printf '%-4s %4ss  %s\n' "$([ $s -eq 0 ] && echo ok || echo FAIL)" "$((SECONDS - start))" "$step"
+  [ $s -eq 0 ] || rc=1
+done
+
+read -r passed failed < <(grep -E '^test result:' "$LOG" | awk '{p += $4; f += $6} END {print p + 0, f + 0}')
+echo "rust tests: $passed passed, $failed failed (floor $PASS_FLOOR)"
+if [ "$failed" -ne 0 ]; then
+  grep -E '^test .* FAILED$|panicked at' "$LOG" | head -20
+  rc=1
+fi
+if [ "$passed" -lt "$PASS_FLOOR" ]; then
+  echo "FAIL: $passed passed is below the floor of $PASS_FLOOR (did the tests run?)"
+  rc=1
+fi
+echo "log: $LOG"
+[ $rc -eq 0 ] && echo "host check: PASS" || echo "host check: FAIL"
+exit $rc
