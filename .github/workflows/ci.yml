@@ -49,6 +49,8 @@ jobs:
         run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: DESIGN.md defects keep stable labels
+        run: python3 scripts/check-design-defects.py --self-test && python3 scripts/check-design-defects.py
       - name: notes-core and graffito-core
         run: |
           cargo test --locked -p notes-core -p graffito-core

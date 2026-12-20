@@ -40,6 +40,8 @@ steps=(
   "scripts/build-bridge.sh --android --apple --contract --check"
   "python3 scripts/check-android-ids.py"
   "scripts/check-bare-clicks.sh"
+  "python3 scripts/check-design-defects.py --self-test"
+  "python3 scripts/check-design-defects.py"
   "scripts/gather-contract-changelog.sh --check"
 )
 
