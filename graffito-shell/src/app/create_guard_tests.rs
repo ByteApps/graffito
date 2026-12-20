@@ -530,3 +530,86 @@ fn restore_saved_key_start_clears_the_status() {
     st.on_restore_saved_key_start();
     assert_eq!(st.view.ui.status.as_str(), "");
 }
+
+// ---- the Welcome answer counter ---------------------------------------------
+//
+// `OnboardingView::welcome_answers` rises by exactly 1 when a Welcome create
+// or restore action finishes, however it ends, so a front end can end its
+// busy state without comparing status text.
+
+fn answers(st: &State) -> u64 {
+    st.welcome_answers
+}
+
+/// The same create error twice: the status text does not change between the
+/// two answers, the counter does, once each.
+#[test]
+fn welcome_answers_counts_the_same_create_error_twice() {
+    let mut st = stub();
+    let a0 = answers(&st);
+    run(&mut st, O::DoorCreateDevice(13));
+    let first = st.view.ui.status.to_string();
+    assert!(!first.is_empty(), "the bad word count is an error status");
+    assert_eq!(answers(&st), a0 + 1);
+    run(&mut st, O::DoorCreateDevice(13));
+    assert_eq!(st.view.ui.status.as_str(), first, "same text again");
+    assert_eq!(answers(&st), a0 + 2);
+}
+
+/// A create the guard refuses changes nothing visible, yet it is answered.
+#[test]
+fn welcome_answers_counts_a_refused_create() {
+    for (name, actions, _) in create_actions() {
+        let mut st = saved_file_found();
+        prepare(&mut st);
+        let before = answers(&st);
+        for a in actions.clone() {
+            run(&mut st, a);
+        }
+        assert_eq!(st.view.ui.screen, Route::Onboarding, "{name}: refused");
+        assert_eq!(answers(&st), before + actions.len() as u64, "{name}: one answer per refused action");
+    }
+}
+
+#[test]
+fn welcome_answers_counts_a_create_that_succeeds() {
+    for (name, actions, lands) in create_actions() {
+        let mut st = stub();
+        prepare(&mut st);
+        let before = answers(&st);
+        for a in actions.clone() {
+            run(&mut st, a);
+        }
+        assert_eq!(st.view.ui.screen, lands, "{name}");
+        assert_eq!(answers(&st), before + actions.len() as u64, "{name}: one answer per action");
+    }
+}
+
+/// The restore finds the key gone (`Ok(None)`): no status, no route change.
+#[test]
+fn welcome_answers_counts_a_restore_that_finds_no_key() {
+    let mut st = saved_file_found();
+    let before = answers(&st);
+    st.finish_restore(Ok(None));
+    assert_eq!(answers(&st), before + 1);
+    assert_eq!(st.view.ui.screen, Route::Onboarding);
+}
+
+/// The restore gets the key-lost answer: the card, no status.
+#[test]
+fn welcome_answers_counts_a_restore_that_loses_the_key() {
+    let mut st = saved_file_found();
+    let before = answers(&st);
+    st.finish_restore(Err(keychain::KEY_LOST.to_string()));
+    assert!(st.view.onboarding.key_lost);
+    assert_eq!(answers(&st), before + 1);
+}
+
+#[test]
+fn welcome_answers_counts_a_restore_that_succeeds() {
+    let mut st = saved_file_found();
+    let before = answers(&st);
+    st.finish_restore(Ok(Some(ABANDON.to_string())));
+    assert!(st.has_material(), "the restored identity is active");
+    assert_eq!(answers(&st), before + 1);
+}

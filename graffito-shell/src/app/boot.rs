@@ -234,6 +234,7 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
         block_screenshots,
         block_screenshots_saved,
         saved_key_present: false,
+        welcome_answers: 0,
         create_replace_ack: CreateReplaceAck::None,
         boot_check_pending: false,
         pending_import: None,

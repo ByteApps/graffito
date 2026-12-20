@@ -941,6 +941,7 @@ Views {
         create_replace_warning: "This phone already has a saved key. A new key replaces it. The old key can then only come back from its recovery phrase or key backup.",
         create_guard_pending: false,
         pending_create_words: 24,
+        welcome_answers: 0,
     },
     dice: DiceView {
         dice_needed: 50,

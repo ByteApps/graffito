@@ -539,6 +539,11 @@ pub struct State {
     /// A saved identity exists in the keychain (probed WITHOUT unlocking it).
     /// Drives onboarding's "Restore saved key" door.
     pub saved_key_present: bool,
+    /// Finished Welcome create and restore actions this session; the driver
+    /// copies it into `view.onboarding.welcome_answers` as it publishes (see
+    /// [`State::welcome_answered`]). Kept off `view` so a refused create still
+    /// leaves the view as it was, which the create-guard tests assert.
+    pub welcome_answers: u64,
     /// What the user confirmed with `OnboardingAction::CreateAcknowledgeReplace`
     /// (or its alias `KeyLostAcknowledgeReplace`): that a new wallet replaces
     /// the saved wallet. While [`State::create_replaces_saved`] holds every
@@ -1577,6 +1582,7 @@ impl State {
             block_screenshots: false,
             block_screenshots_saved: None,
             saved_key_present: false,
+            welcome_answers: 0,
             create_replace_ack: CreateReplaceAck::None,
             boot_check_pending: false,
             pending_import: None,

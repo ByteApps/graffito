@@ -203,6 +203,26 @@ pub fn on_restore_saved_key_start(&mut self) {
         self.view.ui.status = "".into();
     }
 
+/// The ONE bump of `State::welcome_answers` (published as
+/// `OnboardingView::welcome_answers` by the driver): a Welcome create or
+/// restore action has finished, whatever way. Create actions are handled
+/// synchronously, so `dispatch_onboarding` / `dispatch_entropy_source` call
+/// this after the handler returns (a refused create included); the restore
+/// calls it from [`State::finish_restore`].
+pub fn welcome_answered(&mut self) {
+        self.welcome_answers = self.welcome_answers.saturating_add(1);
+    }
+
+/// The worker's answer to `OnboardingAction::RestoreSavedKey`, applied on the
+/// actor: the outcome (route change, status, key gone or key lost), then the
+/// answer counter.
+pub fn finish_restore(&mut self, r: Result<Option<String>, String>) {
+        if let Some(m) = apply_restore_result(&mut self.view, r) {
+            self.activate_restored(m, true); // onboarding exit
+        }
+        self.welcome_answered();
+    }
+
 pub fn on_door_import(&mut self) {
         println!("cb: door=import");
         self.dice_rolls = Zeroizing::new(String::new());

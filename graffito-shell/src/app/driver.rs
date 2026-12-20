@@ -764,6 +764,9 @@ fn publish(
     // What must not outlive a screen (note text, QR zoom) is settled here,
     // so every path that publishes (actions, effects, inputs, posts) is covered.
     st.settle_screens();
+    // The Welcome answer counter rides the snapshot only (a refused create
+    // changes nothing else in the view, and must still be an answer).
+    st.view.onboarding.welcome_answers = st.welcome_answers;
     if st.view == **published {
         return;
     }
@@ -956,11 +959,7 @@ impl State {
                 ctx.off_thread(
                     Duration::ZERO,
                     || keychain::load_secret_gated(KEYCHAIN_ACCOUNT, "unlock your Graffito identity"),
-                    |st, r| {
-                        if let Some(m) = apply_restore_result(&mut st.view, r) {
-                            st.activate_restored(m, true); // onboarding exit
-                        }
-                    },
+                    |st, r| st.finish_restore(r),
                 );
             }
             Action::Modals(a) => self.dispatch_modals(a),
