@@ -111,6 +111,45 @@ pub struct DriverOptions {
     /// Test seam: the toast tick (default [`TOAST_TICK`]).
     #[doc(hidden)]
     pub toast_tick: Option<Duration>,
+    /// Test seam: the "Restore saved key" worker panics before it reads the
+    /// keychain, to exercise the answer a panicked worker still gives.
+    #[doc(hidden)]
+    pub fail_restore_read: bool,
+    /// Test seam: the boot check of the saved wallet (the auto-unlock, or the
+    /// presence probe) panics before it reaches the keychain, to exercise the
+    /// fail-closed answer a panicked check still gives.
+    #[doc(hidden)]
+    pub fail_boot_key_check: bool,
+}
+
+/// The `e` of the `keychain: {e}` status a restore or the boot auto-unlock
+/// shows when its worker panicked. Fixed text: the panic payload never
+/// reaches a status, the views or the FFI; the default panic hook still
+/// prints it to stderr.
+/// Neither the [`keychain::KEY_LOST`] sentinel nor `"cancelled"`.
+pub const KEYCHAIN_WORKER_FAILED: &str = "the saved key could not be read";
+
+/// What [`Ctx::off_thread_answered`] hands `apply` when `work` panicked or
+/// its thread could not be started. It carries nothing: a panic payload is
+/// dropped on the worker, unread.
+pub(crate) struct WorkerFailed;
+
+#[cfg(test)]
+thread_local! {
+    /// Test seam: the next [`spawn_worker`] on this thread fails, as if the
+    /// OS could not make a thread.
+    static FAIL_NEXT_SPAWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Start a worker thread, reporting failure instead of panicking
+/// (`std::thread::spawn` panics when the OS cannot make a thread).
+fn spawn_worker(f: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+    #[cfg(test)]
+    if FAIL_NEXT_SPAWN.with(|c| c.replace(false)) {
+        drop(f);
+        return Err(std::io::Error::other("spawn_worker test seam"));
+    }
+    std::thread::Builder::new().spawn(f).map(drop)
 }
 
 /// "A host call that can block on a person (file dialog, clipboard, URL,
@@ -481,6 +520,8 @@ fn actor(
         scan_gen: scan.generation.clone(),
         gen_edit: Arc::new(AtomicU64::new(0)),
         gen_pass: Arc::new(AtomicU64::new(0)),
+        fail_restore_read: opts.fail_restore_read,
+        fail_boot_key_check: opts.fail_boot_key_check,
     };
     startup(&mut st, &ctx);
     let mut published = Arc::new(Views::default());
@@ -581,6 +622,10 @@ struct Ctx {
     scan_gen: Arc<AtomicU64>,
     gen_edit: Arc<AtomicU64>,
     gen_pass: Arc<AtomicU64>,
+    /// [`DriverOptions::fail_restore_read`].
+    fail_restore_read: bool,
+    /// [`DriverOptions::fail_boot_key_check`].
+    fail_boot_key_check: bool,
 }
 
 impl Ctx {
@@ -617,6 +662,56 @@ impl Ctx {
                 post(&poster, move |s| apply(s, r));
             }
         });
+    }
+
+    /// [`Ctx::off_thread`] for a worker whose answer something waits on (the
+    /// restore ends Welcome's busy state): if `work` panics, `apply` still
+    /// runs, with `Err(WorkerFailed)`, and so it does if the thread cannot be
+    /// started. The `alive` checks are the same as
+    /// `off_thread`'s: a stopped driver's worker neither reaches `work` nor
+    /// posts. Whatever `work` held is dropped by the unwind, as before; the
+    /// payload is dropped here without being read, so it never reaches a
+    /// status, the views or the FFI; the default panic hook still prints it
+    /// to stderr.
+    fn off_thread_answered<T: Send + 'static>(
+        &self,
+        delay: Duration,
+        work: impl FnOnce() -> T + Send + 'static,
+        apply: impl FnOnce(&mut State, Result<T, WorkerFailed>) + Send + 'static,
+    ) {
+        let poster = self.poster.clone();
+        let alive = self.alive.clone();
+        // `apply` waits in a slot both the worker and a failed spawn reach:
+        // whichever runs takes it, so it is posted at most once.
+        let slot = Arc::new(Mutex::new(Some(apply)));
+        let (w_slot, w_poster, w_alive) = (slot.clone(), poster.clone(), alive.clone());
+        let spawned = spawn_worker(move || {
+            std::thread::sleep(delay);
+            // A stopped driver's workers must not reach the keychain either.
+            if !w_alive.load(Ordering::SeqCst) {
+                return;
+            }
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).map_err(|payload| {
+                drop(payload);
+                eprintln!("cb: worker-panic (answered)");
+                WorkerFailed
+            });
+            if w_alive.load(Ordering::SeqCst) {
+                if let Some(apply) = w_slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    post(&w_poster, move |s| apply(s, r));
+                }
+            }
+        });
+        // The OS would not start a thread: answer now, as a failed worker,
+        // instead of panicking on the actor and never answering.
+        if spawned.is_err() {
+            eprintln!("cb: worker-spawn-failed (answered)");
+            if alive.load(Ordering::SeqCst) {
+                if let Some(apply) = slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    post(&poster, move |s| apply(s, Err(WorkerFailed)));
+                }
+            }
+        }
     }
 
     /// Restartable single-shot: only the LAST call within `COMPOSE_DEBOUNCE`
@@ -836,10 +931,19 @@ fn startup(st: &mut State, ctx: &Ctx) {
         // launch path makes no extra keychain call).
         st.begin_boot_saved_key_check();
         // Opted in: unlock after the first frame, off every UI-facing thread.
-        ctx.off_thread(
+        // A panicked unlock still ends the boot check, failing closed: it
+        // answers as a keychain error, which keeps the saved wallet counted as
+        // present (the create guard asks) and the door up for a retry.
+        let fail = ctx.fail_boot_key_check;
+        ctx.off_thread_answered(
             BOOT_DEFERRED_DELAY,
-            || keychain::load_secret_protected(KEYCHAIN_ACCOUNT, "unlock your Graffito identity"),
-            |s, r| s.apply_unlock_result(r),
+            move || {
+                if fail {
+                    panic!("fail_boot_key_check test seam");
+                }
+                keychain::load_secret_protected(KEYCHAIN_ACCOUNT, "unlock your Graffito identity")
+            },
+            |s, r| s.apply_unlock_result(r.unwrap_or_else(|WorkerFailed| Err(KEYCHAIN_WORKER_FAILED.to_string()))),
         );
     } else {
         println!("cb: boot auto-unlock=0");
@@ -847,14 +951,33 @@ fn startup(st: &mut State, ctx: &Ctx) {
         // the probe answers, a create asks first (the saved wallet may be
         // there; no extra keychain call).
         st.begin_boot_saved_key_check();
-        ctx.off_thread(
+        // A panicked probe still ends the boot check, failing closed: it
+        // answers "found", so the create guard asks and the door offers a
+        // restore; if nothing is there, that restore's `Ok(None)` hides the
+        // door and sets no status. Never "absent".
+        //
+        // Trade-off (reviewed): on a fresh install, where nothing is saved,
+        // a panicked probe still shows the "Continue with saved key" door and
+        // makes a create ask before replacing a wallet that is not there. A
+        // wrong door costs one tap; answering "absent" when a wallet IS
+        // there would let a create replace it without asking. See
+        // docs/plans/native-ui-contracts.d/2026-12-20-02-boot-check-panic-fails-closed.md.
+        let fail = ctx.fail_boot_key_check;
+        ctx.off_thread_answered(
             BOOT_DEFERRED_DELAY,
-            || {
+            move || {
+                if fail {
+                    panic!("fail_boot_key_check test seam");
+                }
                 let found = keychain::identity_exists(KEYCHAIN_ACCOUNT);
                 println!("cb: probe saved-key={}", u8::from(found));
                 found
             },
-            |s, found| s.apply_saved_key_probe(found),
+            |s, r| {
+                // A panicked or unstarted probe: fail closed (see above).
+                let found = r.unwrap_or(true);
+                s.apply_saved_key_probe(found)
+            },
         );
     }
 
@@ -952,14 +1075,24 @@ impl State {
             }
             Action::Onboarding(OnboardingAction::RestoreSavedKey) => {
                 println!("cb: restore-saved-key");
-                // Published before the worker answers, so the answer is
-                // always a change (see native-ui-contracts.d).
+                // Clears the status first, so the status the answer shows
+                // belongs to this restore; the client ends its busy state on
+                // `welcome_answers` (see native-ui-contracts.d).
                 self.on_restore_saved_key_start();
                 // The gated read waits on a person: a worker, never the actor.
-                ctx.off_thread(
+                // A panicked read still answers (as a keychain error), or the
+                // client's busy state, which waits on `welcome_answers`,
+                // never ends.
+                let fail = ctx.fail_restore_read;
+                ctx.off_thread_answered(
                     Duration::ZERO,
-                    || keychain::load_secret_gated(KEYCHAIN_ACCOUNT, "unlock your Graffito identity"),
-                    |st, r| st.finish_restore(r),
+                    move || {
+                        if fail {
+                            panic!("fail_restore_read test seam");
+                        }
+                        keychain::load_secret_gated(KEYCHAIN_ACCOUNT, "unlock your Graffito identity")
+                    },
+                    |st, r| st.finish_restore(r.unwrap_or_else(|WorkerFailed| Err(KEYCHAIN_WORKER_FAILED.to_string()))),
                 );
             }
             Action::Modals(a) => self.dispatch_modals(a),
@@ -990,5 +1123,95 @@ impl State {
             Action::ImportSignedPsbt(a) => self.dispatch_import_signed_psbt(a),
             Action::Notebooks(a) => self.dispatch_notebooks(a),
         }
+    }
+}
+
+#[cfg(test)]
+mod off_thread_answered_tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    /// A `Ctx` whose poster counts its wakes (one per posted job), on an
+    /// epoch no `State` has, so a posted job never runs anywhere.
+    fn ctx(alive: bool, wakes: &Arc<AtomicUsize>) -> Ctx {
+        let w = wakes.clone();
+        Ctx {
+            dirty: Arc::default(),
+            host_busy: HostBusy::default(),
+            toast_tick: TOAST_TICK,
+            applied: 0,
+            toast_seen: 0,
+            toast_gen: Arc::new(AtomicU64::new(0)),
+            poster: Poster::with_epoch(Arc::new(move || {
+                w.fetch_add(1, Ordering::SeqCst);
+            }), u64::MAX - 11),
+            alive: Arc::new(AtomicBool::new(alive)),
+            scan_cancel: Arc::new(AtomicBool::new(false)),
+            scan_gen: Arc::new(AtomicU64::new(0)),
+            gen_edit: Arc::new(AtomicU64::new(0)),
+            gen_pass: Arc::new(AtomicU64::new(0)),
+            fail_restore_read: false,
+            fail_boot_key_check: false,
+        }
+    }
+
+    /// The OS cannot start the worker thread: the answer is posted at once
+    /// (as `Err(WorkerFailed)`), `work` never runs, and a stopped driver
+    /// still posts nothing.
+    #[test]
+    fn a_worker_that_cannot_start_still_answers_unless_stopped() {
+        for alive in [true, false] {
+            let wakes = Arc::new(AtomicUsize::new(0));
+            let ran = Arc::new(AtomicBool::new(false));
+            let r2 = ran.clone();
+            FAIL_NEXT_SPAWN.with(|c| c.set(true));
+            ctx(alive, &wakes).off_thread_answered(
+                Duration::ZERO,
+                move || r2.store(true, Ordering::SeqCst),
+                |_, _| {},
+            );
+            assert!(!FAIL_NEXT_SPAWN.with(|c| c.get()), "the seam fired");
+            assert_eq!(wakes.load(Ordering::SeqCst), usize::from(alive), "alive={alive}: answered iff the driver runs");
+            std::thread::sleep(Duration::from_millis(50));
+            assert!(!ran.load(Ordering::SeqCst), "work never ran");
+            assert_eq!(wakes.load(Ordering::SeqCst), usize::from(alive), "alive={alive}: posted at most once");
+        }
+    }
+
+    /// A stopped driver's worker neither runs `work` (no keychain call) nor
+    /// posts. The live control, whose `work` panics, shows the same setup
+    /// does observe a run and a post.
+    #[test]
+    fn a_stopped_drivers_answered_worker_neither_works_nor_posts() {
+        let dead_wakes = Arc::new(AtomicUsize::new(0));
+        let dead_ran = Arc::new(AtomicBool::new(false));
+        let ran = dead_ran.clone();
+        ctx(false, &dead_wakes).off_thread_answered(
+            Duration::ZERO,
+            move || ran.store(true, Ordering::SeqCst),
+            |_, _| {},
+        );
+
+        let live_wakes = Arc::new(AtomicUsize::new(0));
+        let live_ran = Arc::new(AtomicBool::new(false));
+        let ran = live_ran.clone();
+        ctx(true, &live_wakes).off_thread_answered(
+            Duration::ZERO,
+            move || {
+                ran.store(true, Ordering::SeqCst);
+                panic!("off_thread_answered test");
+            },
+            |_, _: Result<(), WorkerFailed>| {},
+        );
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while live_wakes.load(Ordering::SeqCst) == 0 {
+            assert!(std::time::Instant::now() < end, "the live control never posted");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(live_ran.load(Ordering::SeqCst), "control: work ran");
+        // Both workers started together; give the dead one the same time again.
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!dead_ran.load(Ordering::SeqCst), "a stopped driver's worker must not run work");
+        assert_eq!(dead_wakes.load(Ordering::SeqCst), 0, "a stopped driver's worker must not post");
     }
 }

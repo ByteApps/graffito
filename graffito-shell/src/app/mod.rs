@@ -12,6 +12,18 @@ pub mod screens;
 pub mod util;
 
 pub use graffito_platform::keychain;
+
+/// For integration tests that drive a real app or write the keychain: force
+/// and check the in-memory backend first (see
+/// `tests/keychain_tests_force_memory.rs`). `force_memory_keychain` refuses
+/// to run in a build without test hooks, and in such a build (release,
+/// without `ui-test-hooks`) this module does not exist at all, so a test that
+/// needs it fails to compile instead of reaching the real keychain.
+#[cfg(any(debug_assertions, feature = "ui-test-hooks"))]
+#[doc(hidden)]
+pub mod test_keychain {
+    pub use graffito_platform::{force_memory_keychain, memory_keychain_forced, real_keychain_calls};
+}
 use crate::qr;
 
 
