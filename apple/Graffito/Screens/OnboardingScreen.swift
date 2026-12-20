@@ -46,15 +46,8 @@ struct OnboardingScreen: View {
 
     /// Marks the screen busy for a create or Continue that is being sent.
     private func send(_ action: OnboardingAction, continuing isContinue: Bool = false) {
-        busy.begin(continuing: isContinue, at: answerSignal)
+        busy.begin(continuing: isContinue, answers: model.onboarding.welcomeAnswers)
         model.dispatch(.onboarding(action))
-    }
-
-    /// Everything the shell changes when it answers a restore or create.
-    private var answerSignal: WelcomeBusy.Signal {
-        WelcomeBusy.Signal(route: model.route, status: model.ui.status,
-                           savedKeyPresent: model.onboarding.savedKeyPresent,
-                           keyLost: model.onboarding.keyLost)
     }
 
     private func releaseHeldCreate() {
@@ -116,7 +109,7 @@ struct OnboardingScreen: View {
         #endif
         .screenRoot(.onboarding, readout: model.testReadout)
         .onChange(of: model.onboarding.createGuardPending) { releaseHeldCreate() }
-        .onChange(of: answerSignal) { busy.observe(answerSignal) }
+        .onChange(of: model.onboarding.welcomeAnswers) { busy.observe(answers: model.onboarding.welcomeAnswers) }
         .alert(
             model.onboarding.createReplaceTitle.isEmpty ? "Replace the saved key?" : model.onboarding.createReplaceTitle,
             isPresented: Binding(get: { pendingCreate != nil }, set: { if !$0 { pendingCreate = nil } })
@@ -264,42 +257,27 @@ private struct MoreOptionsStyle: DisclosureGroupStyle {
     }
 }
 
-/// Welcome's busy state. Begins when a create or Continue is sent and ends
-/// only when the shell's answer to it arrives: the route leaves Welcome, the
-/// saved-key state the action changes (`savedKeyPresent`, `keyLost`) flips, or
-/// `ui.status` becomes a non-empty text different from the one at send time (a
-/// failed or cancelled restore). A toast tick, a sync status or any other
-/// publish leaves the signal unchanged, so it never ends the state, and there
-/// is no timer. Known gap: a failure whose text equals the status already on
-/// screen at send time changes nothing the shell exposes (it has no revision
-/// for `status`), so Welcome stays busy until the route or key state moves.
+/// Welcome's busy state. Begins when a create or Continue is sent, recording
+/// the shell's `welcomeAnswers` counter at that moment, and ends only when the
+/// published counter differs from the recorded one. The shell raises it by
+/// exactly one whenever a Welcome create or restore finishes, however it ends
+/// (success, error, refused, no key found, key lost), so the same error text
+/// twice still counts. Nothing else ends it: not a route or status change, not
+/// a toast tick, and there is no timer.
 struct WelcomeBusy: Equatable {
-    struct Signal: Equatable {
-        var route: Route
-        var status: String
-        var savedKeyPresent: Bool
-        var keyLost: Bool
-    }
-
     private(set) var isBusy = false
     private(set) var isContinuing = false
-    private var baseline: Signal?
+    private var recorded: UInt64 = 0
 
-    mutating func begin(continuing: Bool, at signal: Signal) {
+    mutating func begin(continuing: Bool, answers: UInt64) {
         isBusy = true
         isContinuing = continuing
-        baseline = signal
+        recorded = answers
     }
 
-    mutating func observe(_ now: Signal) {
-        guard isBusy, let was = baseline else { return }
-        let answered = now.route != was.route
-            || now.savedKeyPresent != was.savedKeyPresent
-            || now.keyLost != was.keyLost
-            || (!now.status.isEmpty && now.status != was.status)
-        if answered { isBusy = false; isContinuing = false; baseline = nil; return }
-        // The shell clears the status when the action starts, so the same
-        // failure text twice ("unlock cancelled" again) still reads as an answer.
-        if now.status.isEmpty { baseline?.status = "" }
+    mutating func observe(answers: UInt64) {
+        guard isBusy, answers != recorded else { return }
+        isBusy = false
+        isContinuing = false
     }
 }

@@ -721,47 +721,39 @@ final class Wave1Tests: XCTestCase {
 
     // MARK: Welcome busy state
 
-    /// Busy ends only on the action's own answer: not on an unrelated publish
-    /// (the signal is unchanged), not on a timer (there is none), and again
-    /// possible after a failed restore's status, a key-state change or a route
-    /// change.
+    /// Busy ends only when the shell's `welcomeAnswers` counter moves from the
+    /// value recorded at send time: not on an unchanged counter (an unrelated
+    /// publish), not on a status change alone, and it does end on +1 even when
+    /// the status text is the same as before. There is no timer.
     func testWelcomeBusyEndsOnlyOnTheActionsAnswer() {
-        let sent = WelcomeBusy.Signal(route: .onboarding, status: "", savedKeyPresent: true, keyLost: false)
         var b = WelcomeBusy()
-        b.begin(continuing: true, at: sent)
+        b.begin(continuing: true, answers: 7)
         XCTAssertTrue(b.isBusy); XCTAssertTrue(b.isContinuing)
-        b.observe(sent)                                   // toast tick, sync status: same signal
-        XCTAssertTrue(b.isBusy, "an unrelated publish must not re-enable Continue")
+        b.observe(answers: 7)                             // toast tick, sync status: same counter
+        XCTAssertTrue(b.isBusy, "an unchanged counter keeps busy")
 
-        var cancelled = b
-        var failed = sent; failed.status = "unlock cancelled — tap Restore to try again"
-        cancelled.observe(failed)
-        XCTAssertFalse(cancelled.isBusy, "the restore's error re-enables")
-        XCTAssertFalse(cancelled.isContinuing)
+        // Status text is not an input: a status change with no counter change
+        // (e.g. "unlock cancelled" arriving) publishes the same counter, so
+        // it is exactly this call and keeps busy.
+        b.observe(answers: 7)
+        XCTAssertTrue(b.isBusy, "a status change with no counter change keeps busy")
 
-        var keyLost = b
-        keyLost.observe(WelcomeBusy.Signal(route: .onboarding, status: "", savedKeyPresent: false, keyLost: true))
-        XCTAssertFalse(keyLost.isBusy, "key lost re-enables")
+        var answered = b
+        answered.observe(answers: 8)
+        XCTAssertFalse(answered.isBusy, "+1 ends busy")
+        XCTAssertFalse(answered.isContinuing)
 
-        var left = b
-        left.observe(WelcomeBusy.Signal(route: .home, status: "", savedKeyPresent: true, keyLost: false))
-        XCTAssertFalse(left.isBusy, "leaving Welcome ends it")
-
-        // A stale status already on screen at send time is not an answer.
-        var stale = WelcomeBusy()
-        let old = WelcomeBusy.Signal(route: .onboarding, status: "old", savedKeyPresent: true, keyLost: false)
-        stale.begin(continuing: true, at: old)
-        stale.observe(old)
-        XCTAssertTrue(stale.isBusy)
-
-        // The shell clears the status when the action starts; the same
-        // failure text then counts as the answer.
+        // The same error text twice: the second send records 8, the shell
+        // answers with 9 and the identical status; the counter still ends it.
         var again = WelcomeBusy()
-        again.begin(continuing: true, at: old)
-        var cleared = old; cleared.status = ""
-        again.observe(cleared)
-        XCTAssertTrue(again.isBusy, "the start-of-action clear is not an answer")
-        again.observe(old)
-        XCTAssertFalse(again.isBusy, "the same failure text after the clear re-enables")
+        again.begin(continuing: false, answers: 8)
+        again.observe(answers: 8)
+        XCTAssertTrue(again.isBusy)
+        again.observe(answers: 9)
+        XCTAssertFalse(again.isBusy, "the same status text with +1 ends busy")
+
+        // Once ended, a later publish does not restart it.
+        again.observe(answers: 10)
+        XCTAssertFalse(again.isBusy)
     }
 }
