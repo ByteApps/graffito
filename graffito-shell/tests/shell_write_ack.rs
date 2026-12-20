@@ -32,6 +32,10 @@ fn wait(what: &str, cond: impl Fn() -> bool) {
 #[test]
 fn a_synchronous_read_inside_changed_acknowledges_every_shell_write() {
     std::env::set_var("GRAFFITO_KEYCHAIN_MEMORY", "1");
+    // The env switch alone is ignored without test hooks (`--release`):
+    // force the memory backend and check it, before any keychain call.
+    graffito_shell::app::test_keychain::force_memory_keychain();
+    assert!(graffito_shell::app::test_keychain::memory_keychain_forced(), "the memory keychain must be active");
     std::env::remove_var("APP_KEY");
     std::env::remove_var("APP_DATA_DIR");
     let dir = std::env::temp_dir().join(format!("graffito-ack-{}", std::process::id()));

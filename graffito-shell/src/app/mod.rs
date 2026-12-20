@@ -12,6 +12,18 @@ pub mod screens;
 pub mod util;
 
 pub use graffito_platform::keychain;
+
+/// For integration tests that drive a real app or write the keychain: force
+/// and check the in-memory backend first (see
+/// `tests/keychain_tests_force_memory.rs`). `force_memory_keychain` refuses
+/// to run in a build without test hooks, and in such a build (release,
+/// without `ui-test-hooks`) this module does not exist at all, so a test that
+/// needs it fails to compile instead of reaching the real keychain.
+#[cfg(any(debug_assertions, feature = "ui-test-hooks"))]
+#[doc(hidden)]
+pub mod test_keychain {
+    pub use graffito_platform::{force_memory_keychain, memory_keychain_forced, real_keychain_calls};
+}
 use crate::qr;
 
 
@@ -539,6 +551,11 @@ pub struct State {
     /// A saved identity exists in the keychain (probed WITHOUT unlocking it).
     /// Drives onboarding's "Restore saved key" door.
     pub saved_key_present: bool,
+    /// Finished Welcome create and restore actions this session; the driver
+    /// copies it into `view.onboarding.welcome_answers` as it publishes (see
+    /// [`State::welcome_answered`]). Kept off `view` so a refused create still
+    /// leaves the view as it was, which the create-guard tests assert.
+    pub welcome_answers: u64,
     /// What the user confirmed with `OnboardingAction::CreateAcknowledgeReplace`
     /// (or its alias `KeyLostAcknowledgeReplace`): that a new wallet replaces
     /// the saved wallet. While [`State::create_replaces_saved`] holds every
@@ -1577,6 +1594,7 @@ impl State {
             block_screenshots: false,
             block_screenshots_saved: None,
             saved_key_present: false,
+            welcome_answers: 0,
             create_replace_ack: CreateReplaceAck::None,
             boot_check_pending: false,
             pending_import: None,

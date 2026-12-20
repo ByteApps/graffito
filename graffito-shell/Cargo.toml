@@ -28,3 +28,7 @@ uniffi = ["dep:uniffi"]
 # (`graffito_shell::app`). Off by default so the fixture/bridge consumers that
 # only want views stay light; the Slint app and graffito-ffi turn it on.
 app = ["dep:app-core", "dep:graffito-platform", "dep:bip39", "dep:getrandom", "dep:hex", "dep:serde_json"]
+# The platform's test hooks in a release build (UI automation only, never a
+# store build). Also exports `app::test_keychain` there; debug builds always
+# have both.
+ui-test-hooks = ["graffito-platform?/ui-test-hooks"]

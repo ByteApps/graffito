@@ -48,6 +48,14 @@ pub struct OnboardingView {
     /// `Onboarding.pending-create-words`, mirrored so the dialog is a view
     /// state a fixture can open). The shell never sets it outside fixtures.
     pub pending_create_words: i32,
+    /// Native-only: counts finished Welcome create and restore actions
+    /// (`DoorCreate*`, `PickEntropySource`, `RestoreSavedKey`), starting at 0
+    /// and never decreasing in a session. The shell raises it exactly once
+    /// per action however it ended: a route change, any status, a create
+    /// the guard refused or held, a restore that found the key gone, key
+    /// lost. A client that disabled Welcome while it waited ends that state
+    /// when this differs from the value it saw when it sent the action.
+    pub welcome_answers: u64,
 }
 
 impl Default for OnboardingView {
@@ -63,6 +71,7 @@ impl Default for OnboardingView {
             create_replace_warning: Default::default(),
             create_guard_pending: Default::default(),
             pending_create_words: Default::default(),
+            welcome_answers: Default::default(),
         }
     }
 }

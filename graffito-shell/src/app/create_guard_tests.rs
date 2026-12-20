@@ -488,3 +488,162 @@ fn after_the_ack_regenerate_and_dice_continue_create_as_before() {
     assert!(st.has_material(), "dice continue after the ack activates");
     assert_eq!(st.view.ui.screen, Route::Notebooks);
 }
+
+// ---- status cleared when a Welcome restore or create starts ------------------
+
+const STALE: &str = "unlock cancelled, try again";
+
+/// A create that starts clears `ui.status`, so its answer (even a repeat of
+/// the text on screen) is a change a client can see.
+#[test]
+fn a_create_that_starts_clears_the_status() {
+    for (name, actions, lands) in create_actions() {
+        let mut st = stub();
+        prepare(&mut st);
+        st.view.ui.status = STALE.into();
+        assert_runs(&mut st, name, actions, lands);
+        assert_eq!(st.view.ui.status.as_str(), "", "{name}: status cleared when the create started");
+    }
+}
+
+/// A refused or held create keeps whatever status stands: it did not start.
+#[test]
+fn a_refused_or_held_create_keeps_the_status() {
+    for (name, actions, _) in create_actions() {
+        for mut st in [saved_file_found(), unlock_pending()] {
+            prepare(&mut st);
+            st.view.ui.status = STALE.into();
+            for a in actions.clone() {
+                run(&mut st, a);
+            }
+            assert_eq!(st.view.ui.status.as_str(), STALE, "{name}: refused create leaves the status");
+            assert_eq!(st.view.ui.screen, Route::Onboarding, "{name}");
+        }
+    }
+}
+
+/// `RestoreSavedKey` starts: the driver calls this right before the worker.
+#[test]
+fn restore_saved_key_start_clears_the_status() {
+    let mut st = saved_file_found();
+    st.view.ui.status = STALE.into();
+    st.on_restore_saved_key_start();
+    assert_eq!(st.view.ui.status.as_str(), "");
+}
+
+// ---- the Welcome answer counter ---------------------------------------------
+//
+// `OnboardingView::welcome_answers` rises by exactly 1 when a Welcome create
+// or restore action finishes, however it ends, so a front end can end its
+// busy state without comparing status text.
+
+fn answers(st: &State) -> u64 {
+    st.welcome_answers
+}
+
+/// The same create error twice: the status text does not change between the
+/// two answers, the counter does, once each.
+#[test]
+fn welcome_answers_counts_the_same_create_error_twice() {
+    let mut st = stub();
+    let a0 = answers(&st);
+    run(&mut st, O::DoorCreateDevice(13));
+    let first = st.view.ui.status.to_string();
+    assert!(!first.is_empty(), "the bad word count is an error status");
+    assert_eq!(answers(&st), a0 + 1);
+    run(&mut st, O::DoorCreateDevice(13));
+    assert_eq!(st.view.ui.status.as_str(), first, "same text again");
+    assert_eq!(answers(&st), a0 + 2);
+}
+
+/// A create the guard refuses changes nothing visible, yet it is answered.
+#[test]
+fn welcome_answers_counts_a_refused_create() {
+    for (name, actions, _) in create_actions() {
+        let mut st = saved_file_found();
+        prepare(&mut st);
+        let before = answers(&st);
+        for a in actions.clone() {
+            run(&mut st, a);
+        }
+        assert_eq!(st.view.ui.screen, Route::Onboarding, "{name}: refused");
+        assert_eq!(answers(&st), before + actions.len() as u64, "{name}: one answer per refused action");
+    }
+}
+
+#[test]
+fn welcome_answers_counts_a_create_that_succeeds() {
+    for (name, actions, lands) in create_actions() {
+        let mut st = stub();
+        prepare(&mut st);
+        let before = answers(&st);
+        for a in actions.clone() {
+            run(&mut st, a);
+        }
+        assert_eq!(st.view.ui.screen, lands, "{name}");
+        assert_eq!(answers(&st), before + actions.len() as u64, "{name}: one answer per action");
+    }
+}
+
+/// A create handler that panics is still answered, once, and its panic
+/// still reaches the caller (the driver's `step` catches and logs it).
+#[test]
+fn welcome_answers_counts_a_create_whose_handler_panics() {
+    use crate::app::PANIC_NEXT_WELCOME_HANDLER;
+    for (name, actions, _) in create_actions() {
+        let mut st = stub();
+        prepare(&mut st);
+        let before = answers(&st);
+        PANIC_NEXT_WELCOME_HANDLER.with(|p| p.set(true));
+        let a = actions[0].clone();
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| st.dispatch_for_test(a)));
+        assert!(r.is_err(), "{name}: the panic is passed on");
+        assert!(!PANIC_NEXT_WELCOME_HANDLER.with(|p| p.get()), "{name}: the seam fired");
+        assert_eq!(answers(&st), before + 1, "{name}: answered once");
+        assert_eq!(st.view.ui.screen, Route::Onboarding, "{name}: the handler never ran");
+    }
+}
+
+/// The restore's activation panics on the actor: still answered, once, and
+/// the panic is passed on.
+#[test]
+fn welcome_answers_counts_a_restore_whose_activation_panics() {
+    use crate::app::PANIC_NEXT_WELCOME_HANDLER;
+    let mut st = saved_file_found();
+    let before = answers(&st);
+    PANIC_NEXT_WELCOME_HANDLER.with(|p| p.set(true));
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| st.finish_restore(Ok(Some(ABANDON.to_string())))));
+    assert!(r.is_err(), "the panic is passed on");
+    assert!(!PANIC_NEXT_WELCOME_HANDLER.with(|p| p.get()), "the seam fired");
+    assert_eq!(answers(&st), before + 1, "answered once");
+    assert!(!st.has_material(), "the activation never ran");
+}
+
+/// The restore finds the key gone (`Ok(None)`): no status, no route change.
+#[test]
+fn welcome_answers_counts_a_restore_that_finds_no_key() {
+    let mut st = saved_file_found();
+    let before = answers(&st);
+    st.finish_restore(Ok(None));
+    assert_eq!(answers(&st), before + 1);
+    assert_eq!(st.view.ui.screen, Route::Onboarding);
+}
+
+/// The restore gets the key-lost answer: the card, no status.
+#[test]
+fn welcome_answers_counts_a_restore_that_loses_the_key() {
+    let mut st = saved_file_found();
+    let before = answers(&st);
+    st.finish_restore(Err(keychain::KEY_LOST.to_string()));
+    assert!(st.view.onboarding.key_lost);
+    assert_eq!(answers(&st), before + 1);
+}
+
+#[test]
+fn welcome_answers_counts_a_restore_that_succeeds() {
+    let mut st = saved_file_found();
+    let before = answers(&st);
+    st.finish_restore(Ok(Some(ABANDON.to_string())));
+    assert!(st.has_material(), "the restored identity is active");
+    assert_eq!(answers(&st), before + 1);
+}
