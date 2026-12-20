@@ -1,0 +1,1 @@
+The scanner opened under the compose options sheet on a real phone: the scanner was a composable in the activity window, and every sheet or dialog is its own window above it. Tests only opened the scanner from full screens. An overlay that can be opened from inside a sheet or dialog gets its own window, and a test opens it from inside a sheet and clicks its controls.

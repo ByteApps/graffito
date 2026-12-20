@@ -1,0 +1,1 @@
+A warning scrolled out of a fixed-height dialog at the largest font (the Wave 3 reset dialog; the truncation check could not see it). The overflow check also flags dialog text outside its scroll viewport.

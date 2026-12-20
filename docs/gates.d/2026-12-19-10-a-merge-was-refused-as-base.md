@@ -1,0 +1,1 @@
+A merge was refused as "base branch policy prohibits" with the required check green (#94): stale cancelled or failed runs on the head. Merge `native-ui` into the branch locally, push, and let CI run fresh.

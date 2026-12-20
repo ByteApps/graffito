@@ -1,0 +1,1 @@
+An error, or the reason for a disabled main button, sat in the page body, below the fold at large fonts or with a section open (Wave 4 Confirm and Compose, caught by the duplicate-screenshot gate). Such text goes in the bottom bar next to the button.

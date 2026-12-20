@@ -1,0 +1,1 @@
+A push that failed quietly after a 701 s PASS (2026-12-19; also 2026-12-18): the remote drops the idle connection during a cold build. A host check over 300 s now aborts the push on purpose with "push again"; the build is warm by then.
