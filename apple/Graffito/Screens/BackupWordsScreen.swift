@@ -1,49 +1,52 @@
 import SwiftUI
 
 /// The recovery phrase. The words are shown as numbered cells (`WordGrid`, the
-/// one custom view here); Copy goes through the shell, which uses the
-/// concealed local-only clipboard. The window is capture-proof while this is up
-/// (`AppModel.secureScreen` tells the shell, which asks the host). The optional
-/// extra-entropy field is hidden for a dice seed, exactly as in the Slint app:
-/// it would silently stop the words matching the hash the user watched.
+/// one custom view here), filled down each column as they are copied from
+/// paper. There is no Copy and no way to regenerate once the words are shown:
+/// the phrase is for paper (docs/DESIGN.md, "Native controls"). The window is
+/// capture-proof while this is up (`AppModel.secureScreen` tells the shell,
+/// which asks the host). The footer is honest about provenance for a dice seed.
+/// On iOS the title is the first row of the content, so it wraps at the largest
+/// text sizes instead of being cut off in the bar; macOS keeps the window title.
 struct BackupWordsScreen: View {
     let model: AppModel
     var showsBack = true
-    @State private var advancedOpen = false
+
+    private static let title = "Write down your recovery phrase"
 
     private var fromDice: Bool { model.backupWords.seedFromDice }
     private var words: [String] { model.ui.backupWordList.reveal() }
 
     var body: some View {
         Form {
+            #if os(iOS)
+            Section {
+                Text(Self.title)
+                    .font(.title2.bold())
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+            }
+            #endif
             Section {
                 Label {
                     Text("Anyone with these words can spend your funds and read every private note. Write them on paper, never a screenshot.")
                 } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.primary)
                 }
                 .font(.subheadline)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility2)
             }
             Section {
                 WordGrid(words: words)
                     .listRowInsets(EdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10))
                     .driverID("backup-words.words", value: "\(words.count) words")
-                HStack {
-                    Spacer()
-                    Button {
-                        model.dispatch(.ui(.copyText("backup-words", model.ui.backupWords)))
-                    } label: {
-                        Label("Copy", systemImage: "doc.on.doc").frame(minHeight: 32)
-                    }
-                    .secondaryButton()
-                    .driverID("ui.copy-text")
-                }
             } footer: {
                 Text(fromDice
-                     ? "Built from your dice rolls alone; this device added nothing. It still lives on an online device, so treat it as a hot wallet and keep only note-fee amounts here. You can view these words again later in Settings."
-                     : "Generated on this online device, so treat it as a hot wallet and keep only note-fee amounts here. For real savings, use a hardware wallet and import it as watch-only. You can also view these words again later in Settings.")
+                     ? "Made from your dice rolls alone; this device added nothing. It still lives on a device that's online, so keep only small amounts here. You can see these words again in Settings."
+                     : "This key lives on a device that's online, so keep only small amounts here. You can see these words again in Settings.")
             }
-            if !fromDice { advanced }
             Section {
                 Toggle("Back up to iCloud", isOn: Binding(
                     get: { model.ui.icloudBackup },
@@ -58,9 +61,11 @@ struct BackupWordsScreen: View {
         }
         .formStyle(.grouped)
         .readableColumn(640)
-        .navigationTitle("Write these words down")
         #if os(iOS)
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
+        #else
+        .navigationTitle(Self.title)
         #endif
         .bottomAction {
             Button { model.dispatch(.backupWords(.backupContinue)) } label: {
@@ -71,38 +76,5 @@ struct BackupWordsScreen: View {
         }
         .screenChrome(model: model, showsBack: showsBack)
         .screenRoot(.backupWords, readout: model.testReadout)
-    }
-
-    /// Optional user-supplied entropy, hashed in with the device's randomness.
-    private var advanced: some View {
-        // Local state drives the disclosure (a fixture shell only records the
-        // input); the shell's own value wins whenever it changes.
-        Section {
-            DisclosureGroup("Advanced", isExpanded: Binding(
-                get: { advancedOpen },
-                set: { advancedOpen = $0; model.setAdvancedExpanded($0) })) {
-                Text("Add extra entropy: dice rolls, random words, anything. It is hashed with the device's secure RNG, so it can only add randomness.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                HStack {
-                    TextField("extra entropy (optional)", text: Binding(
-                        get: { model.text(.entropySalt) },
-                        set: { model.edit(.entropySalt, $0) }))
-                        .autocorrectionDisabled()
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        #endif
-                        .onSubmit { model.dispatch(.backupWords(.regenerateWords)) }
-                    Button { model.dispatch(.backupWords(.regenerateWords)) } label: {
-                        Image(systemName: "arrow.clockwise").frame(minWidth: 44, minHeight: 44)
-                    }
-                    .secondaryButton()
-                    .accessibilityLabel("Generate new words")
-                    .driverID("backup-words.regenerate-words")
-                }
-            }
-        }
-        .onAppear { advancedOpen = model.backupWords.advancedExpanded }
-        .onChange(of: model.backupWords.advancedExpanded) { _, v in advancedOpen = v }
     }
 }

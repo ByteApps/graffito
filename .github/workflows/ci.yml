@@ -324,8 +324,11 @@ jobs:
         working-directory: android/native
         run: |
           set -o pipefail   # this workflow's shell is bash -e; without it the tee hides gradle's exit status
+          # A retry refreshes dependencies: Gradle caches a failed resolution, and without the flag attempts 2 and 3
+          # replayed the cached miss in 3 s each instead of asking the repository again (#135's shard 1).
+          refresh=
           for attempt in 1 2 3; do
-            if ./gradlew --console=plain -Pgraffito.abis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"; then
+            if ./gradlew --console=plain $refresh -Pgraffito.abis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"; then
               exit 0
             fi
             if ! grep -qE 'Could not (resolve|find|GET|HEAD|download)|was not found in any of the following sources|Read timed out|Connection reset|Connection refused|Connection timed out|ConnectException|SocketTimeoutException|UnknownHostException|Could not connect|Failed to connect|Temporary failure in name resolution|status code 5[0-9][0-9]' "$RUNNER_TEMP/gradle-build.log"; then
@@ -334,6 +337,7 @@ jobs:
             fi
             echo "::warning::Gradle dependency download failed (attempt $attempt of 3); retrying in $((attempt * 30))s."
             sleep $((attempt * 30))
+            refresh=--refresh-dependencies
           done
           echo "::error::Gradle dependency download failed 3 times."
           exit 1
@@ -432,6 +436,8 @@ jobs:
           echo "SHARD_CLASSES=$classes" >> "$GITHUB_ENV"
       - name: Instrumentation tests (API 36, x86_64, Google APIs)
         uses: reactivecircus/android-emulator-runner@v2
+        # A shard's boot and tests take about 25 minutes; a hang fails here, not at the 60-minute job limit.
+        timeout-minutes: 40
         with:
           api-level: 36
           target: google_apis
@@ -447,11 +453,14 @@ jobs:
           # The runner runs each script line as its own shell, so the readiness wait is one line. Boot-completed is
           # not enough: the package service can still be starting, and installing then fails with "Can't find service:
           # package" before any test runs (#133's shard 1). Wait for it, and fail by name if it never comes up.
+          # The last line stops the emulator itself and exits with the tests' status. After the action's own "emu kill"
+          # the emulator once never exited, and the step waited on its output for 32 minutes after 67 passing tests
+          # (#135's shard 2). The action's later kill finds no emulator, logs it and carries on.
           script: |
             i=0; until adb shell pm path android >/dev/null 2>&1; do i=$((i+1)); if [ "$i" -ge 90 ]; then echo "::error::emulator package service not up after 180 s"; exit 1; fi; sleep 2; done; echo "emulator package service up after $((i*2)) s"
             mkdir -p "$GITHUB_WORKSPACE/android/native/app/build" && adb logcat -c || true
             sh -c 'adb logcat -v threadtime > "$GITHUB_WORKSPACE/android/native/app/build/device-logcat.txt" 2>&1 &'
-            adb reverse tcp:18443 tcp:18443 && cd android/native && ./gradlew --console=plain -Pgraffito.abis=x86_64 -Pandroid.testInstrumentationRunnerArguments.node_port=18443 -Pandroid.testInstrumentationRunnerArguments.node_user="$CORE_RPC_USER" -Pandroid.testInstrumentationRunnerArguments.node_pass="$CORE_RPC_PASS" -Pandroid.testInstrumentationRunnerArguments.require_node=1 -Pandroid.testInstrumentationRunnerArguments.class="$SHARD_CLASSES" :app:connectedDebugAndroidTest
+            adb reverse tcp:18443 tcp:18443 && cd android/native && ./gradlew --console=plain -Pgraffito.abis=x86_64 -Pandroid.testInstrumentationRunnerArguments.node_port=18443 -Pandroid.testInstrumentationRunnerArguments.node_user="$CORE_RPC_USER" -Pandroid.testInstrumentationRunnerArguments.node_pass="$CORE_RPC_PASS" -Pandroid.testInstrumentationRunnerArguments.require_node=1 -Pandroid.testInstrumentationRunnerArguments.class="$SHARD_CLASSES" :app:connectedDebugAndroidTest; rc=$?; adb emu kill >/dev/null 2>&1; i=0; while pgrep -f '[q]emu-system' >/dev/null && [ "$i" -lt 30 ]; do i=$((i+1)); sleep 1; done; if pgrep -f '[q]emu-system' >/dev/null; then echo "::warning::emulator still running 30 s after emu kill; killing it"; pkill -9 -f '[q]emu-system'; fi; exit $rc
       - name: Test totals and floor
         # Runs after a failed emulator step too, so the log always says how many
         # tests ran. A shard that ran nothing fails here; the suite-wide floor

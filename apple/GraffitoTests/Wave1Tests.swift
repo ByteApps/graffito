@@ -227,6 +227,18 @@ final class Wave1Tests: XCTestCase {
         XCTAssertEqual(app.dispatched().count, 0)
     }
 
+    /// The recovery words fill down each column, as copied from paper (the
+    /// Android order): word 7 of 12 heads the second of two columns.
+    func testWordGridFillsDownEachColumn() {
+        XCTAssertEqual(WordGrid.columnIndexes(count: 12, columns: 2), [Array(0..<6), Array(6..<12)])
+        XCTAssertEqual(WordGrid.columnIndexes(count: 24, columns: 3), [Array(0..<8), Array(8..<16), Array(16..<24)])
+        XCTAssertEqual(WordGrid.columnIndexes(count: 13, columns: 3), [Array(0..<5), Array(5..<10), Array(10..<13)])
+        XCTAssertEqual(WordGrid.columnIndexes(count: 12, columns: 1), [Array(0..<12)])
+        for (n, c) in [(12, 2), (18, 3), (24, 2), (13, 3), (1, 3)] {
+            XCTAssertEqual(WordGrid.columnIndexes(count: n, columns: c).flatMap { $0 }, Array(0..<n), "every word once, in order down the columns")
+        }
+    }
+
     func testSecretScreens() {
         XCTAssertTrue(AppModel.isSecure(.backupWords))
         XCTAssertTrue(AppModel.isSecure(.privateKeys))
@@ -658,8 +670,8 @@ final class Wave1Tests: XCTestCase {
         for template in ["dice.face.<n>", "account-picker.row.<n>"] {
             XCTAssertTrue(Flows.isKnown(ids, template.replacingOccurrences(of: "<n>", with: "3")), template)
         }
-        for id in ["entropy-source.pick-entropy-source", "account-picker.accounts-page", "ui.copy-text", "ui.dice-clear",
-                   "ui.open-dice-clear-confirm", "ui.cancel-scan", "ui.set-icloud-backup", "backup-words.regenerate-words",
+        for id in ["entropy-source.pick-entropy-source", "account-picker.accounts-page", "ui.dice-clear",
+                   "ui.open-dice-clear-confirm", "ui.cancel-scan", "ui.set-icloud-backup",
                    "import-key.import-file", "import-key.paste-import", "import-key.import-scan", "onboarding.restore-saved-key"] {
             XCTAssertTrue(ids.contains(id), id)
         }

@@ -131,7 +131,7 @@ What each recurring element is on each platform. Android cells describe code. Ap
 | Filter and search | `.searchable` plus a filter `Menu`: plan | One "From" `FilterChip` opening a sheet with search |
 | QR scanner | Camera preview in a large sheet (`apple/Graffito/Screens/QRScanner.swift`): built | CameraX in a full-screen window of its own, so it opens above any sheet or dialog |
 | QR display | Custom, drawn from the shell's module matrix; tap to enlarge: plan | Same (`ui/QrCode.kt`) |
-| Recovery phrase (backup and key export) | Custom numbered word grid: built. No Copy and no text selection; SeedQR is the way to move it to another device: guide | Same |
+| Recovery phrase (backup and key export) | Custom numbered word grid, filled down each column as the words are copied from paper; the column count is the platform's (two on iPhone, three on Mac, one at accessibility sizes): built. No Copy on the backup screen: built; on key export: plan. No text selection; SeedQR is the way to move it to another device: guide | Same order; three columns, fewer as the font grows. Key export still has Copy (defect 20) |
 | Private key export, other formats (xprv, WIF, hex) | After device authentication, one format at a time; Copy through the concealed clipboard: plan | Same; pinned Copy, clipboard entry marked sensitive |
 | Addresses, txids, keys | `MonoLine` (monospaced, one line, middle-truncated, selectable): built | `MonoText` in `ui/screens/Common.kt` |
 | Back | System back and swipe; `BackButton` carries the id: built | System and predictive back, routed to the shell |
@@ -194,7 +194,7 @@ System text styles only, so text follows the user's size setting. No custom font
 
 - **Labels.** Every control has a VoiceOver or TalkBack label. Icon-only controls always have one; decorative icons have none (`contentDescription = null`). A status read aloud includes its word.
 - **Ids.** Every control and screen root has a stable id from the shell's generated list (`graffito-shell/src/ids.rs`, snapshot `graffito-shell/tests/snapshots/ids.txt`). An id is the shell action the control sends, as `<group>.<action>` in kebab case (`onboarding.door-create`, `ui.nav-back`; the Wallet tab is `settings.open-coins`), plus `screen.<route>` on a screen root and `modal.<name>` on a dialog. Apple sets it with `.driverID(...)` (`apple/Graffito/DriverID.swift`); Android with `testTag` from `Ids.kt`. Never hand-type an id: add the action to the shell and regenerate.
-- **Font scaling.** Every screen works at the largest system size: nothing truncated on a status, date, label or address, nothing unreachable. At accessibility sizes a pinned bottom bar may unpin and rows may stack. One allowed exception: labels inside a pinned bar may stop growing at the largest non-accessibility size, so the bar does not cover the screen (`bottomAction`).
+- **Font scaling.** Every screen works at the largest system size: nothing truncated on a status, date, label or address, nothing unreachable. At accessibility sizes a pinned bottom bar may unpin and rows may stack. One allowed exception: labels inside a pinned bar may stop growing at the largest non-accessibility size, so the bar does not cover the screen (`bottomAction`). A second exception: the recovery-phrase warning stops growing at the second accessibility size, so the words start on the first screen.
 - **Touch targets.** At least 44 pt on Apple and 48 dp on Android, including text buttons and icon buttons.
 - **Contrast.** 4.5:1 for text, 3:1 for icons and control outlines, in light and dark. Never colour alone: pair it with an icon or a word. The brand fill is about 2.3:1 against white; that is allowed because a filled button is identified by its label (about 9:1), not by its edge.
 
@@ -233,11 +233,8 @@ On Apple, protection is driven by the route alone and ignores the setting (`appl
 
 For the design pass. Each is a place where code and guide disagree today.
 
-1. Apple recovery-phrase screen (`apple/Graffito/Screens/BackupWordsScreen.swift`) has a Copy button. Remove it, and remove the shell's now-dead "Recovery phrase copied" string (`graffito-shell/src/app/screens/ui.rs`).
-2. The same screen has an "Advanced" disclosure with "Generate new words" and text that says "entropy" and "RNG". No regenerate once the words are shown; the randomness option belongs under "More options" on Welcome, as on Android.
+1. Apple's recovery-phrase Copy is gone, but the shell still has its "Recovery phrase copied" wording and routes a `backup-words` copy to the concealed clipboard (`graffito-shell/src/app/screens/ui.rs`), because the Slint app still has a Copy button (`ui/screens/backup-words.slint:45`). Remove that button first; then remove the wording and the routing, and only then can the shell refuse a `backup-words` copy.
 4. Remove the entropy-source screen and its route cases (`RoutedScreen.swift`, `Navigation.swift`) when the shell stops publishing the route.
-6. Apple's recovery-phrase title is "Write these words down". Change it to "Write down your recovery phrase".
-7. Apple's recovery-phrase warning is a red triangle. A warning is the triangle in `.primary`.
 8. Apple capture protection: the default is off in every build (`apple/Graffito/AppModel.swift`), protection ignores the setting, and only backup words and private keys are covered. Wire the setting and its default, and add the routes in the table above. On iPhone and iPad, also show the cover while the scene reports it is being captured.
 9. Apple shows the shell's toast message nowhere. Build the feedback row of the control table.
 10. The Mac sidebar is hand-built rows and the Mac main button is a custom button style, because the test driver's in-process render cannot draw the native ones. Both break "native controls". Fix the driver, then use a sidebar `List` and the system button.
@@ -265,7 +262,8 @@ For the design pass. Each is a place where code and guide disagree today.
     | "Broadcast failed — note saved. Retry from this list." | "Could not publish. The note is saved. Send it again from this list." |
 
 24. Android empty states for Transactions and Pay from are bare text (`ui/screens/ActivityScreen.kt`, `ui/screens/PayFromScreen.kt`). Give them the title, sentence and action form.
-25. The shell's replace-key alert says "This phone" on every Apple device (`graffito-shell/src/copy.rs:79`). It needs per-platform copy, in its own shell PR.
+25. Apple Welcome's More options lacks "Add your own randomness…" (Android has it).
+26. The shell's replace-key alert says "This phone" on every Apple device (`graffito-shell/src/copy.rs:79`). It needs per-platform copy, in its own shell PR.
 
 ## Changing this guide
 
