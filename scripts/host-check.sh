@@ -45,6 +45,8 @@ steps=(
   "python3 scripts/check-android-ids.py"
   "python3 scripts/check-key-review.py --self-test && python3 scripts/check-key-review.py --lint"
   "scripts/check-bare-clicks.sh"
+  "python3 scripts/check-design-defects.py --self-test"
+  "python3 scripts/check-design-defects.py"
   "scripts/check-bare-launches.sh --self-test && scripts/check-bare-launches.sh"
   "scripts/gather-contract-changelog.sh --check"
   "scripts/gradle-build-retry.sh --self-test"
