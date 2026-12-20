@@ -3982,6 +3982,17 @@ data class OnboardingView (
      * state a fixture can open). The shell never sets it outside fixtures.
      */
     var `pendingCreateWords`: kotlin.Int
+    , 
+    /**
+     * Native-only: counts finished Welcome create and restore actions
+     * (`DoorCreate*`, `PickEntropySource`, `RestoreSavedKey`), starting at 0
+     * and never decreasing in a session. The shell raises it exactly once
+     * per action however it ended: a route change, any status, a create
+     * the guard refused or held, a restore that found the key gone, key
+     * lost. A client that disabled Welcome while it waited ends that state
+     * when this differs from the value it saw when it sent the action.
+     */
+    var `welcomeAnswers`: kotlin.ULong
     
 ){
     
@@ -4008,6 +4019,7 @@ public object FfiConverterTypeOnboardingView: FfiConverterRustBuffer<OnboardingV
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterInt.read(buf),
+            FfiConverterULong.read(buf),
         )
     }
 
@@ -4021,7 +4033,8 @@ public object FfiConverterTypeOnboardingView: FfiConverterRustBuffer<OnboardingV
             FfiConverterString.allocationSize(value.`createReplaceTitle`) +
             FfiConverterString.allocationSize(value.`createReplaceWarning`) +
             FfiConverterBoolean.allocationSize(value.`createGuardPending`) +
-            FfiConverterInt.allocationSize(value.`pendingCreateWords`)
+            FfiConverterInt.allocationSize(value.`pendingCreateWords`) +
+            FfiConverterULong.allocationSize(value.`welcomeAnswers`)
     )
 
     override fun write(value: OnboardingView, buf: ByteBuffer) {
@@ -4035,6 +4048,7 @@ public object FfiConverterTypeOnboardingView: FfiConverterRustBuffer<OnboardingV
             FfiConverterString.write(value.`createReplaceWarning`, buf)
             FfiConverterBoolean.write(value.`createGuardPending`, buf)
             FfiConverterInt.write(value.`pendingCreateWords`, buf)
+            FfiConverterULong.write(value.`welcomeAnswers`, buf)
     }
 }
 

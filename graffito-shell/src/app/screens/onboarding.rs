@@ -193,6 +193,36 @@ pub fn on_create_acknowledge_replace(&mut self) {
         }
     }
 
+/// `OnboardingAction::RestoreSavedKey` starts: clear `ui.status` so the
+/// answer (the same text as one already on screen included) always arrives
+/// as a change; a front end that disabled Welcome while the restore runs
+/// ends that state on any later non-empty status. Called by the driver
+/// right before it starts the gated read on a worker; nothing about the read
+/// or the activation lives here.
+pub fn on_restore_saved_key_start(&mut self) {
+        self.view.ui.status = "".into();
+    }
+
+/// The ONE bump of `State::welcome_answers` (published as
+/// `OnboardingView::welcome_answers` by the driver): a Welcome create or
+/// restore action has finished, whatever way. Create actions are handled
+/// synchronously, so `dispatch_onboarding` / `dispatch_entropy_source` call
+/// this after the handler returns (a refused create included); the restore
+/// calls it from [`State::finish_restore`].
+pub fn welcome_answered(&mut self) {
+        self.welcome_answers = self.welcome_answers.saturating_add(1);
+    }
+
+/// The worker's answer to `OnboardingAction::RestoreSavedKey`, applied on the
+/// actor: the outcome (route change, status, key gone or key lost), then the
+/// answer counter.
+pub fn finish_restore(&mut self, r: Result<Option<String>, String>) {
+        if let Some(m) = apply_restore_result(&mut self.view, r) {
+            self.activate_restored(m, true); // onboarding exit
+        }
+        self.welcome_answered();
+    }
+
 pub fn on_door_import(&mut self) {
         println!("cb: door=import");
         self.dice_rolls = Zeroizing::new(String::new());
@@ -215,6 +245,7 @@ pub fn on_door_create(&mut self, words: i32) {
         if self.create_refused() {
             return;
         }
+        self.view.ui.status = "".into();
         println!("cb: door=create words={words}");
         self.view.backup_words.entropy_salt = "".into();
         self.new_word_count = words as usize;
@@ -255,6 +286,9 @@ pub fn on_door_create_device(&mut self, words: i32) {
         if self.create_refused() {
             return;
         }
+        // A create is starting: its answer (even a repeat of the status on
+        // screen) must arrive as a change.
+        self.view.ui.status = "".into();
         if !self.begin_direct_create(words, false) {
             return;
         }
@@ -275,6 +309,9 @@ pub fn on_door_create_dice(&mut self, words: i32) {
         if self.create_refused() {
             return;
         }
+        // A create is starting: its answer (even a repeat of the status on
+        // screen) must arrive as a change.
+        self.view.ui.status = "".into();
         if !self.begin_direct_create(words, true) {
             return;
         }
@@ -293,6 +330,7 @@ pub fn on_door_create_with_salt(&mut self, words: i32) {
         if self.create_refused() {
             return;
         }
+        self.view.ui.status = "".into();
         if !matches!(words, 12 | 18 | 24) {
             let _ = self.begin_direct_create(words, false);
             return;

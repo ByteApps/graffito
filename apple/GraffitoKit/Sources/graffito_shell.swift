@@ -4324,6 +4324,16 @@ public struct OnboardingView: Equatable, Hashable {
      * state a fixture can open). The shell never sets it outside fixtures.
      */
     public var pendingCreateWords: Int32
+    /**
+     * Native-only: counts finished Welcome create and restore actions
+     * (`DoorCreate*`, `PickEntropySource`, `RestoreSavedKey`), starting at 0
+     * and never decreasing in a session. The shell raises it exactly once
+     * per action however it ended: a route change, any status, a create
+     * the guard refused or held, a restore that found the key gone, key
+     * lost. A client that disabled Welcome while it waited ends that state
+     * when this differs from the value it saw when it sent the action.
+     */
+    public var welcomeAnswers: UInt64
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -4381,7 +4391,16 @@ public struct OnboardingView: Equatable, Hashable {
          * the dialog is closed, else the word count the user tapped (Slint's
          * `Onboarding.pending-create-words`, mirrored so the dialog is a view
          * state a fixture can open). The shell never sets it outside fixtures.
-         */pendingCreateWords: Int32) {
+         */pendingCreateWords: Int32, 
+        /**
+         * Native-only: counts finished Welcome create and restore actions
+         * (`DoorCreate*`, `PickEntropySource`, `RestoreSavedKey`), starting at 0
+         * and never decreasing in a session. The shell raises it exactly once
+         * per action however it ended: a route change, any status, a create
+         * the guard refused or held, a restore that found the key gone, key
+         * lost. A client that disabled Welcome while it waited ends that state
+         * when this differs from the value it saw when it sent the action.
+         */welcomeAnswers: UInt64) {
         self.savedKeyPresent = savedKeyPresent
         self.keyLost = keyLost
         self.keyLostTitle = keyLostTitle
@@ -4392,6 +4411,7 @@ public struct OnboardingView: Equatable, Hashable {
         self.createReplaceWarning = createReplaceWarning
         self.createGuardPending = createGuardPending
         self.pendingCreateWords = pendingCreateWords
+        self.welcomeAnswers = welcomeAnswers
     }
 
     
@@ -4419,7 +4439,8 @@ public struct FfiConverterTypeOnboardingView: FfiConverterRustBuffer {
                 createReplaceTitle: FfiConverterString.read(from: &buf), 
                 createReplaceWarning: FfiConverterString.read(from: &buf), 
                 createGuardPending: FfiConverterBool.read(from: &buf), 
-                pendingCreateWords: FfiConverterInt32.read(from: &buf)
+                pendingCreateWords: FfiConverterInt32.read(from: &buf), 
+                welcomeAnswers: FfiConverterUInt64.read(from: &buf)
         )
     }
 
@@ -4434,6 +4455,7 @@ public struct FfiConverterTypeOnboardingView: FfiConverterRustBuffer {
         FfiConverterString.write(value.createReplaceWarning, into: &buf)
         FfiConverterBool.write(value.createGuardPending, into: &buf)
         FfiConverterInt32.write(value.pendingCreateWords, into: &buf)
+        FfiConverterUInt64.write(value.welcomeAnswers, into: &buf)
     }
 }
 
