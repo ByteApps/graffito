@@ -92,6 +92,32 @@ def gh_json(args, default=None):
         return default
 
 
+def gh_paged(args, key=None):
+    """All pages of a paginated gh api call, as one list (`key` names the list inside an object page, as "jobs" does).
+    None when the call failed or its output could not be read: unknown, never a short list."""
+    text = gh_text(args + ["--paginate"], None)
+    if text is None:
+        return None
+    dec, pos, out, text = json.JSONDecoder(), 0, [], text.strip()
+    try:
+        while pos < len(text):  # gh prints the pages back to back
+            val, end = dec.raw_decode(text, pos)
+            pos = end
+            while pos < len(text) and text[pos].isspace():
+                pos += 1
+            if isinstance(val, list):
+                out.extend(val)
+            elif isinstance(val, dict) and key:
+                out.extend(val.get(key, []))
+            else:
+                out.append(val)
+    except ValueError:
+        FAILS[0] += 1
+        NOTES.append("unreadable paginated gh output for: " + " ".join(args[:2])[:100])
+        return None
+    return out
+
+
 # ---- small helpers ---------------------------------------------------------------------------------
 
 def ts(s):
@@ -235,8 +261,12 @@ def collect(repo, base, since, until, bounds=()):
                 else:
                     meta = gh_json(["api", "repos/%s/actions/runs/%s/attempts/%d" % (repo, rid, k)], {})
                     concl, upd = meta.get("conclusion"), meta.get("updated_at")
-                jobs = gh_json(["api", "repos/%s/actions/runs/%s/attempts/%d/jobs?per_page=100" % (repo, rid, k)], {}).get("jobs", [])
+                jobs = gh_paged(["api", "repos/%s/actions/runs/%s/attempts/%d/jobs?per_page=100" % (repo, rid, k)], "jobs")
                 calls += 2
+                if jobs is None:  # the job list is unknown: leave the whole run out rather than treat it as having no jobs
+                    NOTES.append("job list of run %s attempt %d unavailable: left out of the CI detail metrics" % (rid, k))
+                    per = None
+                    break
                 ann = {}
                 for j in jobs:
                     if j.get("conclusion") in ("failure", "cancelled") and calls > API_CAP:
@@ -244,9 +274,9 @@ def collect(repo, base, since, until, bounds=()):
                         missing.add(j["id"])
                     elif j.get("conclusion") in ("failure", "cancelled"):
                         f1 = FAILS[0]
-                        a_ = gh_json(["api", "repos/%s/check-runs/%s/annotations" % (repo, j["id"])])
+                        a_ = gh_paged(["api", "repos/%s/check-runs/%s/annotations?per_page=100" % (repo, j["id"])])
                         calls += 1
-                        if FAILS[0] != f1:
+                        if a_ is None or FAILS[0] != f1:
                             missing.add(j["id"])  # the fetch failed: unknown, not "no annotations"
                         else:
                             ann[str(j["id"])] = [str(x.get("message", "")) for x in a_]
@@ -1358,6 +1388,46 @@ def self_test():
             txt = "see https://github.com/other/repo/pull/99, dated #2026-12-05 and 2026-12-05, PR 301, issue#7, and #200 here"
             eq(back.prs_in(txt, "ByteApps/graffito", {}), {200}, "prs_in")
             eq(back.prs_in("https://github.com/ByteApps/graffito/pull/12", "ByteApps/graffito", {}), {12}, "own URL")
+            # ---- seventh review round ----
+            # 1: running the backfill twice on the same transcript appends nothing the second time.
+            bl = Path(d) / "bf"
+            bl.mkdir()
+            mk5 = bl / ("205-" + "9" * 40)
+            mk5.write_text("")
+            os.utime(mk5, (ts("2026-12-05T11:00:00Z").timestamp(),) * 2)
+            import contextlib, io
+            counts_ = []
+            for _ in range(2):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    back.main(["--ledger", str(bl / "ledger.jsonl"), "--markers", str(bl), str(tr_path)])
+                counts_.append(len(app.read_ledger(bl / "ledger.jsonl")))
+            assert counts_[0] >= 1, counts_
+            eq(counts_[1], counts_[0], "backfill re-run appends nothing")
+            eq([x["sha"] for x in app.read_ledger(bl / "ledger.jsonl") if x["pr"] == 205], ["9" * 40], "first run took the marker")
+            # 2: pages are joined; a failed or unreadable page is unknown, never a short list.
+            run_gh = lambda args: '{"jobs":[{"id":1}]}\n{"jobs":[{"id":2},{"id":3}]}'
+            eq([j["id"] for j in gh_paged(["api", "x"], "jobs")], [1, 2, 3], "object pages joined")
+            run_gh = lambda args: '[{"message":"a"}][{"message":"b"}]'
+            eq(len(gh_paged(["api", "x"])), 2, "array pages joined")
+            run_gh = lambda args: '{"jobs": [1'
+            del NOTES[:]
+            eq(gh_paged(["api", "x"], "jobs"), None, "unreadable page")
+            assert NOTES
+            old_delay, RETRY_DELAY = RETRY_DELAY, 0
+            run_gh = dead
+            eq(gh_paged(["api", "x"], "jobs"), None, "failed page")
+            def jobs_down(args):
+                if args[0] == "api" and "/jobs" in args[1]:
+                    raise RuntimeError("jobs down")
+                return fake_gh(args)
+            run_gh = jobs_down
+            old_cache, CACHE_DIR = CACHE_DIR, Path(d) / "api-cache-7"
+            del NOTES[:]
+            rawj = collect(REPO, "native-ui", since, until)
+            eq(rawj["attempts"], {}, "runs with unknown job lists are left out")
+            assert any("job list" in n_ and "unavailable" in n_ for n_ in NOTES), NOTES
+            run_gh, RETRY_DELAY, CACHE_DIR = fake_gh, old_delay, old_cache
+            del NOTES[:]
             # 12: a record with no time is skipped.
             lt = Path(d) / "lt"
             lt.mkdir()

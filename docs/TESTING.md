@@ -386,3 +386,5 @@ driving a decision.
   reviews close together can swap which of two markers each gets. The PR is right
   either way. A prompt that names two PRs, or only a branch gh cannot map, is
   skipped as ambiguous.
+- Job and annotation lists are read with `gh api --paginate`. A run whose job list
+  cannot be read is left out of the CI detail metrics (C1, C2, B4) with a NOTE.

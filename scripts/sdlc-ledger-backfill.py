@@ -80,6 +80,10 @@ def markers(dirpath):
     return out
 
 
+def at_key(rec):
+    return (rec.get("pr"), rec.get("at"), rec.get("kind"), rec.get("level") or "")
+
+
 def assign_shas(records, marks, used):
     """Give each code-review record the closest marker of its PR within the window that no other record has taken
     (one marker, one review). `used` holds the shas already taken and is updated."""
@@ -183,16 +187,23 @@ def main(argv=None):
     cache, per = {}, collections.defaultdict(lambda: collections.Counter())
     skipped = 0
     dry_seen = {ledger.dedup_key(x) for x in ledger.read_ledger(a.ledger)} if a.dry_run else set()
-    used = {x["sha"] for x in ledger.read_ledger(a.ledger) if x.get("sha")}  # markers already taken by a recorded review
+    held = ledger.read_ledger(a.ledger)
+    used = {x["sha"] for x in held if x.get("sha")}  # markers already taken by a recorded review
+    # A backfilled record is the same review whatever sha it carries: a re-run finds the marker taken, so the record comes
+    # back with sha null and must still be recognised by (pr, at, kind, level).
+    seen_at = {at_key(x) for x in held}
     for f in a.files:
         n_before = sum(sum(c.values()) for c in per.values())
         for rec in scan(f, a.repo, marks, cache, used):
-            if a.dry_run:
+            if at_key(rec) in seen_at:
+                wrote = False
+            elif a.dry_run:
                 k = ledger.dedup_key(rec)
                 wrote = k not in dry_seen
                 dry_seen.add(k)
             else:
                 wrote = ledger.append_record(a.ledger, rec)
+            seen_at.add(at_key(rec))
             if wrote:
                 per[rec["pr"]][rec["kind"] + ("" if rec["sha"] else "(sha null)")] += 1
             else:
