@@ -1,0 +1,166 @@
+
+For more details see https://docs.gradle.org/9.9.4/release-notes.html
+
+Starting a Gradle Daemon (subsequent builds will be faster)
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_9-1797755224968.json
+
+FAILURE: Build failed with an exception.
+
+* Where:
+Build file '/home/runner/work/graffito/graffito/android/native/build.gradle.kts' line: 1
+
+* What went wrong:
+Plugin [id: 'org.jetbrains.kotlin.plugin.compose', version: '2.5.0', apply: false] was not found in any of the following sources:
+
+- Gradle Core Plugins (plugin is not in 'org.gradle' namespace)
+- Included Builds (No included builds contain this plugin)
+- Plugin Repositories (could not resolve plugin artifact 'org.jetbrains.kotlin.plugin.compose:org.jetbrains.kotlin.plugin.compose.gradle.plugin:2.5.0')
+  Searched in the following repositories:
+    Google
+    MavenRepo
+    Gradle Central Plugin Repository
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 19s
+##[warning]Gradle dependency download failed (attempt 1 of 3); retrying in 30s.
+Initialized native services in: /home/runner/.gradle/native
+Initialized jansi services in: /home/runner/.gradle/native
+Removing 0 daemon stop events from registry
+Previous Daemon (3281) stopped at Sun Dec 20 08:27:49 UTC 2026 stop command received
+Starting a Gradle Daemon, 1 stopped Daemon could not be reused, use --status for details
+Starting process 'Gradle build daemon'. Working directory: /home/runner/.gradle/daemon/9.9.4 Command: /usr/lib/jvm/temurin-21-jdk-amd64/bin/java --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.invoke=ALL-UNNAMED --add-opens=java.base/java.util=ALL-UNNAMED --add-opens=java.prefs/java.util.prefs=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED --add-opens=java.base/java.nio.charset=ALL-UNNAMED --add-opens=java.base/java.net=ALL-UNNAMED --add-opens=java.base/java.util.concurrent=ALL-UNNAMED --add-opens=java.base/java.util.concurrent.atomic=ALL-UNNAMED --add-opens=java.xml/javax.xml.namespace=ALL-UNNAMED --add-opens=java.base/java.time=ALL-UNNAMED -Xmx2560m -Dfile.encoding=UTF-8 -Duser.country -Duser.language=en -Duser.variant -cp /home/runner/.gradle/wrapper/dists/gradle-9.9.4-bin/cz5288b31tb0e8cpplasp7z5l/gradle-9.9.4/lib/gradle-daemon-main-9.9.4.jar -javaagent:/home/runner/.gradle/wrapper/dists/gradle-9.9.4-bin/cz5288b31tb0e8cpplasp7z5l/gradle-9.9.4/lib/agents/gradle-instrumentation-agent-9.9.4.jar org.gradle.launcher.daemon.bootstrap.GradleDaemon 9.9.4
+Successfully started process 'Gradle build daemon'
+An attempt to start the daemon took 0.626 secs.
+The client will now receive all logging from the daemon (pid: 3424). The daemon log file: /home/runner/.gradle/daemon/9.9.4/daemon-3424.out.log
+Starting build in new daemon [memory: 2.5 GiB]
+Using 4 worker leases.
+Operational build model parameters: {cachingModelBuilding=false, configurationCache=false, configurationCacheDisabledReason=null, configurationCacheParallelLoad=false, configurationCacheParallelStore=false, configureOnDemand=false, invalidateCoupledProjects=false, isolatedProjects=false, isolatedProjectsDiagnostics=false, isolatedProjectsDangerouslyIgnoreProblems=false, modelAsProjectDependency=false, modelBuilding=false, parallelModelBuilding=false, parallelProjectConfiguration=false, parallelProjectExecution=false, vintage=true}
+Received JVM installation metadata from '/usr/lib/jvm/temurin-21-jdk-amd64': {JAVA_HOME=/usr/lib/jvm/temurin-21-jdk-amd64, JAVA_VERSION=21.0.13.1, JAVA_VENDOR=Eclipse Adoptium, RUNTIME_NAME=OpenJDK Runtime Environment, RUNTIME_VERSION=21.0.13.1+2-LTS, VM_NAME=OpenJDK 64-Bit Server VM, VM_VERSION=21.0.13.1+2-LTS, VM_VENDOR=Eclipse Adoptium, OS_ARCH=amd64}
+Watching the file system is configured to be enabled if available
+Now considering [/home/runner/work/graffito/graffito/android/native] as hierarchies to watch
+File system watching is active
+Starting Build
+Settings evaluated using settings file '/home/runner/work/graffito/graffito/android/native/settings.gradle.kts'.
+Projects loaded. Root project using build file '/home/runner/work/graffito/graffito/android/native/build.gradle.kts'.
+Included projects: [root project 'graffito-native', project ':app']
+
+> Configure project :
+Evaluating root project 'graffito-native' using build file '/home/runner/work/graffito/graffito/android/native/build.gradle.kts'.
+Cached resource https://dl.google.com/dl/android/maven2/com/android/application/com.android.application.gradle.plugin/9.5.3/com.android.application.gradle.plugin-9.5.3.pom is up-to-date (lastModified: Wed Nov 25 15:59:58 UTC 2026).
+Resource missing. [HTTP GET: https://dl.google.com/dl/android/maven2/com/android/application/com.android.application.gradle.plugin/9.5.3/com.android.application.gradle.plugin-9.5.3.jar]
+Resolved plugin [id: 'com.android.application', version: '9.5.3', apply: false]
+Resource missing. [HTTP GET: https://dl.google.com/dl/android/maven2/org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/2.5.0/org.jetbrains.kotlin.plugin.compose.gradle.plugin-2.5.0.pom]
+Failed to get resource: GET. [HTTP 429: https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/2.5.0/org.jetbrains.kotlin.plugin.compose.gradle.plugin-2.5.0.pom)]
+Failed to get resource: GET. [HTTP 429: https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/2.5.0/org.jetbrains.kotlin.plugin.compose.gradle.plugin-2.5.0.pom)]
+Failed to get resource: GET. [HTTP 429: https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/2.5.0/org.jetbrains.kotlin.plugin.compose.gradle.plugin-2.5.0.pom)]
+Resolved plugin [id: 'org.jetbrains.kotlin.plugin.compose', version: '2.5.0', apply: false]
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_9-1797755271872.json
+
+FAILURE: Build failed with an exception.
+
+* Where:
+Build file '/home/runner/work/graffito/graffito/android/native/build.gradle.kts' line: 1
+
+* What went wrong:
+Plugin [id: 'org.jetbrains.kotlin.plugin.compose', version: '2.5.0', apply: false] was not found in any of the following sources:
+
+- Gradle Core Plugins (plugin is not in 'org.gradle' namespace)
+- Included Builds (No included builds contain this plugin)
+- Plugin Repositories (could not resolve plugin artifact 'org.jetbrains.kotlin.plugin.compose:org.jetbrains.kotlin.plugin.compose.gradle.plugin:2.5.0')
+  Searched in the following repositories:
+    Google
+    MavenRepo
+    Gradle Central Plugin Repository
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 7s
+##[warning]Gradle dependency download failed (attempt 2 of 3); retrying in 60s.
+##[group]retry 2: repository lines for the failed resolution
+Cached resource https://dl.google.com/dl/android/maven2/com/android/application/com.android.application.gradle.plugin/9.5.3/com.android.application.gradle.plugin-9.5.3.pom is up-to-date (lastModified: Wed Nov 25 15:59:58 UTC 2026).
+Resource missing. [HTTP GET: https://dl.google.com/dl/android/maven2/com/android/application/com.android.application.gradle.plugin/9.5.3/com.android.application.gradle.plugin-9.5.3.jar]
+Resource missing. [HTTP GET: https://dl.google.com/dl/android/maven2/org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/2.5.0/org.jetbrains.kotlin.plugin.compose.gradle.plugin-2.5.0.pom]
+Failed to get resource: GET. [HTTP 429: https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/2.5.0/org.jetbrains.kotlin.plugin.compose.gradle.plugin-2.5.0.pom)]
+Failed to get resource: GET. [HTTP 429: https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/2.5.0/org.jetbrains.kotlin.plugin.compose.gradle.plugin-2.5.0.pom)]
+Failed to get resource: GET. [HTTP 429: https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/2.5.0/org.jetbrains.kotlin.plugin.compose.gradle.plugin-2.5.0.pom)]
+- Plugin Repositories (could not resolve plugin artifact 'org.jetbrains.kotlin.plugin.compose:org.jetbrains.kotlin.plugin.compose.gradle.plugin:2.5.0')
+##[endgroup]
+Initialized native services in: /home/runner/.gradle/native
+Initialized jansi services in: /home/runner/.gradle/native
+Removing 0 daemon stop events from registry
+Previous Daemon (3281) stopped at Sun Dec 20 08:27:49 UTC 2026 stop command received
+Previous Daemon (3424) stopped at Sun Dec 20 08:28:57 UTC 2026 stop command received
+Starting a Gradle Daemon, 2 stopped Daemons could not be reused, use --status for details
+Starting process 'Gradle build daemon'. Working directory: /home/runner/.gradle/daemon/9.9.4 Command: /usr/lib/jvm/temurin-21-jdk-amd64/bin/java --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.invoke=ALL-UNNAMED --add-opens=java.base/java.util=ALL-UNNAMED --add-opens=java.prefs/java.util.prefs=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED --add-opens=java.base/java.nio.charset=ALL-UNNAMED --add-opens=java.base/java.net=ALL-UNNAMED --add-opens=java.base/java.util.concurrent=ALL-UNNAMED --add-opens=java.base/java.util.concurrent.atomic=ALL-UNNAMED --add-opens=java.xml/javax.xml.namespace=ALL-UNNAMED --add-opens=java.base/java.time=ALL-UNNAMED -Xmx2560m -Dfile.encoding=UTF-8 -Duser.country -Duser.language=en -Duser.variant -cp /home/runner/.gradle/wrapper/dists/gradle-9.9.4-bin/cz5288b31tb0e8cpplasp7z5l/gradle-9.9.4/lib/gradle-daemon-main-9.9.4.jar -javaagent:/home/runner/.gradle/wrapper/dists/gradle-9.9.4-bin/cz5288b31tb0e8cpplasp7z5l/gradle-9.9.4/lib/agents/gradle-instrumentation-agent-9.9.4.jar org.gradle.launcher.daemon.bootstrap.GradleDaemon 9.9.4
+Successfully started process 'Gradle build daemon'
+An attempt to start the daemon took 0.62 secs.
+The client will now receive all logging from the daemon (pid: 3572). The daemon log file: /home/runner/.gradle/daemon/9.9.4/daemon-3572.out.log
+Starting build in new daemon [memory: 2.5 GiB]
+Using 4 worker leases.
+Operational build model parameters: {cachingModelBuilding=false, configurationCache=false, configurationCacheDisabledReason=null, configurationCacheParallelLoad=false, configurationCacheParallelStore=false, configureOnDemand=false, invalidateCoupledProjects=false, isolatedProjects=false, isolatedProjectsDiagnostics=false, isolatedProjectsDangerouslyIgnoreProblems=false, modelAsProjectDependency=false, modelBuilding=false, parallelModelBuilding=false, parallelProjectConfiguration=false, parallelProjectExecution=false, vintage=true}
+Received JVM installation metadata from '/usr/lib/jvm/temurin-21-jdk-amd64': {JAVA_HOME=/usr/lib/jvm/temurin-21-jdk-amd64, JAVA_VERSION=21.0.13.1, JAVA_VENDOR=Eclipse Adoptium, RUNTIME_NAME=OpenJDK Runtime Environment, RUNTIME_VERSION=21.0.13.1+2-LTS, VM_NAME=OpenJDK 64-Bit Server VM, VM_VERSION=21.0.13.1+2-LTS, VM_VENDOR=Eclipse Adoptium, OS_ARCH=amd64}
+Watching the file system is configured to be enabled if available
+Now considering [/home/runner/work/graffito/graffito/android/native] as hierarchies to watch
+File system watching is active
+Starting Build
+Settings evaluated using settings file '/home/runner/work/graffito/graffito/android/native/settings.gradle.kts'.
+Projects loaded. Root project using build file '/home/runner/work/graffito/graffito/android/native/build.gradle.kts'.
+Included projects: [root project 'graffito-native', project ':app']
+
+> Configure project :
+Evaluating root project 'graffito-native' using build file '/home/runner/work/graffito/graffito/android/native/build.gradle.kts'.
+Cached resource https://dl.google.com/dl/android/maven2/com/android/application/com.android.application.gradle.plugin/9.5.3/com.android.application.gradle.plugin-9.5.3.pom is up-to-date (lastModified: Wed Nov 25 15:59:58 UTC 2026).
+Resource missing. [HTTP GET: https://dl.google.com/dl/android/maven2/com/android/application/com.android.application.gradle.plugin/9.5.3/com.android.application.gradle.plugin-9.5.3.jar]
+Resolved plugin [id: 'com.android.application', version: '9.5.3', apply: false]
+Resource missing. [HTTP GET: https://dl.google.com/dl/android/maven2/org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/2.5.0/org.jetbrains.kotlin.plugin.compose.gradle.plugin-2.5.0.pom]
+Failed to get resource: GET. [HTTP 429: https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/2.5.0/org.jetbrains.kotlin.plugin.compose.gradle.plugin-2.5.0.pom)]
+Failed to get resource: GET. [HTTP 429: https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/2.5.0/org.jetbrains.kotlin.plugin.compose.gradle.plugin-2.5.0.pom)]
+Failed to get resource: GET. [HTTP 429: https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/2.5.0/org.jetbrains.kotlin.plugin.compose.gradle.plugin-2.5.0.pom)]
+Resolved plugin [id: 'org.jetbrains.kotlin.plugin.compose', version: '2.5.0', apply: false]
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_9-1797755340146.json
+
+FAILURE: Build failed with an exception.
+
+* Where:
+Build file '/home/runner/work/graffito/graffito/android/native/build.gradle.kts' line: 1
+
+* What went wrong:
+Plugin [id: 'org.jetbrains.kotlin.plugin.compose', version: '2.5.0', apply: false] was not found in any of the following sources:
+
+- Gradle Core Plugins (plugin is not in 'org.gradle' namespace)
+- Included Builds (No included builds contain this plugin)
+- Plugin Repositories (could not resolve plugin artifact 'org.jetbrains.kotlin.plugin.compose:org.jetbrains.kotlin.plugin.compose.gradle.plugin:2.5.0')
+  Searched in the following repositories:
+    Google
+    MavenRepo
+    Gradle Central Plugin Repository
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 7s
+##[warning]Gradle dependency download failed (attempt 3 of 3); retrying in 90s.
+##[group]retry 3: repository lines for the failed resolution
+Cached resource https://dl.google.com/dl/android/maven2/com/android/application/com.android.application.gradle.plugin/9.5.3/com.android.application.gradle.plugin-9.5.3.pom is up-to-date (lastModified: Wed Nov 25 15:59:58 UTC 2026).
+Resource missing. [HTTP GET: https://dl.google.com/dl/android/maven2/com/android/application/com.android.application.gradle.plugin/9.5.3/com.android.application.gradle.plugin-9.5.3.jar]
+Resource missing. [HTTP GET: https://dl.google.com/dl/android/maven2/org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/2.5.0/org.jetbrains.kotlin.plugin.compose.gradle.plugin-2.5.0.pom]
+Failed to get resource: GET. [HTTP 429: https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/2.5.0/org.jetbrains.kotlin.plugin.compose.gradle.plugin-2.5.0.pom)]
+Failed to get resource: GET. [HTTP 429: https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/2.5.0/org.jetbrains.kotlin.plugin.compose.gradle.plugin-2.5.0.pom)]
+Failed to get resource: GET. [HTTP 429: https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/2.5.0/org.jetbrains.kotlin.plugin.compose.gradle.plugin-2.5.0.pom)]
+- Plugin Repositories (could not resolve plugin artifact 'org.jetbrains.kotlin.plugin.compose:org.jetbrains.kotlin.plugin.compose.gradle.plugin:2.5.0')
+##[endgroup]
+##[error]Gradle dependency download failed 3 times.
+##[error]Process completed with exit code 1.
+##[group]Run python3 scripts/junit-totals.py android/native/app/build/outputs/androidTest-results --floor 1

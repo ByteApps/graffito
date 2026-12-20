@@ -274,7 +274,10 @@ jobs:
     if: ${{ !inputs.apple_only }}
     name: Native Android tests (shard ${{ matrix.shard }} of 4)
     runs-on: ubuntu-latest
-    timeout-minutes: 85   # 25 min of Gradle retries + the 40 min emulator step + setup (#142 review)
+    # Step limits: UniFFI build 15 + Gradle 30 + system image 5 + emulator 40 = 90 min, plus ~5 min for everything
+    # else (each under 1 min in run 50615356169, which took ~21.5 min whole) = 95, the job limit. The limits are
+    # a ceiling, not an expectation: a green shard takes ~21.5 min (#142 review).
+    timeout-minutes: 95
     strategy:
       fail-fast: false
       matrix:
@@ -305,7 +308,10 @@ jobs:
         run: scripts/gather-contract-changelog.sh --check
       - name: Test tags come only from the generated identifier list (static IdentifiersTest)
         run: python3 scripts/check-android-ids.py --self-test && python3 scripts/check-android-ids.py
+      - name: Gradle retry logic self-test (captured logs, fake gradlew)
+        run: scripts/gradle-build-retry.sh --self-test
       - name: Build the UniFFI library with test hooks (x86_64)
+        timeout-minutes: 15   # 3 min 11 s in run 50615356169 (warm cache); 15 covers a cold cache
         run: |
           # Same command as scripts/build-bridge.sh --android --test-hooks,
           # for the emulator's ABI. The instrumented tests need the hooks
@@ -324,66 +330,19 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-      # Download every dependency and build both APKs before the emulator starts, retrying only a
-      # download failure. Maven/Gradle repositories failed twice on 2026-12-14 ("could not resolve
-      # plugin artifact", "Could not find kotlin-stdlib") and each time failed the required check with
-      # zero tests run. A compile error is not retried: it fails at once with its own message.
+      # Download every dependency and build both APKs before the emulator starts, retrying only a download
+      # failure; the loop lives in scripts/gradle-build-retry.sh, which has a captured-log self-test (above).
+      # Limit from run 50615356169 (green): Gradle build 2 min 42 s. Worst case: attempt 1 fails late (~4 min),
+      # wait 1, attempt 2 a slow refresh build (~9), wait 2, attempt 3 (~9) = ~25 min, inside 30.
       - name: Build the app and test APKs (retry downloads)
-        timeout-minutes: 25   # a cold --refresh-dependencies --info build can take 7+ min (#142 review)
+        timeout-minutes: 30
         working-directory: android/native
-        run: |
-          set -o pipefail   # this workflow's shell is bash -e; without it the tee hides gradle's exit status
-          # A retry refreshes dependencies: Gradle caches a failed resolution, and without the flag attempts 2 and 3
-          # replayed the cached miss in 3 s each instead of asking the repository again (#135's shard 1).
-          # The flag alone was not enough: #139's retries still failed in 3 s, apparently replayed by the daemon that
-          # stays up between attempts. A retry now stops the daemon first and runs with --info, and a failed retry
-          # prints the plugin's HTTP lines, so the next miss names its cause.
-          # It did (#141): Maven Central answered HTTP 429, rate limiting the runner, and a retry 30-60 s later met
-          # the same limit. So: three attempts, waiting 1 then 2 min. Worst case is three builds (about 4 min each
-          # when they fail late) plus 3 min of waiting, about 15 min, inside this step's 25 min; the shard job's
-          # timeout leaves room for that and the 40 min emulator step.
-          # A failure is retried only when Gradle's own "What went wrong" summary names a download: --info logs
-          # repository probing ("Could not find" in one repository before another serves it), so the whole log
-          # would also match a compile error.
-          refresh=
-          for attempt in 1 2 3; do
-            if ./gradlew --console=plain $refresh -Pgraffito.abis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"; then
-              exit 0
-            fi
-            summary="$(sed -n '/^\* What went wrong:/,/^\* Try:/p' "$RUNNER_TEMP/gradle-build.log")"
-            [ -n "$summary" ] || summary="$(tail -n 60 "$RUNNER_TEMP/gradle-build.log")"
-            if ! grep -qE 'Could not (resolve|find|GET|HEAD|download)|was not found in any of the following sources|Read timed out|Connection reset|Connection refused|Connection timed out|ConnectException|SocketTimeoutException|UnknownHostException|Could not connect|Failed to connect|Temporary failure in name resolution|status code (429|5[0-9][0-9])|HTTP/[0-9.]+ 429' <<<"$summary"; then
-              echo "::error::Gradle build failed (not a download failure); not retrying."
-              exit 1
-            fi
-            [ "$attempt" -lt 3 ] || break
-            wait_s=$((60 * attempt))
-            why=
-            # Gradle's default level prints "Received status code 429 from server: Too Many Requests"; --info
-            # prints the HTTP/1.1 status line "HTTP/1.1 429 Too Many Requests".
-            # A redirected plugin download logs "Failed to get resource: GET. [HTTP 429: https://repo.maven…" (captured
-            # from run 50594783096, #148).
-            if grep -qE 'status code 429|HTTP/[0-9.]+ 429|\[HTTP 429:' "$RUNNER_TEMP/gradle-build.log"; then
-              why=" (HTTP 429: the repository is rate limiting this runner)"
-            fi
-            echo "::warning::Gradle dependency download failed$why (attempt $attempt of 3); retrying in ${wait_s}s."
-            if [ -n "$refresh" ]; then
-              echo "::group::retry $attempt: repository lines for the failed resolution"
-              grep -E 'gradle\.plugin|Received status code|HTTP 429|Could not (GET|HEAD|resolve)|Connect|timed out|Resource missing' "$RUNNER_TEMP/gradle-build.log" | head -40 || true
-              echo "::endgroup::"
-            fi
-            sleep "$wait_s"
-            ./gradlew --stop >/dev/null 2>&1 || true
-            # Every retry refreshes, a 429 included: Gradle caches a failed resolution across daemons, and on #135
-            # a retry without --refresh-dependencies replayed that cached miss in 3 s, so the wait bought nothing.
-            refresh="--refresh-dependencies --info"
-          done
-          echo "::error::Gradle dependency download failed $attempt times."
-          exit 1
+        run: ../../scripts/gradle-build-retry.sh
       # The emulator action downloads its system image without a retry; a truncated download ("Error reading
       # Zip content", 2026-12-14) left no emulator and 0 tests. Install it here with retries first; the
       # action then finds it installed.
       - name: Install the emulator system image (retry downloads)
+        timeout-minutes: 5   # 43 s in run 50615356169
         run: |
           set -o pipefail
           sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
