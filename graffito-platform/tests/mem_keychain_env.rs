@@ -1,0 +1,77 @@
+//! The env switch alone (GRAFFITO_KEYCHAIN_MEMORY=1, as a Swift or UI test
+//! process sets it) keeps EVERY Apple keychain entry point off the real
+//! Security framework, without `force_memory_keychain`.
+//!
+//! Its own test binary on purpose: the force is process-wide and
+//! irreversible, so in any binary where a stub `State` ran, the force would
+//! mask a missing env check (`is_synced` checked only the force until
+//! 2026-12-19, and this test failed on that code).
+//!
+//! The real-call counter is checked after EVERY call, so a regression stops
+//! at its first real hit (the first call is a read-only, UI-forbidden
+//! existence probe) instead of running the rest against the real keychain.
+//! Stores pass `synced = false`, so even a regressed store could never write
+//! to iCloud Keychain.
+#![cfg(target_vendor = "apple")]
+
+use graffito_platform::keychain;
+
+/// Fail at once if anything so far reached the real keychain backend.
+fn no_real_calls(after: &str) {
+    assert_eq!(
+        graffito_platform::real_keychain_calls(),
+        0,
+        "{after} reached the real keychain with GRAFFITO_KEYCHAIN_MEMORY=1"
+    );
+}
+
+#[test]
+fn env_switch_alone_keeps_every_entry_point_in_memory() {
+    assert!(graffito_platform::test_hooks_enabled(), "run in a debug test build");
+    assert!(
+        !graffito_platform::memory_keychain_forced(),
+        "the force must be off here, or it would mask a missing env check"
+    );
+    std::env::set_var("GRAFFITO_KEYCHAIN_MEMORY", "1");
+    no_real_calls("nothing yet");
+
+    // Throwaway account names that match nothing real.
+    let acct = "graffito-test-env-switch-probe";
+    let net = "graffito-test-env-switch-net";
+    let secret = "throwaway test secret";
+
+    assert!(!keychain::identity_exists(acct));
+    no_real_calls("identity_exists");
+    keychain::store_secret_protected(acct, secret, false).unwrap();
+    no_real_calls("store_secret_protected");
+    assert!(keychain::identity_exists(acct));
+    no_real_calls("identity_exists");
+    // With an item stored, the answer must still come from memory: the
+    // counter, not the value, is what fails on a real query.
+    assert!(!keychain::is_synced(acct));
+    no_real_calls("is_synced");
+    assert_eq!(keychain::load_secret_protected(acct, "").unwrap().as_deref(), Some(secret));
+    no_real_calls("load_secret_protected");
+    // Both ask `is_synced` first; on a synced answer they would prompt
+    // (user presence) or read the synced item from the real keychain.
+    assert_eq!(keychain::load_secret_gated(acct, "").unwrap().as_deref(), Some(secret));
+    no_real_calls("load_secret_gated");
+    assert_eq!(keychain::reveal_secret(acct, "").unwrap().as_deref(), Some(secret));
+    no_real_calls("reveal_secret");
+    keychain::delete_secret(acct).unwrap();
+    no_real_calls("delete_secret");
+    assert!(!keychain::identity_exists(acct));
+    no_real_calls("identity_exists");
+
+    keychain::store_rpc_creds(net, "u", "p").unwrap();
+    no_real_calls("store_rpc_creds");
+    assert_eq!(keychain::load_rpc_creds(net).unwrap(), Some(("u".into(), "p".into())));
+    no_real_calls("load_rpc_creds");
+    keychain::delete_rpc_creds(net).unwrap();
+    no_real_calls("delete_rpc_creds");
+    assert_eq!(keychain::load_rpc_creds(net).unwrap(), None);
+    no_real_calls("load_rpc_creds");
+
+    // The env switch did the diverting, not the force.
+    assert_eq!(graffito_platform::forced_keychain_hits(), 0);
+}
