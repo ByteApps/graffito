@@ -212,6 +212,15 @@ final class AppModel {
     /// this process was still shutting down, or the library refused to start).
     private(set) var canRetry = false
 
+    /// Bumped on every shell publish. Welcome's busy state resets on it.
+    private(set) var publishCount = 0
+
+    /// Test-only: show Welcome in its busy state ("Opening…", buttons disabled).
+    /// Honoured with test hooks only.
+    static var previewBusy: Bool {
+        testHooksEnabled() && ProcessInfo.processInfo.environment["GRAFFITO_PREVIEW_BUSY"] == "1"
+    }
+
     /// Test-only: show the saved-key row of the welcome screen without a saved
     /// key (no fixture has one). Honoured with test hooks only.
     static var previewSavedKey: Bool {
@@ -331,6 +340,9 @@ final class AppModel {
     /// Re-pulls the named sections, then re-reads the text fields they own.
     func refresh(_ sections: [ViewSection]) {
         guard !stopped else { return }
+        // Counts every answer the shell publishes (the views carry no revision
+        // of their own); a screen waiting on an action re-enables on it.
+        publishCount &+= 1
         for s in sections {
             switch s {
             case .ui: pullUi()

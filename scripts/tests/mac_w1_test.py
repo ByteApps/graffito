@@ -17,6 +17,7 @@ import (mnemonic, hex, WIF, xprv), dice. Prints ok/FAIL lines, exit 1 on any
 failure.
 """
 import os
+import shutil
 import re
 import signal
 import subprocess
@@ -112,6 +113,17 @@ def fixture_part(s):
         check(f"onboarding has {i}", wait_for(s, i))
     check("onboarding: no saved-key door in this fixture", gone(s, "onboarding.restore-saved-key", 1))
     appearances(s, "onboarding")
+    # Welcome expanded and with a saved key, light and dark.
+    check("onboarding: more options opens", tap(s, "onboarding.more-options") and wait_for(s, "onboarding.create-dice", 5))
+    appearances(s, "onboarding-more")
+    check("onboarding: more options closes", tap(s, "onboarding.more-options") and gone(s, "onboarding.create-dice", 5))
+    check("onboarding-saved-key loads", load(s, "onboarding-saved-key", "onboarding"))
+    check("onboarding-saved-key: continue exists", wait_for(s, "onboarding.restore-saved-key"))
+    check("onboarding-saved-key: notice exists", wait_for(s, "onboarding.saved-key-notice"))
+    appearances(s, "onboarding-saved")
+    tap(s, "onboarding.more-options")
+    appearances(s, "onboarding-saved-more")
+    check("onboarding: back to the plain fixture", load(s, "onboarding", "onboarding"))
     check("onboarding: create tap", tap(s, "onboarding.door-create-device"))
     check("onboarding: create dispatched doorCreateDevice(24)", wait_action(s, "doorCreateDevice(24)"), str(dispatched(s)))
     check("onboarding: import tap", tap(s, "onboarding.door-import"))
@@ -221,6 +233,9 @@ class Real:
         self.sock = f"{sockdir}/r{n}.sock"
         self.data = f"{scratch}/real-data-{n}"
         self.log = f"{scratch}/real-app-{n}.log"
+        # A fresh folder every time: a reused scratch dir keeps "terms_accepted"
+        # from the previous run and the terms checks then fail.
+        shutil.rmtree(self.data, ignore_errors=True)
         os.makedirs(self.data, exist_ok=True)
         env = dict(os.environ, GRAFFITO_DRIVER_SOCKET=self.sock, GRAFFITO_DRIVER_SHOTS=shots,
                    GRAFFITO_KEYCHAIN_MEMORY="1", APP_DATA_DIR=self.data, APP_NETWORK="regtest",

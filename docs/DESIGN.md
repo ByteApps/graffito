@@ -6,7 +6,7 @@ How the native Graffito apps look, read and behave: SwiftUI on iPhone, iPad and 
 - **[DESIGN-REVIEW.md](DESIGN-REVIEW.md) is the reviewer's checklist**, including the checks learned from past rounds. They are not repeated here.
 - **Paths.** Short Kotlin paths (`ui/...`, `Ids.kt`) are under `android/native/app/src/main/java/com/byteapps/graffito/`. The Slint app's `ui/theme.slint` is at the repo root.
 - **Every change to this file is reviewed by the `design-reviewer` agent** before it merges, with screenshots where the change is visible.
-- An item marked **recommended, pending owner OK** is this guide's proposal. It waits for the owner: do not build it until the owner answers, then replace the mark with the answer. None is open as of 2026-12-19.
+- An item marked **recommended, pending owner OK** is this guide's proposal. It waits for the owner: do not build it until the owner answers, then replace the mark with the answer. Open: the Welcome "More options" labels in the Words table.
 
 ## Point of view
 
@@ -56,7 +56,7 @@ Use the left column on every platform.
 | Create a new key | Create my key | Decided. The welcome screen's main action on every platform. |
 | I already have a key | Import a key (as the headline) | Says the user's situation, not the mechanism. The import screen itself can say "key". |
 | Continue with saved key | Use it, Restore | The main action when a saved key is found. |
-| Create with 12 words, Create with 18 words, Create with dice rolls…, Add your own randomness… | "12 or 18 words" as a control label, Roll dice for your key, entropy | Each item says what the tap does and matches "Create a new key". They sit under "More options" on Welcome. |
+| Create with 12 words, Create with 18 words, Create with dice rolls…, Add your own randomness… | "12 or 18 words" as a control label, Roll dice for your key, entropy | Each item says what the tap does and matches "Create a new key". They sit under "More options" on Welcome. Recommended, pending owner OK. |
 | recovery phrase; its parts are "words" | mnemonic, seed phrase, entropy, RNG | Decided 2026-12-19, below. |
 | Check your backup | Spot check, quiz | Names the purpose. Fields are "Word 3", "Word 7". |
 | Review | Sign + review, Build transaction | The screen before anything is published. Watch-only continues to "Sign on another device". |
@@ -235,7 +235,8 @@ For the design pass. Each is a place where code and guide disagree today.
 
 1. Apple recovery-phrase screen (`apple/Graffito/Screens/BackupWordsScreen.swift`) has a Copy button. Remove it, and remove the shell's now-dead "Recovery phrase copied" string (`graffito-shell/src/app/screens/ui.rs`).
 2. The same screen has an "Advanced" disclosure with "Generate new words" and text that says "entropy" and "RNG". No regenerate once the words are shown; the randomness option belongs under "More options" on Welcome, as on Android.
-4. The entropy-source page (`apple/Graffito/Screens/EntropySourceScreen.swift`) is no longer reached from Welcome. Remove it from the flow and from the first-run list when the shell stops publishing the route.
+4. Remove the entropy-source screen and its route cases (`apple/Graffito/Screens/RoutedScreen.swift:15`, `apple/Graffito/Navigation.swift:31`) when the shell stops publishing the route.
+5. The shell's replace-key alert says "This phone" on every Apple device (`graffito-shell/src/copy.rs:79`). It needs per-platform copy, in its own shell PR.
 6. Apple's recovery-phrase title is "Write these words down". Change it to "Write down your recovery phrase".
 7. Apple's recovery-phrase warning is a red triangle. A warning is the triangle in `.primary`.
 8. Apple capture protection: the default is off in every build (`apple/Graffito/AppModel.swift`), protection ignores the setting, and only backup words and private keys are covered. Wire the setting and its default, and add the routes in the table above. On iPhone and iPad, also show the cover while the scene reports it is being captured.

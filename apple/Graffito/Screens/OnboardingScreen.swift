@@ -25,6 +25,8 @@ struct OnboardingScreen: View {
     /// after a bound so the screen can never stay disabled.
     @State private var busy = false
     @State private var continuing = false
+    /// The bound on a busy state; only the newest timer may clear it.
+    @State private var busyTimer: Task<Void, Never>?
     @State private var moreOpen = false
     /// A create waiting for the replace confirmation (nil: no alert).
     @State private var pendingCreate: (() -> Void)?
@@ -46,16 +48,21 @@ struct OnboardingScreen: View {
 
     /// Marks the screen busy for a create or Continue that is being sent.
     private func send(_ action: OnboardingAction, continuing isContinue: Bool = false) {
+        busyTimer?.cancel()
         busy = true
         continuing = isContinue
-        model.dispatch(.onboarding(action))
-        Task {
+        busyTimer = Task {
             try? await Task.sleep(nanoseconds: 8_000_000_000)
+            guard !Task.isCancelled else { return }
             busy = false; continuing = false
         }
+        model.dispatch(.onboarding(action))
     }
 
-    private func resetBusy() { busy = false; continuing = false }
+    private func resetBusy() {
+        busyTimer?.cancel(); busyTimer = nil
+        busy = false; continuing = false
+    }
 
     private func releaseHeldCreate() {
         guard let held = heldCreate, !model.onboarding.createGuardPending else { return }
@@ -63,7 +70,10 @@ struct OnboardingScreen: View {
         if model.onboarding.createReplacesSaved { pendingCreate = held } else { held() }
     }
 
-    private var pinnedActions: Bool { !typeSize.isAccessibilitySize && verticalSizeClass == .regular }
+    private var isBusy: Bool { busy || AppModel.previewBusy }
+    private var isContinuing: Bool { continuing || (AppModel.previewBusy && saved) }
+
+    private var pinnedActions: Bool { !typeSize.isAccessibilitySize && verticalSizeClass != .compact }
 
     private var saved: Bool { model.onboarding.savedKeyPresent || AppModel.previewSavedKey }
 
@@ -114,6 +124,7 @@ struct OnboardingScreen: View {
         .screenRoot(.onboarding, readout: model.testReadout)
         .onChange(of: model.onboarding.createGuardPending) { releaseHeldCreate() }
         .onChange(of: model.route) { resetBusy() }
+        .onChange(of: model.publishCount) { resetBusy() }
         .onChange(of: model.ui.status) { resetBusy() }
         .onChange(of: model.testReadout) { resetBusy() }
         .alert(
@@ -138,28 +149,28 @@ struct OnboardingScreen: View {
             if saved {
                 savedKeyNotice
                 Button { send(.restoreSavedKey, continuing: true) } label: {
-                    if continuing {
+                    if isContinuing {
                         HStack(spacing: 8) { ProgressView(); Text("Opening…") }.frame(maxWidth: .infinity)
                     } else {
                         Text("Continue with saved key").frame(maxWidth: .infinity)
                     }
                 }
                 .primaryButton()
-                .disabled(busy)
+                .disabled(isBusy)
                 .driverID("onboarding.restore-saved-key")
                 Button { guardCreate { send(.doorCreateDevice(24)) } } label: {
                     Text("Create a new key").frame(maxWidth: .infinity)
                 }
                 .secondaryButton()
                 .controlSize(.large)
-                .disabled(busy)
+                .disabled(isBusy)
                 .driverID("onboarding.door-create-device")
             } else {
                 Button { guardCreate { send(.doorCreateDevice(24)) } } label: {
                     Text("Create a new key").frame(maxWidth: .infinity)
                 }
                 .primaryButton()
-                .disabled(busy)
+                .disabled(isBusy)
                 .driverID("onboarding.door-create-device")
             }
             Button { model.dispatch(.onboarding(.doorImport)) } label: {
@@ -180,14 +191,8 @@ struct OnboardingScreen: View {
                 .tint(.primary)
             } label: {
                 Text("More options")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    #if os(macOS)
-                    // The Mac disclosure only toggles from its chevron; the whole label row toggles too.
-                    .onTapGesture { moreOpen.toggle() }
-                    #endif
-                    .driverID("onboarding.more-options")
             }
+            .disclosureGroupStyle(MoreOptionsStyle())
             .tint(.primary)
             .frame(minHeight: 44)
         }
@@ -195,9 +200,12 @@ struct OnboardingScreen: View {
 
     private func moreRow(_ title: String, _ create: @escaping () -> Void) -> some View {
         Button { guardCreate(create) } label: {
-            Text(title).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            Text(title)
+                .multilineTextAlignment(.leading)
+                .padding(.vertical, typeSize.isAccessibilitySize ? 8 : 0)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         }
-        .disabled(busy)
+        .disabled(isBusy)
     }
 
     /// The saved-key line: key glyph and one sentence. The action itself is
@@ -211,5 +219,33 @@ struct OnboardingScreen: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .driverID("onboarding.saved-key-notice")
+    }
+}
+
+/// A disclosure whose whole label row is one Button that toggles it: it works
+/// from the keyboard and on the Mac, where the stock control toggles only from
+/// its chevron.
+private struct MoreOptionsStyle: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(spacing: 0) {
+            Button {
+                configuration.isExpanded.toggle()
+            } label: {
+                HStack {
+                    configuration.label
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0))
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .driverID("onboarding.more-options")
+            .accessibilityValue(configuration.isExpanded ? "Expanded" : "Collapsed")
+            if configuration.isExpanded { configuration.content }
+        }
     }
 }

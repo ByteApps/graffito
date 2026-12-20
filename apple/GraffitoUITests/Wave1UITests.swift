@@ -312,6 +312,13 @@ final class Wave1UITests: XCTestCase {
             }
         }
         XCUIDevice.shared.appearance = .light
+        for (label, size) in [("default", nil), ("ax", Self.largest)] as [(String, String?)] {
+            let busy = launch("onboarding", size: size, env: ["GRAFFITO_PREVIEW_SAVED_KEY": "1", "GRAFFITO_PREVIEW_BUSY": "1"])
+            _ = root(busy, "onboarding")
+            XCTAssertFalse(busy.buttons["onboarding.door-create-device"].firstMatch.isEnabled, "create is disabled while busy")
+            attach(busy, "welcome-saved-busy-\(label)")
+            busy.terminate()
+        }
         let alert = launch("onboarding-saved-key")
         _ = root(alert, "onboarding")
         tapID(alert, "onboarding.door-create-device")
