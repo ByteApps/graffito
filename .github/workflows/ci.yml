@@ -329,8 +329,11 @@ jobs:
           # The flag alone was not enough: #139's retries still failed in 3 s, apparently replayed by the daemon that
           # stays up between attempts. A retry now stops the daemon first and runs with --info, and a failed retry
           # prints the plugin's HTTP lines, so the next miss names its cause.
+          # It did (#141): Maven Central answered HTTP 429, rate limiting the runner, and a retry 30-60 s later met
+          # the same limit. Retries now wait 1, 2 and 4 minutes, over four attempts, which costs less than a
+          # re-run of the whole shard. A 429 seen on a retry is named in the warning.
           refresh=
-          for attempt in 1 2 3; do
+          for attempt in 1 2 3 4; do
             if ./gradlew --console=plain $refresh -Pgraffito.abis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"; then
               exit 0
             fi
@@ -338,17 +341,21 @@ jobs:
               echo "::error::Gradle build failed (not a download failure); not retrying."
               exit 1
             fi
-            echo "::warning::Gradle dependency download failed (attempt $attempt of 3); retrying in $((attempt * 30))s."
+            [ "$attempt" -lt 4 ] || break
+            wait_s=$((60 << (attempt - 1)))
+            why=
+            if grep -q 'HTTP 429' "$RUNNER_TEMP/gradle-build.log"; then why=" (HTTP 429: the repository is rate limiting this runner)"; fi
+            echo "::warning::Gradle dependency download failed$why (attempt $attempt of 4); retrying in ${wait_s}s."
             if [ -n "$refresh" ]; then
               echo "::group::retry $attempt: repository lines for the failed resolution"
               grep -E 'gradle\.plugin|Received status code|Could not (GET|HEAD|resolve)|Connect|timed out|Resource missing' "$RUNNER_TEMP/gradle-build.log" | head -40 || true
               echo "::endgroup::"
             fi
-            sleep $((attempt * 30))
+            sleep "$wait_s"
             ./gradlew --stop >/dev/null 2>&1 || true
             refresh="--refresh-dependencies --info"
           done
-          echo "::error::Gradle dependency download failed 3 times."
+          echo "::error::Gradle dependency download failed 4 times."
           exit 1
       # The emulator action downloads its system image without a retry; a truncated download ("Error reading
       # Zip content", 2026-12-14) left no emulator and 0 tests. Install it here with retries first; the
