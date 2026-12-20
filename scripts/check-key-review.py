@@ -77,7 +77,10 @@ def git(repo, *args, check=True):
     if _SCRATCH[0]:
         env = dict(_GIT_ENV, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
         pre = ["-c", "core.hooksPath="]
-    p = subprocess.run(["git", "-C", repo, *pre, *args], capture_output=True, text=True, env=env)
+    p = subprocess.run(["git", "-C", repo, *pre, *args], capture_output=True, env=env)
+    # Paths in a PR can be any bytes: decode losslessly (a bad name then fails closed, never crashes).
+    p.stdout = p.stdout.decode("utf-8", errors="surrogateescape")
+    p.stderr = p.stderr.decode("utf-8", errors="surrogateescape")
     if check and p.returncode != 0:
         raise Fatal("git %s failed: %s" % (" ".join(args), p.stderr.strip()))
     return p
@@ -235,11 +238,71 @@ def check_queue(repo, base, head, patterns, say=print, base_name=None):
     for c in chain:
         parents = git(repo, "rev-list", "--parents", "-n", "1", c).stdout.split()[1:]
         if len(parents) != 2:
-            raise Fatal("queue commit %s is not a merge of one PR into the base: the key-review gate needs the MERGE method" % c[:12])
-        say("queued PR tip %s into %s:" % (parents[1][:12], parents[0][:12]))
-        if not check(repo, parents[0], parents[1], patterns, say=say, base_name=base_name):
+            say("FAIL: queue commit %s has %d parent(s), not a merge of one PR into the base: the key-review gate needs the MERGE method." % (c[:12], len(parents)))
+            ok = False
+            continue
+        p0, p1 = parents
+        say("queued PR tip %s into %s:" % (p1[:12], p0[:12]))
+        if not check_merge_result(repo, c, p0, p1, patterns, say):
+            ok = False
+        if not check(repo, p0, p1, patterns, say=say, base_name=base_name):
             ok = False
     return ok
+
+
+def check_merge_result(repo, c, p0, p1, patterns, say):
+    """The merge commit c of PR tip p1 into p0 must not carry a key-path change the PR did not make and
+    the PR check did not see: a rename on the base that moved the PR's edit into a key path, or an
+    edit made inside the merge commit itself. Every key path c changes against p0 must be one the PR
+    changed, with exactly the PR's content."""
+    mb = git(repo, "merge-base", p0, p1, check=False).stdout.strip()
+    if not mb:
+        say("FAIL: no merge base between %s and %s" % (p0[:12], p1[:12]))
+        return False
+    def keyset(a, b):
+        out = git(repo, "diff", "--name-only", "--no-renames", "-z", a, b).stdout.split("\0")
+        return set(f for f in out if f and is_key_path(f, patterns))
+    pr_changed = keyset(mb, p1)
+    bad = sorted(f for f in keyset(p0, c) if f not in pr_changed or blob(repo, c, f) != blob(repo, p1, f))
+    if bad:
+        say("FAIL: the merge changes key paths the PR itself did not (a rename or an edit in the merge commit):")
+        for f in bad:
+            say("  " + f)
+        return False
+    return True
+
+
+_EVENT_IF = re.compile(r"^\s*(?:-\s+)?if:\s*\$\{\{\s*github\.event_name\s*==\s*'(?:pull_request_target|merge_group)'\s*\}\}\s*$")
+_ANY_IF = re.compile(r"^\s*(?:-\s+)?if:")
+
+
+def lint_workflow(text):
+    """Problems in .github/workflows/key-review.yml: a way for the job to go green without the checker.
+    Rules: the only `if:` is an event test (pull_request_target or merge_group); no continue-on-error;
+    every `exit 0` carries `# no-checker` (the base has no checker); the checker is invoked for both
+    events; checkout is pinned by a full sha and does not persist credentials; the token is read-only."""
+    problems = []
+    for n, line in enumerate(text.splitlines(), 1):
+        if _ANY_IF.match(line) and not _EVENT_IF.match(line):
+            problems.append("line %d: an `if:` other than an event test can skip the checker: %s" % (n, line.strip()))
+        if "continue-on-error" in line:
+            problems.append("line %d: continue-on-error" % n)
+        if re.search(r"\bexit\s+0\b", line.split("#", 1)[0]) and "# no-checker" not in line:
+            problems.append("line %d: `exit 0` without the `# no-checker` marker: %s" % (n, line.strip()))
+    if len(re.findall(r"python3 -I \"\$tmp/check-key-review\.py\"", text)) < 2:
+        problems.append("the checker is not run by both the pull request and the merge queue steps")
+    if "--queue" not in text:
+        problems.append("the merge queue step does not use --queue")
+    for m in re.finditer(r"uses:\s*(\S+)", text):
+        if not re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", m.group(1)):
+            problems.append("action %s is not pinned by a full sha" % m.group(1))
+    if "persist-credentials: false" not in text:
+        problems.append("checkout must set persist-credentials: false")
+    if not re.search(r"^permissions:\s*\n\s+contents:\s*read\s*$", text, re.M):
+        problems.append("permissions must be exactly contents: read")
+    if "pull_request_target" not in text or "merge_group" not in text:
+        problems.append("the workflow must run on pull_request_target and merge_group")
+    return problems
 
 
 def lint(root, say=print):
@@ -257,6 +320,15 @@ def lint(root, say=print):
     for p in extra:
         say("lint: %s is in docs/REVIEW.md section 4 but not in key-paths.txt" % p)
     if missing or extra:
+        ok = False
+    wf = os.path.join(root, ".github", "workflows", "key-review.yml")
+    if os.path.exists(wf):
+        with open(wf) as f:
+            for prob in lint_workflow(f.read()):
+                say("lint: key-review.yml: " + prob)
+                ok = False
+    else:
+        say("lint: .github/workflows/key-review.yml does not exist")
         ok = False
     if ok:
         say("lint ok: %d key paths, listed alike in key-paths.txt and docs/REVIEW.md" % len(pats))
@@ -841,7 +913,7 @@ def self_test():
             git(r, "checkout", "-q", "-b", "queue")
             git(r, "merge", "-q", "--ff-only", "feat")
             v, out = run_queue(r, "main")
-            expect("queue: a fast-forwarded (non-merge) chain is an error, not a pass", (v, "MERGE method" in out), (None, True))
+            expect("queue: a fast-forwarded (non-merge) chain fails cleanly, not a pass", (v, "MERGE method" in out), (False, True))
 
         @case
         def queue_main_level():
@@ -852,6 +924,86 @@ def self_test():
             with contextlib.redirect_stdout(buf):
                 code = main(["--repo", r, "--queue", "--base", base, "--head", "queue", "--base-ref", "native-ui"])
             expect("main(--queue): an unreviewed PR exits 1", code, 1)
+
+        @case
+        def queue_rename_carries_edit_into_key_path():
+            # The base moves app/x.rs into notes-core/; the PR edited app/x.rs (not a key path, so the PR
+            # check passes). The queue's merge applies the edit to notes-core/x.rs: an unreviewed key change.
+            r = start({"app/x.rs": BODY})
+            commit(r, {"app/x.rs": BODY.replace("line 5 ", "pr edit 5 ")})
+            git(r, "checkout", "-q", "main")
+            mv(r, "app/x.rs", "notes-core/x.rs")
+            v, out = run(r)
+            expect("PR mode alone cannot see the rename (the PR changes no key path): pass", v, True)
+            v, out = run_queue(r, queue_with(r, "feat"))
+            expect("queue: a base rename carrying a PR edit into a key path: fail, the path is named",
+                   (v, "  notes-core/x.rs" in out, "did not" in out), (False, True, True))
+
+        @case
+        def queue_evil_merge():
+            r = start()
+            k = commit(r, {"notes-core/a.rs": "2"})
+            commit(r, {"app/b.rs": "2"}, trailer=k)
+            git(r, "checkout", "-q", "main")
+            git(r, "checkout", "-q", "-b", "queue")
+            git(r, "merge", "-q", "--no-ff", "--no-commit", "feat")
+            commit(r, {"notes-core/other.rs": "smuggled"}, msg="queue merge feat")
+            v, out = run_queue(r, "main")
+            expect("queue: a key file edited inside the merge commit: fail, the path is named",
+                   (v, "  notes-core/other.rs" in out), (False, True))
+
+        @case
+        def queue_evil_merge_edits_pr_file():
+            r = start()
+            k = commit(r, {"notes-core/a.rs": "2"})
+            commit(r, {"app/b.rs": "2"}, trailer=k)
+            git(r, "checkout", "-q", "main")
+            git(r, "checkout", "-q", "-b", "queue")
+            git(r, "merge", "-q", "--no-ff", "--no-commit", "feat")
+            commit(r, {"notes-core/a.rs": "3"}, msg="queue merge feat")
+            v, out = run_queue(r, "main")
+            expect("queue: the merge commit changes a PR-changed key file again: fail",
+                   (v, "  notes-core/a.rs" in out), (False, True))
+
+        @case
+        def gitlink_directory():
+            r = start()
+            git(r, "rm", "-rq", "notes-core")
+            git(r, "update-index", "--add", "--cacheinfo", "160000,%s,notes-core" % ("1" * 40))
+            git(r, "commit", "-q", "-m", "notes-core becomes a submodule")
+            v, out = run(r)
+            expect("directory replaced by a gitlink: fail, the bare path is listed",
+                   (v, "\n  notes-core\n" in out + "\n"), (False, True))
+
+        @case
+        def non_utf8_path():
+            r = start()
+            # APFS refuses a non-UTF-8 file name, so put it into the index directly.
+            oid = subprocess.run(["git", "-C", r, "hash-object", "-w", "--stdin"], input=b"x", capture_output=True,
+                                 env=dict(_GIT_ENV)).stdout.decode().strip()
+            git(r, "update-index", "--add", "--cacheinfo", "100644,%s,notes-core/caf\udce9.rs" % oid)
+            git(r, "commit", "-q", "-m", "latin-1 name")
+            v, out = run(r)
+            expect("a key path whose name is not UTF-8 is gated, not a crash", v, False)
+
+        @case
+        def workflow_lint():
+            good = (
+                "permissions:\n  contents: read\non:\n  pull_request_target:\n  merge_group:\n"
+                "steps:\n  - uses: actions/checkout@" + "a" * 40 + "\n    with:\n      persist-credentials: false\n"
+                "  - name: pr\n    if: ${{ github.event_name == 'pull_request_target' }}\n    run: |\n"
+                "      [ -f x ] || exit 0 # no-checker\n      python3 -I \"$tmp/check-key-review.py\" --repo .\n"
+                "  - name: queue\n    if: ${{ github.event_name == 'merge_group' }}\n    run: |\n"
+                "      python3 -I \"$tmp/check-key-review.py\" --queue\n")
+            expect("workflow lint: a sound workflow has no problems", lint_workflow(good), [])
+            expect("workflow lint: a Decide-style skip is caught",
+                   bool(lint_workflow(good.replace("if: ${{ github.event_name == 'merge_group' }}", "if: ${{ steps.gate.outputs.run == 'true' }}"))), True)
+            expect("workflow lint: an unmarked exit 0 is caught", bool(lint_workflow(good.replace("exit 0 # no-checker", "exit 0"))), True)
+            expect("workflow lint: continue-on-error is caught", bool(lint_workflow(good + "    continue-on-error: true\n")), True)
+            expect("workflow lint: an unpinned action is caught", bool(lint_workflow(good.replace("a" * 40, "v4"))), True)
+            expect("workflow lint: a step missing the checker is caught",
+                   bool(lint_workflow(good.replace("python3 -I \"$tmp/check-key-review.py\" --queue", "echo skipped"))), True)
+            expect("workflow lint: a write token is caught", bool(lint_workflow(good.replace("contents: read", "contents: write"))), True)
 
         @case
         def bad_base():
@@ -889,6 +1041,10 @@ def main(argv=None):
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument("--lint", action="store_true", help="key-paths.txt agrees with docs/REVIEW.md section 4, every path exists")
     args = ap.parse_args(argv)
+    try:
+        sys.stdout.reconfigure(errors="backslashreplace")
+    except (AttributeError, ValueError):
+        pass
     if args.self_test:
         return self_test()
     if args.lint:

@@ -1,41 +1,42 @@
-# The key and encryption review gate (docs/REVIEW.md section 4).
+# The key and encryption review gate (docs/REVIEW.md section 4): ONE workflow, ONE job, ONE check
+# context, "Key review recorded", for pull requests and for the merge queue.
 #
-# This is its own workflow on `pull_request_target` on purpose: that event runs
-# the workflow file and the scripts of the BASE branch, never the PR's, so a PR
-# cannot delete or weaken the gate by editing .github/workflows/ci.yml, the
-# checker or scripts/key-paths.txt. A PR that edits THIS file changes nothing
-# for itself; the new version applies from the next PR, after it merges.
+# Why a workflow of its own on `pull_request_target`: that event runs the workflow file and the
+# scripts of the BASE branch, never the PR's, so a PR cannot delete or weaken the gate by editing
+# ci.yml, the checker or scripts/key-paths.txt. A PR that edits THIS file changes nothing for itself;
+# the new version applies from the next PR, after it merges. In the merge queue (`merge_group`) the
+# workflow comes from the queue commit, which holds the PR's version of this file: .github/workflows/
+# is a key path, so the PR gate already required a key review for any edit.
 #
-# Security rules, because `pull_request_target` has a base-repository token:
-#   - permissions: contents: read, and no secret is used;
-#   - NO PR CODE RUNS. The base commit is checked out; the PR's commits are only
-#     fetched as git objects. The checker (scripts/check-key-review.py, from the
-#     base) runs git plumbing on them: rev-parse, merge-base, diff --name-only
-#     --no-renames, rev-list, log with a trailers format. It never checks the PR
-#     tree out, executes, imports or builds anything from it. Git config comes
-#     from the base clone (a fetch brings objects, not config), refs/replace is
-#     ignored (GIT_NO_REPLACE_OBJECTS), and the PR's own self-test or lint never
-#     runs in this job: they run in ci.yml, in a different checkout.
+# Every event runs the checker. No step in this job may succeed without it, except "the base has no
+# checker" (the `# no-checker` lines); scripts/check-key-review.py --lint enforces that on this file.
 #
-# Bootstrap: the workflow only exists for a PR once it is on the PR's base
-# branch. The PR that introduces it is not gated by it (run the checker by hand
-# on that one); the first PR after it merges is the first one gated. main has no
-# copy until the cutover, so PRs into main are not gated before then; section 7's
-# security review covers the cutover, and from then on main's copy gates PRs into main.
+# Security, because `pull_request_target` has a base-repository token:
+#   - permissions: contents: read, no secret is used, checkout does not persist credentials;
+#   - NO PR CODE RUNS. The base is checked out; the PR's commits are only fetched as git objects.
+#     The checker (from the base) runs git plumbing on them: rev-parse, merge-base, diff --name-only
+#     --no-renames, ls-tree, rev-list, log with a trailers format. It never checks the PR tree out,
+#     executes, imports or builds anything from it. Git config comes from the base clone (a fetch
+#     brings objects, not config) and refs/replace is ignored (GIT_NO_REPLACE_OBJECTS). The PR's own
+#     self-test and lint run in ci.yml, in a different checkout.
 #
-# Required check context to add to the native-ui ruleset: "Key review recorded".
+# Bootstrap: the workflow only exists for a PR once it is on the PR's base branch. The PR that
+# introduces it is not gated by it (run the checker by hand); the first PR after it merges is the
+# first one gated. main has no copy until the cutover (docs/REVIEW.md section 7).
 name: Key review
 
 on:
   pull_request_target:
     types: [opened, synchronize, reopened, edited]
     branches: [native-ui, main]
+  merge_group:
+    branches: [native-ui, main]
 
 permissions:
   contents: read
 
 concurrency:
-  group: key-review-${{ github.event.pull_request.number }}
+  group: key-review-${{ github.event.pull_request.number || github.event.merge_group.head_sha }}
   cancel-in-progress: true
 
 jobs:
@@ -43,28 +44,21 @@ jobs:
     name: Key review recorded
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      # The PR's objects are untrusted: ignore refs/replace.
+      GIT_NO_REPLACE_OBJECTS: "1"
     steps:
-      # `edited` also fires for a title or body edit; only a changed base branch needs a re-check.
-      - name: Decide
-        id: gate
-        env:
-          ACTION: ${{ github.event.action }}
-          CHANGED_BASE: ${{ toJSON(github.event.changes.base) }}
-        run: |
-          if [ "$ACTION" = edited ] && [ "$CHANGED_BASE" = null ]; then
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "edited without a base change: nothing to re-check"
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
-      # The default ref of pull_request_target is the tip of the base branch: this is the BASE's checker.
-      - uses: actions/checkout@v4
-        if: ${{ steps.gate.outputs.run == 'true' }}
+      # actions/checkout v4.2.2, pinned by sha. pull_request_target checks out the tip of the base
+      # branch; merge_group checks out the queue's head commit. Full history, all branches.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           fetch-depth: 0
-      - name: Check that every key change carries a recorded review
-        if: ${{ steps.gate.outputs.run == 'true' }}
+          persist-credentials: false
+
+      - name: Pull request
+        if: ${{ github.event_name == 'pull_request_target' }}
         env:
+          GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -72,12 +66,11 @@ jobs:
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           THIS_REPO: ${{ github.repository }}
-          # The PR's objects are untrusted: ignore refs/replace.
-          GIT_NO_REPLACE_OBJECTS: "1"
         run: |
           set -euo pipefail
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
           # The BASE branch's tip at run time, not the possibly stale sha the event carries.
-          git fetch --no-tags --quiet origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          git -c "http.extraheader=$auth" fetch --no-tags --quiet origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
           base_tip="$(git rev-parse "refs/remotes/origin/${BASE_REF}")"
           echo "base $BASE_REF: tip now $base_tip, event carried $EVENT_BASE_SHA"
           # No checker on the base means no gate. Any other git failure fails the run.
@@ -86,18 +79,42 @@ jobs:
               listing="$(git ls-tree --name-only "$base_tip" -- "$f")"
               if [ -z "$listing" ]; then
                 echo "key-review gate NOT applied: $BASE_REF has no $f"
-                exit 0
+                exit 0 # no-checker
               fi
               echo "cannot read $f at $base_tip"; exit 1
             fi
           done
-          # The checker and its path list come from the base's tip; nothing is read from the PR's tree.
           tmp="$(mktemp -d)"
           git show "$base_tip:scripts/check-key-review.py" > "$tmp/check-key-review.py"
           git show "$base_tip:scripts/key-paths.txt" > "$tmp/key-paths.txt"
           # Objects only: fetch the PR's commits, never check them out.
-          git fetch --no-tags --quiet origin "+refs/pull/${PR}/head:refs/remotes/pr/head"
+          git -c "http.extraheader=$auth" fetch --no-tags --quiet origin "+refs/pull/${PR}/head:refs/remotes/pr/head"
           [ "$(git rev-parse refs/remotes/pr/head)" = "$HEAD_SHA" ] || { echo "the PR head moved since this run was queued; a newer run follows"; exit 1; }
           echo "key-review gate: PR head $HEAD_SHA"
           python3 -I "$tmp/check-key-review.py" --repo "$PWD" --base "$base_tip" --head "$HEAD_SHA" \
             --base-ref "$BASE_REF" --head-ref "$HEAD_REF" --head-repo "$HEAD_REPO" --this-repo "$THIS_REPO"
+
+      - name: Merge queue
+        if: ${{ github.event_name == 'merge_group' }}
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+          BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: |
+          set -euo pipefail
+          # base_sha is the target branch's head, or the head of the previous queued group.
+          for f in scripts/check-key-review.py scripts/key-paths.txt; do
+            if ! git cat-file -e "$BASE_SHA:$f" 2>/dev/null; then
+              listing="$(git ls-tree --name-only "$BASE_SHA" -- "$f")"
+              if [ -z "$listing" ]; then
+                echo "key-review gate NOT applied: the base has no $f"
+                exit 0 # no-checker
+              fi
+              echo "cannot read $f at $BASE_SHA"; exit 1
+            fi
+          done
+          tmp="$(mktemp -d)"
+          git show "$BASE_SHA:scripts/check-key-review.py" > "$tmp/check-key-review.py"
+          git show "$BASE_SHA:scripts/key-paths.txt" > "$tmp/key-paths.txt"
+          python3 -I "$tmp/check-key-review.py" --repo "$PWD" --queue --base "$BASE_SHA" --head "$HEAD_SHA" \
+            --base-ref "${BASE_REF#refs/heads/}"
