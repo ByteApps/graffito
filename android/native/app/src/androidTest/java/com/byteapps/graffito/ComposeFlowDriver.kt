@@ -107,6 +107,10 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
 
     override fun tap(id: String, args: Map<String, String>) {
         ensure()
+        // Every Welcome action waits for the shell's welcome-busy flag to clear (the boot check of the saved
+        // wallet answered, no restore running): until then the shell refuses it, and a refused import is a
+        // flow that never advances (RealModeFlowTest.f02 flaked on it after "Welcome busy").
+        if (real && id.startsWith("onboarding.door-")) rule.waitUntil(WAIT_MS) { !vm().app.onboarding().welcomeBusy }
         if (id == "onboarding.door-create") {
             // The frozen spec's two-step create (`door-create`, then `pick-entropy-source`) is the Slint
             // shape; the native Welcome has no such control (every native create path is one action:
