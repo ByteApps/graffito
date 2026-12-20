@@ -24,7 +24,6 @@ use super::*;
 use crate::{Action, EntropySourceAction, OnboardingAction as O, TestHost};
 use app_core::notes_core::Network;
 use std::collections::HashMap;
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 static DIRS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -68,9 +67,9 @@ fn run(st: &mut State, a: impl Into<Action>) {
 
 /// The real back (`UiAction::NavBack`'s handler), then the settle.
 fn back(st: &mut State) -> bool {
-    let moved = st.nav_back(&AtomicBool::new(false), &mut |_| {});
-    st.settle_screens();
-    moved
+    let from = st.view.ui.screen;
+    run(st, crate::UiAction::NavBack);
+    st.view.ui.screen != from
 }
 
 /// What the driver's `RestoreSavedKey` arm calls before it starts the
@@ -317,12 +316,18 @@ fn import_x_off_welcome() {
 
 #[test]
 fn import_x_boot_pending() {
+    // Refused like a create or a restore (the published busy covers the
+    // check, and an import would race the boot unlock), answered with the
+    // status; the import opens once the check has answered.
     let mut st = boot_pending();
-    let before = st.welcome_answers;
+    let m = mark(&st);
     run(&mut st, O::DoorImport);
-    assert_eq!(st.view.ui.screen, Route::ImportKey, "import is never guarded");
-    assert_eq!(st.welcome_answers, before);
-    assert_eq!(st.welcome_busy, WelcomeBusy::Idle);
+    assert_refused_answered(&st, &m, crate::copy::BOOT_CHECK_PENDING_STATUS, "import while checking");
+    assert_eq!(st.view.ui.screen, Route::Onboarding);
+    probe(&mut st, false);
+    assert_eq!(st.view.ui.status.as_str(), "", "the check answered");
+    run(&mut st, O::DoorImport);
+    assert_eq!(st.view.ui.screen, Route::ImportKey, "accepted once the check answered");
 }
 
 // ---- row: RestoreSavedKey -------------------------------------------------------
@@ -496,15 +501,16 @@ fn boot_answer_x_busy_restore() {
 #[test]
 fn boot_answer_x_off_welcome() {
     let mut st = stub();
-    st.view.ui.screen = Route::Terms; // startup's first-run state, as `boot` sets it
-    st.view.ui.terms_accept_mode = true;
+    // Startup's first-run gate, the same call the driver's `startup` makes.
+    st.terms_accepted = false;
+    st.enter_first_run_terms();
+    assert_eq!(st.view.ui.screen, Route::Terms);
     st.begin_boot_saved_key_check();
     st.settle_screens();
     let m = mark(&st);
     run(&mut st, O::DoorCreateDevice(24));
     assert_unchanged(&st, &m, "a create on Terms");
-    st.dispatch_terms(crate::TermsAction::AcceptTerms);
-    st.settle_screens();
+    run(&mut st, crate::TermsAction::AcceptTerms);
     assert_eq!(st.view.ui.screen, Route::Onboarding);
     assert!(st.view.onboarding.welcome_busy, "still checking");
     probe(&mut st, false);
@@ -786,4 +792,24 @@ fn a_panic_on_no_wallet_leaves_the_guard_open() {
     assert!(!st.view.onboarding.create_replaces_saved);
     run(&mut st, O::DoorCreateDevice(12));
     assert_eq!(st.view.ui.screen, Route::BackupWords, "created without an acknowledgement");
+}
+
+/// A create refuses a nested Welcome action (the busy status is shown while
+/// it runs); once the create is answered the busy text goes, for every
+/// answered action and not only the restore. A status the handler set of
+/// its own stays.
+#[test]
+fn the_busy_status_goes_when_a_create_answers() {
+    let mut st = idle();
+    in_busy_create(&mut st, |s| {
+        run(s, O::DoorImport);
+        assert_eq!(s.view.ui.status.as_str(), crate::copy::WELCOME_BUSY_STATUS, "refused while busy");
+    });
+    assert_eq!(st.view.ui.status.as_str(), "", "the create answered: no stale \"still working\"");
+    let mut st = idle();
+    in_busy_create(&mut st, |s| {
+        run(s, O::DoorImport);
+        s.view.ui.status = STALE.into();
+    });
+    assert_eq!(st.view.ui.status.as_str(), STALE, "the handler's own status stays");
 }

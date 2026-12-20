@@ -4012,9 +4012,10 @@ data class OnboardingView (
      * call, so it never shows busy. While a restore runs the shell refuses
      * every Welcome door with an answer and `copy::WELCOME_BUSY_STATUS`,
      * and starts no second keychain read; while the boot check is pending
-     * it refuses a create, pick or restore with an answer and
-     * `copy::BOOT_CHECK_PENDING_STATUS`, and still accepts import (never
-     * guarded). False in a new shell. Table: "Welcome busy" in
+     * it refuses a create, pick, restore or import with an answer and
+     * `copy::BOOT_CHECK_PENDING_STATUS` (an import then would race the
+     * boot unlock), so the flag is honest: nothing on Welcome runs while it
+     * is set. False in a new shell. Table: "Welcome busy" in
      * `docs/plans/native-ui-contracts.md`.
      */
     var `welcomeBusy`: kotlin.Boolean

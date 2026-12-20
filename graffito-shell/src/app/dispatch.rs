@@ -333,7 +333,8 @@ impl State {
     pub fn dispatch_onboarding(&mut self, a: OnboardingAction) {
         match a {
             // Every Welcome door passes Welcome's gate first (refused while
-            // busy or off Welcome, with no answer); see `welcome_refused`.
+            // busy, answered with a status; off Welcome, silently); see
+            // `welcome_refused`.
             OnboardingAction::DoorImport => self.welcome_import(),
             OnboardingAction::DoorCreate(a0) => {
                 self.welcome_create("door-create", |s| s.on_door_create(a0));

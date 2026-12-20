@@ -11,7 +11,8 @@
 //! unless `OnboardingAction::CreateAcknowledgeReplace` came first, and
 //! publishes the same predicate as `OnboardingView::create_replaces_saved`
 //! so the client's confirmation and the refusal never disagree. Import is
-//! never guarded. Nothing here deletes, re-wraps or generates a key, and a
+//! never guarded by a saved wallet (it waits only for a pending boot check,
+//! like every Welcome action). Nothing here deletes, re-wraps or generates a key, and a
 //! refused create leaves the saved blob and `auto_unlock` untouched.
 
 use super::*;
@@ -198,9 +199,22 @@ fn creates_are_unguarded_without_a_saved_file_and_a_stale_ack_is_ignored() {
     assert_eq!(st.view.ui.screen, Route::Onboarding, "the stale ack did not open the guard");
 }
 
+/// Import is never blocked by a saved wallet (it is not a create). While the
+/// boot unlock is pending it is refused with the status (Welcome is
+/// published busy then, and an import would race the unlock); once the
+/// unlock answers, here with the wallet still there, it runs.
 #[test]
-fn import_is_never_blocked_with_a_saved_file_or_a_pending_unlock() {
-    for (ctx, mut st) in [("saved file", saved_file_found()), ("pending unlock", unlock_pending())] {
+fn import_is_never_blocked_by_a_saved_wallet_and_waits_for_a_pending_unlock() {
+    let mut pending = unlock_pending();
+    let before = pending.welcome_answers;
+    run(&mut pending, O::DoorImport);
+    assert_eq!(pending.view.ui.screen, Route::Onboarding, "refused while the unlock is pending");
+    assert_eq!(pending.view.ui.status.as_str(), crate::copy::BOOT_CHECK_PENDING_STATUS);
+    assert_eq!(pending.welcome_answers, before + 1, "answered");
+    pending.apply_unlock_result(Err("cancelled".into()));
+    pending.settle_screens();
+    assert!(pending.view.onboarding.saved_key_present, "the wallet is still there");
+    for (ctx, mut st) in [("saved file", saved_file_found()), ("unlock answered", pending)] {
         run(&mut st, O::DoorImport);
         assert_eq!(st.view.ui.screen, Route::ImportKey, "{ctx}");
         run(&mut st, crate::ImportKeyAction::ImportConfirm(crate::Secret::from(ABANDON)));

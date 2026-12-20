@@ -1935,6 +1935,15 @@ pub(crate) fn end_key_lost(&mut self) {
     self.settle_create_guard();
 }
 
+/// Startup's first-run disclaimer gate: until the terms are accepted the
+/// shell opens on Terms in accept mode. Flags only.
+pub fn enter_first_run_terms(&mut self) {
+    if !self.terms_accepted {
+        self.view.ui.terms_accept_mode = true;
+        self.view.ui.screen = Route::Terms;
+    }
+}
+
 /// A boot check of the saved wallet is about to run (the auto-unlock, or the
 /// presence probe when not opted in): until its result arrives
 /// (`apply_unlock_result` / `apply_saved_key_probe`) the saved wallet counts

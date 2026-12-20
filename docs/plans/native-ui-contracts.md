@@ -1009,15 +1009,16 @@ says `cb: welcome refused busy|route|boot-check action=<name>`.
     the action in flight answers, that status goes unless the answer sets
     its own.
   - While the boot check is pending and nothing else guards the tap: a
-    create, a pick on its own screen or a restore (the check may be the
-    auto-unlock's own read), with `ui.status` =
+    create, a pick on its own screen, a restore (the check may be the
+    auto-unlock's own read) or an import (it would race the boot unlock), with `ui.status` =
     `copy::BOOT_CHECK_PENDING_STATUS` ("Still checking for a saved key. Try
     again in a moment."), as before #144. When the check answers (the
     presence probe, or the unlock's answer on any branch, a panic included),
     that status goes unless the answer sets its own.
   A create with a saved wallet known and no acknowledgement is refused by
   the create guard as before (answered, no status). Import is never guarded
-  and is still accepted while the boot check is pending.
+  by a saved wallet; like every Welcome action it waits for a pending boot
+  check, so nothing on Welcome runs while `welcome_busy` is set.
 - **Refused (silent no-op):** a Welcome door off Welcome, and a pick
   anywhere but its own screen, Welcome included. No bump, no status change.
   No client sends a door off Welcome; a pick on Welcome comes only right
@@ -1033,7 +1034,7 @@ action.
 | action \ state | idle (`idle`) | busy, create running (`busy_create`) | busy, restore reading (`busy_restore`) | route not Welcome (`off_welcome`) | boot check pending (`boot_pending`, busy) |
 |---|---|---|---|---|---|
 | create door (`create_door`) | accepted: runs (or the guard refuses it), +1, busy false | refused, +1, busy status | refused, +1, busy status | refused (silent) | refused, +1, boot-check status, nothing held; busy stays until the check answers |
-| import (`import`) | accepted: Import screen, no bump, busy false | refused, +1, busy status | refused, +1, busy status | refused (silent) | accepted (import is never guarded) |
+| import (`import`) | accepted: Import screen, no bump, busy false | refused, +1, busy status | refused, +1, busy status | refused (silent) | refused, +1, boot-check status (it would race the boot unlock); accepted once the check answers |
 | `RestoreSavedKey` (`restore`) | accepted: busy true, status "", read starts; its answer (any outcome, a panic included) +1, busy false | refused, +1, busy status | refused, +1, busy status: no second read | refused (silent) | refused, +1, boot-check status: no read |
 | Back on / back to Welcome (`back`) | Welcome refuses back; nothing changes | Welcome refuses back; busy stays | Welcome refuses back; busy stays until the answer | no busy state can exist off Welcome; back leaves busy false | Welcome refuses back; nothing changes |
 | boot check answers (`boot_answer`) | nothing changes | busy stays (the action ends it) | busy stays until the restore answers | (first-run Terms) a create sent on Terms was refused by the route; nothing replays; busy false | the check ends, busy false; nothing replays and no confirmation opens |

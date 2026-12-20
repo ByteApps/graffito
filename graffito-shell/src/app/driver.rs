@@ -994,10 +994,7 @@ fn startup(st: &mut State, ctx: &Ctx) {
 
     // First-run disclaimer gate.
     st.view.terms.disclaimer_body = DISCLAIMER.into();
-    if !st.terms_accepted {
-        st.view.ui.terms_accept_mode = true;
-        st.view.ui.screen = Route::Terms;
-    }
+    st.enter_first_run_terms();
 
     watch_icloud(&ctx.poster);
 

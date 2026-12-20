@@ -280,7 +280,8 @@ pub fn begin_restore_saved_key(&mut self) -> bool {
 
 /// A Welcome create action (`DoorCreate*`) or the entropy-source pick from
 /// `dispatch_onboarding` / `dispatch_entropy_source`: refused by
-/// [`State::welcome_refused`] (no answer), else busy and answered once by
+/// [`State::welcome_refused`] (while busy: answered, with a status; off
+/// Welcome: silent), else busy and answered once by
 /// [`State::answer_welcome`].
 pub(crate) fn welcome_create(&mut self, action: &str, handler: impl FnOnce(&mut Self)) {
         if self.welcome_refused(action) {
@@ -290,12 +291,22 @@ pub(crate) fn welcome_create(&mut self, action: &str, handler: impl FnOnce(&mut 
         self.answer_welcome(handler);
     }
 
-/// `OnboardingAction::DoorImport`: refused like the creates; accepted, it
-/// runs and leaves Welcome inside this call, so Welcome is busy only for
-/// the call (cleared here, panic or not) and nothing is counted (import was
-/// never a `welcome_answers` action).
+/// `OnboardingAction::DoorImport`: refused like the creates (while busy:
+/// answered, with a status; off Welcome: silent), and also while the boot
+/// check of the saved wallet is pending, answered with
+/// `copy::BOOT_CHECK_PENDING_STATUS`, like a create or a restore: the
+/// published `welcome_busy` covers the check, and an import then would race
+/// the boot unlock. Accepted, it runs and leaves Welcome inside this call,
+/// so Welcome is busy only for the call (cleared here, panic or not) and
+/// nothing is counted (an accepted import was never a `welcome_answers`
+/// action).
 pub(crate) fn welcome_import(&mut self) {
         if self.welcome_refused("door-import") {
+            return;
+        }
+        if self.boot_check_pending {
+            println!("cb: welcome refused boot-check action=door-import");
+            self.refuse_answered(crate::copy::BOOT_CHECK_PENDING_STATUS);
             return;
         }
         self.welcome_busy = WelcomeBusy::Running;
@@ -331,6 +342,10 @@ pub fn answer_welcome(&mut self, handler: impl FnOnce(&mut Self)) {
         }));
         // The one clear of Welcome busy for an answered action.
         self.welcome_busy = WelcomeBusy::Idle;
+        // A tap refused while this action ran said "still working"; it has
+        // ended now (panic or not), so that status goes. A status the
+        // handler set of its own is left alone.
+        self.clear_status_if(crate::copy::WELCOME_BUSY_STATUS);
         self.welcome_answered();
         if let Err(payload) = r {
             std::panic::resume_unwind(payload);
@@ -343,10 +358,6 @@ pub fn answer_welcome(&mut self, handler: impl FnOnce(&mut Self)) {
 pub fn finish_restore(&mut self, r: Result<Option<String>, String>) {
         // Answered even if the activation panics on the actor.
         self.answer_welcome(|s| {
-            // A tap refused while this read ran said "still working"; the
-            // work is done now, so that status goes (a branch below that
-            // has its own status sets it).
-            s.clear_status_if(crate::copy::WELCOME_BUSY_STATUS);
             if let Some(m) = apply_restore_result(&mut s.view, r) {
                 s.activate_restored(m, true); // onboarding exit
             }

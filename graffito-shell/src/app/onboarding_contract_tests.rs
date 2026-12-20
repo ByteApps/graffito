@@ -25,6 +25,12 @@ impl State {
             Action::AccountPicker(x) => self.dispatch_account_picker(x),
             Action::EntropySource(x) => self.dispatch_entropy_source(x),
             Action::Dice(x) => self.dispatch_dice(x),
+            Action::Terms(x) => self.dispatch_terms(x),
+            // The driver's hand-wired `NavBack` arm, verbatim (it is not in
+            // `dispatch_ui`; a Driver is one-per-process).
+            Action::Ui(crate::UiAction::NavBack) => {
+                let _ = self.nav_back(&std::sync::atomic::AtomicBool::new(false), &mut |_| {});
+            }
             other => panic!("not routed in this test helper: {other:?}"),
         }
     }
@@ -74,8 +80,12 @@ fn run(st: &mut State, a: impl Into<Action>) -> Vec<Route> {
     seen
 }
 
+/// The header chevron / system back: `UiAction::NavBack`, dispatched as the
+/// driver routes it. It must move (every caller backs out of a screen).
 fn back(st: &mut State) {
-    assert!(st.nav_back(&std::sync::atomic::AtomicBool::new(false), &mut |_| {}));
+    let from = st.view.ui.screen;
+    run(st, crate::UiAction::NavBack);
+    assert_ne!(st.view.ui.screen, from, "back moved");
 }
 
 // ---- direct create paths ---------------------------------------------------
