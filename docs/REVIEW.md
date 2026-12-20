@@ -7,8 +7,8 @@ This is the bar for a pull request into `native-ui`. See `DEVELOPMENT.md` for se
 Each slice of work is its own PR into `native-ui`.
 
 1. Run `scripts/host-check.sh` before every push. `scripts/hooks/pre-push` does it for you once `git config core.hooksPath scripts/hooks` is set.
-2. Open the PR. Review it: code review (section 2), design review for UI (section 3), key and encryption review where it applies (section 4), a `scripts/native-verify.sh` run on the emulator, and PR CI (section 5).
-3. Fix every finding, then re-run what the fix touches.
+2. Open the PR. Review it: code review, including a `/code-review` pass (section 2), design review for UI (section 3), key and encryption review where it applies (section 4), a `scripts/native-verify.sh` run on the emulator, and PR CI (section 5).
+3. Handle every finding as in section 2's "When a review finds something", then re-run what the fix touches.
 4. When CI is green, merge with:
    `gh pr merge N -R ByteApps/graffito --merge --match-head-commit <sha>`
    The sha pins the merge to the commit you reviewed.
@@ -27,6 +27,28 @@ Look at:
 - **No secrets in logs.** No seed, key, passphrase or decrypted note text in `cb:` lines, logcat, errors or screenshots.
 - **Tests that fail without the fix.** Revert the fix and check the new test goes red.
 - **Test state comes from the shell.** Fixtures and `copy()` with named fields, never hand-built lists, and never a route assigned by hand.
+
+Then run Claude Code's built-in `/code-review` at medium effort on the PR (`/code-review medium --include-nits <PR URL>`; give the full URL, since a bare number resolves against whatever repo the session started in). `--include-nits` matters: a broken CLAUDE.md or REVIEW.md rule is graded a nit and is otherwise left out. Run it from a worktree of the PR's branch, so the files it reads for context match the diff. It is an independent pass for correctness bugs, and its value is that it is independent: whoever briefed or wrote the change shares its assumptions. Use the max or ultra levels only when the maintainer asks.
+
+### When a review finds something
+
+The same loop for every reviewer: `/code-review`, `/security-review`, the design reviewer, the key and encryption reviewer, and a failed CI run.
+
+1. **Check the finding before acting on it.** A reviewer can be wrong. Read the code it points at; if the finding does not hold, say why in the PR instead of changing code.
+2. **Fix it where it belongs.** A finding on a key or encryption path (section 4) goes to the `key-crypto-implementer`, however small the fix: the in-place exception below never applies there. Otherwise a one- or two-line fix is made in place, and anything larger goes back to the agent that wrote the unit, with the finding and the file and line.
+3. **Prove the fix.** For a code finding: add or tighten a test that fails without the fix, revert the fix once to watch it go red, and re-run `scripts/host-check.sh`. A design finding is proven by a new screenshot (section 3); a documentation finding needs only the corrected text.
+4. **Send it back to the same reviewer.** Blockers and fixes are re-reviewed by the reviewer that raised them, until it approves. A note is applied if it is cheap; otherwise it is written down as a follow-up (a DESIGN.md defect, or the PR description) so it is not lost.
+5. **Fix the source, in the same round.** The code fix makes this PR pass; the lasting fix is in whatever let the finding through, so the next brief, plan or change does not repeat it. Ask which layer should have caught it, and change that layer:
+   - a check, lint or test: section 6;
+   - the brief or plan the work started from (a rule the implementer was not given, a claim never checked against the code): the orchestration brief template the briefs are written from, or the plan;
+   - the agent's own instructions, when every brief would need the same rule;
+   - the guides: a word or control rule in [DESIGN.md](DESIGN.md), a missed design check in [DESIGN-REVIEW.md](DESIGN-REVIEW.md)'s learned checks, a review rule in this file.
+
+   Record it in the PR description next to the finding, and add an entry to section 6's list for every source fix, whichever layer it changed (as CLAUDE.md requires). A finding that no layer could reasonably have caught says so in the PR.
+
+Classes map across reviewers: `/code-review` and `/security-review` **important** counts as a blocker or fix, **nit** as a note, and **pre_existing** becomes a follow-up unless the PR made it worse. A finding rejected under step 1 closes when the reviewer agrees on re-review, or when the maintainer decides; it then no longer blocks.
+
+Nothing merges with an open blocker or fix, or without the key and encryption reviewer's approval where section 4 applies.
 
 ## 3. Design review
 
@@ -77,6 +99,7 @@ When a PR fails CI, or comes back from code or design review, the fix is not don
 
 Gates added so far, newest first, with the failure that prompted each:
 
+- A Welcome restore worker that panicked never answered, so Welcome stayed disabled until the app was killed; the boot check of the saved wallet had the same gap (a panicked probe or auto-unlock held every create). The key and encryption review of the fix (this PR) then found that a new integration test stored the BIP-39 "abandon" test vector with only `GRAFFITO_KEYCHAIN_MEMORY=1`, which `cargo test --release` ignores, so it would have replaced the developer's real saved wallet. Two rules: work whose answer a UI waits on must answer even if it panics (`Ctx::off_thread_answered`, `State::answer_welcome`; a boot check fails closed); and an integration test that reaches the keychain (stores, loads or deletes a secret, or starts a real driver) must force and assert the memory backend first (`force_memory_keychain()` and `memory_keychain_forced()`). `graffito-shell/tests/keychain_tests_force_memory.rs` checks every such function, and every `#[test]` in such a file, under `graffito-shell/tests`; `graffito-ffi/tests/driver_test_seams_off.rs` fails if the bridge sets either driver panic seam to anything but `false`.
 - `GateSelfTest.clippedTextGateCatchesTheLegacyResetDialog` failed on CI with `No compose hierarchies found in the app` after #143. Two holes: `check-bare-launches.sh` matched only `ActivityScenario.launch<MainActivity>`, so the `ActivityScenario.launch(ComponentActivity::class.java)` launches (this test and the screenshot passes) went unlinted; and `showAtLargestFont` retried only until the font scale applied, so `setContent` and the 30 s text wait ran once and a missing hierarchy threw straight out of `waitUntil`. A bare-ComponentActivity test now goes through `launchComposeAwaiting` (`LaunchRetry.kt`): each attempt is launch, configuration reaches the activity, `setContent`, ready-wait; any failure on the launch path (a timeout, a missing hierarchy, a destroyed activity, a failed launch, `setContent` or close) is a miss that closes the attempt's scenario and relaunches, and after 3 attempts the failure lists every attempt's reason. The lint now flags `ActivityScenario.launch(` with any argument, `launchActivity<`, `launchActivityForResult(` and `createAndroidComposeRule<` (exceptions carry a `bare-launch-ok:` reason). Not yet covered: `createComposeRule()` screen tests (eight files) launch without the retry and are not linted; moving them onto the helper is a follow-up.
 - The emulator's System UI crashed during a launch on #138 (a docs-only change): `KeyboardFlagsTest.theWindowsAreExcludedFromAutofill` threw `IllegalStateException: No compose hierarchies found in the app` from inside `waitUntil`, with `com.android.systemui` killed and "Activity pause timeout" in the log. A test that launches a fixture and waits for a tag now goes through `launchMainAwaiting` (`LaunchRetry.kt`): both that error and a timeout count as "not yet", and a miss closes the scenario, wakes and unlocks the device and relaunches, up to 3 launches. `scripts/check-bare-launches.sh` (host-check, CI, native-verify) stops a bare `ActivityScenario.launch<MainActivity>`; a launch that cannot use the helper says why with `// bare-launch-ok:`.
 - `keychain::is_synced` honoured only the forced stub, not `GRAFFITO_KEYCHAIN_MEMORY=1`, so a test process that set only the env switch made a real keychain query on every boot, and through it `load_secret_gated` and `reveal_secret` too (the key and encryption reviewer caught it). `is_synced` now checks `mem_keychain_enabled()` like the identity and RPC-credential store, load and delete functions; `load_secret_gated` and `reveal_secret` are covered through `is_synced` and `load_secret_protected` (`icloud_available` is not a keychain call). `graffito-platform/tests/mem_keychain_env.rs` drives every one of them with only the env switch set, in its own binary so the force cannot mask it, and fails at the first real-backend call. CI's Mac job now runs `cargo test -p graffito-platform`, which no CI job ran before.
@@ -134,3 +157,8 @@ Gates added so far, newest first, with the failure that prompted each:
 - A docs-only PR failed on `GateSelfTest`'s largest-font launch (#138): `settings put system font_scale` reached the app after the activity launched, and one 30 s wait on that activity never saw the new scale. The helper now waits in 10 s rounds and relaunches, up to three times. The same run's `::error` gave only the exception; `junit-totals.py` now puts the test name in the message too, so `--log-failed` shows it.
 - A pre-push host check in a fresh worktree filled the disk completely, the push failed and no command could run (2026-12-19): the floor and the reclaim lived only in native-verify. `scripts/ensure-disk-space.sh` now runs in the host check (so on every push), in native-verify's preflight and in `wt add`.
 - A push silently failed (#93: the local branch was `agent/...`, the remote `native-ui-...`, so a bare `git push` refuses, and a grep filter hid the error). Always push with an explicit `HEAD:<remote-branch>`, never filter push output to nothing, and confirm `git status -sb` is not "ahead" before saying a fix is in CI.
+
+## 7. Before the cutover to `main`
+
+The cutover merges `native-ui` into `main`, which ships to testers (section 1), and it is the maintainer's call. Before it, run Claude Code's built-in `/security-review` on the whole `native-ui` diff against `main`. The command reviews the current branch's pending changes and takes no base argument, so run it from a worktree on a branch made from `native-ui` whose upstream is `origin/main` (`git branch --set-upstream-to=origin/main`), and check its summary names the port's changes, not one slice. It covers what section 4 does not: exported Android components and intents, file permissions, what reaches logs, network handling, and the QR, deep-link and paste input that reaches the shell. Its findings go through the loop above; any finding on a key or encryption path goes to the section 4 pair.
+
