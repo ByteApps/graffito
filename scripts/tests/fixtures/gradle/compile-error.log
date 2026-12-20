@@ -1,0 +1,26 @@
+# CONSTRUCTED fixture, not a captured log: written from Gradle's real output format (the --info repository probing
+# lines, then the "What went wrong" block of a failed Kotlin compile task). It must classify as NOT retryable even
+# though the whole log contains "Could not find ... in google()" lines.
+> Task :app:preBuild UP-TO-DATE
+Resolving dependency org.jetbrains.kotlin:kotlin-stdlib:2.5.0
+Could not find org.jetbrains.kotlin:kotlin-stdlib:2.5.0 in google()
+Could not GET 'https://dl.google.com/dl/android/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.5.0/kotlin-stdlib-2.5.0.pom'. Received status code 404 from server: Not Found
+Resource missing. [HTTP GET: https://dl.google.com/dl/android/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.5.0/kotlin-stdlib-2.5.0.pom]
+Found locally available resource with matching checksum: kotlin-stdlib-2.5.0.pom in maven_central(https://repo.maven.apache.org/maven2/)
+> Task :app:compileDebugKotlin FAILED
+e: file:///home/runner/work/graffito/graffito/android/native/app/src/main/java/com/byteapps/graffito/MainActivity.kt:41:17 Unresolved reference 'notAFunction'.
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:compileDebugKotlin'.
+> A failure occurred while executing org.jetbrains.kotlin.compilation.KotlinCompilerRunnerKt$compile
+   > Compilation error. See log for more details
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1m 12s

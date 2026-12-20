@@ -653,6 +653,23 @@ fn effects_are_re_dispatched_after_the_handler() {
 }
 
 #[test]
+fn welcome_answers_rises_once_per_finished_create_even_with_the_same_error() {
+    let f = Fixture::start(false, false);
+    f.wait("terms", |a| a.route() == Route::Terms);
+    f.app.dispatch(Action::Terms(TermsAction::AcceptTerms));
+    f.wait("onboarding", |a| on_welcome(a));
+    let seen = f.app.onboarding().welcome_answers;
+    // A word count no create takes: the same status text both times.
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateDevice(13)));
+    f.wait("first answer", |a| a.onboarding().welcome_answers == seen + 1);
+    let text = f.app.ui().status;
+    assert!(!text.is_empty());
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateDevice(13)));
+    f.wait("second answer", |a| a.onboarding().welcome_answers == seen + 2);
+    assert_eq!(f.app.ui().status, text, "the status did not change, the counter did");
+}
+
+#[test]
 fn worker_thread_results_reach_the_listener_through_the_queue() {
     // The boot "ready" flag is set by a timer worker that can only get to
     // State through `post`; the saved-key probe is a keychain worker doing the
