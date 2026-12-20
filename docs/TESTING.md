@@ -356,3 +356,29 @@ stored as UTC; `--level` defaults to `medium` for code reviews and empty otherwi
 FILE.jsonl ...` is a one-off that reads `/code-review` results and key-review
 verdicts out of Claude Code transcripts and appends them the same way; it
 prints counts only.
+
+### Known limits
+
+What a review found, or what is known to be crude, and was left for the weekly
+review to show whether it matters. Fix an item when the numbers it touches start
+driving a decision.
+
+- A7 "Repeat mistakes" is crude: recurrence is a category seen in two or more PRs,
+  and a gate counts as new when its text matches no older bullet. The ledger has no
+  gate id per finding. When the gate list is younger than the window (it began on
+  2026-12-19), every gate counts as added.
+- A8 escapes are a text match on "fixes #N", "regression", a main-bug phrase or a
+  `Revert` title. A fix that never names its origin is missed.
+- Backfilled review records have `sha: null`, so review rounds (A2) count each
+  timestamp as a round, and A1 falls back to authored dates for them.
+- A reviewed sha that is gone from the PR (amend, rebase, force-push) counts as one
+  round of rework, even for a pure rebase.
+- `gh pr view` may return only the first commits of a very long PR; such a PR could
+  read as having fewer commits than it has. Not measured.
+- B1 counts first-parent commits on the local `origin/main` or `main`; a stale ref
+  undercounts. B4 time to restore is PR-level while no push CI on the base fails.
+- C2 reads annotations only; a runner loss that left none is missed, and jobs whose
+  annotations were skipped or failed to fetch are reported apart, not counted.
+- C3 (conflicts) is not recorded: GitHub keeps no merge-state history.
+- The per-run cache holds finished runs for 24 hours; a run re-run inside that time
+  is read from the cache until it expires.

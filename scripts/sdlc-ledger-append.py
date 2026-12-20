@@ -137,7 +137,7 @@ def parse_findings_arg(s):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--pr", type=int, required=True)
-    ap.add_argument("--sha", help="full head sha reviewed (required with --stdin; otherwise defaults to the PR's current head, null if unknown)")
+    ap.add_argument("--sha", help="full head sha reviewed (required with --stdin; without it and without --at, the PR's current head; with --at and no --sha, none)")
     ap.add_argument("--kind", default="code-review", choices=["code-review", "key-review", "design-review"])
     ap.add_argument("--level", default=None, help="review effort level; default medium for code-review, empty for the other kinds")
     ap.add_argument("--at", help="ISO 8601 time (default now); stored as UTC")
@@ -161,7 +161,8 @@ def main(argv=None):
         except ValueError:
             ap.error("--at %r is not an ISO 8601 time" % a.at)
         at = (t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    sha = a.sha or head_sha(a.pr, a.repo)  # without --sha, the PR's current head
+    # --at without --sha stores no sha (the record is keyed on its time); the PR's current head is never guessed in that case.
+    sha = a.sha or (None if a.at else head_sha(a.pr, a.repo))
     if not sha and not a.at:
         ap.error("no --sha given and the PR's head could not be read: give --sha, or --at to key the record on its time")
     level = a.level if a.level is not None else ("medium" if a.kind == "code-review" else "")

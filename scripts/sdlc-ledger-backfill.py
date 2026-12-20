@@ -109,7 +109,7 @@ def prs_in(text, repo, cache):
 
 
 def scan(path, repo, marks, branch_cache):
-    tool_uses, found = {}, []
+    tool_uses, found, cr_by_id = {}, [], {}
     seen = set()
     for o in rows_of(path):
         msg = o.get("message")
@@ -134,15 +134,14 @@ def scan(path, repo, marks, branch_cache):
             pm = re.search(r"github\.com/%s/pull/(\d+)" % re.escape(repo), args)  # the URL names the repo; a bare number does not
             items = ledger.parse_findings_array(body)
             if pm and items is not None:
-                key = ("cr", m.group(1), json.dumps(items, sort_keys=True))
-                if key not in seen:
-                    seen.add(key)
-                    pr = int(pm.group(1))
-                    counts, cats, cites = ledger.summarize_findings(items)
-                    lv = LEVEL_RE.search(args)
-                    found.append({"pr": pr, "sha": sha_for(pr, at, marks), "at": at, "kind": "code-review",
-                                  "level": lv.group(1) if lv else "medium",
-                                  "findings": counts, "categories": cats, "policy_cites": cites, "verdict": ""})
+                # One review per tool-use id: the agent may notify again after being resumed, and its LAST
+                # notification carries the final findings.
+                pr = int(pm.group(1))
+                counts, cats, cites = ledger.summarize_findings(items)
+                lv = LEVEL_RE.search(args)
+                cr_by_id[m.group(1)] = {"pr": pr, "sha": sha_for(pr, at, marks), "at": at, "kind": "code-review",
+                                        "level": lv.group(1) if lv else "medium", "findings": counts, "categories": cats,
+                                        "policy_cites": cites, "verdict": ""}
             continue
         # reviewer verdicts: only from a reviewer agent's own notification
         kind = REVIEWERS.get(str(tu["input"].get("subagent_type", ""))) if tu and tu["name"] in ("Agent", "Task") else None
@@ -160,7 +159,7 @@ def scan(path, repo, marks, branch_cache):
                     found.append({"pr": pr, "sha": None, "at": at, "kind": kind, "level": "",
                                   "findings": {k: 0 for k in ledger.BUCKETS}, "categories": [], "policy_cites": 0,
                                   "verdict": verdict})
-    return found
+    return found + list(cr_by_id.values())
 
 
 def main(argv=None):

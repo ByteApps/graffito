@@ -55,8 +55,12 @@ def run_gh(args):
 
 def run_git(args):
     """Runs in the repository root, so the script works from any directory."""
-    r = subprocess.run(["git"] + args, capture_output=True, text=True, timeout=120, cwd=str(ROOT))
-    return r.stdout if r.returncode == 0 else ""
+    """Output of the git command, "" when it succeeded with no output, None when it failed or could not run."""
+    try:
+        r = subprocess.run(["git"] + args, capture_output=True, text=True, timeout=120, cwd=str(ROOT))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout if r.returncode == 0 else None
 
 
 def gh_text(args, default=""):
@@ -176,10 +180,13 @@ def collect(repo, base, since, until, bounds=()):
     raw["main_prs"] = gh_json(["pr", "list", "--repo", repo, "--base", "main", "--state", "merged", "--search",
                                "merged:" + window, "--limit", "1000", "--json", "number,mergedAt"])
     # Pushes to main: first-parent commits only, so a merged branch's own commits are not counted as pushes.
-    main_ref = next((r_ for r_ in ("origin/main", "main") if run_git(["rev-parse", "--verify", "-q", r_]).strip()), None)
+    main_ref = next((r_ for r_ in ("origin/main", "main") if (run_git(["rev-parse", "--verify", "-q", r_]) or "").strip()), None)
     if main_ref:
         out = run_git(["log", "--first-parent", "--format=%cI", main_ref, "--since=" + since.strftime("%Y-%m-%dT%H:%M:%SZ"),
                        "--until=" + until.strftime("%Y-%m-%dT%H:%M:%SZ")])
+        if out is None:
+            NOTES.append("git log of %s failed: pushes to main not counted" % main_ref)
+            out = ""
     else:
         out = ""
         NOTES.append("no local main ref: pushes to main not counted (git fetch origin main)")
@@ -206,6 +213,7 @@ def collect(repo, base, since, until, bounds=()):
     raw["annotations"] = {}  # job id -> [messages]
     calls = 0
     capped = False
+    missing = set()  # failed or cancelled jobs whose annotations were skipped (cap) or could not be fetched
     for run in sorted(raw["runs"], key=lambda x: x["createdAt"], reverse=True):
         n = int(run.get("attempt") or 1)
         if not (n > 1 or run.get("conclusion") in ("failure", "cancelled")):
@@ -232,11 +240,16 @@ def collect(repo, base, since, until, bounds=()):
                 ann = {}
                 for j in jobs:
                     if j.get("conclusion") in ("failure", "cancelled") and calls > API_CAP:
-                        capped = True  # annotations skipped: C2 undercounts, and the NOTE says so
+                        capped = True  # annotations skipped: C2 leaves the job out, and the NOTE says so
+                        missing.add(j["id"])
                     elif j.get("conclusion") in ("failure", "cancelled"):
+                        f1 = FAILS[0]
                         a_ = gh_json(["api", "repos/%s/check-runs/%s/annotations" % (repo, j["id"])])
                         calls += 1
-                        ann[str(j["id"])] = [str(x.get("message", "")) for x in a_]
+                        if FAILS[0] != f1:
+                            missing.add(j["id"])  # the fetch failed: unknown, not "no annotations"
+                        else:
+                            ann[str(j["id"])] = [str(x.get("message", "")) for x in a_]
                 hit = {"conclusion": concl, "updated_at": upd, "jobs": jobs, "annotations": ann}
                 # Never cache a result that stands in for a failed call or a skipped annotation fetch.
                 if done and calls <= API_CAP and FAILS[0] == fails0:
@@ -247,6 +260,7 @@ def collect(repo, base, since, until, bounds=()):
         if per is not None:
             raw["attempts"][rid] = per
     raw["api_cap_hit"] = capped
+    raw["annotations_missing"] = missing
     if raw["api_cap_hit"]:
         NOTES.append("API call cap (%d) hit: job and annotation detail is partial" % API_CAP)
     # Gate-list snapshots: the tip, and just before each boundary a window can start at.
@@ -290,7 +304,7 @@ def gate_key(entry):
 def base_ref(base):
     """origin/<base> if it resolves, else <base>; an error when neither does."""
     for ref in ("origin/" + base, base):
-        if run_git(["rev-parse", "--verify", "-q", ref]).strip():
+        if (run_git(["rev-parse", "--verify", "-q", ref]) or "").strip():
             return ref
     raise SystemExit("sdlc-metrics: cannot resolve base %r in %s (try: git fetch origin %s)" % (base, ROOT, base))
 
@@ -299,19 +313,29 @@ def gate_entries(base, when):
     """Gate list at the tip of origin/<base> (when=None), or just before `when`. docs/gates.d/ if present, else REVIEW.md s.6."""
     ref = base_ref(base)
     if when is not None:
-        rev = run_git(["rev-list", "-1", "--before=" + when.strftime("%Y-%m-%dT%H:%M:%SZ"), ref]).strip()
+        out = run_git(["rev-list", "-1", "--before=" + when.strftime("%Y-%m-%dT%H:%M:%SZ"), ref])
+        if out is None:
+            return {"format": "unknown", "entries": [], "why": "git rev-list failed on %s" % ref}
+        rev = out.strip()
         if not rev:  # not the same as "the file was absent": there is no commit to look at
-            return {"format": "unknown", "entries": [], "why": "no commit on %s before %s (shallow clone, or git failed)" % (ref, when.date())}
+            return {"format": "unknown", "entries": [], "why": "no commit on %s before %s (shallow clone?)" % (ref, when.date())}
     else:
         rev = ref
-    files = [f for f in run_git(["ls-tree", "-r", "--name-only", rev, "docs/gates.d"]).split("\n") if f.strip()]
+    tree = run_git(["ls-tree", "-r", "--name-only", rev, "docs/gates.d"])
+    if tree is None:
+        return {"format": "unknown", "entries": [], "why": "git ls-tree failed at %s" % rev[:8]}
+    files = sorted(f for f in tree.split("\n") if f.strip() and not Path(f).name.lower().startswith("readme"))
     if files:
-        return {"format": "gates.d", "entries": sorted(f for f in files if not Path(f).name.lower().startswith("readme"))}
+        texts = {f: (run_git(["show", rev + ":" + f]) or "").strip() for f in files}
+        return {"format": "gates.d", "entries": files, "texts": texts}
+    present = run_git(["ls-tree", "--name-only", rev, "docs/REVIEW.md"])
+    if present is None:
+        return {"format": "unknown", "entries": [], "why": "git ls-tree failed at %s" % rev[:8]}
+    if not present.strip():
+        return {"format": "none", "entries": []}  # the file really was not there yet
     text = run_git(["show", rev + ":docs/REVIEW.md"])
     if not text:
-        if run_git(["ls-tree", "--name-only", rev, "docs/REVIEW.md"]).strip():
-            return {"format": "unknown", "entries": [], "why": "docs/REVIEW.md exists at %s but git could not read it" % rev[:8]}
-        return {"format": "none", "entries": []}  # the file really was not there yet
+        return {"format": "unknown", "entries": [], "why": "docs/REVIEW.md exists at %s but git could not read it" % rev[:8]}
     m = re.search(r"^## 6\..*?(?=^## 7\.|\Z)", text, re.S | re.M)
     entries = [l[2:90] for l in (m.group(0).splitlines() if m else []) if l.startswith("- ")]
     return {"format": "review-md-s6", "entries": entries}
@@ -519,15 +543,11 @@ def compute(raw, ledger, ci_watch, since, until, base):
                if g_tip["format"] == "gates.d" else
                "REVIEW.md section 6 bullets at the tip with no match before the window (compared on letters and digits only, first 40)")
     elif g_tip["format"] == "gates.d":
-        # The list moved from REVIEW.md bullets to docs/gates.d files inside the window: the file names carry their date.
-        # Half-open on dates: a file dated on the until day belongs to the next window when until is midnight.
-        end = until.date() if until == until.replace(hour=0, minute=0, second=0, microsecond=0) else until.date() + dt.timedelta(days=1)
-        added = 0
-        for e in g_tip["entries"]:
-            dm = re.match(r"(\d{4}-\d{2}-\d{2})-", Path(e).name)
-            if dm and since.date() <= dt.date.fromisoformat(dm.group(1)) < end:
-                added += 1
-        how = "gate files dated inside the window (the list changed format inside it)"
+        # The list moved from REVIEW.md bullets to docs/gates.d files: a file whose text matches an old bullet is the same
+        # gate, migrated, and is not new.
+        texts = g_tip.get("texts", {})
+        added = sum(1 for e in g_tip["entries"] if gate_key(texts.get(e, e)) not in old_keys)
+        how = "gate files at the tip whose text matches no REVIEW.md section 6 bullet from before the window"
     else:
         added = max(0, len(g_tip["entries"]) - len(g_old["entries"]))
         how = "count delta (the gate list changed format inside the window)"
@@ -652,7 +672,7 @@ def compute(raw, ledger, ci_watch, since, until, base):
     # Harness extras
     sha_runs = {x["headSha"] for x in win_runs if x.get("event") == "pull_request"}
     hist = {}  # sha -> [(time, jobname, ok)]
-    inspected = infra = 0
+    inspected = infra = unavailable = 0
     infra_jobs = []
     win_ids = {x["databaseId"]: x["headSha"] for x in win_runs}
     pr_ids = {x["databaseId"] for x in win_runs if x.get("event") == "pull_request"}
@@ -665,7 +685,9 @@ def compute(raw, ledger, ci_watch, since, until, base):
                 t = ts(j.get("completed_at") or j.get("started_at") or a["updated_at"])
                 if t is not None and j.get("conclusion") in ("success", "failure") and rid in pr_ids:  # same population as the denominator
                     hist.setdefault(sha, []).append((t, j["name"], j["conclusion"] == "success"))
-                if j.get("conclusion") in ("failure", "cancelled"):
+                if j.get("conclusion") in ("failure", "cancelled") and j["id"] in raw.get("annotations_missing", ()):
+                    unavailable += 1  # annotations skipped or failed: neither an infra failure nor a clean one
+                elif j.get("conclusion") in ("failure", "cancelled"):
                     inspected += 1
                     if any(INFRA_RE.search(m) for m in raw["annotations"].get(j["id"], [])):
                         infra += 1
@@ -687,8 +709,11 @@ def compute(raw, ledger, ci_watch, since, until, base):
                     " The API call cap was hit, so this undercounts." if raw.get("api_cap_hit") else ""))
     c2 = metric("C2", "Runner-infrastructure failures", "harness",
                 "Failed or cancelled jobs whose annotations mention 'not acquired by Runner' (the runner-shortage message).",
-                "gh check-run annotations", "measured", {"infra_jobs": infra, "failed_or_cancelled_jobs_inspected": inspected},
-                "Annotations only; a runner loss that left no annotation is missed.")
+                "gh check-run annotations", "measured", {"infra_jobs": infra, "failed_or_cancelled_jobs_inspected": inspected,
+                                              "annotations_unavailable": unavailable},
+                "Annotations only; a runner loss that left no annotation is missed. Jobs whose annotations were skipped at the API "
+                "cap or failed to fetch are left out of both counts (%d here)." % unavailable
+                + (" WARNING: the API call cap was hit, so C2 undercounts." if raw.get("api_cap_hit") else ""))
     c3 = metric("C3", "Conflicts", "harness", "PRs that were DIRTY at some point.", "none", "not recorded",
                 {"status": "skipped"},
                 "GitHub's timeline has no merge-state event, only the current mergeStateStatus, so history cannot be read cheaply.")
@@ -899,7 +924,7 @@ def self_test():
         if args[0] == "rev-list":  # the gate list as it stood before the 3rd was "old"; later snapshots are the tip's
             return "old\n" if args[2][len("--before="):] < "2026-12-04" else "origin-late\n"
         if args[0] == "ls-tree":
-            return ""
+            return "docs/REVIEW.md\n" if args[-1] == "docs/REVIEW.md" else ""
         if args[0] == "log":
             return "2026-12-05T00:00:00+00:00\n2026-12-06T00:00:00+00:00\n"
         if args[0] == "show":
@@ -1250,14 +1275,6 @@ def self_test():
             fu = [dict(p_, title="Follow-up to #1", body="") if p_["number"] == 3 else p_ for p_ in slice_raw(raw, since, until)["prs"]]
             a8 = next(x for x in compute(dict(slice_raw(raw, since, until), prs=fu), load_ledger(led), [], since, until, "native-ui")["metrics"] if x["id"] == "A8")["value"]
             eq((a8["escaped_prs"], a8["planned_follow_ups_weak_signal"]), ([2], [3]), "follow-up apart")
-            # 3: a gate file dated on the until day is the next window's when until is midnight, this one's when it is not.
-            gd = {"old": {"format": "review-md-s6", "entries": ["x"]}, "tip": {"format": "gates.d", "entries": [
-                "docs/gates.d/2026-12-10-01-in.md", "docs/gates.d/2026-12-11-01-edge.md"]}}
-            a7m = next(x for x in compute(dict(slice_raw(raw, since, until), gates=gd), load_ledger(led), [], since, until, "native-ui")["metrics"] if x["id"] == "A7")
-            eq(a7m["value"]["gates_added"], 1, "until at midnight excludes its own day")
-            until_noon = ts("2026-12-11T12:00:00Z")
-            a7n = next(x for x in compute(dict(slice_raw(raw, since, until), gates=gd), load_ledger(led), [], since, until_noon, "native-ui")["metrics"] if x["id"] == "A7")
-            eq(a7n["value"]["gates_added"], 2, "until mid-day includes its day")
             # 4: a verdict record never takes a marker's sha.
             tp2 = Path(d) / "t2.jsonl"
             tp2.write_text("\n".join(json.dumps(x) for x in rows) + "\n")
@@ -1270,11 +1287,50 @@ def self_test():
             rawn = dict(slice_raw(raw, since, until), attempts={**raw["attempts"], 31: {1: nt, 2: nt2}})
             compute(rawn, load_ledger(led), [], since, until, "native-ui")
 
-            # The list changed format inside the window: gates are the docs/gates.d files dated in it.
-            gm = dict(slice_raw(raw, since, until), gates={"old": {"format": "review-md-s6", "entries": ["x"]}, "tip": {"format": "gates.d", "entries": [
-                "docs/gates.d/2026-11-30-01-before.md", "docs/gates.d/2026-12-03-01-in.md", "docs/gates.d/2026-12-10-02-in.md", "docs/gates.d/2026-12-12-01-after.md"]}})
-            a7 = next(x for x in compute(gm, load_ledger(led), [], since, until, "native-ui")["metrics"] if x["id"] == "A7")
-            eq(a7["value"]["gates_added"], 2, "gates.d dated inside the window")
+            # ---- fifth review round ----
+            # 1: gate files migrated from REVIEW.md bullets match by text and are not new.
+            gmig = {"old": {"format": "review-md-s6", "entries": ["A test that skipped itself", "Two verify runs at once"]},
+                    "tip": {"format": "gates.d", "entries": ["docs/gates.d/2026-12-19-01-a.md", "docs/gates.d/2026-12-19-02-b.md", "docs/gates.d/2026-12-20-01-c.md"],
+                            "texts": {"docs/gates.d/2026-12-19-01-a.md": "A test that skipped itself!", "docs/gates.d/2026-12-19-02-b.md": "Two verify runs at once.",
+                                      "docs/gates.d/2026-12-20-01-c.md": "A genuinely new gate"}}}
+            a7g = next(x for x in compute(dict(slice_raw(raw, since, until), gates=gmig), load_ledger(led), [], since, until, "native-ui")["metrics"] if x["id"] == "A7")
+            eq(a7g["value"]["gates_added"], 1, "migrated gates are matched by text")
+            # 2: jobs whose annotations are missing are left out of C2 and counted apart.
+            rawm = dict(slice_raw(raw, since, until), annotations_missing={311}, api_cap_hit=True)
+            c2 = next(x for x in compute(rawm, load_ledger(led), [], since, until, "native-ui")["metrics"] if x["id"] == "C2")
+            eq((c2["value"]["infra_jobs"], c2["value"]["failed_or_cancelled_jobs_inspected"], c2["value"]["annotations_unavailable"]), (0, 2, 1), "C2 leaves out missing")
+            assert "WARNING" in c2["notes"] and "(1 here)" in c2["notes"]
+            old_delay, RETRY_DELAY = RETRY_DELAY, 0
+            run_gh = no_annotations
+            old_cache, CACHE_DIR = CACHE_DIR, Path(d) / "api-cache-5"
+            rawf = collect(REPO, "native-ui", since, until)
+            assert {101, 301, 311} <= rawf["annotations_missing"], rawf["annotations_missing"]
+            run_gh, RETRY_DELAY, CACHE_DIR = fake_gh, old_delay, old_cache
+            del NOTES[:]
+            # 3: a resumed review agent notifies twice; the record keeps the last findings.
+            two_rows = [tu("c9", "Skill", {"skill": "code-review", "args": "medium https://github.com/ByteApps/graffito/pull/210"}),
+                        note("c9", '[{"severity":"nit"}]', at="2026-12-05T11:00:00Z"),
+                        note("c9", '[{"severity":"important"},{"severity":"important"}]', at="2026-12-05T11:30:00Z")]
+            t9 = Path(d) / "t9.jsonl"
+            t9.write_text("\n".join(json.dumps(x) for x in two_rows) + "\n")
+            got9 = back.scan(str(t9), "ByteApps/graffito", {}, {})
+            eq([(x["pr"], x["findings"]["important"], x["at"]) for x in got9], [(210, 2, "2026-12-05T11:30:00Z")], "last notification wins")
+            # 4: --at without --sha stores no sha, never the current head.
+            app.head_sha = lambda pr, repo: "f" * 40
+            l4 = Path(d) / "l4.jsonl"
+            app.main(["--pr", "4", "--at", "2026-12-05T10:00:00Z", "--ledger", str(l4)])
+            eq(app.read_ledger(l4)[0]["sha"], None, "--at without --sha")
+            # 5: a git failure is told apart from empty output, and gives an unknown gate list and a NOTE.
+            eq(saved[1](["config", "--get", "no.such.key.here"]), None, "failed git is None")
+            eq(saved[1](["ls-tree", "--name-only", "HEAD", "no/such/path"]), "", "empty output is empty, not None")
+            run_git = lambda args: None if args[0] == "ls-tree" else fake_git(args)
+            gk2 = gate_entries("native-ui", None)
+            eq(gk2["format"], "unknown", "git failure is unknown")
+            run_git = fake_git
+            del NOTES[:]
+            a7u = next(x for x in compute(dict(slice_raw(raw, since, until), gates={"old": gk2, "tip": gk2}), load_ledger(led), [], since, until, "native-ui")["metrics"] if x["id"] == "A7")
+            assert a7u["value"]["gates_added"] is None and NOTES
+            del NOTES[:]
             # 12: a record with no time is skipped.
             lt = Path(d) / "lt"
             lt.mkdir()
