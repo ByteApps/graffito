@@ -361,13 +361,15 @@ jobs:
             why=
             # Gradle's default level prints "Received status code 429 from server: Too Many Requests"; --info
             # prints the HTTP/1.1 status line "HTTP/1.1 429 Too Many Requests".
-            if grep -qE 'status code 429|HTTP/[0-9.]+ 429' "$RUNNER_TEMP/gradle-build.log"; then
+            # A redirected plugin download logs "Failed to get resource: GET. [HTTP 429: https://repo.maven…" (captured
+            # from run 50594783096, #148).
+            if grep -qE 'status code 429|HTTP/[0-9.]+ 429|\[HTTP 429:' "$RUNNER_TEMP/gradle-build.log"; then
               why=" (HTTP 429: the repository is rate limiting this runner)"
             fi
             echo "::warning::Gradle dependency download failed$why (attempt $attempt of 3); retrying in ${wait_s}s."
             if [ -n "$refresh" ]; then
               echo "::group::retry $attempt: repository lines for the failed resolution"
-              grep -E 'gradle\.plugin|Received status code|Could not (GET|HEAD|resolve)|Connect|timed out|Resource missing' "$RUNNER_TEMP/gradle-build.log" | head -40 || true
+              grep -E 'gradle\.plugin|Received status code|HTTP 429|Could not (GET|HEAD|resolve)|Connect|timed out|Resource missing' "$RUNNER_TEMP/gradle-build.log" | head -40 || true
               echo "::endgroup::"
             fi
             sleep "$wait_s"
