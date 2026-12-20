@@ -1,0 +1,1 @@
+The phone test kit sent the tester to screens that don't exist (a Settings path, Network on the import screen, a "Contacts" screen), written from memory of the Slint app instead of from the native UI. Every step in a hand-test script names the path as the native screens label it, checked against the Kotlin source (or walked on the emulator) before it goes to the tester.

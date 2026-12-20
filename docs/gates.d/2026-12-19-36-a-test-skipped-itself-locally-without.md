@@ -1,0 +1,1 @@
+A test skipped itself locally without a CI-only env var (the Slint UI harness needs `SLINT_EMIT_DEBUG_INFO=1`). native-verify now runs it with the same env as CI (#107). Worker done-commands must too.
