@@ -22,6 +22,10 @@ app-core/src/seedqr.rs
 app-core/src/spending.rs
 app-core/src/compose.rs
 app-core/src/confirm.rs
+# Key import, and the PSBT built for signing and validated after it.
+app-core/src/pgp_import.rs
+app-core/src/psbt_build.rs
+app-core/src/psbt_finalize.rs
 app-core/tests/security_label_contract.rs
 
 # graffito-platform: keychain (Apple and Android Keystore backends),

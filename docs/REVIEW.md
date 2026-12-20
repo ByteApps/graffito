@@ -46,7 +46,7 @@ The paths:
 
 - `notes-core/`
 - `graffito-core/` (the seclabel module)
-- `app-core/`: identity, derive, keyexport, passphrase, pqkeys, secret_file, seedqr, spending, and the compose and confirm signing paths
+- `app-core/`: identity, derive, keyexport, passphrase, pqkeys, secret_file, seedqr, spending, pgp_import (key import), psbt_build and psbt_finalize (what gets signed and checked after signing), and the compose and confirm signing paths
 - `graffito-platform/`: keychain, data_protection, presence
 - native code that stores or shows secrets
 
