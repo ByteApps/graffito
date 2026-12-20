@@ -43,7 +43,13 @@ trap 'exit 2' ERR
 
 KEY_RE='FAIL|error:|error\[|panicked at|assertion|host check:|FAILED|Test.*failed'
 
-die() { echo "ci-watch: $*" >&2; exit 2; }
+# ERRF holds the stderr of the last failed attempt of `retry`; die prints it so a failure says why.
+ERRF=""
+die() {
+  echo "ci-watch: $*" >&2
+  if [ -n "$ERRF" ] && [ -s "$ERRF" ]; then echo "ci-watch: last gh error: $(tail -n 3 "$ERRF" | tr '\n' ' ')" >&2; fi
+  exit 2
+}
 
 # classify_job <annotation messages> <job conclusion>  ->  timeout | shortage | superseded | cancelled | code
 classify_job() {
@@ -58,7 +64,7 @@ classify_job() {
 retry() {
   local n=0 out
   while :; do
-    if out="$("$@" 2>/dev/null)"; then printf '%s\n' "$out"; return 0; fi
+    if out="$("$@" 2>"${ERRF:-/dev/null}")"; then printf '%s\n' "$out"; return 0; fi
     n=$((n + 1)); [ "$n" -lt 3 ] || return 1
     sleep $((n * ${CI_WATCH_RETRY_SLEEP:-5}))
   done
@@ -70,6 +76,7 @@ int_or_die() { case "$2" in ''|*[!0-9]*) die "$1 must be a whole number, got '$2
 watch() {
   local pr="${1:-}" repo="${2:-ByteApps/graffito}"
   [ -n "$pr" ] || die "usage: scripts/ci-watch.sh <pr-number> [repo] | --self-test"
+  ERRF="$(mktemp)"; trap 'rm -f "$ERRF"' EXIT
   int_or_die CI_WATCH_RUN_MAX "${CI_WATCH_RUN_MAX:-150}"; int_or_die CI_WATCH_POLL "${CI_WATCH_POLL:-60}"
   int_or_die CI_WATCH_WAIT "${CI_WATCH_WAIT:-600}"; int_or_die "PR number" "$pr"
   if [ "${CI_WATCH_SELF_TEST:-}" != 1 ] && [ "${CI_WATCH_POLL:-60}" -lt 10 ]; then die "CI_WATCH_POLL must be at least 10 seconds (GitHub rate limits)"; fi
@@ -103,7 +110,7 @@ watch() {
   job_log_excerpt() {
     local full
     full="$(retry gh api --allow-escape-sequences "repos/$repo/actions/jobs/$1/logs")" || return 1
-    printf '%s\n' "$full" | LC_ALL=C sed $'s/\033\\[[0-9;]*[A-Za-z]//g' | awk '{print} /##\[error\]The operation was canceled/{exit}'
+    printf '%s\n' "$full" | LC_ALL=C sed $'s/\033\\[[0-9;]*[A-Za-z]//g' | awk '!done{print} /##\[error\]The operation was canceled/{done=1}'
   }
   read_pr
 
@@ -177,13 +184,13 @@ watch() {
 
     # Report each job that is not success, skipped or neutral.
     local jobs jid jconc jname log steps keys ann kind code=0 infra=0 unknown=0 cancelled_names=""
-    jobs="$(gh run view "$run" -R "$repo" --json jobs \
+    jobs="$(retry gh run view "$run" -R "$repo" --json jobs \
       --jq '.jobs[] | select(.conclusion!="success" and .conclusion!="skipped" and .conclusion!="neutral") | "\(.databaseId)\t\(.conclusion)\t\(.name)"')" \
       || die "could not read the jobs of run $run"
     while IFS=$'\t' read -r jid jconc jname; do
       [ -n "$jid" ] || continue
       # A job that never got a runner has no step log; GitHub puts the reason in the job's annotations.
-      if ! ann="$(gh api --paginate "repos/$repo/check-runs/$jid/annotations" --jq '.[].message' 2>/dev/null)"; then
+      if ! ann="$(retry gh api --paginate "repos/$repo/check-runs/$jid/annotations" --jq '.[].message')"; then
         echo "== job: $jname ($jconc, id $jid)"
         echo "UNKNOWN: could not read this job's annotations, so it cannot be told from infrastructure; try again"
         unknown=$((unknown + 1)); continue
@@ -191,7 +198,7 @@ watch() {
       kind="$(classify_job "$ann" "$jconc")"
       if [ "$kind" = "cancelled" ]; then cancelled_names="$cancelled_names$jname ($jconc, id $jid)"$'\n'; continue; fi
       echo "== job: $jname ($jconc, id $jid)"
-      steps="$(gh run view "$run" -R "$repo" --json jobs \
+      steps="$(retry gh run view "$run" -R "$repo" --json jobs \
         --jq ".jobs[] | select(.databaseId==$jid) | .steps[] | select(.conclusion==\"failure\" or .conclusion==\"cancelled\") | .name" || true)"
       case "$kind" in
         shortage|superseded)
@@ -205,7 +212,7 @@ watch() {
         *) echo "failed steps: ${steps:-none recorded}" | tr '\n' ' '; echo ;;
       esac
       code=$((code + 1))
-      log="$(gh run view "$run" -R "$repo" --log-failed --job "$jid" 2>&1 || true)"
+      log="$(retry gh run view "$run" -R "$repo" --log-failed --job "$jid" || true)"
       # --log-failed prints nothing for a step that was cancelled (a timeout): read the whole job log instead.
       if [ "$kind" = "timeout" ] || [ -z "${log//[[:space:]]/}" ]; then
         log="$(job_log_excerpt "$jid")" || log="(the job log could not be read: gh api repos/$repo/actions/jobs/$jid/logs)"
@@ -303,6 +310,7 @@ case "$args" in
   "api"*"check-runs/"*"/annotations"*)
     j="${args#*check-runs/}"; j="${j%%/*}"
     [ "$FAKE" = annfail ] && exit 1
+    if [ "$FAKE" = flakyann ] && [ "$(bump annflake)" -le 2 ]; then echo "stub: annotations blip" >&2; exit 1; fi
     case "$j" in
       12) cat "$FIXTURES/shortage-annotations.json" | { [ -n "$JQ_EXPR" ] && jq -r "$JQ_EXPR" || cat; } ;;
       13) cat "$FIXTURES/superseded-annotations.json" | { [ -n "$JQ_EXPR" ] && jq -r "$JQ_EXPR" || cat; } ;;
@@ -310,21 +318,24 @@ case "$args" in
       16) cat "$FIXTURES/shutdown-annotations.json" | { [ -n "$JQ_EXPR" ] && jq -r "$JQ_EXPR" || cat; } ;;
       *) cat "$FIXTURES/plain-annotations.json" | { [ -n "$JQ_EXPR" ] && jq -r "$JQ_EXPR" || cat; } ;;
     esac ;;
-  "api"*"/actions/jobs/"*"/logs"*) cat "$FIXTURES/timeout-job-log.txt" ;;
+  "api"*"/actions/jobs/"*"/logs"*)
+    cat "$FIXTURES/timeout-job-log.txt"
+    # more than a pipe buffer after the cancel line: a producer that is still writing when awk quits would be SIGPIPEd
+    if [ "$FAKE" = biglog ]; then head -c 400000 /dev/zero | tr '\0' 'x' | fold -w 100; fi ;;
   "run view"*"--log-failed"*)
     # Real gh prints NOTHING for a job whose step was cancelled (checked against job 155930893766).
     case "$FAKE" in
-      code|dispatch|failfast|cancelledcode|annfail) printf 'compiling\nrunning tests\ntest foo ... FAILED\nhost check: FAIL (core tests)\nkey-review: graffito-core/src/x.rs needs a Key-Review commit\n' ;;
+      code|dispatch|failfast|cancelledcode|annfail) printf 'compiling\nrunning tests\ntest foo ... FAILED\nhost check: FAIL (core tests)\n' ;;
     esac ;;
   "run view"*"--json jobs"*)
     code_job="$(job 11 'Core crates (Linux)' failure '[{"name":"Set up job","conclusion":"success"},{"name":"Core tests","conclusion":"failure"}]')"
     to_job="$(job 14 'Native Android tests (shard 1 of 4)' cancelled '[{"name":"Instrumentation tests (API 36, x86_64, Google APIs)","conclusion":"cancelled"}]')"
     case "$FAKE" in
       code|dispatch|annfail) j="$code_job" ;;
-      infra) j="$(job 12 'iOS app (build)' cancelled '[]')" ;;
+      infra|flakyann) j="$(job 12 'iOS app (build)' cancelled '[]')" ;;
       shutdown) j="$(job 16 'Mac app (build + tests)' failure '[]')" ;;
       superseded) j="$(job 13 'Native Android tests (shard 2 of 4)' cancelled '[]')" ;;
-      timeout|cancelledtimeout) j="$to_job" ;;
+      timeout|cancelledtimeout|biglog) j="$to_job" ;;
       failfast) j="$code_job,$(job 17 'Android app (build)' cancelled '[]')" ;;
       cancelledcode) j="$code_job" ;;
       cancelledunknown) j="$(job 17 'Android app (build)' cancelled '[]')" ;;
@@ -386,12 +397,14 @@ STUB
   run "timed_out run with a timed-out job exits 1" timeout timed_out 1 "run 777 timed out"
   run "job past timeout-minutes (real annotation) exits 1 with the step" timeout failure 1 "failed step: Instrumentation tests"
   run "timed-out job prints the tail of the full job log (--log-failed is empty)" timeout failure 1 "Terminate Emulator" '!step output so far'
+  run "a job log bigger than a pipe buffer still yields the excerpt" biglog failure 1 "Terminate Emulator" '!could not be read'
   run "run cancelled by a newer run on the same head watches that run" newerrun cancelled 0 "cancelled by a newer run on the same head (888)" '!gh run rerun'
   run "a conflict that appears before the green exit is refused" conflictlate success 3 "CONFLICTING: merge native-ui"
   run "a run of another PR on the same sha is not the verdict" otherpr success 4 "no CI run for this sha"
   run "a run with no pull_requests is chosen by sha" emptyprs success 0 "run=777 success"
   run "transient gh failures are retried" flaky success 0 "run=777 success"
-  run "gh down for good exits 2" down success 2 "could not read #5"
+  run "gh down for good exits 2 and says why" down success 2 "last gh error: stub: network down"
+  run "a blip reading annotations is retried, not reported as unknown" flakyann failure 5 "not acquired by Runner" '!UNKNOWN'
   run "poll under 10 s is refused outside the self-test" ok success 2 "at least 10" CI_WATCH_SELF_TEST=0 CI_WATCH_POLL=3
   run "failure with no failing job never exits 1" nojobs failure 5 "no job failed"
   run "still queued past the cap exits 5" queued none 5 "no runner picked it up" CI_WATCH_RUN_MAX=0
