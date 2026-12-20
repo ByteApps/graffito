@@ -81,7 +81,7 @@ STUB
   chmod +x "$t/bin/gh"
   git -C "$t/r" remote set-url origin git@github.com:ByteApps/graffito.git
   out="$t/out"
-  rc=0; (cd "$t/r" && PATH="$t/bin:$PATH" FAKE_STATE=DIRTY FAKE_MERGEABLE=CONFLICTING "$me" 7 >"$out" 2>&1) || rc=$?
+  rc=0; (cd "$t/r" && PATH="$t/bin:$PATH" FAKE_STATE=DIRTY FAKE_MERGEABLE=MERGEABLE "$me" 7 >"$out" 2>&1) || rc=$?
   expect "DIRTY exits 1" 1 "$rc"
   rc=0; [ "$(grep -ci 'merge release-x into' "$out" || true)" -ge 1 ] || rc=1;  expect "DIRTY message names the real base" 0 "$rc"
   rc=0; (cd "$t/r" && PATH="$t/bin:$PATH" FAKE_STATE=CLEAN FAKE_MERGEABLE=MERGEABLE "$me" 7 >"$out" 2>&1) || rc=$?
