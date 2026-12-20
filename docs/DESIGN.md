@@ -6,7 +6,7 @@ How the native Graffito apps look, read and behave: SwiftUI on iPhone, iPad and 
 - **[DESIGN-REVIEW.md](DESIGN-REVIEW.md) is the reviewer's checklist**, including the checks learned from past rounds. They are not repeated here.
 - **Paths.** Short Kotlin paths (`ui/...`, `Ids.kt`) are under `android/native/app/src/main/java/com/byteapps/graffito/`. The Slint app's `ui/theme.slint` is at the repo root.
 - **Every change to this file is reviewed by the `design-reviewer` agent** before it merges, with screenshots where the change is visible.
-- An item marked **recommended, pending owner OK** is this guide's proposal. It waits for the owner: do not build it until the owner answers, then replace the mark with the answer. Open: the Welcome "More options" labels in the Words table.
+- An item marked **recommended, pending owner OK** is this guide's proposal. It waits for the owner: do not build it until the owner answers, then replace the mark with the answer. None open.
 
 ## Point of view
 
@@ -14,7 +14,7 @@ The user is a bitcoiner, anywhere from a first-week newcomer to someone who runs
 
 Three mistakes cannot be undone, and the design exists to prevent them:
 
-1. **Losing the key.** There is no account and no reset. The recovery phrase is the only way back.
+1. **Losing the key.** There is no account and no reset. The recovery phrase is the only way back that does not depend on the user's Apple account; iCloud backup, where on, is a convenience, not a replacement for writing it down.
 2. **Sending to the wrong place.** A published transaction is final.
 3. **Thinking a note is private when it is public.** A public note is readable by anyone, forever.
 
@@ -56,7 +56,7 @@ Use the left column on every platform.
 | Create a new key | Create my key | Decided. The welcome screen's main action on every platform. |
 | I already have a key | Import a key (as the headline) | Says the user's situation, not the mechanism. The import screen itself can say "key". |
 | Continue with saved key | Use it, Restore | The main action when a saved key is found. |
-| Create with 12 words, Create with 18 words, Create with dice rolls…, Add your own randomness… | "12 or 18 words" as a control label, Roll dice for your key, entropy | Each item says what the tap does and matches "Create a new key". They sit under "More options" on Welcome. Recommended, pending owner OK. |
+| Create with 12 words, Create with 18 words, Create with dice rolls…, Add your own randomness… | "12 or 18 words" as a control label, Roll dice for your key, entropy | Each item says what the tap does and matches "Create a new key". They sit under "More options" on Welcome, on every platform. Owner OK, 2026-12-19. |
 | recovery phrase; its parts are "words" | mnemonic, seed phrase, entropy, RNG | Decided 2026-12-19, below. |
 | Check your backup | Spot check, quiz | Names the purpose. Fields are "Word 3", "Word 7". |
 | Review | Sign + review, Build transaction | The screen before anything is published. Watch-only continues to "Sign on another device". |
@@ -77,13 +77,13 @@ Use the left column on every platform.
 
 **Decided 2026-12-19: "recovery phrase".** The secret is called the *recovery phrase*; "words" names its parts ("Write down your recovery phrase", "Enter words 3, 7 and 11 of your recovery phrase"). Reason: the shell's copy, DESIGN-REVIEW.md and Android already say it, it is the term other wallets and their help pages use, and a single noun reads as one thing to protect.
 
-Settings groups, on every platform: Key and account, Notes, Connection, Advanced, General (Android has them; Apple's are not built). Log names, Rust identifiers and file formats keep their old words; they are not user-facing.
+Settings groups, on every platform: Key and account, Notes, Connection, Advanced, General (Android has them; Apple's are not built). On Apple, Key and account also has the "Back up to iCloud" switch, the same one first run shows; where iCloud is unavailable it is shown off and disabled with the reason. Android has no equivalent. Log names, Rust identifiers and file formats keep their old words; they are not user-facing.
 
 ## Structure and navigation
 
 Three areas on every platform: **Notes** (notebooks, a notebook's notes, a note, Write, Review), **Wallet** (balance, receive, coins, Transactions, Combine coins, Send all funds out, External wallets) and **Settings**.
 
-First run has no tabs or sidebar: terms on its own page with its own "I understand and accept", then Welcome. "Create a new key" goes straight to the recovery phrase (24 words, this device's randomness), then Check your backup. 12 or 18 words, dice and extra randomness sit under "More options" on Welcome; there is no separate page asking where randomness comes from. "I already have a key" goes to import. One decision per page, the main action pinned at the bottom.
+First run has no tabs or sidebar: terms on its own page with its own "I understand and accept", then Welcome. "Create a new key" goes straight to the recovery phrase (24 words, this device's randomness), then Check your backup. 12 or 18 words, dice and extra randomness sit under "More options" on Welcome; there is no separate page asking where randomness comes from. "I already have a key" goes to import. One decision per page, the main action pinned at the bottom. Decided 2026-12-19, Apple only: the recovery phrase and import pages each carry a "Back up to iCloud" switch, the one exception to one decision per page. It is on by default where iCloud is available, and shown off and disabled, with the reason, where it is not. The key goes to iCloud when it is first saved: after Check your backup for a new key, on import for an imported one; the owner wants it there right away. The same switch in Settings, Key and account, turns it off again. Android has no equivalent.
 
 The shell owns navigation. A front end derives its stack from the shell's route and sends back as an action; it keeps no navigation state of its own (`apple/Graffito/Navigation.swift`, `ui/Navigation.kt`).
 
@@ -264,6 +264,7 @@ For the design pass. Each is a place where code and guide disagree today.
 24. Android empty states for Transactions and Pay from are bare text (`ui/screens/ActivityScreen.kt`, `ui/screens/PayFromScreen.kt`). Give them the title, sentence and action form.
 25. Apple Welcome's More options lacks "Add your own randomness…" (Android has it).
 26. The shell's replace-key alert says "This phone" on every Apple device (`graffito-shell/src/copy.rs:79`). It needs per-platform copy, in its own shell PR.
+27. Apple's recovery phrase page says "Change anytime in Settings" (`apple/Graffito/Screens/BackupWordsScreen.swift:58`), but Apple's Settings has no "Back up to iCloud" row. Add it under Key and account, sending `SetIcloudBackup`; until then the sentence points nowhere.
 
 ## Changing this guide
 
