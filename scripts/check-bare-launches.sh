@@ -12,9 +12,10 @@ cd "$(dirname "$0")/.."
 # Flagged: ActivityScenario.launch / launchActivity<> / launchActivityForResult( , createAndroidComposeRule<> (the rule
 # launches the activity itself, with no retry), and a call split as `ActivityScenario` + newline + `.launch(`.
 scan() { # scan <dir>: print offending lines
-  { grep -rnE --include='*.kt' 'ActivityScenario\.(launch|launchActivityForResult)(<[^>]*>)?\(|launchActivity<|createAndroidComposeRule<' "$1"
-    # split call: the line ends in `ActivityScenario` and the next one starts with `.launch(`; report the first line
-    find "$1" -name '*.kt' -exec awk 'prev ~ /ActivityScenario[[:space:]]*$/ && $0 ~ /^[[:space:]]*\.launch/ { print FILENAME ":" FNR-1 ": " prev } { prev = $0 }' {} + ; } \
+  { grep -rnE --include='*.kt' 'ActivityScenario\.(launch|launchActivityForResult)[[:space:]]*(<[^>]*>)?[[:space:]]*\(|launchActivity<|createAndroidComposeRule[<(]|ActivityScenarioRule|activityScenarioRule<|import androidx\.test\.core\.app\.ActivityScenario\.launch' "$1"
+    # split call: the line ends in `ActivityScenario` and the next one starts with `.launch(`; report the first line.
+    # `bare-launch-ok:` on either line opts out; `prev` resets per file so lines never pair across files.
+    find "$1" -name '*.kt' -exec awk 'FNR==1 { prev = "" } prev ~ /ActivityScenario[[:space:]]*$/ && $0 ~ /^[[:space:]]*\.launch/ && prev !~ /bare-launch-ok:/ && $0 !~ /bare-launch-ok:/ { print FILENAME ":" FNR-1 ": " prev } { prev = $0 }' {} + ; } \
     | grep -v '/LaunchRetry\.kt:' | grep -v 'bare-launch-ok:' || true
 }
 
@@ -39,10 +40,25 @@ if [ "${1:-}" = "--self-test" ]; then
 x = launchActivity<MainActivity>(i)
 x = ActivityScenario.launchActivityForResult(i)
 @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+@get:Rule val rule = createAndroidComposeRule(ComponentActivity::class.java)
+@get:Rule val r = ActivityScenarioRule(MainActivity::class.java)
+@get:Rule val r = activityScenarioRule<MainActivity>()
+x = ActivityScenario.launch (i)
+x = ActivityScenario.launch<MainActivity> (i)
+import androidx.test.core.app.ActivityScenario.launch
 EOT
   printf 'x = ActivityScenario\n    .launch<MainActivity>(i)\n' > "$t/Split.kt"
   [ -n "$(scan "$t")" ] || { echo "check-bare-launches: self-test FAIL (split launch not flagged)"; exit 1; }
   rm "$t/Split.kt"
+  # split call annotated on either line is accepted
+  printf 'x = ActivityScenario // bare-launch-ok: why\n    .launch<MainActivity>(i)\n' > "$t/SplitOk1.kt"
+  printf 'x = ActivityScenario\n    .launch<MainActivity>(i) // bare-launch-ok: why\n' > "$t/SplitOk2.kt"
+  [ -z "$(scan "$t")" ] || { echo "check-bare-launches: self-test FAIL (annotated split flagged)"; exit 1; }
+  rm "$t/SplitOk1.kt" "$t/SplitOk2.kt"
+  # a trailing `ActivityScenario` in one file must not pair with a leading `.launch(` in the next
+  printf 'x = ActivityScenario\n' > "$t/A.kt"; printf '.launch(i)\n' > "$t/B.kt"
+  [ -z "$(scan "$t")" ] || { echo "check-bare-launches: self-test FAIL (paired across files)"; exit 1; }
+  rm "$t/A.kt" "$t/B.kt"
   echo 'val rule = createAndroidComposeRule<ComponentActivity>()  // bare-launch-ok: why' > "$t/OkRule.kt"
   [ -z "$(scan "$t")" ] || { echo "check-bare-launches: self-test FAIL (annotated or helper flagged)"; exit 1; }
   echo "check-bare-launches: self-test ok"

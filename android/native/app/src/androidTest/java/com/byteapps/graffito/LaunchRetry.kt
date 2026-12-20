@@ -6,13 +6,10 @@ import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.test.core.app.ActivityScenario
-import org.junit.Assert.fail
+import org.junit.AssumptionViolatedException
 
 /** Launches before a test gives up: the emulator's System UI can die under a launch (#138), and a second try is enough. */
 const val MAX_LAUNCHES = 3
-
-/** The wait on attempts after the first: a launch that already missed once gets a shorter wait, to bound the worst case. */
-const val RETRY_WAIT_MS = 15_000L
 
 /**
  * Launch [MainActivity] with [intent] and wait until a node tagged [tag] shows, relaunching on a miss.
@@ -38,10 +35,11 @@ fun launchMainAwaiting(
     also: (ActivityScenario<MainActivity>) -> Boolean = { true },
 ): ActivityScenario<MainActivity> {
     val misses = mutableListOf<String>()
+    var last: Throwable? = null
     for (attempt in 1..MAX_LAUNCHES) {
-        val waitMs = if (attempt == 1) timeoutMs else minOf(timeoutMs, RETRY_WAIT_MS)
+        val waitMs = timeoutMs
         var scenario: ActivityScenario<MainActivity>? = null
-        val miss = missOf {
+        val miss = missOf({ last = it }) {
             scenario = ActivityScenario.launch<MainActivity>(intent)
             val s = scenario!!
             rule.waitUntil(waitMs) { tagCountOrZero(rule, tag).let { if (exactlyOne) it == 1 else it > 0 } && also(s) }
@@ -53,8 +51,7 @@ fun launchMainAwaiting(
         closeQuietly(scenario, misses, attempt)
         wakeDevice()
     }
-    fail("no node tagged '$tag' for $what after $MAX_LAUNCHES launches: ${misses.joinToString("; ")} (see 'launch miss' lines in pre-settings.txt)")
-    throw AssertionError("unreachable")
+    throw AssertionError("no node tagged '$tag' for $what after $MAX_LAUNCHES launches: ${misses.joinToString("; ")} (see 'launch miss' lines in pre-settings.txt)", last)
 }
 
 /**
@@ -63,16 +60,18 @@ fun launchMainAwaiting(
  * destroyed activity, `ActivityScenario.launch` failing with "Activity never becomes requested state". The caller keeps
  * the reasons and fails with all of them after the last attempt, so a real failure is still a failure, just a later one.
  */
-private fun missOf(step: () -> Unit): String? =
+private fun missOf(onCaught: (Throwable) -> Unit = {}, step: () -> Unit): String? =
     try {
         step()
         null
+    } catch (e: AssumptionViolatedException) {
+        throw e // a skip stays a skip
     } catch (e: ComposeTimeoutException) {
-        "timeout: ${e.message}"
+        onCaught(e); "timeout: ${e.message}"
     } catch (e: AssertionError) {
-        "${e.javaClass.simpleName}: ${e.message}"
+        onCaught(e); "${e.javaClass.simpleName}: ${e.message}"
     } catch (e: RuntimeException) {
-        "${e.javaClass.simpleName}: ${e.message}"
+        onCaught(e); "${e.javaClass.simpleName}: ${e.message}"
     }
 
 /** Closes a scenario from a missed attempt; a close that fails (pause timeout) is one more recorded reason, not an escape. */
@@ -120,8 +119,8 @@ private fun waitOrMiss(rule: ComposeTestRule, timeoutMs: Long, cond: () -> Boole
  * the scenario is closed and the device woken and unlocked, as in [launchMainAwaiting]. After the last miss the failure
  * names every attempt's reason. Only for a launch a relaunch cannot change.
  *
- * Worst case, with the defaults: the first attempt waits 10 s + 30 s, each later one 10 s + [RETRY_WAIT_MS] (15 s), so
- * about 40 + 25 + 25 = 90 s plus the launches' own pause timeouts. The instrumentation run has no per-test timeout
+ * Worst case, with the defaults: every attempt waits 10 s + 30 s (the caller's [readyTimeoutMs] is never cut on a retry:
+ * a slow animation needs it, #110), so about 3 x 40 = 120 s plus the launches' own pause timeouts. The instrumentation run has no per-test timeout
  * (ci.yml sets only the job's `timeout-minutes: 40`; the Gradle config sets none), so that is well inside the budget.
  */
 fun launchComposeAwaiting(
@@ -134,10 +133,11 @@ fun launchComposeAwaiting(
     readyTimeoutMs: Long = 30_000,
 ): ActivityScenario<ComponentActivity> {
     val misses = mutableListOf<String>()
+    var last: Throwable? = null
     for (attempt in 1..MAX_LAUNCHES) {
-        val readyMs = if (attempt == 1) readyTimeoutMs else minOf(readyTimeoutMs, RETRY_WAIT_MS)
+        val readyMs = readyTimeoutMs
         var scenario: ActivityScenario<ComponentActivity>? = null
-        val miss = missOf {
+        val miss = missOf({ last = it }) {
             scenario = ActivityScenario.launch(ComponentActivity::class.java)
             val s = scenario!!
             val configured = waitOrMiss(rule, configTimeoutMs) {
@@ -156,6 +156,5 @@ fun launchComposeAwaiting(
         closeQuietly(scenario, misses, attempt)
         wakeDevice()
     }
-    fail("$what: ${misses.joinToString("; ")}, after $MAX_LAUNCHES launches (see 'launch miss' lines in pre-settings.txt)")
-    throw AssertionError("unreachable")
+    throw AssertionError("$what: ${misses.joinToString("; ")}, after $MAX_LAUNCHES launches (see 'launch miss' lines in pre-settings.txt)", last)
 }
