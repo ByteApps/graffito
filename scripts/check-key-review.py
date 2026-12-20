@@ -115,9 +115,9 @@ def is_key_path(path, patterns):
 def blob(repo, ref, path):
     """`<mode> <object id>` of `path` at `ref`, or None when it is absent. The mode is part of the answer:
     a file that becomes a symlink or gains the executable bit keeps its blob id."""
-    p = git(repo, "ls-tree", "-z", ref, "--", path, check=False)
-    if p.returncode != 0:
-        return None
+    # Any git error (a corrupt or missing object, a bad ref) is fatal: None is only for "ls-tree worked
+    # and the path is not there", never for "git could not tell".
+    p = git(repo, "ls-tree", "-z", ref, "--", path)
     for ent in p.stdout.split("\0"):
         meta, _, name = ent.partition("\t")
         if name == path:
@@ -205,11 +205,9 @@ def check(repo, base, head, patterns, say=print, base_name=None):
     def misses(r):
         # The files the head changed AND the files the reviewed commit changed: a file that r changed and
         # that was later reverted to the base's content is no longer what was reviewed.
-        r_mb = git(repo, "merge-base", base, r, check=False).stdout.strip()
-        r_changed = []
-        if r_mb:
-            r_changed = [f for f in git(repo, "diff", "--name-only", "--no-renames", "-z", r_mb, r).stdout.split("\0")
-                         if f and is_key_path(f, patterns)]
+        r_mb = git(repo, "merge-base", base, r).stdout.strip()  # a git error is fatal (exit 2)
+        r_changed = [f for f in git(repo, "diff", "--name-only", "--no-renames", "-z", r_mb, r).stdout.split("\0")
+                     if f and is_key_path(f, patterns)]
         return sorted(f for f in set(key_changed) | set(r_changed) if blob(repo, head, f) != blob(repo, r, f))
     best = min(sorted(set(reviewed)), key=lambda r: len(misses(r)))
     stale = misses(best)
@@ -324,6 +322,13 @@ def lint_workflow(text):
             body.append(nxt)
         if "set -euo pipefail" not in "\n".join(body):
             problems.append("line %d: a run block without `set -euo pipefail`" % (i + 1))
+        for k, bl in enumerate(body, i + 2):
+            for m2 in re.finditer(r"\b(exit|return)\b(?:\s+([^\s;&|)}]+))?", bl.split("#", 1)[0]):
+                arg = m2.group(2)
+                if arg in ("1", "2") or "# no-checker" in bl:
+                    continue
+                problems.append("line %d: `%s` in a run block must be `exit 1`, `exit 2` or carry `# no-checker`: %s"
+                                % (k, m2.group(0).strip(), bl.strip()))
     for i, line in enumerate(lines):
         if "check-key-review.py\"" in line and "python3" in line:
             j = i
@@ -1051,6 +1056,12 @@ def self_test():
             expect("workflow lint: an unpinned action is caught", bool(lint_workflow(good.replace("a" * 40, "v4"))), True)
             expect("workflow lint: a step missing the checker is caught",
                    bool(lint_workflow(good.replace("python3 -I \"$tmp/check-key-review.py\" --queue", "echo skipped"))), True)
+            for bad in ("exit 3", "exit", "return", "exit $rc", "exit 0", "return 0"):
+                expect("workflow lint: `%s` in a run block is caught" % bad,
+                       bool(lint_workflow(good.replace("      set -euo pipefail\n      python3", "      set -euo pipefail\n      " + bad + "\n      python3"))), True)
+            for ok_ in ("exit 1", "exit 2", "[ -z x ] && exit 1"):
+                expect("workflow lint: `%s` is allowed" % ok_,
+                       lint_workflow(good.replace("      set -euo pipefail\n      python3", "      set -euo pipefail\n      " + ok_ + "\n      python3")), [])
             expect("workflow lint: a second `if:` for an event is caught",
                    bool(lint_workflow(good + "  - name: again\n    if: ${{ github.event_name == 'merge_group' }}\n    run: echo\n")), True)
             expect("workflow lint: a run block without `set -euo pipefail` is caught",
@@ -1065,6 +1076,32 @@ def self_test():
             expect("workflow lint: a fetch that recurses into submodules is caught",
                    bool(lint_workflow(good.replace("--no-recurse-submodules", ""))), True)
             expect("workflow lint: a write token is caught", bool(lint_workflow(good.replace("contents: read", "contents: write"))), True)
+
+        @case
+        def corrupt_object_is_fatal():
+            # A git error must never read as "the file is absent": it is an error (exit 2), not a pass.
+            r = start()
+            k = commit(r, {"notes-core/a.rs": "2"})
+            commit(r, {"app/b.rs": "2"}, trailer=k)
+            tree = git(r, "rev-parse", "%s:notes-core" % k).stdout.strip()
+            obj = os.path.join(r, ".git", "objects", tree[:2], tree[2:])
+            os.chmod(obj, 0o644)
+            os.remove(obj)
+            v, out = run(r)
+            expect("a missing tree object: error (None), never a pass or a plain fail", v, None)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = main(["--repo", r, "--base", "main", "--head", "HEAD", "--base-ref", "native-ui"])
+            expect("main(): a corrupt repository exits 2", code, 2)
+            # blob() itself: an unreadable ref is an error, and only a clean "not there" is None.
+            r2 = start()
+            try:
+                blob(r2, "0" * 40, "notes-core/a.rs")
+                raised = False
+            except Fatal:
+                raised = True
+            expect("blob(): a git error raises Fatal, it does not read as 'absent'", raised, True)
+            expect("blob(): a clean 'path is absent' is None", blob(r2, "HEAD", "notes-core/nope.rs"), None)
 
         @case
         def bad_base():

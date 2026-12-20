@@ -27,6 +27,13 @@ app-core/src/pgp_import.rs
 app-core/src/psbt_build.rs
 app-core/src/psbt_finalize.rs
 app-core/tests/security_label_contract.rs
+# Spending-key derivation for mixed-source sends (derive_spending_key, tweaked_seckey).
+app-core/src/mixed.rs
+# The entropy tests: statistical battery, BIP-39 entropy, and the canonical battery copy
+# (notes-core/tests/ is already covered, with its rng_backend.rs and entropy_battery.rs).
+app-core/tests/entropy.rs
+app-core/tests/entropy_bip39.rs
+app-core/tests/common/entropy_battery.rs
 
 # graffito-platform: keychain (Apple and Android Keystore backends),
 # data protection, presence (biometric / device-credential gate).
@@ -53,6 +60,12 @@ graffito-shell/src/app/screens/modals.rs
 graffito-shell/src/app/screens/quiz.rs
 graffito-shell/src/app/screens/account_picker.rs
 graffito-shell/src/app/screens/settings.rs
+# Shell code that persists the key (store_secret_protected, the iCloud switch) and signs with the
+# tweaked seckey (coins, compose, sweep).
+graffito-shell/src/app/screens/ui.rs
+graffito-shell/src/app/screens/coins.rs
+graffito-shell/src/app/screens/compose.rs
+graffito-shell/src/app/screens/sweep.rs
 # The bridge that hands secrets to the native front ends, and the Slint app
 # (load_secret_gated).
 graffito-ffi/src/lib.rs
