@@ -156,7 +156,8 @@ def scan(path, repo, marks, branch_cache):
                 if key not in seen:
                     seen.add(key)
                     pr = nums.pop()
-                    found.append({"pr": pr, "sha": sha_for(pr, at, marks), "at": at, "kind": kind, "level": "",
+                    # Markers are code-review records; a verdict is keyed on its time, never on a marker's sha.
+                    found.append({"pr": pr, "sha": None, "at": at, "kind": kind, "level": "",
                                   "findings": {k: 0 for k in ledger.BUCKETS}, "categories": [], "policy_cites": 0,
                                   "verdict": verdict})
     return found

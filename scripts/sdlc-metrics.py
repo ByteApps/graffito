@@ -29,7 +29,8 @@ LEDGER_DIR = Path.home() / ".cache/claude-code-review/ByteApps-graffito"
 # The runner-shortage annotation, copied from a real run (scripts/tests/fixtures/ci-watch/shortage-annotations.json).
 INFRA_RE = re.compile(r"not acquired by runner", re.I)
 POLICY_RE = re.compile(r"\b(REVIEW\.md|CLAUDE\.md)\b")
-FIX_RE = re.compile(r"\b(fix(es|ed)?|repair(s|ed)?|hotfix|regress\w*|follow-?up)\b[^\n]{0,60}?#(\d+)", re.I)
+FIX_RE = re.compile(r"\b(fix(es|ed)?|repair(s|ed)?|hotfix|regress\w*)\b[^\n]{0,60}?#(\d+)", re.I)
+FOLLOWUP_RE = re.compile(r"\bfollow-?ups?\b[^\n]{0,60}?#(\d+)", re.I)  # planned work, not an escaped defect: a weak signal only
 MAIN_BUG_RE = re.compile(r"(?<![\w-])(bug (on|in) `?main`?|`?main`? bug|broke `?main`?|break(s|ing)? `?main`?)(?![\w-])", re.I)
 PERIOD_DAYS = {"week": 7, "month": 30}
 PERIOD_DEFAULT = os.environ.get("SDLC_METRICS_PERIOD", "week")  # the one place the default review period is set
@@ -230,7 +231,9 @@ def collect(repo, base, since, until, bounds=()):
                 calls += 2
                 ann = {}
                 for j in jobs:
-                    if j.get("conclusion") in ("failure", "cancelled") and calls <= API_CAP:
+                    if j.get("conclusion") in ("failure", "cancelled") and calls > API_CAP:
+                        capped = True  # annotations skipped: C2 undercounts, and the NOTE says so
+                    elif j.get("conclusion") in ("failure", "cancelled"):
                         a_ = gh_json(["api", "repos/%s/check-runs/%s/annotations" % (repo, j["id"])])
                         calls += 1
                         ann[str(j["id"])] = [str(x.get("message", "")) for x in a_]
@@ -517,8 +520,13 @@ def compute(raw, ledger, ci_watch, since, until, base):
                "REVIEW.md section 6 bullets at the tip with no match before the window (compared on letters and digits only, first 40)")
     elif g_tip["format"] == "gates.d":
         # The list moved from REVIEW.md bullets to docs/gates.d files inside the window: the file names carry their date.
-        added = sum(1 for e in g_tip["entries"] if (re.match(r"(\d{4}-\d{2}-\d{2})-", Path(e).name) or [0, ""])[1] >= since.strftime("%Y-%m-%d")
-                    and (re.match(r"(\d{4}-\d{2}-\d{2})-", Path(e).name) or [0, ""])[1] < until.strftime("%Y-%m-%d") + "~")
+        # Half-open on dates: a file dated on the until day belongs to the next window when until is midnight.
+        end = until.date() if until == until.replace(hour=0, minute=0, second=0, microsecond=0) else until.date() + dt.timedelta(days=1)
+        added = 0
+        for e in g_tip["entries"]:
+            dm = re.match(r"(\d{4}-\d{2}-\d{2})-", Path(e).name)
+            if dm and since.date() <= dt.date.fromisoformat(dm.group(1)) < end:
+                added += 1
         how = "gate files dated inside the window (the list changed format inside it)"
     else:
         added = max(0, len(g_tip["entries"]) - len(g_old["entries"]))
@@ -547,7 +555,7 @@ def compute(raw, ledger, ci_watch, since, until, base):
                 unknown += 1
             else:
                 important += int(x["findings"].get("important", 0)) + int(x["findings"].get("blocker", 0))
-    escapes = []
+    escapes, follow_ups = [], []
     for n, i in sorted(info.items()):
         p = i["pr"]
         text = p["title"] + "\n" + (p.get("body") or "")
@@ -557,12 +565,14 @@ def compute(raw, ledger, ci_watch, since, until, base):
                 hit = True
         if hit:
             escapes.append(n)
+        elif any(int(m.group(1)) in pr_nums and int(m.group(1)) != n for m in FOLLOWUP_RE.finditer(text)):
+            follow_ups.append(n)
     a8 = metric("A8", "Defects caught before merge vs escaping", "playbook",
                 "Caught: findings rated important or blocker in ledger records of merged PRs. Escaped: merged PRs whose title or body says "
-                "it fixes a merged PR (#N in this window) or a `main` bug, plus titles starting 'Revert'.",
+                "it fixes a merged PR (#N in this window) or a `main` bug, plus titles starting 'Revert'. Planned follow-ups (\"follow-up to #N\") are listed apart as a weak signal and not counted.",
                 "ledger.jsonl; gh PR titles and bodies", "proxy",
                 {"caught_before_merge": important, "reviews_with_unknown_findings": unknown, "escaped_fixes": len(escapes),
-                 "escaped_prs": escapes},
+                 "escaped_prs": escapes, "planned_follow_ups_weak_signal": follow_ups},
                 "Escapes are a text match, so a fix that never names its origin is missed, and an unrelated 'fixes #N' to a window PR is a false hit.")
 
     def in_window(x):
@@ -653,7 +663,7 @@ def compute(raw, ledger, ci_watch, since, until, base):
         for k, a in per.items():
             for j in a["jobs"]:
                 t = ts(j.get("completed_at") or j.get("started_at") or a["updated_at"])
-                if j.get("conclusion") in ("success", "failure") and rid in pr_ids:  # same population as the denominator
+                if t is not None and j.get("conclusion") in ("success", "failure") and rid in pr_ids:  # same population as the denominator
                     hist.setdefault(sha, []).append((t, j["name"], j["conclusion"] == "success"))
                 if j.get("conclusion") in ("failure", "cancelled"):
                     inspected += 1
@@ -824,7 +834,7 @@ def render_table(rep):
 def self_test():
     for v in [k for k in os.environ if k.startswith("GIT_")]:
         del os.environ[v]
-    global run_gh, run_git, CACHE_DIR, RETRY_DELAY
+    global run_gh, run_git, CACHE_DIR, RETRY_DELAY, API_CAP
     saved = (run_gh, run_git, CACHE_DIR)
 
     def commit(h, a):
@@ -1225,6 +1235,41 @@ def self_test():
             # 11: a reworded bullet is not a new gate; a gates.d file is identified by its path.
             eq(gate_key("A test that SKIPPED itself, locally!"), gate_key("a test that skipped itself locally"), "loose gate key")
             eq(gate_key("docs/gates.d/x.md"), "docs/gates.d/x.md", "gates.d key")
+            # ---- fourth review round ----
+            # 1: annotation fetches skipped at the cap are reported, and the partial attempt is not cached.
+            old_cap, API_CAP = API_CAP, 1
+            old_cache, CACHE_DIR = CACHE_DIR, Path(d) / "api-cache-4"
+            del NOTES[:]
+            rawc = collect(REPO, "native-ui", since, until)
+            assert rawc["api_cap_hit"] and any("cap" in n_ for n_ in NOTES), NOTES
+            eq(sorted(x.name for x in CACHE_DIR.iterdir()) if CACHE_DIR.exists() else [], [], "capped attempts are not cached")
+            API_CAP, CACHE_DIR = old_cap, old_cache
+            del NOTES[:]
+            # 2: a planned follow-up is not an escaped defect, but is listed as a weak signal.
+            assert FIX_RE.search("Fixes the crash from #5") and not FIX_RE.search("Follow-up to #5")
+            fu = [dict(p_, title="Follow-up to #1", body="") if p_["number"] == 3 else p_ for p_ in slice_raw(raw, since, until)["prs"]]
+            a8 = next(x for x in compute(dict(slice_raw(raw, since, until), prs=fu), load_ledger(led), [], since, until, "native-ui")["metrics"] if x["id"] == "A8")["value"]
+            eq((a8["escaped_prs"], a8["planned_follow_ups_weak_signal"]), ([2], [3]), "follow-up apart")
+            # 3: a gate file dated on the until day is the next window's when until is midnight, this one's when it is not.
+            gd = {"old": {"format": "review-md-s6", "entries": ["x"]}, "tip": {"format": "gates.d", "entries": [
+                "docs/gates.d/2026-12-10-01-in.md", "docs/gates.d/2026-12-11-01-edge.md"]}}
+            a7m = next(x for x in compute(dict(slice_raw(raw, since, until), gates=gd), load_ledger(led), [], since, until, "native-ui")["metrics"] if x["id"] == "A7")
+            eq(a7m["value"]["gates_added"], 1, "until at midnight excludes its own day")
+            until_noon = ts("2026-12-11T12:00:00Z")
+            a7n = next(x for x in compute(dict(slice_raw(raw, since, until), gates=gd), load_ledger(led), [], since, until_noon, "native-ui")["metrics"] if x["id"] == "A7")
+            eq(a7n["value"]["gates_added"], 2, "until mid-day includes its day")
+            # 4: a verdict record never takes a marker's sha.
+            tp2 = Path(d) / "t2.jsonl"
+            tp2.write_text("\n".join(json.dumps(x) for x in rows) + "\n")
+            mk_at = ts("2026-12-05T11:00:00Z").timestamp()
+            got2 = back.scan(str(tp2), "ByteApps/graffito", {200: [(mk_at, "e" * 40)], 205: [(mk_at, "f" * 40)]}, {})
+            eq(sorted((x["pr"], x["sha"]) for x in got2), [(200, None), (202, None), (205, "f" * 40)], "marker sha for code reviews only")
+            # 5: a job with no timestamp anywhere does not reach sorted().
+            nt = {"conclusion": "failure", "updated_at": None, "jobs": [{"id": 1, "name": "Z", "conclusion": "failure"}]}
+            nt2 = {"conclusion": "success", "updated_at": None, "jobs": [{"id": 2, "name": "Z", "conclusion": "success"}]}
+            rawn = dict(slice_raw(raw, since, until), attempts={**raw["attempts"], 31: {1: nt, 2: nt2}})
+            compute(rawn, load_ledger(led), [], since, until, "native-ui")
+
             # The list changed format inside the window: gates are the docs/gates.d files dated in it.
             gm = dict(slice_raw(raw, since, until), gates={"old": {"format": "review-md-s6", "entries": ["x"]}, "tip": {"format": "gates.d", "entries": [
                 "docs/gates.d/2026-11-30-01-before.md", "docs/gates.d/2026-12-03-01-in.md", "docs/gates.d/2026-12-10-02-in.md", "docs/gates.d/2026-12-12-01-after.md"]}})
