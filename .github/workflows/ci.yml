@@ -7,9 +7,6 @@ name: CI
 
 on:
   pull_request:
-    # `edited` fires on a base change (retargeting) as well as a title or body edit; the extra run is harmless
-    # (concurrency below cancels the older one) and re-checks the key-review gate against the new base.
-    types: [opened, synchronize, reopened, edited]
   # The merge queue on main tests each queued pull request on top of the
   # latest main before merging it; it waits for these same jobs.
   merge_group:
@@ -48,46 +45,14 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-        with:
-          # The key review check walks the PR's commits back to the merge base.
-          fetch-depth: 0
       - name: Fetch git dependencies over https
         run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
-      # A change to key or encryption code needs a `Key-Review: <full 40-hex sha>` trailer naming a reviewed
-      # commit of the PR, and ONE reviewed commit must match every changed key file. Rule: docs/REVIEW.md
-      # section 4; the paths: scripts/key-paths.txt. The checker and its path list are read from the BASE
-      # commit, so a PR cannot edit them to pass itself; the PR that introduces them falls back to its own.
-      # pull_request: base = the PR's base sha, head = the PR's head sha (the checkout is a merge ref).
-      # merge_group: base_sha..head_sha of the queue commit, which holds the PR's commits.
-      - name: Key and encryption review recorded
-        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
-          BASE_REF: ${{ github.base_ref || 'main' }}
-          HEAD_REF: ${{ github.head_ref }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          THIS_REPO: ${{ github.repository }}
+      # The key-review gate itself is .github/workflows/key-review.yml (pull_request_target: it runs the BASE
+      # branch's copy, so a PR cannot edit it away). This job only tests the checker and its path list.
+      - name: Key-review checker and path list
         run: |
           python3 scripts/check-key-review.py --self-test
           python3 scripts/check-key-review.py --lint
-          # Gated: PRs into native-ui and into main, and the merge queue. Exempt: the cutover PR itself (head
-          # native-ui of this repository, base main), which the script recognises and covers with REVIEW.md section 7.
-          case "$BASE_REF" in
-            native-ui|main) ;;
-            *) echo "base is $BASE_REF: key-review gate not applied"; exit 0 ;;
-          esac
-          tmp="$(mktemp -d)"
-          if git show "$BASE_SHA:scripts/check-key-review.py" > "$tmp/check-key-review.py" 2>/dev/null \
-             && git show "$BASE_SHA:scripts/key-paths.txt" > "$tmp/key-paths.txt" 2>/dev/null; then
-            echo "key-review gate: using the base's checker and key-paths.txt ($BASE_SHA)"
-            checker="$tmp/check-key-review.py"
-          else
-            echo "key-review gate: the base has no checker yet; using this PR's copies"
-            checker=scripts/check-key-review.py
-          fi
-          python3 "$checker" --repo "$PWD" --base "$BASE_SHA" --head "$HEAD_SHA" \
-            --base-ref "$BASE_REF" --head-ref "$HEAD_REF" --head-repo "$HEAD_REPO" --this-repo "$THIS_REPO"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: DESIGN.md defects keep stable labels
@@ -203,7 +168,7 @@ jobs:
           # A pull_request run checks out the merge commit: its first parent is the base, so this is the PR's change.
           git diff --name-only HEAD^1 HEAD > changed.txt
           echo "$(wc -l < changed.txt) changed files"
-          apple_relevant="$(grep -vE '^(android/|docs/|scripts/check-bare-clicks\.sh$|scripts/check-bare-launches\.sh$|scripts/check-android-ids\.py$|scripts/check-design-defects\.py$|scripts/check-key-review\.py$|scripts/key-paths\.txt$|[^/]+\.md$)' changed.txt || true)"
+          apple_relevant="$(grep -vE '^(android/|docs/|scripts/check-bare-clicks\.sh$|scripts/check-bare-launches\.sh$|scripts/check-android-ids\.py$|scripts/check-design-defects\.py$|scripts/check-key-review\.py$|scripts/key-paths\.txt$|\.github/workflows/key-review\.yml$|[^/]+\.md$)' changed.txt || true)"
           if [ -n "$apple_relevant" ]; then
             echo "apple=true" >> "$GITHUB_OUTPUT"
             echo "Mac and iOS jobs run; first files that need them:"; echo "$apple_relevant" | head -5

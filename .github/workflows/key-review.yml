@@ -1,0 +1,85 @@
+# The key and encryption review gate (docs/REVIEW.md section 4).
+#
+# This is its own workflow on `pull_request_target` on purpose: that event runs
+# the workflow file and the scripts of the BASE branch, never the PR's, so a PR
+# cannot delete or weaken the gate by editing .github/workflows/ci.yml, the
+# checker or scripts/key-paths.txt. A PR that edits THIS file changes nothing
+# for itself; the new version applies from the next PR, after it merges.
+#
+# Security rules, because `pull_request_target` has a base-repository token:
+#   - permissions: contents: read, and no secret is used;
+#   - NO PR CODE RUNS. The base commit is checked out; the PR's commits are only
+#     fetched as git objects. The checker (scripts/check-key-review.py, from the
+#     base) runs git plumbing on them: rev-parse, merge-base, diff --name-only
+#     --no-renames, rev-list, log with a trailers format. It never checks the PR
+#     tree out, executes, imports or builds anything from it, and git config
+#     comes from the base clone (no diff drivers, hooks or filters are defined).
+#
+# Bootstrap: the workflow only exists for a PR once it is on the PR's base
+# branch. The PR that introduces it is not gated by it (run the checker by hand
+# on that one); the first PR after it merges is the first one gated. main has no
+# copy until the cutover, so PRs into main are not gated before then; section 7's
+# security review covers the cutover, and from then on main's copy gates PRs into main.
+#
+# Required check context to add to the native-ui ruleset: "Key review recorded".
+name: Key review
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+    branches: [native-ui, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: key-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  key-review:
+    name: Key review recorded
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # `edited` also fires for a title or body edit; only a changed base branch needs a re-check.
+      - name: Decide
+        id: gate
+        env:
+          ACTION: ${{ github.event.action }}
+          CHANGED_BASE: ${{ toJSON(github.event.changes.base) }}
+        run: |
+          if [ "$ACTION" = edited ] && [ "$CHANGED_BASE" = null ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "edited without a base change: nothing to re-check"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      # The default ref of pull_request_target is the tip of the base branch: this is the BASE's checker.
+      - uses: actions/checkout@v4
+        if: ${{ steps.gate.outputs.run == 'true' }}
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check that every key change carries a recorded review
+        if: ${{ steps.gate.outputs.run == 'true' }}
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          THIS_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ ! -f scripts/check-key-review.py ] || [ ! -f scripts/key-paths.txt ]; then
+            echo "key-review gate NOT applied: $BASE_REF has no scripts/check-key-review.py and scripts/key-paths.txt"
+            exit 0
+          fi
+          base_tip="$(git rev-parse HEAD)"
+          # Objects only: fetch the PR's commits, never check them out.
+          git fetch --no-tags --quiet origin "+refs/pull/${PR}/head:refs/remotes/pr/head"
+          [ "$(git rev-parse refs/remotes/pr/head)" = "$HEAD_SHA" ] || { echo "the PR head moved since this run was queued; a newer run follows"; exit 1; }
+          echo "key-review gate: base $BASE_REF tip $base_tip, PR head $HEAD_SHA"
+          python3 -I scripts/check-key-review.py --repo "$PWD" --base "$base_tip" --head "$HEAD_SHA" \
+            --base-ref "$BASE_REF" --head-ref "$HEAD_REF" --head-repo "$HEAD_REPO" --this-repo "$THIS_REPO"

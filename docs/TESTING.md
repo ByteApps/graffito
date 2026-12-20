@@ -142,7 +142,7 @@ Run it before opening a screen or contract pull request.
     python3 scripts/check-design-defects.py
     scripts/check-bare-launches.sh
     python3 scripts/check-key-review.py --self-test
-    python3 scripts/check-key-review.py --base origin/native-ui
+    python3 scripts/check-key-review.py --lint
 
 - `check-android-ids.py`: every test tag in the Android app comes from
   `graffito-shell/tests/snapshots/ids.txt`. It runs in under a second. The
@@ -161,11 +161,14 @@ Run it before opening a screen or contract pull request.
   on one line with `// bare-launch-ok: <reason>`; `--self-test` checks the check.
 - `check-key-review.py`: a change that touches a path in `scripts/key-paths.txt`
   needs a `Key-Review: <full 40-hex sha>` trailer naming a reviewed commit of
-  the PR, and each changed file must read the same at the PR head as at one
-  reviewed commit (and not have changed on the base too)
-  (`docs/REVIEW.md` section 4). `--self-test` builds throwaway repos for each
-  case and runs in host-check; the real run needs the PR's base and head, so
-  CI runs it on pull requests into `native-ui` and `main` (`--base origin/<base> --head <head sha>`), except the cutover PR. `--lint` checks `key-paths.txt` against `docs/REVIEW.md` section 4.
+  the PR, and ONE reviewed commit must match the PR head for every changed file
+  (and the base must not have changed those files too), `docs/REVIEW.md`
+  section 4. `--self-test` builds throwaway repos for each case; `--lint`
+  checks `key-paths.txt` against section 4. host-check and the CI Core crates
+  job run only those two. The real check is `.github/workflows/key-review.yml`
+  (`pull_request_target`, required context "Key review recorded"), which runs
+  the base branch's checker on the PR's commits. By hand:
+  `python3 scripts/check-key-review.py --base origin/native-ui --head HEAD`.
 
 ## Android instrumentation tests
 
