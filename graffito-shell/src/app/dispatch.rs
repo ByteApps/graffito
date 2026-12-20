@@ -334,20 +334,16 @@ impl State {
         match a {
             OnboardingAction::DoorImport => self.on_door_import(),
             OnboardingAction::DoorCreate(a0) => {
-                self.on_door_create(a0);
-                self.welcome_answered();
+                self.answer_welcome(|s| s.on_door_create(a0));
             }
             OnboardingAction::DoorCreateDevice(a0) => {
-                self.on_door_create_device(a0);
-                self.welcome_answered();
+                self.answer_welcome(|s| s.on_door_create_device(a0));
             }
             OnboardingAction::DoorCreateDice(a0) => {
-                self.on_door_create_dice(a0);
-                self.welcome_answered();
+                self.answer_welcome(|s| s.on_door_create_dice(a0));
             }
             OnboardingAction::DoorCreateWithSalt(a0) => {
-                self.on_door_create_with_salt(a0);
-                self.welcome_answered();
+                self.answer_welcome(|s| s.on_door_create_with_salt(a0));
             }
             OnboardingAction::KeyLostAcknowledgeReplace | OnboardingAction::CreateAcknowledgeReplace => {
                 self.on_create_acknowledge_replace()
@@ -367,8 +363,7 @@ impl State {
     pub fn dispatch_entropy_source(&mut self, a: EntropySourceAction) {
         match a {
             EntropySourceAction::PickEntropySource(a0) => {
-                self.on_pick_entropy_source(a0.into());
-                self.welcome_answered();
+                self.answer_welcome(|s| s.on_pick_entropy_source(a0.into()));
             }
         }
     }

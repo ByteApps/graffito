@@ -460,6 +460,7 @@ impl GraffitoApp {
             offline: test.offline,
             host_busy: busy.clone(),
             toast_tick: test.toast_tick,
+            fail_restore_read: false,
         };
         let driver = Driver::start(Arc::new(FfiHost(host.clone(), busy.clone())), opts, on_change, on_failed)
             .map_err(|e| match e {

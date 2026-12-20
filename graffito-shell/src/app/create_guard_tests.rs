@@ -585,6 +585,25 @@ fn welcome_answers_counts_a_create_that_succeeds() {
     }
 }
 
+/// A create handler that panics is still answered, once, and its panic
+/// still reaches the caller (the driver's `step` catches and logs it).
+#[test]
+fn welcome_answers_counts_a_create_whose_handler_panics() {
+    use crate::app::PANIC_NEXT_WELCOME_HANDLER;
+    for (name, actions, _) in create_actions() {
+        let mut st = stub();
+        prepare(&mut st);
+        let before = answers(&st);
+        PANIC_NEXT_WELCOME_HANDLER.with(|p| p.set(true));
+        let a = actions[0].clone();
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| st.dispatch_for_test(a)));
+        assert!(r.is_err(), "{name}: the panic is passed on");
+        assert!(!PANIC_NEXT_WELCOME_HANDLER.with(|p| p.get()), "{name}: the seam fired");
+        assert_eq!(answers(&st), before + 1, "{name}: answered once");
+        assert_eq!(st.view.ui.screen, Route::Onboarding, "{name}: the handler never ran");
+    }
+}
+
 /// The restore finds the key gone (`Ok(None)`): no status, no route change.
 #[test]
 fn welcome_answers_counts_a_restore_that_finds_no_key() {

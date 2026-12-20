@@ -111,7 +111,20 @@ pub struct DriverOptions {
     /// Test seam: the toast tick (default [`TOAST_TICK`]).
     #[doc(hidden)]
     pub toast_tick: Option<Duration>,
+    /// Test seam: the "Restore saved key" worker panics before it reads the
+    /// keychain, to exercise the answer a panicked worker still gives.
+    #[doc(hidden)]
+    pub fail_restore_read: bool,
 }
+
+/// The `e` of the `keychain: {e}` status a restore shows when its worker
+/// panicked. Fixed text: the panic payload never reaches a status or a log.
+/// Neither the [`keychain::KEY_LOST`] sentinel nor `"cancelled"`.
+pub const RESTORE_WORKER_FAILED: &str = "the saved key could not be read";
+
+/// What [`Ctx::off_thread_answered`] hands `apply` when `work` panicked. It
+/// carries nothing: the payload is dropped on the worker, unread.
+pub(crate) struct WorkerPanicked;
 
 /// "A host call that can block on a person (file dialog, clipboard, URL,
 /// biometric prompt) is in progress". The front end's host adapter holds a
@@ -481,6 +494,7 @@ fn actor(
         scan_gen: scan.generation.clone(),
         gen_edit: Arc::new(AtomicU64::new(0)),
         gen_pass: Arc::new(AtomicU64::new(0)),
+        fail_restore_read: opts.fail_restore_read,
     };
     startup(&mut st, &ctx);
     let mut published = Arc::new(Views::default());
@@ -581,6 +595,8 @@ struct Ctx {
     scan_gen: Arc<AtomicU64>,
     gen_edit: Arc<AtomicU64>,
     gen_pass: Arc<AtomicU64>,
+    /// [`DriverOptions::fail_restore_read`].
+    fail_restore_read: bool,
 }
 
 impl Ctx {
@@ -613,6 +629,37 @@ impl Ctx {
                 return;
             }
             let r = work();
+            if alive.load(Ordering::SeqCst) {
+                post(&poster, move |s| apply(s, r));
+            }
+        });
+    }
+
+    /// [`Ctx::off_thread`] for a worker whose answer something waits on (the
+    /// restore ends Welcome's busy state): if `work` panics, `apply` still
+    /// runs, with `Err(WorkerPanicked)`. The `alive` checks are the same as
+    /// `off_thread`'s: a stopped driver's worker neither reaches `work` nor
+    /// posts. Whatever `work` held is dropped by the unwind, as before; the
+    /// payload is dropped here without being read or logged.
+    fn off_thread_answered<T: Send + 'static>(
+        &self,
+        delay: Duration,
+        work: impl FnOnce() -> T + Send + 'static,
+        apply: impl FnOnce(&mut State, Result<T, WorkerPanicked>) + Send + 'static,
+    ) {
+        let poster = self.poster.clone();
+        let alive = self.alive.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(delay);
+            // A stopped driver's workers must not reach the keychain either.
+            if !alive.load(Ordering::SeqCst) {
+                return;
+            }
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).map_err(|payload| {
+                drop(payload);
+                eprintln!("cb: worker-panic (answered)");
+                WorkerPanicked
+            });
             if alive.load(Ordering::SeqCst) {
                 post(&poster, move |s| apply(s, r));
             }
@@ -956,10 +1003,19 @@ impl State {
                 // always a change (see native-ui-contracts.d).
                 self.on_restore_saved_key_start();
                 // The gated read waits on a person: a worker, never the actor.
-                ctx.off_thread(
+                // A panicked read still answers (as a keychain error), or the
+                // client's busy state, which waits on `welcome_answers`,
+                // never ends.
+                let fail = ctx.fail_restore_read;
+                ctx.off_thread_answered(
                     Duration::ZERO,
-                    || keychain::load_secret_gated(KEYCHAIN_ACCOUNT, "unlock your Graffito identity"),
-                    |st, r| st.finish_restore(r),
+                    move || {
+                        if fail {
+                            panic!("fail_restore_read test seam");
+                        }
+                        keychain::load_secret_gated(KEYCHAIN_ACCOUNT, "unlock your Graffito identity")
+                    },
+                    |st, r| st.finish_restore(r.unwrap_or_else(|WorkerPanicked| Err(RESTORE_WORKER_FAILED.to_string()))),
                 );
             }
             Action::Modals(a) => self.dispatch_modals(a),

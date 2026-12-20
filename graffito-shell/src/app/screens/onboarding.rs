@@ -51,6 +51,13 @@ pub fn apply_restore_result(v: &mut crate::Views, r: Result<Option<String>, Stri
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test seam: the next handler run by [`State::answer_welcome`] on this
+    /// thread panics before it starts.
+    pub(crate) static PANIC_NEXT_WELCOME_HANDLER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl State {
 /// Activate a just-unlocked saved identity and land on the notebook list.
 /// Restoring IS the opt-in for automatic unlock: from here on launches unlock
@@ -194,9 +201,12 @@ pub fn on_create_acknowledge_replace(&mut self) {
     }
 
 /// `OnboardingAction::RestoreSavedKey` starts: clear `ui.status` so the
-/// answer (the same text as one already on screen included) always arrives
-/// as a change; a front end that disabled Welcome while the restore runs
-/// ends that state on any later non-empty status. Called by the driver
+/// status a later snapshot shows belongs to this restore. A front end that
+/// disabled Welcome while the restore runs ends that state when
+/// `OnboardingView::welcome_answers` differs from the value it saw when it
+/// sent the action, not on a status change (see
+/// `docs/plans/native-ui-contracts.d/2026-12-20-01-welcome-start-clears-status.md`
+/// and [`State::finish_restore`]). Called by the driver
 /// right before it starts the gated read on a worker; nothing about the read
 /// or the activation lives here.
 pub fn on_restore_saved_key_start(&mut self) {
@@ -206,11 +216,30 @@ pub fn on_restore_saved_key_start(&mut self) {
 /// The ONE bump of `State::welcome_answers` (published as
 /// `OnboardingView::welcome_answers` by the driver): a Welcome create or
 /// restore action has finished, whatever way. Create actions are handled
-/// synchronously, so `dispatch_onboarding` / `dispatch_entropy_source` call
-/// this after the handler returns (a refused create included); the restore
-/// calls it from [`State::finish_restore`].
+/// synchronously, so `dispatch_onboarding` / `dispatch_entropy_source` run
+/// them through [`State::answer_welcome`], which calls this after the
+/// handler returns or panics (a refused create included); the restore calls
+/// it from [`State::finish_restore`].
 pub fn welcome_answered(&mut self) {
         self.welcome_answers = self.welcome_answers.saturating_add(1);
+    }
+
+/// Run a Welcome create handler, then [`State::welcome_answered`] however it
+/// ends: a panicking handler is still answered, then its panic carries on to
+/// the caller's guard (the driver's `step` catches and logs it) unchanged.
+/// The payload is passed on unread.
+pub fn answer_welcome(&mut self, handler: impl FnOnce(&mut Self)) {
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            #[cfg(test)]
+            if PANIC_NEXT_WELCOME_HANDLER.with(|p| p.replace(false)) {
+                panic!("welcome handler test seam");
+            }
+            handler(self)
+        }));
+        self.welcome_answered();
+        if let Err(payload) = r {
+            std::panic::resume_unwind(payload);
+        }
     }
 
 /// The worker's answer to `OnboardingAction::RestoreSavedKey`, applied on the
