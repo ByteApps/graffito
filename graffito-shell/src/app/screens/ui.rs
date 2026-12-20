@@ -158,6 +158,8 @@ pub fn apply_unlock_result(&mut self, r: Result<Option<String>, String>) {
             s.view.ui.status = format!("keychain: {e}").into();
         }
     }
+    // After the branches above said whether a saved wallet is there.
+    s.release_held_create();
 }
 
 pub fn on_copy_text(&mut self, kind: String, text: &str) {

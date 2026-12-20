@@ -167,6 +167,10 @@ pub const VARIANTS: &[&str] = &[
     "private-keys-wif",
     "quantum-keys-no-key",
     "quantum-keys-has-key",
+    // Welcome while busy (2026-12-20): "Continue with saved key" was tapped
+    // and its keychain read is in flight (`welcome_busy`), so every Welcome
+    // action is greyed out. Lets clients test the busy state without timing.
+    "onboarding-busy",
 ];
 
 /// The kebab-case fixture name of a route.
@@ -206,6 +210,7 @@ const NAMES: &[&str] = &[
     "change-custom", "scanner-import-key",
         "confirm-private", "onboarding-key-lost",
     "private-keys-hidden", "private-keys-recovery", "private-keys-wif", "quantum-keys-no-key", "quantum-keys-has-key",
+    "onboarding-busy",
 ];
 
 /// Which modals `ui/app.slint` would draw for these views, by fixture name.
@@ -301,6 +306,12 @@ fn variant(name: &str) -> Option<Views> {
             v.ui.screen = Route::Onboarding;
             v.onboarding.saved_key_present = true;
             v.onboarding.set_create_replaces_saved(true);
+        }
+        "onboarding-busy" => {
+            v.ui.screen = Route::Onboarding;
+            v.onboarding.saved_key_present = true;
+            v.onboarding.set_create_replaces_saved(true);
+            v.onboarding.welcome_busy = true;
         }
         "onboarding-key-lost" => {
             v.ui.screen = Route::Onboarding;

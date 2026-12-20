@@ -213,6 +213,65 @@ pub fn on_restore_saved_key_start(&mut self) {
         self.view.ui.status = "".into();
     }
 
+/// Welcome's gate, checked BEFORE an action is accepted: `true` (refused)
+/// while Welcome is busy with an accepted action (`welcome_busy`), or when the
+/// route is not Welcome. A refused action is a no-op: no `welcome_answers`
+/// bump, no status change, no keychain read, and it does not clear the busy
+/// state of the action in flight. Only the action's name is logged.
+pub(crate) fn welcome_refused(&self, action: &str) -> bool {
+        if self.welcome_busy != WelcomeBusy::Idle {
+            println!("cb: welcome refused busy action={action}");
+            return true;
+        }
+        if self.view.ui.screen != Route::Onboarding {
+            println!("cb: welcome refused route action={action}");
+            return true;
+        }
+        false
+    }
+
+/// `OnboardingAction::RestoreSavedKey` arrives (the driver's hand-wired arm):
+/// `false` when Welcome refuses it ([`State::welcome_refused`]), and then
+/// the driver starts NO keychain read. Accepted, Welcome is busy until the
+/// worker's answer reaches [`State::finish_restore`], and the status is
+/// cleared ([`State::on_restore_saved_key_start`]).
+pub fn begin_restore_saved_key(&mut self) -> bool {
+        if self.welcome_refused("restore-saved-key") {
+            return false;
+        }
+        self.welcome_busy = WelcomeBusy::Restore;
+        self.on_restore_saved_key_start();
+        true
+    }
+
+/// A Welcome create action (`DoorCreate*`) or the entropy-source pick from
+/// `dispatch_onboarding` / `dispatch_entropy_source`: refused by
+/// [`State::welcome_refused`] (no answer), else busy and answered once by
+/// [`State::answer_welcome`] (or held by the handler).
+pub(crate) fn welcome_create(&mut self, action: &str, handler: impl FnOnce(&mut Self)) {
+        if self.welcome_refused(action) {
+            return;
+        }
+        self.welcome_busy = WelcomeBusy::Running;
+        self.answer_welcome(handler);
+    }
+
+/// `OnboardingAction::DoorImport`: refused like the creates; accepted, it
+/// runs and leaves Welcome inside this call, so Welcome is busy only for
+/// the call (cleared here, panic or not) and nothing is counted (import was
+/// never a `welcome_answers` action).
+pub(crate) fn welcome_import(&mut self) {
+        if self.welcome_refused("door-import") {
+            return;
+        }
+        self.welcome_busy = WelcomeBusy::Running;
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.on_door_import()));
+        self.welcome_busy = WelcomeBusy::Idle;
+        if let Err(payload) = r {
+            std::panic::resume_unwind(payload);
+        }
+    }
+
 /// The ONE bump of `State::welcome_answers` (published as
 /// `OnboardingView::welcome_answers` by the driver): a Welcome create or
 /// restore action has finished, whatever way. Create actions are handled
@@ -224,10 +283,13 @@ pub fn welcome_answered(&mut self) {
         self.welcome_answers = self.welcome_answers.saturating_add(1);
     }
 
-/// Run a Welcome create handler, then [`State::welcome_answered`] however it
-/// ends: a panicking handler is still answered, then its panic carries on to
-/// the caller's guard (the driver's `step` catches and logs it) unchanged.
-/// The payload is passed on unread.
+/// Run a Welcome create handler, then end Welcome busy and call
+/// [`State::welcome_answered`] however it ends: a panicking handler is still
+/// answered, then its panic carries on to the caller's guard (the driver's
+/// `step` catches and logs it) unchanged. The payload is passed on unread.
+/// The one exception: a handler that HELD its create (`WelcomeBusy::Held`)
+/// is not answered yet; [`State::release_held_create`] or
+/// [`State::drop_held_create`] answers it.
 pub fn answer_welcome(&mut self, handler: impl FnOnce(&mut Self)) {
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             #[cfg(test)]
@@ -236,6 +298,16 @@ pub fn answer_welcome(&mut self, handler: impl FnOnce(&mut Self)) {
             }
             handler(self)
         }));
+        if r.is_err() {
+            // A panic answers whatever the handler was doing, a hold included.
+            self.held_create.clear();
+        } else if self.welcome_busy == WelcomeBusy::Held {
+            // The handler held the create (boot check pending): it is answered
+            // when the hold is released or dropped, not now.
+            return;
+        }
+        // The one clear of Welcome busy for an answered action.
+        self.welcome_busy = WelcomeBusy::Idle;
         self.welcome_answered();
         if let Err(payload) = r {
             std::panic::resume_unwind(payload);
@@ -273,7 +345,7 @@ pub fn on_door_import(&mut self) {
     }
 
 pub fn on_door_create(&mut self, words: i32) {
-        if self.create_refused() {
+        if self.create_refused_or_held(HeldCreate::Door(words)) {
             return;
         }
         self.view.ui.status = "".into();
@@ -314,7 +386,7 @@ fn begin_direct_create(&mut self, words: i32, keep_dice: bool) -> bool {
 /// words, from device randomness only. ONE action, so no intermediate route
 /// is ever published (the driver publishes after the handler returns).
 pub fn on_door_create_device(&mut self, words: i32) {
-        if self.create_refused() {
+        if self.create_refused_or_held(HeldCreate::Device(words)) {
             return;
         }
         // A create is starting: its answer (even a repeat of the status on
@@ -337,7 +409,7 @@ pub fn on_door_create_device(&mut self, words: i32) {
 /// System back from it returns to Welcome (`ui.return_screen = Onboarding`
 /// is the marker `back_step` reads).
 pub fn on_door_create_dice(&mut self, words: i32) {
-        if self.create_refused() {
+        if self.create_refused_or_held(HeldCreate::Dice(words)) {
             return;
         }
         // A create is starting: its answer (even a repeat of the status on
@@ -358,7 +430,7 @@ pub fn on_door_create_dice(&mut self, words: i32) {
 /// `backup_words.entropy_salt` the UI wrote before this action. Nothing about
 /// it (not even its length) is logged.
 pub fn on_door_create_with_salt(&mut self, words: i32) {
-        if self.create_refused() {
+        if self.create_refused_or_held(HeldCreate::Salt(words)) {
             return;
         }
         self.view.ui.status = "".into();

@@ -40,22 +40,39 @@ pub struct OnboardingView {
     /// `in`. True while the boot check of the saved wallet (the auto-unlock,
     /// or the presence probe) has not answered. `create_replaces_saved` is
     /// set meanwhile (a saved wallet may be there), but a client should not
-    /// ask yet: it holds a create tapped now until this clears, then confirms
-    /// only if `create_replaces_saved` is still set (else it just creates).
+    /// ask yet: it sends a create tapped now and the shell HOLDS it
+    /// (`welcome_busy` is set) until this clears, then runs it, or opens the
+    /// replace confirmation (`pending_create_words`) if a saved wallet is
+    /// there. A client keeps no held tap of its own.
     pub create_guard_pending: bool,
     /// `in-out`. The create door waiting for the replace confirmation: 0 when
     /// the dialog is closed, else the word count the user tapped (Slint's
     /// `Onboarding.pending-create-words`, mirrored so the dialog is a view
-    /// state a fixture can open). The shell never sets it outside fixtures.
+    /// state a fixture can open). The shell sets it only in that fixture and
+    /// when a create held during the boot check finds a saved wallet (the
+    /// confirmation opens for the tapped length); it zeroes it off Welcome.
     pub pending_create_words: i32,
     /// Native-only: counts finished Welcome create and restore actions
     /// (`DoorCreate*`, `PickEntropySource`, `RestoreSavedKey`), starting at 0
     /// and never decreasing in a session. The shell raises it exactly once
-    /// per action however it ended: a route change, any status, a create
-    /// the guard refused or held, a restore that found the key gone, key
-    /// lost. A client that disabled Welcome while it waited ends that state
-    /// when this differs from the value it saw when it sent the action.
+    /// per accepted action however it ended: a route change, any status, a
+    /// create the guard refused, a restore that found the key gone, key
+    /// lost; a create held during the boot check is counted when it is
+    /// released or dropped, not at the tap. An action Welcome refused
+    /// because it was busy or off Welcome is not counted (see
+    /// `welcome_busy`, which clients use instead to grey out Welcome).
     pub welcome_answers: u64,
+    /// Native-only (no Slint twin): Welcome is busy with an accepted action,
+    /// so a client greys out ALL of Welcome's actions from this flag alone
+    /// (no busy logic of its own). Set while a `RestoreSavedKey` keychain
+    /// read runs and while a create tapped before the boot check answered is
+    /// held; cleared when that action is answered (`welcome_answers` rises
+    /// in the same snapshot) or a held create is dropped. A create, a pick
+    /// or import runs inside the call, so it never shows busy. While set the
+    /// shell refuses every Welcome door (no answer, no status change, no
+    /// keychain read). False in a new shell. Table: "Welcome busy" in
+    /// `docs/plans/native-ui-contracts.md`.
+    pub welcome_busy: bool,
 }
 
 impl Default for OnboardingView {
@@ -72,6 +89,7 @@ impl Default for OnboardingView {
             create_guard_pending: Default::default(),
             pending_create_words: Default::default(),
             welcome_answers: Default::default(),
+            welcome_busy: Default::default(),
         }
     }
 }

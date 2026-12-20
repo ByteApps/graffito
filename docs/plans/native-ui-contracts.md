@@ -969,6 +969,58 @@ RPC credentials, `is_synced`, gated and reveal reads). `real_keychain_calls()`
 counts real-backend paths; the contract test
 `a_stub_state_never_reaches_the_real_keychain` asserts it stays 0.
 
+### Welcome busy (`OnboardingView::welcome_busy`, 2026-12-20)
+
+The shell owns Welcome's busy state. `welcome_busy` is one published flag:
+true while Welcome is busy with an action it accepted. A client greys out
+ALL of Welcome's actions from `welcome_busy` alone and keeps no busy logic of
+its own (no held taps, no counters, no timers). While it is set, and whenever
+the route is not Welcome, the shell refuses every Welcome door: a no-op with
+no `welcome_answers` bump, no status change and no keychain read, logged as
+`cb: welcome refused busy|route action=<name>`. A new shell starts with it
+false. The flag is never set by a synchronous action that has finished: a
+create, a pick and import run inside the call, so only two things are ever
+published busy: a `RestoreSavedKey` whose keychain read is in flight, and a
+create held during the boot check.
+
+Refused or held, per action:
+
+- `RestoreSavedKey`: refused while busy (a second tap must never start a
+  second keychain read); accepted while the boot check is pending, as before.
+- Create doors (`DoorCreate`, `DoorCreateDevice`, `DoorCreateDice`,
+  `DoorCreateWithSalt`): HELD when only the pending boot check guards them
+  (no saved wallet known yet, no acknowledgement); refused while busy,
+  including while another create is held (the first tap wins).
+- `PickEntropySource`: accepted on Welcome or the entropy-source screen; a
+  pick right after a held `DoorCreate` joins the hold (iOS "Roll dice"
+  sends the two together); otherwise refused while busy.
+- `DoorImport`: refused while busy. It is not a counted action.
+- Back on Welcome: Welcome's own back is refused as before (the system
+  leaves the app), and a held create is dropped on the way.
+
+The table, with the shell test for each cell in
+`graffito-shell/src/app/welcome_busy_tests.rs` (named `<row>_x_<column>`).
+"+1" is one `welcome_answers` bump; "busy" is the published flag after the
+action.
+
+| action \ state | idle (`idle`) | busy, create running (`busy_create`) | busy, restore reading (`busy_restore`) | held create (`held`) | route not Welcome (`off_welcome`) | boot check pending (`boot_pending`) |
+|---|---|---|---|---|---|---|
+| create door (`create_door`) | accepted: runs (or the guard refuses it), +1, busy false | refused | refused | refused (the held tap stays) | refused | held: busy true, no bump until released |
+| import (`import`) | accepted: Import screen, no bump, busy false | refused | refused | refused (the hold stays) | refused | accepted (import is never guarded) |
+| `RestoreSavedKey` (`restore`) | accepted: busy true, status "", read starts; its answer (any outcome, a panic included) +1, busy false | refused | refused: no second read | refused | refused | accepted, as before; a create meanwhile is refused, not held |
+| Back on / back to Welcome (`back`) | Welcome refuses back; nothing changes | Welcome refuses back; busy stays | Welcome refuses back; busy stays until the answer | Welcome refuses back; the hold is dropped: +1 per held action, busy false | back to Welcome: busy false, the next create is accepted | Welcome refuses back; nothing changes |
+| boot check answers (`boot_answer`) | nothing to release | busy stays (the action ends it) | busy stays until the restore answers | released once: no wallet, it runs (+1 per held action); a wallet, `pending_create_words` opens the replace confirmation (+1 each, never a silent replace); the unlock opened the wallet, dropped (+1 each); busy false | nothing was held (a create off Welcome was refused) | the check ends, busy stays false |
+| pick (`pick`, extra row) | accepted, +1 | refused | refused | joins a held `DoorCreate`, else refused | refused | a lone pick is refused by the guard, +1, not held |
+
+`busy_create` exists only inside a synchronous action, so its tests run the
+second action from inside the first one's handler. Every path that bumps
+`welcome_answers` also clears busy: `State::answer_welcome` (panic-safe; a
+create handler, a held create's replay, and through it `finish_restore`)
+and the drop or confirmation of a held create, which answers each held
+action without running it. The fixture `onboarding-busy` shows Welcome
+busy with the "Continue with saved key" door (a restore in flight), so a
+client can test its greyed-out state without timing tricks.
+
 ## Log
 
 The change log is one file per change in [`native-ui-contracts.d/`](native-ui-contracts.d/), named

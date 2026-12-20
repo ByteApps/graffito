@@ -5,7 +5,7 @@
 
 use graffito_shell::app::boot::BootOptions;
 use graffito_shell::app::driver::{Driver, DriverOptions};
-use graffito_shell::{Action, OnboardingAction, Secret, TestHost, ViewInput, Views};
+use graffito_shell::{Action, OnboardingAction, Route, Secret, TermsAction, TestHost, ViewInput, Views};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -50,8 +50,14 @@ fn inputs_are_numbered_and_every_snapshot_carries_the_count_applied() {
     //    input can be queued behind it. The snapshot that carries count 0 is
     //    STALE relative to the input sent next (sent 1 > applied 0).
     //    A create waits for the boot check of the saved wallet first (the
-    //    shell refuses one meanwhile), as a native client does.
-    wait("boot check answered", &seen, |s| s.last().map_or(false, |(_, v)| !v.onboarding.create_guard_pending));
+    //    shell holds one meanwhile), as a native client does, and is sent
+    //    from Welcome: the shell refuses Welcome's doors anywhere else, so
+    //    the first-run Terms gate is accepted first (the real action).
+    wait("terms", &seen, |s| s.last().map_or(false, |(_, v)| v.ui.screen == Route::Terms));
+    d.dispatch(Action::Terms(TermsAction::AcceptTerms));
+    wait("boot check answered on Welcome", &seen, |s| {
+        s.last().map_or(false, |(_, v)| v.ui.screen == Route::Onboarding && !v.onboarding.create_guard_pending)
+    });
     d.dispatch(Action::Onboarding(OnboardingAction::DoorCreateDevice(0))); // sets ui.status
     wait("status written", &seen, |s| s.iter().any(|(_, v)| v.ui.status.contains("0-word")));
     let (park_tx, park_rx): (_, Receiver<()>) = channel();

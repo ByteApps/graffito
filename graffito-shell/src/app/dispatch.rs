@@ -332,18 +332,20 @@ impl State {
 
     pub fn dispatch_onboarding(&mut self, a: OnboardingAction) {
         match a {
-            OnboardingAction::DoorImport => self.on_door_import(),
+            // Every Welcome door passes Welcome's gate first (refused while
+            // busy or off Welcome, with no answer); see `welcome_refused`.
+            OnboardingAction::DoorImport => self.welcome_import(),
             OnboardingAction::DoorCreate(a0) => {
-                self.answer_welcome(|s| s.on_door_create(a0));
+                self.welcome_create("door-create", |s| s.on_door_create(a0));
             }
             OnboardingAction::DoorCreateDevice(a0) => {
-                self.answer_welcome(|s| s.on_door_create_device(a0));
+                self.welcome_create("door-create-device", |s| s.on_door_create_device(a0));
             }
             OnboardingAction::DoorCreateDice(a0) => {
-                self.answer_welcome(|s| s.on_door_create_dice(a0));
+                self.welcome_create("door-create-dice", |s| s.on_door_create_dice(a0));
             }
             OnboardingAction::DoorCreateWithSalt(a0) => {
-                self.answer_welcome(|s| s.on_door_create_with_salt(a0));
+                self.welcome_create("door-create-with-salt", |s| s.on_door_create_with_salt(a0));
             }
             OnboardingAction::KeyLostAcknowledgeReplace | OnboardingAction::CreateAcknowledgeReplace => {
                 self.on_create_acknowledge_replace()
@@ -363,7 +365,22 @@ impl State {
     pub fn dispatch_entropy_source(&mut self, a: EntropySourceAction) {
         match a {
             EntropySourceAction::PickEntropySource(a0) => {
-                self.answer_welcome(|s| s.on_pick_entropy_source(a0.into()));
+                let kind: String = a0.into();
+                // iOS "Roll dice" sends `DoorCreate` and this pick together:
+                // a pick right after a held door joins the hold (answered
+                // with it). Otherwise the pick is a create action of its own:
+                // refused while Welcome is busy, and off its two screens.
+                if self.welcome_busy == WelcomeBusy::Held && matches!(self.held_create.as_slice(), [HeldCreate::Door(_)]) {
+                    println!("cb: door-create held boot-check");
+                    self.held_create.push(HeldCreate::Pick(kind));
+                } else if self.welcome_busy != WelcomeBusy::Idle {
+                    println!("cb: welcome refused busy action=pick-entropy-source");
+                } else if !matches!(self.view.ui.screen, Route::Onboarding | Route::EntropySource) {
+                    println!("cb: welcome refused route action=pick-entropy-source");
+                } else {
+                    self.welcome_busy = WelcomeBusy::Running;
+                    self.answer_welcome(|s| s.on_pick_entropy_source(kind));
+                }
             }
         }
     }
@@ -422,6 +439,22 @@ impl State {
     /// `scan_cancel` is the shared scan-cancel flag that `Ui.cancel-scan`'s
     /// hand-written handler sets (this is the equivalent of invoking it).
     pub fn nav_back(&mut self, scan_cancel: &std::sync::atomic::AtomicBool, flush: &mut dyn FnMut(&mut State)) -> bool {
+        // Back closes Welcome's replace confirmation (an overlay, listed by
+        // `open_modals`) before anything else: the shell opens it itself when
+        // a create held during the boot check finds a saved wallet, and a
+        // client that reports overlays to the shell's back (Android) must
+        // never have back swallowed by it. Closing it sends no create.
+        if self.view.ui.screen == Route::Onboarding && self.view.onboarding.pending_create_words > 0 {
+            println!("cb: create confirm closed");
+            self.view.onboarding.pending_create_words = 0;
+            return true;
+        }
+        // Back on Welcome while a create is held (Welcome refuses back, so
+        // the system leaves the app): the user is going away, so the tap
+        // must never run later. The hold is answered and busy ends.
+        if self.view.ui.screen == Route::Onboarding {
+            self.drop_held_create();
+        }
         let from = self.view.ui.screen;
         let moved = self.nav_back_step(scan_cancel, flush);
         if moved {

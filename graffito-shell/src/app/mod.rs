@@ -267,6 +267,53 @@ pub struct FundingActivation {
     pub origin: Route,
 }
 
+/// [`State::welcome_busy`]: what Welcome is waiting for. Published as the
+/// one boolean `OnboardingView::welcome_busy` (anything but `Idle`); the
+/// transition table is in `docs/plans/native-ui-contracts.md`, "Welcome busy".
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum WelcomeBusy {
+    /// Nothing in flight: a Welcome action is accepted (on Welcome).
+    Idle,
+    /// A synchronous Welcome action (a create door, a pick, import) is
+    /// running inside the current call. Never published: it ends before the
+    /// call returns.
+    Running,
+    /// `RestoreSavedKey` was accepted and its keychain read runs on a worker;
+    /// ended by [`State::finish_restore`].
+    Restore,
+    /// A create tapped while only the boot check guarded it is held in
+    /// [`State::held_create`]; ended when the check answers (run, confirm or
+    /// drop) or the hold is dropped.
+    Held,
+}
+
+/// One step of a create tapped while the boot check of the saved wallet was
+/// pending ([`State::held_create`]). Only the word count and the door are
+/// kept: a salt is read from the view when the step replays, never copied.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) enum HeldCreate {
+    /// `OnboardingAction::DoorCreate` (to the entropy-source picker).
+    Door(i32),
+    /// `OnboardingAction::DoorCreateDevice`.
+    Device(i32),
+    /// `OnboardingAction::DoorCreateDice`.
+    Dice(i32),
+    /// `OnboardingAction::DoorCreateWithSalt`.
+    Salt(i32),
+    /// `EntropySourceAction::PickEntropySource`, held only right after a
+    /// held `Door` (iOS "Roll dice" sends the two together).
+    Pick(String),
+}
+
+impl HeldCreate {
+    fn words(&self) -> Option<i32> {
+        match self {
+            HeldCreate::Door(w) | HeldCreate::Device(w) | HeldCreate::Dice(w) | HeldCreate::Salt(w) => Some(*w),
+            HeldCreate::Pick(_) => None,
+        }
+    }
+}
+
 /// [`State::create_replace_ack`]: which create confirmation the user
 /// accepted. A saved-wallet acknowledgement does not cover a later key-lost
 /// state (that warning says something different).
@@ -571,6 +618,16 @@ pub struct State {
     /// create in that window is guarded too, without an extra keychain call.
     /// Cleared by `apply_unlock_result` / `apply_saved_key_probe`.
     pub(crate) boot_check_pending: bool,
+    /// What Welcome is waiting for; published as `OnboardingView::welcome_busy`
+    /// by [`State::settle_create_guard`]. Set when a Welcome action is
+    /// accepted, cleared by [`State::answer_welcome`] (panic-safe; through it
+    /// [`State::finish_restore`]) and when a held create is answered.
+    pub(crate) welcome_busy: WelcomeBusy,
+    /// A create tapped while ONLY the pending boot check guarded it (no saved
+    /// wallet known yet): held instead of dropped, and released by
+    /// [`State::release_held_create`] when the check answers. Empty, or one
+    /// door optionally followed by one pick. Never published, never persisted.
+    pub(crate) held_create: Vec<HeldCreate>,
     pub(crate) pending_import: Option<Zeroizing<String>>, // hierarchical import awaiting account pick
     /// A freshly generated recovery phrase between the create door and the
     /// quiz. Zeroized on drop; `clear_pending_mnemonic` drops it on every
@@ -1597,6 +1654,8 @@ impl State {
             welcome_answers: 0,
             create_replace_ack: CreateReplaceAck::None,
             boot_check_pending: false,
+            welcome_busy: WelcomeBusy::Idle,
+            held_create: Vec::new(),
             pending_import: None,
             pending_mnemonic: None,
             dice_rolls: Zeroizing::new(String::new()),
@@ -1916,9 +1975,10 @@ pub(crate) fn end_key_lost(&mut self) {
 /// (`apply_unlock_result` / `apply_saved_key_probe`) the saved wallet counts
 /// as present (see [`State::create_replaces_saved`]). Sets a flag only; no
 /// keychain call. Both boot paths (the driver's `startup`, the Slint `run()`)
-/// call it in both branches. Inside that window a create is refused and an
-/// acknowledgement is ignored (`create_guard_pending` is published, so
-/// clients hold the tap until the answer and ask only if a wallet is there).
+/// call it in both branches. Inside that window a create door is held, not
+/// run ([`State::create_refused_or_held`], released by
+/// [`State::release_held_create`] when the answer lands; `welcome_busy` is
+/// published meanwhile) and an acknowledgement is ignored.
 pub fn begin_boot_saved_key_check(&mut self) {
     self.boot_check_pending = true;
     self.settle_create_guard();
@@ -1929,6 +1989,7 @@ pub fn begin_boot_saved_key_check(&mut self) {
 pub fn apply_saved_key_probe(&mut self, found: bool) {
     self.boot_check_pending = false;
     self.view.onboarding.saved_key_present = found;
+    self.release_held_create();
 }
 
 /// Whether a create would replace a saved wallet on this phone: the saved
@@ -1954,6 +2015,16 @@ pub fn settle_create_guard(&mut self) {
     }
     self.view.onboarding.set_create_replaces_saved(applies);
     self.view.onboarding.create_guard_pending = self.boot_check_pending;
+    // The replace confirmation belongs to Welcome: a create that ran, or any
+    // other way off Welcome, closes it (Slint's own confirm and cancel also
+    // zero it). A create held during the boot check dies the same way: any
+    // published state off Welcome means the user moved on, and a tap on a
+    // screen they have since left must never replay when the check answers.
+    if self.view.ui.screen != Route::Onboarding {
+        self.view.onboarding.pending_create_words = 0;
+        self.drop_held_create();
+    }
+    self.view.onboarding.welcome_busy = self.welcome_busy != WelcomeBusy::Idle;
 }
 
 /// The create guard: while [`State::create_replaces_saved`] holds, a create
@@ -1975,6 +2046,113 @@ pub(crate) fn create_refused(&self) -> bool {
         return true;
     }
     false
+}
+
+/// Whether the pending boot check is the ONLY thing guarding a create: no
+/// saved wallet is known yet, no key-lost, no acknowledgement. A create door
+/// tapped now is held ([`State::create_refused_or_held`]), not dropped.
+fn only_boot_check_guards(&self) -> bool {
+    let o = &self.view.onboarding;
+    self.boot_check_pending
+        && !(o.key_lost || o.saved_key_present || self.saved_key_present)
+        && self.create_replace_ack == CreateReplaceAck::None
+}
+
+/// The create doors' guard: exactly [`State::create_refused`], except that a
+/// create guarded ONLY by the pending boot check is HELD instead of dropped,
+/// so a tap in the ~700 ms before the check answers is never lost. Holding
+/// runs nothing and leaves the view as it was, except `welcome_busy`, which
+/// stays set until the hold is answered ([`State::release_held_create`],
+/// [`State::drop_held_create`]); [`State::answer_welcome`] sees
+/// `WelcomeBusy::Held` and neither counts nor clears. `true` means the
+/// caller returns at once.
+pub(crate) fn create_refused_or_held(&mut self, step: HeldCreate) -> bool {
+    if self.only_boot_check_guards() {
+        println!("cb: door-create held boot-check");
+        self.held_create = vec![step];
+        self.welcome_busy = WelcomeBusy::Held;
+        return true;
+    }
+    self.create_refused()
+}
+
+/// Answer `n` held actions without running them: one `welcome_answers` bump
+/// each (each was sent as its own action) and Welcome is no longer busy.
+fn answer_held(&mut self, n: usize) {
+    self.welcome_busy = WelcomeBusy::Idle;
+    for _ in 0..n {
+        self.welcome_answered();
+    }
+}
+
+/// Forget a held create because the user moved on (a reset, or any publish
+/// off Welcome from [`State::settle_create_guard`]): it must never fire
+/// later. The held actions are answered, so busy ends.
+pub(crate) fn drop_held_create(&mut self) {
+    if !self.held_create.is_empty() {
+        println!("cb: door-create held dropped");
+        let n = std::mem::take(&mut self.held_create).len();
+        self.answer_held(n);
+    }
+}
+
+/// The boot check answered (`apply_saved_key_probe`, `apply_unlock_result`):
+/// release a create held meanwhile, exactly once. Still on Welcome with no
+/// saved wallet, it replays through the doors' own handlers (and guard) and
+/// each step is answered by [`State::answer_welcome`]. With a saved wallet
+/// (found, an unlock that failed, key-lost) it never runs: the replace
+/// confirmation opens for its word count (`pending_create_words`) and the
+/// held actions are answered; only the user's acknowledgement plus a new
+/// create gets past the guard. Off Welcome (the unlock opened the saved
+/// wallet) it is dropped. No keychain call.
+pub(crate) fn release_held_create(&mut self) {
+    if self.boot_check_pending || self.held_create.is_empty() {
+        return;
+    }
+    let held = std::mem::take(&mut self.held_create);
+    if self.view.ui.screen != Route::Onboarding {
+        println!("cb: door-create held dropped");
+        self.answer_held(held.len());
+        return;
+    }
+    if self.create_replaces_saved() {
+        match held.first().and_then(HeldCreate::words) {
+            Some(w @ (12 | 18 | 24)) => {
+                println!("cb: door-create held confirm");
+                self.view.onboarding.pending_create_words = w;
+            }
+            _ => println!("cb: door-create held dropped"),
+        }
+        self.answer_held(held.len());
+        return;
+    }
+    println!("cb: door-create held run");
+    // Every held step is answered even if one panics: the first panic stops
+    // the rest from RUNNING (they are only counted), then carries on.
+    let mut panicked = None;
+    for step in held {
+        if panicked.is_some() {
+            self.welcome_answered();
+            continue;
+        }
+        self.welcome_busy = WelcomeBusy::Running;
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.answer_welcome(|s| match step {
+                HeldCreate::Door(w) => s.on_door_create(w),
+                HeldCreate::Device(w) => s.on_door_create_device(w),
+                HeldCreate::Dice(w) => s.on_door_create_dice(w),
+                HeldCreate::Salt(w) => s.on_door_create_with_salt(w),
+                HeldCreate::Pick(kind) => s.on_pick_entropy_source(kind),
+            })
+        }));
+        if let Err(p) = r {
+            panicked = Some(p);
+        }
+    }
+    self.welcome_busy = WelcomeBusy::Idle;
+    if let Some(p) = panicked {
+        std::panic::resume_unwind(p);
+    }
 }
 
 /// A (possibly inactive) notebook's store (by receive index within the
@@ -2582,6 +2760,8 @@ mod block_screenshots_tests;
 mod key_lost_tests;
 #[cfg(test)]
 mod create_guard_tests;
+#[cfg(test)]
+mod welcome_busy_tests;
 #[cfg(test)]
 mod pending_mnemonic_tests;
 

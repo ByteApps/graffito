@@ -779,11 +779,19 @@ fn reopening_the_import_door_keeps_readiness_in_step_with_the_kept_text() {
     run(&mut st, OnboardingAction::DoorImport);
     assert!(st.view.import_key.import_ready, "valid text kept, so ready");
     assert!(matches!(st.view.import_key.import_feedback_kind, ImportFeedbackKind::Valid(_)));
+    // Reopened the real way: back to Welcome, then the door again (the shell
+    // refuses Welcome's doors off Welcome).
+    let back = |st: &mut State| {
+        assert!(st.nav_back(&std::sync::atomic::AtomicBool::new(false), &mut |_| {}));
+        assert_eq!(st.view.ui.screen, Route::Onboarding);
+    };
     ViewInput::ImportText(crate::Secret::from("abandon")).apply(&mut st.view);
+    back(&mut st);
     run(&mut st, OnboardingAction::DoorImport);
     assert!(!st.view.import_key.import_ready);
     assert!(matches!(st.view.import_key.import_feedback_kind, ImportFeedbackKind::Incomplete(_)));
     ViewInput::ImportText(crate::Secret::from("")).apply(&mut st.view);
+    back(&mut st);
     run(&mut st, OnboardingAction::DoorImport);
     assert!(!st.view.import_key.import_ready);
     assert_eq!(st.view.import_key.import_feedback_kind, ImportFeedbackKind::Empty);

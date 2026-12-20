@@ -116,6 +116,28 @@ fn assert_refused(st: &mut State, name: &str, actions: Vec<Action>) {
     assert!(!st.has_material(), "{name}: nothing was activated");
 }
 
+/// While ONLY the pending boot check guards it, a create door is held, not
+/// run (the "Welcome busy" table): nothing about the create happens and the
+/// view changes in `welcome_busy` alone. A lone pick is not a door: refused
+/// by the guard, as before.
+fn assert_held_or_refused(st: &mut State, name: &str, actions: Vec<Action>) {
+    if name.starts_with("pick-") {
+        return assert_refused(st, name, actions);
+    }
+    let before = st.view.clone();
+    let answers = st.welcome_answers;
+    for a in actions {
+        run(st, a);
+    }
+    assert!(st.view.onboarding.welcome_busy, "{name}: held, so Welcome is busy");
+    assert_eq!(st.welcome_answers, answers, "{name}: a held create is answered later");
+    let mut seen = st.view.clone();
+    seen.onboarding.welcome_busy = before.onboarding.welcome_busy;
+    assert_eq!(seen, before, "{name}: a held create changes nothing else");
+    assert!(st.pending_mnemonic.is_none(), "{name}: no phrase was generated");
+    assert!(!st.has_material(), "{name}: nothing was activated");
+}
+
 fn assert_runs(st: &mut State, name: &str, actions: Vec<Action>, lands: Route) {
     for a in actions {
         run(st, a);
@@ -200,7 +222,7 @@ fn every_create_is_refused_while_the_boot_unlock_is_pending() {
         assert!(!st.view.onboarding.saved_key_present && !st.saved_key_present);
         assert!(st.view.onboarding.create_replaces_saved, "{name}: published before the result");
         assert!(st.view.onboarding.create_guard_pending, "{name}: clients hold a create until the result");
-        assert_refused(&mut st, name, actions);
+        assert_held_or_refused(&mut st, name, actions);
     }
     // An acknowledgement while only the pending check holds is ignored: the
     // user cannot have seen what a create would replace (Fable note 4).
@@ -208,7 +230,8 @@ fn every_create_is_refused_while_the_boot_unlock_is_pending() {
     prepare(&mut st);
     run(&mut st, O::CreateAcknowledgeReplace);
     assert_eq!(st.create_replace_ack, CreateReplaceAck::None, "ack while pending is ignored");
-    assert_refused(&mut st, "ack while pending", vec![O::DoorCreateDevice(24).into()]);
+    assert_held_or_refused(&mut st, "ack while pending", vec![O::DoorCreateDevice(24).into()]);
+    assert!(st.create_replace_ack == CreateReplaceAck::None, "still no acknowledgement");
 }
 
 /// The defect an accepted-blind acknowledgement would leave: sent while the
@@ -305,7 +328,7 @@ fn every_create_is_refused_while_the_presence_probe_is_pending() {
         prepare(&mut st);
         assert!(st.view.onboarding.create_replaces_saved, "{name}: published before the probe answers");
         assert!(st.view.onboarding.create_guard_pending, "{name}");
-        assert_refused(&mut st, name, actions);
+        assert_held_or_refused(&mut st, name, actions);
     }
     // No saved wallet: the probe ends the guard.
     let mut st = stub();
