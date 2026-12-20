@@ -115,12 +115,18 @@ pub struct DriverOptions {
     /// keychain, to exercise the answer a panicked worker still gives.
     #[doc(hidden)]
     pub fail_restore_read: bool,
+    /// Test seam: the boot check of the saved wallet (the auto-unlock, or the
+    /// presence probe) panics before it reaches the keychain, to exercise the
+    /// fail-closed answer a panicked check still gives.
+    #[doc(hidden)]
+    pub fail_boot_key_check: bool,
 }
 
-/// The `e` of the `keychain: {e}` status a restore shows when its worker
-/// panicked. Fixed text: the panic payload never reaches a status or a log.
+/// The `e` of the `keychain: {e}` status a restore or the boot auto-unlock
+/// shows when its worker panicked. Fixed text: the panic payload never
+/// reaches a status or a log.
 /// Neither the [`keychain::KEY_LOST`] sentinel nor `"cancelled"`.
-pub const RESTORE_WORKER_FAILED: &str = "the saved key could not be read";
+pub const KEYCHAIN_WORKER_FAILED: &str = "the saved key could not be read";
 
 /// What [`Ctx::off_thread_answered`] hands `apply` when `work` panicked. It
 /// carries nothing: the payload is dropped on the worker, unread.
@@ -495,6 +501,7 @@ fn actor(
         gen_edit: Arc::new(AtomicU64::new(0)),
         gen_pass: Arc::new(AtomicU64::new(0)),
         fail_restore_read: opts.fail_restore_read,
+        fail_boot_key_check: opts.fail_boot_key_check,
     };
     startup(&mut st, &ctx);
     let mut published = Arc::new(Views::default());
@@ -597,6 +604,8 @@ struct Ctx {
     gen_pass: Arc<AtomicU64>,
     /// [`DriverOptions::fail_restore_read`].
     fail_restore_read: bool,
+    /// [`DriverOptions::fail_boot_key_check`].
+    fail_boot_key_check: bool,
 }
 
 impl Ctx {
@@ -883,10 +892,19 @@ fn startup(st: &mut State, ctx: &Ctx) {
         // launch path makes no extra keychain call).
         st.begin_boot_saved_key_check();
         // Opted in: unlock after the first frame, off every UI-facing thread.
-        ctx.off_thread(
+        // A panicked unlock still ends the boot check, failing closed: it
+        // answers as a keychain error, which keeps the saved wallet counted as
+        // present (the create guard asks) and the door up for a retry.
+        let fail = ctx.fail_boot_key_check;
+        ctx.off_thread_answered(
             BOOT_DEFERRED_DELAY,
-            || keychain::load_secret_protected(KEYCHAIN_ACCOUNT, "unlock your Graffito identity"),
-            |s, r| s.apply_unlock_result(r),
+            move || {
+                if fail {
+                    panic!("fail_boot_key_check test seam");
+                }
+                keychain::load_secret_protected(KEYCHAIN_ACCOUNT, "unlock your Graffito identity")
+            },
+            |s, r| s.apply_unlock_result(r.unwrap_or_else(|WorkerPanicked| Err(KEYCHAIN_WORKER_FAILED.to_string()))),
         );
     } else {
         println!("cb: boot auto-unlock=0");
@@ -894,14 +912,24 @@ fn startup(st: &mut State, ctx: &Ctx) {
         // the probe answers, a create asks first (the saved wallet may be
         // there; no extra keychain call).
         st.begin_boot_saved_key_check();
-        ctx.off_thread(
+        // A panicked probe still ends the boot check, failing closed: it
+        // answers "found", so the create guard asks and the door offers a
+        // restore (which says so if nothing is there). Never "absent".
+        let fail = ctx.fail_boot_key_check;
+        ctx.off_thread_answered(
             BOOT_DEFERRED_DELAY,
-            || {
+            move || {
+                if fail {
+                    panic!("fail_boot_key_check test seam");
+                }
                 let found = keychain::identity_exists(KEYCHAIN_ACCOUNT);
                 println!("cb: probe saved-key={}", u8::from(found));
                 found
             },
-            |s, found| s.apply_saved_key_probe(found),
+            |s, r| {
+                let found = r.unwrap_or(true); // a panicked probe: fail closed
+                s.apply_saved_key_probe(found)
+            },
         );
     }
 
@@ -1016,7 +1044,7 @@ impl State {
                         }
                         keychain::load_secret_gated(KEYCHAIN_ACCOUNT, "unlock your Graffito identity")
                     },
-                    |st, r| st.finish_restore(r.unwrap_or_else(|WorkerPanicked| Err(RESTORE_WORKER_FAILED.to_string()))),
+                    |st, r| st.finish_restore(r.unwrap_or_else(|WorkerPanicked| Err(KEYCHAIN_WORKER_FAILED.to_string()))),
                 );
             }
             Action::Modals(a) => self.dispatch_modals(a),
