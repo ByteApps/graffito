@@ -76,7 +76,7 @@ final class Wave1UITests: XCTestCase {
     // MARK: onboarding
 
     func testOnboardingDoorsDispatch() {
-        let app = launch("onboarding")
+        var app = launch("onboarding")
         _ = root(app, "onboarding")
         XCTAssertTrue(app.staticTexts["Graffito"].exists)
         XCTAssertFalse(id(app, "onboarding.restore-saved-key").exists, "no saved key in this fixture")
@@ -86,13 +86,19 @@ final class Wave1UITests: XCTestCase {
         expect(app, "doorCreateDevice(24)")
         tapID(app, "onboarding.door-import")
         expect(app, "doorImport")
-        app.buttons["More options"].tap()
-        app.buttons["Create with 12 words"].tap()
-        expect(app, "doorCreateDevice(12)")
-        app.buttons["Create with 18 words"].tap()
-        expect(app, "doorCreateDevice(18)")
-        app.buttons["Create with dice rolls…"].tap()
-        expect(app, "doorCreateDice(24)")
+        // The fixture never answers a create, so Welcome stays busy after
+        // each one (the real shell answers or leaves the route): a fresh
+        // launch per create row.
+        for (label, sent) in [("Create with 12 words", "doorCreateDevice(12)"),
+                              ("Create with 18 words", "doorCreateDevice(18)"),
+                              ("Create with dice rolls…", "doorCreateDice(24)")] {
+            app.terminate()
+            app = launch("onboarding")
+            _ = root(app, "onboarding")
+            app.buttons["More options"].tap()
+            app.buttons[label].tap()
+            expect(app, sent)
+        }
     }
 
     func testSavedKeyIsTheMainAction() {
@@ -105,6 +111,27 @@ final class Wave1UITests: XCTestCase {
         XCTAssertLessThan(id(app, "onboarding.restore-saved-key").frame.minY, id(app, "onboarding.door-create-device").frame.minY, "saved key is above create")
         tapID(app, "onboarding.restore-saved-key")
         expect(app, "restoreSavedKey")
+    }
+
+    /// A busy Welcome stays disabled across an unrelated change (the fixture
+    /// records a second action, which republished the screen) and past the old
+    /// 8 s timer; only the action's own answer ends it. The fixture never
+    /// answers a restore, so it is still "Opening…" at the end.
+    func testWelcomeBusyStaysDisabledUntilAnswered() {
+        let app = launch("onboarding", env: ["GRAFFITO_PREVIEW_SAVED_KEY": "1"])
+        _ = root(app, "onboarding")
+        tapID(app, "onboarding.restore-saved-key")
+        expect(app, "restoreSavedKey")
+        XCTAssertTrue(app.staticTexts["Opening…"].waitForExistence(timeout: 5), "busy layout")
+        XCTAssertFalse(app.buttons["onboarding.restore-saved-key"].firstMatch.isEnabled)
+        tapID(app, "onboarding.door-import")             // unrelated: changes the read-out
+        expect(app, "doorImport")
+        XCTAssertTrue(app.staticTexts["Opening…"].exists, "an unrelated change must not end busy")
+        XCTAssertFalse(app.buttons["onboarding.restore-saved-key"].firstMatch.isEnabled)
+        XCTAssertFalse(app.buttons["onboarding.door-create-device"].firstMatch.isEnabled)
+        Thread.sleep(forTimeInterval: 9.5)                // past the old 8 s timer
+        XCTAssertFalse(app.buttons["onboarding.restore-saved-key"].firstMatch.isEnabled, "no timer re-enables Continue")
+        XCTAssertFalse(app.buttons["onboarding.door-create-device"].firstMatch.isEnabled)
     }
 
     // MARK: entropy-source

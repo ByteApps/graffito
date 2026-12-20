@@ -718,4 +718,40 @@ final class Wave1Tests: XCTestCase {
             XCTAssertTrue(ids.contains(id), id)
         }
     }
+
+    // MARK: Welcome busy state
+
+    /// Busy ends only on the action's own answer: not on an unrelated publish
+    /// (the signal is unchanged), not on a timer (there is none), and again
+    /// possible after a failed restore's status, a key-state change or a route
+    /// change.
+    func testWelcomeBusyEndsOnlyOnTheActionsAnswer() {
+        let sent = WelcomeBusy.Signal(route: .onboarding, status: "", savedKeyPresent: true, keyLost: false)
+        var b = WelcomeBusy()
+        b.begin(continuing: true, at: sent)
+        XCTAssertTrue(b.isBusy); XCTAssertTrue(b.isContinuing)
+        b.observe(sent)                                   // toast tick, sync status: same signal
+        XCTAssertTrue(b.isBusy, "an unrelated publish must not re-enable Continue")
+
+        var cancelled = b
+        var failed = sent; failed.status = "unlock cancelled — tap Restore to try again"
+        cancelled.observe(failed)
+        XCTAssertFalse(cancelled.isBusy, "the restore's error re-enables")
+        XCTAssertFalse(cancelled.isContinuing)
+
+        var keyLost = b
+        keyLost.observe(WelcomeBusy.Signal(route: .onboarding, status: "", savedKeyPresent: false, keyLost: true))
+        XCTAssertFalse(keyLost.isBusy, "key lost re-enables")
+
+        var left = b
+        left.observe(WelcomeBusy.Signal(route: .home, status: "", savedKeyPresent: true, keyLost: false))
+        XCTAssertFalse(left.isBusy, "leaving Welcome ends it")
+
+        // A stale status already on screen at send time is not an answer.
+        var stale = WelcomeBusy()
+        let old = WelcomeBusy.Signal(route: .onboarding, status: "old", savedKeyPresent: true, keyLost: false)
+        stale.begin(continuing: true, at: old)
+        stale.observe(old)
+        XCTAssertTrue(stale.isBusy)
+    }
 }

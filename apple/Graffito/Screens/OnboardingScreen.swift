@@ -20,13 +20,11 @@ struct OnboardingScreen: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     /// A create or Continue was sent and the shell has not left Welcome yet:
-    /// every create and Continue is disabled, as on Android. Reset when the
-    /// route changes, a status comes back, a fixture records the action, or
-    /// after a bound so the screen can never stay disabled.
-    @State private var busy = false
-    @State private var continuing = false
-    /// The bound on a busy state; only the newest timer may clear it.
-    @State private var busyTimer: Task<Void, Never>?
+    /// every create and Continue is disabled, as on Android. It ends only on
+    /// the action's own answer (see `WelcomeBusy`), never on a timer or an
+    /// unrelated publish: a gated keychain read can wait on the system unlock
+    /// sheet for as long as the person takes.
+    @State private var busy = WelcomeBusy()
     @State private var moreOpen = false
     /// A create waiting for the replace confirmation (nil: no alert).
     @State private var pendingCreate: (() -> Void)?
@@ -48,20 +46,15 @@ struct OnboardingScreen: View {
 
     /// Marks the screen busy for a create or Continue that is being sent.
     private func send(_ action: OnboardingAction, continuing isContinue: Bool = false) {
-        busyTimer?.cancel()
-        busy = true
-        continuing = isContinue
-        busyTimer = Task {
-            try? await Task.sleep(nanoseconds: 8_000_000_000)
-            guard !Task.isCancelled else { return }
-            busy = false; continuing = false
-        }
+        busy.begin(continuing: isContinue, at: answerSignal)
         model.dispatch(.onboarding(action))
     }
 
-    private func resetBusy() {
-        busyTimer?.cancel(); busyTimer = nil
-        busy = false; continuing = false
+    /// Everything the shell changes when it answers a restore or create.
+    private var answerSignal: WelcomeBusy.Signal {
+        WelcomeBusy.Signal(route: model.route, status: model.ui.status,
+                           savedKeyPresent: model.onboarding.savedKeyPresent,
+                           keyLost: model.onboarding.keyLost)
     }
 
     private func releaseHeldCreate() {
@@ -70,8 +63,8 @@ struct OnboardingScreen: View {
         if model.onboarding.createReplacesSaved { pendingCreate = held } else { held() }
     }
 
-    private var isBusy: Bool { busy || AppModel.previewBusy }
-    private var isContinuing: Bool { continuing || (AppModel.previewBusy && saved) }
+    private var isBusy: Bool { busy.isBusy || AppModel.previewBusy }
+    private var isContinuing: Bool { busy.isContinuing || (AppModel.previewBusy && saved) }
 
     private var pinnedActions: Bool { !typeSize.isAccessibilitySize && verticalSizeClass != .compact }
 
@@ -123,10 +116,7 @@ struct OnboardingScreen: View {
         #endif
         .screenRoot(.onboarding, readout: model.testReadout)
         .onChange(of: model.onboarding.createGuardPending) { releaseHeldCreate() }
-        .onChange(of: model.route) { resetBusy() }
-        .onChange(of: model.publishCount) { resetBusy() }
-        .onChange(of: model.ui.status) { resetBusy() }
-        .onChange(of: model.testReadout) { resetBusy() }
+        .onChange(of: answerSignal) { busy.observe(answerSignal) }
         .alert(
             model.onboarding.createReplaceTitle.isEmpty ? "Replace the saved key?" : model.onboarding.createReplaceTitle,
             isPresented: Binding(get: { pendingCreate != nil }, set: { if !$0 { pendingCreate = nil } })
@@ -271,5 +261,42 @@ private struct MoreOptionsStyle: DisclosureGroupStyle {
             .accessibilityValue(configuration.isExpanded ? "Expanded" : "Collapsed")
             if configuration.isExpanded { configuration.content }
         }
+    }
+}
+
+/// Welcome's busy state. Begins when a create or Continue is sent and ends
+/// only when the shell's answer to it arrives: the route leaves Welcome, the
+/// saved-key state the action changes (`savedKeyPresent`, `keyLost`) flips, or
+/// `ui.status` becomes a non-empty text different from the one at send time (a
+/// failed or cancelled restore). A toast tick, a sync status or any other
+/// publish leaves the signal unchanged, so it never ends the state, and there
+/// is no timer. Known gap: a failure whose text equals the status already on
+/// screen at send time changes nothing the shell exposes (it has no revision
+/// for `status`), so Welcome stays busy until the route or key state moves.
+struct WelcomeBusy: Equatable {
+    struct Signal: Equatable {
+        var route: Route
+        var status: String
+        var savedKeyPresent: Bool
+        var keyLost: Bool
+    }
+
+    private(set) var isBusy = false
+    private(set) var isContinuing = false
+    private var baseline: Signal?
+
+    mutating func begin(continuing: Bool, at signal: Signal) {
+        isBusy = true
+        isContinuing = continuing
+        baseline = signal
+    }
+
+    mutating func observe(_ now: Signal) {
+        guard isBusy, let was = baseline else { return }
+        let answered = now.route != was.route
+            || now.savedKeyPresent != was.savedKeyPresent
+            || now.keyLost != was.keyLost
+            || (!now.status.isEmpty && now.status != was.status)
+        if answered { isBusy = false; isContinuing = false; baseline = nil }
     }
 }
