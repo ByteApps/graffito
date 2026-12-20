@@ -1,0 +1,1 @@
+Shards drifting to 19 vs 31 minutes (#134, 2026-12-19): `MEASURED` in `scripts/android-test-shard.py` had shipped empty in #117, so every class was planned on a guess. The planner now refuses to run when `MEASURED` covers under 80% of the classes, and warns by name for any class it is missing.

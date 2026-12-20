@@ -1,0 +1,1 @@
+A merge was refused for the token's missing `workflow` scope (#110). When the base changed `ci.yml` after a PR branched, merge the base into the branch locally and push over SSH first, so GitHub's merge writes no new workflow file. Order PRs that touch `ci.yml` one at a time.

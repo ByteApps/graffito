@@ -1,0 +1,1 @@
+A dependency download outage failed the required check with zero tests run (twice in one day). CI builds the APKs first and retries download failures only (#98). Workflow shells here are `bash -e` without pipefail: set it before piping a command whose status matters.
