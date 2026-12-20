@@ -181,6 +181,9 @@ jobs:
       SLINT_EMIT_DEBUG_INFO: "1"
     steps:
       - uses: actions/checkout@v4
+      # The Apple UI suites run only on a developer Mac; this static check keeps their ids in step with the app (#137).
+      - name: Apple UI tests look only for ids the app still sets
+        run: python3 scripts/check-apple-test-ids.py --self-test && python3 scripts/check-apple-test-ids.py
       - name: Fetch git dependencies over https
         run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
       - uses: dtolnay/rust-toolchain@stable

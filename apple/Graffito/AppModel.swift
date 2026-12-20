@@ -212,6 +212,17 @@ final class AppModel {
     /// this process was still shutting down, or the library refused to start).
     private(set) var canRetry = false
 
+    /// Bumped each time a real shell is attached (the first start or a Retry).
+    /// A screen waiting on the old shell's answer ends on it: the new shell
+    /// starts its own counters at 0.
+    private(set) var shellStarts = 0
+
+    /// Test-only: show Welcome in its busy state ("Opening…", buttons disabled).
+    /// Honoured with test hooks only.
+    static var previewBusy: Bool {
+        testHooksEnabled() && ProcessInfo.processInfo.environment["GRAFFITO_PREVIEW_BUSY"] == "1"
+    }
+
     /// Test-only: show the saved-key row of the welcome screen without a saved
     /// key (no fixture has one). Honoured with test hooks only.
     static var previewSavedKey: Bool {
@@ -307,6 +318,7 @@ final class AppModel {
         app = real
         self.host = host
         isReal = true
+        shellStarts &+= 1
         failure = nil
         canRetry = false
         pullEverything()

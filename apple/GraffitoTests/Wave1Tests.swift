@@ -561,10 +561,7 @@ final class Wave1Tests: XCTestCase {
         let m = try await startReal(host)
         defer { m.shutdown() }
         try await acceptTermsIfShown(m)
-        m.dispatch(.onboarding(.doorCreate(12)))
-        try await wait("entropy-source") { m.route == .entropySource }
-        XCTAssertEqual(m.ui.newWordCount, 12)
-        m.dispatch(.entropySource(.pickEntropySource("device")))
+        m.dispatch(.onboarding(.doorCreateDevice(12)))
         try await wait("backup-words") { m.route == .backupWords }
         let words = m.ui.backupWordList.reveal()
         XCTAssertEqual(words.count, 12)
@@ -649,9 +646,7 @@ final class Wave1Tests: XCTestCase {
         let m = try await startReal(host)
         defer { m.shutdown() }
         try await acceptTermsIfShown(m)
-        m.dispatch(.onboarding(.doorCreate(12)))
-        try await wait("entropy-source") { m.route == .entropySource }
-        m.dispatch(.entropySource(.pickEntropySource("dice")))
+        m.dispatch(.onboarding(.doorCreateDice(12)))
         try await wait("dice") { m.route == .dice }
         XCTAssertFalse(m.dice.diceReady)
         for i in 0..<50 { m.dispatch(.ui(.diceRoll(Int32(i % 6 + 1)))) }
@@ -722,5 +717,98 @@ final class Wave1Tests: XCTestCase {
                    "import-key.import-file", "import-key.paste-import", "import-key.import-scan", "onboarding.restore-saved-key"] {
             XCTAssertTrue(ids.contains(id), id)
         }
+    }
+
+    // MARK: Welcome busy state
+
+    /// Busy ends only when the shell's `welcomeAnswers` counter moves from the
+    /// value recorded at send time: not on an unchanged counter (an unrelated
+    /// publish), not on a status change alone, and it does end on +1 even when
+    /// the status text is the same as before. There is no timer.
+    func testWelcomeBusyEndsOnlyOnTheActionsAnswer() {
+        var b = WelcomeBusy()
+        b.begin(continuing: true, answers: 7)
+        XCTAssertTrue(b.isBusy); XCTAssertTrue(b.isContinuing)
+        b.observe(answers: 7)                             // toast tick, sync status: same counter
+        XCTAssertTrue(b.isBusy, "an unchanged counter keeps busy")
+
+        // Status text is not an input: a status change with no counter change
+        // (e.g. "unlock cancelled" arriving) publishes the same counter, so
+        // it is exactly this call and keeps busy.
+        b.observe(answers: 7)
+        XCTAssertTrue(b.isBusy, "a status change with no counter change keeps busy")
+
+        var answered = b
+        answered.observe(answers: 8)
+        XCTAssertFalse(answered.isBusy, "+1 ends busy")
+        XCTAssertFalse(answered.isContinuing)
+
+        // The same error text twice: the second send records 8, the shell
+        // answers with 9 and the identical status; the counter still ends it.
+        var again = WelcomeBusy()
+        again.begin(continuing: false, answers: 8)
+        again.observe(answers: 8)
+        XCTAssertTrue(again.isBusy)
+        again.observe(answers: 9)
+        XCTAssertFalse(again.isBusy, "the same status text with +1 ends busy")
+
+        // Once ended, a later publish does not restart it.
+        again.observe(answers: 10)
+        XCTAssertFalse(again.isBusy)
+    }
+
+    /// A create held for the boot check is busy from the tap, so the other
+    /// creates, Continue and the import door are disabled while it waits; the
+    /// release does not record again.
+    func testHeldCreateIsBusyFromTheTap() {
+        var b = WelcomeBusy()
+        let route = b.routeCreate(guardPending: true, replacesSaved: false, answers: 4, shellStarts: 1)
+        XCTAssertEqual(route, .hold)
+        XCTAssertTrue(b.isBusy, "a held create disables every competing control")
+        XCTAssertFalse(b.isContinuing)
+        b.observe(answers: 4)
+        XCTAssertTrue(b.isBusy, "the boot check answering is not the create's answer")
+        b.observe(answers: 5)
+        XCTAssertFalse(b.isBusy)
+
+        var free = WelcomeBusy()
+        XCTAssertEqual(free.routeCreate(guardPending: false, replacesSaved: true, answers: 0, shellStarts: 1), .confirm)
+        XCTAssertFalse(free.isBusy, "the confirm alert is modal; busy starts when it is confirmed")
+        XCTAssertEqual(free.routeCreate(guardPending: false, replacesSaved: false, answers: 0, shellStarts: 1), .send)
+        var cancelled = WelcomeBusy()
+        _ = cancelled.routeCreate(guardPending: true, replacesSaved: true, answers: 0, shellStarts: 1)
+        cancelled.cancel()
+        XCTAssertFalse(cancelled.isBusy, "Cancel in the replace alert releases a held create")
+    }
+
+    /// A success bumps the counter in the same snapshot that leaves Welcome:
+    /// the outgoing view stays busy so a second tap cannot send another create.
+    func testWelcomeBusyStaysWhenTheAnswerLeavesWelcome() {
+        var b = WelcomeBusy()
+        b.begin(continuing: true, answers: 3)
+        b.observe(answers: 4, leaving: true)
+        XCTAssertTrue(b.isBusy, "the counter rose but the route left Welcome: keep busy")
+        var stays = WelcomeBusy()
+        stays.begin(continuing: false, answers: 3)
+        stays.observe(answers: 4, leaving: false)
+        XCTAssertFalse(stays.isBusy, "an answer that keeps Welcome (an error) ends busy")
+    }
+
+    /// Busy has an exit when no answer can come: the shell stopped, or a new
+    /// shell was attached (its counter restarts at 0 and can equal the
+    /// recorded one). No timer.
+    func testWelcomeBusyEndsWhenTheShellStopsOrRestarts() {
+        var b = WelcomeBusy()
+        b.begin(continuing: false, answers: 0, shellStarts: 1)
+        b.observe(stopped: false, shellStarts: 1)
+        XCTAssertTrue(b.isBusy, "a running shell keeps busy")
+        var stopped = b
+        stopped.observe(stopped: true, shellStarts: 1)
+        XCTAssertFalse(stopped.isBusy, "failure or Retry ends busy")
+        var restarted = b
+        restarted.observe(answers: 0)                      // new shell publishes 0 == recorded
+        XCTAssertTrue(restarted.isBusy)
+        restarted.observe(stopped: false, shellStarts: 2)
+        XCTAssertFalse(restarted.isBusy, "a new shell ends busy")
     }
 }

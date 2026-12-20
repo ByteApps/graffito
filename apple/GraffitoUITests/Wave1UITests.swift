@@ -76,31 +76,66 @@ final class Wave1UITests: XCTestCase {
     // MARK: onboarding
 
     func testOnboardingDoorsDispatch() {
-        let app = launch("onboarding")
+        var app = launch("onboarding")
         _ = root(app, "onboarding")
         XCTAssertTrue(app.staticTexts["Graffito"].exists)
         XCTAssertFalse(id(app, "onboarding.restore-saved-key").exists, "no saved key in this fixture")
-        tapID(app, "onboarding.door-create")
-        expect(app, "doorCreate(24)")
+        XCTAssertTrue(app.buttons["Create a new key"].exists, "main action label")
+        XCTAssertFalse(app.buttons["Create my key"].exists)
+        tapID(app, "onboarding.door-create-device")
+        expect(app, "doorCreateDevice(24)")
+        XCTAssertFalse(app.buttons["onboarding.door-import"].firstMatch.isEnabled, "import is disabled while a create is busy")
+        app.terminate()
+        app = launch("onboarding")
+        _ = root(app, "onboarding")
         tapID(app, "onboarding.door-import")
         expect(app, "doorImport")
-        app.buttons["More options"].tap()
-        app.buttons["12 or 18 words"].tap()
-        app.buttons["12 words"].tap()
-        expect(app, "doorCreate(12)")
-        app.buttons["12 or 18 words"].tap()
-        app.buttons["18 words"].tap()
-        expect(app, "doorCreate(18)")
-        app.buttons["Roll dice for your key"].tap()
-        expect(app, "pickEntropySource(\"dice\")")
+        // The fixture never answers a create, so Welcome stays busy after
+        // each one (the real shell answers or leaves the route): a fresh
+        // launch per create row.
+        for (label, sent) in [("Create with 12 words", "doorCreateDevice(12)"),
+                              ("Create with 18 words", "doorCreateDevice(18)"),
+                              ("Create with dice rolls…", "doorCreateDice(24)")] {
+            app.terminate()
+            app = launch("onboarding")
+            _ = root(app, "onboarding")
+            app.buttons["More options"].tap()
+            app.buttons[label].tap()
+            expect(app, sent)
+        }
     }
 
-    func testSavedKeyRowOffersRestore() {
+    func testSavedKeyIsTheMainAction() {
         let app = launch("onboarding", env: ["GRAFFITO_PREVIEW_SAVED_KEY": "1"])
         _ = root(app, "onboarding")
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'A saved key was found on this'")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Continue with saved key"].exists, "main action label")
+        XCTAssertFalse(app.buttons["Use it"].exists)
+        XCTAssertTrue(app.buttons["Create a new key"].exists, "create stays as the secondary")
+        XCTAssertLessThan(id(app, "onboarding.restore-saved-key").frame.minY, id(app, "onboarding.door-create-device").frame.minY, "saved key is above create")
         tapID(app, "onboarding.restore-saved-key")
         expect(app, "restoreSavedKey")
+    }
+
+    /// A busy Welcome stays disabled (every create, Continue and the import door)
+    /// past the old 8 s timer; only the action's own answer, or the shell
+    /// stopping, ends it. The fixture never
+    /// answers a restore, so it is still "Opening…" at the end.
+    func testWelcomeBusyStaysDisabledUntilAnswered() {
+        let app = launch("onboarding", env: ["GRAFFITO_PREVIEW_SAVED_KEY": "1"])
+        _ = root(app, "onboarding")
+        tapID(app, "onboarding.restore-saved-key")
+        expect(app, "restoreSavedKey")
+        XCTAssertTrue(app.staticTexts["Opening…"].waitForExistence(timeout: 5), "busy layout")
+        XCTAssertFalse(app.buttons["onboarding.restore-saved-key"].firstMatch.isEnabled)
+        // The import door would start competing work, so it is disabled too.
+        XCTAssertFalse(app.buttons["onboarding.door-import"].firstMatch.isEnabled, "import is disabled while busy")
+        XCTAssertTrue(app.staticTexts["Opening…"].exists, "busy is still showing")
+        XCTAssertFalse(app.buttons["onboarding.restore-saved-key"].firstMatch.isEnabled)
+        XCTAssertFalse(app.buttons["onboarding.door-create-device"].firstMatch.isEnabled)
+        Thread.sleep(forTimeInterval: 9.5)                // past the old 8 s timer
+        XCTAssertFalse(app.buttons["onboarding.restore-saved-key"].firstMatch.isEnabled, "no timer re-enables Continue")
+        XCTAssertFalse(app.buttons["onboarding.door-create-device"].firstMatch.isEnabled)
     }
 
     // MARK: entropy-source
@@ -293,6 +328,55 @@ final class Wave1UITests: XCTestCase {
         }
     }
 
+    /// Welcome in both states: light, dark, largest text, scrolled to the
+    /// bottom at the largest text, "More options" open, the replace-key alert
+    /// and one landscape shot.
+    func testWelcomeScreenshots() {
+        for (state, fixture, env) in [("fresh", "onboarding", [String: String]()),
+                                      ("saved", "onboarding", ["GRAFFITO_PREVIEW_SAVED_KEY": "1"])] {
+            for (label, dark, size) in [("light", false, nil), ("dark", true, nil), ("ax", false, Self.largest)] as [(String, Bool, String?)] {
+                XCUIDevice.shared.appearance = dark ? .dark : .light
+                let app = launch(fixture, size: size, env: env)
+                _ = root(app, "onboarding")
+                attach(app, "welcome-\(state)-\(label)")
+                if size != nil {
+                    app.swipeUp(velocity: .fast); app.swipeUp(velocity: .fast)
+                    attach(app, "welcome-\(state)-\(label)-bottom")
+                }
+                app.terminate()
+                let open = launch(fixture, size: size, env: env)
+                _ = root(open, "onboarding")
+                open.buttons["More options"].tap()
+                if size != nil { open.swipeUp(velocity: .fast); open.swipeUp(velocity: .fast) }
+                _ = open.buttons["Create with dice rolls…"].waitForExistence(timeout: 5)
+                attach(open, "welcome-\(state)-\(label)-more")
+                open.terminate()
+            }
+        }
+        XCUIDevice.shared.appearance = .light
+        for (label, size) in [("default", nil), ("ax", Self.largest)] as [(String, String?)] {
+            let busy = launch("onboarding", size: size, env: ["GRAFFITO_PREVIEW_SAVED_KEY": "1", "GRAFFITO_PREVIEW_BUSY": "1"])
+            _ = root(busy, "onboarding")
+            XCTAssertFalse(busy.buttons["onboarding.door-create-device"].firstMatch.isEnabled, "create is disabled while busy")
+            attach(busy, "welcome-saved-busy-\(label)")
+            busy.terminate()
+        }
+        let alert = launch("onboarding-saved-key")
+        _ = root(alert, "onboarding")
+        tapID(alert, "onboarding.door-create-device")
+        _ = alert.alerts.firstMatch.waitForExistence(timeout: 5)
+        attach(alert, "welcome-replace-alert")
+        alert.terminate()
+        let land = launch("onboarding", env: ["GRAFFITO_PREVIEW_SAVED_KEY": "1"])
+        _ = root(land, "onboarding")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        Thread.sleep(forTimeInterval: 2)
+        attach(land, "welcome-saved-landscape")
+        land.terminate()
+        XCUIDevice.shared.orientation = .portrait
+    }
+
     // MARK: real mode (real shell, in-memory keychain, temp directory, regtest)
 
     private func launchReal(size: String? = nil) -> XCUIApplication {
@@ -318,10 +402,7 @@ final class Wave1UITests: XCTestCase {
         let app = launchReal()
         acceptTerms(app)
         app.buttons["More options"].tap()
-        app.buttons["12 or 18 words"].tap()
-        app.buttons["12 words"].tap()
-        _ = root(app, "entropy-source")
-        app.buttons.containing(NSPredicate(format: "label CONTAINS 'This device'")).firstMatch.tap()
+        app.buttons["Create with 12 words"].tap()
         _ = root(app, "backup-words")
         let cells = app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES %@", "^[0-9]+, [a-z]+$"))
         XCTAssertTrue(cells.element(boundBy: 11).waitForExistence(timeout: 10))
@@ -369,25 +450,22 @@ final class Wave1UITests: XCTestCase {
         _ = root(app, "notebooks")
     }
 
-    /// F02 (dice row): 50 rolls, continue, back up, quiz.
+    /// F02 (dice row, 24 words): 130 rolls, continue, back up, quiz.
     func testRealDiceCreateLandsOnNotebooks() throws {
         let app = launchReal()
         acceptTerms(app)
         app.buttons["More options"].tap()
-        app.buttons["12 or 18 words"].tap()
-        app.buttons["12 words"].tap()
-        _ = root(app, "entropy-source")
-        app.buttons.containing(NSPredicate(format: "label CONTAINS 'Dice rolls'")).firstMatch.tap()
+        app.buttons["Create with dice rolls…"].tap()
         _ = root(app, "dice")
-        for i in 0..<50 { app.buttons["dice.face.\((i % 6) + 1)"].tap() }
-        XCTAssertTrue(app.staticTexts["Enough for 12 words. Keep going if you like, more rolls never hurt."].waitForExistence(timeout: 10))
+        for i in 0..<130 { app.buttons["dice.face.\((i % 6) + 1)"].tap() }
+        XCTAssertTrue(app.staticTexts["Enough for 24 words. Keep going if you like, more rolls never hurt."].waitForExistence(timeout: 10))
         attach(app, "real-dice-ready")
         tapID(app, "dice.dice-continue")
         _ = root(app, "backup-words")
         let cells = app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES %@", "^[0-9]+, [a-z]+$"))
-        XCTAssertTrue(cells.element(boundBy: 11).waitForExistence(timeout: 10))
+        XCTAssertTrue(cells.element(boundBy: 23).waitForExistence(timeout: 10))
         var words: [Int: String] = [:]
-        for i in 0..<12 {
+        for i in 0..<24 {
             let parts = cells.element(boundBy: i).label.components(separatedBy: ", ")
             words[Int(parts[0])!] = parts[1]
         }
@@ -428,12 +506,8 @@ final class Wave1UITests: XCTestCase {
         for (label, size) in [("default", nil), ("ax", Self.largest)] as [(String, String?)] {
             let real = launchReal(size: size)
             acceptTerms(real)
-            tapID(real, "onboarding.door-create")
-            // Welcome may still pass through the randomness page (defect 4).
-            let source = real.descendants(matching: .any).matching(identifier: "screen.entropy-source").firstMatch
-            if source.waitForExistence(timeout: 5) {
-                real.buttons.containing(NSPredicate(format: "label CONTAINS 'This device'")).firstMatch.tap()
-            }
+            // "Create a new key" goes straight to the recovery phrase (24 words).
+            tapID(real, "onboarding.door-create-device")
             _ = root(real, "backup-words")
             let words = real.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES %@", "^[0-9]+, [a-z]+$"))
             XCTAssertTrue(words.matching(NSPredicate(format: "label BEGINSWITH '24, '")).firstMatch.waitForExistence(timeout: 10), "24 words")
