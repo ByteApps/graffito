@@ -52,7 +52,7 @@ def main():
     print(line)
     gha = os.environ.get("GITHUB_ACTIONS") == "true"
     for name, msg in failed:
-        print(f"::error title=Failed test {name}::{msg}" if gha else f"FAILED {name}: {msg}")
+        print(f"::error title=Failed test {name}::{name}: {msg}" if gha else f"FAILED {name}: {msg}")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a") as fh:

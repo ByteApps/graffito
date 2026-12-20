@@ -332,6 +332,9 @@ jobs:
           set -o pipefail   # this workflow's shell is bash -e; without it the tee hides gradle's exit status
           # A retry refreshes dependencies: Gradle caches a failed resolution, and without the flag attempts 2 and 3
           # replayed the cached miss in 3 s each instead of asking the repository again (#135's shard 1).
+          # The flag alone was not enough: #139's retries still failed in 3 s, apparently replayed by the daemon that
+          # stays up between attempts. A retry now stops the daemon first and runs with --info, and a failed retry
+          # prints the plugin's HTTP lines, so the next miss names its cause.
           refresh=
           for attempt in 1 2 3; do
             if ./gradlew --console=plain $refresh -Pgraffito.abis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"; then
@@ -342,8 +345,14 @@ jobs:
               exit 1
             fi
             echo "::warning::Gradle dependency download failed (attempt $attempt of 3); retrying in $((attempt * 30))s."
+            if [ -n "$refresh" ]; then
+              echo "::group::retry $attempt: repository lines for the failed resolution"
+              grep -E 'gradle\.plugin|Received status code|Could not (GET|HEAD|resolve)|Connect|timed out|Resource missing' "$RUNNER_TEMP/gradle-build.log" | head -40 || true
+              echo "::endgroup::"
+            fi
             sleep $((attempt * 30))
-            refresh=--refresh-dependencies
+            ./gradlew --stop >/dev/null 2>&1 || true
+            refresh="--refresh-dependencies --info"
           done
           echo "::error::Gradle dependency download failed 3 times."
           exit 1
