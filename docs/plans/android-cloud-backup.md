@@ -38,13 +38,14 @@ review.
   (section 9, question 13). U0 is unblocked once this plan merges. U6
   rewrites that comment, and adds the same comment to
   `android/native/app/src/main/AndroidManifest.xml`, which has none today.
-- **Owner questions.** The owner decided on 2026-12-20 on questions 1 to 17
-  (section 9): among them, the record holds no network or account index
-  (question 6), U5 is not built (question 7), and one entry is accepted
-  with the key reviewer's changes (question 16). **Question 18** (an
-  explicit off whose clear never landed, then key loss) was raised after
-  those answers and is **still open**, with its recommendation to suspend
-  the clear; the plan carries that default.
+- **Owner questions.** The owner decided on 2026-12-20 on all 18
+  questions (section 9): among them, the record holds no network or account
+  index (question 6), U5 is not built (question 7), and one entry is
+  accepted with the key reviewer's changes (question 16). On question 18
+  (an explicit off whose clear had not reached Google when the phone lost
+  its key), the owner decided to **suspend the clear** (the plan's
+  recommendation): the cloud copy stays as the way back. No owner question
+  is open.
 - **What happens next.** Once this plan merges, U0 can start. U1's format
   freeze then waits only on U0's results (the gate rule, section 8); no
   owner question blocks it.
@@ -612,10 +613,27 @@ phone's local key. Its inputs:
 | yes (disk binding) | on | `NoScreenLock` or `E2eeUnavailable` (definitive) | no key record for this id (the pause rule below) |
 | any | any | `Unknown` or `NoPlayServices` | untouched; retried next probe |
 | blob present and usable | off | definitive or `Available` | no key record for this id, retried each probe until it holds (an explicit off is the user's choice, so it may run before an unlock, on the disk binding) |
-| blob present, not usable (key-lost or a failed load) | off | any | untouched: an explicit off whose clear never landed is **suspended** while the key cannot be read, because the record may now be the only readable copy (the plan's default; question 18) |
+| blob present, not usable (key-lost or a failed load) | off | any | untouched: an explicit off whose clear never landed is **suspended** while the key cannot be read, because the record may now be the only readable copy and is kept as the way back (question 18, the owner decided on 2026-12-20: suspend the clear, the recommendation). It resumes when the key can be read again, or when a new key is created or imported (section 3, "What key-lost pauses") |
 | yes, binding not yet verified in this process | on | `Available` | untouched until the unlock verifies the binding (a write needs the material) |
 | blob present | missing, or unbound | any | untouched: no write and **no clear** |
 | no blob; or blob not usable | on or missing (any, with no blob) | definitive or `Available` | untouched (B1; F1 of round 6 for key-lost) |
+
+**What key-lost pauses** (question 18). While the phone is key-lost, every
+cloud change for its own key is paused: writes, replacing another record,
+the pause rule's automatic clear, listing new ids (C2 of round 7), and an
+explicit off whose clear had not landed when the key was lost. That last
+one is **suspended, not cancelled**: the intent stays off on disk, and the
+clear resumes
+
+- when the key can be read again (the C1 check passes at a later probe),
+  and then runs as the off row says; or
+- when the user creates or imports a new key, which ends the key-lost
+  state: the bind save lists the suspended id in `key_backup_removed`, and
+  the clear runs at the next probe.
+
+Ids the user listed in `key_backup_removed` before the key was lost are
+already acknowledged removals and are still cleared (section 3,
+acknowledged removals).
 
 Two rules hold in every row with a definitive or `Available` result,
 whatever the local key:
@@ -687,7 +705,10 @@ hold:
 1. The result is **definitive**: `NoScreenLock` or `E2eeUnavailable`, never
    `Unknown` or `NoPlayServices`.
 2. A **usable local key** exists, **checked inside the pause job, at clear
-   time** (F1 of round 6, tightened by C1 of round 7): the job decrypts the
+   time** (F1 of round 6, tightened by C1 of round 7). A failed check also
+   suspends an explicit off whose clear has not landed (question 18, the
+   owner decided on 2026-12-20: suspend the clear, the recommendation; the
+   reconcile table): the job decrypts the
    blob silently (`load_secret_protected`, as boot does, no prompt),
    computes the id of the material, zeroizes it, and requires that id to
    equal the record's header id and the disk binding. **Any failure leaves
@@ -899,7 +920,10 @@ backup back on (which removes the id from the list, "a write wins").
   of the lost key. With the switch on, the new key's user-initiated write
   then meets the old record and opens the normal replace confirm; with it
   off, the old record is left, and Settings shows the "different key" state
-  (below). `CreateReplaceAck::SavedWallet` keeps its meaning.
+  (below). `CreateReplaceAck::SavedWallet` keeps its meaning. The one
+  thing the bind save does list is an explicit off of the lost key that was
+  suspended (question 18): that is the user's own earlier choice, not an
+  acknowledgement drawn from the guard.
 - **A guard answered while the entry was unknown** yields no
   acknowledgement (X4). With the switch on, the write later meets the old
   record and opens the replace confirm; with it off, Settings shows the
@@ -1133,9 +1157,18 @@ or writes under a dead key.
 - **The backup is never cleared on such a phone by the pause rule** (F1 of
   round 6): key-lost counts as no usable local key (section 3), because the
   backup may be the only readable copy. An earlier explicit off whose clear
-  never landed is suspended too (question 18). Only an id already in
-  `key_backup_removed` from before the key was lost is still cleared; while
-  key-lost, nothing new is listed (C2 of round 7).
+  never landed is **suspended** too (question 18, the owner decided on
+  2026-12-20: suspend the clear, the recommendation), so the cloud copy
+  stays as the way back; it resumes when the key can be read again or a
+  new key is created or imported (section 3, "What key-lost pauses"). Only
+  an id already in `key_backup_removed` from before the key was lost is
+  still cleared; while key-lost, nothing new is listed (C2 of round 7).
+- **The key-lost screen may offer the Google restore** in that case: while
+  the record for the lost key is still present (a suspended clear, or no
+  clear at all), the key-lost card may say that this phone's Google backup
+  still holds the key and how to bring it back (restoring it on a new or
+  reset phone; or here, should U5 ever be built). (copy proposed, for design
+  review)
 
 If U5 is built, it must, in order:
 
@@ -1691,7 +1724,17 @@ bound** (N5 of round 6), so zero never just means "no id yet".
     nothing; a create or import through the guard yields no ack and no
     `key_backup_replacing`; with the switch on, the new key's write opens
     the normal replace confirm; the reset dialog's backup sentence is
-    absent. An earlier explicit off is suspended (question 18 default).
+    absent.
+  - **Question 18, suspend the clear:** a pending explicit off (intent off,
+    a key record for the bound id, the clear not yet landed), then key loss
+    (each source of the flag, and a C1 load failure): the tombstone does
+    **not** land (zero `storeBytes`, counted, under every definitive and
+    `Available` result), the intent stays off on disk, and the key-lost
+    card shows the restore offer (asserted on the published view).
+  - **The suspended clear resumes** only when the key can be read again
+    (the C1 check passes at a later probe: the tombstone then lands), or
+    after a new create or import (the bind save lists the old id and the
+    next probe lands the tombstone); in neither case earlier.
   - **C3, the replaced backup:** create over X through the guard, killed
     between the Keystore store and the bind; after restart and unlock, X is
     listed and tombstoned. The guard answered under `Unknown`, switch off:
@@ -1922,8 +1965,9 @@ Questions 1, 6, 7, 8 and 10, and the background-check part of 2, carried no
 proposal at first; the owner then decided on 2026-12-20 to accept each of
 them as the plan's stated default, to accept question 16 with the key
 reviewer's three changes as applied, and to keep the copy in question 17.
-**Question 18 was raised after the owner answered and is the only open
-question**, with its recommendation.
+Question 18 was raised after those answers; the owner decided it on
+2026-12-20 too (suspend the clear, the recommendation). No question is
+open.
 
 1. **`allowBackup="false"`.** If Block Store needs app backup allowed, do we
    turn it on with every file excluded, or drop the feature? **Decided (the
@@ -2035,12 +2079,14 @@ question**, with its recommendation.
     round 7).** The user turned backup off, the clear did not land (no Play
     services for a while, the app killed), and later the local key became
     unreadable. Clearing then would remove what may be the only readable
-    copy. **Default and recommendation:** suspend the clear while the key
-    cannot be read (section 3, reconcile), consistent with question 17's
-    "keep the copy". The record then stays until the user restores the key
-    on another phone or creates or imports a new one (a later U5 could offer
-    recovery; question 7 decided not to build it now). **Open**: raised
-    after the owner answered the other questions.
+    copy. **Decided (the owner decided on 2026-12-20: suspend the clear,
+    the recommendation).** The clear is suspended while the key cannot be
+    read (section 3, reconcile), consistent with question 17's "keep the
+    copy": the cloud copy stays as the way back, and the key-lost screen may
+    offer the Google restore. The clear resumes when the key can be read
+    again, or when the user creates or imports a new key (section 3, "What
+    key-lost pauses"). A later U5 could offer recovery on this phone;
+    question 7 decided not to build it now.
 
 ## 10. Work split
 
@@ -2209,5 +2255,6 @@ round 6 removed.
 | C6 (round 7) read-back | §3 writes, §2 reading the entry, §7 | Write read-backs compare full record bytes; the tombstone needs exact bytes and length. `peek` recomputes the id over the material and reports damaged on a mismatch |
 | C7 (round 7) memory vs disk | §3 durable state, §7 | Every backup field commits to memory only after its save succeeds, except the pending bind of a create, import or restore. `on_set_icloud_backup` makes no Keystore call on the Block Store kind; `activate`'s mid-activation saves may carry only the pending bind; a failed reset save then an unrelated save then a probe is covered |
 | C8 (round 7) Q16 with three changes | §2 "Fewer reads" and mitigation, §3 writes (cap), §7 fake modes and type check, §9 Q16 | Availability checks on every resume, entry reads only in five named cases; row-1 stores capped at three per process; `peek` a pure byte parser; moving-collector copies named; a listener zeroes late reads; three new fake modes; Rust's `peek` result a fixed-size `Copy` type; the log rule covers Kotlin `Log` calls. Q16 was then accepted by the owner on 2026-12-20 (D4) |
-| Notes (round 7) | §9 Q18, §8 gate rule, §7 U0 leg 14 | The stale explicit-off case (a clear that never landed, then key loss) is question 18, suspended by default. "A tombstone with the flag false removes the cloud copy at the next sync" is its own gating unknown. U0 leg 14 records the `getKey`-null semantics |
+| Notes (round 7) | §9 Q18, §8 gate rule, §7 U0 leg 14 | The stale explicit-off case (a clear that never landed, then key loss) is question 18, suspended by default. "A tombstone with the flag false removes the cloud copy at the next sync" is its own gating unknown. U0 leg 14 records the `getKey`-null semantics. Decided by the owner as suspended (D5) |
 | D4 owner decisions on the open questions | Where things stand, §2 "Not stored" and the frozen format, §4 key-lost state, §8 rollout, §9 Q1, Q2, Q6, Q7, Q8, Q10, Q16, Q17, §10 U5 and order | The owner decided on 2026-12-20: questions 1, 2 (background part), 6, 7, 8 and 10 accepted as the plan's stated defaults (allowBackup stays false; no background job; no network or account index in the record, which unblocks U1's format freeze; U5 not built; watch-only backed up; the Play services dependency used); question 16 accepted with the key reviewer's three changes as applied; question 17: keep the copy. Question 18, raised after these answers, stays open with its recommendation |
+| D5 owner decision, question 18 | Where things stand, §3 reconcile table and "what key-lost pauses", §3 pause rule condition 2, §4 key-lost state, §7 round 7 tests, §9 Q18 | The owner decided on 2026-12-20: suspend the clear (the recommendation). An explicit off whose clear had not reached Google when the phone lost its key is suspended, not cancelled, so the cloud copy stays as the way back; the key-lost screen may offer the Google restore. The clear resumes when the key can be read again, or after a new create or import (the bind save lists the old id). Tests: a pending explicit clear then key loss lands no tombstone and shows the restore offer; the clear resumes only in those two cases. (An "honor the action" answer given earlier the same day was withdrawn before it was pushed.) |
