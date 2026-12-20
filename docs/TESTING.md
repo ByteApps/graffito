@@ -314,7 +314,8 @@ scripts/sdlc-metrics.py --self-test            # canned gh output and a temp led
 
 - The review period defaults to `week`. The default lives in one place, the
   `PERIOD_DEFAULT` constant, and `SDLC_METRICS_PERIOD=month` overrides it.
-  `--period` overrides both, and `--since` overrides the period.
+  `--period` overrides both, and `--since` overrides the period. `--since` and `--until` take a date
+  or a full ISO time.
 - Every run starts with `last metrics review: N days ago (period: week)` and
   adds `review due` when N is at least the period length (7 or 30). After
   reading the numbers, run `scripts/sdlc-metrics.py --mark-reviewed`; it appends
@@ -326,8 +327,8 @@ scripts/sdlc-metrics.py --self-test            # canned gh output and a temp led
 - Per-run job and annotation detail of finished CI runs is cached for 24 hours in
   `api-cache/` beside the ledger, so a repeat run is quick. Detail is fetched
   newest run first, up to 1500 calls, so a cap cuts the oldest detail.
-- Pushes to main are first-parent commits on the local `main` ref; use `--fetch` to
-  bring it up to date.
+- Pushes to main are first-parent commits on `origin/main` (or `main` when there is no
+  `origin/main`); use `--fetch` to bring it up to date.
 - Runner-shortage detection is tested against real annotations in
   `scripts/tests/fixtures/ci-watch/`.
 - A full run makes a few hundred `gh` calls (a PR view each, plus job and

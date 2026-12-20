@@ -161,6 +161,9 @@ def main(argv=None):
         except ValueError:
             ap.error("--at %r is not an ISO 8601 time" % a.at)
         at = (t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    sha = a.sha or head_sha(a.pr, a.repo)  # without --sha, the PR's current head
+    if not sha and not a.at:
+        ap.error("no --sha given and the PR's head could not be read: give --sha, or --at to key the record on its time")
     level = a.level if a.level is not None else ("medium" if a.kind == "code-review" else "")
 
     cites = 0
@@ -173,7 +176,6 @@ def main(argv=None):
         counts = {k: 0 for k in BUCKETS}
         counts.update(typed)
         cats = list(a.category)
-    sha = a.sha or head_sha(a.pr, a.repo)
     rec = {"pr": a.pr, "sha": sha, "at": at, "kind": a.kind, "level": level,
            "findings": counts, "categories": cats, "policy_cites": cites, "verdict": a.verdict}
     wrote = append_record(a.ledger, rec)

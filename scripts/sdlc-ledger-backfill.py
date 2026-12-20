@@ -36,7 +36,7 @@ ledger = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ledger)
 
 REVIEWERS = {"key-crypto-reviewer": "key-review", "design-reviewer": "design-review"}
-LEVEL_RE = re.compile(r"\b(low|medium|high|xhigh|max)\b")
+LEVEL_RE = re.compile(r"(?<![\w-])(low|medium|high|xhigh|max)(?![\w-])")  # a standalone word, not part of --max-findings
 VERDICT_RE = re.compile(r"Verdict\W{0,8}(APPROVE WITH CHANGES|APPROVE|BLOCKED|BLOCK)", re.I)
 NOTIF_ID_RE = re.compile(r"<tool-use-id>([\w-]+)</tool-use-id>")
 RESULT_RE = re.compile(r"<result>(.*?)</result>", re.S)

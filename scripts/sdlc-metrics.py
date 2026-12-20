@@ -39,6 +39,7 @@ CACHE_TTL_S = 24 * 3600
 ROOT = Path(__file__).resolve().parent.parent
 RETRIES, RETRY_DELAY = 3, 2.0
 MARKER_DUP_S = 30 * 60  # the backfill's window for matching a review to a marker
+FAILS = [0]  # gh calls that fell back to their default; a result built from one is not cached
 NOTES = []  # things that went wrong or were cut short during collection; reported in meta
 
 
@@ -67,6 +68,7 @@ def gh_text(args, default=""):
             err = e
             if i + 1 < RETRIES:
                 time.sleep(RETRY_DELAY * (i + 1))
+    FAILS[0] += 1
     NOTES.append("skipped after %d tries: %s" % (RETRIES, str(err)[:160]))
     return default
 
@@ -80,6 +82,7 @@ def gh_json(args, default=None):
     try:
         return json.loads(out)
     except ValueError:
+        FAILS[0] += 1
         NOTES.append("unparseable gh output for: " + " ".join(args[:3]))
         return default
 
@@ -87,7 +90,16 @@ def gh_json(args, default=None):
 # ---- small helpers ---------------------------------------------------------------------------------
 
 def ts(s):
-    return dt.datetime.fromisoformat(s.replace("Z", "+00:00")) if s else None
+    """ISO 8601 to an aware datetime; a time without a zone is read as UTC."""
+    if not s:
+        return None
+    t = dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+    return t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)
+
+
+def parse_when(s):
+    """A --since/--until value: a date (midnight UTC) or a full ISO time."""
+    return ts(s + "T00:00:00Z") if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s) else ts(s)
 
 
 def hours(a, b):
@@ -137,7 +149,7 @@ def commits_after_review(commits, first_rec):
     if idx is not None:
         return [c for c in commits[idx + 1:] if not is_merge_commit(c)]
     first = ts(first_rec["at"])
-    after = [c for c in commits if not is_merge_commit(c) and commit_time(c) > first]
+    after = [c for c in commits if not is_merge_commit(c) and (commit_time(c) or first) > first]  # no date: not after
     if first_rec.get("sha") and commits and not after:
         # The reviewed head is gone: an amend, fixup or force-push rewrote it. That is at least one round of rework,
         # even though no commit is newer than the review.
@@ -151,6 +163,7 @@ RUN_PAGE = 1000
 
 
 def collect(repo, base, since, until, bounds=()):
+    base_ref(base)  # fail before any gh call when the base cannot be resolved
     raw = {}
     del NOTES[:]
     window = "%s..%s" % (since.strftime("%Y-%m-%dT%H:%M:%SZ"), until.strftime("%Y-%m-%dT%H:%M:%SZ"))
@@ -191,17 +204,23 @@ def collect(repo, base, since, until, bounds=()):
     raw["attempts"] = {}   # run id -> {attempt: {"conclusion","updated_at","jobs":[...]}}
     raw["annotations"] = {}  # job id -> [messages]
     calls = 0
+    capped = False
     for run in sorted(raw["runs"], key=lambda x: x["createdAt"], reverse=True):
         n = int(run.get("attempt") or 1)
-        if not (n > 1 or run.get("conclusion") in ("failure", "cancelled")) or calls > API_CAP:
+        if not (n > 1 or run.get("conclusion") in ("failure", "cancelled")):
             continue
         rid = run["databaseId"]
         per = {}
         for k in range(1, n + 1):
             final = k == n
             done = run.get("status") == "completed" or not final
-            hit = cache_get(repo, rid, k) if done else None
+            hit = cache_get(repo, rid, k) if done else None  # a cached attempt costs nothing, so it is read before the cap
             if hit is None:
+                if calls > API_CAP:
+                    capped = True
+                    per = None
+                    break
+                fails0 = FAILS[0]
                 if final:
                     concl, upd = run.get("conclusion"), run.get("updatedAt")
                 else:
@@ -216,17 +235,18 @@ def collect(repo, base, since, until, bounds=()):
                         calls += 1
                         ann[str(j["id"])] = [str(x.get("message", "")) for x in a_]
                 hit = {"conclusion": concl, "updated_at": upd, "jobs": jobs, "annotations": ann}
-                if done and calls <= API_CAP:
+                # Never cache a result that stands in for a failed call or a skipped annotation fetch.
+                if done and calls <= API_CAP and FAILS[0] == fails0:
                     cache_put(repo, rid, k, hit)
             per[k] = {"conclusion": hit["conclusion"], "updated_at": hit["updated_at"], "jobs": hit["jobs"]}
             for jid, msgs in hit["annotations"].items():
                 raw["annotations"][int(jid)] = msgs
-        raw["attempts"][rid] = per
-    raw["api_cap_hit"] = calls > API_CAP
+        if per is not None:
+            raw["attempts"][rid] = per
+    raw["api_cap_hit"] = capped
     if raw["api_cap_hit"]:
         NOTES.append("API call cap (%d) hit: job and annotation detail is partial" % API_CAP)
     # Gate-list snapshots: the tip, and just before each boundary a window can start at.
-    base_ref(base)  # fails loudly when the base cannot be resolved
     raw["gates_at"] = {"tip": gate_entries(base, None)}
     for b in set(bounds) | {since, until}:
         raw["gates_at"][b.isoformat()] = gate_entries(base, b)
@@ -256,6 +276,14 @@ def cache_put(repo, rid, k, detail):
         pass
 
 
+def gate_key(entry):
+    """What identifies a gate: its docs/gates.d file name, or for a REVIEW.md bullet the start of its text with case,
+    spacing and punctuation ignored, so a reworded tail or a fixed typo is not a new gate."""
+    if entry.startswith("docs/gates.d/"):
+        return entry
+    return re.sub(r"[^a-z0-9]", "", entry.lower())[:40]
+
+
 def base_ref(base):
     """origin/<base> if it resolves, else <base>; an error when neither does."""
     for ref in ("origin/" + base, base):
@@ -275,7 +303,7 @@ def gate_entries(base, when):
         rev = ref
     files = [f for f in run_git(["ls-tree", "-r", "--name-only", rev, "docs/gates.d"]).split("\n") if f.strip()]
     if files:
-        return {"format": "gates.d", "entries": sorted(files)}
+        return {"format": "gates.d", "entries": sorted(f for f in files if not Path(f).name.lower().startswith("readme"))}
     text = run_git(["show", rev + ":docs/REVIEW.md"])
     if not text:
         if run_git(["ls-tree", "--name-only", rev, "docs/REVIEW.md"]).strip():
@@ -297,7 +325,7 @@ def load_ledger(ledger_path):
                 rec = json.loads(line)
             except ValueError:
                 continue
-            if isinstance(rec, dict) and "pr" in rec:
+            if isinstance(rec, dict) and "pr" in rec and rec.get("at"):
                 recs.append(rec)
     have = {(x["pr"], x.get("sha"), x.get("kind")) for x in recs}
     # A sha-less record (from the backfill) and a marker are the same review seen twice when they are within 30
@@ -369,41 +397,43 @@ def compute(raw, ledger, ci_watch, since, until, base):
         info[p["number"]] = {"pr": p, "created": created, "merged": merged, "commits": commits, "real": real,
                              "runs": pruns, "recs": recs, "cr": cr}
 
-    # A1 first-pass merge
-    measured, proxy, strict = [], [], []
+    # A1 first-pass merge. A PR whose commit list is empty (none returned, or the call failed) is unknown, not clean.
+    unknown_commits = sorted(n for n, i in info.items() if not i["commits"])
+    measured, proxy = [], []
     for n, i in sorted(info.items()):
+        if not i["commits"]:
+            continue
         if i["cr"]:
-            after = commits_after_review(i["commits"], i["cr"][0])
-            rounds = len({x.get("sha") or x["at"] for x in i["cr"]})
-            measured.append(not after or rounds == 1)
-            strict.append(not after and rounds == 1)
+            measured.append(not commits_after_review(i["commits"], i["cr"][0]))
         elif i["runs"]:
             proxy.append(len({x["headSha"] for x in i["runs"]}) == 1)
     a1 = metric(
         "A1", "Share of changes that merge from the first implementation pass", "playbook",
-        "Merged PRs with a review record (ledger or marker): no non-merge commit after the first review marker, OR exactly one "
-        "code-review round (distinct reviewed sha). Without any record: the PR's CI only ever saw one head sha (proxy). "
-        "`strict` requires both conditions.",
+        "Merged PRs with a review record (ledger or marker): no non-merge commit after the first review, anchored on the reviewed "
+        "sha when it is on the PR, else on authored dates; a reviewed sha that is gone counts as a push. Without any record: the "
+        "PR's CI only ever saw one head sha (proxy). PRs with no commit list are left out.",
         "ledger.jsonl + marker files, gh PR commits, gh CI runs", "mixed",
-        {"measured": share(sum(measured), len(measured)), "strict_measured": share(sum(strict), len(strict)),
-         "proxy": share(sum(proxy), len(proxy)),
-         "combined": share(sum(measured) + sum(proxy), len(measured) + len(proxy))},
-        "Merge commits (headline starts 'Merge ') are not counted as pushes after review. Measured only for PRs reviewed since the ledger began.")
+        {"measured": share(sum(measured), len(measured)), "proxy": share(sum(proxy), len(proxy)),
+         "combined": share(sum(measured) + sum(proxy), len(measured) + len(proxy)),
+         "left_out_no_commit_list": unknown_commits},
+        "Merge commits (headline starts 'Merge ') are not counted as pushes after review. Measured only for PRs reviewed since the ledger began."
+        + (" PRs %s have no commit list (a failed gh call?)." % unknown_commits if unknown_commits else ""))
 
     # A2 rework
     rounds_l, after_open = [], []
     for n, i in sorted(info.items()):
         if i["cr"]:
             rounds_l.append(len({x.get("sha") or x["at"] for x in i["cr"]}))
-        after_open.append(len([c for c in i["real"] if commit_time(c) > i["created"]]))
+        if i["commits"]:
+            after_open.append(len([c for c in i["real"] if (commit_time(c) or i["created"]) > i["created"]]))
     a2 = metric(
         "A2", "Rework cycles per change", "playbook",
         "Review rounds (distinct code-review shas) per reviewed merged PR, and non-merge commits committed after the PR was opened, per merged PR.",
         "ledger.jsonl + marker files; gh PR commits", "mixed",
         {"review_rounds_mean": r(mean(rounds_l)), "review_rounds_n": len(rounds_l),
          "commits_after_open_mean": r(mean(after_open)), "commits_after_open_median": med(after_open),
-         "commits_after_open_n": len(after_open)},
-        "Rounds are measured only where a record exists; commits-after-open is measured for every PR.")
+         "commits_after_open_n": len(after_open), "left_out_no_commit_list": unknown_commits},
+        "Rounds are measured only where a record exists; commits-after-open is measured for every PR with a commit list.")
 
     # A3 first-pass CI
     succ = fail = canc = norun = other = 0
@@ -471,6 +501,7 @@ def compute(raw, ledger, ci_watch, since, until, base):
     # A7 gates + repeats
     g_old, g_tip = raw["gates"]["old"], raw["gates"]["tip"]
     gate_note = ""
+    old_keys = {gate_key(e) for e in g_old["entries"]}
     if "unknown" in (g_old["format"], g_tip["format"]):
         added = None
         how = "unknown"
@@ -480,8 +511,10 @@ def compute(raw, ledger, ci_watch, since, until, base):
         added = len(g_tip["entries"])
         how = "the gate list did not exist before the window, so every entry at the tip counts"
     elif g_old["format"] == g_tip["format"]:
-        added = len([e for e in g_tip["entries"] if e not in set(g_old["entries"])])
-        how = "entries present at the tip and absent before the window"
+        added = len({gate_key(e) for e in g_tip["entries"]} - old_keys)
+        how = ("gate files in docs/gates.d present at the tip and absent before the window"
+               if g_tip["format"] == "gates.d" else
+               "REVIEW.md section 6 bullets at the tip with no match before the window (compared on letters and digits only, first 40)")
     else:
         added = max(0, len(g_tip["entries"]) - len(g_old["entries"]))
         how = "count delta (the gate list changed format inside the window)"
@@ -556,7 +589,7 @@ def compute(raw, ledger, ci_watch, since, until, base):
                 "gh PR list; gh commits API for main", "proxy",
                 {"merges_per_day": r(merges_pd), "merges": len(prs), "main_commits_per_day": r(len(raw["main_commits"]) / days),
                  "main_commits": len(raw["main_commits"]), "prs_merged_into_main": len(raw["main_prs"]), "window_days": r(days, 1)},
-                "First-parent commits on the local main ref stand in for pushes; run with --fetch for a current one.")
+                "First-parent commits on origin/main (or main when there is no origin/main) stand in for pushes; run with --fetch for a current one.")
     b2 = metric("B2", "Lead time for changes (adapted)", "dora", "Earliest commit authored on the PR branch to merge, in hours.",
                 "gh PR commits and mergedAt", "measured",
                 {"median_h": r(med(lead)), "p90_h": r(pct(lead, 0.9)), "n": len(lead)},
@@ -786,7 +819,7 @@ def render_table(rep):
 def self_test():
     for v in [k for k in os.environ if k.startswith("GIT_")]:
         del os.environ[v]
-    global run_gh, run_git, CACHE_DIR
+    global run_gh, run_git, CACHE_DIR, RETRY_DELAY
     saved = (run_gh, run_git, CACHE_DIR)
 
     def commit(h, a):
@@ -879,10 +912,10 @@ def self_test():
             def eq(got, want, what):
                 assert got == want, "%s: got %r want %r" % (what, got, want)
 
-            eq(M["A1"]["measured"]["count"], 1, "A1 measured")
-            eq(M["A1"]["strict_measured"]["count"], 0, "A1 strict")
+            # PR 1 had one review round but a fix was committed after it: not a first-pass merge.
+            eq((M["A1"]["measured"]["count"], M["A1"]["measured"]["of"]), (0, 1), "A1 measured")
             eq((M["A1"]["proxy"]["count"], M["A1"]["proxy"]["of"]), (1, 2), "A1 proxy")
-            eq(M["A1"]["combined"]["of"], 3, "A1 combined")
+            eq((M["A1"]["combined"]["count"], M["A1"]["combined"]["of"]), (1, 3), "A1 combined")
             eq(M["A2"]["review_rounds_mean"], 1.0, "A2 rounds")
             eq(M["A2"]["commits_after_open_mean"], 0.33, "A2 after open")  # PR1 one, PR3's merge commit excluded
             eq((M["A3"]["success"], M["A3"]["failure"], M["A3"]["cancelled"], M["A3"]["rate"]), (1, 1, 1, 0.5), "A3")
@@ -1124,6 +1157,74 @@ def self_test():
             collect(REPO, "native-ui", since, until)
             eq((first_calls > 0, sum("/attempts/" in x or "check-runs" in x for x in seen)), (True, 0), "cache")
             run_gh, CACHE_DIR = fake_gh, old_cache
+
+            # ---- third review round ----
+            # 1: a result built from a failed call is not cached; a clean attempt is.
+            old_cache, CACHE_DIR = CACHE_DIR, Path(d) / "api-cache-3"
+            old_delay, RETRY_DELAY = RETRY_DELAY, 0
+
+            def no_annotations(args):
+                if args[0] == "api" and "check-runs" in args[1]:
+                    raise RuntimeError("annotations down")
+                return fake_gh(args)
+            run_gh = no_annotations
+            del NOTES[:]
+            collect(REPO, "native-ui", since, until)
+            cached = sorted(x.name for x in CACHE_DIR.iterdir())
+            assert "ByteApps_graffito-31-2.json" in cached, cached  # all jobs passed: nothing to fetch, safe to keep
+            assert "ByteApps_graffito-31-1.json" not in cached, cached  # its failed job's annotations could not be read
+            assert "ByteApps_graffito-10-1.json" not in cached, cached
+            run_gh, CACHE_DIR, RETRY_DELAY = fake_gh, old_cache, old_delay
+            del NOTES[:]
+
+            # 2: one round, but a commit after the review, is not first pass; a clean one is.
+            two = [{"oid": "a", "messageHeadline": "x", "authoredDate": "2026-12-05T08:00:00Z"},
+                   {"oid": "b", "messageHeadline": "y", "authoredDate": "2026-12-05T11:00:00Z"}]
+            eq(len(commits_after_review(two, {"sha": "a", "at": "2026-12-05T09:00:00Z"})), 1, "fix after one review")
+            eq(len(commits_after_review(two, {"sha": "b", "at": "2026-12-05T12:00:00Z"})), 0, "reviewed the last commit")
+
+            # 3: an empty commit list is unknown, not clean; a commit with no dates does not crash.
+            pr_empty = [dict(p_) if p_["number"] != 2 else dict(p_, commits=[]) for p_ in slice_raw(raw, since, until)["prs"]]
+            raw6 = dict(slice_raw(raw, since, until), prs=pr_empty)
+            m6 = {x["id"]: x for x in compute(raw6, load_ledger(led), [], since, until, "native-ui")["metrics"]}
+            eq((m6["A1"]["value"]["combined"]["of"], m6["A1"]["value"]["left_out_no_commit_list"]), (2, [2]), "A1 leaves out no commit list")
+            eq((m6["A2"]["value"]["commits_after_open_n"], m6["A2"]["value"]["left_out_no_commit_list"]), (2, [2]), "A2 leaves out no commit list")
+            assert "no commit list" in m6["A1"]["notes"]
+            eq(len(commits_after_review([{"oid": "z", "messageHeadline": "nodate"}], {"sha": None, "at": "2026-12-05T09:00:00Z"})), 0, "no date")
+
+            # 5: the level is a standalone word.
+            eq(back.LEVEL_RE.search("--max-findings 5 https://x/pull/1").group(1) if back.LEVEL_RE.search("--max-findings 5 https://x/pull/1") else None, None, "no level in a flag")
+            eq(back.LEVEL_RE.search("xhigh https://x/pull/1").group(1), "xhigh", "level word")
+            # 6, 7: naive times are UTC; --until takes a date or a time.
+            eq(ts("2026-12-05T10:00:00").utcoffset(), dt.timedelta(0), "naive is UTC")
+            eq(parse_when("2026-12-05"), ts("2026-12-05T00:00:00Z"), "date")
+            eq(parse_when("2026-12-05T13:30:00+01:00"), ts("2026-12-05T12:30:00Z"), "full time")
+            # 8: an unresolvable base stops before any gh call.
+            calls_seen = []
+            run_gh, run_git = (lambda a: calls_seen.append(a) or "[]"), (lambda a: "")
+            try:
+                collect(REPO, "nope", since, until)
+                raise AssertionError("collect accepted an unknown base")
+            except SystemExit:
+                pass
+            eq(calls_seen, [], "no gh call before the base resolves")
+            run_gh, run_git = fake_gh, fake_git
+            # 10: no sha and no --at: refused.
+            app.head_sha = lambda pr, repo: None
+            try:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    app.main(["--pr", "3", "--ledger", str(Path(d) / "n.jsonl")])
+                raise AssertionError("appended with nothing to key on")
+            except SystemExit as e:
+                assert e.code == 2
+            # 11: a reworded bullet is not a new gate; a gates.d file is identified by its path.
+            eq(gate_key("A test that SKIPPED itself, locally!"), gate_key("a test that skipped itself locally"), "loose gate key")
+            eq(gate_key("docs/gates.d/x.md"), "docs/gates.d/x.md", "gates.d key")
+            # 12: a record with no time is skipped.
+            lt = Path(d) / "lt"
+            lt.mkdir()
+            (lt / "ledger.jsonl").write_text(json.dumps({"pr": 1, "kind": "code-review"}) + "\n" + json.dumps({"pr": 2, "at": "2026-12-05T10:00:00Z"}) + "\n")
+            eq([x["pr"] for x in load_ledger(lt / "ledger.jsonl")], [2], "record without at")
     finally:
         run_gh, run_git, CACHE_DIR = saved
     print("self-test ok")
@@ -1161,8 +1262,8 @@ def main(argv=None):
         print("recorded in", mark_reviewed(a.ledger, a.period, now))
         return 0
     if a.until:
-        now = ts(a.until + "T00:00:00Z")
-    cur, prev = windows(a.period, a.calendar, now, ts(a.since + "T00:00:00Z") if a.since else None)
+        now = parse_when(a.until)
+    cur, prev = windows(a.period, a.calendar, now, parse_when(a.since) if a.since else None)
     line = banner(a.ledger, a.period, dt.datetime.now(dt.timezone.utc))
     print(line, file=sys.stderr if a.json else sys.stdout)
     if a.fetch:
