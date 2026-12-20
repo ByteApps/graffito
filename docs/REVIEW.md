@@ -9,7 +9,7 @@ Each slice of work is its own PR into `native-ui`.
 1. Run `scripts/host-check.sh` before every push. `scripts/hooks/pre-push` does it for you once `git config core.hooksPath scripts/hooks` is set.
 2. Open the PR. Review it: code review (section 2), design review for UI (section 3), key and encryption review where it applies (section 4), a `scripts/native-verify.sh` run on the emulator, and PR CI (section 5).
 3. Fix every finding, then re-run what the fix touches.
-4. When CI is green, merge with:
+4. When CI is green, run `scripts/pr-merge-check.sh N`, then merge with:
    `gh pr merge N -R ByteApps/graffito --merge --match-head-commit <sha>`
    The sha pins the merge to the commit you reviewed.
 5. Remove the merged PR's worktree with `wt rm <name>`. Each worktree keeps its own Rust build output (often 5-15 GiB), and about 45 of them filled the disk on 2026-12-19. `wt add` also reclaims merged worktrees' `target/`, and the host check refuses to build below 20 GiB free.
@@ -76,6 +76,8 @@ Babysit every run to the end. A red run is not "probably a flake": read the fail
 When a PR fails CI, or comes back from code or design review, the fix is not done until the gate that should have caught it earlier is tightened too. That can be a test, a check in `scripts/native-verify.sh` or CI, a line in the design reviewer's rubric, or a rule in a worker brief. Each round should make the next one faster.
 
 Gates added so far, newest first, with the failure that prompted each:
+
+- A warning tested against a guessed log line, and `| grep -q` under pipefail (#142 review): the 429 warning matched `HTTP 429`, a string Gradle never prints at its default level (`Received status code 429 from server`) or under `--info` (`HTTP/1.1 429`), so it could never fire. Test any log-matching code against the tool's real output (captured, or the lines in its source), never a remembered one. And `if ! producer | grep -q …` under `set -o pipefail` reads a SIGPIPE'd producer as "no match": read the output into a variable, then `grep -q … <<<"$var"` or `case`. Never `| grep -q` in a pipefail script (`scripts/pr-merge-check.sh` also paginates `gh api`, since `--json files` stops at 100).
 
 - A merge GitHub refused (#141, #142): a PR that changes `.github/workflows/*` cannot be merged by a token without the `workflow` scope once its base has moved on, because GitHub would have to write new workflow contents. Run `scripts/pr-merge-check.sh <pr>` before `gh pr merge`; when it says the base changed a workflow file since the branch split, merge the base in, push, and merge after CI is green.
 - The emulator's System UI crashed during a launch on #138 (a docs-only change): `KeyboardFlagsTest.theWindowsAreExcludedFromAutofill` threw `IllegalStateException: No compose hierarchies found in the app` from inside `waitUntil`, with `com.android.systemui` killed and "Activity pause timeout" in the log. A test that launches a fixture and waits for a tag now goes through `launchMainAwaiting` (`LaunchRetry.kt`): both that error and a timeout count as "not yet", and a miss closes the scenario, wakes and unlocks the device and relaunches, up to 3 launches. `scripts/check-bare-launches.sh` (host-check, CI, native-verify) stops a bare `ActivityScenario.launch<MainActivity>`; a launch that cannot use the helper says why with `// bare-launch-ok:`.

@@ -329,6 +329,7 @@ jobs:
       # plugin artifact", "Could not find kotlin-stdlib") and each time failed the required check with
       # zero tests run. A compile error is not retried: it fails at once with its own message.
       - name: Build the app and test APKs (retry downloads)
+        timeout-minutes: 18
         working-directory: android/native
         run: |
           set -o pipefail   # this workflow's shell is bash -e; without it the tee hides gradle's exit status
@@ -351,8 +352,22 @@ jobs:
             fi
             [ "$attempt" -lt 4 ] || break
             wait_s=$((60 << (attempt - 1)))
+            # Job budget: 60 min, of which the emulator step may take 40 (typically 25). This step gets at most 15
+            # min of waiting and building together (SECONDS is the step's own clock), and a hard 18 min backstop
+            # below; a wait that would cross 15 min ends the loop with "failed N times" instead of letting GitHub
+            # cancel the job.
+            if [ $((SECONDS + wait_s)) -gt 900 ]; then
+              echo "::warning::Gradle retry budget (15 min) spent after attempt $attempt; not waiting ${wait_s}s more."
+              break
+            fi
             why=
-            if grep -q 'HTTP 429' "$RUNNER_TEMP/gradle-build.log"; then why=" (HTTP 429: the repository is rate limiting this runner)"; fi
+            # Gradle's default level prints "Received status code 429 from server: Too Many Requests"; --info
+            # prints the HTTP/1.1 status line "HTTP/1.1 429 Too Many Requests".
+            rate_limited=
+            if grep -qE 'status code 429|HTTP/[0-9.]+ 429' "$RUNNER_TEMP/gradle-build.log"; then
+              rate_limited=1
+              why=" (HTTP 429: the repository is rate limiting this runner)"
+            fi
             echo "::warning::Gradle dependency download failed$why (attempt $attempt of 4); retrying in ${wait_s}s."
             if [ -n "$refresh" ]; then
               echo "::group::retry $attempt: repository lines for the failed resolution"
@@ -361,9 +376,12 @@ jobs:
             fi
             sleep "$wait_s"
             ./gradlew --stop >/dev/null 2>&1 || true
-            refresh="--refresh-dependencies --info"
+            # --refresh-dependencies re-checks every cached module against the server. After a 429 that is a burst
+            # of requests at a server already rate limiting this runner, so a 429 retry only adds --info; the
+            # cache-miss case keeps the refresh.
+            if [ -n "$rate_limited" ]; then refresh="--info"; else refresh="--refresh-dependencies --info"; fi
           done
-          echo "::error::Gradle dependency download failed 4 times."
+          echo "::error::Gradle dependency download failed $attempt times."
           exit 1
       # The emulator action downloads its system image without a retry; a truncated download ("Error reading
       # Zip content", 2026-12-14) left no emulator and 0 tests. Install it here with retries first; the

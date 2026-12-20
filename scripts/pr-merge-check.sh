@@ -11,10 +11,16 @@
 set -euo pipefail
 pr="$1"; repo="${2:-ByteApps/graffito}"
 read -r base head < <(gh pr view "$pr" -R "$repo" --json baseRefName,headRefName --jq '.baseRefName+" "+.headRefName')
-if ! gh pr view "$pr" -R "$repo" --json files --jq '.files[].path' | grep -q '^\.github/workflows/'; then
-  echo "pr-merge-check: #$pr changes no workflow file; ready"
-  exit 0
-fi
+# Paginate: `gh pr view --json files` stops at 100 files. Read into a variable, not `| grep -q`: under pipefail a
+# grep that exits at the first match SIGPIPEs the producer and the pipeline reads as a failure.
+files="$(gh api --paginate "repos/$repo/pulls/$pr/files" --jq '.[].filename')"
+case $'\n'"$files" in
+  *$'\n.github/workflows/'*) ;;
+  *)
+    echo "pr-merge-check: #$pr changes no workflow file; ready"
+    exit 0
+    ;;
+esac
 git fetch -q origin "$base" "$head"
 if git merge-base --is-ancestor "origin/$base" "origin/$head"; then
   echo "pr-merge-check: #$pr changes a workflow and contains origin/$base; ready"
