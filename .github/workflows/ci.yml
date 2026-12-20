@@ -274,7 +274,7 @@ jobs:
     if: ${{ !inputs.apple_only }}
     name: Native Android tests (shard ${{ matrix.shard }} of 4)
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75   # 18 min of Gradle retries + the 40 min emulator step + setup (#142 review)
     strategy:
       fail-fast: false
       matrix:
@@ -339,36 +339,32 @@ jobs:
           # stays up between attempts. A retry now stops the daemon first and runs with --info, and a failed retry
           # prints the plugin's HTTP lines, so the next miss names its cause.
           # It did (#141): Maven Central answered HTTP 429, rate limiting the runner, and a retry 30-60 s later met
-          # the same limit. Retries now wait 1, 2 and 4 minutes, over four attempts, which costs less than a
-          # re-run of the whole shard. A 429 seen on a retry is named in the warning.
+          # the same limit. So: three attempts, waiting 1 then 2 min. Worst case is three builds (about 4 min each
+          # when they fail late) plus 3 min of waiting, about 15 min, inside this step's 18 min; the shard job's
+          # timeout leaves room for that and the 40 min emulator step.
+          # A failure is retried only when Gradle's own "What went wrong" summary names a download: --info logs
+          # repository probing ("Could not find" in one repository before another serves it), so the whole log
+          # would also match a compile error.
           refresh=
-          for attempt in 1 2 3 4; do
+          for attempt in 1 2 3; do
             if ./gradlew --console=plain $refresh -Pgraffito.abis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"; then
               exit 0
             fi
-            if ! grep -qE 'Could not (resolve|find|GET|HEAD|download)|was not found in any of the following sources|Read timed out|Connection reset|Connection refused|Connection timed out|ConnectException|SocketTimeoutException|UnknownHostException|Could not connect|Failed to connect|Temporary failure in name resolution|status code 5[0-9][0-9]' "$RUNNER_TEMP/gradle-build.log"; then
+            summary="$(sed -n '/^\* What went wrong:/,/^\* Try:/p' "$RUNNER_TEMP/gradle-build.log")"
+            [ -n "$summary" ] || summary="$(tail -n 60 "$RUNNER_TEMP/gradle-build.log")"
+            if ! grep -qE 'Could not (resolve|find|GET|HEAD|download)|was not found in any of the following sources|Read timed out|Connection reset|Connection refused|Connection timed out|ConnectException|SocketTimeoutException|UnknownHostException|Could not connect|Failed to connect|Temporary failure in name resolution|status code (429|5[0-9][0-9])|HTTP/[0-9.]+ 429' <<<"$summary"; then
               echo "::error::Gradle build failed (not a download failure); not retrying."
               exit 1
             fi
-            [ "$attempt" -lt 4 ] || break
-            wait_s=$((60 << (attempt - 1)))
-            # Job budget: 60 min, of which the emulator step may take 40 (typically 25). This step gets at most 15
-            # min of waiting and building together (SECONDS is the step's own clock), and a hard 18 min backstop
-            # below; a wait that would cross 15 min ends the loop with "failed N times" instead of letting GitHub
-            # cancel the job.
-            # The check reserves one more build (about 4 min; green builds take 2.5-3.6 min) so the last attempt
-            # ends before the 18 min backstop instead of being cancelled by it.
-            if [ $((SECONDS + wait_s + 240)) -gt 900 ]; then
-              echo "::warning::Gradle retry budget (15 min) spent after attempt $attempt; not waiting ${wait_s}s more."
-              break
-            fi
+            [ "$attempt" -lt 3 ] || break
+            wait_s=$((60 * attempt))
             why=
             # Gradle's default level prints "Received status code 429 from server: Too Many Requests"; --info
             # prints the HTTP/1.1 status line "HTTP/1.1 429 Too Many Requests".
             if grep -qE 'status code 429|HTTP/[0-9.]+ 429' "$RUNNER_TEMP/gradle-build.log"; then
               why=" (HTTP 429: the repository is rate limiting this runner)"
             fi
-            echo "::warning::Gradle dependency download failed$why (attempt $attempt of 4); retrying in ${wait_s}s."
+            echo "::warning::Gradle dependency download failed$why (attempt $attempt of 3); retrying in ${wait_s}s."
             if [ -n "$refresh" ]; then
               echo "::group::retry $attempt: repository lines for the failed resolution"
               grep -E 'gradle\.plugin|Received status code|Could not (GET|HEAD|resolve)|Connect|timed out|Resource missing' "$RUNNER_TEMP/gradle-build.log" | head -40 || true

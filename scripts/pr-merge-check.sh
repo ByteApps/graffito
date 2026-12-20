@@ -7,13 +7,19 @@
 # compute new workflow contents and refuses (#141, #142 on 2026-12-19). So merge the base into the branch, push,
 # and let CI run green before merging.
 #
-# Usage: scripts/pr-merge-check.sh <pr-number> [repo]      exit 0 = ready, 1 = update the branch first
+# Usage: scripts/pr-merge-check.sh <pr-number> [repo]      exit 0 = ready, 1 = update the branch first, 2 = could not check
 set -euo pipefail
 pr="$1"; repo="${2:-ByteApps/graffito}"
-read -r base head < <(gh pr view "$pr" -R "$repo" --json baseRefName,headRefName --jq '.baseRefName+" "+.headRefName')
+# A failure inside `< <(...)` is invisible to set -e and would exit 1 ("update the branch") with no message.
+fail() { echo "pr-merge-check: $*" >&2; exit 2; }
+refs="$(gh pr view "$pr" -R "$repo" --json baseRefName,headRefName --jq '.baseRefName+" "+.headRefName')" \
+  || fail "could not read #$pr in $repo (number, auth or network)"
+read -r base head <<<"$refs"
+[ -n "${base:-}" ] && [ -n "${head:-}" ] || fail "#$pr in $repo has no base or head branch"
 # Paginate: `gh pr view --json files` stops at 100 files. Read into a variable, not `| grep -q`: under pipefail a
 # grep that exits at the first match SIGPIPEs the producer and the pipeline reads as a failure.
-files="$(gh api --paginate "repos/$repo/pulls/$pr/files" --jq '.[].filename')"
+files="$(gh api --paginate "repos/$repo/pulls/$pr/files" --jq '.[].filename')" \
+  || fail "could not list the files of #$pr"
 case $'\n'"$files" in
   *$'\n.github/workflows/'*) ;;
   *)
