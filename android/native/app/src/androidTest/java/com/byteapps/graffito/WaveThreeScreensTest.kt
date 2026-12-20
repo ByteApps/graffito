@@ -397,19 +397,21 @@ class WaveThreeScreensTest {
     private fun renameDialogWithKey(calls: MutableList<String>) {
         val views = GraffitoApp.newFixture("modal-rename-address").let { ScreenViews.of(it).also { _ -> it.close() } }
         val ui = views.ui.copy(renamePqDisplay = "ML-KEM-768 key")
-        direct = ActivityScenario.launch(ComponentActivity::class.java)
-        direct!!.onActivity { a ->
-            a.setContent {
-                GraffitoTheme {
-                    RenameContactDialog(
-                        ui, views.modalsView, onName = { 0L }, onPqText = { 0L },
-                        onPqSet = { calls += "set" }, onPqRemove = { calls += "remove" }, onPqFile = {},
-                        onSave = { calls += "save" }, onCancel = { calls += "cancel" },
-                    )
+        direct = launchComposeAwaiting(
+            rule, "the rename dialog with a quantum key", readyTimeoutMs = WAIT_MS,
+            ready = { count(Ids.MODAL_RENAME_ADDRESS) == 1 },
+            content = { a ->
+                a.setContent {
+                    GraffitoTheme {
+                        RenameContactDialog(
+                            ui, views.modalsView, onName = { 0L }, onPqText = { 0L },
+                            onPqSet = { calls += "set" }, onPqRemove = { calls += "remove" }, onPqFile = {},
+                            onSave = { calls += "save" }, onCancel = { calls += "cancel" },
+                        )
+                    }
                 }
-            }
-        }
-        rule.waitUntil(WAIT_MS) { count(Ids.MODAL_RENAME_ADDRESS) == 1 }
+            },
+        )
     }
 
     @Test fun removingTheQuantumKeyWaitsForSave() {

@@ -130,7 +130,7 @@ What each recurring element is on each platform. Android cells describe code. Ap
 | Filter and search | `.searchable` plus a filter `Menu`: plan | One "From" `FilterChip` opening a sheet with search |
 | QR scanner | Camera preview in a large sheet (`apple/Graffito/Screens/QRScanner.swift`): built | CameraX in a full-screen window of its own, so it opens above any sheet or dialog |
 | QR display | Custom, drawn from the shell's module matrix; tap to enlarge: plan | Same (`ui/QrCode.kt`) |
-| Recovery phrase (backup and key export) | Custom numbered word grid, filled down each column as the words are copied from paper; the column count is the platform's (two on iPhone, three on Mac, one at accessibility sizes): built. No Copy on the backup screen: built; on key export: plan. No text selection; SeedQR is the way to move it to another device: guide | Same order; three columns, fewer as the font grows. Key export still has Copy (defect 20) |
+| Recovery phrase (backup and key export) | Custom numbered word grid, filled down each column as the words are copied from paper; the column count is the platform's (two on iPhone, three on Mac, one at accessibility sizes): built. No Copy on the backup screen: built; on key export: plan. No text selection; SeedQR is the way to move it to another device: guide | Same order; three columns, fewer as the font grows. Key export still has Copy (D20) |
 | Private key export, other formats (xprv, WIF, hex) | After device authentication, one format at a time; Copy through the concealed clipboard: plan | Same; pinned Copy, clipboard entry marked sensitive |
 | Addresses, txids, keys | `MonoLine` (monospaced, one line, middle-truncated, selectable): built | `MonoText` in `ui/screens/Common.kt` |
 | Back | System back and swipe; `BackButton` carries the id: built | System and predictive back, routed to the shell |
@@ -226,32 +226,32 @@ Which screens are secret. "Android" and "Apple" say what code protects today.
 | A private note: reading it, writing it, and Review showing its text | yes | yes | not built |
 | Everything else, including a public note | no | no | no |
 
-On Apple, protection is driven by the route alone and ignores the setting (`apple/Graffito/AppModel.swift`); see defects.
+On Apple, protection is driven by the route alone and ignores the setting (`apple/Graffito/AppModel.swift`); see D8.
 
 ## Known defects against this guide
 
-For the design pass. Each is a place where code and guide disagree today.
+For the design pass. Each is a place where code and guide disagree today. Each has a label, D and a number, that stays with it until it is fixed and is never reused, so a reference in code, a PR or a test keeps pointing at the same defect. A new defect takes the next unused label, and whoever adds it raises the number here by one. The number never goes down, even when the highest defect is fixed. When a defect is fixed, delete its item and add its label to the retired list. Next unused label: D26. Retired labels: D2, D6, D7.
 
-1. Apple's recovery-phrase Copy is gone, but the shell still has its "Recovery phrase copied" wording and routes a `backup-words` copy to the concealed clipboard (`graffito-shell/src/app/screens/ui.rs`), because the Slint app still has a Copy button (`ui/screens/backup-words.slint:45`). Remove that button first; then remove the wording and the routing, and only then can the shell refuse a `backup-words` copy.
-3. Apple Welcome (`apple/Graffito/Screens/OnboardingScreen.swift`) says "Create my key". It is "Create a new key".
-4. Apple Welcome's main action opens the entropy-source page (`apple/Graffito/Screens/EntropySourceScreen.swift`) before the recovery phrase. It goes straight to the phrase: Apple sends the create action Android uses (`DoorCreateDevice`), and that page leaves the flow. Apple's dice door goes through the same route today (it sends the create action, then picks "dice"); it sends `DoorCreateDice` instead.
-5. Apple offers a saved key as a "Use it" row. It is the main action, "Continue with saved key", as on Android.
-8. Apple capture protection: the default is off in every build (`apple/Graffito/AppModel.swift`), protection ignores the setting, and only backup words and private keys are covered. Wire the setting and its default, and add the routes in the table above. On iPhone and iPad, also show the cover while the scene reports it is being captured.
-9. Apple shows the shell's toast message nowhere. Build the feedback row of the control table.
-10. The Mac sidebar is hand-built rows and the Mac main button is a custom button style, because the test driver's in-process render cannot draw the native ones. Both break "native controls". Fix the driver, then use a sidebar `List` and the system button.
-11. The Mac split view has two columns, not three, and its Settings tabs are a placeholder.
-12. Apple's dice count (`apple/Graffito/Screens/DiceScreen.swift`) is fixed 44 pt text; it does not scale.
-13. Apple's status line (`apple/Graffito/Screens/FlowComponents.swift`) is red footnote text. Put red on the icon and the words in the label colour.
-14. iPad has no layout of its own. Build the size-class root.
-15. Android has no brand main button, FABs use scheme colours, and dynamic colour is on with the stock baseline as fallback (`ui/Theme.kt`). Build the Colour section.
-16. Android's `statusColor` (`ui/screens/HomeScreen.kt`) maps confirmed to `primary` and pending to `tertiary`, and warnings use `tertiary`. Make confirmed and pending neutral, warnings `onSurface`, and add `success`.
-17. Android sets type inline: `20.sp` with `30.sp` line height on the note body (`ui/screens/NoteScreen.kt`) and `22.sp` line height on the address line (`ui/screens/HomeScreen.kt`). Move both to named styles in the theme.
-18. Android's shared column uses a 20 dp margin (`ui/screens/Common.kt`). Make it 16 dp, 24 dp at 600 dp or wider, and make every pinned bar and screen that sets its own horizontal padding use the shared margin (for example the pinned bar at 24 dp in `ui/screens/KeyExportScreens.kt`).
-19. Android shows a snackbar for "Address copied", "Txid copied" and "Note copied" (`ui/GraffitoRoot.kt`, text from `graffito-shell/src/app/screens/ui.rs`). Add the toast kind to the shell and drop the snackbar for a successful copy.
-20. Android's key export has a pinned Copy for every format (`ui/screens/KeyExportScreens.kt`). The shell's view states whether Copy is offered for the format shown, the shell refuses a copy of the recovery-phrase format, and the front end draws only what the view says. This is secret-showing code, so the change goes through the key-code review path ([REVIEW.md](REVIEW.md)).
-21. Android's quantum keys screen (`ui/screens/KeyExportScreens.kt`) says "post-quantum", "seed", "seed phrase" and "Extra entropy". Use "quantum", "key", "recovery phrase" and "Extra randomness".
-22. "Consolidate to" is the account-picker title on both platforms (`apple/Graffito/Screens/AccountPickerScreen.swift`, `ui/screens/KeyScreens.kt`). It reads "Combine coins into".
-23. The shell's result messages (`graffito-shell/src/app/pending.rs`) use old words and do not say what to do. Replace them as in the table. The two status lines there change the same way: "consolidate failed: …" becomes "Could not combine coins: …", and "broadcast failed: … — note saved, retry from here" becomes "Could not publish: … The note is saved. Send it again from this list."
+- **D1.** Apple's recovery-phrase Copy is gone, but the shell still has its "Recovery phrase copied" wording and routes a `backup-words` copy to the concealed clipboard (`graffito-shell/src/app/screens/ui.rs`), because the Slint app still has a Copy button (`ui/screens/backup-words.slint:45`). Remove that button first; then remove the wording and the routing, and only then can the shell refuse a `backup-words` copy.
+- **D3.** Apple Welcome (`apple/Graffito/Screens/OnboardingScreen.swift`) says "Create my key". It is "Create a new key".
+- **D4.** Apple Welcome's main action opens the entropy-source page (`apple/Graffito/Screens/EntropySourceScreen.swift`) before the recovery phrase. It goes straight to the phrase: Apple sends the create action Android uses (`DoorCreateDevice`), and that page leaves the flow. Apple's dice door goes through the same route today (it sends the create action, then picks "dice"); it sends `DoorCreateDice` instead.
+- **D5.** Apple offers a saved key as a "Use it" row. It is the main action, "Continue with saved key", as on Android.
+- **D8.** Apple capture protection: the default is off in every build (`apple/Graffito/AppModel.swift`), protection ignores the setting, and only backup words and private keys are covered. Wire the setting and its default, and add the routes in the table above. On iPhone and iPad, also show the cover while the scene reports it is being captured.
+- **D9.** Apple shows the shell's toast message nowhere. Build the feedback row of the control table.
+- **D10.** The Mac sidebar is hand-built rows and the Mac main button is a custom button style, because the test driver's in-process render cannot draw the native ones. Both break "native controls". Fix the driver, then use a sidebar `List` and the system button.
+- **D11.** The Mac split view has two columns, not three, and its Settings tabs are a placeholder.
+- **D12.** Apple's dice count (`apple/Graffito/Screens/DiceScreen.swift`) is fixed 44 pt text; it does not scale.
+- **D13.** Apple's status line (`apple/Graffito/Screens/FlowComponents.swift`) is red footnote text. Put red on the icon and the words in the label colour.
+- **D14.** iPad has no layout of its own. Build the size-class root.
+- **D15.** Android has no brand main button, FABs use scheme colours, and dynamic colour is on with the stock baseline as fallback (`ui/Theme.kt`). Build the Colour section.
+- **D16.** Android's `statusColor` (`ui/screens/HomeScreen.kt`) maps confirmed to `primary` and pending to `tertiary`, and warnings use `tertiary`. Make confirmed and pending neutral, warnings `onSurface`, and add `success`.
+- **D17.** Android sets type inline: `20.sp` with `30.sp` line height on the note body (`ui/screens/NoteScreen.kt`) and `22.sp` line height on the address line (`ui/screens/HomeScreen.kt`). Move both to named styles in the theme.
+- **D18.** Android's shared column uses a 20 dp margin (`ui/screens/Common.kt`). Make it 16 dp, 24 dp at 600 dp or wider, and make every pinned bar and screen that sets its own horizontal padding use the shared margin (for example the pinned bar at 24 dp in `ui/screens/KeyExportScreens.kt`).
+- **D19.** Android shows a snackbar for "Address copied", "Txid copied" and "Note copied" (`ui/GraffitoRoot.kt`, text from `graffito-shell/src/app/screens/ui.rs`). Add the toast kind to the shell and drop the snackbar for a successful copy.
+- **D20.** Android's key export has a pinned Copy for every format (`ui/screens/KeyExportScreens.kt`). The shell's view states whether Copy is offered for the format shown, the shell refuses a copy of the recovery-phrase format, and the front end draws only what the view says. This is secret-showing code, so the change goes through the key-code review path ([REVIEW.md](REVIEW.md)).
+- **D21.** Android's quantum keys screen (`ui/screens/KeyExportScreens.kt`) says "post-quantum", "seed", "seed phrase" and "Extra entropy". Use "quantum", "key", "recovery phrase" and "Extra randomness".
+- **D22.** "Consolidate to" is the account-picker title on both platforms (`apple/Graffito/Screens/AccountPickerScreen.swift`, `ui/screens/KeyScreens.kt`). It reads "Combine coins into".
+- **D23.** The shell's result messages (`graffito-shell/src/app/pending.rs`) use old words and do not say what to do. Replace them as in the table. The two status lines there change the same way: "consolidate failed: …" becomes "Could not combine coins: …", and "broadcast failed: … — note saved, retry from here" becomes "Could not publish: … The note is saved. Send it again from this list."
 
     | Today | Becomes |
     |---|---|
@@ -262,13 +262,13 @@ For the design pass. Each is a place where code and guide disagree today.
     | "Broadcast failed" (after Combine coins) | "Could not combine coins. Try again." |
     | "Broadcast failed — note saved. Retry from this list." | "Could not publish. The note is saved. Send it again from this list." |
 
-24. Android empty states for Transactions and Pay from are bare text (`ui/screens/ActivityScreen.kt`, `ui/screens/PayFromScreen.kt`). Give them the title, sentence and action form.
-25. Apple Welcome's More options lacks "Add your own randomness…" (Android has it).
+- **D24.** Android empty states for Transactions and Pay from are bare text (`ui/screens/ActivityScreen.kt`, `ui/screens/PayFromScreen.kt`). Give them the title, sentence and action form.
+- **D25.** Apple Welcome's More options lacks "Add your own randomness…" (Android has it).
 
 ## Changing this guide
 
 - Change it in the same PR as the UI change it describes. A PR that changes a word, a control choice or a colour without touching this file is incomplete.
 - Replace a "recommended, pending owner OK" mark only with the owner's answer, dated, and say so in the PR.
-- When a defect above is fixed, delete its line.
+- When a defect above is fixed, delete its line. Its label is retired and no other label changes. Keep the list bulleted, never numbered.
 - A lasting rule found in review goes into [DESIGN-REVIEW.md](DESIGN-REVIEW.md), in its learned-checks list, not here.
 - Do not edit `docs/plans/` to match. Plans are records.
