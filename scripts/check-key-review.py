@@ -1104,6 +1104,26 @@ def self_test():
             expect("blob(): a clean 'path is absent' is None", blob(r2, "HEAD", "notes-core/nope.rs"), None)
 
         @case
+        def unrelated_history_is_fatal():
+            # A reviewed commit K on an orphan branch, merged in with --allow-unrelated-histories: K has no
+            # merge base with the base, so "what did K change" cannot be answered. That is an error
+            # (exit 2), not a pass; a tolerant merge-base would read it as "K changed nothing".
+            r = start({"notes-core/x.rs": "x0"})
+            git(r, "checkout", "-q", "--orphan", "k")
+            git(r, "rm", "-rqf", ".")
+            k = commit(r, {"notes-core/y.rs": "y1", "notes-core/x.rs": "x1"}, msg="reviewed on an orphan branch")
+            git(r, "checkout", "-q", "feat")
+            git(r, "merge", "-q", "--allow-unrelated-histories", "-X", "ours", "--no-edit", "k")
+            # -X ours kept the base's x.rs (x0): x.rs is "reverted to the base" relative to K.
+            git(r, "commit", "-q", "--allow-empty", "-m", "review\n\nKey-Review: " + k)
+            v, out = run(r)
+            expect("a reviewed commit with no merge base with the base: error (None), not a pass", v, None)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = main(["--repo", r, "--base", "main", "--head", "HEAD", "--base-ref", "native-ui"])
+            expect("main(): unrelated histories exit 2", code, 2)
+
+        @case
         def bad_base():
             r = start()
             v, _ = run(r, base="nope")

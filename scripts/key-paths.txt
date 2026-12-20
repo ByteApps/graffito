@@ -66,6 +66,18 @@ graffito-shell/src/app/screens/ui.rs
 graffito-shell/src/app/screens/coins.rs
 graffito-shell/src/app/screens/compose.rs
 graffito-shell/src/app/screens/sweep.rs
+# app/mod.rs: activate() stores the seed; it also holds pending_mnemonic, the ML-KEM secret cache and
+# clone_fields. store.rs: unlock_note. boot.rs: the launch path must make no keychain call. scan.rs:
+# import_key on a scanned payload. See REVIEW.md section 4, open item: move the secret state out of mod.rs.
+graffito-shell/src/app/mod.rs
+graffito-shell/src/app/boot.rs
+graffito-shell/src/scan.rs
+app-core/src/store.rs
+# The tests that hold the secret rules (staged phrase, memory keychain, launch path, driver seams).
+graffito-shell/src/app/pending_mnemonic_tests.rs
+graffito-shell/tests/keychain_tests_force_memory.rs
+graffito-platform/tests/mem_keychain_env.rs
+graffito-ffi/tests/driver_test_seams_off.rs
 # The bridge that hands secrets to the native front ends, and the Slint app
 # (load_secret_gated).
 graffito-ffi/src/lib.rs
