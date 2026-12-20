@@ -33,11 +33,14 @@ one: an edit after the review.
 Usage:
   scripts/check-key-review.py [--base origin/native-ui] [--head HEAD] [--repo DIR]
                               [--base-ref main --head-ref native-ui --head-repo O/R --this-repo O/R]
+  scripts/check-key-review.py --queue --base <queue base_sha> --head <queue head_sha>
   scripts/check-key-review.py --lint        # key-paths.txt vs docs/REVIEW.md
   scripts/check-key-review.py --self-test   # the checker's own logic
 Exit 0 = pass, 1 = fail, 2 = could not run (bad ref, no history).
 """
 import argparse
+import contextlib
+import io
 import fnmatch
 import os
 import re
@@ -59,6 +62,8 @@ class Fatal(Exception):
 # repository. Every call names its repository explicitly, so drop them.
 _GIT_ENV = {k: v for k, v in os.environ.items()
             if not (k.startswith("GIT_") and k not in ("GIT_SSH", "GIT_SSH_COMMAND", "GIT_ASKPASS"))}
+# The PR's objects are untrusted: a refs/replace ref must not rewrite the history the check reads.
+_GIT_ENV["GIT_NO_REPLACE_OBJECTS"] = "1"
 
 
 # The self-test's scratch repositories must not read the developer's git
@@ -91,9 +96,13 @@ def load_patterns(path=KEY_PATHS_FILE):
 
 
 def is_key_path(path, patterns):
+    """Case-insensitive (macOS and Windows checkouts are), and a `dir/` pattern also matches the bare
+    path `dir`, which is what a directory replaced by a symlink or a submodule looks like."""
+    path = path.casefold()
     for pat in patterns:
+        pat = pat.casefold()
         if pat.endswith("/"):
-            if path.startswith(pat):
+            if path.startswith(pat) or path == pat[:-1]:
                 return True
         elif path == pat or fnmatch.fnmatchcase(path, pat):
             return True
@@ -101,9 +110,17 @@ def is_key_path(path, patterns):
 
 
 def blob(repo, ref, path):
-    """The object id of `path` at `ref`, or None when the file is absent."""
-    p = git(repo, "rev-parse", "--verify", "-q", "%s:%s" % (ref, path), check=False)
-    return p.stdout.strip() if p.returncode == 0 else None
+    """`<mode> <object id>` of `path` at `ref`, or None when it is absent. The mode is part of the answer:
+    a file that becomes a symlink or gains the executable bit keeps its blob id."""
+    p = git(repo, "ls-tree", "-z", ref, "--", path, check=False)
+    if p.returncode != 0:
+        return None
+    for ent in p.stdout.split("\0"):
+        meta, _, name = ent.partition("\t")
+        if name == path:
+            mode, _typ, oid = meta.split()
+            return "%s %s" % (mode, oid)
+    return None
 
 
 def reviewed_commits(repo, base, head):
@@ -183,7 +200,14 @@ def check(repo, base, head, patterns, say=print, base_name=None):
     # ONE reviewed commit must match the head for every changed key file (same blob, or absent for a
     # deletion): files that each match some other reviewed commit are not a state anyone reviewed together.
     def misses(r):
-        return [f for f in key_changed if blob(repo, head, f) != blob(repo, r, f)]
+        # The files the head changed AND the files the reviewed commit changed: a file that r changed and
+        # that was later reverted to the base's content is no longer what was reviewed.
+        r_mb = git(repo, "merge-base", base, r, check=False).stdout.strip()
+        r_changed = []
+        if r_mb:
+            r_changed = [f for f in git(repo, "diff", "--name-only", "--no-renames", "-z", r_mb, r).stdout.split("\0")
+                         if f and is_key_path(f, patterns)]
+        return sorted(f for f in set(key_changed) | set(r_changed) if blob(repo, head, f) != blob(repo, r, f))
     best = min(sorted(set(reviewed)), key=lambda r: len(misses(r)))
     stale = misses(best)
     if stale:
@@ -194,6 +218,28 @@ def check(repo, base, head, patterns, say=print, base_name=None):
         return False
     say("key review recorded: every changed key path matches the reviewed commit %s" % best[:12])
     return True
+
+
+def check_queue(repo, base, head, patterns, say=print, base_name=None):
+    """The merge queue's view: `base`..`head` is a chain of merge commits, one per queued PR, each
+    merging the PR's tip into the state before it. The full check runs per PR, with that state as the
+    base and the PR's tip as the head, so a key file the base changed since the PR's own check fails
+    here, where the PR check could not see it. Needs the MERGE method: anything else raises Fatal."""
+    for ref in (base, head):
+        if git(repo, "rev-parse", "--verify", "-q", ref + "^{commit}", check=False).returncode != 0:
+            raise Fatal("cannot resolve %r (is history fetched? try fetch-depth: 0)" % ref)
+    chain = git(repo, "rev-list", "--first-parent", "--reverse", "%s..%s" % (base, head)).stdout.split()
+    if not chain:
+        raise Fatal("%s..%s is empty: nothing is queued" % (base, head))
+    ok = True
+    for c in chain:
+        parents = git(repo, "rev-list", "--parents", "-n", "1", c).stdout.split()[1:]
+        if len(parents) != 2:
+            raise Fatal("queue commit %s is not a merge of one PR into the base: the key-review gate needs the MERGE method" % c[:12])
+        say("queued PR tip %s into %s:" % (parents[1][:12], parents[0][:12]))
+        if not check(repo, parents[0], parents[1], patterns, say=say, base_name=base_name):
+            ok = False
+    return ok
 
 
 def lint(root, say=print):
@@ -644,6 +690,170 @@ def self_test():
                    (v, "  notes-core/b.rs" in out), (False, True))
 
         @case
+        def partial_revert():
+            # K changes a.rs and x.rs; a later commit puts x.rs back to the base's content. K's review
+            # covered the pair, so the head (a.rs changed, x.rs not) is not what was reviewed.
+            r = start({"notes-core/x.rs": "x0"})
+            k = commit(r, {"notes-core/a.rs": "2", "notes-core/x.rs": "x1"})
+            commit(r, {"notes-core/x.rs": "x0"})
+            commit(r, {"app/b.rs": "2"}, trailer=k)
+            v, out = run(r)
+            expect("reviewed commit changed x.rs, later reverted to base: fail, names x.rs",
+                   (v, "  notes-core/x.rs" in out), (False, True))
+
+        @case
+        def mode_change_same_object():
+            # A symlink whose target text equals the file's content has the same blob id and a different mode.
+            r = start()
+            k = commit(r, {"notes-core/a.rs": "2"})
+            commit(r, {"app/b.rs": "2"}, trailer=k)
+            os.remove(os.path.join(r, "notes-core/a.rs"))
+            os.symlink("2", os.path.join(r, "notes-core/a.rs"))
+            git(r, "add", "-A")
+            git(r, "commit", "-q", "-m", "make it a symlink")
+            same = git(r, "rev-parse", "HEAD:notes-core/a.rs").stdout.strip() == git(r, "rev-parse", "%s:notes-core/a.rs" % k).stdout.strip()
+            v, out = run(r)
+            expect("file becomes a symlink with the same object id: fail", (v, same), (False, True))
+
+        @case
+        def directory_becomes_symlink():
+            r = start()
+            git(r, "rm", "-rq", "notes-core")
+            os.symlink("app", os.path.join(r, "notes-core"))
+            git(r, "add", "-A")
+            git(r, "commit", "-q", "-m", "notes-core is a symlink now")
+            v, out = run(r)
+            expect("directory replaced by a symlink: fail, the bare path is listed",
+                   (v, "\n  notes-core\n" in out + "\n"), (False, True))
+
+        @case
+        def path_matching():
+            expect("pattern: bare directory path matches `dir/`", is_key_path("notes-core", pats), True)
+            expect("pattern: a longer name is not the bare directory", is_key_path("notes-core2", pats), False)
+            expect("pattern: case-insensitive file", is_key_path("App-Core/src/SeedQR.rs", pats), True)
+            expect("pattern: case-insensitive directory", is_key_path("Notes-Core/src/a.rs", pats), True)
+            shipped = load_patterns()
+            expect("shipped list: apple/Graffito/Redactedsecret.swift is gated",
+                   is_key_path("apple/Graffito/Redactedsecret.swift", shipped), True)
+
+        @case
+        def main_level():
+            # The command line itself: a PR into main from any branch but native-ui is gated; the
+            # cutover is exempt; a git failure exits 2.
+            r = start()
+            commit(r, {"notes-core/a.rs": "2"})
+            base = ["--repo", r, "--base", "main", "--head", "HEAD"]
+            def run_main(extra):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    code = main(base + extra)
+                return code, buf.getvalue()
+            code, out = run_main(["--base-ref", "main", "--head-ref", "agent/x", "--head-repo", "o/r", "--this-repo", "o/r"])
+            expect("main(): PR into main from another branch is gated (exit 1)", (code, "notes-core/a.rs" in out), (1, True))
+            code, out = run_main(["--base-ref", "main", "--head-ref", "native-ui", "--head-repo", "evil/r", "--this-repo", "o/r"])
+            expect("main(): a fork's native-ui into main is gated (exit 1)", code, 1)
+            code, out = run_main(["--base-ref", "main", "--head-ref", "native-ui", "--head-repo", "o/r", "--this-repo", "o/r"])
+            expect("main(): the cutover PR is exempt (exit 0)", (code, "section 7" in out), (0, True))
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = main(["--repo", r, "--base", "nope", "--head", "HEAD", "--base-ref", "main"])
+            expect("main(): a git failure exits 2", code, 2)
+
+        def run_queue(r, base, head="HEAD"):
+            lines = []
+            try:
+                return check_queue(r, base, head, pats, say=lines.append), "\n".join(lines)
+            except Fatal as e:
+                return None, str(e)
+
+        def queue_with(r, *branches):
+            """A merge queue branch off main: each PR branch merged in with a merge commit."""
+            git(r, "checkout", "-q", "main")
+            git(r, "checkout", "-q", "-b", "queue")
+            for b in branches:
+                git(r, "merge", "-q", "--no-ff", "-m", "queue merge " + b, b)
+            return git(r, "rev-parse", "main").stdout.strip()
+
+        @case
+        def queue_reviewed_pr():
+            r = start()
+            k = commit(r, {"notes-core/a.rs": "2"})
+            commit(r, {"app/b.rs": "2"}, trailer=k)
+            v, out = run_queue(r, queue_with(r, "feat"))
+            expect("queue: a reviewed PR passes", v, True)
+
+        @case
+        def queue_two_prs():
+            r = start({"notes-core/x.rs": "x0"})
+            ka = commit(r, {"notes-core/a.rs": "2"})
+            commit(r, {"app/b.rs": "2"}, trailer=ka)
+            git(r, "checkout", "-q", "main")
+            git(r, "checkout", "-q", "-b", "feat2")
+            kx = commit(r, {"notes-core/x.rs": "x1"})
+            commit(r, {"app/c.rs": "2"}, trailer=kx)
+            v, out = run_queue(r, queue_with(r, "feat", "feat2"))
+            expect("queue: two reviewed PRs on different files pass", v, True)
+
+        @case
+        def queue_unreviewed_pr():
+            r = start()
+            commit(r, {"notes-core/a.rs": "2"})
+            v, out = run_queue(r, queue_with(r, "feat"))
+            expect("queue: an unreviewed key change fails", (v, "  notes-core/a.rs" in out), (False, True))
+
+        @case
+        def queue_same_file_changed_by_base():
+            # The PR was reviewed against an older main; main has since changed the same file elsewhere in it,
+            # and the queue's merge combines the two into content nobody reviewed.
+            body_a = BODY.replace("line 3 ", "feat 3 ")
+            body_b = BODY.replace("line 30 ", "base 30 ")
+            r = start({"notes-core/a.rs": BODY})
+            k = commit(r, {"notes-core/a.rs": body_a})
+            commit(r, {"app/b.rs": "2"}, trailer=k)
+            git(r, "checkout", "-q", "main")
+            commit(r, {"notes-core/a.rs": body_b}, msg="main edits the same file")
+            v, out = run_queue(r, queue_with(r, "feat"))
+            expect("queue: the base changed the same key file since the PR was reviewed: fail",
+                   (v, "changed notes-core/a.rs too" in out), (False, True))
+
+        @case
+        def queue_two_prs_same_file():
+            # PR 2 changes the file PR 1 already put in the queue: PR 2 sees PR 1's version as its base.
+            body_a = BODY.replace("line 3 ", "one 3 ")
+            body_b = BODY.replace("line 30 ", "two 30 ")
+            r = start({"notes-core/a.rs": BODY})
+            k1 = commit(r, {"notes-core/a.rs": body_a})
+            commit(r, {"app/b.rs": "2"}, trailer=k1)
+            git(r, "checkout", "-q", "main")
+            git(r, "checkout", "-q", "-b", "feat2")
+            k2 = commit(r, {"notes-core/a.rs": body_b})
+            commit(r, {"app/c.rs": "2"}, trailer=k2)
+            v, out = run_queue(r, queue_with(r, "feat", "feat2"))
+            expect("queue: two PRs reviewed separately on the same file: fail",
+                   (v, "changed notes-core/a.rs too" in out), (False, True))
+
+        @case
+        def queue_not_merge_method():
+            r = start()
+            k = commit(r, {"notes-core/a.rs": "2"})
+            commit(r, {"app/b.rs": "2"}, trailer=k)
+            git(r, "checkout", "-q", "main")
+            git(r, "checkout", "-q", "-b", "queue")
+            git(r, "merge", "-q", "--ff-only", "feat")
+            v, out = run_queue(r, "main")
+            expect("queue: a fast-forwarded (non-merge) chain is an error, not a pass", (v, "MERGE method" in out), (None, True))
+
+        @case
+        def queue_main_level():
+            r = start()
+            commit(r, {"notes-core/a.rs": "2"})
+            base = queue_with(r, "feat")
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = main(["--repo", r, "--queue", "--base", base, "--head", "queue", "--base-ref", "native-ui"])
+            expect("main(--queue): an unreviewed PR exits 1", code, 1)
+
+        @case
         def bad_base():
             r = start()
             v, _ = run(r, base="nope")
@@ -666,7 +876,7 @@ def self_test():
     return 0
 
 
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--base", default="origin/native-ui")
     ap.add_argument("--head", default="HEAD")
@@ -675,9 +885,10 @@ def main():
     ap.add_argument("--head-repo", default="", help="the PR's head repository (owner/name), for the cutover exemption")
     ap.add_argument("--this-repo", default="", help="this repository (owner/name)")
     ap.add_argument("--repo", default=os.path.dirname(HERE), help="the checkout to check (default: this script's repository)")
+    ap.add_argument("--queue", action="store_true", help="--base..--head is a merge queue branch: check each queued PR against the state it merged into")
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument("--lint", action="store_true", help="key-paths.txt agrees with docs/REVIEW.md section 4, every path exists")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     if args.self_test:
         return self_test()
     if args.lint:
@@ -690,7 +901,8 @@ def main():
         print("cutover PR (native-ui into main): key-review gate not applied; docs/REVIEW.md section 7's security review covers this range")
         return 0
     try:
-        return 0 if check(args.repo, args.base, args.head, load_patterns(), base_name=args.base_ref or None) else 1
+        run = check_queue if args.queue else check
+        return 0 if run(args.repo, args.base, args.head, load_patterns(), base_name=args.base_ref or None) else 1
     except Fatal as e:
         print("error: %s" % e)
         return 2

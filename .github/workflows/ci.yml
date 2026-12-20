@@ -38,6 +38,43 @@ env:
   # so each job rewrites it to https in its first step.
 
 jobs:
+  # The merge queue's half of the key-review gate (docs/REVIEW.md section 4). A required check must report on
+  # `merge_group` too, and the pull_request_target job "Key review recorded" (key-review.yml) does not run there,
+  # so this job has the SAME name and runs on merge_group only: on a PR the required context comes from
+  # key-review.yml, in the queue from here. It runs the BASE's checker (from base_sha, never the queued
+  # code's) per queued PR, with the state that PR merged into as its base: the trailers are in the PR's own
+  # commits, and a key file the base changed since the PR's check fails. A change to this file is itself a key
+  # path, so the PR gate already required a key review for it. Needs the MERGE method.
+  key-review-queue:
+    name: Key review recorded
+    if: ${{ github.event_name == 'merge_group' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check every queued PR against the state it merges into
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+          BASE_REF: ${{ github.event.merge_group.base_ref }}
+          GIT_NO_REPLACE_OBJECTS: "1"
+        run: |
+          set -euo pipefail
+          for f in scripts/check-key-review.py scripts/key-paths.txt; do
+            if ! git cat-file -e "$BASE_SHA:$f" 2>/dev/null; then
+              listing="$(git ls-tree --name-only "$BASE_SHA" -- "$f")"
+              if [ -z "$listing" ]; then echo "key-review gate NOT applied: the base has no $f"; exit 0; fi
+              echo "cannot read $f at $BASE_SHA"; exit 1
+            fi
+          done
+          tmp="$(mktemp -d)"
+          git show "$BASE_SHA:scripts/check-key-review.py" > "$tmp/check-key-review.py"
+          git show "$BASE_SHA:scripts/key-paths.txt" > "$tmp/key-paths.txt"
+          python3 -I "$tmp/check-key-review.py" --repo "$PWD" --queue --base "$BASE_SHA" --head "$HEAD_SHA" \
+            --base-ref "${BASE_REF#refs/heads/}"
+
   core-tests:
     if: ${{ !inputs.apple_only }}
     name: Core crates (Linux)

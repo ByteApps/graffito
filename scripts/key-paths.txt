@@ -83,8 +83,10 @@ android/native/app/src/main/java/com/byteapps/graffito/ui/screens/KeyScreens.kt
 android/biometric/WindowSecure.java
 android/biometric/BiometricBridge.java
 
-# The gate itself: the checker, this list and the workflow that runs them (its
-# own file, on pull_request_target) need the same review.
+# The gate itself: the checker, this list, the workflow that runs them on PRs
+# (its own file, on pull_request_target) and the merge-queue job in ci.yml need
+# the same review.
 scripts/key-paths.txt
 scripts/check-key-review.py
 .github/workflows/key-review.yml
+.github/workflows/ci.yml

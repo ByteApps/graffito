@@ -167,7 +167,9 @@ Run it before opening a screen or contract pull request.
   checks `key-paths.txt` against section 4. host-check and the CI Core crates
   job run only those two. The real check is `.github/workflows/key-review.yml`
   (`pull_request_target`, required context "Key review recorded"), which runs
-  the base branch's checker on the PR's commits. By hand:
+  the base branch's checker on the PR's commits, and in the merge queue the
+  `Key review recorded` job in `ci.yml` (`--queue`: the full check per queued PR
+  against the state it merged into). By hand:
   `python3 scripts/check-key-review.py --base origin/native-ui --head HEAD`.
 
 ## Android instrumentation tests
