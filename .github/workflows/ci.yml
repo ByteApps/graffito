@@ -45,8 +45,23 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The key review check walks the PR's commits back to the merge base.
+          fetch-depth: 0
       - name: Fetch git dependencies over https
         run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+      # A change to key or encryption code needs a `Key-Review: pass <sha>` trailer naming the reviewed
+      # commit, and the key files must not have changed since. Rule: docs/REVIEW.md section 4; the paths:
+      # scripts/key-paths.txt. A pull_request run checks out a merge ref, so the PR's own head sha is passed.
+      - name: Key and encryption review recorded
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --no-tags origin "$BASE_REF"
+          python3 scripts/check-key-review.py --self-test
+          python3 scripts/check-key-review.py --base "origin/$BASE_REF" --head "$HEAD_SHA"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: notes-core and graffito-core
@@ -160,7 +175,7 @@ jobs:
           # A pull_request run checks out the merge commit: its first parent is the base, so this is the PR's change.
           git diff --name-only HEAD^1 HEAD > changed.txt
           echo "$(wc -l < changed.txt) changed files"
-          apple_relevant="$(grep -vE '^(android/|docs/|scripts/check-bare-clicks\.sh$|scripts/check-bare-launches\.sh$|scripts/check-android-ids\.py$|[^/]+\.md$)' changed.txt || true)"
+          apple_relevant="$(grep -vE '^(android/|docs/|scripts/check-bare-clicks\.sh$|scripts/check-bare-launches\.sh$|scripts/check-android-ids\.py$|scripts/check-key-review\.py$|scripts/key-paths\.txt$|[^/]+\.md$)' changed.txt || true)"
           if [ -n "$apple_relevant" ]; then
             echo "apple=true" >> "$GITHUB_OUTPUT"
             echo "Mac and iOS jobs run; first files that need them:"; echo "$apple_relevant" | head -5

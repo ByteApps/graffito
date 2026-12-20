@@ -23,7 +23,7 @@ Times are only given where measured. "Warm" means a warm `target/`.
 | Slint UI flows | `src/tests/` (root crate `graffito`), `tests/` | The Slint app's screens and source contracts | `SLINT_EMIT_DEBUG_INFO=1 cargo test --locked -p graffito` |
 | Flow specs | `graffito-flows/`, `graffito-shell/flows/F01..F14-*.json` | Flow JSON matches the Rust definitions, every flow is valid, F14 runs headless | `cargo test --locked -p graffito-flows` |
 | Crypto and chain | `notes-core/`, `graffito-core/`, `app-core/tests/` | Envelope, keys, seeds, store, chain clients | `cargo test --locked -p notes-core -p graffito-core` and `cargo test --locked -p app-core` |
-| Lints | `scripts/check-android-ids.py`, `scripts/check-bare-clicks.sh` | Android test tags and clicks follow the rules | see below |
+| Lints | `scripts/check-android-ids.py`, `scripts/check-bare-clicks.sh`, `scripts/check-key-review.py` | Android test tags and clicks follow the rules; a key-path change carries its review trailer | see below |
 | Android instrumentation | `android/native/app/src/androidTest` | The native Android app on an emulator | `scripts/native-verify.sh` (below) |
 | Apple tests | `apple/GraffitoTests`, `apple/GraffitoUITests` | The native Apple app on a simulator or in-process on macOS | `scripts/native-verify.sh --only preflight,bridge,ios` |
 | Regtest end to end | `scripts/regtest-e2e.sh` | The full pipeline against a real node | below |
@@ -139,6 +139,8 @@ Run it before opening a screen or contract pull request.
     python3 scripts/check-android-ids.py
     scripts/check-bare-clicks.sh
     scripts/check-bare-launches.sh
+    python3 scripts/check-key-review.py --self-test
+    python3 scripts/check-key-review.py --base origin/native-ui
 
 - `check-android-ids.py`: every test tag in the Android app comes from
   `graffito-shell/tests/snapshots/ids.txt`. It runs in under a second. The
@@ -150,6 +152,12 @@ Run it before opening a screen or contract pull request.
   the instrumentation tests. Launch a fixture and wait for a tag through
   `launchMainAwaiting` (`LaunchRetry.kt`), which relaunches on a miss. Opt out
   on one line with `// bare-launch-ok: <reason>`; `--self-test` checks the check.
+- `check-key-review.py`: a change that touches a path in `scripts/key-paths.txt`
+  needs a `Key-Review: pass <sha>` trailer naming the reviewed commit, and
+  those files must read the same at the PR head as at that commit
+  (`docs/REVIEW.md` section 4). `--self-test` builds throwaway repos for each
+  case and runs in host-check; the real run needs the PR's base and head, so
+  CI runs it on pull requests only (`--base origin/<base> --head <head sha>`).
 
 ## Android instrumentation tests
 

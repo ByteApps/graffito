@@ -39,6 +39,7 @@ steps=(
   "cargo test -p graffito-flows"
   "scripts/build-bridge.sh --android --apple --contract --check"
   "python3 scripts/check-android-ids.py"
+  "python3 scripts/check-key-review.py --self-test"
   "scripts/check-bare-clicks.sh"
   "scripts/check-bare-launches.sh --self-test && scripts/check-bare-launches.sh"
   "scripts/gather-contract-changelog.sh --check"

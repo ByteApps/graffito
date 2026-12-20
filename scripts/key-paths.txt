@@ -1,0 +1,56 @@
+# The key and encryption paths: the machine-readable list behind
+# docs/REVIEW.md section 4. scripts/check-key-review.py reads it. Keep it in
+# step with that prose: a path added to one is added to the other.
+# One git pathspec glob per line (matched with fnmatch against the repo path,
+# where `*` also crosses `/`). A trailing `/` means the whole directory.
+
+# Note encryption, seeds, key derivation: the whole crate.
+notes-core/
+
+# Security labels shown for keys and encryption.
+graffito-core/src/seclabel.rs
+
+# app-core: identity, derivation, key export, passphrase, post-quantum keys,
+# secret files, SeedQR, spending, and the compose and confirm signing paths.
+app-core/src/identity.rs
+app-core/src/derive.rs
+app-core/src/keyexport.rs
+app-core/src/passphrase.rs
+app-core/src/pqkeys.rs
+app-core/src/secret_file.rs
+app-core/src/seedqr.rs
+app-core/src/spending.rs
+app-core/src/compose.rs
+app-core/src/confirm.rs
+app-core/tests/security_label_contract.rs
+
+# graffito-platform: keychain (Apple and Android Keystore backends),
+# data protection, presence (biometric / device-credential gate).
+graffito-platform/src/keychain/
+graffito-platform/src/data_protection.rs
+graffito-platform/src/presence.rs
+
+# Shell code that holds, redacts or shows secrets.
+graffito-shell/src/secret.rs
+graffito-shell/src/app/screens/private_keys.rs
+graffito-shell/src/app/screens/backup_words.rs
+graffito-shell/src/app/screens/import_key.rs
+graffito-shell/src/view/private_keys.rs
+graffito-shell/src/view/backup_words.rs
+graffito-shell/src/view/import_key.rs
+
+# Apple native: recovery phrase, import key, redaction, secure-screen cover.
+apple/Graffito/RedactedSecret.swift
+apple/Graffito/PlatformHost.swift
+apple/Graffito/Screens/BackupWordsScreen.swift
+apple/Graffito/Screens/ImportKeyScreen.swift
+
+# Android native: key export, redaction, capture protection, biometric gate.
+android/native/app/src/main/java/com/byteapps/graffito/RedactedSecret.kt
+android/native/app/src/main/java/com/byteapps/graffito/CaptureDefault.kt
+android/native/app/src/main/java/com/byteapps/graffito/AndroidPlatformHost.kt
+android/native/app/src/main/java/com/byteapps/graffito/ui/SecureWindow.kt
+android/native/app/src/main/java/com/byteapps/graffito/ui/screens/KeyExportScreens.kt
+android/native/app/src/main/java/com/byteapps/graffito/ui/screens/KeyScreens.kt
+android/biometric/WindowSecure.java
+android/biometric/BiometricBridge.java
