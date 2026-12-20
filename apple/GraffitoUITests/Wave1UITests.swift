@@ -63,6 +63,9 @@ final class Wave1UITests: XCTestCase {
         el.tap()
     }
 
+    /// Screenshots are kept with the test results. Some show a freshly generated
+    /// recovery phrase from a throwaway test key: a phrase works on every network,
+    /// so never post those images publicly as if they were harmless.
     private func attach(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = name
@@ -167,25 +170,33 @@ final class Wave1UITests: XCTestCase {
 
     // MARK: backup-words
 
-    func testBackupWordsShowsTheGridAndSendsContinueCopyAndRegenerate() {
+    /// The recovery phrase is for paper: no Copy and no "Advanced" regenerate
+    /// once the words are shown (docs/DESIGN.md, "Native controls"). The same
+    /// queries found both controls before they were removed.
+    func testBackupWordsShowsTheGridWithoutCopyOrRegenerateAndSendsContinue() {
         let app = launch("backup-words")
         _ = root(app, "backup-words")
         let cells = app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES %@", "^[0-9]+, [a-z]+$"))
         XCTAssertEqual(cells.count, 12, "twelve numbered word cells")
         XCTAssertTrue(id(app, "backup-words.words").exists)
-        tapID(app, "ui.copy-text")
-        expect(app, "copyText")
-        let adv = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Advanced'")).firstMatch
+        XCTAssertTrue(app.staticTexts["Write down your recovery phrase"].waitForExistence(timeout: 5), app.debugDescription)
+        // Filled down each column, as copied from paper: on a phone's two
+        // columns word 7 heads the second column, level with word 1.
+        let first = cells.matching(NSPredicate(format: "label BEGINSWITH '1, '")).firstMatch.frame
+        let seventh = cells.matching(NSPredicate(format: "label BEGINSWITH '7, '")).firstMatch.frame
+        let second = cells.matching(NSPredicate(format: "label BEGINSWITH '2, '")).firstMatch.frame
+        XCTAssertEqual(seventh.minY, first.minY, accuracy: 1, "word 7 tops the second column")
+        XCTAssertGreaterThan(seventh.minX, first.maxX, "word 7 is in the second column")
+        XCTAssertEqual(second.minX, first.minX, accuracy: 1, "word 2 sits under word 1")
+        XCTAssertGreaterThan(second.minY, first.maxY, "word 2 sits under word 1")
         app.swipeUp(); app.swipeUp()
-        XCTAssertTrue(adv.waitForExistence(timeout: 5))
-        adv.tap()
-        let field = app.textFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
-        field.tap()
-        field.typeText("dice 4 4 2")
-        expect(app, "entropySalt(<redacted>)")
-        tapID(app, "backup-words.regenerate-words")
-        expect(app, "regenerateWords")
+        XCTAssertTrue(id(app, "ui.set-icloud-backup").waitForExistence(timeout: 5), "scrolled to the last section")
+        XCTAssertFalse(id(app, "ui.copy-text").exists, "no Copy for the recovery phrase")
+        XCTAssertFalse(app.buttons["Copy"].exists, "no Copy for the recovery phrase")
+        XCTAssertFalse(id(app, "backup-words.regenerate-words").exists, "no regenerate once the words are shown")
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Advanced'")).firstMatch.exists,
+                       "no Advanced section")
+        XCTAssertEqual(app.textFields.count, 0, "no extra-entropy field")
         tapID(app, "backup-words.backup-continue")
         expect(app, "backupContinue")
     }
@@ -284,8 +295,9 @@ final class Wave1UITests: XCTestCase {
 
     // MARK: real mode (real shell, in-memory keychain, temp directory, regtest)
 
-    private func launchReal() -> XCUIApplication {
+    private func launchReal(size: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
+        if let size { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
         let dir = "/tmp/graffito-w1-ui-\(UUID().uuidString)"
         app.launchEnvironment["GRAFFITO_KEYCHAIN_MEMORY"] = "1"
         app.launchEnvironment["APP_DATA_DIR"] = dir
@@ -379,7 +391,11 @@ final class Wave1UITests: XCTestCase {
             let parts = cells.element(boundBy: i).label.components(separatedBy: ", ")
             words[Int(parts[0])!] = parts[1]
         }
-        XCTAssertFalse(app.buttons["Advanced"].exists, "a dice seed hides the extra-entropy control")
+        XCTAssertFalse(app.buttons["Advanced"].exists, "no Advanced section")
+        app.swipeUp()
+        let diceFooter = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Made from your dice rolls alone'")).firstMatch
+        XCTAssertTrue(diceFooter.waitForExistence(timeout: 5), "the dice footer")
+        attach(app, "real-dice-backup-words-footer")
         tapID(app, "backup-words.backup-continue")
         _ = root(app, "quiz")
         let nums = id(app, "quiz.prompt").label.components(separatedBy: CharacterSet.decimalDigits.inverted).compactMap { Int($0) }
@@ -388,6 +404,43 @@ final class Wave1UITests: XCTestCase {
         field.typeText(nums.map { words[$0]! }.joined(separator: " "))
         tapID(app, "quiz.quiz-submit")
         _ = root(app, "notebooks")
+    }
+
+    // MARK: recovery phrase screenshots
+
+    /// The largest text size scrolled to the words and to the bottom, and a
+    /// real 24-word phrase at the default and the largest size.
+    func testScreenshotsOfTheRecoveryPhrase() {
+        let app = launch("backup-words", size: Self.largest)
+        _ = root(app, "backup-words")
+        let cells = app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES %@", "^[0-9]+, [a-z]+$"))
+        let firstCell = cells.matching(NSPredicate(format: "label BEGINSWITH '1, '")).firstMatch
+        XCTAssertTrue(firstCell.waitForExistence(timeout: 5))
+        // Scroll until word 1 sits in the top half (the title and warning fill
+        // the first screen at this size).
+        for _ in 0..<8 where firstCell.frame.minY > app.frame.height * 0.45 { app.swipeUp() }
+        attach(app, "backup-words-ax-grid")
+        for _ in 0..<12 { app.swipeUp() }
+        XCTAssertTrue(id(app, "ui.set-icloud-backup").exists, "scrolled to the bottom")
+        attach(app, "backup-words-ax-bottom")
+        app.terminate()
+
+        for (label, size) in [("default", nil), ("ax", Self.largest)] as [(String, String?)] {
+            let real = launchReal(size: size)
+            acceptTerms(real)
+            tapID(real, "onboarding.door-create")
+            // Welcome may still pass through the randomness page (defect 4).
+            let source = real.descendants(matching: .any).matching(identifier: "screen.entropy-source").firstMatch
+            if source.waitForExistence(timeout: 5) {
+                real.buttons.containing(NSPredicate(format: "label CONTAINS 'This device'")).firstMatch.tap()
+            }
+            _ = root(real, "backup-words")
+            let words = real.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES %@", "^[0-9]+, [a-z]+$"))
+            XCTAssertTrue(words.matching(NSPredicate(format: "label BEGINSWITH '24, '")).firstMatch.waitForExistence(timeout: 10), "24 words")
+            if size != nil { for _ in 0..<3 { real.swipeUp() } }
+            attach(real, "backup-words-24-\(label)")
+            real.terminate()
+        }
     }
 
     // MARK: export temp copy
