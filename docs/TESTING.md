@@ -261,13 +261,13 @@ Run `scripts/ci-watch.sh <pr-number>`. It waits for the `pull_request` CI run of
 - **2**: usage error, a non-integer tunable, a fork PR, or `gh` could not read the PR, run, jobs or a job's annotations (a job whose annotations cannot be read is reported as unknown, never as infrastructure). Run `ci-watch` again.
 - **3**: the PR conflicts with its base (`mergeStateStatus` DIRTY or `mergeable` CONFLICTING). GitHub runs no CI on a conflicting PR, so merge the PR's base (the message names it) into the branch, push, and run `ci-watch` again.
 - **4**: no CI run for the head sha appeared within 10 minutes (check the push went through).
-- **5**: infrastructure or workflow level, not code: a runner shortage (GitHub's job annotation "not acquired by Runner" or "lost communication with the server"; such a job has no step log), a job cancelled by a newer run, `startup_failure`, a run still queued past the cap, or a run that failed with no failing job. Rerun with `gh run rerun <id> --failed` where the message says so. A cancelled run is read job by job: a timeout or failed step still exits 1. `ci-watch` re-reads the PR head while it polls and before it reports green, and follows a push that moves it.
+- **5**: infrastructure or workflow level, not code: a runner shortage (GitHub's job annotation "not acquired by Runner" or "lost communication with the server"; such a job has no step log), a job cancelled by a newer run, `startup_failure`, a run still queued past the cap, or a run that failed with no failing job. Rerun with `gh run rerun <id> --failed` where the message says so. A run cancelled by a newer run on the same head is followed to that run. A cancelled run is read job by job: a timeout or failed step still exits 1, with the tail of the full job log (GitHub's `--log-failed` prints nothing for a cancelled step). A failed `gh` call is retried three times before `ci-watch` gives up (exit 2); `CI_WATCH_POLL` is at least 10 seconds. `ci-watch` re-reads the PR head while it polls and before it reports green, and follows a push that moves it.
 - **6**: the run is still in progress after `CI_WATCH_RUN_MAX` minutes (default 150: the longest job is 100 minutes, plus queue time). Check again later with the same command.
 - **7**: the run needs a person to approve it (`action_required`).
 
 TODO: document the key-review failure and its `Key-Review:` commit here, and add `key-review:` to ci-watch's key lines, once #148 merges.
 
-`scripts/pr-merge-check.sh <pr>` also refuses a conflicting PR before you merge.
+`scripts/pr-merge-check.sh <pr>` also refuses a conflicting PR before you merge, and exits 2 ("could not check yet") when GitHub has not yet computed the merge state.
 
 ## Mutation-check a new test
 

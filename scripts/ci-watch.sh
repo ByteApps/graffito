@@ -14,7 +14,7 @@
 #          run, startup_failure, a run still queued past CI_WATCH_RUN_MAX, a run that failed with no failing job
 #        6 the run is still in progress after CI_WATCH_RUN_MAX minutes: check again later
 #        7 the run needs a person to approve it (action_required)
-# Tunables (integers): CI_WATCH_RUN_MAX (minutes to wait for a run to finish, default 150: the longest job is 100 min
+# Tunables (integers; CI_WATCH_POLL at least 10 outside the self-test): CI_WATCH_RUN_MAX (minutes to wait for a run to finish, default 150: the longest job is 100 min
 #           plus queue time), CI_WATCH_POLL (seconds between polls, default 60), CI_WATCH_WAIT (seconds to wait for a
 #           run to appear, default 600).
 #
@@ -32,8 +32,12 @@
 #    same concurrency group (fixtures/ci-watch/superseded-annotations.json, run 50636451826, job 156246909652).
 #  - "The runner has received a shutdown signal. ...": the runner's own text, actions/runner src/Runner.Worker/
 #    JobRunner.cs line 133 (commit 55f52e57985ab40b2bce0e5747564787525abaae). Not captured from a run.
-#  - "lost communication with the server": UNVERIFIED. It is not in the actions/runner source (the service writes
-#    it) and no run in this repo's last 150 failures carried it; the wording follows GitHub's public reports.
+#  KNOWN GAP: GitHub's "lost communication with the server" annotation is not matched. It is not in the actions/runner
+#  source (the service writes it) and no run in this repo's last 150 failures carried it; add the pattern, with a
+#  captured fixture, when one is seen. Until then such a job falls to its conclusion (failure: a code failure to read).
+# A job cancelled mid-step (a timeout) prints NOTHING for `gh run view --log-failed` (checked against job 155930893766),
+# so those jobs read the full job log (`gh api repos/<repo>/actions/jobs/<id>/logs`) and tail what came before
+# GitHub's "##[error]The operation was canceled." line (fixtures/ci-watch/timeout-job-log.txt).
 set -eEuo pipefail
 trap 'exit 2' ERR
 
@@ -44,9 +48,20 @@ die() { echo "ci-watch: $*" >&2; exit 2; }
 # classify_job <annotation messages> <job conclusion>  ->  timeout | shortage | superseded | cancelled | code
 classify_job() {
   case "$1" in *"exceeded the maximum execution time"*) echo timeout; return ;; esac
-  case "$1" in *"not acquired by Runner"*|*"lost communication with the server"*|*"The runner has received a shutdown signal"*) echo shortage; return ;; esac
+  case "$1" in *"not acquired by Runner"*|*"The runner has received a shutdown signal"*) echo shortage; return ;; esac
   case "$1" in *"higher priority waiting request"*) echo superseded; return ;; esac
   if [ "$2" = "cancelled" ]; then echo cancelled; else echo code; fi
+}
+
+# retry <cmd...>: run a gh call up to 3 times, backing off CI_WATCH_RETRY_SLEEP (default 5 s) x attempt, so one network
+# blip does not end a watch. Prints the output of the first success; returns 1 when all three fail.
+retry() {
+  local n=0 out
+  while :; do
+    if out="$("$@" 2>/dev/null)"; then printf '%s\n' "$out"; return 0; fi
+    n=$((n + 1)); [ "$n" -lt 3 ] || return 1
+    sleep $((n * ${CI_WATCH_RETRY_SLEEP:-5}))
+  done
 }
 
 # int_or_die <name> <value>
@@ -56,11 +71,12 @@ watch() {
   local pr="${1:-}" repo="${2:-ByteApps/graffito}"
   [ -n "$pr" ] || die "usage: scripts/ci-watch.sh <pr-number> [repo] | --self-test"
   int_or_die CI_WATCH_RUN_MAX "${CI_WATCH_RUN_MAX:-150}"; int_or_die CI_WATCH_POLL "${CI_WATCH_POLL:-60}"
-  int_or_die CI_WATCH_WAIT "${CI_WATCH_WAIT:-600}"
+  int_or_die CI_WATCH_WAIT "${CI_WATCH_WAIT:-600}"; int_or_die "PR number" "$pr"
+  if [ "${CI_WATCH_SELF_TEST:-}" != 1 ] && [ "${CI_WATCH_POLL:-60}" -lt 10 ]; then die "CI_WATCH_POLL must be at least 10 seconds (GitHub rate limits)"; fi
   local poll="${CI_WATCH_POLL:-60}" wait_max="${CI_WATCH_WAIT:-600}" run_max=$(( ${CI_WATCH_RUN_MAX:-150} * 60 ))
   local sha="" branch="" state="" mergeable="" base="" cross="" s7 info
   read_pr() {
-    info="$(gh pr view "$pr" -R "$repo" --json headRefOid,headRefName,mergeStateStatus,mergeable,baseRefName,isCrossRepository \
+    info="$(retry gh pr view "$pr" -R "$repo" --json headRefOid,headRefName,mergeStateStatus,mergeable,baseRefName,isCrossRepository \
       --jq '[.headRefOid,.headRefName,.mergeStateStatus,.mergeable,.baseRefName,(.isCrossRepository|tostring)]|join(" ")')" \
       || die "could not read #$pr in $repo (number, auth or network)"
     read -r sha branch state mergeable base cross <<<"$info"
@@ -70,22 +86,33 @@ watch() {
   }
   # head_moved: re-read the PR; true when the head sha differs from before (sha is then the new head)
   head_moved() { local old="$sha"; read_pr; [ "$sha" != "$old" ]; }
+  # list_runs <event>: "<id> <status> <conclusion>" lines, newest first, of the CI workflow on this commit. A run
+  # that names pull requests must name this one; GitHub leaves the list empty for some runs, then the sha decides.
+  list_runs() {
+    retry gh api --paginate "repos/$repo/actions/runs?head_sha=$sha&event=$1" \
+      --jq ".workflow_runs[] | select(.path | startswith(\".github/workflows/ci.yml\")) | select((.pull_requests | length == 0) or any(.pull_requests[]; .number == $pr)) | \"\\(.id) \\(.status) \\(.conclusion // \"\")\""
+  }
   check_conflict() {
     if [ "$state" = "DIRTY" ] || [ "${mergeable:-}" = "CONFLICTING" ]; then
       echo "ci-watch: #$pr CONFLICTING: merge $base into the branch; GitHub runs no CI on a conflicting PR"
       exit 3
     fi
   }
+  # job_log_excerpt <job id>: the full job log, escape codes stripped, cut at GitHub's cancel line so the tail is the
+  # step that was running when the timeout hit.
+  job_log_excerpt() {
+    local full
+    full="$(retry gh api --allow-escape-sequences "repos/$repo/actions/jobs/$1/logs")" || return 1
+    printf '%s\n' "$full" | LC_ALL=C sed $'s/\033\\[[0-9;]*[A-Za-z]//g' | awk '{print} /##\[error\]The operation was canceled/{exit}'
+  }
   read_pr
 
   while :; do   # one pass per head sha; a push that moves the head loops back with the new sha
     check_conflict
     # Wait for the pull_request CI run on exactly this commit.
-    local start=$SECONDS run="" status="" conclusion="" lines line old
+    local start=$SECONDS run="" status="" conclusion="" lines line old newest
     while :; do
-      lines="$(gh api --paginate "repos/$repo/actions/runs?head_sha=$sha&event=pull_request" \
-        --jq '.workflow_runs[] | select(.path | startswith(".github/workflows/ci.yml")) | "\(.id) \(.status) \(.conclusion // "")"')" \
-        || die "could not list the runs of $sha"
+      lines="$(list_runs pull_request)" || die "could not list the runs of $sha"
       line="${lines%%$'\n'*}"
       if [ -n "$line" ]; then read -r run status conclusion <<<"$line"; break; fi
       [ $((SECONDS - start)) -lt "$wait_max" ] || {
@@ -110,7 +137,7 @@ watch() {
       old="$sha"; read_pr
       if [ "$sha" != "$old" ]; then echo "ci-watch: #$pr head moved to $s7 while run $run was in progress; watching the new head"; continue 2; fi
       check_conflict
-      line="$(gh run view "$run" -R "$repo" --json status,conclusion --jq '.status+" "+(.conclusion // "")')" || die "could not read run $run"
+      line="$(retry gh run view "$run" -R "$repo" --json status,conclusion --jq '.status+" "+(.conclusion // "")')" || die "could not read run $run"
       read -r status conclusion <<<"$line"
     done
     echo "ci-watch: #$pr $s7 run=$run $conclusion"
@@ -124,20 +151,25 @@ watch() {
       continue
     fi
     case "$conclusion" in
-      success) exit 0 ;;
-      neutral|skipped) echo "ci-watch: run $run ended $conclusion: no check failed, nothing ran to completion; treating as passed"; exit 0 ;;
+      success) check_conflict; exit 0 ;;
+      neutral|skipped) check_conflict; echo "ci-watch: run $run ended $conclusion: no check failed, nothing ran to completion; treating as passed"; exit 0 ;;
     esac
     # Apple-only re-runs (workflow_dispatch) of this commit are information, never the verdict.
     local extra
-    extra="$(gh api --paginate "repos/$repo/actions/runs?head_sha=$sha&event=workflow_dispatch" \
-      --jq '.workflow_runs[] | select(.path | startswith(".github/workflows/ci.yml")) | "\(.id) \(.status) \(.conclusion // "")"' 2>/dev/null || true)"
+    extra="$(list_runs workflow_dispatch || true)"
     if [ -n "$extra" ]; then
       echo "ci-watch: note: workflow_dispatch re-run(s) of this commit exist (the Apple-only re-run after a shortage); newest: ${extra%%$'\n'*}. Not the verdict."
     fi
     case "$conclusion" in
       startup_failure) echo "ci-watch: run $run did not start (startup_failure): the workflow file is invalid or GitHub failed; check the run page and .github/workflows, rerun with \`gh run rerun $run\`"; exit 5 ;;
       action_required) echo "ci-watch: run $run needs a person to approve it (action_required); nothing to fix in code"; exit 7 ;;
-      cancelled) echo "ci-watch: run $run was cancelled and the head did not change; reading its jobs to tell a timeout or failure from infrastructure" ;;
+      cancelled)
+        newest="$(list_runs pull_request || true)"; newest="${newest%%$'\n'*}"
+        if [ -n "$newest" ] && [ "${newest%% *}" != "$run" ]; then
+          echo "ci-watch: #$pr run $run was cancelled by a newer run on the same head (${newest%% *}); watching that run"
+          continue
+        fi
+        echo "ci-watch: run $run was cancelled and the head did not change; reading its jobs to tell a timeout or failure from infrastructure" ;;
       timed_out) echo "ci-watch: run $run timed out (timed_out)" ;;
       failure) ;;
       *) echo "ci-watch: run $run ended with unrecognized conclusion '$conclusion'; see the run page"; exit 5 ;;
@@ -174,6 +206,10 @@ watch() {
       esac
       code=$((code + 1))
       log="$(gh run view "$run" -R "$repo" --log-failed --job "$jid" 2>&1 || true)"
+      # --log-failed prints nothing for a step that was cancelled (a timeout): read the whole job log instead.
+      if [ "$kind" = "timeout" ] || [ -z "${log//[[:space:]]/}" ]; then
+        log="$(job_log_excerpt "$jid")" || log="(the job log could not be read: gh api repos/$repo/actions/jobs/$jid/logs)"
+      fi
       keys="$(grep -E "$KEY_RE" <<<"$log" | head -n 40 || true)"
       echo "-- key lines:"; printf '%s\n' "${keys:-(none matched)}"
       echo "-- last 60 lines of the failed-step log:"; printf '%s\n' "$log" | tail -n 60
@@ -209,9 +245,7 @@ selftest() {
   me="$here/$(basename "${BASH_SOURCE[0]}")"
   t="$(mktemp -d)"; trap 'rm -rf "${t:?}"' EXIT
   mkdir "$t/bin" "$t/state"
-  cp "$here/tests/fixtures/ci-watch/"*.json "$t/"
-  # UNVERIFIED wording (see the header): not captured from a run.
-  printf '[{"annotation_level":"failure","message":"The hosted runner: GitHub Actions 5 lost communication with the server. Verify the machine is running and has a healthy network connection."}]' >"$t/lost-annotations.json"
+  cp "$here/tests/fixtures/ci-watch/"* "$t/"
   # The runner's own text, actions/runner src/Runner.Worker/JobRunner.cs line 133.
   printf '[{"annotation_level":"failure","message":"The runner has received a shutdown signal. This can happen when the runner service is stopped, or a manually started runner is canceled."}]' >"$t/shutdown-annotations.json"
   printf '[{"annotation_level":"failure","message":"Process completed with exit code 1."}]' >"$t/plain-annotations.json"
@@ -228,14 +262,19 @@ emit() { # emit <json>: through --jq when one was given
   if [ -n "$JQ_EXPR" ]; then printf '%s' "$1" | jq -r "$JQ_EXPR"; else printf '%s\n' "$1"; fi
 }
 runs() { # runs <id> <status> <conclusion|"">
-  local c="null"; [ -n "$3" ] && c="\"$3\""
-  echo "{\"workflow_runs\":[{\"id\":$1,\"name\":\"CI\",\"path\":\".github/workflows/ci.yml\",\"event\":\"pull_request\",\"status\":\"$2\",\"conclusion\":$c}]}"
+  local c="null" prs='[{"number":5}]'; [ -n "$3" ] && c="\"$3\""
+  [ "$FAKE" = otherpr ] && prs='[{"number":9}]'; [ "$FAKE" = emptyprs ] && prs='[]'
+  echo "{\"workflow_runs\":[{\"id\":$1,\"name\":\"CI\",\"path\":\".github/workflows/ci.yml\",\"event\":\"pull_request\",\"status\":\"$2\",\"conclusion\":$c,\"pull_requests\":$prs}]}"
 }
 job() { # job <id> <name> <conclusion> <steps-json>
   echo "{\"databaseId\":$1,\"name\":\"$2\",\"conclusion\":\"$3\",\"steps\":$4}"
 }
 ok_jobs() { echo "$(job 99 'Changed paths' success '[]'),$(job 98 'Optional lint' neutral '[]')"; }
-case "$args" in "api"*) case "$args" in *--paginate*) ;; *) echo "stub: gh api without --paginate" >&2; exit 1 ;; esac ;; esac
+case "$FAKE" in
+  flaky) [ "$(bump flake)" -le 2 ] && { echo "stub: transient failure" >&2; exit 1; } ;;
+  down) echo "stub: network down" >&2; exit 1 ;;
+esac
+case "$args" in "api"*) case "$args" in *"/jobs/"*"/logs"*) ;; *--paginate*) ;; *) echo "stub: gh api without --paginate" >&2; exit 1 ;; esac ;; esac
 case "$args" in
   "pr view"*)
     n="$(bump prview)"; head=$A
@@ -243,6 +282,7 @@ case "$args" in
     st=CLEAN; mg=MERGEABLE; base=native-ui; cross=false
     [ "$FAKE" = conflict ] && st=DIRTY && base=release-x
     [ "$FAKE" = conflict2 ] && st=UNKNOWN && mg=CONFLICTING
+    [ "$FAKE" = conflictlate ] && [ "$n" -ge 2 ] && st=DIRTY
     [ "$FAKE" = fork ] && cross=true
     emit "{\"headRefOid\":\"$head\",\"headRefName\":\"agent/x\",\"mergeStateStatus\":\"$st\",\"mergeable\":\"$mg\",\"baseRefName\":\"$base\",\"isCrossRepository\":$cross}" ;;
   "api"*"event=workflow_dispatch"*)
@@ -255,6 +295,7 @@ case "$args" in
       norun) emit '{"workflow_runs":[]}' ;;
       late) if [ "$n" -ge 2 ]; then emit "$(runs 777 completed success)"; else emit '{"workflow_runs":[]}'; fi ;;
       queued) emit "$(runs 777 queued '')" ;;
+      newerrun) if [ "$n" -ge 2 ]; then emit "$(runs 888 completed success)"; else emit "$(runs 777 completed cancelled)"; fi ;;
       stuck|pollonce|pollmove) emit "$(runs 777 in_progress '')" ;;
       dispatch) emit "$(runs 777 completed failure)" ;;
       *) emit "$(runs 777 completed "$CONC")" ;;
@@ -266,14 +307,14 @@ case "$args" in
       12) cat "$FIXTURES/shortage-annotations.json" | { [ -n "$JQ_EXPR" ] && jq -r "$JQ_EXPR" || cat; } ;;
       13) cat "$FIXTURES/superseded-annotations.json" | { [ -n "$JQ_EXPR" ] && jq -r "$JQ_EXPR" || cat; } ;;
       14) cat "$FIXTURES/timeout-annotations.json" | { [ -n "$JQ_EXPR" ] && jq -r "$JQ_EXPR" || cat; } ;;
-      15) cat "$FIXTURES/lost-annotations.json" | { [ -n "$JQ_EXPR" ] && jq -r "$JQ_EXPR" || cat; } ;;
       16) cat "$FIXTURES/shutdown-annotations.json" | { [ -n "$JQ_EXPR" ] && jq -r "$JQ_EXPR" || cat; } ;;
       *) cat "$FIXTURES/plain-annotations.json" | { [ -n "$JQ_EXPR" ] && jq -r "$JQ_EXPR" || cat; } ;;
     esac ;;
+  "api"*"/actions/jobs/"*"/logs"*) cat "$FIXTURES/timeout-job-log.txt" ;;
   "run view"*"--log-failed"*)
+    # Real gh prints NOTHING for a job whose step was cancelled (checked against job 155930893766).
     case "$FAKE" in
       code|dispatch|failfast|cancelledcode|annfail) printf 'compiling\nrunning tests\ntest foo ... FAILED\nhost check: FAIL (core tests)\nkey-review: graffito-core/src/x.rs needs a Key-Review commit\n' ;;
-      timeout|cancelledtimeout) echo "step output so far" ;;
     esac ;;
   "run view"*"--json jobs"*)
     code_job="$(job 11 'Core crates (Linux)' failure '[{"name":"Set up job","conclusion":"success"},{"name":"Core tests","conclusion":"failure"}]')"
@@ -281,7 +322,6 @@ case "$args" in
     case "$FAKE" in
       code|dispatch|annfail) j="$code_job" ;;
       infra) j="$(job 12 'iOS app (build)' cancelled '[]')" ;;
-      lost) j="$(job 15 'Mac app (build + tests)' failure '[]')" ;;
       shutdown) j="$(job 16 'Mac app (build + tests)' failure '[]')" ;;
       superseded) j="$(job 13 'Native Android tests (shard 2 of 4)' cancelled '[]')" ;;
       timeout|cancelledtimeout) j="$to_job" ;;
@@ -307,7 +347,7 @@ STUB
     case "${1:-}" in '!'*) no="${1#!}"; shift ;; esac
     rm -rf "$t/state"; mkdir "$t/state"
     out="$(env PATH="$t/bin:$PATH" FAKE="$fake" CONC="$conc" STATE="$t/state" FIXTURES="$t" \
-      CI_WATCH_POLL=0 CI_WATCH_WAIT=0 "$@" bash "$me" 5 2>&1)" || rc=$?
+      CI_WATCH_SELF_TEST=1 CI_WATCH_RUN_MAX=150 CI_WATCH_RETRY_SLEEP=0 CI_WATCH_POLL=0 CI_WATCH_WAIT=0 "$@" bash "$me" 5 2>&1)" || rc=$?
     if [ "$rc" != "$want" ]; then echo "  FAIL $name: want rc $want, got $rc"; bad=$((bad + 1)); return; fi
     if [ -n "$text" ] && [ "$(grep -cF -- "$text" <<<"$out" || true)" -eq 0 ]; then
       echo "  FAIL $name: output lacks '$text'"; bad=$((bad + 1)); return; fi
@@ -328,10 +368,9 @@ STUB
   run "run that appears on the second poll" late none 0 "run=777 success" CI_WATCH_WAIT=5
   run "run in progress once, then done" pollonce none 0 "run=777 success"
   run "head moved while polling switches to the new sha" pollmove none 0 "head moved to fedcba9 while run 777 was in progress" CI_WATCH_RUN_MAX=1
-  run "head moved after a green run is not a pass" movedsuccess success 0 "the head moved after this run finished" 
+  run "head moved after a green run follows the new head" movedsuccess success 0 "the head moved after this run finished" 
   run "runner shortage (real annotation) exits 5" infra failure 5 "gh run rerun 777 --failed"
   run "runner shortage names the annotation" infra failure 5 "not acquired by Runner"
-  run "lost runner annotation exits 5" lost failure 5 "no runner"
   run "runner shutdown signal exits 5" shutdown failure 5 "no runner"
   run "superseded job exits 5" superseded failure 5 "superseded by a newer run"
   run "unreadable annotations are unknown, exit 2, never infrastructure" annfail failure 2 "UNKNOWN: could not read" '!infrastructure:' 
@@ -346,6 +385,14 @@ STUB
   run "action_required exits 7" ok action_required 7 "needs a person to approve"
   run "timed_out run with a timed-out job exits 1" timeout timed_out 1 "run 777 timed out"
   run "job past timeout-minutes (real annotation) exits 1 with the step" timeout failure 1 "failed step: Instrumentation tests"
+  run "timed-out job prints the tail of the full job log (--log-failed is empty)" timeout failure 1 "Terminate Emulator" '!step output so far'
+  run "run cancelled by a newer run on the same head watches that run" newerrun cancelled 0 "cancelled by a newer run on the same head (888)" '!gh run rerun'
+  run "a conflict that appears before the green exit is refused" conflictlate success 3 "CONFLICTING: merge native-ui"
+  run "a run of another PR on the same sha is not the verdict" otherpr success 4 "no CI run for this sha"
+  run "a run with no pull_requests is chosen by sha" emptyprs success 0 "run=777 success"
+  run "transient gh failures are retried" flaky success 0 "run=777 success"
+  run "gh down for good exits 2" down success 2 "could not read #5"
+  run "poll under 10 s is refused outside the self-test" ok success 2 "at least 10" CI_WATCH_SELF_TEST=0 CI_WATCH_POLL=3
   run "failure with no failing job never exits 1" nojobs failure 5 "no job failed"
   run "still queued past the cap exits 5" queued none 5 "no runner picked it up" CI_WATCH_RUN_MAX=0
   run "still in progress past the cap exits 6" stuck none 6 "check again later" CI_WATCH_RUN_MAX=0
