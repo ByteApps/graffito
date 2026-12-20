@@ -252,6 +252,20 @@ graffito-shell --test fixture_snapshots`), re-run
 change-log file. The bridge's fixture list must equal the shell's, so the
 `graffito-ffi` test fails until both agree.
 
+## When CI fails
+
+Run `scripts/ci-watch.sh <pr-number>`. It waits for the CI run of the PR's current head sha, polls to the end, and exits with a result you can act on:
+
+- **0**: CI is green.
+- **1**: CI failed. It prints each failed job, the failed step names, the "key lines" (`FAIL`, `error:`, `panicked at`, `assertion`, `key-review:`, `host check:` and similar) and the last 60 lines of the failed-step log. Reproduce locally with the command the failing step names: `scripts/host-check.sh` for the Rust and contract steps, `scripts/native-verify.sh` for Android. Fix, commit, push, and run `ci-watch` again.
+- **3**: the PR conflicts with its base. GitHub runs no CI on a conflicting PR, so merge `native-ui` into the branch, push, and run `ci-watch` again.
+- **4**: no CI run for the head sha appeared within 10 minutes (check the push went through).
+- **5**: infrastructure (a cancelled run, or a runner shortage or lost runner), not code. Rerun with `gh run rerun <id> --failed`.
+
+A key-review failure names the files. Get a key and encryption review of the current content, then add a commit carrying the line `Key-Review: <full sha of the reviewed commit>` (an empty commit is fine) and push.
+
+`scripts/pr-merge-check.sh <pr>` also refuses a conflicting PR before you merge.
+
 ## Mutation-check a new test
 
 A test that never failed proves nothing. For every new test:

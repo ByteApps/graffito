@@ -8,6 +8,7 @@
 # and let CI run green before merging.
 #
 # Usage: scripts/pr-merge-check.sh <pr-number> [repo]      exit 0 = ready, 1 = update the branch first, 2 = could not check
+#        A PR GitHub sees as conflicting (mergeStateStatus DIRTY) is refused with exit 1: GitHub runs no CI on it.
 #        scripts/pr-merge-check.sh --self-test              the parsing and exit-code paths that need no network
 set -euo pipefail
 # A failure inside `< <(...)` is invisible to set -e and would exit 1 ("update the branch") with no message.
@@ -67,6 +68,26 @@ if [ "${1:-}" = "--self-test" ]; then
   rc=0; has_workflow_file $'a.txt\n.github/workflows/ci.yml' || rc=$?;  expect "workflow file found" 0 "$rc"
   rc=0; has_workflow_file $'a.txt\n.github/workflows' || rc=$?;         expect "bare dir name is not a workflow" 1 "$rc"
   rc=0; has_workflow_file $'x/.github/workflows/ci.yml' || rc=$?;        expect "nested path is not a workflow" 1 "$rc"
+  # A stubbed gh: DIRTY must be refused (exit 1, naming native-ui), CLEAN must reach "ready".
+  mkdir "$t/bin"
+  cat >"$t/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  *mergeStateStatus*) echo "$FAKE_STATE $FAKE_MERGEABLE" ;;
+  *baseRefName*) echo "native-ui some-branch false" ;;
+  "api"*) echo "README.md" ;;
+esac
+STUB
+  chmod +x "$t/bin/gh"
+  git -C "$t/r" remote set-url origin git@github.com:ByteApps/graffito.git
+  out="$t/out"
+  rc=0; (cd "$t/r" && PATH="$t/bin:$PATH" FAKE_STATE=DIRTY FAKE_MERGEABLE=CONFLICTING "$me" 7 >"$out" 2>&1) || rc=$?
+  expect "DIRTY exits 1" 1 "$rc"
+  rc=0; [ "$(grep -ci 'merge native-ui' "$out" || true)" -ge 1 ] || rc=1;  expect "DIRTY message says to merge native-ui in" 0 "$rc"
+  rc=0; (cd "$t/r" && PATH="$t/bin:$PATH" FAKE_STATE=CLEAN FAKE_MERGEABLE=MERGEABLE "$me" 7 >"$out" 2>&1) || rc=$?
+  expect "CLEAN with no workflow change is ready" 0 "$rc"
+  rc=0; (cd "$t/r" && PATH="$t/bin:$PATH" FAKE_STATE=UNKNOWN FAKE_MERGEABLE=CONFLICTING "$me" 7 >"$out" 2>&1) || rc=$?
+  expect "mergeable CONFLICTING exits 1" 1 "$rc"
   [ "$bad" -eq 0 ] || { echo "pr-merge-check: self-test FAIL ($bad)"; exit 1; }
   echo "pr-merge-check: self-test ok"; exit 0
 fi
@@ -76,6 +97,14 @@ pr="${1:-}"; repo="${2:-ByteApps/graffito}"
 top="$(git rev-parse --show-toplevel 2>/dev/null)" && cd "$top"
 [ -n "$pr" ] || fail "usage: scripts/pr-merge-check.sh <pr-number> [repo] | --self-test"
 origin_names_repo "$repo" || fail "origin ($(git remote get-url origin 2>/dev/null || echo 'none')) does not name $repo; run this from a clone of $repo"
+# GitHub runs no CI on a conflicting PR and its merge would fail, so "ready" would be false.
+ms="$(gh pr view "$pr" -R "$repo" --json mergeStateStatus,mergeable --jq '.mergeStateStatus+" "+.mergeable')" \
+  || fail "could not read the merge state of #$pr in $repo"
+case "$ms" in
+  DIRTY*|*" CONFLICTING")
+    echo "pr-merge-check: #$pr conflicts with its base (GitHub: $ms). Merge native-ui into the branch, push, and wait for CI; GitHub runs no CI on a conflicting PR." >&2
+    exit 1 ;;
+esac
 # A fork's head branch is not on origin, and a same-named origin branch would be compared instead.
 refs="$(gh pr view "$pr" -R "$repo" --json baseRefName,headRefName,isCrossRepository --jq '.baseRefName+" "+.headRefName+" "+(.isCrossRepository|tostring)')" \
   || fail "could not read #$pr in $repo (number, auth or network)"
