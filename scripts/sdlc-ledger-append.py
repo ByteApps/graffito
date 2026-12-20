@@ -12,7 +12,7 @@ Two ways in:
   sdlc-ledger-append.py --pr 153 --sha <full> --kind code-review --level medium --stdin < findings.json
     (stdin is the JSON array a /code-review run prints; each item has "severity", optional "category")
 
-A record is a duplicate, and is skipped, when (pr, sha or at, kind) is already in the ledger.
+A record is a duplicate, and is skipped, when (pr, sha or at, kind, level) is already in the ledger.
 """
 import argparse
 import datetime as dt
@@ -51,6 +51,34 @@ def summarize_findings(items):
     return counts, cats, cites
 
 
+def parse_findings_array(raw):
+    """The findings array in `raw`: the whole text as JSON first, then a decode from each `[` (text before or
+    after the array, or a `[` inside a sentence, does not matter). Prefers an array whose items carry a
+    "severity"; an empty array is a review with no findings. None when there is none."""
+    candidates = []
+    try:
+        whole = json.loads(raw)
+        if isinstance(whole, list):
+            candidates.append(whole)
+    except ValueError:
+        pass
+    dec = json.JSONDecoder()
+    for m in re.finditer(r"\[", raw):
+        try:
+            val, _ = dec.raw_decode(raw[m.start():])
+        except ValueError:
+            continue
+        if isinstance(val, list):
+            candidates.append(val)
+    for c in candidates:
+        if any(isinstance(x, dict) and "severity" in x for x in c):
+            return c
+    for c in candidates:
+        if not c:
+            return c
+    return None
+
+
 def read_ledger(path):
     out = []
     p = Path(path)
@@ -66,7 +94,7 @@ def read_ledger(path):
 
 
 def dedup_key(rec):
-    return (rec.get("pr"), rec.get("sha") or rec.get("at"), rec.get("kind"))
+    return (rec.get("pr"), rec.get("sha") or rec.get("at"), rec.get("kind"), rec.get("level") or "")
 
 
 def append_record(path, rec):
@@ -94,14 +122,19 @@ def parse_findings_arg(s):
     out = {}
     for part in filter(None, (s or "").split(",")):
         k, _, v = part.partition("=")
-        out[k.strip()] = int(v)
+        k = k.strip()
+        if k not in SEVERITIES:
+            raise ValueError("unknown severity %r (use %s)" % (k, ", ".join(SEVERITIES)))
+        if not v.strip().isdigit():
+            raise ValueError("count for %s must be a non-negative integer, got %r" % (k, v))
+        out[k] = int(v)
     return out
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--pr", type=int, required=True)
-    ap.add_argument("--sha", help="full head sha reviewed (default: the PR's current head from gh; null if unknown)")
+    ap.add_argument("--sha", help="full head sha reviewed (required with --stdin; otherwise defaults to the PR's current head, null if unknown)")
     ap.add_argument("--kind", default="code-review", choices=["code-review", "key-review", "design-review"])
     ap.add_argument("--level", default="medium")
     ap.add_argument("--at", help="ISO time (default now)")
@@ -112,16 +145,22 @@ def main(argv=None):
     ap.add_argument("--repo", default="ByteApps/graffito")
     ap.add_argument("--ledger", default=os.environ.get("SDLC_LEDGER", str(DEFAULT_LEDGER)))
     a = ap.parse_args(argv)
+    if a.stdin and not a.sha:
+        ap.error("--stdin needs --sha: the PR's current head may not be the commit that was reviewed")
+    try:
+        typed = parse_findings_arg(a.findings)
+    except ValueError as e:
+        ap.error(str(e))
 
     cites = 0
     if a.stdin:
-        raw = sys.stdin.read().strip()
-        m = re.search(r"\[.*\]", raw, re.S)
-        items = json.loads(m.group(0)) if m else []
+        items = parse_findings_array(sys.stdin.read())
+        if items is None:
+            ap.error("no JSON findings array found on stdin")
         counts, cats, cites = summarize_findings(items)
     else:
         counts = {k: 0 for k in SEVERITIES}
-        counts.update(parse_findings_arg(a.findings))
+        counts.update(typed)
         cats = list(a.category)
     sha = a.sha or head_sha(a.pr, a.repo)
     rec = {"pr": a.pr, "sha": sha, "at": a.at or now_iso(), "kind": a.kind, "level": a.level,

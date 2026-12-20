@@ -12,6 +12,7 @@ ci-watch.jsonl, one record per triaged CI failure: {"at","run","pr","outcome","p
 Every metric carries its definition, its source and a `kind`: measured, proxy, mixed or not recorded.
 """
 import argparse
+import collections
 import datetime as dt
 import json
 import os
@@ -20,17 +21,23 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 REPO = "ByteApps/graffito"
 LEDGER_DIR = Path.home() / ".cache/claude-code-review/ByteApps-graffito"
-INFRA_RE = re.compile(r"not acquired by runner|lost communication", re.I)
+# The runner-shortage annotation, copied from a real run (scripts/tests/fixtures/ci-watch/shortage-annotations.json).
+INFRA_RE = re.compile(r"not acquired by runner", re.I)
 POLICY_RE = re.compile(r"\b(REVIEW\.md|CLAUDE\.md)\b")
 FIX_RE = re.compile(r"\b(fix(es|ed)?|repair(s|ed)?|hotfix|regress\w*|follow-?up)\b[^\n]{0,60}?#(\d+)", re.I)
-MAIN_BUG_RE = re.compile(r"(bug (on|in) `?main`?|`?main`? bug|broke `?main`?|break(s|ing)? `?main`?)", re.I)
+MAIN_BUG_RE = re.compile(r"(?<![\w-])(bug (on|in) `?main`?|`?main`? bug|broke `?main`?|break(s|ing)? `?main`?)(?![\w-])", re.I)
 PERIOD_DAYS = {"week": 7, "month": 30}
 PERIOD_DEFAULT = os.environ.get("SDLC_METRICS_PERIOD", "week")  # the one place the default review period is set
 API_CAP = 600  # annotation/job calls per run of this script
+ROOT = Path(__file__).resolve().parent.parent
+RETRIES, RETRY_DELAY = 3, 2.0
+MARKER_DUP_S = 2 * 3600
+NOTES = []  # things that went wrong or were cut short during collection; reported in meta
 
 
 # ---- the two seams the self-test swaps -------------------------------------------------------------
@@ -43,13 +50,36 @@ def run_gh(args):
 
 
 def run_git(args):
-    r = subprocess.run(["git"] + args, capture_output=True, text=True, timeout=120)
+    """Runs in the repository root, so the script works from any directory."""
+    r = subprocess.run(["git"] + args, capture_output=True, text=True, timeout=120, cwd=str(ROOT))
     return r.stdout if r.returncode == 0 else ""
 
 
-def gh_json(args):
-    out = run_gh(args).strip()
-    return json.loads(out) if out else []
+def gh_text(args, default=""):
+    """gh output, retried; after the last failure a note is kept and `default` is returned."""
+    err = None
+    for i in range(RETRIES):
+        try:
+            return run_gh(args)
+        except Exception as e:  # noqa: BLE001 - any failure of the call is retried the same way
+            err = e
+            if i + 1 < RETRIES:
+                time.sleep(RETRY_DELAY * (i + 1))
+    NOTES.append("skipped after %d tries: %s" % (RETRIES, str(err)[:160]))
+    return default
+
+
+def gh_json(args, default=None):
+    """Parsed gh output. `default` (an empty list unless the caller expects a dict) when the call fails or is empty."""
+    default = [] if default is None else default
+    out = gh_text(args, None)
+    if out is None or not out.strip():
+        return default
+    try:
+        return json.loads(out)
+    except ValueError:
+        NOTES.append("unparseable gh output for: " + " ".join(args[:3]))
+        return default
 
 
 # ---- small helpers ---------------------------------------------------------------------------------
@@ -93,28 +123,56 @@ def is_merge_commit(c):
 
 
 def commit_time(c):
-    return ts(c.get("committedDate") or c.get("authoredDate"))
+    """When the work was written. authoredDate survives a rebase; committedDate does not, so a rebase would read as rework."""
+    return ts(c.get("authoredDate") or c.get("committedDate"))
+
+
+def commits_after_review(commits, first_rec):
+    """Non-merge commits pushed after the first review. Anchored on the reviewed head sha when it is one of the PR's
+    commits (immune to rebases and clock skew); otherwise on the commits' authored dates."""
+    idx = next((k for k, c in enumerate(commits) if first_rec.get("sha") and c.get("oid") == first_rec["sha"]), None)
+    if idx is not None:
+        return [c for c in commits[idx + 1:] if not is_merge_commit(c)]
+    first = ts(first_rec["at"])
+    return [c for c in commits if not is_merge_commit(c) and commit_time(c) > first]
 
 
 # ---- collection (everything that touches gh/git) ---------------------------------------------------
 
+RUN_PAGE = 1000
+
+
 def collect(repo, base, since, until, bounds=()):
     raw = {}
+    del NOTES[:]
     window = "%s..%s" % (since.strftime("%Y-%m-%dT%H:%M:%SZ"), until.strftime("%Y-%m-%dT%H:%M:%SZ"))
     fields = "number,title,body,createdAt,mergedAt,headRefName"
     raw["prs"] = gh_json(["pr", "list", "--repo", repo, "--base", base, "--state", "merged", "--search",
                           "merged:" + window, "--limit", "1000", "--json", fields])
     for p in raw["prs"]:  # commits are fetched per PR: asking for them in the list trips GitHub's node limit
-        p["commits"] = gh_json(["pr", "view", str(p["number"]), "--repo", repo, "--json", "commits"]).get("commits", [])
+        p["commits"] = gh_json(["pr", "view", str(p["number"]), "--repo", repo, "--json", "commits"], {}).get("commits", [])
     raw["main_prs"] = gh_json(["pr", "list", "--repo", repo, "--base", "main", "--state", "merged", "--search",
                                "merged:" + window, "--limit", "1000", "--json", "number,mergedAt"])
-    out = run_gh(["api", "repos/%s/commits?sha=main&since=%s&until=%s&per_page=100" % (
+    out = gh_text(["api", "repos/%s/commits?sha=main&since=%s&until=%s&per_page=100" % (
         repo, since.strftime("%Y-%m-%dT%H:%M:%SZ"), until.strftime("%Y-%m-%dT%H:%M:%SZ")), "--paginate",
         "--jq", ".[] | .commit.committer.date"])
     raw["main_commits"] = [l for l in out.split() if l]
-    early = (since - dt.timedelta(days=14)).strftime("%Y-%m-%d")
-    raw["runs"] = gh_json(["run", "list", "--repo", repo, "--workflow", "CI", "--created", ">=" + early, "--limit", "1500",
-                           "--json", "databaseId,headSha,headBranch,event,conclusion,status,createdAt,updatedAt,attempt"])
+    # CI runs, a week of creation dates at a time so no single call hits the list limit. The range starts at the
+    # earliest PR open date, since a PR's first run predates the window when the PR was opened before it.
+    first = min([ts(p["createdAt"]) for p in raw["prs"]] + [since]) - dt.timedelta(days=1)
+    raw["runs"], seen_runs, day = [], set(), first.date()
+    while day <= until.date():
+        end = min(day + dt.timedelta(days=6), until.date())
+        chunk = gh_json(["run", "list", "--repo", repo, "--workflow", "CI", "--created", "%s..%s" % (day, end),
+                         "--limit", str(RUN_PAGE), "--json",
+                         "databaseId,headSha,headBranch,event,conclusion,status,createdAt,updatedAt,attempt"])
+        if len(chunk) >= RUN_PAGE:
+            NOTES.append("CI run list truncated at %d runs for %s..%s; metrics from CI undercount" % (RUN_PAGE, day, end))
+        for x in chunk:
+            if x["databaseId"] not in seen_runs:
+                seen_runs.add(x["databaseId"])
+                raw["runs"].append(x)
+        day = end + dt.timedelta(days=1)
     # Attempt-level detail for runs that failed, were cancelled, or were re-run.
     raw["attempts"] = {}   # run id -> {attempt: {"conclusion","updated_at","jobs":[...]}}
     raw["annotations"] = {}  # job id -> [messages]
@@ -127,11 +185,11 @@ def collect(repo, base, since, until, bounds=()):
         per = {}
         for k in range(1, n + 1):
             if k < n:
-                meta = gh_json(["api", "repos/%s/actions/runs/%s/attempts/%d" % (repo, rid, k)])
+                meta = gh_json(["api", "repos/%s/actions/runs/%s/attempts/%d" % (repo, rid, k)], {})
                 concl, upd = meta.get("conclusion"), meta.get("updated_at")
             else:
                 concl, upd = run.get("conclusion"), run.get("updatedAt")
-            jobs = gh_json(["api", "repos/%s/actions/runs/%s/attempts/%d/jobs?per_page=100" % (repo, rid, k)]).get("jobs", [])
+            jobs = gh_json(["api", "repos/%s/actions/runs/%s/attempts/%d/jobs?per_page=100" % (repo, rid, k)], {}).get("jobs", [])
             calls += 2
             per[k] = {"conclusion": concl, "updated_at": upd, "jobs": jobs}
             for j in jobs:
@@ -141,18 +199,27 @@ def collect(repo, base, since, until, bounds=()):
                     raw["annotations"][j["id"]] = [str(x.get("message", "")) for x in a]
         raw["attempts"][rid] = per
     raw["api_cap_hit"] = calls > API_CAP
+    if raw["api_cap_hit"]:
+        NOTES.append("API call cap (%d) hit: job and annotation detail is partial" % API_CAP)
     # Gate-list snapshots: the tip, and just before each boundary a window can start at.
+    base_ref(base)  # fails loudly when the base cannot be resolved
     raw["gates_at"] = {"tip": gate_entries(base, None)}
-    for b in set(bounds) | {since}:
+    for b in set(bounds) | {since, until}:
         raw["gates_at"][b.isoformat()] = gate_entries(base, b)
     return raw
 
 
+def base_ref(base):
+    """origin/<base> if it resolves, else <base>; an error when neither does."""
+    for ref in ("origin/" + base, base):
+        if run_git(["rev-parse", "--verify", "-q", ref]).strip():
+            return ref
+    raise SystemExit("sdlc-metrics: cannot resolve base %r in %s (try: git fetch origin %s)" % (base, ROOT, base))
+
+
 def gate_entries(base, when):
     """Gate list at the tip of origin/<base> (when=None), or just before `when`. docs/gates.d/ if present, else REVIEW.md s.6."""
-    ref = "origin/" + base
-    if not run_git(["rev-parse", "--verify", "-q", ref]).strip():
-        ref = base
+    ref = base_ref(base)
     if when is not None:
         rev = run_git(["rev-list", "-1", "--before=" + when.strftime("%Y-%m-%dT%H:%M:%SZ"), ref]).strip()
         if not rev:
@@ -184,11 +251,19 @@ def load_ledger(ledger_path):
             if isinstance(rec, dict) and "pr" in rec:
                 recs.append(rec)
     have = {(x["pr"], x.get("sha"), x.get("kind")) for x in recs}
+    unsha = collections.defaultdict(list)  # PR -> times of code-review records that carry no sha
+    for x in recs:
+        if x.get("kind", "code-review") == "code-review" and not x.get("sha") and x.get("at"):
+            unsha[x["pr"]].append(ts(x["at"]))
     if d.is_dir():
         for p in d.iterdir():
             m = re.fullmatch(r"(\d+)-([0-9a-f]{40})", p.name)
             if m and (int(m.group(1)), m.group(2), "code-review") not in have:
-                at = dt.datetime.fromtimestamp(p.stat().st_mtime, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                mt = dt.datetime.fromtimestamp(p.stat().st_mtime, dt.timezone.utc)
+                # A sha-less record (from the backfill) and a marker are the same review seen twice.
+                if any(abs((mt - t).total_seconds()) <= MARKER_DUP_S for t in unsha.get(int(m.group(1)), [])):
+                    continue
+                at = mt.strftime("%Y-%m-%dT%H:%M:%SZ")
                 recs.append({"pr": int(m.group(1)), "sha": m.group(2), "at": at, "kind": "code-review",
                              "findings": None, "categories": [], "marker": True})
     return recs
@@ -244,8 +319,7 @@ def compute(raw, ledger, ci_watch, since, until, base):
     measured, proxy, strict = [], [], []
     for n, i in sorted(info.items()):
         if i["cr"]:
-            first = ts(i["cr"][0]["at"])
-            after = [c for c in i["real"] if commit_time(c) > first]
+            after = commits_after_review(i["commits"], i["cr"][0])
             rounds = len({x.get("sha") or x["at"] for x in i["cr"]})
             measured.append(not after or rounds == 1)
             strict.append(not after and rounds == 1)
@@ -286,8 +360,8 @@ def compute(raw, ledger, ci_watch, since, until, base):
         first = i["runs"][0]
         concl = first.get("conclusion")
         att = raw["attempts"].get(first["databaseId"], {})
-        if int(first.get("attempt") or 1) > 1 and 1 in att:
-            concl = att[1]["conclusion"]
+        if int(first.get("attempt") or 1) > 1:
+            concl = att.get(1, {}).get("conclusion")  # attempt 1's own result; unknown when it could not be fetched
         if concl == "success":
             succ += 1
         elif concl == "failure":
@@ -514,7 +588,7 @@ def compute(raw, ledger, ci_watch, since, until, base):
 
 def windows(period, calendar, now, since=None):
     """((cur_since, cur_until), (prev_since, prev_until)). Rolling: the last 7 or 30 days and the span before it.
-    Calendar: the current Monday-based week or month so far, and the previous whole one. An explicit since wins:
+    Calendar: the current Monday-based week or month so far, and the same elapsed span of the previous one. An explicit since wins:
     the previous window is the same length, directly before it."""
     if since is not None:
         length = now - since
@@ -525,10 +599,12 @@ def windows(period, calendar, now, since=None):
     day = now.replace(hour=0, minute=0, second=0, microsecond=0)
     if period == "week":
         start = day - dt.timedelta(days=day.weekday())
-        return (start, now), (start - dt.timedelta(days=7), start)
-    start = day.replace(day=1)
-    pm = (start - dt.timedelta(days=1)).replace(day=1)
-    return (start, now), (pm, start)
+        prev_start = start - dt.timedelta(days=7)
+    else:
+        start = day.replace(day=1)
+        prev_start = (start - dt.timedelta(days=1)).replace(day=1)
+    # The previous period over the same elapsed span, so a Monday is not compared with a whole week.
+    return (start, now), (prev_start, min(prev_start + (now - start), start))
 
 
 def slice_raw(raw, since, until):
@@ -617,6 +693,8 @@ def render_table(rep):
     lines = ["SDLC loop health: %s into %s, %s to %s (previous: %s to %s)" % (
              m["repo"], m["base"], m["since"][:10], m["until"][:10], m.get("previous", {}).get("since", "none")[:10], m.get("previous", {}).get("until", "")[:10]),
              "%d merged PRs, %d with review records (%d ledger records)" % (m["merged_prs"], m["prs_with_review_records"], m["ledger_records"]), ""]
+    for note in m.get("collection_notes", []):
+        lines.insert(2, "NOTE: " + note)
     for x in rep["metrics"]:
         lines.append("%s  %s  [%s]" % (x["id"], x["name"], x["kind"]))
         h = x.get("headline")
@@ -703,8 +781,8 @@ def self_test():
     def fake_git(args):
         if args[0] == "rev-parse":
             return "abc\n"
-        if args[0] == "rev-list":
-            return "old\n"
+        if args[0] == "rev-list":  # the gate list as it stood before the 3rd was "old"; later snapshots are the tip's
+            return "old\n" if args[2][len("--before="):] < "2026-12-04" else "origin-late\n"
         if args[0] == "ls-tree":
             return ""
         if args[0] == "show":
@@ -764,8 +842,8 @@ def self_test():
             fmt = lambda w: tuple(x.strftime("%m-%d") for pair in w for x in pair)
             eq(fmt(windows("week", False, now)), ("12-10", "12-17", "12-03", "12-10"), "rolling week")
             eq(fmt(windows("month", False, now)), ("11-17", "12-17", "10-18", "11-17"), "rolling month")
-            eq(fmt(windows("week", True, now)), ("12-14", "12-17", "12-07", "12-14"), "calendar week")
-            eq(fmt(windows("month", True, now)), ("12-01", "12-17", "11-01", "12-01"), "calendar month")
+            eq(fmt(windows("week", True, now)), ("12-14", "12-17", "12-07", "12-10"), "calendar week")
+            eq(fmt(windows("month", True, now)), ("12-01", "12-17", "11-01", "11-17"), "calendar month")
             eq(fmt(windows("week", False, now, ts("2026-12-12T00:00:00Z"))), ("12-12", "12-17", "12-06", "12-12"), "since override")
             # Review cadence: never, due at the period length, not due before it.
             eq(review_status(led, "week", now), (None, True), "never reviewed is due")
@@ -784,6 +862,131 @@ def self_test():
             eq((B1["headline"]["current"], B1["headline"]["previous"], B1["headline"]["change"]), (0.25, 0.12, 0.13), "trend B1")
             assert "trend: merges per day 0.25, previous 0.12, change +0.13" in render_table(tr)
             eq(PERIOD_DAYS, {"week": 7, "month": 30}, "period lengths")
+
+            # ---- review-round fixes ----
+            here = Path(__file__).resolve().parent
+            import importlib.util as iu
+
+            def load(name):
+                sp = iu.spec_from_file_location(name.replace("-", "_"), here / (name + ".py"))
+                mod = iu.module_from_spec(sp)
+                sp.loader.exec_module(mod)
+                return mod
+            app, back = load("sdlc-ledger-append"), load("sdlc-ledger-backfill")
+
+            # 1: a verdict counts only from a reviewer agent's task-notification.
+            tr_path = Path(d) / "t.jsonl"
+
+            def tu(i, name, inp):
+                return {"type": "assistant", "timestamp": "2026-12-05T10:00:00Z",
+                        "message": {"content": [{"type": "tool_use", "id": i, "name": name, "input": inp}]}}
+
+            def note(i, text, ty="user", at="2026-12-05T11:00:00Z"):
+                return {"type": ty, "timestamp": at, "message": {"content": "<task-notification>\n<tool-use-id>%s</tool-use-id>\n<result>%s</result>\n</task-notification>" % (i, text)}}
+            rows = [
+                tu("k1", "Agent", {"subagent_type": "key-crypto-reviewer", "prompt": "Review PR #200 for key code"}),
+                note("k1", "Verdict: APPROVE WITH CHANGES. one note"),
+                tu("g1", "Agent", {"subagent_type": "general-purpose", "prompt": "Check PR #201 key handling"}),
+                note("g1", "Verdict: BLOCK for #201"),
+                tu("d1", "Agent", {"subagent_type": "design-reviewer", "prompt": "Look at PR #202 screenshots"}),
+                note("d1", "Verdict: BLOCKED (REQUEST CHANGES)"),
+                {"type": "user", "timestamp": "2026-12-05T12:00:00Z", "message": {"content": "Verdict: BLOCK, PR #203 key review"}},
+                {"type": "user", "timestamp": "2026-12-05T12:01:00Z", "message": {"content": [{"type": "tool_result", "tool_use_id": "x", "content": "Verdict: APPROVE for PR #204"}]}},
+                tu("c1", "Skill", {"skill": "code-review", "args": "https://github.com/ByteApps/graffito/pull/205 high"}),
+                note("c1", 'Review of [the diff]:\n```json\n[{"summary":"cites REVIEW.md","severity":"important","category":"x"}]\n```'),
+                tu("c2", "Skill", {"skill": "code-review", "args": "medium 206"}),
+                note("c2", '[{"severity":"nit"}]'),
+            ]
+            tr_path.write_text("\n".join(json.dumps(x) for x in rows) + "\n")
+            got = back.scan(str(tr_path), "ByteApps/graffito", {}, {})
+            eq(sorted((x["pr"], x["kind"], x["verdict"]) for x in got),
+               [(200, "key-review", "APPROVE WITH CHANGES"), (202, "design-review", "BLOCK"), (205, "code-review", "")], "backfill kinds")
+            cr = next(x for x in got if x["pr"] == 205)
+            eq((cr["level"], cr["findings"]["important"], cr["policy_cites"]), ("high", 1, 1), "backfill code-review")
+
+            # 2: a marker is not a second review next to a sha-less record from the same time.
+            ld = Path(d) / "led2"
+            ld.mkdir()
+            (ld / "ledger.jsonl").write_text(json.dumps({"pr": 7, "sha": None, "at": "2026-12-05T10:00:00Z", "kind": "code-review",
+                                                          "findings": {"important": 0}, "categories": []}) + "\n")
+            m_near, m_far = ld / ("7-" + "b" * 40), ld / ("7-" + "c" * 40)
+            m_near.write_text("")
+            m_far.write_text("")
+            near_t = ts("2026-12-05T11:30:00Z").timestamp()
+            far_t = ts("2026-12-05T14:00:00Z").timestamp()
+            os.utime(m_near, (near_t, near_t))
+            os.utime(m_far, (far_t, far_t))
+            got = load_ledger(ld / "ledger.jsonl")
+            eq(sorted(x.get("sha") or "-" for x in got), ["-", "c" * 40], "marker dedupe")
+
+            # 3: a rebase (new committer dates, same authored dates) is not rework; a pushed fix is.
+            rb = [{"oid": "n1", "messageHeadline": "a", "authoredDate": "2026-12-05T08:00:00Z", "committedDate": "2026-12-05T12:00:00Z"},
+                  {"oid": "n2", "messageHeadline": "b", "authoredDate": "2026-12-05T09:00:00Z", "committedDate": "2026-12-05T12:00:00Z"}]
+            rec = {"sha": "gone", "at": "2026-12-05T10:00:00Z"}
+            eq(len(commits_after_review(rb, rec)), 0, "rebase is not rework")
+            eq(len(commits_after_review(rb + [{"oid": "n3", "messageHeadline": "c", "authoredDate": "2026-12-05T10:30:00Z", "committedDate": "2026-12-05T10:30:00Z"}], rec)), 1, "fix after review")
+            eq([c["oid"] for c in commits_after_review(rb, {"sha": "n1", "at": "2026-12-05T20:00:00Z"})], ["n2"], "anchored on reviewed sha")
+
+            # 4: the findings array is found whatever surrounds it.
+            arr = '[{"severity":"nit","summary":"x"}]'
+            eq(len(app.parse_findings_array(arr)), 1, "whole input")
+            eq(len(app.parse_findings_array("See [1] below:\n" + arr + "\nnote [2]")), 1, "array inside prose")
+            eq(app.parse_findings_array("[]"), [], "empty array")
+            eq(app.parse_findings_array("no json"), None, "no array")
+
+            # 5: word boundaries on the main-bug match.
+            assert MAIN_BUG_RE.search("a bug in main") and MAIN_BUG_RE.search("the `main` bug")
+            assert not MAIN_BUG_RE.search("a domain bug") and not MAIN_BUG_RE.search("remain bugs") and not MAIN_BUG_RE.search("bug in maintenance")
+
+            # 8: --stdin needs --sha; validation of --findings.
+            for argv in (["--pr", "1", "--stdin", "--ledger", str(Path(d) / "x.jsonl")],
+                         ["--pr", "1", "--findings", "bogus=1", "--ledger", str(Path(d) / "x.jsonl")],
+                         ["--pr", "1", "--findings", "nit=-1", "--ledger", str(Path(d) / "x.jsonl")]):
+                import contextlib, io
+                try:
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        app.main(argv)
+                    raise AssertionError("accepted %r" % argv)
+                except SystemExit as e:
+                    assert e.code == 2, argv
+            assert not (Path(d) / "x.jsonl").exists()
+            r1 = {"pr": 9, "sha": "s", "at": "t", "kind": "code-review", "level": "medium"}
+            assert app.append_record(Path(d) / "dd.jsonl", r1) and not app.append_record(Path(d) / "dd.jsonl", dict(r1))
+            assert app.append_record(Path(d) / "dd.jsonl", dict(r1, level="high"))  # 11: level is part of the key
+
+            # 10: runner-shortage detection against real annotation fixtures.
+            fx = here / "tests/fixtures/ci-watch"
+            for name, want in (("shortage", True), ("superseded", False), ("timeout", False)):
+                msgs = [x.get("message", "") for x in json.loads((fx / (name + "-annotations.json")).read_text())]
+                eq(any(INFRA_RE.search(m) for m in msgs), want, "infra fixture " + name)
+            assert not INFRA_RE.search("lost communication with the server")
+
+            # 14: a failing gh call is retried, then skipped with a note; 15: unknown attempt 1 is no_conclusion.
+            global RETRY_DELAY
+            old_delay, RETRY_DELAY = RETRY_DELAY, 0
+            calls = {"n": 0}
+
+            def flaky(args):
+                calls["n"] += 1
+                if calls["n"] < 3:
+                    raise RuntimeError("boom")
+                return '{"ok": 1}'
+            run_gh = flaky
+            eq(gh_json(["x"], {}), {"ok": 1}, "retry succeeds")
+
+            def dead(args):
+                raise RuntimeError("down")
+            run_gh = dead
+            del NOTES[:]
+            eq(gh_json(["api", "y"], {}), {}, "dead call gives the default")
+            assert NOTES and "down" in NOTES[0]
+            del NOTES[:]
+            RETRY_DELAY = old_delay
+            run_gh = fake_gh
+            r2 = [dict(runs[4])]  # run 31 re-run (attempt 2), its attempt 1 not fetched
+            raw3 = dict(slice_raw(raw, since, until), runs=r2 + [x for x in runs if x["headBranch"] != "b3"], attempts={})
+            a3 = next(x for x in compute(raw3, load_ledger(led), [], since, until, "native-ui")["metrics"] if x["id"] == "A3")["value"]
+            eq(a3["no_conclusion"], 1, "A3 unknown attempt 1")
     finally:
         run_gh, run_git = saved
     print("self-test ok")
@@ -799,7 +1002,7 @@ def build_report(raw, led, ci, cur, prev, base):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--period", choices=sorted(PERIOD_DAYS), default=PERIOD_DEFAULT if PERIOD_DEFAULT in PERIOD_DAYS else "week",
+    ap.add_argument("--period", choices=sorted(PERIOD_DAYS), default=PERIOD_DEFAULT,
                     help="reporting window: the last 7 (week) or 30 (month) days; default %s, set by SDLC_METRICS_PERIOD" % PERIOD_DEFAULT)
     ap.add_argument("--calendar", action="store_true", help="with --period: the current calendar week (from Monday) or month, UTC")
     ap.add_argument("--since", help="window start, YYYY-MM-DD; overrides --period")
@@ -814,6 +1017,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.self_test:
         return self_test()
+    if a.period not in PERIOD_DAYS:  # the default came from SDLC_METRICS_PERIOD, which argparse does not check
+        ap.error("period %r is not one of %s (set by --period or SDLC_METRICS_PERIOD)" % (a.period, ", ".join(sorted(PERIOD_DAYS))))
     now = dt.datetime.now(dt.timezone.utc)
     if a.mark_reviewed:
         print("recorded in", mark_reviewed(a.ledger, a.period, now))
@@ -825,11 +1030,12 @@ def main(argv=None):
     print(line, file=sys.stderr if a.json else sys.stdout)
     if a.fetch:
         run_git(["fetch", "-q", "origin", a.base, "main"])
-    raw = collect(a.repo, a.base, prev[0], cur[1], bounds=[cur[0], prev[0]])
+    raw = collect(a.repo, a.base, prev[0], cur[1], bounds=[cur[0], prev[0], prev[1], cur[1]])
     rep = build_report(raw, load_ledger(a.ledger), load_ci_watch(a.ledger), cur, prev, a.base)
     rep["meta"]["repo"] = a.repo
     rep["meta"]["period"] = "since" if a.since else a.period
     rep["meta"]["calendar"] = a.calendar
+    rep["meta"]["collection_notes"] = sorted(set(NOTES))
     rep["meta"]["last_review"] = line
     print(json.dumps(rep, indent=2) if a.json else render_table(rep))
     return 0

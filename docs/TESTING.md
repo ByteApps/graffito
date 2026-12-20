@@ -319,6 +319,12 @@ scripts/sdlc-metrics.py --self-test            # canned gh output and a temp led
   adds `review due` when N is at least the period length (7 or 30). After
   reading the numbers, run `scripts/sdlc-metrics.py --mark-reviewed`; it appends
   `{"reviewed_at", "period"}` to `reviews.jsonl`.
+- The script runs from any directory (git runs in the repository root) and stops
+  if the base branch does not resolve. A `gh` call that keeps failing is retried,
+  then skipped; the skip, and any truncated CI listing, shows as a `NOTE:` line
+  and in `meta.collection_notes`.
+- Runner-shortage detection is tested against real annotations in
+  `scripts/tests/fixtures/ci-watch/`.
 - A full run makes a few hundred `gh` calls (a PR view each, plus job and
   annotation lookups for failed or re-run CI), so it takes a few minutes.
 
@@ -336,8 +342,9 @@ scripts/sdlc-ledger-append.py --pr 153 --sha <full-sha> --kind key-review --verd
 scripts/sdlc-ledger-append.py --pr 153 --sha <full-sha> --stdin < findings.json   # a /code-review JSON array
 ```
 
-`--sha` defaults to the PR's current head. A record already in the ledger for
-the same (pr, sha or time, kind) is skipped. `scripts/sdlc-ledger-backfill.py
+`--sha` is required with `--stdin` (the PR's head may have moved since the
+review); without `--stdin` it defaults to the PR's current head. A record already
+in the ledger for the same (pr, sha or time, kind, level) is skipped. `scripts/sdlc-ledger-backfill.py
 FILE.jsonl ...` is a one-off that reads `/code-review` results and key-review
 verdicts out of Claude Code transcripts and appends them the same way; it
 prints counts only.

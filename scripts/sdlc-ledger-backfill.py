@@ -7,8 +7,11 @@ Finds two kinds of review in a transcript:
   code-review  A `code-review` Skill call whose args hold https://github.com/<repo>/pull/N, and the background agent's
                task-notification that carries a JSON findings array with "severity" fields (an empty array is a
                review with no findings). Args that give only a number are skipped: those runs looked in the wrong repo.
-  key-review   A "Verdict: APPROVE | APPROVE WITH CHANGES | BLOCK(ED)" in an agent report, kept only when exactly one
-               PR number (or one branch that gh maps to a PR) appears in the agent's prompt or the report itself.
+  key-review / design-review
+               A "Verdict: APPROVE | APPROVE WITH CHANGES | BLOCK(ED)" in the task-notification of an Agent call whose
+               subagent_type is key-crypto-reviewer or design-reviewer, kept only when exactly one PR number (or one
+               branch that gh maps to a PR) appears in that agent's prompt. Verdict text anywhere else (tool results,
+               user or assistant messages, other agents) is ignored.
 
 The reviewed head sha is not in a transcript. It is taken from the `<pr>-<sha>` marker file whose mtime is nearest the
 review time (within 30 minutes of it); otherwise `sha` is null and the record is keyed on its timestamp.
@@ -31,6 +34,8 @@ spec = importlib.util.spec_from_file_location("sdlc_ledger_append", HERE / "sdlc
 ledger = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ledger)
 
+REVIEWERS = {"key-crypto-reviewer": "key-review", "design-reviewer": "design-review"}
+LEVEL_RE = re.compile(r"\b(low|medium|high|xhigh|max)\b")
 VERDICT_RE = re.compile(r"Verdict\W{0,8}(APPROVE WITH CHANGES|APPROVE|BLOCKED|BLOCK)", re.I)
 NOTIF_ID_RE = re.compile(r"<tool-use-id>([\w-]+)</tool-use-id>")
 RESULT_RE = re.compile(r"<result>(.*?)</result>", re.S)
@@ -125,41 +130,32 @@ def scan(path, repo, marks, branch_cache):
         # code-review findings
         if tu and tu["name"] == "Skill" and tu["input"].get("skill") == "code-review" and res:
             args = str(tu["input"].get("args", ""))
-            pm = re.search(r"github\.com/%s/pull/(\d+)" % re.escape(repo), args)
-            arr = re.search(r"\[.*\]", body, re.S)
-            if pm and arr:
-                try:
-                    items = json.loads(arr.group(0))
-                except ValueError:
-                    items = None
-                if isinstance(items, list):
-                    key = ("cr", m.group(1), hash(arr.group(0)))
-                    if key not in seen:
-                        seen.add(key)
-                        pr = int(pm.group(1))
-                        counts, cats, cites = ledger.summarize_findings(items)
-                        level = (args.split() or ["medium"])[0]
-                        found.append({"pr": pr, "sha": sha_for(pr, at, marks), "at": at, "kind": "code-review",
-                                      "level": level if level in ("low", "medium", "high", "xhigh") else "medium",
-                                      "findings": counts, "categories": cats, "policy_cites": cites, "verdict": ""})
+            pm = re.search(r"github\.com/%s/pull/(\d+)" % re.escape(repo), args)  # the URL names the repo; a bare number does not
+            items = ledger.parse_findings_array(body)
+            if pm and items is not None:
+                key = ("cr", m.group(1), json.dumps(items, sort_keys=True))
+                if key not in seen:
+                    seen.add(key)
+                    pr = int(pm.group(1))
+                    counts, cats, cites = ledger.summarize_findings(items)
+                    lv = LEVEL_RE.search(args)
+                    found.append({"pr": pr, "sha": sha_for(pr, at, marks), "at": at, "kind": "code-review",
+                                  "level": lv.group(1) if lv else "medium",
+                                  "findings": counts, "categories": cats, "policy_cites": cites, "verdict": ""})
             continue
-        # key reviewer verdicts
-        vm = VERDICT_RE.search(body)
+        # reviewer verdicts: only from a reviewer agent's own notification
+        kind = REVIEWERS.get(str(tu["input"].get("subagent_type", ""))) if tu and tu["name"] in ("Agent", "Task") else None
+        vm = VERDICT_RE.search(body) if kind and res else None
         if vm:
             verdict = vm.group(1).upper()
             verdict = {"BLOCKED": "BLOCK"}.get(verdict, verdict)
-            prompt = str(tu["input"].get("prompt", "")) if tu and tu["name"] in ("Agent", "Task") else ""
-            if tu and tu["name"] in ("Agent", "Task") and "reviewer" not in str(tu["input"].get("subagent_type", "")) \
-                    and "key" not in (str(tu["input"].get("subagent_type", "")) + prompt[:300]).lower():
-                continue
-            ctx = prompt or body[:vm.start() + 200]
-            nums = prs_in(ctx, repo, branch_cache)
+            nums = prs_in(str(tu["input"].get("prompt", "")), repo, branch_cache)
             if len(nums) == 1:
-                key = ("kr", m.group(1) if m else at, verdict)
+                key = (kind, m.group(1), verdict)
                 if key not in seen:
                     seen.add(key)
                     pr = nums.pop()
-                    found.append({"pr": pr, "sha": sha_for(pr, at, marks), "at": at, "kind": "key-review", "level": "",
+                    found.append({"pr": pr, "sha": sha_for(pr, at, marks), "at": at, "kind": kind, "level": "",
                                   "findings": {k: 0 for k in ledger.SEVERITIES}, "categories": [], "policy_cites": 0,
                                   "verdict": verdict})
     return found
