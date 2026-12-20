@@ -103,7 +103,7 @@ pub fn f02() -> Flow {
         Step::route("dice"),
         Step::repeat("dice_rolls", vec![Step::tap("dice.face.${face}")]),
         Step::tap("dice.dice-continue"),
-        Step::cb("dice-continue rolls=50 words=* entropy=*"),
+        Step::cb("dice-continue rolls=50 words=*"),
         Step::route("backup-words"),
         Step::tap("backup-words.backup-continue"),
         Step::route("quiz"),
