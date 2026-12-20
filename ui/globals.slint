@@ -1112,8 +1112,10 @@ export global Onboarding {
     in property <bool> create-replaces-saved;
     in property <string> create-replace-title;
     in property <string> create-replace-warning;
-    // The boot check of the saved wallet has not answered yet: the doors do
-    // nothing meanwhile (the shell would refuse them) and the warning waits.
+    // The boot check of the saved wallet has not answered yet: a door tapped
+    // meanwhile is sent at once and the shell HOLDS it (no dialog yet). When
+    // the check answers the shell runs it, or, if a saved wallet is there,
+    // opens the confirmation by setting pending-create-words.
     in property <bool> create-guard-pending;
     // Onboarding's "Restore saved key" door. The prompt happens on THIS tap,
     // never during launch.
@@ -1128,13 +1130,15 @@ export global Onboarding {
     // just before door-create while create-replaces-saved.
     callback create-acknowledge-replace();
     // The create door waiting for the replace confirmation (0: no dialog open;
-    // else the word count the user tapped). Slint-side state only.
+    // else the word count the user tapped). Set here, or by the shell when a
+    // create held during the boot check finds a saved wallet.
     in-out property <int> pending-create-words: 0;
     // Every create door goes through here. While a create would replace a
     // saved wallet the dialog opens instead; while the boot check is pending
-    // the door does nothing; otherwise it creates directly.
+    // the create goes to the shell, which holds it until the answer (never
+    // dropped); otherwise it creates directly.
     public function request-create(words: int) {
-        if (create-guard-pending) { return; }
+        if (create-guard-pending) { door-create(words); return; }
         if (create-replaces-saved) { pending-create-words = words; } else { door-create(words); }
     }
     // The dialog's destructive button: acknowledge, then the remembered create.

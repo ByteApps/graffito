@@ -267,6 +267,33 @@ pub(crate) enum CreateReplaceAck {
     KeyLost,
 }
 
+/// One step of a create tapped while the boot check of the saved wallet was
+/// pending ([`State::held_create`]). Only the word count and the door are
+/// kept: a salt is read from the view when the step replays, never copied.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) enum HeldCreate {
+    /// `OnboardingAction::DoorCreate` (to the entropy-source picker).
+    Door(i32),
+    /// `OnboardingAction::DoorCreateDevice`.
+    Device(i32),
+    /// `OnboardingAction::DoorCreateDice`.
+    Dice(i32),
+    /// `OnboardingAction::DoorCreateWithSalt`.
+    Salt(i32),
+    /// `EntropySourceAction::PickEntropySource`, held only right after a
+    /// held `Door` (iOS "Roll dice" sends the two together).
+    Pick(String),
+}
+
+impl HeldCreate {
+    fn words(&self) -> Option<i32> {
+        match self {
+            HeldCreate::Door(w) | HeldCreate::Device(w) | HeldCreate::Dice(w) | HeldCreate::Salt(w) => Some(*w),
+            HeldCreate::Pick(_) => None,
+        }
+    }
+}
+
 pub struct State {
     pub data_dir: PathBuf,
     pub network: Network,
@@ -554,6 +581,11 @@ pub struct State {
     /// create in that window is guarded too, without an extra keychain call.
     /// Cleared by `apply_unlock_result` / `apply_saved_key_probe`.
     pub(crate) boot_check_pending: bool,
+    /// A create tapped while ONLY the pending boot check guarded it (no saved
+    /// wallet known yet): held instead of dropped, and released by
+    /// [`State::release_held_create`] when the check answers. Empty, or one
+    /// door optionally followed by one pick. Never published, never persisted.
+    pub(crate) held_create: Vec<HeldCreate>,
     pub(crate) pending_import: Option<Zeroizing<String>>, // hierarchical import awaiting account pick
     /// A freshly generated recovery phrase between the create door and the
     /// quiz. Zeroized on drop; `clear_pending_mnemonic` drops it on every
@@ -1579,6 +1611,7 @@ impl State {
             saved_key_present: false,
             create_replace_ack: CreateReplaceAck::None,
             boot_check_pending: false,
+            held_create: Vec::new(),
             pending_import: None,
             pending_mnemonic: None,
             dice_rolls: Zeroizing::new(String::new()),
@@ -1898,9 +1931,11 @@ pub(crate) fn end_key_lost(&mut self) {
 /// (`apply_unlock_result` / `apply_saved_key_probe`) the saved wallet counts
 /// as present (see [`State::create_replaces_saved`]). Sets a flag only; no
 /// keychain call. Both boot paths (the driver's `startup`, the Slint `run()`)
-/// call it in both branches. Inside that window a create is refused and an
+/// call it in both branches. Inside that window a create door is held, not
+/// run ([`State::create_refused_or_held`], released by
+/// [`State::release_held_create`] when the answer lands) and an
 /// acknowledgement is ignored (`create_guard_pending` is published, so
-/// clients hold the tap until the answer and ask only if a wallet is there).
+/// clients may hold the tap themselves and ask only if a wallet is there).
 pub fn begin_boot_saved_key_check(&mut self) {
     self.boot_check_pending = true;
     self.settle_create_guard();
@@ -1911,6 +1946,7 @@ pub fn begin_boot_saved_key_check(&mut self) {
 pub fn apply_saved_key_probe(&mut self, found: bool) {
     self.boot_check_pending = false;
     self.view.onboarding.saved_key_present = found;
+    self.release_held_create();
 }
 
 /// Whether a create would replace a saved wallet on this phone: the saved
@@ -1936,6 +1972,12 @@ pub fn settle_create_guard(&mut self) {
     }
     self.view.onboarding.set_create_replaces_saved(applies);
     self.view.onboarding.create_guard_pending = self.boot_check_pending;
+    // The replace confirmation belongs to Welcome: a create that ran, or any
+    // other way off Welcome, closes it (Slint's own confirm and cancel also
+    // zero it; a native client that never reads it is left nothing stale).
+    if self.view.ui.screen != Route::Onboarding {
+        self.view.onboarding.pending_create_words = 0;
+    }
 }
 
 /// The create guard: while [`State::create_replaces_saved`] holds, a create
@@ -1957,6 +1999,91 @@ pub(crate) fn create_refused(&self) -> bool {
         return true;
     }
     false
+}
+
+/// Whether the pending boot check is the ONLY thing guarding a create: no
+/// saved wallet is known yet, no key-lost, no acknowledgement. A create door
+/// tapped now is held ([`State::create_refused_or_held`]), not dropped.
+fn only_boot_check_guards(&self) -> bool {
+    let o = &self.view.onboarding;
+    self.boot_check_pending
+        && !(o.key_lost || o.saved_key_present || self.saved_key_present)
+        && self.create_replace_ack == CreateReplaceAck::None
+}
+
+/// The create doors' guard (and the entropy-source pick's): exactly
+/// [`State::create_refused`], except that a create guarded ONLY by the
+/// pending boot check is HELD instead of silently dropped, so a tap in the
+/// ~700 ms before the probe answers is never lost. Holding runs nothing and
+/// changes no view: the create still waits for the answer, then goes through
+/// this same guard again ([`State::release_held_create`]). A later door
+/// replaces an earlier one; a pick is held only right after a held
+/// `DoorCreate`. `true` means the caller returns at once.
+pub(crate) fn create_refused_or_held(&mut self, step: HeldCreate) -> bool {
+    if self.only_boot_check_guards() {
+        match step {
+            HeldCreate::Pick(_) if !matches!(self.held_create.as_slice(), [HeldCreate::Door(_)]) => {}
+            HeldCreate::Pick(_) => {
+                self.held_create.push(step);
+                println!("cb: door-create held boot-check");
+                return true;
+            }
+            door => {
+                self.held_create = vec![door];
+                println!("cb: door-create held boot-check");
+                return true;
+            }
+        }
+    }
+    self.create_refused()
+}
+
+/// Forget a held create because the user chose something else (the import
+/// or restore door, a reset): it must never fire after they moved on.
+pub(crate) fn drop_held_create(&mut self) {
+    if !self.held_create.is_empty() {
+        println!("cb: door-create held dropped");
+        self.held_create.clear();
+    }
+}
+
+/// The boot check answered (`apply_saved_key_probe`, `apply_unlock_result`):
+/// release a create held meanwhile, exactly once. Still on Welcome with no
+/// saved wallet, it replays through the doors' own guard and runs. With a
+/// saved wallet (found, an unlock that failed, key-lost) it never runs: the
+/// replace confirmation opens for its word count (`pending_create_words`, the
+/// dialog's view state), and only the user's acknowledgement plus a create
+/// gets past the guard. Off Welcome (the unlock opened the saved wallet, or
+/// the user moved on) it is dropped. No keychain call.
+pub(crate) fn release_held_create(&mut self) {
+    if self.boot_check_pending || self.held_create.is_empty() {
+        return;
+    }
+    let held = std::mem::take(&mut self.held_create);
+    if self.view.ui.screen != Route::Onboarding {
+        println!("cb: door-create held dropped");
+        return;
+    }
+    if self.create_replaces_saved() {
+        match held.first().and_then(HeldCreate::words) {
+            Some(w @ (12 | 18 | 24)) => {
+                println!("cb: door-create held confirm");
+                self.view.onboarding.pending_create_words = w;
+            }
+            _ => println!("cb: door-create held dropped"),
+        }
+        return;
+    }
+    println!("cb: door-create held run");
+    for step in held {
+        match step {
+            HeldCreate::Door(w) => self.on_door_create(w),
+            HeldCreate::Device(w) => self.on_door_create_device(w),
+            HeldCreate::Dice(w) => self.on_door_create_dice(w),
+            HeldCreate::Salt(w) => self.on_door_create_with_salt(w),
+            HeldCreate::Pick(kind) => self.on_pick_entropy_source(kind),
+        }
+    }
 }
 
 /// A (possibly inactive) notebook's store (by receive index within the

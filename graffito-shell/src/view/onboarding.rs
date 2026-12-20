@@ -42,11 +42,17 @@ pub struct OnboardingView {
     /// set meanwhile (a saved wallet may be there), but a client should not
     /// ask yet: it holds a create tapped now until this clears, then confirms
     /// only if `create_replaces_saved` is still set (else it just creates).
+    /// A create door sent meanwhile is not dropped either: the shell holds
+    /// it and, when the check answers, runs it or (a saved wallet is there)
+    /// sets `pending_create_words`.
     pub create_guard_pending: bool,
     /// `in-out`. The create door waiting for the replace confirmation: 0 when
     /// the dialog is closed, else the word count the user tapped (Slint's
     /// `Onboarding.pending-create-words`, mirrored so the dialog is a view
-    /// state a fixture can open). The shell never sets it outside fixtures.
+    /// state a fixture can open). The shell sets it only in that fixture and
+    /// when a create door held during the boot check finds a saved wallet
+    /// (the confirmation opens for the tapped length); it zeroes it off
+    /// Welcome.
     pub pending_create_words: i32,
 }
 

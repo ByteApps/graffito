@@ -195,6 +195,7 @@ pub fn on_create_acknowledge_replace(&mut self) {
 
 pub fn on_door_import(&mut self) {
         println!("cb: door=import");
+        self.drop_held_create();
         self.dice_rolls = Zeroizing::new(String::new());
         self.view.backup_words.entropy_salt = "".into();
         self.view.import_key.import_notice = "".into();
@@ -212,7 +213,7 @@ pub fn on_door_import(&mut self) {
     }
 
 pub fn on_door_create(&mut self, words: i32) {
-        if self.create_refused() {
+        if self.create_refused_or_held(HeldCreate::Door(words)) {
             return;
         }
         println!("cb: door=create words={words}");
@@ -252,7 +253,7 @@ fn begin_direct_create(&mut self, words: i32, keep_dice: bool) -> bool {
 /// words, from device randomness only. ONE action, so no intermediate route
 /// is ever published (the driver publishes after the handler returns).
 pub fn on_door_create_device(&mut self, words: i32) {
-        if self.create_refused() {
+        if self.create_refused_or_held(HeldCreate::Device(words)) {
             return;
         }
         if !self.begin_direct_create(words, false) {
@@ -272,7 +273,7 @@ pub fn on_door_create_device(&mut self, words: i32) {
 /// System back from it returns to Welcome (`ui.return_screen = Onboarding`
 /// is the marker `back_step` reads).
 pub fn on_door_create_dice(&mut self, words: i32) {
-        if self.create_refused() {
+        if self.create_refused_or_held(HeldCreate::Dice(words)) {
             return;
         }
         if !self.begin_direct_create(words, true) {
@@ -290,7 +291,7 @@ pub fn on_door_create_dice(&mut self, words: i32) {
 /// `backup_words.entropy_salt` the UI wrote before this action. Nothing about
 /// it (not even its length) is logged.
 pub fn on_door_create_with_salt(&mut self, words: i32) {
-        if self.create_refused() {
+        if self.create_refused_or_held(HeldCreate::Salt(words)) {
             return;
         }
         if !matches!(words, 12 | 18 | 24) {

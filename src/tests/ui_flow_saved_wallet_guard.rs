@@ -124,11 +124,56 @@ fn without_a_saved_wallet_a_door_creates_directly() {
     assert_eq!(*log.borrow(), vec!["create24".to_string()], "no acknowledgement either");
 }
 
+/// While the boot check is pending a door is never dropped: the create goes
+/// to the shell (which holds it until the check answers), with no dialog and
+/// no acknowledgement (the shell ignores one given blind).
 #[test]
-fn while_the_boot_check_is_pending_a_door_does_nothing() {
+fn while_the_boot_check_is_pending_a_door_goes_to_the_shell() {
     let (app, log) = onboarding_app(true, true);
     let g = app.global::<Onboarding>();
     g.invoke_request_create(24);
-    assert_eq!(g.get_pending_create_words(), 0);
-    assert!(log.borrow().is_empty(), "{:?}", log.borrow());
+    assert_eq!(g.get_pending_create_words(), 0, "no dialog before the answer");
+    assert_eq!(*log.borrow(), vec!["create24".to_string()], "sent, not dropped, and no blind ack");
+}
+
+/// End to end through the Slint mirror: a door tapped before the boot probe
+/// answers is held by the shell, and when the probe (applied the way
+/// `apply_pending` applies a worker's post: `sync_in`, the job, `sync_out`)
+/// finds a saved wallet, the replace dialog opens on Welcome with the tapped
+/// length; nothing was created. With no saved wallet the create just runs.
+#[test]
+fn a_create_tapped_before_the_probe_answers_is_held_then_asks_or_runs() {
+    i_slint_backend_testing::init_no_event_loop();
+    for found in [true, false] {
+        let mut st = State::test_stub(Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
+        let dir = std::env::temp_dir().join(format!("graffito-ui-early-create-{}-{found}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        st.data_dir = dir;
+        let app = AppWindow::new().expect("AppWindow");
+        st.view.ui.screen = Route::Onboarding;
+        st.begin_boot_saved_key_check();
+        st.sync_out(&app);
+        let g = app.global::<Onboarding>();
+        assert!(g.get_create_guard_pending());
+
+        // The door's callback, as `request-create` sends it while pending.
+        st.sync_in(&app);
+        st.dispatch_onboarding(OnboardingAction::DoorCreate(18));
+        st.sync_out(&app);
+        assert_eq!(app.global::<Ui>().get_screen(), Screen::Onboarding, "found={found}: held, not run");
+        assert_eq!(g.get_pending_create_words(), 0, "found={found}: no dialog yet");
+
+        // The probe's post.
+        st.sync_in(&app);
+        st.apply_saved_key_probe(found);
+        st.sync_out(&app);
+        assert!(!g.get_create_guard_pending());
+        if found {
+            assert_eq!(app.global::<Ui>().get_screen(), Screen::Onboarding, "never a silent replace");
+            assert_eq!(g.get_pending_create_words(), 18, "the replace dialog opened for the tapped door");
+        } else {
+            assert_eq!(app.global::<Ui>().get_screen(), Screen::EntropySource, "the held create ran");
+            assert_eq!(g.get_pending_create_words(), 0);
+        }
+    }
 }

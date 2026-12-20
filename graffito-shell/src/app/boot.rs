@@ -236,6 +236,7 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
         saved_key_present: false,
         create_replace_ack: CreateReplaceAck::None,
         boot_check_pending: false,
+        held_create: Vec::new(),
         pending_import: None,
         pending_mnemonic: None,
         dice_rolls: Zeroizing::new(String::new()),

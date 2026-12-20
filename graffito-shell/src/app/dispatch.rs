@@ -412,6 +412,16 @@ impl State {
     /// `scan_cancel` is the shared scan-cancel flag that `Ui.cancel-scan`'s
     /// hand-written handler sets (this is the equivalent of invoking it).
     pub fn nav_back(&mut self, scan_cancel: &std::sync::atomic::AtomicBool, flush: &mut dyn FnMut(&mut State)) -> bool {
+        // Back closes Welcome's replace confirmation (an overlay, listed by
+        // `open_modals`) before anything else: the shell opens it itself when
+        // a create held during the boot check finds a saved wallet, and a
+        // client that reports overlays to the shell's back (Android) must
+        // never have back swallowed by it. Closing it sends no create.
+        if self.view.ui.screen == Route::Onboarding && self.view.onboarding.pending_create_words > 0 {
+            println!("cb: create confirm closed");
+            self.view.onboarding.pending_create_words = 0;
+            return true;
+        }
         let from = self.view.ui.screen;
         let moved = self.nav_back_step(scan_cancel, flush);
         if moved {

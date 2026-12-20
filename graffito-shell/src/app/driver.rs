@@ -949,6 +949,7 @@ impl State {
             }
             Action::Onboarding(OnboardingAction::RestoreSavedKey) => {
                 println!("cb: restore-saved-key");
+                self.drop_held_create();
                 // The gated read waits on a person: a worker, never the actor.
                 ctx.off_thread(
                     Duration::ZERO,

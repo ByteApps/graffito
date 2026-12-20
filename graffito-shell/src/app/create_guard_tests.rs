@@ -10,7 +10,9 @@
 //! holds (the saved file was found, the boot unlock is pending, or key-lost)
 //! unless `OnboardingAction::CreateAcknowledgeReplace` came first, and
 //! publishes the same predicate as `OnboardingView::create_replaces_saved`
-//! so the client's confirmation and the refusal never disagree. Import is
+//! so the client's confirmation and the refusal never disagree. While ONLY
+//! the boot check guards a create (nothing found yet), a create door is held
+//! instead and released when the check answers (the tests at the end). Import is
 //! never guarded. Nothing here deletes, re-wraps or generates a key, and a
 //! refused create leaves the saved blob and `auto_unlock` untouched.
 
@@ -487,4 +489,201 @@ fn after_the_ack_regenerate_and_dice_continue_create_as_before() {
     mint_continue_and_pass_the_quiz(&mut st, crate::DiceAction::DiceContinue.into());
     assert!(st.has_material(), "dice continue after the ack activates");
     assert_eq!(st.view.ui.screen, Route::Notebooks);
+}
+
+// ---- a create tapped before the boot check answers ---------------------------
+//
+// The boot check (the presence probe, or the auto-unlock) runs off the main
+// thread and lands about 700 ms after launch. A create door tapped inside
+// that window is HELD by the shell, never run and never lost: once the check
+// answers it runs through the same guard (no saved wallet) or ends at the
+// replace confirmation (`pending_create_words`, the dialog's view state;
+// never a silent replace). Asserted on published state only.
+
+/// The create doors a client can send from Welcome, with the route each lands
+/// on once it runs.
+fn door_actions() -> Vec<(&'static str, Action, Route, i32)> {
+    vec![
+        ("device-24", O::DoorCreateDevice(24).into(), Route::BackupWords, 24),
+        ("device-12", O::DoorCreateDevice(12).into(), Route::BackupWords, 12),
+        ("dice", O::DoorCreateDice(24).into(), Route::Dice, 24),
+        ("salt", O::DoorCreateWithSalt(24).into(), Route::BackupWords, 24),
+        ("slint-door", O::DoorCreate(18).into(), Route::EntropySource, 18),
+    ]
+}
+
+/// A create dispatched while the presence probe is pending: nothing is
+/// created yet, and the screen says the check is still running.
+fn early_tap(name: &str, a: Action) -> State {
+    let mut st = stub();
+    st.begin_boot_saved_key_check();
+    st.settle_screens();
+    prepare(&mut st);
+    run(&mut st, a);
+    assert_eq!(st.view.ui.screen, Route::Onboarding, "{name}: nothing runs before the check answers");
+    assert!(st.pending_mnemonic.is_none(), "{name}: no phrase before the check answers");
+    assert!(st.view.onboarding.create_guard_pending, "{name}: the state shows it is waiting");
+    assert_eq!(st.view.onboarding.pending_create_words, 0, "{name}: no dialog before the answer");
+    st
+}
+
+#[test]
+fn an_early_create_runs_once_the_probe_finds_no_saved_key() {
+    for (name, a, lands, _) in door_actions() {
+        let mut st = early_tap(name, a);
+        st.apply_saved_key_probe(false);
+        st.settle_screens();
+        assert_eq!(st.view.ui.screen, lands, "{name}: the held create ran when the probe answered");
+        assert_eq!(st.view.onboarding.pending_create_words, 0, "{name}: nothing to confirm");
+        assert!(!st.has_material(), "{name}: a create stages words, it activates nothing");
+    }
+}
+
+#[test]
+fn an_early_create_ends_at_the_replace_confirmation_when_the_probe_finds_a_key() {
+    for (name, a, _, words) in door_actions() {
+        let mut st = early_tap(name, a);
+        let config = config_text(&st);
+        st.apply_saved_key_probe(true);
+        st.settle_screens();
+        let o = &st.view.onboarding;
+        assert_eq!(st.view.ui.screen, Route::Onboarding, "{name}: never a silent replace");
+        assert!(st.pending_mnemonic.is_none(), "{name}: no phrase generated");
+        assert!(!st.has_material(), "{name}: nothing activated");
+        assert_eq!(config_text(&st), config, "{name}: config untouched");
+        assert!(o.create_replaces_saved && !o.create_guard_pending, "{name}");
+        assert_eq!(o.pending_create_words, words, "{name}: the confirmation is open for the tapped length");
+        assert_eq!(o.create_replace_warning, SAVED_WALLET_REPLACE_WARNING, "{name}");
+        // The dialog's confirm (Slint `confirm-create`): acknowledge, then the
+        // create; only now does it run.
+        run(&mut st, O::CreateAcknowledgeReplace);
+        assert_runs(&mut st, name, vec![O::DoorCreate(words).into()], Route::EntropySource);
+        assert_eq!(st.view.onboarding.pending_create_words, 0, "{name}: the dialog belongs to Welcome");
+    }
+}
+
+/// With auto-unlock on, every answer of the boot unlock releases the held
+/// create the same way: none runs it, a failure that leaves the saved wallet
+/// (cancelled, an error, key-lost) asks, and an unlock that opens the saved
+/// wallet drops it (the user is in the wallet; nothing was created).
+#[test]
+fn an_early_create_follows_every_answer_of_the_boot_unlock() {
+    let tap = |st: &mut State| {
+        run(st, O::DoorCreateDevice(24));
+        assert_eq!(st.view.ui.screen, Route::Onboarding);
+        assert!(st.pending_mnemonic.is_none());
+    };
+    let mut st = unlock_pending();
+    tap(&mut st);
+    st.apply_unlock_result(Ok(None));
+    st.settle_screens();
+    assert_eq!(st.view.ui.screen, Route::BackupWords, "no saved key: the create ran");
+
+    for (what, r) in [("cancelled", Err("cancelled".to_string())), ("error", Err("boom".to_string()))] {
+        let mut st = unlock_pending();
+        tap(&mut st);
+        st.apply_unlock_result(r);
+        st.settle_screens();
+        assert_eq!(st.view.ui.screen, Route::Onboarding, "{what}");
+        assert!(st.pending_mnemonic.is_none(), "{what}: never a silent replace");
+        assert_eq!(st.view.onboarding.pending_create_words, 24, "{what}: the confirmation is open");
+    }
+
+    let mut st = unlock_pending();
+    tap(&mut st);
+    st.apply_unlock_result(Err(keychain::KEY_LOST.to_string()));
+    st.settle_screens();
+    assert_eq!(st.view.ui.screen, Route::Onboarding);
+    assert!(st.pending_mnemonic.is_none());
+    assert_eq!(st.view.onboarding.pending_create_words, 24, "key-lost: the confirmation is open");
+    assert_eq!(st.view.onboarding.create_replace_warning, KEYSTORE_KEY_LOST_REPLACE_WARNING);
+
+    let mut st = unlock_pending();
+    tap(&mut st);
+    st.apply_unlock_result(Ok(Some(ABANDON.to_string())));
+    st.settle_screens();
+    assert_eq!(st.material_for_test(), Some(ABANDON), "the saved wallet opened");
+    assert!(st.pending_mnemonic.is_none(), "the held create was dropped, not run");
+    assert_ne!(st.view.ui.screen, Route::BackupWords);
+    assert_eq!(st.view.onboarding.pending_create_words, 0);
+}
+
+/// iOS "Roll dice" sends `DoorCreate(24)` then `PickEntropySource("dice")`:
+/// both are held, in order. A pick with no held door is refused as before.
+#[test]
+fn an_early_door_and_pick_are_held_together() {
+    let mut st = early_tap("door", O::DoorCreate(24).into());
+    run(&mut st, crate::EntropySourceAction::PickEntropySource("dice".into()));
+    assert_eq!(st.view.ui.screen, Route::Onboarding);
+    st.apply_saved_key_probe(false);
+    st.settle_screens();
+    assert_eq!(st.view.ui.screen, Route::Dice, "the door, then the pick");
+
+    let mut st = stub();
+    st.begin_boot_saved_key_check();
+    st.settle_screens();
+    run(&mut st, crate::EntropySourceAction::PickEntropySource("device".into()));
+    st.apply_saved_key_probe(false);
+    st.settle_screens();
+    assert_eq!(st.view.ui.screen, Route::Onboarding, "a lone pick is not held");
+    assert!(st.pending_mnemonic.is_none());
+}
+
+/// A held create never fires after the user moved on: Import, then back to
+/// Welcome before the probe answers, leaves nothing to replay.
+#[test]
+fn another_door_cancels_an_early_create() {
+    let mut st = early_tap("device-24", O::DoorCreateDevice(24).into());
+    run(&mut st, O::DoorImport);
+    assert_eq!(st.view.ui.screen, Route::ImportKey);
+    assert!(st.nav_back(&std::sync::atomic::AtomicBool::new(false), &mut |_| {}));
+    st.settle_screens();
+    assert_eq!(st.view.ui.screen, Route::Onboarding);
+    st.apply_saved_key_probe(false);
+    st.settle_screens();
+    assert_eq!(st.view.ui.screen, Route::Onboarding, "the import tap cancelled the held create");
+    assert!(st.pending_mnemonic.is_none());
+
+    // Still on Import when the probe answers: nothing yanks the user out.
+    let mut st = early_tap("device-24", O::DoorCreateDevice(24).into());
+    run(&mut st, O::DoorImport);
+    st.apply_saved_key_probe(true);
+    st.settle_screens();
+    assert_eq!(st.view.ui.screen, Route::ImportKey);
+    assert_eq!(st.view.onboarding.pending_create_words, 0);
+}
+
+/// The latest early tap wins, and it runs once: the probe's answer replays it
+/// a single time, and a later answer has nothing left to replay.
+#[test]
+fn an_early_create_runs_once() {
+    let mut st = early_tap("dice", O::DoorCreateDice(24).into());
+    run(&mut st, O::DoorCreateDevice(12));
+    st.apply_saved_key_probe(false);
+    st.settle_screens();
+    assert_eq!(st.view.ui.screen, Route::BackupWords, "the latest tap ran");
+    assert_eq!(st.view.ui.backup_word_list.len(), 12);
+    let phrase = st.pending_mnemonic.clone();
+    st.apply_saved_key_probe(false);
+    st.settle_screens();
+    assert_eq!(st.pending_mnemonic, phrase, "nothing replayed twice");
+}
+
+/// Back on Welcome closes a confirmation the shell opened for a held create
+/// (Android reports any open overlay to the shell's back), sending nothing;
+/// the next back is Welcome's own (refused, so the system exits the app).
+#[test]
+fn back_closes_the_confirmation_for_a_held_create() {
+    let mut st = early_tap("device-24", O::DoorCreateDevice(24).into());
+    st.apply_saved_key_probe(true);
+    st.settle_screens();
+    assert!(crate::open_modals(&st.view).contains(&crate::Modal::OnboardingReplaceConfirm));
+    let no_cancel = std::sync::atomic::AtomicBool::new(false);
+    assert!(st.nav_back(&no_cancel, &mut |_| {}), "back closes the confirmation");
+    st.settle_screens();
+    assert_eq!(st.view.onboarding.pending_create_words, 0);
+    assert!(!crate::open_modals(&st.view).contains(&crate::Modal::OnboardingReplaceConfirm));
+    assert_eq!(st.view.ui.screen, Route::Onboarding);
+    assert!(st.pending_mnemonic.is_none(), "closing sends no create");
+    assert!(!st.nav_back(&no_cancel, &mut |_| {}), "then back is Welcome's own");
 }
