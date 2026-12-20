@@ -44,7 +44,7 @@ class KeyboardInsetsTest {
     }
 
     private fun launch(fixture: String) {
-        scenario = ActivityScenario.launch<MainActivity>(TestEnv.intent(fixture)).also { s -> s.onActivity { model = it.model } }
+        scenario = ActivityScenario.launch<MainActivity>(TestEnv.intent(fixture)).also { s -> s.onActivity { model = it.model } }  // bare-launch-ok: waits on model.ready, not a tag
         rule.waitUntil(10_000) { model.ready.value }
     }
 

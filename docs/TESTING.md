@@ -138,6 +138,7 @@ Run it before opening a screen or contract pull request.
 
     python3 scripts/check-android-ids.py
     scripts/check-bare-clicks.sh
+    scripts/check-bare-launches.sh
 
 - `check-android-ids.py`: every test tag in the Android app comes from
   `graffito-shell/tests/snapshots/ids.txt`. It runs in under a second. The
@@ -145,6 +146,10 @@ Run it before opening a screen or contract pull request.
 - `check-bare-clicks.sh`: no bare `.performClick()` in the instrumentation
   tests. Use `settledClick(rule)` (`SettledClick.kt`). Opt out on one line
   with `// bare-click-ok: <reason>`.
+- `check-bare-launches.sh`: no bare `ActivityScenario.launch<MainActivity>` in
+  the instrumentation tests. Launch a fixture and wait for a tag through
+  `launchMainAwaiting` (`LaunchRetry.kt`), which relaunches on a miss. Opt out
+  on one line with `// bare-launch-ok: <reason>`; `--self-test` checks the check.
 
 ## Android instrumentation tests
 
