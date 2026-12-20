@@ -1,6 +1,6 @@
 # Android: cloud backup of the key through Block Store
 
-Status: DESIGNED, not built (2026-12-19; revised after three rounds of key and design review). Goal: Android gets the
+Status: DESIGNED, not built (2026-12-19; revised after five rounds of key, design and code review, 2026-12-20). Goal: Android gets the
 equivalent of Apple's "Back up to iCloud" switch, using Google's Block
 Store (part of Google Play services). It is offered only where Block Store
 reports end-to-end encryption, and is not offered anywhere else (owner's
@@ -28,6 +28,16 @@ review.
   exported. The wrapped blob is `files/kc-identity_key.bin` in app-private
   storage, the manifest sets `allowBackup="false"`, and `is_synced` and
   `icloud_available` always return false. minSdk is 34.
+- **This plan reverses a recorded decision.** The comment on
+  `allowBackup` in `android/play/app/src/main/AndroidManifest.xml` (about
+  lines 65-80) records the owner's decision of 2026-09-11 as "the SETTLED
+  design": the key stays local, with "no cloud backup of any kind on
+  Android". It also records that an encrypted off-device backup (Argon2id
+  then XChaCha20-Poly1305 over the BIP-39 entropy) was considered and
+  declined. Nothing in this plan is built until the owner confirms the
+  reversal (section 9, question 13). U6 then rewrites that comment, and adds
+  the same comment to `android/native/app/src/main/AndroidManifest.xml`,
+  which has none today.
 - **What the key is.** The keychain item holds the key *material* string that
   `app_core::identity::parse_key_material` accepts: a recovery phrase, an
   xprv, a WIF, 32-byte hex, or a watch-only account xpub or descriptor. The
@@ -139,7 +149,7 @@ Two Block Store entries. Their names carry a `graffito.` prefix, not the package
 | Block Store key | Bytes | Cloud flag |
 | --- | --- | --- |
 | `graffito.identity-key` | `graffito-key-v1\n` followed by the trimmed material, UTF-8 | as the switch and the E2EE gate decide |
-| `graffito.identity-state` | `graffito-state-v1\n`, then `phase=pending` or `phase=live`, then `id=<backup id>`; no secret | same as the key entry |
+| `graffito.identity-state` | `graffito-state-v1\n`, then `phase=pending` (a write in progress), `phase=live` or `phase=clearing` (a clear in progress), then `id=<backup id>`; no secret | same as the key entry, except that a clear's `phase=clearing` is stored with the flag false |
 
 **The backup id** depends only on the material. It is pinned here as a
 proposal for the key reviewer:
@@ -179,6 +189,11 @@ false, so it never leaves the phone that way).
 - `activate(.., persist = true)` writes it, before any Block Store job is
   queued, **only when `cloud_backup_kind()` is `BlockStore`**. An Apple-kind
   save leaves it absent, with a test.
+- **The id and the intent are written in one save.** That same
+  `config.json` save carries `key_cloud_backup` too: the switch's value at a
+  create or import (section 3, "At save"), and on at a restore from backup
+  (section 4, step 5). There is no separate later save of either, so no
+  crash or failed save can leave one without the other.
 - "Use a different key…" first records a pending clear for it (section 3),
   then removes it.
 - **Saved atomically, result checked.** Today `save_config` rewrites the
@@ -193,10 +208,23 @@ false, so it never leaves the phone that way).
     behaviour, and the backup paths check it (section 3, "Saving the
     intent").
   - A round-trip test saves the three fields, then changes an unrelated
-    setting and saves again, and asserts all three survive.
+    setting and saves again, and asserts all three survive. It also starts
+    from a config with no `key_cloud_backup` and asserts that the unrelated
+    save leaves it absent, not `false`.
+  - **`key_cloud_backup` is an `Option<bool>`, omitted from the file when
+    missing.** `config_payload()` writes it only when it is `Some`, and
+    loading treats an absent field as `None`, never as a default `false`.
+    Only a user choice (the switch, "Keep Google backup off", the value
+    saved with a created or imported key) or the restore's activate ever
+    sets it. Every other `save_config` (auto-unlock, settings, notebooks)
+    carries the in-memory value through unchanged, so it can never turn a
+    missing intent into an explicit off.
 - An install that predates this feature has none. The next unlock computes
-  and writes it. Until then, jobs that need it do nothing (intent is off for
-  such installs anyway; section 3).
+  and writes it, **alone**: that save never writes `key_cloud_backup` and
+  never queues a clear. Until then, jobs that need it do nothing. A missing
+  intent never causes a write or a clear (section 3, "The intent is the only
+  trigger"), so this path is safe on a phone whose restore save did not land
+  (section 4, step 5), which looks the same on disk.
 - This is a U1 format decision and part of the frozen surface.
 
 **The state entry** lets boot and Settings learn "a backup exists, and it
@@ -211,13 +239,19 @@ has no exists-only form.
 
 **Clearing also takes three phases, key before state:**
 
-1. state `phase=pending`, `id=<this id>`, cloud flag false;
+1. state `phase=clearing`, `id=<this id>`, cloud flag false;
 2. the key entry overwritten with a non-secret tombstone
    (`graffito-key-v1-cleared`), cloud flag false;
 3. the state entry overwritten with its tombstone
    (`graffito-state-v1-cleared`), cloud flag false.
 
-A clear cut off at any point leaves `pending` or a tombstone, never `live`,
+The two in-progress phases are distinct on purpose. `pending` says "a key
+the user wants backed up is being written"; `clearing` says "a key is being
+removed". A clear cut off after its phase 1 leaves `clearing` while the key
+entry still holds the material, and that state must never be mistaken for a
+write in progress (section 4 never offers it).
+
+A clear cut off at any point leaves `clearing` or a tombstone, never `live`,
 so the switch can never read "on" for a backup that is gone. Both tombstones
 stay in place. This relies only on documented behaviour: a store under
 the same key replaces the bytes [R], and a store with the flag false removes
@@ -232,9 +266,10 @@ entries stay used.
   only for `live`.
 - **`live` with a cleared or missing key entry** is "damaged", and shows at
   the tap only.
-- **`pending` means a write or a clear was cut off.**
+- **`pending` means a write was cut off.**
   - With a local key, the next probe job drives the entries to the desired
     state (the reconcile rule, section 3): it completes the write or clears.
+    With a missing intent it leaves them alone (the "yes / missing" row).
   - With no local key, a pending state is offered at the tap like a live
     one. The tap's id check (section 4) decides: a key entry whose id matches
     the pending id restores; anything else is "damaged". It is never cleared.
@@ -242,9 +277,35 @@ entries stay used.
     names the new id, the key entry still holds the old key) therefore reads
     "damaged". This is accepted: the old key's own recovery phrase or key
     backup is the way back.
+- **`clearing` means a clear was cut off.** It reads as "no backup"
+  everywhere: the switch is off, and it is **never offered at restore**
+  (Welcome does not count it as a saved key, and
+  `cloud_backup_read_verified` refuses it by itself, section 4). A removed
+  key therefore never comes back through a cut-off clear.
+  - With a local key whose id it names, the next probe finishes the clear,
+    or, if the intent is on and the result is `Available`, writes again over
+    it (three phases, same id). The reconcile table (section 3) gives the
+    row for each intent and result; `Unknown` and `NoPlayServices` touch
+    nothing.
+  - With no local key, the next probe **finishes the clear** (phases 2 and 3
+    for the id it names). This is the one exception to "no local key:
+    untouched" besides an acknowledged pending clear (section 3). It loses
+    nothing reachable, because a `clearing` state is never offered, and it
+    stops a key the user removed from syncing on under a cloud flag set
+    before the clear began. It is put to the owner as question 14.
+  - A write for a different id that meets `clearing` needs no
+    acknowledgement: the entry is already on its way out and nothing can
+    restore from it.
 
 **"Off means Google holds no copy" is true only under these rules**, and
 only for this phone's own backup, once the next sync has run.
+
+**A missing state entry already counts as "cleared".** Every write stores
+the state entry (phase 1) before the key entry, so a key entry of ours never
+exists without a state entry. A phone with no state entry therefore holds
+nothing to remove, and no job writes tombstones there. Upgraders and users
+who never turned backup on make no `storeBytes` call at all (a counted
+test, section 7).
 
 **Size.** The longest material accepted today (a 24-word phrase, about 216
 bytes, or a watch-only descriptor of about 150), plus the 16-byte prefix and
@@ -254,7 +315,9 @@ entries fit.
 
 **This format freezes when it ships.** The two key names, both prefixes, the
 phase field and the id rule become a frozen invariant, because restores
-depend on them, and they get golden vectors. Open question 6 (a network hint
+depend on them, and they get golden vectors. The phase field's values are
+`pending`, `live` and `clearing`, plus the two tombstones; each has a vector.
+Open question 6 (a network hint
 in the state entry) must be answered before U1 freezes the format.
 
 **Not stored:** the network (unless question 6 says so), the account index,
@@ -335,7 +398,7 @@ functions in `graffito_platform::keychain`, the same on both platforms:
 ```text
 pub struct BackupStamp {
     pub availability: CloudAvailability,   // enum above
-    pub state: BackupEntryState,           // None | Pending(id) | Live(id) | Cleared
+    pub state: BackupEntryState,           // None | Pending(id) | Live(id) | Clearing(id) | Cleared
     pub fresh: bool,                       // false until the first probe has answered
 }
 /// Never blocks, no I/O: the last stamp the worker published.
@@ -350,7 +413,21 @@ pub fn cloud_backup_kind() -> CloudBackupKind;  // IcloudKeychain | BlockStore |
   Apple's cached variant also returns only what a worker published.
 - **Apple:** `backup_stamp_refresh` wraps today's `is_synced` and
   `icloud_available`, and stays on a worker as today (`driver.rs`, about
-  lines 859-861). Apple's behaviour does not change.
+  lines 859-861).
+- **Apple keeps its direct item read in `activate_restored`.** Today that
+  function calls `keychain::is_synced` itself (`onboarding.rs`, about line
+  76). Its comment gives the reason: the boot stamp sets the switch from
+  `icloud_available()` while no key is loaded, so a restored local-only key
+  on an iCloud-signed-in device would otherwise leave Settings claiming a
+  backup that doesn't exist. `is_synced` forbids auth UI, so it cannot
+  prompt. So when `cloud_backup_kind()` is `IcloudKeychain`,
+  `activate_restored` keeps that call, publishes its answer into the cached
+  stamp for this key, and a boot stamp queued before the activation never
+  overwrites it (the generation counter, below). Only the Block Store kind
+  reads the cached stamp there, and its switch rule (intent on and `live`
+  for this id) cannot claim a backup from availability alone. With these
+  two points, Apple's behaviour does not change; a planned test (section 7)
+  holds it.
 - **Android:** the first refresh runs on the backup worker after
   `BOOT_DEFERRED_DELAY`, never at `Duration::ZERO`. Until it answers, the
   cached stamp is `fresh: false`, and the switch shows off and disabled with
@@ -379,7 +456,19 @@ by the driver, the backup queue:
   finds a `live` or `pending` state for a *different* id refuses, unless the
   job carries the user's acknowledgement for that id. The acknowledgement
   comes from the replace confirm or the create guard, and is recorded as
-  `ack_replace: Some(id)` when the job is queued.
+  `ack_replace: Some(id)` when the job is queued. A `clearing` state for a
+  different id does not refuse a write (section 2, reading the state).
+  - **A recorded pending clear is settled first, not re-asked.** When
+    `key_backup_pending_clear` names id X (the user acknowledged removing X,
+    for example through "Use a different key…") and a write for a new id
+    finds the state `live`, `pending` or `clearing` for X, the write job
+    first runs the clear of X (section 2's three phases), then writes. The
+    replace confirm is not shown a second time. The record is not turned
+    into an `ack_replace`: the clear runs under the record's own rule
+    (section 3, a pending acknowledged clear), and the write then meets a
+    tombstone, which needs no acknowledgement. If that clear times out or
+    returns an error, the job stops before the write, the intent is kept,
+    and the next probe retries both; no replace confirm is opened.
   - **`ack_replace` always names an id read from a state entry.** A confirm
     shown while the state is unknown (the create guard during `Unknown`, or
     with no Play services) yields no ack. A later write that finds another
@@ -396,22 +485,59 @@ by the driver, the backup queue:
 
 Every probe job (boot, resume, after a save, after a restore, and the
 optional background job) drives the entries to the desired state for this
-phone's local key, using the persisted `key_backup_id`:
+phone's local key, using the persisted `key_backup_id`. The persisted
+intent has three values: **on**, **off** (an explicit
+`key_cloud_backup: false` in `config.json`) and **missing** (no value).
 
 | Local key | Persisted intent | Availability | Desired entries |
 | --- | --- | --- | --- |
-| yes | on | `Available` | `live` for this id (three-phase write; needs the material, so it waits for an unlock if none is in memory) |
+| yes | on | `Available` | `live` for this id (three-phase write; needs the material, so it waits for an unlock if none is in memory). Also over a `clearing` state for this id |
 | yes | on | `NoScreenLock` or `E2eeUnavailable` (definitive) | cleared for this id (the pause rule below) |
 | yes | on or off | `Unknown` or `NoPlayServices` | untouched; retried next probe |
-| yes | off | definitive or `Available` | cleared for this id, retried each probe until it holds |
-| no | any | any | untouched (B1) |
+| yes | off | definitive or `Available` | cleared for this id, retried each probe until it holds. A `clearing` state for this id is finished. |
+| yes | missing | definitive or `Available` | untouched: no write and **no clear**, except a `clearing` state, which is finished as with no local key, and an acknowledged pending clear (below) |
+| yes | missing | `Unknown` or `NoPlayServices` | untouched |
+| no | any | definitive or `Available` | untouched (B1), except a `clearing` state, which is finished (section 2), and an acknowledged pending clear (below) |
+| no | any | `Unknown` or `NoPlayServices` | untouched |
+
+**A `clearing` state is finished by any probe whose result is definitive
+or `Available`**, whatever its id and whatever the row, except where the row
+writes `live` for this id over it. It records a removal already under way,
+and it is never offered (section 2).
+
+**"Cleared for this id" already holds**, with no `storeBytes` call, when
+the state entry is missing (section 2), a tombstone, or `live` for another
+id. It does not hold when the state is `live`, `pending` or `clearing` for
+this id. A `pending` state for another id is left alone (it needs an
+acknowledgement).
+
+**Missing never clears.** A missing intent is shown as off and never causes
+a write, and it never drives a clear of a `live` or `pending` state either;
+only an explicit off, or the pause rule with intent on, does (a `clearing`
+state is already a recorded removal and is finished). Missing is what an
+upgrader has, and also what a phone has whose restore save did not land
+(section 4, step 5). For both, the entries are left as they are; the switch
+shows off, and the user's next choice on it is saved as an explicit value.
 
 Entries for a different id are never in the desired state of any row: they
-change only with an acknowledgement.
+change only with an acknowledgement, or when they are `clearing`.
 
+- **Failure and timeout are different outcomes.** A `storeBytes` call
+  *fails* when Play services returns an error. It *times out* when the
+  bridge's 10-second wait (section 5) ends with no answer; it may still have
+  landed.
 - **A write that fails after phase 2** (the key bytes are in Block Store but
-  the state is not `live`) runs the clear in the same job. The key bytes
-  never sit uploaded behind a state that says otherwise.
+  the state is not `live`) runs the clear in the same job, and the intent
+  is set off. The key bytes never sit uploaded behind a state that says
+  otherwise after an error.
+- **A timeout at any phase, of a write or a clear, stops the job** with
+  whatever landed in place: `pending` or `live` for a write, `clearing` or a
+  tombstone for a clear. The intent is kept, nothing is cleared in that job,
+  and the next probe's reconcile settles it from the state entry, as the
+  table says. A write's phase-3 timeout thus leaves the user's chosen key
+  bytes behind `pending` until the next probe, which is acceptable because
+  the intent is on and the job passed its E2EE check; a `pending` state is
+  only offered at restore with the id check.
 - **`KeepCloudBackupOff`** sets the intent off, bumps the generation and
   queues a clear.
 
@@ -422,7 +548,8 @@ check fails inside the job, the job writes no key bytes; writing them with
 the flag false would still leave a copy for device-to-device transfer. That
 failure is a **pause**: the intent is kept, and the pause rule applies.
 Only a Play services error from `storeBytes` itself counts as a failed write
-and sets the intent off (section 3, "One rule for the Settings switch").
+and sets the intent off (section 3, "One rule for the Settings switch"). A
+timeout does not (the reconcile rule above).
 
 ### The pause rule (E2EE lost later)
 
@@ -431,8 +558,12 @@ The job clears (tombstones, section 2) **only** when all of these hold:
 1. The result is **definitive**: `NoScreenLock` or `E2eeUnavailable`, never
    `Unknown` or `NoPlayServices`.
 2. A **local key exists** on this phone.
-3. The state entry is `live` or `pending` for that local key's id (read
-   from the persisted `key_backup_id`, so no material is needed).
+3. The state entry is `live`, `pending` or `clearing` for that local key's
+   id (read from the persisted `key_backup_id`, so no material is needed).
+   Any other state already counts as cleared.
+4. The persisted intent is **on**. With an explicit off the reconcile row
+   for off clears anyway; with a missing intent nothing is cleared (the
+   reconcile rule).
 
 Then:
 
@@ -476,11 +607,17 @@ the client library to stay inert behind the `GoogleApiAvailability` check
 (INFERRED; D6 checks it).
 
 **The intent is the only trigger for a write.** Android keeps a
-non-secret `key_cloud_backup: bool` in `config.json`. Only a **persisted**
+non-secret `key_cloud_backup: Option<bool>` in `config.json` (omitted when
+missing, section 2). Only a **persisted**
 on-intent may cause a write for a saved key. Rules:
 
-- **Missing means off.** Existing installs upgrading to this feature have no
-  value, so nothing is uploaded until the user turns the switch on.
+- **Missing means off for display and writes, and never clears.**
+  Existing installs upgrading to this feature have no value, so nothing is
+  uploaded until the user turns the switch on, and no tombstone is written
+  either (section 2: a missing state entry is already cleared). A missing
+  intent never drives a clear of a `live` or `pending` state for this key;
+  an explicit off does, and so does the pause rule with intent on (the
+  reconcile rule).
 - **On the two pre-save pages** (recovery phrase, import), the switch shows
   a proposed value. It is on by default when `Available`. A user change
   there sets `touched`, which lives only until the key is saved.
@@ -496,7 +633,8 @@ on-intent may cause a write for a saved key. Rules:
   - In Settings, it follows the persisted intent: with intent on, the
     reconcile rule writes again ("Google backup is on again."); with intent
     off, it stays off.
-- A restore from backup sets the intent on.
+- A restore from backup sets the intent on, in the same save that writes
+  `key_backup_id` (section 4, step 5).
 - "Keep Google backup off" (section 6) sets it off.
 - **One rule for the Settings switch: it shows on exactly when the intent is
   on AND the state is `live` for `key_backup_id`.**
@@ -535,18 +673,28 @@ local key already drives the clear (the reconcile table).
   key**. Whether it is done is decided **from the state entry alone**; no
   probe reads the key entry (the refresh reads the state entry only, and the
   key entry is read only by the tap's verified read):
-  - **done** when the state is a tombstone, or `live` for another id;
-  - **not yet** when the state is `live` or `pending` for the target id
-    (the job clears it), or `pending` for another id (the reconcile settles
-    that pending state first, then decides).
+  - **done** when the state entry is missing, a tombstone, or `live` for
+    another id;
+  - **not yet** when the state is `live`, `pending` or `clearing` for the
+    target id (the job clears it), or `pending` for another id (the
+    reconcile settles that pending state first, then decides).
 - **Why the state alone is enough.** Every clear tombstones the key entry
   before the state, and every write overwrites the key entry before marking
   the state `live`. So a tombstoned state, or a `live` one for another id,
   means the old material is already gone from the key entry. A newer key's
-  acknowledged write therefore completes the old record instead of being
-  refused against it forever.
-- This is the one exception to "no local key: untouched". It applies only to
-  an id the user acknowledged.
+  write therefore completes the old record instead of being refused against
+  it forever; it settles the record first if the state still names the
+  target id (section 3, one serialized backup worker).
+- **An id named by a pending clear is never offered and never read.** If
+  the state is still `live` or `pending` for that id on a phone with no
+  local key (the user chose "Use a different key…" and the clear has not
+  landed), Welcome does not count it as a saved key and the tap's verified
+  read refuses it (section 4). Otherwise a restore would turn the intent on
+  for the removed key, and "a write wins over an old record" would drop the
+  record, bringing the key back.
+- Together with finishing a `clearing` state (section 2), this is an
+  exception to "no local key: untouched". It applies only to an id the user
+  acknowledged.
 - **On reset:** first record the pending clear for the current
   `key_backup_id`, then remove `key_backup_id`. A clear that fails (Play
   services unreachable, the app killed) is retried at the next probe instead
@@ -562,7 +710,7 @@ next Welcome.
 
 - With the switch on, the three-phase write replaces the backup.
 - With it off, the old backup is cleared once the new key is saved locally,
-  so the warning's "in the backup too" stays true and nothing points at a key
+  so the warning's "in this phone's backup too" stays true and nothing points at a key
   this phone no longer uses. The clear carries the guard's acknowledgement
   for the old id (`ack_replace`).
 - Open question 11 asks the owner to confirm the off case. Clearing may
@@ -594,7 +742,9 @@ The local Keystore blob stays the first answer:
   is followed by a backup-queue refresh. That refresh reads the state entry
   only, never the key entry. A `live` or `pending` state sets
   `saved_key_present` and the new `saved_key_from_backup` (a pending one is
-  settled by the tap's id check).
+  settled by the tap's id check). A `clearing` state, a tombstone, and a
+  state for an id named by `key_backup_pending_clear` never do: Welcome
+  shows no saved key for them (section 2, section 3).
 - **A restore that lands late** is picked up by the next
   `RefreshCloudBackup` on resume, while Welcome shows with no local key.
 - **Nothing on the launch path shows a prompt.** `retrieveBytes` needs no
@@ -657,7 +807,11 @@ pub fn cloud_backup_read_verified(account: &str)
    material's backup id **in the platform layer**. It returns the material
    only if that id equals the state entry's (`live` or `pending`) id. A
    tombstone, a missing entry or a mismatch returns `Err("backup damaged")`
-   and no material. The source is `Backup`. Nothing is stored.
+   and no material. **A `clearing` state returns no material** by itself,
+   whatever the key entry holds, so a key being removed is never handed out
+   even if a stale Welcome offered it. The job also takes the id named by
+   `key_backup_pending_clear`, if any, and returns no material for a state
+   naming it. The source is `Backup`. Nothing is stored.
 4. **The shell's restore handler** (`driver.rs`, about lines 955-958)
    passes the source on. `activate_restored` today hardcodes
    `activate(&material, false)` (`onboarding.rs`, about line 60). It gains
@@ -669,25 +823,68 @@ pub fn cloud_backup_read_verified(account: &str)
    invariant in `android.rs`: **loads never create a Keystore key; only
    `store_secret_protected` may** (step 0 of the keystore hardening, finding
    B4). The reviewer checks this first. That save skips the Block Store write.
-6. **Then `key_backup_id` and intent on are saved in one atomic write**
-   (`write_atomic` of `config.json`, result checked), before anything is
-   queued. One write means a crash can never leave the id without the intent
-   or the reverse. `config.json` does not come over
-   in a restore (`allowBackup="false"`), and a missing intent means off. A
-   probe queued first would therefore treat the restored backup as "intent
-   off" and clear it. If the save fails, the restore still completes, but no
-   probe is queued for the backup until a save succeeds. A test restores with
-   no `config.json` and asserts the backup is not cleared.
-7. **Then, after a restore,** the backup queue runs the fresh E2EE check, because
-   whether a restored entry keeps its cloud flag on the new phone is
-   UNVERIFIED (U0 measures it):
+   - **The restore's activate writes the id and the intent in one save.**
+     With source `Backup`, the one `config.json` save that activate makes
+     (`write_atomic`, result checked) carries `key_backup_id` **and**
+     `key_cloud_backup: true` together. There is no second, later save of
+     either, so no crash or failed save can leave the id with no intent.
+     (`config.json` does not come over in a restore, `allowBackup="false"`.)
+   - **How "just restored" is recorded.** In memory: from the moment the
+     Keystore store succeeds, the backup queue's record holds the restored
+     id with the persisted intent still missing. It moves to on only when a
+     `config.json` save carrying it succeeds. If the restore's save fails,
+     the restore still completes, the failure is logged by status only, and
+     any later successful save (`save_config` writes the whole
+     `config_payload()`, which carries the in-memory intent and id) persists
+     both; only then is step 6 queued. On disk there is no separate flag,
+     because the failure being guarded is that very save. A phone whose
+     restore save never landed has a local blob, no intent, and a state
+     entry `live` or `pending` for its key's id.
+   - **Every probe leaves the backup alone while the intent is missing.**
+     That is the reconcile row "yes / missing" (section 3): no write and no
+     clear, at boot, at resume, after a save, and in the optional background
+     job. The pause rule needs the intent on (its condition 4). The
+     upgrader's "computed at next unlock" path writes `key_backup_id` alone
+     and never the intent (section 2), so after a restart such a phone stays
+     untouched too.
+   - **The three cut points**, each with a test that injects the failure and
+     then runs boot and resume probes: the app dies before the Keystore
+     store (no local key: Welcome offers the backup again); it dies after
+     the store but before the save; the save returns an error. In the last
+     two the backup's state entry is unchanged after every probe (counted:
+     zero `storeBytes` calls). One more test: the save fails, the app
+     restarts, an unrelated settings save succeeds, then a probe runs; the
+     intent is still absent from `config.json` and the state entry is
+     unchanged.
+   - **In the same process, the restore's choice is retried; after a
+     restart, the user chooses.** While the process lives, the in-memory
+     intent on is the user's own restore choice, and each later successful
+     `save_config` (the auto-unlock save right after the restore, or any
+     other) persists it, after which step 6 is queued. Once the process
+     ends, nothing remembers that choice, and nothing adopts it.
+   - **What the user sees then,** in both cases until a save lands. Settings
+     shows the switch off (the persisted intent is missing, which shows as
+     off) with the "copy from before" note (section 6), and the "Keep Google
+     backup off" button. If an in-process retry lands, the switch turns on
+     by the usual rule. A tap on either control is a user choice and wins:
+     it is saved as an explicit value and cancels the in-memory retry. Turning the switch on saves intent on
+     and then queues step 6, as the restore's own save would have: the
+     state already names this id, so the only write is step 6's rewrite with
+     the flag on. "Keep Google backup off" saves an explicit
+     off, which then clears. Nothing adopts the intent automatically
+     (question 15).
+6. **Then, once the intent is saved on,** the backup queue runs the fresh
+   E2EE check, because whether a restored entry keeps its cloud flag on the
+   new phone is UNVERIFIED (U0 measures it):
    - `Available` and intent on: rewrite with the flag on (three phases, same
      id).
    - Definitive false: clear and show the off-and-disabled reason. A local
-     key now exists, so the pause rule allows it.
+     key now exists and the intent is on, so the pause rule allows it.
    - `Unknown` or `NoPlayServices`: touch nothing.
-8. `activate_restored` then runs as today: auto-unlock on, first notebook,
-   notebook list. (The intent was already set on in step 6.)
+7. `activate_restored` then runs as today: auto-unlock on, first notebook,
+   notebook list. (The intent was already saved in step 5.) On Apple the
+   switch still comes from `activate_restored`'s own `is_synced` read
+   (section 3).
 
 ### The key-lost state (U5, only if the owner agrees: question 7)
 
@@ -761,9 +958,11 @@ Keychain; Android: Block Store".
   - `cloud_backup_can_set_lock: bool`, true only when the reason is a
     missing screen lock; it shows Settings' "Set screen lock" button;
   - `cloud_backup_can_keep_off: bool`, true while the switch is disabled for
-    any reason and the persisted intent is on; it shows "Keep Google backup
-    off". It is false in the not-yet-checked state: no buttons while the text
-    reads "Checking Google backup…";
+    any reason and the persisted intent is on, and also while the intent is
+    missing and the state is `live` or `pending` for this key's id (a
+    restore whose save did not land, section 4, step 5); it shows "Keep
+    Google backup off". It is false in the not-yet-checked state: no buttons
+    while the text reads "Checking Google backup…";
   - `show_replace_cloud_backup: bool`.
 - **`OnboardingView`, at the end:**
   - `saved_key_from_backup: bool`;
@@ -777,8 +976,9 @@ Keychain; Android: Block Store".
 - **`UiAction`, at the end:**
   - `RefreshCloudBackup`, sent on resume;
   - `ConfirmReplaceCloudBackup`;
-  - `KeepCloudBackupOff`, which cancels the intent while the switch is
-    disabled, bumps the generation and queues a clear (section 3).
+  - `KeepCloudBackupOff`, which saves the intent off while the switch is
+    disabled (or in the copy-from-before state, section 4, step 5), bumps
+    the generation and queues a clear (section 3).
 - **Copy constants** in the shell for every string in section 6. The status
   strings in `on_set_icloud_backup` branch on `cloud_backup_kind()`.
 - **Fixtures:**
@@ -794,6 +994,8 @@ Keychain; Android: Block Store".
   - `settings-google-off-no-lock`
   - `settings-google-off-unavailable`
   - `settings-google-kept-off-no-lock`
+  - `settings-google-copy-from-before` (intent missing, state `live` for
+    this id)
   - `welcome-saved-key-from-backup`
   - `welcome-saved-key-backup-no-lock` (with the "Set screen lock" button)
   - `welcome-saved-key-backup-damaged`
@@ -812,7 +1014,7 @@ The contracts doc keeps key storage in Rust (`graffito_platform`), off
   record format:
   - `backup_stamp_refresh` and `backup_stamp_cached`;
   - `cloud_backup_write` (three phases);
-  - `cloud_backup_clear` (pending, key tombstone, state tombstone);
+  - `cloud_backup_clear` (clearing, key tombstone, state tombstone);
   - `presence_gate` and `cloud_backup_read_verified` (section 4);
   - the `ack_replace` check on every write and clear;
   - the backup id, the prefix and the size checks.
@@ -834,10 +1036,12 @@ The contracts doc keeps key storage in Rust (`graffito_platform`), off
   and blocks on each `Task` with a timeout: **10 seconds** per call,
   proposed. A timeout returns `Unknown`, never a definitive answer, and U0
   measures real call times so the number can be tuned before U1 ships.
-  - **A timed-out `storeBytes` may have landed.** The job leaves the state
-    `pending` (it never marks `live` on a timeout) and the reconcile
-    settles it at the next probe. A timeout is not a failed write, so the
-    intent is kept.
+  - **A timed-out `storeBytes` may have landed.** The job stops at that
+    phase and leaves whatever landed (section 3, the reconcile rule:
+    "failure and timeout are different outcomes"). It never runs the clear
+    in the same job on a timeout, even at phase 3, and the next probe's
+    reconcile settles the state. A timeout is not a failed write, so the
+    intent is kept. Only a returned Play services error is a failure.
   - **An in-job check that returns `Unknown`** means no write, intent kept,
     retried at the next probe.
   - Kotlin is needed because JNI's `FindClass` resolves through the calling
@@ -902,9 +1106,10 @@ The switch is labelled **Back up to your Google Account**.
 | Not yet checked (`fresh: false`) | all three | Checking Google backup… |
 | On | first-run pages | Your key goes with this phone's Google backup, locked with your screen lock. To get it back on a new phone you'll need the same Google Account and this phone's screen lock. |
 | On | Settings, InfoHint text (`cloud_backup_note`) | Saved at this phone's next Google backup. Graffito can't see when that happens. |
-| On | Settings, InfoHint detail (`cloud_backup_info`) | To get it back on a new phone you'll need the same Google Account and this phone's screen lock. Uninstalling Graffito doesn't remove the copy: turn this off first. |
+| On | Settings, InfoHint detail (`cloud_backup_info`) | To get it back on a new phone you'll need the same Google Account and this phone's screen lock. Uninstalling Graffito doesn't remove the copy in this phone's Google backup: turn this off first. |
 | Off, never backed up | first-run pages and Settings | Your key stays only on this phone. Keep your recovery phrase or key backup safe. |
-| Off after being on | Settings | Your key's copy leaves Google backup the next time this phone backs up. Keep your recovery phrase or key backup safe. |
+| Off after being on | Settings | Your key's copy leaves this phone's Google backup the next time this phone backs up. Keep your recovery phrase or key backup safe. |
+| Off, a copy from before (intent missing, state `live` or `pending` for this id) | Settings | This phone's Google backup still holds a copy of this key. Turn this on to keep it backed up, or tap Keep Google backup off to remove it. (new, for design review) |
 | No screen lock (intent off, or pre-save) | first-run pages | Google backup is off: this phone has no screen lock. Set a PIN, pattern or password now, or turn it on later in Settings. |
 | No screen lock (intent off) | Settings | Google backup is off: this phone has no screen lock. Set a PIN, pattern or password to back up your key. |
 | Lock present, check says no (intent off, or pre-save) | all three | Google backup isn't available on this phone right now. |
@@ -912,9 +1117,9 @@ The switch is labelled **Back up to your Google Account**.
 | No Play services (intent off, or pre-save) | all three | Google backup is off: it needs Google Play services, which is missing, turned off or out of date on this phone. |
 | Check failed (only after a probe has actually failed) | first-run pages | Couldn't check Google backup. You can turn it on later in Settings. |
 | Check failed (only after a probe has actually failed) | Settings only | Couldn't check Google backup. Graffito checks again when you reopen it. |
-| Removing, no screen lock | Settings row | Google backup is off: this phone has no screen lock, so your key's copy is being removed. Set a screen lock and it turns back on. |
+| Removing, no screen lock | Settings row | Google backup is off: this phone has no screen lock, so your key's copy in this phone's Google backup is being removed. Set a screen lock and it turns back on. |
 | Removing, no screen lock | one-time snackbar | Google backup turned off: no screen lock, with the action "Set screen lock" |
-| Removing, not available | Settings row | Google backup is off: it isn't available on this phone right now, so your key's copy is being removed. It turns back on when it's available again. |
+| Removing, not available | Settings row | Google backup is off: it isn't available on this phone right now, so your key's copy in this phone's Google backup is being removed. It turns back on when it's available again. |
 | Removing, not available | one-time snackbar, stays until dismissed | Google backup turned off: not available on this phone (no action) |
 | First turn-on by an upgrader (**option**, not decided) | snackbar | Google backup on. Tap the info button for how to restore. |
 | Back on | snackbar | Google backup is on again. |
@@ -927,6 +1132,14 @@ The switch is labelled **Back up to your Google Account**.
   old lock, the note changes before ship.
 - **The two Off rows are split** because "stays only on this phone" is true
   only where nothing was ever written.
+- **Removal wording names only this phone's Google backup.** Turning backup
+  off, replacing the key or "Use a different key…" removes the copy from
+  this phone's backup set only (sections 1 and 2). After a device-to-device
+  or cloud restore, the old phone's backup set may still hold the key
+  (UNVERIFIED, section 1, Restore). So no string promises that the key
+  leaves Google backup as a whole, or is gone "for good". U0 leg 10 measures
+  this; the wording stays limited whatever it finds, unless the owner and
+  design review choose to strengthen it after a MEASURED result.
 
 ### Disabled while the intent is on
 
@@ -962,9 +1175,10 @@ services, and check failed (N7).
 ### Other dialogs
 
 - **Create or import while only a backup exists:** the guard warning
-  becomes "Your backup holds a saved key. A new key replaces it, in the
-  backup too. The old key can then only come back from its recovery phrase
-  or key backup."
+  becomes "Your backup holds a saved key. A new key replaces it in this
+  phone's backup too. After that, this phone can only bring the old key back
+  from its recovery phrase or key backup." (revised for removal scope; for
+  design re-review)
   - On a phone with no screen lock, the body starts with its own paragraph
     (12 dp below it): "To keep the saved key instead, tap Cancel and set a
     screen lock." The dialog keeps two buttons only. Fixture
@@ -974,14 +1188,15 @@ services, and check failed (N7).
     question 11).
 - **The replace dialog:**
   - Title: "Replace the key in Google backup?"
-  - Body: "Google backup holds a different key. Backing up this key removes
-    that one for good. Make sure you still have its recovery phrase or key
-    backup."
+  - Body: "This phone's Google backup holds a different key. Backing up
+    this key removes that one from this phone's Google backup. Make sure you
+    still have its recovery phrase or key backup." (revised for removal
+    scope; for design re-review)
   - Buttons: "Replace key" in the error colour, and "Cancel".
 - **"Use a different key…" with backup on** adds: "This removes the key from
-  this phone now, and from Google backup the next time this phone backs up.
-  Your notes and funds stay on the chain; import the same key to get them
-  back."
+  this phone now, and from this phone's Google backup the next time it backs
+  up. Your notes and funds stay on the chain; import the same key to get
+  them back." (revised for removal scope; for design re-review)
 
 ### DESIGN.md
 
@@ -1005,20 +1220,36 @@ only" exception becomes one covering both platforms.
   - a wrong prefix;
   - a truncated entry;
   - a live state over a cleared key ("damaged");
+  - a `clearing` state over an intact, matching key entry (no material);
   - an oversize entry;
   - an id mismatch at restore.
 - **Order tests:**
   - A write leaves `pending`, then the key, then `live`.
-  - A clear leaves `pending`, then the key tombstone, then the state
-    tombstone.
+  - A clear leaves `clearing`, then the key tombstone, then the state
+    tombstone. A clear never writes `pending`.
   - Cut off at every point of each (an injected failure after each phase),
     the state is never `live` unless the key entry holds that id's material.
     The switch never reads on for a gone backup.
-  - A write that fails after phase 2 is cleared in the same job.
-  - With a local key, a pending state is driven to the desired state by the
-    next probe. Without one it is never touched, and is offered at the tap.
+  - A write that returns an error after phase 2 is cleared in the same job,
+    and the intent is off.
+  - **A timeout at each phase** (of a write and of a clear) stops the job
+    with what landed, runs no clear in that job, and keeps the intent. For a
+    write's phase-3 timeout, both outcomes are covered (phase 3 landed, or
+    not): the next probe with intent on and `Available` ends in `live`; with
+    intent off it ends cleared.
+  - With a local key and an intent on or off, a pending state is driven to
+    the desired state by the next probe; with a missing intent it is left
+    alone. Without a local key it is never touched, and is offered at the
+    tap.
+  - **A clear cut off after phase 1** (`clearing`, key entry still holding
+    the material) on a phone with no local key: Welcome offers no saved key,
+    `cloud_backup_read_verified` returns no material even with a matching
+    key entry, no restore turns backup on, and the next probe finishes the
+    clear. With a local key and intent on and `Available`, the next probe
+    writes over it; with intent off, it finishes the clear.
   - A write or clear meeting another id's `live` or `pending` state refuses
-    without `ack_replace` for that id.
+    without `ack_replace` for that id. A write meeting another id's
+    `clearing` state proceeds.
 - **The longest accepted input** of each kind fits in 1024 bytes.
 - **`graffito-platform/tests/mem_keychain_env.rs`** covers every new
   function with only `GRAFFITO_KEYCHAIN_MEMORY=1` set.
@@ -1037,7 +1268,10 @@ only" exception becomes one covering both platforms.
 - **Launch path:**
   - No `backup_stamp_refresh` runs before `BOOT_DEFERRED_DELAY` or on the
     shell thread, counted through the stub like `real_keychain_calls()`.
-  - The `activate_restored` and boot-stamp sites read only the cached stamp.
+  - The boot-stamp site reads only the cached stamp on both kinds, and
+    `activate_restored` reads only the cached stamp on the Block Store kind.
+    On the iCloud kind `activate_restored` keeps its direct `is_synced` read
+    (section 3), and a test asserts that it still does.
   - `backup_stamp_cached` makes no keychain or Play services call on either
     platform (the stub counts it on Apple too).
 - **Restore** through the real `RestoreSavedKey`:
@@ -1046,6 +1280,25 @@ only" exception becomes one covering both platforms.
   - An id mismatch persists nothing, and the platform returns no material.
   - A view flag set by hand never changes what persists.
   - A presence prompt held open does not delay a queued probe job.
+  - **Apple: a restored local-only key on an iCloud-signed-in device never
+    shows on.** iCloud kind, stub with `icloud_available` true and
+    `is_synced` false; restore through the real `RestoreSavedKey`. The
+    switch is off in every published view, whether the boot stamp lands
+    before or after the restore.
+  - **The restore save is one write.** The restore's activate makes one
+    `config.json` save carrying both `key_backup_id` and intent on (a
+    counting save stub); no later save writes either alone.
+  - **The three cut points** (section 4, step 5): death before the Keystore
+    store, death between the store and the save, and a failed save. After
+    each, boot, resume and next-unlock probes leave the state entry
+    unchanged, with zero `storeBytes` calls, and the upgrader's next-unlock
+    path writes `key_backup_id` without the intent. A later successful
+    unrelated save persists the in-memory intent and id, and only then is
+    the post-restore check queued.
+  - **An id with a recorded pending clear is never restored.** With
+    `key_backup_pending_clear` naming X and the state `live` for X, no local
+    key: Welcome shows no saved key, and the verified read returns no
+    material.
 - **Pause rule:**
   - Definitive false with a local key clears.
   - `Unknown` and `NoPlayServices` never clear.
@@ -1058,11 +1311,18 @@ only" exception becomes one covering both platforms.
 - **Intent:**
   - A key saved while unavailable records intent off and is never written
     later.
-  - A missing `key_cloud_backup` (an upgrade) means off.
+  - A missing `key_cloud_backup` (an upgrade) means off, and never clears.
+  - **An upgrader makes zero `storeBytes` calls** (counted): no
+    `config.json` intent, then boot, unlock (which writes `key_backup_id`),
+    resume and background probes, with no Block Store entries; then the
+    same with an explicit intent off. Neither writes a tombstone, because a
+    missing state entry already counts as cleared.
   - `touched` does not outlive the save.
   - The Settings switch follows the persisted intent when a reason clears.
 - **Reconcile:** intent off with a local key tombstones this id on each
-  probe until it holds. `KeepCloudBackupOff` bumps the generation and queues
+  probe until it holds. Intent missing with a `live` state for this id
+  makes no call. Every row of section 3's table has a test, including both
+  `clearing` rows and the no-local-key `clearing` exception. `KeepCloudBackupOff` bumps the generation and queues
   a clear.
 - **The create guard** stays pending until the stamp is fresh on a phone
   without a local key.
@@ -1071,6 +1331,8 @@ only" exception becomes one covering both platforms.
   first. A failing backup write keeps the local key and turns the switch off.
 - **Config saves (R1):** an injected `write_atomic` failure on "on" queues
   nothing; on "off" the switch does not claim off and no clear is queued.
+  An unrelated save never writes `key_cloud_backup` when it is missing
+  (CR9).
 - **R2:** an Apple-kind save leaves `key_backup_id` absent.
 - **R3:** a pending clear survives a failed clear and a restart, is honoured
   with no local key, and is removed only once the state is tombstoned.
@@ -1081,6 +1343,11 @@ only" exception becomes one covering both platforms.
 - **No buttons while checking:** `cloud_backup_can_keep_off` is false while
   `fresh` is false.
 - **"Use a different key…"** through its real confirm clears the backup.
+  - **Then an import with the switch on** asks nothing more: the write job
+    settles the recorded clear of X first, then writes the new key. The
+    replace confirm is never opened (asserted on the view), and the state
+    ends `live` for the new id. If the settle times out, no confirm opens,
+    the intent stays on, and the next probe completes both.
 - **Replace confirm:** nothing is written before `ConfirmReplaceCloudBackup`,
   and Cancel leaves the switch off.
 - **Every test is mutation-checked:** revert the fix and watch it go red.
@@ -1148,6 +1415,12 @@ is UNVERIFIED and measured in U0.
 9. **A lockless middle phone:** device-to-device restore onto a phone with no
    lock, Back up now there, then a cloud restore onto a third phone. Record
    what arrives (does a lockless phone re-upload a restored entry?).
+10. **Removal across backup sets:** store with the flag on on phone A, Back
+    up now, restore onto phone B, turn backup off on B (tombstones), Back up
+    now on B, then restore onto a reset phone C from A's backup set and from
+    B's. Record whether A's set still holds the key. The result is recorded
+    only; section 6's wording stays limited to this phone's backup either
+    way.
 
 ### Manual device checks after the build (maintainer, never in CI)
 
@@ -1164,8 +1437,8 @@ is UNVERIFIED and measured in U0.
 - **D3, lock removal.** A U0 leg (above), repeated with the real build.
 - **D4, same-device reinstall,** with backup on and with backup off.
 - **D5, off and reset.** Turn the switch off, or use "Use a different
-  key…", then Back up now and restore onto a reset phone. Expect no saved
-  key.
+  key…", then Back up now and restore onto a reset phone from this phone's
+  backup. Expect no saved key.
 - **D6, a phone without Play services:** switch disabled with the reason, no
   crash.
 
@@ -1185,7 +1458,7 @@ decided. There are four such unknowns today:
 
 **Rollout:**
 
-1. U0 runs.
+1. The owner confirms question 13, then U0 runs.
 2. U1 to U4 build with the `block-store` feature off. In that state there
    are zero Block Store calls.
 3. D1 to D6 pass.
@@ -1249,6 +1522,31 @@ decided. There are four such unknowns today:
 12. **The U0 restore legs** need a throwaway build of
     `com.byteapps.graffito` on the internal testing track, with test accounts
     on phones holding no real key. Acceptable, or another package?
+13. **Reversing the recorded no-cloud-backup decision.** The play manifest
+    records, as the settled design of 2026-09-11, that the key stays local
+    with no cloud backup of any kind on Android, and that an encrypted
+    off-device backup was declined ("Where things stand"). This plan
+    reverses that. Do you confirm the reversal? Until you do, nothing is
+    built, the U0 spike included, and U6 rewrites the comment only once you
+    have.
+14. **Finishing a cut-off clear with no local key.** A `clearing` state
+    (a clear cut off after its first phase, with the key entry still holding
+    the material) is never offered at restore. The plan has a phone with no
+    local key finish that clear at its next probe (section 2), so a key the
+    user removed does not sync on. The alternative is to leave it untouched,
+    as other states are without a local key. Finish it (proposed), or leave
+    it?
+15. **A restore whose save did not land.** The phone then has the restored
+    key and a backup of it, but no saved intent. The plan leaves the backup
+    alone and shows the switch off with a "copy from before" note and
+    "Keep Google backup off" (section 4, step 5). The alternative is to
+    adopt intent on automatically when the state is `live` for this key's
+    id, which is closer to what the user chose but is an inferred consent.
+    Leave it to the user (proposed), or adopt? A trade-off comes with
+    leaving it: with a missing intent the pause rule does not apply (its
+    condition 4), so if such a phone loses its screen lock, its live entry
+    is not cleared and may sync under the lock-removal window (section 3),
+    as a backup of a different key would.
 
 ## 10. Work split
 
@@ -1257,16 +1555,16 @@ decided. There are four such unknowns today:
 | U0 | The spike in section 7: isolated entry names, test vectors only, dev package locally and an internal-track build for restores, cleans up by name. Results recorded here as MEASURED. **Gates U1 and U3.** | `key-crypto-implementer` (device legs by the maintainer); `key-crypto-reviewer` |
 | U1 | `graffito-platform`: Block Store backend behind the `block-store` feature, the record format, backup id, three-phase write and clear, stamps, `key_backup_id`, `presence_gate` and `cloud_backup_read_verified`, the `ack_replace` refusal, golden vectors, the in-memory backend, the `mem_keychain_env` extension. The Kotlin `BlockStoreBridge` (bytes only), the Gradle property, the `nativeInit` registration. | **Key and crypto unit**: `key-crypto-implementer`, reviewed by `key-crypto-reviewer` |
 | U2 | Contract PR: the fields, actions, copy constants and fixtures of section 5; bindings; one `native-ui-contracts.d/` file. | Usual implementer; code review |
-| U3a | Shell read path: the presence gate on the tap worker, the queued verified read, persisting off the returned source, `key_backup_id` at save, the cached stamps at the launch-path sites (both platforms), the no-lock and damaged Welcome states, the create guard waiting for a fresh stamp. | **Key and crypto unit** |
+| U3a | Shell read path: the presence gate on the tap worker, the queued verified read, persisting off the returned source, `key_backup_id` at save, the cached stamps at the boot-stamp site (both platforms) and in `activate_restored` (Block Store kind; Apple keeps its direct `is_synced` read there), the restore's one-save id and intent, the "copy from before" state, the no-lock and damaged Welcome states, the create guard waiting for a fresh stamp. | **Key and crypto unit** |
 | U3b | Shell write, clear and pause policy: the backup queue and generation counter, three-phase writes and clears, the reconcile rule, the pause rule, `ack_replace`, the post-restore check, the reset clear, the replace confirm, persisted intent (missing means off, saved-while-unavailable means off), `touched` on the pre-save pages only, `KeepCloudBackupOff`. | **Key and crypto unit** |
 | U4 | Android Compose: the switch on both pages and in Settings (`SwitchRow` with `enabled`, dimming the headline and switch only, the warning icon while removing), the InfoHint text, the two TextButtons under the row, Welcome's note and its no-lock and damaged states, the replace dialog, the snackbars, resume dispatch, the largest-font light and dark check and the no-layout-shift check, **and the DESIGN.md edits** (Words row, lines 17, 80, 86). | `design-implementer`; `design-reviewer` on a native-verify run |
 | U5 | Key-lost recovery from backup (verify, delete the alias and check the result, then store), if the owner agrees. | **Key and crypto unit** |
-| U6 | Docs: privacy and support pages, the THIRD-PARTY entry, the contracts doc note on the reused names. | Usual implementer |
+| U6 | Docs: privacy and support pages, the THIRD-PARTY entry, the contracts doc note on the reused names, and the `allowBackup` comments in both manifests (rewrite the play one's "no cloud backup of any kind" paragraph; add the same comment to the native one, which has none), once the owner has confirmed question 13. | Usual implementer |
 | U7 | Device checks D1 to D6 on the internal track. | Maintainer |
 
 Order:
 
-1. U0 comes first.
+1. The owner confirms question 13. U0 comes first after that.
 2. U2 can start alongside it.
 3. U1 waits for U0 under the gate rule.
 4. U3a and U3b need U1 and U2.
@@ -1278,22 +1576,26 @@ between waves, with a `CONTRACT_VERSION` bump.
 
 ## Review findings and where they were addressed
 
-Design review findings are numbered DR1 to DR12 (round 1) and DR13 to DR26
-(round 2) in the order they were given. Key review round 2 is N1 to N8 plus
-its notes.
+Design review findings are numbered DR1 to DR12 (round 1), DR13 to DR26
+(round 2) and DR27 to DR32 (round 3) in the order they were given. B1 to B5
+and F1 to F7 are the key review of round 1; N1 to N8 plus its notes are
+round 2; R1 to R4 are round 3. Round 4 was a code review (CR1 to CR8) and a
+key re-review (X1 to X4, then "N1 (round 4)" to "N4 (round 4)"). Round 5 is a code review
+of the round-4 text, numbered CR9 to CR18 (four important findings, then six
+nits). Where a later round changed an earlier fix, the earlier row says so.
 
 | Finding | Where | Note |
 | --- | --- | --- |
 | B1 | §3 pause rule, §4 offering it | Clears only on definitive false with a local key; never with no local key and a live state |
 | B2 | §4 the tap, §4 key-lost state, §5 platform layer | Explicit source-reporting read (now `presence_gate` plus `cloud_backup_read_verified`, after N4); persist from the returned source; id check; U5 deletes the alias before storing |
-| B3 | §2 writing/clearing, §7 order tests | Key first on clear; three-phase write; pending handling; test direction fixed |
+| B3 | §2 writing/clearing, §7 order tests | Key first on clear; three-phase write; pending handling; test direction fixed. A clear's first phase is now `clearing`, not `pending` (CR10) |
 | B4 | §3 serialized backup worker | One FIFO queue, generation counter, in-job re-checks |
 | B5 | §3 window, §7 U0 legs 3-5, §9 Q2 | Ordered lock-removal leg, uninstalled-app and lock-change legs; background check as an option |
-| F1 | §3 never on the shell thread | Named sites; `BackupStamp` signatures; first refresh after `BOOT_DEFERRED_DELAY` |
+| F1 | §3 never on the shell thread | Named sites; `BackupStamp` signatures; first refresh after `BOOT_DEFERRED_DELAY`. Apple's `activate_restored` keeps its direct `is_synced` read (CR12) |
 | F2 | §2 backup id, §7 golden vectors | Material-only SHA-256 with a domain tag; `index_fp8` rejected with the reason |
 | F3 | §4 offering it, §6 Welcome | No-lock Welcome state; Continue disabled with reason; backup untouched |
 | F4 | §2 threat model, §6 copy and notes, §7 D1 and U0 leg 7 | Copy limited to sources; D1 records the old-lock ask with a wrong-lock control; uninstall note |
-| F5 | §4 the tap step 7, §7 U0 leg 6 | Fresh check after restore; restored flag measured |
+| F5 | §4 the tap step 6, §7 U0 leg 6 | Fresh check after restore (queued once the intent is saved on, CR9); restored flag measured |
 | F6 | §7 U0 isolation and packages, §9 Q12 | Own entry names, test vectors, delete by name, packages named |
 | F7 | §5 platform layer, §7, §8 rollout | Compile-time `block-store` feature; zero calls when off |
 | Notes: `isDeviceSecure` | §3 availability | Independent condition for `Available` |
@@ -1305,24 +1607,24 @@ its notes.
 | Notes: split U3 | §10 | U3a read path, U3b policy |
 | DR1 noun | §6 | "Google backup" in all copy; DESIGN.md Words row proposed |
 | DR2 label and placement | §6 | Label kept, unsourced claim dropped, wraps, `SwitchRow`, placements |
-| DR3 on note (blocker) | §6 copy | Replaced as given; Settings addition, plus the uninstall sentence from F4 |
+| DR3 on note (blocker) | §6 copy | Replaced as given; Settings addition, plus the uninstall sentence from F4 (now "the copy in this phone's Google backup", CR11) |
 | DR4 off note | §6 copy and notes | Given text kept where nothing was ever backed up. A second Settings variant after a turn-off, because F4 says "stays only on this phone" is not yet true then; for design re-review |
 | DR5 unavailable states | §6 copy, §3 elsewhere | Texts as given; resume enables and turns on unless touched |
 | DR6 paused (blocker) | §6, §5 fields, §3 pause rule | Off and disabled; row text; Set screen lock in Settings only; one-time snackbar; "paused" never shown; intent cancelled by "Keep Google backup off" (proposal) |
 | DR7 Welcome (blocker) | §4, §6 Welcome, §5 fields | Note replaces the line in place; damaged text; Continue demoted |
-| DR8 create/import with only a backup (blocker) | §6, §3 new key, §9 Q11 | Warning as given; the switch-off case clears the old backup, put to the owner |
-| DR9 replace dialog | §6 | As given |
+| DR8 create/import with only a backup (blocker) | §6, §3 new key, §9 Q11 | Warning as given, since revised for removal scope (CR11, for design re-review); the switch-off case clears the old backup, put to the owner |
+| DR9 replace dialog | §6 | As given, then the body revised for removal scope (CR11, for design re-review) |
 | DR10 use a different key | §6 | As given |
 | DR11 Settings row placement, success and failure | §6 | After "Recovery phrase"; no success snackbar; failure text, switch back to off |
 | DR12 DESIGN.md in U4 | §6, §10 U4 | Moved from U6 to U4; lines 17, 80, 86; line 86's exception covers both platforms |
-| DR13 removal copy for "not available" (blocker) | §6 copy, §5 fields and fixtures, §3 pause rule | Row and snackbar texts added; `cloud_backup_off_reason` renamed `cloud_backup_removing`, set for both clearing results; `cloud_backup_can_set_lock` for the lock case only; fixture `settings-google-off-unavailable` |
-| DR14 DR4 reworded | §6 copy | "Your key's copy leaves Google backup the next time this phone backs up. …" |
+| DR13 removal copy for "not available" (blocker) | §6 copy, §5 fields and fixtures, §3 pause rule | Row and snackbar texts added; `cloud_backup_off_reason` renamed `cloud_backup_removing`, set for both clearing results; `cloud_backup_can_set_lock` for the lock case only; fixture `settings-google-off-unavailable`. Both removing rows now say "in this phone's Google backup" (CR11) |
+| DR14 DR4 reworded | §6 copy | "Your key's copy leaves Google backup the next time this phone backs up. …", now "leaves this phone's Google backup" (CR11) |
 | DR15 DR6 accepted, after-tap state | §6 disabled while intent on, §6 the switch | Plain text after the tap, "Keep…" disappears, "Set screen lock" stays, no snackbar; both TextButtons under the row, outside its click area, 48 dp or more, "Set screen lock" first |
 | DR16 F3 without duplication | §6 Welcome, §4 offering it, §5 fields | Note unchanged; reason beside the disabled Continue; "Set screen lock" TextButton (shown when `saved_key_blocked_reason` is non-empty, after DR32) |
 | DR17 `SwitchRow` `enabled` | §6 the switch | To selectable and `Switch`; dims headline and switch only; reason at full `onSurfaceVariant`, 4.5:1 or better; warning icon while removing; largest font, light and dark |
-| DR18 Settings on note and InfoHint | §6 copy, §5 `cloud_backup_info` | Supporting text shortened; the rest behind the existing InfoHint; first-run pages keep the two sentences |
+| DR18 Settings on note and InfoHint | §6 copy, §5 `cloud_backup_info` | Supporting text shortened; the rest behind the existing InfoHint; first-run pages keep the two sentences. The detail's uninstall sentence is limited to this phone's backup (CR11) |
 | DR19 never-backed-up off in Settings | §6 copy, §5 fixtures | Row covers Settings; fixtures `settings-google-off`, `settings-google-off-after-on` |
-| DR20 "Use a different key…" | §6 other dialogs | "removes the key from this phone now, and from Google backup the next time this phone backs up" |
+| DR20 "Use a different key…" | §6 other dialogs | "removes the key from this phone now, and from Google backup the next time this phone backs up", now "from this phone's Google backup the next time it backs up" (CR11) |
 | DR21 Welcome damaged | §6 Welcome, §5 `saved_key_damaged` | Continue hidden; "I already have a key" main; "Create a new key" secondary |
 | DR22 resume rule scope | §3 the intent is the only trigger | First-run pages only; Settings follows the persisted intent (also N1) |
 | DR23 not-yet-checked state | §3 never on the shell thread, §6 copy, §5 fixtures | "Checking Google backup…" while `fresh: false`; "Couldn't check" only after a failed probe; fixture `backup-words-google-checking` |
@@ -1330,17 +1632,17 @@ its notes.
 | DR25 fixtures | §5 fixtures | `welcome-saved-key-backup-no-lock` with the button; `settings-google-kept-off-no-lock` |
 | DR26 layout shift on first probe | §6 the switch, §10 U4 | Real-run check listed |
 | N1 upload without choice (blocker) | §3 the intent is the only trigger, §7 intent tests | Only a persisted on-intent writes; saved while unavailable means off; missing means off; `touched` on pre-save pages only; Settings follows intent (reconciled with DR22) |
-| N2 cut-off clear shows on (blocker) | §2 clearing, §7 order tests | Clear is state pending, key tombstone, state tombstone; switch reads on only for `live`; tests inject a failure after every phase |
+| N2 cut-off clear shows on (blocker) | §2 clearing, §7 order tests | Clear is state pending, key tombstone, state tombstone (its first phase is now `clearing`, CR10); switch reads on only for `live`; tests inject a failure after every phase |
 | N3 where the id lives (blocker) | §2 where the local key's id lives, §3 pause rule condition 3 | Persisted `key_backup_id` in `config.json` at save, never logged; upgrade computes at next unlock; U1 format decision |
 | N4a tap read and the queue (blocker) | §4 the tap, §3 serialized worker, §5 platform layer | Presence on the tap worker; one queued job, one `retrieveBytes`, id verified in the platform layer, material only on a match |
 | N4b other ids and the create guard (blocker) | §3 serialized worker, §3 new key, §4 conflicts, §7 | `ack_replace` required to touch another id; create guard pending until the stamp is fresh |
 | N5 different-key backup trade-off | §3 pause rule, §9 Q5 and Q11, §6 other dialogs | Trade-off in both questions; lockless create warning adds "Or set a screen lock to open the saved key instead." (proposal) (wording superseded by DR31) |
-| N6 Apple launch path | §3 never on the shell thread, §7 launch path | `backup_stamp_cached` does no I/O on either platform; Apple's refresh stays on a worker |
+| N6 Apple launch path | §3 never on the shell thread, §7 launch path | `backup_stamp_cached` does no I/O on either platform; Apple's refresh stays on a worker. `activate_restored` on Apple keeps its direct read instead of the cached stamp (CR12) |
 | N7 reconcile rule | §3 the reconcile rule, §6 disabled while intent on, §5 fields | Desired-state table; failed write after phase 2 clears in the same job; `KeepCloudBackupOff` bumps the generation and queues a clear; "Keep…" offered for every disabled-with-intent-on reason (`cloud_backup_can_keep_off`) |
 | N8 U0 on the production package | §7 U0 isolation and legs, §9 Q12 | Test accounts on phones with no real key; reinstall to delete after the uninstall leg; leg 9 (lockless middle phone) |
 | N on the id: never logged | §2, §7 log rule | Named in the log rule |
 | N on the id: string hashing | §2 backup id, §7 golden vectors | Fails safe, stated; no normalization proposed, settled in U1 before the freeze |
-| N pending with no local key | §2 reading the state, §4 detecting and the tap | Offered at the tap with the id check; never cleared |
+| N pending with no local key | §2 reading the state, §4 detecting and the tap | Offered at the tap with the id check; never cleared. `pending` now means a write only; a cut-off clear is `clearing` and is never offered (CR10) |
 | N U5 `deleteEntry` result | §4 key-lost state | Checked; a failure stops U5 |
 | N class absent | §5 rollout switch, §7 | `NoPlayServices`, with a test |
 | N feature turned off after shipping | §8 risks | Needs a clear-only build before any rollback |
@@ -1355,19 +1657,29 @@ its notes.
 | DR30 InfoHint layout | §5 `cloud_backup_info` | No `supportingContent` when info is non-empty; `InfoHint(text, title, detail)` directly under the row |
 | DR31 lockless create line | §6 other dialogs, §5 fixtures | First paragraph, 12 dp, two buttons; fixture `modal-replace-saved-key-backup-no-lock`, no scroll at the largest font |
 | DR32 design notes | §6 copy, §5 OnboardingView | Upgrader snackbar marked as an option; "not available" removal snackbar stays until dismissed; `saved_key_needs_lock` dropped in favour of `saved_key_blocked_reason` |
-| CR1 restore cleared by the first probe | §4 the tap, steps 6 to 8 | Holds. Intent is persisted on with `write_atomic` before any post-restore probe is queued; test restores with no `config.json` |
+| CR1 restore cleared by the first probe | §4 the tap, steps 5 to 7 | Holds. Intent is persisted on with `write_atomic` before any post-restore probe is queued; test restores with no `config.json`. Superseded in part by CR9: the id and intent are now written in the restore's own activate save, and a missing intent never clears |
 | CR2 `save_config` erases the fields | §2 where the id lives | Holds. Fields go into `config_payload()`; `save_config` uses `write_atomic` and returns its result; round-trip test across an unrelated save |
-| CR3 a pending clear stuck forever | §3 a pending acknowledged clear | Holds. Done when the state is a tombstone or another id AND the key entry no longer holds the old material |
+| CR3 a pending clear stuck forever | §3 a pending acknowledged clear | Holds. Done is decided from the state entry alone (as X1 revised it): done when the state is missing, a tombstone, or `live` for another id. No probe reads the key entry (corrected by CR17) |
 | CR4 failed write vs pause | §3 Writes, §3 one rule for the Settings switch | Holds. A failed in-job E2EE or lock check is a pause (intent kept); only a `storeBytes` error sets intent off |
 | CR5 two prompts per tap | §4 the tap, step 2 | Holds. The local branch calls `load_secret_protected` after `presence_gate`; one-prompt test |
 | CR6 guard drops on a failed probe; no timeout | §3 the create guard, §5 Kotlin class | Holds. Guard pending while the state is unknown (`fresh: false`, `Unknown`, or `NoPlayServices` with no local key); 10 s per `Task`, proposed; a timeout gives `Unknown` |
 | CR7 watch-only id is linkable | §2 backup id, §9 Q8 | Holds. The claim is limited to spending keys; the watch-only choice is tied to question 8 |
 | CR8 two secret types; package-prefix wording | §4 signature note, §5 secret handling, §2 entry names | Holds. `Zeroizing<Vec<u8>>` at the JNI edge, then a checked UTF-8 conversion to `Zeroizing<String>`; names described as `graffito.`-prefixed and scoped by Block Store to the package |
-| X1 pending-clear done-rule read the key entry | §3 a pending acknowledged clear | Holds. Decided from the state entry alone: done on a tombstone or `live` for another id; `pending` for another id is "not yet", settled first. Write and clear orders make the state sufficient |
+| X1 pending-clear done-rule read the key entry | §3 a pending acknowledged clear | Holds. Decided from the state entry alone: done on a tombstone or `live` for another id; `pending` for another id is "not yet", settled first. Write and clear orders make the state sufficient. A missing state entry now also counts as done, and `clearing` for the target id as not yet (CR10, CR14) |
 | X2 pending clear fights a turn-on | §3 a pending acknowledged clear | Holds. Queueing a write removes the record for that id first, atomically; plain switch-off records nothing |
 | X3 two-step read on Apple | §4 the tap, step 2 | Holds. Block Store kind only; Apple keeps `load_secret_gated`; the one-prompt test covers both kinds |
 | X4 ack from an unknown state | §3 serialized worker | Holds. `ack_replace` only names an id read from a state entry; no ack from an unknown state. The no-Play-services guard is marked for design review |
-| N1 (round 4) one atomic write | §4 the tap, step 6 | `key_backup_id` and intent on saved together |
-| N2 (round 4) timeouts | §5 Kotlin class | A timed-out `storeBytes` leaves `pending` for the reconcile, intent kept; an in-job `Unknown` means no write, retry |
+| N1 (round 4) one atomic write | §4 the tap, step 5 | `key_backup_id` and intent on saved together; moved into the restore's activate save by CR9 |
+| N2 (round 4) timeouts | §5 Kotlin class | A timed-out `storeBytes` leaves what landed for the reconcile, intent kept; an in-job `Unknown` means no write, retry. Made consistent with §3 by CR13 |
 | N3 (round 4) watch-only id claim | §2 backup id, §9 Q8 | Claim dropped for watch-only; not excluded on this ground |
 | N4 (round 4) `from_utf8` error bytes | §4 signature note, §5 secret handling | Bytes recovered from the error and zeroized, with a test |
+| CR9 restore save split from activate; a missing intent cleared the restored backup | §2 where the id lives, §3 the reconcile rule and pause rule, §3 the intent, §4 the tap step 5, §5 `cloud_backup_can_keep_off`, §6 copy, §7 restore and intent tests, §9 Q15 | The restore's activate writes `key_backup_id` and intent on in one save; no later save writes either. The intent is three-valued (`Option<bool>`, omitted when missing, so no unrelated save can turn it into `false`) and **missing never clears** (new reconcile row "yes / missing: untouched"; pause rule condition 4 needs intent on). "Just restored" is recorded in memory in the backup queue's record until a save lands; on disk it is "no intent, state `live` or `pending` for this id", which every probe and the upgrader's next-unlock path leave alone. Tests for the three cut points with zero `storeBytes` calls. Settings shows a "copy from before" note with "Keep Google backup off"; automatic adoption is put to the owner |
+| CR10 a cut-off clear read as a write in progress and was restored | §2 the entries, clearing, reading the state, frozen format, §3 stamp enum, worker, reconcile, pause rule, pending clear, §4 detecting and tap step 3, §7 order tests and negative controls, §9 Q14 | A clear's first phase is `phase=clearing`, distinct from a write's `pending`. `clearing` is never offered at restore; `cloud_backup_read_verified` refuses it by itself. With a local key the next probe finishes the clear or writes over it; with no local key it finishes the clear (put to the owner). A write for another id may overwrite a `clearing` state without acknowledgement. New order tests and a negative control |
+| CR11 removal wording promised more than this phone's backup | §6 copy, notes, other dialogs, §3 new key, §7 U0 leg 10 and D5 | Every removal string now names "this phone's Google backup" (InfoHint detail, off after on, both removing rows, the guard warning, the replace dialog, "Use a different key…"); "for good" dropped. A note explains why. U0 leg 10 measures removal across backup sets; the wording stays limited whatever it finds |
+| CR12 cached stamp in `activate_restored` regressed Apple | §3 never on the shell thread, §4 the tap step 7, §7 launch path and restore tests | Apple keeps its direct `is_synced` read there, publishes it into the cached stamp, and a boot stamp queued earlier never overwrites it. Planned test: a restored local-only key on an iCloud-signed-in device never shows on, with the boot stamp landing before or after |
+| CR13 phase-3 timeout: clear in the job, or leave for the reconcile | §3 the reconcile rule and Writes, §5 Kotlin class, §7 order tests | Chosen: an error is a failure (clear in the same job, intent off); a timeout at any phase of a write or clear stops the job with what landed, keeps the intent, and the next probe settles it. Order tests cover a timeout at each phase, both outcomes of phase 3 |
+| CR14 tombstone writes for users who never opted in | §2 a missing state entry, §3 the reconcile rule, §3 the intent, §7 intent tests | A missing state entry already counts as cleared (a key entry is never written without a state entry first). Counted test: an upgrader, with intent missing and with intent off, makes zero `storeBytes` calls |
+| CR15 a second replace ask after "Use a different key…" | §3 one serialized backup worker, §3 a pending acknowledged clear, §4 tap step 3, §7 "Use a different key…" tests | The write job settles a recorded pending clear for X first, then writes; no replace confirm. The record is not turned into an `ack_replace`. A settle that times out or errors stops the job, keeps the intent, and retries. Also closed: an id named by a pending clear is never offered at Welcome and never read, so a restore cannot bring it back |
+| CR16 the plan reverses a recorded decision | Where things stand, §9 Q13, §10 U6 and order | Named as a reversal of the owner's recorded 2026-09-11 decision in the play manifest; nothing is built until the owner confirms. U6 rewrites the play manifest comment and adds one to the native manifest |
+| CR17 CR3's note read the key entry | This table, CR3 row | Fixed to match §3 and X1: decided from the state entry alone |
+| CR18 status line counted three rounds | Status line, this table's header | Five rounds, with the round numbering stated |
