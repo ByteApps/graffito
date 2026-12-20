@@ -109,30 +109,24 @@ pub fn apply_unlock_result(&mut self, r: Result<Option<String>, String>) {
     // The boot unlock answered: from here the branches below say whether a
     // saved wallet is there (`create_replaces_saved` reads them).
     s.boot_check_pending = false;
-    // A held create is answered even if a branch panics (an activation that
-    // panics on `Ok(Some)`): the check has answered, so nothing else would
-    // answer it and Welcome would stay busy until relaunch.
+    // `boot_check_pending` is already false, so Welcome stops being busy
+    // whatever the branches do.
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.apply_unlock_outcome(r)));
-    match outcome {
-        // After the branches above said whether a saved wallet is there.
-        Ok(()) => s.release_held_create(),
-        Err(payload) => {
-            // The branch may have panicked before it set the saved-wallet
-            // flags, so they cannot say whether a create would replace a
-            // wallet. Fail closed, like a boot check that panics (#152): a
-            // saved wallet counts as present, so a later create asks first.
-            // The hold is DROPPED (answered, busy ends, a held salt is
-            // cleared), never run and never turned into a confirmation.
-            s.saved_key_present = true;
-            s.view.onboarding.saved_key_present = true;
-            s.drop_held_create();
-            std::panic::resume_unwind(payload);
-        }
+    if let Err(payload) = outcome {
+        // The branch may have panicked before it set the saved-wallet flags
+        // (a `println!` precedes them on the cancelled, error and key-lost
+        // branches), so they cannot say whether a create would replace a
+        // wallet. Fail closed, like a boot check that panics (#152), through
+        // the State-only flag `create_replaces_saved` reads: a later create
+        // asks first. The view's `saved_key_present` is NOT set, so no
+        // "Continue with saved key" door appears for a wallet nobody saw.
+        s.saved_key_present = true;
+        std::panic::resume_unwind(payload);
     }
 }
 
-/// The branches of [`State::apply_unlock_result`], split out so the release
-/// of a held create can follow them even when one panics.
+/// The branches of [`State::apply_unlock_result`], split out so it can fail
+/// closed when one panics.
 fn apply_unlock_outcome(&mut self, r: Result<Option<String>, String>) {
     let s = self;
     #[cfg(test)]

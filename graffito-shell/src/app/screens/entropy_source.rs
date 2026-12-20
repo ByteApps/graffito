@@ -7,7 +7,7 @@ impl State {
 pub fn on_pick_entropy_source(&mut self, kind: String) {
         // Reached only through `DoorCreate`, which is guarded too; checked
         // again so no create path skips the replace acknowledgement.
-        if self.create_refused() {
+        if self.create_refused_or_checking() {
             return;
         }
         self.view.ui.status = "".into();

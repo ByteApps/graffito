@@ -116,24 +116,23 @@ fn assert_refused(st: &mut State, name: &str, actions: Vec<Action>) {
     assert!(!st.has_material(), "{name}: nothing was activated");
 }
 
-/// While ONLY the pending boot check guards it, a create door is held, not
-/// run (the "Welcome busy" table): nothing about the create happens and the
-/// view changes in `welcome_busy` alone. A lone pick is not a door: refused
-/// by the guard, as before.
-fn assert_held_or_refused(st: &mut State, name: &str, actions: Vec<Action>) {
-    if name.starts_with("pick-") {
-        return assert_refused(st, name, actions);
-    }
+/// While ONLY the pending boot check guards it, a create (door or pick) is
+/// refused as before, and says why in the status (the "Welcome busy" table):
+/// nothing about the create happens, the view changes in `ui.status` alone,
+/// and each action is answered.
+fn assert_refused_checking(st: &mut State, name: &str, actions: Vec<Action>) {
     let before = st.view.clone();
     let answers = st.welcome_answers;
+    let n = actions.len() as u64;
     for a in actions {
         run(st, a);
     }
-    assert!(st.view.onboarding.welcome_busy, "{name}: held, so Welcome is busy");
-    assert_eq!(st.welcome_answers, answers, "{name}: a held create is answered later");
+    assert_eq!(st.view.ui.status.as_str(), crate::copy::BOOT_CHECK_PENDING_STATUS, "{name}: says it is still checking");
+    assert!(st.view.onboarding.welcome_busy, "{name}: Welcome stays busy until the check answers");
+    assert_eq!(st.welcome_answers, answers + n, "{name}: answered, so no client waits");
     let mut seen = st.view.clone();
-    seen.onboarding.welcome_busy = before.onboarding.welcome_busy;
-    assert_eq!(seen, before, "{name}: a held create changes nothing else");
+    seen.ui.status = before.ui.status.clone();
+    assert_eq!(seen, before, "{name}: a refused create changes nothing else");
     assert!(st.pending_mnemonic.is_none(), "{name}: no phrase was generated");
     assert!(!st.has_material(), "{name}: nothing was activated");
 }
@@ -222,7 +221,7 @@ fn every_create_is_refused_while_the_boot_unlock_is_pending() {
         assert!(!st.view.onboarding.saved_key_present && !st.saved_key_present);
         assert!(st.view.onboarding.create_replaces_saved, "{name}: published before the result");
         assert!(st.view.onboarding.create_guard_pending, "{name}: clients hold a create until the result");
-        assert_held_or_refused(&mut st, name, actions);
+        assert_refused_checking(&mut st, name, actions);
     }
     // An acknowledgement while only the pending check holds is ignored: the
     // user cannot have seen what a create would replace (Fable note 4).
@@ -230,7 +229,7 @@ fn every_create_is_refused_while_the_boot_unlock_is_pending() {
     prepare(&mut st);
     run(&mut st, O::CreateAcknowledgeReplace);
     assert_eq!(st.create_replace_ack, CreateReplaceAck::None, "ack while pending is ignored");
-    assert_held_or_refused(&mut st, "ack while pending", vec![O::DoorCreateDevice(24).into()]);
+    assert_refused_checking(&mut st, "ack while pending", vec![O::DoorCreateDevice(24).into()]);
     assert!(st.create_replace_ack == CreateReplaceAck::None, "still no acknowledgement");
 }
 
@@ -328,7 +327,7 @@ fn every_create_is_refused_while_the_presence_probe_is_pending() {
         prepare(&mut st);
         assert!(st.view.onboarding.create_replaces_saved, "{name}: published before the probe answers");
         assert!(st.view.onboarding.create_guard_pending, "{name}");
-        assert_held_or_refused(&mut st, name, actions);
+        assert_refused_checking(&mut st, name, actions);
     }
     // No saved wallet: the probe ends the guard.
     let mut st = stub();
@@ -529,17 +528,21 @@ fn a_create_that_starts_clears_the_status() {
     }
 }
 
-/// A refused or held create keeps whatever status stands: it did not start.
+/// A create the guard refuses for a known saved wallet keeps whatever status
+/// stands: it did not start. One refused only because the boot check is
+/// pending says so instead ("Welcome busy", 2026-12-20): it slipped past a
+/// greyed-out Welcome, and a silent refusal would look like a dead button.
 #[test]
 fn a_refused_or_held_create_keeps_the_status() {
     for (name, actions, _) in create_actions() {
-        for mut st in [saved_file_found(), unlock_pending()] {
+        for (pending, mut st) in [(false, saved_file_found()), (true, unlock_pending())] {
             prepare(&mut st);
             st.view.ui.status = STALE.into();
             for a in actions.clone() {
                 run(&mut st, a);
             }
-            assert_eq!(st.view.ui.status.as_str(), STALE, "{name}: refused create leaves the status");
+            let want = if pending { crate::copy::BOOT_CHECK_PENDING_STATUS } else { STALE };
+            assert_eq!(st.view.ui.status.as_str(), want, "{name} pending={pending}: refused create's status");
             assert_eq!(st.view.ui.screen, Route::Onboarding, "{name}");
         }
     }

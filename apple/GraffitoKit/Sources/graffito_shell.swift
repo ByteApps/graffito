@@ -4313,19 +4313,17 @@ public struct OnboardingView: Equatable, Hashable {
      * `in`. True while the boot check of the saved wallet (the auto-unlock,
      * or the presence probe) has not answered. `create_replaces_saved` is
      * set meanwhile (a saved wallet may be there), but a client should not
-     * ask yet: it sends a create tapped now and the shell HOLDS it
-     * (`welcome_busy` is set) until this clears, then runs it, or opens the
-     * replace confirmation (`pending_create_words`) if a saved wallet is
-     * there. A client keeps no held tap of its own.
+     * ask yet: `welcome_busy` is set meanwhile, so Welcome is greyed out,
+     * and a create sent anyway is refused with a status (answered, nothing
+     * held). Once this clears the client confirms only if
+     * `create_replaces_saved` is still set (else it just creates).
      */
     public var createGuardPending: Bool
     /**
      * `in-out`. The create door waiting for the replace confirmation: 0 when
      * the dialog is closed, else the word count the user tapped (Slint's
      * `Onboarding.pending-create-words`, mirrored so the dialog is a view
-     * state a fixture can open). The shell sets it only in that fixture and
-     * when a create held during the boot check finds a saved wallet (the
-     * confirmation opens for the tapped length); it zeroes it off Welcome.
+     * state a fixture can open). The shell never sets it outside fixtures.
      */
     public var pendingCreateWords: Int32
     /**
@@ -4333,23 +4331,25 @@ public struct OnboardingView: Equatable, Hashable {
      * (`DoorCreate*`, `PickEntropySource`, `RestoreSavedKey`), starting at 0
      * and never decreasing in a session. The shell raises it exactly once
      * per accepted action however it ended: a route change, any status, a
-     * create the guard refused, a restore that found the key gone, key
-     * lost; a create held during the boot check is counted when it is
-     * released or dropped, not at the tap. An action Welcome refused
-     * because it was busy or off Welcome is not counted (see
+     * create the guard refused (one sent while the boot check is pending
+     * included: refused with a status, and answered), a restore that found
+     * the key gone, key lost. An action Welcome refused because an accepted
+     * action was in flight, or off Welcome, is not counted (see
      * `welcome_busy`, which clients use instead to grey out Welcome).
      */
     public var welcomeAnswers: UInt64
     /**
-     * Native-only (no Slint twin): Welcome is busy with an accepted action,
-     * so a client greys out ALL of Welcome's actions from this flag alone
-     * (no busy logic of its own). Set while a `RestoreSavedKey` keychain
-     * read runs and while a create tapped before the boot check answered is
-     * held; cleared when that action is answered (`welcome_answers` rises
-     * in the same snapshot) or a held create is dropped. A create, a pick
-     * or import runs inside the call, so it never shows busy. While set the
-     * shell refuses every Welcome door (no answer, no status change, no
-     * keychain read). False in a new shell. Table: "Welcome busy" in
+     * Native-only (no Slint twin): Welcome is busy, so a client greys out
+     * ALL of Welcome's actions from this flag alone (no busy logic of its
+     * own). Set while a `RestoreSavedKey` keychain read runs (cleared when
+     * it is answered: `welcome_answers` rises in the same snapshot) and
+     * while the boot check of the saved wallet is pending
+     * (`create_guard_pending`). A create, a pick or import runs inside the
+     * call, so it never shows busy. While a restore runs the shell refuses
+     * every Welcome door (no answer, no status change, no keychain read);
+     * while the boot check is pending it refuses a create or pick with an
+     * answer and a status, refuses a restore, and still accepts import
+     * (never guarded). False in a new shell. Table: "Welcome busy" in
      * `docs/plans/native-ui-contracts.md`.
      */
     public var welcomeBusy: Bool
@@ -4402,40 +4402,40 @@ public struct OnboardingView: Equatable, Hashable {
          * `in`. True while the boot check of the saved wallet (the auto-unlock,
          * or the presence probe) has not answered. `create_replaces_saved` is
          * set meanwhile (a saved wallet may be there), but a client should not
-         * ask yet: it sends a create tapped now and the shell HOLDS it
-         * (`welcome_busy` is set) until this clears, then runs it, or opens the
-         * replace confirmation (`pending_create_words`) if a saved wallet is
-         * there. A client keeps no held tap of its own.
+         * ask yet: `welcome_busy` is set meanwhile, so Welcome is greyed out,
+         * and a create sent anyway is refused with a status (answered, nothing
+         * held). Once this clears the client confirms only if
+         * `create_replaces_saved` is still set (else it just creates).
          */createGuardPending: Bool, 
         /**
          * `in-out`. The create door waiting for the replace confirmation: 0 when
          * the dialog is closed, else the word count the user tapped (Slint's
          * `Onboarding.pending-create-words`, mirrored so the dialog is a view
-         * state a fixture can open). The shell sets it only in that fixture and
-         * when a create held during the boot check finds a saved wallet (the
-         * confirmation opens for the tapped length); it zeroes it off Welcome.
+         * state a fixture can open). The shell never sets it outside fixtures.
          */pendingCreateWords: Int32, 
         /**
          * Native-only: counts finished Welcome create and restore actions
          * (`DoorCreate*`, `PickEntropySource`, `RestoreSavedKey`), starting at 0
          * and never decreasing in a session. The shell raises it exactly once
          * per accepted action however it ended: a route change, any status, a
-         * create the guard refused, a restore that found the key gone, key
-         * lost; a create held during the boot check is counted when it is
-         * released or dropped, not at the tap. An action Welcome refused
-         * because it was busy or off Welcome is not counted (see
+         * create the guard refused (one sent while the boot check is pending
+         * included: refused with a status, and answered), a restore that found
+         * the key gone, key lost. An action Welcome refused because an accepted
+         * action was in flight, or off Welcome, is not counted (see
          * `welcome_busy`, which clients use instead to grey out Welcome).
          */welcomeAnswers: UInt64, 
         /**
-         * Native-only (no Slint twin): Welcome is busy with an accepted action,
-         * so a client greys out ALL of Welcome's actions from this flag alone
-         * (no busy logic of its own). Set while a `RestoreSavedKey` keychain
-         * read runs and while a create tapped before the boot check answered is
-         * held; cleared when that action is answered (`welcome_answers` rises
-         * in the same snapshot) or a held create is dropped. A create, a pick
-         * or import runs inside the call, so it never shows busy. While set the
-         * shell refuses every Welcome door (no answer, no status change, no
-         * keychain read). False in a new shell. Table: "Welcome busy" in
+         * Native-only (no Slint twin): Welcome is busy, so a client greys out
+         * ALL of Welcome's actions from this flag alone (no busy logic of its
+         * own). Set while a `RestoreSavedKey` keychain read runs (cleared when
+         * it is answered: `welcome_answers` rises in the same snapshot) and
+         * while the boot check of the saved wallet is pending
+         * (`create_guard_pending`). A create, a pick or import runs inside the
+         * call, so it never shows busy. While a restore runs the shell refuses
+         * every Welcome door (no answer, no status change, no keychain read);
+         * while the boot check is pending it refuses a create or pick with an
+         * answer and a status, refuses a restore, and still accepts import
+         * (never guarded). False in a new shell. Table: "Welcome busy" in
          * `docs/plans/native-ui-contracts.md`.
          */welcomeBusy: Bool) {
         self.savedKeyPresent = savedKeyPresent

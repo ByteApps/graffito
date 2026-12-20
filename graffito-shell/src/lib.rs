@@ -14,7 +14,7 @@ uniffi::setup_scaffolding!("graffito_shell");
 /// and fixture snapshots a native front end is built against). Bumped on any
 /// NON-additive change; additive changes keep it. Apps compare it at start-up.
 /// Rules and log: `docs/plans/native-ui-contracts.md`.
-pub const CONTRACT_VERSION: u32 = 1;
+pub const CONTRACT_VERSION: u32 = 2;
 
 pub mod action;
 #[cfg(feature = "app")]

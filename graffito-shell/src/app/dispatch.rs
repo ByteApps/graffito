@@ -366,14 +366,9 @@ impl State {
         match a {
             EntropySourceAction::PickEntropySource(a0) => {
                 let kind: String = a0.into();
-                // iOS "Roll dice" sends `DoorCreate` and this pick together:
-                // a pick right after a held door joins the hold (answered
-                // with it). Otherwise the pick is a create action of its own:
-                // refused while Welcome is busy, and off its two screens.
-                if self.welcome_busy == WelcomeBusy::Held && matches!(self.held_create.as_slice(), [HeldCreate::Door(_)]) {
-                    println!("cb: door-create held boot-check");
-                    self.held_create.push(HeldCreate::Pick(kind));
-                } else if self.welcome_busy != WelcomeBusy::Idle {
+                // A create action of its own: refused while Welcome is busy
+                // with an accepted action, and off its two screens.
+                if self.welcome_busy != WelcomeBusy::Idle {
                     println!("cb: welcome refused busy action=pick-entropy-source");
                 } else if !matches!(self.view.ui.screen, Route::Onboarding | Route::EntropySource) {
                     println!("cb: welcome refused route action=pick-entropy-source");
@@ -439,22 +434,6 @@ impl State {
     /// `scan_cancel` is the shared scan-cancel flag that `Ui.cancel-scan`'s
     /// hand-written handler sets (this is the equivalent of invoking it).
     pub fn nav_back(&mut self, scan_cancel: &std::sync::atomic::AtomicBool, flush: &mut dyn FnMut(&mut State)) -> bool {
-        // Back closes Welcome's replace confirmation (an overlay, listed by
-        // `open_modals`) before anything else: the shell opens it itself when
-        // a create held during the boot check finds a saved wallet, and a
-        // client that reports overlays to the shell's back (Android) must
-        // never have back swallowed by it. Closing it sends no create.
-        if self.view.ui.screen == Route::Onboarding && self.view.onboarding.pending_create_words > 0 {
-            println!("cb: create confirm closed");
-            self.view.onboarding.pending_create_words = 0;
-            return true;
-        }
-        // Back on Welcome while a create is held (Welcome refuses back, so
-        // the system leaves the app): the user is going away, so the tap
-        // must never run later. The hold is answered and busy ends.
-        if self.view.ui.screen == Route::Onboarding {
-            self.drop_held_create();
-        }
         let from = self.view.ui.screen;
         let moved = self.nav_back_step(scan_cancel, flush);
         if moved {

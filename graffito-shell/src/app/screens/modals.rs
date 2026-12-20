@@ -256,7 +256,6 @@ pub fn on_fund_rename_save(&mut self, text: String) {
 
 pub fn on_reset_identity(&mut self) {
         println!("cb: reset-identity");
-        self.drop_held_create();
         // The key-lost state is about the saved blob, which this delete
         // removes, so the state ends once the delete has been attempted and
         // reported Ok. An Err would leave the state set, but on Android

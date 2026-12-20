@@ -234,12 +234,19 @@ pub(crate) fn welcome_refused(&self, action: &str) -> bool {
     }
 
 /// `OnboardingAction::RestoreSavedKey` arrives (the driver's hand-wired arm):
-/// `false` when Welcome refuses it ([`State::welcome_refused`]), and then
-/// the driver starts NO keychain read. Accepted, Welcome is busy until the
+/// `false` when Welcome refuses it ([`State::welcome_refused`], or the boot
+/// check is still pending), and then the driver starts NO keychain read. Accepted, Welcome is busy until the
 /// worker's answer reaches [`State::finish_restore`], and the status is
 /// cleared ([`State::on_restore_saved_key_start`]).
 pub fn begin_restore_saved_key(&mut self) -> bool {
         if self.welcome_refused("restore-saved-key") {
+            return false;
+        }
+        // The door shows only once the boot check found a wallet; while the
+        // check (possibly the auto-unlock's own read) is pending, a restore
+        // would be a second keychain read.
+        if self.boot_check_pending {
+            println!("cb: welcome refused boot-check action=restore-saved-key");
             return false;
         }
         self.welcome_busy = WelcomeBusy::Restore;
@@ -250,7 +257,7 @@ pub fn begin_restore_saved_key(&mut self) -> bool {
 /// A Welcome create action (`DoorCreate*`) or the entropy-source pick from
 /// `dispatch_onboarding` / `dispatch_entropy_source`: refused by
 /// [`State::welcome_refused`] (no answer), else busy and answered once by
-/// [`State::answer_welcome`] (or held by the handler).
+/// [`State::answer_welcome`].
 pub(crate) fn welcome_create(&mut self, action: &str, handler: impl FnOnce(&mut Self)) {
         if self.welcome_refused(action) {
             return;
@@ -290,9 +297,6 @@ pub fn welcome_answered(&mut self) {
 /// [`State::welcome_answered`] however it ends: a panicking handler is still
 /// answered, then its panic carries on to the caller's guard (the driver's
 /// `step` catches and logs it) unchanged. The payload is passed on unread.
-/// The one exception: a handler that HELD its create (`WelcomeBusy::Held`)
-/// is not answered yet; [`State::release_held_create`] or
-/// [`State::drop_held_create`] answers it.
 pub fn answer_welcome(&mut self, handler: impl FnOnce(&mut Self)) {
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             #[cfg(test)]
@@ -301,14 +305,6 @@ pub fn answer_welcome(&mut self, handler: impl FnOnce(&mut Self)) {
             }
             handler(self)
         }));
-        if r.is_err() {
-            // A panic answers whatever the handler was doing, a hold included.
-            self.held_create.clear();
-        } else if self.welcome_busy == WelcomeBusy::Held {
-            // The handler held the create (boot check pending): it is answered
-            // when the hold is released or dropped, not now.
-            return;
-        }
         // The one clear of Welcome busy for an answered action.
         self.welcome_busy = WelcomeBusy::Idle;
         self.welcome_answered();
@@ -348,7 +344,7 @@ pub fn on_door_import(&mut self) {
     }
 
 pub fn on_door_create(&mut self, words: i32) {
-        if self.create_refused_or_held(HeldCreate::Door(words)) {
+        if self.create_refused_or_checking() {
             return;
         }
         self.view.ui.status = "".into();
@@ -389,7 +385,7 @@ fn begin_direct_create(&mut self, words: i32, keep_dice: bool) -> bool {
 /// words, from device randomness only. ONE action, so no intermediate route
 /// is ever published (the driver publishes after the handler returns).
 pub fn on_door_create_device(&mut self, words: i32) {
-        if self.create_refused_or_held(HeldCreate::Device(words)) {
+        if self.create_refused_or_checking() {
             return;
         }
         // A create is starting: its answer (even a repeat of the status on
@@ -412,7 +408,7 @@ pub fn on_door_create_device(&mut self, words: i32) {
 /// System back from it returns to Welcome (`ui.return_screen = Onboarding`
 /// is the marker `back_step` reads).
 pub fn on_door_create_dice(&mut self, words: i32) {
-        if self.create_refused_or_held(HeldCreate::Dice(words)) {
+        if self.create_refused_or_checking() {
             return;
         }
         // A create is starting: its answer (even a repeat of the status on
@@ -433,7 +429,7 @@ pub fn on_door_create_dice(&mut self, words: i32) {
 /// `backup_words.entropy_salt` the UI wrote before this action. Nothing about
 /// it (not even its length) is logged.
 pub fn on_door_create_with_salt(&mut self, words: i32) {
-        if self.create_refused_or_held(HeldCreate::Salt(words)) {
+        if self.create_refused_or_checking() {
             return;
         }
         self.view.ui.status = "".into();

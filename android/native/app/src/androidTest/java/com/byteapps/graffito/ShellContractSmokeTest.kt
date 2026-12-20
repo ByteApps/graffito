@@ -21,7 +21,7 @@ import uniffi.graffito_shell.Secret
 class ShellContractSmokeTest {
     @Test
     fun contractVersionMatches() {
-        assertEquals(1u, contractVersion())
+        assertEquals(2u, contractVersion())
         assertEquals(EXPECTED_CONTRACT_VERSION, contractVersion())
     }
 

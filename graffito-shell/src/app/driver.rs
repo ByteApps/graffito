@@ -1075,8 +1075,8 @@ impl State {
             }
             Action::Onboarding(OnboardingAction::RestoreSavedKey) => {
                 println!("cb: restore-saved-key");
-                // Welcome's gate: refused while Welcome is busy (a second tap,
-                // a held create) or off Welcome, and then NO keychain read
+                // Welcome's gate: refused while Welcome is busy (a second tap)
+                // or off Welcome, and then NO keychain read
                 // starts. Accepted, it sets `welcome_busy` and clears the
                 // status, so the status the answer shows belongs to this
                 // restore (see native-ui-contracts.d).

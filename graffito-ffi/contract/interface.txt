@@ -1,4 +1,4 @@
-contract_version 1
+contract_version 2
 record AccountItem
   index: i32
   address: String

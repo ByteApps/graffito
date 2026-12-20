@@ -497,7 +497,7 @@ mod shell_tests {
     #[test]
     fn contract_version_is_the_shell_constant() {
         assert_eq!(contract_version(), graffito_shell::CONTRACT_VERSION);
-        assert_eq!(contract_version(), 1);
+        assert_eq!(contract_version(), 2);
     }
 
     #[test]
