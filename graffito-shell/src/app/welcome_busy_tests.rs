@@ -723,6 +723,57 @@ fn a_panicking_welcome_action_still_ends_busy() {
     st.settle_screens();
     assert_eq!(st.welcome_answers, before + 1);
     assert_idle(&st, "held replay panic");
+
+    // The boot unlock's outcome panics (an activation that panics on
+    // `Ok(Some)`): the held create is still released (here dropped back to
+    // the confirmation path's answer), busy ends, and the panic carries on.
+    let mut st = stub();
+    st.auto_unlock = true;
+    st.begin_boot_saved_key_check();
+    st.settle_screens();
+    run(&mut st, O::DoorCreateDevice(24));
+    assert_eq!(st.welcome_busy, WelcomeBusy::Held);
+    let before = st.welcome_answers;
+    crate::app::PANIC_NEXT_UNLOCK_OUTCOME.with(|p| p.set(true));
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| st.apply_unlock_result(Ok(Some(ABANDON.to_string())))));
+    assert!(r.is_err(), "the panic is passed on");
+    assert!(!crate::app::PANIC_NEXT_UNLOCK_OUTCOME.with(|p| p.get()), "the seam fired");
+    st.settle_screens();
+    assert!(!st.boot_check_pending);
+    assert_eq!(st.welcome_answers, before + 1, "the held create was answered");
+    assert_idle(&st, "unlock outcome panic");
+    assert!(!st.has_material(), "the activation never ran");
+    // Welcome takes a create again (no saved wallet is known: it runs).
+    run(&mut st, O::DoorCreateDevice(12));
+    assert_eq!(st.view.ui.screen, Route::BackupWords, "Welcome is usable without a relaunch");
+}
+
+/// A held `DoorCreateWithSalt` that does not run takes the typed salt with
+/// it: dropped (Back on Welcome) or turned into the replace confirmation.
+#[test]
+fn a_held_salted_create_that_does_not_run_clears_the_salt() {
+    let held_salt = || {
+        let mut st = boot_pending();
+        run(&mut st, O::DoorCreateWithSalt(24));
+        assert_eq!(st.held_create, vec![HeldCreate::Salt(24)]);
+        assert!(!st.view.backup_words.entropy_salt.as_str().is_empty(), "the salt waits with the hold");
+        st
+    };
+    let mut st = held_salt();
+    assert!(!back(&mut st));
+    assert_idle(&st, "dropped");
+    assert!(st.view.backup_words.entropy_salt.as_str().is_empty(), "dropped: the salt is cleared");
+
+    let mut st = held_salt();
+    probe(&mut st, true);
+    assert_eq!(st.view.onboarding.pending_create_words, 24, "the confirmation is open");
+    assert!(st.view.backup_words.entropy_salt.as_str().is_empty(), "confirmation: the salt is cleared");
+
+    // Negative control: released with no saved wallet, it runs with the salt.
+    let mut st = held_salt();
+    probe(&mut st, false);
+    assert_eq!(st.view.ui.screen, Route::BackupWords, "the salted create ran");
+    assert!(!st.view.backup_words.entropy_salt.as_str().is_empty(), "kept while in the create flow");
 }
 
 #[test]

@@ -56,6 +56,9 @@ thread_local! {
     /// Test seam: the next handler run by [`State::answer_welcome`] on this
     /// thread panics before it starts.
     pub(crate) static PANIC_NEXT_WELCOME_HANDLER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Test seam: the next boot-unlock outcome applied on this thread
+    /// (`State::apply_unlock_result`'s branches) panics before it starts.
+    pub(crate) static PANIC_NEXT_UNLOCK_OUTCOME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 impl State {

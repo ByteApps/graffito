@@ -2076,11 +2076,16 @@ pub(crate) fn create_refused_or_held(&mut self, step: HeldCreate) -> bool {
     self.create_refused()
 }
 
-/// Answer `n` held actions without running them: one `welcome_answers` bump
-/// each (each was sent as its own action) and Welcome is no longer busy.
-fn answer_held(&mut self, n: usize) {
+/// Answer held actions without running them: one `welcome_answers` bump
+/// each (each was sent as its own action) and Welcome is no longer busy. A
+/// held `DoorCreateWithSalt` that will not run takes the typed salt with it
+/// (the user's own randomness must not wait in the view for a later create).
+fn answer_held(&mut self, held: &[HeldCreate]) {
     self.welcome_busy = WelcomeBusy::Idle;
-    for _ in 0..n {
+    if held.iter().any(|h| matches!(h, HeldCreate::Salt(_))) {
+        self.view.backup_words.entropy_salt = "".into();
+    }
+    for _ in held {
         self.welcome_answered();
     }
 }
@@ -2091,8 +2096,8 @@ fn answer_held(&mut self, n: usize) {
 pub(crate) fn drop_held_create(&mut self) {
     if !self.held_create.is_empty() {
         println!("cb: door-create held dropped");
-        let n = std::mem::take(&mut self.held_create).len();
-        self.answer_held(n);
+        let held = std::mem::take(&mut self.held_create);
+        self.answer_held(&held);
     }
 }
 
@@ -2112,7 +2117,7 @@ pub(crate) fn release_held_create(&mut self) {
     let held = std::mem::take(&mut self.held_create);
     if self.view.ui.screen != Route::Onboarding {
         println!("cb: door-create held dropped");
-        self.answer_held(held.len());
+        self.answer_held(&held);
         return;
     }
     if self.create_replaces_saved() {
@@ -2123,7 +2128,7 @@ pub(crate) fn release_held_create(&mut self) {
             }
             _ => println!("cb: door-create held dropped"),
         }
-        self.answer_held(held.len());
+        self.answer_held(&held);
         return;
     }
     println!("cb: door-create held run");

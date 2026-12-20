@@ -971,6 +971,15 @@ counts real-backend paths; the contract test
 
 ### Welcome busy (`OnboardingView::welcome_busy`, 2026-12-20)
 
+This section covers the native contract only (the driver behind the
+Swift and Kotlin apps). The Slint app's "Continue with saved key" door is
+hand-wired in `src/lib.rs` (`on_restore_saved_key`) and does not go through
+Welcome's gate: a second Slint tap still starts a second keychain read, and
+Slint has no `welcome_busy` twin. Its create and import doors share
+`dispatch_onboarding`, so they are gated, but Slint never sends a create
+while the boot check is pending (`request-create` returns early), so it
+never holds one.
+
 The shell owns Welcome's busy state. `welcome_busy` is one published flag:
 true while Welcome is busy with an action it accepted. A client greys out
 ALL of Welcome's actions from `welcome_busy` alone and keeps no busy logic of
@@ -1017,7 +1026,9 @@ second action from inside the first one's handler. Every path that bumps
 `welcome_answers` also clears busy: `State::answer_welcome` (panic-safe; a
 create handler, a held create's replay, and through it `finish_restore`)
 and the drop or confirmation of a held create, which answers each held
-action without running it. The fixture `onboarding-busy` shows Welcome
+action without running it (and clears the typed salt of a held
+`DoorCreateWithSalt`). The boot unlock's answer releases a hold even if
+applying it panics. The fixture `onboarding-busy` shows Welcome
 busy with the "Continue with saved key" door (a restore in flight), so a
 client can test its greyed-out state without timing tricks.
 

@@ -109,6 +109,25 @@ pub fn apply_unlock_result(&mut self, r: Result<Option<String>, String>) {
     // The boot unlock answered: from here the branches below say whether a
     // saved wallet is there (`create_replaces_saved` reads them).
     s.boot_check_pending = false;
+    // The release below runs even if a branch panics (an activation that
+    // panics on `Ok(Some)`): the check has answered, so nothing else would
+    // release a held create and Welcome would stay busy until relaunch.
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.apply_unlock_outcome(r)));
+    // After the branches above said whether a saved wallet is there.
+    s.release_held_create();
+    if let Err(payload) = outcome {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+/// The branches of [`State::apply_unlock_result`], split out so the release
+/// of a held create can follow them even when one panics.
+fn apply_unlock_outcome(&mut self, r: Result<Option<String>, String>) {
+    let s = self;
+    #[cfg(test)]
+    if crate::app::PANIC_NEXT_UNLOCK_OUTCOME.with(|p| p.replace(false)) {
+        panic!("unlock outcome test seam");
+    }
     match r {
         // Boot path, not onboarding: never create a notebook here. A key was
         // read, so a saved wallet exists even if activating it fails.
@@ -158,8 +177,6 @@ pub fn apply_unlock_result(&mut self, r: Result<Option<String>, String>) {
             s.view.ui.status = format!("keychain: {e}").into();
         }
     }
-    // After the branches above said whether a saved wallet is there.
-    s.release_held_create();
 }
 
 pub fn on_copy_text(&mut self, kind: String, text: &str) {
