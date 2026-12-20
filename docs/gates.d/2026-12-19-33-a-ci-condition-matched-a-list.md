@@ -1,0 +1,1 @@
+A CI condition matched a list of outcomes and missed the real one (#109: a runner shortage came back as "cancelled" and the re-run was skipped). Condition on "not success" and let the step check the evidence.
