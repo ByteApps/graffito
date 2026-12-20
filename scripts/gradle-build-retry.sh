@@ -47,7 +47,7 @@ run_build() {
     fi
     why=
     if rate_limited "$log"; then
-      why=" (HTTP 429: the repository is rate limiting this runner)"
+      why=" (an HTTP 429 was seen: a repository may be rate limiting this runner)"
     fi
     wait_s=$((60 * attempt))
     [ "$attempt" -ge 3 ] || echo "::warning::Gradle dependency download failed$why (attempt $attempt of 3); retrying in ${wait_s}s."
@@ -62,7 +62,7 @@ run_build() {
     # Every retry refreshes, a 429 included (#135: a retry without the flag replayed the cached miss in 3 s).
     refresh="--refresh-dependencies --info"
   done
-  echo "::error::Gradle dependency download failed $attempt times."
+  echo "::error::Gradle dependency download failed $attempt times$why."
   return 1
 }
 

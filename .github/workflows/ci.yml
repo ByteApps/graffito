@@ -311,7 +311,6 @@ jobs:
       - name: Gradle retry logic self-test (captured logs, fake gradlew)
         run: scripts/gradle-build-retry.sh --self-test
       - name: Build the UniFFI library with test hooks (x86_64)
-        timeout-minutes: 15   # 3 min 11 s in run 50615356169 (warm cache); 15 covers a cold cache
         run: |
           # Same command as scripts/build-bridge.sh --android --test-hooks,
           # for the emulator's ABI. The instrumented tests need the hooks
@@ -434,7 +433,7 @@ jobs:
           echo "SHARD_CLASSES=$classes" >> "$GITHUB_ENV"
       - name: Instrumentation tests (API 36, x86_64, Google APIs)
         uses: reactivecircus/android-emulator-runner@v2
-        # A shard's boot and tests take about 25 minutes; a hang fails here, not at the 60-minute job limit.
+        # A shard's tests took 14 min 19 s in run 50615356169; a hang fails here, not at the 100-minute job limit.
         timeout-minutes: 40
         with:
           api-level: 36

@@ -17,7 +17,16 @@ fail() { echo "pr-merge-check: $*" >&2; exit 2; }
 origin_names_repo() {
   local url
   url="$(git remote get-url origin 2>/dev/null)" || return 1
-  [[ "$url" =~ github\.com[:/]$1(\.git)?$ ]]
+  # Literal, case-insensitive comparison of the path after an anchored github.com host (GitHub ignores case).
+  local path
+  case "$url" in
+    git@github.com:*) path="${url#git@github.com:}" ;;
+    https://github.com/*) path="${url#https://github.com/}" ;;
+    ssh://git@github.com/*) path="${url#ssh://git@github.com/}" ;;
+    *) return 1 ;;
+  esac
+  path="${path%.git}"
+  [ "$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" ]
 }
 # has_workflow_file <newline-separated file list>
 has_workflow_file() { case $'\n'"$1" in *$'\n.github/workflows/'*) return 0 ;; *) return 1 ;; esac; }
@@ -44,6 +53,14 @@ if [ "${1:-}" = "--self-test" ]; then
     git -C "$t/r" remote set-url origin "$u"
     rc=0; (cd "$t/r" && origin_names_repo ByteApps/graffito) || rc=$?;  expect "origin $u accepted" 0 "$rc"
   done
+  for u in git@github.com:byteapps/graffito.git ssh://git@github.com/ByteApps/graffito.git; do
+    git -C "$t/r" remote set-url origin "$u"
+    rc=0; (cd "$t/r" && origin_names_repo ByteApps/graffito) || rc=$?;  expect "origin $u accepted" 0 "$rc"
+  done
+  for u in https://evilgithub.com/ByteApps/graffito.git git@github.com:ByteAppsXgraffito.git; do
+    git -C "$t/r" remote set-url origin "$u"
+    rc=0; (cd "$t/r" && origin_names_repo ByteApps/graffito) || rc=$?;  expect "origin $u rejected" 1 "$rc"
+  done
   rc=0; has_workflow_file $'a.txt\n.github/workflows/ci.yml' || rc=$?;  expect "workflow file found" 0 "$rc"
   rc=0; has_workflow_file $'a.txt\n.github/workflows' || rc=$?;         expect "bare dir name is not a workflow" 1 "$rc"
   rc=0; has_workflow_file $'x/.github/workflows/ci.yml' || rc=$?;        expect "nested path is not a workflow" 1 "$rc"
@@ -54,9 +71,11 @@ fi
 pr="${1:-}"; repo="${2:-ByteApps/graffito}"
 [ -n "$pr" ] || fail "usage: scripts/pr-merge-check.sh <pr-number> [repo] | --self-test"
 origin_names_repo "$repo" || fail "origin ($(git remote get-url origin 2>/dev/null || echo 'none')) does not name $repo; run this from a clone of $repo"
-refs="$(gh pr view "$pr" -R "$repo" --json baseRefName,headRefName --jq '.baseRefName+" "+.headRefName')" \
+# A fork's head branch is not on origin, and a same-named origin branch would be compared instead.
+refs="$(gh pr view "$pr" -R "$repo" --json baseRefName,headRefName,isCrossRepository --jq '.baseRefName+" "+.headRefName+" "+(.isCrossRepository|tostring)')" \
   || fail "could not read #$pr in $repo (number, auth or network)"
-read -r base head <<<"$refs"
+read -r base head cross <<<"$refs"
+[ "${cross:-}" = "false" ] || fail "#$pr comes from a fork; merge-check it by hand (its head is not on origin)"
 [ -n "${base:-}" ] && [ -n "${head:-}" ] || fail "#$pr in $repo has no base or head branch"
 # Paginate: `gh pr view --json files` stops at 100 files. Read into a variable, not `| grep -q`: under pipefail a
 # grep that exits at the first match SIGPIPEs the producer and the pipeline reads as a failure.

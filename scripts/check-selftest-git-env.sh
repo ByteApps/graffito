@@ -10,7 +10,11 @@ before="$(cat "$d/decoy/.git/config")"
 bad=0
 for t in "scripts/pr-merge-check.sh --self-test"; do
   # shellcheck disable=SC2086
-  GIT_DIR="$d/decoy/.git" GIT_INDEX_FILE="$d/decoy/.git/index" bash "$root/"$t >/dev/null 2>&1
+  # It must also run and pass: a self-test that dies before its first git command leaves the decoy alone too.
+  if ! out="$(GIT_DIR="$d/decoy/.git" GIT_INDEX_FILE="$d/decoy/.git/index" bash "$root/"$t 2>&1)" \
+     || ! grep -q "self-test ok" <<<"$out"; then
+    echo "check-selftest-git-env: $t did not run to 'self-test ok' under a hook's GIT_DIR"; bad=1
+  fi
   if [ "$(cat "$d/decoy/.git/config")" != "$before" ]; then
     echo "check-selftest-git-env: $t changed the repository GIT_DIR points at"; bad=1
     printf '%s\n' "$before" > "$d/decoy/.git/config"
