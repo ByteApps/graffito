@@ -725,8 +725,10 @@ fn a_panicking_welcome_action_still_ends_busy() {
     assert_idle(&st, "held replay panic");
 
     // The boot unlock's outcome panics (an activation that panics on
-    // `Ok(Some)`): the held create is still released (here dropped back to
-    // the confirmation path's answer), busy ends, and the panic carries on.
+    // `Ok(Some)`, or any branch before it sets the saved-wallet flags): the
+    // flags cannot be trusted, so the held create is DROPPED, never run and
+    // never turned into a confirmation; it is answered, busy ends, and the
+    // panic carries on.
     let mut st = stub();
     st.auto_unlock = true;
     st.begin_boot_saved_key_check();
@@ -740,12 +742,22 @@ fn a_panicking_welcome_action_still_ends_busy() {
     assert!(!crate::app::PANIC_NEXT_UNLOCK_OUTCOME.with(|p| p.get()), "the seam fired");
     st.settle_screens();
     assert!(!st.boot_check_pending);
-    assert_eq!(st.welcome_answers, before + 1, "the held create was answered");
+    assert_eq!(st.view.ui.screen, Route::Onboarding, "the held create did not run");
+    assert!(st.pending_mnemonic.is_none(), "no phrase was generated");
+    assert_eq!(st.view.onboarding.pending_create_words, 0, "no confirmation was opened");
+    assert_eq!(st.welcome_answers, before + 1, "the held create was answered, once");
     assert_idle(&st, "unlock outcome panic");
     assert!(!st.has_material(), "the activation never ran");
-    // Welcome takes a create again (no saved wallet is known: it runs).
+    // Welcome takes a fresh create without a relaunch: the check answered
+    // and no wallet flag was set, so this tap runs (and it is this tap that
+    // leaves Welcome: the route was Onboarding just before it).
+    assert_eq!(st.view.ui.screen, Route::Onboarding);
+    assert!(!st.view.onboarding.create_replaces_saved);
+    let before = st.welcome_answers;
     run(&mut st, O::DoorCreateDevice(12));
-    assert_eq!(st.view.ui.screen, Route::BackupWords, "Welcome is usable without a relaunch");
+    assert_eq!(st.view.ui.screen, Route::BackupWords, "the fresh tap ran");
+    assert_eq!(st.view.ui.backup_word_list.len(), 12, "the fresh 12-word tap, not the dropped 24");
+    assert_eq!(st.welcome_answers, before + 1);
 }
 
 /// A held `DoorCreateWithSalt` that does not run takes the typed salt with

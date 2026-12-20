@@ -1027,8 +1027,9 @@ second action from inside the first one's handler. Every path that bumps
 create handler, a held create's replay, and through it `finish_restore`)
 and the drop or confirmation of a held create, which answers each held
 action without running it (and clears the typed salt of a held
-`DoorCreateWithSalt`). The boot unlock's answer releases a hold even if
-applying it panics. The fixture `onboarding-busy` shows Welcome
+`DoorCreateWithSalt`). If applying the boot unlock's answer panics, the
+saved-wallet flags cannot be trusted, so a held create is dropped (answered,
+busy ends), never run and never turned into a confirmation. The fixture `onboarding-busy` shows Welcome
 busy with the "Continue with saved key" door (a restore in flight), so a
 client can test its greyed-out state without timing tricks.
 

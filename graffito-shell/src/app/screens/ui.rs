@@ -109,14 +109,21 @@ pub fn apply_unlock_result(&mut self, r: Result<Option<String>, String>) {
     // The boot unlock answered: from here the branches below say whether a
     // saved wallet is there (`create_replaces_saved` reads them).
     s.boot_check_pending = false;
-    // The release below runs even if a branch panics (an activation that
+    // A held create is answered even if a branch panics (an activation that
     // panics on `Ok(Some)`): the check has answered, so nothing else would
-    // release a held create and Welcome would stay busy until relaunch.
+    // answer it and Welcome would stay busy until relaunch.
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.apply_unlock_outcome(r)));
-    // After the branches above said whether a saved wallet is there.
-    s.release_held_create();
-    if let Err(payload) = outcome {
-        std::panic::resume_unwind(payload);
+    match outcome {
+        // After the branches above said whether a saved wallet is there.
+        Ok(()) => s.release_held_create(),
+        Err(payload) => {
+            // The branch may have panicked before it set the saved-wallet
+            // flags, so they cannot say whether a create would replace a
+            // wallet: the hold is DROPPED (answered, busy ends, a held salt is
+            // cleared), never run and never turned into a confirmation.
+            s.drop_held_create();
+            std::panic::resume_unwind(payload);
+        }
     }
 }
 
