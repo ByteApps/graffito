@@ -488,3 +488,45 @@ fn after_the_ack_regenerate_and_dice_continue_create_as_before() {
     assert!(st.has_material(), "dice continue after the ack activates");
     assert_eq!(st.view.ui.screen, Route::Notebooks);
 }
+
+// ---- status cleared when a Welcome restore or create starts ------------------
+
+const STALE: &str = "unlock cancelled, try again";
+
+/// A create that starts clears `ui.status`, so its answer (even a repeat of
+/// the text on screen) is a change a client can see.
+#[test]
+fn a_create_that_starts_clears_the_status() {
+    for (name, actions, lands) in create_actions() {
+        let mut st = stub();
+        prepare(&mut st);
+        st.view.ui.status = STALE.into();
+        assert_runs(&mut st, name, actions, lands);
+        assert_eq!(st.view.ui.status.as_str(), "", "{name}: status cleared when the create started");
+    }
+}
+
+/// A refused or held create keeps whatever status stands: it did not start.
+#[test]
+fn a_refused_or_held_create_keeps_the_status() {
+    for (name, actions, _) in create_actions() {
+        for mut st in [saved_file_found(), unlock_pending()] {
+            prepare(&mut st);
+            st.view.ui.status = STALE.into();
+            for a in actions.clone() {
+                run(&mut st, a);
+            }
+            assert_eq!(st.view.ui.status.as_str(), STALE, "{name}: refused create leaves the status");
+            assert_eq!(st.view.ui.screen, Route::Onboarding, "{name}");
+        }
+    }
+}
+
+/// `RestoreSavedKey` starts: the driver calls this right before the worker.
+#[test]
+fn restore_saved_key_start_clears_the_status() {
+    let mut st = saved_file_found();
+    st.view.ui.status = STALE.into();
+    st.on_restore_saved_key_start();
+    assert_eq!(st.view.ui.status.as_str(), "");
+}

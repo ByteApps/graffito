@@ -949,6 +949,9 @@ impl State {
             }
             Action::Onboarding(OnboardingAction::RestoreSavedKey) => {
                 println!("cb: restore-saved-key");
+                // Published before the worker answers, so the answer is
+                // always a change (see native-ui-contracts.d).
+                self.on_restore_saved_key_start();
                 // The gated read waits on a person: a worker, never the actor.
                 ctx.off_thread(
                     Duration::ZERO,

@@ -193,6 +193,16 @@ pub fn on_create_acknowledge_replace(&mut self) {
         }
     }
 
+/// `OnboardingAction::RestoreSavedKey` starts: clear `ui.status` so the
+/// answer (the same text as one already on screen included) always arrives
+/// as a change; a front end that disabled Welcome while the restore runs
+/// ends that state on any later non-empty status. Called by the driver
+/// right before it starts the gated read on a worker; nothing about the read
+/// or the activation lives here.
+pub fn on_restore_saved_key_start(&mut self) {
+        self.view.ui.status = "".into();
+    }
+
 pub fn on_door_import(&mut self) {
         println!("cb: door=import");
         self.dice_rolls = Zeroizing::new(String::new());
@@ -215,6 +225,7 @@ pub fn on_door_create(&mut self, words: i32) {
         if self.create_refused() {
             return;
         }
+        self.view.ui.status = "".into();
         println!("cb: door=create words={words}");
         self.view.backup_words.entropy_salt = "".into();
         self.new_word_count = words as usize;
@@ -255,6 +266,9 @@ pub fn on_door_create_device(&mut self, words: i32) {
         if self.create_refused() {
             return;
         }
+        // A create is starting: its answer (even a repeat of the status on
+        // screen) must arrive as a change.
+        self.view.ui.status = "".into();
         if !self.begin_direct_create(words, false) {
             return;
         }
@@ -275,6 +289,9 @@ pub fn on_door_create_dice(&mut self, words: i32) {
         if self.create_refused() {
             return;
         }
+        // A create is starting: its answer (even a repeat of the status on
+        // screen) must arrive as a change.
+        self.view.ui.status = "".into();
         if !self.begin_direct_create(words, true) {
             return;
         }
@@ -293,6 +310,7 @@ pub fn on_door_create_with_salt(&mut self, words: i32) {
         if self.create_refused() {
             return;
         }
+        self.view.ui.status = "".into();
         if !matches!(words, 12 | 18 | 24) {
             let _ = self.begin_direct_create(words, false);
             return;
