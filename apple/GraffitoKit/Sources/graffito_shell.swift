@@ -4333,9 +4333,12 @@ public struct OnboardingView: Equatable, Hashable {
      * per accepted action however it ended: a route change, any status, a
      * create the guard refused (one sent while the boot check is pending
      * included: refused with a status, and answered), a restore that found
-     * the key gone, key lost. An action Welcome refused because an accepted
-     * action was in flight, or off Welcome, is not counted (see
-     * `welcome_busy`, which clients use instead to grey out Welcome).
+     * the key gone, key lost. A Welcome action refused because an accepted
+     * one was in flight, or a restore refused while the boot check is
+     * pending, is answered too (+1, with a status), so a client that does
+     * not read `welcome_busy` yet sees no dead button; a pick refused on
+     * Welcome is answered without a new status. A door refused off Welcome
+     * is not counted (no client can send it there).
      */
     public var welcomeAnswers: UInt64
     /**
@@ -4346,10 +4349,11 @@ public struct OnboardingView: Equatable, Hashable {
      * while the boot check of the saved wallet is pending
      * (`create_guard_pending`). A create, a pick or import runs inside the
      * call, so it never shows busy. While a restore runs the shell refuses
-     * every Welcome door (no answer, no status change, no keychain read);
-     * while the boot check is pending it refuses a create or pick with an
-     * answer and a status, refuses a restore, and still accepts import
-     * (never guarded). False in a new shell. Table: "Welcome busy" in
+     * every Welcome door with an answer and `copy::WELCOME_BUSY_STATUS`,
+     * and starts no second keychain read; while the boot check is pending
+     * it refuses a create, pick or restore with an answer and
+     * `copy::BOOT_CHECK_PENDING_STATUS`, and still accepts import (never
+     * guarded). False in a new shell. Table: "Welcome busy" in
      * `docs/plans/native-ui-contracts.md`.
      */
     public var welcomeBusy: Bool
@@ -4420,9 +4424,12 @@ public struct OnboardingView: Equatable, Hashable {
          * per accepted action however it ended: a route change, any status, a
          * create the guard refused (one sent while the boot check is pending
          * included: refused with a status, and answered), a restore that found
-         * the key gone, key lost. An action Welcome refused because an accepted
-         * action was in flight, or off Welcome, is not counted (see
-         * `welcome_busy`, which clients use instead to grey out Welcome).
+         * the key gone, key lost. A Welcome action refused because an accepted
+         * one was in flight, or a restore refused while the boot check is
+         * pending, is answered too (+1, with a status), so a client that does
+         * not read `welcome_busy` yet sees no dead button; a pick refused on
+         * Welcome is answered without a new status. A door refused off Welcome
+         * is not counted (no client can send it there).
          */welcomeAnswers: UInt64, 
         /**
          * Native-only (no Slint twin): Welcome is busy, so a client greys out
@@ -4432,10 +4439,11 @@ public struct OnboardingView: Equatable, Hashable {
          * while the boot check of the saved wallet is pending
          * (`create_guard_pending`). A create, a pick or import runs inside the
          * call, so it never shows busy. While a restore runs the shell refuses
-         * every Welcome door (no answer, no status change, no keychain read);
-         * while the boot check is pending it refuses a create or pick with an
-         * answer and a status, refuses a restore, and still accepts import
-         * (never guarded). False in a new shell. Table: "Welcome busy" in
+         * every Welcome door with an answer and `copy::WELCOME_BUSY_STATUS`,
+         * and starts no second keychain read; while the boot check is pending
+         * it refuses a create, pick or restore with an answer and
+         * `copy::BOOT_CHECK_PENDING_STATUS`, and still accepts import (never
+         * guarded). False in a new shell. Table: "Welcome busy" in
          * `docs/plans/native-ui-contracts.md`.
          */welcomeBusy: Bool) {
         self.savedKeyPresent = savedKeyPresent
