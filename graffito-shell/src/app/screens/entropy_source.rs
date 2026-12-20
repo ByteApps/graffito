@@ -10,6 +10,7 @@ pub fn on_pick_entropy_source(&mut self, kind: String) {
         if self.create_refused() {
             return;
         }
+        self.view.ui.status = "".into();
         let words = self.new_word_count;
         println!("cb: entropy-source {kind} words={words}");
         match kind.as_str() {

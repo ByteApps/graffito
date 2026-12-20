@@ -298,6 +298,7 @@ record OnboardingView
   create_replace_warning: String
   create_guard_pending: bool
   pending_create_words: i32
+  welcome_answers: u64
 record PayFromView
   coin_strategy: i32
   spending_summary: String
