@@ -275,9 +275,9 @@ jobs:
     name: Native Android tests (shard ${{ matrix.shard }} of 4)
     runs-on: ubuntu-latest
     # Step limits: UniFFI build 15 + Gradle 30 + system image 5 + emulator 40 = 90 min, plus ~5 min for everything
-    # else (each under 1 min in run 50615356169, which took ~21.5 min whole) = 95, the job limit. The limits are
+    # else (each under 1 min in run 50615356169, which took ~21.5 min whole) = 95, under the job limit of 100. The limits are
     # a ceiling, not an expectation: a green shard takes ~21.5 min (#142 review).
-    timeout-minutes: 95
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
