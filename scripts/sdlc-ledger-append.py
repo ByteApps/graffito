@@ -153,6 +153,8 @@ def main(argv=None):
     ap.add_argument("--repo", default="ByteApps/graffito")
     ap.add_argument("--ledger", default=os.environ.get("SDLC_LEDGER", str(DEFAULT_LEDGER)))
     a = ap.parse_args(argv)
+    if a.sha and not re.fullmatch(r"[0-9a-f]{40}", a.sha):
+        ap.error("--sha must be the full 40-character lowercase hex commit id, got %r (git rev-parse <ref> prints it)" % a.sha)
     if a.stdin and not a.sha:
         ap.error("--stdin needs --sha: the PR's current head may not be the commit that was reviewed")
     try:
@@ -168,6 +170,8 @@ def main(argv=None):
         at = (t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     # --at without --sha stores no sha (the record is keyed on its time); the PR's current head is never guessed in that case.
     sha = a.sha or (None if a.at else head_sha(a.pr, a.repo))
+    if sha and not re.fullmatch(r"[0-9a-f]{40}", sha):
+        sha = None  # gh answered with something that is not a commit id
     if not sha and not a.at:
         ap.error("no --sha given and the PR's head could not be read: give --sha, or --at to key the record on its time")
     level = a.level if a.level is not None else ("medium" if a.kind == "code-review" else "")

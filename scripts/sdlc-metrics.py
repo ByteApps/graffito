@@ -1256,8 +1256,8 @@ def self_test():
 
             # 6, 2, 11: level default per kind, the pre_existing and other buckets, --at normalised.
             lp = Path(d) / "l.jsonl"
-            app.main(["--pr", "3", "--sha", "abc", "--kind", "key-review", "--verdict", "APPROVE", "--at", "2026-12-05T12:00:00+02:00", "--ledger", str(lp)])
-            app.main(["--pr", "3", "--sha", "abc", "--kind", "code-review", "--ledger", str(lp)])
+            app.main(["--pr", "3", "--sha", "a" * 40, "--kind", "key-review", "--verdict", "APPROVE", "--at", "2026-12-05T12:00:00+02:00", "--ledger", str(lp)])
+            app.main(["--pr", "3", "--sha", "a" * 40, "--kind", "code-review", "--ledger", str(lp)])
             kr_rec, cr_rec = app.read_ledger(lp)
             eq((kr_rec["level"], cr_rec["level"], kr_rec["at"]), ("", "medium", "2026-12-05T10:00:00Z"), "level default and --at")
             cnt, _, _ = app.summarize_findings([{"severity": "pre-existing"}, {"severity": "weird"}, {"severity": "Important"}])
@@ -1600,6 +1600,25 @@ def self_test():
             assert mr["A1"]["value"]["measured"]["of"] >= 1, mr["A1"]["value"]  # the measured part needs no CI runs
             run_gh, RETRY_DELAY, CACHE_DIR = fake_gh, old_delay, old_cache
             del NOTES[:]
+            # ---- eleventh review round ----
+            # --sha must be a full lowercase 40-hex commit id.
+            for bad in ("abc", "A" * 40, "g" * 40, "a" * 39, "a" * 41, "HEAD", ""):
+                if not bad:
+                    continue
+                try:
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        app.main(["--pr", "3", "--sha", bad, "--ledger", str(Path(d) / "sha.jsonl")])
+                    raise AssertionError("accepted --sha %r" % bad)
+                except SystemExit as e:
+                    assert e.code == 2, bad
+            assert not (Path(d) / "sha.jsonl").exists()
+            with contextlib.redirect_stdout(io.StringIO()):
+                app.main(["--pr", "3", "--sha", "0123456789abcdef" * 2 + "01234567", "--ledger", str(Path(d) / "sha.jsonl")])
+            eq(len(app.read_ledger(Path(d) / "sha.jsonl")[0]["sha"]), 40, "a full sha is stored")
+            app.head_sha = lambda pr, repo: "not-a-sha"
+            with contextlib.redirect_stdout(io.StringIO()):
+                app.main(["--pr", "6", "--at", "2026-12-05T10:00:00Z", "--ledger", str(Path(d) / "sha2.jsonl")])
+            eq(app.read_ledger(Path(d) / "sha2.jsonl")[0]["sha"], None, "no sha stored")
             # 12: a record with no time is skipped.
             lt = Path(d) / "lt"
             lt.mkdir()

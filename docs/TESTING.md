@@ -348,7 +348,8 @@ scripts/sdlc-ledger-append.py --pr 153 --sha <full-sha> --kind key-review --verd
 scripts/sdlc-ledger-append.py --pr 153 --sha <full-sha> --stdin < findings.json   # a /code-review JSON array
 ```
 
-`--sha` is required with `--stdin` (the PR's head may have moved since the
+`--sha` must be the full 40-character lowercase commit id (`git rev-parse <ref>`); it is
+required with `--stdin` (the PR's head may have moved since the
 review); without `--stdin` it defaults to the PR's current head. A record already
 in the ledger for the same (pr, sha or time, kind, level) is skipped; for key and
 design reviews the verdict is part of the key too. `--at` takes an ISO 8601 time and is
