@@ -1,6 +1,6 @@
 # Android: cloud backup of the key through Block Store
 
-Status: DESIGNED, not built (2026-12-19; revised after twelve rounds of key, design and code review, 2026-12-20; round 6 collapsed the storage to one Block Store entry; owner decisions recorded in section 9). Goal: Android gets the
+Status: DESIGNED, not built (2026-12-19; revised after thirteen rounds of key, design and code review, 2026-12-20; round 6 collapsed the storage to one Block Store entry; owner decisions recorded in section 9). Goal: Android gets the
 equivalent of Apple's "Back up to iCloud" switch, using Google's Block
 Store (part of Google Play services). It is offered only where Block Store
 reports end-to-end encryption, and is not offered anywhere else (owner's
@@ -55,8 +55,12 @@ review.
   1. **The account index on restore (owner question; it gates U1's format
      freeze).** The record holds no account index (question 6), and it
      cannot be detected from the material, so a user on account N
-     restores into the phone's current account (0 on a fresh install) and
-     must switch accounts by hand. Is that acceptable, or does the record
+     restores into account 0 and must switch accounts by hand. This
+     matters even without a new phone: "Use a different key…" itself
+     resets the account and notebook index to 0 before it saves
+     (`on_reset_identity`, `graffito-shell/src/app/screens/modals.rs`,
+     about lines 285 and 304, round 13), so the same-phone key-lost
+     recovery path loses the account too. Is that acceptable, or does the record
      carry the account index? Carrying it changes the format, so by
      section 8's gate rule U1's freeze waits for this answer as well as
      for U0.
@@ -217,9 +221,14 @@ proposal for the key reviewer:
   spacing, or held as an xprv instead of a phrase, has a different id. That
   fails safe: it reads as "a different key", so the switch shows off and
   turning it on asks before replacing, and the restore id check compares the
-  exact stored bytes. v1 does not normalize. Normalizing later would change
-  the format, so U1 settles it before the freeze (proposal: no
-  normalization).
+  exact stored bytes. **Mnemonics are normalized** (round 13, settled now
+  because it changes the id rule and must precede U1's freeze): before
+  `activate` stores a recovery phrase, the shell lowercases its words and
+  joins them with single ASCII spaces, trimmed, so the local blob, the
+  record's material and the id hash all use the normalized string. The
+  same phrase typed with different case or spacing then has one id. Other
+  kinds (xprv, WIF, hex, watch-only) are stored as parsed, unnormalized:
+  their encodings are case-sensitive or already canonical.
 - **The id is never logged or shown** (section 7's log rule names it). It
   is a stable identifier of the key.
 
@@ -318,9 +327,12 @@ The backup fields in `config.json`, all non-secret:
   and the material is zeroized; any failure leaves the record untouched.
   **It runs only when a C1 result is needed to dispatch a clear** (round
   12): only after a read has found a key record for the bound id with the
-  intent off, and at most once per process for that id (the result is kept
-  in memory, as an id match only, until the binding or the key-lost state
-  changes). It is never run on a probe that would not store.
+  intent off. A once-per-process result (an id match only, kept until the
+  binding or the key-lost state changes) may decide **whether to
+  dispatch**; it is never used for the clear itself. **The job that
+  dispatches a clear (the pause rule's or an explicit off's) reruns the C1
+  load inside the job**, just before its store (round 13). It is never
+  run on a probe that would not store.
 - **Saved atomically, result checked.** Today `save_config` rewrites the
   whole of `config.json` from `config_payload()` with
   `let _ = std::fs::write(..)` (`graffito-shell/src/app/mod.rs`, about lines
@@ -338,9 +350,13 @@ The backup fields in `config.json`, all non-secret:
   - a round-trip test saves the eight fields, changes an unrelated setting
     and saves again, and asserts all eight survive, and that a missing
     intent stays absent, not `false`.
-- **Only for Block Store.** These fields are written only when
-  `cloud_backup_kind()` is `BlockStore`. An Apple-kind save leaves them
-  absent, with a test.
+- **Only Block Store changes them.** New values are written only when
+  `cloud_backup_kind()` is `BlockStore`. **Every other kind carries the
+  loaded fields through `config_payload()` unchanged and never drops
+  them** (round 13): an Android build with the feature off, or any other
+  kind, that loads a `config.json` holding them writes them back as they
+  were, so turning the feature back on finds the removed list, the marker
+  and the rest intact. A kind that loaded none writes none.
 - This is a U1 format decision and part of the frozen surface.
 
 **`key_backup_removed` keeps its ids.** An id is never dropped when its
@@ -957,7 +973,8 @@ Rules:
   binding is X with intent off** (round 10; the second case added in round
   11, because a key-lost boot offers only the phrase import and no reset
   has filled the field; **pending owner OK, extends question 19 to import;
-  recommended**):
+  recommended**). The disk-binding case covers both key-lost reasons,
+  `AliasMissing` and `Invalidated` (round 13):
   - an untouched import switch yields to the field: the bind save binds X
     with intent off and sets `Clear`;
   - a switch the user deliberately turned on (`touched`, on) wins: X binds
@@ -1170,6 +1187,18 @@ backup back on (which removes the id from the list, "a write wins").
   the intent missing (or off with `Clear` when `key_backup_suspended_off` names it,
   KR2 of round 10): the user acknowledged the replacement, so the old
   record is cleared rather than left live with nothing shown.
+- **A create or import on a phone key-lost by `Invalidated`** (the alias is
+  still present) must remove the dead alias first, or `store_secret_protected`
+  fails in `get_or_create_key` (round 13). After the pre-store save and
+  before the store, the flow deletes the alias by the round-12 rules: only
+  `getKey` null or `deleteEntry` with `KEY_NOT_FOUND` counts as missing,
+  `containsAlias` false is unknown and stops the flow with an error, and
+  any other error stops it too, with nothing stored. Deleting it loses
+  nothing (that key can no longer open the blob), and the new blob
+  replaces the old one atomically. For `AliasMissing` there is nothing to
+  delete. Tests: an import on an `Invalidated` phone deletes the alias,
+  then stores and binds; with the delete failing, nothing is stored and
+  the binding is unchanged.
 - **While key-lost** (C2 of round 7), a create or import accepted through
   the guard (`CreateReplaceAck::KeyLost`) yields **no** acknowledgement and
   sets no `key_backup_replacing`: the backup may be the only readable copy
@@ -1447,8 +1476,11 @@ pub fn cloud_backup_read_verified(account: &str, removed: &[String])
    The detection reads only the prefix or version byte and logs nothing.
    Watch-only material is backed up (question 8), so its prefixes count.
    **The account index cannot be detected**: a restore uses the phone's
-   current account (0 on a fresh install, but a same-phone reset keeps
-   `config.json` and its account) ("Open at merge" item 1).
+   current account, which is 0 on a fresh install and also 0 after a
+   same-phone reset, because `on_reset_identity` sets the account and
+   notebook index to 0 before it saves (`modals.rs`, about lines 285 and
+   304; round 13). So every restore lands in account 0 ("Open at merge"
+   item 1).
 5. **To persist**, `activate(.., persist = true)` stores it under a fresh
    Keystore key through `store_secret_protected`. This keeps the recorded
    invariant in `android.rs`: **loads never create a Keystore key; only
@@ -1587,9 +1619,12 @@ If U5 is built, it must, in order:
   key's safety never depends on the cloud write.
 - With the switch on, the bind save comes next, and then the shell queues
   the write (one store) on the backup queue, with a `Zeroizing` copy of the
-  material. Success stamps the state from a read-back. Failure turns the
-  switch back off, shows the failure snackbar, and leaves the local key
-  alone.
+  material. Success stamps the state from a read-back. Failure shows the
+  failure snackbar and leaves the local key alone; the switch then shows
+  off, and the intent follows the round-11 rule: off for a failed first
+  write with no prior record for this id, and missing for a write over an
+  existing same-id record or after an unknown last read (section 3,
+  failure and timeout), so a failed write never queues a clear.
 
 ## 5. Shell, contract and platform changes
 
@@ -1955,7 +1990,11 @@ calls or after a simulated restart, so tests can drive late landings.
 - **A write or clear meeting another id's key record** refuses without
   `ack_replace` for that id. A damaged record, and a record whose id is in
   `key_backup_removed`, need none.
-- **The longest accepted input** of each kind fits in 1024 bytes.
+- **The longest accepted input** of each kind fits in 1024 bytes,
+  measured after normalization for a mnemonic (round 13: a 24-word phrase
+  of the longest wordlist words, entered with extra spaces and capitals,
+  normalizes and fits). A golden vector pins that two spellings of one
+  phrase (case and spacing) give the same id and the same record bytes.
 - **`graffito-platform/tests/mem_keychain_env.rs`** covers every new
   function with only `GRAFFITO_KEYCHAIN_MEMORY=1` set.
 - **The log rule:** no `cb:` line or error string carries the material
@@ -2053,8 +2092,9 @@ bound** (N5 of round 6), so zero never just means "no id yet".
   - A stale job does nothing.
   - A write re-checks intent, key id and E2EE inside the job.
 - **Intent:**
-  - A key saved while unavailable records intent off and is never written
-    later.
+  - A key created while unavailable records intent off and is never
+    written later; an import while unavailable whose record may already
+    exist records missing (round 11).
   - A missing `key_cloud_backup` (an upgrade) means off, and never clears.
   - **An upgrader makes zero `storeBytes` calls** (counted, after asserting
     the unlock bound the id): no `config.json` intent, then boot, unlock,
@@ -2071,11 +2111,20 @@ bound** (N5 of round 6), so zero never just means "no id yet".
   without a local key.
 - **After a restore:** a fresh check rewrites or clears per section 4.
 - **Saves:** save after Check your backup and on import writes locally
-  first. A failing backup write keeps the local key and turns the switch off.
+  first. A failing backup write keeps the local key and shows the switch
+  off; the intent is off for a failed first write with no prior record,
+  and missing over an existing same-id record, with no clear queued
+  (counted; round 11). **Import with an existing record:** importing X
+  while X's record is present, switch on and `Available`, with the write
+  failing: the intent records missing, X's record is untouched, and no
+  tombstone is dispatched (counted).
 - **Config saves (R1):** an injected `write_atomic` failure on "on" queues
   nothing; on "off" the switch does not claim off and no clear is queued.
   An unrelated save never writes `key_cloud_backup` when it is missing.
-- **R2:** an Apple-kind save leaves the backup fields absent.
+- **R2:** an Apple-kind save leaves the backup fields absent when none
+  were loaded. **Round 13:** a non-Block-Store kind that loads a
+  `config.json` with all eight fields, then makes an unrelated save,
+  writes all eight back unchanged (field by field), and changes none.
 - **Acknowledged removals (R3, F2):** two resets in a row (X, then Y)
   leave both ids listed; neither is offered at Welcome; both records are
   tombstoned. A listed id survives a failed clear and a restart, is honoured
@@ -2309,13 +2358,17 @@ bound** (N5 of round 6), so zero never just means "no id yet".
     network back in memory; a mainnet phone restoring a `tprv` whose store
     succeeds but whose bind save fails keeps the test network in memory
     and carries it with the pending bind, and the next successful save
-    writes it (round 12); the account is the phone's current one (0 on a fresh
-    install).
+    writes it (round 12); the account is 0, both on a fresh install and
+    after a same-phone reset from account 2 (round 13).
   - **Import of the same key X with X's record present, not `Available`:**
     the bind records missing; no tombstone is dispatched (counted).
   - **A failed rewrite of an existing same-id record** records missing and
     queues no clear (counted); a failed first write with no prior record
     records off.
+- **Round 13:**
+  - **C1 reruns in the clearing job:** with the once-per-process result
+    cached as a match, the key is then invalidated before the job runs; the
+    job's own C1 load fails and no tombstone is stored (counted).
 - **Every test is mutation-checked:** revert the fix and watch it go red.
 
 ### Instrumentation (emulator, CI)
@@ -2640,8 +2693,9 @@ index on restore, and the networks the material cannot name.
     second, smaller exposure sits beside it (round 12): the silent C1 load
     of the local key before an unlock, for an explicit-off clear or the
     pause rule, decrypts the key in the app process without a prompt; it
-    runs only when a C1 result is needed to dispatch a clear, at most once
-    per process for that id (section 2, "Before an unlock"). The key
+    runs for the dispatch decision at most once per process for that id,
+    and again inside each job that dispatches a clear (round 13; section
+    2, "Before an unlock"). The key
     reviewer (round 7) recommends accepting it with three changes, now in
     the plan: the entry is read only when needed (section 2, "Fewer reads");
     row-1 retries are capped; and `peek` is a pure byte parser, with
@@ -2694,7 +2748,7 @@ index on restore, and the networks the material cannot name.
 | U1 | `graffito-platform`: Block Store backend behind the `block-store` feature, the one-entry record format, backup id, the one-store write and clear with read-back, the held-Task rule, `peek`, stamps, the backup fields (eight, with `key_backup_cleared_here` and `key_backup_suspended_off`), the alias-first checked `delete_secret` with a missing alias counted as success (rounds 10 and 11), `presence_gate` and `cloud_backup_read_verified`, the `ack_replace` refusal, golden vectors, the in-memory backend, the `mem_keychain_env` extension, the "lands later" mode and the three round-7 modes of the in-memory backend, the foreign token, exact read-backs. The Kotlin `BlockStoreBridge` (bytes only; `peek` returns no material), the Gradle property, the `nativeInit` registration. | **Key and crypto unit**: `key-crypto-implementer`, reviewed by `key-crypto-reviewer` |
 | U2 | Contract PR: the fields, actions, copy constants and fixtures of section 5; bindings; one `native-ui-contracts.d/` file. | Usual implementer; code review |
 | U3a | Shell read path: the presence gate on the tap worker, the queued verified read, persisting off the returned source, the pre-store-save, store, bind order and the network detected on restore (round 11; it reads `app-core` identity parsing, a key path, so U3a stays a key and crypto unit) and the bind check at every unlock, the cached stamps at the boot-stamp site (both platforms) and in `activate_restored` (Block Store kind; Apple keeps its direct `is_synced` read there), the restore's bind, the "copy from before" state, listed ids never offered, the no-lock and damaged Welcome states, the create guard waiting for a fresh stamp. | **Key and crypto unit** |
-| U3b | Shell write, clear and pause policy: the backup queue and generation counter, one-store writes and clears, the reconcile rule (usable local key, verified binding), the pause rule (never on key-lost), `ack_replace`, the post-restore check and `key_backup_written_here`, `key_backup_unsettled`, `key_backup_replacing`, `key_backup_suspended_off`, `key_backup_cleared_here` and the "removed" copy and the "different key" state, the usable-key decrypt check, the key-lost rules (C2), the memory-after-save rule, the reset order and `key_backup_removed`, the replace confirm saving intent on first, the removing and removed states, persisted intent (missing means off, saved-while-unavailable means off), `touched` on the pre-save pages only, `KeepCloudBackupOff`. | **Key and crypto unit** |
+| U3b | Shell write, clear and pause policy: the backup queue and generation counter, one-store writes and clears, the reconcile rule (usable local key, verified binding), the pause rule (never on key-lost), `ack_replace`, the post-restore check and `key_backup_written_here`, `key_backup_unsettled`, `key_backup_replacing`, `key_backup_suspended_off`, `key_backup_cleared_here` and the "removed" copy and the "different key" state, the usable-key decrypt check, the key-lost rules (C2), the memory-after-save rule, the reset order and `key_backup_removed`, the replace confirm saving intent on first, the removing and removed states, persisted intent (missing means off; a create saved while unavailable records off, an import whose record may exist records missing; a failed write records off only for a first write with no prior record, else missing, round 11), `touched` on the pre-save pages only, `KeepCloudBackupOff`. | **Key and crypto unit** |
 | U4 | Android Compose: the switch on both pages and in Settings (`SwitchRow` with `enabled`, dimming the headline and switch only, the warning icon while removing), the InfoHint text, the two TextButtons under the row, Welcome's note and its no-lock and damaged states, the replace dialog, the snackbars, resume dispatch, the largest-font light and dark check and the no-layout-shift check, **and the DESIGN.md edits** (Words row, lines 17, 80, 86). | `design-implementer`; `design-reviewer` on a native-verify run |
 | U5 | Key-lost recovery from backup (verify, delete the alias and check the result, then store and bind). **Not built**: the owner decided on 2026-12-20 (question 7) not to build it now. | **Key and crypto unit** |
 | U6 | Docs: privacy and support pages, the THIRD-PARTY entry, the contracts doc note on the reused names, and the `allowBackup` comments in both manifests (rewrite the play one's "no cloud backup of any kind" paragraph; add the same comment to the native one, which has none) (question 13 confirmed 2026-12-20). | Usual implementer |
@@ -2736,7 +2790,8 @@ nits), recorded as "KR1 (round 10)" to "KR3 (round 10)" and "CR19" to
 "CR29". Round 11, the last plan round, is a code review of round 10 (six
 important findings and two nits), recorded as "CR30" to "CR37"; what it
 could not settle is listed under "Open at merge". A short round 12 fixed
-two more findings and two nits, recorded as "CR38" to "CR41". Where a later round changed an earlier fix, the earlier row says
+two more findings and two nits, recorded as "CR38" to "CR41". Round 13
+fixed six more, recorded as "CR42" to "CR47". Where a later round changed an earlier fix, the earlier row says
 so; rows marked "superseded by S1" described the two-entry layout that
 round 6 removed.
 
@@ -2797,7 +2852,7 @@ round 6 removed.
 | N7 reconcile rule | §3 the reconcile rule, §6 disabled while intent on, §5 fields | Desired-state table; failed write after phase 2 clears in the same job; `KeepCloudBackupOff` bumps the generation and queues a clear; "Keep…" offered for every disabled-with-intent-on reason (`cloud_backup_can_keep_off`). Wording about the state entry or its phases superseded by S1 (round 6); the rule holds for the one record Round 11 (CR33): a failed write clears nothing it did not write. |
 | N8 U0 on the production package | §7 U0 isolation and legs, §9 Q12 | Test accounts on phones with no real key; reinstall to delete after the uninstall leg; leg 9 (lockless middle phone) |
 | N on the id: never logged | §2, §7 log rule | Named in the log rule |
-| N on the id: string hashing | §2 backup id, §7 golden vectors | Fails safe, stated; no normalization proposed, settled in U1 before the freeze |
+| N on the id: string hashing | §2 backup id, §7 golden vectors | Fails safe, stated; no normalization proposed, settled in U1 before the freeze Round 13 (CR44): mnemonics are now normalized (lowercase, single spaces) before storing and hashing; other kinds are not. |
 | N pending with no local key | §2 reading the state, §4 detecting and the tap | Offered at the tap with the id check; never cleared. `pending` now means a write only; a cut-off clear is `clearing` and is never offered (CR10). Superseded by S1 (round 6): one entry, no phases |
 | N U5 `deleteEntry` result | §4 key-lost state | Checked; a failure stops U5 |
 | N class absent | §5 rollout switch, §7 | `NoPlayServices`, with a test |
@@ -2902,5 +2957,11 @@ round 6 removed.
 | CR37 (round 11) plans index | none | graffito has no plans index with a Status column; `docs/ARCHITECTURE.md` "Where to look next" lists a few plans by path without status, and was left unchanged |
 | CR38 (round 12) the network after a successful store | §4 step 4a, §7 | The previous network comes back only when the Keystore store fails; after a successful store the detected network joins the pending bind (R4). Test: mainnet phone, `tprv` restore, store OK, bind save failing, the test network kept |
 | CR39 (round 12) `containsAlias` false is unknown | §3 reset step 3, §7, CR34 row | Missing only from `getKey` null or `deleteEntry` with `KEY_NOT_FOUND`; a `containsAlias` false stops the reset. The round-11 test now uses those and keeps `containsAlias` false as a negative control |
-| CR40 (round 12) the silent pre-unlock C1 load | §2 before an unlock, §9 Q16 | Runs only when a C1 result is needed to dispatch a clear, at most once per process for that id; named beside Q16's exposure |
+| CR40 (round 12) the silent pre-unlock C1 load | §2 before an unlock, §9 Q16 | Runs only when a C1 result is needed to dispatch a clear, at most once per process for that id; named beside Q16's exposure Round 13 (CR47): the cached result only decides dispatch; the clearing job reruns C1. |
 | CR41 (round 12) gate entry | `docs/gates.d/` | One entry records the plan-review lesson |
+| CR42 (round 13) reset drops the account | §4 step 4a, Where things stand "Open at merge" item 1, §7 | `on_reset_identity` sets the account and notebook index to 0 before saving, so every restore lands in account 0, also on the same phone |
+| CR43 (round 13) other kinds drop the fields | §2 "Only Block Store changes them", §7 R2 test | Non-Block-Store kinds carry the loaded fields through `config_payload()` unchanged and never drop them; test added |
+| CR44 (round 13) phrase normalization | §2 backup id, §7 golden vectors and longest input | Mnemonics are lowercased and single-spaced before storing and hashing, settled before U1's freeze; the longest accepted input is measured after normalization |
+| CR45 (round 13) stale pre-round-11 failure text | §4 save timing, §7 intent and save tests, §10 U3b | All state the round-11 rule; import-with-existing-record failing-write test added |
+| CR46 (round 13) key-lost by `Invalidated` blocks the import | §3 new key on a key-lost phone, KR1, §7 | The import or create deletes the dead alias first under the round-12 missing-alias rules; KR1's disk-binding case covers both reasons |
+| CR47 (round 13) cached C1 for clears | §2 before an unlock, §9 Q16, §7 | Only the dispatch decision uses the once-per-process result; the clearing job reruns C1 |
