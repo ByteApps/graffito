@@ -481,6 +481,7 @@ step_android() {
   # rebuild it (cargo is incremental, a no-op when nothing changed) so it
   # cannot be stale after a Rust change. The main .so is untouched.
   scripts/check-bare-clicks.sh || return 1
+  scripts/check-bare-launches.sh --self-test && scripts/check-bare-launches.sh || return 1
   python3 scripts/check-android-ids.py --self-test || return 1
   python3 scripts/check-android-ids.py || return 1
   scripts/build-bridge.sh --android --test-hooks || return 1
