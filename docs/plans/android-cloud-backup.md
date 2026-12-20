@@ -150,12 +150,11 @@ proposal for the key reviewer:
 - It does not depend on the network or the account. It is not an address or
   a BIP32 fingerprint, so for **spending keys** it does not tie the Google
   Account to anything on the chain: the hash input is secret.
-- **Watch-only material is the exception.** An xpub or descriptor is public,
-  so anyone holding it can compute the same id and link it to the backup.
-  How to handle it is tied to question 8: exclude watch-only keys from
-  backup, key the id with a secret (watch-only has none to use), or keep
-  them and drop the claim for that kind. Until the owner answers, the claim
-  above is made for spending keys only.
+- **Watch-only material makes no such claim.** An xpub or descriptor is
+  public, so anyone holding it can compute the same id. That adds nothing:
+  the xpub itself sits in the same backup beside the id. Watch-only keys are
+  not excluded on this ground; question 8 decides whether to back them up
+  at all.
 - The notebook fingerprint (`index_fp8`, `app-core/src/identity.rs`) was
   rejected for this. For keys without a master xprv it falls back to
   `realize(material, network, 0, 0)`, which depends on the network and is
@@ -381,6 +380,14 @@ by the driver, the backup queue:
   job carries the user's acknowledgement for that id. The acknowledgement
   comes from the replace confirm or the create guard, and is recorded as
   `ack_replace: Some(id)` when the job is queued.
+  - **`ack_replace` always names an id read from a state entry.** A confirm
+    shown while the state is unknown (the create guard during `Unknown`, or
+    with no Play services) yields no ack. A later write that finds another
+    id then still refuses, and opens the replace confirm.
+  - For design review: with no Play services at all, the guard fires on
+    every create although nothing can be replaced. Whether to keep that,
+    or skip the guard when Play services is absent and there is no local
+    key, is left to the design reviewer.
 - **The tap read runs here as one job**, after the presence check has run on
   the tap's own worker (section 4). A person waiting up to 60 s on a prompt
   never stalls the queue, and the read never bypasses it.
@@ -513,21 +520,31 @@ pending clear are saved with `write_atomic`, and the result is checked:
 - Each direction has a test with an injected write failure.
 
 **A pending acknowledged clear** (R3). When the user has acknowledged a
-clear (turning the switch off, "Use a different key…", the replace confirm,
-or the create guard in question 11), its target id is saved next to the
-intent as `key_backup_pending_clear`, under the same atomic-save rules.
+clear of an id that this phone's intent cannot reach ("Use a different
+key…", the replace confirm, or the create guard in question 11), its target
+id is saved next to the intent as `key_backup_pending_clear`, under the same
+atomic-save rules. A plain switch-off needs no record: intent off with a
+local key already drives the clear (the reconcile table).
+
+- **A write wins over an old record for its own id.** Queueing a write for
+  an id first removes any pending-clear record for that id, saved
+  atomically. Otherwise the record would clear, on every probe, the backup
+  the user has just turned on.
 
 - The reconcile rule honours it on every probe, **with or without a local
-  key**. The record is done, and removed, when **both** hold:
-  - the state entry is a tombstone **or** names another id;
-  - the key entry no longer holds the old material: it is a tombstone, or
-    its material hashes to a different id. The queued job computes that in
-    the platform layer and zeroizes the bytes.
-- **A newer key's acknowledged write already counts as done.** There is one
-  state slot, so once the replacing key's write holds it, the old id's clear
-  would otherwise be refused on every probe forever. The replacing write
-  overwrites the key entry too, so both conditions hold and the record
-  goes.
+  key**. Whether it is done is decided **from the state entry alone**; no
+  probe reads the key entry (the refresh reads the state entry only, and the
+  key entry is read only by the tap's verified read):
+  - **done** when the state is a tombstone, or `live` for another id;
+  - **not yet** when the state is `live` or `pending` for the target id
+    (the job clears it), or `pending` for another id (the reconcile settles
+    that pending state first, then decides).
+- **Why the state alone is enough.** Every clear tombstones the key entry
+  before the state, and every write overwrites the key entry before marking
+  the state `live`. So a tombstoned state, or a `live` one for another id,
+  means the old material is already gone from the key entry. A newer key's
+  acknowledged write therefore completes the old record instead of being
+  refused against it forever.
 - This is the one exception to "no local key: untouched". It applies only to
   an id the user acknowledged.
 - **On reset:** first record the pending clear for the current
@@ -615,7 +632,9 @@ pub fn cloud_backup_read_verified(account: &str)
     -> Result<Option<Zeroizing<String>>, String>;
 // At the JNI edge the bytes arrive as Zeroizing<Vec<u8>>; they become a
 // Zeroizing<String> only through a checked UTF-8 conversion (invalid UTF-8
-// is "backup damaged", and the bytes are zeroized either way).
+// is "backup damaged"). String::from_utf8's error carries the bytes, so the
+// failure path takes them back (FromUtf8Error::into_bytes) and zeroizes
+// them too; the bytes are zeroized on every path.
 ```
 
 1. **The presence check runs first, on the tap's own worker**
@@ -625,8 +644,14 @@ pub fn cloud_backup_read_verified(account: &str)
 2. **If a local blob exists**, the branch calls `load_secret_protected`, not
    `load_secret_gated`. `load_secret_gated` runs `user_presence_check`
    itself (`android.rs`, about lines 689-692), which would prompt a second
-   time. The source is `Local`. A test counts exactly one presence prompt per
-   tap, on both branches.
+   time. The source is `Local`.
+   - **This two-step read applies only when `cloud_backup_kind()` is
+     `BlockStore`.** Apple keeps `load_secret_gated` as today. There the OS
+     prompts for the local item, and only synced items are prompted in code
+     (`apple.rs`, about lines 655-661), so a `presence_gate` first would
+     double-prompt.
+   - A test counts exactly one presence prompt per tap, on both branches and
+     for both kinds.
 3. **Otherwise one job is queued on the backup queue.** It reads both entries
    in a single `retrieveBytes`, checks both prefixes, and computes the
    material's backup id **in the platform layer**. It returns the material
@@ -643,10 +668,11 @@ pub fn cloud_backup_read_verified(account: &str)
    Keystore key through `store_secret_protected`. This keeps the recorded
    invariant in `android.rs`: **loads never create a Keystore key; only
    `store_secret_protected` may** (step 0 of the keystore hardening, finding
-   B4). The reviewer checks this first. That save writes `key_backup_id` and
-   skips the Block Store write.
-6. **Before anything is queued, the intent is persisted on** with
-   `write_atomic`, and the save is checked. `config.json` does not come over
+   B4). The reviewer checks this first. That save skips the Block Store write.
+6. **Then `key_backup_id` and intent on are saved in one atomic write**
+   (`write_atomic` of `config.json`, result checked), before anything is
+   queued. One write means a crash can never leave the id without the intent
+   or the reverse. `config.json` does not come over
    in a restore (`allowBackup="false"`), and a missing intent means off. A
    probe queued first would therefore treat the restored backup as "intent
    off" and clear it. If the save fails, the restore still completes, but no
@@ -798,7 +824,9 @@ The contracts doc keeps key storage in Rust (`graffito_platform`), off
     zeroed after each call.
   - In Rust it is a `Zeroizing<Vec<u8>>` at the JNI edge. It becomes the
     `Zeroizing<String>` that `cloud_backup_read_verified` returns only
-    through a checked UTF-8 conversion, with no other copy.
+    through a checked UTF-8 conversion, with no other copy. On a conversion
+    failure the bytes are recovered from the error and zeroized as well,
+    with a test.
   - Error text is built from Play services status codes only, never from
     exception messages or the bytes.
 - **A small Kotlin class** (`platform/BlockStoreBridge.kt`) makes the Play
@@ -806,6 +834,12 @@ The contracts doc keeps key storage in Rust (`graffito_platform`), off
   and blocks on each `Task` with a timeout: **10 seconds** per call,
   proposed. A timeout returns `Unknown`, never a definitive answer, and U0
   measures real call times so the number can be tuned before U1 ships.
+  - **A timed-out `storeBytes` may have landed.** The job leaves the state
+    `pending` (it never marks `live` on a timeout) and the reconcile
+    settles it at the next probe. A timeout is not a failed write, so the
+    intent is kept.
+  - **An in-job check that returns `Unknown`** means no write, intent kept,
+    retried at the next probe.
   - Kotlin is needed because JNI's `FindClass` resolves through the calling
     Java frame's class loader. A Rust worker thread has no app frame, so it
     cannot see app classes (INFERRED from JNI behaviour; U0 confirms it).
@@ -1201,9 +1235,9 @@ decided. There are four such unknowns today:
 6. **Network and account hint.** Store the network (and account index) in
    the state entry? **This must be answered before U1 freezes the format.**
 7. **The key-lost recovery from backup** (U5). Offer it?
-8. **Watch-only keys.** Back up an xpub or descriptor too? If yes, its
-   backup id is linkable by anyone holding the xpub (section 2): drop the
-   "not tied to the chain" claim for watch-only, or exclude them.
+8. **Watch-only keys.** Back up an xpub or descriptor too? (Its backup id is
+   linkable by anyone holding the xpub, but so is the backed-up xpub itself;
+   the plan makes no unlinkability claim for watch-only, section 2.)
 9. **The label.** "Back up to your Google Account" (design review keeps it),
    or another?
 10. **The Play services dependency** and its licence in an Apache-2.0 repo:
@@ -1329,3 +1363,11 @@ its notes.
 | CR6 guard drops on a failed probe; no timeout | §3 the create guard, §5 Kotlin class | Holds. Guard pending while the state is unknown (`fresh: false`, `Unknown`, or `NoPlayServices` with no local key); 10 s per `Task`, proposed; a timeout gives `Unknown` |
 | CR7 watch-only id is linkable | §2 backup id, §9 Q8 | Holds. The claim is limited to spending keys; the watch-only choice is tied to question 8 |
 | CR8 two secret types; package-prefix wording | §4 signature note, §5 secret handling, §2 entry names | Holds. `Zeroizing<Vec<u8>>` at the JNI edge, then a checked UTF-8 conversion to `Zeroizing<String>`; names described as `graffito.`-prefixed and scoped by Block Store to the package |
+| X1 pending-clear done-rule read the key entry | §3 a pending acknowledged clear | Holds. Decided from the state entry alone: done on a tombstone or `live` for another id; `pending` for another id is "not yet", settled first. Write and clear orders make the state sufficient |
+| X2 pending clear fights a turn-on | §3 a pending acknowledged clear | Holds. Queueing a write removes the record for that id first, atomically; plain switch-off records nothing |
+| X3 two-step read on Apple | §4 the tap, step 2 | Holds. Block Store kind only; Apple keeps `load_secret_gated`; the one-prompt test covers both kinds |
+| X4 ack from an unknown state | §3 serialized worker | Holds. `ack_replace` only names an id read from a state entry; no ack from an unknown state. The no-Play-services guard is marked for design review |
+| N1 (round 4) one atomic write | §4 the tap, step 6 | `key_backup_id` and intent on saved together |
+| N2 (round 4) timeouts | §5 Kotlin class | A timed-out `storeBytes` leaves `pending` for the reconcile, intent kept; an in-job `Unknown` means no write, retry |
+| N3 (round 4) watch-only id claim | §2 backup id, §9 Q8 | Claim dropped for watch-only; not excluded on this ground |
+| N4 (round 4) `from_utf8` error bytes | §4 signature note, §5 secret handling | Bytes recovered from the error and zeroized, with a test |
