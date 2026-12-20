@@ -151,11 +151,11 @@ def is_cutover(base_ref, head_ref, head_repo="", this_repo=""):
 
 
 def doc_paths(review_text):
-    """The paths section 4 of REVIEW.md lists: backticked tokens holding a `/`."""
+    """The paths section 4 of REVIEW.md lists: backticked tokens holding a `/` (or ending in .entitlements)."""
     a = review_text.index("## 4. Key and encryption code")
     a = review_text.index("The paths:", a)
     z = review_text.index("\n\n`scripts/key-paths.txt` is the machine-readable form", a)
-    return set(t for t in re.findall(r"`([^`\s]+)`", review_text[a:z]) if "/" in t)
+    return set(t for t in re.findall(r"`([^`\s]+)`", review_text[a:z]) if "/" in t or t.endswith(".entitlements"))
 
 
 def docs_agree(review_text, patterns):
@@ -320,6 +320,8 @@ def lint_workflow(text):
             if nxt.strip() and len(nxt) - len(nxt.lstrip()) <= ind:
                 break
             body.append(nxt)
+        if "GH_TOKEN" in "\n".join(body) and "unset GH_TOKEN" not in "\n".join(body):
+            problems.append("line %d: a run block uses GH_TOKEN without `unset GH_TOKEN` before it ends" % (i + 1))
         if "set -euo pipefail" not in "\n".join(body):
             problems.append("line %d: a run block without `set -euo pipefail`" % (i + 1))
         for k, bl in enumerate(body, i + 2):
@@ -347,6 +349,112 @@ def lint_workflow(text):
     return problems
 
 
+# ---------------------------------------------------------------- sweep
+
+NOT_LISTED_FILE = os.path.join("scripts", "key-paths-not-listed.txt")
+SWEEP_EXTS = (".rs", ".kt", ".java", ".swift", ".slint", ".entitlements")
+SWEEP_NAMES = ("AndroidManifest.xml",)
+# Generated binding code, named exactly so a new generated file shows up instead of hiding in a directory.
+GENERATED = (
+    "android/native/app/src/main/java/uniffi/graffito_ffi/graffito_ffi.kt",
+    "android/native/app/src/main/java/uniffi/graffito_shell/graffito_shell.kt",
+    "apple/GraffitoKit/Sources/graffito_ffi.swift",
+    "apple/GraffitoKit/Sources/graffito_shell.swift",
+)
+SWEEP_TERMS = re.compile("|".join([
+    # capture protection and field hygiene
+    r"secureWindow|securePolicy|FLAG_SECURE|privacySensitive|set_window_secure|set_secure_screen|excludeFromAutofill",
+    r"NSWindowSharingNone|isSecureTextEntry|SecureField",
+    # keychain and Keystore APIs
+    r"SecItem|KeyStore|Cipher|kSecAttr|setUserAuthenticationRequired|keychain::|store_secret|load_secret|delete_secret",
+    # key and seed vocabulary
+    r"derive_spending_key|tweaked_seckey|secret_key|SecretKey|seckey|[Mm]nemonic|[Ss]eed|xprv|Xpriv|\b[Ww]if\b|_[Ww]if\b",
+    r"[a-z][Ww]if[A-Z_]|[Pp]assphrase|[Pp]assword|[Mm]l_?[Kk]em|MLKEM|ML-KEM|[Pp]rivate.?[Kk]ey",
+    # encryption
+    r"[Ee]ncrypt|[Dd]ecrypt|(?<![A-Za-z-])[Nn]once|HKDF|Argon|ChaCha|\bAES",
+    # randomness
+    r"[Ee]ntropy|[Dd]ice|getrandom|OsRng|thread_rng|SecureRandom|SecRandom",
+    # secret handling
+    r"\bSecret\b|zeroize|Zeroiz|[Cc]lipboard",
+    # access and storage
+    r"[Bb]iometric|LAContext|[Pp]resence|NSFileProtection|[Dd]ata.?[Pp]rotection",
+    r"allowBackup|dataExtractionRules|fullBackupContent|keychain-access-groups|isExcludedFromBackup",
+    # screenshots and QR scanning (a private key QR goes through the camera)
+    r"[Bb]lock.?[Ss]creenshots|AVCaptureSession|AVCaptureMetadataOutput|ProcessCameraProvider|ImageAnalysis|BarcodeScanner",
+    # manifests and entitlements
+    r"uses-permission|ubiquity-kvstore|com\.apple\.developer|com\.apple\.security",
+    # signing
+    r"sighash|PSBT|[Pp]sbt|(?<![A-Za-z])sign_",
+]))
+
+
+def load_not_listed(path):
+    """[(pattern, reason)]: one `path reason` per line; a missing reason is an error."""
+    out = []
+    with open(path) as f:
+        for n, line in enumerate(f, 1):
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split(None, 1)
+            if len(parts) < 2:
+                raise Fatal("%s line %d: %s has no reason" % (path, n, parts[0]))
+            out.append((parts[0], parts[1]))
+    return out
+
+
+def _pat_match(path, pat):
+    return path == pat or (pat.endswith("/") and path.startswith(pat)) or fnmatch.fnmatchcase(path, pat)
+
+
+def sweep(root, say=print, generated=GENERATED):
+    """Every tracked source file that uses a key, encryption, randomness, secret-handling, storage or
+    signing term must be listed in key-paths.txt or exempted, with a reason, in key-paths-not-listed.txt.
+    0 clean, 1 problems, 2 nothing to sweep."""
+    pats = load_patterns(os.path.join(root, "scripts", "key-paths.txt"))
+    exempt = load_not_listed(os.path.join(root, NOT_LISTED_FILE))
+    out = git(root, "ls-files", "-z", check=False)
+    if out.returncode != 0:
+        raise Fatal("git ls-files failed: %s" % out.stderr.strip())
+    files = [f for f in out.stdout.split("\0") if f and f not in generated
+             and (f.endswith(SWEEP_EXTS) or os.path.basename(f) in SWEEP_NAMES)]
+    if not files:
+        say("key-path-sweep: no source files to sweep")
+        return 2
+    hits = []
+    for f in files:
+        try:
+            with open(os.path.join(root, f), encoding="utf-8", errors="replace") as fh:
+                if SWEEP_TERMS.search(fh.read()):
+                    hits.append(f)
+        except OSError:
+            continue
+    hitset = set(hits)
+    bad = 0
+    for h in hits:
+        if not is_key_path(h, pats) and not any(_pat_match(h, e[0]) for e in exempt):
+            say("unlisted key-term hit: " + h)
+            bad += 1
+    for e, _ in exempt:
+        if not any(_pat_match(h, e) for h in hits):
+            say("not-listed entry matches no hit (stale): " + e)
+            bad += 1
+        elif "*" not in e and not e.endswith("/") and is_key_path(e, pats):
+            say("not-listed entry also matches a listed file: " + e)
+            bad += 1
+    for p in pats:
+        covered = [f for f in files if is_key_path(f, [p])]
+        if covered and not any(f in hitset for f in covered):
+            say("listed but uses no key term (list it only if it matters, or extend the terms): " + p)
+            bad += 1
+    n_listed = sum(1 for h in hits if is_key_path(h, pats))
+    n_exempt = sum(1 for h in hits if not is_key_path(h, pats) and any(_pat_match(h, e[0]) for e in exempt))
+    say("key-path-sweep: %d hit files, %d listed, %d exempted with a reason, %d problems"
+        % (len(hits), n_listed, n_exempt, bad))
+    return 1 if bad else 0
+
+
+
 def lint(root, say=print):
     """key-paths.txt against docs/REVIEW.md section 4, and every listed path exists. Returns True when clean."""
     pats = load_patterns(os.path.join(root, "scripts", "key-paths.txt"))
@@ -372,16 +480,11 @@ def lint(root, say=print):
     else:
         say("lint: .github/workflows/key-review.yml does not exist")
         ok = False
-    sweep = os.path.join(root, "scripts", "key-path-sweep.sh")
-    if os.path.exists(sweep):
-        r = subprocess.run(["bash", sweep], cwd=root, capture_output=True, text=True)
-        for line in r.stdout.splitlines():
-            say("lint: " + line)
-        if r.returncode != 0:
-            say("lint: scripts/key-path-sweep.sh failed (exit %d): list each file above in key-paths.txt and docs/REVIEW.md, or give it a line under \"Swept and deliberately not listed\"%s" % (r.returncode, (": " + r.stderr.strip()[-300:]) if r.stderr.strip() else ""))
-            ok = False
-    else:
+    if not os.path.exists(os.path.join(root, "scripts", "key-path-sweep.sh")):
         say("lint: scripts/key-path-sweep.sh does not exist")
+        ok = False
+    elif sweep(root, say=lambda m: say("lint: " + m)) != 0:
+        say("lint: list each file above in key-paths.txt and docs/REVIEW.md section 4, or give it a reasoned line in scripts/key-paths-not-listed.txt")
         ok = False
     if ok:
         say("lint ok: %d key paths, listed alike in key-paths.txt and docs/REVIEW.md" % len(pats))
@@ -1084,9 +1187,59 @@ def self_test():
             expect("workflow lint: a second `permissions:` key is caught",
                    bool(lint_workflow(good + "permissions:\n  contents: read\n")), True)
             expect("workflow lint: a token never unset is caught", bool(lint_workflow(good + "  env:\n    GH_TOKEN: x\n")), True)
+            two = good.replace("      git fetch --no-recurse-submodules x\n", "      git fetch --no-recurse-submodules x\n      curl -u \"$GH_TOKEN\" x\n") + "  - name: other\n    run: |\n      set -euo pipefail\n      unset GH_TOKEN\n"
+            expect("workflow lint: an unset in another run block does not cover a block that uses the token",
+                   bool(lint_workflow(two)), True)
+            expect("workflow lint: an unset in the same run block is enough",
+                   lint_workflow(good.replace("      git fetch --no-recurse-submodules x\n", "      git fetch --no-recurse-submodules x\n      curl -u \"$GH_TOKEN\" x\n      unset GH_TOKEN\n")), [])
             expect("workflow lint: a fetch that recurses into submodules is caught",
                    bool(lint_workflow(good.replace("--no-recurse-submodules", ""))), True)
             expect("workflow lint: a write token is caught", bool(lint_workflow(good.replace("contents: read", "contents: write"))), True)
+
+        def sweep_repo(files, listed="notes-core/\n", exempt=""):
+            r = new_repo()
+            base = {"scripts/key-paths.txt": listed, "scripts/key-paths-not-listed.txt": exempt}
+            base.update(files)
+            commit(r, base)
+            return r
+
+        def sw(r, **kw):
+            lines = []
+            try:
+                code = sweep(r, say=lines.append, **kw)
+            except Fatal as e:
+                return None, str(e)
+            return code, "\n".join(lines)
+
+        @case
+        def sweep_cases():
+            hit = {"notes-core/a.rs": "// seed\n"}
+            r = sweep_repo(dict(hit, **{"src/new.rs": "let mnemonic = 1;\n", "src/quiet.rs": "fn main() {}\n"}))
+            code, out = sw(r)
+            expect("sweep: an unlisted hit exits 1", code, 1)
+            expect("sweep: the unlisted hit is named, a file with no term is not",
+                   ("src/new.rs" in out, "src/quiet.rs" in out), (True, False))
+            r = sweep_repo(dict(hit, **{"src/new.rs": "let mnemonic = 1;\n"}), listed="notes-core/\nsrc/new.rs\n")
+            expect("sweep: a listed hit exits 0", sw(r)[0], 0)
+            r = sweep_repo(dict(hit, **{"src/new.rs": "let mnemonic = 1;\n"}), exempt="src/new.rs a label, no key\n")
+            expect("sweep: an exempted hit exits 0", sw(r)[0], 0)
+            r = sweep_repo(dict(hit, **{"src/new.rs": "let x = 1;\n"}), exempt="src/new.rs a label, no key\n")
+            expect("sweep: an exemption that matches no hit (stale) exits 1", sw(r)[0], 1)
+            r = sweep_repo(dict(hit, **{"gen/g.rs": "let mnemonic = 1;\n"}))
+            expect("sweep: a named generated file is skipped", sw(r, generated=("gen/g.rs",))[0], 0)
+            expect("sweep: the same file, not named generated, is a hit", sw(r, generated=())[0], 1)
+            r = sweep_repo({"README": "x"})
+            expect("sweep: a tree with nothing to sweep exits 2", sw(r)[0], 2)
+            r = sweep_repo(dict(hit, **{"notes-core/b.rs": "fn b() {}\n", "src/z.rs": "fn z() {}\n"}), listed="notes-core/a.rs\nsrc/z.rs\n")
+            expect("sweep: a listed source file with no key term exits 1", sw(r)[0], 1)
+            r = sweep_repo(dict(hit, **{"src/new.rs": "let mnemonic = 1;\n"}), listed="notes-core/\nsrc/new.rs\n", exempt="src/new.rs twice\n")
+            expect("sweep: an exact exemption of a listed file exits 1", sw(r)[0], 1)
+            r = sweep_repo(dict(hit, **{"src/new.rs": "let mnemonic = 1;\n"}), exempt="src/new.rs\n")
+            expect("sweep: an exemption without a reason is an error (exit 2 path)", sw(r)[0], None)
+            r = sweep_repo(dict(hit, **{"Foo.swift": "let k = Cipher\n", "a/b/AndroidManifest.xml": "<application android:allowBackup=\"true\"/>\n", "x.entitlements": "<key>keychain-access-groups</key>\n"}))
+            code, out = sw(r)
+            expect("sweep: Swift sources, Android manifests and entitlements are swept",
+                   (code, "Foo.swift" in out, "AndroidManifest.xml" in out, "x.entitlements" in out), (1, True, True, True))
 
         @case
         def corrupt_object_is_fatal():
@@ -1167,6 +1320,7 @@ def main(argv=None):
     ap.add_argument("--this-repo", default="", help="this repository (owner/name)")
     ap.add_argument("--repo", default=os.path.dirname(HERE), help="the checkout to check (default: this script's repository)")
     ap.add_argument("--queue", action="store_true", help="--base..--head is a merge queue branch: check each queued PR against the state it merged into")
+    ap.add_argument("--sweep", action="store_true", help="list source files that use key terms but are neither listed nor exempted")
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument("--lint", action="store_true", help="key-paths.txt agrees with docs/REVIEW.md section 4, every path exists")
     args = ap.parse_args(argv)
@@ -1180,6 +1334,12 @@ def main(argv=None):
         try:
             return 0 if lint(os.path.dirname(HERE)) else 1
         except (Fatal, OSError, ValueError) as e:
+            print("error: %s" % e)
+            return 2
+    if args.sweep:
+        try:
+            return sweep(args.repo)
+        except (Fatal, OSError) as e:
             print("error: %s" % e)
             return 2
     if is_cutover(args.base_ref, args.head_ref, args.head_repo, args.this_repo):

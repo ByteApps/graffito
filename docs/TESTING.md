@@ -172,7 +172,8 @@ Run it before opening a screen or contract pull request.
   it merged into, plus the merge result itself). `--lint` also checks that
   `key-review.yml` has no path that succeeds without the checker, and runs
   `scripts/key-path-sweep.sh`, which fails on a file using a secret or capture
-  term that is neither listed nor given a reason in REVIEW.md. By hand:
+  term that is neither listed nor given a reasoned line in
+  `scripts/key-paths-not-listed.txt` (`--sweep` runs it alone). By hand:
   `python3 scripts/check-key-review.py --base origin/native-ui --head HEAD`.
 
 ## Android instrumentation tests

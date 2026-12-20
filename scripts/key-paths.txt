@@ -139,3 +139,27 @@ apple/Graffito/Screens/EntropySourceScreen.swift
 ui/screens/dice.slint
 ui/screens/entropy-source.slint
 ui/screens/onboarding.slint
+
+# Second sweep: signing and confirm, import/export of signed PSBTs, storage settings, input and actions, the sweep
+apple/Graffito/DriverServer.swift
+graffito-shell/src/app/screens/confirm.rs
+graffito-shell/src/view/confirm.rs
+android/native/app/src/main/java/com/byteapps/graffito/ui/screens/ConfirmScreen.kt
+ui/screens/confirm.slint
+graffito-shell/src/app/screens/import_signed_psbt.rs
+android/native/app/src/main/java/com/byteapps/graffito/ui/screens/ExternalWalletScreens.kt
+app-core/src/ur.rs
+app-core/src/funding.rs
+android/native/app/src/main/AndroidManifest.xml
+android/play/app/src/main/AndroidManifest.xml
+graffito-ios.entitlements
+graffito-mac.entitlements
+ui/screens/compose.slint
+ui/screens/note.slint
+ui/edit.slint
+src/editops.rs
+src/state_sync.rs
+graffito-shell/src/input.rs
+graffito-shell/src/action.rs
+scripts/key-path-sweep.sh
+scripts/key-paths-not-listed.txt
