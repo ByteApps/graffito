@@ -109,18 +109,18 @@ class OnboardingScreenshotsTest {
         TestEnv.shell("cmd uimode night ${if (night) "yes" else "no"}")
         TestEnv.shell("settings put system font_scale $scale")
         state.value = fixture("onboarding")
-        scenario = ActivityScenario.launch(ComponentActivity::class.java)
-        scenario!!.onActivity { a ->
-            a.enableEdgeToEdge()
-            // An unbound SecureWindow: secure content still asks for the flag, nothing is flagged.
-            val noWindow = SecureWindow()
-            a.setContent { GraffitoTheme { state.value?.let { GraffitoContent(it, {}, secureWindow = noWindow) } } }
-        }
-        rule.waitUntil(10_000) {
-            var ok = false
-            scenario!!.onActivity { ok = Math.abs(it.resources.configuration.fontScale - scale) < 0.01f && isNight(it) == night }
-            ok
-        }
+        scenario = launchComposeAwaiting(
+            rule, "$name onboarding screenshot pass",
+            configApplied = { Math.abs(it.resources.configuration.fontScale - scale) < 0.01f && isNight(it) == night },
+            ready = { rule.onAllNodesWithTag(Ids.screen(Route.ONBOARDING)).fetchSemanticsNodes().size == 1 },
+            configTimeoutMs = 10_000, readyTimeoutMs = 10_000,
+            content = { a ->
+                a.enableEdgeToEdge()
+                // An unbound SecureWindow: secure content still asks for the flag, nothing is flagged.
+                val noWindow = SecureWindow()
+                a.setContent { GraffitoTheme { state.value?.let { GraffitoContent(it, {}, secureWindow = noWindow) } } }
+            },
+        )
         settle(Route.ONBOARDING)
         Thread.sleep(1500) // SystemUI fades the bar icons after a theme change
         var n = 0

@@ -127,20 +127,20 @@ class WaveThreeScreenshotsTest {
         val all = shots()
         state.value = all.first().views
         shotNo.intValue = 0
-        scenario = ActivityScenario.launch(ComponentActivity::class.java)
-        scenario!!.onActivity { a ->
-            a.enableEdgeToEdge()
-            // key(): each shot starts from fresh composition state (no menu or sheet left open).
-            // An UNBOUND SecureWindow: a private note still asks for the flag, nothing is flagged, so the capture shows
-            // the screen (the real activity's flag is asserted in ReadPathScreensTest).
-            val noWindow = com.byteapps.graffito.ui.SecureWindow()
-            a.setContent { GraffitoTheme { state.value?.let { v -> key(shotNo.intValue) { GraffitoContent(v, {}, secureWindow = noWindow) } } } }
-        }
-        rule.waitUntil(10_000) {
-            var ok = false
-            scenario!!.onActivity { ok = Math.abs(it.resources.configuration.fontScale - scale) < 0.01f && isNight(it) == night }
-            ok
-        }
+        scenario = launchComposeAwaiting(
+            rule, "$name screenshot pass",
+            configApplied = { Math.abs(it.resources.configuration.fontScale - scale) < 0.01f && isNight(it) == night },
+            ready = { rule.onAllNodesWithTag(Ids.screen(all.first().route)).fetchSemanticsNodes().size == 1 },
+            configTimeoutMs = 10_000, readyTimeoutMs = 10_000,
+            content = { a ->
+                a.enableEdgeToEdge()
+                // key(): each shot starts from fresh composition state (no menu or sheet left open).
+                // An UNBOUND SecureWindow: a private note still asks for the flag, nothing is flagged, so the capture shows
+                // the screen (the real activity's flag is asserted in ReadPathScreensTest).
+                val noWindow = com.byteapps.graffito.ui.SecureWindow()
+                a.setContent { GraffitoTheme { state.value?.let { v -> key(shotNo.intValue) { GraffitoContent(v, {}, secureWindow = noWindow) } } } }
+            },
+        )
         val dedup = ShotDedup.Pass()
         val overflows = ArrayList<String>()
         for ((i, s) in all.withIndex()) {
