@@ -1598,8 +1598,10 @@ fn dice_child_output(show_words: bool) -> String {
 }
 
 /// What of the dice seed a log holds: the rolls, any 8-hex window of the
-/// seed entropy, or any word of the phrase it became (whole words, so the
-/// fixed text of other lines cannot match by accident).
+/// seed entropy, or any run of 3 consecutive phrase words, in order, as
+/// whole words. Runs, not single words: a lone BIP-39 word ("private",
+/// "accept") also turns up in fixed log text, while 3 in phrase order do
+/// not by accident.
 fn dice_seed_leaks(text: &str) -> Vec<String> {
     let mut leaks = Vec::new();
     if text.contains(DICE_ROLLS) {
@@ -1613,18 +1615,18 @@ fn dice_seed_leaks(text: &str) -> Vec<String> {
         }
     }
     let phrase = app_core::identity::mnemonic_from_dice(DICE_ROLLS, 12).unwrap().to_string();
-    let tokens: std::collections::HashSet<&str> =
-        text.split(|c: char| !c.is_ascii_alphabetic()).filter(|t| !t.is_empty()).collect();
-    for w in phrase.split(' ') {
-        if tokens.contains(w) {
-            leaks.push(format!("word {w:?}"));
+    let words: Vec<&str> = phrase.split(' ').collect();
+    let tokens: Vec<&str> = text.split(|c: char| !c.is_ascii_alphabetic()).filter(|t| !t.is_empty()).collect();
+    for j in 0..=words.len() - 3 {
+        if tokens.windows(3).any(|t| t == &words[j..j + 3]) {
+            leaks.push(format!("words {}-{}", j + 1, j + 3));
         }
     }
     leaks
 }
 
 /// Nothing a dice create prints names the seed: not the rolls, not any part
-/// of the entropy hash shown on screen, not a word of the phrase. A value
+/// of the entropy hash shown on screen, not 3 phrase words in a row. A value
 /// check, the twin of the source scan in
 /// `graffito-shell/tests/no_secret_in_logs.rs` (which can only see names).
 #[test]
@@ -1636,11 +1638,12 @@ fn a_dice_create_never_reaches_stdout() {
     let leaks = dice_seed_leaks(&text);
     assert!(leaks.is_empty(), "the dice seed reached a log: {leaks:?}\n{text}");
     // Negative control: where test hooks are on, the env-gated automation
-    // hook prints the phrase, and the check must see it.
+    // hook prints the phrase, and the check must see all of it (every one
+    // of the 10 runs of 3).
     if graffito_platform::test_hooks_enabled() {
         let shown = dice_child_output(true);
         assert!(
-            dice_seed_leaks(&shown).iter().filter(|l| l.starts_with("word ")).count() == 12,
+            dice_seed_leaks(&shown).iter().filter(|l| l.starts_with("words ")).count() == 10,
             "the leak check missed the phrase the automation hook printed:\n{shown}"
         );
     }

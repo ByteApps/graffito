@@ -1,7 +1,8 @@
-//! Source check: no `println!`, `eprintln!`, `print!`, `eprint!` or `dbg!`
-//! in `graffito-shell/src`, the Slint app's `src/`, `graffito-ffi/src` or
-//! `graffito-platform/src` interpolates seed
-//! material: a value whose name mentions `dice_entropy`, `mnemonic`, `seed`,
+//! Source check: no output macro (`println!`, `eprintln!`, `print!`,
+//! `eprint!`, `dbg!`, the panics and asserts, `write!`/`writeln!`, and
+//! `.expect(&format!(…))`; see [`MACROS`]) in shipped code under
+//! `graffito-shell/src`, the Slint app's `src/`, `graffito-ffi/src` or
+//! `graffito-platform/src` interpolates seed material: a value whose name mentions `dice_entropy`, `mnemonic`, `seed`,
 //! `entropy`, `phrase` or `rolls` (the dice rolls are the seed itself).
 //!
 //! A log has a wider audience than the screen: on Android every build sends
@@ -22,18 +23,28 @@
 //! entry must match exactly one call, so the list stays exact and a second,
 //! ungated copy of an allowed line goes red.
 //!
+//! `#[cfg(test)]` code is skipped: it never ships (see [`strip_cfg_test`]).
+//!
 //! The scanner skips comments, strings and char literals by hand. So that a
 //! desync (a literal it misreads, hiding every later macro in the file) also
 //! goes red, each file's scanned call count must equal a plain count of the
-//! macro names on its non-comment lines.
+//! macro names outside comments ([`naive_count`]).
 
 use std::path::{Path, PathBuf};
 
 /// Substrings (of a lowercased identifier) that mark seed material.
 const NAMES: &[&str] = &["dice_entropy", "mnemonic", "seed", "entropy", "phrase", "rolls"];
 
-/// The macros that write to stdout or stderr.
-const MACROS: &[&str] = &["println", "eprintln", "print", "eprint", "dbg"];
+/// The macros that write to stdout or stderr, or to a writer that may be
+/// one. Panic and assert messages go to stderr, which Android forwards to
+/// logcat. `.expect(&format!(…))` is scanned too (as `format`).
+const MACROS: &[&str] = &[
+    "println", "eprintln", "print", "eprint", "dbg", "panic", "unreachable", "todo", "assert",
+    "assert_eq", "assert_ne", "write", "writeln",
+];
+
+/// The `format!` whose result is a panic message.
+const EXPECT_FORMAT: &str = "expect(&format!";
 
 struct Allowed {
     /// Path suffix of the file, `/`-separated.
@@ -154,8 +165,28 @@ fn char_at(s: &[u8], i: usize) -> Option<usize> {
         let close = s[i + 2..].iter().skip(1).position(|&c| c == b'\'')?;
         return Some(i + 3 + close + 1);
     }
-    // A non-ASCII char takes several bytes; find the quote within 5.
-    (i + 2..(i + 6).min(s.len())).find(|&k| s[k] == b'\'').map(|k| k + 1)
+    // Exactly one char, possibly several bytes, then the closing quote:
+    // `<'a, 'b>` is two lifetimes, not a char.
+    let lead = *s.get(i + 1)?;
+    let len = match lead {
+        0x00..=0x7f => 1,
+        0xc0..=0xdf => 2,
+        0xe0..=0xef => 3,
+        _ => 4,
+    };
+    (s.get(i + 1 + len) == Some(&b'\'') && lead != b'\'').then_some(i + 2 + len)
+}
+
+/// If a comment starts at `i`, its end (`//` to the end of the line, or a
+/// `/* */` span).
+fn comment_at(s: &[u8], i: usize) -> Option<usize> {
+    if s[i..].starts_with(b"//") {
+        return Some(i + s[i..].iter().position(|&c| c == b'\n').unwrap_or(s.len() - i));
+    }
+    if s[i..].starts_with(b"/*") {
+        return Some(i + s[i..].windows(2).position(|w| w == b"*/").map_or(s.len() - i, |p| p + 2));
+    }
+    None
 }
 
 /// Every output macro call in `src`: (byte offset, macro name, body between
@@ -166,12 +197,8 @@ fn macro_calls(src: &str) -> Vec<(usize, &'static str, &str)> {
     let mut i = 0;
     while i < s.len() {
         // Skip comments, strings and chars so text inside them is not code.
-        if s[i..].starts_with(b"//") {
-            i += s[i..].iter().position(|&c| c == b'\n').unwrap_or(s.len() - i);
-            continue;
-        }
-        if s[i..].starts_with(b"/*") {
-            i += s[i..].windows(2).position(|w| w == b"*/").map_or(s.len() - i, |p| p + 2);
+        if let Some(end) = comment_at(s, i) {
+            i = end;
             continue;
         }
         if i == 0 || !is_ident(s[i - 1]) {
@@ -183,11 +210,17 @@ fn macro_calls(src: &str) -> Vec<(usize, &'static str, &str)> {
                 i = end;
                 continue;
             }
-            let hit = MACROS.iter().find(|m| {
-                s[i..].starts_with(m.as_bytes()) && s.get(i + m.len()) == Some(&b'!')
-            });
-            if let Some(name) = hit {
-                let mut k = i + name.len() + 1;
+            // Longest name first, so `assert_eq` is not read as `assert`.
+            let hit = MACROS
+                .iter()
+                .filter(|m| s[i..].starts_with(m.as_bytes()) && s.get(i + m.len()) == Some(&b'!'))
+                .max_by_key(|m| m.len())
+                .map(|m| (*m, i + m.len() + 1))
+                .or_else(|| {
+                    s[i..].starts_with(EXPECT_FORMAT.as_bytes()).then_some(("format", i + EXPECT_FORMAT.len()))
+                });
+            if let Some((name, after_bang)) = hit {
+                let mut k = after_bang;
                 while s.get(k).is_some_and(|c| c.is_ascii_whitespace()) {
                     k += 1;
                 }
@@ -196,6 +229,11 @@ fn macro_calls(src: &str) -> Vec<(usize, &'static str, &str)> {
                     let mut depth = 0;
                     let mut m = open;
                     while m < s.len() {
+                        // A comment inside the arguments may hold a `)`.
+                        if let Some(end) = comment_at(s, m) {
+                            m = end;
+                            continue;
+                        }
                         if let Some((_, _, end)) = string_at(s, m).filter(|_| !is_ident(s[m - 1])) {
                             m = end;
                             continue;
@@ -216,7 +254,7 @@ fn macro_calls(src: &str) -> Vec<(usize, &'static str, &str)> {
                         }
                         m += 1;
                     }
-                    out.push((i, *name, &src[open + 1..m]));
+                    out.push((i, name, &src[open + 1..m]));
                     i = m + 1;
                     continue;
                 }
@@ -227,42 +265,45 @@ fn macro_calls(src: &str) -> Vec<(usize, &'static str, &str)> {
     out
 }
 
-/// The names in `body` that interpolate seed material: inline captures in a
-/// leading format string, and identifiers in the code after it.
+/// The `{name}` captures in a format string.
+fn captures(fmt: &str, out: &mut Vec<String>) {
+    let f = fmt.as_bytes();
+    let mut k = 0;
+    while k < f.len() {
+        if f[k] == b'{' {
+            if f.get(k + 1) == Some(&b'{') {
+                k += 2;
+                continue;
+            }
+            let name: String = fmt[k + 1..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+            if !name.is_empty() && !name.chars().all(|c| c.is_ascii_digit()) {
+                out.push(name);
+            }
+        }
+        k += 1;
+    }
+}
+
+/// The names in `body` that interpolate seed material: `{name}` captures in
+/// its string literals (the format string is not always first: `assert!`,
+/// `write!`), and every identifier in its code. Strict on purpose: an
+/// `assert!` condition is printed only as source text, but `assert_eq!`
+/// prints its values, and telling them apart is not worth a gap.
 fn secret_names(macro_name: &str, body: &str) -> Vec<String> {
     let b = body.as_bytes();
-    let lead = b.iter().position(|c| !c.is_ascii_whitespace()).unwrap_or(b.len());
-    let mut captures = Vec::new();
-    let mut code_from = lead;
-    if macro_name != "dbg" {
-        if let Some((start, end, after)) = string_at(b, lead) {
-            let fmt = &body[start..end];
-            let f = fmt.as_bytes();
-            let mut k = 0;
-            while k < f.len() {
-                if f[k] == b'{' {
-                    if f.get(k + 1) == Some(&b'{') {
-                        k += 2;
-                        continue;
-                    }
-                    let name: String =
-                        fmt[k + 1..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-                    if !name.is_empty() && !name.chars().all(|c| c.is_ascii_digit()) {
-                        captures.push(name);
-                    }
-                }
-                k += 1;
-            }
-            code_from = after;
-        }
-    }
-    // Identifiers in the code after the format string, string contents blanked.
-    let mut idents = captures;
-    let mut k = code_from;
+    let mut idents = Vec::new();
+    let mut k = 0;
     while k < b.len() {
+        if let Some(end) = comment_at(b, k) {
+            k = end;
+            continue;
+        }
         if k == 0 || !is_ident(b[k - 1]) {
-            if let Some((_, _, end)) = string_at(b, k) {
-                k = end;
+            if let Some((start, end, after)) = string_at(b, k) {
+                if macro_name != "dbg" {
+                    captures(&body[start..end], &mut idents);
+                }
+                k = after;
                 continue;
             }
             if let Some(end) = char_at(b, k) {
@@ -287,24 +328,64 @@ fn secret_names(macro_name: &str, body: &str) -> Vec<String> {
         .collect()
 }
 
-/// Output macro names on lines that are not comments, counted plainly. A
-/// name straight after a `"` is quoted source (a string holding a
-/// `println!(…)` to search for), not a call, and is not counted.
+/// Output macro names outside comments, counted plainly, line by line and
+/// independently of the scanner: each line is cut at a `//`, and `/* */`
+/// spans are dropped, where the `//` or `/*` sits outside double quotes on
+/// that line (an even number of `"` before it). A name straight after a `"`
+/// is quoted source (a string holding a `println!(…)` to search for), not a
+/// call, and is not counted.
 fn naive_count(src: &str) -> usize {
-    src.lines()
-        .filter(|l| !l.trim_start().starts_with("//"))
-        .map(|l| {
-            let b = l.as_bytes();
-            MACROS
-                .iter()
-                .map(|m| {
-                    l.match_indices(&format!("{m}!"))
-                        .filter(|&(i, _)| i == 0 || !is_ident(b[i - 1]) && b[i - 1] != b'"')
-                        .count()
-                })
-                .sum::<usize>()
-        })
-        .sum()
+    let mut in_block = false;
+    let mut total = 0;
+    for line in src.lines() {
+        let mut code = String::new();
+        let mut rest = line;
+        if in_block {
+            match rest.find("*/") {
+                Some(e) => {
+                    rest = &rest[e + 2..];
+                    in_block = false;
+                }
+                None => continue,
+            }
+        }
+        let mut quotes = 0;
+        let b = rest.as_bytes();
+        let mut k = 0;
+        while k < b.len() {
+            if b[k] == b'"' && (k == 0 || b[k - 1] != b'\\') {
+                quotes += 1;
+            }
+            if quotes % 2 == 0 && b[k..].starts_with(b"//") {
+                break;
+            }
+            if quotes % 2 == 0 && b[k..].starts_with(b"/*") {
+                match rest[k + 2..].find("*/") {
+                    Some(e) => {
+                        k += 2 + e + 2;
+                        continue;
+                    }
+                    None => {
+                        in_block = true;
+                        break;
+                    }
+                }
+            }
+            code.push(b[k] as char);
+            k += 1;
+        }
+        let cb = code.as_bytes();
+        let calls: usize = MACROS
+            .iter()
+            .map(|m| {
+                code.match_indices(&format!("{m}!"))
+                    .filter(|&(i, _)| i == 0 || !is_ident(cb[i - 1]) && cb[i - 1] != b'"')
+                    .count()
+            })
+            .sum();
+        total += calls + code.matches(EXPECT_FORMAT).count();
+    }
+    total
 }
 
 /// Whether the macro at `at` starts its own line and the nearest earlier
@@ -322,6 +403,124 @@ fn gated_directly(src: &str, at: usize, opener: &str) -> bool {
         .map(str::trim)
         .find(|l| !l.is_empty() && !l.starts_with("//"))
         .is_some_and(|l| l == opener)
+}
+
+/// `src` with every `#[cfg(test)]` or `#[cfg(all(test, …))]` item blanked (spaces, newlines kept, so
+/// offsets and line numbers hold), and the names of `#[cfg(test)] mod X;`
+/// files it declares. Test code never ships, and its asserts name seed
+/// variables freely. An item's end is checked: a block must close on its
+/// own first line, or on a line that is just `}` at the attribute's
+/// indent, or the item is reported
+/// in `Err` rather than risk blanking shipped code.
+fn strip_cfg_test(src: &str) -> Result<(String, Vec<String>), String> {
+    let mut out = src.as_bytes().to_vec();
+    let s = src.as_bytes();
+    let mut mods = Vec::new();
+    let mut from = 0;
+    while let Some(a) = src[from..].find("#[cfg(").map(|a| a + from) {
+        let line_start = src[..a].rfind('\n').map_or(0, |i| i + 1);
+        let indent = &src[line_start..a];
+        let line_end = a + src[a..].find('\n').unwrap_or(src.len() - a);
+        let attr = src[a..line_end].trim_end();
+        // Test-only: `test` alone or as a term of `all(…)`; never `not(test)`
+        // or `any(test, …)`, which also compile outside tests.
+        let test_only = attr == "#[cfg(test)]" || attr.starts_with("#[cfg(all(test,") && attr.ends_with(")]");
+        if !indent.trim().is_empty() || !test_only {
+            from = line_end;
+            continue; // Not a test-only attribute line.
+        }
+        // The item: skip further attribute lines, then up to the first `;` or `{`.
+        let mut k = line_end;
+        loop {
+            while k < s.len() && s[k].is_ascii_whitespace() {
+                k += 1;
+            }
+            if s[k..].starts_with(b"#[") {
+                k += src[k..].find(']').ok_or("unclosed attribute")? + 1;
+            } else {
+                break;
+            }
+        }
+        let item = k;
+        let stop = k + src[k..].find([';', '{']).ok_or("cfg(test) item without an end")?;
+        let end = if s[stop] == b';' {
+            let decl = src[item..stop].trim();
+            if let Some(name) = decl.strip_prefix("mod ").or_else(|| decl.strip_prefix("pub mod ")) {
+                mods.push(name.trim().to_string());
+            }
+            stop + 1
+        } else {
+            let mut depth = 0;
+            let mut m = stop;
+            loop {
+                if m >= s.len() {
+                    return Err(format!("unclosed cfg(test) item at byte {a}"));
+                }
+                if let Some(e) = comment_at(s, m) {
+                    m = e;
+                    continue;
+                }
+                if !is_ident(s[m - 1]) {
+                    if let Some((_, _, e)) = string_at(s, m) {
+                        m = e;
+                        continue;
+                    }
+                    if let Some(e) = char_at(s, m) {
+                        m = e;
+                        continue;
+                    }
+                }
+                match s[m] {
+                    b'{' => depth += 1,
+                    b'}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                m += 1;
+            }
+            let close_start = src[..m].rfind('\n').map_or(0, |i| i + 1);
+            let one_line = !src[item..m].contains('\n');
+            if !one_line && &src[close_start..m] != indent {
+                let line = src[..a].matches('\n').count() + 1;
+                return Err(format!("line {line}: the cfg(test) item's closing `}}` is not at its indent"));
+            }
+            m + 1
+        };
+        for b in &mut out[line_start..end] {
+            if *b != b'\n' {
+                *b = b' ';
+            }
+        }
+        from = end;
+    }
+    Ok((String::from_utf8(out).map_err(|e| e.to_string())?, mods))
+}
+
+/// The files of a root that are `#[cfg(test)]` modules: `dir/X.rs`, or
+/// anything under `dir/X/`, where a file in `dir` (its `mod.rs`, `lib.rs`
+/// or `main.rs`, or `dir/../Y.rs` for `dir = Y/`) declares `#[cfg(test)]
+/// mod X;`.
+fn test_only_files(files: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for f in files {
+        let src = std::fs::read_to_string(f).expect("read source");
+        let Ok((_, mods)) = strip_cfg_test(&src) else { continue };
+        let stem = f.file_stem().unwrap().to_string_lossy().into_owned();
+        let dir = if ["mod", "lib", "main"].contains(&stem.as_str()) {
+            f.parent().unwrap().to_path_buf()
+        } else {
+            f.parent().unwrap().join(&stem)
+        };
+        for m in mods {
+            out.push(dir.join(format!("{m}.rs")));
+            out.push(dir.join(&m));
+        }
+    }
+    out
 }
 
 fn collapse(s: &str) -> String {
@@ -359,12 +558,62 @@ fn the_matcher_catches_the_old_dice_line_and_ignores_literal_text() {
     assert_eq!(found, ["seed", "mnemonic"]);
     assert_eq!(macro_calls(chars).len(), naive_count(chars));
 
+    // Every scanned macro, the format string not always first, and the
+    // `format!` of an `expect`.
+    let all = r#"panic!("{seed}"); unreachable!("{}", phrase); todo!("{mnemonic}");
+        assert!(ok, "{seed_hex}"); assert_eq!(a, entropy); assert_ne!(phrase_b, c);
+        write!(f, "{rolls}"); writeln!(f, "{}", dice_entropy(r)); x.expect(&format!("bad {entropy_hex}"));"#;
+    let found: Vec<String> =
+        macro_calls(all).into_iter().flat_map(|(_, n, b)| secret_names(n, b)).collect();
+    assert_eq!(
+        found,
+        ["seed", "phrase", "mnemonic", "seed_hex", "entropy", "phrase_b", "rolls", "dice_entropy", "entropy_hex"]
+    );
+    assert_eq!(macro_calls(all).len(), 9);
+    assert_eq!(naive_count(all), 9);
+
+    // A comment inside the arguments holding a `)` does not end the body.
+    let commented_args = "println!(\"{}\", /* ) */ seed);\neprintln!(\"{}\",\n    // closes ) early?\n    mnemonic);";
+    let found: Vec<String> =
+        macro_calls(commented_args).into_iter().flat_map(|(_, n, b)| secret_names(n, b)).collect();
+    assert_eq!(found, ["seed", "mnemonic"]);
+
+    // Commented-out macros are not counted plainly either; a `/*` in a
+    // string opens no comment.
+    let commented_out = "/* println!(\"{seed}\");\n   eprintln!(\"x\"); */\nlet a = 1; // println!(\"{seed}\")\nlet g = \"src/*.rs\"; println!(\"x\");";
+    assert_eq!(naive_count(commented_out), 1);
+    assert_eq!(macro_calls(commented_out).len(), 1);
+
+    // Lifetimes are not char literals.
+    let lifetimes = "fn f<'a,'b>(x: &'a str, y: &'b str) { println!(\"{}\", seed); }";
+    let found: Vec<String> =
+        macro_calls(lifetimes).into_iter().flat_map(|(_, n, b)| secret_names(n, b)).collect();
+    assert_eq!(found, ["seed"]);
+    assert_eq!(char_at(b"'a,'b>", 0), None);
+    assert_eq!(char_at("'é'".as_bytes(), 0), Some(4));
+    assert_eq!(char_at(b"'\\''", 0), Some(4));
+
     let clean = r#"println!("cb: backup-quiz entropy err"); println!("cb: entropy-source {kind} words={words}");
         // println!("{mnemonic}") in a comment
         let s = "println!(\"{seed}\")";"#;
     let found: Vec<String> =
         macro_calls(clean).into_iter().flat_map(|(_, n, b)| secret_names(n, b)).collect();
     assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn cfg_test_items_are_skipped_and_shipped_code_is_not() {
+    let src = "fn a() {}\n#[cfg(test)]\nmod tests {\n    fn t() { println!(\"{seed}\"); }\n}\n#[cfg(all(test, feature = \"app\"))]\nfn t2() { panic!(\"{phrase}\"); }\n#[cfg(not(test))]\nfn shipped() { println!(\"{mnemonic}\"); }\n#[cfg(test)]\nmod more_tests;\nfn after() { eprintln!(\"{rolls}\"); }\n";
+    let (stripped, mods) = strip_cfg_test(src).unwrap();
+    assert_eq!(stripped.len(), src.len());
+    assert_eq!(stripped.lines().count(), src.lines().count());
+    let found: Vec<String> =
+        macro_calls(&stripped).into_iter().flat_map(|(_, n, b)| secret_names(n, b)).collect();
+    assert_eq!(found, ["mnemonic", "rolls"]);
+    assert_eq!(mods, ["more_tests"]);
+    // A block that does not close at its attribute's indent is an error,
+    // never a guess that could blank shipped code.
+    assert!(strip_cfg_test("#[cfg(test)]\nmod tests {\n    fn t() {}\n    }\nfn shipped() {}\n").is_err());
 }
 
 #[test]
@@ -405,7 +654,7 @@ fn no_output_macro_interpolates_seed_material() {
     let mut used = vec![0usize; ALLOWLIST.len()];
     // (root, minimum files, minimum output macros): an empty walk would pass.
     let roots = [
-        (shell.join("src"), 5, 20),
+        (shell.join("src"), 5, 100),
         (repo.join("src"), 5, 20),
         (repo.join("graffito-ffi/src"), 5, 2),
         (repo.join("graffito-platform/src"), 5, 10),
@@ -413,10 +662,23 @@ fn no_output_macro_interpolates_seed_material() {
     for (root, min_files, min_calls) in roots {
         let mut files = Vec::new();
         rust_files(&root, &mut files);
+        let tests = test_only_files(&files);
         let mut ncalls = 0;
+        let mut skipped = 0;
         for f in &files {
-            let src = std::fs::read_to_string(f).expect("read source");
             let rel = f.strip_prefix(repo).unwrap().to_string_lossy().replace('\\', "/");
+            if tests.iter().any(|t| f == t || f.starts_with(t) && t.extension().is_none()) {
+                skipped += 1;
+                continue;
+            }
+            let raw = std::fs::read_to_string(f).expect("read source");
+            let src = match strip_cfg_test(&raw) {
+                Ok((src, _)) => src,
+                Err(e) => {
+                    bad.push(format!("{rel}: {e}"));
+                    continue;
+                }
+            };
             let calls = macro_calls(&src);
             let naive = naive_count(&src);
             if calls.len() != naive {
@@ -448,7 +710,11 @@ fn no_output_macro_interpolates_seed_material() {
                 }
             }
         }
-        eprintln!("{}: {} files, {ncalls} output macros", root.display(), files.len());
+        eprintln!(
+            "{}: {} files ({skipped} cfg(test) files skipped), {ncalls} output macros",
+            root.display(),
+            files.len()
+        );
         assert!(files.len() >= min_files, "only {} files under {}", files.len(), root.display());
         assert!(ncalls >= min_calls, "only {ncalls} output macros under {}", root.display());
     }
