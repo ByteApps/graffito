@@ -38,7 +38,13 @@ The same loop for every reviewer: `/code-review`, `/security-review`, the design
 2. **Fix it where it belongs.** A one- or two-line fix is made in place. Anything larger goes back to the agent that wrote the unit, with the finding and the file and line. A finding on a key or encryption path goes back to the `key-crypto-implementer`, never to anyone else.
 3. **Prove the fix.** Add or tighten a test that fails without the fix, revert the fix once to watch it go red, and re-run `scripts/host-check.sh`.
 4. **Send it back to the same reviewer.** Blockers and fixes are re-reviewed by the reviewer that raised them, until it approves. A note is applied if it is cheap; otherwise it is written down as a follow-up (a DESIGN.md defect, or the PR description) so it is not lost.
-5. **Tighten a gate** (section 6): a finding a check could have caught becomes a check, a lint or a line in the gate list.
+5. **Fix the source, in the same round.** The code fix makes this PR pass; the lasting fix is in whatever let the finding through, so the next brief, plan or change does not repeat it. Ask which layer should have caught it, and change that layer:
+   - a check, lint or test: section 6;
+   - the brief or plan the work started from (a rule the implementer was not given, a claim never checked against the code): the brief template or the plan;
+   - the agent's own instructions, when every brief would need the same rule;
+   - the guides: a word or control rule in [DESIGN.md](DESIGN.md), a missed design check in [DESIGN-REVIEW.md](DESIGN-REVIEW.md)'s learned checks, a review rule in this file.
+
+   Record it in the PR description next to the finding. A finding that no layer could reasonably have caught says so.
 
 Nothing merges with an open blocker or fix, or without the key and encryption reviewer's approval where section 4 applies.
 
