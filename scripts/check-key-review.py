@@ -234,6 +234,11 @@ def check_queue(repo, base, head, patterns, say=print, base_name=None):
     chain = git(repo, "rev-list", "--first-parent", "--reverse", "%s..%s" % (base, head)).stdout.split()
     if not chain:
         raise Fatal("%s..%s is empty: nothing is queued" % (base, head))
+    base_sha = git(repo, "rev-parse", base + "^{commit}").stdout.strip()
+    first = git(repo, "rev-list", "--parents", "-n", "1", chain[0]).stdout.split()[1:2]
+    if first != [base_sha]:
+        say("FAIL: the first queued commit %s does not have --base %s as its first parent: the queue branch does not start at the base." % (chain[0][:12], base_sha[:12]))
+        return False
     ok = True
     for c in chain:
         parents = git(repo, "rev-list", "--parents", "-n", "1", c).stdout.split()[1:]
@@ -302,6 +307,38 @@ def lint_workflow(text):
         problems.append("permissions must be exactly contents: read")
     if "pull_request_target" not in text or "merge_group" not in text:
         problems.append("the workflow must run on pull_request_target and merge_group")
+    for ev in ("pull_request_target", "merge_group"):
+        n = len(re.findall(r"^\s*(?:-\s+)?if:\s*\$\{\{\s*github\.event_name\s*==\s*'%s'\s*\}\}\s*$" % ev, text, re.M))
+        if n != 1:
+            problems.append("exactly one `if:` for %s is required, found %d" % (ev, n))
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        m = re.match(r"^(\s*)(?:-\s+)?run:\s*\|\s*$", line)
+        if not m:
+            continue
+        ind = len(m.group(1))
+        body = []
+        for nxt in lines[i + 1:]:
+            if nxt.strip() and len(nxt) - len(nxt.lstrip()) <= ind:
+                break
+            body.append(nxt)
+        if "set -euo pipefail" not in "\n".join(body):
+            problems.append("line %d: a run block without `set -euo pipefail`" % (i + 1))
+    for i, line in enumerate(lines):
+        if "check-key-review.py\"" in line and "python3" in line:
+            j = i
+            joined = line
+            while lines[j].rstrip().endswith("\\") and j + 1 < len(lines):
+                j += 1
+                joined += " " + lines[j]
+            if "||" in joined:
+                problems.append("line %d: `||` on the checker invocation could swallow its failure" % (i + 1))
+    if len(re.findall(r"^\s*permissions:", text, re.M)) != 1:
+        problems.append("exactly one `permissions:` key is required")
+    if "GH_TOKEN" in text and "unset GH_TOKEN" not in text:
+        problems.append("GH_TOKEN is set but never unset before the checker runs")
+    if "--no-recurse-submodules" not in text:
+        problems.append("fetches must pass --no-recurse-submodules")
     return problems
 
 
@@ -916,6 +953,17 @@ def self_test():
             expect("queue: a fast-forwarded (non-merge) chain fails cleanly, not a pass", (v, "MERGE method" in out), (False, True))
 
         @case
+        def queue_base_must_start_the_chain():
+            r = start()
+            k = commit(r, {"notes-core/a.rs": "2"})
+            commit(r, {"app/b.rs": "2"}, trailer=k)
+            queue_with(r, "feat")
+            feat_tip = git(r, "rev-parse", "feat").stdout.strip()
+            v, out = run_queue(r, feat_tip, "queue")
+            expect("queue: --base that is not the first queued commit's first parent: fail",
+                   (v, "first parent" in out), (False, True))
+
+        @case
         def queue_main_level():
             r = start()
             commit(r, {"notes-core/a.rs": "2"})
@@ -992,9 +1040,9 @@ def self_test():
                 "permissions:\n  contents: read\non:\n  pull_request_target:\n  merge_group:\n"
                 "steps:\n  - uses: actions/checkout@" + "a" * 40 + "\n    with:\n      persist-credentials: false\n"
                 "  - name: pr\n    if: ${{ github.event_name == 'pull_request_target' }}\n    run: |\n"
-                "      [ -f x ] || exit 0 # no-checker\n      python3 -I \"$tmp/check-key-review.py\" --repo .\n"
+                "      set -euo pipefail\n      git fetch --no-recurse-submodules x\n      [ -f x ] || exit 0 # no-checker\n      python3 -I \"$tmp/check-key-review.py\" --repo .\n"
                 "  - name: queue\n    if: ${{ github.event_name == 'merge_group' }}\n    run: |\n"
-                "      python3 -I \"$tmp/check-key-review.py\" --queue\n")
+                "      set -euo pipefail\n      python3 -I \"$tmp/check-key-review.py\" --queue\n")
             expect("workflow lint: a sound workflow has no problems", lint_workflow(good), [])
             expect("workflow lint: a Decide-style skip is caught",
                    bool(lint_workflow(good.replace("if: ${{ github.event_name == 'merge_group' }}", "if: ${{ steps.gate.outputs.run == 'true' }}"))), True)
@@ -1003,6 +1051,19 @@ def self_test():
             expect("workflow lint: an unpinned action is caught", bool(lint_workflow(good.replace("a" * 40, "v4"))), True)
             expect("workflow lint: a step missing the checker is caught",
                    bool(lint_workflow(good.replace("python3 -I \"$tmp/check-key-review.py\" --queue", "echo skipped"))), True)
+            expect("workflow lint: a second `if:` for an event is caught",
+                   bool(lint_workflow(good + "  - name: again\n    if: ${{ github.event_name == 'merge_group' }}\n    run: echo\n")), True)
+            expect("workflow lint: a run block without `set -euo pipefail` is caught",
+                   bool(lint_workflow(good.replace("      set -euo pipefail\n      python3", "      python3"))), True)
+            expect("workflow lint: `||` on the checker line is caught",
+                   bool(lint_workflow(good.replace("--queue\n", "--queue || true\n"))), True)
+            expect("workflow lint: `||` on a checker continuation is caught",
+                   bool(lint_workflow(good.replace("--repo .\n", "--repo . \\\n        --x || true\n"))), True)
+            expect("workflow lint: a second `permissions:` key is caught",
+                   bool(lint_workflow(good + "permissions:\n  contents: read\n")), True)
+            expect("workflow lint: a token never unset is caught", bool(lint_workflow(good + "  env:\n    GH_TOKEN: x\n")), True)
+            expect("workflow lint: a fetch that recurses into submodules is caught",
+                   bool(lint_workflow(good.replace("--no-recurse-submodules", ""))), True)
             expect("workflow lint: a write token is caught", bool(lint_workflow(good.replace("contents: read", "contents: write"))), True)
 
         @case

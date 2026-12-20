@@ -70,7 +70,7 @@ jobs:
           set -euo pipefail
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
           # The BASE branch's tip at run time, not the possibly stale sha the event carries.
-          git -c "http.extraheader=$auth" fetch --no-tags --quiet origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          git -c "http.https://github.com/.extraheader=$auth" fetch --no-tags --no-recurse-submodules --quiet origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
           base_tip="$(git rev-parse "refs/remotes/origin/${BASE_REF}")"
           echo "base $BASE_REF: tip now $base_tip, event carried $EVENT_BASE_SHA"
           # No checker on the base means no gate. Any other git failure fails the run.
@@ -88,9 +88,11 @@ jobs:
           git show "$base_tip:scripts/check-key-review.py" > "$tmp/check-key-review.py"
           git show "$base_tip:scripts/key-paths.txt" > "$tmp/key-paths.txt"
           # Objects only: fetch the PR's commits, never check them out.
-          git -c "http.extraheader=$auth" fetch --no-tags --quiet origin "+refs/pull/${PR}/head:refs/remotes/pr/head"
+          git -c "http.https://github.com/.extraheader=$auth" fetch --no-tags --no-recurse-submodules --quiet origin "+refs/pull/${PR}/head:refs/remotes/pr/head"
           [ "$(git rev-parse refs/remotes/pr/head)" = "$HEAD_SHA" ] || { echo "the PR head moved since this run was queued; a newer run follows"; exit 1; }
           echo "key-review gate: PR head $HEAD_SHA"
+          # The checker needs no token.
+          unset GH_TOKEN
           python3 -I "$tmp/check-key-review.py" --repo "$PWD" --base "$base_tip" --head "$HEAD_SHA" \
             --base-ref "$BASE_REF" --head-ref "$HEAD_REF" --head-repo "$HEAD_REPO" --this-repo "$THIS_REPO"
 
