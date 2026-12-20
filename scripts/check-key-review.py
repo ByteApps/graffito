@@ -372,6 +372,17 @@ def lint(root, say=print):
     else:
         say("lint: .github/workflows/key-review.yml does not exist")
         ok = False
+    sweep = os.path.join(root, "scripts", "key-path-sweep.sh")
+    if os.path.exists(sweep):
+        r = subprocess.run(["bash", sweep], cwd=root, capture_output=True, text=True)
+        for line in r.stdout.splitlines():
+            say("lint: " + line)
+        if r.returncode != 0:
+            say("lint: scripts/key-path-sweep.sh failed (exit %d): list each file above in key-paths.txt and docs/REVIEW.md, or give it a line under \"Swept and deliberately not listed\"%s" % (r.returncode, (": " + r.stderr.strip()[-300:]) if r.stderr.strip() else ""))
+            ok = False
+    else:
+        say("lint: scripts/key-path-sweep.sh does not exist")
+        ok = False
     if ok:
         say("lint ok: %d key paths, listed alike in key-paths.txt and docs/REVIEW.md" % len(pats))
     return ok

@@ -170,7 +170,9 @@ Run it before opening a screen or contract pull request.
   the base branch's checker on the PR's commits, and in the merge queue the same
   job (`merge_group`, `--queue`: the full check per queued PR against the state
   it merged into, plus the merge result itself). `--lint` also checks that
-  `key-review.yml` has no path that succeeds without the checker. By hand:
+  `key-review.yml` has no path that succeeds without the checker, and runs
+  `scripts/key-path-sweep.sh`, which fails on a file using a secret or capture
+  term that is neither listed nor given a reason in REVIEW.md. By hand:
   `python3 scripts/check-key-review.py --base origin/native-ui --head HEAD`.
 
 ## Android instrumentation tests
