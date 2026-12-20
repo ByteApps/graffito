@@ -14,7 +14,13 @@ while read -r _lref lsha _rref rsha; do
   else
     base="$rsha"
   fi
-  if [ -z "$base" ] || git diff --name-only "$base" "$lsha" | grep -qvE '\.md$'; then
+  # Read the whole list before testing it, and treat any failure as code:
+  # `git diff | grep -q` under pipefail reads a long list as "no code",
+  # because grep exits at its first match and git diff dies of SIGPIPE.
+  # No `grep -q` anywhere in this test, for the same reason.
+  if [ -z "$base" ] || ! files="$(git diff --name-only "$base" "$lsha")"; then
+    code_changed=1
+  elif [ -n "$(printf '%s\n' "$files" | sed -e '/\.md$/d' -e '/^$/d')" ]; then
     code_changed=1
   fi
 done
@@ -22,6 +28,8 @@ if [ $code_changed -eq 0 ]; then
   echo "pre-push: Markdown-only push, host check skipped"
   exit 0
 fi
+# PRE_PUSH_DRY_RUN=1 prints the decision and stops (for testing this hook).
+if [ "${PRE_PUSH_DRY_RUN:-0}" = 1 ]; then echo "pre-push: would run host check"; exit 0; fi
 echo "pre-push: running scripts/host-check.sh (a few minutes)"
 start=$SECONDS
 "$ROOT/scripts/host-check.sh"
