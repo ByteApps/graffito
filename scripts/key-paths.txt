@@ -45,11 +45,10 @@ graffito-shell/src/app/screens/onboarding.rs
 graffito-shell/src/app/screens/entropy_source.rs
 graffito-shell/src/app/screens/quantum_keys.rs
 # Shell code that reads, deletes or stages secrets: the gated keychain load at
-# unlock, the identity reset, the staged recovery phrase and its quiz, the
-# account picker that clears it, and the reveal flow in Settings.
+# unlock, the identity reset, the recovery-phrase quiz, the account picker
+# that clears the staged phrase, and the reveal flow in Settings. (mod.rs and
+# dispatch.rs hold the staged phrase too, but are too broad to list.)
 graffito-shell/src/app/driver.rs
-graffito-shell/src/app/mod.rs
-graffito-shell/src/app/dispatch.rs
 graffito-shell/src/app/screens/modals.rs
 graffito-shell/src/app/screens/quiz.rs
 graffito-shell/src/app/screens/account_picker.rs

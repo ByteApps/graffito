@@ -1,22 +1,28 @@
 #!/usr/bin/env python3
-"""Fail a change that touches key or encryption code without a recorded review.
+"""Fail a PR into native-ui that changes key or encryption code without a recorded review.
 
 The review itself (the key-crypto-reviewer agent, docs/REVIEW.md section 4)
 happens outside CI. When the reviewer approves a commit, the author adds a
-trailer to a later commit:
+trailer line to a commit made after the review (an empty commit is fine):
 
-    Key-Review: pass <full 40-hex sha of the reviewed commit>
+    Key-Review: <full 40-hex sha of the reviewed commit>
 
-This check cannot prove a review happened. It catches a forgotten review and
-a stale one: every key-path file changed in the PR must read, at the PR head,
-the same as it did at the reviewed commit (or the same as at the base, for a
-file a merge of the base brought in unchanged).
+The rule has no order and no "newest": a key-path file the PR changed passes
+when its content at the PR head equals its content at ANY reviewed commit (a
+deleted file passes when it is absent at some reviewed commit). The files
+come from `git diff --no-renames <merge-base> <head>` filtered by
+scripts/key-paths.txt; the reviewed commits are the trailers in
+`<base>..<head>`, so another PR's trailer that arrived through a merge of the
+base does not count. A trailer sha only has to resolve to a commit, so a
+rebase (which changes shas, not blobs) keeps its reviews.
 
-Key paths come from scripts/key-paths.txt.
+This cannot prove a review happened. It catches a forgotten one and a stale
+one: an edit after the review.
 
 Usage:
   scripts/check-key-review.py [--base origin/native-ui] [--head HEAD]
-  scripts/check-key-review.py --self-test
+  scripts/check-key-review.py --lint        # key-paths.txt vs docs/REVIEW.md
+  scripts/check-key-review.py --self-test   # the checker's own logic
 Exit 0 = pass, 1 = fail, 2 = could not run (bad ref, no history).
 """
 import argparse
@@ -88,18 +94,21 @@ def blob(repo, ref, path):
     return p.stdout.strip() if p.returncode == 0 else None
 
 
-def newest_trailer(repo, mb, head):
-    """(commit, value) of the newest Key-Review trailer in mb..head, or None."""
-    out = git(repo, "log", "--topo-order", "--format=%x01%H%x00%(trailers:key=Key-Review,valueonly)",
-              "%s..%s" % (mb, head)).stdout
+def reviewed_commits(repo, base, head):
+    """(shas that resolve to a commit, ignored trailer values) from base..head."""
+    out = git(repo, "log", "--format=%x01%(trailers:key=Key-Review,valueonly)", "%s..%s" % (base, head)).stdout
+    good, ignored = [], []
     for rec in out.split("\x01"):
-        if not rec.strip():
-            continue
-        commit, _, vals = rec.partition("\x00")
-        lines = [v.strip() for v in vals.splitlines() if v.strip()]
-        if lines:
-            return commit.strip(), lines[-1]
-    return None
+        for v in (x.strip() for x in rec.splitlines()):
+            if not v:
+                continue
+            if SHA_RE.match(v.lower()):
+                p = git(repo, "rev-parse", "--verify", "-q", v.lower() + "^{commit}", check=False)
+                if p.returncode == 0:
+                    good.append(p.stdout.strip())
+                    continue
+            ignored.append(v)
+    return good, ignored
 
 
 def doc_paths(review_text):
@@ -134,36 +143,48 @@ def check(repo, base, head, patterns, say=print):
     for f in key_changed:
         say("  " + f)
 
-    found = newest_trailer(repo, mb, head)
-    if not found:
-        say("FAIL: no 'Key-Review: pass <sha>' trailer in the commits of this change.")
-        say("Run the key-crypto-reviewer on the change, then add that trailer, naming the approved commit.")
+    reviewed, ignored = reviewed_commits(repo, base, head)
+    for v in ignored:
+        say("ignored Key-Review trailer %r: not a full 40-hex sha of a commit in this repository" % v)
+    if not reviewed:
+        say("FAIL: no usable 'Key-Review: <sha>' trailer in the commits of this change.")
+        say("Run the key-crypto-reviewer on the change, then add that trailer in a later commit, naming the reviewed commit.")
         return False
-    tcommit, value = found
-    m = re.fullmatch(r"pass\s+([0-9a-fA-F]{40})", value)
-    if not m:
-        say("FAIL: the trailer on %s is %r; it must read 'Key-Review: pass <full 40-hex sha>'." % (tcommit[:12], value))
-        return False
-    reviewed = m.group(1).lower()
-    in_range = set(git(repo, "rev-list", "%s..%s" % (mb, head)).stdout.split())
-    full = git(repo, "rev-parse", "--verify", "-q", reviewed + "^{commit}", check=False)
-    if full.returncode != 0 or full.stdout.strip() not in in_range:
-        say("FAIL: the trailer names %s, which is not a commit of this change (mb..head)." % reviewed[:12])
-        return False
-    say("newest trailer: commit %s reviewed %s" % (tcommit[:12], reviewed[:12]))
+    say("reviewed commits: " + ", ".join(sorted(set(r[:12] for r in reviewed))))
 
     stale = []
     for f in key_changed:
         h = blob(repo, head, f)
-        if h != blob(repo, reviewed, f) and h != blob(repo, base, f):
+        if not any(h == blob(repo, r, f) for r in reviewed):
             stale.append(f)
     if stale:
-        say("FAIL: re-review needed. Changed after the reviewed commit %s:" % reviewed[:12])
+        say("FAIL: a review of the current content is needed. These files match no reviewed commit:")
         for f in stale:
             say("  " + f)
         return False
-    say("key review recorded: every changed key path matches the reviewed commit %s" % reviewed[:12])
+    say("key review recorded: every changed key path matches a reviewed commit")
     return True
+
+
+def lint(root, say=print):
+    """key-paths.txt against docs/REVIEW.md section 4, and every listed path exists. Returns True when clean."""
+    pats = load_patterns(os.path.join(root, "scripts", "key-paths.txt"))
+    ok = True
+    for p in pats:
+        if "*" not in p and not os.path.exists(os.path.join(root, p)):
+            say("lint: key-paths.txt lists %s, which does not exist" % p)
+            ok = False
+    with open(os.path.join(root, "docs", "REVIEW.md")) as f:
+        missing, extra = docs_agree(f.read(), pats)
+    for p in missing:
+        say("lint: %s is in key-paths.txt but not in docs/REVIEW.md section 4" % p)
+    for p in extra:
+        say("lint: %s is in docs/REVIEW.md section 4 but not in key-paths.txt" % p)
+    if missing or extra:
+        ok = False
+    if ok:
+        say("lint ok: %d key paths, listed alike in key-paths.txt and docs/REVIEW.md" % len(pats))
+    return ok
 
 
 # ---------------------------------------------------------------- self-test
@@ -197,12 +218,6 @@ def self_test():
     expect("pattern: other file not matched", is_key_path("app-core/src/store.rs", pats), False)
     shipped = load_patterns()
     expect("key-paths.txt: loads and covers notes-core", is_key_path("notes-core/src/lib.rs", shipped), True)
-    root = os.path.dirname(HERE)
-    missing = [p for p in shipped if "*" not in p and not os.path.exists(os.path.join(root, p))]
-    expect("key-paths.txt: every listed path exists", missing, [])
-    with open(os.path.join(root, "docs", "REVIEW.md")) as f:
-        review = f.read()
-    expect("REVIEW.md section 4 and key-paths.txt list the same paths", docs_agree(review, shipped), ([], []))
     fake = "## 4. Key and encryption code\n\nThe paths:\n\n- `a/b.rs`, `c/`\n\n`scripts/key-paths.txt` x\n"
     expect("docs_agree: sees a path missing from the doc", docs_agree(fake, ["a/b.rs", "c/", "d/e.rs"]), (["d/e.rs"], []))
     expect("docs_agree: sees a path missing from the list", docs_agree(fake, ["a/b.rs"]), ([], ["c/"]))
@@ -319,132 +334,177 @@ def self_test():
             expect("key file, no trailer: fail", (v, "notes-core/a.rs" in out), (False, True))
 
         @case
-        def trailer_matches():
+        def reviewed_then_trailer():
             r = start()
             k = commit(r, {"notes-core/a.rs": "2"})
-            commit(r, {"app/b.rs": "2"}, trailer="pass " + k)
+            commit(r, {"app/b.rs": "2"}, trailer=k)
             v, out = run(r)
-            expect("trailer matches: pass", v, True)
+            expect("reviewed commit, trailer in a later commit: pass", v, True)
 
         @case
-        def trailer_names_unknown_sha():
-            r = start()
-            commit(r, {"notes-core/a.rs": "2"}, trailer="pass " + "1" * 40)
-            v, _ = run(r)
-            expect("trailer names a sha that is not in the range: fail", v, False)
-
-        @case
-        def key_after_trailer():
+        def empty_trailer_commit():
             r = start()
             k = commit(r, {"notes-core/a.rs": "2"})
-            commit(r, {"app/b.rs": "2"}, trailer="pass " + k)
+            git(r, "commit", "-q", "--allow-empty", "-m", "review\n\nKey-Review: " + k)
+            v, _ = run(r)
+            expect("trailer on an empty commit: pass", v, True)
+
+        @case
+        def edit_after_review():
+            r = start()
+            k = commit(r, {"notes-core/a.rs": "2"})
+            commit(r, {"app/b.rs": "2"}, trailer=k)
             commit(r, {"notes-core/a.rs": "3"})
             v, out = run(r)
-            expect("key file changed after trailer: fail", (v, "re-review needed" in out, "notes-core/a.rs" in out), (False, True, True))
+            expect("edit after review: fail, file named", (v, "  notes-core/a.rs" in out, "review of the current content" in out), (False, True, True))
 
         @case
-        def outside_range():
+        def edit_then_revert():
             r = start()
-            outside = git(r, "rev-parse", "main").stdout.strip()
-            commit(r, {"notes-core/a.rs": "2"}, trailer="pass " + outside)
+            k = commit(r, {"notes-core/a.rs": "2"})
+            commit(r, {"app/b.rs": "2"}, trailer=k)
+            commit(r, {"notes-core/a.rs": "3"})
+            commit(r, {"notes-core/a.rs": "2"})
+            v, _ = run(r)
+            expect("edit after review, then back to the reviewed content: pass", v, True)
+
+        @case
+        def two_side_branches():
+            # Two reviewed branches merged: neither trailer is "newest", both files must pass.
+            r = start()
+            git(r, "checkout", "-q", "-b", "side-a")
+            ka = commit(r, {"notes-core/a.rs": "A"})
+            commit(r, {"app/a.rs": "a"}, trailer=ka)
+            git(r, "checkout", "-q", "feat")
+            git(r, "checkout", "-q", "-b", "side-b")
+            kb = commit(r, {"notes-core/x.rs": "B"})
+            commit(r, {"app/x.rs": "b"}, trailer=kb)
+            git(r, "checkout", "-q", "feat")
+            git(r, "merge", "-q", "--no-edit", "side-a")
+            git(r, "merge", "-q", "--no-edit", "side-b")
             v, out = run(r)
-            expect("trailer sha outside range: fail", (v, "not a commit of this change" in out), (False, True))
+            expect("two reviewed side branches merged: both files pass", (v, "notes-core/a.rs" in out, "notes-core/x.rs" in out), (True, True, True))
 
         @case
-        def malformed():
+        def two_side_branches_one_unreviewed():
             r = start()
-            commit(r, {"notes-core/a.rs": "2"}, trailer="pass abc123")
-            v, _ = run(r)
-            expect("short sha in trailer: fail", v, False)
-            r = start()
-            commit(r, {"notes-core/a.rs": "2"}, trailer="pass " + "0" * 40)
-            v, _ = run(r)
-            expect("unknown sha in trailer: fail", v, False)
+            git(r, "checkout", "-q", "-b", "side-a")
+            ka = commit(r, {"notes-core/a.rs": "A"})
+            commit(r, {"app/a.rs": "a"}, trailer=ka)
+            git(r, "checkout", "-q", "feat")
+            git(r, "checkout", "-q", "-b", "side-b")
+            commit(r, {"notes-core/x.rs": "B"})
+            git(r, "checkout", "-q", "feat")
+            git(r, "merge", "-q", "--no-edit", "side-a")
+            git(r, "merge", "-q", "--no-edit", "side-b")
+            v, out = run(r)
+            expect("two side branches merged, one unreviewed: fail naming it", (v, "  notes-core/x.rs" in out), (False, True))
 
         @case
-        def merge_base_after_review():
+        def base_merged_back_foreign_trailer():
+            # Another PR's key change and trailer reach the base; this PR merges the base back.
             r = start()
-            k = commit(r, {"notes-core/a.rs": "2", "notes-core/mine.rs": "m"})
-            commit(r, {"app/b.rs": "2"}, trailer="pass " + k)
+            k = commit(r, {"notes-core/a.rs": "2"})
+            commit(r, {"app/b.rs": "2"}, trailer=k)
             git(r, "checkout", "-q", "main")
-            commit(r, {"notes-core/a.rs": "2", "notes-core/other.rs": "o"}, msg="someone else's key change")
+            o = commit(r, {"notes-core/o.rs": "other"})
+            commit(r, {"app/o.rs": "o"}, trailer=o)
             git(r, "checkout", "-q", "feat")
             git(r, "merge", "-q", "--no-edit", "main")
             v, out = run(r)
-            expect("merge of base after review: pass", v, True)
+            expect("base merged back with another PR's trailer: own review passes, other PR's file not ours",
+                   (v, "notes-core/o.rs" in out), (True, False))
+
+        @case
+        def foreign_trailer_does_not_launder():
+            # The base carries a trailer for content that this PR copies in without a review of its own.
+            r = start()
+            git(r, "checkout", "-q", "main")
+            o = commit(r, {"notes-core/a.rs": "9"})
+            commit(r, {"app/o.rs": "o"}, trailer=o)
+            commit(r, {"notes-core/a.rs": "1"}, msg="the other PR is reverted")
+            git(r, "checkout", "-q", "feat")
+            commit(r, {"notes-core/a.rs": "9"}, msg="this PR's own edit")
+            git(r, "merge", "-q", "--no-edit", "main")
+            v, out = run(r)
+            expect("another PR's trailer does not review this PR's edit: fail", (v, "  notes-core/a.rs" in out), (False, True))
 
         @case
         def base_moved_on():
             r = start()
             k = commit(r, {"notes-core/a.rs": "2"})
-            commit(r, {"app/b.rs": "2"}, trailer="pass " + k)
+            commit(r, {"app/b.rs": "2"}, trailer=k)
             git(r, "checkout", "-q", "main")
-            commit(r, {"notes-core/a.rs": "9"}, msg="base moves on")
+            commit(r, {"notes-core/a.rs": "9", "notes-core/z.rs": "z"}, msg="base moves on")
             git(r, "checkout", "-q", "feat")
-            v, _ = run(r)
-            expect("base moved on, not merged: pass", v, True)
+            v, out = run(r)
+            expect("base moved on, not merged: pass, diffed from the merge base", (v, "z.rs" in out), (True, False))
 
         @case
-        def non_key_after_review():
+        def rebased_branch():
+            # A rebase changes every sha; the trailer names the pre-rebase commit, whose blobs are the same.
             r = start()
             k = commit(r, {"notes-core/a.rs": "2"})
-            commit(r, {"app/b.rs": "2"}, trailer="pass " + k)
-            commit(r, {"app/c.rs": "new", "README": "y"})
-            v, _ = run(r)
-            expect("non-key change after review: pass", v, True)
-
-        @case
-        def newest_wins():
-            r = start()
-            k1 = commit(r, {"notes-core/a.rs": "2"})
-            commit(r, {"app/b.rs": "2"}, trailer="pass " + k1)
-            k2 = commit(r, {"notes-core/a.rs": "3"})
-            commit(r, {"app/b.rs": "3"}, trailer="pass " + k2)
-            v, _ = run(r)
-            expect("newest trailer wins: pass", v, True)
-
-        @case
-        def newest_wins_after_merge():
-            # An older trailer reached through a merge must not outrank the newer one on the branch.
-            r = start()
-            k1 = commit(r, {"notes-core/a.rs": "2"})
-            commit(r, {"app/b.rs": "2"}, trailer="pass " + k1)
-            git(r, "checkout", "-q", "-b", "side", "HEAD~2")
-            commit(r, {"app/side.rs": "s"})
+            commit(r, {"app/b.rs": "2"}, trailer=k)
+            git(r, "checkout", "-q", "main")
+            commit(r, {"app/m.rs": "m"}, msg="base moves on")
             git(r, "checkout", "-q", "feat")
-            k2 = commit(r, {"notes-core/a.rs": "3"})
-            commit(r, {"app/b.rs": "3"}, trailer="pass " + k2)
-            git(r, "merge", "-q", "--no-edit", "side")
-            v, _ = run(r)
-            expect("newest trailer wins across a merge: pass", v, True)
-
-        @case
-        def newest_trailer_by_ancestry_not_date():
-            # Skewed commit dates: the old trailer's commit is dated after the newer trailer's
-            # commit. Plain `git log` lists it first and the check would pick it; --topo-order
-            # lists a child before its parents, so the newer trailer wins.
-            r = start()
-            k1 = commit(r, {"notes-core/a.rs": "2"}, date=1000000100)
-            a = commit(r, {"app/b.rs": "2"}, trailer="pass " + k1, date=1000000300)
-            git(r, "checkout", "-q", "-b", "side")
-            ks = commit(r, {"notes-core/a.rs": "3"}, date=1000000100)
-            commit(r, {"app/b.rs": "3"}, trailer="pass " + ks, date=1000000150)
-            git(r, "checkout", "-q", "feat")
-            commit(r, {"app/c.rs": "c"}, date=1000000200)
-            git(r, "merge", "-q", "-X", "theirs", "--no-edit", "side")
+            git(r, "rebase", "-q", "main")
+            new_k = git(r, "rev-parse", "HEAD~1").stdout.strip()
             v, out = run(r)
-            expect("trailer order follows ancestry, not commit dates: pass", v, True)
+            expect("rebased branch, trailer names the pre-rebase sha: pass", (v, new_k != k), (True, True))
 
         @case
         def deleted_after_review():
             r = start()
             k = commit(r, {"notes-core/a.rs": "2"})
-            commit(r, {"app/b.rs": "2"}, trailer="pass " + k)
+            commit(r, {"app/b.rs": "2"}, trailer=k)
             os.remove(os.path.join(r, "notes-core/a.rs"))
             git(r, "add", "-A")
             git(r, "commit", "-q", "-m", "delete")
+            v, out = run(r)
+            expect("key file deleted after review: fail", (v, "  notes-core/a.rs" in out), (False, True))
+
+        @case
+        def deleted_and_reviewed():
+            r = start()
+            os.remove(os.path.join(r, "notes-core/a.rs"))
+            git(r, "add", "-A")
+            git(r, "commit", "-q", "-m", "delete")
+            k = git(r, "rev-parse", "HEAD").stdout.strip()
+            commit(r, {"app/b.rs": "2"}, trailer=k)
             v, _ = run(r)
-            expect("key file deleted after review: fail", v, False)
+            expect("key file deleted in a reviewed commit: pass", v, True)
+
+        @case
+        def deleted_unreviewed():
+            r = start()
+            os.remove(os.path.join(r, "notes-core/a.rs"))
+            git(r, "add", "-A")
+            git(r, "commit", "-q", "-m", "delete")
+            v, out = run(r)
+            expect("key file deleted, no trailer: fail", (v, "  notes-core/a.rs" in out), (False, True))
+
+        @case
+        def malformed_trailers():
+            r = start()
+            commit(r, {"notes-core/a.rs": "2"}, trailer="abc123")
+            v, out = run(r)
+            expect("short sha in trailer: ignored, fail", (v, "ignored Key-Review trailer" in out), (False, True))
+            r = start()
+            k = commit(r, {"notes-core/a.rs": "2"})
+            commit(r, {"app/b.rs": "2"}, trailer=k[:12])
+            v, _ = run(r)
+            expect("abbreviated sha of a real commit: ignored, fail", v, False)
+            r = start()
+            commit(r, {"notes-core/a.rs": "2"}, trailer="0" * 40)
+            v, _ = run(r)
+            expect("sha that resolves to nothing: ignored, fail", v, False)
+            r = start()
+            k = commit(r, {"notes-core/a.rs": "2"})
+            commit(r, {"app/b.rs": "2"}, trailer="pass " + k)
+            v, _ = run(r)
+            expect("old 'pass <sha>' form: not a sha, ignored, fail", v, False)
 
         @case
         def rename_out_of_key_path():
@@ -466,7 +526,7 @@ def self_test():
         def rename_out_after_review():
             r = start({"notes-core/a.rs": BODY})
             k = commit(r, {"notes-core/a.rs": BODY + "more\n"})
-            commit(r, {"app/b.rs": "2"}, trailer="pass " + k)
+            commit(r, {"app/b.rs": "2"}, trailer=k)
             mv(r, "notes-core/a.rs", "app/a.rs")
             v, _ = run(r)
             expect("rename out of notes-core/ after review: fail", v, False)
@@ -507,9 +567,16 @@ def main():
     ap.add_argument("--base", default="origin/native-ui")
     ap.add_argument("--head", default="HEAD")
     ap.add_argument("--self-test", action="store_true")
+    ap.add_argument("--lint", action="store_true", help="key-paths.txt agrees with docs/REVIEW.md section 4, every path exists")
     args = ap.parse_args()
     if args.self_test:
         return self_test()
+    if args.lint:
+        try:
+            return 0 if lint(os.path.dirname(HERE)) else 1
+        except (Fatal, OSError, ValueError) as e:
+            print("error: %s" % e)
+            return 2
     try:
         repo = os.path.dirname(HERE)
         return 0 if check(repo, args.base, args.head, load_patterns()) else 1

@@ -61,7 +61,13 @@ jobs:
         run: |
           git fetch --no-tags origin "$BASE_REF"
           python3 scripts/check-key-review.py --self-test
-          python3 scripts/check-key-review.py --base "origin/$BASE_REF" --head "$HEAD_SHA"
+          python3 scripts/check-key-review.py --lint
+          # The review gate is for PRs into native-ui; the cutover to main is section 7's security review.
+          if [ "$BASE_REF" = native-ui ]; then
+            python3 scripts/check-key-review.py --base "origin/$BASE_REF" --head "$HEAD_SHA"
+          else
+            echo "base is $BASE_REF, not native-ui: key-review gate not applied"
+          fi
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: notes-core and graffito-core
