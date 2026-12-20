@@ -204,6 +204,12 @@ jobs:
       # the pinned local toolchain.
       - name: Bridge (graffito-ffi) unit and contract tests
         run: cargo test --locked -p graffito-ffi
+      # graffito-platform's Apple keychain backend links the Security
+      # framework, so its tests run here, not on Linux. Among them,
+      # tests/mem_keychain_env.rs proves the GRAFFITO_KEYCHAIN_MEMORY switch
+      # alone keeps every keychain entry point off the real keychain.
+      - name: Platform (graffito-platform) tests
+        run: cargo test --locked -p graffito-platform
 
   ios-app:
     needs: changes
