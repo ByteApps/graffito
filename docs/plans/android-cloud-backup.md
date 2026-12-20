@@ -1,6 +1,6 @@
 # Android: cloud backup of the key through Block Store
 
-Status: DESIGNED, not built (2026-12-19; revised after eight rounds of key, design and code review, 2026-12-20; round 6 collapsed the storage to one Block Store entry; owner decisions recorded in section 9). Goal: Android gets the
+Status: DESIGNED, not built (2026-12-19; revised after nine rounds of key, design and code review, 2026-12-20; round 6 collapsed the storage to one Block Store entry; owner decisions recorded in section 9). Goal: Android gets the
 equivalent of Apple's "Back up to iCloud" switch, using Google's Block
 Store (part of Google Play services). It is offered only where Block Store
 reports end-to-end encryption, and is not offered anywhere else (owner's
@@ -44,8 +44,11 @@ review.
   accepted with the key reviewer's changes (question 16). On question 18
   (an explicit off whose clear had not reached Google when the phone lost
   its key), the owner decided to **suspend the clear** (the plan's
-  recommendation): the cloud copy stays as the way back. No owner question
-  is open.
+  recommendation): the cloud copy stays as the way back. On question 19
+  (round 9) the owner decided on 2026-12-20, taking the recommendation: a
+  restore that brings back an id whose explicit off was suspended on this
+  install binds intent **off**, so the pending clear lands once the local
+  copy is safe. No owner question is open.
 - **What happens next.** Once this plan merges, U0 can start. U1's format
   freeze then waits only on U0's results (the gate rule, section 8); no
   owner question blocks it.
@@ -213,6 +216,7 @@ The backup fields in `config.json`, all non-secret:
 | `key_backup_written_here: Option<String>` | The id this install last stored successfully, with the flag on, and read back. It makes a restored phone's rewrite durable and tells "never backed up" from "removed" (F3, F4 of round 6) |
 | `key_backup_removed: Vec<String>` | Every id or foreign token (below) the user has acknowledged removing ("Use a different key…", the replace confirm, the create guard, "Remove it" for a different key). Entries stay listed after their clear lands (below) |
 | `key_backup_replacing: Option<String>` | The id or token of another key's record that the user acknowledged replacing (the create guard or the replace confirm), carried from the unbind save to the bind save or the next unlock (C3 of round 7, R2 of round 8, section 3) |
+| `key_backup_suspended_off: Option<String>` | The id of the lost key whose explicit off was suspended (question 18) when an unbind saved over its binding; consumed by the next bind save, which binds that id with intent off and drops it for any other id (D6, question 19, section 3) |
 | `key_backup_unsettled: Option<(Write \| Clear, id or token)>` | Set, with the target id or token, in the save before any store is dispatched, and in the saves listed in section 3; cleared only when a read shows an entry on which no rule would store (C4 of round 7, R1 of round 8, section 3) |
 
 - **Bound in one save.** `key_backup_id` and `key_cloud_backup` are only
@@ -237,14 +241,16 @@ The backup fields in `config.json`, all non-secret:
     stores the key before saving config (`graffito-shell/src/app/mod.rs`,
     about line 1715); the bind save is new and comes after it.
   - **Restore from backup** (section 4, step 5): the same, binding intent
-    on.
+    on, except for an id held in `key_backup_suspended_off`, which binds off (D6,
+    question 19).
   - **Reset** ("Use a different key…", section 3): one save adds the id to
     `key_backup_removed` and unbinds; then the Keystore entry is deleted.
     Today reset deletes before saving (`graffito-shell/src/app/screens/modals.rs`,
     about lines 264 and 304); the order is reversed.
 - **The pending bind is the whole payload** (R4 of round 8). The id, the
   intent, any change to `key_backup_removed`, the consumption of
-  `key_backup_replacing`, and `key_backup_unsettled` enter memory together
+  `key_backup_replacing` and of `key_backup_suspended_off` (D6), and
+  `key_backup_unsettled` enter memory together
   and reach disk together: in the bind save, and in any `save_config` that
   carries the pending bind, including `activate`'s mid-activation saves
   (section 3, durable state). No part of it is written alone.
@@ -267,7 +273,7 @@ The backup fields in `config.json`, all non-secret:
   `let _ = std::fs::write(..)` (`graffito-shell/src/app/mod.rs`, about lines
   1494-1496): not atomic, errors discarded. A separate writer for the new
   fields would be erased by the next settings change. So:
-  - the six fields go **into `config_payload()`** and are loaded with the
+  - the seven fields go **into `config_payload()`** and are loaded with the
     rest of the config;
   - `save_config` itself switches to `app_core::secret_file::write_atomic`
     and **returns its result**. Existing callers that ignore it keep today's
@@ -276,8 +282,8 @@ The backup fields in `config.json`, all non-secret:
   - `key_cloud_backup` is written only when it is `Some`, and an absent
     field loads as `None`. Every save other than a bind or a user choice
     carries the in-memory values through unchanged;
-  - a round-trip test saves the six fields, changes an unrelated setting
-    and saves again, and asserts all six survive, and that a missing
+  - a round-trip test saves the seven fields, changes an unrelated setting
+    and saves again, and asserts all seven survive, and that a missing
     intent stays absent, not `false`.
 - **Only for Block Store.** These fields are written only when
   `cloud_backup_kind()` is `BlockStore`. An Apple-kind save leaves them
@@ -334,8 +340,10 @@ app process, with no presence check.
   - as the read-back after a mutation, and after a store that returned an
     error (R1 of round 8);
   - at every probe while `key_backup_unsettled` is set (C4), and, for a
-    marker inherited from an earlier process, at every probe for a bound
-    window after the first read that confirms it (R1 of round 8, below);
+    process that started with a marker on disk, at every probe until its
+    window has elapsed (R1 of round 8, F3 of round 9, below); while the
+    clear is suspended on a key-lost phone, one read per process is
+    enough, since nothing is stored then (round 9);
   - at every probe while the last read in this process did not confirm the
     desired state;
   - at Welcome, on each resume, until a saved key is found;
@@ -361,8 +369,6 @@ app process, with no presence check.
 - The presence check was never a cryptographic gate on the cloud copy (Block
   Store has no authentication of its own); it gates use in the app, and the
   tap keeps it.
-- This trade is put to the owner as question 16; the key reviewer accepted
-  it with the changes above (round 7).
 
 **Reading the entry:**
 
@@ -632,7 +638,7 @@ phone's local key. Its inputs:
 | yes (disk binding) | on | `NoScreenLock` or `E2eeUnavailable` (definitive) | no key record for this id (the pause rule below) |
 | any | any | `Unknown` or `NoPlayServices` | untouched; retried next probe |
 | blob present and usable | off | definitive or `Available` | no key record for this id, retried each probe until it holds (an explicit off is the user's choice, so it may run before an unlock, on the disk binding) |
-| blob present, not usable (key-lost or a failed load) | off | any | untouched: an explicit off whose clear never landed is **suspended** while the key cannot be read, because the record may now be the only readable copy and is kept as the way back (question 18, the owner decided on 2026-12-20: suspend the clear, the recommendation). It resumes only when the key can be read again; a new key does not list it (R3 of round 8; section 3, "What key-lost pauses") |
+| blob present, not usable (key-lost or a failed load) | off | any | untouched: an explicit off whose clear never landed is **suspended** while the key cannot be read, because the record may now be the only readable copy and is kept as the way back (question 18, the owner decided on 2026-12-20: suspend the clear, the recommendation). It resumes when the key can be read again; an unbind (a reset, or a create or import of another key) does not drop it: the unbind save moves the id into `key_backup_suspended_off`, and a later restore of that id binds intent off, so the clear lands once the local copy is safe (D6, question 19); a new key does not list it (R3 of round 8; section 3, "What key-lost pauses") |
 | yes, binding not yet verified in this process | on | `Available` | untouched until the unlock verifies the binding (a write needs the material) |
 | blob present | missing, or unbound | any | untouched: no write and **no clear** |
 | no blob; or blob not usable | on or missing (any, with no blob) | definitive or `Available` | untouched (B1; F1 of round 6 for key-lost) |
@@ -642,13 +648,23 @@ cloud change for its own key is paused: writes, replacing another record,
 the pause rule's automatic clear, listing new ids (C2 of round 7), and an
 explicit off whose clear had not landed when the key was lost. That last
 one is **suspended, not cancelled**: the intent stays off on disk, and the
-clear resumes only when the key can be read again (the C1 check passes at a
-later probe), and then runs as the off row says.
+clear resumes when the key can be read again (the C1 check passes at a
+later probe), and then runs as the off row says. **An unbind does not lose
+it** (F2 of round 9, D6): a save that unbinds the lost id while its off is
+suspended (a key-lost reset, or a create or import of another key,
+successful or not) writes that id into `key_backup_suspended_off` and drops its
+marker. The next bind save consumes the field: a restore of that same id
+binds it with intent **off**, after the Keystore store has succeeded, and
+sets the `Clear` marker, so the tombstone lands once the local copy is
+safe; a bind of any other id drops the field (that key's off ends with
+it). Either way the record is never cleared while the key cannot be
+read.
 
 **A new key on a key-lost phone does not list the suspended id** (R3 of
 round 8). Consistent with C2 and question 18, a create or import of a
-different key leaves the old record in place; once the entry is read,
-Settings shows the "different key in backup" state with "Remove it", so
+different key leaves the old record in place, and its bind save drops
+`key_backup_suspended_off` (D6), so X's off is gone, not waiting. Once the entry
+is read, Settings shows the "different key in backup" state with "Remove it", so
 removing it stays the user's explicit choice. An import of the same key X
 never lists X: it binds X again (the key is back) with the import page's
 switch value.
@@ -785,7 +801,7 @@ set a screen lock to continue (section 4).
 **A backup for a different key** is never cleared on lock loss: it is
 not this phone's key, and clearing it may destroy its only copy. The
 trade-off is that such a backup may keep syncing (or sit) without our
-oversight. Open questions 5 and 11 carry it.
+oversight.
 
 **The window we cannot close from the app.** Between the lock being removed
 and the app's next run, Play services may sync an entry stored with the flag
@@ -833,7 +849,8 @@ Rules:
     reconcile rule writes again ("Google backup is on again."); with intent
     off, it stays off.
 - A restore from backup binds the intent on, in the same save that writes
-  `key_backup_id` (section 4, step 5).
+  `key_backup_id` (section 4, step 5), except when the restored id is the
+  one held in `key_backup_suspended_off`: then it binds off (D6, question 19).
 - "Keep Google backup off" (section 6) saves it off.
 - **One rule for the Settings switch: it shows on exactly when the bound,
   verified intent is on AND the entry is a key record for that id.**
@@ -914,8 +931,45 @@ next Welcome. **Order and precedence** (F6 of round 6):
      blob and alias and lists nothing; Welcome then has no local blob, the
      backup refresh finds the record, and "Continue with saved key"
      restores it through section 4's normal restore path (fresh Keystore
-     key, bind with intent on). This is the path the key-lost card points
-     to (section 4). The flag can be set mid-session,
+     key; it binds intent off when the id is the one whose off was
+     suspended, D6). This is the path the
+     key-lost card points to (section 4).
+   - **It is mid-session only** (F1 of round 9). "Use a different key…"
+     exists only in Settings (`SettingsScreen.kt`, about line 648, which
+     dispatches `OpenResetConfirm`; no other screen does). A phone that is
+     key-lost **at boot** lands on Welcome, which has no route to it, so the
+     path above applies only when key-lost is set mid-session (the unlock
+     or reveal-private paths below) while Settings is reachable. The known
+     route is reveal-private, which runs from Settings; whether a key-lost
+     found at unlock leaves Settings reachable is INFERRED not to (the
+     unlock path routes to the key-lost state) and is checked in U3b. On Welcome
+     the key-lost card names only what is there: import the recovery
+     phrase, or restore the backup on another phone.
+   - **Key-lost found at confirm time.** If the dialog was shown with the
+     backup sentence ("Graffito then removes it from this phone's Google
+     backup…") and the confirm is the first point at which key-lost is
+     positively established, the reset stops before any save and the
+     dialog asks again with the key-lost wording (no backup sentence,
+     nothing listed). The user confirms that second dialog for the reset to
+     go ahead.
+   - **An unbind carries a suspended off** (F2 of round 9, D6). The reset's
+     unbind removes the binding and the intent off for the lost id, and
+     drops its marker (below), but writes the id into
+     `key_backup_suspended_off` in the same save. Two sequences:
+     - *Sequence A:* a suspended off for X; key-lost is set mid-session; the
+       user resets from Settings; Welcome offers X's record; "Continue with
+       saved key" restores X. The bind save, made after the Keystore store
+       succeeded, binds X with intent **off** (the owner's decision on
+       question 19), consumes the field and sets `Clear` for X, so the
+       tombstone lands once the local copy is safe and the user's earlier
+       off is kept.
+     - *Sequence B:* a suspended off for X; the user creates Y and the
+       Keystore store fails on the invalidated key. The unbind save has
+       already run and carried X into the field; nothing was listed and
+       X's record is untouched. The dead blob is still there, so the phone
+       is still key-lost and shows the same key-lost card as before (F1).
+       Nothing is lost.
+   The flag can be set mid-session,
    not only at boot: by the unlock path (`graffito-shell/src/app/screens/ui.rs`,
    about line 140) and by the reveal-private path
    (`graffito-shell/src/app/screens/settings.rs`, about line 1621). Setting it
@@ -923,7 +977,10 @@ next Welcome. **Order and precedence** (F6 of round 6):
    acts.
 2. **One save** adds the id to `key_backup_removed`, removes
    `key_backup_id` and the intent, removes `key_backup_written_here`, and
-   sets `key_backup_unsettled` to `Clear` (C4). If it fails, the reset stops
+   sets `key_backup_unsettled` to `Clear` (C4). **While key-lost** it lists
+   nothing and sets no `Clear` (C2), and drops any marker for the lost id
+   (the unbind rule below); it still removes the id and the intent. If it
+   fails, the reset stops
    with an error, the key is not deleted, and memory keeps the old values
    (C7).
    - **The dialog's backup sentence** ("Graffito then removes it from this
@@ -1013,7 +1070,9 @@ so a crash after dispatch is never forgotten:
   (`Write`); the intent-off save of a switch-off (`Clear`);
   `KeepCloudBackupOff`'s save (`Clear`); the confirm of "Remove it" for a
   different key (`Clear`, with that id or token); the reset save (`Clear`,
-  for the listed id); a bind save that moves an id into
+  for the listed id); an off-row clear that starts with no marker, such as
+  an import bound off over an existing record for the same id (`Clear`,
+  for that id, set in the bind save); a bind save that moves an id into
   `key_backup_removed` (`Clear`, for that id, unless the same save starts a
   write: then the marker is `Write` for the new id, and the listed id is
   covered by the definition of cleared below, since a live record for a
@@ -1036,7 +1095,9 @@ rule still drives it). So a key-lost reset that lists nothing sets no
 then offers the backup without a "removing" line), and the unbind before a
 new key on a key-lost phone drops it too (R3: the old record shows as
 "different key" with "Remove it", not "removing"). The drop is part of the
-pending bind's payload (R4).
+pending bind's payload (R4). An unbind of a lost id whose off is suspended
+also writes that id into `key_backup_suspended_off` (D6), which is what
+lets a later restore of it bind off.
 
 **When it is cleared.** Only by a save made after a read shows an entry on
 which **no rule would store**, in a process with no unresolved store. The
@@ -1051,17 +1112,29 @@ cleanly.
 
 **A marker inherited from an earlier process** is not cleared by its first
 confirming read: a store dispatched by the dead process may still land. The
-entry is read at every probe for a bound window after the first confirming
-read, and the marker is cleared at its end. The window's length comes from
-U0 leg 12 (how long a held Task can take to resolve); the residual risk, a
+window **belongs to the process** that started with a marker on disk (F3 of
+round 9): it starts when that process starts, and it survives any later
+overwrite of the marker in that process (a new `Write` or `Clear`, for the
+same id or another). The entry is read at every probe until the window has
+elapsed, and the marker is cleared only by a confirming read **made after**
+the window has elapsed, never by the timer itself. A process that started
+with no marker on disk has no window. The window's length comes from U0
+leg 12 (how long a held Task can take to resolve); the residual risk, a
 store landing after the window, rests on that measurement, and section 8
 lists it.
 
 **While it is set:**
 
-- the entry is read at every probe (section 2, "Fewer reads");
-- no string claims "removed" or "never backed up": with `Clear`, Welcome and
-  Settings show "removing" (also while the result is `Unknown`); with
+- the entry is read at every probe (section 2, "Fewer reads"), except while
+  the clear is suspended on a key-lost phone, when one read per process is
+  enough. A process that is both suspended and inside its inherited window
+  keeps reading at every probe until the window has elapsed: the window
+  exists to catch a store the dead process sent, and that store can land
+  whether or not anything is suspended now;
+- no string claims "removed" or "never backed up": with `Clear` for this
+  key's id, Welcome and Settings show "removing" (also while the result is
+  `Unknown`); with `Clear` naming another id or token, no string says
+  "your key's copy" (round 9; that wording is for design review); with
   `Write`, Settings shows "Saving your key to this phone's Google backup…"
   (copy proposed, for design review). **Except while key-lost**: then no
   progress string for the phone's own key is shown, whatever the marker
@@ -1196,7 +1269,8 @@ pub fn cloud_backup_read_verified(account: &str, removed: &[String])
    B4). The reviewer checks this first. That save makes no Block Store call.
    - **Unbind, store, bind** (section 2). The bind is one `config.json` save
      (`write_atomic`, result checked) carrying `key_backup_id` **and**
-     `key_cloud_backup: true` together, with `key_backup_written_here`
+     `key_cloud_backup: true` together (or `false` with `Clear` when the
+     id is the one held in `key_backup_suspended_off`, D6), with `key_backup_written_here`
      absent (this install has not stored the record yet). There is no later
      save of either alone. (`config.json` does not come over in a restore,
      `allowBackup="false"`.)
@@ -1267,18 +1341,22 @@ or writes under a dead key.
   backup may be the only readable copy. An earlier explicit off whose clear
   never landed is **suspended** too (question 18, the owner decided on
   2026-12-20: suspend the clear, the recommendation), so the cloud copy
-  stays as the way back; it resumes only when the key can be read again (a
-  new key does not list it, R3 of round 8; section 3, "What key-lost
-  pauses"). Only
+  stays as the way back; it resumes when the key can be read again, and a
+  reset followed by a restore of the same key binds that key off so the
+  clear lands then (D6, question 19; a new key does not list it, R3 of
+  round 8; section 3, "What key-lost pauses"). Only
   an id already in `key_backup_removed` from before the key was lost is
   still cleared; while key-lost, nothing new is listed (C2 of round 7).
 - **The key-lost screen may offer the Google restore** in that case: while
   the record for the lost key is still present (a suspended clear, or no
   clear at all), the key-lost card may say that this phone's Google backup
-  still holds the key, and that "Use a different key…" followed by
-  "Continue with saved key" brings it back here (section 3, the key-lost
-  recovery path), or that it can be restored on a new or reset phone.
-  (copy proposed, for design review)
+  still holds the key. What it names depends on where it shows (F1 of
+  round 9): in a session where Settings is reachable (key-lost set
+  mid-session), "Use a different key…" followed by "Continue with saved
+  key" brings it back here (section 3, the key-lost recovery path); on
+  Welcome after a key-lost boot, which has no route to Settings, it names
+  only importing the recovery phrase, or restoring the backup on another
+  phone. (copy proposed, for design review)
 
 If U5 is built, it must, in order:
 
@@ -1396,14 +1474,14 @@ Keychain; Android: Block Store".
   - `settings-google-copy-from-before` (intent missing, a key record for
     this id)
   - `settings-google-removing` (intent off, the key record not yet
-    replaced by the tombstone)
+    replaced by the tombstone; the marker, if any, names this key's id)
   - `welcome-removing-previous-key` (no local key, a listed id's record
     still present, or `key_backup_unsettled` is `Clear`)
   - `settings-google-different-key` (with the "Remove it" button)
   - `modal-remove-other-google-backup`
   - `settings-google-saving` (`key_backup_unsettled` is `Write`)
-  - `settings-google-removing-unknown` (`Clear` unsettled, result
-    `Unknown`)
+  - `settings-google-removing-unknown` (`Clear` unsettled for this key's
+    id, result `Unknown`)
   - `welcome-saved-key-from-backup`
   - `welcome-saved-key-backup-no-lock` (with the "Set screen lock" button)
   - `welcome-saved-key-backup-damaged`
@@ -1521,7 +1599,7 @@ The switch is labelled **Back up to your Google Account**.
 | On | Settings, InfoHint text (`cloud_backup_note`) | Saved at this phone's next Google backup. Graffito can't see when that happens. |
 | On | Settings, InfoHint detail (`cloud_backup_info`) | To get it back on a new phone you'll need the same Google Account and this phone's screen lock. Uninstalling Graffito doesn't remove the copy in this phone's Google backup: turn this off first, and wait until it says the copy was removed. |
 | Off, never backed up (no key record for this id, `key_backup_written_here` is not this id, and nothing unsettled) | first-run pages and Settings | Your key stays only on this phone. Keep your recovery phrase or key backup safe. |
-| Off, removing (intent off and the key record for this id not yet replaced, or `key_backup_unsettled` is `Clear`, including while the result is `Unknown`; never while the clear is suspended on a key-lost phone) | Settings | Removing your key's copy from this phone's Google backup… Keep Graffito installed until this finishes. (new, for design review) |
+| Off, removing (intent off and the key record for this id not yet replaced, or `key_backup_unsettled` is `Clear` for this key's id, including while the result is `Unknown`; never while the clear is suspended on a key-lost phone. Settings strings key on the marker's id: a `Clear` naming another id or token never says "your key's copy", round 9; its wording is for design review) | Settings | Removing your key's copy from this phone's Google backup… Keep Graffito installed until this finishes. (new, for design review) |
 | Off, removed (intent off, the tombstone read back with exact bytes, `key_backup_written_here` is this id, and nothing unsettled) | Settings | Your key's copy was removed from this phone's Google backup. The copy online goes the next time this phone backs up. Keep your recovery phrase or key backup safe. (revised, for design review) |
 | Different key in the backup (`cloud_backup_other_key`) | Settings | This phone's Google backup holds a different key. Remove it only if you still have that key's recovery phrase or key backup. (new in round 7, for design review) |
 | Saving (`key_backup_unsettled` is `Write`) | Settings | Saving your key to this phone's Google backup… (new in round 7, for design review) |
@@ -1673,8 +1751,9 @@ calls or after a simulated restart, so tests can drive late landings.
     write that lands after the new process's clear, but inside the
     unsettled window, is seen by a read and re-tombstoned, both with a
     usable local key and intent off, and with no local key and the id in
-    `key_backup_removed`; the marker is cleared only at the window's end
-    after a confirming read (R1 of round 8);
+    `key_backup_removed`; the marker is cleared only by a confirming read
+    made after the process's window has elapsed (R1 of round 8, F3 of
+    round 9);
   - a tombstone that lands after a later write, with intent on and
     `Available`, inside the window, is overwritten after the next read;
   - a store landing after the window is repaired at the next entry read
@@ -1901,7 +1980,9 @@ bound** (N5 of round 6), so zero never just means "no id yet".
     id's live record keeps it set); a key-lost reset that lists nothing
     sets no `Clear`; no "removing" string while a clear is suspended; reads
     continue at every probe while the last read did not confirm the desired
-    state, and for the window after an inherited marker.
+    state, and, in a process that started with a marker on disk, until its
+    window has elapsed; the marker then clears only by a confirming read
+    made after that (F3 of round 9).
   - **R2, `key_backup_replacing`:** an unbind save with no acknowledgement
     clears a stale value; a failed Keystore store clears it; a value equal
     to the id being bound is dropped and not listed; with the switch on,
@@ -1916,8 +1997,9 @@ bound** (N5 of round 6), so zero never just means "no id yet".
     holds `Write` for the new id, and the marker stays set while a read
     shows the old id's live record.
   - **R3, a new key on a key-lost phone:** with a suspended explicit off for
-    X, a create of Y lists nothing, X's record stays, and Settings shows
-    "different key" with "Remove it"; an import of X itself lists nothing
+    X, a create of Y lists nothing, X's record stays, the bind save drops
+    `key_backup_suspended_off` (X's off is gone), and Settings shows "different key"
+    with "Remove it"; an import of X itself lists nothing
     and binds X with the import page's switch value.
   - **R4, the pending bind payload:** a kill at each of `activate`'s
     mid-activation saves leaves either the whole payload (id, intent, list
@@ -1930,9 +2012,42 @@ bound** (N5 of round 6), so zero never just means "no id yet".
     hides Continue while the dead blob is there; the real "Use a different
     key…" confirm lists nothing and deletes the blob; Welcome then offers
     the backup, and the real "Continue with saved key" restores the same
-    key and binds intent on.
+    key (intent off when its off was suspended, D6; with no suspended off,
+    intent on).
   - **The pause job's material** is held only in a zeroizing type (a test
     hook asserts the wrapper's drop zeroes it).
+- **Round 9 (key review of round 8):**
+  - **F1, mid-session only:** a phone key-lost at boot lands on Welcome,
+    whose key-lost card names only importing the phrase and restoring on
+    another phone (asserted on the published view; no reset route); key-lost
+    set mid-session through reveal-private shows the Settings route. A reset
+    whose dialog showed the backup sentence, with key-lost first established
+    at the confirm, makes no save and no `delete_secret` (counted) and
+    reopens the dialog with the key-lost wording; confirming that one
+    resets and lists nothing.
+  - **F3, the inherited window:** process A writes X and is killed with the
+    store unresolved; process B starts with `Write(X)` on disk; the user
+    switches off and the marker becomes `Clear(X)`; the tombstone's
+    read-back is exact, yet the marker stays set and reads continue at
+    every probe until the window has elapsed; a confirming read after that
+    clears it; the timer alone never does. A late landing of A's write
+    inside the window is re-tombstoned.
+  - **D6 / F2, a suspended off survives the reset:** sequence A (a
+    suspended off for X, key-lost set mid-session through reveal-private,
+    the real reset confirm, the real "Continue with saved key") ends with X
+    bound with intent **off**; the ordered log shows the Keystore store
+    succeeding, then the bind save (intent off, `Clear` for X, the field
+    consumed), then the tombstone store, and no tombstone before the local
+    store succeeded; a kill between the store and the bind leaves the field
+    on disk, and the retry still binds off. Sequence B (a create of Y whose
+    Keystore store fails on the invalidated key) leaves X's record
+    untouched, lists nothing, keeps X in the field, and the phone still
+    shows the same key-lost card (F1). A restore of a different id drops
+    the field and binds on.
+  - **Notes:** a `Clear` marker naming another id never renders "your key's
+    copy"; an import bound off over an existing record for the same id has
+    `Clear` on disk before its store; while suspended, one entry read per
+    process (counted).
 - **Every test is mutation-checked:** revert the fix and watch it go red.
 
 ### Instrumentation (emulator, CI)
@@ -2094,9 +2209,10 @@ decided. There are seven such unknowns today:
 - **The lock-removal window.** It has no bound; with no background job
   (question 2), only the app's own probes narrow it.
 - **A store landing after the unsettled window** (R1 of round 8): a marker
-  inherited from a dead process is cleared after a bound window of reads
-  measured by U0 leg 12; a store that lands later than that is repaired
-  only at the next entry read.
+  inherited from a dead process is cleared only by a confirming read made
+  after the process's window has elapsed, the window measured by U0 leg 12
+  (F3 of round 9); a store that lands later than that is repaired only at
+  the next entry read.
 - **Block Store is legacy** [G]. The local key never depends on it, and the
   format is versioned.
 - **`allowBackup="false"`.** If Block Store needs app backup allowed, the
@@ -2164,7 +2280,10 @@ open.
    plan owns the existing path instead (cleanups of round 8): on a key-lost phone,
    "Use a different key…" lists nothing and deletes the dead blob, and
    Welcome then restores the key from the backup through the normal
-   restore (section 3, with a test). The pause rule never clears on a
+   restore (section 3, with a test). That path is **mid-session only** (F1
+   of round 9): the reset lives only in Settings, so a phone key-lost at
+   boot, which lands on Welcome, cannot take it; there the card names
+   importing the phrase or restoring on another phone. The pause rule never clears on a
    key-lost phone (F1 of round 6).
 8. **Watch-only keys.** Back up an xpub or descriptor too? (Its backup id is linkable by anyone holding the
    xpub, but so is the backed-up xpub itself; the plan makes no
@@ -2252,12 +2371,25 @@ open.
     the recommendation).** The clear is suspended while the key cannot be
     read (section 3, reconcile), consistent with question 17's "keep the
     copy": the cloud copy stays as the way back, and the key-lost screen may
-    offer the Google restore. The clear resumes only when the key can be
-    read again. A new key on that phone does not list the old id (R3 of
+    offer the Google restore. The clear resumes when the key can be read
+    again; after a reset, a restore of the same key binds it off and the
+    clear lands then (D6, question 19). A new key on that phone does not list the old id (R3 of
     round 8): the old record shows as "different key" with "Remove it". The
     restore on this phone goes through the key-lost recovery path the plan
     owns ("Use a different key…", then "Continue with saved key"; section 3,
-    question 7).
+    question 7), which is mid-session only (F1 of round 9). A reset there
+    carries the suspended off to the restore, which binds off (question
+    19, D6).
+19. **The restore after a reset that ended a suspended off (new in round
+    9).** Sequence A of section 3: a suspended off for X, key-lost set
+    mid-session, a reset from Settings, then "Continue with saved key"
+    restores X. **Decided (the owner decided on 2026-12-20, the
+    recommendation):** when a restore brings back an id whose explicit off
+    was suspended on this install, it binds with intent **off**, so the
+    pending clear lands once the local copy is safe. The unbind save keeps
+    the id in a seventh `config.json` field, `key_backup_suspended_off` (section 2),
+    consumed by the next bind. Sequence B (a create of Y that fails on the
+    invalidated key) loses nothing.
 
 ## 10. Work split
 
@@ -2300,7 +2432,10 @@ simplification it prompted, and D1 to D3, the owner's decisions of
 2026-12-20. Round 7 is a key review of the one-entry design (C1 to C8 plus
 notes); D4 and D5 are the owner's later decisions. Round 8 is a key review
 of those decisions, numbered "R1 (round 8)" to "R5 (round 8)" (distinct
-from round 3's R1 to R4) plus a cleanups row. Where a later round changed an earlier fix, the earlier row says
+from round 3's R1 to R4) plus a cleanups row. Round 9 is a key review of
+round 8, numbered "F1 (round 9)" to "F3 (round 9)" (distinct from round
+6's F1 to F6) plus a notes row; it opened question 19, which the owner
+decided the same day (D6). Where a later round changed an earlier fix, the earlier row says
 so; rows marked "superseded by S1" described the two-entry layout that
 round 6 removed.
 
@@ -2430,10 +2565,15 @@ round 6 removed.
 | C8 (round 7) Q16 with three changes | §2 "Fewer reads" and mitigation, §3 writes (cap), §7 fake modes and type check, §9 Q16 | Availability checks on every resume, entry reads only in five named cases; row-1 stores capped at three per process; `peek` a pure byte parser; moving-collector copies named; a listener zeroes late reads; three new fake modes; Rust's `peek` result a fixed-size `Copy` type; the log rule covers Kotlin `Log` calls. Q16 was then accepted by the owner on 2026-12-20 (D4) Round 8 (R1): reads also continue while unconfirmed and for a measured window after an inherited marker. |
 | Notes (round 7) | §9 Q18, §8 gate rule, §7 U0 leg 14 | The stale explicit-off case (a clear that never landed, then key loss) is question 18, suspended by default. "A tombstone with the flag false removes the cloud copy at the next sync" is its own gating unknown. U0 leg 14 records the `getKey`-null semantics. Decided by the owner as suspended (D5) |
 | D4 owner decisions on the open questions | Where things stand, §2 "Not stored" and the frozen format, §4 key-lost state, §8 rollout, §9 Q1, Q2, Q6, Q7, Q8, Q10, Q16, Q17, §10 U5 and order | The owner decided on 2026-12-20: questions 1, 2 (background part), 6, 7, 8 and 10 accepted as the plan's stated defaults (allowBackup stays false; no background job; no network or account index in the record, which unblocks U1's format freeze; U5 not built; watch-only backed up; the Play services dependency used); question 16 accepted with the key reviewer's three changes as applied; question 17: keep the copy. Question 18, raised after these answers, stays open with its recommendation |
-| D5 owner decision, question 18 | Where things stand, §3 reconcile table and "what key-lost pauses", §3 pause rule condition 2, §4 key-lost state, §7 round 7 tests, §9 Q18 | The owner decided on 2026-12-20: suspend the clear (the recommendation). An explicit off whose clear had not reached Google when the phone lost its key is suspended, not cancelled, so the cloud copy stays as the way back; the key-lost screen may offer the Google restore. The clear resumes only when the key can be read again; a new key does not list the old id (R3 of round 8). Tests: a pending explicit clear then key loss lands no tombstone and shows the restore offer; the clear resumes only when the key is back. (An "honor the action" answer given earlier the same day was withdrawn before it was pushed.) |
-| R1 (round 8) the unsettled marker against "Fewer reads" | §2 fields and "Fewer reads", §2 why one entry, §3 across a restart, acknowledged removals, durable state, §8 risks, §7 K1 and round 8 tests | The marker carries the id or token and is set before every store, user-started or reconcile-started (pause clear, listed-id re-tombstone, post-restore rewrite, damaged overwrite), including the intent-off save, `KeepCloudBackupOff`, "Remove it" and a bind that lists an id. Cleared only when a read shows an entry on which no rule would store. An error is followed by a read. Reads continue while the last read did not confirm; an inherited marker keeps reads at every probe for a window measured by U0 leg 12, and the residual risk is named. A key-lost reset that lists nothing sets no `Clear`; a suspended clear shows no "removing". Stale "every probe reads" text fixed |
+| D5 owner decision, question 18 | Where things stand, §3 reconcile table and "what key-lost pauses", §3 pause rule condition 2, §4 key-lost state, §7 round 7 tests, §9 Q18 | The owner decided on 2026-12-20: suspend the clear (the recommendation). An explicit off whose clear had not reached Google when the phone lost its key is suspended, not cancelled, so the cloud copy stays as the way back; the key-lost screen may offer the Google restore. The clear resumes only when the key can be read again; a new key does not list the old id (R3 of round 8). Tests: a pending explicit clear then key loss lands no tombstone and shows the restore offer; the clear resumes only when the key is back. (An "honor the action" answer given earlier the same day was withdrawn before it was pushed.) Round 9 (F2, D6): an unbind carries the suspended off in `key_backup_suspended_off`, and a restore of that id binds off. |
+| R1 (round 8) the unsettled marker against "Fewer reads" | §2 fields and "Fewer reads", §2 why one entry, §3 across a restart, acknowledged removals, durable state, §8 risks, §7 K1 and round 8 tests | The marker carries the id or token and is set before every store, user-started or reconcile-started (pause clear, listed-id re-tombstone, post-restore rewrite, damaged overwrite), including the intent-off save, `KeepCloudBackupOff`, "Remove it" and a bind that lists an id. Cleared only when a read shows an entry on which no rule would store. An error is followed by a read. Reads continue while the last read did not confirm; an inherited marker keeps reads at every probe for a window measured by U0 leg 12, and the residual risk is named. A key-lost reset that lists nothing sets no `Clear`; a suspended clear shows no "removing". Stale "every probe reads" text fixed Round 9 (F3): the window belongs to the process, survives an overwrite, and the marker clears only by a confirming read after it; one read per process while suspended, unless inside the window. |
 | R2 (round 8) `key_backup_replacing` | §2 unbind wording, §3 new key, §7 | Every unbind save overwrites it with this flow's ack or nothing; a failed store clears it; equal to the bound id, it is dropped; with the switch on, the bind save also lists it. The "no-op that cannot fail" wording is gone |
 | R3 (round 8) a new key on a key-lost phone | §3 what key-lost pauses, §3 new key, §3 reconcile row, §4 key-lost state, §9 Q18, §7 | The suspended id is never listed by a create or import; the old record shows as "different key" with "Remove it"; an import of the same key never lists it. D5 updated |
-| R4 (round 8) the pending bind | §2 the pending bind, §3 durable state, §7 | The whole payload (id, intent, list change, `replacing` consumption, marker) enters memory and disk together, also at `activate`'s mid-activation saves |
+| R4 (round 8) the pending bind | §2 the pending bind, §3 durable state, §7 | The whole payload (id, intent, list change, `replacing` consumption, marker) enters memory and disk together, also at `activate`'s mid-activation saves Round 9 (D6): the payload also consumes `key_backup_suspended_off`. |
 | R5 (round 8) a transient load failure during reset | §3 reset step 1, §7 | A `Failed` load stops the reset with an error; only a positively established key-lost (`AliasMissing`, `Invalidated`) changes what reset does |
-| Cleanups (round 8) | §2, §3 reconcile intro, pause rule, §4 step 5, §8 risks, §3 reset step 1, §4 key-lost state, §9 Q7, N3 row | Background-job text removed (question 2 decided); condition 2 loads material (with a zeroizing wrapper, since `load_secret_protected` returns a plain `String`, android.rs about line 446); "a clear never needs material" limited to explicit-off and listed-id clears; "four fields" now six; question 7's recovery path owned with a test; C6's exact compare runs in the Kotlin bridge |
+| Cleanups (round 8) | §2, §3 reconcile intro, pause rule, §4 step 5, §8 risks, §3 reset step 1, §4 key-lost state, §9 Q7, N3 row | Background-job text removed (question 2 decided); condition 2 loads material (with a zeroizing wrapper, since `load_secret_protected` returns a plain `String`, android.rs about line 446); "a clear never needs material" limited to explicit-off and listed-id clears; "four fields" now six; question 7's recovery path owned with a test; C6's exact compare runs in the Kotlin bridge Round 9 (F1): that recovery path is mid-session only; a key-lost boot's Welcome card names only the phrase import or another phone. |
+| F1 (round 9) the key-lost recovery path is mid-session only | §3 reset step 1, §4 key-lost card, §9 Q7 and Q18, §7 | "Use a different key…" exists only in Settings (`SettingsScreen.kt` about line 648); a key-lost boot lands on Welcome, whose card names only importing the phrase or restoring on another phone. A reset that first establishes key-lost at the confirm stops and asks again with the key-lost wording |
+| F2 (round 9) an unbind ends a suspension | §3 reset step 1, §2 restore bind, §3 intent, §9 Q19, §7 | Written up: sequence A (a reset then a restore of X would undo the suspended off) became question 19, decided as D6; sequence B (a failed create of Y) loses nothing |
+| F3 (round 9) the inherited window survives a marker overwrite | §2 "Fewer reads", §3 durable state, §7 | The window belongs to the process that started with a marker on disk and survives any overwrite; the marker clears only by a confirming read after the window, never by the timer. The A-dies, B-inherits, switch-off sequence is a test |
+| Notes (round 9) | §6 copy, §3 reset step 2, §3 marker setters, §2 "Fewer reads", §2 and §3 stale lines | Settings strings key on the marker's id; step 2's key-lost exception for `Clear`; an off-row clear that starts with no marker (an import bound off over an existing record) sets the marker; one read per process while suspended; the stale "question 16" and "questions 5 and 11" lines removed |
+| D6 owner decision, question 19 | Where things stand, §2 fields and restore bind, §3 reconcile table, "what key-lost pauses" and reset step 1, §4 step 5 and key-lost state, §7 round 9 tests, §9 Q18 and Q19 | The owner decided on 2026-12-20, taking the recommendation: a restore that brings back an id whose explicit off was suspended on this install binds intent off, so the pending clear lands once the local copy is safe. The unbind save keeps that id in a seventh field, `key_backup_suspended_off`, consumed by the next bind. Test: suspended off for X, mid-session key-lost, reset, restore of X; the bind is off and the tombstone lands after the local store succeeds |
