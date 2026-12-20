@@ -619,6 +619,24 @@ fn welcome_answers_counts_a_restore_whose_activation_panics() {
     assert!(!st.has_material(), "the activation never ran");
 }
 
+/// The restore's activation panics after `activate` set the key material:
+/// answered once, and no half-activated seed stays in State behind Welcome.
+#[test]
+fn a_restore_whose_activation_panics_late_leaves_no_material() {
+    use crate::app::PANIC_AFTER_ACTIVATE;
+    let mut st = saved_file_found();
+    let before = answers(&st);
+    PANIC_AFTER_ACTIVATE.with(|p| p.set(true));
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| st.finish_restore(Ok(Some(ABANDON.to_string())))));
+    assert!(r.is_err(), "the panic is passed on");
+    assert!(!PANIC_AFTER_ACTIVATE.with(|p| p.get()), "the seam fired after activate");
+    assert_eq!(answers(&st), before + 1, "answered once");
+    assert!(!st.has_material(), "no decrypted seed left in State");
+    assert!(st.identity().is_none(), "no identity left");
+    assert!(st.store.is_none() && st.notebooks.is_none() && st.nb_addrs.is_empty());
+    assert_eq!(st.view.ui.screen, Route::Onboarding, "back on Welcome");
+}
+
 /// The restore finds the key gone (`Ok(None)`): no status, no route change.
 #[test]
 fn welcome_answers_counts_a_restore_that_finds_no_key() {

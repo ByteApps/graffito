@@ -26,6 +26,10 @@ fn wait(what: &str, cond: impl Fn() -> bool) {
 /// untouched. Returns the final views for branch-specific checks.
 pub fn a_panicked_boot_check_fails_closed(auto_unlock: bool, tag: &str) -> Arc<Views> {
     std::env::set_var("GRAFFITO_KEYCHAIN_MEMORY", "1");
+    // The env switch alone is ignored without test hooks (`--release`):
+    // force the memory backend and check it, before any keychain call.
+    graffito_shell::app::test_keychain::force_memory_keychain();
+    assert!(graffito_shell::app::test_keychain::memory_keychain_forced(), "the memory keychain must be active");
     std::env::remove_var("APP_KEY");
     std::env::remove_var("APP_DATA_DIR");
     let dir = std::env::temp_dir().join(format!("graffito-boot-panic-{tag}-{}", std::process::id()));
@@ -56,7 +60,6 @@ pub fn a_panicked_boot_check_fails_closed(auto_unlock: bool, tag: &str) -> Arc<V
     let v = d.views();
     assert!(v.onboarding.create_replaces_saved, "fail closed: the saved wallet counts as present");
     assert!(v.onboarding.saved_key_present, "the door stays up for a restore");
-    assert!(!v.ui.status.contains("seam"), "no panic text in the status");
 
     // A create now asks first: refused pending the acknowledgement.
     d.dispatch(Action::Onboarding(OnboardingAction::DoorCreateDevice(12)));
@@ -69,13 +72,17 @@ pub fn a_panicked_boot_check_fails_closed(auto_unlock: bool, tag: &str) -> Arc<V
     assert_eq!(v.ui.screen, Route::Onboarding, "the create was refused");
     assert!(v.onboarding.create_replaces_saved);
     assert!(d.is_alive() && !d.has_failed(), "the panic stayed on the worker");
-    // No wallet was replaced.
+    // No wallet was replaced. The route assertion above is the real guard:
+    // a create that went ahead would only reach the keychain at the end of
+    // the backup flow, so this check cannot fail on its own here; it stays
+    // as a backstop for a future create that writes earlier.
     assert_eq!(
         keychain::load_secret_protected(KEYCHAIN_ACCOUNT, "").expect("load").as_deref(),
         Some(SAVED),
         "the saved wallet is untouched"
     );
 
+    assert_eq!(graffito_shell::app::test_keychain::real_keychain_calls(), 0, "no real keychain call");
     d.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
     v

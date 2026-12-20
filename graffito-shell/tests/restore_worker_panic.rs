@@ -24,6 +24,10 @@ fn wait(what: &str, cond: impl Fn() -> bool) {
 #[test]
 fn a_panicking_restore_worker_answers_once_with_the_generic_failure() {
     std::env::set_var("GRAFFITO_KEYCHAIN_MEMORY", "1");
+    // The env switch alone is ignored without test hooks (`--release`):
+    // force the memory backend and check it, before any keychain call.
+    graffito_shell::app::test_keychain::force_memory_keychain();
+    assert!(graffito_shell::app::test_keychain::memory_keychain_forced(), "the memory keychain must be active");
     std::env::remove_var("APP_KEY");
     std::env::remove_var("APP_DATA_DIR");
     let dir = std::env::temp_dir().join(format!("graffito-restore-panic-{}", std::process::id()));
@@ -61,7 +65,6 @@ fn a_panicking_restore_worker_answers_once_with_the_generic_failure() {
     assert!(d.is_alive() && !d.has_failed(), "the panic stayed on the worker");
     // The generic keychain-error status, never the panic payload.
     assert_eq!(v.ui.status.as_str(), format!("keychain: {KEYCHAIN_WORKER_FAILED}"));
-    assert!(!v.ui.status.contains("seam"), "no panic text in the status");
     assert_eq!(v.ui.screen, Route::Onboarding);
     assert!(!v.onboarding.key_lost, "a panic is not a lost key");
 

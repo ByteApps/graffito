@@ -124,7 +124,8 @@ pub struct DriverOptions {
 
 /// The `e` of the `keychain: {e}` status a restore or the boot auto-unlock
 /// shows when its worker panicked. Fixed text: the panic payload never
-/// reaches a status or a log.
+/// reaches a status, the views or the FFI; the default panic hook still
+/// prints it to stderr.
 /// Neither the [`keychain::KEY_LOST`] sentinel nor `"cancelled"`.
 pub const KEYCHAIN_WORKER_FAILED: &str = "the saved key could not be read";
 
@@ -649,7 +650,9 @@ impl Ctx {
     /// runs, with `Err(WorkerPanicked)`. The `alive` checks are the same as
     /// `off_thread`'s: a stopped driver's worker neither reaches `work` nor
     /// posts. Whatever `work` held is dropped by the unwind, as before; the
-    /// payload is dropped here without being read or logged.
+    /// payload is dropped here without being read, so it never reaches a
+    /// status, the views or the FFI; the default panic hook still prints it
+    /// to stderr.
     fn off_thread_answered<T: Send + 'static>(
         &self,
         delay: Duration,
@@ -914,7 +917,8 @@ fn startup(st: &mut State, ctx: &Ctx) {
         st.begin_boot_saved_key_check();
         // A panicked probe still ends the boot check, failing closed: it
         // answers "found", so the create guard asks and the door offers a
-        // restore (which says so if nothing is there). Never "absent".
+        // restore; if nothing is there, that restore's `Ok(None)` hides the
+        // door and sets no status. Never "absent".
         let fail = ctx.fail_boot_key_check;
         ctx.off_thread_answered(
             BOOT_DEFERRED_DELAY,
@@ -1075,5 +1079,72 @@ impl State {
             Action::ImportSignedPsbt(a) => self.dispatch_import_signed_psbt(a),
             Action::Notebooks(a) => self.dispatch_notebooks(a),
         }
+    }
+}
+
+#[cfg(test)]
+mod off_thread_answered_tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    /// A `Ctx` whose poster counts its wakes (one per posted job), on an
+    /// epoch no `State` has, so a posted job never runs anywhere.
+    fn ctx(alive: bool, wakes: &Arc<AtomicUsize>) -> Ctx {
+        let w = wakes.clone();
+        Ctx {
+            dirty: Arc::default(),
+            host_busy: HostBusy::default(),
+            toast_tick: TOAST_TICK,
+            applied: 0,
+            toast_seen: 0,
+            toast_gen: Arc::new(AtomicU64::new(0)),
+            poster: Poster::with_epoch(Arc::new(move || {
+                w.fetch_add(1, Ordering::SeqCst);
+            }), u64::MAX - 11),
+            alive: Arc::new(AtomicBool::new(alive)),
+            scan_cancel: Arc::new(AtomicBool::new(false)),
+            scan_gen: Arc::new(AtomicU64::new(0)),
+            gen_edit: Arc::new(AtomicU64::new(0)),
+            gen_pass: Arc::new(AtomicU64::new(0)),
+            fail_restore_read: false,
+            fail_boot_key_check: false,
+        }
+    }
+
+    /// A stopped driver's worker neither runs `work` (no keychain call) nor
+    /// posts. The live control, whose `work` panics, shows the same setup
+    /// does observe a run and a post.
+    #[test]
+    fn a_stopped_drivers_answered_worker_neither_works_nor_posts() {
+        let dead_wakes = Arc::new(AtomicUsize::new(0));
+        let dead_ran = Arc::new(AtomicBool::new(false));
+        let ran = dead_ran.clone();
+        ctx(false, &dead_wakes).off_thread_answered(
+            Duration::ZERO,
+            move || ran.store(true, Ordering::SeqCst),
+            |_, _| {},
+        );
+
+        let live_wakes = Arc::new(AtomicUsize::new(0));
+        let live_ran = Arc::new(AtomicBool::new(false));
+        let ran = live_ran.clone();
+        ctx(true, &live_wakes).off_thread_answered(
+            Duration::ZERO,
+            move || {
+                ran.store(true, Ordering::SeqCst);
+                panic!("off_thread_answered test");
+            },
+            |_, _: Result<(), WorkerPanicked>| {},
+        );
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while live_wakes.load(Ordering::SeqCst) == 0 {
+            assert!(std::time::Instant::now() < end, "the live control never posted");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(live_ran.load(Ordering::SeqCst), "control: work ran");
+        // Both workers started together; give the dead one the same time again.
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!dead_ran.load(Ordering::SeqCst), "a stopped driver's worker must not run work");
+        assert_eq!(dead_wakes.load(Ordering::SeqCst), 0, "a stopped driver's worker must not post");
     }
 }

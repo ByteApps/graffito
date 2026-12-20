@@ -56,6 +56,9 @@ thread_local! {
     /// Test seam: the next handler run by [`State::answer_welcome`] on this
     /// thread panics before it starts.
     pub(crate) static PANIC_NEXT_WELCOME_HANDLER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Test seam: the next [`State::activate_restored`] on this thread panics
+    /// right after `activate` succeeded (key material already set).
+    pub(crate) static PANIC_AFTER_ACTIVATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 impl State {
@@ -66,6 +69,10 @@ pub fn activate_restored(&mut self, material: String, onboarding: bool) {
     let s = self;
     match s.activate(&material, false) {
         Ok(()) => {
+            #[cfg(test)]
+            if PANIC_AFTER_ACTIVATE.with(|p| p.replace(false)) {
+                panic!("activate_restored test seam");
+            }
             // The saved key is live: drop any phrase a create door staged.
             s.clear_pending_mnemonic();
             if !s.auto_unlock {
@@ -246,12 +253,46 @@ pub fn answer_welcome(&mut self, handler: impl FnOnce(&mut Self)) {
 /// actor: the outcome (route change, status, key gone or key lost), then the
 /// answer counter.
 pub fn finish_restore(&mut self, r: Result<Option<String>, String>) {
+        let had_material = self.material.is_some();
         // Answered even if the activation panics on the actor.
         self.answer_welcome(|s| {
-            if let Some(m) = apply_restore_result(&mut s.view, r) {
-                s.activate_restored(m, true); // onboarding exit
+            let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if let Some(m) = apply_restore_result(&mut s.view, r) {
+                    s.activate_restored(m, true); // onboarding exit
+                }
+            }));
+            if let Err(payload) = run {
+                // Welcome is usable again after this: a half-activated
+                // decrypted seed must not stay in State behind it.
+                if !had_material {
+                    s.abandon_half_activation();
+                }
+                std::panic::resume_unwind(payload);
             }
         });
+    }
+
+/// Undo what `activate` sets, for a restore whose activation panicked part
+/// way: the key material (zeroized on drop), the identity and everything
+/// derived from it, and back to Welcome. Touches neither the keychain nor
+/// any file.
+fn abandon_half_activation(&mut self) {
+        println!("cb: restore activation-panic (identity cleared)");
+        self.material = None;
+        self.ident = None;
+        self.store = None;
+        self.core_rpc_watch.clear();
+        self.spending_capable = false;
+        self.spending_source = None;
+        self.spending_coins.clear();
+        self.spending_scanned = false;
+        self.notebooks = None;
+        self.notebooks_fp8 = None;
+        self.nb_addrs.clear();
+        self.xacct_addrs.clear();
+        self.discovery_pending = false;
+        self.clear_note_secrets();
+        self.view.ui.screen = Route::Onboarding;
     }
 
 pub fn on_door_import(&mut self) {
