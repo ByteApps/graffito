@@ -49,6 +49,7 @@ steps=(
   "scripts/gradle-build-retry.sh --self-test"
   "scripts/check-selftest-git-env.sh"
   "scripts/pr-merge-check.sh --self-test"
+  "scripts/ci-watch.sh --self-test"
 )
 
 rc=0
