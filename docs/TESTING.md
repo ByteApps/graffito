@@ -382,3 +382,7 @@ driving a decision.
 - C3 (conflicts) is not recorded: GitHub keeps no merge-state history.
 - The per-run cache holds finished runs for 24 hours; a run re-run inside that time
   is read from the cache until it expires.
+- The backfill assigns markers to reviews greedily, earliest review first, so two
+  reviews close together can swap which of two markers each gets. The PR is right
+  either way. A prompt that names two PRs, or only a branch gh cannot map, is
+  skipped as ambiguous.

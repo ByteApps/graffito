@@ -326,8 +326,11 @@ def gate_entries(base, when):
         return {"format": "unknown", "entries": [], "why": "git ls-tree failed at %s" % rev[:8]}
     files = sorted(f for f in tree.split("\n") if f.strip() and not Path(f).name.lower().startswith("readme"))
     if files:
-        texts = {f: (run_git(["show", rev + ":" + f]) or "").strip() for f in files}
-        return {"format": "gates.d", "entries": files, "texts": texts}
+        shown = {f: run_git(["show", rev + ":" + f]) for f in files}
+        bad = sorted(f for f, t in shown.items() if t is None)
+        if bad:  # a gate file git could not read is unknown, not an empty gate
+            return {"format": "unknown", "entries": [], "why": "git show failed for %s at %s" % (Path(bad[0]).name, rev[:8])}
+        return {"format": "gates.d", "entries": files, "texts": {f: t.strip() for f, t in shown.items()}}
     present = run_git(["ls-tree", "--name-only", rev, "docs/REVIEW.md"])
     if present is None:
         return {"format": "unknown", "entries": [], "why": "git ls-tree failed at %s" % rev[:8]}
@@ -1331,6 +1334,30 @@ def self_test():
             a7u = next(x for x in compute(dict(slice_raw(raw, since, until), gates={"old": gk2, "tip": gk2}), load_ledger(led), [], since, until, "native-ui")["metrics"] if x["id"] == "A7")
             assert a7u["value"]["gates_added"] is None and NOTES
             del NOTES[:]
+            # ---- sixth review round ----
+            # 1: a gate file git cannot show makes the list unknown, never an empty gate.
+            run_git = lambda args: ("docs/gates.d/2026-12-19-01-a.md\n" if args[0] == "ls-tree" and "-r" in args else None) if args[0] in ("ls-tree", "show") else fake_git(args)
+            gs = gate_entries("native-ui", None)
+            eq(gs["format"], "unknown", "show failure is unknown")
+            assert "git show failed" in gs["why"]
+            run_git = fake_git
+            # 2: markers match one to one: the second review of a PR does not reuse the first one's marker.
+            mk_t = ts("2026-12-05T10:05:00Z").timestamp()
+            recs2 = [{"pr": 220, "sha": None, "at": "2026-12-05T10:10:00Z", "kind": "code-review"},
+                     {"pr": 220, "sha": None, "at": "2026-12-05T10:00:00Z", "kind": "code-review"}]
+            back.assign_shas(recs2, {220: [(mk_t, "m" * 40)]}, set())
+            eq(sorted((x["at"][-9:-1], x["sha"]) for x in recs2), [("10:00:00", "m" * 40), ("10:10:00", None)], "one marker, one review")
+            recs3 = [dict(x, sha=None) for x in recs2]
+            back.assign_shas(recs3, {220: [(mk_t, "m" * 40), (mk_t + 400, "n" * 40)]}, set())
+            eq(sorted(x["sha"] for x in recs3), ["m" * 40, "n" * 40], "two markers, two reviews")
+            used = {"m" * 40}
+            recs4 = [dict(recs2[0], sha=None)]
+            back.assign_shas(recs4, {220: [(mk_t, "m" * 40)]}, used)
+            eq(recs4[0]["sha"], None, "a marker already in the ledger is taken")
+            # 3: PR numbers come from this repository's URLs and "#N" only.
+            txt = "see https://github.com/other/repo/pull/99, dated #2026-12-05 and 2026-12-05, PR 301, issue#7, and #200 here"
+            eq(back.prs_in(txt, "ByteApps/graffito", {}), {200}, "prs_in")
+            eq(back.prs_in("https://github.com/ByteApps/graffito/pull/12", "ByteApps/graffito", {}), {12}, "own URL")
             # 12: a record with no time is skipped.
             lt = Path(d) / "lt"
             lt.mkdir()

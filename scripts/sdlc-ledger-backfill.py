@@ -80,10 +80,16 @@ def markers(dirpath):
     return out
 
 
-def sha_for(pr, at, marks):
-    t = dt.datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp()
-    best = min(marks.get(pr, []), key=lambda x: abs(x[0] - t), default=None)
-    return best[1] if best and abs(best[0] - t) <= MATCH_WINDOW_S else None
+def assign_shas(records, marks, used):
+    """Give each code-review record the closest marker of its PR within the window that no other record has taken
+    (one marker, one review). `used` holds the shas already taken and is updated."""
+    for rec in sorted((x for x in records if x["kind"] == "code-review" and not x["sha"]), key=lambda x: x["at"]):
+        t = dt.datetime.fromisoformat(rec["at"].replace("Z", "+00:00")).timestamp()
+        free = [m for m in marks.get(rec["pr"], []) if m[1] not in used and abs(m[0] - t) <= MATCH_WINDOW_S]
+        if free:
+            best = min(free, key=lambda m: abs(m[0] - t))
+            rec["sha"] = best[1]
+            used.add(best[1])
 
 
 def pr_from_branch(branch, repo, cache):
@@ -98,8 +104,9 @@ def pr_from_branch(branch, repo, cache):
 
 
 def prs_in(text, repo, cache):
-    nums = {int(x) for x in re.findall(r"/pull/(\d+)", text)}
-    nums |= {int(x) for x in re.findall(r"(?:\bPR\s*#?|#)(\d{2,4})\b", text)}
+    # A URL counts only for this repository; a bare number needs a "#" (or "PR #") and is not the start of a date.
+    nums = {int(x) for x in re.findall(r"github\.com/%s/pull/(\d+)" % re.escape(repo), text)}
+    nums |= {int(x) for x in re.findall(r"(?<![\w&/])#(\d{1,5})\b(?!-)", text)}
     if not nums:
         for b in set(BRANCH_RE.findall(text)):
             n = pr_from_branch(b, repo, cache)
@@ -108,7 +115,7 @@ def prs_in(text, repo, cache):
     return nums
 
 
-def scan(path, repo, marks, branch_cache):
+def scan(path, repo, marks, branch_cache, used=None):
     tool_uses, found, cr_by_id = {}, [], {}
     seen = set()
     for o in rows_of(path):
@@ -139,7 +146,7 @@ def scan(path, repo, marks, branch_cache):
                 pr = int(pm.group(1))
                 counts, cats, cites = ledger.summarize_findings(items)
                 lv = LEVEL_RE.search(args)
-                cr_by_id[m.group(1)] = {"pr": pr, "sha": sha_for(pr, at, marks), "at": at, "kind": "code-review",
+                cr_by_id[m.group(1)] = {"pr": pr, "sha": None, "at": at, "kind": "code-review",
                                         "level": lv.group(1) if lv else "medium", "findings": counts, "categories": cats,
                                         "policy_cites": cites, "verdict": ""}
             continue
@@ -159,7 +166,9 @@ def scan(path, repo, marks, branch_cache):
                     found.append({"pr": pr, "sha": None, "at": at, "kind": kind, "level": "",
                                   "findings": {k: 0 for k in ledger.BUCKETS}, "categories": [], "policy_cites": 0,
                                   "verdict": verdict})
-    return found + list(cr_by_id.values())
+    found += list(cr_by_id.values())
+    assign_shas(found, marks, set() if used is None else used)
+    return found
 
 
 def main(argv=None):
@@ -174,9 +183,10 @@ def main(argv=None):
     cache, per = {}, collections.defaultdict(lambda: collections.Counter())
     skipped = 0
     dry_seen = {ledger.dedup_key(x) for x in ledger.read_ledger(a.ledger)} if a.dry_run else set()
+    used = {x["sha"] for x in ledger.read_ledger(a.ledger) if x.get("sha")}  # markers already taken by a recorded review
     for f in a.files:
         n_before = sum(sum(c.values()) for c in per.values())
-        for rec in scan(f, a.repo, marks, cache):
+        for rec in scan(f, a.repo, marks, cache, used):
             if a.dry_run:
                 k = ledger.dedup_key(rec)
                 wrote = k not in dry_seen
