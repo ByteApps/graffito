@@ -753,5 +753,15 @@ final class Wave1Tests: XCTestCase {
         stale.begin(continuing: true, at: old)
         stale.observe(old)
         XCTAssertTrue(stale.isBusy)
+
+        // The shell clears the status when the action starts; the same
+        // failure text then counts as the answer.
+        var again = WelcomeBusy()
+        again.begin(continuing: true, at: old)
+        var cleared = old; cleared.status = ""
+        again.observe(cleared)
+        XCTAssertTrue(again.isBusy, "the start-of-action clear is not an answer")
+        again.observe(old)
+        XCTAssertFalse(again.isBusy, "the same failure text after the clear re-enables")
     }
 }

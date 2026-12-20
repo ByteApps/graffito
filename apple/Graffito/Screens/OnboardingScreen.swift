@@ -297,6 +297,9 @@ struct WelcomeBusy: Equatable {
             || now.savedKeyPresent != was.savedKeyPresent
             || now.keyLost != was.keyLost
             || (!now.status.isEmpty && now.status != was.status)
-        if answered { isBusy = false; isContinuing = false; baseline = nil }
+        if answered { isBusy = false; isContinuing = false; baseline = nil; return }
+        // The shell clears the status when the action starts, so the same
+        // failure text twice ("unlock cancelled" again) still reads as an answer.
+        if now.status.isEmpty { baseline?.status = "" }
     }
 }
