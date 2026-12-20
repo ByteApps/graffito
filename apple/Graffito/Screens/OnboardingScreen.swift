@@ -150,7 +150,9 @@ struct OnboardingScreen: View {
                 savedKeyNotice
                 Button { send(.restoreSavedKey, continuing: true) } label: {
                     if isContinuing {
-                        HStack(spacing: 8) { ProgressView(); Text("Opening…") }.frame(maxWidth: .infinity)
+                        let busyLayout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8))
+                                                                       : AnyLayout(HStackLayout(spacing: 8))
+                        busyLayout { ProgressView(); Text("Opening…") }.frame(maxWidth: .infinity)
                     } else {
                         Text("Continue with saved key").frame(maxWidth: .infinity)
                     }
@@ -198,13 +200,23 @@ struct OnboardingScreen: View {
         }
     }
 
+    private var moreRowHeight: CGFloat {
+        #if os(macOS)
+        28
+        #else
+        44
+        #endif
+    }
+
     private func moreRow(_ title: String, _ create: @escaping () -> Void) -> some View {
         Button { guardCreate(create) } label: {
             Text(title)
                 .multilineTextAlignment(.leading)
                 .padding(.vertical, typeSize.isAccessibilitySize ? 8 : 0)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: moreRowHeight, alignment: .leading)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .disabled(isBusy)
     }
 
@@ -226,18 +238,30 @@ struct OnboardingScreen: View {
 /// from the keyboard and on the Mac, where the stock control toggles only from
 /// its chevron.
 private struct MoreOptionsStyle: DisclosureGroupStyle {
+    private func chevron(_ expanded: Bool) -> some View {
+        Image(systemName: "chevron.right")
+            .font(.footnote.weight(.semibold))
+            .rotationEffect(.degrees(expanded ? 90 : 0))
+            .frame(width: 12)
+            .accessibilityHidden(true)
+    }
+
     func makeBody(configuration: Configuration) -> some View {
         VStack(spacing: 0) {
             Button {
                 configuration.isExpanded.toggle()
             } label: {
                 HStack {
+                    #if os(macOS)
+                    // A Mac disclosure triangle leads the label.
+                    chevron(configuration.isExpanded)
                     configuration.label
                     Spacer(minLength: 8)
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0))
-                        .accessibilityHidden(true)
+                    #else
+                    configuration.label
+                    Spacer(minLength: 8)
+                    chevron(configuration.isExpanded)
+                    #endif
                 }
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())

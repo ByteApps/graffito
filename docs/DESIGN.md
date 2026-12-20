@@ -235,8 +235,7 @@ For the design pass. Each is a place where code and guide disagree today.
 
 1. Apple recovery-phrase screen (`apple/Graffito/Screens/BackupWordsScreen.swift`) has a Copy button. Remove it, and remove the shell's now-dead "Recovery phrase copied" string (`graffito-shell/src/app/screens/ui.rs`).
 2. The same screen has an "Advanced" disclosure with "Generate new words" and text that says "entropy" and "RNG". No regenerate once the words are shown; the randomness option belongs under "More options" on Welcome, as on Android.
-4. Remove the entropy-source screen and its route cases (`apple/Graffito/Screens/RoutedScreen.swift:15`, `apple/Graffito/Navigation.swift:31`) when the shell stops publishing the route.
-5. The shell's replace-key alert says "This phone" on every Apple device (`graffito-shell/src/copy.rs:79`). It needs per-platform copy, in its own shell PR.
+4. Remove the entropy-source screen and its route cases (`RoutedScreen.swift`, `Navigation.swift`) when the shell stops publishing the route.
 6. Apple's recovery-phrase title is "Write these words down". Change it to "Write down your recovery phrase".
 7. Apple's recovery-phrase warning is a red triangle. A warning is the triangle in `.primary`.
 8. Apple capture protection: the default is off in every build (`apple/Graffito/AppModel.swift`), protection ignores the setting, and only backup words and private keys are covered. Wire the setting and its default, and add the routes in the table above. On iPhone and iPad, also show the cover while the scene reports it is being captured.
@@ -266,6 +265,7 @@ For the design pass. Each is a place where code and guide disagree today.
     | "Broadcast failed — note saved. Retry from this list." | "Could not publish. The note is saved. Send it again from this list." |
 
 24. Android empty states for Transactions and Pay from are bare text (`ui/screens/ActivityScreen.kt`, `ui/screens/PayFromScreen.kt`). Give them the title, sentence and action form.
+25. The shell's replace-key alert says "This phone" on every Apple device (`graffito-shell/src/copy.rs:79`). It needs per-platform copy, in its own shell PR.
 
 ## Changing this guide
 
