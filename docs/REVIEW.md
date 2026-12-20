@@ -7,8 +7,8 @@ This is the bar for a pull request into `native-ui`. See `DEVELOPMENT.md` for se
 Each slice of work is its own PR into `native-ui`.
 
 1. Run `scripts/host-check.sh` before every push. `scripts/hooks/pre-push` does it for you once `git config core.hooksPath scripts/hooks` is set.
-2. Open the PR. Review it: code review (section 2), design review for UI (section 3), key and encryption review where it applies (section 4), a `scripts/native-verify.sh` run on the emulator, and PR CI (section 5).
-3. Fix every finding, then re-run what the fix touches.
+2. Open the PR. Review it: code review, including a `/code-review` pass (section 2), design review for UI (section 3), key and encryption review where it applies (section 4), a `scripts/native-verify.sh` run on the emulator, and PR CI (section 5).
+3. Handle every finding as in section 2's "When a review finds something", then re-run what the fix touches.
 4. When CI is green, run `scripts/pr-merge-check.sh N`, then merge with:
    `gh pr merge N -R ByteApps/graffito --merge --match-head-commit <sha>`
    The sha pins the merge to the commit you reviewed.
@@ -27,6 +27,28 @@ Look at:
 - **No secrets in logs.** No seed, key, passphrase or decrypted note text in `cb:` lines, logcat, errors or screenshots.
 - **Tests that fail without the fix.** Revert the fix and check the new test goes red.
 - **Test state comes from the shell.** Fixtures and `copy()` with named fields, never hand-built lists, and never a route assigned by hand.
+
+Then run Claude Code's built-in `/code-review` at medium effort on the PR (`/code-review medium --include-nits <PR URL>`; give the full URL, since a bare number resolves against whatever repo the session started in). `--include-nits` matters: a broken CLAUDE.md or REVIEW.md rule is graded a nit and is otherwise left out. Run it from a worktree of the PR's branch, so the files it reads for context match the diff. It is an independent pass for correctness bugs, and its value is that it is independent: whoever briefed or wrote the change shares its assumptions. Use the max or ultra levels only when the maintainer asks.
+
+### When a review finds something
+
+The same loop for every reviewer: `/code-review`, `/security-review`, the design reviewer, the key and encryption reviewer, and a failed CI run.
+
+1. **Check the finding before acting on it.** A reviewer can be wrong. Read the code it points at; if the finding does not hold, say why in the PR instead of changing code.
+2. **Fix it where it belongs.** A finding on a key or encryption path (section 4) goes to the `key-crypto-implementer`, however small the fix: the in-place exception below never applies there. Otherwise a one- or two-line fix is made in place, and anything larger goes back to the agent that wrote the unit, with the finding and the file and line.
+3. **Prove the fix.** For a code finding: add or tighten a test that fails without the fix, revert the fix once to watch it go red, and re-run `scripts/host-check.sh`. A design finding is proven by a new screenshot (section 3); a documentation finding needs only the corrected text.
+4. **Send it back to the same reviewer.** Blockers and fixes are re-reviewed by the reviewer that raised them, until it approves. A note is applied if it is cheap; otherwise it is written down as a follow-up (a DESIGN.md defect, or the PR description) so it is not lost.
+5. **Fix the source, in the same round.** The code fix makes this PR pass; the lasting fix is in whatever let the finding through, so the next brief, plan or change does not repeat it. Ask which layer should have caught it, and change that layer:
+   - a check, lint or test: section 6;
+   - the brief or plan the work started from (a rule the implementer was not given, a claim never checked against the code): the orchestration brief template the briefs are written from, or the plan;
+   - the agent's own instructions, when every brief would need the same rule;
+   - the guides: a word or control rule in [DESIGN.md](DESIGN.md), a missed design check in [DESIGN-REVIEW.md](DESIGN-REVIEW.md)'s learned checks, a review rule in this file.
+
+   Record it in the PR description next to the finding, and add an entry to section 6's list for every source fix, whichever layer it changed (as CLAUDE.md requires). A finding that no layer could reasonably have caught says so in the PR.
+
+Classes map across reviewers: `/code-review` and `/security-review` **important** counts as a blocker or fix, **nit** as a note, and **pre_existing** becomes a follow-up unless the PR made it worse. A finding rejected under step 1 closes when the reviewer agrees on re-review, or when the maintainer decides; it then no longer blocks.
+
+Nothing merges with an open blocker or fix, or without the key and encryption reviewer's approval where section 4 applies.
 
 ## 3. Design review
 
@@ -136,3 +158,8 @@ Gates added so far, newest first, with the failure that prompted each:
 - A docs-only PR failed on `GateSelfTest`'s largest-font launch (#138): `settings put system font_scale` reached the app after the activity launched, and one 30 s wait on that activity never saw the new scale. The helper now waits in 10 s rounds and relaunches, up to three times. The same run's `::error` gave only the exception; `junit-totals.py` now puts the test name in the message too, so `--log-failed` shows it.
 - A pre-push host check in a fresh worktree filled the disk completely, the push failed and no command could run (2026-12-19): the floor and the reclaim lived only in native-verify. `scripts/ensure-disk-space.sh` now runs in the host check (so on every push), in native-verify's preflight and in `wt add`.
 - A push silently failed (#93: the local branch was `agent/...`, the remote `native-ui-...`, so a bare `git push` refuses, and a grep filter hid the error). Always push with an explicit `HEAD:<remote-branch>`, never filter push output to nothing, and confirm `git status -sb` is not "ahead" before saying a fix is in CI.
+
+## 7. Before the cutover to `main`
+
+The cutover merges `native-ui` into `main`, which ships to testers (section 1), and it is the maintainer's call. Before it, run Claude Code's built-in `/security-review` on the whole `native-ui` diff against `main`. The command reviews the current branch's pending changes and takes no base argument, so run it from a worktree on a branch made from `native-ui` whose upstream is `origin/main` (`git branch --set-upstream-to=origin/main`), and check its summary names the port's changes, not one slice. It covers what section 4 does not: exported Android components and intents, file permissions, what reaches logs, network handling, and the QR, deep-link and paste input that reaches the shell. Its findings go through the loop above; any finding on a key or encryption path goes to the section 4 pair.
+
