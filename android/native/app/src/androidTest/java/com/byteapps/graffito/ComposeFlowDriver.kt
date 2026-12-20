@@ -67,13 +67,13 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
             dataDir = RealEnv.newDataDir()
             return
         }
-        scenario = ActivityScenario.launch<MainActivity>(TestEnv.intent(fixture)).also { s ->
+        scenario = ActivityScenario.launch<MainActivity>(TestEnv.intent(fixture)).also { s ->  // bare-launch-ok: waits on model.ready, not a tag
             s.onActivity { model = it.model }
         }
     }
 
     private fun launchReal() {
-        scenario = ActivityScenario.launch<MainActivity>(TestEnv.realIntent(dataDir!!.absolutePath)).also { s ->
+        scenario = ActivityScenario.launch<MainActivity>(TestEnv.realIntent(dataDir!!.absolutePath)).also { s ->  // bare-launch-ok: real-mode data dir, a relaunch would not start from the same state
             s.onActivity { model = it.model }
         }
         rule.waitUntil(10_000) { model!!.ready.value }

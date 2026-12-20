@@ -20,5 +20,13 @@ if git merge-base --is-ancestor "origin/$base" "origin/$head"; then
   echo "pr-merge-check: #$pr changes a workflow and contains origin/$base; ready"
   exit 0
 fi
-echo "pr-merge-check: #$pr changes a workflow but is behind origin/$base. Merge origin/$base into $head, push, wait for green CI, then merge." >&2
+# Behind, but GitHub only has to write new workflow contents if the base changed a workflow file too (#143 merged
+# while behind a docs-only commit).
+mb="$(git merge-base "origin/$base" "origin/$head")"
+moved="$(git diff --name-only "$mb" "origin/$base" -- .github/workflows)"
+if [ -z "$moved" ]; then
+  echo "pr-merge-check: #$pr is behind origin/$base, but origin/$base changed no workflow file since; ready"
+  exit 0
+fi
+echo "pr-merge-check: #$pr changes a workflow, and origin/$base changed $(echo "$moved" | tr '\n' ' ')since $head split off. Merge origin/$base into $head, push, wait for green CI, then merge." >&2
 exit 1

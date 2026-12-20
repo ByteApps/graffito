@@ -43,7 +43,7 @@ class RealModeNativeFlowTest {
         RealEnv.requireNoKey()
         RealEnv.startCapture()
         dataDir = RealEnv.newDataDir().also { RealEnv.acceptTerms(it) }
-        scenario = ActivityScenario.launch<MainActivity>(TestEnv.realIntent(dataDir!!.absolutePath)).also { s -> s.onActivity { model = it.model } }
+        scenario = ActivityScenario.launch<MainActivity>(TestEnv.realIntent(dataDir!!.absolutePath)).also { s -> s.onActivity { model = it.model } }  // bare-launch-ok: real-mode data dir, a relaunch would not start from the same state
         rule.waitUntil(WAIT_MS) { model.ready.value && model.app.route() == Route.ONBOARDING }
     }
 
