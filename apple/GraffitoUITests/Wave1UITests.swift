@@ -429,7 +429,7 @@ final class Wave1UITests: XCTestCase {
             let real = launchReal(size: size)
             acceptTerms(real)
             tapID(real, "onboarding.door-create")
-            // Welcome may still pass through the randomness page (defect 4).
+            // Welcome may still pass through the randomness page (DESIGN.md defect D4).
             let source = real.descendants(matching: .any).matching(identifier: "screen.entropy-source").firstMatch
             if source.waitForExistence(timeout: 5) {
                 real.buttons.containing(NSPredicate(format: "label CONTAINS 'This device'")).firstMatch.tap()

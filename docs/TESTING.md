@@ -23,14 +23,14 @@ Times are only given where measured. "Warm" means a warm `target/`.
 | Slint UI flows | `src/tests/` (root crate `graffito`), `tests/` | The Slint app's screens and source contracts | `SLINT_EMIT_DEBUG_INFO=1 cargo test --locked -p graffito` |
 | Flow specs | `graffito-flows/`, `graffito-shell/flows/F01..F14-*.json` | Flow JSON matches the Rust definitions, every flow is valid, F14 runs headless | `cargo test --locked -p graffito-flows` |
 | Crypto and chain | `notes-core/`, `graffito-core/`, `app-core/tests/` | Envelope, keys, seeds, store, chain clients | `cargo test --locked -p notes-core -p graffito-core` and `cargo test --locked -p app-core` |
-| Lints | `scripts/check-android-ids.py`, `scripts/check-bare-clicks.sh` | Android test tags and clicks follow the rules | see below |
+| Lints | `scripts/check-android-ids.py`, `scripts/check-bare-clicks.sh`, `scripts/check-design-defects.py` | Android test tags and clicks follow the rules; DESIGN.md's defect labels stay stable | see below |
 | Android instrumentation | `android/native/app/src/androidTest` | The native Android app on an emulator | `scripts/native-verify.sh` (below) |
 | Apple tests | `apple/GraffitoTests`, `apple/GraffitoUITests` | The native Apple app on a simulator or in-process on macOS | `scripts/native-verify.sh --only preflight,bridge,ios` |
 | Regtest end to end | `scripts/regtest-e2e.sh` | The full pipeline against a real node | below |
 
 `host-check.sh` runs these steps, in order: the shell, ffi and platform
 tests; the shell `app` feature tests; the root crate lib tests; the flow
-tests; the bridge `--check`; the two lints; the contract change-log check. It
+tests; the bridge `--check`; the lints; the contract change-log check. It
 fails if fewer Rust tests pass than its floor (`PASS_FLOOR` in the script).
 Raise the floor when the suite grows.
 
@@ -138,6 +138,8 @@ Run it before opening a screen or contract pull request.
 
     python3 scripts/check-android-ids.py
     scripts/check-bare-clicks.sh
+    python3 scripts/check-design-defects.py --self-test
+    python3 scripts/check-design-defects.py
     scripts/check-bare-launches.sh
 
 - `check-android-ids.py`: every test tag in the Android app comes from
@@ -146,9 +148,14 @@ Run it before opening a screen or contract pull request.
 - `check-bare-clicks.sh`: no bare `.performClick()` in the instrumentation
   tests. Use `settledClick(rule)` (`SettledClick.kt`). Opt out on one line
   with `// bare-click-ok: <reason>`.
-- `check-bare-launches.sh`: no bare `ActivityScenario.launch<MainActivity>` in
-  the instrumentation tests. Launch a fixture and wait for a tag through
-  `launchMainAwaiting` (`LaunchRetry.kt`), which relaunches on a miss. Opt out
+- `check-design-defects.py`: every item in DESIGN.md's known-defects list
+  carries a `Dn` label, no label appears twice, and the next unused label is
+  above every label in use; every label below it is in use or listed as retired, never both.
+- `check-bare-launches.sh`: no bare `ActivityScenario.launch<...>(` or
+  `ActivityScenario.launch(<any activity class>)`, `launchActivity<`, `launchActivityForResult(`, a split `ActivityScenario` / `.launch(`, or `createAndroidComposeRule<` in the instrumentation tests.
+  Launch a fixture and wait for a tag through `launchMainAwaiting`, and a bare
+  ComponentActivity with composed content through `launchComposeAwaiting`
+  (both in `LaunchRetry.kt`); they relaunch on a miss. Opt out
   on one line with `// bare-launch-ok: <reason>`; `--self-test` checks the check.
 
 ## Android instrumentation tests
