@@ -1975,8 +1975,13 @@ pub fn settle_create_guard(&mut self) {
     // The replace confirmation belongs to Welcome: a create that ran, or any
     // other way off Welcome, closes it (Slint's own confirm and cancel also
     // zero it; a native client that never reads it is left nothing stale).
+    // A create held during the boot check dies the same way: any published
+    // state off Welcome means the user moved on, and a tap they made on a
+    // screen they have since left must never replay when the check answers
+    // (on top of the explicit drops at the import, restore and reset doors).
     if self.view.ui.screen != Route::Onboarding {
         self.view.onboarding.pending_create_words = 0;
+        self.drop_held_create();
     }
 }
 
@@ -2039,7 +2044,8 @@ pub(crate) fn create_refused_or_held(&mut self, step: HeldCreate) -> bool {
 }
 
 /// Forget a held create because the user chose something else (the import
-/// or restore door, a reset): it must never fire after they moved on.
+/// or restore door, a reset, or any publish off Welcome from
+/// [`State::settle_create_guard`]): it must never fire after they moved on.
 pub(crate) fn drop_held_create(&mut self) {
     if !self.held_create.is_empty() {
         println!("cb: door-create held dropped");

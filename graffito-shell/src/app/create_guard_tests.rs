@@ -663,10 +663,23 @@ fn an_early_create_runs_once() {
     st.settle_screens();
     assert_eq!(st.view.ui.screen, Route::BackupWords, "the latest tap ran");
     assert_eq!(st.view.ui.backup_word_list.len(), 12);
-    let phrase = st.pending_mnemonic.clone();
+
+    // A create that ran left Welcome, and that publish alone ends any hold,
+    // so "once" is only observable on the path that stays on Welcome: the
+    // answer opened the confirmation, the user closed it (the real back),
+    // and a second answer then says no saved wallet. A hold the first answer
+    // had not consumed would run here, on Welcome, without a new tap.
+    let mut st = early_tap("device-24", O::DoorCreateDevice(24).into());
+    st.apply_saved_key_probe(true);
+    st.settle_screens();
+    assert_eq!(st.view.onboarding.pending_create_words, 24);
+    assert!(st.nav_back(&std::sync::atomic::AtomicBool::new(false), &mut |_| {}));
+    st.settle_screens();
+    assert_eq!(st.view.onboarding.pending_create_words, 0, "the user closed the confirmation");
     st.apply_saved_key_probe(false);
     st.settle_screens();
-    assert_eq!(st.pending_mnemonic, phrase, "nothing replayed twice");
+    assert_eq!(st.view.ui.screen, Route::Onboarding, "nothing replayed twice");
+    assert!(st.pending_mnemonic.is_none(), "nothing replayed twice");
 }
 
 /// Back on Welcome closes a confirmation the shell opened for a held create
@@ -686,4 +699,85 @@ fn back_closes_the_confirmation_for_a_held_create() {
     assert_eq!(st.view.ui.screen, Route::Onboarding);
     assert!(st.pending_mnemonic.is_none(), "closing sends no create");
     assert!(!st.nav_back(&no_cancel, &mut |_| {}), "then back is Welcome's own");
+}
+
+/// Any published state off Welcome kills a hold, not only the three named
+/// doors. First run: the shell is still on the Terms gate while a native
+/// client that has not seen its first snapshot shows Welcome and sends a
+/// create; the user then accepts the terms and reaches Welcome before the
+/// probe answers. That stale tap must not replay.
+#[test]
+fn a_hold_dies_with_any_publish_off_welcome() {
+    let mut st = stub();
+    // Startup's first-run state (driver `startup`): the Terms gate, check pending.
+    st.view.ui.screen = Route::Terms;
+    st.view.ui.terms_accept_mode = true;
+    st.begin_boot_saved_key_check();
+    st.settle_screens();
+    run(&mut st, O::DoorCreateDevice(24));
+    assert_eq!(st.view.ui.screen, Route::Terms);
+    st.dispatch_terms(crate::TermsAction::AcceptTerms);
+    st.settle_screens();
+    assert_eq!(st.view.ui.screen, Route::Onboarding, "accepted, on Welcome before the answer");
+    st.apply_saved_key_probe(false);
+    st.settle_screens();
+    assert_eq!(st.view.ui.screen, Route::Onboarding, "the stale tap did not replay");
+    assert!(st.pending_mnemonic.is_none());
+}
+
+/// A reset drops a hold (it stays on Welcome, so only its own drop does).
+#[test]
+fn a_reset_drops_a_held_create() {
+    let mut st = early_tap("device-24", O::DoorCreateDevice(24).into());
+    st.on_reset_identity();
+    st.settle_screens();
+    assert_eq!(st.view.ui.screen, Route::Onboarding);
+    st.apply_saved_key_probe(false);
+    st.settle_screens();
+    assert_eq!(st.view.ui.screen, Route::Onboarding, "the reset dropped the held create");
+    assert!(st.pending_mnemonic.is_none());
+}
+
+/// The restore door drops a hold before its worker starts: the door keeps
+/// Welcome on screen while the gated read waits on the user, so neither the
+/// route nor the answer would. A source check, because the arm lives in the
+/// driver, which needs the keychain and a real boot.
+#[test]
+fn the_restore_door_drops_a_held_create() {
+    let src = include_str!("driver.rs");
+    let arm = src.find("Action::Onboarding(OnboardingAction::RestoreSavedKey) => {").expect("the restore arm");
+    let rest = &src[arm..];
+    let worker = rest.find("off_thread(").expect("the restore worker");
+    assert!(rest[..worker].contains("self.drop_held_create();"), "the restore arm must drop a held create before its worker");
+}
+
+/// With a saved wallet already known while the check is still pending, a
+/// create is refused, not held: the client asks first. (Held, it would
+/// reopen the confirmation by itself when the probe answers.)
+#[test]
+fn a_create_with_a_wallet_already_known_is_refused_not_held() {
+    let mut st = stub();
+    st.begin_boot_saved_key_check();
+    st.apply_reveal_private(Err(keychain::KEY_LOST.to_string()));
+    st.settle_screens();
+    assert!(st.view.onboarding.key_lost && st.view.onboarding.create_guard_pending);
+    assert_refused(&mut st, "known while pending", vec![O::DoorCreateDevice(24).into()]);
+    st.apply_saved_key_probe(true);
+    st.settle_screens();
+    assert_eq!(st.view.onboarding.pending_create_words, 0, "nothing was held to release");
+    assert!(st.pending_mnemonic.is_none());
+}
+
+/// The boot unlock read a key but activating it failed: the saved wallet is
+/// still there, so the held create ends at the confirmation.
+#[test]
+fn an_unlock_whose_activation_fails_ends_at_the_confirmation() {
+    let mut st = unlock_pending();
+    run(&mut st, O::DoorCreateDevice(24));
+    st.apply_unlock_result(Ok(Some("not a recovery phrase".to_string())));
+    st.settle_screens();
+    assert!(!st.has_material(), "the activation failed");
+    assert_eq!(st.view.ui.screen, Route::Onboarding);
+    assert!(st.pending_mnemonic.is_none(), "never a silent replace");
+    assert_eq!(st.view.onboarding.pending_create_words, 24, "the confirmation is open");
 }

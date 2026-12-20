@@ -129,7 +129,10 @@ fn without_a_saved_wallet_a_door_creates_directly() {
 /// no acknowledgement (the shell ignores one given blind).
 #[test]
 fn while_the_boot_check_is_pending_a_door_goes_to_the_shell() {
-    let (app, log) = onboarding_app(true, true);
+    let (app, log) = onboarding_app(false, true);
+    // `onboarding_app` publishes no pending check (the stub never boots), so
+    // the guard the shell would publish meanwhile is set here.
+    app.global::<Onboarding>().set_create_replaces_saved(true);
     let g = app.global::<Onboarding>();
     g.invoke_request_create(24);
     assert_eq!(g.get_pending_create_words(), 0, "no dialog before the answer");
@@ -176,4 +179,16 @@ fn a_create_tapped_before_the_probe_answers_is_held_then_asks_or_runs() {
             assert_eq!(g.get_pending_create_words(), 0);
         }
     }
+}
+
+/// While the boot check is pending but a saved wallet is already known (the
+/// shell refuses, never holds, a create then), the door asks at once and
+/// sends nothing before the confirmation.
+#[test]
+fn while_pending_with_a_saved_wallet_known_a_door_asks_at_once() {
+    let (app, log) = onboarding_app(true, true);
+    let g = app.global::<Onboarding>();
+    g.invoke_request_create(24);
+    assert_eq!(g.get_pending_create_words(), 24, "the dialog opened");
+    assert!(log.borrow().is_empty(), "nothing sent before the confirmation: {:?}", log.borrow());
 }

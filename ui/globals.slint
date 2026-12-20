@@ -1135,10 +1135,12 @@ export global Onboarding {
     in-out property <int> pending-create-words: 0;
     // Every create door goes through here. While a create would replace a
     // saved wallet the dialog opens instead; while the boot check is pending
-    // the create goes to the shell, which holds it until the answer (never
-    // dropped); otherwise it creates directly.
+    // and no saved wallet is known yet, the create goes to the shell, which
+    // holds it until the answer (never dropped); a wallet already known
+    // (found, key-lost) asks at once, as the shell would refuse the create;
+    // otherwise it creates directly.
     public function request-create(words: int) {
-        if (create-guard-pending) { door-create(words); return; }
+        if (create-guard-pending && !saved-key-present && !key-lost) { door-create(words); return; }
         if (create-replaces-saved) { pending-create-words = words; } else { door-create(words); }
     }
     // The dialog's destructive button: acknowledge, then the remembered create.
