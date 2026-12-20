@@ -14,7 +14,7 @@ built on the `native-ui` branch over a shared, UI-free shell.
 |---|---|
 | Build, push, worktrees, CI failures | [DEVELOPMENT.md](DEVELOPMENT.md) |
 | Which test lives where, and how to run it | [docs/TESTING.md](docs/TESTING.md) |
-| What a PR must pass, and the gate list | [docs/REVIEW.md](docs/REVIEW.md); gate entries: `docs/gates.d/` |
+| What a PR must pass, and the gate list | [docs/REVIEW.md](docs/REVIEW.md); before any review or implementation run `scripts/gather-gates.sh` and read every entry (files in `docs/gates.d/`) |
 | How the crates and front ends fit | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | How the app should look, read and behave | [docs/DESIGN.md](docs/DESIGN.md) |
 | A design review of UI work | [docs/DESIGN-REVIEW.md](docs/DESIGN-REVIEW.md) |

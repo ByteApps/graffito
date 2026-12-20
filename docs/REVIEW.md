@@ -20,6 +20,8 @@ Anything that merges into `main` or ships to testers is a maintainer decision. I
 
 ## 2. Code review
 
+First run `scripts/gather-gates.sh` and read every entry: they are the rules learned from past failures (section 6).
+
 Look at:
 
 - **Correctness.** Does it do what the PR says, including the error and exit paths?
@@ -95,9 +97,11 @@ Babysit every run to the end. A red run is not "probably a flake": read the fail
 
 ## 6. Every failure tightens a gate
 
+Before reviewing or implementing, run `scripts/gather-gates.sh` and read every entry. They are the rules learned from past failures, and they bind like the rest of this file.
+
 When a PR fails CI, or comes back from code or design review, the fix is not done until the gate that should have caught it earlier is tightened too. That can be a test, a check in `scripts/native-verify.sh` or CI, a line in the design reviewer's rubric, or a rule in a worker brief. Each round should make the next one faster.
 
-Every failure gets a new file in `docs/gates.d/`, named `YYYY-MM-DD-NN-slug.md` (slug is `[a-z0-9-]`), holding one line: what failed, the gate that now catches it, and the PR. One file per entry means two PRs never edit the same lines. Entries sort by the full file name, so two PRs that pick the same NN on the same day are harmless and order by slug. Never edit another PR's file. Read the list with `ls -r docs/gates.d` or `scripts/gather-gates.sh` (newest first); `scripts/gather-gates.sh --check` runs in the host check set and in CI. Entries dated 2026-12-19 or earlier that name no date are the migrated backlog: their dates only keep the old order.
+Every failure gets a new file in `docs/gates.d/`, named `YYYY-MM-DD-NN-slug.md` (a real date, slug `[a-z0-9-]`), holding one line: what failed, the gate that now catches it, and the PR where known. One file per entry means two PRs never edit the same lines. Entries sort by the full file name, so two PRs that pick the same NN on the same day are harmless and order by slug. Never edit another PR's file. Read the list with `scripts/gather-gates.sh` (newest first) or `ls -r docs/gates.d`; `scripts/gather-gates.sh --check` runs in the host check set and in CI. Migrated entries dated 2026-12-19 and 2026-12-20 keep the order of the old list, and most of their dates are approximate.
 
 ## 7. Before the cutover to `main`
 
