@@ -10,9 +10,11 @@ impl State {
 /// The hash IS the seed entropy. It is shown on screen deliberately — the
 /// user is staring at it, and comparing it to `shasum -a 256` is the entire
 /// reason this mode exists — but on screen only. It is never written to a
-/// log, not even a prefix: stdout reaches the device log, which crash
-/// reporters, sysdiagnose and `adb logcat` collect, a far wider audience than
-/// the person holding the phone (`graffito-shell/tests/no_secret_in_logs.rs`).
+/// log, not even a prefix. A log has a wider audience than the screen: on
+/// Android every build sends stdout to logcat (`graffito-ffi/src/android_log.rs`),
+/// and the Slint app's iOS debug builds tee it to a file in the app container. Guarded by
+/// `graffito-shell/tests/no_secret_in_logs.rs` and the ffi test
+/// `a_dice_create_never_reaches_stdout`.
 pub fn update_dice_ui(&mut self) {
     let s = self;
     use app_core::identity::{dice_face_counts, dice_entropy, dice_min_rolls};

@@ -1551,6 +1551,101 @@ fn a_key_scan_never_reaches_stdout() {
     }
 }
 
+/// Fixed throwaway dice rolls for [`a_dice_create_never_reaches_stdout`]:
+/// 50 rolls, the minimum for 12 words. Not anyone's seed.
+const DICE_ROLLS: &str = "16253442615352616423143565124631254362514625314236";
+
+/// Runs in a child process (see the next test) with stdout NOT captured:
+/// the real dice create, from Welcome to the recovery words.
+#[test]
+fn dice_create_child() {
+    if std::env::var("GRAFFITO_DICE_CHILD").is_err() {
+        return;
+    }
+    let (f, _trace) = welcome();
+    f.app.dispatch(Action::Onboarding(OnboardingAction::DoorCreateDice(12)));
+    f.wait("dice", |a| a.route() == Route::Dice);
+    for c in DICE_ROLLS.chars() {
+        f.app.dispatch(Action::Ui(UiAction::DiceRoll(c.to_digit(10).unwrap() as i32)));
+    }
+    f.wait("every roll", |a| a.ui().dice_count as usize == DICE_ROLLS.len());
+    f.app.dispatch(Action::Dice(DiceAction::DiceContinue));
+    f.wait("recovery words", |a| a.route() == Route::BackupWords);
+    let want = app_core::identity::mnemonic_from_dice(DICE_ROLLS, 12).unwrap().to_string();
+    let ui = f.app.ui();
+    let shown: Vec<&str> = ui.backup_word_list.iter().map(|w| w.as_str()).collect();
+    // `assert!`, not `assert_eq!`: a failure must not print the phrase.
+    assert!(shown.join(" ") == want, "the dice phrase is not the one shown");
+}
+
+/// Runs [`dice_create_child`] in a child process; its stdout and stderr.
+fn dice_child_output(show_words: bool) -> String {
+    let exe = std::env::current_exe().unwrap();
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(["--exact", "real_tests::dice_create_child", "--nocapture", "--test-threads=1"])
+        .env("GRAFFITO_DICE_CHILD", "1")
+        .env_remove("APP_TEST_SHOW_WORDS");
+    if show_words {
+        cmd.env("APP_TEST_SHOW_WORDS", "1");
+    }
+    let out = cmd.output().unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "child failed: {text}");
+    // The child really ran the flow (a skipped child would pass any check).
+    assert!(text.contains("1 passed"), "{text}");
+    assert!(text.contains("cb: dice-continue rolls=50 words="), "no dice-continue line:\n{text}");
+    text
+}
+
+/// What of the dice seed a log holds: the rolls, any 8-hex window of the
+/// seed entropy, or any word of the phrase it became (whole words, so the
+/// fixed text of other lines cannot match by accident).
+fn dice_seed_leaks(text: &str) -> Vec<String> {
+    let mut leaks = Vec::new();
+    if text.contains(DICE_ROLLS) {
+        leaks.push("the rolls".into());
+    }
+    let hex_all = hex::encode(app_core::identity::dice_entropy(DICE_ROLLS).unwrap());
+    let lower = text.to_ascii_lowercase();
+    for i in 0..=hex_all.len() - 8 {
+        if lower.contains(&hex_all[i..i + 8]) {
+            leaks.push(format!("entropy hex {}", &hex_all[i..i + 8]));
+        }
+    }
+    let phrase = app_core::identity::mnemonic_from_dice(DICE_ROLLS, 12).unwrap().to_string();
+    let tokens: std::collections::HashSet<&str> =
+        text.split(|c: char| !c.is_ascii_alphabetic()).filter(|t| !t.is_empty()).collect();
+    for w in phrase.split(' ') {
+        if tokens.contains(w) {
+            leaks.push(format!("word {w:?}"));
+        }
+    }
+    leaks
+}
+
+/// Nothing a dice create prints names the seed: not the rolls, not any part
+/// of the entropy hash shown on screen, not a word of the phrase. A value
+/// check, the twin of the source scan in
+/// `graffito-shell/tests/no_secret_in_logs.rs` (which can only see names).
+#[test]
+fn a_dice_create_never_reaches_stdout() {
+    if std::env::var("GRAFFITO_DICE_CHILD").is_ok() {
+        return;
+    }
+    let text = dice_child_output(false);
+    let leaks = dice_seed_leaks(&text);
+    assert!(leaks.is_empty(), "the dice seed reached a log: {leaks:?}\n{text}");
+    // Negative control: where test hooks are on, the env-gated automation
+    // hook prints the phrase, and the check must see it.
+    if graffito_platform::test_hooks_enabled() {
+        let shown = dice_child_output(true);
+        assert!(
+            dice_seed_leaks(&shown).iter().filter(|l| l.starts_with("word ")).count() == 12,
+            "the leak check missed the phrase the automation hook printed:\n{shown}"
+        );
+    }
+}
+
 /// The build-type default reaches the shell through `AppConfig` (Fable F1,
 /// 2026-12-18): a fresh real app started with the release default publishes
 /// "Block screenshots" on, one started with the debug default publishes off.

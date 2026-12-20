@@ -1,11 +1,13 @@
 //! Source check: no `println!`, `eprintln!`, `print!`, `eprint!` or `dbg!`
-//! in `graffito-shell/src` or the Slint app's `src/` interpolates seed
+//! in `graffito-shell/src`, the Slint app's `src/`, `graffito-ffi/src` or
+//! `graffito-platform/src` interpolates seed
 //! material: a value whose name mentions `dice_entropy`, `mnemonic`, `seed`,
 //! `entropy`, `phrase` or `rolls` (the dice rolls are the seed itself).
 //!
-//! stdout reaches the device log on iOS and Android, and crash reporters,
-//! sysdiagnose and `adb logcat` collect that log. Being on screen does not
-//! make a value safe to log. `cb: dice-continue` once printed the first
+//! A log has a wider audience than the screen: on Android every build sends
+//! stdout and stderr to logcat (`graffito-ffi/src/android_log.rs`), and the
+//! Slint app's iOS debug builds tee stdout to a file in the app container. Being on screen
+//! does not make a value safe to log. `cb: dice-continue` once printed the first
 //! 4 bytes of the dice seed entropy ("it is on screen anyway"); this test is
 //! the gate that stops it coming back.
 //!
@@ -38,14 +40,18 @@ struct Allowed {
     file: &'static str,
     /// Exact macro body (between the outer parentheses), whitespace collapsed.
     body: &'static str,
-    /// If set, the nearest earlier occurrence of this text must open the
-    /// block the macro sits in: no `}` between it and the macro (the gate
-    /// that keeps the line out of store builds).
+    /// If set, the exact line that must open the block the macro sits in
+    /// (the gate that keeps the line out of store builds): the macro starts
+    /// its own line, and only blank or comment lines sit between it and
+    /// this opener. See [`gated_directly`].
     gated_by: Option<&'static str>,
     /// Why it is safe. Read by people, not the test.
     #[allow(dead_code)]
     why: &'static str,
 }
+
+/// The opener of the only block allowed to print the phrase.
+const SHOW_WORDS_GATE: &str = "if crate::app::screens::backup_words::test_hooks_show_words() {";
 
 const ALLOWLIST: &[Allowed] = &[
     Allowed {
@@ -57,7 +63,7 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "graffito-shell/src/app/screens/onboarding.rs",
         body: r#""cb-test: words={phrase}""#,
-        gated_by: Some("test_hooks_show_words()"),
+        gated_by: Some(SHOW_WORDS_GATE),
         why: "UI automation reads the phrase to finish the backup quiz; \
               needs APP_TEST_SHOW_WORDS and test hooks (debug or the \
               ui-test-hooks feature), so never in a store build",
@@ -65,7 +71,7 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "graffito-shell/src/app/screens/backup_words.rs",
         body: r#""cb-test: words={phrase}""#,
-        gated_by: Some("test_hooks_show_words()"),
+        gated_by: Some(SHOW_WORDS_GATE),
         why: "same automation hook as onboarding.rs, after a regenerate",
     },
     Allowed {
@@ -301,6 +307,23 @@ fn naive_count(src: &str) -> usize {
         .sum()
 }
 
+/// Whether the macro at `at` starts its own line and the nearest earlier
+/// line that is neither blank nor a `//` comment is exactly `opener`.
+/// `if !gate() {`, a bare `gate();` before the print, or a gate only named
+/// in a comment all fail.
+fn gated_directly(src: &str, at: usize, opener: &str) -> bool {
+    let line_start = src[..at].rfind('\n').map_or(0, |i| i + 1);
+    if !src[line_start..at].trim().is_empty() {
+        return false;
+    }
+    src[..line_start]
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with("//"))
+        .is_some_and(|l| l == opener)
+}
+
 fn collapse(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -345,12 +368,49 @@ fn the_matcher_catches_the_old_dice_line_and_ignores_literal_text() {
 }
 
 #[test]
+fn the_gate_check_accepts_only_a_real_gate() {
+    let at = |src: &str| src.find("println!").unwrap();
+    let real = format!("    {SHOW_WORDS_GATE}\n        // TEST ONLY.\n\n        println!(\"cb-test: words={{phrase}}\");\n    }}");
+    assert!(gated_directly(&real, at(&real), SHOW_WORDS_GATE), "{real}");
+
+    let negated = "    if !crate::app::screens::backup_words::test_hooks_show_words() {\n        println!(\"cb-test: words={phrase}\");\n    }";
+    let bare_same_line =
+        "    let _ = crate::app::screens::backup_words::test_hooks_show_words(); println!(\"cb-test: words={phrase}\");";
+    let bare_line_above =
+        "    let _ = crate::app::screens::backup_words::test_hooks_show_words();\n    println!(\"cb-test: words={phrase}\");";
+    let comment = format!("    let x = 1;\n    // {SHOW_WORDS_GATE}\n    println!(\"cb-test: words={{phrase}}\");");
+    let after_block = format!("    {SHOW_WORDS_GATE}\n        f();\n    }}\n    println!(\"cb-test: words={{phrase}}\");");
+    for bad in [negated, bare_same_line, bare_line_above, comment.as_str(), after_block.as_str()] {
+        assert!(!gated_directly(bad, at(bad), SHOW_WORDS_GATE), "accepted a gate that does not gate:\n{bad}");
+    }
+}
+
+/// The gate itself still needs test hooks: `APP_TEST_SHOW_WORDS` alone must
+/// not print the phrase in a store build.
+#[test]
+fn the_show_words_gate_still_requires_test_hooks() {
+    let shell = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let src = std::fs::read_to_string(shell.join("src/app/screens/backup_words.rs")).expect("read");
+    let head = "pub fn test_hooks_show_words() -> bool {";
+    let start = src.find(head).expect("test_hooks_show_words is defined in backup_words.rs");
+    let body = &src[start..start + src[start..].find("\n}").expect("end of fn")];
+    assert!(body.contains("crate::app::test_hooks_enabled() &&"), "the gate no longer requires test hooks:\n{body}");
+}
+
+#[test]
 fn no_output_macro_interpolates_seed_material() {
     let shell = Path::new(env!("CARGO_MANIFEST_DIR"));
     let repo = shell.parent().expect("repo root");
     let mut bad = Vec::new();
     let mut used = vec![0usize; ALLOWLIST.len()];
-    for root in [shell.join("src"), repo.join("src")] {
+    // (root, minimum files, minimum output macros): an empty walk would pass.
+    let roots = [
+        (shell.join("src"), 5, 20),
+        (repo.join("src"), 5, 20),
+        (repo.join("graffito-ffi/src"), 5, 2),
+        (repo.join("graffito-platform/src"), 5, 10),
+    ];
+    for (root, min_files, min_calls) in roots {
         let mut files = Vec::new();
         rust_files(&root, &mut files);
         let mut ncalls = 0;
@@ -378,9 +438,7 @@ fn no_output_macro_interpolates_seed_material() {
                 match allowed {
                     Some(ix) => {
                         if let Some(gate) = ALLOWLIST[ix].gated_by {
-                            let opens_block =
-                                src[..at].rfind(gate).is_some_and(|g| !src[g..at].contains('}'));
-                            if !opens_block {
+                            if !gated_directly(&src, at, gate) {
                                 bad.push(format!("{rel}:{line}: allowlisted line must sit directly under `{gate}`"));
                             }
                         }
@@ -390,13 +448,13 @@ fn no_output_macro_interpolates_seed_material() {
                 }
             }
         }
-        // An empty walk would pass silently.
-        assert!(files.len() >= 5, "only {} files under {}", files.len(), root.display());
-        assert!(ncalls >= 20, "only {ncalls} output macros under {}", root.display());
+        eprintln!("{}: {} files, {ncalls} output macros", root.display(), files.len());
+        assert!(files.len() >= min_files, "only {} files under {}", files.len(), root.display());
+        assert!(ncalls >= min_calls, "only {ncalls} output macros under {}", root.display());
     }
     assert!(
         bad.is_empty(),
-        "these log seed material (stdout reaches the device log; on screen is not a reason). \
+        "these log seed material (a log outlives and outreaches the screen). \
          Log a count or a kind instead, or add a commented ALLOWLIST entry:\n{}",
         bad.join("\n")
     );
