@@ -726,9 +726,10 @@ fn a_panicking_welcome_action_still_ends_busy() {
 
     // The boot unlock's outcome panics (an activation that panics on
     // `Ok(Some)`, or any branch before it sets the saved-wallet flags): the
-    // flags cannot be trusted, so the held create is DROPPED, never run and
-    // never turned into a confirmation; it is answered, busy ends, and the
-    // panic carries on.
+    // flags cannot be trusted, so a saved wallet counts as present (fail
+    // closed) and the held create is DROPPED, never run and never turned
+    // into a confirmation; it is answered, busy ends, and the panic carries
+    // on.
     let mut st = stub();
     st.auto_unlock = true;
     st.begin_boot_saved_key_check();
@@ -748,16 +749,24 @@ fn a_panicking_welcome_action_still_ends_busy() {
     assert_eq!(st.welcome_answers, before + 1, "the held create was answered, once");
     assert_idle(&st, "unlock outcome panic");
     assert!(!st.has_material(), "the activation never ran");
-    // Welcome takes a fresh create without a relaunch: the check answered
-    // and no wallet flag was set, so this tap runs (and it is this tap that
-    // leaves Welcome: the route was Onboarding just before it).
-    assert_eq!(st.view.ui.screen, Route::Onboarding);
-    assert!(!st.view.onboarding.create_replaces_saved);
+    // Fail closed, like a boot check that panics: the flags the branch never
+    // set count as "a saved wallet is there", so the guard stays shut and a
+    // fresh create asks first, exactly as with any saved wallet and no
+    // acknowledgement (refused by the guard: answered, nothing runs).
+    assert!(st.saved_key_present && st.view.onboarding.saved_key_present);
+    assert!(st.create_replaces_saved(), "the guard is shut after the panic");
+    assert!(st.view.onboarding.create_replaces_saved, "published: the client asks");
     let before = st.welcome_answers;
     run(&mut st, O::DoorCreateDevice(12));
-    assert_eq!(st.view.ui.screen, Route::BackupWords, "the fresh tap ran");
-    assert_eq!(st.view.ui.backup_word_list.len(), 12, "the fresh 12-word tap, not the dropped 24");
-    assert_eq!(st.welcome_answers, before + 1);
+    assert_eq!(st.view.ui.screen, Route::Onboarding, "never a silent replace");
+    assert!(st.pending_mnemonic.is_none(), "no phrase without the acknowledgement");
+    assert_eq!(st.welcome_answers, before + 1, "the guard refused it and answered");
+    assert_idle(&st, "guard refusal");
+    // With the acknowledgement Welcome works without a relaunch.
+    run(&mut st, O::CreateAcknowledgeReplace);
+    run(&mut st, O::DoorCreateDevice(12));
+    assert_eq!(st.view.ui.screen, Route::BackupWords, "acknowledged, the fresh tap ran");
+    assert_eq!(st.view.ui.backup_word_list.len(), 12);
 }
 
 /// A held `DoorCreateWithSalt` that does not run takes the typed salt with

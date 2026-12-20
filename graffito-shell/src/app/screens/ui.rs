@@ -119,8 +119,12 @@ pub fn apply_unlock_result(&mut self, r: Result<Option<String>, String>) {
         Err(payload) => {
             // The branch may have panicked before it set the saved-wallet
             // flags, so they cannot say whether a create would replace a
-            // wallet: the hold is DROPPED (answered, busy ends, a held salt is
+            // wallet. Fail closed, like a boot check that panics (#152): a
+            // saved wallet counts as present, so a later create asks first.
+            // The hold is DROPPED (answered, busy ends, a held salt is
             // cleared), never run and never turned into a confirmation.
+            s.saved_key_present = true;
+            s.view.onboarding.saved_key_present = true;
             s.drop_held_create();
             std::panic::resume_unwind(payload);
         }

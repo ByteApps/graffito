@@ -1028,8 +1028,10 @@ create handler, a held create's replay, and through it `finish_restore`)
 and the drop or confirmation of a held create, which answers each held
 action without running it (and clears the typed salt of a held
 `DoorCreateWithSalt`). If applying the boot unlock's answer panics, the
-saved-wallet flags cannot be trusted, so a held create is dropped (answered,
-busy ends), never run and never turned into a confirmation. The fixture `onboarding-busy` shows Welcome
+saved-wallet flags cannot be trusted: the shell fails closed (a saved wallet
+counts as present, so a later create asks first) and a held create is
+dropped (answered, busy ends), never run and never turned into a
+confirmation. The fixture `onboarding-busy` shows Welcome
 busy with the "Continue with saved key" door (a restore in flight), so a
 client can test its greyed-out state without timing tricks.
 
