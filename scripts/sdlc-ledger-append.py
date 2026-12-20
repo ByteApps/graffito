@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Append one review record to the local review ledger (never committed).
+
+The ledger is JSON Lines, one object per review:
+  {"pr":N,"sha":"<full>|null","at":"<iso>","kind":"code-review|key-review|design-review",
+   "level":"medium","findings":{"important":n,"nit":n,"blocker":n,"fix":n,"note":n},
+   "categories":["review-md",...],"policy_cites":n,"verdict":"..."}
+`policy_cites` counts findings whose text cites REVIEW.md or CLAUDE.md.
+
+Two ways in:
+  sdlc-ledger-append.py --pr 153 --sha <full> --kind key-review --verdict APPROVE
+  sdlc-ledger-append.py --pr 153 --sha <full> --kind code-review --level medium --stdin < findings.json
+    (stdin is the JSON array a /code-review run prints; each item has "severity", optional "category")
+
+A record is a duplicate, and is skipped, when (pr, sha or at, kind) is already in the ledger.
+"""
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+DEFAULT_LEDGER = Path.home() / ".cache/claude-code-review/ByteApps-graffito/ledger.jsonl"
+SEVERITIES = ("important", "nit", "blocker", "fix", "note")
+CITE_RE = re.compile(r"\b(REVIEW\.md|CLAUDE\.md)\b")
+
+
+def now_iso():
+    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def summarize_findings(items):
+    """Counts by severity, the category list and the policy-cite count of a /code-review findings array."""
+    counts = {k: 0 for k in SEVERITIES}
+    cats, cites = [], 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        sev = str(it.get("severity", "")).lower()
+        if sev in counts:
+            counts[sev] += 1
+        cat = it.get("category")
+        if cat:
+            cats.append(str(cat))
+        text = " ".join(str(it.get(k, "")) for k in ("summary", "failure_scenario"))
+        if CITE_RE.search(text) and cat != "review-md":
+            cites += 1
+    return counts, cats, cites
+
+
+def read_ledger(path):
+    out = []
+    p = Path(path)
+    if p.exists():
+        for line in p.read_text().splitlines():
+            line = line.strip()
+            if line:
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    pass
+    return out
+
+
+def dedup_key(rec):
+    return (rec.get("pr"), rec.get("sha") or rec.get("at"), rec.get("kind"))
+
+
+def append_record(path, rec):
+    """Append rec unless its dedup key is already present. Returns True when written."""
+    path = Path(path)
+    existing = {dedup_key(r) for r in read_ledger(path)}
+    if dedup_key(rec) in existing:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a") as f:
+        f.write(json.dumps(rec, sort_keys=True) + "\n")
+    return True
+
+
+def head_sha(pr, repo):
+    try:
+        out = subprocess.run(["gh", "pr", "view", str(pr), "--repo", repo, "--json", "headRefOid", "--jq", ".headRefOid"],
+                             capture_output=True, text=True, timeout=60).stdout.strip()
+        return out or None
+    except Exception:
+        return None
+
+
+def parse_findings_arg(s):
+    out = {}
+    for part in filter(None, (s or "").split(",")):
+        k, _, v = part.partition("=")
+        out[k.strip()] = int(v)
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--pr", type=int, required=True)
+    ap.add_argument("--sha", help="full head sha reviewed (default: the PR's current head from gh; null if unknown)")
+    ap.add_argument("--kind", default="code-review", choices=["code-review", "key-review", "design-review"])
+    ap.add_argument("--level", default="medium")
+    ap.add_argument("--at", help="ISO time (default now)")
+    ap.add_argument("--verdict", default="")
+    ap.add_argument("--findings", help="e.g. important=2,nit=1 (ignored with --stdin)")
+    ap.add_argument("--category", action="append", default=[], help="repeatable (ignored with --stdin)")
+    ap.add_argument("--stdin", action="store_true", help="read a /code-review JSON findings array from stdin")
+    ap.add_argument("--repo", default="ByteApps/graffito")
+    ap.add_argument("--ledger", default=os.environ.get("SDLC_LEDGER", str(DEFAULT_LEDGER)))
+    a = ap.parse_args(argv)
+
+    cites = 0
+    if a.stdin:
+        raw = sys.stdin.read().strip()
+        m = re.search(r"\[.*\]", raw, re.S)
+        items = json.loads(m.group(0)) if m else []
+        counts, cats, cites = summarize_findings(items)
+    else:
+        counts = {k: 0 for k in SEVERITIES}
+        counts.update(parse_findings_arg(a.findings))
+        cats = list(a.category)
+    sha = a.sha or head_sha(a.pr, a.repo)
+    rec = {"pr": a.pr, "sha": sha, "at": a.at or now_iso(), "kind": a.kind, "level": a.level,
+           "findings": counts, "categories": cats, "policy_cites": cites, "verdict": a.verdict}
+    wrote = append_record(a.ledger, rec)
+    print(("appended" if wrote else "duplicate, skipped") + f": pr {a.pr} {a.kind} {(sha or 'no-sha')[:8]}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -296,3 +296,48 @@ green.
   done-command, as CI does.
 - Poll with a deadline when a result arrives asynchronously, and fail with a
   message that names what never arrived.
+
+## Measuring the loop
+
+`scripts/sdlc-metrics.py` reports how healthy the agent-built, agent-reviewed
+PR loop is: the AI-native SDLC playbook's indicators, DORA adapted to an
+integration branch, and a few harness extras (CI flakes, runner failures). Each
+metric prints its definition, source and whether it is measured or a proxy.
+
+```bash
+scripts/sdlc-metrics.py                        # last 7 days against the 7 before, as a table
+scripts/sdlc-metrics.py --period month --json  # last 30 days against the 30 before
+scripts/sdlc-metrics.py --period week --calendar   # this calendar week so far against last week
+scripts/sdlc-metrics.py --since 2026-12-01     # explicit window; the comparison is the same length before it
+scripts/sdlc-metrics.py --self-test            # canned gh output and a temp ledger; prints "self-test ok"
+```
+
+- The review period defaults to `week`. The default lives in one place, the
+  `PERIOD_DEFAULT` constant, and `SDLC_METRICS_PERIOD=month` overrides it.
+  `--period` overrides both, and `--since` overrides the period.
+- Every run starts with `last metrics review: N days ago (period: week)` and
+  adds `review due` when N is at least the period length (7 or 30). After
+  reading the numbers, run `scripts/sdlc-metrics.py --mark-reviewed`; it appends
+  `{"reviewed_at", "period"}` to `reviews.jsonl`.
+- A full run makes a few hundred `gh` calls (a PR view each, plus job and
+  annotation lookups for failed or re-run CI), so it takes a few minutes.
+
+The review ledger and its siblings live in
+`$HOME/.cache/claude-code-review/ByteApps-graffito/` and are never committed:
+`ledger.jsonl` (one JSON object per review), the empty `<pr>-<sha>` marker files
+(counted as code reviews with unknown findings), `reviews.jsonl`, and an optional
+`ci-watch.jsonl` with one `{"at","run","pr","outcome","paged":bool}` record per
+triaged CI failure. Without it the triage metric reads "not yet recorded".
+
+Add a review to the ledger after it runs:
+
+```bash
+scripts/sdlc-ledger-append.py --pr 153 --sha <full-sha> --kind key-review --verdict APPROVE
+scripts/sdlc-ledger-append.py --pr 153 --sha <full-sha> --stdin < findings.json   # a /code-review JSON array
+```
+
+`--sha` defaults to the PR's current head. A record already in the ledger for
+the same (pr, sha or time, kind) is skipped. `scripts/sdlc-ledger-backfill.py
+FILE.jsonl ...` is a one-off that reads `/code-review` results and key-review
+verdicts out of Claude Code transcripts and appends them the same way; it
+prints counts only.

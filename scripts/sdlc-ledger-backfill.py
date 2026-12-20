@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""One-off: backfill the review ledger from Claude Code transcripts (JSONL files given as arguments).
+
+  sdlc-ledger-backfill.py [--dry-run] [--ledger PATH] [--markers DIR] [--repo ByteApps/graffito] FILE.jsonl ...
+
+Finds two kinds of review in a transcript:
+  code-review  A `code-review` Skill call whose args hold https://github.com/<repo>/pull/N, and the background agent's
+               task-notification that carries a JSON findings array with "severity" fields (an empty array is a
+               review with no findings). Args that give only a number are skipped: those runs looked in the wrong repo.
+  key-review   A "Verdict: APPROVE | APPROVE WITH CHANGES | BLOCK(ED)" in an agent report, kept only when exactly one
+               PR number (or one branch that gh maps to a PR) appears in the agent's prompt or the report itself.
+
+The reviewed head sha is not in a transcript. It is taken from the `<pr>-<sha>` marker file whose mtime is nearest the
+review time (within 30 minutes of it); otherwise `sha` is null and the record is keyed on its timestamp.
+Records are appended through sdlc-ledger-append.py, deduplicated on (pr, sha or at, kind). Prints counts only, never
+transcript content.
+"""
+import argparse
+import collections
+import datetime as dt
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("sdlc_ledger_append", HERE / "sdlc-ledger-append.py")
+ledger = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ledger)
+
+VERDICT_RE = re.compile(r"Verdict\W{0,8}(APPROVE WITH CHANGES|APPROVE|BLOCKED|BLOCK)", re.I)
+NOTIF_ID_RE = re.compile(r"<tool-use-id>([\w-]+)</tool-use-id>")
+RESULT_RE = re.compile(r"<result>(.*?)</result>", re.S)
+BRANCH_RE = re.compile(r"\bagent/[\w.-]+")
+MATCH_WINDOW_S = 30 * 60
+
+
+def rows_of(path):
+    with open(path, errors="replace") as f:
+        for line in f:
+            line = line.strip()
+            if line.startswith("{"):
+                try:
+                    yield json.loads(line)
+                except ValueError:
+                    pass
+
+
+def text_of(content):
+    if isinstance(content, str):
+        return content
+    parts = []
+    for b in content or []:
+        if isinstance(b, dict):
+            if b.get("type") == "text":
+                parts.append(b.get("text", ""))
+            elif b.get("type") == "tool_result":
+                c = b.get("content")
+                parts.append(c if isinstance(c, str) else text_of(c))
+    return "\n".join(parts)
+
+
+def markers(dirpath):
+    out = collections.defaultdict(list)
+    d = Path(dirpath)
+    if d.is_dir():
+        for p in d.iterdir():
+            m = re.fullmatch(r"(\d+)-([0-9a-f]{40})", p.name)
+            if m:
+                out[int(m.group(1))].append((p.stat().st_mtime, m.group(2)))
+    return out
+
+
+def sha_for(pr, at, marks):
+    t = dt.datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp()
+    best = min(marks.get(pr, []), key=lambda x: abs(x[0] - t), default=None)
+    return best[1] if best and abs(best[0] - t) <= MATCH_WINDOW_S else None
+
+
+def pr_from_branch(branch, repo, cache):
+    if branch not in cache:
+        try:
+            out = subprocess.run(["gh", "pr", "list", "--repo", repo, "--state", "all", "--head", branch,
+                                  "--json", "number", "--jq", ".[].number"], capture_output=True, text=True, timeout=60).stdout.split()
+        except Exception:
+            out = []
+        cache[branch] = int(out[0]) if len(out) == 1 else None
+    return cache[branch]
+
+
+def prs_in(text, repo, cache):
+    nums = {int(x) for x in re.findall(r"/pull/(\d+)", text)}
+    nums |= {int(x) for x in re.findall(r"(?:\bPR\s*#?|#)(\d{2,4})\b", text)}
+    if not nums:
+        for b in set(BRANCH_RE.findall(text)):
+            n = pr_from_branch(b, repo, cache)
+            if n:
+                nums.add(n)
+    return nums
+
+
+def scan(path, repo, marks, branch_cache):
+    tool_uses, found = {}, []
+    seen = set()
+    for o in rows_of(path):
+        msg = o.get("message")
+        content = msg.get("content") if isinstance(msg, dict) else None
+        if isinstance(content, list):
+            for b in content:
+                if isinstance(b, dict) and b.get("type") == "tool_use":
+                    tool_uses[b["id"]] = b
+        if o.get("type") != "user":
+            continue
+        text = text_of(content)
+        at = o.get("timestamp")
+        if not text or not at:
+            continue
+        m = NOTIF_ID_RE.search(text)
+        tu = tool_uses.get(m.group(1)) if m else None
+        res = RESULT_RE.search(text)
+        body = res.group(1) if res else text
+        # code-review findings
+        if tu and tu["name"] == "Skill" and tu["input"].get("skill") == "code-review" and res:
+            args = str(tu["input"].get("args", ""))
+            pm = re.search(r"github\.com/%s/pull/(\d+)" % re.escape(repo), args)
+            arr = re.search(r"\[.*\]", body, re.S)
+            if pm and arr:
+                try:
+                    items = json.loads(arr.group(0))
+                except ValueError:
+                    items = None
+                if isinstance(items, list):
+                    key = ("cr", m.group(1), hash(arr.group(0)))
+                    if key not in seen:
+                        seen.add(key)
+                        pr = int(pm.group(1))
+                        counts, cats, cites = ledger.summarize_findings(items)
+                        level = (args.split() or ["medium"])[0]
+                        found.append({"pr": pr, "sha": sha_for(pr, at, marks), "at": at, "kind": "code-review",
+                                      "level": level if level in ("low", "medium", "high", "xhigh") else "medium",
+                                      "findings": counts, "categories": cats, "policy_cites": cites, "verdict": ""})
+            continue
+        # key reviewer verdicts
+        vm = VERDICT_RE.search(body)
+        if vm:
+            verdict = vm.group(1).upper()
+            verdict = {"BLOCKED": "BLOCK"}.get(verdict, verdict)
+            prompt = str(tu["input"].get("prompt", "")) if tu and tu["name"] in ("Agent", "Task") else ""
+            if tu and tu["name"] in ("Agent", "Task") and "reviewer" not in str(tu["input"].get("subagent_type", "")) \
+                    and "key" not in (str(tu["input"].get("subagent_type", "")) + prompt[:300]).lower():
+                continue
+            ctx = prompt or body[:vm.start() + 200]
+            nums = prs_in(ctx, repo, branch_cache)
+            if len(nums) == 1:
+                key = ("kr", m.group(1) if m else at, verdict)
+                if key not in seen:
+                    seen.add(key)
+                    pr = nums.pop()
+                    found.append({"pr": pr, "sha": sha_for(pr, at, marks), "at": at, "kind": "key-review", "level": "",
+                                  "findings": {k: 0 for k in ledger.SEVERITIES}, "categories": [], "policy_cites": 0,
+                                  "verdict": verdict})
+    return found
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("files", nargs="+")
+    ap.add_argument("--ledger", default=os.environ.get("SDLC_LEDGER", str(ledger.DEFAULT_LEDGER)))
+    ap.add_argument("--markers", help="directory of <pr>-<sha> marker files (default: the ledger's directory)")
+    ap.add_argument("--repo", default="ByteApps/graffito")
+    ap.add_argument("--dry-run", action="store_true")
+    a = ap.parse_args(argv)
+    marks = markers(a.markers or Path(a.ledger).parent)
+    cache, per = {}, collections.defaultdict(lambda: collections.Counter())
+    skipped = 0
+    for f in a.files:
+        n_before = sum(sum(c.values()) for c in per.values())
+        for rec in scan(f, a.repo, marks, cache):
+            wrote = True if a.dry_run else ledger.append_record(a.ledger, rec)
+            if wrote:
+                per[rec["pr"]][rec["kind"] + ("" if rec["sha"] else "(sha null)")] += 1
+            else:
+                skipped += 1
+        print("%s: %d new records" % (Path(f).name[:8], sum(sum(c.values()) for c in per.values()) - n_before))
+    for pr in sorted(per):
+        print("pr %d: %s" % (pr, ", ".join("%s x%d" % kv for kv in sorted(per[pr].items()))))
+    print("total %d%s, %d duplicates skipped" % (sum(sum(c.values()) for c in per.values()),
+                                                 " (dry run)" if a.dry_run else " appended", skipped))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
