@@ -15,7 +15,8 @@ Finds two kinds of review in a transcript:
 
 The reviewed head sha is not in a transcript. It is taken from the `<pr>-<sha>` marker file whose mtime is nearest the
 review time (within 30 minutes of it); otherwise `sha` is null and the record is keyed on its timestamp.
-Records are appended through sdlc-ledger-append.py, deduplicated on (pr, sha or at, kind). Prints counts only, never
+Records are appended through sdlc-ledger-append.py, deduplicated on (pr, sha or at, kind, level, and the verdict for
+key and design reviews); --dry-run checks the same against the ledger and reports what it would append. Prints counts only, never
 transcript content.
 """
 import argparse
@@ -156,7 +157,7 @@ def scan(path, repo, marks, branch_cache):
                     seen.add(key)
                     pr = nums.pop()
                     found.append({"pr": pr, "sha": sha_for(pr, at, marks), "at": at, "kind": kind, "level": "",
-                                  "findings": {k: 0 for k in ledger.SEVERITIES}, "categories": [], "policy_cites": 0,
+                                  "findings": {k: 0 for k in ledger.BUCKETS}, "categories": [], "policy_cites": 0,
                                   "verdict": verdict})
     return found
 
@@ -172,10 +173,16 @@ def main(argv=None):
     marks = markers(a.markers or Path(a.ledger).parent)
     cache, per = {}, collections.defaultdict(lambda: collections.Counter())
     skipped = 0
+    dry_seen = {ledger.dedup_key(x) for x in ledger.read_ledger(a.ledger)} if a.dry_run else set()
     for f in a.files:
         n_before = sum(sum(c.values()) for c in per.values())
         for rec in scan(f, a.repo, marks, cache):
-            wrote = True if a.dry_run else ledger.append_record(a.ledger, rec)
+            if a.dry_run:
+                k = ledger.dedup_key(rec)
+                wrote = k not in dry_seen
+                dry_seen.add(k)
+            else:
+                wrote = ledger.append_record(a.ledger, rec)
             if wrote:
                 per[rec["pr"]][rec["kind"] + ("" if rec["sha"] else "(sha null)")] += 1
             else:

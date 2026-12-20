@@ -3,7 +3,7 @@
 
 The ledger is JSON Lines, one object per review:
   {"pr":N,"sha":"<full>|null","at":"<iso>","kind":"code-review|key-review|design-review",
-   "level":"medium","findings":{"important":n,"nit":n,"blocker":n,"fix":n,"note":n},
+   "level":"medium","findings":{"important":n,"nit":n,"blocker":n,"fix":n,"note":n,"pre_existing":n,"other":n},
    "categories":["review-md",...],"policy_cites":n,"verdict":"..."}
 `policy_cites` counts findings whose text cites REVIEW.md or CLAUDE.md.
 
@@ -12,7 +12,7 @@ Two ways in:
   sdlc-ledger-append.py --pr 153 --sha <full> --kind code-review --level medium --stdin < findings.json
     (stdin is the JSON array a /code-review run prints; each item has "severity", optional "category")
 
-A record is a duplicate, and is skipped, when (pr, sha or at, kind, level) is already in the ledger.
+A record is a duplicate, and is skipped, when (pr, sha or at, kind, level, and the verdict for key and design reviews) is already in the ledger.
 """
 import argparse
 import datetime as dt
@@ -24,7 +24,8 @@ import sys
 from pathlib import Path
 
 DEFAULT_LEDGER = Path.home() / ".cache/claude-code-review/ByteApps-graffito/ledger.jsonl"
-SEVERITIES = ("important", "nit", "blocker", "fix", "note")
+SEVERITIES = ("important", "nit", "blocker", "fix", "note", "pre_existing")
+BUCKETS = SEVERITIES + ("other",)  # "other" holds any severity word not listed above
 CITE_RE = re.compile(r"\b(REVIEW\.md|CLAUDE\.md)\b")
 
 
@@ -34,14 +35,13 @@ def now_iso():
 
 def summarize_findings(items):
     """Counts by severity, the category list and the policy-cite count of a /code-review findings array."""
-    counts = {k: 0 for k in SEVERITIES}
+    counts = {k: 0 for k in BUCKETS}
     cats, cites = [], 0
     for it in items:
         if not isinstance(it, dict):
             continue
-        sev = str(it.get("severity", "")).lower()
-        if sev in counts:
-            counts[sev] += 1
+        sev = str(it.get("severity", "")).strip().lower().replace("-", "_").replace(" ", "_")
+        counts[sev if sev in SEVERITIES else "other"] += 1
         cat = it.get("category")
         if cat:
             cats.append(str(cat))
@@ -94,7 +94,10 @@ def read_ledger(path):
 
 
 def dedup_key(rec):
-    return (rec.get("pr"), rec.get("sha") or rec.get("at"), rec.get("kind"), rec.get("level") or "")
+    kind = rec.get("kind")
+    # Two verdicts on the same head are two records; code reviews carry no verdict.
+    return (rec.get("pr"), rec.get("sha") or rec.get("at"), kind, rec.get("level") or "",
+            "" if kind == "code-review" else rec.get("verdict") or "")
 
 
 def append_record(path, rec):
@@ -123,8 +126,8 @@ def parse_findings_arg(s):
     for part in filter(None, (s or "").split(",")):
         k, _, v = part.partition("=")
         k = k.strip()
-        if k not in SEVERITIES:
-            raise ValueError("unknown severity %r (use %s)" % (k, ", ".join(SEVERITIES)))
+        if k not in BUCKETS:
+            raise ValueError("unknown severity %r (use %s)" % (k, ", ".join(BUCKETS)))
         if not v.strip().isdigit():
             raise ValueError("count for %s must be a non-negative integer, got %r" % (k, v))
         out[k] = int(v)
@@ -136,8 +139,8 @@ def main(argv=None):
     ap.add_argument("--pr", type=int, required=True)
     ap.add_argument("--sha", help="full head sha reviewed (required with --stdin; otherwise defaults to the PR's current head, null if unknown)")
     ap.add_argument("--kind", default="code-review", choices=["code-review", "key-review", "design-review"])
-    ap.add_argument("--level", default="medium")
-    ap.add_argument("--at", help="ISO time (default now)")
+    ap.add_argument("--level", default=None, help="review effort level; default medium for code-review, empty for the other kinds")
+    ap.add_argument("--at", help="ISO 8601 time (default now); stored as UTC")
     ap.add_argument("--verdict", default="")
     ap.add_argument("--findings", help="e.g. important=2,nit=1 (ignored with --stdin)")
     ap.add_argument("--category", action="append", default=[], help="repeatable (ignored with --stdin)")
@@ -151,6 +154,14 @@ def main(argv=None):
         typed = parse_findings_arg(a.findings)
     except ValueError as e:
         ap.error(str(e))
+    at = now_iso()
+    if a.at:
+        try:
+            t = dt.datetime.fromisoformat(a.at.replace("Z", "+00:00"))
+        except ValueError:
+            ap.error("--at %r is not an ISO 8601 time" % a.at)
+        at = (t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    level = a.level if a.level is not None else ("medium" if a.kind == "code-review" else "")
 
     cites = 0
     if a.stdin:
@@ -159,11 +170,11 @@ def main(argv=None):
             ap.error("no JSON findings array found on stdin")
         counts, cats, cites = summarize_findings(items)
     else:
-        counts = {k: 0 for k in SEVERITIES}
+        counts = {k: 0 for k in BUCKETS}
         counts.update(typed)
         cats = list(a.category)
     sha = a.sha or head_sha(a.pr, a.repo)
-    rec = {"pr": a.pr, "sha": sha, "at": a.at or now_iso(), "kind": a.kind, "level": a.level,
+    rec = {"pr": a.pr, "sha": sha, "at": at, "kind": a.kind, "level": level,
            "findings": counts, "categories": cats, "policy_cites": cites, "verdict": a.verdict}
     wrote = append_record(a.ledger, rec)
     print(("appended" if wrote else "duplicate, skipped") + f": pr {a.pr} {a.kind} {(sha or 'no-sha')[:8]}")

@@ -323,6 +323,11 @@ scripts/sdlc-metrics.py --self-test            # canned gh output and a temp led
   if the base branch does not resolve. A `gh` call that keeps failing is retried,
   then skipped; the skip, and any truncated CI listing, shows as a `NOTE:` line
   and in `meta.collection_notes`.
+- Per-run job and annotation detail of finished CI runs is cached for 24 hours in
+  `api-cache/` beside the ledger, so a repeat run is quick. Detail is fetched
+  newest run first, up to 1500 calls, so a cap cuts the oldest detail.
+- Pushes to main are first-parent commits on the local `main` ref; use `--fetch` to
+  bring it up to date.
 - Runner-shortage detection is tested against real annotations in
   `scripts/tests/fixtures/ci-watch/`.
 - A full run makes a few hundred `gh` calls (a PR view each, plus job and
@@ -344,7 +349,9 @@ scripts/sdlc-ledger-append.py --pr 153 --sha <full-sha> --stdin < findings.json 
 
 `--sha` is required with `--stdin` (the PR's head may have moved since the
 review); without `--stdin` it defaults to the PR's current head. A record already
-in the ledger for the same (pr, sha or time, kind, level) is skipped. `scripts/sdlc-ledger-backfill.py
+in the ledger for the same (pr, sha or time, kind, level) is skipped; for key and
+design reviews the verdict is part of the key too. `--at` takes an ISO 8601 time and is
+stored as UTC; `--level` defaults to `medium` for code reviews and empty otherwise. `scripts/sdlc-ledger-backfill.py
 FILE.jsonl ...` is a one-off that reads `/code-review` results and key-review
 verdicts out of Claude Code transcripts and appends them the same way; it
 prints counts only.

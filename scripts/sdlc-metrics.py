@@ -33,10 +33,12 @@ FIX_RE = re.compile(r"\b(fix(es|ed)?|repair(s|ed)?|hotfix|regress\w*|follow-?up)
 MAIN_BUG_RE = re.compile(r"(?<![\w-])(bug (on|in) `?main`?|`?main`? bug|broke `?main`?|break(s|ing)? `?main`?)(?![\w-])", re.I)
 PERIOD_DAYS = {"week": 7, "month": 30}
 PERIOD_DEFAULT = os.environ.get("SDLC_METRICS_PERIOD", "week")  # the one place the default review period is set
-API_CAP = 600  # annotation/job calls per run of this script
+API_CAP = 1500  # job/annotation calls per run of this script; cached detail does not count
+CACHE_DIR = LEDGER_DIR / "api-cache"  # per-run job and annotation detail; a finished run never changes
+CACHE_TTL_S = 24 * 3600
 ROOT = Path(__file__).resolve().parent.parent
 RETRIES, RETRY_DELAY = 3, 2.0
-MARKER_DUP_S = 2 * 3600
+MARKER_DUP_S = 30 * 60  # the backfill's window for matching a review to a marker
 NOTES = []  # things that went wrong or were cut short during collection; reported in meta
 
 
@@ -129,12 +131,18 @@ def commit_time(c):
 
 def commits_after_review(commits, first_rec):
     """Non-merge commits pushed after the first review. Anchored on the reviewed head sha when it is one of the PR's
-    commits (immune to rebases and clock skew); otherwise on the commits' authored dates."""
+    commits (immune to rebases and clock skew); otherwise on the commits' authored dates. A reviewed sha that is no
+    longer on the PR counts as at least one push after the review (so a pure rebase of a reviewed sha reads as one)."""
     idx = next((k for k, c in enumerate(commits) if first_rec.get("sha") and c.get("oid") == first_rec["sha"]), None)
     if idx is not None:
         return [c for c in commits[idx + 1:] if not is_merge_commit(c)]
     first = ts(first_rec["at"])
-    return [c for c in commits if not is_merge_commit(c) and commit_time(c) > first]
+    after = [c for c in commits if not is_merge_commit(c) and commit_time(c) > first]
+    if first_rec.get("sha") and commits and not after:
+        # The reviewed head is gone: an amend, fixup or force-push rewrote it. That is at least one round of rework,
+        # even though no commit is newer than the review.
+        return [{"messageHeadline": "(reviewed head no longer on the PR)"}]
+    return after
 
 
 # ---- collection (everything that touches gh/git) ---------------------------------------------------
@@ -153,9 +161,14 @@ def collect(repo, base, since, until, bounds=()):
         p["commits"] = gh_json(["pr", "view", str(p["number"]), "--repo", repo, "--json", "commits"], {}).get("commits", [])
     raw["main_prs"] = gh_json(["pr", "list", "--repo", repo, "--base", "main", "--state", "merged", "--search",
                                "merged:" + window, "--limit", "1000", "--json", "number,mergedAt"])
-    out = gh_text(["api", "repos/%s/commits?sha=main&since=%s&until=%s&per_page=100" % (
-        repo, since.strftime("%Y-%m-%dT%H:%M:%SZ"), until.strftime("%Y-%m-%dT%H:%M:%SZ")), "--paginate",
-        "--jq", ".[] | .commit.committer.date"])
+    # Pushes to main: first-parent commits only, so a merged branch's own commits are not counted as pushes.
+    main_ref = next((r_ for r_ in ("origin/main", "main") if run_git(["rev-parse", "--verify", "-q", r_]).strip()), None)
+    if main_ref:
+        out = run_git(["log", "--first-parent", "--format=%cI", main_ref, "--since=" + since.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                       "--until=" + until.strftime("%Y-%m-%dT%H:%M:%SZ")])
+    else:
+        out = ""
+        NOTES.append("no local main ref: pushes to main not counted (git fetch origin main)")
     raw["main_commits"] = [l for l in out.split() if l]
     # CI runs, a week of creation dates at a time so no single call hits the list limit. The range starts at the
     # earliest PR open date, since a PR's first run predates the window when the PR was opened before it.
@@ -173,30 +186,41 @@ def collect(repo, base, since, until, bounds=()):
                 seen_runs.add(x["databaseId"])
                 raw["runs"].append(x)
         day = end + dt.timedelta(days=1)
-    # Attempt-level detail for runs that failed, were cancelled, or were re-run.
+    # Attempt-level detail for runs that failed, were cancelled, or were re-run. Newest runs first, so when the call
+    # cap bites it is the oldest detail that goes, never the current window's.
     raw["attempts"] = {}   # run id -> {attempt: {"conclusion","updated_at","jobs":[...]}}
     raw["annotations"] = {}  # job id -> [messages]
     calls = 0
-    for run in raw["runs"]:
+    for run in sorted(raw["runs"], key=lambda x: x["createdAt"], reverse=True):
         n = int(run.get("attempt") or 1)
         if not (n > 1 or run.get("conclusion") in ("failure", "cancelled")) or calls > API_CAP:
             continue
         rid = run["databaseId"]
         per = {}
         for k in range(1, n + 1):
-            if k < n:
-                meta = gh_json(["api", "repos/%s/actions/runs/%s/attempts/%d" % (repo, rid, k)], {})
-                concl, upd = meta.get("conclusion"), meta.get("updated_at")
-            else:
-                concl, upd = run.get("conclusion"), run.get("updatedAt")
-            jobs = gh_json(["api", "repos/%s/actions/runs/%s/attempts/%d/jobs?per_page=100" % (repo, rid, k)], {}).get("jobs", [])
-            calls += 2
-            per[k] = {"conclusion": concl, "updated_at": upd, "jobs": jobs}
-            for j in jobs:
-                if j.get("conclusion") in ("failure", "cancelled") and calls <= API_CAP:
-                    a = gh_json(["api", "repos/%s/check-runs/%s/annotations" % (repo, j["id"])])
-                    calls += 1
-                    raw["annotations"][j["id"]] = [str(x.get("message", "")) for x in a]
+            final = k == n
+            done = run.get("status") == "completed" or not final
+            hit = cache_get(repo, rid, k) if done else None
+            if hit is None:
+                if final:
+                    concl, upd = run.get("conclusion"), run.get("updatedAt")
+                else:
+                    meta = gh_json(["api", "repos/%s/actions/runs/%s/attempts/%d" % (repo, rid, k)], {})
+                    concl, upd = meta.get("conclusion"), meta.get("updated_at")
+                jobs = gh_json(["api", "repos/%s/actions/runs/%s/attempts/%d/jobs?per_page=100" % (repo, rid, k)], {}).get("jobs", [])
+                calls += 2
+                ann = {}
+                for j in jobs:
+                    if j.get("conclusion") in ("failure", "cancelled") and calls <= API_CAP:
+                        a_ = gh_json(["api", "repos/%s/check-runs/%s/annotations" % (repo, j["id"])])
+                        calls += 1
+                        ann[str(j["id"])] = [str(x.get("message", "")) for x in a_]
+                hit = {"conclusion": concl, "updated_at": upd, "jobs": jobs, "annotations": ann}
+                if done and calls <= API_CAP:
+                    cache_put(repo, rid, k, hit)
+            per[k] = {"conclusion": hit["conclusion"], "updated_at": hit["updated_at"], "jobs": hit["jobs"]}
+            for jid, msgs in hit["annotations"].items():
+                raw["annotations"][int(jid)] = msgs
         raw["attempts"][rid] = per
     raw["api_cap_hit"] = calls > API_CAP
     if raw["api_cap_hit"]:
@@ -207,6 +231,29 @@ def collect(repo, base, since, until, bounds=()):
     for b in set(bounds) | {since, until}:
         raw["gates_at"][b.isoformat()] = gate_entries(base, b)
     return raw
+
+
+def _cache_path(repo, rid, k):
+    return CACHE_DIR / ("%s-%s-%d.json" % (repo.replace("/", "_"), rid, k))
+
+
+def cache_get(repo, rid, k):
+    """Cached detail of a finished run attempt, if it is under 24 hours old."""
+    p = _cache_path(repo, rid, k)
+    try:
+        if time.time() - p.stat().st_mtime <= CACHE_TTL_S:
+            return json.loads(p.read_text())
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def cache_put(repo, rid, k, detail):
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        _cache_path(repo, rid, k).write_text(json.dumps(detail))
+    except OSError:
+        pass
 
 
 def base_ref(base):
@@ -222,8 +269,8 @@ def gate_entries(base, when):
     ref = base_ref(base)
     if when is not None:
         rev = run_git(["rev-list", "-1", "--before=" + when.strftime("%Y-%m-%dT%H:%M:%SZ"), ref]).strip()
-        if not rev:
-            return {"format": "none", "entries": []}
+        if not rev:  # not the same as "the file was absent": there is no commit to look at
+            return {"format": "unknown", "entries": [], "why": "no commit on %s before %s (shallow clone, or git failed)" % (ref, when.date())}
     else:
         rev = ref
     files = [f for f in run_git(["ls-tree", "-r", "--name-only", rev, "docs/gates.d"]).split("\n") if f.strip()]
@@ -231,7 +278,9 @@ def gate_entries(base, when):
         return {"format": "gates.d", "entries": sorted(files)}
     text = run_git(["show", rev + ":docs/REVIEW.md"])
     if not text:
-        return {"format": "none", "entries": []}
+        if run_git(["ls-tree", "--name-only", rev, "docs/REVIEW.md"]).strip():
+            return {"format": "unknown", "entries": [], "why": "docs/REVIEW.md exists at %s but git could not read it" % rev[:8]}
+        return {"format": "none", "entries": []}  # the file really was not there yet
     m = re.search(r"^## 6\..*?(?=^## 7\.|\Z)", text, re.S | re.M)
     entries = [l[2:90] for l in (m.group(0).splitlines() if m else []) if l.startswith("- ")]
     return {"format": "review-md-s6", "entries": entries}
@@ -251,21 +300,26 @@ def load_ledger(ledger_path):
             if isinstance(rec, dict) and "pr" in rec:
                 recs.append(rec)
     have = {(x["pr"], x.get("sha"), x.get("kind")) for x in recs}
-    unsha = collections.defaultdict(list)  # PR -> times of code-review records that carry no sha
+    # A sha-less record (from the backfill) and a marker are the same review seen twice when they are within 30
+    # minutes, as the backfill matches them; each record absorbs one marker only.
+    unsha = collections.defaultdict(list)  # PR -> [time, absorbed] of code-review records that carry no sha
     for x in recs:
         if x.get("kind", "code-review") == "code-review" and not x.get("sha") and x.get("at"):
-            unsha[x["pr"]].append(ts(x["at"]))
+            unsha[x["pr"]].append([ts(x["at"]), False])
     if d.is_dir():
+        mk = []
         for p in d.iterdir():
             m = re.fullmatch(r"(\d+)-([0-9a-f]{40})", p.name)
             if m and (int(m.group(1)), m.group(2), "code-review") not in have:
-                mt = dt.datetime.fromtimestamp(p.stat().st_mtime, dt.timezone.utc)
-                # A sha-less record (from the backfill) and a marker are the same review seen twice.
-                if any(abs((mt - t).total_seconds()) <= MARKER_DUP_S for t in unsha.get(int(m.group(1)), [])):
-                    continue
-                at = mt.strftime("%Y-%m-%dT%H:%M:%SZ")
-                recs.append({"pr": int(m.group(1)), "sha": m.group(2), "at": at, "kind": "code-review",
-                             "findings": None, "categories": [], "marker": True})
+                mk.append((p.stat().st_mtime, int(m.group(1)), m.group(2)))
+        for mtime, pr, sha in sorted(mk):
+            mt = dt.datetime.fromtimestamp(mtime, dt.timezone.utc)
+            free = [u for u in unsha.get(pr, []) if not u[1] and abs((mt - u[0]).total_seconds()) <= MARKER_DUP_S]
+            if free:
+                min(free, key=lambda u: abs((mt - u[0]).total_seconds()))[1] = True
+                continue
+            recs.append({"pr": pr, "sha": sha, "at": mt.strftime("%Y-%m-%dT%H:%M:%SZ"), "kind": "code-review",
+                         "findings": None, "categories": [], "marker": True})
     return recs
 
 
@@ -416,7 +470,13 @@ def compute(raw, ledger, ci_watch, since, until, base):
 
     # A7 gates + repeats
     g_old, g_tip = raw["gates"]["old"], raw["gates"]["tip"]
-    if g_old["format"] == "none":
+    gate_note = ""
+    if "unknown" in (g_old["format"], g_tip["format"]):
+        added = None
+        how = "unknown"
+        gate_note = "NOTE: gate count not computed: " + (g_old.get("why") or g_tip.get("why") or "history unavailable")
+        NOTES.append(gate_note[6:])
+    elif g_old["format"] == "none":
         added = len(g_tip["entries"])
         how = "the gate list did not exist before the window, so every entry at the tip counts"
     elif g_old["format"] == g_tip["format"]:
@@ -436,10 +496,10 @@ def compute(raw, ledger, ci_watch, since, until, base):
                 "merged PRs in the window, and findings in the review-md category (a written rule broken again).",
                 "git (docs/gates.d or docs/REVIEW.md section 6) and ledger.jsonl", "proxy",
                 {"gate_format_tip": g_tip["format"], "gates_added": added, "gates_added_how": how,
-                 "gates_at_tip": len(g_tip["entries"]), "repeated_categories": repeats,
+                 "gates_at_tip": len(g_tip["entries"]) if g_tip["format"] != "unknown" else None, "repeated_categories": repeats,
                  "review_md_findings": sum(list(x.get("categories") or []).count("review-md")
                                             for i in info.values() for x in i["recs"])},
-                "Categories are coarse, so repeated_categories overstates recurrence. A true measure needs a gate id on each finding.")
+                "Categories are coarse, so repeated_categories overstates recurrence. A true measure needs a gate id on each finding. " + gate_note)
 
     # A8 defects
     important = unknown = 0
@@ -467,6 +527,12 @@ def compute(raw, ledger, ci_watch, since, until, base):
                  "escaped_prs": escapes},
                 "Escapes are a text match, so a fix that never names its origin is missed, and an unrelated 'fixes #N' to a window PR is a false hit.")
 
+    def in_window(x):
+        try:
+            return since <= ts(x["at"]) < until
+        except (KeyError, ValueError, TypeError, AttributeError):
+            return False
+    ci_watch = [x for x in ci_watch if in_window(x)]
     a9v = {"status": "not yet recorded"}
     a9k = "not recorded"
     if ci_watch:
@@ -475,7 +541,7 @@ def compute(raw, ledger, ci_watch, since, until, base):
         a9k = "measured"
     a9 = metric("A9", "Share of pipeline failures triaged without paging a human", "playbook",
                 "From ci-watch.jsonl: records where no human was paged, over all records.", "ci-watch.jsonl", a9k, a9v,
-                "No file means the CI watcher has not recorded anything yet." if not ci_watch else "")
+                "No records in the window (no file, or none dated inside it)." if not ci_watch else "")
 
     # DORA
     merges_pd = len(prs) / days
@@ -485,12 +551,12 @@ def compute(raw, ledger, ci_watch, since, until, base):
         if t:
             lead.append(hours(min(t), i["merged"]))
     b1 = metric("B1", "Deployment frequency (adapted)", "dora",
-                "Merges into %s per day, and separately pushes to main (commits on main) per day. Adapted: %s is an integration branch and "
+                "Merges into %s per day, and separately pushes to main (first-parent commits on main) per day. Adapted: %s is an integration branch and "
                 "release builds ship from main, so a merge here is an integration, not a deploy." % (base, base),
                 "gh PR list; gh commits API for main", "proxy",
                 {"merges_per_day": r(merges_pd), "merges": len(prs), "main_commits_per_day": r(len(raw["main_commits"]) / days),
                  "main_commits": len(raw["main_commits"]), "prs_merged_into_main": len(raw["main_prs"]), "window_days": r(days, 1)},
-                "Commits on main stand in for pushes.")
+                "First-parent commits on the local main ref stand in for pushes; run with --fetch for a current one.")
     b2 = metric("B2", "Lead time for changes (adapted)", "dora", "Earliest commit authored on the PR branch to merge, in hours.",
                 "gh PR commits and mergedAt", "measured",
                 {"median_h": r(med(lead)), "p90_h": r(pct(lead, 0.9)), "n": len(lead)},
@@ -541,6 +607,7 @@ def compute(raw, ledger, ci_watch, since, until, base):
     inspected = infra = 0
     infra_jobs = []
     win_ids = {x["databaseId"]: x["headSha"] for x in win_runs}
+    pr_ids = {x["databaseId"] for x in win_runs if x.get("event") == "pull_request"}
     for rid, per in raw["attempts"].items():
         if rid not in win_ids:
             continue
@@ -548,7 +615,7 @@ def compute(raw, ledger, ci_watch, since, until, base):
         for k, a in per.items():
             for j in a["jobs"]:
                 t = ts(j.get("completed_at") or j.get("started_at") or a["updated_at"])
-                if j.get("conclusion") in ("success", "failure"):
+                if j.get("conclusion") in ("success", "failure") and rid in pr_ids:  # same population as the denominator
                     hist.setdefault(sha, []).append((t, j["name"], j["conclusion"] == "success"))
                 if j.get("conclusion") in ("failure", "cancelled"):
                     inspected += 1
@@ -571,7 +638,7 @@ def compute(raw, ledger, ci_watch, since, until, base):
                 "Only runs that failed, were cancelled or were re-run have job detail." + (
                     " The API call cap was hit, so this undercounts." if raw.get("api_cap_hit") else ""))
     c2 = metric("C2", "Runner-infrastructure failures", "harness",
-                "Failed or cancelled jobs whose annotations mention 'not acquired by Runner' or 'lost communication'.",
+                "Failed or cancelled jobs whose annotations mention 'not acquired by Runner' (the runner-shortage message).",
                 "gh check-run annotations", "measured", {"infra_jobs": infra, "failed_or_cancelled_jobs_inspected": inspected},
                 "Annotations only; a runner loss that left no annotation is missed.")
     c3 = metric("C3", "Conflicts", "harness", "PRs that were DIRTY at some point.", "none", "not recorded",
@@ -719,8 +786,8 @@ def render_table(rep):
 def self_test():
     for v in [k for k in os.environ if k.startswith("GIT_")]:
         del os.environ[v]
-    global run_gh, run_git
-    saved = (run_gh, run_git)
+    global run_gh, run_git, CACHE_DIR
+    saved = (run_gh, run_git, CACHE_DIR)
 
     def commit(h, a):
         return {"messageHeadline": h, "authoredDate": a, "committedDate": a}
@@ -785,6 +852,8 @@ def self_test():
             return "old\n" if args[2][len("--before="):] < "2026-12-04" else "origin-late\n"
         if args[0] == "ls-tree":
             return ""
+        if args[0] == "log":
+            return "2026-12-05T00:00:00+00:00\n2026-12-06T00:00:00+00:00\n"
         if args[0] == "show":
             return review_md if args[1].startswith("origin") else "# R\n## 6. Every failure tightens a gate\n- gate one\n## 7. Next\n"
         return ""
@@ -792,6 +861,7 @@ def self_test():
     run_gh, run_git = fake_gh, fake_git
     try:
         with tempfile.TemporaryDirectory() as d:
+            CACHE_DIR = Path(d) / "api-cache"  # never the real cache
             led = Path(d) / "ledger.jsonl"
             recs = [{"pr": 1, "sha": "s1", "at": "2026-12-02T00:10:00Z", "kind": "code-review", "level": "medium",
                      "findings": {"important": 1, "nit": 0}, "categories": ["review-md", "security"], "policy_cites": 0},
@@ -799,7 +869,8 @@ def self_test():
                      "categories": ["security"], "policy_cites": 1}]
             led.write_text("\n".join(json.dumps(x) for x in recs) + "\n")
             (Path(d) / "ci-watch.jsonl").write_text("\n".join(json.dumps(x) for x in
-                [{"paged": False}, {"paged": False}, {"paged": True}]) + "\n")
+                [{"at": "2026-12-02T00:00:00Z", "paged": False}, {"at": "2026-12-03T00:00:00Z", "paged": False},
+                 {"at": "2026-12-04T00:00:00Z", "paged": True}]) + "\n")
             since, until = ts("2026-12-01T00:00:00Z"), ts("2026-12-11T00:00:00Z")
             raw = collect(REPO, "native-ui", dt.datetime(2026, 11, 25, tzinfo=dt.timezone.utc), until, bounds=[since, ts("2026-12-03T00:00:00Z")])
             rep = compute(slice_raw(raw, since, until), load_ledger(led), load_ci_watch(led), since, until, "native-ui")
@@ -909,21 +980,20 @@ def self_test():
             ld.mkdir()
             (ld / "ledger.jsonl").write_text(json.dumps({"pr": 7, "sha": None, "at": "2026-12-05T10:00:00Z", "kind": "code-review",
                                                           "findings": {"important": 0}, "categories": []}) + "\n")
-            m_near, m_far = ld / ("7-" + "b" * 40), ld / ("7-" + "c" * 40)
-            m_near.write_text("")
-            m_far.write_text("")
-            near_t = ts("2026-12-05T11:30:00Z").timestamp()
-            far_t = ts("2026-12-05T14:00:00Z").timestamp()
-            os.utime(m_near, (near_t, near_t))
-            os.utime(m_far, (far_t, far_t))
+            for name, at in (("b" * 40, "2026-12-05T10:20:00Z"), ("d" * 40, "2026-12-05T10:25:00Z"), ("c" * 40, "2026-12-05T11:30:00Z")):
+                f = ld / ("7-" + name)
+                f.write_text("")
+                os.utime(f, (ts(at).timestamp(), ts(at).timestamp()))
             got = load_ledger(ld / "ledger.jsonl")
-            eq(sorted(x.get("sha") or "-" for x in got), ["-", "c" * 40], "marker dedupe")
+            # b (20 min from the record) is the record's marker; d is also within 30 min but the record is taken; c is too far.
+            eq(sorted(x.get("sha") or "-" for x in got), ["-", "c" * 40, "d" * 40], "marker dedupe")
 
             # 3: a rebase (new committer dates, same authored dates) is not rework; a pushed fix is.
             rb = [{"oid": "n1", "messageHeadline": "a", "authoredDate": "2026-12-05T08:00:00Z", "committedDate": "2026-12-05T12:00:00Z"},
                   {"oid": "n2", "messageHeadline": "b", "authoredDate": "2026-12-05T09:00:00Z", "committedDate": "2026-12-05T12:00:00Z"}]
             rec = {"sha": "gone", "at": "2026-12-05T10:00:00Z"}
-            eq(len(commits_after_review(rb, rec)), 0, "rebase is not rework")
+            eq(len(commits_after_review(rb, dict(rec, sha=None))), 0, "no sha: a rebase is not rework")
+            eq(len(commits_after_review(rb, rec)), 1, "item 8: reviewed sha gone (amend or force-push) is one round")
             eq(len(commits_after_review(rb + [{"oid": "n3", "messageHeadline": "c", "authoredDate": "2026-12-05T10:30:00Z", "committedDate": "2026-12-05T10:30:00Z"}], rec)), 1, "fix after review")
             eq([c["oid"] for c in commits_after_review(rb, {"sha": "n1", "at": "2026-12-05T20:00:00Z"})], ["n2"], "anchored on reviewed sha")
 
@@ -987,8 +1057,75 @@ def self_test():
             raw3 = dict(slice_raw(raw, since, until), runs=r2 + [x for x in runs if x["headBranch"] != "b3"], attempts={})
             a3 = next(x for x in compute(raw3, load_ledger(led), [], since, until, "native-ui")["metrics"] if x["id"] == "A3")["value"]
             eq(a3["no_conclusion"], 1, "A3 unknown attempt 1")
+
+            # ---- second review round ----
+            # 1: ci-watch records outside the window are not counted.
+            cw = [{"at": "2026-12-02T00:00:00Z", "paged": False}, {"at": "2026-12-03T00:00:00Z", "paged": True},
+                  {"at": "2026-11-01T00:00:00Z", "paged": True}, {"at": "2026-12-20T00:00:00Z", "paged": True}, {"paged": True}]
+            a9 = next(x for x in compute(slice_raw(raw, since, until), load_ledger(led), cw, since, until, "native-ui")["metrics"] if x["id"] == "A9")
+            eq((a9["value"]["count"], a9["value"]["of"]), (1, 2), "A9 window filter")
+
+            # 3: C1 counts pull_request runs only. A push run on the base that flaked must not add a flake.
+            push = run(99, "p1", "native-ui", "success", 2, "2026-12-05T00:00:00Z", "2026-12-05T01:00:00Z", ev="push")
+            pa = {1: {"conclusion": "failure", "updated_at": "2026-12-05T00:30:00Z",
+                      "jobs": [{"id": 991, "name": "P", "conclusion": "failure", "completed_at": "2026-12-05T00:30:00Z"}]},
+                  2: {"conclusion": "success", "updated_at": "2026-12-05T01:00:00Z",
+                      "jobs": [{"id": 992, "name": "P", "conclusion": "success", "completed_at": "2026-12-05T01:00:00Z"}]}}
+            raw5 = dict(slice_raw(raw, since, until), runs=runs + [push], attempts={**raw["attempts"], 99: pa})
+            c1 = next(x for x in compute(raw5, load_ledger(led), [], since, until, "native-ui")["metrics"] if x["id"] == "C1")["value"]
+            eq((c1["flaked_jobs"], c1["shas_with_ci"]), (1, 5), "C1 pull_request only")
+
+            # 7: two verdicts on the same head are two records; the same verdict twice is one.
+            vl = Path(d) / "v.jsonl"
+            kr = {"pr": 5, "sha": "s", "at": "t", "kind": "key-review", "level": "", "verdict": "BLOCK"}
+            assert app.append_record(vl, kr) and not app.append_record(vl, dict(kr))
+            assert app.append_record(vl, dict(kr, verdict="APPROVE"))
+            eq(len(app.read_ledger(vl)), 2, "verdict in dedup key")
+
+            # 6, 2, 11: level default per kind, the pre_existing and other buckets, --at normalised.
+            lp = Path(d) / "l.jsonl"
+            app.main(["--pr", "3", "--sha", "abc", "--kind", "key-review", "--verdict", "APPROVE", "--at", "2026-12-05T12:00:00+02:00", "--ledger", str(lp)])
+            app.main(["--pr", "3", "--sha", "abc", "--kind", "code-review", "--ledger", str(lp)])
+            kr_rec, cr_rec = app.read_ledger(lp)
+            eq((kr_rec["level"], cr_rec["level"], kr_rec["at"]), ("", "medium", "2026-12-05T10:00:00Z"), "level default and --at")
+            cnt, _, _ = app.summarize_findings([{"severity": "pre-existing"}, {"severity": "weird"}, {"severity": "Important"}])
+            eq((cnt["pre_existing"], cnt["other"], cnt["important"]), (1, 1, 1), "severity buckets")
+            try:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    app.main(["--pr", "3", "--at", "yesterday", "--ledger", str(lp)])
+                raise AssertionError("accepted a bad --at")
+            except SystemExit as e:
+                assert e.code == 2
+
+            # 10: an unreadable history is told apart from a file that was not there yet.
+            g_none = {"format": "none", "entries": []}
+            g_unk = {"format": "unknown", "entries": [], "why": "no commit before the window"}
+            gk = dict(slice_raw(raw, since, until), gates={"old": g_unk, "tip": raw["gates_at"]["tip"]})
+            del NOTES[:]
+            a7 = next(x for x in compute(gk, load_ledger(led), [], since, until, "native-ui")["metrics"] if x["id"] == "A7")
+            eq(a7["value"]["gates_added"], None, "unknown history gives no count")
+            assert NOTES and "gate count not computed" in NOTES[0]
+            del NOTES[:]
+            gn = dict(slice_raw(raw, since, until), gates={"old": g_none, "tip": raw["gates_at"]["tip"]})
+            a7 = next(x for x in compute(gn, load_ledger(led), [], since, until, "native-ui")["metrics"] if x["id"] == "A7")
+            eq(a7["value"]["gates_added"], len(raw["gates_at"]["tip"]["entries"]), "absent file counts all")
+
+            # 4: the on-disk cache serves a finished run a second time without any gh call.
+            old_cache, CACHE_DIR = CACHE_DIR, Path(d) / "api-cache-2"
+            seen = []
+
+            def spy(args):
+                seen.append(args[1] if args[0] == "api" else "")
+                return fake_gh(args)
+            run_gh = spy
+            collect(REPO, "native-ui", since, until)
+            first_calls = sum("/attempts/" in x or "check-runs" in x for x in seen)
+            del seen[:]
+            collect(REPO, "native-ui", since, until)
+            eq((first_calls > 0, sum("/attempts/" in x or "check-runs" in x for x in seen)), (True, 0), "cache")
+            run_gh, CACHE_DIR = fake_gh, old_cache
     finally:
-        run_gh, run_git = saved
+        run_gh, run_git, CACHE_DIR = saved
     print("self-test ok")
     return 0
 
