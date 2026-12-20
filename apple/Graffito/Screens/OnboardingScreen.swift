@@ -27,33 +27,41 @@ struct OnboardingScreen: View {
     @State private var busy = WelcomeBusy()
     @State private var moreOpen = false
     /// A create waiting for the replace confirmation (nil: no alert).
-    @State private var pendingCreate: (() -> Void)?
+    @State private var pendingCreate: OnboardingAction?
     /// A create tapped before the boot check of the saved wallet answered
     /// (`createGuardPending`): held, then confirmed only if a saved wallet is
     /// really there, else run as tapped.
-    @State private var heldCreate: (() -> Void)?
+    @State private var heldCreate: OnboardingAction?
 
-    /// Every create path goes through here.
-    private func guardCreate(_ create: @escaping () -> Void) {
-        if model.onboarding.createGuardPending {
-            heldCreate = create
-        } else if model.onboarding.createReplacesSaved {
-            pendingCreate = create
-        } else {
-            create()
+    /// Every create path goes through here. A held create is busy from the tap
+    /// (it is competing work waiting to start), recording the counter then;
+    /// its later release dispatches without recording again.
+    private func guardCreate(_ create: OnboardingAction) {
+        let o = model.onboarding
+        switch busy.routeCreate(guardPending: o.createGuardPending, replacesSaved: o.createReplacesSaved,
+                                answers: o.welcomeAnswers, shellStarts: model.shellStarts) {
+        case .hold: heldCreate = create
+        case .confirm: pendingCreate = create
+        case .send: send(create)
         }
     }
 
-    /// Marks the screen busy for a create or Continue that is being sent.
+    /// Marks the screen busy for a create or Continue that is being sent. A
+    /// held create is already busy, so its counter is not recorded again.
     private func send(_ action: OnboardingAction, continuing isContinue: Bool = false) {
-        busy.begin(continuing: isContinue, answers: model.onboarding.welcomeAnswers)
+        if !busy.isBusy { busy.begin(continuing: isContinue, answers: model.onboarding.welcomeAnswers, shellStarts: model.shellStarts) }
         model.dispatch(.onboarding(action))
     }
 
     private func releaseHeldCreate() {
         guard let held = heldCreate, !model.onboarding.createGuardPending else { return }
         heldCreate = nil
-        if model.onboarding.createReplacesSaved { pendingCreate = held } else { held() }
+        if model.onboarding.createReplacesSaved { pendingCreate = held } else { send(held) }
+    }
+
+    /// The shell stopped or was replaced: no answer will come for what was sent.
+    private func observeShell() {
+        busy.observe(stopped: model.failure != nil || model.canRetry, shellStarts: model.shellStarts)
     }
 
     private var isBusy: Bool { busy.isBusy || AppModel.previewBusy }
@@ -109,7 +117,10 @@ struct OnboardingScreen: View {
         #endif
         .screenRoot(.onboarding, readout: model.testReadout)
         .onChange(of: model.onboarding.createGuardPending) { releaseHeldCreate() }
-        .onChange(of: model.onboarding.welcomeAnswers) { busy.observe(answers: model.onboarding.welcomeAnswers) }
+        .onChange(of: model.onboarding.welcomeAnswers) { busy.observe(answers: model.onboarding.welcomeAnswers, leaving: model.route != .onboarding) }
+        .onChange(of: model.failure) { observeShell() }
+        .onChange(of: model.canRetry) { observeShell() }
+        .onChange(of: model.shellStarts) { observeShell() }
         .alert(
             model.onboarding.createReplaceTitle.isEmpty ? "Replace the saved key?" : model.onboarding.createReplaceTitle,
             isPresented: Binding(get: { pendingCreate != nil }, set: { if !$0 { pendingCreate = nil } })
@@ -118,9 +129,12 @@ struct OnboardingScreen: View {
                 let create = pendingCreate
                 pendingCreate = nil
                 model.dispatch(.onboarding(.createAcknowledgeReplace))
-                create?()
+                if let create { send(create) }
             }
-            Button("Cancel", role: .cancel) { pendingCreate = nil }
+            Button("Cancel", role: .cancel) {
+                pendingCreate = nil
+                busy.cancel()
+            }
         } message: {
             Text(model.onboarding.createReplaceWarning)
         }
@@ -143,7 +157,7 @@ struct OnboardingScreen: View {
                 .primaryButton()
                 .disabled(isBusy)
                 .driverID("onboarding.restore-saved-key")
-                Button { guardCreate { send(.doorCreateDevice(24)) } } label: {
+                Button { guardCreate(.doorCreateDevice(24)) } label: {
                     Text("Create a new key").frame(maxWidth: .infinity)
                 }
                 .secondaryButton()
@@ -151,7 +165,7 @@ struct OnboardingScreen: View {
                 .disabled(isBusy)
                 .driverID("onboarding.door-create-device")
             } else {
-                Button { guardCreate { send(.doorCreateDevice(24)) } } label: {
+                Button { guardCreate(.doorCreateDevice(24)) } label: {
                     Text("Create a new key").frame(maxWidth: .infinity)
                 }
                 .primaryButton()
@@ -163,14 +177,15 @@ struct OnboardingScreen: View {
             }
             .secondaryButton()
             .controlSize(.large)
+            .disabled(isBusy)
             .driverID("onboarding.door-import")
             DisclosureGroup(isExpanded: $moreOpen) {
                 VStack(spacing: 0) {
-                    moreRow("Create with 12 words") { send(.doorCreateDevice(12)) }
+                    moreRow("Create with 12 words", .doorCreateDevice(12))
                         .driverID("onboarding.create-12")
-                    moreRow("Create with 18 words") { send(.doorCreateDevice(18)) }
+                    moreRow("Create with 18 words", .doorCreateDevice(18))
                         .driverID("onboarding.create-18")
-                    moreRow("Create with dice rolls…") { send(.doorCreateDice(24)) }
+                    moreRow("Create with dice rolls…", .doorCreateDice(24))
                         .driverID("onboarding.create-dice")
                 }
                 .tint(.primary)
@@ -191,7 +206,7 @@ struct OnboardingScreen: View {
         #endif
     }
 
-    private func moreRow(_ title: String, _ create: @escaping () -> Void) -> some View {
+    private func moreRow(_ title: String, _ create: OnboardingAction) -> some View {
         Button { guardCreate(create) } label: {
             Text(title)
                 .multilineTextAlignment(.leading)
@@ -251,32 +266,64 @@ private struct MoreOptionsStyle: DisclosureGroupStyle {
             }
             .buttonStyle(.plain)
             .driverID("onboarding.more-options")
-            .accessibilityValue(configuration.isExpanded ? "Expanded" : "Collapsed")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityValue(configuration.isExpanded
+                ? String(localized: "Expanded") : String(localized: "Collapsed"))
             if configuration.isExpanded { configuration.content }
         }
     }
 }
 
-/// Welcome's busy state. Begins when a create or Continue is sent, recording
-/// the shell's `welcomeAnswers` counter at that moment, and ends only when the
-/// published counter differs from the recorded one. The shell raises it by
-/// exactly one whenever a Welcome create or restore finishes, however it ends
-/// (success, error, refused, no key found, key lost), so the same error text
-/// twice still counts. Nothing else ends it: not a route or status change, not
-/// a toast tick, and there is no timer.
+/// Welcome's busy state. Begins when a create or Continue is sent (or a create
+/// is held for the boot check), recording the shell's `welcomeAnswers` counter
+/// and the shell generation at that moment. It ends when the published counter
+/// differs from the recorded one (the shell raises it by exactly one whenever a
+/// Welcome create or restore finishes, however it ends, so the same error text
+/// twice still counts), or when the shell stops (`failure`/`canRetry`) or a new
+/// shell is attached (`shellStarts` moved: its counter restarts at 0 and could
+/// equal the recorded one). Nothing else ends it: not a route or status change,
+/// not a toast tick, and there is no timer.
 struct WelcomeBusy: Equatable {
     private(set) var isBusy = false
     private(set) var isContinuing = false
     private var recorded: UInt64 = 0
+    private var recordedShell = 0
 
-    mutating func begin(continuing: Bool, answers: UInt64) {
+    mutating func begin(continuing: Bool, answers: UInt64, shellStarts: Int = 0) {
         isBusy = true
         isContinuing = continuing
         recorded = answers
+        recordedShell = shellStarts
     }
 
-    mutating func observe(answers: UInt64) {
-        guard isBusy, answers != recorded else { return }
+    /// `leaving`: the same snapshot already moved the route off Welcome (a
+    /// success). The outgoing view may stay on screen through the transition,
+    /// so it stays busy and a second tap cannot send a second create.
+    mutating func observe(answers: UInt64, leaving: Bool = false) {
+        guard isBusy, answers != recorded, !leaving else { return }
+        cancel()
+    }
+
+    mutating func observe(stopped: Bool, shellStarts: Int) {
+        guard isBusy, stopped || shellStarts != recordedShell else { return }
+        cancel()
+    }
+
+    enum CreateRoute: Equatable { case hold, confirm, send }
+
+    /// Where a tapped create goes. A create held for the boot check is busy
+    /// from this tap (every create row, Continue and the import door stay
+    /// disabled), recording the counter now; its later release is sent
+    /// without recording again.
+    mutating func routeCreate(guardPending: Bool, replacesSaved: Bool, answers: UInt64, shellStarts: Int) -> CreateRoute {
+        if guardPending {
+            begin(continuing: false, answers: answers, shellStarts: shellStarts)
+            return .hold
+        }
+        return replacesSaved ? .confirm : .send
+    }
+
+    mutating func cancel() {
         isBusy = false
         isContinuing = false
     }

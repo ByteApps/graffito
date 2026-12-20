@@ -91,9 +91,11 @@ def shot(sock, name):
     check(f"screenshot {name}", r.get("ok") is True, str(r.get("error", "")))
 
 
-def load(sock, fixture, slug):
+def load(sock, fixture, slug, gone_id=None):
+    """Loads a fixture and waits for its screen; `gone_id` is an id of the PREVIOUS fixture that must disappear
+    first, so a reload of the same screen is not mistaken for the new fixture."""
     r = send(sock, {"cmd": "load_fixture", "name": fixture})
-    return r.get("ok") is True and wait_for(sock, f"screen.{slug}")
+    return r.get("ok") is True and wait_for(sock, f"screen.{slug}") and (gone_id is None or gone(sock, gone_id, 5))
 
 
 def appearances(sock, name):
@@ -123,7 +125,7 @@ def fixture_part(s):
     appearances(s, "onboarding-saved")
     tap(s, "onboarding.more-options")
     appearances(s, "onboarding-saved-more")
-    check("onboarding: back to the plain fixture", load(s, "onboarding", "onboarding"))
+    check("onboarding: back to the plain fixture", load(s, "onboarding", "onboarding", gone_id="onboarding.saved-key-notice"))
     check("onboarding: create tap", tap(s, "onboarding.door-create-device"))
     check("onboarding: create dispatched doorCreateDevice(24)", wait_action(s, "doorCreateDevice(24)"), str(dispatched(s)))
     check("onboarding: import tap", tap(s, "onboarding.door-import"))

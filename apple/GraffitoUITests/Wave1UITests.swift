@@ -84,6 +84,10 @@ final class Wave1UITests: XCTestCase {
         XCTAssertFalse(app.buttons["Create my key"].exists)
         tapID(app, "onboarding.door-create-device")
         expect(app, "doorCreateDevice(24)")
+        XCTAssertFalse(app.buttons["onboarding.door-import"].firstMatch.isEnabled, "import is disabled while a create is busy")
+        app.terminate()
+        app = launch("onboarding")
+        _ = root(app, "onboarding")
         tapID(app, "onboarding.door-import")
         expect(app, "doorImport")
         // The fixture never answers a create, so Welcome stays busy after
@@ -113,9 +117,9 @@ final class Wave1UITests: XCTestCase {
         expect(app, "restoreSavedKey")
     }
 
-    /// A busy Welcome stays disabled across an unrelated change (the fixture
-    /// records a second action, which republished the screen) and past the old
-    /// 8 s timer; only the action's own answer ends it. The fixture never
+    /// A busy Welcome stays disabled (every create, Continue and the import door)
+    /// past the old 8 s timer; only the action's own answer, or the shell
+    /// stopping, ends it. The fixture never
     /// answers a restore, so it is still "Opening…" at the end.
     func testWelcomeBusyStaysDisabledUntilAnswered() {
         let app = launch("onboarding", env: ["GRAFFITO_PREVIEW_SAVED_KEY": "1"])
@@ -124,9 +128,9 @@ final class Wave1UITests: XCTestCase {
         expect(app, "restoreSavedKey")
         XCTAssertTrue(app.staticTexts["Opening…"].waitForExistence(timeout: 5), "busy layout")
         XCTAssertFalse(app.buttons["onboarding.restore-saved-key"].firstMatch.isEnabled)
-        tapID(app, "onboarding.door-import")             // unrelated: changes the read-out
-        expect(app, "doorImport")
-        XCTAssertTrue(app.staticTexts["Opening…"].exists, "an unrelated change must not end busy")
+        // The import door would start competing work, so it is disabled too.
+        XCTAssertFalse(app.buttons["onboarding.door-import"].firstMatch.isEnabled, "import is disabled while busy")
+        XCTAssertTrue(app.staticTexts["Opening…"].exists, "busy is still showing")
         XCTAssertFalse(app.buttons["onboarding.restore-saved-key"].firstMatch.isEnabled)
         XCTAssertFalse(app.buttons["onboarding.door-create-device"].firstMatch.isEnabled)
         Thread.sleep(forTimeInterval: 9.5)                // past the old 8 s timer
@@ -366,6 +370,7 @@ final class Wave1UITests: XCTestCase {
         let land = launch("onboarding", env: ["GRAFFITO_PREVIEW_SAVED_KEY": "1"])
         _ = root(land, "onboarding")
         XCUIDevice.shared.orientation = .landscapeLeft
+        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
         Thread.sleep(forTimeInterval: 2)
         attach(land, "welcome-saved-landscape")
         land.terminate()

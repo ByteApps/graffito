@@ -212,8 +212,10 @@ final class AppModel {
     /// this process was still shutting down, or the library refused to start).
     private(set) var canRetry = false
 
-    /// Bumped on every shell publish. Welcome's busy state resets on it.
-    private(set) var publishCount = 0
+    /// Bumped each time a real shell is attached (the first start or a Retry).
+    /// A screen waiting on the old shell's answer ends on it: the new shell
+    /// starts its own counters at 0.
+    private(set) var shellStarts = 0
 
     /// Test-only: show Welcome in its busy state ("Opening…", buttons disabled).
     /// Honoured with test hooks only.
@@ -316,6 +318,7 @@ final class AppModel {
         app = real
         self.host = host
         isReal = true
+        shellStarts &+= 1
         failure = nil
         canRetry = false
         pullEverything()
@@ -340,9 +343,6 @@ final class AppModel {
     /// Re-pulls the named sections, then re-reads the text fields they own.
     func refresh(_ sections: [ViewSection]) {
         guard !stopped else { return }
-        // Counts every answer the shell publishes (the views carry no revision
-        // of their own); a screen waiting on an action re-enables on it.
-        publishCount &+= 1
         for s in sections {
             switch s {
             case .ui: pullUi()

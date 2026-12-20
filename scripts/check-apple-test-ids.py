@@ -20,6 +20,9 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 IDS_TXT = ROOT / "graffito-shell/tests/snapshots/ids.txt"
+# An id counts as set only where the app gives it to a view, not wherever the string appears.
+SET_SITE = re.compile(r'(?:driverID|accessibilityIdentifier)\(\s*"([a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+)"')
+WARNINGS = []
 LITERAL = re.compile(r'"([a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+)"')
 
 # Looked up only to assert absence: the recovery-phrase screen has no Copy and no regenerate (docs/DESIGN.md).
@@ -30,11 +33,18 @@ def test_sources(root):
     return sorted((root / "apple/GraffitoUITests").rglob("*.swift")) + sorted((root / "scripts/tests").glob("mac_*.py"))
 
 
+def prefixes(known):
+    return {i.split(".")[0] for i in known}
+
+
 def check(root):
     known = {l.strip() for l in (root / IDS_TXT.relative_to(ROOT)).read_text().splitlines() if l.strip()}
     app = "\n".join(p.read_text() for p in sorted((root / "apple/Graffito").rglob("*.swift")))
-    set_in_app = set(LITERAL.findall(app))
+    set_in_app = set(SET_SITE.findall(app))
     bad = []
+    for ident in sorted({i for path in test_sources(root) for i in LITERAL.findall(path.read_text())}):
+        if ident not in known and not ident.startswith("screen.") and ident.split(".")[0] in prefixes(known):
+            WARNINGS.append(f"`{ident}` is used by a UI test but is not in ids.txt")
     for path in test_sources(root):
         for n, line in enumerate(path.read_text().splitlines(), 1):
             for ident in LITERAL.findall(line):
@@ -61,6 +71,22 @@ def self_test():
         if len(check(t)) != 1:
             print("self-test FAIL: the planted stale id was not caught")
             return 1
+        # An id quoted in the app but not at a driverID/accessibilityIdentifier call is not "set".
+        (t / "apple/Graffito/A.swift").write_text('let s = "onboarding.door-create"\nx.driverID("onboarding.door-create-device")\n')
+        (t / "apple/GraffitoUITests/T.swift").write_text(ok + 'tapID(app, "onboarding.door-create")\n')
+        if len(check(t)) != 1:
+            print("self-test FAIL: a bare string literal counted as set")
+            return 1
+        (t / "apple/Graffito/A.swift").write_text('x.accessibilityIdentifier("onboarding.door-create")\nx.driverID("onboarding.door-create-device")\n')
+        if check(t):
+            print("self-test FAIL: accessibilityIdentifier did not count as set")
+            return 1
+        # A dotted id of a known screen prefix that ids.txt lacks is warned about, not failed.
+        WARNINGS.clear()
+        (t / "apple/GraffitoUITests/T.swift").write_text(ok + 'tapID(app, "onboarding.door-typo")\n')
+        if check(t) or not any("door-typo" in w for w in WARNINGS):
+            print("self-test FAIL: an unknown id was not warned about")
+            return 1
     print("check-apple-test-ids self-test: ok")
     return 0
 
@@ -69,6 +95,8 @@ def main():
     if "--self-test" in sys.argv:
         return self_test()
     bad = check(ROOT)
+    for w in WARNINGS:
+        print(f"::warning::{w}")
     for b in bad:
         print(f"::error::{b}")
     if bad:

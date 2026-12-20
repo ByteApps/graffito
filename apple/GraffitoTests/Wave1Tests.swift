@@ -756,4 +756,59 @@ final class Wave1Tests: XCTestCase {
         again.observe(answers: 10)
         XCTAssertFalse(again.isBusy)
     }
+
+    /// A create held for the boot check is busy from the tap, so the other
+    /// creates, Continue and the import door are disabled while it waits; the
+    /// release does not record again.
+    func testHeldCreateIsBusyFromTheTap() {
+        var b = WelcomeBusy()
+        let route = b.routeCreate(guardPending: true, replacesSaved: false, answers: 4, shellStarts: 1)
+        XCTAssertEqual(route, .hold)
+        XCTAssertTrue(b.isBusy, "a held create disables every competing control")
+        XCTAssertFalse(b.isContinuing)
+        b.observe(answers: 4)
+        XCTAssertTrue(b.isBusy, "the boot check answering is not the create's answer")
+        b.observe(answers: 5)
+        XCTAssertFalse(b.isBusy)
+
+        var free = WelcomeBusy()
+        XCTAssertEqual(free.routeCreate(guardPending: false, replacesSaved: true, answers: 0, shellStarts: 1), .confirm)
+        XCTAssertFalse(free.isBusy, "the confirm alert is modal; busy starts when it is confirmed")
+        XCTAssertEqual(free.routeCreate(guardPending: false, replacesSaved: false, answers: 0, shellStarts: 1), .send)
+        var cancelled = WelcomeBusy()
+        _ = cancelled.routeCreate(guardPending: true, replacesSaved: true, answers: 0, shellStarts: 1)
+        cancelled.cancel()
+        XCTAssertFalse(cancelled.isBusy, "Cancel in the replace alert releases a held create")
+    }
+
+    /// A success bumps the counter in the same snapshot that leaves Welcome:
+    /// the outgoing view stays busy so a second tap cannot send another create.
+    func testWelcomeBusyStaysWhenTheAnswerLeavesWelcome() {
+        var b = WelcomeBusy()
+        b.begin(continuing: true, answers: 3)
+        b.observe(answers: 4, leaving: true)
+        XCTAssertTrue(b.isBusy, "the counter rose but the route left Welcome: keep busy")
+        var stays = WelcomeBusy()
+        stays.begin(continuing: false, answers: 3)
+        stays.observe(answers: 4, leaving: false)
+        XCTAssertFalse(stays.isBusy, "an answer that keeps Welcome (an error) ends busy")
+    }
+
+    /// Busy has an exit when no answer can come: the shell stopped, or a new
+    /// shell was attached (its counter restarts at 0 and can equal the
+    /// recorded one). No timer.
+    func testWelcomeBusyEndsWhenTheShellStopsOrRestarts() {
+        var b = WelcomeBusy()
+        b.begin(continuing: false, answers: 0, shellStarts: 1)
+        b.observe(stopped: false, shellStarts: 1)
+        XCTAssertTrue(b.isBusy, "a running shell keeps busy")
+        var stopped = b
+        stopped.observe(stopped: true, shellStarts: 1)
+        XCTAssertFalse(stopped.isBusy, "failure or Retry ends busy")
+        var restarted = b
+        restarted.observe(answers: 0)                      // new shell publishes 0 == recorded
+        XCTAssertTrue(restarted.isBusy)
+        restarted.observe(stopped: false, shellStarts: 2)
+        XCTAssertFalse(restarted.isBusy, "a new shell ends busy")
+    }
 }
