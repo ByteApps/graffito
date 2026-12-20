@@ -82,3 +82,9 @@ android/native/app/src/main/java/com/byteapps/graffito/ui/screens/KeyExportScree
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/KeyScreens.kt
 android/biometric/WindowSecure.java
 android/biometric/BiometricBridge.java
+
+# The gate itself: a PR that edits the checker, this list or the workflow that
+# runs them could switch the check off, so it needs the same review.
+scripts/key-paths.txt
+scripts/check-key-review.py
+.github/workflows/ci.yml

@@ -7,9 +7,10 @@ trailer line to a commit made after the review (an empty commit is fine):
 
     Key-Review: <full 40-hex sha of the reviewed commit>
 
-The rule has no order and no "newest": a key-path file the PR changed passes
-when its content at the PR head equals its content at ANY reviewed commit (a
-deleted file passes when it is absent at some reviewed commit). The files
+The rule has no order and no "newest": there must be ONE reviewed commit at
+which every key-path file the PR changed matches the PR head (same blob, or
+absent for a deletion). Files that each match a different reviewed commit are
+not a state anyone reviewed together. The files
 come from `git diff --no-renames <merge-base> <head>` filtered by
 scripts/key-paths.txt. A reviewed commit is a trailer sha that is a commit of
 `<base>..<head>` (reachable from head, not from base): a trailer naming an
@@ -20,17 +21,18 @@ in the range: add a new trailer naming the rebased commit.
 
 GitHub merges the head into the CURRENT base. A key file that changed on the
 base side too since the merge base would merge into content nobody reviewed,
-so the check fails it: merge the base into the branch, get the merged content
+(and the base's version is not the PR's) so the check fails it: merge the base into the branch, get the merged content
 reviewed, and the merge base moves and the case clears.
 
-The cutover PR itself (head ref native-ui into main) is exempt: docs/REVIEW.md
+The cutover PR itself (head ref native-ui, from this repository, into main) is exempt: docs/REVIEW.md
 section 7's security review covers that range.
 
 This cannot prove a review happened. It catches a forgotten one and a stale
 one: an edit after the review.
 
 Usage:
-  scripts/check-key-review.py [--base origin/native-ui] [--head HEAD] [--base-ref main --head-ref native-ui]
+  scripts/check-key-review.py [--base origin/native-ui] [--head HEAD] [--repo DIR]
+                              [--base-ref main --head-ref native-ui --head-repo O/R --this-repo O/R]
   scripts/check-key-review.py --lint        # key-paths.txt vs docs/REVIEW.md
   scripts/check-key-review.py --self-test   # the checker's own logic
 Exit 0 = pass, 1 = fail, 2 = could not run (bad ref, no history).
@@ -122,16 +124,17 @@ def reviewed_commits(repo, base, head):
     return good, ignored
 
 
-def is_cutover(base_ref, head_ref):
-    """The one PR the gate does not apply to: native-ui into main (REVIEW.md section 7)."""
-    return base_ref == "main" and head_ref == "native-ui"
+def is_cutover(base_ref, head_ref, head_repo="", this_repo=""):
+    """The one PR the gate does not apply to: native-ui into main (REVIEW.md section 7).
+    A fork can have a branch called native-ui, so the head must live in this repository."""
+    return base_ref == "main" and head_ref == "native-ui" and bool(this_repo) and head_repo == this_repo
 
 
 def doc_paths(review_text):
     """The paths section 4 of REVIEW.md lists: backticked tokens holding a `/`."""
     a = review_text.index("## 4. Key and encryption code")
     a = review_text.index("The paths:", a)
-    z = review_text.index("`scripts/key-paths.txt`", a)
+    z = review_text.index("\n\n`scripts/key-paths.txt` is the machine-readable form", a)
     return set(t for t in re.findall(r"`([^`\s]+)`", review_text[a:z]) if "/" in t)
 
 
@@ -141,7 +144,7 @@ def docs_agree(review_text, patterns):
     return sorted(set(patterns) - d), sorted(d - set(patterns))
 
 
-def check(repo, base, head, patterns, say=print):
+def check(repo, base, head, patterns, say=print, base_name=None):
     """Returns True when the change passes."""
     for ref in (base, head):
         if git(repo, "rev-parse", "--verify", "-q", ref + "^{commit}", check=False).returncode != 0:
@@ -159,9 +162,11 @@ def check(repo, base, head, patterns, say=print):
     for f in key_changed:
         say("  " + f)
 
-    both = [f for f in key_changed if blob(repo, base, f) != blob(repo, mb, f)]
+    # Both sides changed the file (and the base's version is not the PR's): GitHub's merge result is unreviewed.
+    both = [f for f in key_changed
+            if blob(repo, base, f) != blob(repo, mb, f) and blob(repo, base, f) != blob(repo, head, f)]
     if both:
-        name = base.split("/", 1)[-1]
+        name = base_name or base.split("/", 1)[-1]
         for f in both:
             say("FAIL: %s changed %s too; merge %s into the branch and get a review of the result." % (name, f, name))
         return False
@@ -175,17 +180,19 @@ def check(repo, base, head, patterns, say=print):
         return False
     say("reviewed commits: " + ", ".join(sorted(set(r[:12] for r in reviewed))))
 
-    stale = []
-    for f in key_changed:
-        h = blob(repo, head, f)
-        if not any(h == blob(repo, r, f) for r in reviewed):
-            stale.append(f)
+    # ONE reviewed commit must match the head for every changed key file (same blob, or absent for a
+    # deletion): files that each match some other reviewed commit are not a state anyone reviewed together.
+    def misses(r):
+        return [f for f in key_changed if blob(repo, head, f) != blob(repo, r, f)]
+    best = min(sorted(set(reviewed)), key=lambda r: len(misses(r)))
+    stale = misses(best)
     if stale:
-        say("FAIL: a review of the current content is needed. These files match no reviewed commit:")
+        say("FAIL: a review of the current content is needed: no single reviewed commit matches every changed key file.")
+        say("Closest is %s; these files differ from it:" % best[:12])
         for f in stale:
             say("  " + f)
         return False
-    say("key review recorded: every changed key path matches a reviewed commit")
+    say("key review recorded: every changed key path matches the reviewed commit %s" % best[:12])
     return True
 
 
@@ -241,7 +248,7 @@ def self_test():
     expect("pattern: other file not matched", is_key_path("app-core/src/store.rs", pats), False)
     shipped = load_patterns()
     expect("key-paths.txt: loads and covers notes-core", is_key_path("notes-core/src/lib.rs", shipped), True)
-    fake = "## 4. Key and encryption code\n\nThe paths:\n\n- `a/b.rs`, `c/`\n\n`scripts/key-paths.txt` x\n"
+    fake = "## 4. Key and encryption code\n\nThe paths:\n\n- `a/b.rs`, `c/`\n\n`scripts/key-paths.txt` is the machine-readable form x\n"
     expect("docs_agree: sees a path missing from the doc", docs_agree(fake, ["a/b.rs", "c/", "d/e.rs"]), (["d/e.rs"], []))
     expect("docs_agree: sees a path missing from the list", docs_agree(fake, ["a/b.rs"]), ([], ["c/"]))
 
@@ -385,7 +392,7 @@ def self_test():
 
         @case
         def two_side_branches():
-            # Two reviewed branches merged: neither trailer is "newest", both files must pass.
+            # Two reviewed branches merged: no single reviewed commit holds both files, so the merge needs its own.
             r = start()
             git(r, "checkout", "-q", "-b", "side-a")
             ka = commit(r, {"notes-core/a.rs": "A"})
@@ -398,7 +405,11 @@ def self_test():
             git(r, "merge", "-q", "--no-edit", "side-a")
             git(r, "merge", "-q", "--no-edit", "side-b")
             v, out = run(r)
-            expect("two reviewed side branches merged: both files pass", (v, "notes-core/a.rs" in out, "notes-core/x.rs" in out), (True, True, True))
+            expect("two reviewed side branches merged, merge itself not reviewed: fail", (v, "no single reviewed commit" in out), (False, True))
+            m = git(r, "rev-parse", "HEAD").stdout.strip()
+            commit(r, {"app/m.rs": "m"}, trailer=m)
+            v, out = run(r)
+            expect("two reviewed side branches merged, trailer names the merge: pass", v, True)
 
         @case
         def two_side_branches_one_unreviewed():
@@ -489,6 +500,34 @@ def self_test():
                    (v, "  notes-core/a.rs" in out, "ignored Key-Review trailer" in out), (False, True, True))
 
         @case
+        def mixed_versions():
+            # Each file matches SOME reviewed commit, but no one reviewed commit holds both.
+            r = start({"notes-core/confirm.rs": "v0", "notes-core/compose.rs": "v0"})
+            k1 = commit(r, {"notes-core/confirm.rs": "v1"})
+            k2 = commit(r, {"notes-core/confirm.rs": "v0", "notes-core/compose.rs": "v2"})
+            commit(r, {"app/b.rs": "2"}, trailer=k1)
+            commit(r, {"app/b.rs": "3"}, trailer=k2)
+            commit(r, {"notes-core/confirm.rs": "v1"})
+            v, out = run(r)
+            expect("confirm v1 reviewed with compose v0, compose v2 reviewed with confirm v0: fail",
+                   (v, "no single reviewed commit" in out), (False, True))
+            k3 = git(r, "rev-parse", "HEAD").stdout.strip()
+            commit(r, {"app/b.rs": "4"}, trailer=k3)
+            v, _ = run(r)
+            expect("the combination itself reviewed: pass", v, True)
+
+        @case
+        def base_made_the_same_change():
+            r = start()
+            k = commit(r, {"notes-core/a.rs": "2"})
+            commit(r, {"app/b.rs": "2"}, trailer=k)
+            git(r, "checkout", "-q", "main")
+            commit(r, {"notes-core/a.rs": "2"}, msg="the base lands the same content")
+            git(r, "checkout", "-q", "feat")
+            v, out = run(r)
+            expect("base and PR end with the same content: not a both-sides failure", (v, "changed notes-core/a.rs too" in out), (True, False))
+
+        @case
         def both_sides_changed():
             # GitHub merges the head into the CURRENT base; a key file changed on both sides
             # would merge into content nobody reviewed.
@@ -513,9 +552,11 @@ def self_test():
 
         @case
         def cutover_exemption():
-            expect("cutover: native-ui into main is exempt", is_cutover("main", "native-ui"), True)
-            expect("cutover: another branch into main is gated", is_cutover("main", "agent/x"), False)
-            expect("cutover: native-ui into another base is gated", is_cutover("native-ui", "native-ui"), False)
+            expect("cutover: native-ui of this repo into main is exempt", is_cutover("main", "native-ui", "o/r", "o/r"), True)
+            expect("cutover: another branch into main is gated", is_cutover("main", "agent/x", "o/r", "o/r"), False)
+            expect("cutover: native-ui into another base is gated", is_cutover("native-ui", "native-ui", "o/r", "o/r"), False)
+            expect("cutover: a fork's native-ui into main is gated", is_cutover("main", "native-ui", "evil/r", "o/r"), False)
+            expect("cutover: unknown repositories are gated", is_cutover("main", "native-ui", "", ""), False)
 
         @case
         def deleted_after_review():
@@ -631,6 +672,9 @@ def main():
     ap.add_argument("--head", default="HEAD")
     ap.add_argument("--base-ref", default="", help="the PR's base branch name, to recognise the cutover PR")
     ap.add_argument("--head-ref", default="", help="the PR's head branch name, to recognise the cutover PR")
+    ap.add_argument("--head-repo", default="", help="the PR's head repository (owner/name), for the cutover exemption")
+    ap.add_argument("--this-repo", default="", help="this repository (owner/name)")
+    ap.add_argument("--repo", default=os.path.dirname(HERE), help="the checkout to check (default: this script's repository)")
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument("--lint", action="store_true", help="key-paths.txt agrees with docs/REVIEW.md section 4, every path exists")
     args = ap.parse_args()
@@ -642,12 +686,11 @@ def main():
         except (Fatal, OSError, ValueError) as e:
             print("error: %s" % e)
             return 2
-    if is_cutover(args.base_ref, args.head_ref):
+    if is_cutover(args.base_ref, args.head_ref, args.head_repo, args.this_repo):
         print("cutover PR (native-ui into main): key-review gate not applied; docs/REVIEW.md section 7's security review covers this range")
         return 0
     try:
-        repo = os.path.dirname(HERE)
-        return 0 if check(repo, args.base, args.head, load_patterns()) else 1
+        return 0 if check(args.repo, args.base, args.head, load_patterns(), base_name=args.base_ref or None) else 1
     except Fatal as e:
         print("error: %s" % e)
         return 2
