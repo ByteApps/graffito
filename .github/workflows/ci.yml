@@ -356,16 +356,16 @@ jobs:
             # min of waiting and building together (SECONDS is the step's own clock), and a hard 18 min backstop
             # below; a wait that would cross 15 min ends the loop with "failed N times" instead of letting GitHub
             # cancel the job.
-            if [ $((SECONDS + wait_s)) -gt 900 ]; then
+            # The check reserves one more build (about 4 min; green builds take 2.5-3.6 min) so the last attempt
+            # ends before the 18 min backstop instead of being cancelled by it.
+            if [ $((SECONDS + wait_s + 240)) -gt 900 ]; then
               echo "::warning::Gradle retry budget (15 min) spent after attempt $attempt; not waiting ${wait_s}s more."
               break
             fi
             why=
             # Gradle's default level prints "Received status code 429 from server: Too Many Requests"; --info
             # prints the HTTP/1.1 status line "HTTP/1.1 429 Too Many Requests".
-            rate_limited=
             if grep -qE 'status code 429|HTTP/[0-9.]+ 429' "$RUNNER_TEMP/gradle-build.log"; then
-              rate_limited=1
               why=" (HTTP 429: the repository is rate limiting this runner)"
             fi
             echo "::warning::Gradle dependency download failed$why (attempt $attempt of 4); retrying in ${wait_s}s."
@@ -376,10 +376,9 @@ jobs:
             fi
             sleep "$wait_s"
             ./gradlew --stop >/dev/null 2>&1 || true
-            # --refresh-dependencies re-checks every cached module against the server. After a 429 that is a burst
-            # of requests at a server already rate limiting this runner, so a 429 retry only adds --info; the
-            # cache-miss case keeps the refresh.
-            if [ -n "$rate_limited" ]; then refresh="--info"; else refresh="--refresh-dependencies --info"; fi
+            # Every retry refreshes, a 429 included: Gradle caches a failed resolution across daemons, and on #135
+            # a retry without --refresh-dependencies replayed that cached miss in 3 s, so the wait bought nothing.
+            refresh="--refresh-dependencies --info"
           done
           echo "::error::Gradle dependency download failed $attempt times."
           exit 1
