@@ -32,6 +32,8 @@ POLICY_RE = re.compile(r"\b(REVIEW\.md|CLAUDE\.md)\b")
 FIX_RE = re.compile(r"\b(fix(es|ed)?|repair(s|ed)?|hotfix|regress\w*)\b[^\n]{0,60}?#(\d+)", re.I)
 FOLLOWUP_RE = re.compile(r"\bfollow-?ups?\b[^\n]{0,60}?#(\d+)", re.I)  # planned work, not an escaped defect: a weak signal only
 MAIN_BUG_RE = re.compile(r"(?<![\w-])(bug (on|in) `?main`?|`?main`? bug|broke `?main`?|break(s|ing)? `?main`?)(?![\w-])", re.I)
+# A CI run or job that did not pass for a reason of its own: all three are failures, not "other".
+FAILED = ("failure", "timed_out", "startup_failure")
 PERIOD_DAYS = {"week": 7, "month": 30}
 PERIOD_DEFAULT = os.environ.get("SDLC_METRICS_PERIOD", "week")  # the one place the default review period is set
 API_CAP = 1500  # job/annotation calls per run of this script; cached detail does not count
@@ -201,6 +203,7 @@ def collect(repo, base, since, until, bounds=()):
     fields = "number,title,body,createdAt,mergedAt,headRefName"
     raw["prs"] = gh_json(["pr", "list", "--repo", repo, "--base", base, "--state", "merged", "--search",
                           "merged:" + window, "--limit", "1000", "--json", fields])
+    raw["all_pr_numbers"] = {p["number"] for p in raw["prs"]}
     for p in raw["prs"]:  # commits are fetched per PR: asking for them in the list trips GitHub's node limit
         p["commits"] = gh_json(["pr", "view", str(p["number"]), "--repo", repo, "--json", "commits"], {}).get("commits", [])
     raw["main_prs"] = gh_json(["pr", "list", "--repo", repo, "--base", "main", "--state", "merged", "--search",
@@ -242,7 +245,7 @@ def collect(repo, base, since, until, bounds=()):
     missing = set()  # failed or cancelled jobs whose annotations were skipped (cap) or could not be fetched
     for run in sorted(raw["runs"], key=lambda x: x["createdAt"], reverse=True):
         n = int(run.get("attempt") or 1)
-        if not (n > 1 or run.get("conclusion") in ("failure", "cancelled")):
+        if not (n > 1 or run.get("conclusion") in FAILED + ("cancelled",)):
             continue
         rid = run["databaseId"]
         per = {}
@@ -269,10 +272,10 @@ def collect(repo, base, since, until, bounds=()):
                     break
                 ann = {}
                 for j in jobs:
-                    if j.get("conclusion") in ("failure", "cancelled") and calls > API_CAP:
+                    if j.get("conclusion") in FAILED + ("cancelled",) and calls > API_CAP:
                         capped = True  # annotations skipped: C2 leaves the job out, and the NOTE says so
                         missing.add(j["id"])
-                    elif j.get("conclusion") in ("failure", "cancelled"):
+                    elif j.get("conclusion") in FAILED + ("cancelled",):
                         f1 = FAILS[0]
                         a_ = gh_paged(["api", "repos/%s/check-runs/%s/annotations?per_page=100" % (repo, j["id"])])
                         calls += 1
@@ -433,6 +436,7 @@ def metric(mid, name, group, definition, source, kind, value, notes=""):
 def compute(raw, ledger, ci_watch, since, until, base):
     prs = raw["prs"]
     pr_nums = {p["number"] for p in prs}
+    known_prs = raw.get("all_pr_numbers") or pr_nums  # every merged PR collected, both windows, for "fixes #N"
     win_runs = [x for x in raw["runs"] if since <= ts(x["createdAt"]) < until]
     days = max((until - since).total_seconds() / 86400.0, 1e-9)
     by_pr_records = {}
@@ -508,7 +512,7 @@ def compute(raw, ledger, ci_watch, since, until, base):
             concl = att.get(1, {}).get("conclusion")  # attempt 1's own result; unknown when it could not be fetched
         if concl == "success":
             succ += 1
-        elif concl == "failure":
+        elif concl in FAILED:
             fail += 1
         elif concl == "cancelled":
             canc += 1
@@ -614,11 +618,11 @@ def compute(raw, ledger, ci_watch, since, until, base):
         text = p["title"] + "\n" + (p.get("body") or "")
         hit = p["title"].startswith("Revert") or MAIN_BUG_RE.search(text)
         for m in FIX_RE.finditer(text):
-            if int(m.group(4)) in pr_nums and int(m.group(4)) != n:
+            if int(m.group(4)) in known_prs and int(m.group(4)) != n:
                 hit = True
         if hit:
             escapes.append(n)
-        elif any(int(m.group(1)) in pr_nums and int(m.group(1)) != n for m in FOLLOWUP_RE.finditer(text)):
+        elif any(int(m.group(1)) in known_prs and int(m.group(1)) != n for m in FOLLOWUP_RE.finditer(text)):
             follow_ups.append(n)
     a8 = metric("A8", "Defects caught before merge vs escaping", "playbook",
                 "Caught: findings rated important or blocker in ledger records of merged PRs. Escaped: merged PRs whose title or body says "
@@ -687,18 +691,24 @@ def compute(raw, ledger, ci_watch, since, until, base):
                 continue
             if att:
                 for k, a in att.items():
-                    if a["conclusion"] in ("success", "failure") and a["updated_at"]:
+                    if a["conclusion"] in ("success",) + FAILED and a["updated_at"]:
                         ev.append((ts(a["updated_at"]), a["conclusion"] == "success"))
-            elif run.get("conclusion") in ("success", "failure"):
+            elif run.get("conclusion") in ("success",) + FAILED:
                 ev.append((ts(run["updatedAt"]), run["conclusion"] == "success"))
         pr_ttr += ttr_from(ev)
     push_ev = []
     for run in win_runs:
-        if run.get("event") == "push" and run.get("headBranch") == base and run.get("conclusion") in ("success", "failure"):
-            if int(run.get("attempt") or 1) > 1 and not raw["attempts"].get(run["databaseId"]):
+        if run.get("event") == "push" and run.get("headBranch") == base:
+            att = raw["attempts"].get(run["databaseId"])
+            if int(run.get("attempt") or 1) > 1 and not att:
                 b4_unknown.append(run["databaseId"])
                 continue
-            push_ev.append((ts(run["updatedAt"]), run["conclusion"] == "success"))
+            if att:  # one event per attempt, as for PR runs: a red first attempt then a green re-run is a recovery
+                for a_ in att.values():
+                    if a_["conclusion"] in ("success",) + FAILED and a_["updated_at"]:
+                        push_ev.append((ts(a_["updated_at"]), a_["conclusion"] == "success"))
+            elif run.get("conclusion") in ("success",) + FAILED:
+                push_ev.append((ts(run["updatedAt"]), run["conclusion"] == "success"))
     push_ttr = ttr_from(push_ev)
     b4 = metric("B4", "Time to restore (adapted)", "dora",
                 "Red CI to the next green, in minutes. First choice: CI on pushes to %s. If none, PR-level: a PR's first failed run (any attempt) "
@@ -727,11 +737,11 @@ def compute(raw, ledger, ci_watch, since, until, base):
         for k, a in per.items():
             for j in a["jobs"]:
                 t = ts(j.get("completed_at") or j.get("started_at") or a["updated_at"])
-                if t is not None and j.get("conclusion") in ("success", "failure") and rid in pr_ids:  # same population as the denominator
+                if t is not None and j.get("conclusion") in ("success",) + FAILED and rid in pr_ids:  # same population as the denominator
                     hist.setdefault(sha, []).append((t, j["name"], j["conclusion"] == "success"))
-                if j.get("conclusion") in ("failure", "cancelled") and j["id"] in raw.get("annotations_missing", ()):
+                if j.get("conclusion") in FAILED + ("cancelled",) and j["id"] in raw.get("annotations_missing", ()):
                     unavailable += 1  # annotations skipped or failed: neither an infra failure nor a clean one
-                elif j.get("conclusion") in ("failure", "cancelled"):
+                elif j.get("conclusion") in FAILED + ("cancelled",):
                     inspected += 1
                     if any(INFRA_RE.search(m) for m in raw["annotations"].get(j["id"], [])):
                         infra += 1
@@ -1462,6 +1472,58 @@ def self_test():
             eq((b4["runs_left_out_no_attempt_detail"], b4["pr_level_n"]), (1, 0), "B4 leaves out re-run without detail")
             assert any("B4" in n_ for n_ in NOTES)
             del NOTES[:]
+            # ---- ninth review round ----
+            # 1: timed_out and startup_failure are failures, in A3, B4, C1 and C2 and in the detail fetch.
+            eq(FAILED, ("failure", "timed_out", "startup_failure"), "FAILED set")
+            rt = [run(70, "t1", "bq", "timed_out", 1, "2026-12-06T00:00:00Z", "2026-12-06T01:00:00Z"),
+                  run(71, "t2", "bq", "success", 1, "2026-12-06T01:10:00Z", "2026-12-06T01:30:00Z")]
+            att_t = {70: {1: {"conclusion": "timed_out", "updated_at": "2026-12-06T01:00:00Z",
+                              "jobs": [{"id": 701, "name": "T", "conclusion": "timed_out", "completed_at": "2026-12-06T01:00:00Z"}]}}}
+            prt = dict(prq, createdAt="2026-12-05T23:00:00Z", mergedAt="2026-12-06T02:00:00Z")
+            rawt = dict(slice_raw(raw, since, until), prs=[prt], runs=rt, attempts=att_t, annotations={701: []})
+            mt = {x["id"]: x["value"] for x in compute(rawt, [], [], since, until, "native-ui")["metrics"]}
+            eq((mt["A3"]["failure"], mt["A3"]["success"]), (1, 0), "A3 counts timed_out")
+            eq(mt["B4"]["pr_level_n"], 1, "B4 sees timed_out then success")
+            eq(mt["C2"]["failed_or_cancelled_jobs_inspected"], 1, "C2 inspects timed_out")
+
+            def with_timeout(args):
+                if args[0] == "run":
+                    return json.dumps(json.loads(fake_gh(args)) + [run(72, "t3", "b9", "timed_out", 1, "2026-12-06T00:00:00Z", "2026-12-06T01:00:00Z")])
+                if args[0] == "api" and "runs/72/attempts/1/jobs" in args[1]:
+                    return json.dumps({"jobs": [{"id": 721, "name": "T", "conclusion": "timed_out", "completed_at": "2026-12-06T01:00:00Z"}]})
+                if args[0] == "api" and "check-runs/721" in args[1]:
+                    return "[]"
+                return fake_gh(args)
+            run_gh = with_timeout
+            old_cache, CACHE_DIR = CACHE_DIR, Path(d) / "api-cache-9"
+            assert 72 in collect(REPO, "native-ui", since, until)["attempts"], "a timed_out run gets its job detail"
+            run_gh, CACHE_DIR = fake_gh, old_cache
+            # 2: B4 on pushes to the base counts each attempt: red first attempt, green re-run.
+            pushr = run(80, "p9", "native-ui", "success", 2, "2026-12-07T00:00:00Z", "2026-12-07T02:00:00Z", ev="push")
+            att_p = {80: {1: {"conclusion": "failure", "updated_at": "2026-12-07T01:00:00Z", "jobs": []},
+                          2: {"conclusion": "success", "updated_at": "2026-12-07T02:00:00Z", "jobs": []}}}
+            rawp = dict(slice_raw(raw, since, until), runs=runs + [pushr], attempts={**raw["attempts"], **att_p})
+            b4p = next(x for x in compute(rawp, [], [], since, until, "native-ui")["metrics"] if x["id"] == "B4")["value"]
+            eq((b4p["basis"], b4p["push_n"], b4p["median_min"]), ("push to native-ui", 1, 60.0), "B4 push per attempt")
+            # 3: a key-review record's sha does not block a marker for a code review.
+            ub = Path(d) / "ub"
+            ub.mkdir()
+            (ub / "ledger.jsonl").write_text(json.dumps({"pr": 205, "sha": "9" * 40, "at": "2026-01-01T00:00:00Z", "kind": "key-review", "level": "", "verdict": "APPROVE"}) + "\n")
+            mk9 = ub / ("205-" + "9" * 40)
+            mk9.write_text("")
+            os.utime(mk9, (ts("2026-12-05T11:00:00Z").timestamp(),) * 2)
+            with contextlib.redirect_stdout(io.StringIO()):
+                back.main(["--ledger", str(ub / "ledger.jsonl"), "--markers", str(ub), str(tr_path)])
+            eq([x["sha"] for x in app.read_ledger(ub / "ledger.jsonl") if x["kind"] == "code-review" and x["pr"] == 205], ["9" * 40], "marker free for code review")
+            # 4: a standalone [] line or fence anywhere counts; [] in a sentence does not.
+            eq(app.parse_findings_array("No findings.\n\n```json\n[]\n```"), [], "prose then fenced empty")
+            eq(app.parse_findings_array("Clean.\n[]\nDone."), [], "bare [] line")
+            eq(app.parse_findings_array("It returns [] here."), None, "[] in a sentence")
+            # 5: "fixes #N" finds a PR merged outside this window.
+            pro = dict(prq, number=95, title="Fix regression from #500", body="")
+            rawo = dict(slice_raw(raw, since, until), prs=[pro], all_pr_numbers={95, 500})
+            a8o = next(x for x in compute(rawo, [], [], since, until, "native-ui")["metrics"] if x["id"] == "A8")["value"]
+            eq(a8o["escaped_prs"], [95], "escape of a PR outside the window")
             # 12: a record with no time is skipped.
             lt = Path(d) / "lt"
             lt.mkdir()

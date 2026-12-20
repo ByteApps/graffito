@@ -188,7 +188,7 @@ def main(argv=None):
     skipped = 0
     dry_seen = {ledger.dedup_key(x) for x in ledger.read_ledger(a.ledger)} if a.dry_run else set()
     held = ledger.read_ledger(a.ledger)
-    used = {x["sha"] for x in held if x.get("sha")}  # markers already taken by a recorded review
+    used = {x["sha"] for x in held if x.get("sha") and x.get("kind", "code-review") == "code-review"}  # markers already taken by a recorded review
     # A backfilled record is the same review whatever sha it carries: a re-run finds the marker taken, so the record comes
     # back with sha null and must still be recognised by (pr, at, kind, level).
     seen_at = {at_key(x) for x in held}

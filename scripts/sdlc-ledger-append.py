@@ -77,14 +77,10 @@ def parse_findings_array(raw):
             return c
     if re.search(r"[\"']severity[\"']", raw):
         return None  # findings were there but did not parse
-    fenced = re.fullmatch(r"\s*```(?:json)?\s*(.*?)\s*```\s*", raw, re.S)
-    for text in (raw, fenced.group(1) if fenced else None):
-        try:
-            val = json.loads(text) if text is not None else None
-        except ValueError:
-            continue
-        if val == []:
-            return []
+    # No findings: the input is `[]`, or a line of its own holds `[]` (bare or inside a ```json fence) next to some prose.
+    # A `[]` mid-sentence is not one of those.
+    if re.search(r"(?m)^\s*(```(?:json)?\s*)?\[\s*\](\s*```)?\s*$", raw) or re.search(r"```(?:json)?\s*\[\s*\]\s*```", raw):
+        return []
     return None
 
 
