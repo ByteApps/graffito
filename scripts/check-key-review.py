@@ -36,8 +36,15 @@ class Fatal(Exception):
     pass
 
 
+# A git hook (pre-push runs host-check) exports GIT_DIR, GIT_INDEX_FILE and
+# friends; left in place they point `git -C <scratch repo>` at the real
+# repository. Every call names its repository explicitly, so drop them.
+_GIT_ENV = {k: v for k, v in os.environ.items()
+            if not (k.startswith("GIT_") and k not in ("GIT_SSH", "GIT_SSH_COMMAND", "GIT_ASKPASS"))}
+
+
 def git(repo, *args, check=True):
-    p = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
+    p = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, env=_GIT_ENV)
     if check and p.returncode != 0:
         raise Fatal("git %s failed: %s" % (" ".join(args), p.stderr.strip()))
     return p
