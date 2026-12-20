@@ -367,20 +367,17 @@ impl State {
             EntropySourceAction::PickEntropySource(a0) => {
                 let kind: String = a0.into();
                 // A create action of its own, accepted only on the
-                // entropy-source screen. Refused while Welcome is busy
-                // (answered, with a status). On Welcome it is answered
-                // without a new status: iOS "Roll dice" sends `DoorCreate`
-                // and this pick together, so a pick lands on Welcome when the
-                // door was refused, and the door's answer already said why.
-                // Anywhere else it is a silent no-op.
-                if self.welcome_busy != WelcomeBusy::Idle {
+                // entropy-source screen. Off it the pick is a silent no-op,
+                // on Welcome too: iOS "Roll dice" sends `DoorCreate` and this
+                // pick together, so a pick lands on Welcome only when the
+                // door was refused, and the door's answer already said why
+                // (one user action, one answer). On its screen while Welcome
+                // is busy it is refused, answered, with a status.
+                if self.view.ui.screen != Route::EntropySource {
+                    println!("cb: welcome refused route action=pick-entropy-source");
+                } else if self.welcome_busy != WelcomeBusy::Idle {
                     println!("cb: welcome refused busy action=pick-entropy-source");
                     self.refuse_answered(crate::copy::WELCOME_BUSY_STATUS);
-                } else if self.view.ui.screen == Route::Onboarding {
-                    println!("cb: welcome refused route action=pick-entropy-source");
-                    self.welcome_answered();
-                } else if self.view.ui.screen != Route::EntropySource {
-                    println!("cb: welcome refused route action=pick-entropy-source");
                 } else {
                     self.welcome_busy = WelcomeBusy::Running;
                     self.answer_welcome(|s| s.on_pick_entropy_source(kind));

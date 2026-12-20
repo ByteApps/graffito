@@ -4336,9 +4336,10 @@ public struct OnboardingView: Equatable, Hashable {
      * the key gone, key lost. A Welcome action refused because an accepted
      * one was in flight, or a restore refused while the boot check is
      * pending, is answered too (+1, with a status), so a client that does
-     * not read `welcome_busy` yet sees no dead button; a pick refused on
-     * Welcome is answered without a new status. A door refused off Welcome
-     * is not counted (no client can send it there).
+     * not read `welcome_busy` yet sees no dead button. A door refused off
+     * Welcome, and a pick refused anywhere but its own screen (on Welcome it
+     * follows a refused `DoorCreate` that was answered already), are not
+     * counted.
      */
     public var welcomeAnswers: UInt64
     /**
@@ -4427,9 +4428,10 @@ public struct OnboardingView: Equatable, Hashable {
          * the key gone, key lost. A Welcome action refused because an accepted
          * one was in flight, or a restore refused while the boot check is
          * pending, is answered too (+1, with a status), so a client that does
-         * not read `welcome_busy` yet sees no dead button; a pick refused on
-         * Welcome is answered without a new status. A door refused off Welcome
-         * is not counted (no client can send it there).
+         * not read `welcome_busy` yet sees no dead button. A door refused off
+         * Welcome, and a pick refused anywhere but its own screen (on Welcome it
+         * follows a refused `DoorCreate` that was answered already), are not
+         * counted.
          */welcomeAnswers: UInt64, 
         /**
          * Native-only (no Slint twin): Welcome is busy, so a client greys out

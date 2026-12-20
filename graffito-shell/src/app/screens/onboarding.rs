@@ -240,6 +240,14 @@ pub(crate) fn welcome_refused(&mut self, action: &str) -> bool {
         false
     }
 
+/// Clear `ui.status` if it still shows `status` (a refusal's "try again"
+/// that the answer of what it waited for makes stale).
+pub(crate) fn clear_status_if(&mut self, status: &str) {
+        if self.view.ui.status.as_str() == status {
+            self.view.ui.status = "".into();
+        }
+    }
+
 /// Answer a refused Welcome action: `status` says why and
 /// [`State::welcome_answered`] counts it. Not [`State::answer_welcome`]: that
 /// also ends Welcome busy, which belongs to the action still in flight.
@@ -335,6 +343,10 @@ pub fn answer_welcome(&mut self, handler: impl FnOnce(&mut Self)) {
 pub fn finish_restore(&mut self, r: Result<Option<String>, String>) {
         // Answered even if the activation panics on the actor.
         self.answer_welcome(|s| {
+            // A tap refused while this read ran said "still working"; the
+            // work is done now, so that status goes (a branch below that
+            // has its own status sets it).
+            s.clear_status_if(crate::copy::WELCOME_BUSY_STATUS);
             if let Some(m) = apply_restore_result(&mut s.view, r) {
                 s.activate_restored(m, true); // onboarding exit
             }

@@ -1952,6 +1952,8 @@ pub fn begin_boot_saved_key_check(&mut self) {
 /// "Continue with saved key" door shows, and end the boot check.
 pub fn apply_saved_key_probe(&mut self, found: bool) {
     self.boot_check_pending = false;
+    // A create refused meanwhile said "still checking"; the check is done.
+    self.clear_status_if(crate::copy::BOOT_CHECK_PENDING_STATUS);
     self.view.onboarding.saved_key_present = found;
 }
 

@@ -529,8 +529,8 @@ fn boot_answer_x_boot_pending() {
 // ---- extra row: the entropy-source pick -------------------------------------------
 
 /// A pick arriving on Welcome (iOS "Roll dice" sends `DoorCreate` and the
-/// pick together; the pick lands on Welcome when the door was refused) is
-/// refused: nothing runs, it is answered, and the door's status stands.
+/// pick together; the pick lands on Welcome only when the door was refused,
+/// and the door was answered) is a silent no-op: one user action, one answer.
 #[test]
 fn pick_x_idle() {
     let mut st = idle();
@@ -538,7 +538,7 @@ fn pick_x_idle() {
     st.settle_screens();
     let m = mark(&st);
     run(&mut st, EntropySourceAction::PickEntropySource("device".into()));
-    assert_refused_answered(&st, &m, STALE, "pick on Welcome");
+    assert_unchanged(&st, &m, "pick on Welcome");
     assert_idle(&st, "pick on Welcome");
 }
 
@@ -557,20 +557,38 @@ fn pick_on_the_entropy_source_screen_runs() {
 
 #[test]
 fn pick_x_busy_create() {
+    // On Welcome (the door before it was refused and answered): silent.
     let mut st = idle();
     in_busy_create(&mut st, |s| {
         let m = mark(s);
         run(s, EntropySourceAction::PickEntropySource("device".into()));
-        assert_refused_answered(s, &m, crate::copy::WELCOME_BUSY_STATUS, "pick");
+        assert_unchanged(s, &m, "pick on Welcome while busy");
     });
+    // On its own screen (the outer action opened it): refused, answered,
+    // with the busy status.
+    let mut st = idle();
+    let before = st.welcome_answers;
+    st.welcome_create("door", |s| {
+        s.on_door_create(24);
+        assert_eq!(s.view.ui.screen, Route::EntropySource);
+        s.settle_screens();
+        let m = mark(s);
+        run(s, EntropySourceAction::PickEntropySource("device".into()));
+        assert_refused_answered(s, &m, crate::copy::WELCOME_BUSY_STATUS, "pick on its screen while busy");
+    });
+    st.settle_screens();
+    assert_eq!(st.welcome_answers, before + 2, "the refused pick, then the door");
+    assert_eq!(st.view.ui.screen, Route::EntropySource, "the refused pick ran nothing");
+    assert_idle(&st, "the door ended");
 }
 
 #[test]
 fn pick_x_busy_restore() {
+    // A restore runs on Welcome, so a pick then is off its screen: silent.
     let mut st = busy_restore();
     let m = mark(&st);
     run(&mut st, EntropySourceAction::PickEntropySource("device".into()));
-    assert_refused_answered(&st, &m, crate::copy::WELCOME_BUSY_STATUS, "pick");
+    assert_unchanged(&st, &m, "pick on Welcome while a restore reads");
 }
 
 #[test]
@@ -582,8 +600,10 @@ fn pick_x_off_welcome() {
 }
 
 /// iOS "Roll dice" sends `DoorCreate` then the pick together: while the
-/// check is pending both are refused with the status and each is answered;
-/// the pick never turns into a create of its own later.
+/// check is pending the door is refused with the status and answered, and
+/// the pick (still on Welcome) is a silent no-op: one action, one answer.
+/// The pick never turns into a create of its own later, and the status goes
+/// once the check answers.
 #[test]
 fn pick_x_boot_pending() {
     let mut st = boot_pending();
@@ -592,9 +612,10 @@ fn pick_x_boot_pending() {
     run(&mut st, EntropySourceAction::PickEntropySource("dice".into()));
     assert_eq!(st.view.ui.screen, Route::Onboarding);
     assert_eq!(st.view.ui.status.as_str(), crate::copy::BOOT_CHECK_PENDING_STATUS);
-    assert_eq!(st.welcome_answers, before + 2, "one answer per action");
+    assert_eq!(st.welcome_answers, before + 1, "one answer for the one user action");
     probe(&mut st, false);
     assert_eq!(st.view.ui.screen, Route::Onboarding, "nothing replays");
+    assert_eq!(st.view.ui.status.as_str(), "", "the check answered: no stale \"still checking\"");
     assert_idle(&st, "refused picks");
 }
 
@@ -681,4 +702,88 @@ fn the_restore_arm_starts_no_read_when_refused() {
     let gate = rest[..worker].find("if !self.begin_restore_saved_key() {").expect("the gate comes before the worker");
     assert!(rest[gate..worker].contains("return;"), "a refused restore returns before the worker");
     assert!(!rest[..worker].contains("on_restore_saved_key_start"), "the status is cleared only once accepted");
+}
+
+// ---- refusal statuses do not outlive what they waited for --------------------
+
+/// Two restore taps: the second is refused with the busy status; the first
+/// read then answers key-gone (no status of its own). The busy text goes.
+#[test]
+fn the_busy_status_goes_when_the_restore_answers() {
+    for (name, r) in [
+        ("key gone", Ok(None)),
+        ("key lost", Err(keychain::KEY_LOST.to_string())),
+    ] {
+        let mut st = busy_restore();
+        assert!(!restore(&mut st), "{name}: the second tap is refused");
+        assert_eq!(st.view.ui.status.as_str(), crate::copy::WELCOME_BUSY_STATUS);
+        st.finish_restore(r);
+        st.settle_screens();
+        assert_ne!(st.view.ui.status.as_str(), crate::copy::WELCOME_BUSY_STATUS, "{name}");
+        assert_eq!(st.view.ui.status.as_str(), "", "{name}: no status of its own");
+        assert_idle(&st, name);
+    }
+    // A branch with a status of its own still shows it.
+    let mut st = busy_restore();
+    restore(&mut st);
+    st.finish_restore(Err("cancelled".into()));
+    assert_eq!(st.view.ui.status.as_str(), "unlock cancelled — tap Restore to try again");
+}
+
+/// A create refused while the boot check is pending says "still checking";
+/// once the check answers (probe found=false, the unlock's answer on every
+/// branch, or a panic in it) that text goes.
+#[test]
+fn the_boot_check_status_goes_when_the_check_answers() {
+    let refused = || {
+        let mut st = boot_pending();
+        run(&mut st, O::DoorCreateDevice(24));
+        assert_eq!(st.view.ui.status.as_str(), crate::copy::BOOT_CHECK_PENDING_STATUS);
+        st
+    };
+    let mut st = refused();
+    probe(&mut st, false);
+    assert_eq!(st.view.ui.status.as_str(), "", "probe found=false");
+    let mut st = refused();
+    st.apply_unlock_result(Ok(None));
+    st.settle_screens();
+    assert_eq!(st.view.ui.status.as_str(), "", "unlock: no wallet");
+    let mut st = refused();
+    st.apply_unlock_result(Err(keychain::KEY_LOST.to_string()));
+    st.settle_screens();
+    assert_eq!(st.view.ui.status.as_str(), "", "unlock: key lost");
+    assert!(st.view.onboarding.key_lost);
+    let mut st = refused();
+    crate::app::PANIC_NEXT_UNLOCK_OUTCOME.with(|p| p.set(true));
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| st.apply_unlock_result(Err("boom".into()))));
+    assert!(r.is_err());
+    st.settle_screens();
+    assert_eq!(st.view.ui.status.as_str(), "", "unlock: panicked");
+    // A branch with a status of its own still shows it.
+    let mut st = refused();
+    st.apply_unlock_result(Err("cancelled".into()));
+    assert_eq!(st.view.ui.status.as_str(), "unlock cancelled — tap Restore to try again");
+}
+
+/// A panic while applying `Ok(None)` (the check proved there is no saved
+/// wallet) does not shut the guard: a create runs without the
+/// acknowledgement. Other outcomes fail closed (see
+/// `a_panicking_welcome_action_still_ends_busy`).
+#[test]
+fn a_panic_on_no_wallet_leaves_the_guard_open() {
+    let mut st = stub();
+    st.auto_unlock = true;
+    st.begin_boot_saved_key_check();
+    st.settle_screens();
+    crate::app::PANIC_NEXT_UNLOCK_OUTCOME.with(|p| p.set(true));
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| st.apply_unlock_result(Ok(None))));
+    assert!(r.is_err(), "the panic is passed on");
+    assert!(!crate::app::PANIC_NEXT_UNLOCK_OUTCOME.with(|p| p.get()), "the seam fired");
+    st.settle_screens();
+    assert_idle(&st, "no-wallet panic");
+    assert!(!st.saved_key_present, "nothing to fail closed on");
+    assert!(!st.create_replaces_saved(), "the guard is open");
+    assert!(!st.view.onboarding.create_replaces_saved);
+    run(&mut st, O::DoorCreateDevice(12));
+    assert_eq!(st.view.ui.screen, Route::BackupWords, "created without an acknowledgement");
 }

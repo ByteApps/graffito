@@ -119,17 +119,17 @@ fn assert_refused(st: &mut State, name: &str, actions: Vec<Action>) {
 /// While ONLY the pending boot check guards it, a create (door or pick) is
 /// refused as before, and says why in the status (the "Welcome busy" table):
 /// nothing about the create happens, the view changes in `ui.status` alone,
-/// and each action is answered.
+/// and the user action is answered once (a pick sent after its refused door
+/// is a silent no-op on Welcome: iOS sends both for one tap).
 fn assert_refused_checking(st: &mut State, name: &str, actions: Vec<Action>) {
     let before = st.view.clone();
     let answers = st.welcome_answers;
-    let n = actions.len() as u64;
     for a in actions {
         run(st, a);
     }
     assert_eq!(st.view.ui.status.as_str(), crate::copy::BOOT_CHECK_PENDING_STATUS, "{name}: says it is still checking");
     assert!(st.view.onboarding.welcome_busy, "{name}: Welcome stays busy until the check answers");
-    assert_eq!(st.welcome_answers, answers + n, "{name}: answered, so no client waits");
+    assert_eq!(st.welcome_answers, answers + 1, "{name}: answered once, so no client waits");
     let mut seen = st.view.clone();
     seen.ui.status = before.ui.status.clone();
     assert_eq!(seen, before, "{name}: a refused create changes nothing else");
@@ -582,7 +582,9 @@ fn welcome_answers_counts_the_same_create_error_twice() {
     assert_eq!(answers(&st), a0 + 2);
 }
 
-/// A create the guard refuses changes nothing visible, yet it is answered.
+/// A create the guard refuses changes nothing visible, yet it is answered
+/// once (each entry is one user action; a pick after its refused door is
+/// silent on Welcome).
 #[test]
 fn welcome_answers_counts_a_refused_create() {
     for (name, actions, _) in create_actions() {
@@ -593,7 +595,7 @@ fn welcome_answers_counts_a_refused_create() {
             run(&mut st, a);
         }
         assert_eq!(st.view.ui.screen, Route::Onboarding, "{name}: refused");
-        assert_eq!(answers(&st), before + actions.len() as u64, "{name}: one answer per refused action");
+        assert_eq!(answers(&st), before + 1, "{name}: one answer per refused user action");
     }
 }
 

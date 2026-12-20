@@ -109,10 +109,23 @@ pub fn apply_unlock_result(&mut self, r: Result<Option<String>, String>) {
     // The boot unlock answered: from here the branches below say whether a
     // saved wallet is there (`create_replaces_saved` reads them).
     s.boot_check_pending = false;
+    // A create refused meanwhile said "still checking"; the check is done,
+    // whatever the branches (or a panic) do. A branch with a status of its
+    // own sets it below.
+    s.clear_status_if(crate::copy::BOOT_CHECK_PENDING_STATUS);
+    // `Ok(None)`: the check proved there is no saved wallet, before any
+    // branch ran.
+    let proved_none = matches!(r, Ok(None));
     // `boot_check_pending` is already false, so Welcome stops being busy
     // whatever the branches do.
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.apply_unlock_outcome(r)));
     if let Err(payload) = outcome {
+        if proved_none {
+            // Nothing to fail closed on: no wallet to replace, so the
+            // guard stays open (what the branch would have set).
+            s.saved_key_present = false;
+            std::panic::resume_unwind(payload);
+        }
         // The branch may have panicked before it set the saved-wallet flags
         // (a `println!` precedes them on the cancelled, error and key-lost
         // branches), so they cannot say whether a create would replace a
