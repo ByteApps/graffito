@@ -44,6 +44,7 @@ steps=(
   "scripts/gather-contract-changelog.sh --check"
   "scripts/gradle-build-retry.sh --self-test"
   "scripts/pr-merge-check.sh --self-test"
+  "scripts/check-selftest-git-env.sh"
 )
 
 rc=0

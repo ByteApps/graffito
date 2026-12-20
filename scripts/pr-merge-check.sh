@@ -23,6 +23,10 @@ origin_names_repo() {
 has_workflow_file() { case $'\n'"$1" in *$'\n.github/workflows/'*) return 0 ;; *) return 1 ;; esac; }
 
 if [ "${1:-}" = "--self-test" ]; then
+  # A git hook exports GIT_DIR (and friends) pointing at the REAL repository; under it, `git init` and
+  # `git -C <scratch> remote set-url` below would rewrite the real repo's config (core.bare and origin, on
+  # 2026-12-20). Scratch repos are built with every GIT_* variable cleared.
+  while IFS= read -r v; do unset "$v"; done < <(env | sed -n 's/^\(GIT_[A-Z_]*\)=.*/\1/p')
   me="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
   t="$(mktemp -d)"; trap 'rm -rf "${t:?}"' EXIT
   bad=0
