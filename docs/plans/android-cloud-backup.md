@@ -2823,6 +2823,10 @@ reviewer sees these again with those diffs.
 - **O12 (U1/U3):** some section 7 tests cannot fail as written; fix each
   so that reverting its rule turns it red. Keep the `KEY_NOT_FOUND`
   `deleteEntry` test only if U0 leg 14 observes that error.
+- **The material in memory while the restore screen is up (U3a).** The
+  verified material waits, unbounded, for Confirm. U3a holds it only in the
+  `Zeroizing` value, drops it on Cancel, Back, backgrounding or a timeout,
+  and asserts that in the Cancel test next to the existing zeroize check.
 
 ## Review findings and where they were addressed
 
