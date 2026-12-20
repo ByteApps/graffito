@@ -474,12 +474,8 @@ final class Wave1UITests: XCTestCase {
         for (label, size) in [("default", nil), ("ax", Self.largest)] as [(String, String?)] {
             let real = launchReal(size: size)
             acceptTerms(real)
-            tapID(real, "onboarding.door-create")
-            // Welcome may still pass through the randomness page (defect 4).
-            let source = real.descendants(matching: .any).matching(identifier: "screen.entropy-source").firstMatch
-            if source.waitForExistence(timeout: 5) {
-                real.buttons.containing(NSPredicate(format: "label CONTAINS 'This device'")).firstMatch.tap()
-            }
+            // "Create a new key" goes straight to the recovery phrase (24 words).
+            tapID(real, "onboarding.door-create-device")
             _ = root(real, "backup-words")
             let words = real.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES %@", "^[0-9]+, [a-z]+$"))
             XCTAssertTrue(words.matching(NSPredicate(format: "label BEGINSWITH '24, '")).firstMatch.waitForExistence(timeout: 10), "24 words")
