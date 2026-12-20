@@ -23,6 +23,10 @@ fn wait(what: &str, seen: &Seen, cond: impl Fn(&[(u64, Views)]) -> bool) {
 #[test]
 fn inputs_are_numbered_and_every_snapshot_carries_the_count_applied() {
     std::env::set_var("GRAFFITO_KEYCHAIN_MEMORY", "1");
+    // The env switch alone is ignored without test hooks (`--release`):
+    // force the memory backend and check it, before any keychain call.
+    graffito_shell::app::test_keychain::force_memory_keychain();
+    assert!(graffito_shell::app::test_keychain::memory_keychain_forced(), "the memory keychain must be active");
     std::env::remove_var("APP_KEY");
     std::env::remove_var("APP_DATA_DIR");
     let dir = std::env::temp_dir().join(format!("graffito-input-seq-{}", std::process::id()));
