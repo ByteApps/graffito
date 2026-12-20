@@ -274,7 +274,7 @@ jobs:
     if: ${{ !inputs.apple_only }}
     name: Native Android tests (shard ${{ matrix.shard }} of 4)
     runs-on: ubuntu-latest
-    timeout-minutes: 75   # 18 min of Gradle retries + the 40 min emulator step + setup (#142 review)
+    timeout-minutes: 85   # 25 min of Gradle retries + the 40 min emulator step + setup (#142 review)
     strategy:
       fail-fast: false
       matrix:
@@ -329,7 +329,7 @@ jobs:
       # plugin artifact", "Could not find kotlin-stdlib") and each time failed the required check with
       # zero tests run. A compile error is not retried: it fails at once with its own message.
       - name: Build the app and test APKs (retry downloads)
-        timeout-minutes: 18
+        timeout-minutes: 25   # a cold --refresh-dependencies --info build can take 7+ min (#142 review)
         working-directory: android/native
         run: |
           set -o pipefail   # this workflow's shell is bash -e; without it the tee hides gradle's exit status
@@ -340,7 +340,7 @@ jobs:
           # prints the plugin's HTTP lines, so the next miss names its cause.
           # It did (#141): Maven Central answered HTTP 429, rate limiting the runner, and a retry 30-60 s later met
           # the same limit. So: three attempts, waiting 1 then 2 min. Worst case is three builds (about 4 min each
-          # when they fail late) plus 3 min of waiting, about 15 min, inside this step's 18 min; the shard job's
+          # when they fail late) plus 3 min of waiting, about 15 min, inside this step's 25 min; the shard job's
           # timeout leaves room for that and the 40 min emulator step.
           # A failure is retried only when Gradle's own "What went wrong" summary names a download: --info logs
           # repository probing ("Could not find" in one repository before another serves it), so the whole log

@@ -27,14 +27,15 @@ case $'\n'"$files" in
     exit 0
     ;;
 esac
-git fetch -q origin "$base" "$head"
+git fetch -q origin "$base" "$head" || fail "could not fetch $base and $head from origin (network, auth, or a fork's branch)"
+git rev-parse -q --verify "origin/$head^{commit}" >/dev/null || fail "origin/$head does not exist"
 if git merge-base --is-ancestor "origin/$base" "origin/$head"; then
   echo "pr-merge-check: #$pr changes a workflow and contains origin/$base; ready"
   exit 0
 fi
 # Behind, but GitHub only has to write new workflow contents if the base changed a workflow file too (#143 merged
 # while behind a docs-only commit).
-mb="$(git merge-base "origin/$base" "origin/$head")"
+mb="$(git merge-base "origin/$base" "origin/$head")" || fail "no merge base between origin/$base and origin/$head"
 moved="$(git diff --name-only "$mb" "origin/$base" -- .github/workflows)"
 if [ -z "$moved" ]; then
   echo "pr-merge-check: #$pr is behind origin/$base, but origin/$base changed no workflow file since; ready"
