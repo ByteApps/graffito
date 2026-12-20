@@ -472,9 +472,12 @@ pub fn icloud_available() -> bool {
 /// Does an iCloud-synced item exist for this account?
 pub fn is_synced(account: &str) -> bool {
     crate::trace::call();
-    // Nothing is iCloud-synced in the forced in-memory backend.
-    if crate::memory_keychain_forced() {
-        crate::note_forced_keychain_hit();
+    // Nothing is iCloud-synced in the in-memory backend, whichever switch
+    // selected it (the env var or the forced stub). Checking only the force
+    // let a test process that set GRAFFITO_KEYCHAIN_MEMORY=1 query the real
+    // keychain on every boot (driver's off-thread iCloud probe), and through
+    // here `load_secret_gated` / `reveal_secret` too.
+    if mem_keychain_enabled() {
         return false;
     }
     crate::note_real_keychain_call();
