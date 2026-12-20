@@ -1478,19 +1478,19 @@ fn key_scan_flow(f: &Fixture) {
     // The standard (digit) SeedQR of the same phrase, over a typed value.
     f.app.dispatch(Action::ImportKey(ImportKeyAction::ImportChanged(Secret::from("abandon"))));
     f.app.dispatch(Action::ImportKey(ImportKeyAction::ImportScan));
-    f.wait("overlay", |a| a.ui().scanning);
+    f.wait("overlay", |a| a.ui().scanning && a.modals().scan_purpose == Some(ScanPurpose::ImportKey));
     let s = f.app.scan_session();
     assert_eq!(push(&s, legal_digits().as_bytes(), 0), ScanStep::Done);
-    f.wait("the scan replaced the typed text", |a| a.import_key().import_text.as_str() == LEGAL);
-    // The field already holds LEGAL from the first scan, so the wait above
-    // is satisfied at once and proves nothing about this scan. Wait for the
-    // overlay to close: a next scan opened (and its session taken) while this
-    // one is still open sees a stale generation, and its frame is "cancelled".
+    // Wait for the overlay to close before reading the field: the field
+    // already holds LEGAL from the first scan, so a wait on it would pass at
+    // once, and a next scan opened (its session taken) while this one is
+    // still open sees a stale generation and its frame comes back "cancelled".
     f.wait("closed again", |a| !a.ui().scanning && a.modals().scan_purpose.is_none());
+    assert_eq!(f.app.import_key().import_text.as_str(), LEGAL, "the scan replaced the typed text");
 
     // A QR with no key: the field keeps the phrase, the notice says why.
     f.app.dispatch(Action::ImportKey(ImportKeyAction::ImportScan));
-    f.wait("overlay again", |a| a.ui().scanning);
+    f.wait("overlay again", |a| a.ui().scanning && a.modals().scan_purpose == Some(ScanPurpose::ImportKey));
     let s = f.app.scan_session();
     let blob: Vec<u8> = (0..17u8).map(|i| 0x80 | i).collect();
     assert_eq!(push(&s, &blob, 0), ScanStep::Done);
