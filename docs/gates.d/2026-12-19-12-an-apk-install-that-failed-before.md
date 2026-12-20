@@ -1,0 +1,1 @@
+An APK install that failed before any test ran ("Can't find service: package", #133's shard 1): the emulator had booted but its package service was not up. The emulator script waits for `adb shell pm path android` (180 s cap) and fails by name.

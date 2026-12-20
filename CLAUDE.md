@@ -14,7 +14,7 @@ built on the `native-ui` branch over a shared, UI-free shell.
 |---|---|
 | Build, push, worktrees, CI failures | [DEVELOPMENT.md](DEVELOPMENT.md) |
 | Which test lives where, and how to run it | [docs/TESTING.md](docs/TESTING.md) |
-| What a PR must pass, and the gate list | [docs/REVIEW.md](docs/REVIEW.md) |
+| What a PR must pass, and the gate list | [docs/REVIEW.md](docs/REVIEW.md); gate entries: `docs/gates.d/` |
 | How the crates and front ends fit | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | How the app should look, read and behave | [docs/DESIGN.md](docs/DESIGN.md) |
 | A design review of UI work | [docs/DESIGN-REVIEW.md](docs/DESIGN-REVIEW.md) |
@@ -38,7 +38,7 @@ built on the `native-ui` branch over a shared, UI-free shell.
 - Contract changes are additive, in their own PR, with one new file in
   `docs/plans/native-ui-contracts.d/`.
 - Every CI failure or review finding also tightens the gate that should have
-  caught it. Add it to the list in [docs/REVIEW.md](docs/REVIEW.md).
+  caught it. Add a file to `docs/gates.d/` (rule: [docs/REVIEW.md](docs/REVIEW.md) section 6).
 - Bump `CLASSIFY_VERSION` whenever a change makes existing notes classify
   differently, or quiet wallets never rescan.
 - `app-core/examples/cli.rs` stdout is data captured by scripts. Diagnostics go to

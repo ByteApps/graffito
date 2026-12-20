@@ -1,0 +1,1 @@
+graffito-ffi `real_tests` flaked twice: a positive "the listener heard section X" was read the instant `wait()` saw the state, but the callback for that publish lands later. A positive assertion on asynchronous delivery polls with a deadline (`heard_soon`). Only a "was NOT delivered" check reads immediately.

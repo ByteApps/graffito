@@ -1,0 +1,1 @@
+A tap right after typing hit the keyboard instead of the button (F02, then `WaveThreeScreensTest.customNodeRow...`). Screen tests click through `settledClick` (keyboard settled, scrolled into view, bounds still). For a flake that only passes when it wins a race, make it lose the race on purpose first, so the fix is proven and not waited out.

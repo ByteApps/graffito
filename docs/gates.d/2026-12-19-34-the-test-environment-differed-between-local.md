@@ -1,0 +1,1 @@
+The test environment differed between local and CI (CI's Core 29.0 node refused a multi-recipient note that the local 31.1 node accepts). The CI node is pinned to the same relay policy, and the version is in the log.

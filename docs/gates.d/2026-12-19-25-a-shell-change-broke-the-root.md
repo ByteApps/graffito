@@ -1,0 +1,1 @@
+A shell change broke the root crate's `core_rpc_wiring_contract` (it walks `graffito-shell/src/app`) and the implementer never saw it: the done-command ran only `cargo check --bin graffito`, not the root lib tests. Any brief that touches `graffito-shell/src/app` includes `cargo test --locked -p graffito --lib` in its done-command.

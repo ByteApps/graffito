@@ -1,0 +1,1 @@
+A gate rule was too broad for a new pattern (the overflow gate treated a scrolling bottom sheet like a dialog). Narrow it with a self-test for both sides and a mutation run, never an allow-list entry.

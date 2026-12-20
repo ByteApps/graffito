@@ -1,0 +1,1 @@
+A CI job's trigger condition was never exercised (#101's re-run job skipped its first real shortage: `needs` reported failure, not cancelled). Test a workflow job's `if:` against the event that should fire it, not only its script body.
