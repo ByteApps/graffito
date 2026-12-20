@@ -19,6 +19,7 @@ const val MAX_LAUNCHES = 3
  * waiting. That is emulator instability, not an app bug, so a launch that misses is closed, the device is woken and
  * unlocked, and the app is launched again, up to [MAX_LAUNCHES] times.
  *
+ * [exactlyOne] waits for one node only (a screen tag, so no transition frame with two screens counts).
  * Both a timeout and the "no compose hierarchies" error count as "not yet" inside the wait. [also] is an extra
  * condition on the fresh scenario that must hold with the tag (a configuration that has to have reached the activity).
  * Only for a launch a relaunch cannot change: a fixture intent, never a real-mode data dir whose state the launch mutates.
@@ -29,12 +30,13 @@ fun launchMainAwaiting(
     tag: String,
     what: String,
     timeoutMs: Long = 10_000,
+    exactlyOne: Boolean = false,
     also: (ActivityScenario<MainActivity>) -> Boolean = { true },
 ): ActivityScenario<MainActivity> {
     for (attempt in 1..MAX_LAUNCHES) {
         val scenario = ActivityScenario.launch<MainActivity>(intent)
         val shown = try {
-            rule.waitUntil(timeoutMs) { tagCountOrZero(rule, tag) > 0 && also(scenario) }
+            rule.waitUntil(timeoutMs) { tagCountOrZero(rule, tag).let { if (exactlyOne) it == 1 else it > 0 } && also(scenario) }
             true
         } catch (e: ComposeTimeoutException) {
             false

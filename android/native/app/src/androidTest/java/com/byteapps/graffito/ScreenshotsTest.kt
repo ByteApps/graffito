@@ -68,7 +68,7 @@ class ScreenshotsTest {
         // Wait until the screen is up AND the activity's configuration has the
         // requested night mode and font scale, then read them (after the wait).
         scenario = launchMainAwaiting(rule, TestEnv.intent(fixture), Ids.screen(route), "fixture '$fixture'",
-            also = { configMatches(it, night, scale) })
+            exactlyOne = true, also = { configMatches(it, night, scale) })
         var fontScale = 0f
         var nowNight = false
         scenario!!.onActivity { fontScale = it.resources.configuration.fontScale; nowNight = isNight(it) }
