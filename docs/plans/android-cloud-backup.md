@@ -134,7 +134,7 @@ prefix.** The alternatives fail:
   iCloud Keychain holds on Apple. Restore then goes through the same
   `parse_key_material` path as import.
 
-Two Block Store entries, named under the app's package:
+Two Block Store entries. Their names carry a `graffito.` prefix, not the package name; Block Store already scopes entries to the calling package and signing key [G]:
 
 | Block Store key | Bytes | Cloud flag |
 | --- | --- | --- |
@@ -148,8 +148,14 @@ proposal for the key reviewer:
   SHA-256(`"graffito-backup-id-v1"` || 0x00 || the trimmed material's UTF-8
   bytes), the same bytes that follow the key entry's prefix.
 - It does not depend on the network or the account. It is not an address or
-  a BIP32 fingerprint, so it does not tie the Google Account to anything on
-  the chain.
+  a BIP32 fingerprint, so for **spending keys** it does not tie the Google
+  Account to anything on the chain: the hash input is secret.
+- **Watch-only material is the exception.** An xpub or descriptor is public,
+  so anyone holding it can compute the same id and link it to the backup.
+  How to handle it is tied to question 8: exclude watch-only keys from
+  backup, key the id with a secret (watch-only has none to use), or keep
+  them and drop the claim for that kind. Until the owner answers, the claim
+  above is made for spending keys only.
 - The notebook fingerprint (`index_fp8`, `app-core/src/identity.rs`) was
   rejected for this. For keys without a master xprv it falls back to
   `realize(material, network, 0, 0)`, which depends on the network and is
@@ -176,12 +182,19 @@ false, so it never leaves the phone that way).
   save leaves it absent, with a test.
 - "Use a different key…" first records a pending clear for it (section 3),
   then removes it.
-- **Saved atomically, result checked.** Today `save_config` writes
-  `config.json` with `let _ = std::fs::write(..)` (`graffito-shell/src/app/mod.rs`,
-  about lines 1494-1496): not atomic, errors discarded. `key_cloud_backup`,
-  `key_backup_id` and the pending clear go through
-  `app_core::secret_file::write_atomic`, and a failure is returned to the
-  caller (section 3, "Saving the intent").
+- **Saved atomically, result checked.** Today `save_config` rewrites the
+  whole of `config.json` from `config_payload()` with
+  `let _ = std::fs::write(..)` (`graffito-shell/src/app/mod.rs`, about lines
+  1494-1496): not atomic, errors discarded. A separate writer for the new
+  fields would be erased by the next settings change. So:
+  - `key_cloud_backup`, `key_backup_id` and `key_backup_pending_clear` go
+    **into `config_payload()`** and are loaded with the rest of the config.
+  - `save_config` itself switches to `app_core::secret_file::write_atomic`
+    and **returns its result**. Existing callers that ignore it keep today's
+    behaviour, and the backup paths check it (section 3, "Saving the
+    intent").
+  - A round-trip test saves the three fields, then changes an unrelated
+    setting and saves again, and asserts all three survive.
 - An install that predates this feature has none. The next unlock computes
   and writes it. Until then, jobs that need it do nothing (intent is off for
   such installs anyway; section 3).
@@ -397,10 +410,12 @@ change only with an acknowledgement.
 
 ### Writes
 
-A write happens only while `Available`. If the fresh check fails inside the
-job, the job writes no key bytes; writing them with the flag false would
-still leave a copy for device-to-device transfer. What it does then follows
-the pause rule.
+A write happens only while `Available`. If the fresh E2EE or screen-lock
+check fails inside the job, the job writes no key bytes; writing them with
+the flag false would still leave a copy for device-to-device transfer. That
+failure is a **pause**: the intent is kept, and the pause rule applies.
+Only a Play services error from `storeBytes` itself counts as a failed write
+and sets the intent off (section 3, "One rule for the Settings switch").
 
 ### The pause rule (E2EE lost later)
 
@@ -478,7 +493,9 @@ on-intent may cause a write for a saved key. Rules:
 - "Keep Google backup off" (section 6) sets it off.
 - **One rule for the Settings switch: it shows on exactly when the intent is
   on AND the state is `live` for `key_backup_id`.**
-  - A write that fails sets the intent off.
+  - A write whose `storeBytes` call returns a Play services error sets the
+    intent off. A failed in-job E2EE or screen-lock check does not: it is a
+    pause that keeps the intent (the Writes section above).
   - A write refused because the backup holds another id also sets the intent
     off, and opens the replace confirm (section 4).
   - The reconcile rule makes no `storeBytes` call when the entries already
@@ -501,8 +518,16 @@ or the create guard in question 11), its target id is saved next to the
 intent as `key_backup_pending_clear`, under the same atomic-save rules.
 
 - The reconcile rule honours it on every probe, **with or without a local
-  key**, until the state entry for that id is tombstoned. It then removes
-  the record.
+  key**. The record is done, and removed, when **both** hold:
+  - the state entry is a tombstone **or** names another id;
+  - the key entry no longer holds the old material: it is a tombstone, or
+    its material hashes to a different id. The queued job computes that in
+    the platform layer and zeroizes the bytes.
+- **A newer key's acknowledged write already counts as done.** There is one
+  state slot, so once the replacing key's write holds it, the old id's clear
+  would otherwise be refused on every probe forever. The replacing write
+  overwrites the key entry too, so both conditions hold and the record
+  goes.
 - This is the one exception to "no local key: untouched". It applies only to
   an id the user acknowledged.
 - **On reset:** first record the pending clear for the current
@@ -525,10 +550,18 @@ next Welcome.
   for the old id (`ack_replace`).
 - Open question 11 asks the owner to confirm the off case. Clearing may
   destroy the old key's only copy.
-- **The create guard waits for a fresh stamp.** On a restored phone,
-  `saved_key_present` arrives late, after the backup-queue refresh. Until
-  the stamp is `fresh`, `create_guard_pending` stays true. A create or
-  import then asks first, as it does today while the boot probe is pending.
+- **The create guard waits until the backup state is known.** On a restored
+  phone, `saved_key_present` arrives late, after the backup-queue refresh.
+  `create_guard_pending` stays true while the state entry has not been read:
+  - before the first probe answers (`fresh: false`);
+  - while the result is `Unknown`;
+  - while it is `NoPlayServices` and there is no local key.
+
+  A failed probe does not count as an answer. A create or import in that
+  time asks the guard question first ("Replace the saved key?"), as it does
+  today while the boot probe is pending. Wording for the unknown case is a
+  proposal for design review: "Graffito couldn't check for a saved key in
+  Google backup. A new key may replace one there." (proposal)
 
 ## 4. Restore flow
 
@@ -580,14 +613,20 @@ pub fn presence_gate(prompt: &str) -> Result<(), String>;
 /// key; never stores.
 pub fn cloud_backup_read_verified(account: &str)
     -> Result<Option<Zeroizing<String>>, String>;
+// At the JNI edge the bytes arrive as Zeroizing<Vec<u8>>; they become a
+// Zeroizing<String> only through a checked UTF-8 conversion (invalid UTF-8
+// is "backup damaged", and the bytes are zeroized either way).
 ```
 
 1. **The presence check runs first, on the tap's own worker**
    (`presence_gate`, the hook into `PlatformHost::authenticate`), as Apple
    gates a synced item. It is not on the backup queue, so a person taking a
    minute over the prompt stalls nothing.
-2. **If a local blob exists**, the existing local read runs and the source is
-   `Local`.
+2. **If a local blob exists**, the branch calls `load_secret_protected`, not
+   `load_secret_gated`. `load_secret_gated` runs `user_presence_check`
+   itself (`android.rs`, about lines 689-692), which would prompt a second
+   time. The source is `Local`. A test counts exactly one presence prompt per
+   tap, on both branches.
 3. **Otherwise one job is queued on the backup queue.** It reads both entries
    in a single `retrieveBytes`, checks both prefixes, and computes the
    material's backup id **in the platform layer**. It returns the material
@@ -606,7 +645,14 @@ pub fn cloud_backup_read_verified(account: &str)
    `store_secret_protected` may** (step 0 of the keystore hardening, finding
    B4). The reviewer checks this first. That save writes `key_backup_id` and
    skips the Block Store write.
-6. **After a restore,** the backup queue runs the fresh E2EE check, because
+6. **Before anything is queued, the intent is persisted on** with
+   `write_atomic`, and the save is checked. `config.json` does not come over
+   in a restore (`allowBackup="false"`), and a missing intent means off. A
+   probe queued first would therefore treat the restored backup as "intent
+   off" and clear it. If the save fails, the restore still completes, but no
+   probe is queued for the backup until a save succeeds. A test restores with
+   no `config.json` and asserts the backup is not cleared.
+7. **Then, after a restore,** the backup queue runs the fresh E2EE check, because
    whether a restored entry keeps its cloud flag on the new phone is
    UNVERIFIED (U0 measures it):
    - `Available` and intent on: rewrite with the flag on (three phases, same
@@ -614,8 +660,8 @@ pub fn cloud_backup_read_verified(account: &str)
    - Definitive false: clear and show the off-and-disabled reason. A local
      key now exists, so the pause rule allows it.
    - `Unknown` or `NoPlayServices`: touch nothing.
-7. `activate_restored` then runs as today: auto-unlock on, first notebook,
-   notebook list. The intent is set to on.
+8. `activate_restored` then runs as today: auto-unlock on, first notebook,
+   notebook list. (The intent was already set on in step 6.)
 
 ### The key-lost state (U5, only if the owner agrees: question 7)
 
@@ -750,12 +796,16 @@ The contracts doc keeps key storage in Rust (`graffito_platform`), off
 - **Secret handling across JNI:**
   - Material crosses only as `byte[]` in Kotlin, never a `String`, and is
     zeroed after each call.
-  - In Rust it is a `Zeroizing<Vec<u8>>`, zeroized after use.
+  - In Rust it is a `Zeroizing<Vec<u8>>` at the JNI edge. It becomes the
+    `Zeroizing<String>` that `cloud_backup_read_verified` returns only
+    through a checked UTF-8 conversion, with no other copy.
   - Error text is built from Play services status codes only, never from
     exception messages or the bytes.
 - **A small Kotlin class** (`platform/BlockStoreBridge.kt`) makes the Play
   services calls. It has static methods on `byte[]`, `boolean` and `int`,
-  and blocks on each `Task` with a timeout.
+  and blocks on each `Task` with a timeout: **10 seconds** per call,
+  proposed. A timeout returns `Unknown`, never a definitive answer, and U0
+  measures real call times so the number can be tuned before U1 ships.
   - Kotlin is needed because JNI's `FindClass` resolves through the calling
     Java frame's class loader. A Rust worker thread has no app frame, so it
     cannot see app classes (INFERRED from JNI behaviour; U0 confirms it).
@@ -1151,7 +1201,9 @@ decided. There are four such unknowns today:
 6. **Network and account hint.** Store the network (and account index) in
    the state entry? **This must be answered before U1 freezes the format.**
 7. **The key-lost recovery from backup** (U5). Offer it?
-8. **Watch-only keys.** Back up an xpub or descriptor too?
+8. **Watch-only keys.** Back up an xpub or descriptor too? If yes, its
+   backup id is linkable by anyone holding the xpub (section 2): drop the
+   "not tied to the chain" claim for watch-only, or exclude them.
 9. **The label.** "Back up to your Google Account" (design review keeps it),
    or another?
 10. **The Play services dependency** and its licence in an Apache-2.0 repo:
@@ -1207,7 +1259,7 @@ its notes.
 | F2 | §2 backup id, §7 golden vectors | Material-only SHA-256 with a domain tag; `index_fp8` rejected with the reason |
 | F3 | §4 offering it, §6 Welcome | No-lock Welcome state; Continue disabled with reason; backup untouched |
 | F4 | §2 threat model, §6 copy and notes, §7 D1 and U0 leg 7 | Copy limited to sources; D1 records the old-lock ask with a wrong-lock control; uninstall note |
-| F5 | §4 the tap step 6, §7 U0 leg 6 | Fresh check after restore; restored flag measured |
+| F5 | §4 the tap step 7, §7 U0 leg 6 | Fresh check after restore; restored flag measured |
 | F6 | §7 U0 isolation and packages, §9 Q12 | Own entry names, test vectors, delete by name, packages named |
 | F7 | §5 platform layer, §7, §8 rollout | Compile-time `block-store` feature; zero calls when off |
 | Notes: `isDeviceSecure` | §3 availability | Independent condition for `Available` |
@@ -1269,3 +1321,11 @@ its notes.
 | DR30 InfoHint layout | §5 `cloud_backup_info` | No `supportingContent` when info is non-empty; `InfoHint(text, title, detail)` directly under the row |
 | DR31 lockless create line | §6 other dialogs, §5 fixtures | First paragraph, 12 dp, two buttons; fixture `modal-replace-saved-key-backup-no-lock`, no scroll at the largest font |
 | DR32 design notes | §6 copy, §5 OnboardingView | Upgrader snackbar marked as an option; "not available" removal snackbar stays until dismissed; `saved_key_needs_lock` dropped in favour of `saved_key_blocked_reason` |
+| CR1 restore cleared by the first probe | §4 the tap, steps 6 to 8 | Holds. Intent is persisted on with `write_atomic` before any post-restore probe is queued; test restores with no `config.json` |
+| CR2 `save_config` erases the fields | §2 where the id lives | Holds. Fields go into `config_payload()`; `save_config` uses `write_atomic` and returns its result; round-trip test across an unrelated save |
+| CR3 a pending clear stuck forever | §3 a pending acknowledged clear | Holds. Done when the state is a tombstone or another id AND the key entry no longer holds the old material |
+| CR4 failed write vs pause | §3 Writes, §3 one rule for the Settings switch | Holds. A failed in-job E2EE or lock check is a pause (intent kept); only a `storeBytes` error sets intent off |
+| CR5 two prompts per tap | §4 the tap, step 2 | Holds. The local branch calls `load_secret_protected` after `presence_gate`; one-prompt test |
+| CR6 guard drops on a failed probe; no timeout | §3 the create guard, §5 Kotlin class | Holds. Guard pending while the state is unknown (`fresh: false`, `Unknown`, or `NoPlayServices` with no local key); 10 s per `Task`, proposed; a timeout gives `Unknown` |
+| CR7 watch-only id is linkable | §2 backup id, §9 Q8 | Holds. The claim is limited to spending keys; the watch-only choice is tied to question 8 |
+| CR8 two secret types; package-prefix wording | §4 signature note, §5 secret handling, §2 entry names | Holds. `Zeroizing<Vec<u8>>` at the JNI edge, then a checked UTF-8 conversion to `Zeroizing<String>`; names described as `graffito.`-prefixed and scoped by Block Store to the package |
