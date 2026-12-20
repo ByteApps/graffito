@@ -999,8 +999,9 @@ impl State {
             }
             Action::Onboarding(OnboardingAction::RestoreSavedKey) => {
                 println!("cb: restore-saved-key");
-                // Published before the worker answers, so the answer is
-                // always a change (see native-ui-contracts.d).
+                // Clears the status first, so the status the answer shows
+                // belongs to this restore; the client ends its busy state on
+                // `welcome_answers` (see native-ui-contracts.d).
                 self.on_restore_saved_key_start();
                 // The gated read waits on a person: a worker, never the actor.
                 // A panicked read still answers (as a keychain error), or the

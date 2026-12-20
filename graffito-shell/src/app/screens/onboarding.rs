@@ -246,10 +246,12 @@ pub fn answer_welcome(&mut self, handler: impl FnOnce(&mut Self)) {
 /// actor: the outcome (route change, status, key gone or key lost), then the
 /// answer counter.
 pub fn finish_restore(&mut self, r: Result<Option<String>, String>) {
-        if let Some(m) = apply_restore_result(&mut self.view, r) {
-            self.activate_restored(m, true); // onboarding exit
-        }
-        self.welcome_answered();
+        // Answered even if the activation panics on the actor.
+        self.answer_welcome(|s| {
+            if let Some(m) = apply_restore_result(&mut s.view, r) {
+                s.activate_restored(m, true); // onboarding exit
+            }
+        });
     }
 
 pub fn on_door_import(&mut self) {

@@ -604,6 +604,21 @@ fn welcome_answers_counts_a_create_whose_handler_panics() {
     }
 }
 
+/// The restore's activation panics on the actor: still answered, once, and
+/// the panic is passed on.
+#[test]
+fn welcome_answers_counts_a_restore_whose_activation_panics() {
+    use crate::app::PANIC_NEXT_WELCOME_HANDLER;
+    let mut st = saved_file_found();
+    let before = answers(&st);
+    PANIC_NEXT_WELCOME_HANDLER.with(|p| p.set(true));
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| st.finish_restore(Ok(Some(ABANDON.to_string())))));
+    assert!(r.is_err(), "the panic is passed on");
+    assert!(!PANIC_NEXT_WELCOME_HANDLER.with(|p| p.get()), "the seam fired");
+    assert_eq!(answers(&st), before + 1, "answered once");
+    assert!(!st.has_material(), "the activation never ran");
+}
+
 /// The restore finds the key gone (`Ok(None)`): no status, no route change.
 #[test]
 fn welcome_answers_counts_a_restore_that_finds_no_key() {
