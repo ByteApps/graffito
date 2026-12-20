@@ -22,7 +22,7 @@ origin_names_repo() {
   case "$url" in
     git@github.com:*) path="${url#git@github.com:}" ;;
     https://github.com/*) path="${url#https://github.com/}" ;;
-    https://*@github.com/*) path="${url#https://*@github.com/}" ;;
+    https://*@github.com/*) u="${url#https://}"; case "${u%%@*}" in */*) return 1 ;; esac; path="${url#https://*@github.com/}" ;;
     ssh://git@github.com/*) path="${url#ssh://git@github.com/}" ;;
     ssh://git@github.com:[0-9]*/*) path="${url#ssh://git@github.com:}"; path="${path#*/}" ;;
     *) return 1 ;;
@@ -60,7 +60,7 @@ if [ "${1:-}" = "--self-test" ]; then
     git -C "$t/r" remote set-url origin "$u"
     rc=0; (cd "$t/r" && origin_names_repo ByteApps/graffito) || rc=$?;  expect "origin $u accepted" 0 "$rc"
   done
-  for u in https://evilgithub.com/ByteApps/graffito.git git@github.com:ByteAppsXgraffito.git; do
+  for u in https://evilgithub.com/ByteApps/graffito.git git@github.com:ByteAppsXgraffito.git https://evil.example/a@github.com/ByteApps/graffito.git; do
     git -C "$t/r" remote set-url origin "$u"
     rc=0; (cd "$t/r" && origin_names_repo ByteApps/graffito) || rc=$?;  expect "origin $u rejected" 1 "$rc"
   done

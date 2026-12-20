@@ -332,8 +332,8 @@ jobs:
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       # Download every dependency and build both APKs before the emulator starts, retrying only a download
       # failure; the loop lives in scripts/gradle-build-retry.sh, which has a captured-log self-test (above).
-      # Limit from run 50615356169 (green): Gradle build 2 min 42 s. Worst case: attempt 1 fails late (~4 min),
-      # wait 1, attempt 2 a slow refresh build (~9), wait 2, attempt 3 (~9) = ~25 min, inside 30.
+      # Measured, run 50615356169 (green): Gradle build 2 min 42 s. ESTIMATED, not measured: attempt 1 failing late
+      # (~4 min), refresh builds (~9 each), plus waits of 1 and 2 = ~25 min, inside 30. Re-measure from a retried run.
       - name: Build the app and test APKs (retry downloads)
         timeout-minutes: 30
         working-directory: android/native

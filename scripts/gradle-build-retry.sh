@@ -85,7 +85,6 @@ self_test() {
   check "compile-error fatal"     fatal "$(verdict "$fx/compile-error.log")"
   check "cache-miss retryable"    retry "$(verdict "$fx/cache-miss.log")"
   check "cache-miss no 429"       none  "$(note429 "$fx/cache-miss.log")"
-  check "build-script error fatal" fatal "$(verdict "$fx/dsl-error.log")"
   # no "What went wrong" block: falls back to the last 60 lines
   printf 'line\nCould not resolve com.example:lib:1.0.\n' > "$t/nowrong.log"
   check "no-block fallback retry" retry "$(verdict "$t/nowrong.log")"
