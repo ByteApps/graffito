@@ -1,6 +1,6 @@
 # Android: cloud backup of the key through Block Store
 
-Status: DESIGNED, not built (2026-12-19; revised after eleven rounds of key, design and code review, 2026-12-20; round 6 collapsed the storage to one Block Store entry; owner decisions recorded in section 9). Goal: Android gets the
+Status: DESIGNED, not built (2026-12-19; revised after twelve rounds of key, design and code review, 2026-12-20; round 6 collapsed the storage to one Block Store entry; owner decisions recorded in section 9). Goal: Android gets the
 equivalent of Apple's "Back up to iCloud" switch, using Google's Block
 Store (part of Google Play services). It is offered only where Block Store
 reports end-to-end encryption, and is not offered anywhere else (owner's
@@ -290,8 +290,9 @@ The backup fields in `config.json`, all non-secret:
     about lines 264 and 304); the order is reversed.
 - **The pending bind is the whole payload** (R4 of round 8). The id, the
   intent, any change to `key_backup_removed`, the consumption of
-  `key_backup_replacing` and of `key_backup_suspended_off` (D6), and
-  `key_backup_unsettled` enter memory together
+  `key_backup_replacing` and of `key_backup_suspended_off` (D6),
+  `key_backup_unsettled`, and on a restore the detected network (section 4,
+  step 4a, round 12) enter memory together
   and reach disk together: in the bind save, and in any `save_config` that
   carries the pending bind, including `activate`'s mid-activation saves
   (section 3, durable state). No part of it is written alone.
@@ -315,6 +316,11 @@ The backup fields in `config.json`, all non-secret:
   same silent C1 decrypt as the pause rule (C1 of round 7, section 3; round
   10): the blob is loaded without a prompt, its id must equal the binding,
   and the material is zeroized; any failure leaves the record untouched.
+  **It runs only when a C1 result is needed to dispatch a clear** (round
+  12): only after a read has found a key record for the bound id with the
+  intent off, and at most once per process for that id (the result is kept
+  in memory, as an id match only, until the binding or the key-lost state
+  changes). It is never run on a probe that would not store.
 - **Saved atomically, result checked.** Today `save_config` rewrites the
   whole of `config.json` from `config_payload()` with
   `let _ = std::fs::write(..)` (`graffito-shell/src/app/mod.rs`, about lines
@@ -1115,9 +1121,13 @@ next Welcome. **Order and precedence** (F6 of round 6):
    crypto unit, `graffito-platform`) changes `delete_secret` to delete the
    alias **first** and return its error, and only then remove the blob
    (that result returned too). **A missing alias counts as success**
-   (round 11): `containsAlias` false, or a `KEY_NOT_FOUND` from
-   `deleteEntry`, means there is nothing to delete, which is the key-lost
-   `AliasMissing` case; only another error fails the reset. A failed alias delete stops the reset with
+   (round 11, narrowed in round 12): only `getKey` returning null, or
+   `deleteEntry` failing with `KEY_NOT_FOUND`, means there is nothing to
+   delete, which is the key-lost `AliasMissing` case. **`containsAlias`
+   false is unknown, not missing**: `android.rs` (about lines 112-118)
+   notes that it returns false on any keystore error, so it cannot
+   establish absence; a `containsAlias` false stops the reset with an
+   error. Any other error fails the reset too. A failed alias delete stops the reset with
    an error while the blob is still there: the key is unchanged, so a
    usable key still unlocks and Settings, with "Use a different key…",
    stays reachable for a retry (a key-lost phone stays in the same
@@ -1424,10 +1434,15 @@ pub fn cloud_backup_read_verified(account: &str, removed: &[String])
    is the existing switch, which also resets the notebook index. **This is
    the one exception to "nothing enters memory before the store
    succeeds"** (C7, R4): the parse needs the network first, so the restore
-   sets the detected network in memory before `activate`, and if the
-   Keystore store or the bind save fails it puts the previous network back
-   (memory only; disk was never changed). The network then reaches disk in
-   the bind save, with the rest of the pending bind. How U3a wires this
+   sets the detected network in memory before `activate`. It puts the
+   previous network back **only when the Keystore store itself fails**
+   (round 12). Once the store has succeeded, the new key is the phone's key,
+   so the detected network stays: it joins the pending bind (R4) and
+   reaches disk in the bind save or in any later `save_config` that carries
+   the pending bind. If the bind save fails, the network stays in memory
+   with the pending bind and is retried with it; `activate`'s
+   mid-activation saves may already have written it, which is correct for
+   the stored key. How U3a wires this
    into `activate` is INFERRED from those two sites and is checked there.
    The detection reads only the prefix or version byte and logs nothing.
    Watch-only material is backed up (question 8), so its prefixes count.
@@ -2268,10 +2283,12 @@ bound** (N5 of round 6), so zero never just means "no id yet".
     any kind follows (counted across boot and resume probes).
   - **The "removed" copy:** after this install stored a tombstone for X,
     Settings shows "removed", never "stays only on this phone".
-  - **Reset with a missing alias** (round 11): `containsAlias` false, and
-    separately `deleteEntry` reporting `KEY_NOT_FOUND`: the reset succeeds,
-    the blob is removed, and the restore that follows stores under a fresh
-    key.
+  - **Reset with a missing alias** (round 11, fixed in round 12): `getKey`
+    returning null, and separately `deleteEntry` reporting `KEY_NOT_FOUND`:
+    the reset succeeds, the blob is removed, and the restore that follows
+    stores under a fresh key. `containsAlias` returning false (a keystore
+    error) stops the reset with an error and removes nothing (negative
+    control).
   - **Reset with a failing `deleteEntry`:** the fake returns an error; the
     blob is still on disk, the reset stops with an error, the key still
     unlocks, the listed id's record is tombstoned by the listed-id rule
@@ -2288,8 +2305,11 @@ bound** (N5 of round 6), so zero never just means "no id yet".
     the other one, each activate under the network the material names
     (test vectors only); a recovery phrase and a 32-byte hex key restore
     under the current network; a test-prefix key on a mainnet phone
-    restores under testnet4; a failed store puts the previous network back
-    in memory; the account is the phone's current one (0 on a fresh
+    restores under testnet4; a failed Keystore store puts the previous
+    network back in memory; a mainnet phone restoring a `tprv` whose store
+    succeeds but whose bind save fails keeps the test network in memory
+    and carries it with the pending bind, and the next successful save
+    writes it (round 12); the account is the phone's current one (0 on a fresh
     install).
   - **Import of the same key X with X's record present, not `Available`:**
     the bind records missing; no tombstone is dispatched (counted).
@@ -2616,7 +2636,12 @@ index on restore, and the networks the material cannot name.
     four review rounds kept finding. **Recommendation:** accept one entry
     with the `peek` mitigation; it does not change who can read the key
     (any code in the app process can call `retrieveBytes`), only how often
-    the key sits in the app's memory. U0 leg 13 measures part of it. The key
+    the key sits in the app's memory. U0 leg 13 measures part of it. A
+    second, smaller exposure sits beside it (round 12): the silent C1 load
+    of the local key before an unlock, for an explicit-off clear or the
+    pause rule, decrypts the key in the app process without a prompt; it
+    runs only when a C1 result is needed to dispatch a clear, at most once
+    per process for that id (section 2, "Before an unlock"). The key
     reviewer (round 7) recommends accepting it with three changes, now in
     the plan: the entry is read only when needed (section 2, "Fewer reads");
     row-1 retries are capped; and `peek` is a pure byte parser, with
@@ -2710,7 +2735,8 @@ fixes to the new field) and a code review (five important findings and six
 nits), recorded as "KR1 (round 10)" to "KR3 (round 10)" and "CR19" to
 "CR29". Round 11, the last plan round, is a code review of round 10 (six
 important findings and two nits), recorded as "CR30" to "CR37"; what it
-could not settle is listed under "Open at merge". Where a later round changed an earlier fix, the earlier row says
+could not settle is listed under "Open at merge". A short round 12 fixed
+two more findings and two nits, recorded as "CR38" to "CR41". Where a later round changed an earlier fix, the earlier row says
 so; rows marked "superseded by S1" described the two-entry layout that
 round 6 removed.
 
@@ -2870,7 +2896,11 @@ round 6 removed.
 | CR31 (round 11) a failed store after the unbind | §2 binding order, §3 new key, durable state, §7 | Deferred: a pre-store save carries only `key_backup_replacing`; the binding changes only in the bind save after the store succeeds; a failed store leaves the old binding and intent. A crash between store and bind leaves a stale but harmless binding (writes need verification, clears run C1). Test added |
 | CR32 (round 11) import of the same key while not `Available` | §3 "At save", §7 | An import binds missing, as a restore does, whenever a record for that id may exist (create is excluded: a new key has none); never tombstones a record the user did not turn off. KR1 extended to a disk binding of X with intent off (the key-lost boot's phrase import) |
 | CR33 (round 11) a failed write queues a clear | §3 failure and writes, §9 Q14, §7 | Off only for a failed first write with no prior record; a failed rewrite of an existing same-id record records missing |
-| CR34 (round 11) `delete_secret` on a missing alias | §3 reset step 3, §7, U0 leg 14 | A missing alias (`containsAlias` false, `KEY_NOT_FOUND`) counts as success; U0 leg 14 records `deleteEntry`'s behaviour there |
+| CR34 (round 11) `delete_secret` on a missing alias | §3 reset step 3, §7, U0 leg 14 | A missing alias (`getKey` null, or `deleteEntry` with `KEY_NOT_FOUND`) counts as success; round 12: `containsAlias` false is unknown and stops the reset; U0 leg 14 records `deleteEntry`'s behaviour there |
 | CR35 (round 11) restore of network-bound material | §4 step 4a, §2 "Not stored", §9 Q6, §8 gate rule, §7, Where things stand | The network is detected from the material's prefix or version byte and set before `activate` (the one exception to C7, reverted on failure); phrases and hex use the current network; a test-prefix key uses the current test network or testnet4. The account index is not detectable. Both are owner questions under "Open at merge" that gate U1's freeze |
 | CR36 (round 11) the field ordinal | §9 Q19, D6 row | "A `config.json` field" |
 | CR37 (round 11) plans index | none | graffito has no plans index with a Status column; `docs/ARCHITECTURE.md` "Where to look next" lists a few plans by path without status, and was left unchanged |
+| CR38 (round 12) the network after a successful store | §4 step 4a, §7 | The previous network comes back only when the Keystore store fails; after a successful store the detected network joins the pending bind (R4). Test: mainnet phone, `tprv` restore, store OK, bind save failing, the test network kept |
+| CR39 (round 12) `containsAlias` false is unknown | §3 reset step 3, §7, CR34 row | Missing only from `getKey` null or `deleteEntry` with `KEY_NOT_FOUND`; a `containsAlias` false stops the reset. The round-11 test now uses those and keeps `containsAlias` false as a negative control |
+| CR40 (round 12) the silent pre-unlock C1 load | §2 before an unlock, §9 Q16 | Runs only when a C1 result is needed to dispatch a clear, at most once per process for that id; named beside Q16's exposure |
+| CR41 (round 12) gate entry | `docs/gates.d/` | One entry records the plan-review lesson |

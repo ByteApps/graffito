@@ -1,0 +1,1 @@
+The Android cloud backup plan review found 37 issues across 11 rounds; the layer at fault was the plan itself (every round reopened design text that no measurement had pinned down). The gate: a U-step plan freezes only after its measured spike (U0) has run, and findings after the freeze go to the U-step diffs, not to further plan rounds.
