@@ -1,6 +1,7 @@
-//! Source check: an integration test here that can reach the keychain (it
-//! stores, loads or deletes a secret, or starts a real driver, whose
-//! handlers may) forces and asserts the in-memory backend first.
+//! Source check: an integration test here that can reach the keychain (any
+//! `keychain::` path, a secret store, load, delete or reveal, an
+//! `identity_exists` or `is_synced` probe, or a real driver, whose handlers
+//! may) forces and asserts the in-memory backend first.
 //! `GRAFFITO_KEYCHAIN_MEMORY=1` alone is ignored without the platform's test
 //! hooks, so under `cargo test --release` such a test would reach the
 //! developer's real keychain.
@@ -61,13 +62,24 @@ fn functions(src: &str) -> Vec<(bool, String, &str)> {
     out
 }
 
+/// The first `pat` in `s` not preceded by an identifier character.
+fn find_word(s: &str, pat: &str) -> Option<usize> {
+    s.match_indices(pat)
+        .map(|(i, _)| i)
+        .find(|&i| i == 0 || !matches!(s.as_bytes()[i - 1], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_'))
+}
+
 #[test]
 fn every_keychain_reaching_test_forces_the_memory_backend_first() {
     // Built by concatenation, so this file does not match itself.
     let triggers = [
+        concat!("keychain", "::"),
         concat!("store_", "secret"),
         concat!("load_", "secret"),
         concat!("delete_", "secret"),
+        concat!("reveal_", "secret"),
+        concat!("identity_", "exists"),
+        concat!("is_", "synced"),
         concat!("Driver::", "start("),
     ];
     let force = concat!("force_memory_", "keychain();");
@@ -75,9 +87,15 @@ fn every_keychain_reaching_test_forces_the_memory_backend_first() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let mut files = Vec::new();
     rust_files(&dir, &mut files);
-    let first_trigger = |s: &str| triggers.iter().filter_map(|t| s.find(t)).min();
+    // Whole words only: `test_keychain::` (the force itself) is not a
+    // `keychain::` path.
+    let first_trigger = |s: &str| triggers.iter().filter_map(|t| find_word(s, t)).min();
     let (mut matched, mut fns_checked) = (0, 0);
     for f in files {
+        // This file names the triggers in its docs; it reaches nothing.
+        if f.file_name().is_some_and(|n| n == "keychain_tests_force_memory.rs") {
+            continue;
+        }
         let src = std::fs::read_to_string(&f).expect("read");
         if first_trigger(&src).is_none() {
             continue;

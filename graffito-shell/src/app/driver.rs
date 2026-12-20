@@ -129,9 +129,28 @@ pub struct DriverOptions {
 /// Neither the [`keychain::KEY_LOST`] sentinel nor `"cancelled"`.
 pub const KEYCHAIN_WORKER_FAILED: &str = "the saved key could not be read";
 
-/// What [`Ctx::off_thread_answered`] hands `apply` when `work` panicked. It
-/// carries nothing: the payload is dropped on the worker, unread.
-pub(crate) struct WorkerPanicked;
+/// What [`Ctx::off_thread_answered`] hands `apply` when `work` panicked or
+/// its thread could not be started. It carries nothing: a panic payload is
+/// dropped on the worker, unread.
+pub(crate) struct WorkerFailed;
+
+#[cfg(test)]
+thread_local! {
+    /// Test seam: the next [`spawn_worker`] on this thread fails, as if the
+    /// OS could not make a thread.
+    static FAIL_NEXT_SPAWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Start a worker thread, reporting failure instead of panicking
+/// (`std::thread::spawn` panics when the OS cannot make a thread).
+fn spawn_worker(f: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+    #[cfg(test)]
+    if FAIL_NEXT_SPAWN.with(|c| c.replace(false)) {
+        drop(f);
+        return Err(std::io::Error::other("spawn_worker test seam"));
+    }
+    std::thread::Builder::new().spawn(f).map(drop)
+}
 
 /// "A host call that can block on a person (file dialog, clipboard, URL,
 /// biometric prompt) is in progress". The front end's host adapter holds a
@@ -647,7 +666,8 @@ impl Ctx {
 
     /// [`Ctx::off_thread`] for a worker whose answer something waits on (the
     /// restore ends Welcome's busy state): if `work` panics, `apply` still
-    /// runs, with `Err(WorkerPanicked)`. The `alive` checks are the same as
+    /// runs, with `Err(WorkerFailed)`, and so it does if the thread cannot be
+    /// started. The `alive` checks are the same as
     /// `off_thread`'s: a stopped driver's worker neither reaches `work` nor
     /// posts. Whatever `work` held is dropped by the unwind, as before; the
     /// payload is dropped here without being read, so it never reaches a
@@ -657,25 +677,41 @@ impl Ctx {
         &self,
         delay: Duration,
         work: impl FnOnce() -> T + Send + 'static,
-        apply: impl FnOnce(&mut State, Result<T, WorkerPanicked>) + Send + 'static,
+        apply: impl FnOnce(&mut State, Result<T, WorkerFailed>) + Send + 'static,
     ) {
         let poster = self.poster.clone();
         let alive = self.alive.clone();
-        std::thread::spawn(move || {
+        // `apply` waits in a slot both the worker and a failed spawn reach:
+        // whichever runs takes it, so it is posted at most once.
+        let slot = Arc::new(Mutex::new(Some(apply)));
+        let (w_slot, w_poster, w_alive) = (slot.clone(), poster.clone(), alive.clone());
+        let spawned = spawn_worker(move || {
             std::thread::sleep(delay);
             // A stopped driver's workers must not reach the keychain either.
-            if !alive.load(Ordering::SeqCst) {
+            if !w_alive.load(Ordering::SeqCst) {
                 return;
             }
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).map_err(|payload| {
                 drop(payload);
                 eprintln!("cb: worker-panic (answered)");
-                WorkerPanicked
+                WorkerFailed
             });
-            if alive.load(Ordering::SeqCst) {
-                post(&poster, move |s| apply(s, r));
+            if w_alive.load(Ordering::SeqCst) {
+                if let Some(apply) = w_slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    post(&w_poster, move |s| apply(s, r));
+                }
             }
         });
+        // The OS would not start a thread: answer now, as a failed worker,
+        // instead of panicking on the actor and never answering.
+        if spawned.is_err() {
+            eprintln!("cb: worker-spawn-failed (answered)");
+            if alive.load(Ordering::SeqCst) {
+                if let Some(apply) = slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    post(&poster, move |s| apply(s, Err(WorkerFailed)));
+                }
+            }
+        }
     }
 
     /// Restartable single-shot: only the LAST call within `COMPOSE_DEBOUNCE`
@@ -907,7 +943,7 @@ fn startup(st: &mut State, ctx: &Ctx) {
                 }
                 keychain::load_secret_protected(KEYCHAIN_ACCOUNT, "unlock your Graffito identity")
             },
-            |s, r| s.apply_unlock_result(r.unwrap_or_else(|WorkerPanicked| Err(KEYCHAIN_WORKER_FAILED.to_string()))),
+            |s, r| s.apply_unlock_result(r.unwrap_or_else(|WorkerFailed| Err(KEYCHAIN_WORKER_FAILED.to_string()))),
         );
     } else {
         println!("cb: boot auto-unlock=0");
@@ -919,6 +955,13 @@ fn startup(st: &mut State, ctx: &Ctx) {
         // answers "found", so the create guard asks and the door offers a
         // restore; if nothing is there, that restore's `Ok(None)` hides the
         // door and sets no status. Never "absent".
+        //
+        // Trade-off (reviewed): on a fresh install, where nothing is saved,
+        // a panicked probe still shows the "Continue with saved key" door and
+        // makes a create ask before replacing a wallet that is not there. A
+        // wrong door costs one tap; answering "absent" when a wallet IS
+        // there would let a create replace it without asking. See
+        // docs/plans/native-ui-contracts.d/2026-12-20-02-boot-check-panic-fails-closed.md.
         let fail = ctx.fail_boot_key_check;
         ctx.off_thread_answered(
             BOOT_DEFERRED_DELAY,
@@ -931,7 +974,8 @@ fn startup(st: &mut State, ctx: &Ctx) {
                 found
             },
             |s, r| {
-                let found = r.unwrap_or(true); // a panicked probe: fail closed
+                // A panicked or unstarted probe: fail closed (see above).
+                let found = r.unwrap_or(true);
                 s.apply_saved_key_probe(found)
             },
         );
@@ -1048,7 +1092,7 @@ impl State {
                         }
                         keychain::load_secret_gated(KEYCHAIN_ACCOUNT, "unlock your Graffito identity")
                     },
-                    |st, r| st.finish_restore(r.unwrap_or_else(|WorkerPanicked| Err(KEYCHAIN_WORKER_FAILED.to_string()))),
+                    |st, r| st.finish_restore(r.unwrap_or_else(|WorkerFailed| Err(KEYCHAIN_WORKER_FAILED.to_string()))),
                 );
             }
             Action::Modals(a) => self.dispatch_modals(a),
@@ -1111,6 +1155,29 @@ mod off_thread_answered_tests {
         }
     }
 
+    /// The OS cannot start the worker thread: the answer is posted at once
+    /// (as `Err(WorkerFailed)`), `work` never runs, and a stopped driver
+    /// still posts nothing.
+    #[test]
+    fn a_worker_that_cannot_start_still_answers_unless_stopped() {
+        for alive in [true, false] {
+            let wakes = Arc::new(AtomicUsize::new(0));
+            let ran = Arc::new(AtomicBool::new(false));
+            let r2 = ran.clone();
+            FAIL_NEXT_SPAWN.with(|c| c.set(true));
+            ctx(alive, &wakes).off_thread_answered(
+                Duration::ZERO,
+                move || r2.store(true, Ordering::SeqCst),
+                |_, _| {},
+            );
+            assert!(!FAIL_NEXT_SPAWN.with(|c| c.get()), "the seam fired");
+            assert_eq!(wakes.load(Ordering::SeqCst), usize::from(alive), "alive={alive}: answered iff the driver runs");
+            std::thread::sleep(Duration::from_millis(50));
+            assert!(!ran.load(Ordering::SeqCst), "work never ran");
+            assert_eq!(wakes.load(Ordering::SeqCst), usize::from(alive), "alive={alive}: posted at most once");
+        }
+    }
+
     /// A stopped driver's worker neither runs `work` (no keychain call) nor
     /// posts. The live control, whose `work` panics, shows the same setup
     /// does observe a run and a post.
@@ -1134,7 +1201,7 @@ mod off_thread_answered_tests {
                 ran.store(true, Ordering::SeqCst);
                 panic!("off_thread_answered test");
             },
-            |_, _: Result<(), WorkerPanicked>| {},
+            |_, _: Result<(), WorkerFailed>| {},
         );
         let end = std::time::Instant::now() + Duration::from_secs(10);
         while live_wakes.load(Ordering::SeqCst) == 0 {
