@@ -256,11 +256,14 @@ change-log file. The bridge's fixture list must equal the shell's, so the
 
 Run `scripts/ci-watch.sh <pr-number>`. It waits for the CI run of the PR's current head sha, polls to the end, and exits with a result you can act on:
 
-- **0**: CI is green.
-- **1**: CI failed. It prints each failed job, the failed step names, the "key lines" (`FAIL`, `error:`, `panicked at`, `assertion`, `key-review:`, `host check:` and similar) and the last 60 lines of the failed-step log. Reproduce locally with the command the failing step names: `scripts/host-check.sh` for the Rust and contract steps, `scripts/native-verify.sh` for Android. Fix, commit, push, and run `ci-watch` again.
-- **3**: the PR conflicts with its base. GitHub runs no CI on a conflicting PR, so merge `native-ui` into the branch, push, and run `ci-watch` again.
+- **0**: CI is green (a `neutral` or `skipped` run also exits 0, with a note saying so).
+- **1**: CI failed. It prints each failed job, the failed step names, the "key lines" (`FAIL`, `error:`, `panicked at`, `assertion`, `key-review:`, `host check:` and similar) and the last 60 lines of the failed-step log. Reproduce locally with the command the failing step names: `scripts/host-check.sh` for the Rust and contract steps, `scripts/native-verify.sh` for Android. Fix, commit, push, and run `ci-watch` again. A job that ran past its `timeout-minutes` is reported as `TIMEOUT` with the step that hung, also exit 1: find what blocked it, do not rerun blindly.
+- **2**: usage error, or `gh` could not read the PR, run or jobs (number, auth, network).
+- **3**: the PR conflicts with its base (`mergeStateStatus` DIRTY or `mergeable` CONFLICTING). GitHub runs no CI on a conflicting PR, so merge the PR's base (the message names it) into the branch, push, and run `ci-watch` again.
 - **4**: no CI run for the head sha appeared within 10 minutes (check the push went through).
-- **5**: infrastructure (a cancelled run, or a runner shortage or lost runner), not code. Rerun with `gh run rerun <id> --failed`.
+- **5**: infrastructure or workflow level, not code: a runner shortage (GitHub's job annotation "not acquired by Runner" or "lost communication with the server"; such a job has no step log), a job cancelled by a newer run, a cancelled run whose head did not change, `startup_failure`, a run still queued past the cap, or a run that failed with no failing job. Rerun with `gh run rerun <id> --failed` where the message says so. If a cancelled run was replaced by a newer push, `ci-watch` says so and watches the new head itself.
+- **6**: the run is still in progress after `CI_WATCH_RUN_MAX` minutes (default 150: the longest job is 100 minutes, plus queue time). Check again later with the same command.
+- **7**: the run needs a person to approve it (`action_required`).
 
 A key-review failure names the files. Get a key and encryption review of the current content, then add a commit carrying the line `Key-Review: <full sha of the reviewed commit>` (an empty commit is fine) and push.
 
