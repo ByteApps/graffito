@@ -130,7 +130,7 @@ What each recurring element is on each platform. Android cells describe code. Ap
 | Filter and search | `.searchable` plus a filter `Menu`: plan | One "From" `FilterChip` opening a sheet with search |
 | QR scanner | Camera preview in a large sheet (`apple/Graffito/Screens/QRScanner.swift`): built | CameraX in a full-screen window of its own, so it opens above any sheet or dialog |
 | QR display | Custom, drawn from the shell's module matrix; tap to enlarge: plan | Same (`ui/QrCode.kt`) |
-| Recovery phrase (backup and key export) | Custom numbered word grid, filled down each column as the words are copied from paper; the column count is the platform's (two on iPhone, three on Mac, one at accessibility sizes): built. No Copy on the backup screen: built; on key export: plan. No text selection; SeedQR is the way to move it to another device: guide | Same order; three columns, fewer as the font grows. Key export still has Copy (defect 20) |
+| Recovery phrase (backup and key export) | Custom numbered word grid, filled down each column as the words are copied from paper; the column count is the platform's (two on iPhone, three on Mac, one at accessibility sizes): built. No Copy on the backup screen: built; on key export: plan. No text selection; SeedQR is the way to move it to another device: guide | Same order; three columns, fewer as the font grows. Key export still has Copy (D20) |
 | Private key export, other formats (xprv, WIF, hex) | After device authentication, one format at a time; Copy through the concealed clipboard: plan | Same; pinned Copy, clipboard entry marked sensitive |
 | Addresses, txids, keys | `MonoLine` (monospaced, one line, middle-truncated, selectable): built | `MonoText` in `ui/screens/Common.kt` |
 | Back | System back and swipe; `BackButton` carries the id: built | System and predictive back, routed to the shell |
@@ -230,7 +230,7 @@ On Apple, protection is driven by the route alone and ignores the setting (`appl
 
 ## Known defects against this guide
 
-For the design pass. Each is a place where code and guide disagree today. Each has a label, D and a number, that stays with it until it is fixed and is never reused, so a reference in code, a PR or a test keeps pointing at the same defect. A new defect takes the next unused label, and whoever adds it raises the number here by one. The number never goes down, even when the highest defect is fixed. Next unused label: D26.
+For the design pass. Each is a place where code and guide disagree today. Each has a label, D and a number, that stays with it until it is fixed and is never reused, so a reference in code, a PR or a test keeps pointing at the same defect. A new defect takes the next unused label, and whoever adds it raises the number here by one. The number never goes down, even when the highest defect is fixed. When a defect is fixed, delete its item and add its label to the retired list. Next unused label: D26. Retired labels: D2, D6, D7.
 
 - **D1.** Apple's recovery-phrase Copy is gone, but the shell still has its "Recovery phrase copied" wording and routes a `backup-words` copy to the concealed clipboard (`graffito-shell/src/app/screens/ui.rs`), because the Slint app still has a Copy button (`ui/screens/backup-words.slint:45`). Remove that button first; then remove the wording and the routing, and only then can the shell refuse a `backup-words` copy.
 - **D3.** Apple Welcome (`apple/Graffito/Screens/OnboardingScreen.swift`) says "Create my key". It is "Create a new key".
