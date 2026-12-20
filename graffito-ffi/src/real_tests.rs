@@ -1482,6 +1482,11 @@ fn key_scan_flow(f: &Fixture) {
     let s = f.app.scan_session();
     assert_eq!(push(&s, legal_digits().as_bytes(), 0), ScanStep::Done);
     f.wait("the scan replaced the typed text", |a| a.import_key().import_text.as_str() == LEGAL);
+    // The field already holds LEGAL from the first scan, so the wait above
+    // is satisfied at once and proves nothing about this scan. Wait for the
+    // overlay to close: a next scan opened (and its session taken) while this
+    // one is still open sees a stale generation, and its frame is "cancelled".
+    f.wait("closed again", |a| !a.ui().scanning && a.modals().scan_purpose.is_none());
 
     // A QR with no key: the field keeps the phrase, the notice says why.
     f.app.dispatch(Action::ImportKey(ImportKeyAction::ImportScan));
