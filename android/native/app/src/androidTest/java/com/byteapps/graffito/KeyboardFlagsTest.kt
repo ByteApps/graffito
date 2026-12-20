@@ -66,8 +66,7 @@ class KeyboardFlagsTest {
 
     private fun launch(fixture: String, waitFor: String) {
         scenario?.close()
-        scenario = ActivityScenario.launch<MainActivity>(TestEnv.intent(fixture))
-        rule.waitUntil(10_000) { rule.onAllNodesWithTagCount(waitFor) > 0 }
+        scenario = launchMainAwaiting(rule, TestEnv.intent(fixture), waitFor, "fixture '$fixture'")
     }
 
     @Test fun everySecretFieldTellsTheKeyboardNotToSuggestOrLearn() {

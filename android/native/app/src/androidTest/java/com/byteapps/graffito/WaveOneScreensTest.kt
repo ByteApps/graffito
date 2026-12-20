@@ -53,7 +53,7 @@ class WaveOneScreensTest {
     @After fun tearDown() { scenario?.close() }
 
     private fun launch(fixture: String, route: Route? = null) {
-        scenario = ActivityScenario.launch<MainActivity>(TestEnv.intent(fixture)).also { s ->
+        scenario = ActivityScenario.launch<MainActivity>(TestEnv.intent(fixture)).also { s ->  // bare-launch-ok: waits on model.ready, not a tag
             s.onActivity { model = it.model }
         }
         rule.waitUntil(10_000) { model.ready.value }

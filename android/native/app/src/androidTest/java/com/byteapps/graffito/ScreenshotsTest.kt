@@ -65,13 +65,10 @@ class ScreenshotsTest {
         scenario?.close()
         TestEnv.shell("cmd uimode night ${if (night) "yes" else "no"}")
         TestEnv.shell("settings put system font_scale $scale")
-        scenario = ActivityScenario.launch<MainActivity>(TestEnv.intent(fixture))
         // Wait until the screen is up AND the activity's configuration has the
         // requested night mode and font scale, then read them (after the wait).
-        rule.waitUntil(10_000) {
-            rule.onAllNodesWithTag(Ids.screen(route)).fetchSemanticsNodes().size == 1 &&
-                configMatches(night, scale)
-        }
+        scenario = launchMainAwaiting(rule, TestEnv.intent(fixture), Ids.screen(route), "fixture '$fixture'",
+            also = { configMatches(it, night, scale) })
         var fontScale = 0f
         var nowNight = false
         scenario!!.onActivity { fontScale = it.resources.configuration.fontScale; nowNight = isNight(it) }
@@ -87,9 +84,9 @@ class ScreenshotsTest {
         TestEnv.screenshot("$fixture-$variant.png")
     }
 
-    private fun configMatches(night: Boolean, scale: Float): Boolean {
+    private fun configMatches(s: ActivityScenario<MainActivity>, night: Boolean, scale: Float): Boolean {
         var ok = false
-        scenario!!.onActivity {
+        s.onActivity {
             ok = Math.abs(it.resources.configuration.fontScale - scale) < 0.01f && isNight(it) == night
         }
         return ok
