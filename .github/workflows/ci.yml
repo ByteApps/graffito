@@ -162,7 +162,7 @@ jobs:
           # A pull_request run checks out the merge commit: its first parent is the base, so this is the PR's change.
           git diff --name-only HEAD^1 HEAD > changed.txt
           echo "$(wc -l < changed.txt) changed files"
-          apple_relevant="$(grep -vE '^(android/|docs/|scripts/check-bare-clicks\.sh$|scripts/check-android-ids\.py$|[^/]+\.md$)' changed.txt || true)"
+          apple_relevant="$(grep -vE '^(android/|docs/|scripts/check-bare-clicks\.sh$|scripts/check-bare-launches\.sh$|scripts/check-android-ids\.py$|[^/]+\.md$)' changed.txt || true)"
           if [ -n "$apple_relevant" ]; then
             echo "apple=true" >> "$GITHUB_OUTPUT"
             echo "Mac and iOS jobs run; first files that need them:"; echo "$apple_relevant" | head -5
@@ -301,6 +301,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: No bare performClick in instrumentation tests
         run: scripts/check-bare-clicks.sh
+      - name: No bare MainActivity launch in instrumentation tests
+        run: scripts/check-bare-launches.sh --self-test && scripts/check-bare-launches.sh
       - name: Contract changelog files are well formed
         run: scripts/gather-contract-changelog.sh --check
       - name: Test tags come only from the generated identifier list (static IdentifiersTest)

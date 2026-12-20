@@ -31,7 +31,7 @@ class ScreenshotSettingTest {
 
     /** [block] null: no test override, the setting comes from the views (the fixture's default, off). */
     private fun launch(fixture: String, block: Boolean?) {
-        scenario = ActivityScenario.launch<MainActivity>(TestEnv.intent(fixture, blockScreenshots = block)).also { s -> s.onActivity { model = it.model } }
+        scenario = ActivityScenario.launch<MainActivity>(TestEnv.intent(fixture, blockScreenshots = block)).also { s -> s.onActivity { model = it.model } }  // bare-launch-ok: waits on model.ready, not a tag
         rule.waitUntil(10_000) { model.ready.value }
         rule.waitForIdle()
     }

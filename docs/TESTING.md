@@ -140,6 +140,7 @@ Run it before opening a screen or contract pull request.
     scripts/check-bare-clicks.sh
     python3 scripts/check-design-defects.py --self-test
     python3 scripts/check-design-defects.py
+    scripts/check-bare-launches.sh
 
 - `check-android-ids.py`: every test tag in the Android app comes from
   `graffito-shell/tests/snapshots/ids.txt`. It runs in under a second. The
@@ -150,6 +151,10 @@ Run it before opening a screen or contract pull request.
 - `check-design-defects.py`: every item in DESIGN.md's known-defects list
   carries a `Dn` label, no label appears twice, and the next unused label is
   above every label in use.
+- `check-bare-launches.sh`: no bare `ActivityScenario.launch<MainActivity>` in
+  the instrumentation tests. Launch a fixture and wait for a tag through
+  `launchMainAwaiting` (`LaunchRetry.kt`), which relaunches on a miss. Opt out
+  on one line with `// bare-launch-ok: <reason>`; `--self-test` checks the check.
 
 ## Android instrumentation tests
 

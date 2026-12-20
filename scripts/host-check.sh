@@ -42,6 +42,7 @@ steps=(
   "scripts/check-bare-clicks.sh"
   "python3 scripts/check-design-defects.py --self-test"
   "python3 scripts/check-design-defects.py"
+  "scripts/check-bare-launches.sh --self-test && scripts/check-bare-launches.sh"
   "scripts/gather-contract-changelog.sh --check"
 )
 
