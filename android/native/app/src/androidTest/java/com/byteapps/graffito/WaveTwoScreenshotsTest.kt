@@ -177,7 +177,7 @@ class WaveTwoScreenshotsTest {
             TestEnv.record("pre night=$previousNight font_scale=$previousFontScale")
             saved = true
         }
-        scenario?.close()
+        scenario?.close(); scenario = null
         TestEnv.shell("cmd uimode night ${if (night) "yes" else "no"}")
         TestEnv.shell("settings put system font_scale $scale")
         val all = shots()

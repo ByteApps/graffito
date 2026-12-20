@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gate: no bare `ActivityScenario.launch<...>(` or `ActivityScenario.launch(` (any argument, e.g. ComponentActivity) in the Android instrumentation tests.
+# Gate: no bare `ActivityScenario.launch<...>(` or `ActivityScenario.launch(` (any argument, e.g. ComponentActivity), `launchActivity<`, `launchActivityForResult(`, or `createAndroidComposeRule<` in the Android instrumentation tests.
 # The emulator's System UI can die under a launch (#138: "No compose hierarchies found in the app"); tests that
 # launch a fixture and wait for a tag go through launchMainAwaiting, and a bare ComponentActivity with composed content
 # through launchComposeAwaiting (both in LaunchRetry.kt), which relaunch on a miss.
@@ -9,8 +9,12 @@
 set -u
 cd "$(dirname "$0")/.."
 
+# Flagged: ActivityScenario.launch / launchActivity<> / launchActivityForResult( , createAndroidComposeRule<> (the rule
+# launches the activity itself, with no retry), and a call split as `ActivityScenario` + newline + `.launch(`.
 scan() { # scan <dir>: print offending lines
-  grep -rnE --include='*.kt' 'ActivityScenario\.launch(<[^>]*>)?\(' "$1" \
+  { grep -rnE --include='*.kt' 'ActivityScenario\.(launch|launchActivityForResult)(<[^>]*>)?\(|launchActivity<|createAndroidComposeRule<' "$1"
+    # split call: the line ends in `ActivityScenario` and the next one starts with `.launch(`; report the first line
+    find "$1" -name '*.kt' -exec awk 'prev ~ /ActivityScenario[[:space:]]*$/ && $0 ~ /^[[:space:]]*\.launch/ { print FILENAME ":" FNR-1 ": " prev } { prev = $0 }' {} + ; } \
     | grep -v '/LaunchRetry\.kt:' | grep -v 'bare-launch-ok:' || true
 }
 
@@ -25,6 +29,21 @@ if [ "${1:-}" = "--self-test" ]; then
   echo 'x = ActivityScenario.launch(ComponentActivity::class.java)  // bare-launch-ok: why' > "$t/OkCA.kt"
   echo 'x = launchComposeAwaiting(rule, "f", content = {}, ready = { true })' > "$t/HelperCA.kt"
   rm "$t/Bare.kt" "$t/BareCA.kt"
+  # each extra pattern is flagged on its own, and an annotated one is not
+  i=0
+  while IFS= read -r line; do
+    i=$((i+1)); printf '%s\n' "$line" > "$t/Extra$i.kt"
+    [ -n "$(scan "$t")" ] || { echo "check-bare-launches: self-test FAIL (not flagged: $line)"; exit 1; }
+    rm "$t/Extra$i.kt"
+  done <<'EOT'
+x = launchActivity<MainActivity>(i)
+x = ActivityScenario.launchActivityForResult(i)
+@get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+EOT
+  printf 'x = ActivityScenario\n    .launch<MainActivity>(i)\n' > "$t/Split.kt"
+  [ -n "$(scan "$t")" ] || { echo "check-bare-launches: self-test FAIL (split launch not flagged)"; exit 1; }
+  rm "$t/Split.kt"
+  echo 'val rule = createAndroidComposeRule<ComponentActivity>()  // bare-launch-ok: why' > "$t/OkRule.kt"
   [ -z "$(scan "$t")" ] || { echo "check-bare-launches: self-test FAIL (annotated or helper flagged)"; exit 1; }
   echo "check-bare-launches: self-test ok"
   exit 0

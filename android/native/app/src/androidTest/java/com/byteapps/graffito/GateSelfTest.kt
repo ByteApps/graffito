@@ -70,7 +70,7 @@ class GateSelfTest {
             previousFontScale = TestEnv.getSetting("system", "font_scale")
             changed = true
         }
-        scenario?.close()
+        scenario?.close(); scenario = null
         TestEnv.shell("settings put system font_scale 2.0")
         // Each attempt is launch -> font scale reaches the activity -> setContent -> the text shows. "No compose
         // hierarchies" and a timeout at any step relaunch (#138 for the scale, a second CI failure for the content).
