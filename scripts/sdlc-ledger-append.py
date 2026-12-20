@@ -54,7 +54,9 @@ def summarize_findings(items):
 def parse_findings_array(raw):
     """The findings array in `raw`: the whole text as JSON first, then a decode from each `[` (text before or
     after the array, or a `[` inside a sentence, does not matter). Prefers an array whose items carry a
-    "severity"; an empty array is a review with no findings. None when there is none."""
+    "severity". An empty array is a review with no findings only when it is the whole input (or the whole content of a
+    ```json fence): a `[]` inside a sentence proves nothing. If the text mentions "severity" but no findings array
+    parsed, the array is malformed and the answer is None, never "no findings"."""
     candidates = []
     try:
         whole = json.loads(raw)
@@ -73,9 +75,16 @@ def parse_findings_array(raw):
     for c in candidates:
         if any(isinstance(x, dict) and "severity" in x for x in c):
             return c
-    for c in candidates:
-        if not c:
-            return c
+    if re.search(r"[\"']severity[\"']", raw):
+        return None  # findings were there but did not parse
+    fenced = re.fullmatch(r"\s*```(?:json)?\s*(.*?)\s*```\s*", raw, re.S)
+    for text in (raw, fenced.group(1) if fenced else None):
+        try:
+            val = json.loads(text) if text is not None else None
+        except ValueError:
+            continue
+        if val == []:
+            return []
     return None
 
 

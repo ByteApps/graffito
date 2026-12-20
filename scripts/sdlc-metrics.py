@@ -676,11 +676,15 @@ def compute(raw, ledger, ci_watch, since, until, base):
                 red = None
         return out
 
-    pr_ttr = []
+    pr_ttr, b4_unknown = [], []
     for n, i in info.items():
         ev = []
         for run in i["runs"]:
             att = raw["attempts"].get(run["databaseId"])
+            if int(run.get("attempt") or 1) > 1 and not att:
+                # A re-run whose earlier attempts are unknown: its red-to-green span cannot be told, so it is left out.
+                b4_unknown.append(run["databaseId"])
+                continue
             if att:
                 for k, a in att.items():
                     if a["conclusion"] in ("success", "failure") and a["updated_at"]:
@@ -691,6 +695,9 @@ def compute(raw, ledger, ci_watch, since, until, base):
     push_ev = []
     for run in win_runs:
         if run.get("event") == "push" and run.get("headBranch") == base and run.get("conclusion") in ("success", "failure"):
+            if int(run.get("attempt") or 1) > 1 and not raw["attempts"].get(run["databaseId"]):
+                b4_unknown.append(run["databaseId"])
+                continue
             push_ev.append((ts(run["updatedAt"]), run["conclusion"] == "success"))
     push_ttr = ttr_from(push_ev)
     b4 = metric("B4", "Time to restore (adapted)", "dora",
@@ -699,8 +706,12 @@ def compute(raw, ledger, ci_watch, since, until, base):
                 "gh runs, attempt endpoints", "measured",
                 {"basis": "push to %s" % base if push_ttr else "PR-level", "median_min": r(med(push_ttr or pr_ttr)),
                  "p90_min": r(pct(push_ttr or pr_ttr, 0.9)), "n": len(push_ttr or pr_ttr),
-                 "push_n": len(push_ttr), "pr_level_n": len(pr_ttr)},
-                "Cancelled runs do not start or end a red period. A failure never followed by a green is not counted.")
+                 "push_n": len(push_ttr), "pr_level_n": len(pr_ttr), "runs_left_out_no_attempt_detail": len(b4_unknown)},
+                "Cancelled runs do not start or end a red period. A failure never followed by a green is not counted. "
+                "Re-run runs (attempt above 1) with no attempt detail are left out." + (
+                    " NOTE: %d such runs left out." % len(b4_unknown) if b4_unknown else ""))
+    if b4_unknown:
+        NOTES.append("B4: %d re-run CI runs have no attempt detail and are left out" % len(b4_unknown))
 
     # Harness extras
     sha_runs = {x["headSha"] for x in win_runs if x.get("event") == "pull_request"}
@@ -1427,6 +1438,29 @@ def self_test():
             eq(rawj["attempts"], {}, "runs with unknown job lists are left out")
             assert any("job list" in n_ and "unavailable" in n_ for n_ in NOTES), NOTES
             run_gh, RETRY_DELAY, CACHE_DIR = fake_gh, old_delay, old_cache
+            del NOTES[:]
+            # ---- eighth review round ----
+            # 1: [] counts as "no findings" only when it is the whole input; a malformed findings array is not a clean review.
+            eq(app.parse_findings_array("```json\n[]\n```"), [], "fenced empty array")
+            eq(app.parse_findings_array('The review returns [] when clean.\n[{"severity":"important","summary":"x"'), None, "malformed array")
+            eq(app.parse_findings_array('Nothing found; the tool returns [] here.'), None, "[] in prose")
+            tm = Path(d) / "tm.jsonl"
+            tm.write_text("\n".join(json.dumps(x) for x in [
+                tu("m1", "Skill", {"skill": "code-review", "args": "medium https://github.com/ByteApps/graffito/pull/230"}),
+                note("m1", 'returns [] when clean. [{"severity":"important","summary":"cut off'),
+                tu("m2", "Skill", {"skill": "code-review", "args": "medium https://github.com/ByteApps/graffito/pull/231"}),
+                note("m2", "```json\n[]\n```")]) + "\n")
+            eq([(x["pr"], x["findings"]["important"]) for x in back.scan(str(tm), "ByteApps/graffito", {}, {})], [(231, 0)], "malformed review left out")
+            # 2: a re-run with no attempt detail is left out of B4 with a NOTE.
+            ra = [run(60, "q1", "bq", "failure", 1, "2026-12-06T00:00:00Z", "2026-12-06T00:10:00Z"),
+                  run(61, "q2", "bq", "success", 2, "2026-12-06T00:20:00Z", "2026-12-06T00:40:00Z")]
+            prq = {"number": 9, "title": "t", "body": "", "createdAt": "2026-12-05T23:00:00Z", "mergedAt": "2026-12-06T01:00:00Z",
+                   "headRefName": "bq", "commits": [commit("c", "2026-12-05T22:00:00Z")]}
+            rawq = dict(slice_raw(raw, since, until), prs=[prq], runs=ra, attempts={})
+            del NOTES[:]
+            b4 = next(x for x in compute(rawq, [], [], since, until, "native-ui")["metrics"] if x["id"] == "B4")["value"]
+            eq((b4["runs_left_out_no_attempt_detail"], b4["pr_level_n"]), (1, 0), "B4 leaves out re-run without detail")
+            assert any("B4" in n_ for n_ in NOTES)
             del NOTES[:]
             # 12: a record with no time is skipped.
             lt = Path(d) / "lt"
