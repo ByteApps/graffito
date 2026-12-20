@@ -1,0 +1,1 @@
+Network flakes outside the retry patterns: a Gradle wrapper download "Connection refused", "was not found in any of the following sources", and a signature-repo fetch that could not reach github.com. The Gradle retry now matches connect errors too, and that fetch retries (#129). Every failure, flake included, gets a fix like these.

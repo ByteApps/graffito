@@ -1,0 +1,1 @@
+A protocol change met an older copy of itself (#99's heartbeat lock read a pre-heartbeat holder's age as staleness and broke into a live run). An absent heartbeat now means "older holder", so wait (#103). Any change to a cross-worktree protocol must handle the old side.

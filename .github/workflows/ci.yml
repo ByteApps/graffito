@@ -309,6 +309,8 @@ jobs:
         run: scripts/check-bare-launches.sh --self-test && scripts/check-bare-launches.sh
       - name: Contract changelog files are well formed
         run: scripts/gather-contract-changelog.sh --check
+      - name: Gate entries are well formed
+        run: scripts/gather-gates.sh --self-test && scripts/gather-gates.sh --check
       - name: Test tags come only from the generated identifier list (static IdentifiersTest)
         run: python3 scripts/check-android-ids.py --self-test && python3 scripts/check-android-ids.py
       - name: Gradle retry logic self-test (captured logs, fake gradlew)

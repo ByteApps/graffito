@@ -1,0 +1,1 @@
+A shard held for 32 minutes after its 67 tests passed (#135's shard 2): the emulator did not exit after the action's `emu kill`, and the step waited on it until the job limit cancelled it. The emulator script now stops the emulator itself (force-kill after 30 s) and exits with the tests' status, and the step has a 40-minute limit.
