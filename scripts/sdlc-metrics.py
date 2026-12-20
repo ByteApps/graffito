@@ -120,6 +120,23 @@ def gh_paged(args, key=None):
     return out
 
 
+def gh_list(args):
+    """A gh listing as a Python list; None when the call failed or its output is not a list. A failed listing is
+    unknown, never an empty one."""
+    text = gh_text(args, None)
+    if text is None:
+        return None
+    try:
+        val = json.loads(text) if text.strip() else []
+    except ValueError:
+        val = None
+    if not isinstance(val, list):
+        FAILS[0] += 1
+        NOTES.append("unreadable gh listing: " + " ".join(args[:3]))
+        return None
+    return val
+
+
 # ---- small helpers ---------------------------------------------------------------------------------
 
 def ts(s):
@@ -201,13 +218,20 @@ def collect(repo, base, since, until, bounds=()):
     del NOTES[:]
     window = "%s..%s" % (since.strftime("%Y-%m-%dT%H:%M:%SZ"), until.strftime("%Y-%m-%dT%H:%M:%SZ"))
     fields = "number,title,body,createdAt,mergedAt,headRefName"
-    raw["prs"] = gh_json(["pr", "list", "--repo", repo, "--base", base, "--state", "merged", "--search",
+    raw["failed"] = {"prs": False, "main_prs": False, "runs": []}  # listings that could not be read: unknown, not empty
+    raw["prs"] = gh_list(["pr", "list", "--repo", repo, "--base", base, "--state", "merged", "--search",
                           "merged:" + window, "--limit", "1000", "--json", fields])
+    if raw["prs"] is None:
+        raw["prs"], raw["failed"]["prs"] = [], True
+        NOTES.append("the merged PR list could not be read: every PR-based metric is unknown")
     raw["all_pr_numbers"] = {p["number"] for p in raw["prs"]}
     for p in raw["prs"]:  # commits are fetched per PR: asking for them in the list trips GitHub's node limit
         p["commits"] = gh_json(["pr", "view", str(p["number"]), "--repo", repo, "--json", "commits"], {}).get("commits", [])
-    raw["main_prs"] = gh_json(["pr", "list", "--repo", repo, "--base", "main", "--state", "merged", "--search",
+    raw["main_prs"] = gh_list(["pr", "list", "--repo", repo, "--base", "main", "--state", "merged", "--search",
                                "merged:" + window, "--limit", "1000", "--json", "number,mergedAt"])
+    if raw["main_prs"] is None:
+        raw["main_prs"], raw["failed"]["main_prs"] = [], True
+        NOTES.append("the PRs merged into main could not be read: that count is unknown")
     # Pushes to main: first-parent commits only, so a merged branch's own commits are not counted as pushes.
     main_ref = next((r_ for r_ in ("origin/main", "main") if (run_git(["rev-parse", "--verify", "-q", r_]) or "").strip()), None)
     if main_ref:
@@ -226,9 +250,13 @@ def collect(repo, base, since, until, bounds=()):
     raw["runs"], seen_runs, day = [], set(), first.date()
     while day <= until.date():
         end = min(day + dt.timedelta(days=6), until.date())
-        chunk = gh_json(["run", "list", "--repo", repo, "--workflow", "CI", "--created", "%s..%s" % (day, end),
+        chunk = gh_list(["run", "list", "--repo", repo, "--workflow", "CI", "--created", "%s..%s" % (day, end),
                          "--limit", str(RUN_PAGE), "--json",
                          "databaseId,headSha,headBranch,event,conclusion,status,createdAt,updatedAt,attempt"])
+        if chunk is None:
+            raw["failed"]["runs"].append("%s..%s" % (day, end))
+            NOTES.append("CI runs for %s..%s could not be read: CI metrics are unknown" % (day, end))
+            chunk = []
         if len(chunk) >= RUN_PAGE:
             NOTES.append("CI run list truncated at %d runs for %s..%s; metrics from CI undercount" % (RUN_PAGE, day, end))
         for x in chunk:
@@ -773,6 +801,23 @@ def compute(raw, ledger, ci_watch, since, until, base):
                 "GitHub's timeline has no merge-state event, only the current mergeStateStatus, so history cannot be read cheaply.")
 
     metrics = [a1, a2, a3, a4, a5, a6, a7, a8, a9, b1, b2, b3, b4, c1, c2, c3]
+    failed = raw.get("failed") or {}
+
+    def unknown(m, why):
+        m["value"], m["kind"], m["notes"] = {"status": "unknown", "why": why}, "not recorded", why
+        m.pop("headline", None)
+
+    for m in metrics:
+        if failed.get("prs") and m["id"] in ("A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "B1", "B2", "B3", "B4"):
+            unknown(m, "the merged PR list could not be read")
+        elif failed.get("runs") and m["id"] in ("A3", "B4", "C1", "C2"):
+            unknown(m, "CI runs for %s could not be read" % ", ".join(failed["runs"]))
+        elif failed.get("runs") and m["id"] == "A1":  # the measured part does not need CI runs; the proxy and the total do
+            m["value"]["proxy"] = m["value"]["combined"] = {"status": "unknown", "why": "CI runs could not be read"}
+            m["notes"] += " The proxy and combined shares are unknown: CI runs for %s could not be read." % ", ".join(failed["runs"])
+        elif failed.get("main_prs") and m["id"] == "B1":
+            m["value"]["prs_merged_into_main"] = None
+            m["notes"] += " PRs merged into main could not be read."
     return {"meta": {"repo": REPO, "base": base, "since": since.isoformat(), "until": until.isoformat(),
                      "merged_prs": len(prs), "ledger_records": len(ledger),
                      "prs_with_review_records": sum(1 for i in info.values() if i["recs"])}, "metrics": metrics}
@@ -1524,6 +1569,37 @@ def self_test():
             rawo = dict(slice_raw(raw, since, until), prs=[pro], all_pr_numbers={95, 500})
             a8o = next(x for x in compute(rawo, [], [], since, until, "native-ui")["metrics"] if x["id"] == "A8")["value"]
             eq(a8o["escaped_prs"], [95], "escape of a PR outside the window")
+            # ---- tenth review round ----
+            # A failed listing is unknown, never an empty one.
+            def lists_down(args):
+                if args[0] in ("pr", "run") and args[1] == "list":
+                    raise RuntimeError("listing down")
+                return fake_gh(args)
+            run_gh = lists_down
+            old_delay, RETRY_DELAY = RETRY_DELAY, 0
+            old_cache, CACHE_DIR = CACHE_DIR, Path(d) / "api-cache-10"
+            del NOTES[:]
+            rawd = collect(REPO, "native-ui", since, until)
+            eq((rawd["failed"]["prs"], rawd["failed"]["main_prs"], bool(rawd["failed"]["runs"])), (True, True, True), "failed listings recorded")
+            md = {x["id"]: x for x in compute(slice_raw(rawd, since, until), [], [], since, until, "native-ui")["metrics"]}
+            for mid in ("A1", "A3", "A4", "B1", "B3", "B4", "C1", "C2"):
+                eq(md[mid]["value"].get("status"), "unknown", mid + " unknown when the PR list failed")
+            assert any("PR list could not be read" in n_ for n_ in NOTES), NOTES
+            # Only the CI run list failed: the PR metrics stand, the CI ones are unknown, A1 keeps its measured part.
+            def runs_down(args):
+                if args[0] == "run":
+                    raise RuntimeError("runs down")
+                return fake_gh(args)
+            run_gh = runs_down
+            del NOTES[:]
+            rawr = collect(REPO, "native-ui", since, until)
+            mr = {x["id"]: x for x in compute(slice_raw(rawr, since, until), load_ledger(led), [], since, until, "native-ui")["metrics"]}
+            eq([mr[k]["value"].get("status") for k in ("A3", "B4", "C1", "C2")], ["unknown"] * 4, "CI metrics unknown")
+            eq(mr["A4"]["value"]["n"], 3, "PR metrics stand")
+            eq(mr["A1"]["value"]["proxy"]["status"], "unknown", "A1 proxy unknown")
+            assert mr["A1"]["value"]["measured"]["of"] >= 1, mr["A1"]["value"]  # the measured part needs no CI runs
+            run_gh, RETRY_DELAY, CACHE_DIR = fake_gh, old_delay, old_cache
+            del NOTES[:]
             # 12: a record with no time is skipped.
             lt = Path(d) / "lt"
             lt.mkdir()
