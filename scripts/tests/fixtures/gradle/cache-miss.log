@@ -1,0 +1,20 @@
+# CONSTRUCTED fixture (Gradle's real "was not found in any of the following sources" wording): a dependency miss
+# with no HTTP 429 anywhere. Retryable, no 429 note.
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Could not determine the dependencies of task ':app:compileDebugKotlin'.
+> Could not resolve all dependencies for configuration ':app:debugCompileClasspath'.
+   > Could not resolve org.jetbrains.kotlin:kotlin-stdlib:2.5.0.
+     Required by:
+         project :app
+      > org.jetbrains.kotlin:kotlin-stdlib:2.5.0 was not found in any of the following sources:
+         - Local Repository
+         - Google
+         - MavenRepo
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 9s
