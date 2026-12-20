@@ -5,7 +5,7 @@ import XCTest
 /// version, every fixture, one view, one dispatched action read back.
 final class ShellContractTests: XCTestCase {
     func testContractVersion() {
-        XCTAssertEqual(contractVersion(), 1)
+        XCTAssertEqual(contractVersion(), 2)
         XCTAssertEqual(contractVersion(), expectedContractVersion)
     }
 

@@ -969,6 +969,95 @@ RPC credentials, `is_synced`, gated and reveal reads). `real_keychain_calls()`
 counts real-backend paths; the contract test
 `a_stub_state_never_reaches_the_real_keychain` asserts it stays 0.
 
+### Welcome busy (`OnboardingView::welcome_busy`, 2026-12-20, contract version 2)
+
+This section covers the native contract only (the driver behind the
+Swift and Kotlin apps). The Slint app's "Continue with saved key" door is
+hand-wired in `src/lib.rs` (`on_restore_saved_key`) and does not go through
+Welcome's gate: a second Slint tap still starts a second keychain read, and
+Slint has no `welcome_busy` twin. Its create and import doors share
+`dispatch_onboarding`, so they are gated; Slint never sends a create while
+the boot check is pending (`request-create` returns early).
+
+The shell owns Welcome's busy state. `welcome_busy` is one published flag,
+true while a `RestoreSavedKey` keychain read is in flight and while the boot
+check of the saved wallet is pending (`create_guard_pending`). A client
+greys out ALL of Welcome's actions from `welcome_busy` alone and keeps no
+busy logic of its own (no held taps, no counters, no timers). A new shell
+starts with it false. A create, a pick and import run inside the call, so
+they are never published busy. The shell never holds a tap: an early create
+(#144's held create) was tried and dropped by design, because a held tap
+could replay as a different door or open a confirmation no client draws.
+The shell never sets `pending_create_words` itself; that dialog stays the
+client's, exactly as before.
+
+Refusals come in two kinds. Nothing runs in either, no keychain read
+starts, and the busy state of the action in flight is untouched; the log
+says `cb: welcome refused busy|route|boot-check action=<name>`.
+
+- **Refused, answered, with a status:** every refusal a client can meet
+  while it still shows Welcome enabled (the native clients read
+  `welcome_busy` only from #137/#151 on, and any client can tap before its
+  first busy snapshot), so the tap is never a dead button. `welcome_answers`
+  rises by one and nothing is held; the user taps again once Welcome is
+  enabled.
+  - While Welcome is busy with an accepted action (a restore reading, or a
+    create running): every Welcome door, import, and the pick on its own
+    screen, with
+    `ui.status` = `copy::WELCOME_BUSY_STATUS` ("Still working on the last
+    step. Try again in a moment."). A restore starts no second read. When
+    the action in flight answers, that status goes unless the answer sets
+    its own.
+  - While the boot check is pending and nothing else guards the tap: a
+    create, a pick on its own screen, a restore (the check may be the
+    auto-unlock's own read) or an import (it would race the boot unlock), with `ui.status` =
+    `copy::BOOT_CHECK_PENDING_STATUS` ("Still checking for a saved key. Try
+    again in a moment."), as before #144. When the check answers (the
+    presence probe, or the unlock's answer on any branch, a panic included),
+    that status goes unless the answer sets its own.
+  A create with a saved wallet known and no acknowledgement is refused by
+  the create guard as before (answered, no status). Import is never guarded
+  by a saved wallet; like every Welcome action it waits for a pending boot
+  check, so nothing on Welcome runs while `welcome_busy` is set.
+- **Refused (silent no-op):** a Welcome door off Welcome, and a pick
+  anywhere but its own screen, Welcome included. No bump, no status change.
+  No client sends a door off Welcome; a pick on Welcome comes only right
+  after its `DoorCreate` (iOS "Roll dice" sends both for one tap), and when
+  that door was refused its answer already said why: one user action, one
+  answer.
+
+The table, with the shell test for each cell in
+`graffito-shell/src/app/welcome_busy_tests.rs` (named `<row>_x_<column>`).
+"+1" is one `welcome_answers` bump; "busy" is the published flag after the
+action.
+
+| action \ state | idle (`idle`) | busy, create running (`busy_create`) | busy, restore reading (`busy_restore`) | route not Welcome (`off_welcome`) | boot check pending (`boot_pending`, busy) |
+|---|---|---|---|---|---|
+| create door (`create_door`) | accepted: runs (or the guard refuses it), +1, busy false | refused, +1, busy status | refused, +1, busy status | refused (silent) | refused, +1, boot-check status, nothing held; busy stays until the check answers |
+| import (`import`) | accepted: Import screen, no bump, busy false | refused, +1, busy status | refused, +1, busy status | refused (silent) | refused, +1, boot-check status (it would race the boot unlock); accepted once the check answers |
+| `RestoreSavedKey` (`restore`) | accepted: busy true, status "", read starts; its answer (any outcome, a panic included) +1, busy false | refused, +1, busy status | refused, +1, busy status: no second read | refused (silent) | refused, +1, boot-check status: no read |
+| Back on / back to Welcome (`back`) | Welcome refuses back; nothing changes | Welcome refuses back; busy stays | Welcome refuses back; busy stays until the answer | no busy state can exist off Welcome; back leaves busy false | Welcome refuses back; nothing changes |
+| boot check answers (`boot_answer`) | nothing changes | busy stays (the action ends it) | busy stays until the restore answers | (first-run Terms) a create sent on Terms was refused by the route; nothing replays; busy false | the check ends, busy false; nothing replays and no confirmation opens |
+| pick (`pick`, extra row; accepted only on the entropy-source screen) | on Welcome: refused (silent) (`pick_x_idle`); on its screen: accepted, +1 (`pick_on_the_entropy_source_screen_runs`) | on Welcome: refused (silent); on its screen: refused, +1, busy status | refused (silent): a restore runs on Welcome | refused (silent) | after `DoorCreate`: the door refused, +1, boot-check status; the pick (still on Welcome) silent |
+
+`busy_create` exists only inside a synchronous action, so its tests run the
+second action from inside the first one's handler. `State::answer_welcome`
+(panic-safe; a create handler, and through it `finish_restore`) is the one
+clear of an accepted action's busy state; the boot check's part ends when
+the check answers. If applying the boot unlock's answer panics, the
+saved-wallet flags cannot be trusted: the shell fails closed through the
+State-only `saved_key_present` that `create_replaces_saved` reads (a later
+create asks first), without publishing `onboarding.saved_key_present`, so no
+"Continue with saved key" door appears for a wallet nobody saw. The one
+exception is an answer of `Ok(None)`: the check already proved there is no
+saved wallet, so a panic applying it leaves the guard open
+(`a_panic_on_no_wallet_leaves_the_guard_open`). Tests for the statuses
+going: `the_busy_status_goes_when_the_restore_answers`,
+`the_boot_check_status_goes_when_the_check_answers`. The fixture
+`onboarding-busy` shows Welcome busy with the "Continue with saved key" door
+(a restore in flight), so a client can test its greyed-out state without
+timing tricks.
+
 ## Log
 
 The change log is one file per change in [`native-ui-contracts.d/`](native-ui-contracts.d/), named

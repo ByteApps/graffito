@@ -3,7 +3,7 @@ import Observation
 
 /// The bridge contract this app was written against
 /// (docs/plans/native-ui-contracts.md). Compared with the library's at start-up.
-let expectedContractVersion: UInt32 = 1
+let expectedContractVersion: UInt32 = 2
 
 /// Fails fast when the linked library speaks another contract version.
 func assertContractVersion() {

@@ -267,6 +267,24 @@ pub struct FundingActivation {
     pub origin: Route,
 }
 
+/// [`State::welcome_busy`]: what Welcome is waiting for. Published as the
+/// one boolean `OnboardingView::welcome_busy` (anything but `Idle`); the
+/// transition table is in `docs/plans/native-ui-contracts.md`, "Welcome busy".
+/// The published flag is also true while the boot check of the saved wallet
+/// is pending (`boot_check_pending`), which is not a state of this enum.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum WelcomeBusy {
+    /// Nothing in flight: a Welcome action is accepted (on Welcome).
+    Idle,
+    /// A synchronous Welcome action (a create door, a pick, import) is
+    /// running inside the current call. Never published: it ends before the
+    /// call returns.
+    Running,
+    /// `RestoreSavedKey` was accepted and its keychain read runs on a worker;
+    /// ended by [`State::finish_restore`].
+    Restore,
+}
+
 /// [`State::create_replace_ack`]: which create confirmation the user
 /// accepted. A saved-wallet acknowledgement does not cover a later key-lost
 /// state (that warning says something different).
@@ -571,6 +589,11 @@ pub struct State {
     /// create in that window is guarded too, without an extra keychain call.
     /// Cleared by `apply_unlock_result` / `apply_saved_key_probe`.
     pub(crate) boot_check_pending: bool,
+    /// What Welcome is waiting for; published (with `boot_check_pending`) as
+    /// `OnboardingView::welcome_busy` by [`State::settle_create_guard`]. Set
+    /// when a Welcome action is accepted, cleared by [`State::answer_welcome`]
+    /// (panic-safe; through it [`State::finish_restore`]).
+    pub(crate) welcome_busy: WelcomeBusy,
     pub(crate) pending_import: Option<Zeroizing<String>>, // hierarchical import awaiting account pick
     /// A freshly generated recovery phrase between the create door and the
     /// quiz. Zeroized on drop; `clear_pending_mnemonic` drops it on every
@@ -1597,6 +1620,7 @@ impl State {
             welcome_answers: 0,
             create_replace_ack: CreateReplaceAck::None,
             boot_check_pending: false,
+            welcome_busy: WelcomeBusy::Idle,
             pending_import: None,
             pending_mnemonic: None,
             dice_rolls: Zeroizing::new(String::new()),
@@ -1911,14 +1935,23 @@ pub(crate) fn end_key_lost(&mut self) {
     self.settle_create_guard();
 }
 
+/// Startup's first-run disclaimer gate: until the terms are accepted the
+/// shell opens on Terms in accept mode. Flags only.
+pub fn enter_first_run_terms(&mut self) {
+    if !self.terms_accepted {
+        self.view.ui.terms_accept_mode = true;
+        self.view.ui.screen = Route::Terms;
+    }
+}
+
 /// A boot check of the saved wallet is about to run (the auto-unlock, or the
 /// presence probe when not opted in): until its result arrives
 /// (`apply_unlock_result` / `apply_saved_key_probe`) the saved wallet counts
 /// as present (see [`State::create_replaces_saved`]). Sets a flag only; no
 /// keychain call. Both boot paths (the driver's `startup`, the Slint `run()`)
-/// call it in both branches. Inside that window a create is refused and an
-/// acknowledgement is ignored (`create_guard_pending` is published, so
-/// clients hold the tap until the answer and ask only if a wallet is there).
+/// call it in both branches. Inside that window `welcome_busy` is published
+/// (clients grey Welcome out), a create sent anyway is refused with a status
+/// ([`State::create_refused_or_checking`]) and an acknowledgement is ignored.
 pub fn begin_boot_saved_key_check(&mut self) {
     self.boot_check_pending = true;
     self.settle_create_guard();
@@ -1928,6 +1961,8 @@ pub fn begin_boot_saved_key_check(&mut self) {
 /// "Continue with saved key" door shows, and end the boot check.
 pub fn apply_saved_key_probe(&mut self, found: bool) {
     self.boot_check_pending = false;
+    // A create refused meanwhile said "still checking"; the check is done.
+    self.clear_status_if(crate::copy::BOOT_CHECK_PENDING_STATUS);
     self.view.onboarding.saved_key_present = found;
 }
 
@@ -1954,6 +1989,9 @@ pub fn settle_create_guard(&mut self) {
     }
     self.view.onboarding.set_create_replaces_saved(applies);
     self.view.onboarding.create_guard_pending = self.boot_check_pending;
+    // Welcome is busy while an accepted action runs and while the boot check
+    // of the saved wallet is pending (a create would only be refused then).
+    self.view.onboarding.welcome_busy = self.welcome_busy != WelcomeBusy::Idle || self.boot_check_pending;
 }
 
 /// The create guard: while [`State::create_replaces_saved`] holds, a create
@@ -1975,6 +2013,32 @@ pub(crate) fn create_refused(&self) -> bool {
         return true;
     }
     false
+}
+
+/// Whether the pending boot check is the ONLY thing guarding a create: no
+/// saved wallet is known yet, no key-lost, no acknowledgement. A create sent
+/// now is refused with a status ([`State::create_refused_or_checking`]).
+fn only_boot_check_guards(&self) -> bool {
+    let o = &self.view.onboarding;
+    self.boot_check_pending
+        && !(o.key_lost || o.saved_key_present || self.saved_key_present)
+        && self.create_replace_ack == CreateReplaceAck::None
+}
+
+/// The create paths' guard: exactly [`State::create_refused`], except that a
+/// create refused ONLY because the boot check is pending also says so in
+/// `ui.status` ([`copy::BOOT_CHECK_PENDING_STATUS`]), so a tap that slipped
+/// past the greyed-out Welcome (sent before the client saw a snapshot) is
+/// not refused silently. Nothing is held: the client sends it again once
+/// `welcome_busy` clears. The caller still answers it (`welcome_answers`
+/// rises, via [`State::answer_welcome`]). `true` means refused.
+pub(crate) fn create_refused_or_checking(&mut self) -> bool {
+    if self.only_boot_check_guards() {
+        println!("cb: door-create refused boot-check");
+        self.view.ui.status = crate::copy::BOOT_CHECK_PENDING_STATUS.into();
+        return true;
+    }
+    self.create_refused()
 }
 
 /// A (possibly inactive) notebook's store (by receive index within the
@@ -2582,6 +2646,8 @@ mod block_screenshots_tests;
 mod key_lost_tests;
 #[cfg(test)]
 mod create_guard_tests;
+#[cfg(test)]
+mod welcome_busy_tests;
 #[cfg(test)]
 mod pending_mnemonic_tests;
 

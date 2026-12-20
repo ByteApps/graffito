@@ -263,8 +263,8 @@ fn create_actions() -> Vec<(&'static str, Vec<Action>, Route)> {
         ("dice", vec![O::DoorCreateDice(24).into()], Route::Dice),
         ("salt", vec![O::DoorCreateWithSalt(24).into()], Route::BackupWords),
         ("slint-door", vec![O::DoorCreate(24).into()], Route::EntropySource),
-        ("pick-device", vec![EntropySourceAction::PickEntropySource("device".into()).into()], Route::BackupWords),
-        ("pick-dice", vec![EntropySourceAction::PickEntropySource("dice".into()).into()], Route::Dice),
+        ("pick-device", vec![O::DoorCreate(24).into(), EntropySourceAction::PickEntropySource("device".into()).into()], Route::BackupWords),
+        ("pick-dice", vec![O::DoorCreate(24).into(), EntropySourceAction::PickEntropySource("dice".into()).into()], Route::Dice),
     ]
 }
 

@@ -959,6 +959,7 @@ Views {
         create_guard_pending: false,
         pending_create_words: 0,
         welcome_answers: 0,
+        welcome_busy: false,
     },
     dice: DiceView {
         dice_needed: 50,

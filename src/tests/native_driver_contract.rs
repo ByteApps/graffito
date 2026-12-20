@@ -66,8 +66,8 @@ fn run_and_driver_startup_contain_the_same_steps() {
         "icloud_available()",
         "view.ui.icloud_enabled = ",
         "disclaimer_body = DISCLAIMER",
-        "terms_accept_mode = true",
-        "Route::Terms",
+        // The first-run Terms gate: one shared State call in both paths.
+        "enter_first_run_terms()",
         "view.modals.ready = true",
         "start_observer(",
         "apply_icloud_contacts_merge()",

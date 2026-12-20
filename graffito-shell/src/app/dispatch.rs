@@ -332,18 +332,21 @@ impl State {
 
     pub fn dispatch_onboarding(&mut self, a: OnboardingAction) {
         match a {
-            OnboardingAction::DoorImport => self.on_door_import(),
+            // Every Welcome door passes Welcome's gate first (refused while
+            // busy, answered with a status; off Welcome, silently); see
+            // `welcome_refused`.
+            OnboardingAction::DoorImport => self.welcome_import(),
             OnboardingAction::DoorCreate(a0) => {
-                self.answer_welcome(|s| s.on_door_create(a0));
+                self.welcome_create("door-create", |s| s.on_door_create(a0));
             }
             OnboardingAction::DoorCreateDevice(a0) => {
-                self.answer_welcome(|s| s.on_door_create_device(a0));
+                self.welcome_create("door-create-device", |s| s.on_door_create_device(a0));
             }
             OnboardingAction::DoorCreateDice(a0) => {
-                self.answer_welcome(|s| s.on_door_create_dice(a0));
+                self.welcome_create("door-create-dice", |s| s.on_door_create_dice(a0));
             }
             OnboardingAction::DoorCreateWithSalt(a0) => {
-                self.answer_welcome(|s| s.on_door_create_with_salt(a0));
+                self.welcome_create("door-create-with-salt", |s| s.on_door_create_with_salt(a0));
             }
             OnboardingAction::KeyLostAcknowledgeReplace | OnboardingAction::CreateAcknowledgeReplace => {
                 self.on_create_acknowledge_replace()
@@ -363,7 +366,23 @@ impl State {
     pub fn dispatch_entropy_source(&mut self, a: EntropySourceAction) {
         match a {
             EntropySourceAction::PickEntropySource(a0) => {
-                self.answer_welcome(|s| s.on_pick_entropy_source(a0.into()));
+                let kind: String = a0.into();
+                // A create action of its own, accepted only on the
+                // entropy-source screen. Off it the pick is a silent no-op,
+                // on Welcome too: iOS "Roll dice" sends `DoorCreate` and this
+                // pick together, so a pick lands on Welcome only when the
+                // door was refused, and the door's answer already said why
+                // (one user action, one answer). On its screen while Welcome
+                // is busy it is refused, answered, with a status.
+                if self.view.ui.screen != Route::EntropySource {
+                    println!("cb: welcome refused route action=pick-entropy-source");
+                } else if self.welcome_busy != WelcomeBusy::Idle {
+                    println!("cb: welcome refused busy action=pick-entropy-source");
+                    self.refuse_answered(crate::copy::WELCOME_BUSY_STATUS);
+                } else {
+                    self.welcome_busy = WelcomeBusy::Running;
+                    self.answer_welcome(|s| s.on_pick_entropy_source(kind));
+                }
             }
         }
     }
