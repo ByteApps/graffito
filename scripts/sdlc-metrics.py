@@ -515,6 +515,11 @@ def compute(raw, ledger, ci_watch, since, until, base):
         how = ("gate files in docs/gates.d present at the tip and absent before the window"
                if g_tip["format"] == "gates.d" else
                "REVIEW.md section 6 bullets at the tip with no match before the window (compared on letters and digits only, first 40)")
+    elif g_tip["format"] == "gates.d":
+        # The list moved from REVIEW.md bullets to docs/gates.d files inside the window: the file names carry their date.
+        added = sum(1 for e in g_tip["entries"] if (re.match(r"(\d{4}-\d{2}-\d{2})-", Path(e).name) or [0, ""])[1] >= since.strftime("%Y-%m-%d")
+                    and (re.match(r"(\d{4}-\d{2}-\d{2})-", Path(e).name) or [0, ""])[1] < until.strftime("%Y-%m-%d") + "~")
+        how = "gate files dated inside the window (the list changed format inside it)"
     else:
         added = max(0, len(g_tip["entries"]) - len(g_old["entries"]))
         how = "count delta (the gate list changed format inside the window)"
@@ -1220,6 +1225,11 @@ def self_test():
             # 11: a reworded bullet is not a new gate; a gates.d file is identified by its path.
             eq(gate_key("A test that SKIPPED itself, locally!"), gate_key("a test that skipped itself locally"), "loose gate key")
             eq(gate_key("docs/gates.d/x.md"), "docs/gates.d/x.md", "gates.d key")
+            # The list changed format inside the window: gates are the docs/gates.d files dated in it.
+            gm = dict(slice_raw(raw, since, until), gates={"old": {"format": "review-md-s6", "entries": ["x"]}, "tip": {"format": "gates.d", "entries": [
+                "docs/gates.d/2026-11-30-01-before.md", "docs/gates.d/2026-12-03-01-in.md", "docs/gates.d/2026-12-10-02-in.md", "docs/gates.d/2026-12-12-01-after.md"]}})
+            a7 = next(x for x in compute(gm, load_ledger(led), [], since, until, "native-ui")["metrics"] if x["id"] == "A7")
+            eq(a7["value"]["gates_added"], 2, "gates.d dated inside the window")
             # 12: a record with no time is skipped.
             lt = Path(d) / "lt"
             lt.mkdir()
