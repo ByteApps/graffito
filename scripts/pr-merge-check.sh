@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Run before `gh pr merge N`: a PR that changes a workflow file must already contain its base branch's tip.
+#
+# GitHub's merge refuses to write `.github/workflows/*` with a token that lacks the `workflow` scope ("refusing to
+# allow an OAuth App to create or update workflow"). When the PR branch already contains the base tip, the merge
+# commit's workflow files equal the PR head's and the merge goes through; when the base moved on, GitHub has to
+# compute new workflow contents and refuses (#141, #142 on 2026-12-19). So merge the base into the branch, push,
+# and let CI run green before merging.
+#
+# Usage: scripts/pr-merge-check.sh <pr-number> [repo]      exit 0 = ready, 1 = update the branch first
+set -euo pipefail
+pr="$1"; repo="${2:-ByteApps/graffito}"
+read -r base head < <(gh pr view "$pr" -R "$repo" --json baseRefName,headRefName --jq '.baseRefName+" "+.headRefName')
+if ! gh pr view "$pr" -R "$repo" --json files --jq '.files[].path' | grep -q '^\.github/workflows/'; then
+  echo "pr-merge-check: #$pr changes no workflow file; ready"
+  exit 0
+fi
+git fetch -q origin "$base" "$head"
+if git merge-base --is-ancestor "origin/$base" "origin/$head"; then
+  echo "pr-merge-check: #$pr changes a workflow and contains origin/$base; ready"
+  exit 0
+fi
+echo "pr-merge-check: #$pr changes a workflow but is behind origin/$base. Merge origin/$base into $head, push, wait for green CI, then merge." >&2
+exit 1
