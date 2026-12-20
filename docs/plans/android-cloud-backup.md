@@ -38,6 +38,16 @@ review.
   (section 9, question 13). U0 is unblocked once this plan merges. U6
   rewrites that comment, and adds the same comment to
   `android/native/app/src/main/AndroidManifest.xml`, which has none today.
+- **Owner questions.** The owner decided on 2026-12-20 on questions 1 to 17
+  (section 9): among them, the record holds no network or account index
+  (question 6), U5 is not built (question 7), and one entry is accepted
+  with the key reviewer's changes (question 16). **Question 18** (an
+  explicit off whose clear never landed, then key loss) was raised after
+  those answers and is **still open**, with its recommendation to suspend
+  the clear; the plan carries that default.
+- **What happens next.** Once this plan merges, U0 can start. U1's format
+  freeze then waits only on U0's results (the gate rule, section 8); no
+  owner question blocks it.
 - **What the key is.** The keychain item holds the key *material* string that
   `app_core::identity::parse_key_material` accepts: a recovery phrase, an
   xprv, a WIF, 32-byte hex, or a watch-only account xpub or descriptor. The
@@ -388,11 +398,10 @@ layout, the tombstone bytes, the id rule and the foreign-token rule become a
 frozen invariant, because restores depend on them, and they get golden
 vectors. **Any later change to the format must change the prefix line**
 (C5 of round 7), so that an older build sees a newer record as foreign and
-never overwrites it. Open question
-6 (a network hint in the record) must be answered before U1 freezes the
-format.
+never overwrites it. Question 6 is decided (no network or account
+index in the record), so the freeze waits only on U0's results.
 
-**Not stored:** the network (unless question 6 says so), the account index,
+**Not stored** (question 6, decided): the network, the account index,
 the notebooks, the quantum key, RPC credentials. That matches Apple, where
 iCloud Keychain carries only the identity item.
 
@@ -843,7 +852,8 @@ next Welcome. **Order and precedence** (F6 of round 6):
    **While key-lost** (the persistent flag is set, or the C1 check fails),
    reset lists **nothing**, whatever the disk binding says, and the backup
    is left alone: Welcome then offers it, which is the key-lost recovery
-   path (question 7, open; C2 of round 7). The flag can be set mid-session,
+   path should a later U5 exist (question 7 decided U5 is not built now;
+   C2 of round 7). The flag can be set mid-session,
    not only at boot: by the unlock path (`graffito-shell/src/app/screens/ui.rs`,
    about line 140) and by the reveal-private path
    (`graffito-shell/src/app/screens/settings.rs`, about line 1621). Setting it
@@ -1112,7 +1122,7 @@ pub fn cloud_backup_read_verified(account: &str, removed: &[String])
    switch still comes from `activate_restored`'s own `is_synced` read
    (section 3).
 
-### The key-lost state (U5: question 7, open)
+### The key-lost state (U5: not built, question 7)
 
 The local blob is present but its Keystore key is gone (`onboarding.key_lost`,
 `is_key_lost`). `get_or_create_key` (`android.rs`, about lines 148-159)
@@ -1863,7 +1873,8 @@ decided. There are seven such unknowns today:
 **Rollout:**
 
 1. U0 runs once this plan merges (question 13 was confirmed on
-   2026-12-20).
+   2026-12-20). U1's format freeze waits only on U0's results under the gate
+   rule; question 6 is decided, and no owner question blocks it.
 2. U1 to U4 build with the `block-store` feature off. In that state there
    are zero Block Store calls.
 3. D1 to D6 pass.
@@ -1907,23 +1918,24 @@ decided. There are seven such unknowns today:
 
 The owner decided on 2026-12-20 to accept questions 1 to 12 as the plan
 recommended, to confirm question 13, and to answer 14 and 15 as below.
-"As recommended" settles only a question where the plan stated a proposal.
-Questions 1, 6, 7, 8 and 10 carried none, and part of 2 carried none; those
-stay **open**, each marked with the default the plan carries until it is
-answered, so each can be confirmed in one line. Questions 16, 17 and 18
-are open too, each with a recommendation.
+Questions 1, 6, 7, 8 and 10, and the background-check part of 2, carried no
+proposal at first; the owner then decided on 2026-12-20 to accept each of
+them as the plan's stated default, to accept question 16 with the key
+reviewer's three changes as applied, and to keep the copy in question 17.
+**Question 18 was raised after the owner answered and is the only open
+question**, with its recommendation.
 
 1. **`allowBackup="false"`.** If Block Store needs app backup allowed, do we
-   turn it on with every file excluded, or drop the feature? **Open**: the
-   plan stated no proposal. U0 legs 2 and 8 decide whether it arises.
-   *Default the plan carries until answered:* `allowBackup` stays false; if
-   U0 shows Block Store needs it, U1 and U3 stop under the gate rule.
+   turn it on with every file excluded, or drop the feature? **Decided (the
+   owner decided on 2026-12-20, the plan's default):** `allowBackup` stays
+   false; if U0 legs 2 and 8 show Block Store needs it, U1 and U3 stop under
+   the gate rule.
 2. **The lock-removal window.** Ship accepting it, add the periodic
    background tombstone check (narrows, doesn't close), add an optional
    passphrase wrap, or wait for U0's lock legs? **Partly decided**: the plan's
    stated course, waiting for U0's lock legs under the gate rule (section
-   8), stands. Whether to add the background check stays **open** (it was
-   marked "option, not decided"). *Default:* not built.
+   8), stands. **Background check decided (the owner decided on
+   2026-12-20, the plan's default):** not built.
 3. **A passphrase wrap at all.** **Decided:** not in v1, as proposed.
 4. **Default on.** **Decided:** on by default where E2EE is available, as on
    Apple, as the design proposes.
@@ -1932,26 +1944,27 @@ are open too, each with a recommendation.
    backup of a *different* key is never cleared on lock loss; its cost, a
    backup outside our oversight, is accepted.
 6. **Network and account hint.** Store the network (and account index) in
-   the record? **Open**: the plan stated no proposal. **This must be answered
-   before U1 freezes the format.** *Default the text carries:* the network
-   and account index are not stored (section 2, "Not stored").
-7. **The key-lost recovery from backup** (U5). Offer it? **Open**: no
-   proposal was stated. Until it is answered, the key-lost reset leaves the
-   backup alone (section 3) and the pause rule never clears on a key-lost
-   phone (F1 of round 6), so the choice is not foreclosed. *Default:* U5 is
-   not built.
-8. **Watch-only keys.** Back up an xpub or descriptor too? **Open**: no
-   proposal was stated. (Its backup id is linkable by anyone holding the
+   the record? **Decided (the owner decided on 2026-12-20, the plan's
+   default):** the record holds **no network and no account index** (section
+   2, "Not stored"). This was the last owner question blocking U1's format
+   freeze; the freeze now waits only on U0's results.
+7. **The key-lost recovery from backup** (U5). Offer it? **Decided (the
+   owner decided on 2026-12-20, the plan's default):** U5 is not built. The
+   key-lost reset still leaves the backup alone (section 3) and the pause
+   rule never clears on a key-lost phone (F1 of round 6), so a later U5
+   stays possible.
+8. **Watch-only keys.** Back up an xpub or descriptor too? (Its backup id is linkable by anyone holding the
    xpub, but so is the backed-up xpub itself; the plan makes no
-   unlinkability claim for watch-only, section 2.) *Default the text
-   carries:* watch-only material is backed up like any other (it is in the
-   golden vectors and the size test).
+   unlinkability claim for watch-only, section 2.) **Decided (the owner
+   decided on 2026-12-20, the plan's default):** watch-only material is
+   backed up like any other (it is in the golden vectors and the size
+   test).
 9. **The label.** **Decided:** "Back up to your Google Account", as design
    review kept it.
 10. **The Play services dependency** and its licence in an Apache-2.0 repo.
-    **Open**: the question carried no recommendation. *Default the text
-    carries:* the dependency is used, behind the `block-store` feature, and
-    U6 adds its THIRD-PARTY entry.
+    **Decided (the owner decided on 2026-12-20, the plan's default):** the
+    dependency is used, behind the `block-store` feature, and U6 adds its
+    THIRD-PARTY entry.
 11. **A new key with the switch off while only a backup exists.**
     **Decided:** clear the old backup after the guard's acknowledgement, as
     proposed. The cost, that clearing may destroy the old key's only copy,
@@ -2006,7 +2019,8 @@ are open too, each with a recommendation.
     the plan: the entry is read only when needed (section 2, "Fewer reads");
     row-1 retries are capped; and `peek` is a pure byte parser, with
     moving-collector copies named and a listener zeroing late reads.
-    **Open** for the owner.
+    **Decided (the owner decided on 2026-12-20):** accepted, with those
+    three changes as applied.
 17. **Lockless and key-lost at once (new in round 6).** The local key is not
     auth-bound, so a lock removal does not cause key-lost; but the two can
     coincide for unrelated reasons (the Keystore key lost some other way,
@@ -2015,15 +2029,18 @@ are open too, each with a recommendation.
     on stays through the lock-removal window. **Recommendation:** keep the
     copy; losing the key outright is the worse outcome, and the window is
     already accepted for a backup of a different key (question 5). U0 leg
-    14 confirms the first premise. **Open.**
+    14 confirms the first premise. **Decided (the owner decided on
+    2026-12-20): keep the copy.**
 18. **An explicit off whose clear never landed, then the key is lost (new in
     round 7).** The user turned backup off, the clear did not land (no Play
     services for a while, the app killed), and later the local key became
     unreadable. Clearing then would remove what may be the only readable
     copy. **Default and recommendation:** suspend the clear while the key
-    cannot be read (section 3, reconcile), and let the key-lost screen
-    offer the choice, together with question 7 (recovery from backup) and
-    question 17. **Open.**
+    cannot be read (section 3, reconcile), consistent with question 17's
+    "keep the copy". The record then stays until the user restores the key
+    on another phone or creates or imports a new one (a later U5 could offer
+    recovery; question 7 decided not to build it now). **Open**: raised
+    after the owner answered the other questions.
 
 ## 10. Work split
 
@@ -2035,7 +2052,7 @@ are open too, each with a recommendation.
 | U3a | Shell read path: the presence gate on the tap worker, the queued verified read, persisting off the returned source, the unbind-store-bind order and the bind check at every unlock, the cached stamps at the boot-stamp site (both platforms) and in `activate_restored` (Block Store kind; Apple keeps its direct `is_synced` read there), the restore's bind, the "copy from before" state, listed ids never offered, the no-lock and damaged Welcome states, the create guard waiting for a fresh stamp. | **Key and crypto unit** |
 | U3b | Shell write, clear and pause policy: the backup queue and generation counter, one-store writes and clears, the reconcile rule (usable local key, verified binding), the pause rule (never on key-lost), `ack_replace`, the post-restore check and `key_backup_written_here`, `key_backup_unsettled`, `key_backup_replacing` and the "different key" state, the usable-key decrypt check, the key-lost rules (C2), the memory-after-save rule, the reset order and `key_backup_removed`, the replace confirm saving intent on first, the removing and removed states, persisted intent (missing means off, saved-while-unavailable means off), `touched` on the pre-save pages only, `KeepCloudBackupOff`. | **Key and crypto unit** |
 | U4 | Android Compose: the switch on both pages and in Settings (`SwitchRow` with `enabled`, dimming the headline and switch only, the warning icon while removing), the InfoHint text, the two TextButtons under the row, Welcome's note and its no-lock and damaged states, the replace dialog, the snackbars, resume dispatch, the largest-font light and dark check and the no-layout-shift check, **and the DESIGN.md edits** (Words row, lines 17, 80, 86). | `design-implementer`; `design-reviewer` on a native-verify run |
-| U5 | Key-lost recovery from backup (verify, delete the alias and check the result, then store and bind), only if the owner answers question 7 yes. | **Key and crypto unit** |
+| U5 | Key-lost recovery from backup (verify, delete the alias and check the result, then store and bind). **Not built**: the owner decided on 2026-12-20 (question 7) not to build it now. | **Key and crypto unit** |
 | U6 | Docs: privacy and support pages, the THIRD-PARTY entry, the contracts doc note on the reused names, and the `allowBackup` comments in both manifests (rewrite the play one's "no cloud backup of any kind" paragraph; add the same comment to the native one, which has none) (question 13 confirmed 2026-12-20). | Usual implementer |
 | U7 | Device checks D1 to D6 on the internal track. | Maintainer |
 
@@ -2043,7 +2060,8 @@ Order:
 
 1. U0 comes first, once this plan merges.
 2. U2 can start alongside it.
-3. U1 waits for U0 under the gate rule.
+3. U1, and its format freeze, wait only for U0's results under the gate
+   rule (no owner question blocks them since 2026-12-20).
 4. U3a and U3b need U1 and U2.
 5. U4 needs U2, and U3 for the real-mode walk-through.
 6. U7 gates the feature flag.
@@ -2084,7 +2102,7 @@ round 6 removed.
 | Notes: `isDeviceSecure` | §3 availability | Independent condition for `Available` |
 | Notes: two iCloud differences | §2 threat model | The one-boolean gate; uninstall survival (new on Android) |
 | Notes: bytes only, zeroize, status-code errors | §5 secret handling | As stated |
-| Notes: Q6 before freeze | §2, §9 Q6 | Marked |
+| Notes: Q6 before freeze | §2, §9 Q6 | Marked. Decided by the owner on 2026-12-20 (D4): no network or account index |
 | Notes: capability, not `cfg` | §3 | `cloud_backup_kind()` |
 | Notes: gate rule | §8 | Four unknowns listed |
 | Notes: split U3 | §10 | U3a read path, U3b policy |
@@ -2180,7 +2198,7 @@ round 6 removed.
 | N3 (round 6) clearing without material | §3 reconcile and pause rule | Moot as a `clearing` question under S1. Stated: a clear never needs material (the tombstone holds none); explicit-off, listed-id and pause clears all run on the disk binding, before any unlock; only a write waits for the material |
 | N4 (round 6) name the cost | §9 Q15, §9 Q16 | Q15's cost named in its decision (no pause clear while the intent is missing; Settings shows off while a copy exists). Q16 names the one-entry cost |
 | N5 (round 6) counted probes without an id | §7 shell tests | Every counted zero-call test first asserts that `key_backup_id` is bound |
-| D1 owner decisions, questions 1 to 12 | §9 | Accepted as recommended where the plan stated a proposal (2 in part, 3, 4, 5, 9, 11, 12). 1, 6, 7, 8, 10 and the background-check part of 2 had none and stay open; 6 still blocks the format freeze. Each open question states the default the plan carries (allowBackup stays false; no background job; network not stored; U5 not built; watch-only backed up; the dependency used) |
+| D1 owner decisions, questions 1 to 12 | §9 | Accepted as recommended where the plan stated a proposal (2 in part, 3, 4, 5, 9, 11, 12). 1, 6, 7, 8, 10 and the background-check part of 2 had none and stay open; 6 still blocks the format freeze. Each open question states the default the plan carries (allowBackup stays false; no background job; network not stored; U5 not built; watch-only backed up; the dependency used). The open ones were decided later the same day (D4) |
 | D2 owner decision, question 13 | Where things stand, §8 rollout, §9 Q13, §10 U6 and order | Reversal confirmed; U0 unblocked once this plan merges; the question-13 gate removed |
 | D3 owner decisions, questions 14 and 15 | §9 Q14, Q15 | 14: finish cut-off clears, carried out under S1 as its row says. 15: leave the backup to the user, with the stated cost |
 | C1 (round 7) usable local key too weak | §3 reconcile inputs, pause rule condition 2, §7 round 7 tests | The pause job decrypts the blob silently, computes the id and requires it to equal the record's id and the disk binding; any failure (`AliasMissing`, `Invalidated`, damaged blob, bad tag, throwing `getKey`, mismatch) leaves the record. Covers stale disk bindings (a feature-off build; a skipped save). Tests for each variant and both stale sequences |
@@ -2190,5 +2208,6 @@ round 6 removed.
 | C5 (round 7) foreign records | §2 prefix test, foreign token, frozen format, §3 worker and switch rule, §7 | Foreign token = SHA-256 with its own domain tag over the whole record, computed in `peek`, used for acks and the list. Exact first-line prefix test including the newline; short and empty records are foreign. Only a user-initiated write opens the confirm. New frozen invariant: any format change must change the prefix line. Tests assert the kind and zero `storeBytes` |
 | C6 (round 7) read-back | §3 writes, §2 reading the entry, §7 | Write read-backs compare full record bytes; the tombstone needs exact bytes and length. `peek` recomputes the id over the material and reports damaged on a mismatch |
 | C7 (round 7) memory vs disk | §3 durable state, §7 | Every backup field commits to memory only after its save succeeds, except the pending bind of a create, import or restore. `on_set_icloud_backup` makes no Keystore call on the Block Store kind; `activate`'s mid-activation saves may carry only the pending bind; a failed reset save then an unrelated save then a probe is covered |
-| C8 (round 7) Q16 with three changes | §2 "Fewer reads" and mitigation, §3 writes (cap), §7 fake modes and type check, §9 Q16 | Availability checks on every resume, entry reads only in five named cases; row-1 stores capped at three per process; `peek` a pure byte parser; moving-collector copies named; a listener zeroes late reads; three new fake modes; Rust's `peek` result a fixed-size `Copy` type; the log rule covers Kotlin `Log` calls. Q16 stays open for the owner |
+| C8 (round 7) Q16 with three changes | §2 "Fewer reads" and mitigation, §3 writes (cap), §7 fake modes and type check, §9 Q16 | Availability checks on every resume, entry reads only in five named cases; row-1 stores capped at three per process; `peek` a pure byte parser; moving-collector copies named; a listener zeroes late reads; three new fake modes; Rust's `peek` result a fixed-size `Copy` type; the log rule covers Kotlin `Log` calls. Q16 was then accepted by the owner on 2026-12-20 (D4) |
 | Notes (round 7) | §9 Q18, §8 gate rule, §7 U0 leg 14 | The stale explicit-off case (a clear that never landed, then key loss) is question 18, suspended by default. "A tombstone with the flag false removes the cloud copy at the next sync" is its own gating unknown. U0 leg 14 records the `getKey`-null semantics |
+| D4 owner decisions on the open questions | Where things stand, §2 "Not stored" and the frozen format, §4 key-lost state, §8 rollout, §9 Q1, Q2, Q6, Q7, Q8, Q10, Q16, Q17, §10 U5 and order | The owner decided on 2026-12-20: questions 1, 2 (background part), 6, 7, 8 and 10 accepted as the plan's stated defaults (allowBackup stays false; no background job; no network or account index in the record, which unblocks U1's format freeze; U5 not built; watch-only backed up; the Play services dependency used); question 16 accepted with the key reviewer's three changes as applied; question 17: keep the copy. Question 18, raised after these answers, stays open with its recommendation |
