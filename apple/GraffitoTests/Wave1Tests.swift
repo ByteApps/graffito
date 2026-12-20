@@ -441,6 +441,13 @@ final class Wave1Tests: XCTestCase {
         setenv("APP_NETWORK", "regtest", 1)
         unsetenv("APP_KEY")
         unsetenv("APP_DATA_DIR")
+        try await clearSavedKey()
+        return try await newRealModel(host)
+    }
+
+    /// `newReal` on a fresh temp directory, waiting (bounded) while the
+    /// previous test's app is still letting go of the process-wide slot.
+    private func newRealModel(_ host: StubHost) async throws -> AppModel {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("graffito-w1-\(UUID().uuidString)").path
         let end = Date().addingTimeInterval(30)
         while true {
@@ -453,6 +460,27 @@ final class Wave1Tests: XCTestCase {
         }
     }
 
+    /// The in-memory test keychain is one map for the whole test process, and
+    /// every unit test runs in that one process: a key an earlier test saved
+    /// (an import, a create) is a saved wallet here, and the shell refuses a
+    /// create over it (`cb: door-create refused saved-wallet`). Before each
+    /// real app starts, a throwaway app removes any saved key by dispatching
+    /// the shell's own `ResetIdentity` (the action Settings' reset confirm
+    /// sends; here it is dispatched straight from Terms, with no confirm
+    /// shown), so every test starts with an empty store whatever ran before
+    /// it, a failed test included. The UI tests need none of this: each launch
+    /// is a new process.
+    private func clearSavedKey() async throws {
+        let m = try await newRealModel(StubHost())
+        defer { m.shutdown() }
+        try await waitForBootCheck(m)
+        // `createReplacesSaved` also covers the auto-unlock and key-lost shapes.
+        guard m.onboarding.savedKeyPresent || m.onboarding.createReplacesSaved else { return }
+        m.dispatch(.modals(.resetIdentity))
+        // Wait for the result: a shut-down app runs no handlers.
+        try await wait("leftover key removed") { !m.onboarding.savedKeyPresent && !m.onboarding.createReplacesSaved }
+    }
+
     private func wait(_ what: String, timeout: TimeInterval = 20, _ cond: () -> Bool) async throws {
         let end = Date().addingTimeInterval(timeout)
         while !cond() {
@@ -461,12 +489,26 @@ final class Wave1Tests: XCTestCase {
         }
     }
 
+    /// Until the boot check of the saved wallet answers (the presence probe,
+    /// `BOOT_DEFERRED_DELAY` after startup) the shell refuses a create, since a
+    /// saved wallet may be there; Welcome holds a tap the same way. The views
+    /// are the defaults until the first `changed` (`newReal`), and the default
+    /// `createGuardPending` is false, so that flag alone passes before startup
+    /// has run. Startup sets the disclaimer text in the same handler that opens
+    /// the boot check, so a non-empty disclaimer proves the model holds a
+    /// post-startup snapshot first.
+    private func waitForBootCheck(_ m: AppModel) async throws {
+        try await wait("startup published") { !m.terms.disclaimerBody.isEmpty }
+        try await wait("boot check") { !m.onboarding.createGuardPending }
+    }
+
     private func acceptTermsIfShown(_ m: AppModel) async throws {
+        try await waitForBootCheck(m)
         try await wait("first screen") { m.route == .terms || m.route == .onboarding }
         if m.route == .terms { m.dispatch(.terms(.acceptTerms)); try await wait("onboarding") { m.route == .onboarding } }
-        // Until the boot check of the saved wallet answers the shell refuses a
-        // create (a saved wallet may be there); Welcome holds a tap the same way.
-        try await wait("boot check") { !m.onboarding.createGuardPending }
+        // `startReal` cleared the store; a key here means the clean-up missed one.
+        XCTAssertFalse(m.onboarding.savedKeyPresent, "an earlier test left a key in the process-wide test keychain")
+        XCTAssertFalse(m.onboarding.createReplacesSaved, "a create would be refused as replacing a saved wallet")
     }
 
     /// A second real start while the first app is alive waits (bounded) and then

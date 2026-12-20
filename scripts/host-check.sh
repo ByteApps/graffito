@@ -41,6 +41,7 @@ steps=(
   "python3 scripts/check-android-ids.py"
   "python3 scripts/check-apple-test-ids.py"
   "scripts/check-bare-clicks.sh"
+  "scripts/check-bare-launches.sh --self-test && scripts/check-bare-launches.sh"
   "scripts/gather-contract-changelog.sh --check"
 )
 

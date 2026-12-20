@@ -72,12 +72,25 @@ class GateSelfTest {
         }
         scenario?.close()
         TestEnv.shell("settings put system font_scale 2.0")
-        scenario = ActivityScenario.launch(ComponentActivity::class.java)
-        rule.waitUntil(30_000) {
-            var ok = false
-            scenario!!.onActivity { ok = Math.abs(it.resources.configuration.fontScale - 2.0f) < 0.01f }
-            ok
+        // The setting reaches the app asynchronously. An activity launched before it lands kept the old scale for
+        // the whole 30 s wait once (#138), so wait in rounds and relaunch when a round ends without the new scale.
+        var applied = false
+        for (attempt in 1..3) {
+            scenario?.close()
+            scenario = ActivityScenario.launch(ComponentActivity::class.java)
+            applied = try {
+                rule.waitUntil(10_000) {
+                    var ok = false
+                    scenario!!.onActivity { ok = Math.abs(it.resources.configuration.fontScale - 2.0f) < 0.01f }
+                    ok
+                }
+                true
+            } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+                false
+            }
+            if (applied) break
         }
+        assertTrue("font scale 2.0 never reached the activity after three launches", applied)
         scenario!!.onActivity { a -> a.setContent { GraffitoTheme { content() } } }
         // 30 s, not 10: a bottom sheet opens in its own window with an entrance animation, and on CI's software-
         // rendered emulator that once took longer than 10 s (#110). A pass returns as soon as the text is there.
