@@ -52,6 +52,8 @@ Classes map across reviewers: `/code-review` and `/security-review` **important*
 
 Nothing merges with an open blocker or fix, or without the key and encryption reviewer's approval where section 4 applies.
 
+**Stop rule for plan and tooling PRs** (maintainer's decision, 2026-12-20). A PR that changes only plan documents under `docs/plans/` or internal tooling (scripts and their docs that nothing shipped depends on) may merge after its third `/code-review` round once a round finds nothing that would change a maintainer decision or a stored format. The rest of that round's findings, and any later ones, go into the PR as an "Open findings" list (or the tool's "Known limits" list) and are fixed in the step that builds the planned work, or the next time the tool is touched. It never applies to a PR that touches a section 4 key path, app code, the bridge contract, or anything that ships to testers: those keep the rule above.
+
 ## 3. Design review
 
 For any UI change, run the `design-reviewer` subagent on a native-verify run directory. The agent is a generic user-level Claude Code agent of the maintainer's, not part of this repo (a contributor without it asks the maintainer to run it); it reads Graffito's profile in [docs/DESIGN-REVIEW.md](DESIGN-REVIEW.md). A check a review round missed goes into that profile.
