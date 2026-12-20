@@ -50,7 +50,7 @@ fn inputs_are_numbered_and_every_snapshot_carries_the_count_applied() {
     //    input can be queued behind it. The snapshot that carries count 0 is
     //    STALE relative to the input sent next (sent 1 > applied 0).
     //    A create waits for the boot check of the saved wallet first (the
-    //    shell holds one meanwhile), as a native client does, and is sent
+    //    shell refuses one, with a status, meanwhile), as a native client does, and is sent
     //    from Welcome: the shell refuses Welcome's doors anywhere else, so
     //    the first-run Terms gate is accepted first (the real action).
     wait("terms", &seen, |s| s.last().map_or(false, |(_, v)| v.ui.screen == Route::Terms));

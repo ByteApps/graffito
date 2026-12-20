@@ -87,8 +87,8 @@ fn create_actions() -> Vec<(&'static str, Vec<Action>, Route)> {
         ("dice", vec![O::DoorCreateDice(24).into()], Route::Dice),
         ("salt", vec![O::DoorCreateWithSalt(24).into()], Route::BackupWords),
         ("slint-door", vec![O::DoorCreate(24).into()], Route::EntropySource),
-        ("pick-device", vec![EntropySourceAction::PickEntropySource("device".into()).into()], Route::BackupWords),
-        ("pick-dice", vec![EntropySourceAction::PickEntropySource("dice".into()).into()], Route::Dice),
+        ("pick-device", vec![O::DoorCreate(24).into(), EntropySourceAction::PickEntropySource("device".into()).into()], Route::BackupWords),
+        ("pick-dice", vec![O::DoorCreate(24).into(), EntropySourceAction::PickEntropySource("dice".into()).into()], Route::Dice),
     ]
 }
 
@@ -533,7 +533,7 @@ fn a_create_that_starts_clears_the_status() {
 /// pending says so instead ("Welcome busy", 2026-12-20): it slipped past a
 /// greyed-out Welcome, and a silent refusal would look like a dead button.
 #[test]
-fn a_refused_or_held_create_keeps_the_status() {
+fn a_refused_create_keeps_or_explains_the_status() {
     for (name, actions, _) in create_actions() {
         for (pending, mut st) in [(false, saved_file_found()), (true, unlock_pending())] {
             prepare(&mut st);

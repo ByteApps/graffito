@@ -991,25 +991,33 @@ could replay as a different door or open a confirmation no client draws.
 The shell never sets `pending_create_words` itself; that dialog stays the
 client's, exactly as before.
 
-Refusals come in two kinds:
+Refusals come in two kinds. Nothing runs in either, no keychain read
+starts, and the busy state of the action in flight is untouched; the log
+says `cb: welcome refused busy|route|boot-check action=<name>`.
 
-- **Refused (no-op):** nothing changes. No `welcome_answers` bump, no status
-  change, no keychain read; logged `cb: welcome refused busy|route|boot-check
-  action=<name>`. Used while a restore reads (every Welcome door), off
-  Welcome (every Welcome door; a pick also on the entropy-source screen),
-  and for a restore while the boot check is pending (the check may be the
-  auto-unlock's own read). A client never waits on these: it had Welcome
-  greyed out, and it re-enables from `welcome_busy`.
-- **Refused, answered, with a status:** a create or a pick that arrives while
-  the boot check is pending and nothing else guards it (a tap that slipped
-  past the greyed-out Welcome, such as one before the first snapshot). It is
-  refused as before #144, `ui.status` = `copy::BOOT_CHECK_PENDING_STATUS`
-  ("Still checking for a saved key. Try again in a moment."),
-  `welcome_answers` rises by one, and nothing is held; the user taps again
-  once Welcome is enabled. A create with a saved wallet known and no
-  acknowledgement is refused by the create guard as before (answered, no
-  status). Import is never guarded and is still accepted while the boot
-  check is pending.
+- **Refused, answered, with a status:** every refusal a client can meet
+  while it still shows Welcome enabled (the native clients read
+  `welcome_busy` only from #137/#151 on, and any client can tap before its
+  first busy snapshot), so the tap is never a dead button. `welcome_answers`
+  rises by one and nothing is held; the user taps again once Welcome is
+  enabled.
+  - While Welcome is busy with an accepted action (a restore reading, or a
+    create running): every Welcome door, import and the pick, with
+    `ui.status` = `copy::WELCOME_BUSY_STATUS` ("Still working on the last
+    step. Try again in a moment."). A restore starts no second read.
+  - While the boot check is pending and nothing else guards the tap: a
+    create, a pick or a restore (the check may be the auto-unlock's own
+    read), with `ui.status` = `copy::BOOT_CHECK_PENDING_STATUS` ("Still
+    checking for a saved key. Try again in a moment."), as before #144.
+  - A pick on Welcome (iOS "Roll dice" sends `DoorCreate` and the pick
+    together, so the pick lands on Welcome when the door was refused): +1,
+    no new status (the door's answer already gave one).
+  A create with a saved wallet known and no acknowledgement is refused by
+  the create guard as before (answered, no status). Import is never guarded
+  and is still accepted while the boot check is pending.
+- **Refused (silent no-op):** a Welcome door off Welcome, and a pick off
+  Welcome and its own screen. No bump, no status change. No client sends
+  these: its Welcome is not on screen.
 
 The table, with the shell test for each cell in
 `graffito-shell/src/app/welcome_busy_tests.rs` (named `<row>_x_<column>`).
@@ -1018,12 +1026,12 @@ action.
 
 | action \ state | idle (`idle`) | busy, create running (`busy_create`) | busy, restore reading (`busy_restore`) | route not Welcome (`off_welcome`) | boot check pending (`boot_pending`, busy) |
 |---|---|---|---|---|---|
-| create door (`create_door`) | accepted: runs (or the guard refuses it), +1, busy false | refused | refused | refused | refused with the status, +1, nothing held; busy stays until the check answers |
-| import (`import`) | accepted: Import screen, no bump, busy false | refused | refused | refused | accepted (import is never guarded) |
-| `RestoreSavedKey` (`restore`) | accepted: busy true, status "", read starts; its answer (any outcome, a panic included) +1, busy false | refused | refused: no second read | refused | refused: no read |
+| create door (`create_door`) | accepted: runs (or the guard refuses it), +1, busy false | refused, +1, busy status | refused, +1, busy status | refused (silent) | refused, +1, boot-check status, nothing held; busy stays until the check answers |
+| import (`import`) | accepted: Import screen, no bump, busy false | refused, +1, busy status | refused, +1, busy status | refused (silent) | accepted (import is never guarded) |
+| `RestoreSavedKey` (`restore`) | accepted: busy true, status "", read starts; its answer (any outcome, a panic included) +1, busy false | refused, +1, busy status | refused, +1, busy status: no second read | refused (silent) | refused, +1, boot-check status: no read |
 | Back on / back to Welcome (`back`) | Welcome refuses back; nothing changes | Welcome refuses back; busy stays | Welcome refuses back; busy stays until the answer | back to Welcome: busy false, the next create is accepted | Welcome refuses back; nothing changes |
 | boot check answers (`boot_answer`) | nothing changes | busy stays (the action ends it) | busy stays until the restore answers | (first-run Terms) a create sent on Terms was refused by the route; nothing replays; busy false | the check ends, busy false; nothing replays and no confirmation opens |
-| pick (`pick`, extra row) | accepted, +1 | refused | refused | refused | refused with the status, +1 |
+| pick (`pick`, extra row; accepted only on the entropy-source screen) | on Welcome: refused, +1, no new status (`pick_x_idle`); on its screen: accepted, +1 (`pick_on_the_entropy_source_screen_runs`) | refused, +1, busy status | refused, +1, busy status | refused (silent) | after `DoorCreate`: both refused, +1 each, boot-check status |
 
 `busy_create` exists only inside a synchronous action, so its tests run the
 second action from inside the first one's handler. `State::answer_welcome`

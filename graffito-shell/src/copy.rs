@@ -16,11 +16,15 @@ pub fn commas(n: u64) -> String {
     out
 }
 
-/// Node health: the node did not answer (the cause goes to the log, not here).
 /// `ui.status` when a create arrives while the boot check of the saved wallet
 /// has not answered (Welcome is greyed out then; the tap is refused, not held).
 pub const BOOT_CHECK_PENDING_STATUS: &str = "Still checking for a saved key. Try again in a moment.";
 
+/// `ui.status` when a Welcome action arrives while Welcome is busy with an
+/// accepted one (a restore's keychain read): refused and answered, never held.
+pub const WELCOME_BUSY_STATUS: &str = "Still working on the last step. Try again in a moment.";
+
+/// Node health: the node did not answer (the cause goes to the log, not here).
 pub const NODE_UNREACHABLE: &str = "Couldn't reach the node. Check the address and that the node is running.";
 
 /// Node health: the node answered but refused the RPC user name and password.

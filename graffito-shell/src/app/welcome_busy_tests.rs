@@ -120,6 +120,19 @@ fn assert_unchanged(st: &State, m: &Mark, what: &str) {
     assert_eq!(st.view, m.view, "{what}: view (status, route, busy) untouched");
 }
 
+/// A refusal a client may meet while it still shows Welcome enabled (it does
+/// not read `welcome_busy` yet): nothing runs, but the tap is answered once
+/// and `status` says why; everything else is as before.
+fn assert_refused_answered(st: &State, m: &Mark, status: &str, what: &str) {
+    assert_eq!(st.welcome_answers, m.answers + 1, "{what}: refused and answered once");
+    assert_eq!(st.welcome_busy, m.busy, "{what}: busy state untouched");
+    assert_eq!(st.pending_mnemonic.is_some(), m.has_phrase, "{what}: no phrase staged or dropped");
+    assert_eq!(st.view.ui.status.as_str(), status, "{what}: the status says why");
+    let mut seen = st.view.clone();
+    seen.ui.status = m.view.ui.status.clone();
+    assert_eq!(seen, m.view, "{what}: nothing but the status changed");
+}
+
 fn assert_idle(st: &State, what: &str) {
     assert_eq!(st.welcome_busy, WelcomeBusy::Idle, "{what}");
     assert!(!st.view.onboarding.welcome_busy, "{what}: published not busy");
@@ -171,14 +184,17 @@ fn off_welcome() -> State {
 /// action is answered once, by itself.
 fn in_busy_create(st: &mut State, f: impl FnOnce(&mut State)) {
     let before = st.welcome_answers;
+    let mut inner = 0;
     st.welcome_create("outer", |s| {
         assert_eq!(s.welcome_busy, WelcomeBusy::Running);
         s.settle_screens();
         assert!(s.view.onboarding.welcome_busy);
-        f(s)
+        let at = s.welcome_answers;
+        f(s);
+        inner = s.welcome_answers - at;
     });
     st.settle_screens();
-    assert_eq!(st.welcome_answers, before + 1, "only the outer action was answered");
+    assert_eq!(st.welcome_answers, before + inner + 1, "the outer action was answered once, after the inner ones");
     assert_idle(st, "the outer action ended");
 }
 
@@ -203,7 +219,7 @@ fn create_door_x_busy_create() {
         in_busy_create(&mut st, |s| {
             let m = mark(s);
             run(s, a);
-            assert_unchanged(s, &m, name);
+            assert_refused_answered(s, &m, crate::copy::WELCOME_BUSY_STATUS, name);
         });
         assert_eq!(st.view.ui.screen, Route::Onboarding, "{name}");
     }
@@ -217,11 +233,11 @@ fn create_door_x_busy_restore() {
         st.settle_screens();
         let m = mark(&st);
         run(&mut st, a);
-        assert_unchanged(&st, &m, name);
+        assert_refused_answered(&st, &m, crate::copy::WELCOME_BUSY_STATUS, name);
         // The restore's own answer still ends busy, once.
         st.finish_restore(Ok(None));
         st.settle_screens();
-        assert_eq!(st.welcome_answers, m.answers + 1, "{name}");
+        assert_eq!(st.welcome_answers, m.answers + 2, "{name}: the refusal, then the restore");
         assert_idle(&st, name);
     }
 }
@@ -279,7 +295,7 @@ fn import_x_busy_create() {
     in_busy_create(&mut st, |s| {
         let m = mark(s);
         run(s, O::DoorImport);
-        assert_unchanged(s, &m, "import");
+        assert_refused_answered(s, &m, crate::copy::WELCOME_BUSY_STATUS, "import");
     });
 }
 
@@ -288,7 +304,7 @@ fn import_x_busy_restore() {
     let mut st = busy_restore();
     let m = mark(&st);
     run(&mut st, O::DoorImport);
-    assert_unchanged(&st, &m, "import");
+    assert_refused_answered(&st, &m, crate::copy::WELCOME_BUSY_STATUS, "import");
 }
 
 #[test]
@@ -347,7 +363,7 @@ fn restore_x_busy_create() {
     in_busy_create(&mut st, |s| {
         let m = mark(s);
         assert!(!restore(s), "refused");
-        assert_unchanged(s, &m, "restore");
+        assert_refused_answered(s, &m, crate::copy::WELCOME_BUSY_STATUS, "restore");
     });
 }
 
@@ -358,10 +374,10 @@ fn restore_x_busy_restore() {
     st.settle_screens();
     let m = mark(&st);
     assert!(!restore(&mut st), "a second tap starts no second keychain read");
-    assert_unchanged(&st, &m, "second restore");
+    assert_refused_answered(&st, &m, crate::copy::WELCOME_BUSY_STATUS, "second restore");
     st.finish_restore(Ok(None));
     st.settle_screens();
-    assert_eq!(st.welcome_answers, m.answers + 1, "one answer for the one accepted restore");
+    assert_eq!(st.welcome_answers, m.answers + 2, "the refused tap, then the one accepted restore");
     assert_idle(&st, "restore");
 }
 
@@ -380,7 +396,7 @@ fn restore_x_boot_pending() {
     let mut st = boot_pending();
     let m = mark(&st);
     assert!(!restore(&mut st), "refused while the check is pending");
-    assert_unchanged(&st, &m, "restore");
+    assert_refused_answered(&st, &m, crate::copy::BOOT_CHECK_PENDING_STATUS, "restore");
 }
 
 // ---- row: Back / leave Welcome --------------------------------------------------
@@ -512,9 +528,26 @@ fn boot_answer_x_boot_pending() {
 
 // ---- extra row: the entropy-source pick -------------------------------------------
 
+/// A pick arriving on Welcome (iOS "Roll dice" sends `DoorCreate` and the
+/// pick together; the pick lands on Welcome when the door was refused) is
+/// refused: nothing runs, it is answered, and the door's status stands.
 #[test]
 fn pick_x_idle() {
     let mut st = idle();
+    st.view.ui.status = STALE.into();
+    st.settle_screens();
+    let m = mark(&st);
+    run(&mut st, EntropySourceAction::PickEntropySource("device".into()));
+    assert_refused_answered(&st, &m, STALE, "pick on Welcome");
+    assert_idle(&st, "pick on Welcome");
+}
+
+/// The pick is accepted on its own screen only.
+#[test]
+fn pick_on_the_entropy_source_screen_runs() {
+    let mut st = idle();
+    run(&mut st, O::DoorCreate(24));
+    assert_eq!(st.view.ui.screen, Route::EntropySource);
     let before = st.welcome_answers;
     run(&mut st, EntropySourceAction::PickEntropySource("device".into()));
     assert_eq!(st.view.ui.screen, Route::BackupWords);
@@ -528,7 +561,7 @@ fn pick_x_busy_create() {
     in_busy_create(&mut st, |s| {
         let m = mark(s);
         run(s, EntropySourceAction::PickEntropySource("device".into()));
-        assert_unchanged(s, &m, "pick");
+        assert_refused_answered(s, &m, crate::copy::WELCOME_BUSY_STATUS, "pick");
     });
 }
 
@@ -537,7 +570,7 @@ fn pick_x_busy_restore() {
     let mut st = busy_restore();
     let m = mark(&st);
     run(&mut st, EntropySourceAction::PickEntropySource("device".into()));
-    assert_unchanged(&st, &m, "pick");
+    assert_refused_answered(&st, &m, crate::copy::WELCOME_BUSY_STATUS, "pick");
 }
 
 #[test]

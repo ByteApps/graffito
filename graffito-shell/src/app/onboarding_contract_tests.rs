@@ -153,6 +153,10 @@ fn the_slint_path_through_entropy_source_is_unchanged() {
     assert_eq!(st.view.ui.screen, Route::EntropySource, "Slint dice back stays one step");
     back(&mut st);
     assert_eq!(st.view.ui.screen, Route::Onboarding);
+    // The pick is accepted only on the entropy-source screen: in again
+    // through the door, as Slint does.
+    let seen = run(&mut st, OnboardingAction::DoorCreate(12));
+    assert_eq!(seen, vec![Route::EntropySource]);
     let seen = run(&mut st, crate::EntropySourceAction::PickEntropySource("device".into()));
     assert_eq!(seen, vec![Route::BackupWords]);
 }

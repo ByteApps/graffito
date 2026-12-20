@@ -366,11 +366,20 @@ impl State {
         match a {
             EntropySourceAction::PickEntropySource(a0) => {
                 let kind: String = a0.into();
-                // A create action of its own: refused while Welcome is busy
-                // with an accepted action, and off its two screens.
+                // A create action of its own, accepted only on the
+                // entropy-source screen. Refused while Welcome is busy
+                // (answered, with a status). On Welcome it is answered
+                // without a new status: iOS "Roll dice" sends `DoorCreate`
+                // and this pick together, so a pick lands on Welcome when the
+                // door was refused, and the door's answer already said why.
+                // Anywhere else it is a silent no-op.
                 if self.welcome_busy != WelcomeBusy::Idle {
                     println!("cb: welcome refused busy action=pick-entropy-source");
-                } else if !matches!(self.view.ui.screen, Route::Onboarding | Route::EntropySource) {
+                    self.refuse_answered(crate::copy::WELCOME_BUSY_STATUS);
+                } else if self.view.ui.screen == Route::Onboarding {
+                    println!("cb: welcome refused route action=pick-entropy-source");
+                    self.welcome_answered();
+                } else if self.view.ui.screen != Route::EntropySource {
                     println!("cb: welcome refused route action=pick-entropy-source");
                 } else {
                     self.welcome_busy = WelcomeBusy::Running;

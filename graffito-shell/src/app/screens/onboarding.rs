@@ -218,12 +218,19 @@ pub fn on_restore_saved_key_start(&mut self) {
 
 /// Welcome's gate, checked BEFORE an action is accepted: `true` (refused)
 /// while Welcome is busy with an accepted action (`welcome_busy`), or when the
-/// route is not Welcome. A refused action is a no-op: no `welcome_answers`
-/// bump, no status change, no keychain read, and it does not clear the busy
-/// state of the action in flight. Only the action's name is logged.
-pub(crate) fn welcome_refused(&self, action: &str) -> bool {
+/// route is not Welcome. Refused while busy, the action is answered with
+/// `copy::WELCOME_BUSY_STATUS` and one `welcome_answers` bump (a client that
+/// does not read `welcome_busy` still shows Welcome enabled); refused off
+/// Welcome, it is a silent no-op (no client can send it there). Either way
+/// nothing runs, no keychain read starts, and the busy state of the action
+/// in flight is untouched. Only the action's name is logged.
+pub(crate) fn welcome_refused(&mut self, action: &str) -> bool {
         if self.welcome_busy != WelcomeBusy::Idle {
+            // A client that does not read `welcome_busy` yet still shows
+            // Welcome enabled: answer, with a status, so the tap is not a
+            // dead button. The busy state of the action in flight stays.
             println!("cb: welcome refused busy action={action}");
+            self.refuse_answered(crate::copy::WELCOME_BUSY_STATUS);
             return true;
         }
         if self.view.ui.screen != Route::Onboarding {
@@ -231,6 +238,14 @@ pub(crate) fn welcome_refused(&self, action: &str) -> bool {
             return true;
         }
         false
+    }
+
+/// Answer a refused Welcome action: `status` says why and
+/// [`State::welcome_answered`] counts it. Not [`State::answer_welcome`]: that
+/// also ends Welcome busy, which belongs to the action still in flight.
+pub(crate) fn refuse_answered(&mut self, status: &str) {
+        self.view.ui.status = status.into();
+        self.welcome_answered();
     }
 
 /// `OnboardingAction::RestoreSavedKey` arrives (the driver's hand-wired arm):
@@ -247,6 +262,7 @@ pub fn begin_restore_saved_key(&mut self) -> bool {
         // would be a second keychain read.
         if self.boot_check_pending {
             println!("cb: welcome refused boot-check action=restore-saved-key");
+            self.refuse_answered(crate::copy::BOOT_CHECK_PENDING_STATUS);
             return false;
         }
         self.welcome_busy = WelcomeBusy::Restore;
