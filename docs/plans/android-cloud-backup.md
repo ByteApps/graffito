@@ -1,6 +1,6 @@
 # Android: cloud backup of the key through Block Store
 
-Status: DESIGNED, not built (2026-12-19; revised after two rounds of key and design review). Goal: Android gets the
+Status: DESIGNED, not built (2026-12-19; revised after three rounds of key and design review). Goal: Android gets the
 equivalent of Apple's "Back up to iCloud" switch, using Google's Block
 Store (part of Google Play services). It is offered only where Block Store
 reports end-to-end encryption, and is not offered anywhere else (owner's
@@ -172,8 +172,16 @@ job. So the id is **persisted at save time** as a non-secret value,
 false, so it never leaves the phone that way).
 
 - `activate(.., persist = true)` writes it, before any Block Store job is
-  queued.
-- "Use a different key…" removes it.
+  queued, **only when `cloud_backup_kind()` is `BlockStore`**. An Apple-kind
+  save leaves it absent, with a test.
+- "Use a different key…" first records a pending clear for it (section 3),
+  then removes it.
+- **Saved atomically, result checked.** Today `save_config` writes
+  `config.json` with `let _ = std::fs::write(..)` (`graffito-shell/src/app/mod.rs`,
+  about lines 1494-1496): not atomic, errors discarded. `key_cloud_backup`,
+  `key_backup_id` and the pending clear go through
+  `app_core::secret_file::write_atomic`, and a failure is returned to the
+  caller (section 3, "Saving the intent").
 - An install that predates this feature has none. The next unlock computes
   and writes it. Until then, jobs that need it do nothing (intent is off for
   such installs anyway; section 3).
@@ -218,6 +226,10 @@ entries stay used.
   - With no local key, a pending state is offered at the tap like a live
     one. The tap's id check (section 4) decides: a key entry whose id matches
     the pending id restores; anything else is "damaged". It is never cleared.
+  - A pending state restored from a phone that died mid-replace (the state
+    names the new id, the key entry still holds the old key) therefore reads
+    "damaged". This is accepted: the old key's own recovery phrase or key
+    backup is the way back.
 
 **"Off means Google holds no copy" is true only under these rules**, and
 only for this phone's own backup, once the next sync has run.
@@ -464,10 +476,39 @@ on-intent may cause a write for a saved key. Rules:
     off, it stays off.
 - A restore from backup sets the intent on.
 - "Keep Google backup off" (section 6) sets it off.
-- The switch shows on only for a `live` state whose id equals
-  `key_backup_id`.
+- **One rule for the Settings switch: it shows on exactly when the intent is
+  on AND the state is `live` for `key_backup_id`.**
+  - A write that fails sets the intent off.
+  - A write refused because the backup holds another id also sets the intent
+    off, and opens the replace confirm (section 4).
+  - The reconcile rule makes no `storeBytes` call when the entries already
+    match the desired state.
 
 **Turning the switch off** sets the intent off and queues a clear.
+
+**Saving the intent** (R1). `key_cloud_backup`, `key_backup_id` and the
+pending clear are saved with `write_atomic`, and the result is checked:
+
+- A failed save of "on" is reported, and nothing is queued.
+- A failed save of "off" is reported too, and the switch does not claim off.
+  It stays on, with the turn-off failure message, and no clear is queued
+  until the save succeeds.
+- Each direction has a test with an injected write failure.
+
+**A pending acknowledged clear** (R3). When the user has acknowledged a
+clear (turning the switch off, "Use a different key…", the replace confirm,
+or the create guard in question 11), its target id is saved next to the
+intent as `key_backup_pending_clear`, under the same atomic-save rules.
+
+- The reconcile rule honours it on every probe, **with or without a local
+  key**, until the state entry for that id is tombstoned. It then removes
+  the record.
+- This is the one exception to "no local key: untouched". It applies only to
+  an id the user acknowledged.
+- **On reset:** first record the pending clear for the current
+  `key_backup_id`, then remove `key_backup_id`. A clear that fails (Play
+  services unreachable, the app killed) is retried at the next probe instead
+  of being forgotten.
 
 **"Use a different key…"** (`delete_secret(KEYCHAIN_ACCOUNT)` in
 `graffito-shell/src/app/screens/modals.rs`) also clears, through the backup
@@ -636,8 +677,11 @@ Keychain; Android: Block Store".
 - **`UiView`, at the end** (defaults: empty / false):
   - `cloud_backup_label: String`;
   - `cloud_backup_note: String`, the switch's supporting text;
-  - `cloud_backup_info: String`, the text behind Settings' existing
-    InfoHint for the row (empty on the first-run pages);
+  - `cloud_backup_info: String`, the detail of Settings' InfoHint for the
+    row (empty on the first-run pages). When it is non-empty the row has no
+    `supportingContent`. `InfoHint(text = cloud_backup_note, title = "Google
+    backup", detail = cloud_backup_info)` sits directly under the row
+    (`SettingsScreen.kt`, about line 240);
   - `cloud_backup_removing: bool`, true while the switch is off and disabled
     because a definitive result (no screen lock, or not available) cleared
     the copy and the intent is still on. This is the internal "paused" state;
@@ -646,15 +690,16 @@ Keychain; Android: Block Store".
     missing screen lock; it shows Settings' "Set screen lock" button;
   - `cloud_backup_can_keep_off: bool`, true while the switch is disabled for
     any reason and the persisted intent is on; it shows "Keep Google backup
-    off";
+    off". It is false in the not-yet-checked state: no buttons while the text
+    reads "Checking Google backup…";
   - `show_replace_cloud_backup: bool`.
 - **`OnboardingView`, at the end:**
   - `saved_key_from_backup: bool`;
   - `saved_key_note: String`;
   - `saved_key_blocked_reason: String`, the reason beside the disabled
-    Continue (no screen lock);
-  - `saved_key_needs_lock: bool`, which shows Welcome's "Set screen lock"
-    TextButton;
+    Continue (no screen lock). When it is non-empty Welcome also shows the
+    "Set screen lock" TextButton. There is no separate bool: one field, so
+    the two cannot disagree;
   - `saved_key_damaged: bool`, which hides Continue and makes "I already
     have a key" the main action.
 - **`UiAction`, at the end:**
@@ -671,6 +716,7 @@ Keychain; Android: Block Store".
   - `import-google-no-play-services`
   - `import-google-off`
   - `settings-google-on`
+  - `settings-google-on-no-play-services`
   - `settings-google-off`
   - `settings-google-off-after-on`
   - `settings-google-off-no-lock`
@@ -680,6 +726,8 @@ Keychain; Android: Block Store".
   - `welcome-saved-key-backup-no-lock` (with the "Set screen lock" button)
   - `welcome-saved-key-backup-damaged`
   - `modal-replace-google-backup`
+  - `modal-replace-saved-key-backup-no-lock` (checked at the largest font:
+    the body must not scroll)
 - Bindings, `interface.txt`, `ids.txt` and the fixture snapshots are
   regenerated in the same PR.
 
@@ -769,18 +817,22 @@ The switch is labelled **Back up to your Google Account**.
 | --- | --- | --- |
 | Not yet checked (`fresh: false`) | all three | Checking Google backup… |
 | On | first-run pages | Your key goes with this phone's Google backup, locked with your screen lock. To get it back on a new phone you'll need the same Google Account and this phone's screen lock. |
-| On | Settings, supporting text | Saved at this phone's next Google backup. Graffito can't see when that happens. |
-| On | Settings, behind the existing InfoHint | To get it back on a new phone you'll need the same Google Account and this phone's screen lock. Uninstalling Graffito doesn't remove the copy: turn this off first. |
+| On | Settings, InfoHint text (`cloud_backup_note`) | Saved at this phone's next Google backup. Graffito can't see when that happens. |
+| On | Settings, InfoHint detail (`cloud_backup_info`) | To get it back on a new phone you'll need the same Google Account and this phone's screen lock. Uninstalling Graffito doesn't remove the copy: turn this off first. |
 | Off, never backed up | first-run pages and Settings | Your key stays only on this phone. Keep your recovery phrase or key backup safe. |
 | Off after being on | Settings | Your key's copy leaves Google backup the next time this phone backs up. Keep your recovery phrase or key backup safe. |
-| No screen lock (intent off, or pre-save) | all three | Google backup is off: this phone has no screen lock. Set a PIN, pattern or password to back up your key. |
+| No screen lock (intent off, or pre-save) | first-run pages | Google backup is off: this phone has no screen lock. Set a PIN, pattern or password now, or turn it on later in Settings. |
+| No screen lock (intent off) | Settings | Google backup is off: this phone has no screen lock. Set a PIN, pattern or password to back up your key. |
 | Lock present, check says no (intent off, or pre-save) | all three | Google backup isn't available on this phone right now. |
-| No Play services | all three | Google backup is off: it needs Google Play services, which is missing, turned off or out of date on this phone. |
-| Check failed (only after a probe has actually failed) | all three | Couldn't check Google backup. Graffito checks again when you reopen it. |
+| Intent on, Play services missing | Settings | Graffito can't reach Google backup: Google Play services is missing, turned off or out of date on this phone. Your key's copy there is unchanged. |
+| No Play services (intent off, or pre-save) | all three | Google backup is off: it needs Google Play services, which is missing, turned off or out of date on this phone. |
+| Check failed (only after a probe has actually failed) | first-run pages | Couldn't check Google backup. You can turn it on later in Settings. |
+| Check failed (only after a probe has actually failed) | Settings only | Couldn't check Google backup. Graffito checks again when you reopen it. |
 | Removing, no screen lock | Settings row | Google backup is off: this phone has no screen lock, so your key's copy is being removed. Set a screen lock and it turns back on. |
 | Removing, no screen lock | one-time snackbar | Google backup turned off: no screen lock, with the action "Set screen lock" |
 | Removing, not available | Settings row | Google backup is off: it isn't available on this phone right now, so your key's copy is being removed. It turns back on when it's available again. |
-| Removing, not available | one-time snackbar | Google backup turned off: not available on this phone (no action) |
+| Removing, not available | one-time snackbar, stays until dismissed | Google backup turned off: not available on this phone (no action) |
+| First turn-on by an upgrader (**option**, not decided) | snackbar | Google backup on. Tap the info button for how to restore. |
 | Back on | snackbar | Google backup is on again. |
 | Turn-on failure | snackbar | Couldn't turn on Google backup. Your key is still saved on this phone. The switch returns to off. There is no snackbar on success. |
 
@@ -829,8 +881,11 @@ services, and check failed (N7).
   becomes "Your backup holds a saved key. A new key replaces it, in the
   backup too. The old key can then only come back from its recovery phrase
   or key backup."
-  - On a phone with no screen lock, it adds (proposal, N5): "Or set a screen
-    lock to open the saved key instead."
+  - On a phone with no screen lock, the body starts with its own paragraph
+    (12 dp below it): "To keep the saved key instead, tap Cancel and set a
+    screen lock." The dialog keeps two buttons only. Fixture
+    `modal-replace-saved-key-backup-no-lock`, checked at the largest font
+    that the body does not scroll.
   - With the switch off, that replacement clears the backup (section 3,
     question 11).
 - **The replace dialog:**
@@ -930,6 +985,17 @@ only" exception becomes one covering both platforms.
 - **After a restore:** a fresh check rewrites or clears per section 4.
 - **Saves:** save after Check your backup and on import writes locally
   first. A failing backup write keeps the local key and turns the switch off.
+- **Config saves (R1):** an injected `write_atomic` failure on "on" queues
+  nothing; on "off" the switch does not claim off and no clear is queued.
+- **R2:** an Apple-kind save leaves `key_backup_id` absent.
+- **R3:** a pending clear survives a failed clear and a restart, is honoured
+  with no local key, and is removed only once the state is tombstoned.
+  "Use a different key…" records it before removing `key_backup_id`.
+- **R4:** the Settings switch is on only for intent on and `live` for this
+  id. A refused write sets intent off and opens the replace confirm.
+  Reconcile on matching entries makes no `storeBytes` call (counted).
+- **No buttons while checking:** `cloud_backup_can_keep_off` is false while
+  `fresh` is false.
 - **"Use a different key…"** through its real confirm clears the backup.
 - **Replace confirm:** nothing is written before `ConfirmReplaceCloudBackup`,
   and Cancel leaves the switch off.
@@ -1166,7 +1232,7 @@ its notes.
 | DR13 removal copy for "not available" (blocker) | §6 copy, §5 fields and fixtures, §3 pause rule | Row and snackbar texts added; `cloud_backup_off_reason` renamed `cloud_backup_removing`, set for both clearing results; `cloud_backup_can_set_lock` for the lock case only; fixture `settings-google-off-unavailable` |
 | DR14 DR4 reworded | §6 copy | "Your key's copy leaves Google backup the next time this phone backs up. …" |
 | DR15 DR6 accepted, after-tap state | §6 disabled while intent on, §6 the switch | Plain text after the tap, "Keep…" disappears, "Set screen lock" stays, no snackbar; both TextButtons under the row, outside its click area, 48 dp or more, "Set screen lock" first |
-| DR16 F3 without duplication | §6 Welcome, §4 offering it, §5 fields | Note unchanged; reason beside the disabled Continue; "Set screen lock" TextButton (`saved_key_needs_lock`) |
+| DR16 F3 without duplication | §6 Welcome, §4 offering it, §5 fields | Note unchanged; reason beside the disabled Continue; "Set screen lock" TextButton (shown when `saved_key_blocked_reason` is non-empty, after DR32) |
 | DR17 `SwitchRow` `enabled` | §6 the switch | To selectable and `Switch`; dims headline and switch only; reason at full `onSurfaceVariant`, 4.5:1 or better; warning icon while removing; largest font, light and dark |
 | DR18 Settings on note and InfoHint | §6 copy, §5 `cloud_backup_info` | Supporting text shortened; the rest behind the existing InfoHint; first-run pages keep the two sentences |
 | DR19 never-backed-up off in Settings | §6 copy, §5 fixtures | Row covers Settings; fixtures `settings-google-off`, `settings-google-off-after-on` |
@@ -1182,7 +1248,7 @@ its notes.
 | N3 where the id lives (blocker) | §2 where the local key's id lives, §3 pause rule condition 3 | Persisted `key_backup_id` in `config.json` at save, never logged; upgrade computes at next unlock; U1 format decision |
 | N4a tap read and the queue (blocker) | §4 the tap, §3 serialized worker, §5 platform layer | Presence on the tap worker; one queued job, one `retrieveBytes`, id verified in the platform layer, material only on a match |
 | N4b other ids and the create guard (blocker) | §3 serialized worker, §3 new key, §4 conflicts, §7 | `ack_replace` required to touch another id; create guard pending until the stamp is fresh |
-| N5 different-key backup trade-off | §3 pause rule, §9 Q5 and Q11, §6 other dialogs | Trade-off in both questions; lockless create warning adds "Or set a screen lock to open the saved key instead." (proposal) |
+| N5 different-key backup trade-off | §3 pause rule, §9 Q5 and Q11, §6 other dialogs | Trade-off in both questions; lockless create warning adds "Or set a screen lock to open the saved key instead." (proposal) (wording superseded by DR31) |
 | N6 Apple launch path | §3 never on the shell thread, §7 launch path | `backup_stamp_cached` does no I/O on either platform; Apple's refresh stays on a worker |
 | N7 reconcile rule | §3 the reconcile rule, §6 disabled while intent on, §5 fields | Desired-state table; failed write after phase 2 clears in the same job; `KeepCloudBackupOff` bumps the generation and queues a clear; "Keep…" offered for every disabled-with-intent-on reason (`cloud_backup_can_keep_off`) |
 | N8 U0 on the production package | §7 U0 isolation and legs, §9 Q12 | Test accounts on phones with no real key; reinstall to delete after the uninstall leg; leg 9 (lockless middle phone) |
@@ -1192,3 +1258,14 @@ its notes.
 | N U5 `deleteEntry` result | §4 key-lost state | Checked; a failure stops U5 |
 | N class absent | §5 rollout switch, §7 | `NoPlayServices`, with a test |
 | N feature turned off after shipping | §8 risks | Needs a clear-only build before any rollback |
+| R1 atomic config saves | §2 where the id lives, §3 saving the intent, §7 | `write_atomic` with the result checked; failed "off" doesn't claim off; a test for each direction |
+| R2 `key_backup_id` only for Block Store | §2 where the id lives, §7 | Written only when `cloud_backup_kind()` is `BlockStore`; Apple-kind test |
+| R3 persisted pending clear | §3 a pending acknowledged clear, §2, §7 | `key_backup_pending_clear` saved atomically; honoured with or without a local key until tombstoned; reset records it before removing the id |
+| R4 one switch rule | §3 the intent is the only trigger, §7 | On = intent on AND live for this id; failed or refused write sets intent off; refusal opens the replace confirm; no `storeBytes` when entries match |
+| R note: pending from a phone that died mid-replace | §2 reading the state | Reads "damaged"; accepted, one line added |
+| DR27 intent on, Play services missing | §6 copy, §5 fixtures | New Settings text; fixture `settings-google-on-no-play-services` |
+| DR28 no buttons while checking | §5 `cloud_backup_can_keep_off`, §7 | Excluded while `fresh` is false |
+| DR29 first-run wording | §6 copy | First-run check-failed and no-lock texts; "checks again when you reopen it" in Settings only |
+| DR30 InfoHint layout | §5 `cloud_backup_info` | No `supportingContent` when info is non-empty; `InfoHint(text, title, detail)` directly under the row |
+| DR31 lockless create line | §6 other dialogs, §5 fixtures | First paragraph, 12 dp, two buttons; fixture `modal-replace-saved-key-backup-no-lock`, no scroll at the largest font |
+| DR32 design notes | §6 copy, §5 OnboardingView | Upgrader snackbar marked as an option; "not available" removal snackbar stays until dismissed; `saved_key_needs_lock` dropped in favour of `saved_key_blocked_reason` |
