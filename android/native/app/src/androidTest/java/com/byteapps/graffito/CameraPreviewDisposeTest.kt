@@ -47,7 +47,7 @@ import java.util.concurrent.TimeUnit
  * UNVERIFIED by the author of this file: written without a Gradle or emulator run; the orchestrator runs it.
  */
 class CameraPreviewDisposeTest {
-    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()  // bare-launch-ok: uses rule.activity for its own ComposeView, no tag or content wait to retry
     private val inst get() = InstrumentationRegistry.getInstrumentation()
     private val apps = mutableListOf<GraffitoApp>()
     private val sessions = mutableListOf<ScanSession>()

@@ -150,10 +150,12 @@ Run it before opening a screen or contract pull request.
   with `// bare-click-ok: <reason>`.
 - `check-design-defects.py`: every item in DESIGN.md's known-defects list
   carries a `Dn` label, no label appears twice, and the next unused label is
-  above every label in use.
-- `check-bare-launches.sh`: no bare `ActivityScenario.launch<MainActivity>` in
-  the instrumentation tests. Launch a fixture and wait for a tag through
-  `launchMainAwaiting` (`LaunchRetry.kt`), which relaunches on a miss. Opt out
+  above every label in use; every label below it is in use or listed as retired, never both.
+- `check-bare-launches.sh`: no bare `ActivityScenario.launch<...>(` or
+  `ActivityScenario.launch(<any activity class>)`, `launchActivity<`, `launchActivityForResult(`, a split `ActivityScenario` / `.launch(`, or `createAndroidComposeRule<` in the instrumentation tests.
+  Launch a fixture and wait for a tag through `launchMainAwaiting`, and a bare
+  ComponentActivity with composed content through `launchComposeAwaiting`
+  (both in `LaunchRetry.kt`); they relaunch on a miss. Opt out
   on one line with `// bare-launch-ok: <reason>`; `--self-test` checks the check.
 
 ## Android instrumentation tests
