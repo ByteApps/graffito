@@ -50,24 +50,25 @@ jobs:
           fetch-depth: 0
       - name: Fetch git dependencies over https
         run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
-      # A change to key or encryption code needs a `Key-Review: pass <sha>` trailer naming the reviewed
-      # commit, and the key files must not have changed since. Rule: docs/REVIEW.md section 4; the paths:
+      # A change to key or encryption code needs a `Key-Review: <full 40-hex sha>` trailer naming a reviewed
+      # commit of the PR, and each changed key file must match one reviewed commit. Rule: docs/REVIEW.md section 4; the paths:
       # scripts/key-paths.txt. A pull_request run checks out a merge ref, so the PR's own head sha is passed.
       - name: Key and encryption review recorded
         if: ${{ github.event_name == 'pull_request' }}
         env:
           BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           git fetch --no-tags origin "$BASE_REF"
           python3 scripts/check-key-review.py --self-test
           python3 scripts/check-key-review.py --lint
-          # The review gate is for PRs into native-ui; the cutover to main is section 7's security review.
-          if [ "$BASE_REF" = native-ui ]; then
-            python3 scripts/check-key-review.py --base "origin/$BASE_REF" --head "$HEAD_SHA"
-          else
-            echo "base is $BASE_REF, not native-ui: key-review gate not applied"
-          fi
+          # Gated: PRs into native-ui and into main. Exempt: the cutover PR itself (head native-ui, base main),
+          # which the script recognises from the two refs and covers with REVIEW.md section 7.
+          case "$BASE_REF" in
+            native-ui|main) python3 scripts/check-key-review.py --base "origin/$BASE_REF" --head "$HEAD_SHA" --base-ref "$BASE_REF" --head-ref "$HEAD_REF" ;;
+            *) echo "base is $BASE_REF: key-review gate not applied" ;;
+          esac
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: notes-core and graffito-core

@@ -155,11 +155,12 @@ Run it before opening a screen or contract pull request.
   (both in `LaunchRetry.kt`); they relaunch on a miss. Opt out
   on one line with `// bare-launch-ok: <reason>`; `--self-test` checks the check.
 - `check-key-review.py`: a change that touches a path in `scripts/key-paths.txt`
-  needs a `Key-Review: pass <sha>` trailer naming the reviewed commit, and
-  those files must read the same at the PR head as at that commit
+  needs a `Key-Review: <full 40-hex sha>` trailer naming a reviewed commit of
+  the PR, and each changed file must read the same at the PR head as at one
+  reviewed commit (and not have changed on the base too)
   (`docs/REVIEW.md` section 4). `--self-test` builds throwaway repos for each
   case and runs in host-check; the real run needs the PR's base and head, so
-  CI runs it on pull requests only (`--base origin/<base> --head <head sha>`).
+  CI runs it on pull requests into `native-ui` and `main` (`--base origin/<base> --head <head sha>`), except the cutover PR. `--lint` checks `key-paths.txt` against `docs/REVIEW.md` section 4.
 
 ## Android instrumentation tests
 

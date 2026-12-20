@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail a PR into native-ui that changes key or encryption code without a recorded review.
+"""Fail a PR into native-ui or main that changes key or encryption code without a recorded review.
 
 The review itself (the key-crypto-reviewer agent, docs/REVIEW.md section 4)
 happens outside CI. When the reviewer approves a commit, the author adds a
@@ -11,16 +11,26 @@ The rule has no order and no "newest": a key-path file the PR changed passes
 when its content at the PR head equals its content at ANY reviewed commit (a
 deleted file passes when it is absent at some reviewed commit). The files
 come from `git diff --no-renames <merge-base> <head>` filtered by
-scripts/key-paths.txt; the reviewed commits are the trailers in
-`<base>..<head>`, so another PR's trailer that arrived through a merge of the
-base does not count. A trailer sha only has to resolve to a commit, so a
-rebase (which changes shas, not blobs) keeps its reviews.
+scripts/key-paths.txt. A reviewed commit is a trailer sha that is a commit of
+`<base>..<head>` (reachable from head, not from base): a trailer naming an
+older commit cannot approve a deletion or a rollback, and another PR's trailer
+that arrived through a merge of the base does not count. A rebase changes
+every sha, so after a rebase the old trailers name commits that are no longer
+in the range: add a new trailer naming the rebased commit.
+
+GitHub merges the head into the CURRENT base. A key file that changed on the
+base side too since the merge base would merge into content nobody reviewed,
+so the check fails it: merge the base into the branch, get the merged content
+reviewed, and the merge base moves and the case clears.
+
+The cutover PR itself (head ref native-ui into main) is exempt: docs/REVIEW.md
+section 7's security review covers that range.
 
 This cannot prove a review happened. It catches a forgotten one and a stale
 one: an edit after the review.
 
 Usage:
-  scripts/check-key-review.py [--base origin/native-ui] [--head HEAD]
+  scripts/check-key-review.py [--base origin/native-ui] [--head HEAD] [--base-ref main --head-ref native-ui]
   scripts/check-key-review.py --lint        # key-paths.txt vs docs/REVIEW.md
   scripts/check-key-review.py --self-test   # the checker's own logic
 Exit 0 = pass, 1 = fail, 2 = could not run (bad ref, no history).
@@ -95,7 +105,8 @@ def blob(repo, ref, path):
 
 
 def reviewed_commits(repo, base, head):
-    """(shas that resolve to a commit, ignored trailer values) from base..head."""
+    """(shas of base..head that a Key-Review trailer names, ignored trailer values)."""
+    in_range = set(git(repo, "rev-list", "%s..%s" % (base, head)).stdout.split())
     out = git(repo, "log", "--format=%x01%(trailers:key=Key-Review,valueonly)", "%s..%s" % (base, head)).stdout
     good, ignored = [], []
     for rec in out.split("\x01"):
@@ -104,11 +115,16 @@ def reviewed_commits(repo, base, head):
                 continue
             if SHA_RE.match(v.lower()):
                 p = git(repo, "rev-parse", "--verify", "-q", v.lower() + "^{commit}", check=False)
-                if p.returncode == 0:
+                if p.returncode == 0 and p.stdout.strip() in in_range:
                     good.append(p.stdout.strip())
                     continue
             ignored.append(v)
     return good, ignored
+
+
+def is_cutover(base_ref, head_ref):
+    """The one PR the gate does not apply to: native-ui into main (REVIEW.md section 7)."""
+    return base_ref == "main" and head_ref == "native-ui"
 
 
 def doc_paths(review_text):
@@ -143,9 +159,16 @@ def check(repo, base, head, patterns, say=print):
     for f in key_changed:
         say("  " + f)
 
+    both = [f for f in key_changed if blob(repo, base, f) != blob(repo, mb, f)]
+    if both:
+        name = base.split("/", 1)[-1]
+        for f in both:
+            say("FAIL: %s changed %s too; merge %s into the branch and get a review of the result." % (name, f, name))
+        return False
+
     reviewed, ignored = reviewed_commits(repo, base, head)
     for v in ignored:
-        say("ignored Key-Review trailer %r: not a full 40-hex sha of a commit in this repository" % v)
+        say("ignored Key-Review trailer %r: not the full 40-hex sha of a commit of this change (%s..%s)" % (v, base, head))
     if not reviewed:
         say("FAIL: no usable 'Key-Review: <sha>' trailer in the commits of this change.")
         say("Run the key-crypto-reviewer on the change, then add that trailer in a later commit, naming the reviewed commit.")
@@ -235,15 +258,7 @@ def self_test():
             git(r, "config", "commit.gpgsign", "false")
             return r
 
-        def commit(r, files, msg="c", trailer=None, date=None):
-            if date:
-                _GIT_ENV["GIT_COMMITTER_DATE"] = "%d +0000" % date
-            try:
-                return _commit(r, files, msg, trailer)
-            finally:
-                _GIT_ENV.pop("GIT_COMMITTER_DATE", None)
-
-        def _commit(r, files, msg, trailer):
+        def commit(r, files, msg="c", trailer=None):
             for p, text in files.items():
                 full = os.path.join(r, p)
                 os.makedirs(os.path.dirname(full), exist_ok=True)
@@ -435,14 +450,15 @@ def self_test():
             k = commit(r, {"notes-core/a.rs": "2"})
             commit(r, {"app/b.rs": "2"}, trailer=k)
             git(r, "checkout", "-q", "main")
-            commit(r, {"notes-core/a.rs": "9", "notes-core/z.rs": "z"}, msg="base moves on")
+            commit(r, {"notes-core/z.rs": "z"}, msg="base moves on")
             git(r, "checkout", "-q", "feat")
             v, out = run(r)
-            expect("base moved on, not merged: pass, diffed from the merge base", (v, "z.rs" in out), (True, False))
+            expect("base moved on in other key files, not merged: pass, diffed from the merge base", (v, "z.rs" in out), (True, False))
 
         @case
         def rebased_branch():
-            # A rebase changes every sha; the trailer names the pre-rebase commit, whose blobs are the same.
+            # A rebase changes every sha: the trailer names a pre-rebase commit, which is no
+            # longer a commit of base..head, so it does not count until a new trailer names the new one.
             r = start()
             k = commit(r, {"notes-core/a.rs": "2"})
             commit(r, {"app/b.rs": "2"}, trailer=k)
@@ -452,7 +468,54 @@ def self_test():
             git(r, "rebase", "-q", "main")
             new_k = git(r, "rev-parse", "HEAD~1").stdout.strip()
             v, out = run(r)
-            expect("rebased branch, trailer names the pre-rebase sha: pass", (v, new_k != k), (True, True))
+            expect("rebased branch, trailer names the pre-rebase sha: fail", (v, new_k != k, "ignored Key-Review trailer" in out), (False, True, True))
+            commit(r, {"app/c.rs": "c"}, trailer=new_k)
+            v, _ = run(r)
+            expect("rebased branch, new trailer names the rebased commit: pass", v, True)
+
+        @case
+        def ancient_trailer_cannot_approve_deletion():
+            # The first commit has no notes-core/a.rs, so "absent at a reviewed commit" would
+            # approve deleting it, if a trailer could name a commit outside base..head.
+            r = new_repo()
+            first = commit(r, {"README": "x"})
+            commit(r, {"notes-core/a.rs": "1", "app/b.rs": "1"})
+            git(r, "checkout", "-q", "-b", "feat")
+            os.remove(os.path.join(r, "notes-core/a.rs"))
+            git(r, "add", "-A")
+            git(r, "commit", "-q", "-m", "delete", "-m", "Key-Review: " + first)
+            v, out = run(r)
+            expect("trailer naming the repo's first commit does not approve a deletion: fail",
+                   (v, "  notes-core/a.rs" in out, "ignored Key-Review trailer" in out), (False, True, True))
+
+        @case
+        def both_sides_changed():
+            # GitHub merges the head into the CURRENT base; a key file changed on both sides
+            # would merge into content nobody reviewed.
+            body_a = BODY.replace("line 3 ", "feat 3 ")
+            body_b = BODY.replace("line 30 ", "base 30 ")
+            r = start({"notes-core/a.rs": BODY})
+            k = commit(r, {"notes-core/a.rs": body_a})
+            commit(r, {"app/b.rs": "2"}, trailer=k)
+            git(r, "checkout", "-q", "main")
+            commit(r, {"notes-core/a.rs": body_b}, msg="base edits the same file")
+            git(r, "checkout", "-q", "feat")
+            v, out = run(r)
+            expect("key file changed on both sides, reviewed on ours: fail, names the file",
+                   (v, "main changed notes-core/a.rs too; merge main into the branch" in out), (False, True))
+            git(r, "merge", "-q", "--no-edit", "main")
+            v, out = run(r)
+            expect("base merged in, merged content not reviewed: fail", (v, "review of the current content" in out), (False, True))
+            m = git(r, "rev-parse", "HEAD").stdout.strip()
+            commit(r, {"app/c.rs": "c"}, trailer=m)
+            v, _ = run(r)
+            expect("base merged in, trailer names the merged content: pass", v, True)
+
+        @case
+        def cutover_exemption():
+            expect("cutover: native-ui into main is exempt", is_cutover("main", "native-ui"), True)
+            expect("cutover: another branch into main is gated", is_cutover("main", "agent/x"), False)
+            expect("cutover: native-ui into another base is gated", is_cutover("native-ui", "native-ui"), False)
 
         @case
         def deleted_after_review():
@@ -566,6 +629,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--base", default="origin/native-ui")
     ap.add_argument("--head", default="HEAD")
+    ap.add_argument("--base-ref", default="", help="the PR's base branch name, to recognise the cutover PR")
+    ap.add_argument("--head-ref", default="", help="the PR's head branch name, to recognise the cutover PR")
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument("--lint", action="store_true", help="key-paths.txt agrees with docs/REVIEW.md section 4, every path exists")
     args = ap.parse_args()
@@ -577,6 +642,9 @@ def main():
         except (Fatal, OSError, ValueError) as e:
             print("error: %s" % e)
             return 2
+    if is_cutover(args.base_ref, args.head_ref):
+        print("cutover PR (native-ui into main): key-review gate not applied; docs/REVIEW.md section 7's security review covers this range")
+        return 0
     try:
         repo = os.path.dirname(HERE)
         return 0 if check(repo, args.base, args.head, load_patterns()) else 1
