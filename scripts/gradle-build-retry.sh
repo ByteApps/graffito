@@ -14,7 +14,8 @@
 # Env (tests override): GRADLE_BIN (default ./gradlew), RETRY_SLEEP (default sleep), RETRY_LOG.
 set -uo pipefail
 
-DOWNLOAD_RE='Could not (resolve|find|GET|HEAD|download)|was not found in any of the following sources|Read timed out|Connection reset|Connection refused|Connection timed out|ConnectException|SocketTimeoutException|UnknownHostException|Could not connect|Failed to connect|Temporary failure in name resolution|status code (429|5[0-9][0-9])|HTTP/[0-9.]+ 429'
+# find/resolve only with dependency wording: Gradle also says "Could not find method foo()" for a build-script error.
+DOWNLOAD_RE='Could not (GET|HEAD|download) |Could not resolve all (files|dependencies|artifacts)|Could not (find|resolve) [^ ]+:[^ ]+|Could not resolve plugin artifact|was not found in any of the following sources|Read timed out|Connection reset|Connection refused|Connection timed out|ConnectException|SocketTimeoutException|UnknownHostException|Could not connect|Failed to connect|Temporary failure in name resolution|status code (429|5[0-9][0-9])|HTTP/[0-9.]+ 429'
 # Gradle's default level prints "Received status code 429 from server: Too Many Requests"; --info prints the
 # HTTP/1.1 status line; a redirected plugin download logs "Failed to get resource: GET. [HTTP 429: https://..."
 # (captured from run 50594783096, #148).
@@ -84,8 +85,9 @@ self_test() {
   check "compile-error fatal"     fatal "$(verdict "$fx/compile-error.log")"
   check "cache-miss retryable"    retry "$(verdict "$fx/cache-miss.log")"
   check "cache-miss no 429"       none  "$(note429 "$fx/cache-miss.log")"
+  check "build-script error fatal" fatal "$(verdict "$fx/dsl-error.log")"
   # no "What went wrong" block: falls back to the last 60 lines
-  printf 'line\nCould not resolve x\n' > "$t/nowrong.log"
+  printf 'line\nCould not resolve com.example:lib:1.0.\n' > "$t/nowrong.log"
   check "no-block fallback retry" retry "$(verdict "$t/nowrong.log")"
 
   echo "attempt schedule (fake gradlew, stubbed sleep):"

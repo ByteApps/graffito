@@ -274,8 +274,9 @@ jobs:
     if: ${{ !inputs.apple_only }}
     name: Native Android tests (shard ${{ matrix.shard }} of 4)
     runs-on: ubuntu-latest
-    # Step limits: UniFFI build 15 + Gradle 30 + system image 5 + emulator 40 = 90 min, plus ~5 min for everything
-    # else (each under 1 min in run 50615356169, which took ~21.5 min whole) = 95, under the job limit of 100. The limits are
+    # Step limits: Gradle 30 + system image 5 + emulator 40 = 75 min. The UniFFI build has no step limit (only a
+    # warm-cache build was measured: 3 min 11 s in run 50615356169, which took ~21.5 min whole); the job limit of 100
+    # leaves it ~20 min cold. The limits are
     # a ceiling, not an expectation: a green shard takes ~21.5 min (#142 review).
     timeout-minutes: 100
     strategy:

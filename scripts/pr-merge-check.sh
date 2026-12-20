@@ -22,10 +22,12 @@ origin_names_repo() {
   case "$url" in
     git@github.com:*) path="${url#git@github.com:}" ;;
     https://github.com/*) path="${url#https://github.com/}" ;;
+    https://*@github.com/*) path="${url#https://*@github.com/}" ;;
     ssh://git@github.com/*) path="${url#ssh://git@github.com/}" ;;
+    ssh://git@github.com:[0-9]*/*) path="${url#ssh://git@github.com:}"; path="${path#*/}" ;;
     *) return 1 ;;
   esac
-  path="${path%.git}"
+  path="${path%/}"; path="${path%.git}"
   [ "$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" ]
 }
 # has_workflow_file <newline-separated file list>
@@ -53,7 +55,8 @@ if [ "${1:-}" = "--self-test" ]; then
     git -C "$t/r" remote set-url origin "$u"
     rc=0; (cd "$t/r" && origin_names_repo ByteApps/graffito) || rc=$?;  expect "origin $u accepted" 0 "$rc"
   done
-  for u in git@github.com:byteapps/graffito.git ssh://git@github.com/ByteApps/graffito.git; do
+  for u in git@github.com:byteapps/graffito.git ssh://git@github.com/ByteApps/graffito.git ssh://git@github.com:22/ByteApps/graffito.git \
+           https://x-access-token@github.com/ByteApps/graffito.git https://github.com/ByteApps/graffito/; do
     git -C "$t/r" remote set-url origin "$u"
     rc=0; (cd "$t/r" && origin_names_repo ByteApps/graffito) || rc=$?;  expect "origin $u accepted" 0 "$rc"
   done
@@ -69,6 +72,8 @@ if [ "${1:-}" = "--self-test" ]; then
 fi
 
 pr="${1:-}"; repo="${2:-ByteApps/graffito}"
+# Pathspecs below are relative to the current directory; from a subfolder `-- .github/workflows` matches nothing.
+top="$(git rev-parse --show-toplevel 2>/dev/null)" && cd "$top"
 [ -n "$pr" ] || fail "usage: scripts/pr-merge-check.sh <pr-number> [repo] | --self-test"
 origin_names_repo "$repo" || fail "origin ($(git remote get-url origin 2>/dev/null || echo 'none')) does not name $repo; run this from a clone of $repo"
 # A fork's head branch is not on origin, and a same-named origin branch would be compared instead.
@@ -98,7 +103,7 @@ esac
 # Behind, but GitHub only has to write new workflow contents if the base changed a workflow file too (#143 merged
 # while behind a docs-only commit).
 mb="$(git merge-base "origin/$base" "origin/$head")" || fail "no merge base between origin/$base and origin/$head"
-moved="$(git diff --name-only "$mb" "origin/$base" -- .github/workflows)" || fail "git diff of origin/$base failed"
+moved="$(git diff --name-only "$mb" "origin/$base" -- ':/.github/workflows')" || fail "git diff of origin/$base failed"
 if [ -z "$moved" ]; then
   echo "pr-merge-check: #$pr is behind origin/$base, but origin/$base changed no workflow file since; ready"
   exit 0
