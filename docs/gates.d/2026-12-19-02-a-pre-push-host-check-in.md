@@ -1,0 +1,1 @@
+A pre-push host check in a fresh worktree filled the disk completely, the push failed and no command could run (2026-12-19): the floor and the reclaim lived only in native-verify. `scripts/ensure-disk-space.sh` now runs in the host check (so on every push), in native-verify's preflight and in `wt add`.

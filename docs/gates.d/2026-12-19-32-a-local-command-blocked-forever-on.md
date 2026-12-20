@@ -1,0 +1,1 @@
+A local command blocked forever on a missing device (`adb -s <serial> ...` waits for it). Never address a device you did not start, and confirm a background run actually started (check its log) before waiting.

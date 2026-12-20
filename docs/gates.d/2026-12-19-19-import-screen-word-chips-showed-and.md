@@ -1,0 +1,1 @@
+Import-screen word chips showed "..." and "·" on a real phone: the shell sent a display string built for Slint, and Android split it on spaces; no test looked at the chips' text. A view field a native UI parses must be structured (a list, not a formatted line), and the import test asserts every chip is a word-list word.

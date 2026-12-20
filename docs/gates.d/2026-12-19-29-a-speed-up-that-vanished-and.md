@@ -1,0 +1,1 @@
+A Speed up that vanished, and a Core refresh that failed after one, both in the shipping app (#112, found by Wave 5A's regtest test). The app logs why a pending note cannot be sped up (`cb: note-bump refused`), and native-verify keeps the device log locally too (`logs/device-logcat.txt`).
