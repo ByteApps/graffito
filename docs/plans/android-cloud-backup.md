@@ -1,6 +1,6 @@
 # Android: cloud backup of the key through Block Store
 
-Status: DESIGNED, not built (2026-12-19; revised after thirteen rounds of key, design and code review, 2026-12-20; round 6 collapsed the storage to one Block Store entry; owner decisions recorded in section 9). Goal: Android gets the
+Status: DESIGNED, not built (2026-12-19; revised after fourteen rounds of key, design and code review, 2026-12-20; round 6 collapsed the storage to one Block Store entry; owner decisions recorded in section 9). Goal: Android gets the
 equivalent of Apple's "Back up to iCloud" switch, using Google's Block
 Store (part of Google Play services). It is offered only where Block Store
 reports end-to-end encryption, and is not offered anywhere else (owner's
@@ -39,8 +39,9 @@ review.
   rewrites that comment, and adds the same comment to
   `android/native/app/src/main/AndroidManifest.xml`, which has none today.
 - **Owner questions.** The owner decided on 2026-12-20 on all 19
-  questions (section 9): among them, the record holds no network or account
-  index (question 6), U5 is not built (question 7), and one entry is
+  questions (section 9): among them, the record carries the network and
+  account index with the material (question 6, reopened and decided in
+  round 14), U5 is not built (question 7), and one entry is
   accepted with the key reviewer's changes (question 16). On question 18
   (an explicit off whose clear had not reached Google when the phone lost
   its key), the owner decided to **suspend the clear** (the plan's
@@ -48,42 +49,26 @@ review.
   (round 9) the owner decided on 2026-12-20, taking the recommendation: a
   restore that brings back an id whose explicit off was suspended on this
   install binds intent **off**, so the pending clear lands once the local
-  copy is safe. One extension is **pending owner OK** (round 10): applying
-  question 19 to an import of the same key (section 3, recommended).
-- **Open at merge** (round 11; the plan merges as DESIGNED with these
-  open, and they are settled in the U-step reviews or by the owner):
-  1. **The account index on restore (owner question; it gates U1's format
-     freeze).** The record holds no account index (question 6), and it
-     cannot be detected from the material, so a user on account N
-     restores into account 0 and must switch accounts by hand. This
-     matters even without a new phone: "Use a different key…" itself
-     resets the account and notebook index to 0 before it saves
-     (`on_reset_identity`, `graffito-shell/src/app/screens/modals.rs`,
-     about lines 285 and 304, round 13), so the same-phone key-lost
-     recovery path loses the account too. Is that acceptable, or does the record
-     carry the account index? Carrying it changes the format, so by
-     section 8's gate rule U1's freeze waits for this answer as well as
-     for U0.
-  2. **KR1, an import of the same key while its off is suspended** (the
-     field names it, or the disk binding is that key with intent off: an
-     untouched switch binds off), is pending owner OK (it extends question
-     19 to import; recommended).
-  3. **Networks the material cannot name (owner question)** (section 4,
-     step 4a): a recovery phrase or raw hex restores under the phone's
-     current network, and the test networks share prefixes, so a
-     test-prefix key keeps the phone's current network if it is a test
-     network, and otherwise restores under testnet4. Is that acceptable, or
-     should the record carry the network too? It is the same format
-     decision as item 1, so it is answered with it.
-  4. **The U0 gating unknowns** (section 8): seven, measured by U0 before
+  copy is safe. Its extension to an import of the same key (KR1) was
+  **approved** by the owner on 2026-12-20: an untouched import switch
+  yields to the suspended off, and a deliberate turn-on wins. **Question 6
+  was reopened and decided** on 2026-12-20 (round 14): the record carries
+  the **network and the account index** with the material (section 2).
+- **Open at merge** (the plan merges as DESIGNED with these open):
+  1. **The U0 gating unknowns** (section 8): seven, measured by U0 before
      U1 and U3.
+  The account-index and network questions (former items 1 and 3) were
+  answered on 2026-12-20 (the record carries both, question 6), and KR1
+  (former item 2) was approved the same day. **Nothing but U0 gates U1's
+  format freeze now.**
 - **What happens next.** Once this plan merges, U0 can start. U1's format
-  freeze waits on U0's results and on "Open at merge" items 1 and 3 (the
-  gate rule, section 8).
+  freeze waits only on U0's results (the gate rule, section 8).
 - **What the key is.** The keychain item holds the key *material* string that
   `app_core::identity::parse_key_material` accepts: a recovery phrase, an
   xprv, a WIF, 32-byte hex, or a watch-only account xpub or descriptor. The
-  network and account index live in `config.json`, not with the key.
+  network and account index live in `config.json`, not with the key in the
+  keychain; the Block Store record carries copies of them (round 14,
+  section 2).
 
 ## 1. Block Store: verified facts
 
@@ -193,7 +178,7 @@ and signing key [G]:
 
 | Block Store key | Bytes | Cloud flag |
 | --- | --- | --- |
-| `graffito.identity` | Either a **key record**: `graffito-backup-v1\n`, then `id=<backup id>\n`, then the trimmed material, UTF-8. Or the **tombstone**: `graffito-backup-v1\n` then `cleared\n`, with no id and no secret | true for a key record (only while `Available`), false for the tombstone |
+| `graffito.identity` | Either a **key record**: `graffito-backup-v1\n`, then `id=<backup id>\n`, then `network=<name>\n`, then `account=<index>\n`, then the trimmed (for a phrase, normalized) material, UTF-8 (round 14). Or the **tombstone**: `graffito-backup-v1\n` then `cleared\n`, with no id and no secret | true for a key record (only while `Available`), false for the tombstone |
 
 Every write and every clear is **one `storeBytes` call** with one cloud
 flag. There are no phases and no second entry.
@@ -300,7 +285,7 @@ The backup fields in `config.json`, all non-secret:
 - **The pending bind is the whole payload** (R4 of round 8). The id, the
   intent, any change to `key_backup_removed`, the consumption of
   `key_backup_replacing` and of `key_backup_suspended_off` (D6),
-  `key_backup_unsettled`, and on a restore the detected network (section 4,
+  `key_backup_unsettled`, and on a restore the record's network and account (section 4,
   step 4a, round 12) enter memory together
   and reach disk together: in the bind save, and in any `save_config` that
   carries the pending bind, including `activate`'s mid-activation saves
@@ -453,8 +438,17 @@ app process, with no presence check.
   included. Anything else, including a short or empty record, is foreign
   (below).
 - **A record with this format's prefix that does not parse** (a truncated
-  record, a missing id line, an oversize record, or an id line that does not
-  match the id recomputed over the material, C6) is "damaged". It is never
+  record, a missing id, network or account line, a network name that is not
+  one of `mainnet`, `testnet4`, `signet`, `regtest`, an account that is not
+  a canonical decimal `u32` (no sign, no leading zero except `0` itself), an
+  oversize record, or an id line that does not match the id recomputed over
+  the material, C6) is "damaged". **A material prefix that contradicts
+  `network=`** (an xprv, xpub or WIF of the other network; round 14) is
+  damaged too, but only the Rust verified read can see it, because `peek`
+  is a byte parser and does not decode WIF version bytes: `peek` reports
+  the record as a key record, the verified read refuses it as damaged, and
+  the reconcile treats it as damaged from then on (overwritten with a
+  usable local key, never offered). It is never
   offered at restore. With a usable local key, the reconcile overwrites it (a
   write if the intent is on, the tombstone if it is off); that needs no
   acknowledgement, because nothing can be restored from it. Without one, it
@@ -482,8 +476,9 @@ the next sync has run.
 
 **Size.** The longest material accepted today (a 24-word phrase, about 216
 bytes, or a watch-only descriptor of about 150), plus the 19-byte prefix,
-the 36-byte id line and the 17-byte key name, is about 290 bytes, well
-under 1024. A test builds the longest accepted input of each kind and
+the 36-byte id line, the network line (at most 17 bytes, `network=testnet4\n`),
+the account line (at most 19 bytes, `account=4294967295\n`) and the
+17-byte key name, is about 325 bytes, well under 1024 (round 14). A test builds the longest accepted input of each kind and
 asserts the record fits.
 
 **This format freezes when it ships.** The key name, the prefix, the record
@@ -491,17 +486,47 @@ layout, the tombstone bytes, the id rule and the foreign-token rule become a
 frozen invariant, because restores depend on them, and they get golden
 vectors. **Any later change to the format must change the prefix line**
 (C5 of round 7), so that an older build sees a newer record as foreign and
-never overwrites it. Question 6 is decided (no network or account
-index in the record), but round 11 reopened the account index and the
-networks the material cannot name ("Open at merge" items 1 and 3), so the
-freeze waits on those answers and on U0's results.
+never overwrites it. Question 6 is decided (round 14: the record carries
+the network and the account index), so the freeze waits only on U0's
+results. The frozen surface includes the two header lines, their order and
+their value rules.
 
-**Not stored** (question 6, decided): the network (detected from the
-material's own prefix on restore, section 4 step 4a, round 11), the account
-index (not detectable: an account-N user restores into account 0, "Open at
-merge"),
-the notebooks, the quantum key, RPC credentials. That matches Apple, where
-iCloud Keychain carries only the identity item.
+**Stored with the material** (question 6, decided 2026-12-20, round 14):
+the **network** and the **account index**. **The id still depends on the
+material only**: the network and account are header lines outside the id
+hash, so changing either in Settings rewrites the record under the same id
+(no replace confirm), and a key backed up under two networks is still one
+key. Neither is secret; both sit in the same end-to-end encrypted entry as
+the material. `peek` passes them to Rust with the kind and id, and
+`cloud_backup_read_verified` returns them with the material (section 5).
+
+**Not stored:** the notebook index (it is reset to 0 on every account or
+network change, so it is not identity), the notebooks, the quantum key,
+RPC credentials, and the other `config.json` settings.
+
+**How this compares with iOS** (read from the tree, round 14). The iCloud
+Keychain item holds **only the trimmed key material**: one generic-password
+item, service `SERVICE`, account `KEYCHAIN_ACCOUNT`, `kSecValueData` = the
+material, `kSecAttrSynchronizable` true
+(`graffito-platform/src/keychain/apple.rs`, `add_item` about line 229,
+`base_query` about line 125; `graffito-shell/src/app/mod.rs` about line
+1715 passes `material_str.trim()`). It carries no account, network,
+notebook index or kind; the only iCloud key-value entry is the contacts
+list (`contacts-v1`, `graffito-platform/src/data_protection.rs` about line
+72). The network, account and notebook index live in `config.json`, in
+the app's `Library/Application Support/Graffito` (`boot.rs` about line 42),
+and the code excludes only the `store-*.json` files from backup (`boot.rs`
+about line 57). That they therefore return on iOS through a full device
+backup restore (iCloud Backup or a computer), and never through iCloud
+Keychain sync alone, is **INFERRED** from Apple's documented default
+(Application Support is backed up unless excluded); it was not measured.
+There is no iCloud-backup plan doc under `docs/plans` to compare with. Android has no
+equivalent (`allowBackup="false"`, question 13), so the record carries the
+two that decide which wallet the key opens; the notebook index and the
+other settings are not carried, as a keychain-only iOS restore does not
+carry them either. Where they differ: an iOS keychain-only restore lands
+in the default network and account 0, an Android restore in the backed-up
+network and account. Bringing iOS to parity is outside this plan.
 
 ### Threat model
 
@@ -709,7 +734,7 @@ phone's local key. Its inputs:
 
 | Usable local key | Intent (bound) | Availability | Desired record |
 | --- | --- | --- | --- |
-| yes, binding verified | on | `Available` | a key record for this id, stored by this install (`key_backup_written_here` equals this id). Otherwise one store with the flag on, read back, then `key_backup_written_here` saved |
+| yes, binding verified | on | `Available` | a key record for this id, stored by this install (`key_backup_written_here` equals this id), whose `network=` and `account=` lines match this phone's current values (round 14). Otherwise one store with the flag on, read back, then `key_backup_written_here` saved |
 | yes (disk binding) | on | `NoScreenLock` or `E2eeUnavailable` (definitive) | no key record for this id (the pause rule below) |
 | any | any | `Unknown` or `NoPlayServices` | untouched; retried next probe |
 | blob present and usable | off | definitive or `Available` | no key record for this id, retried each probe until it holds (an explicit off is the user's choice, so it may run before an unlock, on the disk binding; "usable" is the same silent C1 decrypt as the pause rule, round 10) |
@@ -755,7 +780,8 @@ removing it stays the user's explicit choice. An import of the same key X
 never lists X: it binds X again (the key is back) with the import page's
 switch value, except that while `key_backup_suspended_off` is X an untouched switch
 yields to it and binds off, and so does one while the disk binding is X
-with intent off (KR1 of round 10, extended in round 11; pending owner OK).
+with intent off (KR1 of round 10, extended in round 11; approved by the
+owner on 2026-12-20).
 
 Ids the user listed in `key_backup_removed` before the key was lost are
 already acknowledged removals and are still cleared (section 3,
@@ -972,8 +998,8 @@ Rules:
 - **An import of the same key X while `key_backup_suspended_off` is X, or while the disk
   binding is X with intent off** (round 10; the second case added in round
   11, because a key-lost boot offers only the phrase import and no reset
-  has filled the field; **pending owner OK, extends question 19 to import;
-  recommended**). The disk-binding case covers both key-lost reasons,
+  has filled the field; it extends question 19 to import, **approved by the
+  owner on 2026-12-20**). The disk-binding case covers both key-lost reasons,
   `AliasMissing` and `Invalidated` (round 13):
   - an untouched import switch yields to the field: the bind save binds X
     with intent off and sets `Clear`;
@@ -1250,7 +1276,9 @@ so a crash after dispatch is never forgotten:
   different key (`Clear`, with that id or token); the reset save (`Clear`,
   for the listed id); an off-row clear that starts with no marker, such as
   an import bound off over an existing record for the same id (`Clear`,
-  for that id, set in the bind save); a bind save that moves an id into
+  for that id, set in the bind save); a Settings change of network or
+  account with the intent on (`Write`, for the bound id, set in that
+  Settings save; round 14); a bind save that moves an id into
   `key_backup_removed` (`Clear`, for that id, unless the same save starts a
   write: then the marker is `Write` for the new id, and the listed id is
   covered by the definition of cleared below, since a live record for a
@@ -1404,9 +1432,11 @@ pub enum KeySource { Local, Backup }
 pub fn presence_gate(prompt: &str) -> Result<(), String>;
 /// Backup queue only. One retrieveBytes of the one entry; returns the material
 /// only if the id computed from it equals the record's id and is not in
-/// `removed`. Never creates a Keystore key; never stores.
+/// `removed`, with the record's network and account (round 14). Never
+/// creates a Keystore key; never stores.
+pub struct VerifiedBackup { pub material: Zeroizing<String>, pub network: Network, pub account: u32 }
 pub fn cloud_backup_read_verified(account: &str, removed: &[String])
-    -> Result<Option<Zeroizing<String>>, String>;
+    -> Result<Option<VerifiedBackup>, String>;
 // At the JNI edge the bytes arrive as Zeroizing<Vec<u8>>; they become a
 // Zeroizing<String> only through a checked UTF-8 conversion (invalid UTF-8
 // is "backup damaged"). String::from_utf8's error carries the bytes, so the
@@ -1443,44 +1473,47 @@ pub fn cloud_backup_read_verified(account: &str, removed: &[String])
    the `KeySource` argument, and **persists only when the returned source is
    `Backup`**. That decision comes from the return value, never from a view
    flag.
-4a. **The network on restore** (round 11). The record holds no network
-   (question 6), and `parse_key_material` (`app-core/src/identity.rs`,
-   about line 216) rejects an xprv, xpub or WIF whose prefix does not
-   match the active network. So before activating, the restore reads the
-   network from the material itself and activates under it:
-   - `xprv` → mainnet, `tprv` → a test network;
-   - a WIF: its version byte (0x80 mainnet, 0xef test);
-   - watch-only: the `xpub` or `tpub` inside the xpub or descriptor
-     (`tr(`, `[fp/…]…`);
-   - a recovery phrase or 32-byte hex carries no network: it restores
-     under the phone's current network (the default on a fresh phone).
-   The test networks share prefixes, so a test-prefix key keeps the
-   phone's current network if that is a test network (testnet4, signet or
-   regtest) and otherwise restores under testnet4. The network lives in
-   `config.json` (`network`, read in `graffito-shell/src/app/boot.rs` about
-   line 71; a fresh release install defaults to mainnet, a debug build to
-   testnet4), and `on_set_network` (`screens/settings.rs`, about line 1180)
-   is the existing switch, which also resets the notebook index. **This is
-   the one exception to "nothing enters memory before the store
+4a. **The network and account on restore** (round 14, replacing round
+   11's prefix detection). The restore reads `network=` and `account=` from
+   the record and activates under them; there are no older records without
+   them (the format has not shipped), so there is no detection fallback.
+   `parse_key_material` (`app-core/src/identity.rs`, about line 216) still
+   rejects an xprv, xpub or WIF whose prefix contradicts the network; the
+   restore treats that as a damaged record (no material handed out, nothing
+   stored). The network lives in `config.json` (`network`, read in
+   `graffito-shell/src/app/boot.rs` about line 71) and the account as
+   `account`; `on_set_network` (`screens/settings.rs`, about line 1180)
+   and the account picker (`screens/account_picker.rs`, about line 295)
+   are the existing switches, and both reset the notebook index to 0.
+   Create and import also set the account to 0 today (`quiz.rs` about line
+   49, `import_key.rs` about line 210); only the restore takes it from the
+   record.
+   **This is the one exception to "nothing enters memory before the store
    succeeds"** (C7, R4): the parse needs the network first, so the restore
-   sets the detected network in memory before `activate`. It puts the
-   previous network back **only when the Keystore store itself fails**
-   (round 12). Once the store has succeeded, the new key is the phone's key,
-   so the detected network stays: it joins the pending bind (R4) and
-   reaches disk in the bind save or in any later `save_config` that carries
-   the pending bind. If the bind save fails, the network stays in memory
-   with the pending bind and is retried with it; `activate`'s
-   mid-activation saves may already have written it, which is correct for
-   the stored key. How U3a wires this
-   into `activate` is INFERRED from those two sites and is checked there.
-   The detection reads only the prefix or version byte and logs nothing.
-   Watch-only material is backed up (question 8), so its prefixes count.
-   **The account index cannot be detected**: a restore uses the phone's
-   current account, which is 0 on a fresh install and also 0 after a
-   same-phone reset, because `on_reset_identity` sets the account and
-   notebook index to 0 before it saves (`modals.rs`, about lines 285 and
-   304; round 13). So every restore lands in account 0 ("Open at merge"
-   item 1).
+   sets the record's network and account in memory before `activate`. It
+   puts the previous values back **only when the Keystore store itself
+   fails** (round 12). Once the store has succeeded they stay, join the
+   pending bind (R4) and reach disk in the bind save or any later
+   `save_config` that carries it; `activate`'s mid-activation saves may
+   write them earlier, which is correct for the stored key. How U3a wires
+   this into `activate` is INFERRED from those sites and is checked there.
+   A same-phone reset sets the account and notebook index to 0 before it
+   saves (`on_reset_identity`, `modals.rs` about lines 285 and 304, round
+   13); the restore that follows takes the account from the record, so the
+   user is back on their account.
+   - **Keeping the header current.** With the intent on and the binding
+     verified, a Settings change of network or account makes the record
+     stale; the reconcile's first row then rewrites it under the same id
+     with the new header (one store, read back, no acknowledgement, since
+     the id is the user's own). With the intent off or missing, nothing is
+     written. This rule is the plan's own design (round 14). The Settings
+     save that changes the network or account also sets
+     `key_backup_unsettled` to `Write` for the id (it is one of the setters
+     in section 3, durable state), and the rewrite rides no pending bind.
+     **A failed header rewrite keeps the intent on**: it is exempt from
+     round 11's "missing over an existing record" rule, because the record
+     is this install's own and still restores the same key; the reconcile
+     retries it under the row-1 cap, and the switch keeps showing on.
 5. **To persist**, `activate(.., persist = true)` stores it under a fresh
    Keystore key through `store_secret_protected`. This keeps the recorded
    invariant in `android.rs`: **loads never create a Keystore key; only
@@ -1741,7 +1774,8 @@ The contracts doc keeps key storage in Rust (`graffito_platform`), off
   - **`peek` returns no material.** It is a pure byte parser in Kotlin: it
     builds no `String` from the material, recomputes the id over the
     material bytes, computes the foreign token for a foreign record, returns
-    only the kind and the id or token, and zeroes the `byte[]` it got
+    only the kind, the id or token, and (round 14) the `network=` and
+    `account=` values, and zeroes the `byte[]` it got
     (section 2, "What one entry costs"), with tests on each.
   - In Rust it is a `Zeroizing<Vec<u8>>` at the JNI edge. It becomes the
     `Zeroizing<String>` that `cloud_backup_read_verified` returns only
@@ -1950,12 +1984,14 @@ out at the bridge and apply itself later, after a chosen number of other
 calls or after a simulated restart, so tests can drive late landings.
 
 - **Golden vectors:**
-  - the key record's bytes, the tombstone's bytes and the backup id, one per
-    material kind;
+  - the key record's bytes (prefix, id line, `network=` and `account=`
+    lines, material; round 14), the tombstone's bytes and the backup id,
+    one per material kind, plus the header vectors of section 7's round 14
+    tests;
   - built from the repo's existing test vectors, never a real key;
   - these freeze the format.
-- **Round trip:** write, read, parse, same material, same id. The id does
-  not change with the network or the account.
+- **Round trip:** write, read, parse, same material, same id, same network
+  and account. The id does not change with the network or the account.
 - **Negative controls**, each refused by name (damaged, no material):
   - a wrong prefix;
   - a truncated record;
@@ -2348,18 +2384,25 @@ bound** (N5 of round 6), so zero never just means "no id yet".
     usable key, and listed ids; never clears under a missing intent, on a
     key-lost phone or another key's record.
 - **Round 11:**
-  - **The network on restore, per kind and network:** an `xprv` and a
-    `tprv`, a mainnet and a test WIF, an `xpub` and a `tpub` watch key, and
-    a descriptor with each, restored on a phone whose current network is
-    the other one, each activate under the network the material names
-    (test vectors only); a recovery phrase and a 32-byte hex key restore
-    under the current network; a test-prefix key on a mainnet phone
-    restores under testnet4; a failed Keystore store puts the previous
-    network back in memory; a mainnet phone restoring a `tprv` whose store
-    succeeds but whose bind save fails keeps the test network in memory
-    and carries it with the pending bind, and the next successful save
-    writes it (round 12); the account is 0, both on a fresh install and
-    after a same-phone reset from account 2 (round 13).
+  - **The network and account on restore** (round 14): for each network
+    (`mainnet`, `testnet4`, `signet`, `regtest`) and accounts 0, 2 and
+    `4294967295`, a record restores on a phone whose current network and
+    account differ, and activates under the record's values (test vectors
+    only); a `tprv` record whose `network=mainnet` reads as damaged, hands
+    out no material and stores nothing; a failed Keystore store puts the
+    previous network and account back in memory; a store that succeeds
+    with the bind save failing keeps the record's values in memory with the
+    pending bind, and the next successful save writes them (round 12);
+    after a same-phone reset from account 2, the restore lands on account 2.
+  - **Header lines:** golden vectors pin the record bytes for each network
+    and for accounts 0 and `4294967295`; the id is the same for one
+    material under every network and account; a missing or reordered
+    header line, an unknown network name, and `account=` values `-1`,
+    `01`, `4294967296` and empty each read as damaged.
+  - **Header kept current:** with intent on, a Settings switch of account
+    or network rewrites the record under the same id with the new header,
+    with no replace confirm (one store, read back, counted); with intent
+    off or missing, zero stores.
   - **Import of the same key X with X's record present, not `Available`:**
     the bind records missing; no tombstone is dispatched (counted).
   - **A failed rewrite of an existing same-id record** records missing and
@@ -2502,9 +2545,8 @@ flag is turned on for testers.
 
 **The gate rule.** An unknown that would change the stored format or the
 security claim blocks U1 and U3 until U0 has measured it and the owner has
-decided. There are seven such unknowns today, plus two owner questions
-from round 11 ("Open at merge" items 1 and 3: the account index and the
-networks the material cannot name, which would change the format):
+decided. There are seven such unknowns today (the account-index and
+network questions of round 11 were answered on 2026-12-20, question 6):
 
 - the `allowBackup="false"` interaction;
 - what happens after the lock is removed;
@@ -2522,8 +2564,8 @@ networks the material cannot name, which would change the format):
 **Rollout:**
 
 1. U0 runs once this plan merges (question 13 was confirmed on
-   2026-12-20). U1's format freeze waits on U0's results under the gate
-   rule and on "Open at merge" items 1 and 3 (round 11).
+   2026-12-20). U1's format freeze waits only on U0's results under the
+   gate rule; question 6 is decided (round 14).
 2. U1 to U4 build with the `block-store` feature off. In that state there
    are zero Block Store calls.
 3. D1 to D6 pass.
@@ -2584,9 +2626,9 @@ Question 18 was raised after those answers; the owner decided it on
 2026-12-20 too (suspend the clear, the recommendation). Question 19 was
 raised in round 9 and decided the same day (D6: a restore of an id whose
 explicit off was suspended binds off). Its extension to an import of the
-same key is pending owner OK (round 10, recommended). Round 11 raised two
-more, listed under "Open at merge" in "Where things stand": the account
-index on restore, and the networks the material cannot name.
+same key (KR1) was approved on 2026-12-20. Round 11 raised the account
+index and the network on restore; the owner answered both on 2026-12-20 by
+reopening question 6 (the record carries them). No question is open.
 
 1. **`allowBackup="false"`.** If Block Store needs app backup allowed, do we
    turn it on with every file excluded, or drop the feature? **Decided (the
@@ -2608,12 +2650,20 @@ index on restore, and the networks the material cannot name.
    backup outside our oversight, is accepted.
 6. **Network and account hint.** Store the network (and account index) in
    the record? **Decided (the owner decided on 2026-12-20, the plan's
-   default):** the record holds **no network and no account index** (section
-   2, "Not stored"). Round 11: the restore detects the network from the
-   material's own prefix (section 4, step 4a), so that holds; the account
-   index cannot be detected, which is "Open at merge" item 1. With items 1
-   and 3 open, U1's format freeze waits on them as well as on U0's results
-   (round 11).
+   default):** the record holds no network and no account index.
+   **Reopened and decided again (the owner decided on 2026-12-20, round
+   14):** the record **carries the network and the account index** with the
+   material, as `network=` and `account=` header lines; the id stays
+   derived from the material only. The owner's note: this aligns with iOS,
+   which may have more details; section 2 compares the two (the iOS
+   keychain item holds only the material, and iOS brings the network and
+   account back only through a device backup of `config.json`, INFERRED).
+   So the record does not mirror the iOS keychain item: Android now
+   carries more than iOS's keychain sync does, which is the owner's
+   explicit decision. The
+   restore uses the record's values (section 4, step 4a), so round 11's
+   prefix detection is dropped, and a same-phone reset no longer loses the
+   account.
 7. **The key-lost recovery from backup** (U5). Offer it? **Decided (the
    owner decided on 2026-12-20, the plan's default):** U5 is not built. The
    plan owns the existing path instead (cleanups of round 8): on a key-lost phone,
@@ -2683,7 +2733,7 @@ index on restore, and the networks the material cannot name.
 16. **Probes read the secret (new in round 6).** One entry means every probe
     (boot, resume, page open) brings the key record into the app process,
     with no presence check; the Kotlin bridge parses the header, zeroes its
-    array and passes only kind and id to Rust, but Binder and runtime
+    array and passes only the kind, id, network and account to Rust, but Binder and runtime
     copies cannot be zeroed (section 2, "What one entry costs"). The
     alternative is the two-entry design with its phases, whose cut points
     four review rounds kept finding. **Recommendation:** accept one entry
@@ -2745,7 +2795,7 @@ index on restore, and the networks the material cannot name.
 | Unit | What | Who implements, who reviews |
 | --- | --- | --- |
 | U0 | The spike in section 7: isolated entry names, test vectors only, dev package locally and an internal-track build for restores, cleans up by name. Results recorded here as MEASURED. **Gates U1 and U3.** | `key-crypto-implementer` (device legs by the maintainer); `key-crypto-reviewer` |
-| U1 | `graffito-platform`: Block Store backend behind the `block-store` feature, the one-entry record format, backup id, the one-store write and clear with read-back, the held-Task rule, `peek`, stamps, the backup fields (eight, with `key_backup_cleared_here` and `key_backup_suspended_off`), the alias-first checked `delete_secret` with a missing alias counted as success (rounds 10 and 11), `presence_gate` and `cloud_backup_read_verified`, the `ack_replace` refusal, golden vectors, the in-memory backend, the `mem_keychain_env` extension, the "lands later" mode and the three round-7 modes of the in-memory backend, the foreign token, exact read-backs. The Kotlin `BlockStoreBridge` (bytes only; `peek` returns no material), the Gradle property, the `nativeInit` registration. | **Key and crypto unit**: `key-crypto-implementer`, reviewed by `key-crypto-reviewer` |
+| U1 | `graffito-platform`: Block Store backend behind the `block-store` feature, the one-entry record format with its `network=` and `account=` header lines and their golden vectors (round 14), backup id, the one-store write and clear with read-back, the held-Task rule, `peek`, stamps, the backup fields (eight, with `key_backup_cleared_here` and `key_backup_suspended_off`), the alias-first checked `delete_secret` with a missing alias counted as success (rounds 10 and 11), `presence_gate` and `cloud_backup_read_verified` (returning the material with the record's network and account), the `ack_replace` refusal, golden vectors, the in-memory backend, the `mem_keychain_env` extension, the "lands later" mode and the three round-7 modes of the in-memory backend, the foreign token, exact read-backs. The Kotlin `BlockStoreBridge` (bytes only; `peek` returns no material), the Gradle property, the `nativeInit` registration. | **Key and crypto unit**: `key-crypto-implementer`, reviewed by `key-crypto-reviewer` |
 | U2 | Contract PR: the fields, actions, copy constants and fixtures of section 5; bindings; one `native-ui-contracts.d/` file. | Usual implementer; code review |
 | U3a | Shell read path: the presence gate on the tap worker, the queued verified read, persisting off the returned source, the pre-store-save, store, bind order and the network detected on restore (round 11; it reads `app-core` identity parsing, a key path, so U3a stays a key and crypto unit) and the bind check at every unlock, the cached stamps at the boot-stamp site (both platforms) and in `activate_restored` (Block Store kind; Apple keeps its direct `is_synced` read there), the restore's bind, the "copy from before" state, listed ids never offered, the no-lock and damaged Welcome states, the create guard waiting for a fresh stamp. | **Key and crypto unit** |
 | U3b | Shell write, clear and pause policy: the backup queue and generation counter, one-store writes and clears, the reconcile rule (usable local key, verified binding), the pause rule (never on key-lost), `ack_replace`, the post-restore check and `key_backup_written_here`, `key_backup_unsettled`, `key_backup_replacing`, `key_backup_suspended_off`, `key_backup_cleared_here` and the "removed" copy and the "different key" state, the usable-key decrypt check, the key-lost rules (C2), the memory-after-save rule, the reset order and `key_backup_removed`, the replace confirm saving intent on first, the removing and removed states, persisted intent (missing means off; a create saved while unavailable records off, an import whose record may exist records missing; a failed write records off only for a first write with no prior record, else missing, round 11), `touched` on the pre-save pages only, `KeepCloudBackupOff`. | **Key and crypto unit** |
@@ -2758,8 +2808,8 @@ Order:
 
 1. U0 comes first, once this plan merges.
 2. U2 can start alongside it.
-3. U1, and its format freeze, wait for U0's results under the gate rule
-   and for "Open at merge" items 1 and 3 (round 11).
+3. U1, and its format freeze, wait only for U0's results under the gate
+   rule.
 4. U3a and U3b need U1 and U2.
 5. U4 needs U2, and U3 for the real-mode walk-through.
 6. U7 gates the feature flag.
@@ -2791,7 +2841,9 @@ nits), recorded as "KR1 (round 10)" to "KR3 (round 10)" and "CR19" to
 important findings and two nits), recorded as "CR30" to "CR37"; what it
 could not settle is listed under "Open at merge". A short round 12 fixed
 two more findings and two nits, recorded as "CR38" to "CR41". Round 13
-fixed six more, recorded as "CR42" to "CR47". Where a later round changed an earlier fix, the earlier row says
+fixed six more, recorded as "CR42" to "CR47". Round 14 records two owner
+decisions, D7 (the record carries the network and account) and D8 (KR1
+approved). Where a later round changed an earlier fix, the earlier row says
 so; rows marked "superseded by S1" described the two-entry layout that
 round 6 removed.
 
@@ -2812,7 +2864,7 @@ round 6 removed.
 | Notes: `isDeviceSecure` | §3 availability | Independent condition for `Available` |
 | Notes: two iCloud differences | §2 threat model | The one-boolean gate; uninstall survival (new on Android) |
 | Notes: bytes only, zeroize, status-code errors | §5 secret handling | As stated |
-| Notes: Q6 before freeze | §2, §9 Q6 | Marked. Decided by the owner on 2026-12-20 (D4): no network or account index |
+| Notes: Q6 before freeze | §2, §9 Q6 | Marked. Decided by the owner on 2026-12-20 (D4): no network or account index Round 14 (D7): reopened and decided: the record carries the network and account index. |
 | Notes: capability, not `cfg` | §3 | `cloud_backup_kind()` |
 | Notes: gate rule | §8 | Four unknowns listed Round 10: seven unknowns, now one per bullet (the all-or-nothing and late-landing unknowns were split). |
 | Notes: split U3 | §10 | U3a read path, U3b policy |
@@ -2920,20 +2972,20 @@ round 6 removed.
 | C7 (round 7) memory vs disk | §3 durable state, §7 | Every backup field commits to memory only after its save succeeds, except the pending bind of a create, import or restore. `on_set_icloud_backup` makes no Keystore call on the Block Store kind; `activate`'s mid-activation saves may carry only the pending bind; a failed reset save then an unrelated save then a probe is covered |
 | C8 (round 7) Q16 with three changes | §2 "Fewer reads" and mitigation, §3 writes (cap), §7 fake modes and type check, §9 Q16 | Availability checks on every resume, entry reads only in five named cases; row-1 stores capped at three per process; `peek` a pure byte parser; moving-collector copies named; a listener zeroes late reads; three new fake modes; Rust's `peek` result a fixed-size `Copy` type; the log rule covers Kotlin `Log` calls. Q16 was then accepted by the owner on 2026-12-20 (D4) Round 8 (R1): reads also continue while unconfirmed and for a measured window after an inherited marker. |
 | Notes (round 7) | §9 Q18, §8 gate rule, §7 U0 leg 14 | The stale explicit-off case (a clear that never landed, then key loss) is question 18, suspended by default. "A tombstone with the flag false removes the cloud copy at the next sync" is its own gating unknown. U0 leg 14 records the `getKey`-null semantics. Decided by the owner as suspended (D5) Round 10: it is one of the seven in §8's gate rule. |
-| D4 owner decisions on the open questions | Where things stand, §2 "Not stored" and the frozen format, §4 key-lost state, §8 rollout, §9 Q1, Q2, Q6, Q7, Q8, Q10, Q16, Q17, §10 U5 and order | The owner decided on 2026-12-20: questions 1, 2 (background part), 6, 7, 8 and 10 accepted as the plan's stated defaults (allowBackup stays false; no background job; no network or account index in the record, which unblocks U1's format freeze; U5 not built; watch-only backed up; the Play services dependency used); question 16 accepted with the key reviewer's three changes as applied; question 17: keep the copy. Question 18, raised after these answers, stays open with its recommendation |
+| D4 owner decisions on the open questions | Where things stand, §2 "Not stored" and the frozen format, §4 key-lost state, §8 rollout, §9 Q1, Q2, Q6, Q7, Q8, Q10, Q16, Q17, §10 U5 and order | The owner decided on 2026-12-20: questions 1, 2 (background part), 6, 7, 8 and 10 accepted as the plan's stated defaults (allowBackup stays false; no background job; no network or account index in the record, which unblocks U1's format freeze; U5 not built; watch-only backed up; the Play services dependency used); question 16 accepted with the key reviewer's three changes as applied; question 17: keep the copy. Question 18, raised after these answers, stays open with its recommendation Round 14 (D7): question 6 reopened and decided the other way. |
 | D5 owner decision, question 18 | Where things stand, §3 reconcile table and "what key-lost pauses", §3 pause rule condition 2, §4 key-lost state, §7 round 7 tests, §9 Q18 | The owner decided on 2026-12-20: suspend the clear (the recommendation). An explicit off whose clear had not reached Google when the phone lost its key is suspended, not cancelled, so the cloud copy stays as the way back; the key-lost screen may offer the Google restore. The clear resumes only when the key can be read again; a new key does not list the old id (R3 of round 8). Tests: a pending explicit clear then key loss lands no tombstone and shows the restore offer; the clear resumes only when the key is back. (An "honor the action" answer given earlier the same day was withdrawn before it was pushed.) Round 9 (F2, D6): an unbind carries the suspended off in `key_backup_suspended_off`, and a restore of that id binds off. |
 | R1 (round 8) the unsettled marker against "Fewer reads" | §2 fields and "Fewer reads", §2 why one entry, §3 across a restart, acknowledged removals, durable state, §8 risks, §7 K1 and round 8 tests | The marker carries the id or token and is set before every store, user-started or reconcile-started (pause clear, listed-id re-tombstone, post-restore rewrite, damaged overwrite), including the intent-off save, `KeepCloudBackupOff`, "Remove it" and a bind that lists an id. Cleared only when a read shows an entry on which no rule would store. An error is followed by a read. Reads continue while the last read did not confirm; an inherited marker keeps reads at every probe for a window measured by U0 leg 12, and the residual risk is named. A key-lost reset that lists nothing sets no `Clear`; a suspended clear shows no "removing". Stale "every probe reads" text fixed Round 9 (F3): the window belongs to the process, survives an overwrite, and the marker clears only by a confirming read after it; one read per process while suspended, unless inside the window. |
 | R2 (round 8) `key_backup_replacing` | §2 unbind wording, §3 new key, §7 | Every unbind save overwrites it with this flow's ack or nothing; a failed store clears it; equal to the bound id, it is dropped; with the switch on, the bind save also lists it. The "no-op that cannot fail" wording is gone Round 11: the pre-store save now carries it. |
 | R3 (round 8) a new key on a key-lost phone | §3 what key-lost pauses, §3 new key, §3 reconcile row, §4 key-lost state, §9 Q18, §7 | The suspended id is never listed by a create or import; the old record shows as "different key" with "Remove it"; an import of the same key never lists it. D5 updated |
-| R4 (round 8) the pending bind | §2 the pending bind, §3 durable state, §7 | The whole payload (id, intent, list change, `replacing` consumption, marker) enters memory and disk together, also at `activate`'s mid-activation saves Round 9 (D6): the payload also consumes `key_backup_suspended_off`. Round 10: the unlock bind consumes the field too, and its extension to import is pending owner OK. |
+| R4 (round 8) the pending bind | §2 the pending bind, §3 durable state, §7 | The whole payload (id, intent, list change, `replacing` consumption, marker) enters memory and disk together, also at `activate`'s mid-activation saves Round 9 (D6): the payload also consumes `key_backup_suspended_off`. Round 10: the unlock bind consumes the field too, and its extension to import was approved on 2026-12-20 (D8). |
 | R5 (round 8) a transient load failure during reset | §3 reset step 1, §7 | A `Failed` load stops the reset with an error; only a positively established key-lost (`AliasMissing`, `Invalidated`) changes what reset does |
 | Cleanups (round 8) | §2, §3 reconcile intro, pause rule, §4 step 5, §8 risks, §3 reset step 1, §4 key-lost state, §9 Q7, N3 row | Background-job text removed (question 2 decided); condition 2 loads material (with a zeroizing wrapper, since `load_secret_protected` returns a plain `String`, android.rs about line 446); "a clear never needs material" limited to explicit-off and listed-id clears; "four fields" now six; question 7's recovery path owned with a test; C6's exact compare runs in the Kotlin bridge Round 9 (F1): that recovery path is mid-session only; a key-lost boot's Welcome card names only the phrase import or another phone. Round 10 (CR19): the explicit-off clear needs material too; only listed-id clears do not. |
 | F1 (round 9) the key-lost recovery path is mid-session only | §3 reset step 1, §4 key-lost card, §9 Q7 and Q18, §7 | "Use a different key…" exists only in Settings (`SettingsScreen.kt` about line 648); a key-lost boot lands on Welcome, whose card names only importing the phrase or restoring on another phone. A reset that first establishes key-lost at the confirm stops and asks again with the key-lost wording |
 | F2 (round 9) an unbind ends a suspension | §3 reset step 1, §2 restore bind, §3 intent, §9 Q19, §7 | Written up: sequence A (a reset then a restore of X would undo the suspended off) became question 19, decided as D6; sequence B (a failed create of Y) loses nothing Round 11 (CR31): a failed create no longer unbinds, so sequence B keeps X bound and suspended. |
 | F3 (round 9) the inherited window survives a marker overwrite | §2 "Fewer reads", §3 durable state, §7 | The window belongs to the process that started with a marker on disk and survives any overwrite; the marker clears only by a confirming read after the window, never by the timer. The A-dies, B-inherits, switch-off sequence is a test |
 | Notes (round 9) | §6 copy, §3 reset step 2, §3 marker setters, §2 "Fewer reads", §2 and §3 stale lines | Settings strings key on the marker's id; step 2's key-lost exception for `Clear`; an off-row clear that starts with no marker (an import bound off over an existing record) sets the marker; one read per process while suspended; the stale "question 16" and "questions 5 and 11" lines removed |
-| D6 owner decision, question 19 | Where things stand, §2 fields and restore bind, §3 reconcile table, "what key-lost pauses" and reset step 1, §4 step 5 and key-lost state, §7 round 9 tests, §9 Q18 and Q19 | The owner decided on 2026-12-20, taking the recommendation: a restore that brings back an id whose explicit off was suspended on this install binds intent off, so the pending clear lands once the local copy is safe. The reset save keeps that id in a `config.json` field, `key_backup_suspended_off`, consumed by the next bind. Test: suspended off for X, mid-session key-lost, reset, restore of X; the bind is off and the tombstone lands after the local store succeeds Round 10: the unlock bind consumes the field too, and its extension to import is pending owner OK. |
-| KR1 (round 10) import of the same key while the field names it | §3 intent, §7 | Untouched switch yields to the field (off, `Clear`); a deliberate turn-on wins and drops it; the page shows off before Save is enabled. Pending owner OK (extends question 19 to import; recommended) |
+| D6 owner decision, question 19 | Where things stand, §2 fields and restore bind, §3 reconcile table, "what key-lost pauses" and reset step 1, §4 step 5 and key-lost state, §7 round 9 tests, §9 Q18 and Q19 | The owner decided on 2026-12-20, taking the recommendation: a restore that brings back an id whose explicit off was suspended on this install binds intent off, so the pending clear lands once the local copy is safe. The reset save keeps that id in a `config.json` field, `key_backup_suspended_off`, consumed by the next bind. Test: suspended off for X, mid-session key-lost, reset, restore of X; the bind is off and the tombstone lands after the local store succeeds Round 10: the unlock bind consumes the field too, and its extension to import was approved on 2026-12-20 (D8). |
+| KR1 (round 10) import of the same key while the field names it | §3 intent, §7 | Untouched switch yields to the field (off, `Clear`); a deliberate turn-on wins and drops it; the page shows off before Save is enabled. Approved by the owner on 2026-12-20 (D8) |
 | KR2 (round 10) the unlock bind consumes the field | §2 fields and verified at every unlock, §4 step 5 cut points, §7 | Equal id binds off with `Clear`; other ids drop it; every unbind save that removes a binding overwrites it with the suspended id or nothing; one with nothing bound keeps it |
 | KR3 (round 10) two conditions | §3 what key-lost pauses, §7 | "Suspended" at unbind is decided from disk alone (the persistent key-lost flag and the bound intent off; no Keystore load); the post-restore tombstone dispatches only after the bind save is on disk Round 11 (CR30): there is no persisted key-lost flag; the rule is disk plus the reset's C1 result. |
 | CR19 (round 10) an explicit-off clear needs material | §2 before an unlock, §3 reconcile off row, K2 and N3 rows | It runs the same silent C1 decrypt as the pause rule; only listed-id clears need no material |
@@ -2952,16 +3004,18 @@ round 6 removed.
 | CR32 (round 11) import of the same key while not `Available` | §3 "At save", §7 | An import binds missing, as a restore does, whenever a record for that id may exist (create is excluded: a new key has none); never tombstones a record the user did not turn off. KR1 extended to a disk binding of X with intent off (the key-lost boot's phrase import) |
 | CR33 (round 11) a failed write queues a clear | §3 failure and writes, §9 Q14, §7 | Off only for a failed first write with no prior record; a failed rewrite of an existing same-id record records missing |
 | CR34 (round 11) `delete_secret` on a missing alias | §3 reset step 3, §7, U0 leg 14 | A missing alias (`getKey` null, or `deleteEntry` with `KEY_NOT_FOUND`) counts as success; round 12: `containsAlias` false is unknown and stops the reset; U0 leg 14 records `deleteEntry`'s behaviour there |
-| CR35 (round 11) restore of network-bound material | §4 step 4a, §2 "Not stored", §9 Q6, §8 gate rule, §7, Where things stand | The network is detected from the material's prefix or version byte and set before `activate` (the one exception to C7, reverted on failure); phrases and hex use the current network; a test-prefix key uses the current test network or testnet4. The account index is not detectable. Both are owner questions under "Open at merge" that gate U1's freeze |
+| CR35 (round 11) restore of network-bound material | §4 step 4a, §2 "Not stored", §9 Q6, §8 gate rule, §7, Where things stand | The network is detected from the material's prefix or version byte and set before `activate` (the one exception to C7, reverted on failure); phrases and hex use the current network; a test-prefix key uses the current test network or testnet4. The account index is not detectable. Both are owner questions under "Open at merge" that gate U1's freeze Round 14 (D7): superseded; the record carries the network and account, and prefix detection is dropped. |
 | CR36 (round 11) the field ordinal | §9 Q19, D6 row | "A `config.json` field" |
 | CR37 (round 11) plans index | none | graffito has no plans index with a Status column; `docs/ARCHITECTURE.md` "Where to look next" lists a few plans by path without status, and was left unchanged |
 | CR38 (round 12) the network after a successful store | §4 step 4a, §7 | The previous network comes back only when the Keystore store fails; after a successful store the detected network joins the pending bind (R4). Test: mainnet phone, `tprv` restore, store OK, bind save failing, the test network kept |
 | CR39 (round 12) `containsAlias` false is unknown | §3 reset step 3, §7, CR34 row | Missing only from `getKey` null or `deleteEntry` with `KEY_NOT_FOUND`; a `containsAlias` false stops the reset. The round-11 test now uses those and keeps `containsAlias` false as a negative control |
 | CR40 (round 12) the silent pre-unlock C1 load | §2 before an unlock, §9 Q16 | Runs only when a C1 result is needed to dispatch a clear, at most once per process for that id; named beside Q16's exposure Round 13 (CR47): the cached result only decides dispatch; the clearing job reruns C1. |
 | CR41 (round 12) gate entry | `docs/gates.d/` | One entry records the plan-review lesson |
-| CR42 (round 13) reset drops the account | §4 step 4a, Where things stand "Open at merge" item 1, §7 | `on_reset_identity` sets the account and notebook index to 0 before saving, so every restore lands in account 0, also on the same phone |
+| CR42 (round 13) reset drops the account | §4 step 4a, Where things stand "Open at merge" item 1, §7 | `on_reset_identity` sets the account and notebook index to 0 before saving, so every restore lands in account 0, also on the same phone Round 14 (D7): the restore now takes the account from the record, so a reset no longer loses it. |
 | CR43 (round 13) other kinds drop the fields | §2 "Only Block Store changes them", §7 R2 test | Non-Block-Store kinds carry the loaded fields through `config_payload()` unchanged and never drop them; test added |
 | CR44 (round 13) phrase normalization | §2 backup id, §7 golden vectors and longest input | Mnemonics are lowercased and single-spaced before storing and hashing, settled before U1's freeze; the longest accepted input is measured after normalization |
 | CR45 (round 13) stale pre-round-11 failure text | §4 save timing, §7 intent and save tests, §10 U3b | All state the round-11 rule; import-with-existing-record failing-write test added |
 | CR46 (round 13) key-lost by `Invalidated` blocks the import | §3 new key on a key-lost phone, KR1, §7 | The import or create deletes the dead alias first under the round-12 missing-alias rules; KR1's disk-binding case covers both reasons |
 | CR47 (round 13) cached C1 for clears | §2 before an unlock, §9 Q16, §7 | Only the dispatch decision uses the once-per-process result; the clearing job reruns C1 |
+| D7 owner decision, question 6 reopened | Where things stand, §2 record format, damaged rule, size, frozen format, "Stored with the material" and the iOS comparison, §3 reconcile row 1, §4 step 4a, §8 gate rule and rollout, §9 Q6 and intro, §10 order, §7 | The owner decided on 2026-12-20: the record carries the network and the account index, as `network=` and `account=` lines after the id line. The id stays material-only. iOS's keychain item carries only the material (no account, network, notebook index or kind), so Android now carries more than iOS's keychain sync; iOS returns the network and account only through a device backup of `config.json` (INFERRED). A header rewrite on a Settings change is the plan's own design (marker `Write`; a failure keeps the intent on). Restore uses the record's values; round 11's prefix detection is dropped. Nothing but U0 gates U1's freeze |
+| D8 owner decision, KR1 | Where things stand, §3 intent and new key, KR1 row | Approved on 2026-12-20: an untouched import switch yields to the suspended off; a deliberate turn-on wins |
