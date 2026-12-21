@@ -144,6 +144,10 @@ android/native/app/src/main/java/com/byteapps/graffito/ui/SecureWindow.kt
 android/native/app/src/main/java/com/byteapps/graffito/ui/GraffitoRoot.kt
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/KeyExportScreens.kt
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/KeyScreens.kt
+# Call `reveal()` on a shell secret: the secret QR's modules, and the locked
+# note's passphrase field.
+android/native/app/src/main/java/com/byteapps/graffito/ui/QrCode.kt
+android/native/app/src/main/java/com/byteapps/graffito/ui/screens/NoteScreen.kt
 android/biometric/WindowSecure.java
 android/biometric/BiometricBridge.java
 

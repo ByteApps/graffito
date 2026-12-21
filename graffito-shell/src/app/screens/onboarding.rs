@@ -372,8 +372,8 @@ pub fn on_door_import(&mut self) {
         self.view.import_key.import_notice = "".into();
         // The text is kept when the door is reopened, so readiness and the
         // feedback are recomputed from it, never assumed.
-        let kept = self.view.import_key.import_text.as_str().to_string();
-        self.on_import_changed(kept);
+        let kept = Zeroizing::new(self.view.import_key.import_text.as_str().to_string());
+        self.on_import_changed(&kept);
         // Default the iCloud backup ON for the imported key when iCloud is
         // available (parity with create; the toggle stays user-overridable).
         let avail = keychain::icloud_available();

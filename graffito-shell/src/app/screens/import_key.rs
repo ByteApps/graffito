@@ -48,15 +48,16 @@ pub fn phrase_progress(text: &str) -> Option<String> {
     }
     let lang = bip39::Language::English;
     let mut tokens = text.split_whitespace();
-    let mut words: Vec<String> = Vec::new();
+    // The typed words are key material: each lowercased copy wipes on drop.
+    let mut words: Vec<Zeroizing<String>> = Vec::new();
     for t in &mut tokens {
         if words.len() == PHRASE_MAX_WORDS {
             return None;
         }
-        words.push(t.to_lowercase());
+        words.push(Zeroizing::new(t.to_lowercase()));
     }
     let (last, head) = words.split_last()?;
-    let finished_word = |w: &String| lang.words_by_prefix(w).contains(&w.as_str());
+    let finished_word = |w: &str| lang.words_by_prefix(w).contains(&w);
     if head.is_empty() {
         let l = last.as_str();
         if l.len() >= 3 && l.chars().all(|c| c.is_ascii_alphabetic()) && finished_word(last) {
@@ -103,7 +104,7 @@ pub(crate) fn import_suggestion_words(text: &str) -> Vec<&'static str> {
     if last.len() < 2 || !last.chars().all(|c| c.is_ascii_alphabetic()) {
         return Vec::new();
     }
-    let prefix = last.to_lowercase();
+    let prefix = Zeroizing::new(last.to_lowercase());
     let matches = bip39::Language::English.words_by_prefix(&prefix);
     if matches.len() > 1 || (matches.len() == 1 && matches[0] != last) {
         matches.iter().take(IMPORT_SUGGESTION_MAX).copied().collect()
@@ -113,9 +114,11 @@ pub(crate) fn import_suggestion_words(text: &str) -> Vec<&'static str> {
 }
 
 impl State {
-pub fn on_import_changed(&mut self, text: String) {
+/// `text` is the typed key or phrase, borrowed from its wipe-on-drop holder
+/// (the action's `Secret`); this handler makes no plain copy of it.
+pub fn on_import_changed(&mut self, text: &str) {
         self.view.import_key.import_notice = "".into();
-        let t = text.trim().to_string();
+        let t = text.trim();
         if t.is_empty() {
             self.view.import_key.import_feedback = "".into();
             self.view.import_key.import_suggestions = "".into();
@@ -138,19 +141,19 @@ pub fn on_import_changed(&mut self, text: String) {
         }
         // Word autocomplete for the mnemonic path: the structured word list
         // for native chips, and the Slint app's display line built from it.
-        let words = import_suggestion_words(&t);
+        let words = import_suggestion_words(t);
         let sugg = if words.is_empty() { String::new() } else { format!("… {}", words.join(" · ")) };
         self.view.import_key.import_suggestions = sugg.into();
         self.view.import_key.import_suggestion_words = words.into_iter().map(String::from).collect();
         // A root key (phrase or master xprv) opens account 0 and lands on the
         // notebook list, never an account picker.
-        let parsed = parse_key_material(&t, self.network);
+        let parsed = parse_key_material(t, self.network);
         let (fb, ok) = match &parsed {
-            Ok(m) if is_hierarchical(&t, self.network) => {
+            Ok(m) if is_hierarchical(t, self.network) => {
                 // The phrase says what it is in the user's words ("12-word
                 // recovery phrase"), never the internal kind name.
                 let what = match m {
-                    app_core::identity::KeyMaterial::Mnemonic(_) => format!("{} ·", import_label(m, &t)),
+                    app_core::identity::KeyMaterial::Mnemonic(_) => format!("{} ·", import_label(m, t)),
                     _ => m.kind().to_string(),
                 };
                 (format!("{what} OK — opens your notebooks"), true)
@@ -166,16 +169,16 @@ pub fn on_import_changed(&mut self, text: String) {
                     let kind_prefix = if m.is_watch() { String::new() } else { format!("{} ", m.kind()) };
                     (format!("{kind_prefix}{label} · {}…{}", &a[..12.min(a.len())], &a[a.len().saturating_sub(6)..]), true)
                 }
-                Err(e) => (plain_import_error(&e, &t), false),
+                Err(e) => (plain_import_error(&e, t), false),
             },
-            Err(e) => (plain_import_error(e, &t), false),
+            Err(e) => (plain_import_error(e, t), false),
         };
         // Structured twin of the text: the human label comes from the parsed
         // material; a failure is Incomplete (a phrase still being typed) or
         // Invalid, whose message is the text itself.
         let kind = match parsed {
-            Ok(m) if ok => crate::ImportFeedbackKind::Valid(import_label(&m, &t)),
-            Err(_) => match phrase_progress(&t) {
+            Ok(m) if ok => crate::ImportFeedbackKind::Valid(import_label(&m, t)),
+            Err(_) => match phrase_progress(t) {
                 Some(label) => crate::ImportFeedbackKind::Incomplete(label),
                 None => crate::ImportFeedbackKind::Invalid(fb.clone()),
             },
@@ -199,14 +202,28 @@ fn import_invalid(&mut self, msg: String) {
         self.view.import_key.import_notice = msg;
     }
 
-pub fn on_import_confirm(&mut self, text: String) {
+/// `text` is borrowed from its wipe-on-drop holder, as in `on_import_changed`.
+pub fn on_import_confirm(&mut self, text: &str) {
         // Sal 2026-07-22: a SEED (hierarchical: mnemonic/xprv) no longer
         // branches into the account picker — it activates account 0 directly,
         // auto-creates its first notebook, and lands on the notebook LIST.
         // Single-key imports (WIF/hex) are unchanged: activate() adds their one
         // intrinsic notebook and they land on its home.
-        let hierarchical = parse_key_material(text.trim(), self.network).is_ok()
-            && is_hierarchical(text.trim(), self.network);
+        let parsed = parse_key_material(text.trim(), self.network);
+        if let Err(e) = &parsed {
+            // Text that does not parse gets the same plain message as the
+            // live line: a parser's own error text can quote the input (a
+            // base58 or hex error names the bad character), so it never
+            // reaches the view or the log.
+            println!("cb: import err=invalid");
+            let msg = plain_import_error(e, text.trim());
+            self.view.import_key.import_feedback_ok = false;
+            self.view.import_key.import_feedback_kind = crate::ImportFeedbackKind::Invalid(msg.clone());
+            self.view.import_key.import_feedback = msg;
+            return;
+        }
+        let hierarchical = is_hierarchical(text.trim(), self.network);
+        drop(parsed);
         self.account = 0;
         self.nb_index = 0;
         match self.activate(text.trim(), true) {
@@ -276,9 +293,8 @@ pub fn on_import_file(&mut self) {
                     // Deferred like the paste path: `import-changed` is
                     // itself a State-borrowing handler, so invoking it from
                     // inside this one would re-borrow State and panic.
-                    let text: String = text.trim().into();
                     self.effects.push(crate::Effect::Invoke(
-                        crate::ImportKeyAction::ImportChanged(crate::Secret::from(text.as_str())).into(),
+                        crate::ImportKeyAction::ImportChanged(crate::Secret::from(text.trim())).into(),
                     ));
                 }
                 Err(e) => {

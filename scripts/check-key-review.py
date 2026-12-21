@@ -481,6 +481,8 @@ SWEEP_TERMS = re.compile("|".join([
     r"[Ee]ntropy|[Dd]ice|getrandom|OsRng|thread_rng|SecureRandom|SecRandom",
     # secret handling
     r"\bSecret\b|zeroize|Zeroiz|[Cc]lipboard",
+    # a native front end unwrapping a shell secret (`RedactedSecret.reveal()` and its kin)
+    r"\.reveal\(",
     # access and storage
     r"[Bb]iometric|LAContext|[Pp]resence|NSFileProtection|[Dd]ata.?[Pp]rotection",
     r"allowBackup|dataExtractionRules|fullBackupContent|keychain-access-groups|isExcludedFromBackup",

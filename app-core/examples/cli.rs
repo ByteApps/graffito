@@ -736,7 +736,7 @@ fn main() {
                         .duration_since(std::time::UNIX_EPOCH)
                         .map(|d| d.as_secs())
                         .unwrap_or(0),
-                    pq_password: password.map(String::from), pq_pw_cost: pw_cost, pq_mlkem,
+                    pq_password: password.map(|p| zeroize::Zeroizing::new(p.to_string())), pq_pw_cost: pw_cost, pq_mlkem,
                 },
             )
             .expect("compose");

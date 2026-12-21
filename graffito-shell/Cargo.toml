@@ -15,7 +15,8 @@ uniffi = { version = "0.33", optional = true }
 # key-storage crate. All toolkit-free; none of these pull in a UI toolkit.
 app-core = { path = "../app-core", optional = true }
 graffito-platform = { path = "../graffito-platform", optional = true }
-bip39 = { version = "2", optional = true }
+# `zeroize`: a `bip39::Mnemonic` wipes its word indices on drop.
+bip39 = { version = "2", optional = true, features = ["zeroize"] }
 getrandom = { version = "0.2", optional = true }
 hex = { version = "0.4", optional = true }
 serde_json = { version = "1", optional = true }

@@ -117,6 +117,35 @@ fn key_state_string_secrets_are_zeroizing() {
     assert_eq!(key_state_type(bad, "pq_passphrase_generated"), "Option<String>");
 }
 
+/// The compose passphrase the shell hands to app-core stays wipe-on-drop
+/// there: `ComposeRequest.pq_password` was a plain `Option<String>`.
+#[test]
+fn compose_request_passphrase_is_zeroizing() {
+    fn field_type<'a>(src: &'a str, field: &str) -> Option<&'a str> {
+        let body = src.split("pub struct ComposeRequest").nth(1)?;
+        let body = &body[..body.find("\n}\n")?];
+        body.lines()
+            .map(str::trim)
+            .find_map(|l| l.strip_prefix(&format!("pub {field}: ")))
+            .map(|t| t.trim_end_matches(','))
+    }
+    let src = include_str!("../../app-core/src/compose.rs");
+    assert_eq!(
+        field_type(src, "pq_password"),
+        Some("Option<zeroize::Zeroizing<String>>"),
+        "ComposeRequest.pq_password must stay wipe-on-drop"
+    );
+    // The shell builds it wipe-on-drop from the first copy.
+    let shell = include_str!("../src/app/screens/compose.rs");
+    assert!(
+        shell.contains("let p = Zeroizing::new(self.view.compose.pq_passphrase_text.as_str().to_string());"),
+        "the compose passphrase must be copied straight into a Zeroizing"
+    );
+    // negative control: the scanner reads a plain String as a plain String
+    let bad = "pub struct ComposeRequest<'a> {\n    pub pq_password: Option<String>,\n}\n";
+    assert_eq!(field_type(bad, "pq_password"), Some("Option<String>"));
+}
+
 /// The test-only borrows of secrets do not exist in a release build without
 /// test hooks: each has the same cfg gate directly above it.
 #[test]

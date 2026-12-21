@@ -72,7 +72,7 @@ fn locked_note_stub() -> (State, AppWindow, String, std::path::PathBuf, std::syn
             lock_time: None,
             now: 1_700_000_000,
             pq_pw_cost: app_core::notes_core::pq::PwCost::DEFAULT,
-            pq_password: Some(PASSPHRASE.to_string()),
+            pq_password: Some(zeroize::Zeroizing::new(PASSPHRASE.to_string())),
             pq_mlkem: None,
         },
     )

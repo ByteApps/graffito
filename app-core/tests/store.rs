@@ -1268,7 +1268,7 @@ fn pq_layers_require_a_private_note() {
             gift_amount: None,
             lock_time: None,
             now: 1,
-            pq_password: Some("hunter2hunter2hunter2".into()), pq_pw_cost: notes_core::pq::PwCost::DEFAULT,
+            pq_password: Some(zeroize::Zeroizing::new("hunter2hunter2hunter2".into())), pq_pw_cost: notes_core::pq::PwCost::DEFAULT,
             pq_mlkem: None,
         },
     )
@@ -1292,7 +1292,7 @@ fn pq_layers_require_a_private_note() {
             gift_amount: None,
             lock_time: None,
             now: 1,
-            pq_password: Some("hunter2hunter2hunter2".into()), pq_pw_cost: notes_core::pq::PwCost::DEFAULT,
+            pq_password: Some(zeroize::Zeroizing::new("hunter2hunter2hunter2".into())), pq_pw_cost: notes_core::pq::PwCost::DEFAULT,
             pq_mlkem: None,
         },
     )
@@ -1356,7 +1356,7 @@ fn pq_multi_recipient_note_composes_with_password_and_mixed_mlkem_levels() {
             gift_amount: None,
             lock_time: None,
             now: 1,
-            pq_password: Some("correct horse battery staple".into()),
+            pq_password: Some(zeroize::Zeroizing::new("correct horse battery staple".into())),
             pq_pw_cost: notes_core::pq::PwCost::DEFAULT,
             pq_mlkem: None,
         },
@@ -1461,7 +1461,7 @@ fn pq_password_only_note_round_trips_both_sides_and_survives_rescan() {
             gift_amount: None,
             lock_time: None,
             now: 1,
-            pq_password: Some(password.into()), pq_pw_cost: notes_core::pq::PwCost::DEFAULT,
+            pq_password: Some(zeroize::Zeroizing::new(password.into())), pq_pw_cost: notes_core::pq::PwCost::DEFAULT,
             pq_mlkem: None,
         },
     )
@@ -1637,7 +1637,7 @@ fn pq_hybrid_note_needs_both_layers_together() {
             gift_amount: None,
             lock_time: None,
             now: 1,
-            pq_password: Some(password.into()), pq_pw_cost: notes_core::pq::PwCost::DEFAULT,
+            pq_password: Some(zeroize::Zeroizing::new(password.into())), pq_pw_cost: notes_core::pq::PwCost::DEFAULT,
             pq_mlkem: Some(vec![(MlKemAlg::MlKem768, bob_kp.ek().to_vec())]),
         },
     )
@@ -1692,7 +1692,7 @@ fn pq_note_refuses_fee_bump() {
             gift_amount: None,
             lock_time: None,
             now: 1,
-            pq_password: Some("some reasonably long password".into()), pq_pw_cost: notes_core::pq::PwCost::DEFAULT,
+            pq_password: Some(zeroize::Zeroizing::new("some reasonably long password".into())), pq_pw_cost: notes_core::pq::PwCost::DEFAULT,
             pq_mlkem: None,
         },
     )
@@ -1743,7 +1743,7 @@ fn pq_self_note_with_password_is_stored_locked_and_never_cached() {
             gift_amount: None,
             lock_time: None,
             now: 1,
-            pq_password: Some(password.into()), pq_pw_cost: notes_core::pq::PwCost::DEFAULT,
+            pq_password: Some(zeroize::Zeroizing::new(password.into())), pq_pw_cost: notes_core::pq::PwCost::DEFAULT,
             pq_mlkem: None,
         },
     )
@@ -1802,7 +1802,7 @@ fn pq_self_note_unlock_is_view_only_and_never_persists() {
             gift_amount: None,
             lock_time: None,
             now: 1,
-            pq_password: Some(password.into()), pq_pw_cost: notes_core::pq::PwCost::DEFAULT,
+            pq_password: Some(zeroize::Zeroizing::new(password.into())), pq_pw_cost: notes_core::pq::PwCost::DEFAULT,
             pq_mlkem: None,
         },
     )
@@ -2260,7 +2260,7 @@ fn pq_multi_recipient_kem_and_password_round_trip_through_store() {
             gift_amount: None,
             lock_time: None,
             now: 1,
-            pq_password: Some("multi round trip password".into()),
+            pq_password: Some(zeroize::Zeroizing::new("multi round trip password".into())),
             pq_pw_cost: notes_core::pq::PwCost::DEFAULT,
             pq_mlkem: Some(vec![
                 (bob_kp.alg(), bob_kp.ek().to_vec()),
