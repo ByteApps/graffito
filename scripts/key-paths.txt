@@ -87,6 +87,30 @@ src/lib.rs
 graffito-shell/src/view/private_keys.rs
 graffito-shell/src/view/backup_words.rs
 graffito-shell/src/view/import_key.rs
+# Views that carry dice entropy, the quiz answer (a recovery word) and quantum-key import text as Secrets.
+graffito-shell/src/view/dice.rs
+graffito-shell/src/view/quiz.rs
+graffito-shell/src/view/quantum_keys.rs
+# Pending spends and scans: clones the spending material and passes the ML-KEM secrets to decrypt.
+graffito-shell/src/app/pending.rs
+# The host trait's PickedFile: key-file bytes, wiped on drop, and their zeroizing text conversion.
+graffito-shell/src/host.rs
+# Bridge QR decoding: buffers scanned payloads (a key QR among them) and zeroizes them.
+graffito-ffi/src/scan.rs
+# The bridge's Secret and SecretList custom types: how a secret crosses to the native front ends.
+graffito-shell/src/bridge.rs
+# View structs that carry the backup words, the dice hash and the imported PQ private value as Secrets.
+graffito-shell/src/view/mod.rs
+# Compose view: the note passphrase as a Secret.
+graffito-shell/src/view/compose.rs
+# Note view: the unlock passphrase as a Secret.
+graffito-shell/src/view/note.rs
+# Notebook screen: parses the key material and realizes notebook identities.
+graffito-shell/src/app/screens/notebooks.rs
+# Chain client: realizes identities and change keys from the key material for discovery.
+app-core/src/chain/client.rs
+# Core RPC: derives the watch-only descriptors sent to the node from the key material (a private descriptor must never leave).
+app-core/src/chain/core_rpc.rs
 
 # Apple native: recovery phrase, import key, redaction, secure-screen cover.
 apple/Graffito/RedactedSecret.swift
@@ -95,6 +119,8 @@ apple/Graffito/PlatformHost.swift
 apple/Graffito/AppModel.swift
 apple/Graffito/Screens/BackupWordsScreen.swift
 apple/Graffito/Screens/ImportKeyScreen.swift
+# Wraps the typed recovery word in a Secret.
+apple/Graffito/Screens/QuizScreen.swift
 
 # Android native: key export, redaction, capture protection, biometric gate.
 android/native/app/src/main/java/com/byteapps/graffito/RedactedSecret.kt
