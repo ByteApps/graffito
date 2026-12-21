@@ -588,11 +588,10 @@ def sweep(root, say=print, generated=GENERATED):
 
 # The calls that store, load or reveal a secret, sign with the tweaked key, stage a recovery phrase,
 # generate one or derive the spending key. A non-test production source file that uses one must be on
-# the key list; a line that must stay elsewhere carries a trailing `// key-review: exempt <reason>`.
+# the key list; there is no per-line exemption: list the file or move the call into a listed one.
 KEY_CALL_TERMS = re.compile(r"keychain::(?:store|load|reveal|delete)_secret|store_secret|tweaked_seckey"
                             r"|pending_mnemonic\s*=(?![=>])|generate_mnemonic|derive_spending_key")
 KEY_CALL_EXTS = (".rs", ".kt", ".java", ".swift", ".slint")
-KEY_CALL_EXEMPT = re.compile(r"//\s*key-review:\s*exempt\b(.*)$")
 _TEST_DIRS = {"tests", "test", "androidTest", "examples", "benches", "uitests", "GraffitoTests", "GraffitoUITests"}
 
 
@@ -612,10 +611,8 @@ def _comment_only(line):
 
 
 def key_call_lint(root, say=print, generated=GENERATED):
-    """Key calls (KEY_CALL_TERMS) in non-test production sources that are not on the key list. A line
-    that has one may carry `// key-review: exempt <reason>` (a real reason, as for the not-listed file);
-    a marker on a line without a key call, or in a listed file, is stale. Lines that start with `//`
-    are skipped; a block comment and a trailing comment are not (`*slot = load…` is code), so a code line that only mentions a call fails closed.
+    """Key calls (KEY_CALL_TERMS) in non-test production sources that are not on the key list. Every
+    such hit is a problem; there is no per-line exemption. Lines that start with `//` are skipped; a block comment and a trailing comment are not (`*slot = load…` is code), so a code line that only mentions a call fails closed.
     Returns the number of problems."""
     pats = load_patterns(os.path.join(root, "scripts", "key-paths.txt"))
     out = git(root, "ls-files", "-z", check=False)
@@ -623,7 +620,7 @@ def key_call_lint(root, say=print, generated=GENERATED):
         raise Fatal("git ls-files failed: %s" % out.stderr.strip())
     files = [f for f in out.stdout.split("\0") if f and f not in generated and f.endswith(KEY_CALL_EXTS)
              and not is_test_source(f)]
-    bad = exempted = 0
+    bad = 0
     for f in files:
         try:
             with open(os.path.join(root, f), encoding="utf-8", errors="replace") as fh:
@@ -632,27 +629,14 @@ def key_call_lint(root, say=print, generated=GENERATED):
             say("key-call: tracked file cannot be read (%s), so it was not checked: %s" % (e.strerror or type(e).__name__, f))
             bad += 1
             continue
-        listed = is_key_path(f, pats)
+        if is_key_path(f, pats):
+            continue
         for n, line in enumerate(lines, 1):
-            mark = KEY_CALL_EXEMPT.search(line)
-            code = line[:mark.start()] if mark else line
-            hit = not _comment_only(code) and KEY_CALL_TERMS.search(code)
-            if mark:
-                if listed:
-                    say("key-call: %s:%d: exempt marker in a listed file (remove it)" % (f, n))
-                    bad += 1
-                elif not hit:
-                    say("key-call: %s:%d: exempt marker on a line with no key call (stale)" % (f, n))
-                    bad += 1
-                elif not real_reason(mark.group(1)):
-                    say("key-call: %s:%d: exempt marker needs a real reason, not %r" % (f, n, mark.group(1).strip()))
-                    bad += 1
-                else:
-                    exempted += 1
-            elif hit and not listed:
+            hit = not _comment_only(line) and KEY_CALL_TERMS.search(line)
+            if hit:
                 say("key-call: %s:%d: %s in a file not on the key list" % (f, n, hit.group(0)))
                 bad += 1
-    say("key-call lint: %d production files checked, %d exempt lines, %d problems" % (len(files), exempted, bad))
+    say("key-call lint: %d production files checked, %d problems" % (len(files), bad))
     return bad
 
 
@@ -692,7 +676,7 @@ def lint(root, say=print):
         say("lint: list each file above in key-paths.txt and docs/REVIEW.md section 4, or give it a reasoned line in scripts/key-paths-not-listed.txt")
         ok = False
     if key_call_lint(root, say=lambda m: say("lint: " + m)) != 0:
-        say("lint: list each file above in key-paths.txt and docs/REVIEW.md section 4, or mark the line `// key-review: exempt <reason>`")
+        say("lint: list each file above in key-paths.txt and docs/REVIEW.md section 4, or move the call into a listed file")
         ok = False
     if ok:
         say("lint ok: %d key paths, listed alike in key-paths.txt and docs/REVIEW.md" % len(pats))
@@ -1630,18 +1614,13 @@ def self_test():
             expect("key-call: a .kt, .swift, .java and .slint file is checked",
                    kc({"a/A.kt": "generate_mnemonic()\n", "a/B.swift": "generate_mnemonic()\n", "a/C.java": "generate_mnemonic();\n",
                        "a/d.slint": "// x\ngenerate_mnemonic\n"})[0], 4)
-            ok = "store_secret(a, b, c); // key-review: exempt the boot probe writes a sentinel, never key material\n"
-            code, out = kc({"src/a.rs": ok})
-            expect("key-call: a marked line with a real reason passes, and is counted", (code, "1 exempt lines" in out), (0, True))
-            for reason in ("", "TODO", "ok", "see above", "x y z w"):
-                code, out = kc({"src/a.rs": "store_secret(a, b, c); // key-review: exempt %s\n" % reason})
-                expect("key-call: a marker with a placeholder reason %r is a problem" % reason, (code, "real reason" in out), (1, True))
-            code, out = kc({"src/a.rs": "let x = 1; // key-review: exempt the boot probe writes a sentinel, never key material\n"})
-            expect("key-call: a marker on a line with no key call is stale", (code, "stale" in out), (1, True))
-            code, out = kc({"src/a.rs": ok}, listed="src/a.rs\n")
-            expect("key-call: a marker in a listed file is a problem", (code, "listed file" in out), (1, True))
+            # There is no per-line exemption: the old `// key-review: exempt <reason>` marker is just a trailing comment now.
+            marked = "store_secret(a, b, c); // key-review: exempt the boot probe writes a sentinel, never key material\n"
+            code, out = kc({"src/a.rs": marked})
+            expect("key-call: a line marked `key-review: exempt` still fails", (code, "src/a.rs:1: store_secret" in out), (1, True))
+            expect("key-call: the same line in a listed file passes", kc({"src/a.rs": marked}, listed="src/a.rs\n")[0], 0)
             code, out = kc({"src/a.rs": "store_secret(a, b, c);\n// key-review: exempt the line above saves a sentinel, never key material\n"})
-            expect("key-call: a marker covers its own line only", code, 2)
+            expect("key-call: a marker on the next line does not cover the call", code, 1)
             expect("key-call: a named generated file is skipped", key_call_lint(sweep_repo({"gen/g.rs": "store_secret(a);\n"}),
                    say=lambda _m: None, generated=("gen/g.rs",)), 0)
             r = sweep_repo({"src/gone.rs": "fn g() {}\n"})
@@ -1658,7 +1637,9 @@ def self_test():
             expect("key-call: --lint fails on a key call in a sweep-exempted file",
                    (lint(sweep_repo(full, exempt=why), say=lines.append), any("key-call: src/a.rs:1:" in m for m in lines)), (False, True))
             full["src/a.rs"] = "store_secret(a, b, c); // key-review: exempt the boot probe writes a sentinel, never key material\n"
-            expect("key-call: --lint passes the same tree once the line is marked", lint(sweep_repo(full, exempt=why), say=lambda _m: None), True)
+            expect("key-call: --lint still fails the same tree with the line marked", lint(sweep_repo(full, exempt=why), say=lambda _m: None), False)
+            full["src/a.rs"] = "let mnemonic = 1;\n"
+            expect("key-call: --lint passes the tree once the call moves out", lint(sweep_repo(full, exempt=why), say=lambda _m: None), True)
             for t, want in (("src/x_test.rs", True), ("src/FooTest.kt", True), ("src/test.rs", True), ("src/contest.rs", False),
                             ("src/testing.rs", False), ("src/latest/a.rs", False), ("graffito-shell/src/app/mod.rs", False)):
                 expect("is_test_source(%s)" % t, is_test_source(t), want)
