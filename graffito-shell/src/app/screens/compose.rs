@@ -3239,7 +3239,7 @@ pub fn on_pq_generate_passphrase(&mut self) {
     }
 
 pub fn on_pq_passphrase_changed(&mut self, text: String) {
-        let text = text.to_string();
+        let text = zeroize::Zeroizing::new(text);
         self.pq_passphrase_verified = self.keys.pq_passphrase_generated.as_ref().map(|p| p.as_str()) == Some(text.as_str());
         // `cb: pq-passphrase` is a log CONTRACT (grepped as the LAST len=
         // line after typing a passphrase) — keep it per-edit even though

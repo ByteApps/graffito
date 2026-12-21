@@ -1437,7 +1437,7 @@ pub fn on_set_node_core_save_creds(&mut self, enabled: bool) {
         let net = self.network.as_str().to_string();
         let net_key = net.clone();
         let user = self.view.settings.node_core_user.to_string();
-        let pass = self.view.settings.node_core_pass.as_str().to_string();
+        let pass = Zeroizing::new(self.view.settings.node_core_pass.as_str().to_string());
         let result = apply_core_rpc_persist_toggle(
             enabled,
             &user,

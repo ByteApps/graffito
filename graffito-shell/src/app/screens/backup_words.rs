@@ -17,7 +17,7 @@ pub fn on_regenerate_words(&mut self) {
             .as_ref()
             .map(|m| m.split(' ').count())
             .unwrap_or(12);
-        let salt = self.view.backup_words.entropy_salt.as_str().to_string();
+        let salt = Zeroizing::new(self.view.backup_words.entropy_salt.as_str().to_string());
         match generate_mnemonic_with_salt(count, &salt) {
             Ok(m) => {
                 let phrase = m.to_string();
