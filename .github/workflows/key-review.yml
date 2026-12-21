@@ -1,28 +1,44 @@
 # The key and encryption review gate (docs/REVIEW.md section 4): ONE workflow, ONE job, ONE check
 # context, "Key review recorded", for pull requests and for the merge queue.
 #
-# Why a workflow of its own on `pull_request_target`: that event runs the workflow file and the
-# scripts of the BASE branch, never the PR's, so a PR cannot delete or weaken the gate by editing
-# ci.yml, the checker or scripts/key-paths.txt. A PR that edits THIS file changes nothing for itself;
-# the new version applies from the next PR, after it merges. In the merge queue (`merge_group`) the
+# Why a workflow of its own on `pull_request_target`: GitHub runs that event's workflow FILE from the
+# DEFAULT branch (main), never the PR's or the base's, and each step below fetches the BASE branch's
+# tip and runs the checker and scripts/key-paths.txt from there (git show into $tmp), never the PR's.
+# So a PR into native-ui cannot delete or weaken the gate by editing ci.yml, the checker or
+# scripts/key-paths.txt. main's copy of this file is the trust root for the PR leg, and before the
+# cutover nothing lints it: PRs into main take the no-checker exit. Until then main's copy is
+# guarded only by main's own ruleset (every merge into main is the maintainer's), and the cutover
+# diff check (docs/REVIEW.md section 7) compares the copies.
+# A PR that edits THIS file changes nothing for itself; the PR leg uses the new version only once it
+# is on main, the merge-queue leg once it merges. In the merge queue (`merge_group`) the
 # workflow comes from the queue commit, which holds the PR's version of this file: .github/workflows/
 # is a key path, so the PR gate already required a key review for any edit.
 #
 # Every event runs the checker. No step in this job may succeed without it, except "the base has no
-# checker" (the `# no-checker` lines); scripts/check-key-review.py --lint enforces that on this file.
+# checker" (the `# no-checker` lines).
+#
+# PINNED: scripts/check-key-review.py --lint requires this WHOLE file, comments, blank lines and this
+# header included, to equal WORKFLOW_CANON in the checker byte for byte. No line is free: GitHub
+# expands ${{ }} expressions inside run: scripts before bash runs, comment lines too, and a comment
+# line can end a block scalar or follow a trailing backslash. So every edit to this file, a comment
+# included, must update WORKFLOW_CANON in the same PR, and both are key paths. The pin does not judge
+# the edit; the key review does. main's copy (which runs the PR
+# leg) and native-ui's must stay identical; --lint sees only this checkout's copy, so the cutover
+# checks it: git diff origin/main origin/native-ui -- .github/workflows/key-review.yml prints nothing.
 #
 # Security, because `pull_request_target` has a base-repository token:
 #   - permissions: contents: read, no secret is used, checkout does not persist credentials;
-#   - NO PR CODE RUNS. The base is checked out; the PR's commits are only fetched as git objects.
+#   - NO PR CODE RUNS. The default or base branch is checked out, never the PR; its commits are only fetched as git objects.
 #     The checker (from the base) runs git plumbing on them: rev-parse, merge-base, diff --name-only
 #     --no-renames, ls-tree, rev-list, log with a trailers format. It never checks the PR tree out,
-#     executes, imports or builds anything from it. Git config comes from the base clone (a fetch
+#     executes, imports or builds anything from it. Git config comes from the clone (a fetch
 #     brings objects, not config) and refs/replace is ignored (GIT_NO_REPLACE_OBJECTS). The PR's own
 #     self-test and lint run in ci.yml, in a different checkout.
 #
-# Bootstrap: the workflow only exists for a PR once it is on the PR's base branch. The PR that
-# introduces it is not gated by it (run the checker by hand); the first PR after it merges is the
-# first one gated. main has no copy until the cutover (docs/REVIEW.md section 7).
+# Bootstrap: the PR leg runs only once this file is on main, the merge-queue leg once it is on the
+# queue's target branch. main carries this file before the cutover so PRs into native-ui are gated;
+# main has no checker or key-paths.txt until the cutover (docs/REVIEW.md section 7), so a PR or queue
+# run into main exits through the "no checker" branch until then, and is gated from the cutover on.
 name: Key review
 
 on:
@@ -48,8 +64,9 @@ jobs:
       # The PR's objects are untrusted: ignore refs/replace.
       GIT_NO_REPLACE_OBJECTS: "1"
     steps:
-      # actions/checkout v4.2.2, pinned by sha. pull_request_target checks out the tip of the base
-      # branch; merge_group checks out the queue's head commit. Full history, all branches.
+      # actions/checkout v4.2.2, pinned by sha. pull_request_target checks out the default or base
+      # branch's tip (never the PR); merge_group checks out the queue's head commit. Full history, all
+      # branches. Only git plumbing runs on this clone; the checker itself comes from the base tip.
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           fetch-depth: 0

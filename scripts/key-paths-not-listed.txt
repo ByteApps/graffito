@@ -24,7 +24,6 @@ android/native/app/src/main/java/com/byteapps/graffito/AppViewModel.kt view-mode
 android/native/app/src/main/java/com/byteapps/graffito/Ids.kt view-model plumbing, ids, action and input enums, copy strings, bridge types and fixtures; secrets cross as opaque shell values and none is derived or stored here.
 graffito-shell/src/ids.rs view-model plumbing, ids, action and input enums, copy strings, bridge types and fixtures; secrets cross as opaque shell values and none is derived or stored here.
 graffito-shell/src/copy.rs view-model plumbing, ids, action and input enums, copy strings, bridge types and fixtures; secrets cross as opaque shell values and none is derived or stored here.
-graffito-shell/src/bridge.rs view-model plumbing, ids, action and input enums, copy strings, bridge types and fixtures; secrets cross as opaque shell values and none is derived or stored here.
 graffito-shell/src/fixture.rs view-model plumbing, ids, action and input enums, copy strings, bridge types and fixtures; secrets cross as opaque shell values and none is derived or stored here.
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/NoteScreen.kt screens and view structs for notes, contacts, funding and settings; they show notes, public keys and toggles. The capture flag is set in the listed `MainActivity.kt`, `SecureWindow.kt` and `AppModel.swift`.
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/PublicKeysScreen.kt screens and view structs for notes, contacts, funding and settings; they show notes, public keys and toggles. The capture flag is set in the listed `MainActivity.kt`, `SecureWindow.kt` and `AppModel.swift`.
@@ -34,21 +33,11 @@ apple/Graffito/Screens/AccountPickerScreen.swift screens and view structs for no
 graffito-shell/src/app/screens/contacts.rs screens and view structs for notes, contacts, funding and settings; they show notes, public keys and toggles. The capture flag is set in the listed `MainActivity.kt`, `SecureWindow.kt` and `AppModel.swift`.
 graffito-shell/src/app/screens/funding_wallets.rs screens and view structs for notes, contacts, funding and settings; they show notes, public keys and toggles. The capture flag is set in the listed `MainActivity.kt`, `SecureWindow.kt` and `AppModel.swift`.
 graffito-shell/src/app/screens/note.rs screens and view structs for notes, contacts, funding and settings; they show notes, public keys and toggles. The capture flag is set in the listed `MainActivity.kt`, `SecureWindow.kt` and `AppModel.swift`.
-graffito-shell/src/view/compose.rs screens and view structs for notes, contacts, funding and settings; they show notes, public keys and toggles. The capture flag is set in the listed `MainActivity.kt`, `SecureWindow.kt` and `AppModel.swift`.
-graffito-shell/src/view/mod.rs screens and view structs for notes, contacts, funding and settings; they show notes, public keys and toggles. The capture flag is set in the listed `MainActivity.kt`, `SecureWindow.kt` and `AppModel.swift`.
-graffito-shell/src/view/note.rs screens and view structs for notes, contacts, funding and settings; they show notes, public keys and toggles. The capture flag is set in the listed `MainActivity.kt`, `SecureWindow.kt` and `AppModel.swift`.
-graffito-shell/src/view/settings.rs screens and view structs for notes, contacts, funding and settings; they show notes, public keys and toggles. The capture flag is set in the listed `MainActivity.kt`, `SecureWindow.kt` and `AppModel.swift`.
-app-core/src/chain/client.rs the chain client and watch-only RPC (hits are comments and one test), public contact keys, the QR classifier (names key formats, holds none), flow definitions, PQ pending-note state (public data), caption helpers, the host trait (`set_secure_screen` is a default no-op declaration) and test injection.
-app-core/src/chain/core_rpc.rs the chain client and watch-only RPC (hits are comments and one test), public contact keys, the QR classifier (names key formats, holds none), flow definitions, PQ pending-note state (public data), caption helpers, the host trait (`set_secure_screen` is a default no-op declaration) and test injection.
-app-core/src/contacts.rs the chain client and watch-only RPC (hits are comments and one test), public contact keys, the QR classifier (names key formats, holds none), flow definitions, PQ pending-note state (public data), caption helpers, the host trait (`set_secure_screen` is a default no-op declaration) and test injection.
-graffito-ffi/src/scan.rs the chain client and watch-only RPC (hits are comments and one test), public contact keys, the QR classifier (names key formats, holds none), flow definitions, PQ pending-note state (public data), caption helpers, the host trait (`set_secure_screen` is a default no-op declaration) and test injection.
-graffito-flows/src/defs.rs the chain client and watch-only RPC (hits are comments and one test), public contact keys, the QR classifier (names key formats, holds none), flow definitions, PQ pending-note state (public data), caption helpers, the host trait (`set_secure_screen` is a default no-op declaration) and test injection.
-graffito-flows/src/validate.rs the chain client and watch-only RPC (hits are comments and one test), public contact keys, the QR classifier (names key formats, holds none), flow definitions, PQ pending-note state (public data), caption helpers, the host trait (`set_secure_screen` is a default no-op declaration) and test injection.
-graffito-shell/src/app/pending.rs the chain client and watch-only RPC (hits are comments and one test), public contact keys, the QR classifier (names key formats, holds none), flow definitions, PQ pending-note state (public data), caption helpers, the host trait (`set_secure_screen` is a default no-op declaration) and test injection.
-graffito-shell/src/app/util.rs the chain client and watch-only RPC (hits are comments and one test), public contact keys, the QR classifier (names key formats, holds none), flow definitions, PQ pending-note state (public data), caption helpers, the host trait (`set_secure_screen` is a default no-op declaration) and test injection.
-graffito-shell/src/host.rs the chain client and watch-only RPC (hits are comments and one test), public contact keys, the QR classifier (names key formats, holds none), flow definitions, PQ pending-note state (public data), caption helpers, the host trait (`set_secure_screen` is a default no-op declaration) and test injection.
-src/icloud.rs the chain client and watch-only RPC (hits are comments and one test), public contact keys, the QR classifier (names key formats, holds none), flow definitions, PQ pending-note state (public data), caption helpers, the host trait (`set_secure_screen` is a default no-op declaration) and test injection.
-src/inject.rs the chain client and watch-only RPC (hits are comments and one test), public contact keys, the QR classifier (names key formats, holds none), flow definitions, PQ pending-note state (public data), caption helpers, the host trait (`set_secure_screen` is a default no-op declaration) and test injection.
+app-core/src/contacts.rs contact book of other people's PUBLIC note keys and labels; no private key or seed reaches it.
+graffito-flows/src/defs.rs flow definitions for the UI test matrix (screen ids, step names); the hits are route and step names.
+graffito-flows/src/validate.rs validates the flow definitions; the hits are step and route names, no key is handled.
+src/icloud.rs iCloud key-value wrappers for the contacts-v1 blob (public contact keys) over the listed data_protection.rs; no secret is stored there.
+src/inject.rs test-driver input injection for the Slint app; the hits are field and action names.
 ui/components.slint Slint property declarations and layout; the values reach the window through the listed `shell_sync.rs`, and the screens that show secrets are listed above.
 ui/globals.slint Slint property declarations and layout; the values reach the window through the listed `shell_sync.rs`, and the screens that show secrets are listed above.
 ui/modals.slint Slint property declarations and layout; the values reach the window through the listed `shell_sync.rs`, and the screens that show secrets are listed above.
@@ -69,7 +58,6 @@ apple/Graffito/Navigation.swift navigation enum; the hits are route names.
 apple/Graffito/RootView_macOS.swift macOS root view routing; the hit is a route name.
 apple/Graffito/Screens/OnboardingScreen.swift chooses the entropy source and forwards taps to the shell; the dice rolls are entered on the listed DiceScreen.swift.
 apple/Graffito/Screens/QRScanner.swift camera capture that hands the scanned bytes to the shell; it parses, stores and logs nothing.
-apple/Graffito/Screens/QuizScreen.swift quiz screen; the hit is the shell `Secret` type used for the answer field and nothing is stored.
 apple/Graffito/Screens/RoutedScreen.swift route-to-screen switch; the hits are route names.
 graffito-ffi/src/contract_dump.rs dumps the bridge contract shapes for the docs; the hits are type names.
 graffito-platform/src/lib.rs module declarations; the keychain, data-protection and presence backends are listed.
@@ -77,20 +65,16 @@ graffito-shell/src/app/screens/activity.rs activity list; the hits are PSBT and 
 graffito-shell/src/app/screens/export_psbt.rs exports an UNSIGNED PSBT as text and QR for an external signer; it holds no secret, and the signed result comes back through the listed import_signed_psbt.rs.
 graffito-shell/src/app/screens/home.rs home screen; the hit is the word "decrypt" in a locked-note caption.
 graffito-shell/src/app/screens/mod.rs screen module declarations and shared helpers; the hits are route names.
-graffito-shell/src/app/screens/notebooks.rs notebook screen; the hit is the word "encrypt" in a caption.
 graffito-shell/src/back.rs back-navigation table; the hits are route names.
 graffito-shell/src/effect.rs effect enum; the hits are the `Secret` type in a variant, and the effect handler that stores is listed.
 graffito-shell/src/items.rs list item structs; the hits are PSBT and decrypt flags.
 graffito-shell/src/lib.rs crate root; the hits are re-exports and doc comments.
 graffito-shell/src/modal.rs modal enum; the hits are modal names.
 graffito-shell/src/route.rs route enum; the hits are route names.
-graffito-shell/src/view/dice.rs view struct for the dice screen; the rolls are held by the listed dice code, and the view carries the redacted display.
 graffito-shell/src/view/entropy_source.rs view struct for the entropy-source screen; labels and choices only.
 graffito-shell/src/view/export_psbt.rs view struct for the unsigned-PSBT export screen; see screens/export_psbt.rs.
 graffito-shell/src/view/import_signed_psbt.rs view struct for the signed-PSBT import screen; the logic is the listed screens/import_signed_psbt.rs.
 graffito-shell/src/view/onboarding.rs view struct for onboarding; labels and choices only.
-graffito-shell/src/view/quantum_keys.rs view struct for the quantum-keys screen; the redacted display of the `Secret`.
-graffito-shell/src/view/quiz.rs view struct for the quiz screen; the redacted display of the `Secret`.
 src/camera_ios.rs iOS camera capture that hands scanned bytes to the shell; it parses, stores and logs nothing.
 src/effects.rs maps shell effects onto host calls; the hits are test imports and effect names.
 src/preview.rs design-preview host; the biometric calls are stubs.
@@ -100,3 +84,5 @@ ui/screens/funding-wallet.slint Slint layout; the hits are labels.
 ui/screens/import-signed-psbt.slint Slint layout for the signed-PSBT import screen; the logic is the listed screens/import_signed_psbt.rs.
 vendor/i-slint-backend-android-activity/ vendored upstream Slint Android backend (clipboard and text-input glue; it never sees a key). It changes only with a Slint bump, whose licence check section 4 already requires; it is not shipped as our code.
 app-core/src/chain/electrum.rs Electrum header parser; the hit is the block-header nonce field.
+android/native/app/src/main/java/com/byteapps/graffito/NativeBridge.kt loads the JNI library and hands the Application context to Rust; the hit is a comment naming the keystore backend, which is the listed graffito-platform/src/android.rs.
+graffito-platform/src/trace.rs launch-rule call tracer: records which threads called a keychain function (thread ids only); compiled in but inert unless test hooks are enabled, and it sees no secret.
