@@ -105,6 +105,10 @@ graffito-shell/src/view/mod.rs
 graffito-shell/src/view/compose.rs
 # Note view: the unlock passphrase as a Secret.
 graffito-shell/src/view/note.rs
+# Settings view: the node's RPC password as a Secret (the bridge Secret, as in compose and note).
+graffito-shell/src/view/settings.rs
+# Shell helpers: save_store_file, the one way a store reaches disk, and the parse_key_material calls.
+graffito-shell/src/app/util.rs
 # Notebook screen: parses the key material and realizes notebook identities.
 graffito-shell/src/app/screens/notebooks.rs
 # Chain client: realizes identities and change keys from the key material for discovery.

@@ -6,12 +6,19 @@
 # tip and runs the checker and scripts/key-paths.txt from there (git show into $tmp), never the PR's.
 # So a PR cannot delete or weaken the gate by editing ci.yml, the checker or scripts/key-paths.txt.
 # A PR that edits THIS file changes nothing for itself; the PR leg uses the new version only once it
-# is on main (main and native-ui keep byte-identical copies), the merge-queue leg once it merges. In the merge queue (`merge_group`) the
+# is on main, the merge-queue leg once it merges. In the merge queue (`merge_group`) the
 # workflow comes from the queue commit, which holds the PR's version of this file: .github/workflows/
 # is a key path, so the PR gate already required a key review for any edit.
 #
 # Every event runs the checker. No step in this job may succeed without it, except "the base has no
-# checker" (the `# no-checker` lines); scripts/check-key-review.py --lint enforces that on this file.
+# checker" (the `# no-checker` lines).
+#
+# PINNED: scripts/check-key-review.py --lint requires this file's lines, less blank and comment-only
+# ones, to equal WORKFLOW_CANON in the checker byte for byte (printable ASCII only). Comments are free;
+# any code edit, a trailing comment included, must update WORKFLOW_CANON in the same PR, and both are
+# key paths. The pin does not judge the edit; the key review does. main's copy (which runs the PR
+# leg) and native-ui's must stay identical; --lint sees only this checkout's copy, so the cutover
+# checks it: git diff origin/main origin/native-ui -- .github/workflows/key-review.yml prints nothing.
 #
 # Security, because `pull_request_target` has a base-repository token:
 #   - permissions: contents: read, no secret is used, checkout does not persist credentials;

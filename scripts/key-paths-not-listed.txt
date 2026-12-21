@@ -33,11 +33,9 @@ apple/Graffito/Screens/AccountPickerScreen.swift screens and view structs for no
 graffito-shell/src/app/screens/contacts.rs screens and view structs for notes, contacts, funding and settings; they show notes, public keys and toggles. The capture flag is set in the listed `MainActivity.kt`, `SecureWindow.kt` and `AppModel.swift`.
 graffito-shell/src/app/screens/funding_wallets.rs screens and view structs for notes, contacts, funding and settings; they show notes, public keys and toggles. The capture flag is set in the listed `MainActivity.kt`, `SecureWindow.kt` and `AppModel.swift`.
 graffito-shell/src/app/screens/note.rs screens and view structs for notes, contacts, funding and settings; they show notes, public keys and toggles. The capture flag is set in the listed `MainActivity.kt`, `SecureWindow.kt` and `AppModel.swift`.
-graffito-shell/src/view/settings.rs settings view struct; its one Secret is the node's RPC password (node_core_pass), not a key, and the rest are toggles and labels.
 app-core/src/contacts.rs contact book of other people's PUBLIC note keys and labels; no private key or seed reaches it.
 graffito-flows/src/defs.rs flow definitions for the UI test matrix (screen ids, step names); the hits are route and step names.
 graffito-flows/src/validate.rs validates the flow definitions; the hits are step and route names, no key is handled.
-graffito-shell/src/app/util.rs caption and formatting helpers, plus save_store_file, which re-applies the backup exclusion to the note store after each save (audit M1); it handles no key, and the key hits are words in captions and comments.
 src/icloud.rs iCloud key-value wrappers for the contacts-v1 blob (public contact keys) over the listed data_protection.rs; no secret is stored there.
 src/inject.rs test-driver input injection for the Slint app; the hits are field and action names.
 ui/components.slint Slint property declarations and layout; the values reach the window through the listed `shell_sync.rs`, and the screens that show secrets are listed above.
