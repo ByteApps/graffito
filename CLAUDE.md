@@ -38,7 +38,8 @@ built on the `native-ui` branch over a shared, UI-free shell.
 - Contract changes are additive, in their own PR, with one new file in
   `docs/plans/native-ui-contracts.d/`.
 - Every CI failure or review finding also tightens the gate that should have
-  caught it. Add a file to `docs/gates.d/` (rule: [docs/REVIEW.md](docs/REVIEW.md) section 6).
+  caught it. Add a file to `docs/gates.d/` (rule: [docs/REVIEW.md](docs/REVIEW.md) section 6;
+  a finding deferred under section 2's stop rule gets its entry when it is fixed).
 - Bump `CLASSIFY_VERSION` whenever a change makes existing notes classify
   differently, or quiet wallets never rescan.
 - `app-core/examples/cli.rs` stdout is data captured by scripts. Diagnostics go to

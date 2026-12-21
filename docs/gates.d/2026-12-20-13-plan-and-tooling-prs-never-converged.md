@@ -1,0 +1,1 @@
+Plan and tooling PRs never converged under review (#147, #157, 2026-12-20): a plan reviewed against code not yet written ran 13 rounds and a metrics script 10, each round finding new edge cases; docs/REVIEW.md section 2 now has a stop rule for those PRs only (its scope, exclusions and merge condition are there; read it, not this summary).
