@@ -61,7 +61,7 @@ apple/Graffito/Screens/QRScanner.swift camera capture that hands the scanned byt
 apple/Graffito/Screens/RoutedScreen.swift route-to-screen switch; the hits are route names.
 graffito-ffi/src/contract_dump.rs dumps the bridge contract shapes for the docs; the hits are type names.
 graffito-platform/src/lib.rs module declarations; the keychain, data-protection and presence backends are listed.
-graffito-shell/src/app/mod.rs the shell state machine; its secret state, activate() and the keychain accounts are in the listed key_state.rs, and the hits left are the keychain re-export, the stub's KeyState literal, note-text Zeroizing payloads, ML-KEM and passphrase settings flags and the privacy text.
+graffito-shell/src/app/mod.rs the shell state machine; its secret state, activate() and the keychain accounts are in the listed key_state.rs, and the hits left are the crate-private ident field (the active AppIdentity with its signing keys, used across ~20 screens; secret_fields_contract.rs keeps it non-pub and --lint's tweaked_seckey rule keeps signing in listed files), the keychain re-export, the stub's KeyState literal, note-text Zeroizing payloads, ML-KEM and passphrase settings flags and the privacy text.
 graffito-shell/src/app/screens/activity.rs activity list; the hits are PSBT and signing words in captions.
 graffito-shell/src/app/screens/export_psbt.rs exports an UNSIGNED PSBT as text and QR for an external signer; it holds no secret, and the signed result comes back through the listed import_signed_psbt.rs.
 graffito-shell/src/app/screens/home.rs home screen; the hit is the word "decrypt" in a locked-note caption.

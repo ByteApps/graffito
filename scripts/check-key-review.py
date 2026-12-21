@@ -608,14 +608,14 @@ def is_test_source(path):
 
 def _comment_only(line):
     t = line.lstrip()
-    return t.startswith(("//", "/*", "*"))
+    return t.startswith("//")
 
 
 def key_call_lint(root, say=print, generated=GENERATED):
     """Key calls (KEY_CALL_TERMS) in non-test production sources that are not on the key list. A line
     that has one may carry `// key-review: exempt <reason>` (a real reason, as for the not-listed file);
-    a marker on a line without a key call, or in a listed file, is stale. Whole-line comments are
-    skipped; a trailing comment is not, so a code line that only mentions a call fails closed.
+    a marker on a line without a key call, or in a listed file, is stale. Lines that start with `//`
+    are skipped; a block comment and a trailing comment are not (`*slot = load…` is code), so a code line that only mentions a call fails closed.
     Returns the number of problems."""
     pats = load_patterns(os.path.join(root, "scripts", "key-paths.txt"))
     out = git(root, "ls-files", "-z", check=False)
@@ -1620,9 +1620,11 @@ def self_test():
                          "graffito-ffi/src/real_tests.rs", "android/app/src/androidTest/X.kt", "android/app/src/test/Y.kt",
                          "apple/GraffitoTests/ZTests.swift", "uitests/a.rs"):
                 expect("key-call: a test or example file is skipped: " + path, kc({path: "store_secret(a, b, c);\n"})[0], 0)
-            for line in ("// calls store_secret on save", "/// derive_spending_key is not called here", "   * generate_mnemonic", "if st.keys.pending_mnemonic == None {}",
+            for line in ("// calls store_secret on save", "/// derive_spending_key is not called here", "if st.keys.pending_mnemonic == None {}",
                          "if st.keys.pending_mnemonic != None {}", "pending_mnemonic => 1,"):
                 expect("key-call: %r is not a key call" % line, kc({"src/a.rs": line + "\n"})[0], 0)
+            for line in ("    *slot = keychain::load_secret(A)?;", "/* x */ store_secret(a, b, c);", "   * generate_mnemonic"):
+                expect("key-call: %r is checked (only // lines are skipped)" % line, kc({"src/a.rs": line + "\n"})[0], 1)
             expect("key-call: a key call with a trailing comment still counts",
                    kc({"src/a.rs": "store_secret(a, b, c); // saved here\n"})[0], 1)
             expect("key-call: a .kt, .swift, .java and .slint file is checked",
