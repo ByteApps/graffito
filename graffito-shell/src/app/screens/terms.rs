@@ -10,8 +10,8 @@ pub fn on_accept_terms(&mut self) {
         // `target` stays the old int purely for the log line below, which is
         // NOT part of U2's log-contract change (only `cb: sys-back` is) —
         // `target_screen` is the real Screen value passed to the window.
-        let target = if self.material.is_some() { 17 } else { 0 };
-        let target_screen = if self.material.is_some() { Route::Notebooks } else { Route::Onboarding };
+        let target = if self.keys.material.is_some() { 17 } else { 0 };
+        let target_screen = if self.keys.material.is_some() { Route::Notebooks } else { Route::Onboarding };
         self.view.ui.terms_accept_mode = false;
         self.view.ui.screen = target_screen;
         println!("cb: accept-terms target={target}");

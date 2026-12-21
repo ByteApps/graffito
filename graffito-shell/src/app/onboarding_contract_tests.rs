@@ -100,7 +100,7 @@ fn create_with_device_randomness_goes_straight_to_the_words_for_12_18_and_24() {
         assert_eq!(seen, vec![Route::BackupWords], "{words}");
         assert!(!seen.contains(&Route::EntropySource));
         assert_eq!(st.view.ui.backup_word_list.len(), words as usize);
-        assert_eq!(st.pending_mnemonic.as_ref().unwrap().split(' ').count(), words as usize);
+        assert_eq!(st.keys.pending_mnemonic.as_ref().unwrap().split(' ').count(), words as usize);
         assert_eq!(st.view.ui.new_word_count, words);
         assert!(!st.view.backup_words.seed_from_dice);
     }
@@ -112,12 +112,12 @@ fn two_device_creates_differ_and_a_bad_word_count_is_refused() {
     let mut b = on_welcome();
     run(&mut a, OnboardingAction::DoorCreateDevice(24));
     run(&mut b, OnboardingAction::DoorCreateDevice(24));
-    assert_ne!(a.pending_mnemonic, b.pending_mnemonic);
+    assert_ne!(a.keys.pending_mnemonic, b.keys.pending_mnemonic);
     for bad in [0, 11, 15, 25] {
         let mut st = on_welcome();
         let seen = run(&mut st, OnboardingAction::DoorCreateDevice(bad));
         assert_eq!(seen, vec![Route::Onboarding], "{bad}");
-        assert!(st.pending_mnemonic.is_none());
+        assert!(st.keys.pending_mnemonic.is_none());
         assert!(!st.view.ui.status.is_empty());
         let seen = run(&mut st, OnboardingAction::DoorCreateDice(bad));
         assert_eq!(seen, vec![Route::Onboarding], "{bad}");
@@ -177,7 +177,7 @@ fn the_direct_dice_marker_is_cleared_once_the_dice_are_used() {
     run(&mut st, OnboardingAction::DoorCreateDice(12));
     assert_eq!(st.view.ui.return_screen, Route::Onboarding);
     // 50 rolls are enough for 12 words (see F02).
-    st.dice_rolls = zeroize::Zeroizing::new("1234561234".repeat(5));
+    st.keys.dice_rolls = zeroize::Zeroizing::new("1234561234".repeat(5));
     st.update_dice_ui();
     run(&mut st, crate::DiceAction::DiceContinue);
     assert_eq!(st.view.ui.screen, Route::BackupWords);
@@ -190,10 +190,10 @@ fn the_direct_dice_marker_is_cleared_once_the_dice_are_used() {
 fn a_device_create_wipes_a_stale_salt_and_dice_rolls() {
     let mut st = on_welcome();
     ViewInput::EntropySalt(crate::Secret::from(SALT_MARK)).apply(&mut st.view);
-    st.dice_rolls = zeroize::Zeroizing::new("111".into());
+    st.keys.dice_rolls = zeroize::Zeroizing::new("111".into());
     run(&mut st, OnboardingAction::DoorCreateDevice(12));
     assert!(st.view.backup_words.entropy_salt.as_str().is_empty());
-    assert!(st.dice_rolls.is_empty());
+    assert!(st.keys.dice_rolls.is_empty());
 }
 
 #[test]
@@ -201,7 +201,7 @@ fn create_with_own_randomness_needs_text_and_uses_it() {
     let mut st = on_welcome();
     let seen = run(&mut st, OnboardingAction::DoorCreateWithSalt(24));
     assert_eq!(seen, vec![Route::Onboarding], "no text: nothing happens");
-    assert!(st.pending_mnemonic.is_none());
+    assert!(st.keys.pending_mnemonic.is_none());
     assert!(!st.view.ui.status.is_empty());
     ViewInput::EntropySalt(crate::Secret::from("   ")).apply(&mut st.view);
     assert_eq!(run(&mut st, OnboardingAction::DoorCreateWithSalt(24)), vec![Route::Onboarding]);
@@ -243,18 +243,18 @@ fn the_quiz_pass_clears_the_salt() {
 fn direct_dice_keeps_the_rolls_for_the_same_word_count_only() {
     let mut st = on_welcome();
     run(&mut st, OnboardingAction::DoorCreateDice(12));
-    st.dice_rolls = zeroize::Zeroizing::new("123456".into());
+    st.keys.dice_rolls = zeroize::Zeroizing::new("123456".into());
     back(&mut st);
     assert_eq!(st.view.ui.screen, Route::Onboarding);
     run(&mut st, OnboardingAction::DoorCreateDice(12));
-    assert_eq!(st.dice_rolls.as_str(), "123456", "same count: rolls kept");
+    assert_eq!(st.keys.dice_rolls.as_str(), "123456", "same count: rolls kept");
     back(&mut st);
     run(&mut st, OnboardingAction::DoorCreateDice(18));
-    assert!(st.dice_rolls.is_empty(), "different count: wiped");
-    st.dice_rolls = zeroize::Zeroizing::new("65".into());
+    assert!(st.keys.dice_rolls.is_empty(), "different count: wiped");
+    st.keys.dice_rolls = zeroize::Zeroizing::new("65".into());
     back(&mut st);
     run(&mut st, OnboardingAction::DoorCreateDevice(18));
-    assert!(st.dice_rolls.is_empty(), "another door: wiped");
+    assert!(st.keys.dice_rolls.is_empty(), "another door: wiped");
 }
 
 /// The salt must not appear in an action (it is not a payload), in any Debug
@@ -329,7 +329,7 @@ fn the_quiz_exposes_three_ascending_positions_and_a_prompt() {
 }
 
 fn words_at(st: &State) -> Vec<String> {
-    let phrase = st.pending_mnemonic.clone().unwrap();
+    let phrase = st.keys.pending_mnemonic.clone().unwrap();
     st.quiz_indices.iter().map(|i| phrase.split(' ').nth(*i).unwrap().to_string()).collect()
 }
 
@@ -340,7 +340,7 @@ fn a_failed_verify_names_the_wrong_positions_and_never_the_words() {
         let mut ans = words_at(&st);
         ans[wrong_slot] = "zzzz".into();
         let positions = st.view.quiz.quiz_positions.clone();
-        let phrase = st.pending_mnemonic.clone().unwrap();
+        let phrase = st.keys.pending_mnemonic.clone().unwrap();
         run(&mut st, QuizAction::QuizSubmit(crate::Secret::from(ans.join(" ").as_str())));
         assert_eq!(st.view.ui.screen, Route::Quiz);
         assert_eq!(st.view.quiz.quiz_wrong_positions, vec![positions[wrong_slot]]);
@@ -848,21 +848,21 @@ fn a_successful_paste_clears_the_notice() {
 fn stale_dice_rolls_do_not_survive_another_door() {
     let mut st = on_welcome();
     run(&mut st, OnboardingAction::DoorCreateDice(12));
-    st.dice_rolls = zeroize::Zeroizing::new("123456".into());
+    st.keys.dice_rolls = zeroize::Zeroizing::new("123456".into());
     back(&mut st);
     run(&mut st, OnboardingAction::DoorImport);
     back(&mut st);
     assert_eq!(st.view.ui.screen, Route::Onboarding);
     run(&mut st, OnboardingAction::DoorCreateDice(12));
-    assert!(st.dice_rolls.is_empty(), "Import door wiped the rolls");
+    assert!(st.keys.dice_rolls.is_empty(), "Import door wiped the rolls");
     // Same for the salt door.
-    st.dice_rolls = zeroize::Zeroizing::new("65".into());
+    st.keys.dice_rolls = zeroize::Zeroizing::new("65".into());
     back(&mut st);
     ViewInput::EntropySalt(crate::Secret::from(SALT_MARK)).apply(&mut st.view);
     run(&mut st, OnboardingAction::DoorCreateWithSalt(12));
     back(&mut st);
     run(&mut st, OnboardingAction::DoorCreateDice(12));
-    assert!(st.dice_rolls.is_empty());
+    assert!(st.keys.dice_rolls.is_empty());
 }
 
 #[test]

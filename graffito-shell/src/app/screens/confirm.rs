@@ -470,7 +470,7 @@ pub fn record_watch_spend(&mut self, ws: &WatchSpend, txid: &str, raw: &str, vsi
 pub fn confirm_self_spks(&self) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     let st = self;
     let mut self_spks: Vec<Vec<u8>> = Vec::new();
-    if let (Some(ix), Some(material_str)) = (&st.notebooks, st.material.as_deref()) {
+    if let (Some(ix), Some(material_str)) = (&st.notebooks, st.keys.material.as_deref()) {
         if let Ok(material) = parse_key_material(material_str, st.network) {
             for m in ix.active(st.account) {
                 if let Ok(ident) = realize(&material, st.network, st.account, m.index) {
@@ -495,7 +495,7 @@ pub fn confirm_self_spks(&self) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
 /// `Store::apply_bundle*` treat an empty slice as a strict no-op.
 pub fn notebook_spks_for(&self) -> Vec<Vec<u8>> {
     let st = self;
-    match (&st.notebooks, st.material.as_deref()) {
+    match (&st.notebooks, st.keys.material.as_deref()) {
         (Some(ix), Some(material_str)) => parse_key_material(material_str, st.network)
             .map(|material| active_notebook_spks(&material, st.network, st.account, ix))
             .unwrap_or_default(),
@@ -522,7 +522,7 @@ pub fn notebook_spks_for(&self) -> Vec<Vec<u8>> {
 /// or when there's no notebooks index / material loaded yet.
 pub fn spending_window_spks_for(&self) -> Vec<Vec<u8>> {
     let st = self;
-    let (Some(ix), Some(material_str)) = (&st.notebooks, st.material.as_deref()) else {
+    let (Some(ix), Some(material_str)) = (&st.notebooks, st.keys.material.as_deref()) else {
         return Vec::new();
     };
     let Ok(material) = parse_key_material(material_str, st.network) else {
@@ -576,7 +576,7 @@ pub fn stored_record_prevouts(&self, ref_id: &str, is_note: bool) -> HashMap<Str
     let Some(rec) = store.txs.iter().find(|t| t.txids.iter().any(|x| x == ref_id)) else {
         return HashMap::new();
     };
-    let material = st.material.as_deref().and_then(|m| parse_key_material(m, st.network).ok());
+    let material = st.keys.material.as_deref().and_then(|m| parse_key_material(m, st.network).ok());
     rec.inputs
         .iter()
         .enumerate()

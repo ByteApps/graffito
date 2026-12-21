@@ -105,7 +105,7 @@ pub fn on_act_bump_confirm(&mut self) {
             distinct.sort_unstable();
             distinct.dedup();
             let idents: Result<Vec<(u32, app_core::notes_core::bundle::Identity)>, app_core::Error> =
-                self.material
+                self.keys.material
                     .as_deref()
                     .ok_or_else(|| app_core::Error::Store("no key material".into()))
                     .and_then(|m| {
@@ -277,7 +277,7 @@ pub fn on_reset_identity(&mut self) {
         }
         self.ident = None;
         self.store = None;
-        self.material = None;
+        self.keys.material = None;
         self.clear_pending_mnemonic();
         self.only_senders.clear();
         self.unaccepted.clear();
@@ -360,7 +360,7 @@ pub fn on_pq_replace_cancel(&mut self) {
     }
 
 pub fn on_pq_imported_reveal_private(&mut self) {
-        let Some(kp) = self.pq_imported.as_ref() else { return };
+        let Some(kp) = self.keys.pq_imported.as_ref() else { return };
         let armor = app_core::pqkeys::export_private_armor(kp);
         self.view.modals.pq_imported_private_qr = qr::secret_qr_matrix(&armor);
         self.view.modals.pq_imported_private_value = armor.into();

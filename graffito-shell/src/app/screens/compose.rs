@@ -1077,7 +1077,7 @@ pub fn refresh_compose_pq(
         // "Self-note pq layers" doc calls this out explicitly). No
         // recipient-keyed cache applies here.
         st.pq_recipient_cache = None;
-        let (available, level, caption) = match st.pq_imported.as_ref() {
+        let (available, level, caption) = match st.keys.pq_imported.as_ref() {
             Some(kp) => (
                 true,
                 Some(app_core::pqkeys::from_pq_alg(kp.alg())),
@@ -1311,7 +1311,7 @@ pub fn mixed_compose_args(&self) -> Result<MixedComposeArgs, String> {
     let change_sel = st.mixed_coins_for("change");
     let mut change_spks: HashMap<u32, Vec<u8>> = HashMap::new();
     if !change_sel.is_empty() {
-        if let Some(material_str) = st.material.as_ref().map(|z| String::from(z.as_str())) {
+        if let Some(material_str) = st.keys.material.as_ref().map(|z| String::from(z.as_str())) {
             if let Ok(material) = parse_key_material(&material_str, net) {
                 for (txid, vout) in &change_sel {
                     if let Some(c) = st.change_coins.iter().find(|c| &c.txid == txid && c.vout == *vout) {
@@ -3210,7 +3210,7 @@ pub fn on_pq_generate_passphrase(&mut self) {
         match app_core::passphrase::generate() {
             Ok((phrase, bits)) => {
                 self.view.compose.pq_passphrase_text = phrase.clone().into();
-                self.pq_passphrase_generated = Some(phrase);
+                self.keys.pq_passphrase_generated = Some(phrase);
                 self.pq_passphrase_verified = true;
                 println!("cb: pq-generate bits={}", bits as u64);
                 self.refresh_compose();
@@ -3239,7 +3239,7 @@ pub fn on_pq_generate_passphrase(&mut self) {
 
 pub fn on_pq_passphrase_changed(&mut self, text: String) {
         let text = text.to_string();
-        self.pq_passphrase_verified = self.pq_passphrase_generated.as_deref() == Some(text.as_str());
+        self.pq_passphrase_verified = self.keys.pq_passphrase_generated.as_deref() == Some(text.as_str());
         // `cb: pq-passphrase` is a log CONTRACT (grepped as the LAST len=
         // line after typing a passphrase) — keep it per-edit even though
         // the refresh_compose() it used to trigger synchronously is now
@@ -3695,7 +3695,7 @@ pub fn on_compose_send(&mut self) {
                 // (`on_pq_panel_toggled`); Sign is a separate tap that could
                 // race the key being removed since, so re-check here rather
                 // than trusting the toggle blindly.
-                None => match self.pq_imported.as_ref() {
+                None => match self.keys.pq_imported.as_ref() {
                     Some(kp) => Some(vec![(kp.alg(), kp.ek().to_vec())]),
                     None => {
                         self.view.ui.status = "no quantum key — add one in Settings, or turn off quantum encryption".into();
@@ -3895,7 +3895,7 @@ pub fn on_spending_compose_send(&mut self) {
             self.view.ui.status = "no coins selected".into();
             return;
         }
-        let Some(material_str) = self.material.as_ref().map(|z| String::from(z.as_str())) else {
+        let Some(material_str) = self.keys.material.as_ref().map(|z| String::from(z.as_str())) else {
             self.view.ui.status = "no identity".into();
             return;
         };
@@ -4243,7 +4243,7 @@ pub fn on_compose_send_mixed(&mut self) {
         // `Zeroizing` leaf secret) drops — and zeroizes — at the end of each
         // loop iteration, never escaping this scope.
         if has_change {
-            let Some(material_str) = self.material.as_ref().map(|z| String::from(z.as_str())) else {
+            let Some(material_str) = self.keys.material.as_ref().map(|z| String::from(z.as_str())) else {
                 self.view.ui.status = "no identity".into();
                 return;
             };
@@ -4278,7 +4278,7 @@ pub fn on_compose_send_mixed(&mut self) {
         }
         let spending_funding_utxos = app_core::mixed::spending_funding_utxos(&coins);
         if !spending_funding_utxos.is_empty() {
-            let Some(material_str) = self.material.as_ref().map(|z| String::from(z.as_str())) else {
+            let Some(material_str) = self.keys.material.as_ref().map(|z| String::from(z.as_str())) else {
                 self.view.ui.status = "no identity".into();
                 return;
             };

@@ -930,7 +930,7 @@ pub fn apply_bundle_to_notebook_file(&self, material: &app_core::identity::KeyMa
             st.network,
             notebook_spks,
             spending_window_spks,
-            &mlkem_secrets_for(&ident, st.pq_imported.as_ref()),
+            &mlkem_secrets_for(&ident, st.keys.pq_imported.as_ref()),
         ),
         None => store.apply_bundle_watch(
             bundle,
@@ -1027,7 +1027,7 @@ pub fn wallet_stores_refresh_async(&mut self, purpose: WalletStoresPurpose) {
     // needing a separate kick. `None` (no cached material this session)
     // yields an empty result with no chain call — matches
     // `scan_change_chain`'s own "nothing to walk" shape for watch/WIF/hex.
-    let material_for_change = st.material.clone();
+    let material_for_change = st.keys.material.clone();
     // Unit 6: a WATCH identity has no material `realize_change` can use
     // (it errors on Xpub) — its chain-1 change chain lives in the SAME
     // `tr(.../<0;1>/*)` descriptor `watch_source()` already exposes for
@@ -1393,7 +1393,7 @@ pub fn apply_wconsol_broadcast_result(&mut self, r: WConsolBroadcastResult) {
     }
     match r.result {
         Ok(txid) => {
-            let material_str = st.material.as_ref().map(|z| String::from(z.as_str()));
+            let material_str = st.keys.material.as_ref().map(|z| String::from(z.as_str()));
             let dest_ident_ok = material_str
                 .as_deref()
                 .and_then(|m| parse_key_material(m, snap.network).ok())
@@ -1983,7 +1983,7 @@ pub fn maybe_start_discovery(&mut self) {
         return;
     }
     let Some(base) = st.base_url() else { return };
-    let Some(material_str) = st.material.clone() else { return };
+    let Some(material_str) = st.keys.material.clone() else { return };
     let Some(fp8) = st.notebooks_fp8.clone() else { return };
     let network = st.network;
     let account = st.account;
@@ -2295,7 +2295,7 @@ pub fn apply_active_bundle(&mut self, bundle: Result<app_core::notes_core::bundl
             // here (the wallet-wide caller derives it once itself; see
             // `apply_wallet_stores_refresh_result`).
             let spending_window_spks = st.spending_window_spks_for();
-            let mlkem_secrets = mlkem_secrets_for(st.ident.as_ref().unwrap(), st.pq_imported.as_ref());
+            let mlkem_secrets = mlkem_secrets_for(st.ident.as_ref().unwrap(), st.keys.pq_imported.as_ref());
             let applied = match &keyed {
                 Some(identity) => st.store.as_mut().unwrap().apply_bundle(
                     &bundle,
@@ -2398,7 +2398,7 @@ pub fn apply_refresh_page(
     let network = st.network;
     let notebook_spks = st.notebook_spks_for();
     let spending_window_spks = st.spending_window_spks_for();
-    let mlkem_secrets = mlkem_secrets_for(st.ident.as_ref().unwrap(), st.pq_imported.as_ref());
+    let mlkem_secrets = mlkem_secrets_for(st.ident.as_ref().unwrap(), st.keys.pq_imported.as_ref());
     let n = bundle.notes_onchain.len();
     let applied = match &keyed {
         Some(identity) => st.store.as_mut().unwrap().apply_bundle(
@@ -2536,7 +2536,7 @@ pub fn apply_wallet_stores_refresh_result(&mut self, r: WalletStoresRefreshResul
         Err(e) => println!("cb: change-scan err={e}"),
     }
     let material =
-        st.material.as_deref().and_then(|m| parse_key_material(m, st.network).ok());
+        st.keys.material.as_deref().and_then(|m| parse_key_material(m, st.network).ok());
     let notebook_spks = st.notebook_spks_for();
     // Spending-self-notes fix (Unit A): derived ONCE for this whole
     // wallet-wide pass and reused across every notebook below — the
@@ -2868,7 +2868,7 @@ pub fn spending_scan_async(&mut self, gap: u32) {
         println!("cb: spending-refresh coalesced");
         return;
     }
-    let Some(material) = st.material.clone() else { return };
+    let Some(material) = st.keys.material.clone() else { return };
     let Some(base) = st.base_url() else { return };
     let network = st.network;
     let account = st.account;
@@ -2917,7 +2917,7 @@ pub fn ensure_spending_source(&mut self) {
     if st.spending_source.is_some() || !st.spending_capable {
         return;
     }
-    if let Some(material) = st.material.as_ref() {
+    if let Some(material) = st.keys.material.as_ref() {
         if let Ok(m) = parse_key_material(material.as_str(), st.network) {
             st.spending_source = app_core::spending::funding_source(&m, st.network, st.account).ok();
         }
@@ -2955,7 +2955,7 @@ pub fn apply_spending_refresh_result(&mut self, r: SpendingRefreshResult) {
             }
             st.save_spending();
             st.spending_coins = scan.utxos;
-            if let Some(material) = st.material.as_ref() {
+            if let Some(material) = st.keys.material.as_ref() {
                 if let Ok(m) = parse_key_material(material.as_str(), st.network) {
                     st.spending_source = app_core::spending::funding_source(&m, st.network, st.account).ok();
                 }

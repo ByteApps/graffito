@@ -2,6 +2,7 @@
 //! plans/PLAN-graffito-app-arch.md).
 
 use crate::app::*;
+use app_core::identity::generate_mnemonic_with_salt;
 
 impl State {
 pub fn on_regenerate_words(&mut self) {
@@ -12,7 +13,7 @@ pub fn on_regenerate_words(&mut self) {
             return;
         }
         let count = self
-            .pending_mnemonic
+            .keys.pending_mnemonic
             .as_ref()
             .map(|m| m.split(' ').count())
             .unwrap_or(12);
@@ -25,14 +26,14 @@ pub fn on_regenerate_words(&mut self) {
                 }
                 println!("cb: regenerate-words count={count}");
                 set_backup_words(&*self.host, &mut self.view, &phrase);
-                self.pending_mnemonic = Some(Zeroizing::new(phrase));
+                self.keys.pending_mnemonic = Some(Zeroizing::new(phrase));
             }
             Err(e) => self.view.ui.status = format!("{e}").into(),
         }
     }
 
 pub fn on_backup_continue(&mut self) {
-        let Some(phrase) = self.pending_mnemonic.clone() else { return };
+        let Some(phrase) = self.keys.pending_mnemonic.clone() else { return };
         let count = phrase.split(' ').count();
         let mut idx = [0u8; 3];
         // `idx` is NOT key material — it only selects which 3 of the

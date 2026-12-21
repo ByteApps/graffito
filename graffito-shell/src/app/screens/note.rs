@@ -396,7 +396,7 @@ pub fn on_unlock_note(&mut self) {
             // factor). `unlock_note_view` takes `&self`, so nothing here
             // mutates the store — no `save_store()`, unlike the directed
             // path below.
-            let mlkem_secret = self.pq_imported.as_ref().map(|kp| kp.secret());
+            let mlkem_secret = self.keys.pq_imported.as_ref().map(|kp| kp.secret());
             let result = match self.store.as_ref() {
                 Some(store) => store.unlock_note_view(
                     &note_id,
@@ -433,7 +433,7 @@ pub fn on_unlock_note(&mut self) {
             return;
         }
 
-        let secrets = mlkem_secrets_for(self.ident.as_ref().unwrap(), self.pq_imported.as_ref());
+        let secrets = mlkem_secrets_for(self.ident.as_ref().unwrap(), self.keys.pq_imported.as_ref());
         let result = match self.store.as_mut() {
             Some(store) => store.unlock_note(&note_id, &identity, &secrets, Some(password.as_str())),
             None => Err(app_core::Error::Store("no store".into())),

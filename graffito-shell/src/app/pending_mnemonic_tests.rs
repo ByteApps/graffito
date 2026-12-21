@@ -56,7 +56,7 @@ fn staged() -> State {
     st.settle_screens();
     run(&mut st, O::DoorCreateDevice(12));
     assert_eq!(st.view.ui.screen, Route::BackupWords);
-    assert!(st.pending_mnemonic.is_some(), "the door staged a phrase");
+    assert!(st.keys.pending_mnemonic.is_some(), "the door staged a phrase");
     assert_eq!(st.view.ui.backup_word_list.len(), 12, "the grid shows it");
     st
 }
@@ -74,7 +74,7 @@ fn back_to_welcome(st: &mut State) {
 /// Nothing of a staged phrase is left: neither the State copy nor the
 /// write-it-down grid's two view copies.
 fn assert_no_phrase(st: &State, ctx: &str) {
-    assert!(st.pending_mnemonic.is_none(), "{ctx}: the staged phrase is still held");
+    assert!(st.keys.pending_mnemonic.is_none(), "{ctx}: the staged phrase is still held");
     assert!(st.pending_mnemonic_for_test().is_none(), "{ctx}");
     assert!(st.view.ui.backup_words.is_empty(), "{ctx}: the word grid still shows the phrase");
     assert!(st.view.ui.backup_word_list.is_empty(), "{ctx}: the word list still holds the phrase");
@@ -82,7 +82,7 @@ fn assert_no_phrase(st: &State, ctx: &str) {
 }
 
 fn quiz_answer(st: &State) -> crate::Secret {
-    let phrase = st.pending_mnemonic.clone().expect("a staged phrase");
+    let phrase = st.keys.pending_mnemonic.clone().expect("a staged phrase");
     let words: Vec<&str> = phrase.split(' ').collect();
     crate::Secret::from(st.quiz_indices.iter().map(|i| words[*i]).collect::<Vec<_>>().join(" "))
 }
@@ -100,7 +100,7 @@ fn importing_a_different_key_drops_the_staged_phrase() {
     let route = st.view.ui.screen;
     run(&mut st, O::DoorImport);
     assert_eq!(st.view.ui.screen, route, "the door is refused off Welcome");
-    assert!(st.pending_mnemonic.is_some(), "a refused door leaves the phrase staged");
+    assert!(st.keys.pending_mnemonic.is_some(), "a refused door leaves the phrase staged");
     run(&mut st, crate::ImportKeyAction::ImportConfirm(crate::Secret::from(ABANDON)));
     assert!(st.has_material(), "the import activated");
     assert_eq!(st.material_for_test(), Some(ABANDON));
@@ -114,10 +114,10 @@ fn importing_a_different_key_drops_the_staged_phrase() {
 #[test]
 fn a_failed_import_does_not_clear_before_activating() {
     let mut st = staged();
-    let phrase = st.pending_mnemonic.clone();
+    let phrase = st.keys.pending_mnemonic.clone();
     run(&mut st, crate::ImportKeyAction::ImportConfirm(crate::Secret::from("abandon abandon zzzz")));
     assert!(!st.has_material());
-    assert_eq!(st.pending_mnemonic, phrase, "a failed import leaves the state as it was");
+    assert_eq!(st.keys.pending_mnemonic, phrase, "a failed import leaves the state as it was");
 }
 
 /// Back from the write-it-down screen to Welcome: nothing can resume that
@@ -184,7 +184,7 @@ fn an_account_picker_switch_drops_the_staged_phrase() {
     // exits used to leave behind).
     let stale = "stale phrase".to_string();
     set_backup_words(&*st.host, &mut st.view, &stale);
-    st.pending_mnemonic = Some(Zeroizing::new(stale));
+    st.keys.pending_mnemonic = Some(Zeroizing::new(stale));
     st.view.account_picker.account_pick_mode = "switch".into();
     run(&mut st, crate::AccountPickerAction::PickAccount(1));
     assert_eq!(st.account, 1, "the switch activated account 1");
@@ -197,15 +197,15 @@ fn an_account_picker_switch_drops_the_staged_phrase() {
 fn navigation_inside_the_create_flow_keeps_the_phrase_and_the_quiz_consumes_it() {
     let mut st = staged();
     run(&mut st, crate::BackupWordsAction::RegenerateWords);
-    assert!(st.pending_mnemonic.is_some(), "regenerate restages, never clears");
+    assert!(st.keys.pending_mnemonic.is_some(), "regenerate restages, never clears");
     run(&mut st, crate::BackupWordsAction::BackupContinue);
     assert_eq!(st.view.ui.screen, Route::Quiz);
-    assert!(st.pending_mnemonic.is_some(), "the quiz needs the phrase");
-    let phrase = st.pending_mnemonic.clone().unwrap();
+    assert!(st.keys.pending_mnemonic.is_some(), "the quiz needs the phrase");
+    let phrase = st.keys.pending_mnemonic.clone().unwrap();
     // A wrong answer keeps it for the retry.
     run(&mut st, crate::QuizAction::QuizSubmit(crate::Secret::from("zzzz zzzz zzzz")));
     assert_eq!(st.view.ui.screen, Route::Quiz);
-    assert_eq!(st.pending_mnemonic.as_ref(), Some(&phrase));
+    assert_eq!(st.keys.pending_mnemonic.as_ref(), Some(&phrase));
     let answer = quiz_answer(&st);
     run(&mut st, crate::QuizAction::QuizSubmit(answer));
     assert_eq!(st.view.ui.screen, Route::Notebooks);

@@ -398,7 +398,7 @@ pub fn build_wconsol_confirm(&mut self, wc: WConsol) {
         }
         return;
     }
-    let Some(material_str) = s.material.as_ref().map(|z| String::from(z.as_str())) else {
+    let Some(material_str) = s.keys.material.as_ref().map(|z| String::from(z.as_str())) else {
         return;
     };
     let Ok(material) = parse_key_material(&material_str, s.network) else { return };
@@ -566,7 +566,7 @@ pub fn on_spending_consolidate_open(&mut self) {
             self.view.ui.status = "no Bitcoin node for this network — set one in Settings".into();
             return;
         }
-        let Some(material_str) = self.material.as_ref().map(|z| String::from(z.as_str())) else {
+        let Some(material_str) = self.keys.material.as_ref().map(|z| String::from(z.as_str())) else {
             return;
         };
         let net = self.network;

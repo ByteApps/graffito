@@ -35,6 +35,8 @@ Usage:
                               [--base-ref main --head-ref native-ui --head-repo O/R --this-repo O/R]
   scripts/check-key-review.py --queue --base <queue base_sha> --head <queue head_sha>
   scripts/check-key-review.py --lint        # key-paths.txt vs docs/REVIEW.md, the sweep, the key-review.yml pin
+                                            # and key calls outside the key list (a line may carry
+                                            # `// key-review: exempt <reason>`)
   scripts/check-key-review.py --self-test   # the checker's own logic
 Exit 0 = pass, 1 = fail, 2 = could not run (bad ref, no history).
 """
@@ -584,6 +586,59 @@ def sweep(root, say=print, generated=GENERATED):
     return 1 if bad else 0
 
 
+# The calls that store, load or reveal a secret, sign with the tweaked key, stage a recovery phrase,
+# generate one or derive the spending key. A non-test production source file that uses one must be on
+# the key list; there is no per-line exemption: list the file or move the call into a listed one.
+KEY_CALL_TERMS = re.compile(r"keychain::(?:store|load|reveal|delete)_secret|store_secret|tweaked_seckey"
+                            r"|pending_mnemonic\s*=(?![=>])|generate_mnemonic|derive_spending_key")
+KEY_CALL_EXTS = (".rs", ".kt", ".java", ".swift", ".slint")
+_TEST_DIRS = {"tests", "test", "androidTest", "examples", "benches", "uitests", "GraffitoTests", "GraffitoUITests"}
+
+
+def is_test_source(path):
+    """A test, example or UI-test file: under a test or example directory, or named *_tests / *_test
+    (Rust) or *Test / *Tests (Kotlin, Java, Swift)."""
+    parts = path.split("/")
+    if any(p in _TEST_DIRS for p in parts[:-1]):
+        return True
+    stem = parts[-1].rsplit(".", 1)[0]
+    return stem in ("tests", "test") or stem.endswith(("_tests", "_test", "Test", "Tests"))
+
+
+def _comment_only(line):
+    t = line.lstrip()
+    return t.startswith("//")
+
+
+def key_call_lint(root, say=print, generated=GENERATED):
+    """Key calls (KEY_CALL_TERMS) in non-test production sources that are not on the key list. Every
+    such hit is a problem; there is no per-line exemption. Lines that start with `//` are skipped; a block comment and a trailing comment are not (`*slot = load…` is code), so a code line that only mentions a call fails closed.
+    Returns the number of problems."""
+    pats = load_patterns(os.path.join(root, "scripts", "key-paths.txt"))
+    out = git(root, "ls-files", "-z", check=False)
+    if out.returncode != 0:
+        raise Fatal("git ls-files failed: %s" % out.stderr.strip())
+    files = [f for f in out.stdout.split("\0") if f and f not in generated and f.endswith(KEY_CALL_EXTS)
+             and not is_test_source(f)]
+    bad = 0
+    for f in files:
+        try:
+            with open(os.path.join(root, f), encoding="utf-8", errors="replace") as fh:
+                lines = fh.read().split("\n")
+        except OSError as e:
+            say("key-call: tracked file cannot be read (%s), so it was not checked: %s" % (e.strerror or type(e).__name__, f))
+            bad += 1
+            continue
+        if is_key_path(f, pats):
+            continue
+        for n, line in enumerate(lines, 1):
+            hit = not _comment_only(line) and KEY_CALL_TERMS.search(line)
+            if hit:
+                say("key-call: %s:%d: %s in a file not on the key list" % (f, n, hit.group(0)))
+                bad += 1
+    say("key-call lint: %d production files checked, %d problems" % (len(files), bad))
+    return bad
+
 
 def lint_workflow_file(root):
     """Problems with root's .github/workflows/key-review.yml. A missing (deleted, renamed) workflow is a
@@ -619,6 +674,9 @@ def lint(root, say=print):
         ok = False
     elif sweep(root, say=lambda m: say("lint: " + m)) != 0:
         say("lint: list each file above in key-paths.txt and docs/REVIEW.md section 4, or give it a reasoned line in scripts/key-paths-not-listed.txt")
+        ok = False
+    if key_call_lint(root, say=lambda m: say("lint: " + m)) != 0:
+        say("lint: list each file above in key-paths.txt and docs/REVIEW.md section 4, or move the call into a listed file")
         ok = False
     if ok:
         say("lint ok: %d key paths, listed alike in key-paths.txt and docs/REVIEW.md" % len(pats))
@@ -1518,6 +1576,73 @@ def self_test():
             with contextlib.redirect_stdout(buf):
                 code = main(["--repo", r, "--base", "main", "--head", "HEAD", "--base-ref", "native-ui"])
             expect("main(): unrelated histories exit 2", code, 2)
+
+        def kc(files, listed="notes-core/\n"):
+            r = sweep_repo(files, listed=listed)
+            lines = []
+            return key_call_lint(r, say=lines.append), "\n".join(lines)
+
+        @case
+        def key_call_cases():
+            calls = {
+                "keychain::store_secret": "keychain::store_secret(ACCOUNT, s)?;",
+                "keychain::load_secret": "let s = keychain::load_secret(ACCOUNT)?;",
+                "keychain::reveal_secret": "let s = keychain::reveal_secret(ACCOUNT)?;",
+                "keychain::delete_secret": "keychain::delete_secret(ACCOUNT)?;",
+                "store_secret": "store_secret_protected(ACCOUNT, s, false)?;",
+                "tweaked_seckey": "let k = id.tweaked_seckey;",
+                "pending_mnemonic =": "st.keys.pending_mnemonic = Some(p);",
+                "generate_mnemonic": "let m = generate_mnemonic(12)?;",
+                "derive_spending_key": "let k = derive_spending_key(&m, net)?;",
+            }
+            for name, line in calls.items():
+                code, out = kc({"src/a.rs": "fn f() {\n    %s\n}\n" % line})
+                expect("key-call: %s in an unlisted production file is a problem, named with its line" % name,
+                       (code, "src/a.rs:2:" in out), (1, True))
+                expect("key-call: %s in a listed file passes" % name, kc({"src/a.rs": line + "\n"}, listed="src/a.rs\n")[0], 0)
+            for path in ("src/tests/t.rs", "graffito-shell/tests/t.rs", "app-core/examples/cli.rs", "src/app/x_tests.rs",
+                         "graffito-ffi/src/real_tests.rs", "android/app/src/androidTest/X.kt", "android/app/src/test/Y.kt",
+                         "apple/GraffitoTests/ZTests.swift", "uitests/a.rs"):
+                expect("key-call: a test or example file is skipped: " + path, kc({path: "store_secret(a, b, c);\n"})[0], 0)
+            for line in ("// calls store_secret on save", "/// derive_spending_key is not called here", "if st.keys.pending_mnemonic == None {}",
+                         "if st.keys.pending_mnemonic != None {}", "pending_mnemonic => 1,"):
+                expect("key-call: %r is not a key call" % line, kc({"src/a.rs": line + "\n"})[0], 0)
+            for line in ("    *slot = keychain::load_secret(A)?;", "/* x */ store_secret(a, b, c);", "   * generate_mnemonic"):
+                expect("key-call: %r is checked (only // lines are skipped)" % line, kc({"src/a.rs": line + "\n"})[0], 1)
+            expect("key-call: a key call with a trailing comment still counts",
+                   kc({"src/a.rs": "store_secret(a, b, c); // saved here\n"})[0], 1)
+            expect("key-call: a .kt, .swift, .java and .slint file is checked",
+                   kc({"a/A.kt": "generate_mnemonic()\n", "a/B.swift": "generate_mnemonic()\n", "a/C.java": "generate_mnemonic();\n",
+                       "a/d.slint": "// x\ngenerate_mnemonic\n"})[0], 4)
+            # There is no per-line exemption: the old `// key-review: exempt <reason>` marker is just a trailing comment now.
+            marked = "store_secret(a, b, c); // key-review: exempt the boot probe writes a sentinel, never key material\n"
+            code, out = kc({"src/a.rs": marked})
+            expect("key-call: a line marked `key-review: exempt` still fails", (code, "src/a.rs:1: store_secret" in out), (1, True))
+            expect("key-call: the same line in a listed file passes", kc({"src/a.rs": marked}, listed="src/a.rs\n")[0], 0)
+            code, out = kc({"src/a.rs": "store_secret(a, b, c);\n// key-review: exempt the line above saves a sentinel, never key material\n"})
+            expect("key-call: a marker on the next line does not cover the call", code, 1)
+            expect("key-call: a named generated file is skipped", key_call_lint(sweep_repo({"gen/g.rs": "store_secret(a);\n"}),
+                   say=lambda _m: None, generated=("gen/g.rs",)), 0)
+            r = sweep_repo({"src/gone.rs": "fn g() {}\n"})
+            os.remove(os.path.join(r, "src", "gone.rs"))
+            expect("key-call: a tracked file that cannot be read is a problem", key_call_lint(r, say=lambda _m: None), 1)
+            # --lint itself runs the rule: a file the sweep exempts may still not make a key call.
+            review = ("## 4. Key and encryption code\n\nThe paths: `notes-core/`\n\n"
+                      "`scripts/key-paths.txt` is the machine-readable form\n")
+            full = {"docs/REVIEW.md": review, ".github/workflows/key-review.yml": WORKFLOW_CANON,
+                    "scripts/key-path-sweep.sh": "#!/bin/sh\n", "notes-core/a.rs": "// seed\n",
+                    "src/a.rs": "store_secret(a, b, c);\n"}
+            why = "src/a.rs a settings caption that names the keychain, no key handled\n"
+            lines = []
+            expect("key-call: --lint fails on a key call in a sweep-exempted file",
+                   (lint(sweep_repo(full, exempt=why), say=lines.append), any("key-call: src/a.rs:1:" in m for m in lines)), (False, True))
+            full["src/a.rs"] = "store_secret(a, b, c); // key-review: exempt the boot probe writes a sentinel, never key material\n"
+            expect("key-call: --lint still fails the same tree with the line marked", lint(sweep_repo(full, exempt=why), say=lambda _m: None), False)
+            full["src/a.rs"] = "let mnemonic = 1;\n"
+            expect("key-call: --lint passes the tree once the call moves out", lint(sweep_repo(full, exempt=why), say=lambda _m: None), True)
+            for t, want in (("src/x_test.rs", True), ("src/FooTest.kt", True), ("src/test.rs", True), ("src/contest.rs", False),
+                            ("src/testing.rs", False), ("src/latest/a.rs", False), ("graffito-shell/src/app/mod.rs", False)):
+                expect("is_test_source(%s)" % t, is_test_source(t), want)
 
         @case
         def bad_base():
