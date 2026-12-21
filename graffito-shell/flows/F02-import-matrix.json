@@ -278,7 +278,7 @@
     },
     {
       "kind": "expect_cb",
-      "line_pattern": "dice-continue rolls=50 words=* entropy=*"
+      "line_pattern": "dice-continue rolls=50 words=*"
     },
     {
       "kind": "expect_route",

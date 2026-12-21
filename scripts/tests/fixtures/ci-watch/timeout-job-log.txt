@@ -1,0 +1,63 @@
+2026-12-19T20:33:30.5592701Z > Task :app:compressDebugAndroidTestAssets UP-TO-DATE
+2026-12-19T20:33:30.5669639Z > Task :app:generateDebugAndroidTestGlobalSynthetics UP-TO-DATE
+2026-12-19T20:33:30.5692729Z > Task :app:compressDebugAndroidTestJavaRes UP-TO-DATE
+2026-12-19T20:33:30.5729519Z > Task :app:mergeDebugAndroidTestJavaResource UP-TO-DATE
+2026-12-19T20:33:30.6630171Z > Task :app:checkDebugAndroidTestDuplicateClasses UP-TO-DATE
+2026-12-19T20:33:30.6638562Z > Task :app:desugarDebugAndroidTestFileDependencies UP-TO-DATE
+2026-12-19T20:33:30.6699802Z > Task :app:mergeExtDexDebugAndroidTest UP-TO-DATE
+2026-12-19T20:33:30.6739413Z > Task :app:mergeLibDexDebugAndroidTest UP-TO-DATE
+2026-12-19T20:33:30.6779535Z > Task :app:checkDebugAndroidTestAarMetadata UP-TO-DATE
+2026-12-19T20:33:30.7590808Z > Task :app:mapDebugAndroidTestSourceSetPaths UP-TO-DATE
+2026-12-19T20:33:30.7610407Z > Task :app:compileDebugAndroidTestNavigationResources UP-TO-DATE
+2026-12-19T20:33:30.7634806Z > Task :app:mergeDebugAndroidTestResources UP-TO-DATE
+2026-12-19T20:33:30.7659376Z > Task :app:mergeDebugAndroidTestManifest UP-TO-DATE
+2026-12-19T20:33:30.7700848Z > Task :app:processDebugAndroidTestManifest UP-TO-DATE
+2026-12-19T20:33:30.7749513Z > Task :app:processDebugAndroidTestResources UP-TO-DATE
+2026-12-19T20:33:30.8591628Z > Task :app:dexBuilderDebugAndroidTest UP-TO-DATE
+2026-12-19T20:33:30.8683657Z > Task :app:mergeProjectDexDebugAndroidTest UP-TO-DATE
+2026-12-19T20:33:30.8702358Z > Task :app:mergeDebugAndroidTestJniLibFolders UP-TO-DATE
+2026-12-19T20:33:30.8759640Z > Task :app:mergeDebugAndroidTestNativeLibs NO-SOURCE
+2026-12-19T20:33:30.8784017Z > Task :app:stripDebugAndroidTestDebugSymbols NO-SOURCE
+2026-12-19T20:33:30.8839787Z > Task :app:validateSigningDebugAndroidTest UP-TO-DATE
+2026-12-19T20:33:30.8904386Z > Task :app:writeDebugAndroidTestSigningConfigVersions UP-TO-DATE
+2026-12-19T20:33:30.8937870Z > Task :app:packageDebugAndroidTest UP-TO-DATE
+2026-12-19T20:33:30.8959766Z > Task :app:createDebugAndroidTestApkListingFileRedirect UP-TO-DATE
+2026-12-19T20:33:35.9595943Z 
+2026-12-19T20:33:35.9650016Z > Task :app:connectedDebugAndroidTest
+2026-12-19T20:33:35.9669365Z Running tests on devices: test(AVD) - 16
+2026-12-19T20:35:00.8361190Z INFO         | Created VkInstance:0x55fc4c323000 for application:'' engine:''.
+2026-12-19T20:35:00.8409595Z INFO         | Destroyed VkInstance:0x55fc4c323000 for application:'' engine:''.
+2026-12-19T20:50:57.9586900Z gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__reactivecircus_android-emulator-runner-1797712407965.json
+2026-12-19T20:50:57.9619599Z 
+2026-12-19T20:50:57.9620828Z [Incubating] Problems report is available at: file:///home/runner/work/graffito/graffito/android/native/build/reports/problems/problems-report.html
+2026-12-19T20:50:57.9622516Z 
+2026-12-19T20:50:57.9623472Z Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+2026-12-19T20:50:57.9624496Z 
+2026-12-19T20:50:57.9625383Z You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+2026-12-19T20:50:57.9626498Z 
+2026-12-19T20:50:57.9627572Z For more on this, please refer to https://docs.gradle.org/9.9.4/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+2026-12-19T20:50:57.9628770Z 
+2026-12-19T20:50:57.9629375Z BUILD SUCCESSFUL in 17m 31s
+2026-12-19T20:50:57.9630086Z 70 actionable tasks: 1 executed, 69 up-to-date
+2026-12-19T20:50:57.9632271Z Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.9.4/userguide/configuration_cache_enabling.html
+2026-12-19T20:50:58.1120845Z ##[group]Terminate Emulator
+2026-12-19T20:50:58.1180825Z [command]/usr/local/lib/android/sdk/platform-tools/adb -s emulator-5554 emu kill
+2026-12-19T20:50:58.1238388Z OK: killing emulator, bye bye
+2026-12-19T20:50:58.1280346Z OK
+2026-12-19T20:50:58.1290049Z ##[endgroup]
+2026-12-19T21:22:43.2348708Z ##[error]The operation was canceled.
+2026-12-19T21:22:43.2393097Z ##[group]Run python3 scripts/junit-totals.py android/native/app/build/outputs/androidTest-results --floor 1
+2026-12-19T21:22:43.2393915Z python3 scripts/junit-totals.py android/native/app/build/outputs/androidTest-results --floor 1
+2026-12-19T21:22:43.2451198Z shell: /usr/bin/bash -e {0}
+2026-12-19T21:22:43.2451471Z env:
+2026-12-19T21:22:43.2451683Z   CARGO_TERM_COLOR: always
+2026-12-19T21:22:43.2451946Z   CARGO_INCREMENTAL: 0
+2026-12-19T21:22:43.2452198Z   CARGO_HOME: /home/runner/.cargo
+2026-12-19T21:22:43.2452470Z   CACHE_ON_FAILURE: false
+2026-12-19T21:22:43.2452832Z   JAVA_HOME: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/21.0.13-2/x64
+2026-12-19T21:22:43.2453384Z   JAVA_HOME_21_X64: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/21.0.13-2/x64
+2026-12-19T21:22:43.2453837Z   GRADLE_ACTION_ID: gradle/actions/setup-gradle
+2026-12-19T21:22:43.2454171Z   GRADLE_USER_HOME: /home/runner/.gradle
+2026-12-19T21:22:43.2454481Z   GRADLE_BUILD_ACTION_SETUP_COMPLETED: true
+2026-12-19T21:22:43.2454832Z   GRADLE_BUILD_ACTION_CACHE_RESTORED: true
+2026-12-19T21:22:43.2455318Z   DEVELOCITY_INJECTION_INIT_SCRIPT_NAME: gradle-actions.inject-develocity.init.gradle

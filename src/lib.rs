@@ -416,11 +416,8 @@ pub fn run() {
     // state was already loaded above, so accepting just reveals the screen the
     // boot would otherwise have shown (list if a key exists, else onboarding).
     st.borrow_mut().view.terms.disclaimer_body = DISCLAIMER.into();
-    if !st.borrow().terms_accepted {
-        let mut s = st.borrow_mut();
-        s.view.ui.terms_accept_mode = true;
-        s.view.ui.screen = Route::Terms;
-    }
+    // The first-run gate: the same call as the native driver's `startup`.
+    st.borrow_mut().enter_first_run_terms();
 
     // System back (Android): the ui-side nav-back() already navigated; this
     // just emits the log-contract line (screen = where back landed us). No

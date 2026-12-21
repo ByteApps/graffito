@@ -93,10 +93,14 @@ fn quiz_answer(st: &State) -> crate::Secret {
 fn importing_a_different_key_drops_the_staged_phrase() {
     // No hop back to Welcome first: that alone drops the phrase now, and
     // this test is about the import's own clear (any route that reaches
-    // ImportConfirm with a phrase still staged).
+    // ImportConfirm with a phrase still staged). The import DOOR is refused
+    // off Welcome since `welcome_busy` (2026-12-20), so the confirm is sent
+    // straight from the staged state.
     let mut st = staged();
+    let route = st.view.ui.screen;
     run(&mut st, O::DoorImport);
-    assert_eq!(st.view.ui.screen, Route::ImportKey);
+    assert_eq!(st.view.ui.screen, route, "the door is refused off Welcome");
+    assert!(st.pending_mnemonic.is_some(), "a refused door leaves the phrase staged");
     run(&mut st, crate::ImportKeyAction::ImportConfirm(crate::Secret::from(ABANDON)));
     assert!(st.has_material(), "the import activated");
     assert_eq!(st.material_for_test(), Some(ABANDON));

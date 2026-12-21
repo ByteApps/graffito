@@ -1,4 +1,4 @@
-contract_version 1
+contract_version 2
 record AccountItem
   index: i32
   address: String
@@ -299,6 +299,7 @@ record OnboardingView
   create_guard_pending: bool
   pending_create_words: i32
   welcome_answers: u64
+  welcome_busy: bool
 record PayFromView
   coin_strategy: i32
   spending_summary: String

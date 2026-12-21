@@ -348,6 +348,12 @@ mod shell_tests {
         assert_eq!(o.key_lost_title, graffito_shell::copy::KEYSTORE_KEY_LOST_TITLE);
         assert_eq!(o.key_lost_body, graffito_shell::copy::KEYSTORE_KEY_LOST_BODY);
         assert_eq!(o.key_lost_replace_warning, graffito_shell::copy::KEYSTORE_KEY_LOST_REPLACE_WARNING);
+        let busy = GraffitoApp::new_fixture("onboarding-busy".into()).unwrap();
+        assert_eq!(busy.route(), Route::Onboarding);
+        assert!(busy.onboarding().welcome_busy && busy.onboarding().saved_key_present);
+        for name in ["onboarding", "onboarding-saved-key", "onboarding-key-lost"] {
+            assert!(!GraffitoApp::new_fixture(name.into()).unwrap().onboarding().welcome_busy, "{name}");
+        }
         assert!(o.create_replaces_saved);
         assert_eq!(o.create_replace_warning, graffito_shell::copy::KEYSTORE_KEY_LOST_REPLACE_WARNING, "key-lost keeps its wording");
         assert!(!GraffitoApp::new_fixture("onboarding".into()).unwrap().onboarding().key_lost);
@@ -491,7 +497,7 @@ mod shell_tests {
     #[test]
     fn contract_version_is_the_shell_constant() {
         assert_eq!(contract_version(), graffito_shell::CONTRACT_VERSION);
-        assert_eq!(contract_version(), 1);
+        assert_eq!(contract_version(), 2);
     }
 
     #[test]

@@ -23,7 +23,7 @@ Times are only given where measured. "Warm" means a warm `target/`.
 | Slint UI flows | `src/tests/` (root crate `graffito`), `tests/` | The Slint app's screens and source contracts | `SLINT_EMIT_DEBUG_INFO=1 cargo test --locked -p graffito` |
 | Flow specs | `graffito-flows/`, `graffito-shell/flows/F01..F14-*.json` | Flow JSON matches the Rust definitions, every flow is valid, F14 runs headless | `cargo test --locked -p graffito-flows` |
 | Crypto and chain | `notes-core/`, `graffito-core/`, `app-core/tests/` | Envelope, keys, seeds, store, chain clients | `cargo test --locked -p notes-core -p graffito-core` and `cargo test --locked -p app-core` |
-| Lints | `scripts/check-android-ids.py`, `scripts/check-bare-clicks.sh`, `scripts/check-design-defects.py` | Android test tags and clicks follow the rules; DESIGN.md's defect labels stay stable | see below |
+| Lints | `scripts/check-android-ids.py`, `scripts/check-bare-clicks.sh`, `scripts/check-design-defects.py`, `scripts/check-key-review.py` | Android test tags and clicks follow the rules; DESIGN.md's defect labels stay stable; a key-path change carries its review trailer | see below |
 | Android instrumentation | `android/native/app/src/androidTest` | The native Android app on an emulator | `scripts/native-verify.sh` (below) |
 | Apple tests | `apple/GraffitoTests`, `apple/GraffitoUITests` | The native Apple app on a simulator or in-process on macOS | `scripts/native-verify.sh --only preflight,bridge,ios` |
 | Regtest end to end | `scripts/regtest-e2e.sh` | The full pipeline against a real node | below |
@@ -141,6 +141,8 @@ Run it before opening a screen or contract pull request.
     python3 scripts/check-design-defects.py --self-test
     python3 scripts/check-design-defects.py
     scripts/check-bare-launches.sh
+    python3 scripts/check-key-review.py --self-test
+    python3 scripts/check-key-review.py --lint
 
 - `check-android-ids.py`: every test tag in the Android app comes from
   `graffito-shell/tests/snapshots/ids.txt`. It runs in under a second. The
@@ -157,6 +159,22 @@ Run it before opening a screen or contract pull request.
   ComponentActivity with composed content through `launchComposeAwaiting`
   (both in `LaunchRetry.kt`); they relaunch on a miss. Opt out
   on one line with `// bare-launch-ok: <reason>`; `--self-test` checks the check.
+- `check-key-review.py`: a change that touches a path in `scripts/key-paths.txt`
+  needs a `Key-Review: <full 40-hex sha>` trailer naming a reviewed commit of
+  the PR, and ONE reviewed commit must match the PR head for every changed file
+  (and the base must not have changed those files too), `docs/REVIEW.md`
+  section 4. `--self-test` builds throwaway repos for each case; `--lint`
+  checks `key-paths.txt` against section 4. host-check and the CI Core crates
+  job run only those two. The real check is `.github/workflows/key-review.yml`
+  (`pull_request_target`, required context "Key review recorded"), which runs
+  the base branch's checker on the PR's commits, and in the merge queue the same
+  job (`merge_group`, `--queue`: the full check per queued PR against the state
+  it merged into, plus the merge result itself). `--lint` also checks that
+  `key-review.yml` has no path that succeeds without the checker, and runs
+  `scripts/key-path-sweep.sh`, which fails on a file using a secret or capture
+  term that is neither listed nor given a reasoned line in
+  `scripts/key-paths-not-listed.txt` (`--sweep` runs it alone). By hand:
+  `python3 scripts/check-key-review.py --base origin/native-ui --head HEAD`.
 
 ## Android instrumentation tests
 
@@ -256,6 +274,23 @@ graffito-shell --test fixture_snapshots`), re-run
 `scripts/build-bridge.sh --android --apple --contract`, and add the contract
 change-log file. The bridge's fixture list must equal the shell's, so the
 `graffito-ffi` test fails until both agree.
+
+## When CI fails
+
+Run `scripts/ci-watch.sh <pr-number>`. It waits for the `pull_request` CI run of the PR's current head commit (a `workflow_dispatch` re-run is only mentioned, never the verdict; fork PRs are refused), polls to the end, and exits with a result you can act on:
+
+- **0**: CI is green (a `neutral` or `skipped` run also exits 0, with a note saying so).
+- **1**: CI failed (a job cancelled after a sibling failed counts with the failure). It prints each failed job, the failed step names, the "key lines" (`FAIL`, `error:`, `panicked at`, `assertion`, `host check:` and similar) and the last 60 lines of the failed-step log. Reproduce locally with the command the failing step names: `scripts/host-check.sh` for the Rust and contract steps, `scripts/native-verify.sh` for Android. Fix, commit, push, and run `ci-watch` again. A job that ran past its `timeout-minutes` is reported as `TIMEOUT` with the step that hung, also exit 1: find what blocked it, do not rerun blindly.
+- **2**: usage error, a non-integer tunable, a fork PR, or `gh` could not read the PR, run, jobs or a job's annotations (a job whose annotations cannot be read is reported as unknown, never as infrastructure). Run `ci-watch` again.
+- **3**: the PR conflicts with its base (`mergeStateStatus` DIRTY or `mergeable` CONFLICTING). GitHub runs no CI on a conflicting PR, so merge the PR's base (the message names it) into the branch, push, and run `ci-watch` again.
+- **4**: no CI run for the head sha appeared within 10 minutes (check the push went through).
+- **5**: infrastructure or workflow level, not code: a runner shortage (GitHub's job annotation "not acquired by Runner" or "lost communication with the server"; such a job has no step log), a job cancelled by a newer run, `startup_failure`, a run still queued past the cap, or a run that failed with no failing job. Rerun with `gh run rerun <id> --failed` where the message says so. A run cancelled by a newer run on the same head is followed to that run. A cancelled run is read job by job: a timeout or failed step still exits 1, with the tail of the full job log (GitHub's `--log-failed` prints nothing for a cancelled step). A failed `gh` call is retried three times before `ci-watch` gives up (exit 2); `CI_WATCH_POLL` is at least 10 seconds. `ci-watch` re-reads the PR head while it polls and before it reports green, and follows a push that moves it.
+- **6**: the run is still in progress after `CI_WATCH_RUN_MAX` minutes (default 150: the longest job is 100 minutes, plus queue time). Check again later with the same command.
+- **7**: the run needs a person to approve it (`action_required`).
+
+TODO: document the key-review failure and its `Key-Review:` commit here, and add `key-review:` to ci-watch's key lines, once #148 merges.
+
+`scripts/pr-merge-check.sh <pr>` also refuses a conflicting PR before you merge, and exits 2 ("could not check yet") when GitHub has not yet computed the merge state.
 
 ## Mutation-check a new test
 

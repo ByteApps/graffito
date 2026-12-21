@@ -994,10 +994,7 @@ fn startup(st: &mut State, ctx: &Ctx) {
 
     // First-run disclaimer gate.
     st.view.terms.disclaimer_body = DISCLAIMER.into();
-    if !st.terms_accepted {
-        st.view.ui.terms_accept_mode = true;
-        st.view.ui.screen = Route::Terms;
-    }
+    st.enter_first_run_terms();
 
     watch_icloud(&ctx.poster);
 
@@ -1075,14 +1072,17 @@ impl State {
             }
             Action::Onboarding(OnboardingAction::RestoreSavedKey) => {
                 println!("cb: restore-saved-key");
-                // Clears the status first, so the status the answer shows
-                // belongs to this restore; the client ends its busy state on
-                // `welcome_answers` (see native-ui-contracts.d).
-                self.on_restore_saved_key_start();
+                // Welcome's gate: refused while Welcome is busy (a second tap)
+                // or off Welcome, and then NO keychain read
+                // starts. Accepted, it sets `welcome_busy` and clears the
+                // status, so the status the answer shows belongs to this
+                // restore (see native-ui-contracts.d).
+                if !self.begin_restore_saved_key() {
+                    return;
+                }
                 // The gated read waits on a person: a worker, never the actor.
-                // A panicked read still answers (as a keychain error), or the
-                // client's busy state, which waits on `welcome_answers`,
-                // never ends.
+                // A panicked read still answers (as a keychain error) and
+                // ends Welcome busy, or Welcome would stay greyed out.
                 let fail = ctx.fail_restore_read;
                 ctx.off_thread_answered(
                     Duration::ZERO,

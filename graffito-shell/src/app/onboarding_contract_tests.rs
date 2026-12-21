@@ -25,6 +25,12 @@ impl State {
             Action::AccountPicker(x) => self.dispatch_account_picker(x),
             Action::EntropySource(x) => self.dispatch_entropy_source(x),
             Action::Dice(x) => self.dispatch_dice(x),
+            Action::Terms(x) => self.dispatch_terms(x),
+            // The driver's hand-wired `NavBack` arm, verbatim (it is not in
+            // `dispatch_ui`; a Driver is one-per-process).
+            Action::Ui(crate::UiAction::NavBack) => {
+                let _ = self.nav_back(&std::sync::atomic::AtomicBool::new(false), &mut |_| {});
+            }
             other => panic!("not routed in this test helper: {other:?}"),
         }
     }
@@ -74,8 +80,12 @@ fn run(st: &mut State, a: impl Into<Action>) -> Vec<Route> {
     seen
 }
 
+/// The header chevron / system back: `UiAction::NavBack`, dispatched as the
+/// driver routes it. It must move (every caller backs out of a screen).
 fn back(st: &mut State) {
-    assert!(st.nav_back(&std::sync::atomic::AtomicBool::new(false), &mut |_| {}));
+    let from = st.view.ui.screen;
+    run(st, crate::UiAction::NavBack);
+    assert_ne!(st.view.ui.screen, from, "back moved");
 }
 
 // ---- direct create paths ---------------------------------------------------
@@ -153,6 +163,10 @@ fn the_slint_path_through_entropy_source_is_unchanged() {
     assert_eq!(st.view.ui.screen, Route::EntropySource, "Slint dice back stays one step");
     back(&mut st);
     assert_eq!(st.view.ui.screen, Route::Onboarding);
+    // The pick is accepted only on the entropy-source screen: in again
+    // through the door, as Slint does.
+    let seen = run(&mut st, OnboardingAction::DoorCreate(12));
+    assert_eq!(seen, vec![Route::EntropySource]);
     let seen = run(&mut st, crate::EntropySourceAction::PickEntropySource("device".into()));
     assert_eq!(seen, vec![Route::BackupWords]);
 }
@@ -779,11 +793,19 @@ fn reopening_the_import_door_keeps_readiness_in_step_with_the_kept_text() {
     run(&mut st, OnboardingAction::DoorImport);
     assert!(st.view.import_key.import_ready, "valid text kept, so ready");
     assert!(matches!(st.view.import_key.import_feedback_kind, ImportFeedbackKind::Valid(_)));
+    // Reopened the real way: back to Welcome, then the door again (the shell
+    // refuses Welcome's doors off Welcome).
+    let back = |st: &mut State| {
+        assert!(st.nav_back(&std::sync::atomic::AtomicBool::new(false), &mut |_| {}));
+        assert_eq!(st.view.ui.screen, Route::Onboarding);
+    };
     ViewInput::ImportText(crate::Secret::from("abandon")).apply(&mut st.view);
+    back(&mut st);
     run(&mut st, OnboardingAction::DoorImport);
     assert!(!st.view.import_key.import_ready);
     assert!(matches!(st.view.import_key.import_feedback_kind, ImportFeedbackKind::Incomplete(_)));
     ViewInput::ImportText(crate::Secret::from("")).apply(&mut st.view);
+    back(&mut st);
     run(&mut st, OnboardingAction::DoorImport);
     assert!(!st.view.import_key.import_ready);
     assert_eq!(st.view.import_key.import_feedback_kind, ImportFeedbackKind::Empty);

@@ -107,14 +107,24 @@ class ComposeFlowDriver(private val rule: ComposeTestRule) : AppDriver {
 
     override fun tap(id: String, args: Map<String, String>) {
         ensure()
+        // Every Welcome action (all `onboarding.*` ids, and the entropy-source pick that follows a create)
+        // waits for the shell's welcome-busy flag to clear (the boot check of the saved wallet answered, no
+        // restore running): until then the shell refuses it, and a refused action is a flow that never
+        // advances (RealModeFlowTest.f02 flaked on it after "Welcome busy").
+        if (real && (id.startsWith("onboarding.") || id == "entropy-source.pick-entropy-source")) {
+            try {
+                rule.waitUntil(WAIT_MS) { !vm().app.onboarding().welcomeBusy }
+            } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+                throw DriverFailed("Welcome still busy before tap $id (status: ${vm().app.ui().status})")
+            }
+        }
         if (id == "onboarding.door-create") {
             // The frozen spec's two-step create (`door-create`, then `pick-entropy-source`) is the Slint
             // shape; the native Welcome has no such control (every native create path is one action:
             // `door-create-device` / `-dice` / `-with-salt`, covered by OnboardingRealModeTest). The spec
             // is driven through the shell action it names; the entropy-source screen that follows is then
-            // operated through its own UI. Like the native Welcome, it waits for the boot check of the saved
-            // wallet first: until that answers the shell refuses a create (a saved wallet may be there).
-            if (real) rule.waitUntil(WAIT_MS) { !vm().app.onboarding().createGuardPending }
+            // operated through its own UI. The welcome-busy wait above covers the boot check
+            // (`welcome_busy` includes `boot_check_pending`, which is all `create_guard_pending` is).
             vm().dispatch(Action.Onboarding(OnboardingAction.DoorCreate(args["words"]?.toInt() ?: 24)))
             idle()
             return

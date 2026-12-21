@@ -7,10 +7,14 @@ impl State {
 /// Repaint the dice screen: counter, remaining, the LIVE hash, and whether
 /// Continue is allowed.
 ///
-/// The hash is shown deliberately and is not a secret leak in itself — it is
-/// the seed entropy, but the user is staring at it, and being able to compare
-/// it to `shasum -a 256` is the entire reason this mode exists. It is never
-/// written to a log.
+/// The hash IS the seed entropy. It is shown on screen deliberately — the
+/// user is staring at it, and comparing it to `shasum -a 256` is the entire
+/// reason this mode exists — but on screen only. It is never written to a
+/// log, not even a prefix. A log has a wider audience than the screen: on
+/// Android every build sends stdout to logcat (`graffito-ffi/src/android_log.rs`),
+/// and the Slint app's iOS debug builds tee it to a file in the app container. Guarded by
+/// `graffito-shell/tests/no_secret_in_logs.rs` and the ffi test
+/// `a_dice_create_never_reaches_stdout`.
 pub fn update_dice_ui(&mut self) {
     let s = self;
     use app_core::identity::{dice_face_counts, dice_entropy, dice_min_rolls};
@@ -57,15 +61,10 @@ pub fn on_dice_continue(&mut self) {
         let rolls = self.dice_rolls.clone();
         match app_core::identity::mnemonic_from_dice(&rolls, words) {
             Ok(m) => {
-                // Count + the (already on-screen, therefore non-secret) hash
-                // only — never the rolls, which are the seed itself.
-                println!(
-                    "cb: dice-continue rolls={} words={words} entropy={}",
-                    rolls.len(),
-                    hex::encode(
-                        &app_core::identity::dice_entropy(&rolls).unwrap_or([0u8; 32])[..4]
-                    )
-                );
+                // Counts only. Never the rolls (they are the seed) and never
+                // the hash or any prefix of it: the hash is the seed entropy,
+                // shown on screen only and never logged.
+                println!("cb: dice-continue rolls={} words={words}", rolls.len());
                 self.stage_new_mnemonic(m.to_string());
                 // The rolls ARE the seed, so drop them the moment the mnemonic
                 // exists — holding them for the rest of the session would keep

@@ -4,7 +4,7 @@ import android.app.Application
 import uniffi.graffito_ffi.contractVersion
 
 /** The bridge contract this app was written against (docs/plans/native-ui-contracts.md). */
-const val EXPECTED_CONTRACT_VERSION = 1u
+const val EXPECTED_CONTRACT_VERSION = 2u
 
 class GraffitoApplication : Application() {
     override fun onCreate() {

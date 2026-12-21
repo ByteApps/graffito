@@ -15,6 +15,10 @@
 #        LOG=path scripts/host-check.sh   # keep the full log there
 # Needs no sandbox: build-bridge.sh --check uses mktemp.
 set -uo pipefail
+# Run from the pre-push hook, git exports GIT_DIR, GIT_INDEX_FILE and the
+# like. A step that builds a scratch repository would then write into this
+# one; every step works from the checkout it is in, so drop them.
+while IFS= read -r v; do unset "$v"; done < <(env | sed -n 's/^\(GIT_[A-Z0-9_]*\)=.*/\1/p' | grep -v -e '^GIT_SSH' -e '^GIT_ASKPASS$')
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -39,6 +43,7 @@ steps=(
   "cargo test -p graffito-flows"
   "scripts/build-bridge.sh --android --apple --contract --check"
   "python3 scripts/check-android-ids.py"
+  "python3 scripts/check-key-review.py --self-test && python3 scripts/check-key-review.py --lint"
   "scripts/check-bare-clicks.sh"
   "python3 scripts/check-design-defects.py --self-test"
   "python3 scripts/check-design-defects.py"
@@ -49,6 +54,7 @@ steps=(
   "scripts/gradle-build-retry.sh --self-test"
   "scripts/check-selftest-git-env.sh"
   "scripts/pr-merge-check.sh --self-test"
+  "scripts/ci-watch.sh --self-test"
 )
 
 rc=0

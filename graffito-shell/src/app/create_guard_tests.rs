@@ -11,7 +11,8 @@
 //! unless `OnboardingAction::CreateAcknowledgeReplace` came first, and
 //! publishes the same predicate as `OnboardingView::create_replaces_saved`
 //! so the client's confirmation and the refusal never disagree. Import is
-//! never guarded. Nothing here deletes, re-wraps or generates a key, and a
+//! never guarded by a saved wallet (it waits only for a pending boot check,
+//! like every Welcome action). Nothing here deletes, re-wraps or generates a key, and a
 //! refused create leaves the saved blob and `auto_unlock` untouched.
 
 use super::*;
@@ -87,8 +88,8 @@ fn create_actions() -> Vec<(&'static str, Vec<Action>, Route)> {
         ("dice", vec![O::DoorCreateDice(24).into()], Route::Dice),
         ("salt", vec![O::DoorCreateWithSalt(24).into()], Route::BackupWords),
         ("slint-door", vec![O::DoorCreate(24).into()], Route::EntropySource),
-        ("pick-device", vec![EntropySourceAction::PickEntropySource("device".into()).into()], Route::BackupWords),
-        ("pick-dice", vec![EntropySourceAction::PickEntropySource("dice".into()).into()], Route::Dice),
+        ("pick-device", vec![O::DoorCreate(24).into(), EntropySourceAction::PickEntropySource("device".into()).into()], Route::BackupWords),
+        ("pick-dice", vec![O::DoorCreate(24).into(), EntropySourceAction::PickEntropySource("dice".into()).into()], Route::Dice),
     ]
 }
 
@@ -113,6 +114,27 @@ fn assert_refused(st: &mut State, name: &str, actions: Vec<Action>) {
     assert_eq!(st.view.ui.screen, Route::Onboarding, "{name}");
     assert_eq!(st.auto_unlock, auto, "{name}: auto_unlock untouched");
     assert_eq!(config_text(st), config, "{name}: the config is not rewritten");
+    assert!(!st.has_material(), "{name}: nothing was activated");
+}
+
+/// While ONLY the pending boot check guards it, a create (door or pick) is
+/// refused as before, and says why in the status (the "Welcome busy" table):
+/// nothing about the create happens, the view changes in `ui.status` alone,
+/// and the user action is answered once (a pick sent after its refused door
+/// is a silent no-op on Welcome: iOS sends both for one tap).
+fn assert_refused_checking(st: &mut State, name: &str, actions: Vec<Action>) {
+    let before = st.view.clone();
+    let answers = st.welcome_answers;
+    for a in actions {
+        run(st, a);
+    }
+    assert_eq!(st.view.ui.status.as_str(), crate::copy::BOOT_CHECK_PENDING_STATUS, "{name}: says it is still checking");
+    assert!(st.view.onboarding.welcome_busy, "{name}: Welcome stays busy until the check answers");
+    assert_eq!(st.welcome_answers, answers + 1, "{name}: answered once, so no client waits");
+    let mut seen = st.view.clone();
+    seen.ui.status = before.ui.status.clone();
+    assert_eq!(seen, before, "{name}: a refused create changes nothing else");
+    assert!(st.pending_mnemonic.is_none(), "{name}: no phrase was generated");
     assert!(!st.has_material(), "{name}: nothing was activated");
 }
 
@@ -177,9 +199,22 @@ fn creates_are_unguarded_without_a_saved_file_and_a_stale_ack_is_ignored() {
     assert_eq!(st.view.ui.screen, Route::Onboarding, "the stale ack did not open the guard");
 }
 
+/// Import is never blocked by a saved wallet (it is not a create). While the
+/// boot unlock is pending it is refused with the status (Welcome is
+/// published busy then, and an import would race the unlock); once the
+/// unlock answers, here with the wallet still there, it runs.
 #[test]
-fn import_is_never_blocked_with_a_saved_file_or_a_pending_unlock() {
-    for (ctx, mut st) in [("saved file", saved_file_found()), ("pending unlock", unlock_pending())] {
+fn import_is_never_blocked_by_a_saved_wallet_and_waits_for_a_pending_unlock() {
+    let mut pending = unlock_pending();
+    let before = pending.welcome_answers;
+    run(&mut pending, O::DoorImport);
+    assert_eq!(pending.view.ui.screen, Route::Onboarding, "refused while the unlock is pending");
+    assert_eq!(pending.view.ui.status.as_str(), crate::copy::BOOT_CHECK_PENDING_STATUS);
+    assert_eq!(pending.welcome_answers, before + 1, "answered");
+    pending.apply_unlock_result(Err("cancelled".into()));
+    pending.settle_screens();
+    assert!(pending.view.onboarding.saved_key_present, "the wallet is still there");
+    for (ctx, mut st) in [("saved file", saved_file_found()), ("unlock answered", pending)] {
         run(&mut st, O::DoorImport);
         assert_eq!(st.view.ui.screen, Route::ImportKey, "{ctx}");
         run(&mut st, crate::ImportKeyAction::ImportConfirm(crate::Secret::from(ABANDON)));
@@ -200,7 +235,7 @@ fn every_create_is_refused_while_the_boot_unlock_is_pending() {
         assert!(!st.view.onboarding.saved_key_present && !st.saved_key_present);
         assert!(st.view.onboarding.create_replaces_saved, "{name}: published before the result");
         assert!(st.view.onboarding.create_guard_pending, "{name}: clients hold a create until the result");
-        assert_refused(&mut st, name, actions);
+        assert_refused_checking(&mut st, name, actions);
     }
     // An acknowledgement while only the pending check holds is ignored: the
     // user cannot have seen what a create would replace (Fable note 4).
@@ -208,7 +243,8 @@ fn every_create_is_refused_while_the_boot_unlock_is_pending() {
     prepare(&mut st);
     run(&mut st, O::CreateAcknowledgeReplace);
     assert_eq!(st.create_replace_ack, CreateReplaceAck::None, "ack while pending is ignored");
-    assert_refused(&mut st, "ack while pending", vec![O::DoorCreateDevice(24).into()]);
+    assert_refused_checking(&mut st, "ack while pending", vec![O::DoorCreateDevice(24).into()]);
+    assert!(st.create_replace_ack == CreateReplaceAck::None, "still no acknowledgement");
 }
 
 /// The defect an accepted-blind acknowledgement would leave: sent while the
@@ -305,7 +341,7 @@ fn every_create_is_refused_while_the_presence_probe_is_pending() {
         prepare(&mut st);
         assert!(st.view.onboarding.create_replaces_saved, "{name}: published before the probe answers");
         assert!(st.view.onboarding.create_guard_pending, "{name}");
-        assert_refused(&mut st, name, actions);
+        assert_refused_checking(&mut st, name, actions);
     }
     // No saved wallet: the probe ends the guard.
     let mut st = stub();
@@ -506,17 +542,21 @@ fn a_create_that_starts_clears_the_status() {
     }
 }
 
-/// A refused or held create keeps whatever status stands: it did not start.
+/// A create the guard refuses for a known saved wallet keeps whatever status
+/// stands: it did not start. One refused only because the boot check is
+/// pending says so instead ("Welcome busy", 2026-12-20): it slipped past a
+/// greyed-out Welcome, and a silent refusal would look like a dead button.
 #[test]
-fn a_refused_or_held_create_keeps_the_status() {
+fn a_refused_create_keeps_or_explains_the_status() {
     for (name, actions, _) in create_actions() {
-        for mut st in [saved_file_found(), unlock_pending()] {
+        for (pending, mut st) in [(false, saved_file_found()), (true, unlock_pending())] {
             prepare(&mut st);
             st.view.ui.status = STALE.into();
             for a in actions.clone() {
                 run(&mut st, a);
             }
-            assert_eq!(st.view.ui.status.as_str(), STALE, "{name}: refused create leaves the status");
+            let want = if pending { crate::copy::BOOT_CHECK_PENDING_STATUS } else { STALE };
+            assert_eq!(st.view.ui.status.as_str(), want, "{name} pending={pending}: refused create's status");
             assert_eq!(st.view.ui.screen, Route::Onboarding, "{name}");
         }
     }
@@ -556,7 +596,9 @@ fn welcome_answers_counts_the_same_create_error_twice() {
     assert_eq!(answers(&st), a0 + 2);
 }
 
-/// A create the guard refuses changes nothing visible, yet it is answered.
+/// A create the guard refuses changes nothing visible, yet it is answered
+/// once (each entry is one user action; a pick after its refused door is
+/// silent on Welcome).
 #[test]
 fn welcome_answers_counts_a_refused_create() {
     for (name, actions, _) in create_actions() {
@@ -567,7 +609,7 @@ fn welcome_answers_counts_a_refused_create() {
             run(&mut st, a);
         }
         assert_eq!(st.view.ui.screen, Route::Onboarding, "{name}: refused");
-        assert_eq!(answers(&st), before + actions.len() as u64, "{name}: one answer per refused action");
+        assert_eq!(answers(&st), before + 1, "{name}: one answer per refused user action");
     }
 }
 

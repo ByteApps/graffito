@@ -17,6 +17,7 @@ let stateVariantFixtures: Set<String> = [
     "confirm-private",
     "onboarding-key-lost",
     "private-keys-hidden", "private-keys-recovery", "private-keys-wif", "quantum-keys-no-key", "quantum-keys-has-key",
+    "onboarding-busy",
 ]
 
 /// The fixtures that are one per route (the 28 screens).

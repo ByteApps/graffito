@@ -9,7 +9,7 @@ env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git init -q "$d/decoy" || { ec
 snap() { cat "$d/decoy/.git/config"; cat "$d/decoy/.git/HEAD"; find "$d/decoy/.git/refs" "$d/decoy/.git/objects" -type f 2>/dev/null | sort; }
 before="$(snap)"
 bad=0
-for t in "scripts/pr-merge-check.sh --self-test" "scripts/sdlc-metrics.py --self-test"; do
+for t in "scripts/pr-merge-check.sh --self-test" "scripts/sdlc-metrics.py --self-test" "scripts/check-key-review.py --self-test"; do
   # shellcheck disable=SC2086
   # It must also run and pass: a self-test that dies before its first git command leaves the decoy alone too.
   case "$t" in *.py*) interp=python3 ;; *) interp=bash ;; esac
