@@ -13,10 +13,12 @@
 # Every event runs the checker. No step in this job may succeed without it, except "the base has no
 # checker" (the `# no-checker` lines).
 #
-# PINNED: scripts/check-key-review.py --lint requires this file's lines, less blank and comment-only
-# ones, to equal WORKFLOW_CANON in the checker byte for byte (printable ASCII only). Comments are free;
-# any code edit, a trailing comment included, must update WORKFLOW_CANON in the same PR, and both are
-# key paths. The pin does not judge the edit; the key review does. main's copy (which runs the PR
+# PINNED: scripts/check-key-review.py --lint requires this WHOLE file, comments, blank lines and this
+# header included, to equal WORKFLOW_CANON in the checker byte for byte. No line is free: GitHub
+# expands ${{ }} expressions inside run: scripts before bash runs, comment lines too, and a comment
+# line can end a block scalar or follow a trailing backslash. So every edit to this file, a comment
+# included, must update WORKFLOW_CANON in the same PR, and both are key paths. The pin does not judge
+# the edit; the key review does. main's copy (which runs the PR
 # leg) and native-ui's must stay identical; --lint sees only this checkout's copy, so the cutover
 # checks it: git diff origin/main origin/native-ui -- .github/workflows/key-review.yml prints nothing.
 #
