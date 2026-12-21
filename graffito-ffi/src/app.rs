@@ -95,6 +95,39 @@ pub enum ViewSection {
     Failed,
 }
 
+/// The sections a late subscriber is replayed: every section that differs
+/// from the defaults (a client that starts from its own defaults) or from the
+/// pre-boot seed (`driver::pre_boot_views`, which a client that read the
+/// getters before the first publish holds). Without the second diff, a client
+/// that read Welcome busy before boot and subscribed after the boot check
+/// answered, with onboarding back at its defaults, would never be told
+/// Welcome is idle.
+pub fn replay_sections(views: &Views) -> Vec<ViewSection> {
+    let mut out = diff_sections(&Views::default(), views);
+    for s in diff_sections(&graffito_shell::app::driver::pre_boot_views(), views) {
+        if !out.contains(&s) {
+            out.push(s);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod replay_sections_tests {
+    use super::*;
+
+    /// Onboarding back at its defaults after boot still differs from the seed
+    /// a client may hold, so it is replayed; a default-holding client gets
+    /// the seed's busy section too.
+    #[test]
+    fn replay_covers_both_the_defaults_and_the_pre_boot_seed() {
+        assert!(replay_sections(&Views::default()).contains(&ViewSection::Onboarding));
+        assert!(replay_sections(&graffito_shell::app::driver::pre_boot_views()).contains(&ViewSection::Onboarding));
+        let s = replay_sections(&Views::default());
+        assert_eq!(s.len(), 1, "only onboarding differs: {s:?}");
+    }
+}
+
 /// The sections whose view differs between `old` and `new`, in declaration order.
 pub fn diff_sections(old: &Views, new: &Views) -> Vec<ViewSection> {
     let mut out = Vec::new();
@@ -430,7 +463,10 @@ impl GraffitoApp {
             }
         }
         let busy = HostBusy::default();
-        let shared = Self::new_shared(Views::default(), false);
+        // The getters serve this mirror until the first publish: seed it with
+        // the driver's own pre-boot views (Welcome busy), or a client reads
+        // Welcome enabled before boot (the RealModeFlowTest.f02 flake).
+        let shared = Self::new_shared(graffito_shell::app::driver::pre_boot_views(), false);
         let mirror = Arc::clone(&shared);
         // Runs on the shell thread with no lock held: mirror the published
         // views for the getters, then tell the listeners which sections moved.
@@ -688,7 +724,7 @@ impl GraffitoApp {
             let l = listener.clone();
             let queued = real.call_on_actor(Box::new(move |views, failed| {
                 shared.listeners.lock().unwrap().push(l.clone());
-                let mut sections = diff_sections(&Views::default(), views);
+                let mut sections = replay_sections(views);
                 if failed {
                     sections.push(ViewSection::Failed);
                 }

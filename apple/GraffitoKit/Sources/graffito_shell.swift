@@ -4355,7 +4355,9 @@ public struct OnboardingView: Equatable, Hashable {
      * it refuses a create, pick, restore or import with an answer and
      * `copy::BOOT_CHECK_PENDING_STATUS` (an import then would race the
      * boot unlock), so the flag is honest: nothing on Welcome runs while it
-     * is set. False in a new shell. Table: "Welcome busy" in
+     * is set. True from a new driver until boot publishes (nothing on Welcome
+     * can run before boot: `driver::pre_boot_views`); `Views::default()`
+     * and the Slint shell start false. Table: "Welcome busy" in
      * `docs/plans/native-ui-contracts.md`.
      */
     public var welcomeBusy: Bool
@@ -4447,7 +4449,9 @@ public struct OnboardingView: Equatable, Hashable {
          * it refuses a create, pick, restore or import with an answer and
          * `copy::BOOT_CHECK_PENDING_STATUS` (an import then would race the
          * boot unlock), so the flag is honest: nothing on Welcome runs while it
-         * is set. False in a new shell. Table: "Welcome busy" in
+         * is set. True from a new driver until boot publishes (nothing on Welcome
+         * can run before boot: `driver::pre_boot_views`); `Views::default()`
+         * and the Slint shell start false. Table: "Welcome busy" in
          * `docs/plans/native-ui-contracts.md`.
          */welcomeBusy: Bool) {
         self.savedKeyPresent = savedKeyPresent

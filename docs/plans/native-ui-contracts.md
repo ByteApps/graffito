@@ -983,8 +983,9 @@ The shell owns Welcome's busy state. `welcome_busy` is one published flag,
 true while a `RestoreSavedKey` keychain read is in flight and while the boot
 check of the saved wallet is pending (`create_guard_pending`). A client
 greys out ALL of Welcome's actions from `welcome_busy` alone and keeps no
-busy logic of its own (no held taps, no counters, no timers). A new shell
-starts with it false. A create, a pick and import run inside the call, so
+busy logic of its own (no held taps, no counters, no timers). A real-mode
+app reads it true from construction until the boot check answers
+(`driver::pre_boot_views`); `Views::default()` and fixture mode start false. A create, a pick and import run inside the call, so
 they are never published busy. The shell never holds a tap: an early create
 (#144's held create) was tried and dropped by design, because a held tap
 could replay as a different door or open a confirmation no client draws.
