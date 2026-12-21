@@ -85,3 +85,121 @@ fn the_scanner_flags_a_pub_secret_and_spares_pub_crate() {
     let bad_ks = "x\npub struct KeyState {\n    pub material: Option<String>,\n    pub(crate) dice_rolls: u8,\n}\n";
     assert_eq!(leaks_of(bad_ks, "KeyState", KEY_STATE_FIELDS), vec!["material".to_string()]);
 }
+
+/// The declared type of `field` inside `struct KeyState { .. }`.
+fn key_state_type<'a>(src: &'a str, field: &str) -> &'a str {
+    let start = src.find("\npub struct KeyState {").expect("struct KeyState");
+    let body = &src[start..start + src[start..].find("\n}\n").unwrap()];
+    let line = body
+        .lines()
+        .find(|l| l.trim_start().trim_start_matches("pub(crate) ").starts_with(&format!("{field}:")))
+        .unwrap_or_else(|| panic!("KeyState has no field {field}"));
+    let ty = line.split_once(':').unwrap().1;
+    ty.split("//").next().unwrap().trim().trim_end_matches(',')
+}
+
+/// The string secrets on `KeyState` are wipe-on-drop types, so dropping or
+/// replacing one zeroizes it. A plain `String` here was never wiped.
+#[test]
+fn key_state_string_secrets_are_zeroizing() {
+    let src = include_str!("../src/app/key_state.rs");
+    for (field, want) in [
+        ("material", "Option<Zeroizing<String>>"),
+        ("pending_mnemonic", "Option<Zeroizing<String>>"),
+        ("pending_import", "Option<Zeroizing<String>>"),
+        ("dice_rolls", "Zeroizing<String>"),
+        ("pq_passphrase_generated", "Option<Zeroizing<String>>"),
+    ] {
+        assert_eq!(key_state_type(src, field), want, "KeyState.{field} must stay wipe-on-drop");
+    }
+    // negative control: the scanner reads a plain String as a plain String
+    let bad = "x\npub struct KeyState {\n    pub(crate) pq_passphrase_generated: Option<String>,\n}\n";
+    assert_eq!(key_state_type(bad, "pq_passphrase_generated"), "Option<String>");
+}
+
+/// The test-only borrows of secrets do not exist in a release build without
+/// test hooks: each has the same cfg gate directly above it.
+#[test]
+fn for_test_secret_accessors_are_cfg_gated() {
+    let src = include_str!("../src/app/key_state.rs");
+    let gate = r#"#[cfg(any(test, debug_assertions, feature = "ui-test-hooks"))]"#;
+    for name in ["material_for_test", "pending_mnemonic_for_test", "dice_rolls_for_test", "pq_imported_for_test"] {
+        let lines: Vec<&str> = src.lines().collect();
+        let i = lines
+            .iter()
+            .position(|l| l.contains(&format!("pub fn {name}(")))
+            .unwrap_or_else(|| panic!("{name} not found in key_state.rs"));
+        let above: Vec<&str> = lines[i.saturating_sub(2)..i].iter().map(|l| l.trim()).collect();
+        assert!(above.contains(&gate), "{name} is not gated by {gate}");
+    }
+}
+
+/// Copy tokens that turn a wiped secret into a plain, never-wiped `String`.
+const COPY_TOKENS: &[&str] = &["String::from(", ".to_string()", ".to_owned()", "format!("];
+const STRING_SECRETS: &[&str] = &["material", "pending_mnemonic", "pending_import", "dice_rolls", "pq_passphrase_generated"];
+
+/// Lines that read a `KeyState` string secret and copy it into a plain
+/// `String` on the same line. An assignment INTO the field (`keys.x = ..`)
+/// is a write, not a copy, and the old `|z| String::from(z.as_str())`
+/// unwrap is flagged wherever it appears.
+fn plain_copies(src: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in src.lines() {
+        let code = line.split("//").next().unwrap_or("");
+        if code.contains("|z| String::from(z.as_str())") {
+            out.push(line.trim().to_string());
+            continue;
+        }
+        let reads = STRING_SECRETS.iter().any(|f| {
+            let pat = format!("keys.{f}");
+            code.match_indices(&pat).any(|(i, _)| {
+                let rest = &code[i + pat.len()..];
+                let ident_end = !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_');
+                let t = rest.trim_start();
+                let assign = t.starts_with('=') && !t.starts_with("==");
+                ident_end && !assign
+            })
+        });
+        if reads && COPY_TOKENS.iter().any(|t| code.contains(t)) && !code.contains("Zeroizing::new(") {
+            out.push(line.trim().to_string());
+        }
+    }
+    out
+}
+
+fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    for e in std::fs::read_dir(dir).expect("read_dir") {
+        let p = e.expect("entry").path();
+        if p.is_dir() {
+            rust_files(&p, out);
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(p);
+        }
+    }
+}
+
+#[test]
+fn shell_never_copies_a_string_secret_into_a_plain_string() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    rust_files(&root, &mut files);
+    assert!(files.len() > 20, "scanned too few files ({}), wrong root?", files.len());
+    let mut bad = Vec::new();
+    for f in &files {
+        let src = std::fs::read_to_string(f).expect("read");
+        for l in plain_copies(&src) {
+            bad.push(format!("{}: {l}", f.strip_prefix(&root).unwrap().display()));
+        }
+    }
+    assert!(bad.is_empty(), "key-state secret copied into a plain String: {bad:#?}");
+}
+
+#[test]
+fn the_copy_scanner_flags_copies_and_spares_writes() {
+    assert_eq!(plain_copies("let m = st.keys.material.as_ref().map(|z| String::from(z.as_str()));").len(), 1);
+    assert_eq!(plain_copies("    .map(|z| String::from(z.as_str()))").len(), 1);
+    assert_eq!(plain_copies("let p = self.keys.pending_mnemonic.as_deref().unwrap().to_string();").len(), 1);
+    assert!(plain_copies("st.keys.material = Some(Zeroizing::new(m.trim().to_string()));").is_empty());
+    assert!(plain_copies("let m = st.keys.material.clone();").is_empty());
+    assert!(plain_copies("let ok = st.keys.material_cache.to_string();").is_empty());
+}

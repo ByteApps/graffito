@@ -248,7 +248,7 @@ pub fn open_settings_screen(&mut self, subset_compose: bool) {
     }
 
 pub fn on_open_notebook(&mut self, index: i32) {
-        let Some(material) = self.keys.material.as_ref().map(|z| String::from(z.as_str())) else {
+        let Some(material) = self.keys.material.clone() else {
             return;
         };
         self.nb_index = index.max(0) as u32;
@@ -269,7 +269,7 @@ pub fn on_create_notebook(&mut self) {
         // account picker (used/new pills + balances) so recovering a used
         // address is a visible choice; the naming dialog follows the pick.
         // Nothing is derived or persisted until the dialog's Create.
-        let Some(material) = self.keys.material.as_ref().map(|z| String::from(z.as_str())) else {
+        let Some(material) = self.keys.material.clone() else {
             return;
         };
         if !is_multi_notebook(&material, self.network) {

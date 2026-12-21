@@ -1116,7 +1116,7 @@ pub fn refresh_compose_pq(
 
     // ---- passphrase layer ----
     let passphrase_on = st.view.compose.pq_passphrase_enabled;
-    let passphrase_text = st.view.compose.pq_passphrase_text.as_str().to_string();
+    let passphrase_text = zeroize::Zeroizing::new(st.view.compose.pq_passphrase_text.as_str().to_string());
     let (passphrase_bits, strength_line) = if passphrase_on {
         let strength = if st.pq_passphrase_verified {
             passphrase::check_generated()
@@ -1311,7 +1311,7 @@ pub fn mixed_compose_args(&self) -> Result<MixedComposeArgs, String> {
     let change_sel = st.mixed_coins_for("change");
     let mut change_spks: HashMap<u32, Vec<u8>> = HashMap::new();
     if !change_sel.is_empty() {
-        if let Some(material_str) = st.keys.material.as_ref().map(|z| String::from(z.as_str())) {
+        if let Some(material_str) = st.keys.material.clone() {
             if let Ok(material) = parse_key_material(&material_str, net) {
                 for (txid, vout) in &change_sel {
                     if let Some(c) = st.change_coins.iter().find(|c| &c.txid == txid && c.vout == *vout) {
@@ -3209,7 +3209,8 @@ pub fn on_remove_chip(&mut self, addr: String) {
 pub fn on_pq_generate_passphrase(&mut self) {
         match app_core::passphrase::generate() {
             Ok((phrase, bits)) => {
-                self.view.compose.pq_passphrase_text = phrase.clone().into();
+                let phrase = zeroize::Zeroizing::new(phrase);
+                self.view.compose.pq_passphrase_text = phrase.as_str().into();
                 self.keys.pq_passphrase_generated = Some(phrase);
                 self.pq_passphrase_verified = true;
                 println!("cb: pq-generate bits={}", bits as u64);
@@ -3228,7 +3229,7 @@ pub fn on_pq_generate_passphrase(&mut self) {
     /// private key would. The sheet disables the button while the field is
     /// empty; this guards it too rather than trusting the UI gate alone.
     pub fn on_pq_passphrase_copy(&mut self) {
-        let text = self.view.compose.pq_passphrase_text.as_str().to_string();
+        let text = zeroize::Zeroizing::new(self.view.compose.pq_passphrase_text.as_str().to_string());
         if text.is_empty() {
             return;
         }
@@ -3238,8 +3239,8 @@ pub fn on_pq_generate_passphrase(&mut self) {
     }
 
 pub fn on_pq_passphrase_changed(&mut self, text: String) {
-        let text = text.to_string();
-        self.pq_passphrase_verified = self.keys.pq_passphrase_generated.as_deref() == Some(text.as_str());
+        let text = zeroize::Zeroizing::new(text);
+        self.pq_passphrase_verified = self.keys.pq_passphrase_generated.as_ref().map(|p| p.as_str()) == Some(text.as_str());
         // `cb: pq-passphrase` is a log CONTRACT (grepped as the LAST len=
         // line after typing a passphrase) — keep it per-edit even though
         // the refresh_compose() it used to trigger synchronously is now
@@ -3895,7 +3896,7 @@ pub fn on_spending_compose_send(&mut self) {
             self.view.ui.status = "no coins selected".into();
             return;
         }
-        let Some(material_str) = self.keys.material.as_ref().map(|z| String::from(z.as_str())) else {
+        let Some(material_str) = self.keys.material.clone() else {
             self.view.ui.status = "no identity".into();
             return;
         };
@@ -4243,7 +4244,7 @@ pub fn on_compose_send_mixed(&mut self) {
         // `Zeroizing` leaf secret) drops — and zeroizes — at the end of each
         // loop iteration, never escaping this scope.
         if has_change {
-            let Some(material_str) = self.keys.material.as_ref().map(|z| String::from(z.as_str())) else {
+            let Some(material_str) = self.keys.material.clone() else {
                 self.view.ui.status = "no identity".into();
                 return;
             };
@@ -4278,7 +4279,7 @@ pub fn on_compose_send_mixed(&mut self) {
         }
         let spending_funding_utxos = app_core::mixed::spending_funding_utxos(&coins);
         if !spending_funding_utxos.is_empty() {
-            let Some(material_str) = self.keys.material.as_ref().map(|z| String::from(z.as_str())) else {
+            let Some(material_str) = self.keys.material.clone() else {
                 self.view.ui.status = "no identity".into();
                 return;
             };

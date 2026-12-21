@@ -112,6 +112,8 @@ graffito-shell/src/view/mod.rs
 graffito-shell/src/view/compose.rs
 # Note view: the unlock passphrase as a Secret.
 graffito-shell/src/view/note.rs
+# Note screen: unlocks a note, handing the imported ML-KEM secret and the passphrase to decrypt.
+graffito-shell/src/app/screens/note.rs
 # Settings view: the node's RPC password as a Secret (the bridge Secret, as in compose and note).
 graffito-shell/src/view/settings.rs
 # Shell helpers: save_store_file, the one way a store reaches disk, and the parse_key_material calls.

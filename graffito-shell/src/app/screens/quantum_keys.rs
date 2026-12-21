@@ -188,7 +188,7 @@ pub fn do_pq_import(&mut self) {
 /// notebooks), so whichever changes last always shows the right value.
 pub fn derive_leaf_value(&self, which: &str) -> Option<zeroize::Zeroizing<String>> {
     let s = self;
-    let material = s.keys.material.as_ref().map(|z| zeroize::Zeroizing::new(String::from(z.as_str())))?;
+    let material = s.keys.material.clone()?;
     let index = s.view.private_keys.reveal_nb_index as u32;
     let f = app_core::keyexport::export_formats(&material, s.network, s.account, index).ok()?;
     match which {

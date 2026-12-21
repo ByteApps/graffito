@@ -35,8 +35,7 @@ Usage:
                               [--base-ref main --head-ref native-ui --head-repo O/R --this-repo O/R]
   scripts/check-key-review.py --queue --base <queue base_sha> --head <queue head_sha>
   scripts/check-key-review.py --lint        # key-paths.txt vs docs/REVIEW.md, the sweep, the key-review.yml pin
-                                            # and key calls outside the key list (a line may carry
-                                            # `// key-review: exempt <reason>`)
+                                            # and key calls outside the key list (no per-line exemption)
   scripts/check-key-review.py --self-test   # the checker's own logic
 Exit 0 = pass, 1 = fail, 2 = could not run (bad ref, no history).
 """

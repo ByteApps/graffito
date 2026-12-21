@@ -106,7 +106,7 @@ pub fn on_accounts_page(&mut self, delta: i32) {
             .keys.pending_import
             .as_ref()
             .or(self.keys.material.as_ref())
-            .map(|z| String::from(z.as_str()));
+            .cloned();
         let Some(material) = material else { return };
         let active = if self.keys.pending_import.is_some() { None } else { Some(self.account) };
         // Deprecated paging: replaces the list with the one page, as before.
@@ -164,7 +164,7 @@ fn append_more_accounts(&mut self) {
             .keys.pending_import
             .as_ref()
             .or(self.keys.material.as_ref())
-            .map(|z| String::from(z.as_str()));
+            .cloned();
         let active = if self.keys.pending_import.is_some() { None } else { Some(self.account) };
         let rows = match material {
             Some(m) => account_rows_from(&m, self.network, start, PAGE_ROWS, active),
@@ -256,7 +256,7 @@ pub fn on_pick_account(&mut self, idx: i32) {
             }
             let name = self.view.account_picker.nb_create_name.trim().to_string();
             println!("cb: create-notebook index={index}");
-            let Some(material) = self.keys.material.as_ref().map(|z| String::from(z.as_str())) else {
+            let Some(material) = self.keys.material.clone() else {
                 return;
             };
             self.nb_index = index;
@@ -287,8 +287,7 @@ pub fn on_pick_account(&mut self, idx: i32) {
         let Some(material) = self
             .keys.pending_import
             .take()
-            .map(|z| String::from(z.as_str()))
-            .or_else(|| self.keys.material.as_ref().map(|z| String::from(z.as_str())))
+            .or_else(|| self.keys.material.clone())
         else {
             return;
         };
