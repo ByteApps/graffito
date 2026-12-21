@@ -293,11 +293,33 @@ impl ScanLink {
     }
 }
 
+/// The views a client reads after [`Driver::start`] returns and before the
+/// actor's first publish: the defaults, except that Welcome is busy.
+///
+/// Boot (`startup`, which begins the boot check of the saved wallet and so
+/// sets `welcome_busy`) runs on the actor thread after `start` has returned.
+/// Seeded with `Views::default()` (`welcome_busy: false`), that window showed
+/// Welcome enabled while every Welcome action sent in it would be refused:
+/// RealModeFlowTest.f02 waited for `welcome_busy == false`, read the pre-boot
+/// default, and its `door-import` tap was refused with "boot-check" (CI run
+/// 50763767353). Nothing on Welcome can run before boot, so busy is the
+/// honest answer. `create_guard_pending` is left false: the shell never
+/// publishes it without `create_replaces_saved` and its copy, and a client
+/// that greys Welcome out on `welcome_busy` sends no create meanwhile (one
+/// sent anyway is refused once boot has begun the check). The bridge seeds
+/// its own mirror from this same function.
+pub fn pre_boot_views() -> Views {
+    let mut v = Views::default();
+    v.onboarding.welcome_busy = true;
+    v
+}
+
 impl Driver {
     /// Start the actor. Returns at once: boot (config, contacts, `State`
     /// construction) and every keychain / network step run on the actor or
     /// its worker threads, never on the caller's. Views read before boot
-    /// finishes are the defaults; `on_change` fires when boot publishes.
+    /// publishes are [`pre_boot_views`] (the defaults, with Welcome busy);
+    /// `on_change` fires when boot publishes.
     pub fn start(
         host: Arc<dyn crate::Host>,
         opts: DriverOptions,
@@ -317,7 +339,7 @@ impl Driver {
         let busy_a = host_busy.clone();
         let (tx, rx) = channel::<Msg>();
         let (ticker_stop, ticker_rx) = channel::<()>();
-        let snapshot = Arc::new(Mutex::new(Arc::new(Views::default())));
+        let snapshot = Arc::new(Mutex::new(Arc::new(pre_boot_views())));
         let alive = Arc::new(AtomicBool::new(true));
         let wake_queued = Arc::new(AtomicBool::new(false));
 
@@ -524,7 +546,11 @@ fn actor(
         fail_boot_key_check: opts.fail_boot_key_check,
     };
     startup(&mut st, &ctx);
-    let mut published = Arc::new(Views::default());
+    // Diff the first publish against what clients could read until now (the
+    // pre-boot seed), so a field that moves off the seed (Welcome busy going
+    // false on an `APP_KEY` boot) is announced, and the first `on_change`'s
+    // `old` is exactly that seed.
+    let mut published = snap.lock().unwrap().clone();
     // The first publish creates no marks: no client has seen an earlier view,
     // so there is nothing to protect, and a client's first input to a section
     // it has not read yet must apply. (Marks are for what a handler writes
@@ -1123,6 +1149,22 @@ impl State {
             Action::ImportSignedPsbt(a) => self.dispatch_import_signed_psbt(a),
             Action::Notebooks(a) => self.dispatch_notebooks(a),
         }
+    }
+}
+
+#[cfg(test)]
+mod pre_boot_views_tests {
+    use super::*;
+
+    /// Welcome is busy before boot publishes, and nothing else moves off the
+    /// defaults.
+    #[test]
+    fn pre_boot_views_are_the_defaults_with_welcome_busy() {
+        let mut v = pre_boot_views();
+        assert!(v.onboarding.welcome_busy, "Welcome must read busy before boot publishes");
+        assert!(!v.onboarding.create_guard_pending);
+        v.onboarding.welcome_busy = false;
+        assert!(v == Views::default(), "only welcome_busy differs from the defaults");
     }
 }
 

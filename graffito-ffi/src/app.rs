@@ -430,7 +430,10 @@ impl GraffitoApp {
             }
         }
         let busy = HostBusy::default();
-        let shared = Self::new_shared(Views::default(), false);
+        // The getters serve this mirror until the first publish: seed it with
+        // the driver's own pre-boot views (Welcome busy), or a client reads
+        // Welcome enabled before boot (the RealModeFlowTest.f02 flake).
+        let shared = Self::new_shared(graffito_shell::app::driver::pre_boot_views(), false);
         let mirror = Arc::clone(&shared);
         // Runs on the shell thread with no lock held: mirror the published
         // views for the getters, then tell the listeners which sections moved.
