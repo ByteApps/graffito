@@ -1118,7 +1118,8 @@ APP_INDEX=1 "$APP" notes "$NB1_STORE" | tee "$WORK/notes-nb1" | \
 # Notebook 0 must NOT see the body (different leaf, different enc key —
 # and a different address entirely, so it never even scans that tx).
 "$APP" scan "$STORE" "$BASE" >/dev/null
-"$APP" notes "$STORE" | grep -q "text=hello notebook one" && fail "notebook 0 leaked notebook 1's note"
+nb0_notes="$("$APP" notes "$STORE")"
+if grep -q "text=hello notebook one" <<<"$nb0_notes"; then fail "notebook 0 leaked notebook 1's note"; fi
 pass "prime → app notebook 1 (index 0/1): decrypted by its own leaf key only"
 
 echo

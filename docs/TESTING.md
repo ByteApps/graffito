@@ -23,7 +23,7 @@ Times are only given where measured. "Warm" means a warm `target/`.
 | Slint UI flows | `src/tests/` (root crate `graffito`), `tests/` | The Slint app's screens and source contracts | `SLINT_EMIT_DEBUG_INFO=1 cargo test --locked -p graffito` |
 | Flow specs | `graffito-flows/`, `graffito-shell/flows/F01..F14-*.json` | Flow JSON matches the Rust definitions, every flow is valid, F14 runs headless | `cargo test --locked -p graffito-flows` |
 | Crypto and chain | `notes-core/`, `graffito-core/`, `app-core/tests/` | Envelope, keys, seeds, store, chain clients | `cargo test --locked -p notes-core -p graffito-core` and `cargo test --locked -p app-core` |
-| Lints | `scripts/check-android-ids.py`, `scripts/check-bare-clicks.sh`, `scripts/check-design-defects.py` | Android test tags and clicks follow the rules; DESIGN.md's defect labels stay stable | see below |
+| Lints | `scripts/check-android-ids.py`, `scripts/check-bare-clicks.sh`, `scripts/check-design-defects.py`, `scripts/check-key-review.py` | Android test tags and clicks follow the rules; DESIGN.md's defect labels stay stable; a key-path change carries its review trailer | see below |
 | Android instrumentation | `android/native/app/src/androidTest` | The native Android app on an emulator | `scripts/native-verify.sh` (below) |
 | Apple tests | `apple/GraffitoTests`, `apple/GraffitoUITests` | The native Apple app on a simulator or in-process on macOS | `scripts/native-verify.sh --only preflight,bridge,ios` |
 | Regtest end to end | `scripts/regtest-e2e.sh` | The full pipeline against a real node | below |
@@ -141,6 +141,8 @@ Run it before opening a screen or contract pull request.
     python3 scripts/check-design-defects.py --self-test
     python3 scripts/check-design-defects.py
     scripts/check-bare-launches.sh
+    python3 scripts/check-key-review.py --self-test
+    python3 scripts/check-key-review.py --lint
 
 - `check-android-ids.py`: every test tag in the Android app comes from
   `graffito-shell/tests/snapshots/ids.txt`. It runs in under a second. The
@@ -157,6 +159,22 @@ Run it before opening a screen or contract pull request.
   ComponentActivity with composed content through `launchComposeAwaiting`
   (both in `LaunchRetry.kt`); they relaunch on a miss. Opt out
   on one line with `// bare-launch-ok: <reason>`; `--self-test` checks the check.
+- `check-key-review.py`: a change that touches a path in `scripts/key-paths.txt`
+  needs a `Key-Review: <full 40-hex sha>` trailer naming a reviewed commit of
+  the PR, and ONE reviewed commit must match the PR head for every changed file
+  (and the base must not have changed those files too), `docs/REVIEW.md`
+  section 4. `--self-test` builds throwaway repos for each case; `--lint`
+  checks `key-paths.txt` against section 4. host-check and the CI Core crates
+  job run only those two. The real check is `.github/workflows/key-review.yml`
+  (`pull_request_target`, required context "Key review recorded"), which runs
+  the base branch's checker on the PR's commits, and in the merge queue the same
+  job (`merge_group`, `--queue`: the full check per queued PR against the state
+  it merged into, plus the merge result itself). `--lint` also checks that
+  `key-review.yml` has no path that succeeds without the checker, and runs
+  `scripts/key-path-sweep.sh`, which fails on a file using a secret or capture
+  term that is neither listed nor given a reasoned line in
+  `scripts/key-paths-not-listed.txt` (`--sweep` runs it alone). By hand:
+  `python3 scripts/check-key-review.py --base origin/native-ui --head HEAD`.
 
 ## Android instrumentation tests
 

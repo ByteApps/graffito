@@ -47,6 +47,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Fetch git dependencies over https
         run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+      # The key-review gate itself is .github/workflows/key-review.yml (pull_request_target: it runs the BASE
+      # branch's copy, so a PR cannot edit it away). This job only tests the checker and its path list.
+      - name: Key-review checker and path list
+        run: |
+          python3 scripts/check-key-review.py --self-test
+          python3 scripts/check-key-review.py --lint
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: DESIGN.md defects keep stable labels
@@ -162,7 +168,7 @@ jobs:
           # A pull_request run checks out the merge commit: its first parent is the base, so this is the PR's change.
           git diff --name-only HEAD^1 HEAD > changed.txt
           echo "$(wc -l < changed.txt) changed files"
-          apple_relevant="$(grep -vE '^(android/|docs/|scripts/check-bare-clicks\.sh$|scripts/check-bare-launches\.sh$|scripts/check-android-ids\.py$|scripts/check-design-defects\.py$|[^/]+\.md$)' changed.txt || true)"
+          apple_relevant="$(grep -vE '^(android/|docs/|scripts/check-bare-clicks\.sh$|scripts/check-bare-launches\.sh$|scripts/check-android-ids\.py$|scripts/check-design-defects\.py$|scripts/check-key-review\.py$|scripts/key-paths\.txt$|\.github/workflows/key-review\.yml$|[^/]+\.md$)' changed.txt || true)"
           if [ -n "$apple_relevant" ]; then
             echo "apple=true" >> "$GITHUB_OUTPUT"
             echo "Mac and iOS jobs run; first files that need them:"; echo "$apple_relevant" | head -5
