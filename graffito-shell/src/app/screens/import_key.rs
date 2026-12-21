@@ -212,9 +212,10 @@ pub fn on_import_confirm(&mut self, text: &str) {
         let parsed = parse_key_material(text.trim(), self.network);
         if let Err(e) = &parsed {
             // Text that does not parse gets the same plain message as the
-            // live line: a parser's own error text can quote the input (a
-            // base58 or hex error names the bad character), so it never
-            // reaches the view or the log.
+            // live line. The parser's own error text said which word was
+            // wrong ("unknown word (word 3)") and passes on upstream xprv,
+            // WIF and hex error text nobody has vetted, so it never reaches
+            // the view or the log.
             println!("cb: import err=invalid");
             let msg = plain_import_error(e, text.trim());
             self.view.import_key.import_feedback_ok = false;
