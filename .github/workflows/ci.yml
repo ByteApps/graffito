@@ -324,13 +324,11 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      # Pinned to a commit (v4.4.4). cache-read-only: false lets PR runs save the Gradle dependency cache too (the
-      # default saves only from the default branch). GitHub scopes a PR run's cache to that PR's ref, so this helps
-      # the PR's later runs (fix rounds, re-runs) hit Maven Central less (HTTP 429, #141), not other PRs. A cache
-      # every branch reads comes from push runs on main, which holds this workflow after the cutover.
+      # Pinned to a commit (v4.4.4). PR runs only READ the Gradle dependency cache (the action's default): a PR run's
+      # cache would be scoped to that PR, and four shards per PR writing multi-GB entries would push the shared caches
+      # out of the repo's 10 GB cap. The shared cache every branch reads comes from push runs on main, which holds
+      # this workflow after the cutover (HTTP 429 from Maven Central, #141).
       - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
-        with:
-          cache-read-only: false
       - name: No bare performClick in instrumentation tests
         run: scripts/check-bare-clicks.sh
       - name: No bare MainActivity launch in instrumentation tests
