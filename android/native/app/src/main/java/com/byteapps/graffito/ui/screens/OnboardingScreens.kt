@@ -104,10 +104,9 @@ fun OnboardingScreen(
 ) {
     var menu by remember { mutableStateOf(false) }
     var randomness by remember { mutableStateOf(false) }
-    // A create runs once: its buttons stay disabled until the shell publishes a status (an error), the route changes (this screen leaves).
-    val once = rememberActionGuard()
-    val saved = rememberActionGuard(ViewSection.ONBOARDING)
-    val creating = once.busy
+    // Welcome greys out from the shell's `welcomeBusy` alone: no busy logic of its own here (the shell refuses a door
+    // while busy, and seeds busy before boot, so a double tap is safe).
+    val busy = view.welcomeBusy
     // A create waiting for the replace confirmation (null: no dialog). Every create path goes through [guardCreate].
     // Keyed on the shell's `createReplacesSaved`, the same predicate its refusal uses.
     var pendingCreate by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -156,9 +155,9 @@ fun OnboardingScreen(
                     val create = Modifier.fillMaxWidth().heightIn(min = 56.dp)
                     if (view.keyLost) {
                         KeyLostCard(view.keyLostTitle, view.keyLostBody)
-                        Button(onClick = { callbacks.onImport() }, modifier = create.testTag(Ids.KEY_LOST_RESTORE)) { Text("Restore from backup") }
+                        Button(onClick = { callbacks.onImport() }, enabled = !busy, modifier = create.testTag(Ids.KEY_LOST_RESTORE)) { Text("Restore from backup") }
                         OutlinedButton(
-                            onClick = { guardCreate { once.run { callbacks.onCreateDevice(24) } } }, enabled = !creating,
+                            onClick = { guardCreate { callbacks.onCreateDevice(24) } }, enabled = !busy,
                             modifier = create.testTag(Ids.KEY_LOST_CREATE),
                         ) { Text("Create a new key") }
                     } else if (view.savedKeyPresent) {
@@ -169,13 +168,13 @@ fun OnboardingScreen(
                             Icon(KeyIcon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                             Text("A saved key was found on this phone.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Button(onClick = { saved.run { callbacks.onContinueSaved() } }, enabled = !saved.busy, modifier = create.testTag(Ids.RESTORE_SAVED_KEY)) { Text("Continue with saved key") }
-                        OutlinedButton(onClick = { guardCreate { once.run { callbacks.onCreateDevice(24) } } }, enabled = !creating, modifier = create.testTag(Ids.DOOR_CREATE_DEVICE)) { Text("Create a new key") }
+                        Button(onClick = { callbacks.onContinueSaved() }, enabled = !busy, modifier = create.testTag(Ids.RESTORE_SAVED_KEY)) { Text("Continue with saved key") }
+                        OutlinedButton(onClick = { guardCreate { callbacks.onCreateDevice(24) } }, enabled = !busy, modifier = create.testTag(Ids.DOOR_CREATE_DEVICE)) { Text("Create a new key") }
                     } else {
-                        Button(onClick = { guardCreate { once.run { callbacks.onCreateDevice(24) } } }, enabled = !creating, modifier = create.testTag(Ids.DOOR_CREATE_DEVICE)) { Text("Create a new key") }
+                        Button(onClick = { guardCreate { callbacks.onCreateDevice(24) } }, enabled = !busy, modifier = create.testTag(Ids.DOOR_CREATE_DEVICE)) { Text("Create a new key") }
                     }
                     if (!view.keyLost) {
-                        OutlinedButton(onClick = { callbacks.onImport() }, modifier = create.testTag(Ids.DOOR_IMPORT)) { Text("I already have a key") }
+                        OutlinedButton(onClick = { callbacks.onImport() }, enabled = !busy, modifier = create.testTag(Ids.DOOR_IMPORT)) { Text("I already have a key") }
                     }
                     Box {
                         TextButton(onClick = { menu = true }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.MORE_OPTIONS)) {
@@ -185,19 +184,19 @@ fun OnboardingScreen(
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, modifier = Modifier.testTag(Ids.MORE_OPTIONS_MENU)) {
                             DropdownMenuItem(
                                 text = { Text("Create with 12 words") }, modifier = Modifier.testTag(Ids.CREATE_12),
-                                enabled = !creating, onClick = { menu = false; guardCreate { once.run { callbacks.onCreateDevice(12) } } },
+                                enabled = !busy, onClick = { menu = false; guardCreate { callbacks.onCreateDevice(12) } },
                             )
                             DropdownMenuItem(
                                 text = { Text("Create with 18 words") }, modifier = Modifier.testTag(Ids.CREATE_18),
-                                enabled = !creating, onClick = { menu = false; guardCreate { once.run { callbacks.onCreateDevice(18) } } },
+                                enabled = !busy, onClick = { menu = false; guardCreate { callbacks.onCreateDevice(18) } },
                             )
                             DropdownMenuItem(
                                 text = { Text("Create with dice rolls…") }, modifier = Modifier.testTag(Ids.CREATE_DICE),
-                                enabled = !creating, onClick = { menu = false; guardCreate { once.run { callbacks.onCreateDice(24) } } },
+                                enabled = !busy, onClick = { menu = false; guardCreate { callbacks.onCreateDice(24) } },
                             )
                             DropdownMenuItem(
                                 text = { Text("Add your own randomness…") }, modifier = Modifier.testTag(Ids.OWN_RANDOMNESS),
-                                onClick = { menu = false; callbacks.onOpenRandomness(); randomness = true },
+                                enabled = !busy, onClick = { menu = false; callbacks.onOpenRandomness(); randomness = true },
                             )
                         }
                     }
@@ -209,7 +208,7 @@ fun OnboardingScreen(
         RandomnessDialog(
             salt,
             onCancel = { randomness = false },
-            onCreate = { randomness = false; guardCreate { once.run { callbacks.onCreateWithSalt(24) } } },
+            onCreate = { randomness = false; guardCreate { callbacks.onCreateWithSalt(24) } },
         )
     }
     pendingCreate?.let { create ->
