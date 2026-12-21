@@ -64,7 +64,7 @@ pub struct KeyState {
     /// phrase" (stays verified) from "the user touched it" (reverts to
     /// unverified) without re-running generate or trusting the toggle
     /// alone. `None` before the first Generate tap this session.
-    pub(crate) pq_passphrase_generated: Option<String>,
+    pub(crate) pq_passphrase_generated: Option<Zeroizing<String>>,
     /// An externally IMPORTED ML-KEM secret key, cached in-session only —
     /// loaded from the `pq-imported` Keychain account ONLY when the user
     /// opens the Quantum keys screen or taps Unlock on a locked note
@@ -103,12 +103,14 @@ impl State {
     }
 
     /// Test-only borrow of the cached key material.
+    #[cfg(any(test, debug_assertions, feature = "ui-test-hooks"))]
     #[doc(hidden)]
     pub fn material_for_test(&self) -> Option<&str> {
         self.keys.material.as_ref().map(|m| m.as_str())
     }
 
     /// Test-only borrow of the staged (not yet confirmed) recovery phrase.
+    #[cfg(any(test, debug_assertions, feature = "ui-test-hooks"))]
     #[doc(hidden)]
     pub fn pending_mnemonic_for_test(&self) -> Option<&str> {
         self.keys.pending_mnemonic.as_ref().map(|m| m.as_str())
@@ -131,12 +133,14 @@ impl State {
     }
 
     /// Test-only borrow of the dice rolls (they ARE the seed).
+    #[cfg(any(test, debug_assertions, feature = "ui-test-hooks"))]
     #[doc(hidden)]
     pub fn dice_rolls_for_test(&self) -> &str {
         self.keys.dice_rolls.as_str()
     }
 
     /// Test-only borrow of the imported ML-KEM keypair.
+    #[cfg(any(test, debug_assertions, feature = "ui-test-hooks"))]
     #[doc(hidden)]
     pub fn pq_imported_for_test(&self) -> Option<&app_core::notes_core::pq::MlKemKeypair> {
         self.keys.pq_imported.as_ref()

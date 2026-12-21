@@ -1393,7 +1393,7 @@ pub fn apply_wconsol_broadcast_result(&mut self, r: WConsolBroadcastResult) {
     }
     match r.result {
         Ok(txid) => {
-            let material_str = st.keys.material.as_ref().map(|z| String::from(z.as_str()));
+            let material_str = st.keys.material.clone();
             let dest_ident_ok = material_str
                 .as_deref()
                 .and_then(|m| parse_key_material(m, snap.network).ok())

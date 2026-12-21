@@ -375,7 +375,7 @@ pub fn on_unlock_note(&mut self) {
             return;
         };
         let identity = identity.clone_fields();
-        let password = self.view.note.note_unlock_passphrase.as_str().to_string();
+        let password = zeroize::Zeroizing::new(self.view.note.note_unlock_passphrase.as_str().to_string());
         self.view.note.note_unlock_busy = true;
 
         // A SELF-note's locked body goes through the VIEW-ONLY path

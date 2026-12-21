@@ -1170,7 +1170,7 @@ pub fn on_open_info(&mut self, kind: String) {
     }
 
 pub fn on_open_account_picker(&mut self) {
-        let Some(material) = self.keys.material.as_ref().map(|z| String::from(z.as_str())) else { return };
+        let Some(material) = self.keys.material.clone() else { return };
         println!("cb: account-picker open");
         let page = self.account / 5;
         self.view.account_picker.account_pick_mode = "switch".into();
@@ -1192,7 +1192,8 @@ pub fn on_set_network(&mut self, net: String) {
         self.nb_index = 0;
         // Same key material, new network: re-derive + reload store.
         let material = crate::app::app_key_env()
-            .or_else(|| self.keys.material.as_ref().map(|z| String::from(z.as_str())));
+            .map(zeroize::Zeroizing::new)
+            .or_else(|| self.keys.material.clone());
         if let Some(m) = material {
             match self.activate(&m, false) {
                 Ok(()) => {
@@ -1501,7 +1502,8 @@ pub fn on_set_explorer_custom(&mut self, t: String) {
 
 pub fn on_reveal_public(&mut self) {
         let material = crate::app::app_key_env()
-            .or_else(|| self.keys.material.as_ref().map(|z| String::from(z.as_str())));
+            .map(zeroize::Zeroizing::new)
+            .or_else(|| self.keys.material.clone());
         let Some(material) = material else {
             self.view.public_keys.reveal_public_rows = Vec::new();
             self.view.ui.reveal_fingerprint = "".into();
