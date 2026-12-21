@@ -29,6 +29,9 @@ app-core/src/psbt_finalize.rs
 app-core/tests/security_label_contract.rs
 # Spending-key derivation for mixed-source sends (derive_spending_key, tweaked_seckey).
 app-core/src/mixed.rs
+# Account import from a scanned UR: decodes ANY crypto-hdkey or crypto-account, private ones
+# included, and passes the key-data bytes through, so a private key can reach it.
+app-core/src/ur_account.rs
 # The entropy tests: statistical battery, BIP-39 entropy, and the canonical battery copy
 # (notes-core/tests/ is already covered, with its rng_backend.rs and entropy_battery.rs).
 app-core/tests/entropy.rs

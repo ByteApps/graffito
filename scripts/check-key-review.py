@@ -288,7 +288,11 @@ WORKFLOW_CANON = r"""
 # Why a workflow of its own on `pull_request_target`: GitHub runs that event's workflow FILE from the
 # DEFAULT branch (main), never the PR's or the base's, and each step below fetches the BASE branch's
 # tip and runs the checker and scripts/key-paths.txt from there (git show into $tmp), never the PR's.
-# So a PR cannot delete or weaken the gate by editing ci.yml, the checker or scripts/key-paths.txt.
+# So a PR into native-ui cannot delete or weaken the gate by editing ci.yml, the checker or
+# scripts/key-paths.txt. main's copy of this file is the trust root for the PR leg, and before the
+# cutover nothing lints it: PRs into main take the no-checker exit. Until then main's copy is
+# guarded only by main's own ruleset (every merge into main is the maintainer's), and the cutover
+# diff check (docs/REVIEW.md section 7) compares the copies.
 # A PR that edits THIS file changes nothing for itself; the PR leg uses the new version only once it
 # is on main, the merge-queue leg once it merges. In the merge queue (`merge_group`) the
 # workflow comes from the queue commit, which holds the PR's version of this file: .github/workflows/
@@ -581,6 +585,16 @@ def sweep(root, say=print, generated=GENERATED):
 
 
 
+def lint_workflow_file(root):
+    """Problems with root's .github/workflows/key-review.yml. A missing (deleted, renamed) workflow is a
+    problem, never a skip: deleting the file would otherwise remove the gate and still pass --lint."""
+    wf = os.path.join(root, ".github", "workflows", "key-review.yml")
+    if not os.path.isfile(wf):
+        return [".github/workflows/key-review.yml does not exist"]
+    with open(wf, "rb") as f:
+        return ["key-review.yml: " + prob for prob in lint_workflow(f.read())]
+
+
 def lint(root, say=print):
     """key-paths.txt against docs/REVIEW.md section 4, and every listed path exists. Returns True when clean."""
     pats = load_patterns(os.path.join(root, "scripts", "key-paths.txt"))
@@ -597,14 +611,8 @@ def lint(root, say=print):
         say("lint: %s is in docs/REVIEW.md section 4 but not in key-paths.txt" % p)
     if missing or extra:
         ok = False
-    wf = os.path.join(root, ".github", "workflows", "key-review.yml")
-    if os.path.exists(wf):
-        with open(wf, "rb") as f:
-            for prob in lint_workflow(f.read()):
-                say("lint: key-review.yml: " + prob)
-                ok = False
-    else:
-        say("lint: .github/workflows/key-review.yml does not exist")
+    for prob in lint_workflow_file(root):
+        say("lint: " + prob)
         ok = False
     if not os.path.exists(os.path.join(root, "scripts", "key-path-sweep.sh")):
         say("lint: scripts/key-path-sweep.sh does not exist")
@@ -1290,6 +1298,21 @@ def self_test():
                 return
             lw = lint_workflow
             expect("workflow pin: the real key-review.yml passes", lw(T), [])
+            with tempfile.TemporaryDirectory() as wroot:
+                expect("workflow pin: a root with NO key-review.yml is a lint problem",
+                       lint_workflow_file(wroot), [".github/workflows/key-review.yml does not exist"])
+                os.makedirs(os.path.join(wroot, ".github", "workflows", "key-review.yml"))
+                expect("workflow pin: a directory named key-review.yml is a lint problem",
+                       lint_workflow_file(wroot), [".github/workflows/key-review.yml does not exist"])
+                os.rmdir(os.path.join(wroot, ".github", "workflows", "key-review.yml"))
+                with open(os.path.join(wroot, ".github", "workflows", "key-review.yml"), "wb") as f:
+                    f.write(T.encode("ascii"))
+                expect("workflow pin: the real file copied into a root passes lint_workflow_file",
+                       lint_workflow_file(wroot), [])
+                with open(os.path.join(wroot, ".github", "workflows", "key-review.yml"), "ab") as f:
+                    f.write(b"#\n")
+                expect("workflow pin: an edited copy fails lint_workflow_file",
+                       len(lint_workflow_file(wroot)) > 0, True)
             expect("workflow pin: the real file as bytes passes", lw(T.encode("ascii")), [])
             UN, JOB = "          unset GH_TOKEN\n", "    timeout-minutes: 10\n"
             CK = '          python3 -I "$tmp/check-key-review.py" --repo "$PWD" --base "$base_tip"'

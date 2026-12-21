@@ -85,5 +85,4 @@ ui/screens/import-signed-psbt.slint Slint layout for the signed-PSBT import scre
 vendor/i-slint-backend-android-activity/ vendored upstream Slint Android backend (clipboard and text-input glue; it never sees a key). It changes only with a Slint bump, whose licence check section 4 already requires; it is not shipped as our code.
 app-core/src/chain/electrum.rs Electrum header parser; the hit is the block-header nonce field.
 android/native/app/src/main/java/com/byteapps/graffito/NativeBridge.kt loads the JNI library and hands the Application context to Rust; the hit is a comment naming the keystore backend, which is the listed graffito-platform/src/android.rs.
-app-core/src/ur_account.rs decodes a watch-only account descriptor (crypto-hdkey or crypto-account) into a public xpub key expression; the bip32 and secp256k1 hits are public-key types and it holds no private key.
 graffito-platform/src/trace.rs launch-rule call tracer: records which threads called a keychain function (thread ids only); compiled in but inert unless test hooks are enabled, and it sees no secret.

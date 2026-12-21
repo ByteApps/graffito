@@ -4,7 +4,11 @@
 # Why a workflow of its own on `pull_request_target`: GitHub runs that event's workflow FILE from the
 # DEFAULT branch (main), never the PR's or the base's, and each step below fetches the BASE branch's
 # tip and runs the checker and scripts/key-paths.txt from there (git show into $tmp), never the PR's.
-# So a PR cannot delete or weaken the gate by editing ci.yml, the checker or scripts/key-paths.txt.
+# So a PR into native-ui cannot delete or weaken the gate by editing ci.yml, the checker or
+# scripts/key-paths.txt. main's copy of this file is the trust root for the PR leg, and before the
+# cutover nothing lints it: PRs into main take the no-checker exit. Until then main's copy is
+# guarded only by main's own ruleset (every merge into main is the maintainer's), and the cutover
+# diff check (docs/REVIEW.md section 7) compares the copies.
 # A PR that edits THIS file changes nothing for itself; the PR leg uses the new version only once it
 # is on main, the merge-queue leg once it merges. In the merge queue (`merge_group`) the
 # workflow comes from the queue commit, which holds the PR's version of this file: .github/workflows/
