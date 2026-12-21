@@ -331,3 +331,96 @@ green.
   done-command, as CI does.
 - Poll with a deadline when a result arrives asynchronously, and fail with a
   message that names what never arrived.
+
+## Measuring the loop
+
+`scripts/sdlc-metrics.py` reports how healthy the agent-built, agent-reviewed
+PR loop is: the AI-native SDLC playbook's indicators, DORA adapted to an
+integration branch, and a few harness extras (CI flakes, runner failures). Each
+metric prints its definition, source and whether it is measured or a proxy.
+
+```bash
+scripts/sdlc-metrics.py                        # last 7 days against the 7 before, as a table
+scripts/sdlc-metrics.py --period month --json  # last 30 days against the 30 before
+scripts/sdlc-metrics.py --period week --calendar   # this calendar week so far against last week
+scripts/sdlc-metrics.py --since 2026-12-01     # explicit window; the comparison is the same length before it
+scripts/sdlc-metrics.py --self-test            # canned gh output and a temp ledger; prints "self-test ok"
+```
+
+- The review period defaults to `week`. The default lives in one place, the
+  `PERIOD_DEFAULT` constant, and `SDLC_METRICS_PERIOD=month` overrides it.
+  `--period` overrides both, and `--since` overrides the period. `--since` and `--until` take a date
+  or a full ISO time.
+- Every run starts with `last metrics review: N days ago (period: week)` and
+  adds `review due` when N is at least the period length (7 or 30). After
+  reading the numbers, run `scripts/sdlc-metrics.py --mark-reviewed`; it appends
+  `{"reviewed_at", "period"}` to `reviews.jsonl`.
+- The script runs from any directory (git runs in the repository root) and stops
+  if the base branch does not resolve. A `gh` call that keeps failing is retried,
+  then skipped; the skip, and any truncated CI listing, shows as a `NOTE:` line
+  and in `meta.collection_notes`.
+- Per-run job and annotation detail of finished CI runs is cached for 24 hours in
+  `api-cache/` beside the ledger, so a repeat run is quick. Detail is fetched
+  newest run first, up to 1500 calls, so a cap cuts the oldest detail.
+- Pushes to main are first-parent commits on `origin/main` (or `main` when there is no
+  `origin/main`); use `--fetch` to bring it up to date.
+- Runner-shortage detection is tested against real annotations in
+  `scripts/tests/fixtures/ci-watch/`.
+- A full run makes a few hundred `gh` calls (a PR view each, plus job and
+  annotation lookups for failed or re-run CI), so it takes a few minutes.
+
+The review ledger and its siblings live in
+`$HOME/.cache/claude-code-review/ByteApps-graffito/` and are never committed:
+`ledger.jsonl` (one JSON object per review), the empty `<pr>-<sha>` marker files
+(counted as code reviews with unknown findings), `reviews.jsonl`, and an optional
+`ci-watch.jsonl` with one `{"at","run","pr","outcome","paged":bool}` record per
+triaged CI failure. Without it the triage metric reads "not yet recorded".
+
+Add a review to the ledger after it runs:
+
+```bash
+scripts/sdlc-ledger-append.py --pr 153 --sha <full-sha> --kind key-review --verdict APPROVE
+scripts/sdlc-ledger-append.py --pr 153 --sha <full-sha> --stdin < findings.json   # a /code-review JSON array
+```
+
+`--sha` must be the full 40-character lowercase commit id (`git rev-parse <ref>`); it is
+required with `--stdin` (the PR's head may have moved since the
+review); without `--stdin` it defaults to the PR's current head. A record already
+in the ledger for the same (pr, sha or time, kind, level) is skipped; for key and
+design reviews the verdict is part of the key too. `--at` takes an ISO 8601 time and is
+stored as UTC; `--level` defaults to `medium` for code reviews and empty otherwise. `scripts/sdlc-ledger-backfill.py
+FILE.jsonl ...` is a one-off that reads `/code-review` results and key-review
+verdicts out of Claude Code transcripts and appends them the same way; it
+prints counts only.
+
+### Known limits
+
+What a review found, or what is known to be crude, and was left for the weekly
+review to show whether it matters. Fix an item when the numbers it touches start
+driving a decision.
+
+- A7 "Repeat mistakes" is crude: recurrence is a category seen in two or more PRs,
+  and a gate counts as new when its text matches no older bullet. The ledger has no
+  gate id per finding. When the gate list is younger than the window (it began on
+  2026-12-19), every gate counts as added.
+- A8 escapes are a text match on "fixes #N", "regression", a main-bug phrase or a
+  `Revert` title. A fix that never names its origin is missed.
+- Backfilled review records have `sha: null`, so review rounds (A2) count each
+  timestamp as a round, and A1 falls back to authored dates for them.
+- A reviewed sha that is gone from the PR (amend, rebase, force-push) counts as one
+  round of rework, even for a pure rebase.
+- `gh pr view` may return only the first commits of a very long PR; such a PR could
+  read as having fewer commits than it has. Not measured.
+- B1 counts first-parent commits on the local `origin/main` or `main`; a stale ref
+  undercounts. B4 time to restore is PR-level while no push CI on the base fails.
+- C2 reads annotations only; a runner loss that left none is missed, and jobs whose
+  annotations were skipped or failed to fetch are reported apart, not counted.
+- C3 (conflicts) is not recorded: GitHub keeps no merge-state history.
+- The per-run cache holds finished runs for 24 hours; a run re-run inside that time
+  is read from the cache until it expires.
+- The backfill assigns markers to reviews greedily, earliest review first, so two
+  reviews close together can swap which of two markers each gets. The PR is right
+  either way. A prompt that names two PRs, or only a branch gh cannot map, is
+  skipped as ambiguous.
+- Job and annotation lists are read with `gh api --paginate`. A run whose job list
+  cannot be read is left out of the CI detail metrics (C1, C2, B4) with a NOTE.
