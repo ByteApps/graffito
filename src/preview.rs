@@ -63,6 +63,6 @@ mod tests {
     fn fixture_word_grid_is_the_apps() {
         let v = graffito_shell::fixture("backup-words").unwrap();
         let phrase = v.ui.backup_word_list.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(" ");
-        assert_eq!(v.ui.backup_words.as_str(), crate::screens::word_grid_cols(&phrase, 3));
+        assert_eq!(v.ui.backup_words.as_str(), crate::screens::word_grid_cols(&phrase, 3).as_str());
     }
 }

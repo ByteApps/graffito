@@ -3664,7 +3664,9 @@ pub fn on_compose_send(&mut self) {
         // change made after the section last repainted.
         let pq_eligible = self.pq_compose_eligible();
         let pq_password = if pq_eligible && self.view.compose.pq_passphrase_enabled {
-            let p = self.view.compose.pq_passphrase_text.as_str().to_string();
+            // Wipe-on-drop from the first copy: it travels into app-core's
+            // `ComposeRequest.pq_password` as this same `Zeroizing`.
+            let p = Zeroizing::new(self.view.compose.pq_passphrase_text.as_str().to_string());
             if p.trim().is_empty() {
                 self.view.ui.status = "enter a passphrase, or turn off the passphrase layer".into();
                 return;

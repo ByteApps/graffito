@@ -114,7 +114,8 @@ pub struct ComposeRequest<'a> {
     /// against seed compromise, so a cached copy would hollow it out.
     /// `None` = no passphrase layer (the ordinary v1 path, byte-identical
     /// to before this field existed).
-    pub pq_password: Option<String>,
+    /// Wiped on drop (`Zeroizing`), like the shell's own passphrase copies.
+    pub pq_password: Option<zeroize::Zeroizing<String>>,
     /// The Argon2id cost preset used when `pq_password` is `Some`
     /// (`notes_core::pq::PwCost`) — ignored otherwise. The UI's per-note
     /// choice; default [`notes_core::pq::PwCost::DEFAULT`].

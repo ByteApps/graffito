@@ -186,7 +186,7 @@ fn fixed_dice_sequence_produces_the_pinned_words_and_activates() {
     let words: Vec<&str> = DICE_100_W12.split(' ').collect();
     let answer: String = st.quiz_indices.iter().map(|&i| words[i]).collect::<Vec<_>>().join(" ");
     st.sync_in(&app);
-    st.on_quiz_submit(answer.into());
+    st.on_quiz_submit(&answer);
     st.sync_out(&app);
     let ident = st.identity().expect("quiz ok must activate the dice-derived seed");
     assert_eq!(ident.kind, "mnemonic");

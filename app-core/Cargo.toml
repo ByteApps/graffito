@@ -38,7 +38,8 @@ foundation-ur = "0.4"
 # CBOR decode for UR crypto-account / crypto-output-descriptor / crypto-hdkey
 # (BCR-2020-007/010/015) — hardware-wallet account-export QR import.
 ciborium = "0.2"
-bip39 = "2"
+# `zeroize`: a `bip39::Mnemonic` (the word indices) wipes itself on drop.
+bip39 = { version = "2", features = ["zeroize"] }
 # Passphrase-strength estimation for the optional PQ passphrase layer on
 # directed private notes (see passphrase.rs) — dictionary/pattern-aware
 # guess estimation, not a naive charset-entropy formula.

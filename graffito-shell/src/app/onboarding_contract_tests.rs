@@ -239,6 +239,22 @@ fn the_quiz_pass_clears_the_salt() {
     assert!(st.view.backup_words.entropy_salt.as_str().is_empty());
 }
 
+/// The one-field-per-position answer ("\n"-joined, mixed case, padded):
+/// a wrong word marks only its position, and the right words pass.
+#[test]
+fn the_quiz_takes_one_field_per_position() {
+    let mut st = at_quiz();
+    let right = words_at(&st);
+    let mut wrong: Vec<String> = right.iter().map(|w| format!(" {} ", w.to_uppercase())).collect();
+    wrong[1] = "zzzz".into();
+    run(&mut st, QuizAction::QuizSubmit(crate::Secret::from(wrong.join("\n").as_str())));
+    assert_eq!(st.view.ui.screen, Route::Quiz);
+    assert_eq!(st.view.quiz.quiz_wrong_positions, vec![st.quiz_indices[1] as i32 + 1]);
+    let fields: Vec<String> = right.iter().map(|w| format!(" {} ", w.to_uppercase())).collect();
+    run(&mut st, QuizAction::QuizSubmit(crate::Secret::from(fields.join("\n").as_str())));
+    assert_eq!(st.view.ui.screen, Route::Notebooks);
+}
+
 #[test]
 fn direct_dice_keeps_the_rolls_for_the_same_word_count_only() {
     let mut st = on_welcome();
@@ -413,6 +429,77 @@ fn import_readiness_and_kinds() {
     assert!(!st.view.import_key.import_ready);
     assert_eq!(k(&st), ImportFeedbackKind::Empty);
     assert!(st.view.import_key.import_feedback.is_empty());
+}
+
+/// Every whitespace token of `typed` (lowercased) that appears in the import
+/// feedback text or in the structured kind, case-insensitively.
+fn echoed_tokens(st: &State, typed: &str) -> Vec<String> {
+    let fb = st.view.import_key.import_feedback.to_lowercase();
+    let kind = format!("{:?}", st.view.import_key.import_feedback_kind).to_lowercase();
+    typed
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .filter(|w| fb.contains(w.as_str()) || kind.contains(w.as_str()))
+        .collect()
+}
+
+#[test]
+fn invalid_import_feedback_never_echoes_the_typed_text() {
+    // A 12-word phrase with one word that is not on the BIP-39 list, and a
+    // hex key with a non-hex character: neither may come back in the line.
+    // (The tokens are chosen so none is a substring of the fixed messages.)
+    let bad_phrase = "abandon abandon abandon qzvxk abandon abandon abandon abandon abandon abandon abandon about";
+    let bad_key = format!("{}g{}", "1".repeat(31), "1".repeat(32));
+    // A full-length tprv with base58's excluded characters `0`, `O` and `l`.
+    let bad_xprv = format!("tprv8ZgxMBicQKsPd{}", "0Ol".repeat(32)).chars().take(111).collect::<String>();
+    use crate::app::screens::{KEY_INVALID, PHRASE_INVALID};
+    for (text, expected) in
+        [(bad_phrase, PHRASE_INVALID), (bad_key.as_str(), KEY_INVALID), (bad_xprv.as_str(), KEY_INVALID)]
+    {
+        let mut st = stub();
+        st.view.ui.screen = Route::ImportKey;
+        typed(&mut st, text);
+        assert!(!st.view.import_key.import_ready, "{text:?}");
+        assert!(
+            matches!(&st.view.import_key.import_feedback_kind, ImportFeedbackKind::Invalid(m) if m == expected),
+            "{text:?}: {:?}",
+            st.view.import_key.import_feedback_kind
+        );
+        assert_eq!(st.view.import_key.import_feedback.as_str(), expected, "{text:?}");
+        assert_eq!(echoed_tokens(&st, text), Vec::<String>::new(), "live line echoed typed text");
+        let live = st.view.import_key.import_feedback.as_str().to_string();
+
+        // Confirm on the same text (a driver may dispatch it whatever the
+        // readiness says) shows the same plain message, never a parser's
+        // own error text, and does not leave the screen.
+        run(&mut st, ImportKeyAction::ImportConfirm(crate::Secret::from(text)));
+        assert_eq!(st.view.ui.screen, Route::ImportKey);
+        assert_eq!(echoed_tokens(&st, text), Vec::<String>::new(), "confirm echoed typed text");
+        assert_eq!(st.view.import_key.import_feedback.as_str(), live, "confirm message differs from the live line");
+        assert!(matches!(&st.view.import_key.import_feedback_kind, ImportFeedbackKind::Invalid(m) if *m == live));
+        assert_eq!(st.view.import_key.import_feedback.as_str(), expected, "{text:?} after confirm");
+    }
+}
+
+/// Confirm with text that does not parse clears a readiness an earlier,
+/// valid text set (a driver may dispatch Confirm with other text).
+#[test]
+fn import_confirm_on_unparsable_text_clears_ready() {
+    let mut st = stub();
+    st.view.ui.screen = Route::ImportKey;
+    typed(&mut st, &"11".repeat(32));
+    assert!(st.view.import_key.import_ready);
+    run(&mut st, ImportKeyAction::ImportConfirm(crate::Secret::from("abandon abandon zzzz")));
+    assert_eq!(st.view.ui.screen, Route::ImportKey);
+    assert!(!st.view.import_key.import_ready, "a failed confirm left the screen ready");
+    assert!(!st.view.import_key.import_feedback_ok);
+}
+
+#[test]
+fn bip39_mnemonic_wipes_itself_on_drop() {
+    // bip39's `zeroize` feature: without it this does not compile.
+    fn needs<T: zeroize::ZeroizeOnDrop>() {}
+    needs::<bip39::Mnemonic>();
 }
 
 fn suggestion_words(st: &State) -> Vec<String> {

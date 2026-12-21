@@ -117,6 +117,35 @@ fn key_state_string_secrets_are_zeroizing() {
     assert_eq!(key_state_type(bad, "pq_passphrase_generated"), "Option<String>");
 }
 
+/// The compose passphrase the shell hands to app-core stays wipe-on-drop
+/// there: `ComposeRequest.pq_password` was a plain `Option<String>`.
+#[test]
+fn compose_request_passphrase_is_zeroizing() {
+    fn field_type<'a>(src: &'a str, field: &str) -> Option<&'a str> {
+        let body = src.split("pub struct ComposeRequest").nth(1)?;
+        let body = &body[..body.find("\n}\n")?];
+        body.lines()
+            .map(str::trim)
+            .find_map(|l| l.strip_prefix(&format!("pub {field}: ")))
+            .map(|t| t.trim_end_matches(','))
+    }
+    let src = include_str!("../../app-core/src/compose.rs");
+    assert_eq!(
+        field_type(src, "pq_password"),
+        Some("Option<zeroize::Zeroizing<String>>"),
+        "ComposeRequest.pq_password must stay wipe-on-drop"
+    );
+    // The shell builds it wipe-on-drop from the first copy.
+    let shell = include_str!("../src/app/screens/compose.rs");
+    assert!(
+        shell.contains("let p = Zeroizing::new(self.view.compose.pq_passphrase_text.as_str().to_string());"),
+        "the compose passphrase must be copied straight into a Zeroizing"
+    );
+    // negative control: the scanner reads a plain String as a plain String
+    let bad = "pub struct ComposeRequest<'a> {\n    pub pq_password: Option<String>,\n}\n";
+    assert_eq!(field_type(bad, "pq_password"), Some("Option<String>"));
+}
+
 /// The test-only borrows of secrets do not exist in a release build without
 /// test hooks: each has the same cfg gate directly above it.
 #[test]
@@ -202,4 +231,64 @@ fn the_copy_scanner_flags_copies_and_spares_writes() {
     assert!(plain_copies("st.keys.material = Some(Zeroizing::new(m.trim().to_string()));").is_empty());
     assert!(plain_copies("let m = st.keys.material.clone();").is_empty());
     assert!(plain_copies("let ok = st.keys.material_cache.to_string();").is_empty());
+}
+
+/// Code lines of `src` (lines starting with `//` dropped).
+fn code_lines(src: &str) -> impl Iterator<Item = &str> {
+    src.lines().filter(|l| !l.trim_start().starts_with("//"))
+}
+
+/// The recovery phrase leaves a `Mnemonic` only through
+/// `app_core::identity::mnemonic_phrase` (one pre-sized wipe-on-drop
+/// buffer), never `Display`, which reallocates a plain `String`.
+#[test]
+fn staged_phrases_never_come_from_display() {
+    for (name, src) in [
+        ("backup_words.rs", include_str!("../src/app/screens/backup_words.rs")),
+        ("dice.rs", include_str!("../src/app/screens/dice.rs")),
+        ("entropy_source.rs", include_str!("../src/app/screens/entropy_source.rs")),
+        ("onboarding.rs", include_str!("../src/app/screens/onboarding.rs")),
+        ("keyexport.rs", include_str!("../../app-core/src/keyexport.rs")),
+        ("src/lib.rs", include_str!("../../src/lib.rs")),
+        ("scan.rs", include_str!("../src/scan.rs")),
+    ] {
+        let bad: Vec<&str> = code_lines(src).filter(|l| l.contains("m.to_string()")).collect();
+        assert!(bad.is_empty(), "{name}: a mnemonic copied through Display: {bad:?}");
+    }
+    let onboarding = include_str!("../src/app/screens/onboarding.rs");
+    assert!(onboarding.contains("pub fn stage_new_mnemonic(&mut self, words: Zeroizing<String>)"));
+}
+
+/// The Copy grid of the phrase is built in one pre-sized wipe-on-drop
+/// buffer: no `format!` temporaries, no growing `String::new()`.
+#[test]
+fn word_grid_has_no_plain_growing_copies() {
+    let src = include_str!("../src/app/screens/backup_words.rs");
+    let start = src.find("pub fn word_grid_cols(").expect("word_grid_cols");
+    let body = &src[start..];
+    let end = body.find("\n}\n").expect("end of word_grid_cols");
+    let body = &body[..end];
+    assert!(body.contains("Zeroizing::new(String::with_capacity(WORD_GRID_CAPACITY))"));
+    let bad: Vec<&str> = code_lines(body).filter(|l| l.contains("format!(") || l.contains("String::new()")).collect();
+    assert!(bad.is_empty(), "word_grid_cols: plain copies of the phrase: {bad:?}");
+}
+
+/// The quiz borrows the typed words and keeps its lowercased copies
+/// wipe-on-drop; the dispatcher does not copy the answer out of its `Secret`.
+#[test]
+fn quiz_answer_is_borrowed_and_wiped() {
+    let quiz = include_str!("../src/app/screens/quiz.rs");
+    assert!(quiz.contains("pub fn on_quiz_submit(&mut self, answer: &str)"));
+    let bad: Vec<&str> = code_lines(quiz).filter(|l| l.contains("Vec<String>")).collect();
+    assert!(bad.is_empty(), "quiz.rs: plain answer words: {bad:?}");
+    let dispatch = include_str!("../src/app/dispatch.rs");
+    assert!(dispatch.contains("QuizAction::QuizSubmit(a0) => self.on_quiz_submit(a0.as_str()),"));
+}
+
+/// A failed import logs a fixed token, never the error's text.
+#[test]
+fn import_failures_log_fixed_tokens() {
+    let src = include_str!("../src/app/screens/import_key.rs");
+    let bad: Vec<&str> = code_lines(src).filter(|l| l.contains("cb: import err={")).collect();
+    assert!(bad.is_empty(), "import_key.rs logs error text: {bad:?}");
 }

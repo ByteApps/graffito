@@ -35,6 +35,9 @@ mod terms;
 mod ui;
 
 pub use account_picker::*;
+// The import line's fixed failure messages, pinned by the onboarding tests.
+#[cfg(test)]
+pub(crate) use import_key::{KEY_INVALID, PHRASE_INVALID};
 pub use backup_words::*;
 pub use compose::*;
 pub use confirm::*;

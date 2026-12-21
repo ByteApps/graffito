@@ -223,7 +223,8 @@ pub fn parse_key_material(input: &str, network: Network) -> Result<KeyMaterial, 
         return parse_mnemonic(s).map(KeyMaterial::Mnemonic);
     }
 
-    let lower = s.to_ascii_lowercase();
+    // The whole input, so a WIF or hex key is in it: wiped on drop.
+    let lower = Zeroizing::new(s.to_ascii_lowercase());
     if lower.starts_with("xprv") || lower.starts_with("tprv") {
         let want_main = matches!(network, Network::Mainnet);
         if lower.starts_with("xprv") != want_main {
@@ -241,10 +242,10 @@ pub fn parse_key_material(input: &str, network: Network) -> Result<KeyMaterial, 
     {
         parse_watch(s, network).map(KeyMaterial::Xpub)
     } else if s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()) {
-        let mut key = [0u8; 32];
-        hex::decode_to_slice(&lower, &mut key).map_err(|_| Error::HexLength(0))?;
+        let mut key = Zeroizing::new([0u8; 32]);
+        hex::decode_to_slice(lower.as_str(), &mut *key).map_err(|_| Error::HexLength(0))?;
         validate_scalar(&key)?;
-        Ok(KeyMaterial::Hex(key))
+        Ok(KeyMaterial::Hex(*key))
     } else if let Ok(wif) = PrivateKey::from_wif(s) {
         if wif.network != btc_network(network).into() {
             return Err(Error::WifNetwork);
@@ -309,9 +310,49 @@ fn parse_mnemonic(s: &str) -> Result<bip39::Mnemonic, Error> {
     if !matches!(n, 12 | 18 | 24) {
         return Err(Error::MnemonicWordCount(n));
     }
-    let normalized = s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let normalized = normalize_mnemonic(s);
     bip39::Mnemonic::parse_in_normalized(bip39::Language::English, &normalized)
         .map_err(|e| Error::Mnemonic(e.to_string()))
+}
+
+/// `s` lowercased, its words joined by single spaces, in ONE wipe-on-drop
+/// buffer sized up front by a first pass that only counts bytes, so filling it
+/// never reallocates (a reallocation would free an unwiped prefix of the
+/// phrase). Lowercasing is per character, as `str::to_lowercase` does for
+/// every word on the BIP-39 list.
+fn normalize_mnemonic(s: &str) -> Zeroizing<String> {
+    let lower_len = |w: &str| w.chars().flat_map(char::to_lowercase).map(char::len_utf8).sum::<usize>();
+    let n = s.split_whitespace().count();
+    let cap = s.split_whitespace().map(lower_len).sum::<usize>() + n.saturating_sub(1);
+    let mut normalized = Zeroizing::new(String::with_capacity(cap));
+    for (i, w) in s.split_whitespace().enumerate() {
+        if i > 0 {
+            normalized.push(' ');
+        }
+        normalized.extend(w.chars().flat_map(char::to_lowercase));
+    }
+    debug_assert_eq!(normalized.len(), cap);
+    normalized
+}
+
+/// Most bytes a recovery phrase's text can take: 24 words of at most 8
+/// letters (the longest on the English BIP-39 list), 23 single spaces.
+pub const MNEMONIC_PHRASE_CAPACITY: usize = 24 * 9;
+
+/// The phrase of `m` as single-space-separated words, in a wipe-on-drop
+/// string allocated once at [`MNEMONIC_PHRASE_CAPACITY`] and filled without
+/// reallocating. Use it instead of `m.to_string()`: `Display` grows a plain
+/// `String` as it writes, and every reallocation frees an unwiped prefix of
+/// the phrase.
+pub fn mnemonic_phrase(m: &bip39::Mnemonic) -> Zeroizing<String> {
+    let mut out = Zeroizing::new(String::with_capacity(MNEMONIC_PHRASE_CAPACITY));
+    for (i, w) in m.words().enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        out.push_str(w);
+    }
+    out
 }
 
 fn validate_scalar(key: &[u8; 32]) -> Result<(), Error> {
@@ -626,6 +667,63 @@ mod tests {
 
     const MNEMONIC: &str =
         "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+
+    /// `mnemonic_phrase` is byte-for-byte `Display`, and fills its buffer
+    /// without growing it (a growth would free an unwiped prefix).
+    #[test]
+    fn mnemonic_phrase_matches_display_without_reallocating() {
+        let want_cap = String::with_capacity(MNEMONIC_PHRASE_CAPACITY).capacity();
+        let mut fixed = vec![bip39::Mnemonic::parse(MNEMONIC).unwrap()];
+        // A fixed 24-word vector (all-ones entropy) next to the 12-word one.
+        fixed.push(bip39::Mnemonic::from_entropy(&[0xffu8; 32]).unwrap());
+        for words in [12usize, 24] {
+            for _ in 0..32 {
+                fixed.push(generate_mnemonic(words).unwrap());
+            }
+        }
+        for m in &fixed {
+            let got = mnemonic_phrase(m);
+            assert_eq!(got.as_str(), m.to_string());
+            assert_eq!(got.capacity(), want_cap, "the phrase buffer was reallocated");
+        }
+        // The capacity bound: no English word is longer than 8 letters.
+        let longest = bip39::Language::English.word_list().iter().map(|w| w.len()).max();
+        assert_eq!(longest, Some(8));
+    }
+
+    /// The normalizer's one buffer is exactly as long as the normalized
+    /// phrase and was never reallocated, for 12 and 24 words in mixed case
+    /// and whitespace.
+    #[test]
+    fn normalize_mnemonic_fills_its_buffer_without_reallocating() {
+        let ones = bip39::Mnemonic::from_entropy(&[0xffu8; 32]).unwrap();
+        let twelve = bip39::Mnemonic::parse(MNEMONIC).unwrap();
+        for m in [&twelve, &ones] {
+            let want = mnemonic_phrase(m);
+            let messy: String = want
+                .split(' ')
+                .enumerate()
+                .map(|(i, w)| if i % 2 == 0 { w.to_uppercase() } else { w.to_string() })
+                .collect::<Vec<_>>()
+                .join(" \t\n  ");
+            let messy = format!("\n  {messy}\t ");
+            let got = normalize_mnemonic(&messy);
+            assert_eq!(got.as_str(), want.as_str());
+            assert_eq!(got.capacity(), String::with_capacity(want.len()).capacity(), "the normalized buffer was reallocated");
+            assert_eq!(got.capacity(), got.len());
+        }
+    }
+
+    /// The normalized phrase is built from tabs, newlines, repeated spaces
+    /// and mixed case alike.
+    #[test]
+    fn mnemonic_parse_normalizes_whitespace_and_case() {
+        let messy = format!("  {}\t\n", MNEMONIC.replace(' ', " \t\n ").to_uppercase());
+        let KeyMaterial::Mnemonic(m) = parse_key_material(&messy, Network::Regtest).unwrap() else {
+            panic!("not a mnemonic");
+        };
+        assert_eq!(m.to_string(), MNEMONIC);
+    }
 
     /// DISPLAY-OWNER anchor-set sourcing (notes-core rev 6e36a23, EDGE
     /// RULE from review): an archived notebook must be EXCLUDED from

@@ -167,8 +167,9 @@ impl State {
 
     pub fn dispatch_import_key(&mut self, a: ImportKeyAction) {
         match a {
-            ImportKeyAction::ImportChanged(a0) => self.on_import_changed(a0.as_str().into()),
-            ImportKeyAction::ImportConfirm(a0) => self.on_import_confirm(a0.as_str().into()),
+            // Borrowed from the action's `Secret`: no plain copy of the typed key.
+            ImportKeyAction::ImportChanged(a0) => self.on_import_changed(a0.as_str()),
+            ImportKeyAction::ImportConfirm(a0) => self.on_import_confirm(a0.as_str()),
             ImportKeyAction::ImportFile => self.on_import_file(),
             ImportKeyAction::PasteImport => self.on_paste_import(),
             // The Slint `run()` still hand-wires its own (see the header);
@@ -179,7 +180,7 @@ impl State {
 
     pub fn dispatch_quiz(&mut self, a: QuizAction) {
         match a {
-            QuizAction::QuizSubmit(a0) => self.on_quiz_submit(a0.as_str().into()),
+            QuizAction::QuizSubmit(a0) => self.on_quiz_submit(a0.as_str()),
         }
     }
 

@@ -4,7 +4,9 @@
 use crate::app::*;
 
 impl State {
-pub fn on_quiz_submit(&mut self, answer: String) {
+/// `answer` is borrowed from the action's `Secret` (typed recovery words), and
+/// every lowercased copy of an answer word is wiped on drop.
+pub fn on_quiz_submit(&mut self, answer: &str) {
         let Some(phrase) = self.keys.pending_mnemonic.clone() else { return };
         let words: Vec<&str> = phrase.split(' ').collect();
         let expect: Vec<&str> = self.quiz_indices.iter().map(|i| words[*i]).collect();
@@ -13,19 +15,21 @@ pub fn on_quiz_submit(&mut self, answer: String) {
         // newline split is used only when it yields exactly the asked number
         // of fields (trailing empty ones dropped); anything else is split on
         // whitespace, so "w1 w2 w3\n" and "w1 w2\nw3" still work.
-        let by_field = || -> Option<Vec<String>> {
+        let by_field = || -> Option<Vec<Zeroizing<String>>> {
             if !answer.contains('\n') {
                 return None;
             }
-            let mut v: Vec<String> = answer.split('\n').map(|x| x.trim().to_lowercase()).collect();
+            let mut v: Vec<Zeroizing<String>> =
+                answer.split('\n').map(|x| Zeroizing::new(x.trim().to_lowercase())).collect();
             while v.last().is_some_and(|s| s.is_empty()) {
                 v.pop();
             }
             (v.len() == expect.len()).then_some(v)
         };
-        let got: Vec<String> =
-            by_field().unwrap_or_else(|| answer.split_whitespace().map(|x| x.to_lowercase()).collect());
-        let ok = got == expect;
+        let got: Vec<Zeroizing<String>> = by_field().unwrap_or_else(|| {
+            answer.split_whitespace().map(|x| Zeroizing::new(x.to_lowercase())).collect()
+        });
+        let ok = got.len() == expect.len() && got.iter().zip(&expect).all(|(g, e)| g.as_str() == *e);
         let too_many = got.len() > expect.len();
         println!("cb: quiz ok={ok}");
         // Which asked positions were wrong, 1-based; positions only, never the
