@@ -126,7 +126,7 @@ Workflow: `.github/workflows/ci.yml`. (The key-review gate is its own workflow, 
 | iOS app (build) | The Slint app compiles for iOS. | That it runs. |
 | Android app (build) | The Slint app builds for Android. | That it runs. |
 | Native Android tests (4 shards) | The Compose UI against the real and fixture shell on an emulator, with a test count floor per run. | Real devices, the Apple UI, mainnet. |
-| Native Android app | The APK builds and the shard results are complete and balanced. | Release signing. |
+| Native Android app | The APK builds and the shard results are complete and balanced. Skipped, with the Android jobs, when a PR changes only docs/, plans/ or top-level *.md files. | Release signing. |
 | Re-run Apple jobs after a runner shortage | Retries Apple jobs when the runner pool, not the code, failed them. | Code quality. |
 
 What CI never covers: the SwiftUI app on a simulator (run `scripts/native-verify.sh`, see `docs/native-verify.md`), real hardware, and anything that needs a signed build.

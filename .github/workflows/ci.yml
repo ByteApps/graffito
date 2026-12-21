@@ -47,7 +47,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Fetch git dependencies over https
         run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
-      # These two lints used to run only in the Android shards, which a docs-only PR now skips.
+      # These lints also run in the Android shards; a docs-only PR skips those, so they run here too.
       - name: Gate entries and contract changelog files are well formed
         run: scripts/gather-gates.sh --self-test && scripts/gather-gates.sh --check && scripts/gather-contract-changelog.sh --check
       # The key-review gate itself is .github/workflows/key-review.yml (pull_request_target: it runs the BASE
@@ -150,7 +150,8 @@ jobs:
 
   # Which jobs a change needs. The Mac and iOS jobs build the shared Rust core for Apple, so they run on
   # any change except one that touches only Android code, Android test scripts or docs (owner's call,
-  # 2026-12-14, while the native port works on Android first). Skipped jobs count as passed. The merge
+  # 2026-12-14, while the native port works on Android first). The Android jobs skip only when every changed
+  # file is docs/, plans/ or a top-level *.md. Skipped jobs count as passed. The merge
   # queue, pushes to main and manual runs always run everything.
   changes:
     name: Changed paths
@@ -170,11 +171,12 @@ jobs:
           set -euo pipefail
           if [ "$EVENT" != pull_request ]; then echo "apple=true" >> "$GITHUB_OUTPUT"; echo "android=true" >> "$GITHUB_OUTPUT"; echo "$EVENT: all jobs"; exit 0; fi
           # A pull_request run checks out the merge commit: its first parent is the base, so this is the PR's change.
-          git diff --name-only HEAD^1 HEAD > changed.txt
+          # --no-renames: a rename lists BOTH paths, so moving a code file into docs/ cannot read as docs-only.
+          git diff --name-only --no-renames HEAD^1 HEAD > changed.txt
           echo "$(wc -l < changed.txt) changed files"
-          apple_relevant="$(grep -vE '^(android/|docs/|scripts/check-bare-clicks\.sh$|scripts/check-bare-launches\.sh$|scripts/check-android-ids\.py$|scripts/check-design-defects\.py$|scripts/check-key-review\.py$|scripts/key-paths\.txt$|\.github/workflows/key-review\.yml$|[^/]+\.md$)' changed.txt || true)"
+          apple_relevant="$(grep -vE '^(android/|docs/|scripts/check-bare-clicks\.sh$|scripts/check-bare-launches\.sh$|scripts/check-android-ids\.py$|scripts/check-design-defects\.py$|scripts/check-key-review\.py$|scripts/key-paths\.txt$|\.github/workflows/key-review\.yml$|[^/]+\.md$)' changed.txt || [ $? -eq 1 ])"
           # The Android jobs skip only when every changed file is documentation (docs/, plans/, a top-level *.md).
-          android_relevant="$(grep -vE '^(docs/|plans/|[^/]+\.md$)' changed.txt || true)"
+          android_relevant="$(grep -vE '^(docs/|plans/|[^/]+\.md$)' changed.txt || [ $? -eq 1 ])"
           if [ -n "$android_relevant" ]; then
             echo "android=true" >> "$GITHUB_OUTPUT"
           else
