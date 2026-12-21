@@ -25,6 +25,10 @@ import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -80,6 +84,8 @@ class WelcomeCallbacks(
     val onAcknowledgeReplace: () -> Unit = {},
 )
 
+private const val PROGRESS_DELAY_MS = 400L
+
 /**
  * The welcome page (the approved mockup): the app mark, name and tagline at
  * the top; at the bottom the primary action ("Continue with saved key" when
@@ -107,6 +113,12 @@ fun OnboardingScreen(
     // Welcome greys out from the shell's `welcomeBusy` alone: no busy logic of its own here (the shell refuses a door
     // while busy, and seeds busy before boot, so a double tap is safe).
     val busy = view.welcomeBusy
+    // Progress shows only once busy has lasted [PROGRESS_DELAY_MS]: a sub-second busy just greys the doors.
+    var showProgress by remember { mutableStateOf(false) }
+    LaunchedEffect(busy) {
+        showProgress = false
+        if (busy) { menu = false; kotlinx.coroutines.delay(PROGRESS_DELAY_MS); showProgress = true }
+    }
     // A create waiting for the replace confirmation (null: no dialog). Every create path goes through [guardCreate].
     // Keyed on the shell's `createReplacesSaved`, the same predicate its refusal uses.
     var pendingCreate by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -152,6 +164,15 @@ fun OnboardingScreen(
                 }
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     StatusLine(status)
+                    if (busy && showProgress) {
+                        Row(
+                            Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag(Ids.WELCOME_PROGRESS),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text("One moment…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
                     val create = Modifier.fillMaxWidth().heightIn(min = 56.dp)
                     if (view.keyLost) {
                         KeyLostCard(view.keyLostTitle, view.keyLostBody)
@@ -177,7 +198,7 @@ fun OnboardingScreen(
                         OutlinedButton(onClick = { callbacks.onImport() }, enabled = !busy, modifier = create.testTag(Ids.DOOR_IMPORT)) { Text("I already have a key") }
                     }
                     Box {
-                        TextButton(onClick = { menu = true }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.MORE_OPTIONS)) {
+                        TextButton(onClick = { menu = true }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.MORE_OPTIONS)) {
                             Text("More options")
                             Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, modifier = Modifier.padding(start = 4.dp))
                         }

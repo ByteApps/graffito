@@ -35,6 +35,7 @@ object Ids {
     const val DOOR_CREATE_DICE = "onboarding.door-create-dice"
     const val DOOR_CREATE_WITH_SALT = "onboarding.door-create-with-salt"
     const val MORE_OPTIONS = "onboarding.more-options"
+    const val WELCOME_PROGRESS = "onboarding.progress"
     const val MORE_OPTIONS_MENU = "onboarding.more-options-menu"
     const val CREATE_12 = "onboarding.create-12"
     const val CREATE_18 = "onboarding.create-18"

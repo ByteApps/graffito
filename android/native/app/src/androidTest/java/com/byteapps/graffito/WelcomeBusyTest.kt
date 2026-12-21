@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import com.byteapps.graffito.ui.GraffitoContent
@@ -32,13 +33,18 @@ class WelcomeBusyTest {
 
     private fun busy(v: ScreenViews, busy: Boolean) = v.copy(onboarding = v.onboarding.copy(welcomeBusy = busy))
 
-    private fun show(v: ScreenViews) {
+    private fun show(v: ScreenViews, dark: Boolean = false, fontScale: Float = 1f) {
         views = v
-        rule.setContent { GraffitoTheme { GraffitoContent(views!!, sent::add, { 0L }) } }
+        rule.setContent {
+            val d = androidx.compose.ui.platform.LocalDensity.current
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, fontScale),
+            ) { GraffitoTheme(dark = dark) { GraffitoContent(views!!, sent::add, { 0L }) } }
+        }
         rule.waitForIdle()
     }
 
-    private fun shot(name: String) { rule.waitForIdle(); Thread.sleep(500); TestEnv.screenshot("welcome-$name.png") }
+    private fun shot(name: String) { rule.waitForIdle(); rule.mainClock.advanceTimeBy(500); Thread.sleep(500); TestEnv.screenshot("welcome-$name.png") }
 
     private fun assertDoors(tags: List<String>, enabled: Boolean) {
         for (t in tags) rule.onNodeWithTag(t).let { if (enabled) it.assertIsEnabled() else it.assertIsNotEnabled() }
@@ -54,12 +60,11 @@ class WelcomeBusyTest {
         show(busy(idle, true))
         assertDoors(listOf(Ids.DOOR_CREATE_DEVICE, Ids.DOOR_IMPORT), false)
         shot("busy")
-        assertMenu(false)
-        shot("busy-menu")
+        rule.onNodeWithTag(Ids.MORE_OPTIONS).assertIsNotEnabled()
         views = busy(idle, false)
         rule.waitForIdle()
         assertDoors(listOf(Ids.DOOR_CREATE_DEVICE, Ids.DOOR_IMPORT), true)
-        assertDoors(listOf(Ids.CREATE_12, Ids.CREATE_18, Ids.CREATE_DICE, Ids.OWN_RANDOMNESS), true)
+        assertMenu(true)
         shot("idle-menu")
     }
 
@@ -85,5 +90,52 @@ class WelcomeBusyTest {
         rule.onNodeWithTag(Ids.DOOR_CREATE_DEVICE).settledClick(rule)
         rule.waitForIdle()
         assertDoors(listOf(Ids.DOOR_CREATE_DEVICE, Ids.DOOR_IMPORT), true)
+    }
+
+    /** Progress appears only once busy has lasted 400 ms (test clock, no sleeps); idle hides it again. */
+    @Test fun progressRowAppearsOnlyAfterFourHundredMs() {
+        val idle = fixture("onboarding")
+        rule.mainClock.autoAdvance = false
+        show(busy(idle, true))
+        rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithTag(Ids.WELCOME_PROGRESS).assertDoesNotExist()
+        rule.mainClock.advanceTimeBy(150)
+        rule.onNodeWithTag(Ids.WELCOME_PROGRESS).assertIsDisplayed()
+        views = busy(idle, false)
+        rule.mainClock.advanceTimeByFrame()
+        rule.onNodeWithTag(Ids.WELCOME_PROGRESS).assertDoesNotExist()
+    }
+
+    @Test fun aShortBusyNeverShowsProgress() {
+        val idle = fixture("onboarding")
+        rule.mainClock.autoAdvance = false
+        show(busy(idle, true))
+        rule.mainClock.advanceTimeBy(300)
+        rule.onNodeWithTag(Ids.WELCOME_PROGRESS).assertDoesNotExist()
+        views = busy(idle, false)
+        rule.mainClock.advanceTimeBy(600)
+        rule.onNodeWithTag(Ids.WELCOME_PROGRESS).assertDoesNotExist()
+    }
+
+    @Test fun moreOptionsIsDisabledWhileBusyAndItsOpenMenuCloses() {
+        val idle = fixture("onboarding")
+        show(busy(idle, false))
+        rule.onNodeWithTag(Ids.MORE_OPTIONS).assertIsEnabled()
+        rule.onNodeWithTag(Ids.MORE_OPTIONS).settledClick(rule)
+        rule.onNodeWithTag(Ids.MORE_OPTIONS_MENU).assertIsDisplayed()
+        views = busy(idle, true)
+        rule.waitForIdle()
+        rule.onNodeWithTag(Ids.MORE_OPTIONS).assertIsNotEnabled()
+        rule.onNodeWithTag(Ids.MORE_OPTIONS_MENU).assertDoesNotExist()
+    }
+
+    @Test fun busyScreenshotsDarkAndLargestFont() {
+        show(busy(fixture("onboarding"), true), dark = true)
+        shot("busy-dark")
+    }
+
+    @Test fun busyLargestFontScreenshot() {
+        show(busy(fixture("onboarding"), true), fontScale = 2f)
+        shot("busy-font2x")
     }
 }

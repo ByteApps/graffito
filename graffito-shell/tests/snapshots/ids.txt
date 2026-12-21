@@ -191,6 +191,7 @@ onboarding.key-lost-restore
 onboarding.more-options
 onboarding.more-options-menu
 onboarding.own-randomness
+onboarding.progress
 onboarding.randomness-field
 onboarding.restore-saved-key
 onboarding.saved-key-notice
