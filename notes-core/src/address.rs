@@ -105,3 +105,4 @@ impl Recipient {
         Ok(Recipient { address: address.to_string(), spk, p2tr_x })
     }
 }
+// key-review gate probe: no trailer, must fail
