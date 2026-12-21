@@ -2,6 +2,7 @@
 //! plans/PLAN-graffito-app-arch.md).
 
 use crate::app::*;
+use app_core::identity::generate_mnemonic_with_salt;
 
 impl State {
 pub fn on_regenerate_words(&mut self) {

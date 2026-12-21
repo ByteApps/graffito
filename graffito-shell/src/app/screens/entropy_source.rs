@@ -2,6 +2,7 @@
 //! plans/PLAN-graffito-app-arch.md).
 
 use crate::app::*;
+use app_core::identity::generate_mnemonic;
 
 impl State {
 pub fn on_pick_entropy_source(&mut self, kind: String) {

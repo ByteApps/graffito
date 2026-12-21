@@ -37,10 +37,6 @@ fn public_fields_of(src: &str, name: &str) -> Vec<String> {
         .collect()
 }
 
-fn public_fields(src: &str) -> Vec<String> {
-    public_fields_of(src, "State")
-}
-
 fn leaks(src: &str) -> Vec<String> {
     leaks_of(src, "State", SECRET_FIELDS)
 }

@@ -2,6 +2,7 @@
 //! plans/PLAN-graffito-app-arch.md).
 
 use crate::app::*;
+use app_core::identity::{generate_mnemonic, generate_mnemonic_with_salt};
 
 /// Unlock the saved keychain identity — the half that PROMPTS. Split from
 /// [`activate_restored`] so the caller isn't holding a `State` borrow across a

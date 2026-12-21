@@ -47,7 +47,7 @@ use app_core::chain::{
 use app_core::compose::ComposeRequest;
 use app_core::funding::{FundingSource, FundingUtxo, FundingWallet};
 use app_core::identity::{
-    active_notebook_spks, generate_mnemonic, generate_mnemonic_with_salt, index_fp8,
+    active_notebook_spks, index_fp8,
     parse_key_material, realize, realize_change, AppIdentity,
 };
 use app_core::notebooks::{NotebookIndex, SpendingAddr};

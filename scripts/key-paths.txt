@@ -56,8 +56,9 @@ graffito-shell/src/app/screens/entropy_source.rs
 graffito-shell/src/app/screens/quantum_keys.rs
 # Shell code that reads, deletes or stages secrets: the gated keychain load at
 # unlock, the identity reset, the recovery-phrase quiz, the account picker
-# that clears the staged phrase, and the reveal flow in Settings. (mod.rs and
-# dispatch.rs hold the staged phrase too, but are too broad to list.)
+# that clears the staged phrase, and the reveal flow in Settings. (The staged
+# phrase itself lives in key_state.rs; dispatch.rs touches it too, but is too
+# broad to list, and --lint's key-call rule keeps key calls out of it.)
 graffito-shell/src/app/driver.rs
 graffito-shell/src/app/screens/modals.rs
 graffito-shell/src/app/screens/quiz.rs
@@ -69,10 +70,10 @@ graffito-shell/src/app/screens/ui.rs
 graffito-shell/src/app/screens/coins.rs
 graffito-shell/src/app/screens/compose.rs
 graffito-shell/src/app/screens/sweep.rs
-# app/mod.rs: activate() stores the seed; it also holds pending_mnemonic, the ML-KEM secret cache and
-# clone_fields. store.rs: unlock_note. boot.rs: the launch path must make no keychain call. scan.rs:
-# import_key on a scanned payload. See REVIEW.md section 4, open item: move the secret state out of mod.rs.
-graffito-shell/src/app/mod.rs
+# app/key_state.rs: the shell's secret state (KeyState: the key material, staged phrase, dice rolls,
+# imported ML-KEM key), activate() which stores the seed, and clone_fields; app/mod.rs is no longer
+# listed (REVIEW.md section 4). store.rs: unlock_note. boot.rs: the launch path must make no keychain
+# call. scan.rs: import_key on a scanned payload.
 graffito-shell/src/app/key_state.rs
 graffito-shell/src/app/boot.rs
 graffito-shell/src/scan.rs
