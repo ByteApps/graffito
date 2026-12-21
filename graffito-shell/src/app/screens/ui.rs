@@ -15,7 +15,7 @@ pub fn show_toast(v: &mut crate::Views, text: &str) {
 impl State {
 pub fn on_dice_roll(&mut self, face: i32) {
         if (1..=6).contains(&face) {
-            self.dice_rolls.push(char::from_digit(face as u32, 10).expect("1..=6 is a digit"));
+            self.keys.dice_rolls.push(char::from_digit(face as u32, 10).expect("1..=6 is a digit"));
             self.update_dice_ui();
         }
     }
@@ -24,7 +24,7 @@ pub fn on_dice_clear(&mut self) {
         // Slint's Discard closes the confirmation before calling this; a
         // native front end sends only this action, so close it here too.
         self.view.ui.show_dice_clear_confirm = false;
-        self.dice_rolls = Zeroizing::new(String::new());
+        self.keys.dice_rolls = Zeroizing::new(String::new());
         println!("cb: dice-clear");
         self.update_dice_ui();
     }
@@ -32,7 +32,7 @@ pub fn on_dice_clear(&mut self) {
 pub fn on_set_icloud_backup(&mut self, enabled: bool) {
         self.icloud_backup = enabled;
         println!("cb: set-icloud-backup {enabled}");
-        if let Some(material) = self.material.clone() {
+        if let Some(material) = self.keys.material.clone() {
             match keychain::store_secret_protected(KEYCHAIN_ACCOUNT, material.trim(), enabled) {
                 Ok(()) => {
                     // Re-stored under a new sync mode — still a saved key.
@@ -550,7 +550,7 @@ pub fn on_account_cancel(&mut self) {
             self.view.ui.screen = Route::Notebooks;
             return;
         }
-        if self.pending_import.take().is_some() {
+        if self.keys.pending_import.take().is_some() {
             self.view.ui.screen = Route::ImportKey; // abandon import → back to the import form
         } else {
             self.update_home();

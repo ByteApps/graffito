@@ -107,7 +107,7 @@ fn mark(st: &State) -> Mark {
         view: st.view.clone(),
         answers: st.welcome_answers,
         busy: st.welcome_busy,
-        has_phrase: st.pending_mnemonic.is_some(),
+        has_phrase: st.keys.pending_mnemonic.is_some(),
     }
 }
 
@@ -115,7 +115,7 @@ fn mark(st: &State) -> Mark {
 fn assert_unchanged(st: &State, m: &Mark, what: &str) {
     assert_eq!(st.welcome_answers, m.answers, "{what}: refused, so not answered");
     assert_eq!(st.welcome_busy, m.busy, "{what}: busy state untouched");
-    assert_eq!(st.pending_mnemonic.is_some(), m.has_phrase, "{what}: no phrase staged or dropped");
+    assert_eq!(st.keys.pending_mnemonic.is_some(), m.has_phrase, "{what}: no phrase staged or dropped");
     assert_eq!(st.view, m.view, "{what}: view (status, route, busy) untouched");
 }
 
@@ -125,7 +125,7 @@ fn assert_unchanged(st: &State, m: &Mark, what: &str) {
 fn assert_refused_answered(st: &State, m: &Mark, status: &str, what: &str) {
     assert_eq!(st.welcome_answers, m.answers + 1, "{what}: refused and answered once");
     assert_eq!(st.welcome_busy, m.busy, "{what}: busy state untouched");
-    assert_eq!(st.pending_mnemonic.is_some(), m.has_phrase, "{what}: no phrase staged or dropped");
+    assert_eq!(st.keys.pending_mnemonic.is_some(), m.has_phrase, "{what}: no phrase staged or dropped");
     assert_eq!(st.view.ui.status.as_str(), status, "{what}: the status says why");
     let mut seen = st.view.clone();
     seen.ui.status = m.view.ui.status.clone();
@@ -262,7 +262,7 @@ fn create_door_x_boot_pending() {
         let before = st.welcome_answers;
         run(&mut st, a.clone());
         assert_eq!(st.view.ui.screen, Route::Onboarding, "{name}: refused, not run");
-        assert!(st.pending_mnemonic.is_none(), "{name}");
+        assert!(st.keys.pending_mnemonic.is_none(), "{name}");
         assert_eq!(st.view.ui.status.as_str(), crate::copy::BOOT_CHECK_PENDING_STATUS, "{name}: says why");
         assert_eq!(st.view.onboarding.pending_create_words, 0, "{name}: the shell opens no confirmation");
         assert_eq!(st.welcome_answers, before + 1, "{name}: answered");
@@ -515,7 +515,7 @@ fn boot_answer_x_off_welcome() {
     assert!(st.view.onboarding.welcome_busy, "still checking");
     probe(&mut st, false);
     assert_eq!(st.view.ui.screen, Route::Onboarding, "nothing replayed");
-    assert!(st.pending_mnemonic.is_none());
+    assert!(st.keys.pending_mnemonic.is_none());
     assert_idle(&st, "terms");
 }
 
@@ -680,7 +680,7 @@ fn a_panicking_welcome_action_still_ends_busy() {
     let before = st.welcome_answers;
     run(&mut st, O::DoorCreateDevice(12));
     assert_eq!(st.view.ui.screen, Route::Onboarding, "never a silent replace");
-    assert!(st.pending_mnemonic.is_none(), "no phrase without the acknowledgement");
+    assert!(st.keys.pending_mnemonic.is_none(), "no phrase without the acknowledgement");
     assert_eq!(st.welcome_answers, before + 1, "the guard refused it and answered");
     run(&mut st, O::CreateAcknowledgeReplace);
     run(&mut st, O::DoorCreateDevice(12));

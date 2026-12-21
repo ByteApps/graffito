@@ -110,7 +110,7 @@ fn assert_refused(st: &mut State, name: &str, actions: Vec<Action>) {
         run(st, a);
     }
     assert_eq!(st.view, before, "{name}: a refused create changes nothing");
-    assert!(st.pending_mnemonic.is_none(), "{name}: no phrase was generated");
+    assert!(st.keys.pending_mnemonic.is_none(), "{name}: no phrase was generated");
     assert_eq!(st.view.ui.screen, Route::Onboarding, "{name}");
     assert_eq!(st.auto_unlock, auto, "{name}: auto_unlock untouched");
     assert_eq!(config_text(st), config, "{name}: the config is not rewritten");
@@ -134,7 +134,7 @@ fn assert_refused_checking(st: &mut State, name: &str, actions: Vec<Action>) {
     let mut seen = st.view.clone();
     seen.ui.status = before.ui.status.clone();
     assert_eq!(seen, before, "{name}: a refused create changes nothing else");
-    assert!(st.pending_mnemonic.is_none(), "{name}: no phrase was generated");
+    assert!(st.keys.pending_mnemonic.is_none(), "{name}: no phrase was generated");
     assert!(!st.has_material(), "{name}: nothing was activated");
 }
 
@@ -460,7 +460,7 @@ fn enough_rolls() -> Zeroizing<String> {
 /// nothing was staged (the guarded case). Built from State, as a user who
 /// wrote the words down would.
 fn quiz_answer(st: &State) -> crate::Secret {
-    let Some(phrase) = st.pending_mnemonic.clone() else { return crate::Secret::from("nope nope nope") };
+    let Some(phrase) = st.keys.pending_mnemonic.clone() else { return crate::Secret::from("nope nope nope") };
     let words: Vec<&str> = phrase.split(' ').collect();
     crate::Secret::from(st.quiz_indices.iter().map(|i| words[*i]).collect::<Vec<_>>().join(" "))
 }
@@ -482,7 +482,7 @@ fn regenerate_words_is_refused_with_a_saved_wallet_and_no_ack() {
     let mut st = saved_file_found();
     let config = config_text(&st);
     mint_continue_and_pass_the_quiz(&mut st, crate::BackupWordsAction::RegenerateWords.into());
-    assert!(st.pending_mnemonic.is_none(), "no phrase was minted");
+    assert!(st.keys.pending_mnemonic.is_none(), "no phrase was minted");
     assert!(!st.has_material(), "nothing was activated over the saved wallet");
     assert_eq!(st.view.ui.screen, Route::Onboarding);
     assert_eq!(config_text(&st), config, "the config is not rewritten");
@@ -493,14 +493,14 @@ fn regenerate_words_is_refused_with_a_saved_wallet_and_no_ack() {
 fn dice_continue_is_refused_with_a_saved_wallet_and_no_ack() {
     let mut st = saved_file_found();
     st.new_word_count = 12;
-    st.dice_rolls = enough_rolls();
+    st.keys.dice_rolls = enough_rolls();
     let config = config_text(&st);
     mint_continue_and_pass_the_quiz(&mut st, crate::DiceAction::DiceContinue.into());
-    assert!(st.pending_mnemonic.is_none(), "no phrase was staged");
+    assert!(st.keys.pending_mnemonic.is_none(), "no phrase was staged");
     assert!(!st.has_material(), "nothing was activated over the saved wallet");
     assert_eq!(st.view.ui.screen, Route::Onboarding);
     assert_eq!(config_text(&st), config, "the config is not rewritten");
-    assert_eq!(st.dice_rolls.len(), 120, "the rolls stay for a confirmed retry");
+    assert_eq!(st.keys.dice_rolls.len(), 120, "the rolls stay for a confirmed retry");
 }
 
 /// Positive controls (so the refusals above are not vacuous): after the
@@ -510,16 +510,16 @@ fn after_the_ack_regenerate_and_dice_continue_create_as_before() {
     let mut st = saved_file_found();
     run(&mut st, O::CreateAcknowledgeReplace);
     run(&mut st, O::DoorCreateDevice(12));
-    assert!(st.pending_mnemonic.is_some(), "the door staged a phrase");
+    assert!(st.keys.pending_mnemonic.is_some(), "the door staged a phrase");
     mint_continue_and_pass_the_quiz(&mut st, crate::BackupWordsAction::RegenerateWords.into());
     assert!(st.has_material(), "regenerate after the ack activates");
     assert_eq!(st.view.ui.screen, Route::Notebooks);
-    assert!(st.pending_mnemonic.is_none());
+    assert!(st.keys.pending_mnemonic.is_none());
 
     let mut st = saved_file_found();
     run(&mut st, O::CreateAcknowledgeReplace);
     st.new_word_count = 12;
-    st.dice_rolls = enough_rolls();
+    st.keys.dice_rolls = enough_rolls();
     mint_continue_and_pass_the_quiz(&mut st, crate::DiceAction::DiceContinue.into());
     assert!(st.has_material(), "dice continue after the ack activates");
     assert_eq!(st.view.ui.screen, Route::Notebooks);

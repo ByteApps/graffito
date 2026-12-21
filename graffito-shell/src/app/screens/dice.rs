@@ -18,7 +18,7 @@ impl State {
 pub fn update_dice_ui(&mut self) {
     let s = self;
     use app_core::identity::{dice_face_counts, dice_entropy, dice_min_rolls};
-    let rolls: &str = &s.dice_rolls;
+    let rolls: &str = &s.keys.dice_rolls;
     let count = rolls.len();
     let need = dice_min_rolls(s.new_word_count).unwrap_or(99);
     let hex_all = dice_entropy(rolls).map(hex::encode).unwrap_or_default();
@@ -47,7 +47,7 @@ pub fn update_dice_ui(&mut self) {
 
 impl State {
 pub fn on_dice_undo(&mut self) {
-        self.dice_rolls.pop();
+        self.keys.dice_rolls.pop();
         self.update_dice_ui();
     }
 
@@ -58,7 +58,7 @@ pub fn on_dice_continue(&mut self) {
             return;
         }
         let words = self.new_word_count;
-        let rolls = self.dice_rolls.clone();
+        let rolls = self.keys.dice_rolls.clone();
         match app_core::identity::mnemonic_from_dice(&rolls, words) {
             Ok(m) => {
                 // Counts only. Never the rolls (they are the seed) and never
@@ -72,7 +72,7 @@ pub fn on_dice_continue(&mut self) {
                 // can navigate back to the dice screen from here (back on the
                 // words screen goes to onboarding), so there is nothing to
                 // preserve them for.
-                self.dice_rolls = Zeroizing::new(String::new());
+                self.keys.dice_rolls = Zeroizing::new(String::new());
                 // The direct-from-Welcome marker has done its job.
                 if self.view.ui.return_screen == Route::Onboarding {
                     self.view.ui.return_screen = Route::Home;

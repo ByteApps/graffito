@@ -5,7 +5,7 @@ use crate::app::*;
 
 impl State {
 pub fn on_quiz_submit(&mut self, answer: String) {
-        let Some(phrase) = self.pending_mnemonic.clone() else { return };
+        let Some(phrase) = self.keys.pending_mnemonic.clone() else { return };
         let words: Vec<&str> = phrase.split(' ').collect();
         let expect: Vec<&str> = self.quiz_indices.iter().map(|i| words[*i]).collect();
         // Answer format: a client with one field per position joins them with

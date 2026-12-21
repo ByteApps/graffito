@@ -35,7 +35,7 @@ pub fn clear_reveal(&mut self) {
     s.view.private_keys.reveal_seedqr_image = Default::default();
     s.view.private_keys.reveal_nb_rows = Vec::new();
     s.view.private_keys.reveal_nb_index = 0;
-    s.reveal_formats = None;
+    s.keys.reveal_formats = None;
 }
 
 /// The active account's notebook picker rows for the Private-keys hex/WIF
@@ -86,7 +86,7 @@ pub fn on_private_select(&mut self, fmt: String) {
             println!("cb: private-select fmt={fmt}");
             return;
         }
-        let Some(f) = self.reveal_formats.as_ref() else { return };
+        let Some(f) = self.keys.reveal_formats.as_ref() else { return };
         self.view.private_keys.reveal_show_seedqr = false;
         match fmt {
             "recovery" => {

@@ -84,7 +84,7 @@ pub fn update_pq_keys_screen(&mut self) {
         .and_then(|i| app_core::pqkeys::receive_keypair(i, app_core::pqkeys::pq_alg(st.pq_level)))
         .map(|kp| app_core::pqkeys::fingerprint(&kp));
     st.view.quantum_keys.pq_key_fingerprint = fingerprint.unwrap_or_default().into();
-    let import_line = st.pq_imported.as_ref().map(|kp| {
+    let import_line = st.keys.pq_imported.as_ref().map(|kp| {
         format!(
             "{} · {}",
             app_core::pqkeys::from_pq_alg(kp.alg()).name(),
@@ -97,7 +97,7 @@ pub fn update_pq_keys_screen(&mut self) {
     // no separate reveal step (unlike the private half below screen 29's
     // export-warning modal).
     let public_qr = st
-        .pq_imported
+        .keys.pq_imported
         .as_ref()
         .map(|kp| qr::qr_matrix(&app_core::notes_core::pq::export_public(kp.alg(), kp.ek())));
     st.view.quantum_keys.pq_imported_public_qr = public_qr.unwrap_or_default();
@@ -131,7 +131,7 @@ pub fn do_pq_generate(&mut self) {
             println!("cb: pq-key-generate ok level={} fp={fp}", pq_level_str(level));
             s.view.quantum_keys.pq_gen_extra = "".into();
             s.view.ui.pq_import_source = "Generated on this device".into();
-            s.pq_imported = Some(kp);
+            s.keys.pq_imported = Some(kp);
             s.update_pq_keys_screen();
         }
         Err(e) => {
@@ -172,7 +172,7 @@ pub fn do_pq_import(&mut self) {
             println!("cb: pq-key-import ok fp={fp}");
             s.view.quantum_keys.pq_import_text = "".into();
             s.view.ui.pq_import_source = pq_import_source_label(&imported.source).into();
-            s.pq_imported = Some(kp);
+            s.keys.pq_imported = Some(kp);
             s.update_pq_keys_screen();
         }
         Err(e) => {
@@ -188,7 +188,7 @@ pub fn do_pq_import(&mut self) {
 /// notebooks), so whichever changes last always shows the right value.
 pub fn derive_leaf_value(&self, which: &str) -> Option<zeroize::Zeroizing<String>> {
     let s = self;
-    let material = s.material.as_ref().map(|z| zeroize::Zeroizing::new(String::from(z.as_str())))?;
+    let material = s.keys.material.as_ref().map(|z| zeroize::Zeroizing::new(String::from(z.as_str())))?;
     let index = s.view.private_keys.reveal_nb_index as u32;
     let f = app_core::keyexport::export_formats(&material, s.network, s.account, index).ok()?;
     match which {
@@ -209,13 +209,13 @@ pub fn derive_leaf_value(&self, which: &str) -> Option<zeroize::Zeroizing<String
 /// yet, or it was removed.
 pub fn ensure_pq_imported_loaded(&mut self) {
     let s = self;
-    if s.pq_imported.is_some() {
+    if s.keys.pq_imported.is_some() {
         return;
     }
     match keychain::load_secret_protected(PQ_IMPORTED_ACCOUNT, "unlock your quantum key") {
         Ok(Some(armor)) => match app_core::notes_core::pq::import_private(&armor) {
             Ok((alg, seed)) => {
-                s.pq_imported = Some(app_core::notes_core::pq::MlKemKeypair::from_seed(alg, &seed));
+                s.keys.pq_imported = Some(app_core::notes_core::pq::MlKemKeypair::from_seed(alg, &seed));
             }
             Err(e) => println!("cb: pq-key-import-load err={e}"),
         },
@@ -283,7 +283,7 @@ pub fn on_pq_import_file(&mut self) {
     }
 
 pub fn on_pq_generate(&mut self) {
-        if self.pq_imported.is_some() {
+        if self.keys.pq_imported.is_some() {
             self.pq_pending_replace = Some(PqReplaceKind::Generate);
             self.view.ui.pq_show_replace_confirm = true;
             return;
@@ -292,7 +292,7 @@ pub fn on_pq_generate(&mut self) {
     }
 
 pub fn on_pq_import_submit(&mut self) {
-        if self.pq_imported.is_some() {
+        if self.keys.pq_imported.is_some() {
             self.pq_pending_replace = Some(PqReplaceKind::Import);
             self.view.ui.pq_show_replace_confirm = true;
             return;
@@ -302,7 +302,7 @@ pub fn on_pq_import_submit(&mut self) {
 
 pub fn on_pq_import_remove(&mut self) {
         let _ = keychain::delete_secret(PQ_IMPORTED_ACCOUNT);
-        self.pq_imported = None;
+        self.keys.pq_imported = None;
         self.view.ui.pq_import_source = "".into();
         self.view.quantum_keys.pq_import_error = "".into();
         println!("cb: pq-key-remove");
@@ -310,7 +310,7 @@ pub fn on_pq_import_remove(&mut self) {
     }
 
 pub fn on_pq_imported_copy_public(&mut self) {
-        let Some(kp) = self.pq_imported.as_ref() else { return };
+        let Some(kp) = self.keys.pq_imported.as_ref() else { return };
         let armor = app_core::notes_core::pq::export_public(kp.alg(), kp.ek());
         let ok = self.host.set_clipboard_text(&armor);
         println!("cb: pq-key-export public len={}", armor.len());

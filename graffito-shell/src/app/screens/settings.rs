@@ -707,7 +707,7 @@ pub fn update_node_backend_ui(&mut self) {
         // Switch OFF: the Keychain is never consulted — fields reflect
         // whatever this session's in-memory slot holds (empty if nothing
         // was typed yet since launch).
-        match st.core_rpc_session_creds.get(st.network.as_str()) {
+        match st.keys.core_rpc_session_creds.get(st.network.as_str()) {
             Some((user, pass)) => {
                 st.view.settings.node_core_user = user.clone().into();
                 st.view.settings.node_core_pass = pass.to_string().into();
@@ -912,7 +912,7 @@ pub fn update_settings_identity(&mut self) {
     // silently. Recomputed here because this runs after every activate /
     // identity change, which is exactly when the answer can change.
     st.view.settings.key_protection_degraded = st.ident.is_some() && keychain::protection_degraded();
-    st.view.settings.settings_hierarchical = st.material
+    st.view.settings.settings_hierarchical = st.keys.material
             .as_deref()
             .map(|m| is_hierarchical(m, st.network))
             .unwrap_or(false);
@@ -923,7 +923,7 @@ pub fn update_settings_identity(&mut self) {
             .map(|ix| (ix.active(st.account).count(), ix.archived_count(st.account)))
             .unwrap_or((0, 0));
         let acct_part = if st
-            .material
+            .keys.material
             .as_deref()
             .map(|m| is_hierarchical(m, st.network))
             .unwrap_or(false)
@@ -999,7 +999,7 @@ pub fn core_rpc_creds_for(&self, base: &str, network: Network) -> Option<(String
     let keychain_creds =
         if persist { keychain::load_rpc_creds(network.as_str()).ok().flatten() } else { None };
     let session_creds = if !persist {
-        st.core_rpc_session_creds.get(network.as_str()).map(|(u, p)| (u.clone(), p.to_string()))
+        st.keys.core_rpc_session_creds.get(network.as_str()).map(|(u, p)| (u.clone(), p.to_string()))
     } else {
         None
     };
@@ -1026,7 +1026,7 @@ pub fn flush_core_rpc_migration(&mut self) {
     let pending: Vec<String> = s.core_rpc_migrate_pending.drain().collect();
     for net in pending {
         let Some((user, pass)) =
-            s.core_rpc_session_creds.get(&net).map(|(u, p)| (u.clone(), p.to_string()))
+            s.keys.core_rpc_session_creds.get(&net).map(|(u, p)| (u.clone(), p.to_string()))
         else {
             continue;
         };
@@ -1037,7 +1037,7 @@ pub fn flush_core_rpc_migration(&mut self) {
             &net,
             &user,
             &pass,
-            &mut s.core_rpc_session_creds,
+            &mut s.keys.core_rpc_session_creds,
             |u, p| keychain::store_rpc_creds(&net_for_store, u, p),
             || Ok(()), // never reached: user/pass are non-empty by construction
         );
@@ -1050,7 +1050,7 @@ pub fn flush_core_rpc_migration(&mut self) {
                 // so drop it explicitly, same as `on_set_node_core_save_creds`
                 // does on its own ON transition.
                 if persist {
-                    s.core_rpc_session_creds.remove(&net);
+                    s.keys.core_rpc_session_creds.remove(&net);
                 }
                 println!("cb: core-rpc-migrate net={net} persist={persist} ok");
             }
@@ -1170,7 +1170,7 @@ pub fn on_open_info(&mut self, kind: String) {
     }
 
 pub fn on_open_account_picker(&mut self) {
-        let Some(material) = self.material.as_ref().map(|z| String::from(z.as_str())) else { return };
+        let Some(material) = self.keys.material.as_ref().map(|z| String::from(z.as_str())) else { return };
         println!("cb: account-picker open");
         let page = self.account / 5;
         self.view.account_picker.account_pick_mode = "switch".into();
@@ -1192,7 +1192,7 @@ pub fn on_set_network(&mut self, net: String) {
         self.nb_index = 0;
         // Same key material, new network: re-derive + reload store.
         let material = crate::app::app_key_env()
-            .or_else(|| self.material.as_ref().map(|z| String::from(z.as_str())));
+            .or_else(|| self.keys.material.as_ref().map(|z| String::from(z.as_str())));
         if let Some(m) = material {
             match self.activate(&m, false) {
                 Ok(()) => {
@@ -1310,7 +1310,7 @@ pub fn on_set_node_address(&mut self, t: String) {
                         &net,
                         user,
                         pass,
-                        &mut self.core_rpc_session_creds,
+                        &mut self.keys.core_rpc_session_creds,
                         |u, p| keychain::store_rpc_creds(&net, u, p),
                         || keychain::delete_rpc_creds(&net),
                     );
@@ -1381,7 +1381,7 @@ pub fn on_set_node_custom(&mut self, t: String) {
                 &net,
                 user,
                 pass,
-                &mut self.core_rpc_session_creds,
+                &mut self.keys.core_rpc_session_creds,
                 |u, p| keychain::store_rpc_creds(&net, u, p),
                 || keychain::delete_rpc_creds(&net),
             );
@@ -1406,7 +1406,7 @@ pub fn on_set_node_core_creds(&mut self, user: String, pass: String) {
             &net,
             &user,
             &pass,
-            &mut self.core_rpc_session_creds,
+            &mut self.keys.core_rpc_session_creds,
             |u, p| keychain::store_rpc_creds(&net, u, p),
             || keychain::delete_rpc_creds(&net),
         );
@@ -1449,10 +1449,10 @@ pub fn on_set_node_core_save_creds(&mut self, enabled: bool) {
                 self.core_rpc_save_creds.insert(net_key.clone(), enabled);
                 match session {
                     Some(entry) => {
-                        self.core_rpc_session_creds.insert(net_key, entry);
+                        self.keys.core_rpc_session_creds.insert(net_key, entry);
                     }
                     None => {
-                        self.core_rpc_session_creds.remove(&net_key);
+                        self.keys.core_rpc_session_creds.remove(&net_key);
                     }
                 }
                 self.save_config();
@@ -1501,7 +1501,7 @@ pub fn on_set_explorer_custom(&mut self, t: String) {
 
 pub fn on_reveal_public(&mut self) {
         let material = crate::app::app_key_env()
-            .or_else(|| self.material.as_ref().map(|z| String::from(z.as_str())));
+            .or_else(|| self.keys.material.as_ref().map(|z| String::from(z.as_str())));
         let Some(material) = material else {
             self.view.public_keys.reveal_public_rows = Vec::new();
             self.view.ui.reveal_fingerprint = "".into();
@@ -1604,7 +1604,7 @@ pub fn on_reveal_public(&mut self) {
                         self.view.private_keys.reveal_nb_rows = self.private_nb_rows();
                         self.view.private_keys.reveal_nb_index = self.nb_index as i32;
                         println!("cb: reveal-private ok");
-                        self.reveal_formats = Some(f);
+                        self.keys.reveal_formats = Some(f);
                         self.view.ui.status = "".into();
                         self.view.ui.screen = Route::PrivateKeys;
                     }

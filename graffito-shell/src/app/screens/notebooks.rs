@@ -23,7 +23,7 @@ pub fn append_notebook_picker_rows(&mut self, start: u32, mode: &str) {
 /// or appending to it), then probe the new ones' used/new status off-thread.
 fn notebook_picker_rows(&mut self, start: u32, append: bool, mode: &str) {
     let st = self;
-    if st.material.is_none() {
+    if st.keys.material.is_none() {
         st.view.account_picker.accounts_loading = false;
         return;
     }
@@ -100,7 +100,7 @@ pub fn ensure_notebook(&mut self, index: u32) {
     }
     st.save_notebooks();
     if !st.nb_addrs.iter().any(|(a, ..)| *a == index) {
-        if let Some(material_str) = st.material.as_deref() {
+        if let Some(material_str) = st.keys.material.as_deref() {
             if let Ok(material) = parse_key_material(material_str, st.network) {
                 if let Ok(i) = realize(&material, st.network, account, index) {
                     st.nb_addrs.push((
@@ -120,7 +120,7 @@ pub fn ensure_notebook(&mut self, index: u32) {
 pub fn update_notebook_list(&mut self) {
     let st = self;
     let Some(ix) = &st.notebooks else { return };
-    st.view.notebooks.can_create_notebook = st.material
+    st.view.notebooks.can_create_notebook = st.keys.material
             .as_deref()
             .map(|m| is_multi_notebook(m, st.network))
             .unwrap_or(false);
@@ -248,7 +248,7 @@ pub fn open_settings_screen(&mut self, subset_compose: bool) {
     }
 
 pub fn on_open_notebook(&mut self, index: i32) {
-        let Some(material) = self.material.as_ref().map(|z| String::from(z.as_str())) else {
+        let Some(material) = self.keys.material.as_ref().map(|z| String::from(z.as_str())) else {
             return;
         };
         self.nb_index = index.max(0) as u32;
@@ -269,7 +269,7 @@ pub fn on_create_notebook(&mut self) {
         // account picker (used/new pills + balances) so recovering a used
         // address is a visible choice; the naming dialog follows the pick.
         // Nothing is derived or persisted until the dialog's Create.
-        let Some(material) = self.material.as_ref().map(|z| String::from(z.as_str())) else {
+        let Some(material) = self.keys.material.as_ref().map(|z| String::from(z.as_str())) else {
             return;
         };
         if !is_multi_notebook(&material, self.network) {

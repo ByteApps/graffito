@@ -145,7 +145,7 @@ pub fn stage_new_mnemonic(&mut self, phrase: String) {
         println!("cb-test: words={phrase}");
     }
     set_backup_words(&*s.host, &mut s.view, &phrase);
-    s.pending_mnemonic = Some(Zeroizing::new(phrase));
+    s.keys.pending_mnemonic = Some(Zeroizing::new(phrase));
     // New key on an online device → default the iCloud backup ON when iCloud
     // is available (the user can still turn it off).
     let avail = keychain::icloud_available();
@@ -366,7 +366,7 @@ pub fn finish_restore(&mut self, r: Result<Option<String>, String>) {
 
 pub fn on_door_import(&mut self) {
         println!("cb: door=import");
-        self.dice_rolls = Zeroizing::new(String::new());
+        self.keys.dice_rolls = Zeroizing::new(String::new());
         self.view.backup_words.entropy_salt = "".into();
         self.view.import_key.import_notice = "".into();
         // The text is kept when the door is reopened, so readiness and the
@@ -390,7 +390,7 @@ pub fn on_door_create(&mut self, words: i32) {
         println!("cb: door=create words={words}");
         self.view.backup_words.entropy_salt = "".into();
         self.new_word_count = words as usize;
-        self.dice_rolls = Zeroizing::new(String::new());
+        self.keys.dice_rolls = Zeroizing::new(String::new());
         self.view.ui.new_word_count = words;
         self.view.backup_words.seed_from_dice = false;
         self.view.ui.return_screen = Route::Home;
@@ -410,7 +410,7 @@ fn begin_direct_create(&mut self, words: i32, keep_dice: bool) -> bool {
         // length (the old dice door's intent); a different length, another
         // door, an explicit clear or a finished create wipes them.
         if !(keep_dice && self.new_word_count == words as usize) {
-            self.dice_rolls = Zeroizing::new(String::new());
+            self.keys.dice_rolls = Zeroizing::new(String::new());
         }
         self.new_word_count = words as usize;
         self.view.ui.new_word_count = words;

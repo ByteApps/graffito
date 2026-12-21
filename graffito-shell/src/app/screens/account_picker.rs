@@ -71,7 +71,7 @@ impl State {
 /// of the ACTIVE account: create-notebook / consolidate-destination rows).
 pub fn index_rows_from(&self, start: u32, count: u32) -> Vec<crate::AccountItem> {
     let st = self;
-    let Some(material_str) = st.material.as_deref() else { return vec![] };
+    let Some(material_str) = st.keys.material.as_deref() else { return vec![] };
     let Ok(material) = parse_key_material(material_str, st.network) else { return vec![] };
     let active = st.ident.as_ref().map(|i| i.index);
     (start..start.saturating_add(count).min(MAX_INDEX))
@@ -103,12 +103,12 @@ pub fn on_accounts_page(&mut self, delta: i32) {
             return;
         }
         let material = self
-            .pending_import
+            .keys.pending_import
             .as_ref()
-            .or(self.material.as_ref())
+            .or(self.keys.material.as_ref())
             .map(|z| String::from(z.as_str()));
         let Some(material) = material else { return };
-        let active = if self.pending_import.is_some() { None } else { Some(self.account) };
+        let active = if self.keys.pending_import.is_some() { None } else { Some(self.account) };
         // Deprecated paging: replaces the list with the one page, as before.
         let rows = account_rows(&material, self.network, page, active);
         self.view.account_picker.account_page = page as i32;
@@ -161,11 +161,11 @@ fn append_more_accounts(&mut self) {
             return;
         }
         let material = self
-            .pending_import
+            .keys.pending_import
             .as_ref()
-            .or(self.material.as_ref())
+            .or(self.keys.material.as_ref())
             .map(|z| String::from(z.as_str()));
-        let active = if self.pending_import.is_some() { None } else { Some(self.account) };
+        let active = if self.keys.pending_import.is_some() { None } else { Some(self.account) };
         let rows = match material {
             Some(m) => account_rows_from(&m, self.network, start, PAGE_ROWS, active),
             None => Vec::new(),
@@ -256,7 +256,7 @@ pub fn on_pick_account(&mut self, idx: i32) {
             }
             let name = self.view.account_picker.nb_create_name.trim().to_string();
             println!("cb: create-notebook index={index}");
-            let Some(material) = self.material.as_ref().map(|z| String::from(z.as_str())) else {
+            let Some(material) = self.keys.material.as_ref().map(|z| String::from(z.as_str())) else {
                 return;
             };
             self.nb_index = index;
@@ -285,10 +285,10 @@ pub fn on_pick_account(&mut self, idx: i32) {
         // never set `pending_import` any more (removed in on_import_confirm),
         // so this always falls back to the current identity's material.
         let Some(material) = self
-            .pending_import
+            .keys.pending_import
             .take()
             .map(|z| String::from(z.as_str()))
-            .or_else(|| self.material.as_ref().map(|z| String::from(z.as_str())))
+            .or_else(|| self.keys.material.as_ref().map(|z| String::from(z.as_str())))
         else {
             return;
         };

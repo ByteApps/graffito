@@ -327,7 +327,7 @@ pub fn pick_contact_core(&mut self, addr: &str) {
     st.view.compose.pq_passphrase_text = "".into();
     st.view.compose.pq_mlkem_enabled = false;
     st.pq_passphrase_verified = false;
-    st.pq_passphrase_generated = None;
+    st.keys.pq_passphrase_generated = None;
     st.pq_recipient_cache = None;
     st.view.ui.screen = Route::Compose;
     st.refresh_compose();

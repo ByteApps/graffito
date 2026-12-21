@@ -189,7 +189,7 @@ fn a_successful_create_clears_the_state() {
     run(&mut st, crate::BackupWordsAction::BackupContinue);
     assert_eq!(st.view.ui.screen, Route::Quiz);
     assert_key_lost(&st, "mid-create: nothing saved yet");
-    let phrase = st.pending_mnemonic.clone().unwrap();
+    let phrase = st.keys.pending_mnemonic.clone().unwrap();
     let answer: Vec<String> =
         st.quiz_indices.iter().map(|i| phrase.split(' ').nth(*i).unwrap().to_string()).collect();
     run(&mut st, crate::QuizAction::QuizSubmit(crate::Secret::from(answer.join(" ").as_str())));
@@ -283,7 +283,7 @@ fn every_create_is_refused_while_key_lost_without_the_acknowledgement() {
             run(&mut st, a);
         }
         assert_eq!(st.view, before, "{name}: a refused create changes nothing");
-        assert!(st.pending_mnemonic.is_none(), "{name}: no phrase was generated");
+        assert!(st.keys.pending_mnemonic.is_none(), "{name}: no phrase was generated");
         assert_eq!(st.view.ui.screen, Route::Onboarding, "{name}");
     }
 }
