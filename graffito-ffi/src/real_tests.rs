@@ -821,7 +821,10 @@ fn a_dead_actor_is_visible_and_keeps_the_slot_until_shutdown() {
     let (early_tx, early_rx) = channel();
     app.subscribe(Arc::new(Failed(Mutex::new(early_tx))));
     let early = early_rx.recv_timeout(Duration::from_secs(30)).expect("no Failed notification");
-    assert_eq!(early, vec![ViewSection::Failed]);
+    // The getters still serve the pre-boot seed (Welcome busy, never
+    // published over), which differs from the defaults a client may hold, so
+    // the replay names Onboarding as well (`replay_sections`).
+    assert_eq!(early, vec![ViewSection::Onboarding, ViewSection::Failed]);
     let end = Instant::now() + Duration::from_secs(30);
     while app.is_alive() {
         assert!(Instant::now() < end, "the failed actor never reported");
@@ -832,6 +835,7 @@ fn a_dead_actor_is_visible_and_keeps_the_slot_until_shutdown() {
     app.subscribe(Arc::new(Failed(Mutex::new(tx))));
     let heard = rx.recv_timeout(Duration::from_secs(30)).expect("no Failed notification");
     assert_eq!(heard, vec![ViewSection::Failed]);
+    assert!(app.onboarding().welcome_busy, "a dead app's Welcome stays busy: nothing on it can run");
     // dispatch is refused loudly, not queued behind a dead thread.
     app.dispatch(Action::Ui(UiAction::DiceRoll(1)));
     assert_eq!(app.ui().dice_count, 0);
