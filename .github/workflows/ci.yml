@@ -47,6 +47,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Fetch git dependencies over https
         run: git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+      # These two lints used to run only in the Android shards, which a docs-only PR now skips.
+      - name: Gate entries and contract changelog files are well formed
+        run: scripts/gather-gates.sh --self-test && scripts/gather-gates.sh --check && scripts/gather-contract-changelog.sh --check
       # The key-review gate itself is .github/workflows/key-review.yml (pull_request_target: it runs the BASE
       # branch's copy, so a PR cannot edit it away). This job only tests the checker and its path list.
       - name: Key-review checker and path list
@@ -155,6 +158,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       apple: ${{ steps.paths.outputs.apple }}
+      android: ${{ steps.paths.outputs.android }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -164,11 +168,19 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          if [ "$EVENT" != pull_request ]; then echo "apple=true" >> "$GITHUB_OUTPUT"; echo "$EVENT: all jobs"; exit 0; fi
+          if [ "$EVENT" != pull_request ]; then echo "apple=true" >> "$GITHUB_OUTPUT"; echo "android=true" >> "$GITHUB_OUTPUT"; echo "$EVENT: all jobs"; exit 0; fi
           # A pull_request run checks out the merge commit: its first parent is the base, so this is the PR's change.
           git diff --name-only HEAD^1 HEAD > changed.txt
           echo "$(wc -l < changed.txt) changed files"
           apple_relevant="$(grep -vE '^(android/|docs/|scripts/check-bare-clicks\.sh$|scripts/check-bare-launches\.sh$|scripts/check-android-ids\.py$|scripts/check-design-defects\.py$|scripts/check-key-review\.py$|scripts/key-paths\.txt$|\.github/workflows/key-review\.yml$|[^/]+\.md$)' changed.txt || true)"
+          # The Android jobs skip only when every changed file is documentation (docs/, plans/, a top-level *.md).
+          android_relevant="$(grep -vE '^(docs/|plans/|[^/]+\.md$)' changed.txt || true)"
+          if [ -n "$android_relevant" ]; then
+            echo "android=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "android=false" >> "$GITHUB_OUTPUT"
+            echo "Docs-only change: Android jobs skip (their required checks report as skipped, which counts as passed)"
+          fi
           if [ -n "$apple_relevant" ]; then
             echo "apple=true" >> "$GITHUB_OUTPUT"
             echo "Mac and iOS jobs run; first files that need them:"; echo "$apple_relevant" | head -5
@@ -237,7 +249,8 @@ jobs:
         run: cargo build --locked --bin graffito --target aarch64-apple-ios
 
   android-app:
-    if: ${{ !inputs.apple_only }}
+    needs: changes
+    if: ${{ !inputs.apple_only && needs.changes.outputs.android == 'true' }}
     name: Android app (build)
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -279,7 +292,8 @@ jobs:
   # check keeps its name: native-android-app below waits for every shard and
   # checks the combined totals and that every class reported results.
   native-android-shard:
-    if: ${{ !inputs.apple_only }}
+    needs: changes
+    if: ${{ !inputs.apple_only && needs.changes.outputs.android == 'true' }}
     name: Native Android tests (shard ${{ matrix.shard }} of 4)
     runs-on: ubuntu-latest
     # Step limits: Gradle 30 + system image 5 + emulator 40 = 75 min. The UniFFI build has no step limit (only a
@@ -308,7 +322,11 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - uses: gradle/actions/setup-gradle@v4
+      # Pinned to a commit (v4.4.4). cache-read-only: false lets PR runs save the Gradle dependency cache too (the
+      # default saves only from the default branch), so Maven Central is not hit on every shard (HTTP 429, #141).
+      - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+        with:
+          cache-read-only: false
       - name: No bare performClick in instrumentation tests
         run: scripts/check-bare-clicks.sh
       - name: No bare MainActivity launch in instrumentation tests
@@ -501,8 +519,10 @@ jobs:
   # as ANDROID_TEST_FLOOR in scripts/native-verify.sh), and every test class
   # in the suite reported results, so a class no shard ran cannot pass.
   native-android-app:
-    if: ${{ always() && !inputs.apple_only }}
-    needs: native-android-shard
+    # A docs-only PR skips the shards and this job, and a skipped required check counts as passed (as with the Apple
+    # jobs). If the "changes" job itself failed, run anyway: the shards are then skipped, and "Every shard passed" fails.
+    if: ${{ always() && !inputs.apple_only && (needs.changes.outputs.android == 'true' || needs.changes.result != 'success') }}
+    needs: [changes, native-android-shard]
     name: Native Android app (build + instrumentation tests)
     runs-on: ubuntu-latest
     timeout-minutes: 10

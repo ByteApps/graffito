@@ -32,6 +32,8 @@ Look at:
 
 Then run Claude Code's built-in `/code-review` at medium effort on the PR (`/code-review medium --include-nits <PR URL>`; give the full URL, since a bare number resolves against whatever repo the session started in). `--include-nits` matters: a broken CLAUDE.md or REVIEW.md rule is graded a nit and is otherwise left out. Run it from a worktree of the PR's branch, so the files it reads for context match the diff. It is an independent pass for correctness bugs, and its value is that it is independent: whoever briefed or wrote the change shares its assumptions. Use the max or ultra levels only when the maintainer asks.
 
+Keep the review loop cheap. Review a finished PR once per PR head, with `--max-findings 8`; a push that moves the head is the only reason for another run (the user-level `review-repeat-guard` hook denies a repeat on an unchanged head). Every fix round goes to a fresh agent with a short brief (the finding, the file, the done-command, a token budget), never a resumed large one, and `scripts/host-check.sh` runs once before the push, not after every edit.
+
 ### When a review finds something
 
 The same loop for every reviewer: `/code-review`, `/security-review`, the design reviewer, the key and encryption reviewer, and a failed CI run.
