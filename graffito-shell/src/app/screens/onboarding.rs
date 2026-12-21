@@ -138,15 +138,16 @@ pub fn activate_restored(&mut self, material: String, onboarding: bool) {
 /// phrase: render the numbered grid, stash it as pending, default the iCloud
 /// backup, and open the write-it-down screen. Factored out when dice landed so
 /// the two paths can never drift on the iCloud default or the grid format.
-pub fn stage_new_mnemonic(&mut self, phrase: String) {
+pub fn stage_new_mnemonic(&mut self, words: Zeroizing<String>) {
     let s = self;
+    let phrase: &str = words.as_str();
     if crate::app::screens::backup_words::test_hooks_show_words() {
         // TEST ONLY (env-gated): lets the UI e2e complete the backup quiz.
         // Never set outside automation.
         println!("cb-test: words={phrase}");
     }
-    set_backup_words(&*s.host, &mut s.view, &phrase);
-    s.keys.pending_mnemonic = Some(Zeroizing::new(phrase));
+    set_backup_words(&*s.host, &mut s.view, phrase);
+    s.keys.pending_mnemonic = Some(words);
     // New key on an online device → default the iCloud backup ON when iCloud
     // is available (the user can still turn it off).
     let avail = keychain::icloud_available();
@@ -439,7 +440,7 @@ pub fn on_door_create_device(&mut self, words: i32) {
         // into this key (or into a later "Regenerate").
         self.view.backup_words.entropy_salt = "".into();
         match generate_mnemonic(words as usize) {
-            Ok(m) => self.stage_new_mnemonic(m.to_string()),
+            Ok(m) => self.stage_new_mnemonic(app_core::identity::mnemonic_phrase(&m)),
             Err(e) => self.view.ui.status = format!("{e}").into(),
         }
     }
@@ -490,7 +491,7 @@ pub fn on_door_create_with_salt(&mut self, words: i32) {
                 // The salt stays while the user is in this create flow
                 // (Regenerate mixes it again); it is cleared when the quiz
                 // passes, on Back to Welcome, or when another door is entered.
-                self.stage_new_mnemonic(m.to_string());
+                self.stage_new_mnemonic(app_core::identity::mnemonic_phrase(&m));
             }
             Err(e) => self.view.ui.status = format!("{e}").into(),
         }

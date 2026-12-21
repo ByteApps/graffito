@@ -232,3 +232,47 @@ fn the_copy_scanner_flags_copies_and_spares_writes() {
     assert!(plain_copies("let m = st.keys.material.clone();").is_empty());
     assert!(plain_copies("let ok = st.keys.material_cache.to_string();").is_empty());
 }
+
+/// Code lines of `src` (lines starting with `//` dropped).
+fn code_lines(src: &str) -> impl Iterator<Item = &str> {
+    src.lines().filter(|l| !l.trim_start().starts_with("//"))
+}
+
+/// The recovery phrase leaves a `Mnemonic` only through
+/// `app_core::identity::mnemonic_phrase` (one pre-sized wipe-on-drop
+/// buffer), never `Display`, which reallocates a plain `String`.
+#[test]
+fn staged_phrases_never_come_from_display() {
+    for (name, src) in [
+        ("backup_words.rs", include_str!("../src/app/screens/backup_words.rs")),
+        ("dice.rs", include_str!("../src/app/screens/dice.rs")),
+        ("entropy_source.rs", include_str!("../src/app/screens/entropy_source.rs")),
+        ("onboarding.rs", include_str!("../src/app/screens/onboarding.rs")),
+        ("keyexport.rs", include_str!("../../app-core/src/keyexport.rs")),
+    ] {
+        let bad: Vec<&str> = code_lines(src).filter(|l| l.contains("m.to_string()")).collect();
+        assert!(bad.is_empty(), "{name}: a mnemonic copied through Display: {bad:?}");
+    }
+    let onboarding = include_str!("../src/app/screens/onboarding.rs");
+    assert!(onboarding.contains("pub fn stage_new_mnemonic(&mut self, words: Zeroizing<String>)"));
+}
+
+/// The quiz borrows the typed words and keeps its lowercased copies
+/// wipe-on-drop; the dispatcher does not copy the answer out of its `Secret`.
+#[test]
+fn quiz_answer_is_borrowed_and_wiped() {
+    let quiz = include_str!("../src/app/screens/quiz.rs");
+    assert!(quiz.contains("pub fn on_quiz_submit(&mut self, answer: &str)"));
+    let bad: Vec<&str> = code_lines(quiz).filter(|l| l.contains("Vec<String>")).collect();
+    assert!(bad.is_empty(), "quiz.rs: plain answer words: {bad:?}");
+    let dispatch = include_str!("../src/app/dispatch.rs");
+    assert!(dispatch.contains("QuizAction::QuizSubmit(a0) => self.on_quiz_submit(a0.as_str()),"));
+}
+
+/// A failed import logs a fixed token, never the error's text.
+#[test]
+fn import_failures_log_fixed_tokens() {
+    let src = include_str!("../src/app/screens/import_key.rs");
+    let bad: Vec<&str> = code_lines(src).filter(|l| l.contains("cb: import err={")).collect();
+    assert!(bad.is_empty(), "import_key.rs logs error text: {bad:?}");
+}

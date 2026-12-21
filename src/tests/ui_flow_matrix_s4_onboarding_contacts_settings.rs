@@ -72,7 +72,7 @@ fn create_seed_backup_quiz_lands_on_notebook_list_named_notebook_1() {
 
     // Wrong answer: stays on the quiz, no identity yet.
     st.sync_in(&app);
-    st.on_quiz_submit("definitely wrong words here".into());
+    st.on_quiz_submit("definitely wrong words here");
     st.sync_out(&app);
     assert!(st.identity().is_none(), "a wrong quiz answer must not activate anything");
     assert!(!app.global::<Ui>().get_status().is_empty(), "a mismatch must surface a status message");
@@ -86,7 +86,7 @@ fn create_seed_backup_quiz_lands_on_notebook_list_named_notebook_1() {
     // user would see too until Settings points at one (S4's Mac leg does
     // that next, via `set_node_via_settings`). Not this leg's contract.
     st.sync_in(&app);
-    st.on_quiz_submit(answer.into());
+    st.on_quiz_submit(&answer);
     st.sync_out(&app);
     let ident = st.identity().expect("quiz ok must activate");
     assert_eq!(ident.kind, "mnemonic");

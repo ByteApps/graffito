@@ -65,7 +65,7 @@ pub fn on_dice_continue(&mut self) {
                 // the hash or any prefix of it: the hash is the seed entropy,
                 // shown on screen only and never logged.
                 println!("cb: dice-continue rolls={} words={words}", rolls.len());
-                self.stage_new_mnemonic(m.to_string());
+                self.stage_new_mnemonic(app_core::identity::mnemonic_phrase(&m));
                 // The rolls ARE the seed, so drop them the moment the mnemonic
                 // exists — holding them for the rest of the session would keep
                 // a second copy of the secret in memory for no reason. Nothing

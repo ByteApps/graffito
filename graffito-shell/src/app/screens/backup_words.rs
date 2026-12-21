@@ -20,10 +20,12 @@ pub fn on_regenerate_words(&mut self) {
         let salt = Zeroizing::new(self.view.backup_words.entropy_salt.as_str().to_string());
         match generate_mnemonic_with_salt(count, &salt) {
             Ok(m) => {
-                // The words go straight into a wipe-on-drop string, and the
-                // `Mnemonic` (bip39's `zeroize` feature: `ZeroizeOnDrop`)
-                // wipes its word indices as it is dropped here.
-                let words = Zeroizing::new(m.to_string());
+                // The words are written into one wipe-on-drop string sized
+                // for the longest phrase, so it never reallocates (no
+                // `Display`, which grows a plain `String` and frees unwiped
+                // prefixes), and the `Mnemonic` (bip39's `zeroize` feature:
+                // `ZeroizeOnDrop`) wipes its word indices as it is dropped here.
+                let words = app_core::identity::mnemonic_phrase(&m);
                 drop(m);
                 let phrase: &str = words.as_str();
                 if crate::app::screens::backup_words::test_hooks_show_words() {

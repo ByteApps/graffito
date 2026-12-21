@@ -29,7 +29,7 @@ pub fn on_pick_entropy_source(&mut self, kind: String) {
             _ => match generate_mnemonic(words) {
                 Ok(m) => {
                     self.view.backup_words.seed_from_dice = false;
-                    self.stage_new_mnemonic(m.to_string());
+                    self.stage_new_mnemonic(app_core::identity::mnemonic_phrase(&m));
                 }
                 Err(e) => self.view.ui.status = format!("{e}").into(),
             },

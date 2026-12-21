@@ -180,7 +180,7 @@ impl State {
 
     pub fn dispatch_quiz(&mut self, a: QuizAction) {
         match a {
-            QuizAction::QuizSubmit(a0) => self.on_quiz_submit(a0.as_str().into()),
+            QuizAction::QuizSubmit(a0) => self.on_quiz_submit(a0.as_str()),
         }
     }
 

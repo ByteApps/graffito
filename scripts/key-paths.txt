@@ -148,6 +148,8 @@ android/native/app/src/main/java/com/byteapps/graffito/ui/screens/KeyScreens.kt
 # note's passphrase field.
 android/native/app/src/main/java/com/byteapps/graffito/ui/QrCode.kt
 android/native/app/src/main/java/com/byteapps/graffito/ui/screens/NoteScreen.kt
+# The settings screen's masked node RPC password field.
+android/native/app/src/main/java/com/byteapps/graffito/ui/screens/SettingsScreen.kt
 android/biometric/WindowSecure.java
 android/biometric/BiometricBridge.java
 

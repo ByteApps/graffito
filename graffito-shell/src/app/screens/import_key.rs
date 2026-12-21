@@ -5,8 +5,8 @@ use crate::app::*;
 
 /// The plain-language failure for text that is not importable. Never echoes
 /// the text and never says which word is wrong (the old text did, by index).
-const PHRASE_INVALID: &str = "This isn't a valid recovery phrase. Check each word for typos.";
-const KEY_INVALID: &str = "This isn't a valid key.";
+pub(crate) const PHRASE_INVALID: &str = "This isn't a valid recovery phrase. Check each word for typos.";
+pub(crate) const KEY_INVALID: &str = "This isn't a valid key.";
 
 fn plain_import_error(e: &app_core::Error, text: &str) -> String {
     use app_core::Error as E;
@@ -218,6 +218,8 @@ pub fn on_import_confirm(&mut self, text: &str) {
             // the view or the log.
             println!("cb: import err=invalid");
             let msg = plain_import_error(e, text.trim());
+            // An earlier valid text may have set it; this text is not importable.
+            self.view.import_key.import_ready = false;
             self.view.import_key.import_feedback_ok = false;
             self.view.import_key.import_feedback_kind = crate::ImportFeedbackKind::Invalid(msg.clone());
             self.view.import_key.import_feedback = msg;
@@ -251,7 +253,8 @@ pub fn on_import_confirm(&mut self, text: &str) {
                 }
             }
             Err(e) => {
-                println!("cb: import err={e}");
+                // A fixed token: the error's text stays in the view only.
+                println!("cb: import err=activate");
                 // Not `import_invalid`: the text itself parsed, so a retry
                 // (a keychain hiccup) must stay possible.
                 self.view.import_key.import_feedback_ok = false;

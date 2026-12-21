@@ -561,13 +561,13 @@ pub fn run() {
                     // The shell router's SeedQR rule, so a printable text QR
                     // of compact length is text here too, not a phrase.
                     Ok(Some(payload)) => match graffito_shell::scan::key_scan_mnemonic(&payload) {
-                        Some(m) => m.to_string(),
-                        None => String::from_utf8_lossy(&payload).to_string(),
+                        Some(m) => app_core::identity::mnemonic_phrase(&m),
+                        None => zeroize::Zeroizing::new(String::from_utf8_lossy(&payload).into_owned()),
                     },
-                    Ok(None) => String::new(),
+                    Ok(None) => zeroize::Zeroizing::new(String::new()),
                     Err(e) => {
                         println!("cb: import-scan err={e}");
-                        String::new()
+                        zeroize::Zeroizing::new(String::new())
                     }
                 };
                 post_via(&weak, move |s| {

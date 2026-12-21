@@ -107,7 +107,7 @@ pub fn export_formats(
 
     // The mnemonic itself (seed-derived identities).
     if let KeyMaterial::Mnemonic(m) = &material {
-        f.mnemonic = Some(Zeroizing::new(m.to_string()));
+        f.mnemonic = Some(crate::identity::mnemonic_phrase(m));
     }
 
     // Watch-only: the descriptor is public and is exactly what re-imports.
