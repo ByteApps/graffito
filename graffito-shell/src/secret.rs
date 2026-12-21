@@ -36,6 +36,13 @@ impl From<String> for Secret {
     }
 }
 
+/// Moves an already wipe-on-drop buffer in, without a copy.
+impl From<Zeroizing<String>> for Secret {
+    fn from(s: Zeroizing<String>) -> Self {
+        Secret(s)
+    }
+}
+
 impl From<&str> for Secret {
     fn from(s: &str) -> Self {
         Secret(Zeroizing::new(s.to_string()))

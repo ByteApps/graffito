@@ -115,7 +115,7 @@ pub fn set_backup_words(host: &dyn crate::Host, v: &mut crate::Views, phrase: &s
     v.ui.backup_word_list = phrase.split(' ').filter(|s| !s.is_empty()).map(String::from).collect::<crate::SecretList>();
 }
 
-pub fn word_grid(host: &dyn crate::Host, phrase: &str) -> String {
+pub fn word_grid(host: &dyn crate::Host, phrase: &str) -> zeroize::Zeroizing<String> {
     word_grid_cols(phrase, grid_columns(host.word_columns()))
 }
 
@@ -125,13 +125,24 @@ pub fn grid_columns(raw: i32) -> usize {
     raw.clamp(2, 3) as usize
 }
 
-pub fn word_grid_cols(phrase: &str, cols: usize) -> String {
+/// Most bytes [`word_grid_cols`] writes for a phrase of up to 24 BIP-39
+/// words: per cell a 2-wide number, ". ", the word padded to the widest pad
+/// (9, the desktop look; no English BIP-39 word is longer than 8 letters),
+/// and one separator (a space, or the row's newline).
+pub const WORD_GRID_CAPACITY: usize = 24 * (2 + 2 + 9 + 1);
+
+/// The numbered grid in one wipe-on-drop buffer allocated once at
+/// [`WORD_GRID_CAPACITY`] and written in place with `write!`: a growing
+/// `String` frees an unwiped prefix of the phrase on every reallocation, and
+/// every `format!` temporary would free one word unwiped.
+pub fn word_grid_cols(phrase: &str, cols: usize) -> zeroize::Zeroizing<String> {
+    use std::fmt::Write as _;
     let cols = cols.max(1);
     // Longest BIP-39 word is 8 chars; the wider pad is the desktop look.
     let pad = if cols == 2 { 8 } else { 9 };
     let words: Vec<&str> = phrase.split(' ').filter(|s| !s.is_empty()).collect();
     let rows = words.len().div_ceil(cols);
-    let mut out = String::new();
+    let mut out = zeroize::Zeroizing::new(String::with_capacity(WORD_GRID_CAPACITY));
     for r in 0..rows {
         for c in 0..cols {
             // Same cell index the WordGrid component computes.
@@ -142,11 +153,12 @@ pub fn word_grid_cols(phrase: &str, cols: usize) -> String {
             let last_in_row = c == cols - 1 || i + rows >= words.len();
             // No padding on the last cell of a row: trailing spaces are
             // invisible here and ugly wherever the phrase is pasted.
-            if last_in_row {
-                out.push_str(&format!("{:>2}. {}\n", i + 1, words[i]));
+            // Writing into a `String` cannot fail.
+            let _ = if last_in_row {
+                writeln!(out, "{:>2}. {}", i + 1, words[i])
             } else {
-                out.push_str(&format!("{:>2}. {:<pad$} ", i + 1, words[i], pad = pad));
-            }
+                write!(out, "{:>2}. {:<pad$} ", i + 1, words[i], pad = pad)
+            };
         }
     }
     out
@@ -169,5 +181,58 @@ mod grid_tests {
     fn the_grid_itself_survives_zero_columns() {
         let g = word_grid_cols("one two three four", 0);
         assert!(g.contains("one") && g.contains("four"));
+    }
+
+    /// The formatter before it moved into a pre-sized buffer, kept verbatim
+    /// as the reference for the output.
+    fn old_word_grid_cols(phrase: &str, cols: usize) -> String {
+        let cols = cols.max(1);
+        let pad = if cols == 2 { 8 } else { 9 };
+        let words: Vec<&str> = phrase.split(' ').filter(|s| !s.is_empty()).collect();
+        let rows = words.len().div_ceil(cols);
+        let mut out = String::new();
+        for r in 0..rows {
+            for c in 0..cols {
+                let i = c * rows + r;
+                if i >= words.len() {
+                    continue;
+                }
+                let last_in_row = c == cols - 1 || i + rows >= words.len();
+                if last_in_row {
+                    out.push_str(&format!("{:>2}. {}\n", i + 1, words[i]));
+                } else {
+                    out.push_str(&format!("{:>2}. {:<pad$} ", i + 1, words[i], pad = pad));
+                }
+            }
+        }
+        out
+    }
+
+    /// The grid fills its one buffer without reallocating (a reallocation
+    /// frees an unwiped prefix of the phrase) and writes exactly what the old
+    /// `format!` builder did, for 12 and 24 words at 2 and 3 columns.
+    #[test]
+    fn word_grid_matches_old_output_without_reallocating() {
+        let want_cap = String::with_capacity(WORD_GRID_CAPACITY).capacity();
+        let mut phrases: Vec<zeroize::Zeroizing<String>> = Vec::new();
+        for words in [12usize, 24] {
+            // Worst case: every word 8 letters, the longest on the list.
+            phrases.push(zeroize::Zeroizing::new(vec!["abstract"; words].join(" ")));
+            for _ in 0..8 {
+                let m = app_core::identity::generate_mnemonic(words).unwrap();
+                phrases.push(app_core::identity::mnemonic_phrase(&m));
+            }
+        }
+        let ones = bip39::Mnemonic::from_entropy(&[0xffu8; 32]).unwrap();
+        phrases.push(app_core::identity::mnemonic_phrase(&ones));
+        for p in &phrases {
+            for cols in [2usize, 3] {
+                let got = word_grid_cols(p, cols);
+                assert_eq!(got.as_str(), old_word_grid_cols(p, cols), "{cols} cols");
+                assert_eq!(got.capacity(), want_cap, "the grid buffer was reallocated ({cols} cols)");
+            }
+        }
+        let longest = bip39::Language::English.word_list().iter().map(|w| w.len()).max();
+        assert_eq!(longest, Some(8));
     }
 }

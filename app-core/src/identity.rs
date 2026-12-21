@@ -310,11 +310,19 @@ fn parse_mnemonic(s: &str) -> Result<bip39::Mnemonic, Error> {
     if !matches!(n, 12 | 18 | 24) {
         return Err(Error::MnemonicWordCount(n));
     }
-    // One wipe-on-drop buffer, sized up front by a first pass that only
-    // counts bytes, so filling it never reallocates (a reallocation would free
-    // an unwiped prefix of the phrase). Lowercasing is per character, as
-    // `str::to_lowercase` does for every word on the BIP-39 list.
+    let normalized = normalize_mnemonic(s);
+    bip39::Mnemonic::parse_in_normalized(bip39::Language::English, &normalized)
+        .map_err(|e| Error::Mnemonic(e.to_string()))
+}
+
+/// `s` lowercased, its words joined by single spaces, in ONE wipe-on-drop
+/// buffer sized up front by a first pass that only counts bytes, so filling it
+/// never reallocates (a reallocation would free an unwiped prefix of the
+/// phrase). Lowercasing is per character, as `str::to_lowercase` does for
+/// every word on the BIP-39 list.
+fn normalize_mnemonic(s: &str) -> Zeroizing<String> {
     let lower_len = |w: &str| w.chars().flat_map(char::to_lowercase).map(char::len_utf8).sum::<usize>();
+    let n = s.split_whitespace().count();
     let cap = s.split_whitespace().map(lower_len).sum::<usize>() + n.saturating_sub(1);
     let mut normalized = Zeroizing::new(String::with_capacity(cap));
     for (i, w) in s.split_whitespace().enumerate() {
@@ -324,8 +332,7 @@ fn parse_mnemonic(s: &str) -> Result<bip39::Mnemonic, Error> {
         normalized.extend(w.chars().flat_map(char::to_lowercase));
     }
     debug_assert_eq!(normalized.len(), cap);
-    bip39::Mnemonic::parse_in_normalized(bip39::Language::English, &normalized)
-        .map_err(|e| Error::Mnemonic(e.to_string()))
+    normalized
 }
 
 /// Most bytes a recovery phrase's text can take: 24 words of at most 8
@@ -682,6 +689,29 @@ mod tests {
         // The capacity bound: no English word is longer than 8 letters.
         let longest = bip39::Language::English.word_list().iter().map(|w| w.len()).max();
         assert_eq!(longest, Some(8));
+    }
+
+    /// The normalizer's one buffer is exactly as long as the normalized
+    /// phrase and was never reallocated, for 12 and 24 words in mixed case
+    /// and whitespace.
+    #[test]
+    fn normalize_mnemonic_fills_its_buffer_without_reallocating() {
+        let ones = bip39::Mnemonic::from_entropy(&[0xffu8; 32]).unwrap();
+        let twelve = bip39::Mnemonic::parse(MNEMONIC).unwrap();
+        for m in [&twelve, &ones] {
+            let want = mnemonic_phrase(m);
+            let messy: String = want
+                .split(' ')
+                .enumerate()
+                .map(|(i, w)| if i % 2 == 0 { w.to_uppercase() } else { w.to_string() })
+                .collect::<Vec<_>>()
+                .join(" \t\n  ");
+            let messy = format!("\n  {messy}\t ");
+            let got = normalize_mnemonic(&messy);
+            assert_eq!(got.as_str(), want.as_str());
+            assert_eq!(got.capacity(), String::with_capacity(want.len()).capacity(), "the normalized buffer was reallocated");
+            assert_eq!(got.capacity(), got.len());
+        }
     }
 
     /// The normalized phrase is built from tabs, newlines, repeated spaces

@@ -249,12 +249,28 @@ fn staged_phrases_never_come_from_display() {
         ("entropy_source.rs", include_str!("../src/app/screens/entropy_source.rs")),
         ("onboarding.rs", include_str!("../src/app/screens/onboarding.rs")),
         ("keyexport.rs", include_str!("../../app-core/src/keyexport.rs")),
+        ("src/lib.rs", include_str!("../../src/lib.rs")),
+        ("scan.rs", include_str!("../src/scan.rs")),
     ] {
         let bad: Vec<&str> = code_lines(src).filter(|l| l.contains("m.to_string()")).collect();
         assert!(bad.is_empty(), "{name}: a mnemonic copied through Display: {bad:?}");
     }
     let onboarding = include_str!("../src/app/screens/onboarding.rs");
     assert!(onboarding.contains("pub fn stage_new_mnemonic(&mut self, words: Zeroizing<String>)"));
+}
+
+/// The Copy grid of the phrase is built in one pre-sized wipe-on-drop
+/// buffer: no `format!` temporaries, no growing `String::new()`.
+#[test]
+fn word_grid_has_no_plain_growing_copies() {
+    let src = include_str!("../src/app/screens/backup_words.rs");
+    let start = src.find("pub fn word_grid_cols(").expect("word_grid_cols");
+    let body = &src[start..];
+    let end = body.find("\n}\n").expect("end of word_grid_cols");
+    let body = &body[..end];
+    assert!(body.contains("Zeroizing::new(String::with_capacity(WORD_GRID_CAPACITY))"));
+    let bad: Vec<&str> = code_lines(body).filter(|l| l.contains("format!(") || l.contains("String::new()")).collect();
+    assert!(bad.is_empty(), "word_grid_cols: plain copies of the phrase: {bad:?}");
 }
 
 /// The quiz borrows the typed words and keeps its lowercased copies
