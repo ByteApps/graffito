@@ -61,6 +61,7 @@ graffito-shell/src/app/screens/export_psbt.rs exports an UNSIGNED PSBT as text a
 graffito-shell/src/app/screens/home.rs home screen; the hit is the word "decrypt" in a locked-note caption.
 graffito-shell/src/app/screens/mod.rs screen module declarations and shared helpers; the hits are route names.
 graffito-shell/src/back.rs back-navigation table; the hits are route names.
+graffito-shell/src/driver.rs the native driver (actor, publish, timers): the hits are action and toast names, the ML-KEM size captions, comments, and forwarding the typed passphrase (a `Secret` it never opens) and the shell's capture flag to the host. It cannot read a `KeyState` field: `State::keys` is `pub(in crate::app)` and the driver sits outside `app`, so that does not compile. The active identity's key fields and every key call are kept out by lint only: `--lint` allows it only its one call each to the entry points in the listed `app/boot_keys.rs`.
 graffito-shell/src/effect.rs effect enum; the hits are the `Secret` type in a variant, and the effect handler that stores is listed.
 graffito-shell/src/items.rs list item structs; the hits are PSBT and decrypt flags.
 graffito-shell/src/lib.rs crate root; the hits are re-exports and doc comments.
