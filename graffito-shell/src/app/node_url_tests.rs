@@ -114,12 +114,13 @@ fn session(st: &State) -> Option<(&str, &str)> {
     st.keys.core_rpc_session_creds.get("regtest").map(|(u, p)| (u.as_str(), p.as_str()))
 }
 
-/// The one password that makes a typed URL ambiguous (`alice:7319/…` reads as a
-/// host, a port and a path), so the URL is refused.
-const AMBIGUOUS_PASSWORD: &str = "7319/Wxw";
+/// The passwords that make a typed URL ambiguous, so it is refused:
+/// `alice:7319/…` reads as a host, a port and a path, and `alice:Qzq@Wxw/…` as
+/// a login, a host and a path.
+const AMBIGUOUS_PASSWORDS: [&str; 2] = ["7319/Wxw", "Qzq@Wxw/Jkj"];
 /// A valid `host[:port]`, a `/`, and an `@` after it: either a login whose
 /// password holds a `/`, or a path that holds an `@`.
-const AMBIGUOUS: [&str; 12] = [
+const AMBIGUOUS: [&str; 17] = [
     "http://10.0.0.5:8332/wallet/a@b.weird",
     "bitcoind+http://10.0.0.5:8332/wallet/a@b.weird",
     "http://alice:7319/Wxw@127.0.0.1:1",
@@ -132,7 +133,19 @@ const AMBIGUOUS: [&str; 12] = [
     "http://127.0.0.1:3002/api@weird",
     "http://[::1]:3002/api@weird",
     "electrum+tcp://alice:7319/Wxw@127.0.0.1:1",
+    // A login, a host, and a path with an `@`.
+    "alice:Qzq@10.0.0.5:8332/wallet/a@b.weird",
+    "http://alice:Qzq@10.0.0.5:8332/wallet/a@b.weird",
+    "bitcoind+http://alice:Qzq@10.0.0.5:8332/wallet/a@b.weird",
+    "bitcoind+https://alice:Qzq@[::1]/wallet/a@b.weird",
+    "electrum+tcp://alice:Qzq@10.0.0.5:1/x@b.weird",
 ];
+/// A login and no host.
+const NO_HOST: [&str; 8] = [
+    "alice:Qzq@", "alice@", "http://alice:Qzq@", "https://alice:Qzq/Wxw@/api", "bitcoind+http://alice:Qzq@",
+    "bitcoind+alice:Qzq@", "electrum+tcp://alice:Qzq@", "bitcoind+http://alice:Qzq@:8332",
+];
+const ENTER_HOST: &str = "enter a host, e.g. 192.168.1.10 or umbrel.local:8332";
 const UNCLEAR: &str = "the address is unclear — enter the host and the login separately";
 const NO_LOGIN: &str = "Bitcoin node address: saved without the login — this kind of server takes no username or password";
 
@@ -157,7 +170,7 @@ fn check_action(prefix: &str, stored: &str, pw: &str, make: fn(String) -> Settin
     let custom = matches!(make(String::new()), SettingsAction::SetNodeCustom(_));
     st.dispatch_settings(make(typed));
     let what = format!("{} {prefix:?}", if custom { "custom" } else { "address" });
-    if pw == AMBIGUOUS_PASSWORD {
+    if AMBIGUOUS_PASSWORDS.contains(&pw) {
         assert!(!dir.join("config.json").exists() || !config_text(&dir).contains("127.0.0.1"), "{what}: stored");
         assert!(!st.node_urls.contains_key("regtest") && session(&st).is_none(), "{what}: stored");
         assert_eq!(st.view.ui.status, format!("Bitcoin node address: {UNCLEAR}"), "{what}");
@@ -199,7 +212,7 @@ fn address_field_never_stores_a_piece_of_the_password() {
 /// the view holds what was stored, not what was typed.
 #[test]
 fn the_field_shows_the_stored_url_after_the_action() {
-    for pw in PASSWORDS.into_iter().filter(|p| *p != AMBIGUOUS_PASSWORD) {
+    for pw in PASSWORDS.into_iter().filter(|p| !AMBIGUOUS_PASSWORDS.contains(p)) {
         let mut st = boot_in(&fresh_dir());
         let typed = format!("bitcoind+http://alice:{pw}@127.0.0.1:1");
         st.view.settings.node_custom_text = typed.clone();
@@ -211,28 +224,60 @@ fn the_field_shows_the_stored_url_after_the_action() {
     }
 }
 
-/// Nothing is guessed: no URL, no login, no change to the file, whether or not
-/// "Save credentials" is on.
+/// The current node, the file and the login (saved, or of this session) stay
+/// as they are, whether or not "Save credentials" is on.
+fn check_refused(kc: &Kc, typed: &str, make: fn(String) -> SettingsAction, why: &str) {
+    for save in [true, false] {
+        for login in [None, pair("bob", "old")] {
+            keychain::delete_rpc_creds(KC).unwrap();
+            let dir = fresh_dir();
+            write_config_net(&dir, KC, "bitcoind+http://192.0.2.7:1");
+            let mut st = boot_net(&dir, KC, save);
+            match &login {
+                Some((u, p)) if save => keychain::store_rpc_creds(KC, u, p).unwrap(),
+                Some((u, p)) => {
+                    st.keys.core_rpc_session_creds.insert(KC.into(), (u.clone(), Zeroizing::new(p.clone())));
+                }
+                None => {}
+            }
+            let before = config_text(&dir);
+            st.dispatch_settings(make(typed.into()));
+            assert_eq!(st.view.ui.status, format!("Bitcoin node address: {why}"), "{typed}");
+            assert_eq!(config_text(&dir), before, "{typed}");
+            assert_eq!(st.node_urls[KC], "bitcoind+http://192.0.2.7:1", "{typed}");
+            assert_eq!(sent(&st), login, "{typed}");
+            assert_eq!(st.keys.core_rpc_session_creds.contains_key(KC), !save && login.is_some(), "{typed}");
+            assert!(st.core_rpc_migrate_pending.is_empty(), "{typed}");
+            assert_eq!(kc.login(), login.clone().filter(|_| save), "{typed}");
+        }
+    }
+}
+
+/// Nothing is guessed.
 #[test]
 fn an_ambiguous_typed_url_is_refused_and_leaves_no_trace() {
     let kc = Kc::start();
     for typed in AMBIGUOUS {
-        for make in [SettingsAction::SetNodeCustom as fn(String) -> SettingsAction, SettingsAction::SetNodeAddress] {
-            for save in [true, false] {
-                let dir = fresh_dir();
-                write_config_net(&dir, KC, "bitcoind+http://192.0.2.7:1");
-                let mut st = boot_net(&dir, KC, save);
-                let before = config_text(&dir);
-                st.dispatch_settings(make(typed.into()));
-                assert_eq!(st.view.ui.status, format!("Bitcoin node address: {UNCLEAR}"), "{typed}");
-                assert_eq!(config_text(&dir), before, "{typed}");
-                assert_eq!(st.node_urls[KC], "bitcoind+http://192.0.2.7:1", "{typed}");
-                assert!(st.keys.core_rpc_session_creds.is_empty(), "{typed}");
-                assert!(st.core_rpc_migrate_pending.is_empty(), "{typed}");
-                assert_eq!(kc.login(), None, "{typed}");
-            }
-        }
+        check_refused(&kc, typed, SettingsAction::SetNodeCustom, UNCLEAR);
+        check_refused(&kc, typed, SettingsAction::SetNodeAddress, UNCLEAR);
     }
+}
+
+#[test]
+fn a_login_without_a_host_is_refused_and_leaves_no_trace() {
+    let kc = Kc::start();
+    for typed in NO_HOST {
+        check_refused(&kc, typed, SettingsAction::SetNodeCustom, ENTER_HOST);
+    }
+}
+
+#[test]
+fn an_empty_custom_url_still_means_the_default() {
+    let mut st = boot_in(&fresh_dir());
+    st.dispatch_settings(SettingsAction::SetNodeCustom("http://127.0.0.1:1/api".into()));
+    st.dispatch_settings(SettingsAction::SetNodeCustom("  ".into()));
+    assert!(!st.node_urls.contains_key("regtest"));
+    assert_eq!(st.view.ui.status, "");
 }
 
 /// A server that is not Bitcoin Core takes no login: the URL is stored without
@@ -308,6 +353,61 @@ fn with_a_pending_login() -> State {
     st
 }
 
+/// "Save credentials" on: the login in the keychain wins over one taken out of
+/// an old notebook's URL or a saved config, before and after Settings opens.
+#[test]
+fn a_saved_login_wins_over_a_migrated_one() {
+    let kc = Kc::start();
+    keychain::store_rpc_creds(KC, "bob", "old").unwrap();
+    let dir = fresh_dir();
+    write_config_net(&dir, KC, "bitcoind+http://alice:Qzq@127.0.0.1:1");
+    for mut st in [with_a_pending_login(), boot_net(&dir, KC, true)] {
+        assert!(st.core_rpc_migrate_pending.contains(KC));
+        assert_eq!(sent(&st), pair("bob", "old"));
+        st.refresh_node_health();
+        assert_eq!(kc.login(), pair("bob", "old"));
+        assert_eq!(sent(&st), pair("bob", "old"));
+        assert!(st.keys.core_rpc_session_creds.is_empty() && st.core_rpc_migrate_pending.is_empty());
+    }
+}
+
+/// "Save credentials" off: the same for the login of this session.
+#[test]
+fn a_session_login_survives_an_old_notebook() {
+    let dir = fresh_dir();
+    let mut st = boot_in(&dir);
+    st.keys.core_rpc_session_creds.insert("regtest".into(), ("bob".into(), Zeroizing::new("old".into())));
+    activate_legacy(&mut st, &dir, "bitcoind+http://alice:Qzq@127.0.0.1:1");
+    assert_eq!(st.node_urls["regtest"], "bitcoind+http://127.0.0.1:1", "the URL still moves");
+    assert!(st.core_rpc_migrate_pending.is_empty());
+    st.refresh_node_health();
+    assert_eq!(session(&st), Some(("bob", "old")));
+}
+
+/// The in-memory keychain cannot fail, so the failing call is injected. A
+/// failed read counts as a failure too: there may be a login to keep.
+#[test]
+fn a_login_that_cannot_be_saved_keeps_working_and_is_tried_again() {
+    let kc = Kc::start();
+    let mut st = with_a_pending_login();
+    let stores = std::cell::Cell::new(0);
+    for (load_ok, want) in [(true, 1), (false, 1), (true, 2)] {
+        st.flush_core_rpc_migration_with(
+            |_| if load_ok { Ok(None) } else { Err("locked".into()) },
+            |_, _, _| {
+                stores.set(stores.get() + 1);
+                Err("no".into())
+            },
+        );
+        assert_eq!(stores.get(), want, "one try per call, none after a failed read");
+        assert_eq!(sent(&st), pair("alice", "Qzq"));
+        assert_eq!(kc.login(), None);
+    }
+    st.refresh_node_health();
+    assert_eq!(kc.login(), pair("alice", "Qzq"));
+    assert!(st.keys.core_rpc_session_creds.is_empty() && st.core_rpc_migrate_pending.is_empty());
+}
+
 #[test]
 fn a_new_login_is_not_overwritten_by_a_migrated_one() {
     let kc = Kc::start();
@@ -373,6 +473,12 @@ fn a_saved_bad_url_is_cleaned_at_boot_and_on_disk() {
             assert!(session(&st).is_none() && st.core_rpc_migrate_pending.is_empty());
             continue;
         }
+        if pw == "Qzq@Wxw/Jkj" {
+            // Accepted: `alice:Qzq@Wxw/…` reads as a login, a host and a path.
+            assert_eq!(saved_url(&dir), "bitcoind+http://Wxw");
+            assert_eq!(session(&st), Some(("alice", "Qzq")));
+            continue;
+        }
         assert_no_piece("saved config", pw, &config_text(&dir));
         assert_eq!(st.node_urls["regtest"], "bitcoind+http://127.0.0.1:1");
         assert_eq!(session(&st), Some(("alice", pw)));
@@ -403,6 +509,25 @@ fn a_saved_core_url_with_an_at_in_its_path_keeps_its_host() {
     assert_eq!(st.node_urls["regtest"], "bitcoind+http://127.0.0.1:1");
     assert_eq!(saved_url(&dir), "bitcoind+http://127.0.0.1:1");
     assert!(session(&st).is_none() && st.core_rpc_migrate_pending.is_empty());
+}
+
+/// With a login in front of that host: it is what the app sent there, so a Core
+/// node keeps it; a plain http server keeps its path and takes no login.
+#[test]
+fn a_saved_url_with_a_login_and_an_at_in_its_path_keeps_its_host() {
+    for (url, kept, login) in [
+        ("bitcoind+http://alice:Qzq@127.0.0.1:1/wallet/a@b.invalid", "bitcoind+http://127.0.0.1:1", Some(("alice", "Qzq"))),
+        ("electrum+tcp://alice:Qzq@127.0.0.1:1/x@b.invalid", "electrum+tcp://127.0.0.1:1", None),
+        ("http://alice:Qzq@127.0.0.1:1/x@b.invalid", "http://127.0.0.1:1/x@b.invalid", None),
+    ] {
+        let dir = fresh_dir();
+        write_config(&dir, url);
+        let st = boot_in(&dir);
+        assert_eq!(st.node_urls["regtest"], kept);
+        assert_eq!(saved_url(&dir), kept);
+        assert_eq!(session(&st), login, "{url}");
+        assert_eq!(st.core_rpc_migrate_pending.contains("regtest"), login.is_some());
+    }
 }
 
 /// The same for a saved Electrum server.
@@ -517,6 +642,9 @@ fn node_url_log_child() {
         st.dispatch_settings(SettingsAction::SetNodeCustom(typed.into()));
         st.dispatch_settings(SettingsAction::SetNodeAddress(typed.into()));
     }
+    for typed in NO_HOST {
+        boot_in(&fresh_dir()).dispatch_settings(SettingsAction::SetNodeCustom(typed.into()));
+    }
 }
 
 #[test]
@@ -533,7 +661,7 @@ fn no_log_line_carries_a_piece_of_the_password() {
     assert!(out.status.success(), "child failed: {text}");
     let count = |line: &str| text.lines().filter(|l| *l == line).count();
     let n = PASSWORDS.len();
-    let stored = n - 1; // all but AMBIGUOUS_PASSWORD
+    let stored = n - AMBIGUOUS_PASSWORDS.len();
     for l in text.lines().filter(|l| l.contains("cb: ")) {
         assert_no_piece("log line", "any", l);
     }
@@ -545,8 +673,9 @@ fn no_log_line_carries_a_piece_of_the_password() {
     assert_eq!(count("cb: set-node-custom 127.0.0.1:1"), stored);
     assert_eq!(count("cb: set-node-address bitcoind+http://127.0.0.1:1"), 2 * stored);
     assert_eq!(count("cb: core-rpc-migrate config-resaved"), n);
-    // Refused as unclear: AMBIGUOUS_PASSWORD in each of the six actions above.
-    let unclear = 6 + 2 * AMBIGUOUS.len();
+    // Refused as unclear: AMBIGUOUS_PASSWORDS in each of the six actions above.
+    let unclear = 6 * AMBIGUOUS_PASSWORDS.len() + 2 * AMBIGUOUS.len();
     assert_eq!(count(&format!("cb: set-node-address err={UNCLEAR}")), unclear);
-    assert_eq!(text.matches("cb: set-node-address err=").count(), unclear + 2 * stored);
+    assert_eq!(text.matches("cb: set-node-address err=").count(), unclear + 2 * stored + NO_HOST.len());
+    assert_eq!(count(&format!("cb: set-node-address err={ENTER_HOST}")), NO_HOST.len());
 }

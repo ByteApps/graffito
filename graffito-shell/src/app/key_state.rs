@@ -227,14 +227,15 @@ impl State {
         // this network has no node set yet, so a real config choice always wins.
         // Any userinfo is split off as at boot: a Core node's credential waits
         // in the session slot (no keychain call here) for
-        // `flush_core_rpc_migration`; another kind of server takes none.
+        // `flush_core_rpc_migration`; another kind of server takes none. A
+        // login this session already holds stays: then nothing waits.
         if let Some(url) = store.node_url.take().map(Zeroizing::new) {
             let net = st.network.as_str().to_string();
             if !st.node_urls.contains_key(&net) {
                 let (clean, creds) = split_saved_url_userinfo(&url);
                 let creds = creds.filter(|_| takes_login(&clean));
                 st.node_urls.insert(net.clone(), clean);
-                if let Some(creds) = creds {
+                if let Some(creds) = creds.filter(|_| !st.keys.core_rpc_session_creds.contains_key(&net)) {
                     st.keys.core_rpc_session_creds.insert(net.clone(), creds);
                     st.core_rpc_migrate_pending.insert(net);
                 }

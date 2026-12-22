@@ -2,7 +2,7 @@
 //! plans/PLAN-graffito-app-arch.md).
 
 use crate::app::*;
-use app_core::chain::{is_ambiguous_node_url, is_url_scheme, split_core_userinfo, NodeCreds};
+use app_core::chain::{has_host, is_ambiguous_node_url, is_url_scheme, split_core_userinfo, NodeCreds};
 /// The one splitting rule for a node URL lives in app-core, next to the
 /// transport that needs it too.
 pub use app_core::chain::{split_saved_url_userinfo, split_url_userinfo};
@@ -174,6 +174,7 @@ pub fn parse_host_port(authority: &str, empty_msg: &str, private: bool) -> Resul
 /// Why a typed node URL is refused when [`is_ambiguous_node_url`] says so. It
 /// quotes nothing: any piece of the input may be a piece of a password.
 const UNCLEAR_ADDRESS: &str = "the address is unclear — enter the host and the login separately";
+const NO_HOST: &str = "enter a host, e.g. 192.168.1.10 or umbrel.local:8332";
 
 /// Whether a stored node URL is a Bitcoin Core one, the only kind of server
 /// that takes a login. A login found in any other URL is dropped, never saved.
@@ -962,16 +963,18 @@ pub fn update_identity_flags(&mut self) {
 ///
 /// A login taken out of a saved URL is in the session slot, whatever the
 /// switch says, until `flush_core_rpc_migration` saves it: while the network
-/// is in `core_rpc_migrate_pending`, that one is used.
+/// is in `core_rpc_migrate_pending`, that one is used, unless the keychain
+/// (read only when the switch is on) already holds one.
 pub fn core_rpc_creds_for(&self, base: &str, network: Network) -> Option<(String, Zeroizing<String>)> {
     let st = self;
     if !base.starts_with("bitcoind+") {
         return None;
     }
     let pending = st.core_rpc_migrate_pending.contains(network.as_str());
-    let persist = st.core_rpc_should_persist(network) && !pending;
+    let persist = st.core_rpc_should_persist(network);
     let keychain_creds =
         if persist { keychain::load_rpc_creds(network.as_str()).ok().flatten() } else { None };
+    let persist = persist && (keychain_creds.is_some() || !pending);
     let session_creds = if !persist {
         st.keys.core_rpc_session_creds.get(network.as_str()).cloned()
     } else {
@@ -1018,7 +1021,22 @@ fn save_core_rpc_creds(&mut self, user: &str, pass: &str) -> (bool, Result<(), S
 /// own Keychain calls). A no-op (drains nothing) once the pending set is
 /// empty, so repeat calls from every `refresh_node_health` invocation cost
 /// nothing.
+///
+/// A login the keychain already holds wins: the waiting one is dropped. When
+/// the keychain cannot be read or written, the network goes back into the
+/// pending set: requests keep using the session login and the next call tries
+/// again.
 pub fn flush_core_rpc_migration(&mut self) {
+    self.flush_core_rpc_migration_with(keychain::load_rpc_creds, keychain::store_rpc_creds);
+}
+
+/// [`Self::flush_core_rpc_migration`] with the keychain calls injected, so a
+/// failing one can be tested.
+pub(in crate::app) fn flush_core_rpc_migration_with(
+    &mut self,
+    load: impl Fn(&str) -> Result<Option<(String, Zeroizing<String>)>, String>,
+    store: impl Fn(&str, &str, &str) -> Result<(), String>,
+) {
     let s = self;
     if s.core_rpc_migrate_pending.is_empty() {
         return;
@@ -1029,16 +1047,23 @@ pub fn flush_core_rpc_migration(&mut self) {
             continue;
         };
         let persist = core_rpc_persist_default_true(&s.core_rpc_save_creds, &net);
-        let net_for_store = net.clone();
-        let result = route_core_rpc_creds(
-            persist,
-            &net,
-            &user,
-            &pass,
-            &mut s.keys.core_rpc_session_creds,
-            |u, p| keychain::store_rpc_creds(&net_for_store, u, p),
-            || Ok(()), // never reached: user/pass are non-empty by construction
-        );
+        let existing = if persist { load(&net).map(|c| c.is_some()) } else { Ok(false) };
+        if existing == Ok(true) {
+            s.keys.core_rpc_session_creds.remove(&net);
+            println!("cb: core-rpc-migrate net={net} persist={persist} kept-existing");
+            continue;
+        }
+        let result = existing.and_then(|_| {
+            route_core_rpc_creds(
+                persist,
+                &net,
+                &user,
+                &pass,
+                &mut s.keys.core_rpc_session_creds,
+                |u, p| store(&net, u, p),
+                || Ok(()), // an empty login (`:@host`): nothing to save
+            )
+        });
         match result {
             Ok(()) => {
                 // route_core_rpc_creds only touches session_creds on the
@@ -1052,7 +1077,10 @@ pub fn flush_core_rpc_migration(&mut self) {
                 }
                 println!("cb: core-rpc-migrate net={net} persist={persist} ok");
             }
-            Err(e) => println!("cb: core-rpc-migrate net={net} persist={persist} err={e}"),
+            Err(e) => {
+                println!("cb: core-rpc-migrate net={net} persist={persist} err={e}");
+                s.core_rpc_migrate_pending.insert(net); // the loop runs over the drained copy
+            }
         }
     }
 }
@@ -1359,14 +1387,20 @@ pub fn on_set_node_custom(&mut self, t: String) {
         // stored/logged/displayed is always the creds-free form.
         // Any other kind of server takes no login, so one is dropped.
         let t = Zeroizing::new(t);
-        if is_ambiguous_node_url(t.trim()) {
-            println!("cb: set-node-address err={UNCLEAR_ADDRESS}");
-            self.view.ui.status = format!("Bitcoin node address: {UNCLEAR_ADDRESS}");
+        let (v, inline_creds) = split_url_userinfo(t.trim());
+        let had_login = v != t.trim();
+        let refusal = if is_ambiguous_node_url(t.trim()) {
+            Some(UNCLEAR_ADDRESS)
+        } else {
+            // Only a login was typed. An empty field still means the default.
+            (had_login && !has_host(&v)).then_some(NO_HOST)
+        };
+        if let Some(msg) = refusal {
+            println!("cb: set-node-address err={msg}");
+            self.view.ui.status = format!("Bitcoin node address: {msg}");
             self.refresh_node_health();
             return;
         }
-        let (v, inline_creds) = split_url_userinfo(t.trim());
-        let had_login = v != t.trim();
         if had_login {
             // The field still holds what was typed: show what is stored.
             self.view.settings.node_custom_text = v.clone();
