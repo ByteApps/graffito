@@ -13,6 +13,154 @@ use crate::Error;
 use super::esplora_shape;
 use super::transport::Transport;
 
+/// An RPC user name and password taken out of a node URL.
+pub type NodeCreds = (String, Zeroizing<String>);
+
+/// `alpha *( alpha / digit / "+" / "-" / "." )`, the RFC 3986 scheme. A node
+/// URL is only cut at a `://` that follows one, because a password may hold
+/// `://` too (`alice:pa://ss@host`).
+pub fn is_url_scheme(s: &str) -> bool {
+    s.starts_with(|c: char| c.is_ascii_alphabetic())
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+}
+
+/// `host` or `host:port`, with a bracketed IPv6 literal allowed.
+fn is_host_port(s: &str) -> bool {
+    let port_ok = |p: &str| p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u16>().is_ok();
+    if let Some(rest) = s.strip_prefix('[') {
+        return rest.split_once(']').is_some_and(|(addr, after)| {
+            addr.parse::<std::net::Ipv6Addr>().is_ok()
+                && (after.is_empty() || after.strip_prefix(':').is_some_and(port_ok))
+        });
+    }
+    let (host, port) = s.split_once(':').map_or((s, None), |(h, p)| (h, Some(p)));
+    !host.is_empty()
+        && host.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '.' | '_'))
+        && port.is_none_or(port_ok)
+}
+
+/// THE rule for where the userinfo of a node URL ends: the index of its `@`
+/// in `rest` (the text after `scheme://`), or `None` when there is none.
+///
+/// It is the LAST `@`: a pasted password is not percent-encoded, so it can
+/// hold any character, `/` and `@` included. `may_have_path` is for a plain
+/// http(s) (Esplora) URL, whose path can hold an `@` of its own: when the text
+/// before the first `/` is a valid `host[:port]`, the `@` belongs to the path.
+/// A Bitcoin Core URL needs no path (one is tolerated and ignored), so it gets
+/// no such exception here. The Settings fields refuse that shape before they
+/// split ([`is_ambiguous_node_url`]), and a saved URL keeps its first host
+/// ([`split_saved_url_userinfo`]).
+pub(super) fn userinfo_end(rest: &str, may_have_path: bool) -> Option<usize> {
+    let at = rest.rfind('@')?;
+    let path_at = may_have_path && rest.split_once('/').is_some_and(|(authority, _)| is_host_port(authority));
+    (!path_at).then_some(at)
+}
+
+/// `user:pass` at the first `:`; a userinfo without one holds no credential.
+fn parse_userinfo(userinfo: &str) -> Option<NodeCreds> {
+    userinfo.split_once(':').map(|(u, p)| (u.to_string(), Zeroizing::new(p.to_string())))
+}
+
+/// Split what follows the scheme of a Bitcoin Core node URL into its
+/// `host[:port]` and the inline credential, if any (see [`userinfo_end`]).
+pub fn split_core_userinfo(rest: &str) -> (&str, Option<NodeCreds>) {
+    match userinfo_end(rest, false) {
+        Some(at) => (&rest[at + 1..], parse_userinfo(&rest[..at])),
+        None => (rest, None),
+    }
+}
+
+/// Take the userinfo out of any node URL (`bitcoind+http(s)://`, plain
+/// `http(s)://`, or no scheme at all) before it is stored, logged or shown.
+/// Returns the URL without it, unchanged when it has none, and the credential
+/// when the userinfo holds a `:`. Only a plain http(s) URL gets the path
+/// exception of [`userinfo_end`].
+pub fn split_url_userinfo(url: &str) -> (String, Option<NodeCreds>) {
+    let (prefix, body) = url.split_at(if url.starts_with("bitcoind+") { "bitcoind+".len() } else { 0 });
+    let scheme_end = body.find("://").filter(|&i| is_url_scheme(&body[..i])).map_or(0, |i| i + 3);
+    let (scheme, rest) = body.split_at(scheme_end);
+    let plain_http = prefix.is_empty()
+        && (scheme.eq_ignore_ascii_case("http://") || scheme.eq_ignore_ascii_case("https://"));
+    match userinfo_end(rest, plain_http) {
+        Some(at) => (format!("{prefix}{scheme}{}", &rest[at + 1..]), parse_userinfo(&rest[..at])),
+        None => (url.to_string(), None),
+    }
+}
+
+/// Where the text after the scheme (and after a `bitcoind+` or `electrum+`
+/// prefix) starts in `url`.
+fn after_scheme(url: &str) -> usize {
+    let prefix = ["bitcoind+", "electrum+"].into_iter().find(|p| url.starts_with(p)).map_or(0, str::len);
+    let body = &url[prefix..];
+    prefix + body.find("://").filter(|&i| is_url_scheme(&body[..i])).map_or(0, |i| i + 3)
+}
+
+/// `url` in parts, when it has a valid `host[:port]` before its first `/`
+/// (after a login, or not) and an `@` after that `/`; `None` for any other
+/// shape. Such a URL reads two ways: a host and a path with an `@` in it
+/// (`http://host:8332/wallet/a@b`), or a login whose password holds a `/`
+/// (`http://alice:12/ab@host`, `http://alice:p@w/x@host`).
+struct FirstHost<'a> {
+    /// Up to the end of `scheme://`.
+    head: &'a str,
+    /// What stands before the host's own `@`, if there is one.
+    userinfo: Option<&'a str>,
+    host: &'a str,
+    /// From the `/` on.
+    path: &'a str,
+}
+
+fn first_host_before_path_at(url: &str) -> Option<FirstHost<'_>> {
+    let (head, rest) = url.split_at(after_scheme(url));
+    let (authority, path) = rest.split_at(rest.find('/')?);
+    let (userinfo, host) = authority.rsplit_once('@').map_or((None, authority), |(u, h)| (Some(u), h));
+    (is_host_port(host) && path.contains('@')).then_some(FirstHost { head, userinfo, host, path })
+}
+
+/// Whether a TYPED node URL, of any kind of server, can be read both as a host
+/// with a path and as a login (see [`FirstHost`]). A wrong guess stores a piece
+/// of a password or sends a login to the wrong host, so the Settings fields
+/// refuse it.
+pub fn is_ambiguous_node_url(url: &str) -> bool {
+    first_host_before_path_at(url).is_some()
+}
+
+/// Whether a node URL without a login names a host at all: `http://` and
+/// `:8332` do not.
+pub fn has_host(url: &str) -> bool {
+    !matches!(url[after_scheme(url)..].trim_start().chars().next(), None | Some('/' | ':' | '?' | '#'))
+}
+
+/// [`split_url_userinfo`] for a node URL that is already SAVED (the config at
+/// boot, the URL of an old store). It must keep the host the app connected to
+/// so far: a saved `bitcoind+http://host:8332/wallet/a@b` connected to
+/// `host:8332` (the path was ignored), and the last-`@` rule would send that
+/// node's credential to `b`. So a URL of the [`FirstHost`] shape keeps its
+/// first host: a `bitcoind+` one with the login in front of it, if any, an
+/// `electrum+` one without, and a plain http(s) one without a login but with
+/// its path.
+///
+/// Accepted: a saved login whose password holds a `/` can read the same way.
+/// `bitcoind+http://alice:12/ab@host` becomes `bitcoind+http://alice:12`, and
+/// `bitcoind+http://alice:p@w/x@host` becomes `bitcoind+http://w` with the
+/// login alice / p: the host it connected to before, though it is a piece of
+/// the password (a plain http(s) URL keeps the rest as its path too). The login
+/// must be typed again.
+pub fn split_saved_url_userinfo(url: &str) -> (String, Option<NodeCreds>) {
+    if let Some(FirstHost { head, userinfo, host, path }) = first_host_before_path_at(url) {
+        if url.starts_with("bitcoind+") {
+            return (format!("{head}{host}"), userinfo.and_then(parse_userinfo));
+        }
+        if url.starts_with("electrum+") {
+            return (format!("{head}{host}"), None);
+        }
+        if head.eq_ignore_ascii_case("http://") || head.eq_ignore_ascii_case("https://") {
+            return (format!("{head}{host}{path}"), None);
+        }
+    }
+    split_url_userinfo(url)
+}
+
 /// U6 (`../../plans/PLAN-graffito-app-core-rpc.md`, "unusable against a real
 /// node" fix, 2026-07-30): process-global watch cache, shared across every
 /// `CoreRpcTransport` instance — belt-and-braces on TOP of
@@ -489,26 +637,27 @@ impl CoreRpcTransport {
     ///    "no port was given at all". That's a silent wrong-config bug (the
     ///    app would talk to the scheme's default port instead of erroring
     ///    loudly), not a degrade-gracefully case, so it's now a hard
-    ///    construction error naming the bad port text.
+    ///    construction error naming the bad port text (unless the URL holds
+    ///    an `@`: then the text could be a piece of a password).
     pub fn new(rest: &str, creds: Option<(String, Zeroizing<String>)>) -> Result<Self, Error> {
+        // An error quotes the URL only when it holds no `@`: with one, any
+        // piece of it may be a piece of the password.
+        let quote = |text: String| if rest.contains('@') { String::new() } else { text };
         let (scheme, after_scheme) = rest
             .split_once("://")
+            .filter(|(s, _)| !rest.contains('@') || is_url_scheme(s))
             .ok_or_else(|| Error::Http("bitcoind+ URL missing a scheme".into()))?;
         if scheme != "http" && scheme != "https" {
-            return Err(Error::Http(format!("unsupported bitcoind+ scheme: {scheme}")));
+            return Err(Error::Http(format!("unsupported bitcoind+ scheme{}", quote(format!(": {scheme}")))));
         }
+        // The userinfo goes first: a password may hold a `/`.
+        let (after_userinfo, inline_creds) = split_core_userinfo(after_scheme);
         // Tolerate (and ignore) a stray trailing path/slash — Core's RPC
         // endpoint has none.
-        let authority = after_scheme.split('/').next().unwrap_or(after_scheme);
-        let (userinfo, hostport) = match authority.rsplit_once('@') {
-            Some((u, h)) => (Some(u), h),
-            None => (None, authority),
-        };
-        let inline_creds = userinfo.and_then(|u| {
-            u.split_once(':').map(|(user, pass)| (user.to_string(), Zeroizing::new(pass.to_string())))
-        });
+        let hostport = after_userinfo.split('/').next().unwrap_or(after_userinfo);
         let parse_port = |p: &str| -> Result<u16, Error> {
-            p.parse::<u16>().map_err(|_| Error::Http(format!("bitcoind+ URL: invalid port {p:?}")))
+            p.parse::<u16>()
+                .map_err(|_| Error::Http(format!("bitcoind+ URL: invalid port{}", quote(format!(" {p:?}")))))
         };
         let (host, port): (String, Option<u16>) = if let Some(after_bracket) = hostport.strip_prefix('[') {
             // Bracketed IPv6 literal: `[addr]` or `[addr]:port`. Find the
@@ -526,7 +675,8 @@ impl CoreRpcTransport {
                     Some(_) => return Err(Error::Http("bitcoind+ URL: empty port after ':'".into())),
                     None => {
                         return Err(Error::Http(format!(
-                            "bitcoind+ URL: unexpected text after IPv6 literal: {p:?}"
+                            "bitcoind+ URL: unexpected text after IPv6 literal{}",
+                            quote(format!(": {p:?}"))
                         )))
                     }
                 },
@@ -2165,6 +2315,165 @@ mod tests {
         assert_eq!(t.host, "127.0.0.1");
         assert_eq!(t.port, Some(8332));
         assert_eq!(creds_as_str(&t), Some(("alice", "s3cret")));
+    }
+
+    #[test]
+    fn split_url_userinfo_rule_table() {
+        // (url, what is left, credential)
+        let cases: &[(&str, &str, Option<(&str, &str)>)] = &[
+            // Core: everything before the last `@`, digits before a slash included.
+            ("bitcoind+http://alice:12/ab@host:1", "bitcoind+http://host:1", Some(("alice", "12/ab"))),
+            ("bitcoind+http://alice:a:b/c@d@[::1]:1", "bitcoind+http://[::1]:1", Some(("alice", "a:b/c@d"))),
+            ("bitcoind+alice:p://w@host", "bitcoind+host", Some(("alice", "p://w"))),
+            ("bitcoind+http://alice@host", "bitcoind+http://host", None),
+            // A path gets no exception here: the fields refuse it, a saved URL
+            // keeps its first host (next tests).
+            ("bitcoind+http://host:1/x@y", "bitcoind+http://y", Some(("host", "1/x"))),
+            ("BITCOIND+HTTP://alice:12/ab@host", "BITCOIND+HTTP://host", Some(("alice", "12/ab"))),
+            // Plain http(s): the same, unless a valid host[:port] precedes the first `/`.
+            ("http://alice:p/w@host:1/api", "http://host:1/api", Some(("alice", "p/w"))),
+            ("https://alice:p@w@host/api", "https://host/api", Some(("alice", "p@w"))),
+            ("http://alice:99999/w@host", "http://host", Some(("alice", "99999/w"))),
+            ("http://alice:/w@host", "http://host", Some(("alice", "/w"))),
+            ("http://host:3002/api@weird", "http://host:3002/api@weird", None),
+            ("https://host/api@weird", "https://host/api@weird", None),
+            ("http://[::1]:3002/api@weird", "http://[::1]:3002/api@weird", None),
+            ("http://[junk]/api@weird", "http://weird", None),
+            // The one ambiguous shape, read as host, port and path.
+            ("http://alice:12/ab@host", "http://alice:12/ab@host", None),
+            // No scheme is not a plain http URL.
+            ("alice:12/ab@host:1", "host:1", Some(("alice", "12/ab"))),
+            // No `@`: untouched.
+            ("", "", None),
+            ("not-a-url", "not-a-url", None),
+            ("bitcoind+http://host:1/x", "bitcoind+http://host:1/x", None),
+            ("electrum+tcp://host:1", "electrum+tcp://host:1", None),
+        ];
+        for (url, left, creds) in cases {
+            let (clean, got) = split_url_userinfo(url);
+            assert_eq!(clean, *left, "{url}");
+            assert_eq!(got.as_ref().map(|(u, p)| (u.as_str(), p.as_str())), *creds, "{url}");
+        }
+    }
+
+    #[test]
+    fn split_saved_url_userinfo_keeps_the_host_it_connected_to() {
+        let cases: &[(&str, &str, Option<(&str, &str)>)] = &[
+            ("bitcoind+http://host:8332/wallet/a@b", "bitcoind+http://host:8332", None),
+            ("bitcoind+https://host/a@b/c@d", "bitcoind+https://host", None),
+            ("bitcoind+http://[::1]:1/x@y", "bitcoind+http://[::1]:1", None),
+            // The accepted ambiguous shape.
+            ("bitcoind+http://alice:12/ab@host", "bitcoind+http://alice:12", None),
+            // A login in front of the first host.
+            ("bitcoind+http://alice:pw@host:8332/wallet/a@b", "bitcoind+http://host:8332", Some(("alice", "pw"))),
+            ("bitcoind+http://alice:p@w@[::1]:1/x@y", "bitcoind+http://[::1]:1", Some(("alice", "p@w"))),
+            ("bitcoind+http://alice@host/x@y", "bitcoind+http://host", None),
+            ("electrum+tcp://alice:pw@host:1/x@y", "electrum+tcp://host:1", None),
+            ("http://alice:pw@host/x@y", "http://host/x@y", None),
+            ("HTTPS://alice:pw@host:1/x@y/z@", "HTTPS://host:1/x@y/z@", None),
+            // Accepted: a piece of such a password stays as the host.
+            ("bitcoind+http://alice:p@w/x@host", "bitcoind+http://w", Some(("alice", "p"))),
+            ("http://alice:p@w/x@host", "http://w/x@host", None),
+            ("electrum+tcp://host:50001/x/a@b", "electrum+tcp://host:50001", None),
+            ("electrum+tcp://[::1]:1/x@y", "electrum+tcp://[::1]:1", None),
+            ("electrum+tcp://alice:p/w@host:1", "electrum+tcp://host:1", Some(("alice", "p/w"))),
+            // Everything else: the last `@`.
+            ("bitcoind+http://alice:p/w@host:1", "bitcoind+http://host:1", Some(("alice", "p/w"))),
+            ("bitcoind+http://alice:12@host:1/x", "bitcoind+http://host:1/x", Some(("alice", "12"))),
+            ("bitcoind+http://host:1/wallet/a", "bitcoind+http://host:1/wallet/a", None),
+            ("http://host:3002/api@weird", "http://host:3002/api@weird", None),
+            ("http://alice:p/w@host:1/api", "http://host:1/api", Some(("alice", "p/w"))),
+        ];
+        for (url, left, creds) in cases {
+            let (clean, got) = split_saved_url_userinfo(url);
+            assert_eq!(clean, *left, "{url}");
+            assert_eq!(got.as_ref().map(|(u, p)| (u.as_str(), p.as_str())), *creds, "{url}");
+        }
+    }
+
+    #[test]
+    fn ambiguous_node_url_table() {
+        for (url, ambiguous) in [
+            ("http://10.0.0.5:8332/wallet/a@b", true),
+            ("bitcoind+https://host/a@b", true),
+            ("bitcoind+alice:12/ab@host", true),
+            ("BITCOIND+HTTP://alice:12/ab@host", true),
+            ("electrum+tcp://alice:12/ab@host", true),
+            ("alice:12/ab@host", true),
+            ("http://[::1]:3002/api@weird", true),
+            // The same with a login in front of the host.
+            ("alice:pw@host:8332/wallet/a@b", true),
+            ("bitcoind+http://alice:pw@host:8332/wallet/a@b", true),
+            ("http://alice:p@w@[::1]/x@y", true),
+            ("electrum+tcp://alice:pw@host/x@y", true),
+            ("alice:p@w/x@host", true),
+            ("alice:pw@host:99999/x@y", false),
+            ("alice:pw@/x@y", false),
+            // A login: the text before the first `/` is no `host[:port]`.
+            ("http://alice:p/w@host:1", false),
+            ("http://alice:/w@host", false),
+            ("http://alice:99999/w@host", false),
+            ("alice:p://w@host", false),
+            // The `@` comes first, or there is none, or no `/`.
+            ("http://alice:12@host:1/api", false),
+            ("http://host:1/api", false),
+            ("bitcoind+http://alice:12@host", false),
+            ("", false),
+        ] {
+            assert_eq!(is_ambiguous_node_url(url), ambiguous, "{url}");
+        }
+    }
+
+    #[test]
+    fn has_host_table() {
+        for url in ["host", "host:1", "[::1]:1", "http://host/x", "bitcoind+http://h", "bitcoind+h", "electrum+tcp://h:1"] {
+            assert!(has_host(url), "{url}");
+        }
+        for url in ["", ":1", "/x", "http://", "http://:1", "http:///x", "http://?x", "bitcoind+", "bitcoind+http://", "electrum+tcp://"] {
+            assert!(!has_host(url), "{url}");
+        }
+    }
+
+    /// Without an `@` there is no userinfo, and the errors still name the text.
+    #[test]
+    fn errors_without_userinfo_still_name_the_bad_text() {
+        for (url, want) in [
+            ("http://host:abc", "bitcoind+ URL: invalid port \"abc\""),
+            ("http://[::1]x", "bitcoind+ URL: unexpected text after IPv6 literal: \"x\""),
+            ("ftp://host:1", "unsupported bitcoind+ scheme: ftp"),
+        ] {
+            assert!(CoreRpcTransport::new(url, None).unwrap_err().to_string().contains(want), "{url}");
+        }
+    }
+
+    /// 2026-12-22: the authority used to be cut at the first `/` BEFORE the
+    /// `@` was looked for, so `pa/ss` lost its host and `invalid port "pa"`
+    /// quoted the password. Everything before the LAST `@` is userinfo.
+    #[test]
+    fn inline_password_may_hold_any_character() {
+        for pw in [
+            "Qzq/Wxw", "Qzq@Wxw", "Qzq/Wxw@Jkj", "Qzq@Wxw/Jkj", "Qzq:Wxw", "Qzq?Wxw", "Qzq#Wxw", "7319/Wxw",
+            "Qzq://Wxw", "Qzq@Wxw:Jkj",
+        ] {
+            for (host, want) in [("10.0.0.1:8332", "10.0.0.1"), ("[::1]:8332/", "::1")] {
+                let t = CoreRpcTransport::new(&format!("http://alice:{pw}@{host}"), None).expect("parses");
+                assert_eq!((t.host.as_str(), t.port), (want, Some(8332)), "{pw}");
+                assert_eq!(creds_as_str(&t), Some(("alice", pw)));
+            }
+            for bad in [
+                format!("http://alice:{pw}@10.0.0.1:nope"),
+                format!("http://alice:{pw}@[::1]junk"),
+                format!("http://alice:{pw}@"),
+                format!("ftp://alice:{pw}@10.0.0.1:8332"),
+                format!("alice:{pw}@10.0.0.1:8332"),
+            ] {
+                let e = CoreRpcTransport::new(&bad, None).unwrap_err();
+                let text = format!("{e} {e:?}");
+                for piece in ["Qzq", "Wxw", "Jkj", "7319", "alice"] {
+                    assert!(!text.contains(piece), "{bad}: {piece:?} quoted in {text}");
+                }
+            }
+        }
     }
 
     #[test]

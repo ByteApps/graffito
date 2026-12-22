@@ -180,7 +180,8 @@ pub fn gift_cost_suffix(n_recipients: usize, gift: u64) -> String {
 /// "your node" when `base_url` is empty/unparseable (no node configured, or
 /// the setting changed between the broadcast attempt and this being shown).
 pub fn host_of(base_url: &str) -> String {
-    let rest = base_url.split_once("://").map_or(base_url, |(_, r)| r);
+    let (base_url, _) = app_core::chain::split_url_userinfo(base_url);
+    let rest = base_url.split_once("://").map_or(base_url.as_str(), |(_, r)| r);
     match rest.split('/').next().filter(|h| !h.is_empty()) {
         Some(h) => h.to_string(),
         None => "your node".to_string(),
@@ -237,10 +238,12 @@ fn friendly_transport_err(raw: &str) -> Option<String> {
     };
     // Host from the "(scheme://host…)" reqwest puts in the message, if any.
     let host = raw.find("://").map(|i| {
-        let rest = &raw[i + 3..];
-        let end = rest.find(|c: char| c == '/' || c == ')' || c == '?' || c.is_whitespace()).unwrap_or(rest.len());
-        let auth = &rest[..end];
-        auth.rsplit('@').next().unwrap_or(auth).to_string()
+        // The userinfo goes first, by the one splitting rule for a node URL.
+        let url = raw[i + 3..].split(char::is_whitespace).next().unwrap_or("");
+        let (url, _) = app_core::chain::split_url_userinfo(&format!("http://{url}"));
+        let rest = &url["http://".len()..];
+        let end = rest.find(['/', ')', '?']).unwrap_or(rest.len());
+        rest[..end].to_string()
     });
     Some(match host.filter(|h| !h.is_empty()) {
         Some(h) => format!("couldn't reach {h}: {cause}"),

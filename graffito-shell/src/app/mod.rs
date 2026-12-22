@@ -279,6 +279,9 @@ pub struct State {
     /// `refresh_node_health`, a Settings-only lazy point, NEVER the launch
     /// path) routes them to the Keychain if this network's "Save
     /// credentials" switch is on, exactly like a freshly typed credential.
+    /// Until then `core_rpc_creds_for` reads the session slot; if the app
+    /// quits first, the login is lost. A login the user saves or clears takes
+    /// its network out of this set (`save_core_rpc_creds`).
     pub core_rpc_migrate_pending: std::collections::HashSet<String>,
     /// Device-level note-size limit (config.json). Some = the user chose
     /// one in Settings; applied to every notebook's store on activate, so
@@ -1873,6 +1876,8 @@ mod driver_boot_order_tests;
 mod welcome_busy_tests;
 #[cfg(test)]
 mod pending_mnemonic_tests;
+#[cfg(test)]
+mod node_url_tests;
 
 #[cfg(test)]
 mod send_probe {
