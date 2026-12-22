@@ -9,7 +9,7 @@ use zeroize::Zeroizing;
 fn strips_inline_userinfo_from_core_url() {
     let (url, creds) = split_url_userinfo("bitcoind+http://alice:s3cr3t@192.168.1.10:8332");
     assert_eq!(url, "bitcoind+http://192.168.1.10:8332");
-    assert_eq!(creds, Some(("alice".to_string(), "s3cr3t".to_string())));
+    assert_eq!(creds, Some(("alice".to_string(), Zeroizing::new("s3cr3t".to_string()))));
 }
 
 #[test]
@@ -463,7 +463,8 @@ fn migrate_strips_inline_creds_from_a_loaded_node_url() {
         "bitcoind+http://alice:s3cr3t@203.0.113.5:8332".to_string(),
     );
     let found = migrate_inline_node_creds(&mut node_urls);
-    assert_eq!(found, vec![("mainnet".to_string(), "alice".to_string(), "s3cr3t".to_string())]);
+    assert!(found.rewritten);
+    assert_eq!(found.creds, vec![("mainnet".to_string(), "alice".to_string(), Zeroizing::new("s3cr3t".to_string()))]);
     assert_eq!(node_urls.get("mainnet").map(String::as_str), Some("bitcoind+http://203.0.113.5:8332"));
 }
 
@@ -472,7 +473,7 @@ fn migrate_leaves_a_clean_loaded_url_untouched() {
     let mut node_urls = HashMap::new();
     node_urls.insert("testnet4".to_string(), "bitcoind+http://10.0.0.5:8332".to_string());
     let found = migrate_inline_node_creds(&mut node_urls);
-    assert!(found.is_empty());
+    assert!(found.creds.is_empty() && !found.rewritten);
     assert_eq!(node_urls.get("testnet4").map(String::as_str), Some("bitcoind+http://10.0.0.5:8332"));
 }
 
@@ -488,13 +489,13 @@ fn migrate_handles_multiple_networks_independently() {
         "signet".to_string(),
         "bitcoind+http://bob:hunter2@198.51.100.9:8332".to_string(),
     );
-    let mut found = migrate_inline_node_creds(&mut node_urls);
-    found.sort();
+    let mut found = migrate_inline_node_creds(&mut node_urls).creds;
+    found.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(
         found,
         vec![
-            ("mainnet".to_string(), "alice".to_string(), "s3cr3t".to_string()),
-            ("signet".to_string(), "bob".to_string(), "hunter2".to_string()),
+            ("mainnet".to_string(), "alice".to_string(), Zeroizing::new("s3cr3t".to_string())),
+            ("signet".to_string(), "bob".to_string(), Zeroizing::new("hunter2".to_string())),
         ]
     );
     assert_eq!(node_urls.get("mainnet").map(String::as_str), Some("bitcoind+http://203.0.113.5:8332"));
@@ -505,7 +506,7 @@ fn migrate_handles_multiple_networks_independently() {
 #[test]
 fn migrate_on_an_empty_map_is_a_noop() {
     let mut node_urls: HashMap<String, String> = HashMap::new();
-    assert!(migrate_inline_node_creds(&mut node_urls).is_empty());
+    assert!(!migrate_inline_node_creds(&mut node_urls).rewritten);
     assert!(node_urls.is_empty());
 }
 
@@ -584,7 +585,7 @@ fn compose_core_url_normalization_table() {
         assert_eq!(url, *expect_url, "input={input:?}");
         assert_eq!(
             creds,
-            expect_creds.map(|(u, p)| (u.to_string(), p.to_string())),
+            expect_creds.map(|(u, p)| (u.to_string(), Zeroizing::new(p.to_string()))),
             "input={input:?}"
         );
     }
@@ -729,7 +730,7 @@ fn credentials_typed_into_node_address_field_never_reach_the_stored_url() {
         let (url, creds) = compose_core_url(input, Network::Mainnet).unwrap();
         assert!(!url.contains("s3cr3t"), "stored url leaked a credential: {url}");
         assert!(!url.contains('@'), "stored url carries userinfo syntax: {url}");
-        assert_eq!(creds, Some(("alice".to_string(), "s3cr3t".to_string())));
+        assert_eq!(creds, Some(("alice".to_string(), Zeroizing::new("s3cr3t".to_string()))));
         // And the round-trip display of that stored URL is equally
         // creds-free (belt and suspenders — display never re-derives
         // creds from anywhere, but prove it never echoes the input).

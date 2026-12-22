@@ -1873,6 +1873,8 @@ mod driver_boot_order_tests;
 mod welcome_busy_tests;
 #[cfg(test)]
 mod pending_mnemonic_tests;
+#[cfg(test)]
+mod node_url_tests;
 
 #[cfg(test)]
 mod send_probe {

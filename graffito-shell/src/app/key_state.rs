@@ -224,8 +224,18 @@ impl State {
         // Migrate a legacy per-identity node URL (shipped as `esplora`) into the
         // device-level per-network config, then drop it from the store. Only if
         // this network has no node set yet, so a real config choice always wins.
-        if let Some(url) = store.node_url.take() {
-            st.node_urls.entry(st.network.as_str().to_string()).or_insert(url);
+        // Any userinfo is split off as at boot: the credential waits in the
+        // session slot (no keychain call here) for `flush_core_rpc_migration`.
+        if let Some(url) = store.node_url.take().map(Zeroizing::new) {
+            let net = st.network.as_str().to_string();
+            if !st.node_urls.contains_key(&net) {
+                let (clean, creds) = split_url_userinfo(&url);
+                st.node_urls.insert(net.clone(), clean);
+                if let Some(creds) = creds {
+                    st.keys.core_rpc_session_creds.insert(net.clone(), creds);
+                    st.core_rpc_migrate_pending.insert(net);
+                }
+            }
         }
         // The note-size limit is a device-level Settings choice: apply it to
         // whichever notebook is being activated (stores of users who never

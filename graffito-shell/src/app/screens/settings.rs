@@ -2,6 +2,11 @@
 //! plans/PLAN-graffito-app-arch.md).
 
 use crate::app::*;
+use app_core::chain::{is_url_scheme, split_core_userinfo, NodeCreds};
+/// The one splitting rule for a node URL lives in app-core, next to the
+/// transport that needs it too.
+pub use app_core::chain::split_url_userinfo;
+use zeroize::Zeroize;
 
 /// [`load_backend_settings`]'s node-dropdown counterpart to its local
 /// `fill` — the node picker gets an extra UI-managed row `fill` doesn't
@@ -103,6 +108,9 @@ pub fn compose_electrum_url(input: &str, network: Network) -> Result<String, Str
         r
     } else if raw.starts_with("ssl://") || raw.starts_with("tls://") {
         return Err("SSL Electrum servers aren't supported yet — use the plain TCP port (50001)".to_string());
+    } else if raw.contains("://") && raw.contains('@') {
+        // Not the scheme message: its quote could be a piece of a password.
+        return Err("an Electrum server takes no username or password".to_string());
     } else if let Some((sch, _)) = raw.split_once("://") {
         return Err(format!("unsupported scheme {sch:?} — enter host:port"));
     } else {
@@ -112,7 +120,7 @@ pub fn compose_electrum_url(input: &str, network: Network) -> Result<String, Str
     if authority.contains('@') {
         return Err("an Electrum server takes no username or password".to_string());
     }
-    let (host, port) = parse_host_port(authority, "enter a host, e.g. 192.168.1.10 or umbrel.local:50001")?;
+    let (host, port) = parse_host_port(authority, "enter a host, e.g. 192.168.1.10 or umbrel.local:50001", false)?;
     let port = port.unwrap_or_else(|| electrum_default_port(network));
     Ok(format!("electrum+tcp://{host}:{port}"))
 }
@@ -124,8 +132,11 @@ pub fn display_electrum_url(base: &str) -> String {
 }
 
 /// `host[:port]` with a bracketed-IPv6 literal allowed — the authority
-/// grammar `compose_core_url` and `compose_electrum_url` share.
-pub fn parse_host_port(authority: &str, empty_msg: &str) -> Result<(String, Option<u16>), String> {
+/// grammar `compose_core_url` and `compose_electrum_url` share. `private`:
+/// the text was cut from an input with an `@`, so an error must not quote it.
+pub fn parse_host_port(authority: &str, empty_msg: &str, private: bool) -> Result<(String, Option<u16>), String> {
+    let quote = |text: String| if private { String::new() } else { text };
+    let port_of = |p: &str| p.parse::<u16>().map_err(|_| format!("invalid port{}", quote(format!(" {p:?}"))));
     if authority.is_empty() {
         return Err(empty_msg.to_string());
     }
@@ -147,17 +158,14 @@ pub fn parse_host_port(authority: &str, empty_msg: &str) -> Result<(String, Opti
             if p.is_empty() {
                 return Err("empty port after ':'".to_string());
             }
-            Some(p.parse::<u16>().map_err(|_| format!("invalid port {p:?}"))?)
+            Some(port_of(p)?)
         } else {
-            return Err(format!("unexpected text after IPv6 literal: {after:?}"));
+            return Err(format!("unexpected text after IPv6 literal{}", quote(format!(": {after:?}"))));
         };
         return Ok((format!("[{h}]"), port));
     }
     match authority.rsplit_once(':') {
-        Some((h, p)) if !h.is_empty() => {
-            let port = p.parse::<u16>().map_err(|_| format!("invalid port {p:?}"))?;
-            Ok((h.to_string(), Some(port)))
-        }
+        Some((h, p)) if !h.is_empty() => Ok((h.to_string(), Some(port_of(p)?))),
         Some(("", _)) => Err(empty_msg.to_string()),
         _ => Ok((authority.to_string(), None)),
     }
@@ -168,13 +176,12 @@ pub fn parse_host_port(authority: &str, empty_msg: &str) -> Result<(String, Opti
 /// `plans/PLAN-graffito-app-core-rpc.md` §2.5) — the ONLY thing that changes is
 /// how the field is spelled; `AnyTransport::new`/`node_backend_label` in
 /// app-core/src/chain.rs still read/produce exactly this prefix, untouched.
-/// Strips inline `user:pass@` userinfo first, same authority-vs-path guard
-/// [`split_url_userinfo`] uses (that function needs a `://` to anchor on,
-/// so it can't be reused directly on a bare `host` or `host:port` input —
-/// this reimplements the same rule on the post-scheme authority instead),
-/// and returns it separately so the caller can route it through
-/// `route_core_rpc_creds` exactly like a typed credential — a credential
-/// pasted here must never reach `config.json` either.
+/// Strips inline `user:pass@` userinfo first ([`split_core_userinfo`]:
+/// everything before the last `@`) and returns it separately so the caller
+/// can route it through `route_core_rpc_creds` exactly like a typed
+/// credential — a credential pasted here must never reach `config.json`
+/// either. An error quotes the input only when it holds no `@`: with one,
+/// any piece of it may be a piece of the password.
 ///
 /// Accepted shapes (network default port fills in whenever none is given):
 ///   `host`                   -> `bitcoind+http://host:<default>`
@@ -186,7 +193,7 @@ pub fn parse_host_port(authority: &str, empty_msg: &str) -> Result<(String, Opti
 ///                                stored string, both still work if pasted)
 /// Anything else (empty, a path component, an unsupported scheme, a
 /// non-numeric port) is rejected with a message meant to be shown verbatim.
-pub fn compose_core_url(input: &str, network: Network) -> Result<(String, Option<(String, String)>), String> {
+pub fn compose_core_url(input: &str, network: Network) -> Result<(String, Option<NodeCreds>), String> {
     let raw = input.trim();
     if raw.is_empty() {
         return Err("enter a host, e.g. 192.168.1.10 or umbrel.local:8332".to_string());
@@ -203,66 +210,20 @@ pub fn compose_core_url(input: &str, network: Network) -> Result<(String, Option
         ("https", r)
     } else if let Some(r) = raw.strip_prefix("http://") {
         ("http", r)
-    } else if let Some((s, _)) = raw.split_once("://") {
-        return Err(format!("unsupported scheme {s:?} — use http:// or https://"));
+    } else if let Some((s, _)) = raw.split_once("://").filter(|(s, _)| !raw.contains('@') || is_url_scheme(s)) {
+        let quoted = if raw.contains('@') { String::new() } else { format!(" {s:?}") };
+        return Err(format!("unsupported scheme{quoted} — use http:// or https://"));
     } else {
         ("http", raw)
     };
 
-    // Strip inline `user:pass@` userinfo before touching the authority —
-    // an '@' that belongs to a path segment is not userinfo (mirrors
-    // `split_url_userinfo`'s guard).
-    let (authority, creds) = match rest.find('@') {
-        Some(at) if !rest[..at].contains('/') => {
-            let (userinfo, hostpart) = rest.split_at(at);
-            let hostpart = &hostpart[1..]; // drop '@'
-            let creds = userinfo.split_once(':').map(|(u, p)| (u.to_string(), p.to_string()));
-            (hostpart, creds)
-        }
-        _ => (rest, None),
-    };
-
+    let (authority, creds) = split_core_userinfo(rest);
     let authority = authority.trim_end_matches('/');
-    if authority.is_empty() {
-        return Err("enter a host, e.g. 192.168.1.10 or umbrel.local:8332".to_string());
-    }
-    if authority.contains('/') {
-        return Err("node address must be host[:port] only, no path".to_string());
-    }
-
-    let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
-        // Bracketed IPv6 literal, e.g. `[::1]:8332`.
-        let Some(end) = rest.find(']') else {
-            return Err("unterminated IPv6 literal — missing ']'".to_string());
-        };
-        let (h, after) = rest.split_at(end);
-        if h.is_empty() {
-            return Err("enter a host, e.g. 192.168.1.10 or umbrel.local:8332".to_string());
-        }
-        let after = &after[1..]; // drop ']'
-        let port = if after.is_empty() {
-            None
-        } else if let Some(p) = after.strip_prefix(':') {
-            if p.is_empty() {
-                return Err("empty port after ':'".to_string());
-            }
-            Some(p.parse::<u16>().map_err(|_| format!("invalid port {p:?}"))?)
-        } else {
-            return Err(format!("unexpected text after IPv6 literal: {after:?}"));
-        };
-        (format!("[{h}]"), port)
-    } else {
-        match authority.rsplit_once(':') {
-            Some((h, p)) if !h.is_empty() => {
-                let port = p.parse::<u16>().map_err(|_| format!("invalid port {p:?}"))?;
-                (h.to_string(), Some(port))
-            }
-            Some(("", _)) => {
-                return Err("enter a host, e.g. 192.168.1.10 or umbrel.local:8332".to_string())
-            }
-            _ => (authority.to_string(), None),
-        }
-    };
+    let (host, port) = parse_host_port(
+        authority,
+        "enter a host, e.g. 192.168.1.10 or umbrel.local:8332",
+        rest.contains('@'),
+    )?;
     let port = port.unwrap_or_else(|| core_rpc_default_port(network));
     Ok((format!("bitcoind+{scheme}://{host}:{port}"), creds))
 }
@@ -487,29 +448,6 @@ pub fn apply_core_rpc_persist_toggle(
     }
 }
 
-/// Strip an inline `user:pass@` userinfo out of a node URL before it can
-/// reach `config.json`, a `cb:` log line, or the Settings text field (plan
-/// §2.4 — "the stored node URL must contain NO credentials"). Handles both
-/// `bitcoind+http(s)://user:pass@host:port` (the Sparrow-style paste this
-/// app's Custom field should tolerate) and a plain `http(s)://` Esplora URL
-/// (unusual, but stripping it is still correct — this app never sends an
-/// Esplora request with basic auth). Returns the creds-free URL plus the
-/// parsed `(user, pass)` if any were present.
-pub fn split_url_userinfo(url: &str) -> (String, Option<(String, String)>) {
-    let Some(scheme_end) = url.find("://") else { return (url.to_string(), None) };
-    let (scheme, rest) = url.split_at(scheme_end + 3);
-    let Some(at) = rest.find('@') else { return (url.to_string(), None) };
-    // An '@' that belongs to a PATH segment (after the authority) is not
-    // userinfo — bail rather than mis-parse.
-    if rest[..at].contains('/') {
-        return (url.to_string(), None);
-    }
-    let (userinfo, hostpart) = rest.split_at(at);
-    let hostpart = &hostpart[1..]; // drop the '@' itself
-    let creds = userinfo.split_once(':').map(|(u, p)| (u.to_string(), p.to_string()));
-    (format!("{scheme}{hostpart}"), creds)
-}
-
 /// U11 defense-in-depth: `on_set_node_custom`'s inline-userinfo stripping
 /// only ran on a URL typed/pasted THIS session — a `config.json` already
 /// on disk (hand-edited, migrated from an older build, or written before
@@ -517,22 +455,37 @@ pub fn split_url_userinfo(url: &str) -> (String, Option<(String, String)>) {
 /// host:port` verbatim, and would otherwise be loaded, used, and displayed
 /// in the Settings field with the credential in plain sight. Applies
 /// [`split_url_userinfo`] to every entry of a just-loaded `node_urls` map,
-/// rewriting it in place to the creds-free form, and returns the
-/// `(network, user, pass)` triples found — in the SAME shape
+/// rewriting it in place to the creds-free form (also when the userinfo has
+/// no `:` and so no credential), and returns the `(network, user, pass)`
+/// triples found — in the SAME shape
 /// `on_set_node_custom` routes through `route_core_rpc_creds`, so the
 /// caller can treat a migrated credential exactly like a freshly typed
 /// one. Pure / host-testable; does not touch the Keychain (the boot path
 /// must make zero Keychain calls — see `flush_core_rpc_migration`).
-pub fn migrate_inline_node_creds(node_urls: &mut HashMap<String, String>) -> Vec<(String, String, String)> {
-    let mut found = Vec::new();
+pub fn migrate_inline_node_creds(node_urls: &mut HashMap<String, String>) -> InlineCredsMigration {
+    let mut found = InlineCredsMigration { creds: Vec::new(), rewritten: false };
     for (net, url) in node_urls.iter_mut() {
         let (clean, creds) = split_url_userinfo(url);
+        if clean == *url {
+            continue;
+        }
+        found.rewritten = true;
+        url.zeroize();
+        *url = clean;
         if let Some((user, pass)) = creds {
-            found.push((net.clone(), user, pass));
-            *url = clean;
+            found.creds.push((net.clone(), user, pass));
         }
     }
     found
+}
+
+/// What [`migrate_inline_node_creds`] took out of the loaded node URLs.
+pub struct InlineCredsMigration {
+    /// `(network, user, pass)` for every userinfo that held a credential.
+    pub creds: Vec<(String, String, Zeroizing<String>)>,
+    /// Some URL changed, so the config on disk must be written again. True
+    /// with empty `creds` when a userinfo had no `:`.
+    pub rewritten: bool,
 }
 
 /// Snapshot every PENDING record (sweep/consolidate txs AND notes) in
@@ -1297,6 +1250,7 @@ pub fn on_set_node_preset(&mut self, i: i32) {
 
 pub fn on_set_node_address(&mut self, t: String) {
         let net = self.network.as_str().to_string();
+        let t = Zeroizing::new(t); // it may hold a password
         match compose_core_url(t.trim(), self.network) {
             Ok((v, inline_creds)) => {
                 self.node_urls.insert(net.clone(), v.clone());
@@ -1365,7 +1319,12 @@ pub fn on_set_node_custom(&mut self, t: String) {
         // it's off, so a pasted credential can't become a persisted one
         // behind the user's back); the value that gets
         // stored/logged/displayed is always the creds-free form.
+        let t = Zeroizing::new(t);
         let (v, inline_creds) = split_url_userinfo(t.trim());
+        if v != t.trim() {
+            // The field still holds what was typed: show what is stored.
+            self.view.settings.node_custom_text = v.clone();
+        }
         if v.is_empty() {
             self.node_urls.remove(&net);
         } else {

@@ -6,7 +6,7 @@ use zeroize::Zeroizing;
 
 use crate::Error;
 
-use super::core_rpc::CoreRpcTransport;
+use super::core_rpc::{userinfo_end, CoreRpcTransport};
 use super::electrum::ElectrumTransport;
 
 pub trait Transport {
@@ -395,20 +395,17 @@ pub(crate) fn describe_net_error(e: &(dyn std::error::Error + 'static)) -> Strin
     redact_userinfo(&parts.join(": "))
 }
 
-/// Drop `user[:pass]@` from every `scheme://` authority in `s`.
+/// Drop `user[:pass]@` from every `scheme://` authority in `s`, by the rule
+/// the node URL itself is split with ([`userinfo_end`]). Each URL is read up
+/// to the next whitespace.
 pub(crate) fn redact_userinfo(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(i) = rest.find("://") {
         let (head, tail) = rest.split_at(i + 3);
         out.push_str(head);
-        let end = tail.find(|c: char| c == '/' || c == '?' || c == '#' || c.is_whitespace() || c == ')').unwrap_or(tail.len());
-        let auth = &tail[..end];
-        match auth.rfind('@') {
-            Some(at) => out.push_str(&auth[at + 1..]),
-            None => out.push_str(auth),
-        }
-        rest = &tail[end..];
+        let url = tail.split(char::is_whitespace).next().unwrap_or(tail);
+        rest = userinfo_end(url, true).map_or(tail, |at| &tail[at + 1..]);
     }
     out.push_str(rest);
     out
@@ -452,6 +449,21 @@ mod tests {
         let t = describe_net_error(&e);
         assert!(!t.contains("s3cret") && !t.contains("rpcuser"), "{t}");
         assert!(t.contains("10.0.0.5:8332"), "{t}");
+    }
+
+    /// The same with characters that used to end the search for the `@`.
+    #[test]
+    fn net_error_never_carries_a_piece_of_an_odd_password() {
+        for pw in ["Qzq/Wxw", "Qzq@Wxw", "Qzq/Wxw@Jkj", "Qzq?Wxw", "Qzq#Wxw", "Qzq)Wxw", "Qzq://Wxw"] {
+            let t = redact_userinfo(&format!("error for url (http://alice:{pw}@10.0.0.5:8332/x): refused"));
+            assert_eq!(t, "error for url (http://10.0.0.5:8332/x): refused", "{pw}");
+        }
+        // A path's '@' stays, and a second URL is still cleaned.
+        assert_eq!(
+            redact_userinfo("(http://127.0.0.1:3002/api@weird) (https://a:b@h.example/x)"),
+            "(http://127.0.0.1:3002/api@weird) (https://h.example/x)"
+        );
+        assert_eq!(redact_userinfo("http://h.example/x;http://a:b@i.example/y"), "http://h.example/x;http://i.example/y");
     }
 
     // ---- 429 handling: pure backoff schedule, body trimming, is_rate_limited ----

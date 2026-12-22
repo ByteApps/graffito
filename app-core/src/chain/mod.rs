@@ -42,8 +42,8 @@ pub use client::{
 };
 pub use core_rpc::{
     core_rpc_import_descriptors_call_count, core_rpc_tx_json_cache_len,
-    core_rpc_tx_json_cache_max_entries, identity_watch_descriptors, CoreRpcTransport, NodeStatus,
-    WatchDescriptor,
+    core_rpc_tx_json_cache_max_entries, identity_watch_descriptors, is_url_scheme, split_core_userinfo,
+    split_url_userinfo, CoreRpcTransport, NodeCreds, NodeStatus, WatchDescriptor,
 };
 // plans/PLAN-graffito-electrum.md: the Electrum protocol backend, plus the pure
 // genesis-hash comparison the app supplies its own expected hash to.

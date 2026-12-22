@@ -159,14 +159,15 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
     // the Keychain LATER, from `refresh_node_health` — never here, or the
     // boot/launch path would make a Keychain call (the exact mistake that
     // crashed builds 42/44).
-    let migrated_core_rpc_creds = migrate_inline_node_creds(&mut node_urls);
+    let migrated = migrate_inline_node_creds(&mut node_urls);
     let mut core_rpc_session_creds: HashMap<String, (String, Zeroizing<String>)> = HashMap::new();
     let mut core_rpc_migrate_pending: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for (net, user, pass) in migrated_core_rpc_creds {
+    for (net, user, pass) in migrated.creds {
         core_rpc_migrate_pending.insert(net.clone());
-        core_rpc_session_creds.insert(net, (user, Zeroizing::new(pass)));
+        core_rpc_session_creds.insert(net, (user, pass));
     }
-    let core_rpc_migrated = !core_rpc_migrate_pending.is_empty();
+    // Not "a credential was found": a userinfo without a `:` is stripped too.
+    let core_rpc_migrated = migrated.rewritten;
     let funding_wallets = load_funding_wallets(&data_dir);
     // Device-level contacts (iCloud-contacts feature): load or, on an
     // existing install's first boot under this scheme, migrate from every
