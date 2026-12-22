@@ -111,12 +111,6 @@ fn key_fields_are_visible_inside_app_only() {
     let keys = include_str!("../src/app/key_state.rs");
     let wide = not_app_only(state, "State", SECRET_FIELDS);
     assert!(wide.is_empty(), "State's secret fields must be pub(in crate::app): {wide:?}");
-    // These return a leaf private key and the decapsulation secrets, so the
-    // driver must not be able to call them.
-    let quantum = include_str!("../src/app/screens/quantum_keys.rs");
-    for f in ["derive_leaf_value", "mlkem_secrets_for"] {
-        assert!(quantum.contains(&format!("\npub(in crate::app) fn {f}(")), "{f} must be pub(in crate::app)");
-    }
     let wide = not_app_only(keys, "KeyState", KEY_STATE_FIELDS);
     assert!(wide.is_empty(), "KeyState fields must be pub(in crate::app): {wide:?}");
     // The driver must stay outside `app`, or the boundary is gone.
@@ -126,6 +120,47 @@ fn key_fields_are_visible_inside_app_only() {
     // negative control
     let bad = "x\npub struct KeyState {\n    pub(crate) material: u8,\n    pub(in crate::app) dice_rolls: u8,\n}\n";
     assert_eq!(not_app_only(bad, "KeyState", &["material", "dice_rolls"]), vec!["material"]);
+}
+
+/// The functions among `names` that `src` does not declare exactly
+/// `pub(in crate::app) fn <name>(`, at any indent.
+fn fns_not_app_only<'a>(src: &str, names: &[&'a str]) -> Vec<&'a str> {
+    names
+        .iter()
+        .filter(|n| {
+            let want = format!("pub(in crate::app) fn {n}(");
+            !src.lines().any(|l| l.trim_start().starts_with(&want))
+        })
+        .copied()
+        .collect()
+}
+
+/// Functions that take, return, stage, activate or wipe key material, a
+/// phrase or the dice rolls, and have no caller outside `crate::app`: the
+/// driver must not be able to name one. Those with a caller outside are
+/// denied by name in `scripts/check-key-review.py`.
+#[test]
+fn key_functions_are_visible_inside_app_only() {
+    let table: &[(&str, &str, &[&str])] = &[
+        ("screens/quantum_keys.rs", include_str!("../src/app/screens/quantum_keys.rs"), &["derive_leaf_value", "mlkem_secrets_for"]),
+        ("screens/onboarding.rs", include_str!("../src/app/screens/onboarding.rs"), &["stage_new_mnemonic", "finish_restore"]),
+        ("screens/settings.rs", include_str!("../src/app/screens/settings.rs"), &["apply_reveal_private"]),
+        ("pending.rs", include_str!("../src/app/pending.rs"), &["apply_bundle_to_notebook_file"]),
+        ("screens/account_picker.rs", include_str!("../src/app/screens/account_picker.rs"), &["account_rows_from", "account_rows", "show_account_picker", "index_rows_from", "finish_append"]),
+        ("util.rs", include_str!("../src/app/util.rs"), &["is_hierarchical", "is_multi_notebook"]),
+        ("screens/confirm.rs", include_str!("../src/app/screens/confirm.rs"), &["reopen_own_note"]),
+        ("screens/import_key.rs", include_str!("../src/app/screens/import_key.rs"), &["import_label", "phrase_progress"]),
+        ("key_state.rs", include_str!("../src/app/key_state.rs"), &["clear_pending_mnemonic", "getrandom_fill", "clear_pq_passphrase_generated"]),
+        ("screens/private_keys.rs", include_str!("../src/app/screens/private_keys.rs"), &["clear_reveal"]),
+        ("screens/dice.rs", include_str!("../src/app/screens/dice.rs"), &["update_dice_ui"]),
+    ];
+    for (file, src, names) in table {
+        let wide = fns_not_app_only(src, names);
+        assert!(wide.is_empty(), "{file}: these must be pub(in crate::app): {wide:?}");
+    }
+    // negative control
+    let bad = "pub(crate) fn a(x: u8) {}\n    pub(in crate::app) fn b() {}\npub fn c() {}\n// pub(in crate::app) fn d(\n";
+    assert_eq!(fns_not_app_only(bad, &["a", "b", "c", "d"]), vec!["a", "c", "d"]);
 }
 
 /// The declared type of `field` inside `struct KeyState { .. }`.
@@ -298,7 +333,7 @@ fn staged_phrases_never_come_from_display() {
         assert!(bad.is_empty(), "{name}: a mnemonic copied through Display: {bad:?}");
     }
     let onboarding = include_str!("../src/app/screens/onboarding.rs");
-    assert!(onboarding.contains("pub fn stage_new_mnemonic(&mut self, words: Zeroizing<String>)"));
+    assert!(onboarding.contains("pub(in crate::app) fn stage_new_mnemonic(&mut self, words: Zeroizing<String>)"));
 }
 
 /// The Copy grid of the phrase is built in one pre-sized wipe-on-drop

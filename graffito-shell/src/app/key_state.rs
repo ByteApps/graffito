@@ -123,7 +123,7 @@ impl State {
     /// switch), an identity reset, and back from the backup words to Welcome.
     /// Never on navigation inside the create flow (backup words, quiz,
     /// regenerate), which still needs it.
-    pub(crate) fn clear_pending_mnemonic(&mut self) {
+    pub(in crate::app) fn clear_pending_mnemonic(&mut self) {
         drop(self.keys.pending_mnemonic.take());
         // The write-it-down grid holds the same words (`set_backup_words`);
         // both are wipe-on-drop types, so replacing them zeroizes the copy.
@@ -350,6 +350,6 @@ impl CloneFields for app_core::notes_core::bundle::Identity {
     }
 }
 
-pub fn getrandom_fill(buf: &mut [u8]) -> Result<(), ()> {
+pub(in crate::app) fn getrandom_fill(buf: &mut [u8]) -> Result<(), ()> {
     getrandom::getrandom(buf).map_err(|_| ())
 }

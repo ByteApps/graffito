@@ -611,6 +611,33 @@ KEY_STATE_FILE = "graffito-shell/src/app/key_state.rs"
 KEY_STATE_FIELDS = ("material", "pending_mnemonic", "pending_import", "pq_imported", "pq_passphrase_generated",
                     "dice_rolls", "reveal_formats", "core_rpc_session_creds")
 
+# Functions and types, by whole name, that return, take, stage or activate key material, a recovery phrase or dice
+# entropy and that a crate must keep public. No unlisted production file uses one. The self-test appends each to
+# the real driver. The shell's own functions with no caller outside `crate::app` are `pub(in crate::app)` instead.
+KEY_NAMES_RS = (
+    # graffito-shell: called by the root crate or by view/import_key.rs
+    "activate_restored", "apply_restore_result", "apply_unlock_result", "set_reveal_word_list",
+    "import_suggestion_words", "key_scan_mnemonic",
+    # app_core::identity
+    "KeyMaterial", "mnemonic_phrase", "dice_entropy", "mnemonic_from_dice", "realize", "realize_change",
+    # app_core::derive
+    "leaf_from_master", "leaf_from_master_chain", "leaf_from_account", "leaf_from_account_chain",
+    "leaf_from_mnemonic", "leaf_from_mnemonic_chain", "identity_from_leaf", "master_from_mnemonic", "mlkem_child_key",
+    # app_core::keyexport, pqkeys, pgp_import, seedqr, compose
+    "keyexport", "export_formats", "ExportFormats", "export_private_armor", "import_to_native_private",
+    "generate_native_private", "parse_mlkem_key", "decode_standard", "decode_compact", "encode_standard",
+    "encode_compact", "fresh_content_key",
+    # notes_core
+    "derive_identity_key", "derive_encryption_key", "derive_seed_entropy", "leaf_hex", "leaf_wif", "account_xprv",
+    "generate_mlkem_seed", "from_seed", "export_private", "import_private", "mlkem_seed_from_child_key",
+    "mlkem_keypair_from_child_key", "mlkem_keypair_from_master", "pw_key", "ecdh_shared_x", "dm_key", "from_app_seed",
+    "from_bip86", "entropy_to_indices", "entropy_to_mnemonic", "mnemonic_to_seed", "Xprv", "to_xprv", "derive_hardened",
+    "derive_path", "seed_mnemonic", "seed_master", "derive_leaf", "derive_spending_leaf", "taproot_tweak_seckey",
+    "MlKemSecret",
+    # the bip39 and bitcoin crates' own types
+    "Mnemonic", "Xpriv",
+)
+
 # More terms, for Rust: naming the keychain, the platform modules behind it or the boot_keys entry points,
 # reading a KeyState field, copying key fields out of an identity, activating a key. `\s*` around `::` and
 # `.` because rustfmt splits a long path or chain over lines. `r#name` is searched as `name` (rust_key_calls).
@@ -632,6 +659,8 @@ KEY_CALL_TERMS_RS = re.compile("|".join([
     r"\.\s*(?:secret|full|seed|expanded_secret)\s*(?:\(|::)",
     r"::\s*(?:secret|full|seed|expanded_secret)\b(?!\s*::\s*[\w{*])",
     r"\bKeyState\s*\{",
+    r"\bseedqr\s*::|\bpassphrase\s*::\s*generate\b",
+    r"\b(?:%s)\b" % "|".join(KEY_NAMES_RS),
 ]))
 
 # The driver's way to the keys: these exact lines and calls, each AT MOST ONCE in the file, and only in
@@ -1857,6 +1886,11 @@ def self_test():
                     ("    let _ = st.r#keys.r#material.is_some();", "keys.material"),
                     ("    r#boot_keys::unlock_gated(ctx);", "boot_keys"),
                     ("    boot_keys::r#unlock_saved(ctx);", "boot_keys")):
+                n, out = with_line(line)
+                expect("driver: %r is a problem, as %r" % (line.strip(), term),
+                       (n, bool(out) and out[0].startswith("key-call: %s:%d: %s in" % (DRIVER_FILE, last, term))), (1, True))
+            for line, term in [("    let k = seedqr::decode(p);", "seedqr::"), ("    let k = passphrase::generate();", "passphrase::generate")] \
+                    + [(form % name, name) for name in KEY_NAMES_RS for form in ("    let k = x.%s(y);", "    let f = X::r#%s;")]:
                 n, out = with_line(line)
                 expect("driver: %r is a problem, as %r" % (line.strip(), term),
                        (n, bool(out) and out[0].startswith("key-call: %s:%d: %s in" % (DRIVER_FILE, last, term))), (1, True))
