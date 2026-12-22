@@ -11,7 +11,7 @@
 //! "Refused" means a no-op: the view, `welcome_answers` and the busy state
 //! are exactly as before, and for the restore no keychain read starts
 //! (`begin_restore_saved_key` returns false, and the driver arm starts its
-//! worker only on true: the source check at the end, and
+//! worker only on true: the source check in `driver_boot_order_tests.rs`, and
 //! `graffito-shell/tests/restore_busy_refused.rs` through a real driver).
 //! The one different refusal is a create while the boot check is pending:
 //! refused as before this change, with a status, and answered. Nothing is
@@ -693,28 +693,6 @@ fn a_new_shell_is_not_busy() {
     let st = State::stub(Arc::new(TestHost::new()), Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
     assert_eq!(st.welcome_busy, WelcomeBusy::Idle);
     assert!(!st.view.onboarding.welcome_busy);
-}
-
-/// The driver's `RestoreSavedKey` arm asks `begin_restore_saved_key` first
-/// and returns before it starts the keychain worker when refused. A source
-/// check: the arm needs a running driver (`tests/restore_busy_refused.rs`
-/// drives that).
-#[test]
-fn the_restore_arm_starts_no_read_when_refused() {
-    let src = include_str!("../driver.rs");
-    let arm = src.find("Action::Onboarding(OnboardingAction::RestoreSavedKey) => {").expect("the restore arm");
-    let rest = &src[arm..];
-    let worker = rest.find("boot_keys::unlock_gated(ctx)").expect("the restore worker");
-    let gate = rest[..worker].find("if !self.begin_restore_saved_key() {").expect("the gate comes before the worker");
-    assert!(rest[gate..worker].contains("return;"), "a refused restore returns before the worker");
-    assert!(!rest[..worker].contains("on_restore_saved_key_start"), "the status is cleared only once accepted");
-    // The arm's one call is what starts the worker, which makes the read.
-    let keys = include_str!("boot_keys.rs");
-    let entry = &keys[keys.find("fn unlock_gated(ctx: &Ctx) {").expect("the entry point")..];
-    let entry = &entry[..entry.find("\n}\n").expect("its end")];
-    let worker = entry.find("off_thread_answered(").expect("the restore worker");
-    assert!(entry[worker..].contains("load_secret_gated("), "the gated read runs on the worker");
-    assert!(!src.contains("off_thread") && !src.contains("load_secret"), "driver.rs starts no read of its own");
 }
 
 // ---- refusal statuses do not outlive what they waited for --------------------

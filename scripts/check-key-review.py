@@ -606,23 +606,31 @@ def is_test_source(path):
     return stem in ("tests", "test") or stem.endswith(("_tests", "_test", "Test", "Tests"))
 
 
+# The fields of `KeyState`; the self-test compares them with the struct in KEY_STATE_FILE.
+KEY_STATE_FILE = "graffito-shell/src/app/key_state.rs"
+KEY_STATE_FIELDS = ("material", "pending_mnemonic", "pending_import", "pq_imported", "pq_passphrase_generated",
+                    "dice_rolls", "reveal_formats", "core_rpc_session_creds")
+
 # More terms, for Rust: naming the keychain, the platform modules behind it or the boot_keys entry points,
 # reading a KeyState field, copying key fields out of an identity, activating a key. `\s*` around `::` and
-# `.` because rustfmt splits a long path or chain over lines.
+# `.` because rustfmt splits a long path or chain over lines. `r#name` is searched as `name` (rust_key_calls).
 KEY_CALL_TERMS_RS = re.compile("|".join([
     KEY_CALL_TERMS.pattern,
     r"\bkeychain\b",
-    r"\bgraffito_platform\s*::\s*(?:\*|\{|(?:keychain|data_protection|presence|android)\b)",
-    # the crate itself imported, or renamed (`use graffito_platform;`, `use graffito_platform as gp;`)
-    r"\bgraffito_platform\s*(?:[;,}]|as\b)",
+    r"\bgraffito_platform\b",
     r"\bdata_protection\s*::",
     r"\bboot_keys\b",
-    r"\bkeys\s*\.\s*(?:material|pending_mnemonic|pending_import|pq_imported|pq_passphrase_generated|dice_rolls"
-    r"|reveal_formats|core_rpc_session_creds)\b",
+    r"\bkeys\s*\.\s*(?:%s)\b" % "|".join(KEY_STATE_FIELDS),
     r"enc_key|leaf_secret|clone_fields|app_key_env",
-    # as a method, and as a path (`State::activate(st, ..)`)
-    r"\.\s*secret\s*\(\s*\)|::\s*secret\s*\(",
-    r"(?:\.|::)\s*activate\s*\(",
+    r"\bactivate\b",
+    r"\bderive_leaf_value\b|\bparse_key_material\b|_for_test\b",
+    # the active identity's keys
+    r"\bmlkem_root\b|\bexpect_full\b|\bIdentityKeys\b|\bMlKemKeypair\b",
+    r"\bkeypair\s*\(|::\s*keypair\b|\breceive_(?:keypair|secrets)\b|\bmlkem_secrets_for\b",
+    # as a method call, and as a path, called or not (`let f = AppIdentity::full;`), but not the module path
+    # `crate::secret::Secret`
+    r"\.\s*(?:secret|full|seed|expanded_secret)\s*(?:\(|::)",
+    r"::\s*(?:secret|full|seed|expanded_secret)\b(?!\s*::\s*[\w{*])",
     r"\bKeyState\s*\{",
 ]))
 
@@ -659,6 +667,18 @@ def _rust_code(line):
     return line[m.end():] if m else ""
 
 
+def key_state_fields(text):
+    """The field names `struct KeyState` declares in `text`, whatever their visibility or layout."""
+    m = re.search(r"\bstruct KeyState \{(.*?)\n\}", text, re.S)
+    if not m:
+        return set()
+    body = re.sub(r"/\*.*?\*/|//[^\n]*", " ", m.group(1), flags=re.S).replace("->", " ")
+    n = 1
+    while n:  # types, attributes and visibilities: drop what is bracketed, innermost first
+        body, n = re.subn(r"<[^<>]*>|\([^()]*\)|\[[^\[\]]*\]|\{[^{}]*\}", " ", body)
+    return set(re.findall(r"(?<![\w:])(\w+)\s*:(?!:)", body))
+
+
 def rust_key_calls(path, text):
     """[(line number, term)], one per line, of the key calls in an unlisted Rust file. Strings, block comments,
     trailing comments and cfg(test) blocks are searched like code: a false alarm, never a hidden line."""
@@ -666,6 +686,8 @@ def rust_key_calls(path, text):
     if path == DRIVER_FILE:
         for allowed in DRIVER_BOOT_KEYS:
             code = allowed.sub(lambda m: " " * len(m.group(0)), code, count=1)
+    # `r#name` is the same name to the compiler, so the terms see it without the `r#`.
+    code = re.sub(r"\br#(?=[A-Za-z_])", "", code)
     # The second pass drops comments inside a path or chain (`st.keys /* x */ .material`). It only adds hits.
     bare = re.sub(r"/\*.*?\*/|//[^\n]*", lambda m: re.sub(r"[^\n]", " ", m.group(0)), code, flags=re.S)
     hits = {}
@@ -1753,6 +1775,8 @@ def self_test():
                     "    let k = id.leaf_secret;",
                     "    let k = id.clone_fields();",
                     "    let k = kp.secret();",
+                    "use graffito_platform::test_hooks_enabled;",
+                    "    let _ = graffito_platform::device_auth();",
                     # each sanctioned line or call a second time
                     "use crate::app::boot_keys;",
                     "pub use crate::app::boot_keys::KEYCHAIN_WORKER_FAILED;",
@@ -1780,6 +1804,64 @@ def self_test():
                 n, out = with_line(line)
                 expect("driver: %r is a problem, named with its line" % line.strip(),
                        (n, bool(out) and out[0].startswith("key-call: %s:%d: " % (DRIVER_FILE, last))), (1, True))
+            # Each line names one term only, and the lint must report that term, so a case cannot pass on another's hit.
+            for line, term in (
+                    ("    let _ = st.derive_leaf_value(f);", "derive_leaf_value"),
+                    ("    let f = State::derive_leaf_value;", "derive_leaf_value"),
+                    ("    let _ = st.r#derive_leaf_value(f);", "derive_leaf_value"),
+                    ("    let k = id.mlkem_root();", "mlkem_root"),
+                    ("    let f = AppIdentity::mlkem_root;", "mlkem_root"),
+                    ("    let k = id.r#mlkem_root();", "mlkem_root"),
+                    ("    let k = id.expect_full();", "expect_full"),
+                    ("    let f = AppIdentity::expect_full;", "expect_full"),
+                    ("    let k = id.r#expect_full();", "expect_full"),
+                    ("    let k = id.full();", ".full("),
+                    ("    let f = AppIdentity::full;", "::full"),
+                    ("    let k = id.r#full();", ".full("),
+                    ("    let f = AppIdentity::r#full;", "::full"),
+                    ("    if let IdentityKeys::Watch { .. } = id.keys {}", "IdentityKeys"),
+                    ("use app_core::identity::r#IdentityKeys as K;", "IdentityKeys"),
+                    ("    let k: MlKemKeypair = x;", "MlKemKeypair"),
+                    ("    let k: r#MlKemKeypair = x;", "MlKemKeypair"),
+                    ("    let k = root.keypair(alg);", "keypair("),
+                    ("    let k = root.r#keypair(alg);", "keypair("),
+                    ("    let f = MlKemRoot::keypair;", "::keypair"),
+                    ("    let k = app_core::pqkeys::receive_keypair(id, alg);", "receive_keypair"),
+                    ("    let f = app_core::pqkeys::receive_secrets;", "receive_secrets"),
+                    ("    let k = app_core::pqkeys::r#receive_secrets(id);", "receive_secrets"),
+                    ("    let k = mlkem_secrets_for(id, None);", "mlkem_secrets_for"),
+                    ("    let f = crate::app::mlkem_secrets_for;", "mlkem_secrets_for"),
+                    ("    let k = r#mlkem_secrets_for(id, None);", "mlkem_secrets_for"),
+                    ("    let k = kp.seed();", ".seed("),
+                    ("    let k = kp.r#seed();", ".seed("),
+                    ("    let f = Kp::seed;", "::seed"),
+                    ("    let k = kp.expanded_secret();", ".expanded_secret("),
+                    ("    let k = kp.r#expanded_secret();", ".expanded_secret("),
+                    ("    let f = Kp::expanded_secret;", "::expanded_secret"),
+                    ("    let k = kp.r#secret();", ".secret("),
+                    ("    let k = kp.secret::<>();", ".secret::"),
+                    ("    let f = Kp::secret;", "::secret"),
+                    ("    let f = Kp::r#secret;", "::secret"),
+                    ("    let k = st.material_for_test();", "_for_test"),
+                    ("    let f = State::material_for_test;", "_for_test"),
+                    ("    let k = st.r#dice_rolls_for_test();", "_for_test"),
+                    ("    let k = parse_key_material(t, net);", "parse_key_material"),
+                    ("    let f = app_core::identity::parse_key_material;", "parse_key_material"),
+                    ("    let k = r#parse_key_material(t, net);", "parse_key_material"),
+                    ("use graffito_platform::device_auth;", "graffito_platform"),
+                    ("    let f = graffito_platform::device_auth;", "graffito_platform"),
+                    ("extern crate r#graffito_platform as gp;", "graffito_platform"),
+                    ("    let f = State::activate;", "activate"),
+                    ("    let _ = st.r#activate(&m, false);", "activate"),
+                    ("    let _ = State::r#activate(st, &m, false);", "activate"),
+                    ("    let _ = st.r#keys.r#material.is_some();", "keys.material"),
+                    ("    r#boot_keys::unlock_gated(ctx);", "boot_keys"),
+                    ("    boot_keys::r#unlock_saved(ctx);", "boot_keys")):
+                n, out = with_line(line)
+                expect("driver: %r is a problem, as %r" % (line.strip(), term),
+                       (n, bool(out) and out[0].startswith("key-call: %s:%d: %s in" % (DRIVER_FILE, last, term))), (1, True))
+            for f in KEY_STATE_FIELDS:
+                expect("driver: KeyState.%s is a problem" % f, with_line("    let _ = &st.keys.%s;" % f)[0], 1)
             for text in ("    let _ = st\n        .keys\n        .material\n        .is_some();",
                          "    st.keys // the cache\n        .material.is_some();",
                          "use graffito_platform::\n    // the iCloud store\n    data_protection;"):
@@ -1794,10 +1876,26 @@ def self_test():
             expect("driver: the allowed call in another unlisted file is a problem", (n, len(out)), (1, 1))
 
             # Routine edits pass.
-            for line in ("    ctx.after(Duration::from_millis(350), |s| s.refresh_async());", "pub const TICK: Duration = Duration::from_millis(350);"):
+            for line in ("    ctx.after(Duration::from_millis(350), |s| s.refresh_async());", "pub const TICK: Duration = Duration::from_millis(350);",
+                         "use crate::secret::Secret;", '    let s = r#"plain"#;', "    self.activated = true;"):
                 expect("driver: the timer line %r passes" % line.strip(), with_line(line)[0], 0)
             for line in ("// The keychain is asked on a worker thread.", "    /// Reads the keychain through boot_keys::unlock_gated(ctx)."):
                 expect("driver: the comment line %r passes" % line.strip(), with_line(line)[0], 0)
+
+        @case
+        def key_state_field_names():
+            # The lint's field names are the REAL struct's: a new field must be added to KEY_STATE_FIELDS.
+            try:
+                with open(os.path.join(os.path.dirname(HERE), KEY_STATE_FILE), encoding="utf-8") as f:
+                    src = f.read()
+            except OSError as e:
+                expect("key state: %s can be read" % KEY_STATE_FILE, str(e), "")
+                return
+            expect("key state: KEY_STATE_FIELDS equals the fields of KeyState", sorted(key_state_fields(src)), sorted(KEY_STATE_FIELDS))
+            for add in ("    pub(in crate::app) extra: Option<a::B<(u8, C)>>,", "    extra: Box<dyn Fn(x: u8) -> u8>,", "    pub extra\n        : u8,",
+                        "    #[doc(hidden)] pub(crate) r#extra: [u8; 32],"):
+                more = src.replace("pub struct KeyState {\n", "pub struct KeyState {\n" + add + "\n")
+                expect("key state: a new field %r is seen" % add, key_state_fields(more) - set(KEY_STATE_FIELDS), {"extra"})
 
         @case
         def bad_base():

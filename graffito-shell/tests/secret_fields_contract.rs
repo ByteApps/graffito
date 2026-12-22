@@ -101,7 +101,7 @@ fn not_app_only<'a>(src: &str, name: &str, fields: &[&'a str]) -> Vec<&'a str> {
         .collect()
 }
 
-/// `State::keys` and every `KeyState` field are visible inside `crate::app`
+/// `State::ident`, `State::keys` and every `KeyState` field are visible inside `crate::app`
 /// only. That is what stops `crate::driver` (off the key-path list) from
 /// reading one: `st.keys.material` there does not compile. `pub(crate)`
 /// would let it.
@@ -109,7 +109,14 @@ fn not_app_only<'a>(src: &str, name: &str, fields: &[&'a str]) -> Vec<&'a str> {
 fn key_fields_are_visible_inside_app_only() {
     let state = include_str!("../src/app/mod.rs");
     let keys = include_str!("../src/app/key_state.rs");
-    assert!(not_app_only(state, "State", &["keys"]).is_empty(), "State.keys must be pub(in crate::app)");
+    let wide = not_app_only(state, "State", SECRET_FIELDS);
+    assert!(wide.is_empty(), "State's secret fields must be pub(in crate::app): {wide:?}");
+    // These return a leaf private key and the decapsulation secrets, so the
+    // driver must not be able to call them.
+    let quantum = include_str!("../src/app/screens/quantum_keys.rs");
+    for f in ["derive_leaf_value", "mlkem_secrets_for"] {
+        assert!(quantum.contains(&format!("\npub(in crate::app) fn {f}(")), "{f} must be pub(in crate::app)");
+    }
     let wide = not_app_only(keys, "KeyState", KEY_STATE_FIELDS);
     assert!(wide.is_empty(), "KeyState fields must be pub(in crate::app): {wide:?}");
     // The driver must stay outside `app`, or the boundary is gone.

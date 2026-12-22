@@ -298,7 +298,7 @@ pub struct State {
     /// any store — `State` itself isn't serialized, so this can't survive
     /// past the screen it was set on by construction, not by discipline.
     pub tx_lock_time_override: Option<app_core::notes_core::tx::LockTimePolicy>,
-    pub(crate) ident: Option<AppIdentity>,
+    pub(in crate::app) ident: Option<AppIdentity>,
     pub store: Option<Store>,
     /// Home's notes-list window (history-scaling): how many rows of the
     /// active notebook's full sorted/filtered note list the user has
@@ -1867,6 +1867,8 @@ mod block_screenshots_tests;
 mod key_lost_tests;
 #[cfg(test)]
 mod create_guard_tests;
+#[cfg(test)]
+mod driver_boot_order_tests;
 #[cfg(test)]
 mod welcome_busy_tests;
 #[cfg(test)]

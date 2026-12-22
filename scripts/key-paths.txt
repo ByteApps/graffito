@@ -88,6 +88,7 @@ graffito-shell/src/scan.rs
 app-core/src/store.rs
 # The tests that hold the secret rules (staged phrase, memory keychain, launch path, driver seams).
 graffito-shell/src/app/pending_mnemonic_tests.rs
+graffito-shell/src/app/driver_boot_order_tests.rs
 graffito-shell/tests/keychain_tests_force_memory.rs
 graffito-shell/tests/launch_keychain_threads.rs
 graffito-platform/tests/mem_keychain_env.rs
