@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
-# Build the Android app and test APKs, retrying only a download failure (called by the native-android-shard job
-# in .github/workflows/ci.yml, from android/native). Maven/Gradle repositories failed on 2026-12-14 ("could not
+# Build the Android app and test APKs, retrying only a download failure (called by the native-android-deps
+# and native-android-shard jobs in .github/workflows/ci.yml, from android/native). Maven/Gradle repositories failed on 2026-12-14 ("could not
 # resolve plugin artifact", "Could not find kotlin-stdlib") and on #141 answered HTTP 429; each time the required
 # check failed with zero tests run. A compile error is not retried: it fails at once with its own message.
 #
-# Three attempts, waiting 60 s then 120 s. A retry stops the Gradle daemon first and runs with
+# Three attempts by default, waiting 60 s then 120 s (native-android-deps, the one job that downloads everything, sets
+# more). A retry stops the Gradle daemon first and runs with
 # --refresh-dependencies --info: Gradle caches a failed resolution, and without the flag a retry replayed the
 # cached miss in 3 s (#135); #139's retries still failed in 3 s until the daemon was stopped. A failure is retried
 # only when Gradle's own "What went wrong" block names a download: --info logs repository probing ("Could not
 # find" in one repository before another serves it), so the whole log would also match a compile error.
 #
 # Usage: scripts/gradle-build-retry.sh [--self-test]
+# Env: GRADLE_RETRY_ATTEMPTS (default 3), GRADLE_RETRY_WAIT (seconds, default 60: attempt N is followed by N times this),
+#      GRADLE_RETRY_EXTRA_ARGS (more Gradle arguments, split on spaces; default none).
 # Env (tests override): GRADLE_BIN (default ./gradlew), RETRY_SLEEP (default sleep), RETRY_LOG.
 set -uo pipefail
 
@@ -35,11 +38,16 @@ rate_limited() { grep -qE "$RATE_LIMIT_RE" "$1"; }
 run_build() {
   local gradle="${GRADLE_BIN:-./gradlew}" sleeper="${RETRY_SLEEP:-sleep}"
   local log="${RETRY_LOG:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/gradle-build.log}"
+  local attempts="${GRADLE_RETRY_ATTEMPTS:-3}" base_wait="${GRADLE_RETRY_WAIT:-60}" extra="${GRADLE_RETRY_EXTRA_ARGS:-}"
   local refresh="" attempt wait_s why
-  for attempt in 1 2 3; do
-    # $refresh is deliberately unquoted: it is two flags, or nothing
+  if ! [[ "$attempts" =~ ^[1-9][0-9]?$ && "$base_wait" =~ ^[1-9][0-9]{0,3}$ ]]; then
+    echo "::error::GRADLE_RETRY_ATTEMPTS (1-99) and GRADLE_RETRY_WAIT (1-9999 seconds) must be whole numbers; got '$attempts' and '$base_wait'."
+    return 2
+  fi
+  for ((attempt = 1; attempt <= attempts; attempt++)); do
+    # $refresh and $extra are deliberately unquoted: each is several arguments, or nothing
     # shellcheck disable=SC2086
-    if "$gradle" --console=plain $refresh -Pgraffito.abis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest 2>&1 | tee "$log"; then
+    if "$gradle" --console=plain $refresh -Pgraffito.abis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest $extra 2>&1 | tee "$log"; then
       return 0
     fi
     if ! classify "$log"; then
@@ -50,14 +58,14 @@ run_build() {
     if rate_limited "$log"; then
       why=" (an HTTP 429 was seen: a repository may be rate limiting this runner)"
     fi
-    wait_s=$((60 * attempt))
-    [ "$attempt" -ge 3 ] || echo "::warning::Gradle dependency download failed$why (attempt $attempt of 3); retrying in ${wait_s}s."
+    wait_s=$((base_wait * attempt))
+    [ "$attempt" -ge "$attempts" ] || echo "::warning::Gradle dependency download failed$why (attempt $attempt of $attempts); retrying in ${wait_s}s."
     if [ -n "$refresh" ]; then
       echo "::group::retry $attempt: repository lines for the failed resolution"
       grep -E 'gradle\.plugin|Received status code|HTTP 429|Could not (GET|HEAD|resolve)|Connect|timed out|Resource missing' "$log" | head -40 || true
       echo "::endgroup::"
     fi
-    [ "$attempt" -lt 3 ] || break
+    [ "$attempt" -lt "$attempts" ] || break
     "$sleeper" "$wait_s"
     "$gradle" --stop >/dev/null 2>&1 || true
     # Every retry refreshes, a 429 included (#135: a retry without the flag replayed the cached miss in 3 s).
@@ -101,9 +109,12 @@ echo "BUILD SUCCESSFUL"; exit 0
 FAKE
   printf '#!/usr/bin/env bash\necho "$1" >> "$FAKE_DIR/sleeps"\n' > "$t/sleep"
   chmod +x "$t/gradlew" "$t/sleep"
+  # attempts/base_wait/extra stay empty (the defaults) unless a scenario sets them, whatever the caller's env says.
+  local attempts="" base_wait="" extra=""
   scenario() { # scenario <fail_until> <fixture>: sets rc, out, run
     k=$((k + 1)); run="$t/run$k"; mkdir "$run"; : > "$run/args"; : > "$run/sleeps"; : > "$run/stops"
     out="$(FAKE_DIR="$run" FAKE_FAIL_UNTIL="$1" FAKE_LOG="$fx/$2" GRADLE_BIN="$t/gradlew" RETRY_SLEEP="$t/sleep" \
+      GRADLE_RETRY_ATTEMPTS="$attempts" GRADLE_RETRY_WAIT="$base_wait" GRADLE_RETRY_EXTRA_ARGS="$extra" \
       RETRY_LOG="$run/build.log" run_build 2>&1)"
     rc=$?
   }
@@ -129,6 +140,30 @@ FAKE
   check "compile error: no sleep"            0 "$(count sleeps)"
   scenario 0 download-429.log
   check "green first try: one build"         1 "$(count args)"
+  check "defaults: the shard's command line" "--console=plain -Pgraffito.abis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest" "$(cat "$run/args")"
+
+  echo "longer schedule (native-android-deps):"
+  attempts=5 base_wait=120 extra="-I some.gradle :app:more"
+  scenario 4 download-429.log
+  check "4 failures then ok: exit 0"         0 "$rc"
+  check "4 failures then ok: 5 builds"       5 "$(count args)"
+  check "4 failures then ok: sleeps"         "120 240 360 480" "$(sleeps)"
+  check "extra arguments on every attempt"   5 "$(grep -c -e ' :app:assembleDebugAndroidTest -I some.gradle :app:more$' "$run/args")"
+  check "warning names the attempt count"    yes "$(has 'attempt 4 of 5\); retrying in 480s')"
+  scenario 99 download-429.log
+  check "always down: exit 1"                1 "$rc"
+  check "always down: 5 builds"              5 "$(count args)"
+  check "always down: only four waits"       "120 240 360 480" "$(sleeps)"
+  check "always down: says 5 times"          yes "$(has '::error::.*failed 5 times')"
+  scenario 99 compile-error.log
+  check "compile error: one build"           1 "$(count args)"
+  for attempts in 0 -1 many 3x; do
+    scenario 0 download-429.log
+    check "attempts '$attempts': exit 2, no build" "2 0" "$rc $(count args)"
+  done
+  attempts=3 base_wait=1m
+  scenario 0 download-429.log
+  check "wait '1m': exit 2, no build"        "2 0" "$rc $(count args)"
 
   if [ "$fails" -ne 0 ]; then echo "gradle-build-retry: self-test FAIL ($fails)"; return 1; fi
   echo "gradle-build-retry: self-test ok"

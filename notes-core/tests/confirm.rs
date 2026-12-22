@@ -439,7 +439,14 @@ fn an_encrypted_note_row_shows_ciphertext_never_the_plaintext() {
 
     // THE assertion: no fragment of the plaintext survives into the UI.
     assert!(!row.title.contains(secret), "plaintext leaked into the row: {}", row.title);
-    for word in secret.split(' ') {
+    // Only words of 4+ letters: the title holds 72 random bytes (24 nonce,
+    // 32 ciphertext, 16 tag) and a printable byte shows as itself, so a
+    // k-letter word turns up by chance in about 72 / 256^k runs. "me" and
+    // "at" failed 1 run in ~460; "meet", "docks" and "midnight" together
+    // fail 1 in ~62 million.
+    let words: Vec<&str> = secret.split(' ').filter(|w| w.len() >= 4).collect();
+    assert!(words.len() >= 3, "too few words left to check: {words:?}");
+    for word in words {
         assert!(!row.title.contains(word), "plaintext word {word:?} leaked: {}", row.title);
     }
     assert!(!row.detail.contains(&hex::encode(secret)), "plaintext leaked into the hex detail");

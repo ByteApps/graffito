@@ -280,6 +280,75 @@ jobs:
           echo "NDK: $ANDROID_NDK_HOME"; echo "android.jar: $ANDROID_JAR"; test -f "$ANDROID_JAR"
           cargo ndk --target arm64-v8a --platform 26 build --locked --lib
 
+  # Downloads every Gradle plugin and dependency once per run and hands them to the four shards below, which used to
+  # download them four times: an HTTP 429 or "was not found" in any shard failed the required check. The actions cache
+  # cannot do this: a merge-queue run reads only caches written on main, and the repo's 10 GB cache is nearly full.
+  #
+  # It builds both APKs instead of only resolving: aapt2 is not in any configuration a "resolve everything" task can
+  # see, so that missed it (measured 2026-12-22), and it was no faster (2 min 1 s against 2 min 23 s). The build needs
+  # no .so. The init script adds what connectedDebugAndroidTest resolves when it runs (its test runner).
+  # Not handed over, so still fetched by each shard: the Gradle distribution and Android SDK packages.
+  native-android-deps:
+    needs: changes
+    if: ${{ !inputs.apple_only && needs.changes.outputs.android == 'true' }}
+    name: Native Android dependencies (download once)
+    runs-on: ubuntu-latest
+    # The download step's 65 min plus set-up, tar and upload (~2 min expected, 10 allowed). Expected: ~5 min in all.
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      # Same pin as in the shards. Never writes the actions cache, not even on main: a fifth entry would push others out.
+      - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+        with:
+          cache-read-only: true
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      # Five attempts, waiting 2, 4, 6 and 8 min = 20 min of waiting (a shard's retry waits 3). Worst case: 20 + a first
+      # attempt failing late (4: the slowest green build in run 51071790973 took 3 min 59 s) + four refresh builds of
+      # ~9 (ESTIMATED, as in the shard step) = ~60 min, inside 65.
+      - name: Download all dependencies (build both APKs, retry downloads)
+        timeout-minutes: 65
+        working-directory: android/native
+        env:
+          GRADLE_RETRY_ATTEMPTS: "5"
+          GRADLE_RETRY_WAIT: "120"
+          GRADLE_RETRY_EXTRA_ARGS: "-I ../../scripts/connected-test-deps.init.gradle :app:resolveConnectedTestDependencies"
+        run: ../../scripts/gradle-build-retry.sh
+      # Gradle's rule for copying a module cache: leave out *.lock and gc.properties. A tar keeps the modules-2 folder
+      # (an uploaded folder loses its own name, and Gradle would then ignore the cache without a word).
+      - name: Pack the module cache
+        run: |
+          (cd android/native && ./gradlew --stop)
+          # --stop returns before the daemon has exited, and a closing daemon still changes modules-2, which tar rejects
+          # ("file changed as we read it"). Wait until it is gone; never silence tar, a half-written jar must fail here.
+          # The [o] keeps the pattern from matching this shell. pgrep: 0 = still there, 1 = gone, anything else = broken.
+          limit=60 waited=0
+          while true; do
+            rc=0; pgrep -f '[o]rg\.gradle\.launcher\.daemon\.bootstrap\.GradleDaemon' || rc=$?
+            if [ "$rc" -eq 1 ]; then break; fi
+            if [ "$rc" -ne 0 ]; then echo "::error::pgrep failed (exit $rc): cannot tell whether the Gradle daemon is gone."; exit 1; fi
+            if [ "$waited" -ge "$limit" ]; then echo "::error::The Gradle daemon is still running ${limit} s after --stop; not packing a cache it may change."; exit 1; fi
+            sleep 1; waited=$((waited + 1))
+          done
+          echo "Gradle daemon gone after ${waited} s"
+          tar -cf "$RUNNER_TEMP/gradle-deps.tar" --exclude='*.lock' --exclude='gc.properties' -C "$HOME/.gradle/caches" modules-2
+          ls -l "$RUNNER_TEMP/gradle-deps.tar"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-android-gradle-deps
+          path: ${{ runner.temp }}/gradle-deps.tar
+          if-no-files-found: error
+          compression-level: 0 # nearly all jars and aars
+          overwrite: true # a re-run of the whole workflow uploads it again
+          # Re-running only the failed shards after a day needs "Re-run all jobs" instead.
+          retention-days: 1
+
   # Builds android/native (Jetpack Compose over the UniFFI bridge) and runs
   # the full instrumentation suite on an emulator. The shipped library is
   # arm64-v8a only and the runner's emulator is x86_64 (KVM), so this job
@@ -294,7 +363,7 @@ jobs:
   # check keeps its name: native-android-app below waits for every shard and
   # checks the combined totals and that every class reported results.
   native-android-shard:
-    needs: changes
+    needs: [changes, native-android-deps]
     if: ${{ !inputs.apple_only && needs.changes.outputs.android == 'true' }}
     name: Native Android tests (shard ${{ matrix.shard }} of 4)
     runs-on: ubuntu-latest
@@ -364,7 +433,23 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-      # Download every dependency and build both APKs before the emulator starts, retrying only a download
+      # Gradle reads this copy next to its own cache and writes only to its own; a module missing here is downloaded
+      # as before. Gradle ignores a copy with the wrong layout silently, so check the layout.
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-android-gradle-deps
+          path: ${{ runner.temp }}/gradle-deps
+      - name: Use the downloaded dependencies (Gradle read-only cache)
+        run: |
+          ro="$RUNNER_TEMP/gradle-ro-cache"
+          mkdir "$ro"
+          tar -xf "$RUNNER_TEMP/gradle-deps/gradle-deps.tar" -C "$ro"
+          rm "$RUNNER_TEMP/gradle-deps/gradle-deps.tar"
+          test -d "$ro/modules-2/files-2.1"
+          ls -d "$ro"/modules-2/metadata-2.*
+          chmod -R a-w "$ro"
+          echo "GRADLE_RO_DEP_CACHE=$ro" >> "$GITHUB_ENV"
+      # Fetch anything still missing and build both APKs before the emulator starts, retrying only a download
       # failure; the loop lives in scripts/gradle-build-retry.sh, which has a captured-log self-test (above).
       # Measured, run 50615356169 (green): Gradle build 2 min 42 s. ESTIMATED, not measured: attempt 1 failing late
       # (~4 min), refresh builds (~9 each), plus waits of 1 and 2 = ~25 min, inside 30. Re-measure from a retried run.
@@ -496,6 +581,15 @@ jobs:
             mkdir -p "$GITHUB_WORKSPACE/android/native/app/build" && adb logcat -c || true
             sh -c 'adb logcat -v threadtime > "$GITHUB_WORKSPACE/android/native/app/build/device-logcat.txt" 2>&1 &'
             adb reverse tcp:18443 tcp:18443 && cd android/native && ./gradlew --console=plain -Pgraffito.abis=x86_64 -Pandroid.testInstrumentationRunnerArguments.node_port=18443 -Pandroid.testInstrumentationRunnerArguments.node_user="$CORE_RPC_USER" -Pandroid.testInstrumentationRunnerArguments.node_pass="$CORE_RPC_PASS" -Pandroid.testInstrumentationRunnerArguments.require_node=1 -Pandroid.testInstrumentationRunnerArguments.class="$SHARD_CLASSES" :app:connectedDebugAndroidTest; rc=$?; adb emu kill >/dev/null 2>&1; i=0; while pgrep -f '[q]emu-system' >/dev/null && [ "$i" -lt 30 ]; do i=$((i+1)); sleep 1; done; if pgrep -f '[q]emu-system' >/dev/null; then echo "::warning::emulator still running 30 s after emu kill; killing it"; pkill -9 -f '[q]emu-system'; fi; exit $rc
+      # Never fails the job: 0 means the handover was complete (files restored from an actions cache written on main count too).
+      - name: Gradle modules this shard did not get from the handover
+        if: always()
+        run: |
+          own="$HOME/.gradle/caches/modules-2/files-2.1"
+          if [ -d "$own" ]; then find "$own" -type f > "$RUNNER_TEMP/own-modules.txt"; else : > "$RUNNER_TEMP/own-modules.txt"; fi
+          n="$(wc -l < "$RUNNER_TEMP/own-modules.txt" | tr -d ' ')"
+          echo "$n files"; head -20 "$RUNNER_TEMP/own-modules.txt"
+          [ "$n" -eq 0 ] || echo "::warning::$n Gradle module files did not come from native-android-deps (listed in this step)."
       - name: Test totals and floor
         # Runs after a failed emulator step too, so the log always says how many
         # tests ran. A shard that ran nothing fails here; the suite-wide floor
@@ -530,12 +624,19 @@ jobs:
   native-android-app:
     # A docs-only PR skips the shards and this job, and a skipped required check counts as passed (as with the Apple
     # jobs). If the "changes" job itself failed, run anyway: the shards are then skipped, and "Every shard passed" fails.
+    # Likewise when native-android-deps failed or was cancelled: the shards are skipped, and the first step here fails.
     if: ${{ always() && !inputs.apple_only && (needs.changes.outputs.android == 'true' || needs.changes.result != 'success') }}
-    needs: [changes, native-android-shard]
+    needs: [changes, native-android-deps, native-android-shard]
     name: Native Android app (build + instrumentation tests)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: The dependency download passed
+        env:
+          DEPS_RESULT: ${{ needs.native-android-deps.result }}
+        run: |
+          echo "native-android-deps: $DEPS_RESULT"
+          test "$DEPS_RESULT" = success
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:

@@ -1,0 +1,24 @@
+// Makes Gradle download what :app:connectedDebugAndroidTest needs, without a device and without running it: AGP
+// resolves its test runner (the unified test platform, "UTP") only when that task runs, so building the two APKs does
+// not fetch it. Used by the native-android-deps job in .github/workflows/ci.yml:
+//   ./gradlew -I ../../scripts/connected-test-deps.init.gradle ... :app:resolveConnectedTestDependencies
+// Every file the task declares as an input is resolved, so no artifact name or AGP configuration is listed here.
+gradle.projectsLoaded {
+    gradle.rootProject.project(':app') {
+        tasks.register('resolveConnectedTestDependencies') {
+            description = 'Downloads the inputs of connectedDebugAndroidTest without running it.'
+            def connected = tasks.named('connectedDebugAndroidTest')
+            // What the task waits for (both APKs), but not the task itself.
+            dependsOn { connected.get().taskDependencies.getDependencies(connected.get()) }
+            doLast {
+                def modules = connected.get().inputs.files.files.findAll { it.path.contains('/modules-2/files-2.1/') }
+                modules*.name.sort().unique().each { logger.lifecycle("  $it") }
+                // The declared inputs must include the test runner; if an AGP update hides it, say so here.
+                if (!modules.any { it.path.contains('com.android.tools.utp') || it.path.contains('com.google.testing.platform') }) {
+                    throw new GradleException('connectedDebugAndroidTest declares no test-runner (UTP) artifact as an input')
+                }
+                logger.lifecycle("connectedDebugAndroidTest: ${modules.size()} downloaded inputs")
+            }
+        }
+    }
+}
