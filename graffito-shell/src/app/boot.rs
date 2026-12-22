@@ -142,7 +142,7 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
             .unwrap_or_default()
     };
     let mut node_urls = str_map("nodes");
-    let explorers = str_map("explorers");
+    let mut explorers = str_map("explorers");
     // "Save credentials" switch per network (plan §2.4 / U10) — a preference,
     // not a secret, so it lives in config.json exactly like `nodes`/
     // `explorers` above. Absent key (every pre-U10 config) => true per
@@ -168,6 +168,8 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
     }
     // Not "a credential was found": a userinfo without a `:` is stripped too.
     let core_rpc_migrated = migrated.rewritten;
+    // The same for a login saved in a block explorer address; that one is dropped.
+    let explorers_cleaned = strip_explorer_logins(&mut explorers);
     let funding_wallets = load_funding_wallets(&data_dir);
     // Device-level contacts (iCloud-contacts feature): load or, on an
     // existing install's first boot under this scheme, migrate from every
@@ -312,9 +314,14 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
     // call, so it's safe on the launch path; the Keychain side
     // (`flush_core_rpc_migration`) is deliberately NOT called here.
     st.view.settings.block_screenshots = st.block_screenshots;
-    if core_rpc_migrated {
+    if core_rpc_migrated || explorers_cleaned {
         st.save_config();
-        println!("cb: core-rpc-migrate config-resaved");
+        if core_rpc_migrated {
+            println!("cb: core-rpc-migrate config-resaved");
+        }
+        if explorers_cleaned {
+            println!("cb: explorer-login-removed config-resaved");
+        }
     } else if compose_defaults_migrated {
         // No prior "compose" object (every pre-2026-09-07 config, or one
         // whose only compose-relevant key was the legacy top-level

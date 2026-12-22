@@ -679,3 +679,137 @@ fn no_log_line_carries_a_piece_of_the_password() {
     assert_eq!(text.matches("cb: set-node-address err=").count(), unclear + 2 * stored + NO_HOST.len());
     assert_eq!(count(&format!("cb: set-node-address err={ENTER_HOST}")), NO_HOST.len());
 }
+
+// ---- Block explorer address --------------------------------------------------
+
+const EXPLORER: &str = "https://explorer.example";
+const NO_EXPLORER_LOGIN: &str = "enter the address without a login";
+
+fn explorer_link(st: &State) -> String {
+    app_core::chain::explorer_tx_url(st.explorer_base().as_deref(), st.network, "ab12")
+}
+
+/// A config with two explorers and nothing else that boot would rewrite.
+fn write_explorers(dir: &std::path::Path, regtest: &str) {
+    let v = serde_json::json!({
+        "network": "regtest", "compose": {},
+        "explorers": { "regtest": regtest, "mainnet": "https://blockstream.info" },
+    });
+    std::fs::write(dir.join("config.json"), v.to_string()).unwrap();
+}
+
+fn saved_explorers(dir: &std::path::Path) -> serde_json::Value {
+    serde_json::from_str::<serde_json::Value>(&config_text(dir)).unwrap()["explorers"].clone()
+}
+
+fn typed_explorers() -> Vec<String> {
+    let mut all: Vec<String> = PASSWORDS
+        .iter()
+        .flat_map(|pw| ["https://", ""].map(|scheme| format!(" {scheme}alice:{pw}@other.example/base ")))
+        .collect();
+    all.extend(["https://alice@other.example", "https://alice:Qzq@", "https://other.example/Qzq@x"].map(String::from));
+    all
+}
+
+#[test]
+fn an_explorer_address_with_a_login_is_refused_and_leaves_no_trace() {
+    for typed in typed_explorers() {
+        for before in [None, Some(EXPLORER)] {
+            let dir = fresh_dir();
+            let mut st = boot_in(&dir);
+            if let Some(url) = before {
+                st.dispatch_settings(SettingsAction::SetExplorerCustom(url.into()));
+            }
+            st.save_config();
+            let file = config_text(&dir);
+            // The front ends mirror the field into the view before the action.
+            st.view.settings.explorer_custom_text = typed.clone();
+            st.dispatch_settings(SettingsAction::SetExplorerCustom(typed.clone()));
+            assert_eq!(st.view.ui.status, format!("Block explorer: {NO_EXPLORER_LOGIN}"), "{typed}");
+            assert_eq!(st.explorers.get("regtest").map(String::as_str), before, "{typed}");
+            assert_eq!(config_text(&dir), file, "{typed}");
+            assert_eq!(explorer_link(&st), before.map_or(String::new(), |b| format!("{b}/tx/ab12")), "{typed}");
+            assert_eq!(st.view.settings.explorer_custom_text, before.unwrap_or(""), "{typed}");
+            st.save_config();
+            assert_no_piece("a later save", &typed, &config_text(&dir));
+        }
+    }
+}
+
+#[test]
+fn an_explorer_address_without_a_login_is_stored_as_before() {
+    for url in [EXPLORER, "http://127.0.0.1:3002/base/?a=b#c", "explorer.example", "https://"] {
+        let dir = fresh_dir();
+        let mut st = boot_in(&dir);
+        st.dispatch_settings(SettingsAction::SetExplorerCustom(format!("  {url} ")));
+        assert_eq!(st.explorers["regtest"], url);
+        assert_eq!(saved_explorers(&dir)["regtest"], url);
+        assert_eq!(st.view.ui.status, "");
+        // A boot keeps it, and does not write the file again.
+        write_explorers(&dir, url);
+        let file = config_text(&dir);
+        assert_eq!(boot_in(&dir).explorers["regtest"], url);
+        assert_eq!(config_text(&dir), file);
+        st.dispatch_settings(SettingsAction::SetExplorerCustom(" ".into()));
+        assert!(!st.explorers.contains_key("regtest"));
+    }
+}
+
+#[test]
+fn a_login_in_a_saved_explorer_address_is_removed_at_boot_and_on_disk() {
+    let mut cases = vec![("https://alice:Qzq@".to_string(), None), ("alice:Qzq@/base".to_string(), None)];
+    for pw in PASSWORDS {
+        cases.push((format!("{}alice:{pw}@explorer.example", "https://"), Some(EXPLORER)));
+        cases.push((format!("alice:{pw}@explorer.example"), Some("explorer.example")));
+    }
+    for (url, want) in cases {
+        let dir = fresh_dir();
+        write_explorers(&dir, &url);
+        let mut st = boot_in(&dir);
+        assert_eq!(st.explorers.get("regtest").map(String::as_str), want, "{url}");
+        assert_eq!(explorer_link(&st), want.map_or(String::new(), |b| format!("{b}/tx/ab12")), "{url}");
+        assert_no_piece("saved config", &url, &config_text(&dir));
+        let saved = saved_explorers(&dir);
+        assert_eq!(saved.get("regtest").and_then(|v| v.as_str()), want, "{url}");
+        assert_eq!(saved["mainnet"], "https://blockstream.info", "{url}: another network's entry changed");
+        assert!(st.keys.core_rpc_session_creds.is_empty() && st.core_rpc_migrate_pending.is_empty(), "{url}");
+        st.load_backend_settings();
+        assert_eq!(st.view.settings.explorer_custom_text, want.unwrap_or(""), "{url}");
+    }
+}
+
+/// Runs in a child process, like `node_url_log_child`.
+#[test]
+fn explorer_url_log_child() {
+    if std::env::var("GRAFFITO_EXPLORER_URL_CHILD").is_err() {
+        return;
+    }
+    for typed in typed_explorers() {
+        boot_in(&fresh_dir()).dispatch_settings(SettingsAction::SetExplorerCustom(typed.clone()));
+        let dir = fresh_dir();
+        write_explorers(&dir, typed.trim());
+        boot_in(&dir);
+    }
+    boot_in(&fresh_dir()).dispatch_settings(SettingsAction::SetExplorerCustom(EXPLORER.into()));
+}
+
+#[test]
+fn no_log_line_carries_a_piece_of_an_explorer_login() {
+    if std::env::var("GRAFFITO_EXPLORER_URL_CHILD").is_ok() {
+        return;
+    }
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "app::node_url_tests::explorer_url_log_child", "--nocapture", "--test-threads=1"])
+        .env("GRAFFITO_EXPLORER_URL_CHILD", "1")
+        .output()
+        .unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "child failed: {text}");
+    assert_no_piece("log", "any", &text);
+    assert!(!text.contains("other.example"), "a refused address is in the log: {text}");
+    let count = |line: &str| text.lines().filter(|l| *l == line).count();
+    let n = typed_explorers().len();
+    assert_eq!(count(&format!("cb: set-explorer-custom err={NO_EXPLORER_LOGIN}")), n);
+    assert_eq!(count("cb: explorer-login-removed config-resaved"), n);
+    assert_eq!(count(&format!("cb: set-explorer-custom {EXPLORER}")), 1);
+}
