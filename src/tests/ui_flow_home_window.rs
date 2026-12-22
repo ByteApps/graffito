@@ -69,6 +69,7 @@ fn stub(tag: &str) -> State {
     );
     let dir = std::env::temp_dir()
         .join(format!("graffito-ui-home-window-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(&dir);
     st.data_dir = dir;
     st.activate(MNEMONIC, false).expect("activate");

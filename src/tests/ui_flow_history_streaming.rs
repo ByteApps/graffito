@@ -209,6 +209,7 @@ fn thousand_tx_history_streams_then_scales_incrementally() {
     let node_urls = HashMap::from([("regtest".to_string(), server.base_url())]);
     let mut st = State::test_stub(Network::Regtest, node_urls, HashMap::new(), HashMap::new(), HashMap::new());
     let dir = std::env::temp_dir().join(format!("graffito-ui-history-streaming-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(&dir);
     st.data_dir = dir;
     st.activate(MNEMONIC, false).expect("activate");
@@ -405,6 +406,7 @@ fn pending_record_blocks_the_fingerprint_short_circuit() {
     let node_urls = HashMap::from([("regtest".to_string(), server.base_url())]);
     let mut st = State::test_stub(Network::Regtest, node_urls, HashMap::new(), HashMap::new(), HashMap::new());
     let dir = std::env::temp_dir().join(format!("graffito-ui-pending-gate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(&dir);
     st.data_dir = dir;
     st.activate(MNEMONIC, false).expect("activate");

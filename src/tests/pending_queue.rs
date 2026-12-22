@@ -122,6 +122,7 @@ fn refresh_page_and_final_balance_the_scan_gate() {
         State::test_stub(Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
     let dir = std::env::temp_dir()
         .join(format!("graffito-pending-gate-balance-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(&dir);
     st.data_dir = dir;
     st.activate(GATE_TEST_MNEMONIC, false).expect("activate");

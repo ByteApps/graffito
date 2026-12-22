@@ -9,6 +9,7 @@ fn activated_stub(tag: &str, material: &str) -> State {
     let mut st =
         State::test_stub(Network::Mainnet, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
     let dir = std::env::temp_dir().join(format!("cn-activate-watch-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(&dir);
     st.data_dir = dir;
     st.activate(material, false).unwrap_or_else(|e| panic!("activate({tag}) failed: {e}"));

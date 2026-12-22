@@ -38,6 +38,7 @@ fn hex_import_lands_on_home_with_pinned_address() {
     let mut st =
         State::test_stub(Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
     let dir = std::env::temp_dir().join(format!("graffito-ui-u11-s1-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(&dir);
     st.data_dir = dir.clone();
     let app = AppWindow::new().expect("AppWindow");

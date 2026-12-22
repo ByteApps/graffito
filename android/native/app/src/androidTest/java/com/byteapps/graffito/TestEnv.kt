@@ -135,6 +135,17 @@ object TestEnv {
         if (value == null) shell("settings delete $namespace $key") else shell("settings put $namespace $key $value")
     }
 
+    /**
+     * Write the font scale again, by way of another value: the system can store a change and never apply it (CI, #175:
+     * 1.0 then 2.0 within a second, and only the 1.0 arrived), and writing the value it already holds notifies nobody.
+     */
+    fun renotifyFontScale() {
+        val scale = getSetting("system", "font_scale") ?: return
+        shell("settings put system font_scale ${if (scale.toFloatOrNull() == 1.0f) "1.15" else "1.0"}")
+        Thread.sleep(1_500)
+        shell("settings put system font_scale $scale")
+    }
+
     /** `cmd uimode night` prints "Night mode: auto|yes|no". */
     fun nightMode(): String = shell("cmd uimode night").substringAfter(':').trim().ifEmpty { "auto" }
 

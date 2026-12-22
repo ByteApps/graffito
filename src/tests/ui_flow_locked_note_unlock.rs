@@ -44,6 +44,7 @@ fn locked_note_stub() -> (State, AppWindow, String, std::path::PathBuf, std::syn
     let mut st =
         State::test_stub(Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
     let dir = std::env::temp_dir().join(format!("graffito-ui-u8-lockednote-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(&dir);
     st.data_dir = dir;
     st.activate(MNEMONIC, false).expect("activate");

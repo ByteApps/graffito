@@ -29,6 +29,7 @@ fn mnemonic_import_lands_on_notebook_list_no_picker_first_notebook_auto_created(
     let mut st =
         State::test_stub(Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
     let dir = std::env::temp_dir().join(format!("graffito-ui-u11-s3-import-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(&dir);
     st.data_dir = dir;
     let app = AppWindow::new().expect("AppWindow");
@@ -155,6 +156,7 @@ fn account_switch_to_fresh_account_auto_creates_its_first_notebook() {
     let mut st =
         State::test_stub(Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
     let dir = std::env::temp_dir().join(format!("graffito-ui-u11-s3-account-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(&dir);
     st.data_dir = dir;
     let app = AppWindow::new().expect("AppWindow");

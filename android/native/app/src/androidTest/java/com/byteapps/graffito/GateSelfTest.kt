@@ -118,6 +118,30 @@ class GateSelfTest {
         assertEquals(emptyList<String>(), TextOverflowCheck.findOverflows(rule))
     }
 
+    /** A relaunch after a config miss writes the font scale again: here the "activity" accepts it only after such a write. */
+    @Test fun aConfigMissWritesTheFontScaleAgain() {
+        showAtLargestFont { Text("Use a different key?") }
+        scenario?.close(); scenario = null
+        val writes = java.util.concurrent.atomic.AtomicInteger()
+        val observer = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) { writes.incrementAndGet() }
+        }
+        val resolver = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.contentResolver
+        resolver.registerContentObserver(android.provider.Settings.System.getUriFor("font_scale"), false, observer)
+        try {
+            scenario = launchComposeAwaiting(
+                rule, "the font scale written again",
+                content = { a -> a.setContent { Text("Applied") } },
+                ready = { rule.onAllNodesWithText("Applied").fetchSemanticsNodes().isNotEmpty() },
+                configApplied = { writes.get() >= 2 && Math.abs(it.resources.configuration.fontScale - 2.0f) < 0.01f },
+                configTimeoutMs = 3_000,
+            )
+        } finally {
+            resolver.unregisterContentObserver(observer)
+        }
+        assertEquals("2.0", TestEnv.getSetting("system", "font_scale"))
+    }
+
     private fun bitmap(topColor: Int, bodyColor: Int, bodyAlt: Boolean = false): Bitmap {
         val b = Bitmap.createBitmap(40, 200, Bitmap.Config.ARGB_8888)
         for (y in 0 until 200) for (x in 0 until 40) {
