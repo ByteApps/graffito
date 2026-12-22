@@ -1487,7 +1487,7 @@ mod tests {
     /// attempted).
     #[test]
     fn scan_change_chain_non_hierarchical_material_is_empty() {
-        let m = KeyMaterial::Hex([7u8; 32]);
+        let m = KeyMaterial::Hex(zeroize::Zeroizing::new([7u8; 32]));
         let client = ChainClient::new(ProbeTransport { used: vec![], fail: true }, Network::Mainnet);
         let coins = scan_change_chain(&client, &m, Network::Mainnet, 0, 5).unwrap();
         assert!(coins.is_empty());

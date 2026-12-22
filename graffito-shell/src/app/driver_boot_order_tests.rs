@@ -8,10 +8,13 @@ const ROOT: &str = include_str!("../../../src/lib.rs");
 const GUARD: &str = ".begin_boot_saved_key_check();";
 const RESTORE_GATE: &str = "if !self.begin_restore_saved_key() {";
 
-/// `src` without its `//` comments, whole-line and trailing, so a guard that
-/// is commented out is not found. It cuts at the first `//` of a line, also
-/// inside a string: that can only hide a line a check looks for, which fails.
-/// So use it to look for something, never to show that something is absent.
+/// `src` without its `//` comments, whole-line and trailing, and without the
+/// lines that leaves empty, so a guard commented out with `//` is not found.
+/// One inside a block comment or a string still is. It cuts at the first `//`
+/// of a line, also inside a string (a URL), and so can hide real code after
+/// it: a hidden guard fails its check, but a second worker start hidden that
+/// way is missed. So use it to look for something, never to show that
+/// something is absent.
 fn code(src: &str) -> String {
     src.lines().map(|l| l.split("//").next().unwrap_or("").trim_end()).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n")
 }

@@ -190,7 +190,7 @@ mod routing {
     /// UTF-8 are refused instead of written into the field lossily.
     fn import_key(payload: &[u8]) -> Outcome {
         if let Some(m) = key_scan_mnemonic(payload) {
-            return Outcome::ImportKey(mnemonic_secret(&m));
+            return Outcome::ImportKey(Secret::from(app_core::identity::mnemonic_phrase(&m)));
         }
         match std::str::from_utf8(payload).map(str::trim) {
             // Borrowed from the payload: the one copy is the `Secret`.
@@ -219,20 +219,6 @@ mod routing {
             return None;
         }
         app_core::seedqr::decode(payload).ok()
-    }
-
-    /// The mnemonic's words, space-separated, built in a buffer sized up
-    /// front so no growth leaves an unwiped copy behind.
-    fn mnemonic_secret(m: &bip39::Mnemonic) -> Secret {
-        let cap: usize = m.words().map(|w| w.len() + 1).sum();
-        let mut s = String::with_capacity(cap);
-        for (i, w) in m.words().enumerate() {
-            if i > 0 {
-                s.push(' ');
-            }
-            s.push_str(w);
-        }
-        Secret::from(s)
     }
 
     impl Outcome {

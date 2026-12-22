@@ -27,17 +27,33 @@ use crate::Error;
 // through every match/construction site in this crate — out of scope for
 // a hygiene-only pass.
 #[allow(clippy::large_enum_variant)]
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum KeyMaterial {
     Mnemonic(bip39::Mnemonic),
     Xprv(Xpriv),
     Wif(PrivateKey),
-    Hex([u8; 32]),
+    /// Wiped on drop, like every clone of it.
+    Hex(Zeroizing<[u8; 32]>),
     /// Watch-only: an account-level (depth-3, 86'/coin'/n') xpub — bare,
     /// key-origin form, or tr() descriptor, held as a FundingSource so
     /// external-signer PSBTs carry the key origins hardware wallets need.
     /// Public notes and balance on-device; spends sign externally.
     Xpub(FundingSource),
+}
+
+/// Names the variant and nothing of a secret one: a derived `Debug` would
+/// print a hex key's bytes, an xprv's chain code and a WIF key's fingerprint.
+/// The watch-only variant holds no secret and prints whole.
+impl std::fmt::Debug for KeyMaterial {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            KeyMaterial::Mnemonic(_) => "Mnemonic(<redacted>)",
+            KeyMaterial::Xprv(_) => "Xprv(<redacted>)",
+            KeyMaterial::Wif(_) => "Wif(<redacted>)",
+            KeyMaterial::Hex(_) => "Hex(<redacted>)",
+            KeyMaterial::Xpub(src) => return f.debug_tuple("Xpub").field(src).finish(),
+        })
+    }
 }
 
 impl KeyMaterial {
@@ -245,7 +261,7 @@ pub fn parse_key_material(input: &str, network: Network) -> Result<KeyMaterial, 
         let mut key = Zeroizing::new([0u8; 32]);
         hex::decode_to_slice(lower.as_str(), &mut *key).map_err(|_| Error::HexLength(0))?;
         validate_scalar(&key)?;
-        Ok(KeyMaterial::Hex(*key))
+        Ok(KeyMaterial::Hex(key))
     } else if let Ok(wif) = PrivateKey::from_wif(s) {
         if wif.network != btc_network(network).into() {
             return Err(Error::WifNetwork);
@@ -542,22 +558,24 @@ pub fn realize(
     index: u32,
 ) -> Result<AppIdentity, Error> {
     let mut mlkem_root = None;
-    let leaf: Zeroizing<[u8; 32]> = Zeroizing::new(match material {
+    // Filled in place, so a hex key is copied straight into the wiped buffer.
+    let mut leaf = Zeroizing::new([0u8; 32]);
+    match material {
         KeyMaterial::Mnemonic(m) => {
             let master = master_from_mnemonic(m, network)?;
             mlkem_root = Some(MlKemRoot::from_master(&master, network, account, index)?);
-            leaf_from_mnemonic(m, network, account, index)?
+            *leaf = leaf_from_mnemonic(m, network, account, index)?;
         }
         KeyMaterial::Xprv(x) => match x.depth {
             0 => {
                 mlkem_root = Some(MlKemRoot::from_master(x, network, account, index)?);
-                leaf_from_master(x, network, account, index)?
+                *leaf = leaf_from_master(x, network, account, index)?;
             }
-            3 => leaf_from_account(x, index)?,
+            3 => *leaf = leaf_from_account(x, index)?,
             d => return Err(Error::XprvDepth(d)),
         },
-        KeyMaterial::Wif(w) => w.inner.secret_bytes(),
-        KeyMaterial::Hex(k) => *k,
+        KeyMaterial::Wif(w) => *leaf = w.inner.secret_bytes(),
+        KeyMaterial::Hex(k) => leaf.copy_from_slice(&k[..]),
         KeyMaterial::Xpub(src) => {
             // The notebook address is the descriptor's receive leaf at
             // `index` (a fixed descriptor only has index 0).
@@ -578,7 +596,7 @@ pub fn realize(
                 address: d.address,
             });
         }
-    });
+    }
     let identity = identity_from_leaf(&leaf)?;
     let address = identity.address(network);
     Ok(AppIdentity {
@@ -667,6 +685,40 @@ mod tests {
 
     const MNEMONIC: &str =
         "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+
+    /// A raw hex key is held in a wipe-on-drop buffer: this does not compile
+    /// when the payload is a plain array. The derived identity is unchanged.
+    #[test]
+    fn hex_material_wipes_on_drop() {
+        fn wipes<T: zeroize::ZeroizeOnDrop>(_: &T) {}
+        let material = parse_key_material(&"07".repeat(32), Network::Mainnet).unwrap();
+        let KeyMaterial::Hex(k) = &material else { panic!("not hex") };
+        wipes(k);
+        assert_eq!(k[..], [7u8; 32]);
+        let id = realize(&material, Network::Mainnet, 0, 0).unwrap();
+        let IdentityKeys::Full { leaf_secret, .. } = &id.keys else { panic!("not a full identity") };
+        assert_eq!(leaf_secret[..], [7u8; 32]);
+        assert_eq!(id.address, identity_from_leaf(&[7u8; 32]).unwrap().address(Network::Mainnet));
+    }
+
+    /// `Debug` names the variant and prints nothing of a secret one.
+    #[test]
+    fn debug_of_key_material_is_redacted() {
+        let net = Network::Mainnet;
+        let hex_key = "07".repeat(32);
+        let master = master_from_mnemonic(&bip39::Mnemonic::parse(MNEMONIC).unwrap(), net).unwrap();
+        let wif = PrivateKey::new(bitcoin::secp256k1::SecretKey::from_slice(&[7u8; 32]).unwrap(), btc_network(net)).to_wif();
+        for (text, want) in [
+            (MNEMONIC, "Mnemonic(<redacted>)"),
+            (master.to_string().as_str(), "Xprv(<redacted>)"),
+            (wif.as_str(), "Wif(<redacted>)"),
+            (hex_key.as_str(), "Hex(<redacted>)"),
+        ] {
+            let material = parse_key_material(text, net).unwrap();
+            assert_eq!(format!("{material:?}"), want);
+            assert_eq!(format!("{material:#?}"), want);
+        }
+    }
 
     /// `mnemonic_phrase` is byte-for-byte `Display`, and fills its buffer
     /// without growing it (a growth would free an unwiped prefix).
