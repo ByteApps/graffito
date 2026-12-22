@@ -15,6 +15,7 @@ fn a_saved_key_publishes_the_warning_and_guards_the_create_doors() {
     i_slint_backend_testing::init_no_event_loop();
     let mut st = State::test_stub(Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
     let dir = std::env::temp_dir().join(format!("graffito-ui-saved-wallet-guard-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(&dir);
     st.data_dir = dir;
     let app = AppWindow::new().expect("AppWindow");
@@ -69,6 +70,7 @@ fn onboarding_app(saved: bool, pending: bool) -> (AppWindow, std::rc::Rc<std::ce
     i_slint_backend_testing::init_no_event_loop();
     let mut st = State::test_stub(Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
     let dir = std::env::temp_dir().join(format!("graffito-ui-saved-wallet-guard-dlg-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(&dir);
     st.data_dir = dir;
     let app = AppWindow::new().expect("AppWindow");

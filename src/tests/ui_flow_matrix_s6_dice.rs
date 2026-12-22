@@ -139,6 +139,7 @@ fn fixed_dice_sequence_produces_the_pinned_words_and_activates() {
     let mut st =
         State::test_stub(Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
     let dir = std::env::temp_dir().join(format!("graffito-ui-u11-s6-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(&dir);
     st.data_dir = dir;
     let app = AppWindow::new().expect("AppWindow");

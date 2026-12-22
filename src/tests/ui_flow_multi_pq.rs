@@ -25,6 +25,7 @@ fn funded_stub() -> (State, AppWindow) {
     let node_urls = HashMap::from([("regtest".to_string(), "http://127.0.0.1:1".to_string())]);
     let mut st = State::test_stub(Network::Regtest, node_urls, HashMap::new(), HashMap::new(), HashMap::new());
     let dir = std::env::temp_dir().join(format!("graffito-ui-multipq-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(&dir);
     st.data_dir = dir;
     st.activate(MNEMONIC, false).expect("activate");

@@ -7,6 +7,7 @@
 mod net_err_tests;
 #[path = "broadcast_err.rs"]
 mod broadcast_err_tests;
+mod fresh_dirs;
 
 /// Complementary to `core_rpc_wiring_contract` (below `open_client_watched`,
 /// further down this file): that module guards every CALL SITE reaching for
