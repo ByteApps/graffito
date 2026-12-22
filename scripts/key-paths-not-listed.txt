@@ -16,6 +16,7 @@ app-core/tests/store.rs chain, store and label-table tests that build fixture ke
 graffito-core/tests/seclabel_table.rs chain, store and label-table tests that build fixture keys and assert on notes and rows; the code they test is listed.
 graffito-ffi/src/real_tests.rs bridge and shell tests with a recording host and in-memory keychains; the secret-rule ones are listed above.
 graffito-ffi/src/scan_tests.rs bridge and shell tests with a recording host and in-memory keychains; the secret-rule ones are listed above.
+graffito-ffi/src/shell_tests.rs fixture and bridge-shape tests on invented data; the secret-log tests stay in the listed graffito-ffi/src/lib.rs.
 graffito-shell/src/app/*_tests.rs bridge and shell tests with a recording host and in-memory keychains; the secret-rule ones are listed above.
 graffito-shell/tests/* bridge and shell tests with a recording host and in-memory keychains; the secret-rule ones are listed above.
 src/tests/* bridge and shell tests with a recording host and in-memory keychains; the secret-rule ones are listed above.

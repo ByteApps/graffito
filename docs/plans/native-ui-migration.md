@@ -619,9 +619,10 @@ M1 findings (platform storage):
   feature, opted into with `scripts/build-bridge.sh --test-hooks`; the default
   build is hook-free, asserted by a unit test and by the instrumented test.
   See `docs/native-verify.md`, "Test hooks".
-- Before cutover, still to run: the upgrade-in-place test (Slint build with an
-  identity, native build installed over it with the same applicationId and
-  signing key, identity loads through the bridge). See
+- The upgrade-in-place test (native build installed over the Slint one) was
+  dropped by the owner on 2026-12-22: the app has not been released to the
+  public. It is not a cutover condition. It was never run, so whether the
+  Slint beta installs (Play testing) keep their key is untested; see
   `docs/plans/native-ui-android-storage.md`.
 
 **M2. Contracts first** (Sal, 2026-12-11). Before any screen wave, the three
@@ -943,8 +944,9 @@ The serial spine is M0, M1, M2 and cutover.
   reaches users.
 - **Upgrade continuity.** If the native Android app resolves a different
   data directory or keystore alias than `NativeActivity` did, existing users
-  appear to lose their identity. Checked in M0 and again by the
-  upgrade-in-place test before cutover.
+  appear to lose their identity. The paths were checked in M0; the
+  upgrade-in-place test was dropped by the owner (2026-12-22, no public
+  release yet), so the upgrade itself is untested.
 - **Secrets cross the bridge as strings.** Swift and Kotlin strings cannot be
   zeroized. Recovery words and passphrases are passed once, on submit or on
   reveal, and Rust wipes its own copies; the foreign copies live until the
