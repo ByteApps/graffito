@@ -55,7 +55,8 @@ pub const PQ_IMPORTED_ACCOUNT: &str = "pq-imported";
 /// (`tests/secret_fields_contract.rs`).
 pub struct KeyState {
     /// Session-only Bitcoin Core RPC credentials — populated ONLY while
-    /// `core_rpc_save_creds` is false for that network. Never serialized to
+    /// `core_rpc_save_creds` is false for that network, or while a login taken
+    /// out of a saved URL waits in `core_rpc_migrate_pending`. Never serialized to
     /// config.json and never read by the launch path; gone on relaunch.
     /// `Zeroizing` wipes the password on drop (switch flipped back to
     /// persist-on, replaced with new text, or process exit).
@@ -224,12 +225,14 @@ impl State {
         // Migrate a legacy per-identity node URL (shipped as `esplora`) into the
         // device-level per-network config, then drop it from the store. Only if
         // this network has no node set yet, so a real config choice always wins.
-        // Any userinfo is split off as at boot: the credential waits in the
-        // session slot (no keychain call here) for `flush_core_rpc_migration`.
+        // Any userinfo is split off as at boot: a Core node's credential waits
+        // in the session slot (no keychain call here) for
+        // `flush_core_rpc_migration`; another kind of server takes none.
         if let Some(url) = store.node_url.take().map(Zeroizing::new) {
             let net = st.network.as_str().to_string();
             if !st.node_urls.contains_key(&net) {
                 let (clean, creds) = split_saved_url_userinfo(&url);
+                let creds = creds.filter(|_| takes_login(&clean));
                 st.node_urls.insert(net.clone(), clean);
                 if let Some(creds) = creds {
                     st.keys.core_rpc_session_creds.insert(net.clone(), creds);
@@ -330,7 +333,10 @@ impl State {
         st.ident = Some(ident);
         st.store = Some(store);
         // The config first: a legacy node URL moved above is still in the store
-        // on disk until `save_store`, so a stop in between loses nothing.
+        // on disk until `save_store`, so a stop in between keeps the URL. A
+        // login taken out of it is only in memory until Settings is opened
+        // (`flush_core_rpc_migration`): if the app quits before that, it is
+        // lost and must be typed again.
         st.save_config();
         st.save_store();
         // The key-lost state ends only here: a new identity was created or

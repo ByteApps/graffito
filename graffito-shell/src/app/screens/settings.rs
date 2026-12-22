@@ -2,7 +2,7 @@
 //! plans/PLAN-graffito-app-arch.md).
 
 use crate::app::*;
-use app_core::chain::{is_url_scheme, split_core_userinfo, NodeCreds};
+use app_core::chain::{is_ambiguous_node_url, is_url_scheme, split_core_userinfo, NodeCreds};
 /// The one splitting rule for a node URL lives in app-core, next to the
 /// transport that needs it too.
 pub use app_core::chain::{split_saved_url_userinfo, split_url_userinfo};
@@ -171,6 +171,16 @@ pub fn parse_host_port(authority: &str, empty_msg: &str, private: bool) -> Resul
     }
 }
 
+/// Why a typed node URL is refused when [`is_ambiguous_node_url`] says so. It
+/// quotes nothing: any piece of the input may be a piece of a password.
+const UNCLEAR_ADDRESS: &str = "the address is unclear — enter the host and the login separately";
+
+/// Whether a stored node URL is a Bitcoin Core one, the only kind of server
+/// that takes a login. A login found in any other URL is dropped, never saved.
+pub fn takes_login(url: &str) -> bool {
+    url.starts_with("bitcoind+")
+}
+
 /// Normalize what a person types into the Settings "Bitcoin Core" node-
 /// address field into the stored `bitcoind+http(s)://host:port` form (U12,
 /// `plans/PLAN-graffito-app-core-rpc.md` §2.5) — the ONLY thing that changes is
@@ -182,6 +192,9 @@ pub fn parse_host_port(authority: &str, empty_msg: &str, private: bool) -> Resul
 /// credential — a credential pasted here must never reach `config.json`
 /// either. An error quotes the input only when it holds no `@`: with one,
 /// any piece of it may be a piece of the password.
+///
+/// An input that reads both as a host with a path and as a login
+/// ([`is_ambiguous_node_url`]) is refused, not guessed at.
 ///
 /// Accepted shapes (network default port fills in whenever none is given):
 ///   `host`                   -> `bitcoind+http://host:<default>`
@@ -197,6 +210,9 @@ pub fn compose_core_url(input: &str, network: Network) -> Result<(String, Option
     let raw = input.trim();
     if raw.is_empty() {
         return Err("enter a host, e.g. 192.168.1.10 or umbrel.local:8332".to_string());
+    }
+    if is_ambiguous_node_url(raw) {
+        return Err(UNCLEAR_ADDRESS.to_string());
     }
     // Paste-tolerant: a full `bitcoind+…` base (this app's own stored
     // shape, or a Sparrow-style export) re-normalizes the same as a bare
@@ -457,7 +473,7 @@ pub fn apply_core_rpc_persist_toggle(
 /// [`split_saved_url_userinfo`] to every entry of a just-loaded `node_urls` map,
 /// rewriting it in place to the creds-free form (also when the userinfo has
 /// no `:` and so no credential), and returns the `(network, user, pass)`
-/// triples found — in the SAME shape
+/// triples found in Bitcoin Core URLs (no other server [`takes_login`]) — in the SAME shape
 /// `on_set_node_custom` routes through `route_core_rpc_creds`, so the
 /// caller can treat a migrated credential exactly like a freshly typed
 /// one. Pure / host-testable; does not touch the Keychain (the boot path
@@ -472,7 +488,7 @@ pub fn migrate_inline_node_creds(node_urls: &mut HashMap<String, String>) -> Inl
         found.rewritten = true;
         url.zeroize();
         *url = clean;
-        if let Some((user, pass)) = creds {
+        if let Some((user, pass)) = creds.filter(|_| takes_login(url)) {
             found.creds.push((net.clone(), user, pass));
         }
     }
@@ -481,10 +497,10 @@ pub fn migrate_inline_node_creds(node_urls: &mut HashMap<String, String>) -> Inl
 
 /// What [`migrate_inline_node_creds`] took out of the loaded node URLs.
 pub struct InlineCredsMigration {
-    /// `(network, user, pass)` for every userinfo that held a credential.
+    /// `(network, user, pass)` for every Core URL that held a credential.
     pub creds: Vec<(String, String, Zeroizing<String>)>,
     /// Some URL changed, so the config on disk must be written again. True
-    /// with empty `creds` when a userinfo had no `:`.
+    /// with empty `creds` when a userinfo had no `:` or the server takes none.
     pub rewritten: bool,
 }
 
@@ -943,12 +959,17 @@ pub fn update_identity_flags(&mut self) {
 /// auth-required node then answers 401, which the caller already surfaces
 /// as an ordinary network error — never a panic, never a credential in a
 /// log line either way.
+///
+/// A login taken out of a saved URL is in the session slot, whatever the
+/// switch says, until `flush_core_rpc_migration` saves it: while the network
+/// is in `core_rpc_migrate_pending`, that one is used.
 pub fn core_rpc_creds_for(&self, base: &str, network: Network) -> Option<(String, Zeroizing<String>)> {
     let st = self;
     if !base.starts_with("bitcoind+") {
         return None;
     }
-    let persist = st.core_rpc_should_persist(network);
+    let pending = st.core_rpc_migrate_pending.contains(network.as_str());
+    let persist = st.core_rpc_should_persist(network) && !pending;
     let keychain_creds =
         if persist { keychain::load_rpc_creds(network.as_str()).ok().flatten() } else { None };
     let session_creds = if !persist {
@@ -959,6 +980,30 @@ pub fn core_rpc_creds_for(&self, base: &str, network: Network) -> Option<(String
     resolve_core_rpc_creds(base, persist, keychain_creds, session_creds)
 }
 
+/// Save the login the user just typed (or cleared: both empty) for the active
+/// network, through [`route_core_rpc_creds`]. It replaces a login that still
+/// waits in `core_rpc_migrate_pending`, so that one is dropped FIRST: a later
+/// flush would write it over the new one, or bring it back after a clear.
+/// Returns the state of the "Save credentials" switch with the result.
+fn save_core_rpc_creds(&mut self, user: &str, pass: &str) -> (bool, Result<(), String>) {
+    let net = self.network.as_str();
+    let persist = self.core_rpc_should_persist(self.network);
+    self.core_rpc_migrate_pending.remove(net);
+    if persist {
+        self.keys.core_rpc_session_creds.remove(net);
+    }
+    let result = route_core_rpc_creds(
+        persist,
+        net,
+        user,
+        pass,
+        &mut self.keys.core_rpc_session_creds,
+        |u, p| keychain::store_rpc_creds(net, u, p),
+        || keychain::delete_rpc_creds(net),
+    );
+    (persist, result)
+}
+
 /// The Keychain-touching follow-through to [`migrate_inline_node_creds`]:
 /// route every network in `core_rpc_migrate_pending` to the Keychain (if
 /// that network's "Save credentials" switch is on) or leave it in the
@@ -967,6 +1012,8 @@ pub fn core_rpc_creds_for(&self, base: &str, network: Network) -> Option<(String
 /// from `refresh_node_health`, which only ever runs from a Settings-screen
 /// UI callback — NEVER the launch path, so a migrated credential's
 /// Keychain write happens well after the first frame, never during boot
+/// (if the app quits before that, the credential is lost and must be typed
+/// again)
 /// (the same "defer to a lazy point" rule U6/U10 already follow for their
 /// own Keychain calls). A no-op (drains nothing) once the pending set is
 /// empty, so repeat calls from every `refresh_node_health` invocation cost
@@ -1257,16 +1304,7 @@ pub fn on_set_node_address(&mut self, t: String) {
                 self.save_config();
                 println!("cb: set-node-address {v}");
                 if let Some((user, pass)) = &inline_creds {
-                    let persist = self.core_rpc_should_persist(self.network);
-                    let result = route_core_rpc_creds(
-                        persist,
-                        &net,
-                        user,
-                        pass,
-                        &mut self.keys.core_rpc_session_creds,
-                        |u, p| keychain::store_rpc_creds(&net, u, p),
-                        || keychain::delete_rpc_creds(&net),
-                    );
+                    let (persist, result) = self.save_core_rpc_creds(user, pass);
                     match result {
                         Ok(()) => println!(
                             "cb: set-node-address inline-creds redacted stored=ok persist={persist}"
@@ -1319,9 +1357,17 @@ pub fn on_set_node_custom(&mut self, t: String) {
         // it's off, so a pasted credential can't become a persisted one
         // behind the user's back); the value that gets
         // stored/logged/displayed is always the creds-free form.
+        // Any other kind of server takes no login, so one is dropped.
         let t = Zeroizing::new(t);
+        if is_ambiguous_node_url(t.trim()) {
+            println!("cb: set-node-address err={UNCLEAR_ADDRESS}");
+            self.view.ui.status = format!("Bitcoin node address: {UNCLEAR_ADDRESS}");
+            self.refresh_node_health();
+            return;
+        }
         let (v, inline_creds) = split_url_userinfo(t.trim());
-        if v != t.trim() {
+        let had_login = v != t.trim();
+        if had_login {
             // The field still holds what was typed: show what is stored.
             self.view.settings.node_custom_text = v.clone();
         }
@@ -1332,17 +1378,8 @@ pub fn on_set_node_custom(&mut self, t: String) {
         }
         self.save_config();
         println!("cb: set-node-custom {}", if v.is_empty() { "default" } else { &v });
-        if let Some((user, pass)) = &inline_creds {
-            let persist = self.core_rpc_should_persist(self.network);
-            let result = route_core_rpc_creds(
-                persist,
-                &net,
-                user,
-                pass,
-                &mut self.keys.core_rpc_session_creds,
-                |u, p| keychain::store_rpc_creds(&net, u, p),
-                || keychain::delete_rpc_creds(&net),
-            );
+        if let Some((user, pass)) = inline_creds.as_ref().filter(|_| takes_login(&v)) {
+            let (persist, result) = self.save_core_rpc_creds(user, pass);
             match result {
                 Ok(()) => println!(
                     "cb: set-node-custom inline-creds redacted stored=ok persist={persist}"
@@ -1350,25 +1387,19 @@ pub fn on_set_node_custom(&mut self, t: String) {
                 Err(e) => println!("cb: set-node-custom inline-creds redacted stored=err ({e})"),
             }
         }
-        self.view.ui.status = "".into();
+        self.view.ui.status = if had_login && !takes_login(&v) {
+            "Bitcoin node address: saved without the login — this kind of server takes no username or password".into()
+        } else {
+            "".into()
+        };
         self.refresh_node_health();
     }
 
 /// `pass` is borrowed from the action's `Secret`; this handler makes no plain
 /// copy of it.
 pub fn on_set_node_core_creds(&mut self, user: String, pass: &str) {
-        let net = self.network.as_str().to_string();
         let user = user.trim().to_string();
-        let persist = self.core_rpc_should_persist(self.network);
-        let result = route_core_rpc_creds(
-            persist,
-            &net,
-            &user,
-            pass,
-            &mut self.keys.core_rpc_session_creds,
-            |u, p| keychain::store_rpc_creds(&net, u, p),
-            || keychain::delete_rpc_creds(&net),
-        );
+        let (persist, result) = self.save_core_rpc_creds(&user, pass);
         match &result {
             Ok(()) => println!(
                 "cb: set-node-core-creds ok user_len={} pass_len={} persist={persist}",

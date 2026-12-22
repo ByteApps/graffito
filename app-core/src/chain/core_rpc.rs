@@ -46,8 +46,10 @@ fn is_host_port(s: &str) -> bool {
 /// hold any character, `/` and `@` included. `may_have_path` is for a plain
 /// http(s) (Esplora) URL, whose path can hold an `@` of its own: when the text
 /// before the first `/` is a valid `host[:port]`, the `@` belongs to the path.
-/// A Bitcoin Core URL needs no path (one is tolerated and ignored), so a typed
-/// one gets no such exception; a saved one does, see [`split_saved_url_userinfo`].
+/// A Bitcoin Core URL needs no path (one is tolerated and ignored), so it gets
+/// no such exception here. The Settings fields refuse that shape before they
+/// split ([`is_ambiguous_node_url`]), and a saved URL keeps its first host
+/// ([`split_saved_url_userinfo`]).
 pub(super) fn userinfo_end(rest: &str, may_have_path: bool) -> Option<usize> {
     let at = rest.rfind('@')?;
     let path_at = may_have_path && rest.split_once('/').is_some_and(|(authority, _)| is_host_port(authority));
@@ -85,28 +87,44 @@ pub fn split_url_userinfo(url: &str) -> (String, Option<NodeCreds>) {
     }
 }
 
+/// The part of `url` up to the end of its first `host[:port]`, when a `/`
+/// follows that and an `@` comes after the `/`; `None` for any other shape.
+/// Such a URL reads two ways: a host and a path with an `@` in it
+/// (`http://host:8332/wallet/a@b`), or a login whose password holds a `/`
+/// (`http://alice:12/ab@host`).
+fn first_host_before_path_at(url: &str) -> Option<&str> {
+    let prefix = ["bitcoind+", "electrum+"].into_iter().find(|p| url.starts_with(p)).map_or(0, str::len);
+    let body = &url[prefix..];
+    let start = prefix + body.find("://").filter(|&i| is_url_scheme(&body[..i])).map_or(0, |i| i + 3);
+    let (authority, path) = url[start..].split_once('/')?;
+    (is_host_port(authority) && path.contains('@')).then(|| &url[..start + authority.len()])
+}
+
+/// Whether a TYPED node URL, of any kind of server, can be read both as a host
+/// with a path and as a login (see [`first_host_before_path_at`]). A wrong
+/// guess stores a piece of a password or sends a login to the wrong host, so
+/// the Settings fields refuse it.
+pub fn is_ambiguous_node_url(url: &str) -> bool {
+    first_host_before_path_at(url).is_some()
+}
+
 /// [`split_url_userinfo`] for a node URL that is already SAVED (the config at
 /// boot, the URL of an old store). It must keep the host the app connected to
 /// so far: a saved `bitcoind+http://host:8332/wallet/a@b` connected to
 /// `host:8332` (the path was ignored), and the last-`@` rule would send that
-/// node's credential to `b`. So a `bitcoind+` URL with a valid `host[:port]`
-/// before its first `/` and an `@` after it keeps only that `host[:port]`, and
-/// yields no credential.
+/// node's credential to `b`. So a `bitcoind+` or `electrum+` URL with a valid
+/// `host[:port]` before its first `/` and an `@` after it keeps only that
+/// `host[:port]`, and yields no credential.
 ///
 /// Accepted: a saved `bitcoind+http://alice:12/ab@host`, whose password starts
 /// with digits and a `/`, reads the same way and becomes
-/// `bitcoind+http://alice:12`, the host it connected to before.
+/// `bitcoind+http://alice:12`, the host it connected to before. Its password is
+/// lost and must be typed again.
 pub fn split_saved_url_userinfo(url: &str) -> (String, Option<NodeCreds>) {
-    if let Some(body) = url.strip_prefix("bitcoind+") {
-        let start = body.find("://").filter(|&i| is_url_scheme(&body[..i])).map_or(0, |i| i + 3);
-        let (scheme, rest) = body.split_at(start);
-        if let Some((authority, path)) = rest.split_once('/') {
-            if is_host_port(authority) && path.contains('@') {
-                return (format!("bitcoind+{scheme}{authority}"), None);
-            }
-        }
+    match first_host_before_path_at(url) {
+        Some(kept) if url.starts_with("bitcoind+") || url.starts_with("electrum+") => (kept.to_string(), None),
+        _ => split_url_userinfo(url),
     }
-    split_url_userinfo(url)
 }
 
 /// U6 (`../../plans/PLAN-graffito-app-core-rpc.md`, "unusable against a real
@@ -2274,7 +2292,8 @@ mod tests {
             ("bitcoind+http://alice:a:b/c@d@[::1]:1", "bitcoind+http://[::1]:1", Some(("alice", "a:b/c@d"))),
             ("bitcoind+alice:p://w@host", "bitcoind+host", Some(("alice", "p://w"))),
             ("bitcoind+http://alice@host", "bitcoind+http://host", None),
-            // Typed, a path gets no exception (a saved URL does, next test).
+            // A path gets no exception here: the fields refuse it, a saved URL
+            // keeps its first host (next tests).
             ("bitcoind+http://host:1/x@y", "bitcoind+http://y", Some(("host", "1/x"))),
             ("BITCOIND+HTTP://alice:12/ab@host", "BITCOIND+HTTP://host", Some(("alice", "12/ab"))),
             // Plain http(s): the same, unless a valid host[:port] precedes the first `/`.
@@ -2311,7 +2330,10 @@ mod tests {
             ("bitcoind+http://[::1]:1/x@y", "bitcoind+http://[::1]:1", None),
             // The accepted ambiguous shape.
             ("bitcoind+http://alice:12/ab@host", "bitcoind+http://alice:12", None),
-            // Everything else: the rule for typed input.
+            ("electrum+tcp://host:50001/x/a@b", "electrum+tcp://host:50001", None),
+            ("electrum+tcp://[::1]:1/x@y", "electrum+tcp://[::1]:1", None),
+            ("electrum+tcp://alice:p/w@host:1", "electrum+tcp://host:1", Some(("alice", "p/w"))),
+            // Everything else: the last `@`.
             ("bitcoind+http://alice:p/w@host:1", "bitcoind+http://host:1", Some(("alice", "p/w"))),
             ("bitcoind+http://alice:12@host:1/x", "bitcoind+http://host:1/x", Some(("alice", "12"))),
             ("bitcoind+http://host:1/wallet/a", "bitcoind+http://host:1/wallet/a", None),
@@ -2322,6 +2344,31 @@ mod tests {
             let (clean, got) = split_saved_url_userinfo(url);
             assert_eq!(clean, *left, "{url}");
             assert_eq!(got.as_ref().map(|(u, p)| (u.as_str(), p.as_str())), *creds, "{url}");
+        }
+    }
+
+    #[test]
+    fn ambiguous_node_url_table() {
+        for (url, ambiguous) in [
+            ("http://10.0.0.5:8332/wallet/a@b", true),
+            ("bitcoind+https://host/a@b", true),
+            ("bitcoind+alice:12/ab@host", true),
+            ("BITCOIND+HTTP://alice:12/ab@host", true),
+            ("electrum+tcp://alice:12/ab@host", true),
+            ("alice:12/ab@host", true),
+            ("http://[::1]:3002/api@weird", true),
+            // A login: the text before the first `/` is no `host[:port]`.
+            ("http://alice:p/w@host:1", false),
+            ("http://alice:/w@host", false),
+            ("http://alice:99999/w@host", false),
+            ("alice:p://w@host", false),
+            // The `@` comes first, or there is none, or no `/`.
+            ("http://alice:12@host:1/api", false),
+            ("http://host:1/api", false),
+            ("bitcoind+http://alice:12@host", false),
+            ("", false),
+        ] {
+            assert_eq!(is_ambiguous_node_url(url), ambiguous, "{url}");
         }
     }
 
