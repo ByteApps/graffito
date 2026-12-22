@@ -351,6 +351,19 @@ fn unknown_receivers(src: &str, known: &[&str]) -> Vec<String> {
     to_string_receivers(src).into_iter().filter(|r| !r.is_empty() && !known.contains(&r.as_str())).collect()
 }
 
+/// The receivers in `src` whose last name is `name` (`m`, `self.m`; not `item`).
+fn receivers_named(src: &str, name: &str) -> Vec<String> {
+    let last = |r: &String| r.rsplit(|c: char| !(c.is_alphanumeric() || c == '_')).next() == Some(name);
+    to_string_receivers(src).into_iter().filter(last).collect()
+}
+
+/// Whether the code of `src` names `to_string` by path (`ToString::to_string(&m)`,
+/// `.map(ToString::to_string)`), which has no receiver to check.
+fn to_string_by_path(src: &str) -> bool {
+    let code: String = code_lines(src).flat_map(str::chars).filter(|c| !c.is_whitespace()).collect();
+    code.contains("::to_string")
+}
+
 /// The code of `src` up to its `mod tests`.
 fn without_tests(src: &str) -> &str {
     src.split("\nmod tests {").next().unwrap_or(src)
@@ -371,9 +384,11 @@ fn near_mnemonics(src: &str) -> Vec<String> {
 /// `app_core::identity::mnemonic_phrase` (one pre-sized wipe-on-drop
 /// buffer), never `Display`, which reallocates a plain `String`. The files
 /// that hold a `Mnemonic` list everything they call `to_string()` on, so a
-/// mnemonic under any name is caught. `src/lib.rs` calls it on dozens of UI
-/// strings, so there only the lines after a mnemonic are checked. `format!`
-/// and a helper that takes `impl Display` are not caught.
+/// mnemonic is caught under any name that is not on that file's list.
+/// `src/lib.rs` calls it on dozens of UI strings, so there it is caught under
+/// any name in the 12 lines after a mnemonic, and elsewhere only as `m`.
+/// `to_string` by path is refused in all of them. `format!` and a helper that
+/// takes `impl Display` are not caught.
 #[test]
 fn staged_phrases_never_come_from_display() {
     let salt = "self.view.backup_words.entropy_salt.as_str()";
@@ -386,10 +401,15 @@ fn staged_phrases_never_come_from_display() {
         ("keyexport.rs", include_str!("../../app-core/src/keyexport.rs"), &["node", "acct", "xpub", "e", "material_str.trim()"]),
         ("scan.rs", include_str!("../src/scan.rs"), &["t"]),
     ] {
+        assert!(!to_string_by_path(without_tests(src)), "{name}: to_string named by path: its argument is not checked");
         let bad = unknown_receivers(without_tests(src), known);
         assert!(bad.is_empty(), "{name}: to_string() on {bad:?}: a mnemonic goes through mnemonic_phrase, anything else on the list here");
     }
-    let near = near_mnemonics(include_str!("../../src/lib.rs"));
+    let lib = include_str!("../../src/lib.rs");
+    assert!(!to_string_by_path(lib), "src/lib.rs: to_string named by path: its argument is not checked");
+    let bad = receivers_named(lib, "m");
+    assert!(bad.is_empty(), "src/lib.rs: a mnemonic copied through Display: to_string() on {bad:?}");
+    let near = near_mnemonics(lib);
     assert!(!near.is_empty(), "src/lib.rs: the import scan's mnemonic is found");
     for lines in near {
         let bad = unknown_receivers(&lines, &[]);
@@ -402,7 +422,7 @@ fn staged_phrases_never_come_from_display() {
 }
 
 #[test]
-fn the_display_scanner_catches_a_mnemonic_under_any_name() {
+fn the_display_scanner_catches_any_name_not_on_the_list() {
     let known = &["t", "s.as_str()"];
     for (src, want) in [
         ("let p = m.to_string();", "m"),
@@ -416,12 +436,27 @@ fn the_display_scanner_catches_a_mnemonic_under_any_name() {
     for src in ["f(t.to_string());", "let a = s.as_str().to_string();", "\"x\".to_string()", "// m.to_string()", "mnemonic_phrase(&m)"] {
         assert!(unknown_receivers(src, known).is_empty(), "{src}");
     }
+    for (src, want) in [("let p = m.to_string();", "m"), ("f(self.m\n    .to_string());", "self.m"), ("f(&m.to_string());", "m")] {
+        assert_eq!(receivers_named(src, "m"), vec![want], "{src}");
+    }
+    for src in ["item.to_string()", "from_m.to_string()", "m.len().to_string()", "// m.to_string()"] {
+        assert!(receivers_named(src, "m").is_empty(), "{src}");
+    }
+    for src in ["ToString::to_string(&m)", "x.map(ToString::to_string)", "<Mnemonic as ToString>::to_string(&m)", "ToString::\n    to_string(&m)"] {
+        assert!(to_string_by_path(src), "{src}");
+    }
+    for src in ["t.to_string()", "// ToString::to_string(&m)"] {
+        assert!(!to_string_by_path(src), "{src}");
+    }
     let near = near_mnemonics("let a = b.to_string();\nmatch key_scan_mnemonic(&p) {\n    Some(words) => words.to_string(),\n}\n");
     assert_eq!(near.iter().flat_map(|l| unknown_receivers(l, &[])).collect::<Vec<_>>(), vec!["words"]);
 }
 
 /// The node RPC password stays in the action's `Secret` up to the credential
-/// store: the dispatcher and the handler borrow it.
+/// store: the dispatcher and the handler borrow it. In the handler's body the
+/// test refuses exactly four spellings of a copy: `pass.to_string()`,
+/// `pass.to_owned()`, `pass.trim()` and `String::from(pass)`. Any other copy
+/// (`pass.into()`, `format!`, a second name for `pass`) is not caught.
 #[test]
 fn node_rpc_password_is_borrowed() {
     let dispatch = include_str!("../src/app/dispatch.rs");

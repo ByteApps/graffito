@@ -662,11 +662,15 @@ KEY_CALL_TERMS_RS = re.compile("|".join([
     r"\.\s*(?:secret|full|seed|expanded_secret)\s*(?:\(|::)",
     r"::\s*(?:secret|full|seed|expanded_secret)\b(?!\s*::\s*[\w{*])",
     r"\bKeyState\s*\{",
-    # the seedqr module by name, however it is imported or renamed (`x.seedqr` and "a.seedqr-b" are not it)
-    r"(?<![\w.])seedqr\b(?:\s*::)?",
+    # the seedqr module by name, however it is imported or renamed (`x.seedqr` and "a.seedqr-b" are not it).
+    # A path into it is a hit after any character: `0..seedqr::decode(p)` has a dot before it too.
+    r"\bseedqr\s*::|(?<![\w.])seedqr\b",
     # passphrase::generate: called or imported by path, in a brace import, through a glob, or through a renamed
-    # module. The module's other names (`passphrase::MlKemLevel`) are free.
-    r"\bpassphrase\s*::\s*(?:generate\b|\*|\{[^;]*?(?:\bgenerate\b|\*|\bself\s+as\b))",
+    # module. The module's other names (`passphrase::MlKemLevel`) are free. The brace import is read to its own
+    # closing brace: a nested group is stepped over or into, and a group two deep is a hit whatever it holds,
+    # because the pattern cannot count further.
+    r"\bpassphrase\s*::\s*(?:generate\b|\*|\{(?:[^;{}]|\{[^;{}]*\})*?(?:\{[^;{}]*?)?(?:\bgenerate\b|\*|\bself\s+as\b)"
+    r"|\{(?:[^;{}]|\{[^;{}]*\})*?\{[^;{}]*\{)",
     r"\bpassphrase\s+as\s+\w+\s*[;,}]",
     r"\b(?:%s)\b" % "|".join(KEY_NAMES_RS),
 ]))
@@ -1914,6 +1918,8 @@ def self_test():
                     ("use app_core::seedqr::{decode as d};\n    let k = d(p);", "seedqr"),
                     ("use app_core::seedqr::*;\n    let k = decode(p);", "seedqr"),
                     ("use app_core::*;\n    let k = seedqr::decode(p);", "seedqr"),
+                    ("use app_core::*;\n    let k = 0..seedqr::decode(p);", "seedqr::"),
+                    ("use app_core::*;\n    let k = &b[..seedqr::COMPACT_12];", "seedqr::"),
                     ("use app_core::passphrase as pw;\n    let k = pw::generate();", "passphrase as pw;"),
                     ("use app_core::r#passphrase as pw;\n    let k = pw::generate();", "passphrase as pw;"),
                     ("use app_core::{passphrase as pw, Error};\n    let k = pw::generate();", "passphrase as pw,"),
@@ -1922,6 +1928,9 @@ def self_test():
                     ("use app_core::passphrase::{generate, MlKemLevel};\n    let k = generate();", "passphrase::{generate"),
                     ("use app_core::passphrase::{\n    MlKemLevel,\n    generate as g,\n};\n    let k = g();", "passphrase::{ MlKemLevel, generate"),
                     ("use app_core::{passphrase::{MlKemLevel, generate}, Error};\n    let k = generate();", "passphrase::{MlKemLevel, generate"),
+                    ("use app_core::passphrase::{MlKemLevel::{L768, L1024}, generate};\n    let k = generate();", "passphrase::{MlKemLevel::{L768, L1024}, generate"),
+                    ("use app_core::passphrase::{{MlKemLevel, generate}};\n    let k = generate();", "passphrase::{{MlKemLevel, generate"),
+                    ("use app_core::passphrase::{MlKemLevel, {{Error}}, generate};\n    let k = generate();", "passphrase::{MlKemLevel, {{"),
                     ("use app_core::passphrase::{self as pw};\n    let k = pw::generate();", "passphrase::{self as"),
                     ("use app_core::passphrase::*;\n    let k = generate();", "passphrase::*"),
                     ("use app_core::passphrase::{*};\n    let k = generate();", "passphrase::{*"),
@@ -1932,6 +1941,8 @@ def self_test():
             for text in ("    let v = codec.decode(p);", "    let v = base64::decode(p);", "    let v = Uuid::generate();", "    let v = generate();",
                          "use app_core::passphrase::MlKemLevel;", "use app_core::passphrase::{MlKemLevel, GENERATED_BITS};\n    let v = generate();",
                          "use app_core::passphrase::{self, MlKemLevel};\n    let v = passphrase::check(p);",
+                         "use app_core::{passphrase::{MlKemLevel}, other::generate};",
+                         "use app_core::{passphrase::{MlKemLevel::{L768, L1024}, check}, other::generate};",
                          "    let n = passphrase.len();", '    let id = "private-keys.seedqr-toggle";', "    v.reveal_show_seedqr = false;"):
                 expect("driver: %r passes" % text, with_line(text)[0], 0)
             for f in KEY_STATE_FIELDS:
