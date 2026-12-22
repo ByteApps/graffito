@@ -325,6 +325,18 @@ jobs:
       - name: Pack the module cache
         run: |
           (cd android/native && ./gradlew --stop)
+          # --stop returns before the daemon has exited, and a closing daemon still changes modules-2, which tar rejects
+          # ("file changed as we read it"). Wait until it is gone; never silence tar, a half-written jar must fail here.
+          # The [o] keeps the pattern from matching this shell. pgrep: 0 = still there, 1 = gone, anything else = broken.
+          limit=60 waited=0
+          while true; do
+            rc=0; pgrep -f '[o]rg\.gradle\.launcher\.daemon\.bootstrap\.GradleDaemon' || rc=$?
+            if [ "$rc" -eq 1 ]; then break; fi
+            if [ "$rc" -ne 0 ]; then echo "::error::pgrep failed (exit $rc): cannot tell whether the Gradle daemon is gone."; exit 1; fi
+            if [ "$waited" -ge "$limit" ]; then echo "::error::The Gradle daemon is still running ${limit} s after --stop; not packing a cache it may change."; exit 1; fi
+            sleep 1; waited=$((waited + 1))
+          done
+          echo "Gradle daemon gone after ${waited} s"
           tar -cf "$RUNNER_TEMP/gradle-deps.tar" --exclude='*.lock' --exclude='gc.properties' -C "$HOME/.gradle/caches" modules-2
           ls -l "$RUNNER_TEMP/gradle-deps.tar"
       - uses: actions/upload-artifact@v4
