@@ -42,7 +42,11 @@ package/user. The only context-sensitive parts are the Activity-only calls
   passes, and the JUnit report shows `storageMatchesSlintApp` run (2 tests,
   0 skipped, 0 failures).
 
-## Still to prove before cutover
+## Not proven
+
+Items 1 and 2 are not cutover conditions: the owner dropped the
+upgrade-in-place test on 2026-12-22, because the app has not been released
+to the public. They stay here as a record of what is untested.
 
 1. The Slint build's blob and alias for a real identity: the debug APK
    (measured above) writes nothing keychain-related until an identity
