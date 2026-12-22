@@ -257,7 +257,9 @@ private fun InfoHint(text: String, title: String, detail: String) {
 
 /**
  * A text field whose value is committed (one shell action) when the user leaves it or presses Done,
- * not on every keystroke; typing is only the shell's input. A commit of text already committed is skipped.
+ * not on every keystroke; typing is only the shell's input. It commits only when the user changed the text since
+ * the last commit: a value the shell writes into the field (a refused address put back) is not an edit, and the
+ * same text entered again after that is one. Only that flag is saved, never the text: it may hold a pasted login.
  */
 @Composable
 private fun CommitField(
@@ -271,12 +273,12 @@ private fun CommitField(
     caption: String? = null,
     vertical: Dp = 4.dp,
 ) {
-    val field = rememberShellField(shellValue, ViewSection.SETTINGS, onInput)
+    var edited by rememberSaveable { mutableStateOf(false) }
+    val field = rememberShellField(shellValue, ViewSection.SETTINGS) { edited = true; onInput(it) }
     var focused by rememberSaveable { mutableStateOf(false) }
-    var committed by rememberSaveable { mutableStateOf(shellValue) }
     val commit = {
-        if (field.text != committed) {
-            committed = field.text
+        if (edited) {
+            edited = false
             onCommit(field.text)
         }
     }
