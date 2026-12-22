@@ -5,7 +5,7 @@ use crate::app::*;
 use app_core::chain::{is_url_scheme, split_core_userinfo, NodeCreds};
 /// The one splitting rule for a node URL lives in app-core, next to the
 /// transport that needs it too.
-pub use app_core::chain::split_url_userinfo;
+pub use app_core::chain::{split_saved_url_userinfo, split_url_userinfo};
 use zeroize::Zeroize;
 
 /// [`load_backend_settings`]'s node-dropdown counterpart to its local
@@ -454,7 +454,7 @@ pub fn apply_core_rpc_persist_toggle(
 /// that stripping shipped) can still carry `bitcoind+http://user:pass@
 /// host:port` verbatim, and would otherwise be loaded, used, and displayed
 /// in the Settings field with the credential in plain sight. Applies
-/// [`split_url_userinfo`] to every entry of a just-loaded `node_urls` map,
+/// [`split_saved_url_userinfo`] to every entry of a just-loaded `node_urls` map,
 /// rewriting it in place to the creds-free form (also when the userinfo has
 /// no `:` and so no credential), and returns the `(network, user, pass)`
 /// triples found — in the SAME shape
@@ -465,7 +465,7 @@ pub fn apply_core_rpc_persist_toggle(
 pub fn migrate_inline_node_creds(node_urls: &mut HashMap<String, String>) -> InlineCredsMigration {
     let mut found = InlineCredsMigration { creds: Vec::new(), rewritten: false };
     for (net, url) in node_urls.iter_mut() {
-        let (clean, creds) = split_url_userinfo(url);
+        let (clean, creds) = split_saved_url_userinfo(url);
         if clean == *url {
             continue;
         }

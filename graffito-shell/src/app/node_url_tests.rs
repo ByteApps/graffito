@@ -43,6 +43,16 @@ fn config_text(dir: &std::path::Path) -> String {
     std::fs::read_to_string(dir.join("config.json")).unwrap()
 }
 
+/// The node URL on disk, whole: a cleaned URL is a prefix of the bad one, so
+/// looking for it in the text proves nothing.
+fn saved_url(dir: &std::path::Path) -> String {
+    let v: serde_json::Value = serde_json::from_str(&config_text(dir)).unwrap();
+    v["nodes"]["regtest"].as_str().unwrap().to_string()
+}
+
+/// The app connected to 127.0.0.1:1 with this one: the path was ignored.
+const SAVED_WITH_PATH: &str = "bitcoind+http://127.0.0.1:1/wallet/a@b.invalid";
+
 fn write_config(dir: &std::path::Path, url: &str) {
     // With a "compose" object, or boot rewrites the file for another reason
     // (`compose-defaults-migrate`) and hides a missing rewrite here.
@@ -132,10 +142,13 @@ fn a_refused_address_quotes_no_piece_of_the_password() {
             format!("alice:{pw}@[::1]junk"),
             format!("alice:{pw}@"),
             format!("ftp://alice:{pw}@127.0.0.1:1"),
+            format!("tcp://alice:{pw}@127.0.0.1:1"),
+            format!("electrum+tcp://alice:{pw}@127.0.0.1:1"),
         ] {
             let err = compose_core_url(&typed, Network::Regtest).unwrap_err();
             assert_no_piece(&typed, pw, &err);
-            let _ = compose_electrum_url(&typed, Network::Regtest).map_err(|e| assert_no_piece(&typed, pw, &e));
+            let err = compose_electrum_url(&typed, Network::Regtest).unwrap_err();
+            assert_no_piece(&typed, pw, &err);
         }
     }
 }
@@ -146,6 +159,13 @@ fn a_saved_bad_url_is_cleaned_at_boot_and_on_disk() {
         let dir = fresh_dir();
         write_config(&dir, &format!("bitcoind+http://alice:{pw}@127.0.0.1:1"));
         let st = boot_in(&dir);
+        if pw == "7319/Wxw" {
+            // Accepted: a saved `alice:7319/…` reads as a host, a port and a
+            // path, and keeps the host it connected to before.
+            assert_eq!(saved_url(&dir), "bitcoind+http://alice:7319");
+            assert!(session(&st).is_none() && st.core_rpc_migrate_pending.is_empty());
+            continue;
+        }
         assert_no_piece("saved config", pw, &config_text(&dir));
         assert_eq!(st.node_urls["regtest"], "bitcoind+http://127.0.0.1:1");
         assert_eq!(session(&st), Some(("alice", pw)));
@@ -166,6 +186,18 @@ fn a_saved_url_whose_userinfo_has_no_colon_is_rewritten() {
     assert!(session(&st).is_none() && st.core_rpc_migrate_pending.is_empty());
 }
 
+/// The keychain credential of 127.0.0.1:1 must not go to `b.invalid`, nor be
+/// replaced by a made-up ("127.0.0.1", "1/wallet/a").
+#[test]
+fn a_saved_core_url_with_an_at_in_its_path_keeps_its_host() {
+    let dir = fresh_dir();
+    write_config(&dir, SAVED_WITH_PATH);
+    let st = boot_in(&dir);
+    assert_eq!(st.node_urls["regtest"], "bitcoind+http://127.0.0.1:1");
+    assert_eq!(saved_url(&dir), "bitcoind+http://127.0.0.1:1");
+    assert!(session(&st).is_none() && st.core_rpc_migrate_pending.is_empty());
+}
+
 #[test]
 fn a_clean_saved_config_is_not_rewritten_at_boot() {
     for url in ["bitcoind+http://127.0.0.1:1", "http://127.0.0.1:3002/api@weird"] {
@@ -178,27 +210,45 @@ fn a_clean_saved_config_is_not_rewritten_at_boot() {
     }
 }
 
-/// The node URL an old store carries (`esplora`) moves into the config when
-/// its notebook is activated; it goes through the same split.
-#[test]
-fn a_legacy_store_node_url_is_cleaned_when_it_moves_to_the_config() {
-    let dir = fresh_dir();
-    let mut st = boot_in(&dir);
+/// Activate a notebook whose old store carries `url` as its node (`esplora`).
+/// Returns the state and the store file.
+fn activate_with_legacy_url(dir: &std::path::Path, url: &str) -> (State, PathBuf) {
+    let mut st = boot_in(dir);
     st.activate(ABANDON, false).expect("activate");
-    let store = std::fs::read_dir(&dir)
+    let store = std::fs::read_dir(dir)
         .unwrap()
         .map(|e| e.unwrap().path())
         .find(|p| p.file_name().unwrap().to_str().unwrap().starts_with("store-regtest-"))
         .expect("the store file");
     let mut v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&store).unwrap()).unwrap();
-    v["esplora"] = "http://alice:Qzq/Wxw@127.0.0.1:1".into();
+    v["esplora"] = url.into();
     std::fs::write(&store, v.to_string()).unwrap();
     st.node_urls.clear();
     st.activate(ABANDON, false).expect("activate again");
+    (st, store)
+}
+
+/// The node URL an old store carries moves into the config when its notebook
+/// is activated; it goes through the same split.
+#[test]
+fn a_legacy_store_node_url_is_cleaned_when_it_moves_to_the_config() {
+    let dir = fresh_dir();
+    let (st, store) = activate_with_legacy_url(&dir, "http://alice:Qzq/Wxw@127.0.0.1:1");
+    assert_eq!(saved_url(&dir), "http://127.0.0.1:1");
     assert_eq!(st.node_urls["regtest"], "http://127.0.0.1:1");
     assert_no_piece("config", "Qzq/Wxw", &config_text(&dir));
     assert_no_piece("store", "Qzq/Wxw", &std::fs::read_to_string(&store).unwrap());
     assert_eq!(session(&st), Some(("alice", "Qzq/Wxw")));
+}
+
+#[test]
+fn a_legacy_store_core_url_with_an_at_in_its_path_keeps_its_host() {
+    let dir = fresh_dir();
+    let (st, store) = activate_with_legacy_url(&dir, SAVED_WITH_PATH);
+    assert_eq!(st.node_urls["regtest"], "bitcoind+http://127.0.0.1:1");
+    assert_eq!(saved_url(&dir), "bitcoind+http://127.0.0.1:1");
+    assert!(!std::fs::read_to_string(&store).unwrap().contains("b.invalid"));
+    assert!(session(&st).is_none() && st.core_rpc_migrate_pending.is_empty());
 }
 
 #[test]

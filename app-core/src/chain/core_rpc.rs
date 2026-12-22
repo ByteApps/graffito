@@ -46,7 +46,8 @@ fn is_host_port(s: &str) -> bool {
 /// hold any character, `/` and `@` included. `may_have_path` is for a plain
 /// http(s) (Esplora) URL, whose path can hold an `@` of its own: when the text
 /// before the first `/` is a valid `host[:port]`, the `@` belongs to the path.
-/// A Bitcoin Core URL has no path, so it gets no such exception.
+/// A Bitcoin Core URL needs no path (one is tolerated and ignored), so a typed
+/// one gets no such exception; a saved one does, see [`split_saved_url_userinfo`].
 pub(super) fn userinfo_end(rest: &str, may_have_path: bool) -> Option<usize> {
     let at = rest.rfind('@')?;
     let path_at = may_have_path && rest.split_once('/').is_some_and(|(authority, _)| is_host_port(authority));
@@ -82,6 +83,30 @@ pub fn split_url_userinfo(url: &str) -> (String, Option<NodeCreds>) {
         Some(at) => (format!("{prefix}{scheme}{}", &rest[at + 1..]), parse_userinfo(&rest[..at])),
         None => (url.to_string(), None),
     }
+}
+
+/// [`split_url_userinfo`] for a node URL that is already SAVED (the config at
+/// boot, the URL of an old store). It must keep the host the app connected to
+/// so far: a saved `bitcoind+http://host:8332/wallet/a@b` connected to
+/// `host:8332` (the path was ignored), and the last-`@` rule would send that
+/// node's credential to `b`. So a `bitcoind+` URL with a valid `host[:port]`
+/// before its first `/` and an `@` after it keeps only that `host[:port]`, and
+/// yields no credential.
+///
+/// Accepted: a saved `bitcoind+http://alice:12/ab@host`, whose password starts
+/// with digits and a `/`, reads the same way and becomes
+/// `bitcoind+http://alice:12`, the host it connected to before.
+pub fn split_saved_url_userinfo(url: &str) -> (String, Option<NodeCreds>) {
+    if let Some(body) = url.strip_prefix("bitcoind+") {
+        let start = body.find("://").filter(|&i| is_url_scheme(&body[..i])).map_or(0, |i| i + 3);
+        let (scheme, rest) = body.split_at(start);
+        if let Some((authority, path)) = rest.split_once('/') {
+            if is_host_port(authority) && path.contains('@') {
+                return (format!("bitcoind+{scheme}{authority}"), None);
+            }
+        }
+    }
+    split_url_userinfo(url)
 }
 
 /// U6 (`../../plans/PLAN-graffito-app-core-rpc.md`, "unusable against a real
@@ -2249,6 +2274,8 @@ mod tests {
             ("bitcoind+http://alice:a:b/c@d@[::1]:1", "bitcoind+http://[::1]:1", Some(("alice", "a:b/c@d"))),
             ("bitcoind+alice:p://w@host", "bitcoind+host", Some(("alice", "p://w"))),
             ("bitcoind+http://alice@host", "bitcoind+http://host", None),
+            // Typed, a path gets no exception (a saved URL does, next test).
+            ("bitcoind+http://host:1/x@y", "bitcoind+http://y", Some(("host", "1/x"))),
             ("BITCOIND+HTTP://alice:12/ab@host", "BITCOIND+HTTP://host", Some(("alice", "12/ab"))),
             // Plain http(s): the same, unless a valid host[:port] precedes the first `/`.
             ("http://alice:p/w@host:1/api", "http://host:1/api", Some(("alice", "p/w"))),
@@ -2271,6 +2298,28 @@ mod tests {
         ];
         for (url, left, creds) in cases {
             let (clean, got) = split_url_userinfo(url);
+            assert_eq!(clean, *left, "{url}");
+            assert_eq!(got.as_ref().map(|(u, p)| (u.as_str(), p.as_str())), *creds, "{url}");
+        }
+    }
+
+    #[test]
+    fn split_saved_url_userinfo_keeps_the_host_it_connected_to() {
+        let cases: &[(&str, &str, Option<(&str, &str)>)] = &[
+            ("bitcoind+http://host:8332/wallet/a@b", "bitcoind+http://host:8332", None),
+            ("bitcoind+https://host/a@b/c@d", "bitcoind+https://host", None),
+            ("bitcoind+http://[::1]:1/x@y", "bitcoind+http://[::1]:1", None),
+            // The accepted ambiguous shape.
+            ("bitcoind+http://alice:12/ab@host", "bitcoind+http://alice:12", None),
+            // Everything else: the rule for typed input.
+            ("bitcoind+http://alice:p/w@host:1", "bitcoind+http://host:1", Some(("alice", "p/w"))),
+            ("bitcoind+http://alice:12@host:1/x", "bitcoind+http://host:1/x", Some(("alice", "12"))),
+            ("bitcoind+http://host:1/wallet/a", "bitcoind+http://host:1/wallet/a", None),
+            ("http://host:3002/api@weird", "http://host:3002/api@weird", None),
+            ("http://alice:p/w@host:1/api", "http://host:1/api", Some(("alice", "p/w"))),
+        ];
+        for (url, left, creds) in cases {
+            let (clean, got) = split_saved_url_userinfo(url);
             assert_eq!(clean, *left, "{url}");
             assert_eq!(got.as_ref().map(|(u, p)| (u.as_str(), p.as_str())), *creds, "{url}");
         }

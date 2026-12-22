@@ -229,7 +229,7 @@ impl State {
         if let Some(url) = store.node_url.take().map(Zeroizing::new) {
             let net = st.network.as_str().to_string();
             if !st.node_urls.contains_key(&net) {
-                let (clean, creds) = split_url_userinfo(&url);
+                let (clean, creds) = split_saved_url_userinfo(&url);
                 st.node_urls.insert(net.clone(), clean);
                 if let Some(creds) = creds {
                     st.keys.core_rpc_session_creds.insert(net.clone(), creds);
@@ -329,8 +329,10 @@ impl State {
         }
         st.ident = Some(ident);
         st.store = Some(store);
-        st.save_store();
+        // The config first: a legacy node URL moved above is still in the store
+        // on disk until `save_store`, so a stop in between loses nothing.
         st.save_config();
+        st.save_store();
         // The key-lost state ends only here: a new identity was created or
         // imported AND its key saved (`persist`, after `store_secret_protected`
         // succeeded and the whole activation went through). A plain
