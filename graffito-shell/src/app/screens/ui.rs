@@ -617,7 +617,7 @@ pub fn leave_screen_cleanup(&mut self) {
 /// Wipe Quantum keys' secret input fields (`pq_import_text`, a pasted
 /// private key; `pq_gen_extra`, the user's extra entropy). Run when the
 /// screen is left by back or by a tab.
-pub fn clear_pq_secret_fields(&mut self) {
+pub(in crate::app) fn clear_pq_secret_fields(&mut self) {
         self.view.quantum_keys.pq_import_text = "".into();
         self.view.quantum_keys.pq_gen_extra = "".into();
     }

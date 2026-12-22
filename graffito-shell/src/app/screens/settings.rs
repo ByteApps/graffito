@@ -1397,16 +1397,17 @@ pub fn on_set_node_custom(&mut self, t: String) {
         self.refresh_node_health();
     }
 
-pub fn on_set_node_core_creds(&mut self, user: String, pass: String) {
+/// `pass` is borrowed from the action's `Secret`; this handler makes no plain
+/// copy of it.
+pub fn on_set_node_core_creds(&mut self, user: String, pass: &str) {
         let net = self.network.as_str().to_string();
         let user = user.trim().to_string();
-        let pass = pass.to_string();
         let persist = self.core_rpc_should_persist(self.network);
         let result = route_core_rpc_creds(
             persist,
             &net,
             &user,
-            &pass,
+            pass,
             &mut self.keys.core_rpc_session_creds,
             |u, p| keychain::store_rpc_creds(&net, u, p),
             || keychain::delete_rpc_creds(&net),
@@ -1429,7 +1430,7 @@ pub fn on_set_node_core_creds(&mut self, user: String, pass: String) {
             // (reproducible on any unsigned dev build, where SecItemAdd
             // returns -34018).
             self.view.settings.node_core_user = user.as_str().into();
-            self.view.settings.node_core_pass = pass.as_str().into();
+            self.view.settings.node_core_pass = pass.into();
         }
     }
 
@@ -1660,5 +1661,34 @@ pub fn on_open_pq_keys(&mut self) {
         // SecurityAgent keychain prompt on a freshly-resigned debug build)
         // and set_screen, so it fires only once the screen is truly shown.
         println!("cb: pq-keys open");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{SettingsAction, TestHost};
+
+    /// The password reaches the credential store exactly as typed, spaces
+    /// included (only the user name is trimmed). "Save credentials" is off,
+    /// so the store is the session slot and no keychain is asked.
+    #[test]
+    fn node_core_creds_action_stores_the_password_as_typed() {
+        let mut st = State::stub(
+            Arc::new(TestHost::new()),
+            Network::Regtest,
+            HashMap::new(),
+            HashMap::new(),
+            HashMap::new(),
+            HashMap::new(),
+        );
+        let net = st.network.as_str().to_string();
+        st.core_rpc_save_creds.insert(net.clone(), false);
+        let set = |u: &str, p: &str| SettingsAction::SetNodeCoreCreds(u.into(), crate::Secret::from(p));
+        st.dispatch_settings(set(" alice ", " test pass "));
+        let (user, pass) = st.keys.core_rpc_session_creds.get(&net).expect("a session entry");
+        assert_eq!((user.as_str(), pass.as_str()), ("alice", " test pass "));
+        st.dispatch_settings(set("", ""));
+        assert!(!st.keys.core_rpc_session_creds.contains_key(&net), "clearing both fields removes it");
     }
 }

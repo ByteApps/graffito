@@ -291,7 +291,7 @@ pub fn refresh_open_note(&mut self) {
 /// Forget what a closed Note screen held: the full text (`note_body`), the
 /// detail string (it carries a view-only unlocked self-note's text) and the
 /// typed passphrase. Re-opening the note re-fills them.
-pub fn clear_note_secrets(&mut self) {
+pub(in crate::app) fn clear_note_secrets(&mut self) {
     self.view.note.note_body = String::new();
     self.view.note.note_detail = String::new();
     self.view.note.note_unlock_passphrase = "".into();

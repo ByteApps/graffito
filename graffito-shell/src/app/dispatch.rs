@@ -142,7 +142,7 @@ impl State {
             SettingsAction::SetNodeCustom(a0) => self.on_set_node_custom(a0.into()),
             SettingsAction::SetNodeAddress(a0) => self.on_set_node_address(a0.into()),
             SettingsAction::SetNodeElectrumAddress(a0) => self.on_set_node_electrum_address(a0.into()),
-            SettingsAction::SetNodeCoreCreds(a0, a1) => self.on_set_node_core_creds(a0.into(), a1.as_str().into()),
+            SettingsAction::SetNodeCoreCreds(a0, a1) => self.on_set_node_core_creds(a0.into(), a1.as_str()),
             SettingsAction::SetNodeCoreSaveCreds(a0) => self.on_set_node_core_save_creds(a0),
             SettingsAction::SetExplorerPreset(a0) => self.on_set_explorer_preset(a0),
             SettingsAction::SetExplorerCustom(a0) => self.on_set_explorer_custom(a0.into()),

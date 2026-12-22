@@ -612,8 +612,11 @@ KEY_STATE_FIELDS = ("material", "pending_mnemonic", "pending_import", "pq_import
                     "dice_rolls", "reveal_formats", "core_rpc_session_creds")
 
 # Functions and types, by whole name, that return, take, stage or activate key material, a recovery phrase or dice
-# entropy and that a crate must keep public. No unlisted production file uses one. The self-test appends each to
-# the real driver. The shell's own functions with no caller outside `crate::app` are `pub(in crate::app)` instead.
+# entropy and that a crate must keep public. A list kept by hand: nothing finds a missing name. The lint fails when
+# an unlisted, non-test Rust file spells one outside a line that starts with `//`; a function reached under another
+# name (an alias or wrapper made in a listed file) is not seen. The self-test appends each to the real driver.
+# Names too common to ban alone (`seed`, `decode`, `generate`) are matched with their context in KEY_CALL_TERMS_RS.
+# The shell's own functions with no caller outside `crate::app` are `pub(in crate::app)` instead.
 KEY_NAMES_RS = (
     # graffito-shell: called by the root crate or by view/import_key.rs
     "activate_restored", "apply_restore_result", "apply_unlock_result", "set_reveal_word_list",
@@ -659,7 +662,12 @@ KEY_CALL_TERMS_RS = re.compile("|".join([
     r"\.\s*(?:secret|full|seed|expanded_secret)\s*(?:\(|::)",
     r"::\s*(?:secret|full|seed|expanded_secret)\b(?!\s*::\s*[\w{*])",
     r"\bKeyState\s*\{",
-    r"\bseedqr\s*::|\bpassphrase\s*::\s*generate\b",
+    # the seedqr module by name, however it is imported or renamed (`x.seedqr` and "a.seedqr-b" are not it)
+    r"(?<![\w.])seedqr\b(?:\s*::)?",
+    # passphrase::generate: called or imported by path, in a brace import, through a glob, or through a renamed
+    # module. The module's other names (`passphrase::MlKemLevel`) are free.
+    r"\bpassphrase\s*::\s*(?:generate\b|\*|\{[^;]*?(?:\bgenerate\b|\*|\bself\s+as\b))",
+    r"\bpassphrase\s+as\s+\w+\s*[;,}]",
     r"\b(?:%s)\b" % "|".join(KEY_NAMES_RS),
 ]))
 
@@ -1894,6 +1902,38 @@ def self_test():
                 n, out = with_line(line)
                 expect("driver: %r is a problem, as %r" % (line.strip(), term),
                        (n, bool(out) and out[0].startswith("key-call: %s:%d: %s in" % (DRIVER_FILE, last, term))), (1, True))
+            # The two modules whose functions have common names, reached through an import instead of the full path.
+            # Each case holds the import and the call, and the import line is what is reported.
+            for text, term in (
+                    ("use app_core::seedqr as q;\n    let k = q::decode(p);", "seedqr"),
+                    ("use app_core::r#seedqr as q;\n    let k = q::decode(p);", "seedqr"),
+                    ("pub use app_core::seedqr;", "seedqr"),
+                    ("use app_core::{seedqr as q, Error};\n    let k = q::decode(p);", "seedqr"),
+                    ("use app_core::{\n    seedqr as q,\n    Error,\n};\n    let k = q::decode(p);", "seedqr"),
+                    ("use app_core::seedqr::decode;\n    let k = decode(p);", "seedqr"),
+                    ("use app_core::seedqr::{decode as d};\n    let k = d(p);", "seedqr"),
+                    ("use app_core::seedqr::*;\n    let k = decode(p);", "seedqr"),
+                    ("use app_core::*;\n    let k = seedqr::decode(p);", "seedqr"),
+                    ("use app_core::passphrase as pw;\n    let k = pw::generate();", "passphrase as pw;"),
+                    ("use app_core::r#passphrase as pw;\n    let k = pw::generate();", "passphrase as pw;"),
+                    ("use app_core::{passphrase as pw, Error};\n    let k = pw::generate();", "passphrase as pw,"),
+                    ("use app_core::{Error, passphrase as pw};\n    let k = pw::generate();", "passphrase as pw}"),
+                    ("use app_core::passphrase::generate as g;\n    let k = g();", "passphrase::generate"),
+                    ("use app_core::passphrase::{generate, MlKemLevel};\n    let k = generate();", "passphrase::{generate"),
+                    ("use app_core::passphrase::{\n    MlKemLevel,\n    generate as g,\n};\n    let k = g();", "passphrase::{ MlKemLevel, generate"),
+                    ("use app_core::{passphrase::{MlKemLevel, generate}, Error};\n    let k = generate();", "passphrase::{MlKemLevel, generate"),
+                    ("use app_core::passphrase::{self as pw};\n    let k = pw::generate();", "passphrase::{self as"),
+                    ("use app_core::passphrase::*;\n    let k = generate();", "passphrase::*"),
+                    ("use app_core::passphrase::{*};\n    let k = generate();", "passphrase::{*"),
+                    ("use app_core::*;\n    let k = passphrase::generate();", "passphrase::generate"),
+                    ("use app_core::passphrase /* x */ as pw;\n    let k = pw::generate();", "passphrase as pw;")):
+                n, out = with_line(text)
+                expect("driver: %r is a problem, as %r" % (text, term), (n, bool(out) and (": %s" % term) in out[0]), (1, True))
+            for text in ("    let v = codec.decode(p);", "    let v = base64::decode(p);", "    let v = Uuid::generate();", "    let v = generate();",
+                         "use app_core::passphrase::MlKemLevel;", "use app_core::passphrase::{MlKemLevel, GENERATED_BITS};\n    let v = generate();",
+                         "use app_core::passphrase::{self, MlKemLevel};\n    let v = passphrase::check(p);",
+                         "    let n = passphrase.len();", '    let id = "private-keys.seedqr-toggle";', "    v.reveal_show_seedqr = false;"):
+                expect("driver: %r passes" % text, with_line(text)[0], 0)
             for f in KEY_STATE_FIELDS:
                 expect("driver: KeyState.%s is a problem" % f, with_line("    let _ = &st.keys.%s;" % f)[0], 1)
             for text in ("    let _ = st\n        .keys\n        .material\n        .is_some();",

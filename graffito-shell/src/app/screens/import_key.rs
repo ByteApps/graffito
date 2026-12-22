@@ -27,6 +27,19 @@ const PHRASE_MAX_WORDS: usize = 24;
 /// phrase but has no finished word to count yet.
 pub const KEEP_TYPING: &str = "Keep typing…";
 
+/// `t` lowercased as `str::to_lowercase` does it (but for the final sigma,
+/// which no key or word has), in a wipe-on-drop buffer allocated once at its
+/// final size: a lowercase form can be longer than the letter, and
+/// `to_lowercase` would then grow a plain `String` and free an unwiped part.
+/// Not `to_ascii_lowercase`: the parser's own lowercasing is Unicode, so a
+/// Kelvin sign counts as a `k` here too.
+fn lowercased(t: &str) -> Zeroizing<String> {
+    let cap = t.chars().flat_map(char::to_lowercase).map(char::len_utf8).sum();
+    let mut out = Zeroizing::new(String::with_capacity(cap));
+    out.extend(t.chars().flat_map(char::to_lowercase));
+    out
+}
+
 /// What the import line says about text that did not parse yet, when it is
 /// not wrong, only unfinished: `Some(text)` for `ImportFeedbackKind::
 /// Incomplete`, `None` for `Invalid`. Rules, simplest first; it never shows a
@@ -54,7 +67,7 @@ pub(in crate::app) fn phrase_progress(text: &str) -> Option<String> {
         if words.len() == PHRASE_MAX_WORDS {
             return None;
         }
-        words.push(Zeroizing::new(t.to_lowercase()));
+        words.push(lowercased(t));
     }
     let (last, head) = words.split_last()?;
     let finished_word = |w: &str| lang.words_by_prefix(w).contains(&w);
@@ -104,7 +117,7 @@ pub(crate) fn import_suggestion_words(text: &str) -> Vec<&'static str> {
     if last.len() < 2 || !last.chars().all(|c| c.is_ascii_alphabetic()) {
         return Vec::new();
     }
-    let prefix = Zeroizing::new(last.to_lowercase());
+    let prefix = Zeroizing::new(last.to_ascii_lowercase());
     let matches = bip39::Language::English.words_by_prefix(&prefix);
     if matches.len() > 1 || (matches.len() == 1 && matches[0] != last) {
         matches.iter().take(IMPORT_SUGGESTION_MAX).copied().collect()
@@ -318,5 +331,38 @@ pub(in crate::app) fn import_label(m: &app_core::identity::KeyMaterial, _text: &
         K::Wif(_) => "Private key (WIF)".into(),
         K::Hex(_) => "Private key (hex)".into(),
         K::Xpub(_) => "Account public key (watch-only)".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every character lowercases as `str::to_lowercase` does it, and a text
+    /// whose lowercase form is longer never regrows its buffer.
+    #[test]
+    fn lowercased_matches_std_in_one_allocation() {
+        for c in (0..=0x10ffffu32).filter_map(char::from_u32) {
+            let s = c.to_string();
+            assert_eq!(lowercased(&s).as_str(), s.to_lowercase(), "{c:?}");
+        }
+        for s in ["", "ABANDON", "zoo\u{23a}", &"\u{23a}\u{130}K".repeat(40)] {
+            let got = lowercased(s);
+            assert_eq!(got.as_str(), s.to_lowercase());
+            assert_eq!(got.capacity(), String::with_capacity(got.len()).capacity(), "{s:?}: the buffer was regrown");
+        }
+    }
+
+    /// The import line's answers for non-ASCII text, as they were with
+    /// `str::to_lowercase`; ASCII-only lowercasing changes all but the last.
+    #[test]
+    fn phrase_progress_lowercases_unicode() {
+        assert_eq!(phrase_progress("\u{212a}it").as_deref(), Some("1 of 12 words"));
+        assert_eq!(phrase_progress("\u{212a}it aban").as_deref(), Some("1 of 12 words"));
+        assert_eq!(phrase_progress("abandon \u{212a}it").as_deref(), Some("2 of 12 words"));
+        // 4 + 36 characters: 76 bytes as typed, 112 lowercased, so past the
+        // length of a key in progress.
+        assert_eq!(phrase_progress(&format!("xprv{}", "\u{23a}".repeat(36))), None);
+        assert_eq!(phrase_progress("caf\u{e9} zoo"), None);
     }
 }

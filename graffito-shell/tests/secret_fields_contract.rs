@@ -153,6 +153,8 @@ fn key_functions_are_visible_inside_app_only() {
         ("key_state.rs", include_str!("../src/app/key_state.rs"), &["clear_pending_mnemonic", "getrandom_fill", "clear_pq_passphrase_generated"]),
         ("screens/private_keys.rs", include_str!("../src/app/screens/private_keys.rs"), &["clear_reveal"]),
         ("screens/dice.rs", include_str!("../src/app/screens/dice.rs"), &["update_dice_ui"]),
+        ("screens/note.rs", include_str!("../src/app/screens/note.rs"), &["clear_note_secrets"]),
+        ("screens/ui.rs", include_str!("../src/app/screens/ui.rs"), &["clear_pq_secret_fields"]),
     ];
     for (file, src, names) in table {
         let wide = fns_not_app_only(src, names);
@@ -315,25 +317,132 @@ fn code_lines(src: &str) -> impl Iterator<Item = &str> {
     src.lines().filter(|l| !l.trim_start().starts_with("//"))
 }
 
+/// What each `.to_string()` in the code of `src` is called on: the path, calls
+/// included, before it (`m`, `f(x).unwrap()`); empty for a literal. A chain
+/// split over lines is joined first.
+fn to_string_receivers(src: &str) -> Vec<String> {
+    let mut code = String::new();
+    for l in code_lines(src).map(str::trim) {
+        if !l.starts_with('.') {
+            code.push('\n');
+        }
+        code.push_str(l);
+    }
+    code.match_indices(".to_string()")
+        .map(|(at, _)| {
+            let mut depth = 0;
+            let mut start = at;
+            for (i, c) in code[..at].char_indices().rev() {
+                match c {
+                    ')' | ']' => depth += 1,
+                    '(' | '[' if depth > 0 => depth -= 1,
+                    _ if depth > 0 || c.is_alphanumeric() || "_.:?".contains(c) => {}
+                    _ => break,
+                }
+                start = i;
+            }
+            code[start..at].to_string()
+        })
+        .collect()
+}
+
+/// The receivers in `src` that are not on `known`.
+fn unknown_receivers(src: &str, known: &[&str]) -> Vec<String> {
+    to_string_receivers(src).into_iter().filter(|r| !r.is_empty() && !known.contains(&r.as_str())).collect()
+}
+
+/// The code of `src` up to its `mod tests`.
+fn without_tests(src: &str) -> &str {
+    src.split("\nmod tests {").next().unwrap_or(src)
+}
+
+/// Each code line of `src` that names a mnemonic (its type, or a function
+/// that returns one), with the 12 code lines after it.
+fn near_mnemonics(src: &str) -> Vec<String> {
+    let lines: Vec<&str> = code_lines(src).collect();
+    let makes = ["Mnemonic", "key_scan_mnemonic(", "generate_mnemonic(", "mnemonic_from_dice(", "seedqr::"];
+    (0..lines.len())
+        .filter(|&i| makes.iter().any(|m| lines[i].contains(m)))
+        .map(|i| lines[i..lines.len().min(i + 13)].join("\n"))
+        .collect()
+}
+
 /// The recovery phrase leaves a `Mnemonic` only through
 /// `app_core::identity::mnemonic_phrase` (one pre-sized wipe-on-drop
-/// buffer), never `Display`, which reallocates a plain `String`.
+/// buffer), never `Display`, which reallocates a plain `String`. The files
+/// that hold a `Mnemonic` list everything they call `to_string()` on, so a
+/// mnemonic under any name is caught. `src/lib.rs` calls it on dozens of UI
+/// strings, so there only the lines after a mnemonic are checked. `format!`
+/// and a helper that takes `impl Display` are not caught.
 #[test]
 fn staged_phrases_never_come_from_display() {
-    for (name, src) in [
-        ("backup_words.rs", include_str!("../src/app/screens/backup_words.rs")),
-        ("dice.rs", include_str!("../src/app/screens/dice.rs")),
-        ("entropy_source.rs", include_str!("../src/app/screens/entropy_source.rs")),
-        ("onboarding.rs", include_str!("../src/app/screens/onboarding.rs")),
-        ("keyexport.rs", include_str!("../../app-core/src/keyexport.rs")),
-        ("src/lib.rs", include_str!("../../src/lib.rs")),
-        ("scan.rs", include_str!("../src/scan.rs")),
+    let salt = "self.view.backup_words.entropy_salt.as_str()";
+    let import = "self.view.import_key.import_text.as_str()";
+    for (name, src, known) in [
+        ("backup_words.rs", include_str!("../src/app/screens/backup_words.rs"), &[salt][..]),
+        ("dice.rs", include_str!("../src/app/screens/dice.rs"), &[]),
+        ("entropy_source.rs", include_str!("../src/app/screens/entropy_source.rs"), &[]),
+        ("onboarding.rs", include_str!("../src/app/screens/onboarding.rs"), &[salt, import]),
+        ("keyexport.rs", include_str!("../../app-core/src/keyexport.rs"), &["node", "acct", "xpub", "e", "material_str.trim()"]),
+        ("scan.rs", include_str!("../src/scan.rs"), &["t"]),
     ] {
-        let bad: Vec<&str> = code_lines(src).filter(|l| l.contains("m.to_string()")).collect();
-        assert!(bad.is_empty(), "{name}: a mnemonic copied through Display: {bad:?}");
+        let bad = unknown_receivers(without_tests(src), known);
+        assert!(bad.is_empty(), "{name}: to_string() on {bad:?}: a mnemonic goes through mnemonic_phrase, anything else on the list here");
     }
+    let near = near_mnemonics(include_str!("../../src/lib.rs"));
+    assert!(!near.is_empty(), "src/lib.rs: the import scan's mnemonic is found");
+    for lines in near {
+        let bad = unknown_receivers(&lines, &[]);
+        assert!(bad.is_empty(), "src/lib.rs: to_string() on {bad:?} next to a mnemonic:\n{lines}");
+    }
+    let scan = include_str!("../src/scan.rs");
+    assert!(scan.contains("Outcome::ImportKey(Secret::from(app_core::identity::mnemonic_phrase(&m)))"));
     let onboarding = include_str!("../src/app/screens/onboarding.rs");
     assert!(onboarding.contains("pub(in crate::app) fn stage_new_mnemonic(&mut self, words: Zeroizing<String>)"));
+}
+
+#[test]
+fn the_display_scanner_catches_a_mnemonic_under_any_name() {
+    let known = &["t", "s.as_str()"];
+    for (src, want) in [
+        ("let p = m.to_string();", "m"),
+        ("let p = phrase.to_string();", "phrase"),
+        ("stage(Zeroizing::new(new_words.to_string()));", "new_words"),
+        ("let p = seedqr::decode(&x).unwrap().to_string();", "seedqr::decode(&x).unwrap()"),
+        ("let p = self.staged\n    .as_ref()\n    // the words\n    .unwrap()\n    .to_string();", "self.staged.as_ref().unwrap()"),
+    ] {
+        assert_eq!(unknown_receivers(src, known), vec![want], "{src}");
+    }
+    for src in ["f(t.to_string());", "let a = s.as_str().to_string();", "\"x\".to_string()", "// m.to_string()", "mnemonic_phrase(&m)"] {
+        assert!(unknown_receivers(src, known).is_empty(), "{src}");
+    }
+    let near = near_mnemonics("let a = b.to_string();\nmatch key_scan_mnemonic(&p) {\n    Some(words) => words.to_string(),\n}\n");
+    assert_eq!(near.iter().flat_map(|l| unknown_receivers(l, &[])).collect::<Vec<_>>(), vec!["words"]);
+}
+
+/// The node RPC password stays in the action's `Secret` up to the credential
+/// store: the dispatcher and the handler borrow it.
+#[test]
+fn node_rpc_password_is_borrowed() {
+    let dispatch = include_str!("../src/app/dispatch.rs");
+    assert!(dispatch.contains("SettingsAction::SetNodeCoreCreds(a0, a1) => self.on_set_node_core_creds(a0.into(), a1.as_str()),"));
+    let settings = include_str!("../src/app/screens/settings.rs");
+    let start = settings.find("pub fn on_set_node_core_creds(&mut self, user: String, pass: &str) {").expect("the handler borrows the password");
+    let body = &settings[start..];
+    let body = &body[..body.find("\npub fn ").expect("the next handler")];
+    for copy in ["pass.to_string()", "pass.to_owned()", "pass.trim()", "String::from(pass)"] {
+        assert!(!body.contains(copy), "on_set_node_core_creds copies the password: {copy}");
+    }
+}
+
+/// The typed key text is lowercased by `lowercased` (one pre-sized buffer) or,
+/// once checked ASCII, by `to_ascii_lowercase`: `to_lowercase()` can regrow a
+/// plain `String` on non-ASCII text.
+#[test]
+fn import_text_is_never_lowercased_into_a_growing_string() {
+    let src = without_tests(include_str!("../src/app/screens/import_key.rs"));
+    let bad: Vec<&str> = code_lines(src).filter(|l| l.contains(".to_lowercase()")).collect();
+    assert!(bad.is_empty(), "import_key.rs: {bad:?}");
 }
 
 /// The Copy grid of the phrase is built in one pre-sized wipe-on-drop
