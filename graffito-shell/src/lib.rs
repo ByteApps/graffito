@@ -21,6 +21,8 @@ pub mod action;
 pub mod app;
 pub mod back;
 pub mod copy;
+#[cfg(feature = "app")]
+pub mod driver;
 #[cfg(feature = "uniffi")]
 pub mod bridge;
 pub mod effect;

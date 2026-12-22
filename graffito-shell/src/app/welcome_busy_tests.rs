@@ -701,7 +701,7 @@ fn a_new_shell_is_not_busy() {
 /// drives that).
 #[test]
 fn the_restore_arm_starts_no_read_when_refused() {
-    let src = include_str!("driver.rs");
+    let src = include_str!("../driver.rs");
     let arm = src.find("Action::Onboarding(OnboardingAction::RestoreSavedKey) => {").expect("the restore arm");
     let rest = &src[arm..];
     let worker = rest.find("boot_keys::unlock_gated(ctx)").expect("the restore worker");

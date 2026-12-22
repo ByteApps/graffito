@@ -7,7 +7,7 @@
 //! each keychain call runs on a short-lived worker, never on the caller's
 //! thread or the actor, and a stopped driver's worker makes none.
 
-use crate::app::driver::{Ctx, BOOT_DEFERRED_DELAY};
+use crate::driver::{Ctx, BOOT_DEFERRED_DELAY};
 use crate::app::*;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -51,7 +51,7 @@ static ICLOUD_ONCE: std::sync::Once = std::sync::Once::new();
 /// only be registered once per process (its token is leaked on purpose), so
 /// it posts to whichever driver is current; a dead one's epoch makes the job
 /// a no-op. A no-op off Apple platforms.
-pub(super) fn watch_icloud(poster: &Poster) {
+pub(crate) fn watch_icloud(poster: &Poster) {
     *ICLOUD_TARGET.lock().unwrap() = Some(poster.clone());
     ICLOUD_ONCE.call_once(|| {
         graffito_platform::data_protection::icloud_start_observer(|| {
@@ -65,18 +65,18 @@ pub(super) fn watch_icloud(poster: &Poster) {
 
 /// The current driver is gone: the observer posts to nobody until the next
 /// [`watch_icloud`].
-pub(super) fn forget_icloud_target() {
+pub(crate) fn forget_icloud_target() {
     *ICLOUD_TARGET.lock().unwrap() = None;
 }
 
 /// Boot identity from APP_KEY (test hooks only), activated in place. `None`
 /// when it is not set; `Some(Err)` when it is set but did not activate.
-pub(super) fn boot_identity_from_env(st: &mut State) -> Option<Result<(), String>> {
+pub(crate) fn boot_identity_from_env(st: &mut State) -> Option<Result<(), String>> {
     app_key_env().map(|m| st.activate(&m, false))
 }
 
 /// The boot auto-unlock.
-pub(super) fn unlock_saved(ctx: &Ctx) {
+pub(crate) fn unlock_saved(ctx: &Ctx) {
     // Opted in: unlock after the first frame, off every UI-facing thread.
     // A panicked unlock still ends the boot check, failing closed: it
     // answers as a keychain error, which keeps the saved wallet counted as
@@ -95,7 +95,7 @@ pub(super) fn unlock_saved(ctx: &Ctx) {
 }
 
 /// The boot probe for a saved key.
-pub(super) fn probe_saved(ctx: &Ctx) {
+pub(crate) fn probe_saved(ctx: &Ctx) {
     // A panicked probe still ends the boot check, failing closed: it
     // answers "found", so the create guard asks and the door offers a
     // restore; if nothing is there, that restore's `Ok(None)` hides the
@@ -127,7 +127,7 @@ pub(super) fn probe_saved(ctx: &Ctx) {
 }
 
 /// The boot iCloud backup state.
-pub(super) fn sync_status(ctx: &Ctx) {
+pub(crate) fn sync_status(ctx: &Ctx) {
     // iCloud state, stamped once the worker has asked the keychain.
     ctx.off_thread(
         Duration::ZERO,
@@ -141,7 +141,7 @@ pub(super) fn sync_status(ctx: &Ctx) {
 }
 
 /// The "Restore saved key" read; the caller has passed Welcome's gate.
-pub(super) fn unlock_gated(ctx: &Ctx) {
+pub(crate) fn unlock_gated(ctx: &Ctx) {
     // The gated read waits on a person: a worker, never the actor.
     // A panicked read still answers (as a keychain error) and
     // ends Welcome busy, or Welcome would stay greyed out.

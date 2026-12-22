@@ -317,7 +317,7 @@ fn both_boot_paths_mark_the_boot_check_pending_in_both_branches() {
         assert!(body.contains(call), "{entry} makes the {call} call");
     }
     for (path, src, opted_in, not_opted_in, unlock, probe) in [
-        ("graffito-shell/src/app/driver.rs", include_str!("driver.rs"), "} else if st.auto_unlock {", "println!(\"cb: boot auto-unlock=0\");", "boot_keys::unlock_saved(ctx)", "boot_keys::probe_saved(ctx)"),
+        ("graffito-shell/src/driver.rs", include_str!("../driver.rs"), "} else if st.auto_unlock {", "println!(\"cb: boot auto-unlock=0\");", "boot_keys::unlock_saved(ctx)", "boot_keys::probe_saved(ctx)"),
         ("src/lib.rs", include_str!("../../../src/lib.rs"), "} else if s.auto_unlock {", "// Not opted in: we still need to know", "load_secret_protected", "identity_exists"),
     ] {
         for (branch, call) in [(opted_in, unlock), (not_opted_in, probe)] {

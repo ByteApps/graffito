@@ -86,15 +86,50 @@ fn the_scanner_flags_a_pub_secret_and_spares_pub_crate() {
     assert_eq!(leaks_of(bad_ks, "KeyState", KEY_STATE_FIELDS), vec!["material".to_string()]);
 }
 
+/// The fields of `struct <name>` among `fields` that are NOT declared exactly
+/// `pub(in crate::app) <field>:`.
+fn not_app_only<'a>(src: &str, name: &str, fields: &[&'a str]) -> Vec<&'a str> {
+    let start = src.find(&format!("\npub struct {name} {{")).expect("struct");
+    let body = &src[start..start + src[start..].find("\n}\n").expect("end of struct")];
+    fields
+        .iter()
+        .filter(|f| {
+            let want = format!("pub(in crate::app) {f}:");
+            !body.lines().any(|l| l.trim_start().starts_with(&want))
+        })
+        .copied()
+        .collect()
+}
+
+/// `State::keys` and every `KeyState` field are visible inside `crate::app`
+/// only. That is what stops `crate::driver` (off the key-path list) from
+/// reading one: `st.keys.material` there does not compile. `pub(crate)`
+/// would let it.
+#[test]
+fn key_fields_are_visible_inside_app_only() {
+    let state = include_str!("../src/app/mod.rs");
+    let keys = include_str!("../src/app/key_state.rs");
+    assert!(not_app_only(state, "State", &["keys"]).is_empty(), "State.keys must be pub(in crate::app)");
+    let wide = not_app_only(keys, "KeyState", KEY_STATE_FIELDS);
+    assert!(wide.is_empty(), "KeyState fields must be pub(in crate::app): {wide:?}");
+    // The driver must stay outside `app`, or the boundary is gone.
+    let root = include_str!("../src/lib.rs");
+    assert!(root.lines().any(|l| l == "pub mod driver;"), "the driver is declared at the crate root");
+    assert!(!state.lines().any(|l| l.trim_end().ends_with("mod driver;")), "the driver is not a module of app");
+    // negative control
+    let bad = "x\npub struct KeyState {\n    pub(crate) material: u8,\n    pub(in crate::app) dice_rolls: u8,\n}\n";
+    assert_eq!(not_app_only(bad, "KeyState", &["material", "dice_rolls"]), vec!["material"]);
+}
+
 /// The declared type of `field` inside `struct KeyState { .. }`.
 fn key_state_type<'a>(src: &'a str, field: &str) -> &'a str {
     let start = src.find("\npub struct KeyState {").expect("struct KeyState");
     let body = &src[start..start + src[start..].find("\n}\n").unwrap()];
     let line = body
         .lines()
-        .find(|l| l.trim_start().trim_start_matches("pub(crate) ").starts_with(&format!("{field}:")))
+        .find(|l| l.trim_start().trim_start_matches("pub(in crate::app) ").starts_with(&format!("{field}:")))
         .unwrap_or_else(|| panic!("KeyState has no field {field}"));
-    let ty = line.split_once(':').unwrap().1;
+    let ty = line.split_once(&format!("{field}:")).unwrap().1;
     ty.split("//").next().unwrap().trim().trim_end_matches(',')
 }
 
@@ -113,7 +148,7 @@ fn key_state_string_secrets_are_zeroizing() {
         assert_eq!(key_state_type(src, field), want, "KeyState.{field} must stay wipe-on-drop");
     }
     // negative control: the scanner reads a plain String as a plain String
-    let bad = "x\npub struct KeyState {\n    pub(crate) pq_passphrase_generated: Option<String>,\n}\n";
+    let bad = "x\npub struct KeyState {\n    pub(in crate::app) pq_passphrase_generated: Option<String>,\n}\n";
     assert_eq!(key_state_type(bad, "pq_passphrase_generated"), "Option<String>");
 }
 

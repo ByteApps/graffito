@@ -1,5 +1,5 @@
 //! Source contracts between the Slint adapter and the native driver
-//! (`graffito-shell/src/app/driver.rs`). They fail when one side drifts.
+//! (`graffito-shell/src/driver.rs`). They fail when one side drifts.
 
 use graffito_shell::input::NOT_UI_WRITTEN;
 use graffito_shell::ViewInput;
@@ -40,7 +40,7 @@ fn every_field_sync_in_reads_has_a_view_input_or_a_reason() {
 fn run_and_driver_startup_contain_the_same_steps() {
     let run = include_str!("../lib.rs");
     let run = &run[run.find("pub fn run(").expect("run()")..];
-    let drv = include_str!("../../graffito-shell/src/app/driver.rs");
+    let drv = include_str!("../../graffito-shell/src/driver.rs");
     // `startup()` and the helpers it calls (`watch_icloud`) live in this file.
     assert!(drv.contains("fn startup(") && drv.contains("watch_icloud(&ctx.poster)"), "startup() must start the iCloud observer");
     let steps = [
@@ -77,8 +77,8 @@ fn run_and_driver_startup_contain_the_same_steps() {
         assert!(drv.contains(s), "driver startup() lacks start-up step {s:?}");
     }
     // The 60 s auto-refresh body, and the restore door, live elsewhere in each.
-    assert!(run.contains("cb: auto-refresh") && include_str!("../../graffito-shell/src/app/driver.rs").contains("cb: auto-refresh"));
-    assert!(run.contains("cb: restore-saved-key") && include_str!("../../graffito-shell/src/app/driver.rs").contains("cb: restore-saved-key"));
+    assert!(run.contains("cb: auto-refresh") && include_str!("../../graffito-shell/src/driver.rs").contains("cb: auto-refresh"));
+    assert!(run.contains("cb: restore-saved-key") && include_str!("../../graffito-shell/src/driver.rs").contains("cb: restore-saved-key"));
 }
 
 #[test]

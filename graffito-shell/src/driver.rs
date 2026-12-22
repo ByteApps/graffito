@@ -56,11 +56,11 @@ use crate::app::boot::{boot_state, BootOptions};
 use crate::app::boot_keys;
 pub use crate::app::boot_keys::KEYCHAIN_WORKER_FAILED;
 use crate::app::*;
-use crate::{Action, Effect, Views};
+use crate::{Action, Effect, Route, Views};
 use crate::ViewInput;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Delay of the first network sync after a key was loaded at boot.
@@ -582,7 +582,7 @@ fn actor(
 }
 
 /// Per-actor context the hand-wired actions need.
-pub(super) struct Ctx {
+pub(crate) struct Ctx {
     dirty: DirtyFields,
     host_busy: HostBusy,
     toast_tick: Duration,
@@ -593,22 +593,22 @@ pub(super) struct Ctx {
     /// Generation of the running toast countdown; a new toast bumps it, which
     /// ends the previous countdown thread.
     toast_gen: Arc<AtomicU64>,
-    pub(super) poster: Poster,
-    pub(super) alive: Arc<AtomicBool>,
+    pub(crate) poster: Poster,
+    pub(crate) alive: Arc<AtomicBool>,
     scan_cancel: Arc<AtomicBool>,
     scan_gen: Arc<AtomicU64>,
     gen_edit: Arc<AtomicU64>,
     gen_pass: Arc<AtomicU64>,
     /// [`DriverOptions::fail_restore_read`].
-    pub(super) fail_restore_read: bool,
+    pub(crate) fail_restore_read: bool,
     /// [`DriverOptions::fail_boot_key_check`].
-    pub(super) fail_boot_key_check: bool,
+    pub(crate) fail_boot_key_check: bool,
 }
 
 impl Ctx {
     /// A `Ctx` for the worker tests in `boot_keys`.
     #[cfg(test)]
-    pub(super) fn stub(alive: bool, poster: Poster) -> Ctx {
+    pub(crate) fn stub(alive: bool, poster: Poster) -> Ctx {
         Ctx {
             dirty: Arc::default(),
             host_busy: HostBusy::default(),
