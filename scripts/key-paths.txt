@@ -44,6 +44,12 @@ graffito-platform/src/keychain/
 graffito-platform/src/data_protection.rs
 graffito-platform/src/presence.rs
 graffito-platform/src/android.rs
+# The crate root: declares the keychain modules and holds the in-memory keychain switch; and the tracer
+# that records which threads called the keychain (the launch rule's evidence).
+graffito-platform/src/lib.rs
+graffito-platform/src/trace.rs
+# The Slint app's iCloud key-value wrappers, which call data_protection (contacts only, no secret).
+src/icloud.rs
 
 # Shell code that holds, redacts or shows secrets.
 graffito-shell/src/secret.rs
@@ -84,6 +90,7 @@ app-core/src/store.rs
 # The tests that hold the secret rules (staged phrase, memory keychain, launch path, driver seams).
 graffito-shell/src/app/pending_mnemonic_tests.rs
 graffito-shell/tests/keychain_tests_force_memory.rs
+graffito-shell/tests/launch_keychain_threads.rs
 graffito-platform/tests/mem_keychain_env.rs
 graffito-ffi/tests/driver_test_seams_off.rs
 # The bridge that hands secrets to the native front ends, and the Slint app

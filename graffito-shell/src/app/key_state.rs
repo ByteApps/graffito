@@ -133,6 +133,12 @@ impl State {
         self.view.quiz.quiz_answer = Default::default();
     }
 
+    /// Drop (and so zeroize) the last generated note passphrase: a fresh
+    /// compose session starts without one.
+    pub(in crate::app) fn clear_pq_passphrase_generated(&mut self) {
+        self.keys.pq_passphrase_generated = None;
+    }
+
     /// Test-only borrow of the dice rolls (they ARE the seed).
     #[cfg(any(test, debug_assertions, feature = "ui-test-hooks"))]
     #[doc(hidden)]

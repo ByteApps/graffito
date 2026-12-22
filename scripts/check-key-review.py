@@ -606,14 +606,79 @@ def is_test_source(path):
     return stem in ("tests", "test") or stem.endswith(("_tests", "_test", "Test", "Tests"))
 
 
+# More terms, for Rust: naming the keychain, the platform modules behind it or the boot_keys entry points,
+# reading a KeyState field, copying key fields out of an identity, activating a key. `\s*` around `::` and
+# `.` because rustfmt splits a long path or chain over lines.
+KEY_CALL_TERMS_RS = re.compile("|".join([
+    KEY_CALL_TERMS.pattern,
+    r"\bkeychain\b",
+    r"\bgraffito_platform\s*::\s*(?:\*|\{|(?:keychain|data_protection|presence|android)\b)",
+    # the crate itself imported, or renamed (`use graffito_platform;`, `use graffito_platform as gp;`)
+    r"\bgraffito_platform\s*(?:[;,}]|as\b)",
+    r"\bdata_protection\s*::",
+    r"\bboot_keys\b",
+    r"\bkeys\s*\.\s*(?:material|pending_mnemonic|pending_import|pq_imported|pq_passphrase_generated|dice_rolls"
+    r"|reveal_formats|core_rpc_session_creds)\b",
+    r"enc_key|leaf_secret|clone_fields|app_key_env",
+    # as a method, and as a path (`State::activate(st, ..)`)
+    r"\.\s*secret\s*\(\s*\)|::\s*secret\s*\(",
+    r"(?:\.|::)\s*activate\s*\(",
+    r"\bKeyState\s*\{",
+]))
+
+# The driver's way to the keys: these exact lines and calls, each AT MOST ONCE in the file, and only in
+# DRIVER_FILE. The entry points live in the listed app/boot_keys.rs and return nothing secret. Every other
+# mention of boot_keys (a second call, another name or argument, an alias, a brace or glob import) is a
+# problem there, and any mention is one in another unlisted file.
+DRIVER_FILE = "graffito-shell/src/driver.rs"
+DRIVER_BOOT_KEYS = [re.compile(r"(?m)^%s$" % re.escape(line)) for line in (
+    "use crate::app::boot_keys;",
+    "pub use crate::app::boot_keys::KEYCHAIN_WORKER_FAILED;",
+)] + [re.compile(r"(?<![\w:.#])" + re.escape(call)) for call in (
+    "boot_keys::boot_identity_from_env(st)",
+    "boot_keys::unlock_saved(ctx)",
+    "boot_keys::probe_saved(ctx)",
+    "boot_keys::sync_status(ctx)",
+    "boot_keys::unlock_gated(ctx)",
+    "boot_keys::watch_icloud(&ctx.poster)",
+    "boot_keys::forget_icloud_target()",
+)]
+
+
 def _comment_only(line):
     t = line.lstrip()
     return t.startswith("//")
 
 
+def _rust_code(line):
+    """`line` without a whole-line `//` comment. A line that starts with `//` can also be the last line of a
+    block comment or of a string, with code after it, so what follows the first `*/` or `"` is kept."""
+    if not _comment_only(line):
+        return line
+    m = re.search(r'\*/|"', line)
+    return line[m.end():] if m else ""
+
+
+def rust_key_calls(path, text):
+    """[(line number, term)], one per line, of the key calls in an unlisted Rust file. Strings, block comments,
+    trailing comments and cfg(test) blocks are searched like code: a false alarm, never a hidden line."""
+    code = "\n".join(_rust_code(l) for l in text.split("\n"))
+    if path == DRIVER_FILE:
+        for allowed in DRIVER_BOOT_KEYS:
+            code = allowed.sub(lambda m: " " * len(m.group(0)), code, count=1)
+    # The second pass drops comments inside a path or chain (`st.keys /* x */ .material`). It only adds hits.
+    bare = re.sub(r"/\*.*?\*/|//[^\n]*", lambda m: re.sub(r"[^\n]", " ", m.group(0)), code, flags=re.S)
+    hits = {}
+    for t in (code, bare):
+        for m in KEY_CALL_TERMS_RS.finditer(t):
+            hits.setdefault(t.count("\n", 0, m.start()) + 1, re.sub(r"\s+", " ", m.group(0)))
+    return sorted(hits.items())
+
+
 def key_call_lint(root, say=print, generated=GENERATED):
-    """Key calls (KEY_CALL_TERMS) in non-test production sources that are not on the key list. Every
-    such hit is a problem; there is no per-line exemption. Lines that start with `//` are skipped; a block comment and a trailing comment are not (`*slot = load…` is code), so a code line that only mentions a call fails closed.
+    """Key calls (KEY_CALL_TERMS, and in Rust KEY_CALL_TERMS_RS) in non-test production sources that are not
+    on the key list. Every such hit is a problem; there is no per-line exemption, except the driver's own
+    entry-point calls (DRIVER_BOOT_KEYS). Lines that start with `//` are skipped; a block comment and a trailing comment are not (`*slot = load…` is code), so a code line that only mentions a call fails closed.
     Returns the number of problems."""
     pats = load_patterns(os.path.join(root, "scripts", "key-paths.txt"))
     out = git(root, "ls-files", "-z", check=False)
@@ -625,18 +690,21 @@ def key_call_lint(root, say=print, generated=GENERATED):
     for f in files:
         try:
             with open(os.path.join(root, f), encoding="utf-8", errors="replace") as fh:
-                lines = fh.read().split("\n")
+                text = fh.read()
         except OSError as e:
             say("key-call: tracked file cannot be read (%s), so it was not checked: %s" % (e.strerror or type(e).__name__, f))
             bad += 1
             continue
         if is_key_path(f, pats):
             continue
-        for n, line in enumerate(lines, 1):
-            hit = not _comment_only(line) and KEY_CALL_TERMS.search(line)
-            if hit:
-                say("key-call: %s:%d: %s in a file not on the key list" % (f, n, hit.group(0)))
-                bad += 1
+        if f.endswith(".rs"):
+            hits = rust_key_calls(f, text)
+        else:
+            found = ((n, KEY_CALL_TERMS.search(line)) for n, line in enumerate(text.split("\n"), 1) if not _comment_only(line))
+            hits = [(n, m.group(0)) for n, m in found if m]
+        for n, term in hits:
+            say("key-call: %s:%d: %s in a file not on the key list" % (f, n, term))
+            bad += 1
     say("key-call lint: %d production files checked, %d problems" % (len(files), bad))
     return bad
 
@@ -1605,8 +1673,8 @@ def self_test():
                          "graffito-ffi/src/real_tests.rs", "android/app/src/androidTest/X.kt", "android/app/src/test/Y.kt",
                          "apple/GraffitoTests/ZTests.swift", "uitests/a.rs"):
                 expect("key-call: a test or example file is skipped: " + path, kc({path: "store_secret(a, b, c);\n"})[0], 0)
-            for line in ("// calls store_secret on save", "/// derive_spending_key is not called here", "if st.keys.pending_mnemonic == None {}",
-                         "if st.keys.pending_mnemonic != None {}", "pending_mnemonic => 1,"):
+            for line in ("// calls store_secret on save", "/// derive_spending_key is not called here", "if pending_mnemonic == None {}",
+                         "if pending_mnemonic != None {}", "pending_mnemonic => 1,"):
                 expect("key-call: %r is not a key call" % line, kc({"src/a.rs": line + "\n"})[0], 0)
             for line in ("    *slot = keychain::load_secret(A)?;", "/* x */ store_secret(a, b, c);", "   * generate_mnemonic"):
                 expect("key-call: %r is checked (only // lines are skipped)" % line, kc({"src/a.rs": line + "\n"})[0], 1)
@@ -1644,6 +1712,92 @@ def self_test():
             for t, want in (("src/x_test.rs", True), ("src/FooTest.kt", True), ("src/test.rs", True), ("src/contest.rs", False),
                             ("src/testing.rs", False), ("src/latest/a.rs", False), ("graffito-shell/src/app/mod.rs", False)):
                 expect("is_test_source(%s)" % t, is_test_source(t), want)
+
+        @case
+        def driver_key_call_cases():
+            # The REAL driver file, so the exception and the driver cannot drift apart. Missing is a failure.
+            try:
+                with open(os.path.join(os.path.dirname(HERE), DRIVER_FILE), encoding="utf-8") as f:
+                    driver = f.read()
+            except OSError as e:
+                expect("driver: %s can be read" % DRIVER_FILE, str(e), "")
+                return
+            last = driver.count("\n") + 1
+            expect("driver: the file ends with a newline", driver.endswith("\n"), True)
+
+            def with_line(line, path=DRIVER_FILE, text=driver):
+                r = sweep_repo({path: text + line + "\n"})
+                lines = []
+                n = key_call_lint(r, say=lines.append)
+                return n, [m for m in lines if m.startswith("key-call: %s:" % path)]
+
+            expect("driver: the file as it is has no key call", with_line("")[0], 0)
+            for line in (
+                    "    let _ = keychain::identity_exists(KEYCHAIN_ACCOUNT);",
+                    "    let _ = graffito_platform::keychain::load_rpc_creds(&url);",
+                    "use graffito_platform::keychain as kc;",
+                    "use graffito_platform::{keychain, presence};",
+                    "use graffito_platform::*;",
+                    "use graffito_platform;",
+                    "use graffito_platform as gp;",
+                    "use {graffito_platform, std::fmt};",
+                    "use graffito_platform::presence;",
+                    "    graffito_platform::data_protection::icloud_start_observer(|| {});",
+                    "    data_protection::icloud_start_observer(|| {});",
+                    "    let _ = st.keys.material.is_some();",
+                    "    let _ = st.activate(&m, false);",
+                    "    let _ = State::activate(st, &m, false);",
+                    "    let m = app_key_env();",
+                    "    let k = KeyState { material: None };",
+                    "    let k = id.enc_key;",
+                    "    let k = id.leaf_secret;",
+                    "    let k = id.clone_fields();",
+                    "    let k = kp.secret();",
+                    # each sanctioned line or call a second time
+                    "use crate::app::boot_keys;",
+                    "pub use crate::app::boot_keys::KEYCHAIN_WORKER_FAILED;",
+                    "    boot_keys::boot_identity_from_env(st);",
+                    "    boot_keys::unlock_saved(ctx);",
+                    "    boot_keys::probe_saved(ctx);",
+                    "    boot_keys::sync_status(ctx);",
+                    "    boot_keys::unlock_gated(ctx);",
+                    "    boot_keys::watch_icloud(&ctx.poster);",
+                    "    boot_keys::forget_icloud_target();",
+                    # any other way to reach boot_keys
+                    "    boot_keys::spawn_worker(|| {});",
+                    "    let f = boot_keys::unlock_gated;",
+                    "use crate::app::boot_keys as bk;",
+                    "use crate::app::{boot_keys as bk};",
+                    "use crate::app::boot_keys::{unlock_gated};",
+                    "use crate::app::boot_keys::*;",
+                    # nothing hides one
+                    "    let x = 1; // then keychain::identity_exists",
+                    '    let s = "keychain";',
+                    "// */ keychain::identity_exists(A);",
+                    '// "; keychain::identity_exists(A);',
+                    "    let _ = st.keys /* x */ .material.is_some();",
+                    "#[cfg(test)] mod t { fn f() { keychain::identity_exists(A); } }"):
+                n, out = with_line(line)
+                expect("driver: %r is a problem, named with its line" % line.strip(),
+                       (n, bool(out) and out[0].startswith("key-call: %s:%d: " % (DRIVER_FILE, last))), (1, True))
+            for text in ("    let _ = st\n        .keys\n        .material\n        .is_some();",
+                         "    st.keys // the cache\n        .material.is_some();",
+                         "use graffito_platform::\n    // the iCloud store\n    data_protection;"):
+                expect("driver: %r, split over lines, is a problem" % text, with_line(text)[0], 1)
+
+            # An allowed call does not hide another key call on its line.
+            two = driver.replace("boot_keys::unlock_gated(ctx);", "boot_keys::unlock_gated(ctx); keychain::is_synced(A);")
+            expect("driver: the shared-line case applies", two != driver, True)
+            expect("driver: a key call beside an allowed call is a problem", with_line("", text=two)[0], 1)
+            # The exception is the driver's alone.
+            n, out = with_line("    boot_keys::unlock_gated(ctx);", path="graffito-shell/src/app/screens/x.rs", text="")
+            expect("driver: the allowed call in another unlisted file is a problem", (n, len(out)), (1, 1))
+
+            # Routine edits pass.
+            for line in ("    ctx.after(Duration::from_millis(350), |s| s.refresh_async());", "pub const TICK: Duration = Duration::from_millis(350);"):
+                expect("driver: the timer line %r passes" % line.strip(), with_line(line)[0], 0)
+            for line in ("// The keychain is asked on a worker thread.", "    /// Reads the keychain through boot_keys::unlock_gated(ctx)."):
+                expect("driver: the comment line %r passes" % line.strip(), with_line(line)[0], 0)
 
         @case
         def bad_base():
