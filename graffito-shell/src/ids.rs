@@ -119,6 +119,7 @@ pub const EXTRA_IDS: &[(&str, &str)] = &[
     ("onboarding.more-options", "button: opens the More options menu"),
     ("onboarding.more-options-menu", "menu: the More options items"),
     ("onboarding.own-randomness", "menu item: Add your own randomness"),
+    ("onboarding.progress", "status: One moment (shown after 400 ms busy)"),
     ("onboarding.randomness-field", "field: your own randomness (secret)"),
     ("onboarding.saved-key-notice", "label: a saved key was found on this device"),
     ("onboarding.key-lost-card", "card: the saved wallet's key is gone from the phone's key store"),

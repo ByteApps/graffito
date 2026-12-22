@@ -39,6 +39,15 @@ class KeyboardInsetsTest {
     }
 
     @After fun restore() {
+        // A SHOW_FORCED keyboard outlives the activity: left up, it takes the next test's first system back
+        // (NativeScreensTest.termsReviewSystemBackSendsTheShellsBack failed in the same shard). Hide it and wait.
+        scenario?.onActivity {
+            WindowCompat.getInsetsController(it.window, it.window.decorView).hide(WindowInsetsCompat.Type.ime())
+            (it.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
+                .hideSoftInputFromWindow(it.window.decorView.windowToken, 0)
+        }
+        val deadline = System.currentTimeMillis() + 5_000
+        while (TestEnv.keyboardShown() && System.currentTimeMillis() < deadline) Thread.sleep(200)
         scenario?.close()
         TestEnv.restoreSetting("secure", "show_ime_with_hard_keyboard", previousHardKeyboardIme)
     }

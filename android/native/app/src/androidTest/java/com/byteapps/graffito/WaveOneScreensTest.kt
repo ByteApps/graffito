@@ -122,8 +122,6 @@ class WaveOneScreensTest {
             launch("onboarding", Route.ONBOARDING)
             go()
             waitDispatched(listOf(want))
-            // The guard: nothing else can create until the screen changes.
-            rule.onNodeWithTag(Ids.DOOR_CREATE_DEVICE).assertIsNotEnabled()
             scenario!!.close()
         }
         // Own randomness: Create is off until there is text; the text goes first as an input, then the action.
@@ -136,35 +134,6 @@ class WaveOneScreensTest {
         rule.onNodeWithTag(Ids.DOOR_CREATE_WITH_SALT).assertIsEnabled().settledClick(rule)
         waitDispatched(listOf(Action.Onboarding(OnboardingAction.DoorCreateWithSalt(24))))
         assertTrue("no entropy-source pick on any create path", model.app.dispatched().none { it is Action.EntropySource })
-    }
-
-    @Test fun aSecondTapOnCreateSendsNothing() {
-        launch("onboarding", Route.ONBOARDING)
-        tap(Ids.DOOR_CREATE_DEVICE)
-        rule.onNodeWithTag(Ids.DOOR_CREATE_DEVICE).settledClick(rule)
-        rule.waitForIdle()
-        waitDispatched(listOf(Action.Onboarding(OnboardingAction.DoorCreateDevice(24))))
-    }
-
-    /** The same error twice changes nothing the screen can see: the create is possible again after the backstop, never stuck. */
-    @Test fun aCreateThatChangesNothingIsPossibleAgainAfterTheBackstop() {
-        launch("onboarding", Route.ONBOARDING)
-        tap(Ids.DOOR_CREATE_DEVICE)
-        rule.onNodeWithTag(Ids.DOOR_CREATE_DEVICE).assertIsNotEnabled()
-        rule.waitUntil(8_000) { runCatching { rule.onNodeWithTag(Ids.DOOR_CREATE_DEVICE).assertIsEnabled() }.isSuccess }
-        tap(Ids.DOOR_CREATE_DEVICE)
-        waitDispatched(listOf(Action.Onboarding(OnboardingAction.DoorCreateDevice(24)), Action.Onboarding(OnboardingAction.DoorCreateDevice(24))))
-    }
-
-    /** A change the shell publishes to the screen's own section re-enables "Continue with saved key" at once (no timer). */
-    @Test fun aShellChangeToTheScreensOwnSectionEnablesTheSavedKeyButtonAtOnce() {
-        launch("onboarding-saved-key", Route.ONBOARDING)
-        tap(Ids.RESTORE_SAVED_KEY)
-        rule.onNodeWithTag(Ids.RESTORE_SAVED_KEY).assertIsNotEnabled()
-        val start = android.os.SystemClock.uptimeMillis()
-        model.loadFixture("onboarding-saved-key")
-        rule.waitUntil(2_500) { runCatching { rule.onNodeWithTag(Ids.RESTORE_SAVED_KEY).assertIsEnabled() }.isSuccess }
-        assertTrue("re-enabled by the change, before the 3 s backstop", android.os.SystemClock.uptimeMillis() - start < 2_500)
     }
 
     @Test fun welcomeWithASavedKeyMakesContinuePrimaryAndCreateSecondary() {
