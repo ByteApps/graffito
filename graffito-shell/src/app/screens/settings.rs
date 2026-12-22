@@ -2,7 +2,7 @@
 //! plans/PLAN-graffito-app-arch.md).
 
 use crate::app::*;
-use app_core::chain::{has_host, is_ambiguous_node_url, is_url_scheme, split_core_userinfo, NodeCreds};
+use app_core::chain::{has_host, is_ambiguous_node_url, is_url_scheme, split_core_userinfo, strip_saved_explorer_login, NodeCreds};
 /// The one splitting rule for a node URL lives in app-core, next to the
 /// transport that needs it too.
 pub use app_core::chain::{split_saved_url_userinfo, split_url_userinfo};
@@ -175,6 +175,8 @@ pub fn parse_host_port(authority: &str, empty_msg: &str, private: bool) -> Resul
 /// quotes nothing: any piece of the input may be a piece of a password.
 const UNCLEAR_ADDRESS: &str = "the address is unclear — enter the host and the login separately";
 const NO_HOST: &str = "enter a host, e.g. 192.168.1.10 or umbrel.local:8332";
+/// The same for a typed block explorer address that holds an `@`.
+const EXPLORER_LOGIN: &str = "enter the address without a login";
 
 /// Whether a stored node URL is a Bitcoin Core one, the only kind of server
 /// that takes a login. A login found in any other URL is dropped, never saved.
@@ -494,6 +496,26 @@ pub fn migrate_inline_node_creds(node_urls: &mut HashMap<String, String>) -> Inl
         }
     }
     found
+}
+
+/// Take the login out of every entry of a just-loaded `explorers` map: it would
+/// go into every transaction link. No login is kept, and an entry with no host
+/// left is dropped ([`strip_saved_explorer_login`]). True when something
+/// changed, so the config on disk must be written again.
+pub fn strip_explorer_logins(explorers: &mut HashMap<String, String>) -> bool {
+    let mut rewritten = false;
+    explorers.retain(|_, url| {
+        let clean = strip_saved_explorer_login(url);
+        if clean.as_deref() == Some(url.as_str()) {
+            return true;
+        }
+        rewritten = true;
+        url.zeroize();
+        let keep = clean.is_some();
+        *url = clean.unwrap_or_default();
+        keep
+    });
+    rewritten
 }
 
 /// What [`migrate_inline_node_creds`] took out of the loaded node URLs.
@@ -1511,6 +1533,17 @@ pub fn on_set_explorer_preset(&mut self, i: i32) {
 
 pub fn on_set_explorer_custom(&mut self, t: String) {
         let net = self.network.as_str().to_string();
+        let t = Zeroizing::new(t);
+        // The address goes into config.json, the log line below and every
+        // transaction link, so one that may hold a login is refused.
+        if t.contains('@') {
+            println!("cb: set-explorer-custom err={EXPLORER_LOGIN}");
+            // The field still holds what was typed: show what is stored.
+            self.view.settings.explorer_custom_text.zeroize();
+            self.view.settings.explorer_custom_text = self.explorers.get(&net).cloned().unwrap_or_default();
+            self.view.ui.status = format!("Block explorer: {EXPLORER_LOGIN}");
+            return;
+        }
         let v = t.trim().to_string();
         if v.is_empty() {
             self.explorers.remove(&net);

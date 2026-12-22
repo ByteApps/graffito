@@ -131,6 +131,17 @@ pub fn has_host(url: &str) -> bool {
     !matches!(url[after_scheme(url)..].trim_start().chars().next(), None | Some('/' | ':' | '?' | '#'))
 }
 
+/// A SAVED block explorer address without its login: the scheme, if any, and
+/// what follows the LAST `@`. `None` when no host is left; unchanged when there
+/// is no `@`. An `@` in a path counts too (`https://host/a@b` becomes
+/// `https://b`): that shape can also be a password with a `/`, and nothing is
+/// guessed.
+pub fn strip_saved_explorer_login(url: &str) -> Option<String> {
+    let Some(at) = url.rfind('@') else { return Some(url.to_string()) };
+    let clean = format!("{}{}", &url[..after_scheme(url)], &url[at + 1..]);
+    has_host(&clean).then_some(clean)
+}
+
 /// [`split_url_userinfo`] for a node URL that is already SAVED (the config at
 /// boot, the URL of an old store). It must keep the host the app connected to
 /// so far: a saved `bitcoind+http://host:8332/wallet/a@b` connected to
@@ -2431,6 +2442,32 @@ mod tests {
         }
         for url in ["", ":1", "/x", "http://", "http://:1", "http:///x", "http://?x", "bitcoind+", "bitcoind+http://", "electrum+tcp://"] {
             assert!(!has_host(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn strip_saved_explorer_login_table() {
+        for (url, want) in [
+            // No `@`: as it is, whatever it is.
+            ("https://explorer.example/x?y#z", Some("https://explorer.example/x?y#z")),
+            ("explorer.example", Some("explorer.example")),
+            ("https://", Some("https://")),
+            ("", Some("")),
+            // The scheme and what follows the last `@`.
+            ("https://alice:pw@explorer.example", Some("https://explorer.example")),
+            ("HTTPS://alice@explorer.example:8443/base", Some("HTTPS://explorer.example:8443/base")),
+            ("alice:pw@explorer.example", Some("explorer.example")),
+            ("alice:p://w@explorer.example", Some("explorer.example")),
+            ("https://alice:p/w@x://y?z#q@explorer.example", Some("https://explorer.example")),
+            ("https://explorer.example/a@b.example", Some("https://b.example")),
+            // No host left.
+            ("https://alice:pw@", None),
+            ("alice:pw@", None),
+            ("@", None),
+            ("https://alice:pw@/base", None),
+            ("https://alice:pw@:8443", None),
+        ] {
+            assert_eq!(strip_saved_explorer_login(url).as_deref(), want, "{url}");
         }
     }
 
