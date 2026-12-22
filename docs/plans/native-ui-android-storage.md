@@ -46,7 +46,8 @@ package/user. The only context-sensitive parts are the Activity-only calls
 
 Items 1 and 2 are not cutover conditions: the owner dropped the
 upgrade-in-place test on 2026-12-22, because the app has not been released
-to the public. They stay here as a record of what is untested.
+to the public. They stay here as a record of what is untested; Slint beta
+installs (Play testing) are the ones it would affect.
 
 1. The Slint build's blob and alias for a real identity: the debug APK
    (measured above) writes nothing keychain-related until an identity

@@ -621,7 +621,8 @@ M1 findings (platform storage):
   See `docs/native-verify.md`, "Test hooks".
 - The upgrade-in-place test (native build installed over the Slint one) was
   dropped by the owner on 2026-12-22: the app has not been released to the
-  public. It is not a cutover condition. It was never run; see
+  public. It is not a cutover condition. It was never run, so whether the
+  Slint beta installs (Play testing) keep their key is untested; see
   `docs/plans/native-ui-android-storage.md`.
 
 **M2. Contracts first** (Sal, 2026-12-11). Before any screen wave, the three
