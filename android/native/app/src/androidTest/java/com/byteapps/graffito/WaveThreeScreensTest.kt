@@ -3,14 +3,25 @@ package com.byteapps.graffito
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import com.byteapps.graffito.ui.GraffitoTheme
+import com.byteapps.graffito.ui.LocalInputApplied
 import com.byteapps.graffito.ui.ScreenViews
 import com.byteapps.graffito.ui.screens.RenameContactDialog
+import com.byteapps.graffito.ui.screens.SettingsScreen
 import uniffi.graffito_ffi.GraffitoApp
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasTestTag
@@ -199,6 +210,141 @@ class WaveThreeScreensTest {
         waitInputs(listOf(ViewInput.ExplorerCustomText("https://mempool.example")))
         rule.onNodeWithTag(Ids.SET_EXPLORER_CUSTOM).performImeAction()
         waitDispatched(listOf(Action.Settings(SettingsAction.SetExplorerCustom("https://mempool.example"))))
+    }
+
+    /**
+     * The settings screen on its own, with this class as the shell of the explorer address: it numbers and echoes
+     * inputs, and refuses an address with an `@` by putting [stored] back (what `on_set_explorer_custom` does; a
+     * fixture's view never changes). [registry] is the saved instance state; [recreate] is a rotation.
+     */
+    private inner class ExplorerShell(val stored: String = "https://stored.example") {
+        private val initial = GraffitoApp.newFixture("settings").let { ScreenViews.of(it).also { _ -> it.close() } }
+        private var view by mutableStateOf(initial.settings.copy(explorerCustomText = stored))
+        private var applied by mutableLongStateOf(0L)
+        private var registry by mutableStateOf(SaveableStateRegistry(null) { true })
+        private var shown by mutableStateOf(true)
+        private val actions = java.util.concurrent.CopyOnWriteArrayList<Action>()
+
+        fun show() {
+            direct = launchComposeAwaiting(
+                rule, "the settings screen", readyTimeoutMs = WAIT_MS, ready = { count(Ids.SET_EXPLORER_CUSTOM) == 1 },
+                content = { a ->
+                    a.setContent {
+                        CompositionLocalProvider(LocalSaveableStateRegistry provides registry, LocalInputApplied provides { applied }) {
+                            if (shown) GraffitoTheme { SettingsScreen(initial.ui, view, ::dispatch, ::input, null) }
+                        }
+                    }
+                },
+            )
+        }
+
+        private fun input(i: ViewInput): Long {
+            if (i is ViewInput.ExplorerCustomText) view = view.copy(explorerCustomText = i.v1)
+            return ++applied
+        }
+
+        private fun dispatch(a: Action) {
+            actions += a
+            val address = ((a as? Action.Settings)?.v1 as? SettingsAction.SetExplorerCustom)?.v1 ?: return
+            if ('@' in address) view = view.copy(explorerCustomText = stored)
+        }
+
+        fun enter(text: String) {
+            rule.onNodeWithTag(Ids.SET_EXPLORER_CUSTOM).performScrollTo().performTextReplacement(text)
+            waitShown(text)
+        }
+
+        fun done() { rule.onNodeWithTag(Ids.SET_EXPLORER_CUSTOM).performImeAction() }
+
+        fun waitShown(text: String) = rule.waitUntil(WAIT_MS) { editable(Ids.SET_EXPLORER_CUSTOM) == text }
+
+        /** Move from the explorer field, which must have the focus, to another one. */
+        fun leave() {
+            rule.onNodeWithTag(Ids.SET_EXPLORER_CUSTOM).assertIsFocused()
+            focusOther()
+        }
+
+        fun focusOther() {
+            rule.onNodeWithTag(Ids.SET_COMPOSE_DEFAULT_GIFT).performScrollTo().settledClick(rule)
+            rule.onNodeWithTag(Ids.SET_COMPOSE_DEFAULT_GIFT).assertIsFocused()
+        }
+
+        fun assertCommits(message: String, vararg want: String) {
+            rule.waitForIdle()
+            assertEquals(message, want.map { Action.Settings(SettingsAction.SetExplorerCustom(it)) }, actions.toList())
+        }
+
+        /** Every value in the saved instance state, with the state objects opened. */
+        fun saved(): List<Any?> {
+            fun open(v: Any?): List<Any?> = when (v) {
+                is State<*> -> open(v.value)
+                is Map<*, *> -> (v.keys + v.values).flatMap(::open)
+                is Iterable<*> -> v.flatMap(::open)
+                else -> listOf(v)
+            }
+            return rule.runOnIdle { open(registry.performSave()) }
+        }
+
+        /** Save, drop the screen, and compose it again from what was saved. */
+        fun recreate() {
+            rule.runOnIdle {
+                val values = registry.performSave()
+                shown = false
+                registry = SaveableStateRegistry(values) { true }
+            }
+            rule.waitForIdle()
+            rule.runOnIdle { shown = true }
+            rule.waitUntil(WAIT_MS) { count(Ids.SET_EXPLORER_CUSTOM) == 1 }
+        }
+    }
+
+    @Test fun aRefusedAddressEnteredAgainIsSentAgain() {
+        val shell = ExplorerShell().also { it.show() }
+        shell.enter(LOGIN_ADDRESS)
+        shell.done()
+        shell.waitShown(shell.stored)
+        shell.enter(LOGIN_ADDRESS)
+        shell.done()
+        shell.assertCommits("the same text after a refusal is a new commit", LOGIN_ADDRESS, LOGIN_ADDRESS)
+    }
+
+    @Test fun leavingAFieldTheShellRewroteCommitsNothing() {
+        val shell = ExplorerShell().also { it.show() }
+        shell.enter(LOGIN_ADDRESS)
+        shell.done()
+        shell.waitShown(shell.stored)
+        shell.leave()
+        shell.assertCommits("the value the shell put back is not the user's edit", LOGIN_ADDRESS)
+    }
+
+    @Test fun doneThenLeavingCommitsOnce() {
+        val shell = ExplorerShell().also { it.show() }
+        shell.enter("https://mempool.example")
+        shell.done()
+        shell.leave()
+        shell.assertCommits("one edit, one commit", "https://mempool.example")
+    }
+
+    @Test fun savedStateHoldsNoCopyOfACommittedAddress() {
+        val shell = ExplorerShell().also { it.show() }
+        val before = shell.saved().count { it == true }
+        shell.enter(LOGIN_ADDRESS)
+        val typed = shell.saved()
+        // The control: the field's own "focused" flag has turned true in what is read here.
+        assertTrue("the saved values are really read", typed.count { it == true } > before)
+        assertTrue("no text while typing", typed.none { "s3cret" in it.toString() })
+        shell.done()
+        shell.waitShown(shell.stored)
+        assertTrue("no text after the refusal", shell.saved().none { "s3cret" in it.toString() })
+    }
+
+    @Test fun anUncommittedEditIsCommittedOnceAcrossARotation() {
+        val shell = ExplorerShell().also { it.show() }
+        shell.enter("https://mempool.example")
+        // The field commits when it goes away with the focus; coming back and leaving again adds nothing.
+        shell.recreate()
+        shell.focusOther()
+        shell.assertCommits("the edit is committed once across a rotation", "https://mempool.example")
     }
 
     @Test fun commitFieldsCommitWhenTheUserLeavesThem() {
@@ -450,5 +596,10 @@ class WaveThreeScreensTest {
         tap(Ids.CANCEL_REMOVE)
         waitDispatched(listOf(Action.Ui(UiAction.CancelRemove)))
         assertTrue(count(Ids.MODAL_CONFIRM_REMOVE) <= 1)
+    }
+
+    private companion object {
+        /** An address with a made-up login: the shell refuses it. */
+        const val LOGIN_ADDRESS = "https://alice:s3cret@stored.example"
     }
 }
