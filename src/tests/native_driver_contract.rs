@@ -41,8 +41,16 @@ fn run_and_driver_startup_contain_the_same_steps() {
     let run = include_str!("../lib.rs");
     let run = &run[run.find("pub fn run(").expect("run()")..];
     let drv = include_str!("../../graffito-shell/src/driver.rs");
-    // `startup()` and the helpers it calls (`watch_icloud`) live in this file.
-    assert!(drv.contains("fn startup(") && drv.contains("watch_icloud(&ctx.poster)"), "startup() must start the iCloud observer");
+    // The steps that reach a key live in `boot_keys.rs`, behind the entry points
+    // `startup()` calls: each call must be in `startup()`, and its step in either file.
+    let startup = &drv[drv.find("fn startup(").expect("startup()")..];
+    let startup = &startup[..startup.find("\n}\n").expect("the end of startup()")];
+    for entry in ["boot_identity_from_env(st)", "unlock_saved(ctx)", "probe_saved(ctx)", "sync_status(ctx)", "watch_icloud(&ctx.poster)"] {
+        assert!(startup.contains(&format!("boot_keys::{entry}")), "startup() must call boot_keys::{entry}");
+    }
+    let keys = include_str!("../../graffito-shell/src/app/boot_keys.rs");
+    let keys = &keys[..keys.find("#[cfg(test)]\nmod ").expect("the test module")];
+    let drv = format!("{drv}\n{keys}");
     let steps = [
         "view.ui.apple_platform = cfg!(target_vendor = \"apple\")",
         "view.ui.desktop_platform = cfg!(target_os = \"macos\")",
