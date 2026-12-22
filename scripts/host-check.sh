@@ -49,6 +49,7 @@ steps=(
   "python3 scripts/check-design-defects.py"
   "scripts/check-bare-launches.sh --self-test && scripts/check-bare-launches.sh"
   "scripts/check-forced-ime.sh --self-test && scripts/check-forced-ime.sh"
+  "scripts/emulator-settle.sh --self-test"
   "scripts/gather-contract-changelog.sh --check"
   "scripts/gather-gates.sh --check"
   "scripts/gather-gates.sh --self-test"
