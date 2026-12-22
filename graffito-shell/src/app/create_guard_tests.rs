@@ -308,11 +308,19 @@ fn the_unlock_result_replaces_the_pending_guard() {
 /// stub never boots.
 #[test]
 fn both_boot_paths_mark_the_boot_check_pending_in_both_branches() {
-    for (path, src, opted_in, not_opted_in) in [
-        ("graffito-shell/src/app/driver.rs", include_str!("driver.rs"), "} else if st.auto_unlock {", "println!(\"cb: boot auto-unlock=0\");"),
-        ("src/lib.rs", include_str!("../../../src/lib.rs"), "} else if s.auto_unlock {", "// Not opted in: we still need to know"),
+    // driver.rs starts each worker through a `boot_keys` entry point: the call
+    // stands for the keychain call, which must sit inside that entry point.
+    let keys = include_str!("boot_keys.rs");
+    for (entry, call) in [("unlock_saved", "load_secret_protected("), ("probe_saved", "identity_exists(")] {
+        let at = keys.find(&format!("fn {entry}(ctx: &Ctx) {{")).unwrap_or_else(|| panic!("no entry point {entry}"));
+        let body = &keys[at..at + keys[at..].find("\n}\n").expect("its end")];
+        assert!(body.contains(call), "{entry} makes the {call} call");
+    }
+    for (path, src, opted_in, not_opted_in, unlock, probe) in [
+        ("graffito-shell/src/app/driver.rs", include_str!("driver.rs"), "} else if st.auto_unlock {", "println!(\"cb: boot auto-unlock=0\");", "boot_keys::unlock_saved(ctx)", "boot_keys::probe_saved(ctx)"),
+        ("src/lib.rs", include_str!("../../../src/lib.rs"), "} else if s.auto_unlock {", "// Not opted in: we still need to know", "load_secret_protected", "identity_exists"),
     ] {
-        for (branch, call) in [(opted_in, "load_secret_protected"), (not_opted_in, "identity_exists")] {
+        for (branch, call) in [(opted_in, unlock), (not_opted_in, probe)] {
             let start = src.find(branch).unwrap_or_else(|| panic!("{path}: no branch {branch:?}"));
             let rest = &src[start..];
             let at = rest.find(call).unwrap_or_else(|| panic!("{path}: no {call} after {branch:?}"));
@@ -321,6 +329,8 @@ fn both_boot_paths_mark_the_boot_check_pending_in_both_branches() {
                 "{path}: the branch {branch:?} must call begin_boot_saved_key_check() before {call}"
             );
         }
+    }
+    for (path, src) in [("graffito-shell/src/app/boot_keys.rs", keys), ("src/lib.rs", include_str!("../../../src/lib.rs"))] {
         let probe = src.find("identity_exists(KEYCHAIN_ACCOUNT)").unwrap();
         let tail = &src[probe..];
         let post = tail.find("saved_key_present = found").map(|i| i as i64).unwrap_or(-1);

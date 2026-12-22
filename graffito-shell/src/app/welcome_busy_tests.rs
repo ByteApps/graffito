@@ -704,10 +704,17 @@ fn the_restore_arm_starts_no_read_when_refused() {
     let src = include_str!("driver.rs");
     let arm = src.find("Action::Onboarding(OnboardingAction::RestoreSavedKey) => {").expect("the restore arm");
     let rest = &src[arm..];
-    let worker = rest.find("off_thread_answered(").expect("the restore worker");
+    let worker = rest.find("boot_keys::unlock_gated(ctx)").expect("the restore worker");
     let gate = rest[..worker].find("if !self.begin_restore_saved_key() {").expect("the gate comes before the worker");
     assert!(rest[gate..worker].contains("return;"), "a refused restore returns before the worker");
     assert!(!rest[..worker].contains("on_restore_saved_key_start"), "the status is cleared only once accepted");
+    // The arm's one call is what starts the worker, which makes the read.
+    let keys = include_str!("boot_keys.rs");
+    let entry = &keys[keys.find("fn unlock_gated(ctx: &Ctx) {").expect("the entry point")..];
+    let entry = &entry[..entry.find("\n}\n").expect("its end")];
+    let worker = entry.find("off_thread_answered(").expect("the restore worker");
+    assert!(entry[worker..].contains("load_secret_gated("), "the gated read runs on the worker");
+    assert!(!src.contains("off_thread") && !src.contains("load_secret"), "driver.rs starts no read of its own");
 }
 
 // ---- refusal statuses do not outlive what they waited for --------------------

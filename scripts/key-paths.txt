@@ -60,6 +60,7 @@ graffito-shell/src/app/screens/quantum_keys.rs
 # phrase itself lives in key_state.rs; dispatch.rs, which touches it too, is listed
 # further down, with the files the sweep found.)
 graffito-shell/src/app/driver.rs
+graffito-shell/src/app/boot_keys.rs
 graffito-shell/src/app/screens/modals.rs
 graffito-shell/src/app/screens/quiz.rs
 graffito-shell/src/app/screens/account_picker.rs

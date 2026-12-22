@@ -5,6 +5,7 @@
 //! and performs the effects. Moved here verbatim from the Slint app crate.
 
 pub mod boot;
+mod boot_keys;
 pub mod dispatch;
 pub mod driver;
 pub mod pending;
