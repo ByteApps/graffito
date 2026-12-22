@@ -50,7 +50,8 @@ pub const KEYCHAIN_ACCOUNT: &str = "identity-key";
 pub const PQ_IMPORTED_ACCOUNT: &str = "pq-imported";
 
 /// The secret fields of `State`. No `Debug`, no `Clone`: the secrets never
-/// print and are never copied wholesale. Every field stays crate-private
+/// print and are never copied wholesale. Every field is visible inside
+/// `crate::app` only, so `crate::driver` cannot read one
 /// (`tests/secret_fields_contract.rs`).
 pub struct KeyState {
     /// Session-only Bitcoin Core RPC credentials — populated ONLY while
@@ -58,13 +59,13 @@ pub struct KeyState {
     /// config.json and never read by the launch path; gone on relaunch.
     /// `Zeroizing` wipes the password on drop (switch flipped back to
     /// persist-on, replaced with new text, or process exit).
-    pub(crate) core_rpc_session_creds: HashMap<String, (String, Zeroizing<String>)>,
+    pub(in crate::app) core_rpc_session_creds: HashMap<String, (String, Zeroizing<String>)>,
     /// The last text `passphrase::generate()` produced this session, so
     /// `on_pq_passphrase_changed` can tell "still exactly the generated
     /// phrase" (stays verified) from "the user touched it" (reverts to
     /// unverified) without re-running generate or trusting the toggle
     /// alone. `None` before the first Generate tap this session.
-    pub(crate) pq_passphrase_generated: Option<Zeroizing<String>>,
+    pub(in crate::app) pq_passphrase_generated: Option<Zeroizing<String>>,
     /// An externally IMPORTED ML-KEM secret key, cached in-session only —
     /// loaded from the `pq-imported` Keychain account ONLY when the user
     /// opens the Quantum keys screen or taps Unlock on a locked note
@@ -74,25 +75,25 @@ pub struct KeyState {
     /// open notes sealed to this imported key. Zeroized on drop
     /// (`MlKemKeypair`'s own `Drop`); `None` before the first load/import
     /// this session, or after "Remove imported key".
-    pub(crate) pq_imported: Option<app_core::notes_core::pq::MlKemKeypair>,
-    pub(crate) material: Option<Zeroizing<String>>, // session cache: avoids re-prompting Touch ID
-    pub(crate) pending_import: Option<Zeroizing<String>>, // hierarchical import awaiting account pick
+    pub(in crate::app) pq_imported: Option<app_core::notes_core::pq::MlKemKeypair>,
+    pub(in crate::app) material: Option<Zeroizing<String>>, // session cache: avoids re-prompting Touch ID
+    pub(in crate::app) pending_import: Option<Zeroizing<String>>, // hierarchical import awaiting account pick
     /// A freshly generated recovery phrase between the create door and the
     /// quiz. Zeroized on drop; `clear_pending_mnemonic` drops it on every
     /// exit from the create flow (quiz pass, activating any other key,
     /// identity reset) so a stale phrase never outlives its create.
-    pub(crate) pending_mnemonic: Option<Zeroizing<String>>,
+    pub(in crate::app) pending_mnemonic: Option<Zeroizing<String>>,
     /// Dice rolls typed on screen 28. These ARE the seed for a dice
     /// identity, so they are held Zeroizing and never logged — only the
     /// count and the (public, on-screen) hash ever reach a log line.
-    pub(crate) dice_rolls: Zeroizing<String>,
+    pub(in crate::app) dice_rolls: Zeroizing<String>,
     /// Private-keys reveal session (screen 19): populated by a FRESH
     /// `keychain::reveal_secret` at the Settings entry point (never from
     /// the cached `material`), so every distinct format the picker can
     /// switch to is already derived — `private-select` just reads a
     /// field, no re-derivation/re-auth. Dropped (zeroized) on hide/back/
     /// reset. Public keys never touch this — they derive from `material`.
-    pub(crate) reveal_formats: Option<app_core::keyexport::ExportFormats>,
+    pub(in crate::app) reveal_formats: Option<app_core::keyexport::ExportFormats>,
 }
 
 impl State {
@@ -122,7 +123,7 @@ impl State {
     /// switch), an identity reset, and back from the backup words to Welcome.
     /// Never on navigation inside the create flow (backup words, quiz,
     /// regenerate), which still needs it.
-    pub(crate) fn clear_pending_mnemonic(&mut self) {
+    pub(in crate::app) fn clear_pending_mnemonic(&mut self) {
         drop(self.keys.pending_mnemonic.take());
         // The write-it-down grid holds the same words (`set_backup_words`);
         // both are wipe-on-drop types, so replacing them zeroizes the copy.
@@ -130,6 +131,12 @@ impl State {
         self.view.ui.backup_word_list = Default::default();
         // The quiz answer is three words of the same phrase.
         self.view.quiz.quiz_answer = Default::default();
+    }
+
+    /// Drop (and so zeroize) the last generated note passphrase: a fresh
+    /// compose session starts without one.
+    pub(in crate::app) fn clear_pq_passphrase_generated(&mut self) {
+        self.keys.pq_passphrase_generated = None;
     }
 
     /// Test-only borrow of the dice rolls (they ARE the seed).
@@ -343,6 +350,6 @@ impl CloneFields for app_core::notes_core::bundle::Identity {
     }
 }
 
-pub fn getrandom_fill(buf: &mut [u8]) -> Result<(), ()> {
+pub(in crate::app) fn getrandom_fill(buf: &mut [u8]) -> Result<(), ()> {
     getrandom::getrandom(buf).map_err(|_| ())
 }

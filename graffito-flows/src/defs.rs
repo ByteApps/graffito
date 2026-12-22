@@ -396,9 +396,9 @@ pub fn f13() -> Flow {
     s.extend([
         Step::hook("relaunch", &[]),
         Step::cb("boot auto-unlock=*")
-            .todo("printed only on a keychain boot (an APP_KEY boot prints nothing)"),
+            .todo("printed only on a saved-key boot (an APP_KEY boot prints nothing)"),
         Step::route("notebooks")
-            .todo("a keychain boot lands on notebooks only with config.auto_unlock; otherwise the onboarding restore door shows (src/lib.rs boot comment), so this needs stub_auth plus a restore-saved-key tap once the boot mode is fixed"),
+            .todo("a saved-key boot lands on notebooks only with config.auto_unlock; otherwise the onboarding restore door shows (src/lib.rs boot comment), so this needs stub_auth plus a restore-saved-key tap once the boot mode is fixed"),
         Step::text_equals("notebooks.row.0.name", "Notebook 1"),
         Step::tap("notebooks.settings-open"),
         Step::tap("ui.open-reset-confirm"),

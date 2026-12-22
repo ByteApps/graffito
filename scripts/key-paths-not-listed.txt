@@ -33,7 +33,6 @@ graffito-shell/src/app/screens/funding_wallets.rs funding-wallet screens: watch-
 app-core/src/contacts.rs contact book of other people's PUBLIC note keys and labels; no private key or seed reaches it.
 graffito-flows/src/defs.rs flow definitions for the UI test matrix (screen ids, step names); the hits are route and step names.
 graffito-flows/src/validate.rs validates the flow definitions; the hits are step and route names, no key is handled.
-src/icloud.rs iCloud key-value wrappers for the contacts-v1 blob (public contact keys) over the listed data_protection.rs; no secret is stored there.
 src/inject.rs test-driver input injection for the Slint app; the hits are field and action names.
 ui/components.slint Slint property declarations and layout; the values reach the window through the listed `shell_sync.rs`, and the screens that show secrets are listed above.
 ui/globals.slint Slint property declarations and layout; the values reach the window through the listed `shell_sync.rs`, and the screens that show secrets are listed above.
@@ -57,12 +56,12 @@ apple/Graffito/Screens/OnboardingScreen.swift chooses the entropy source and for
 apple/Graffito/Screens/QRScanner.swift camera capture that hands the scanned bytes to the shell; it parses, stores and logs nothing.
 apple/Graffito/Screens/RoutedScreen.swift route-to-screen switch; the hits are route names.
 graffito-ffi/src/contract_dump.rs dumps the bridge contract shapes for the docs; the hits are type names.
-graffito-platform/src/lib.rs module declarations; the keychain, data-protection and presence backends are listed.
 graffito-shell/src/app/screens/activity.rs activity list; the hits are PSBT and signing words in captions.
 graffito-shell/src/app/screens/export_psbt.rs exports an UNSIGNED PSBT as text and QR for an external signer; it holds no secret, and the signed result comes back through the listed import_signed_psbt.rs.
 graffito-shell/src/app/screens/home.rs home screen; the hit is the word "decrypt" in a locked-note caption.
 graffito-shell/src/app/screens/mod.rs screen module declarations and shared helpers; the hits are route names.
 graffito-shell/src/back.rs back-navigation table; the hits are route names.
+graffito-shell/src/driver.rs the native driver (actor, publish, timers): it routes every action, including the ones that carry the import-key text, the dice rolls, the quantum-key import and the typed passphrase as `Secret`s, which it never opens; the other hits are action and toast names, the ML-KEM size captions, comments and the shell's capture flag. The compiler keeps it out of `State::ident`, `State::keys` and the `KeyState` fields (`pub(in crate::app)`; the driver sits outside `app`), but `State::identity()` is public, so only the lint's names keep the identity's keys out. `--lint` keeps the key calls it knows by name out, except one call each to the entry points in the listed `app/boot_keys.rs`; it counts text, so a moved call (the listed order tests check that) or a looped one (nothing does) passes it. Not caught: a call to a public `State` handler that reaches the keychain itself, and `Secret::as_str` (docs/REVIEW.md section 4, "Key calls outside the list").
 graffito-shell/src/effect.rs effect enum; the hits are the `Secret` type in a variant, and the effect handler that stores is listed.
 graffito-shell/src/items.rs list item structs; the hits are PSBT and decrypt flags.
 graffito-shell/src/lib.rs crate root; the hits are re-exports and doc comments.
@@ -82,4 +81,3 @@ ui/screens/import-signed-psbt.slint Slint layout for the signed-PSBT import scre
 vendor/i-slint-backend-android-activity/ vendored upstream Slint Android backend (clipboard and text-input glue; it never sees a key). It changes only with a Slint bump, whose licence check section 4 already requires; it is not shipped as our code.
 app-core/src/chain/electrum.rs Electrum header parser; the hit is the block-header nonce field.
 android/native/app/src/main/java/com/byteapps/graffito/NativeBridge.kt loads the JNI library and hands the Application context to Rust; the hit is a comment naming the keystore backend, which is the listed graffito-platform/src/android.rs.
-graffito-platform/src/trace.rs launch-rule call tracer: records which threads called a keychain function (thread ids only); compiled in but inert unless test hooks are enabled, and it sees no secret.

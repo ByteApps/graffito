@@ -5,14 +5,17 @@
 //! and performs the effects. Moved here verbatim from the Slint app crate.
 
 pub mod boot;
+pub(crate) mod boot_keys;
 pub mod dispatch;
-pub mod driver;
 pub mod pending;
 pub mod screens;
 pub mod util;
 pub mod key_state;
 
 pub use graffito_platform::keychain;
+/// The driver lives outside `app`, so the compiler keeps it out of [`KeyState`]
+/// (`State::keys` and its fields are `pub(in crate::app)`).
+pub use crate::driver;
 
 use crate::qr;
 
@@ -295,7 +298,7 @@ pub struct State {
     /// any store — `State` itself isn't serialized, so this can't survive
     /// past the screen it was set on by construction, not by discipline.
     pub tx_lock_time_override: Option<app_core::notes_core::tx::LockTimePolicy>,
-    pub(crate) ident: Option<AppIdentity>,
+    pub(in crate::app) ident: Option<AppIdentity>,
     pub store: Option<Store>,
     /// Home's notes-list window (history-scaling): how many rows of the
     /// active notebook's full sorted/filtered note list the user has
@@ -456,7 +459,7 @@ pub struct State {
     /// The secret state (key material, the staged recovery phrase, dice
     /// rolls, the imported ML-KEM key, revealed key formats, the generated
     /// passphrase, session RPC credentials): see `key_state.rs`.
-    pub(crate) keys: KeyState,
+    pub(in crate::app) keys: KeyState,
     /// Bitcoin Core RPC ranged-watch descriptors (U7,
     /// `../plans/PLAN-graffito-app-core-rpc.md` §2.2's "ranged descriptor
     /// import" finally gets a caller) for the ACTIVE (identity, account,
@@ -1864,6 +1867,8 @@ mod block_screenshots_tests;
 mod key_lost_tests;
 #[cfg(test)]
 mod create_guard_tests;
+#[cfg(test)]
+mod driver_boot_order_tests;
 #[cfg(test)]
 mod welcome_busy_tests;
 #[cfg(test)]

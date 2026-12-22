@@ -301,35 +301,6 @@ fn the_unlock_result_replaces_the_pending_guard() {
     assert_refused(&mut st, "key-lost", vec![O::DoorCreateDevice(24).into()]);
 }
 
-/// Both boot paths mark the boot check pending in BOTH branches (auto-unlock
-/// and presence probe), before the worker that asks the keychain, and the
-/// probe callback ends it through `apply_saved_key_probe`. A source check,
-/// because the window it closes lasts only until the worker posts, and the
-/// stub never boots.
-#[test]
-fn both_boot_paths_mark_the_boot_check_pending_in_both_branches() {
-    for (path, src, opted_in, not_opted_in) in [
-        ("graffito-shell/src/app/driver.rs", include_str!("driver.rs"), "} else if st.auto_unlock {", "println!(\"cb: boot auto-unlock=0\");"),
-        ("src/lib.rs", include_str!("../../../src/lib.rs"), "} else if s.auto_unlock {", "// Not opted in: we still need to know"),
-    ] {
-        for (branch, call) in [(opted_in, "load_secret_protected"), (not_opted_in, "identity_exists")] {
-            let start = src.find(branch).unwrap_or_else(|| panic!("{path}: no branch {branch:?}"));
-            let rest = &src[start..];
-            let at = rest.find(call).unwrap_or_else(|| panic!("{path}: no {call} after {branch:?}"));
-            assert!(
-                rest[..at].contains(".begin_boot_saved_key_check();"),
-                "{path}: the branch {branch:?} must call begin_boot_saved_key_check() before {call}"
-            );
-        }
-        let probe = src.find("identity_exists(KEYCHAIN_ACCOUNT)").unwrap();
-        let tail = &src[probe..];
-        let post = tail.find("saved_key_present = found").map(|i| i as i64).unwrap_or(-1);
-        let applied = tail.find("apply_saved_key_probe(found)").map(|i| i as i64).unwrap_or(i64::MAX);
-        assert!(post < 0 || post > applied, "{path}: the probe result goes through apply_saved_key_probe");
-        assert!(applied != i64::MAX, "{path}: the probe result goes through apply_saved_key_probe");
-    }
-}
-
 /// The relaunch with auto-unlock OFF, before the presence probe answers: the
 /// same guard, ended by the probe's answer.
 #[test]

@@ -372,14 +372,14 @@ pub fn friendly_broadcast_err(e: &str, base_url: &str) -> String {
     }
 }
 
-pub fn is_hierarchical(material_str: &str, network: Network) -> bool {
+pub(in crate::app) fn is_hierarchical(material_str: &str, network: Network) -> bool {
     parse_key_material(material_str, network).map(|m| m.is_hierarchical()).unwrap_or(false)
 }
 
 /// Whether the material can hold more than one notebook (receive indexes
 /// of one account) — everything but raw WIF/hex keys, including ranged
 /// watch-only descriptors.
-pub fn is_multi_notebook(material_str: &str, network: Network) -> bool {
+pub(in crate::app) fn is_multi_notebook(material_str: &str, network: Network) -> bool {
     parse_key_material(material_str, network).map(|m| m.is_multi_notebook()).unwrap_or(false)
 }
 

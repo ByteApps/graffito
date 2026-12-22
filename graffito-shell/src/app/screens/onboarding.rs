@@ -138,7 +138,7 @@ pub fn activate_restored(&mut self, material: String, onboarding: bool) {
 /// phrase: render the numbered grid, stash it as pending, default the iCloud
 /// backup, and open the write-it-down screen. Factored out when dice landed so
 /// the two paths can never drift on the iCloud default or the grid format.
-pub fn stage_new_mnemonic(&mut self, words: Zeroizing<String>) {
+pub(in crate::app) fn stage_new_mnemonic(&mut self, words: Zeroizing<String>) {
     let s = self;
     let phrase: &str = words.as_str();
     if crate::app::screens::backup_words::test_hooks_show_words() {
@@ -357,7 +357,7 @@ pub fn answer_welcome(&mut self, handler: impl FnOnce(&mut Self)) {
 /// The worker's answer to `OnboardingAction::RestoreSavedKey`, applied on the
 /// actor: the outcome (route change, status, key gone or key lost), then the
 /// answer counter.
-pub fn finish_restore(&mut self, r: Result<Option<String>, String>) {
+pub(in crate::app) fn finish_restore(&mut self, r: Result<Option<String>, String>) {
         // Answered even if the activation panics on the actor.
         self.answer_welcome(|s| {
             if let Some(m) = apply_restore_result(&mut s.view, r) {

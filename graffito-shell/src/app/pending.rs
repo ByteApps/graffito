@@ -918,7 +918,7 @@ pub fn update_scan_gate(&mut self) {
 /// (`spending_window_spks_for`) and threads it through unchanged — the
 /// spending wallet is account-level (shared across every notebook), so one
 /// derivation covers this whole batch; an empty slice is a strict no-op.
-pub fn apply_bundle_to_notebook_file(&self, material: &app_core::identity::KeyMaterial, notebook_spks: &[Vec<u8>], spending_window_spks: &[Vec<u8>], index: u32, bundle: &app_core::notes_core::bundle::SyncBundle) -> bool {
+pub(in crate::app) fn apply_bundle_to_notebook_file(&self, material: &app_core::identity::KeyMaterial, notebook_spks: &[Vec<u8>], spending_window_spks: &[Vec<u8>], index: u32, bundle: &app_core::notes_core::bundle::SyncBundle) -> bool {
     let st = self;
     let Ok(ident) = realize(material, st.network, st.account, index) else { return false };
     let mut store =

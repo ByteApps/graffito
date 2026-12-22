@@ -137,7 +137,7 @@ pub(crate) fn compose_plaintext(pending: &PendingBroadcast, sum: &app_core::conf
 /// ML-KEM layer is sealed to the recipient (the sender can never re-open it)
 /// and a passphrase layer would need the password kept through Review plus a
 /// second Argon2id run, so those stay bound by construction only.
-pub(crate) fn reopen_own_note(
+pub(in crate::app) fn reopen_own_note(
     raw_hex: &str,
     identity: &app_core::notes_core::bundle::Identity,
     network: app_core::notes_core::Network,

@@ -42,7 +42,7 @@ pub const KEEP_TYPING: &str = "Keep typing…";
 ///   unfinished `tr(`/`[` descriptor, hex shorter than 64 characters, a WIF
 ///   start) or a letters-only start of a word is [`KEEP_TYPING`]; anything
 ///   else is `None`.
-pub fn phrase_progress(text: &str) -> Option<String> {
+pub(in crate::app) fn phrase_progress(text: &str) -> Option<String> {
     if text.len() > IMPORT_MAX_CHARS {
         return None;
     }
@@ -310,7 +310,7 @@ pub fn on_import_file(&mut self) {
 }
 
 /// The human label of valid import material ("12-word recovery phrase").
-pub fn import_label(m: &app_core::identity::KeyMaterial, _text: &str) -> String {
+pub(in crate::app) fn import_label(m: &app_core::identity::KeyMaterial, _text: &str) -> String {
     use app_core::identity::KeyMaterial as K;
     match m {
         K::Mnemonic(m) => format!("{}-word recovery phrase", m.word_count()),

@@ -16,7 +16,7 @@ impl State {
 /// — the only place a freshly-authenticated secret is held; dropping it
 /// zeroizes via `Zeroizing`). Values otherwise live only in these props, so
 /// clearing them is the wipe.
-pub fn clear_reveal(&mut self) {
+pub(in crate::app) fn clear_reveal(&mut self) {
     let s = self;
     s.view.public_keys.reveal_public_rows = Vec::new();
     s.view.ui.reveal_public_hint = "".into();

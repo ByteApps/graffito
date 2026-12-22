@@ -15,7 +15,7 @@ impl State {
 /// and the Slint app's iOS debug builds tee it to a file in the app container. Guarded by
 /// `graffito-shell/tests/no_secret_in_logs.rs` and the ffi test
 /// `a_dice_create_never_reaches_stdout`.
-pub fn update_dice_ui(&mut self) {
+pub(in crate::app) fn update_dice_ui(&mut self) {
     let s = self;
     use app_core::identity::{dice_face_counts, dice_entropy, dice_min_rolls};
     let rolls: &str = &s.keys.dice_rolls;

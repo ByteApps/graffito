@@ -1575,7 +1575,7 @@ pub fn on_reveal_public(&mut self) {
         });
     }
 
-    pub fn apply_reveal_private(&mut self, r: Result<Option<String>, String>) {
+    pub(in crate::app) fn apply_reveal_private(&mut self, r: Result<Option<String>, String>) {
         match r {
             Ok(Some(secret)) => {
                 match app_core::keyexport::export_formats(&secret, self.network, self.account, self.nb_index)

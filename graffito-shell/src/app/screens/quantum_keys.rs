@@ -55,7 +55,7 @@ pub fn pq_import_source_label(source: &app_core::pgp_import::ImportSource) -> St
 /// receive_keypair` returns `None`) get just the imported secret (or none
 /// at all), a strict no-op for the derived half, exactly like
 /// `apply_bundle_watch`.
-pub fn mlkem_secrets_for(
+pub(in crate::app) fn mlkem_secrets_for(
     ident: &AppIdentity,
     imported: Option<&app_core::notes_core::pq::MlKemKeypair>,
 ) -> Vec<app_core::notes_core::pq::MlKemSecret> {
@@ -186,7 +186,7 @@ pub fn do_pq_import(&mut self) {
 /// the session-cached material (no re-auth) — shared by `private-select`
 /// (switching format pills) and `private-pick-notebook` (switching
 /// notebooks), so whichever changes last always shows the right value.
-pub fn derive_leaf_value(&self, which: &str) -> Option<zeroize::Zeroizing<String>> {
+pub(in crate::app) fn derive_leaf_value(&self, which: &str) -> Option<zeroize::Zeroizing<String>> {
     let s = self;
     let material = s.keys.material.clone()?;
     let index = s.view.private_keys.reveal_nb_index as u32;

@@ -12,7 +12,7 @@ pub const MAX_INDEX: u32 = 0x8000_0000;
 
 /// Account rows `start..start + count`, each shown by its notebook-0 address.
 /// Stops at the index limit or at the first index that cannot be derived.
-pub fn account_rows_from(
+pub(in crate::app) fn account_rows_from(
     material_str: &str,
     network: Network,
     start: u32,
@@ -35,7 +35,7 @@ pub fn account_rows_from(
 }
 
 /// One picker page (`PAGE_ROWS` accounts), the deprecated page-at-a-time view.
-pub fn account_rows(
+pub(in crate::app) fn account_rows(
     material_str: &str,
     network: Network,
     page: u32,
@@ -57,7 +57,7 @@ fn rows_full(rows: &[crate::AccountItem], batch: u32) -> bool {
 /// Open the account list: every row from account 0 through the end of the
 /// page that holds `page`, so the active account is on screen and "Show more
 /// accounts" continues after it.
-pub fn show_account_picker(v: &mut crate::Views, material: &str, network: Network, page: u32, active: Option<u32>) {
+pub(in crate::app) fn show_account_picker(v: &mut crate::Views, material: &str, network: Network, page: u32, active: Option<u32>) {
     let rows = account_rows_from(material, network, 0, (page.saturating_add(1)).saturating_mul(PAGE_ROWS), active);
     v.account_picker.account_page = page as i32;
     v.account_picker.accounts_can_load_more = more_after(&rows, (page.saturating_add(1)).saturating_mul(PAGE_ROWS));
@@ -69,7 +69,7 @@ pub fn show_account_picker(v: &mut crate::Views, material: &str, network: Networ
 impl State {
 /// Notebook-address rows `start..start + count` (receive-chain indexes `0/i`
 /// of the ACTIVE account: create-notebook / consolidate-destination rows).
-pub fn index_rows_from(&self, start: u32, count: u32) -> Vec<crate::AccountItem> {
+pub(in crate::app) fn index_rows_from(&self, start: u32, count: u32) -> Vec<crate::AccountItem> {
     let st = self;
     let Some(material_str) = st.keys.material.as_deref() else { return vec![] };
     let Ok(material) = parse_key_material(material_str, st.network) else { return vec![] };
@@ -88,10 +88,6 @@ pub fn index_rows_from(&self, start: u32, count: u32) -> Vec<crate::AccountItem>
         .collect()
 }
 
-/// One picker page: 5 NOTEBOOK ADDRESSES.
-pub fn index_rows(&self, page: u32) -> Vec<crate::AccountItem> {
-    self.index_rows_from(page.saturating_mul(PAGE_ROWS), PAGE_ROWS)
-}
 }
 
 impl State {
@@ -175,7 +171,7 @@ fn append_more_accounts(&mut self) {
 
 /// Shared tail of an append: add the rows, recompute the end-of-list flag,
 /// clear the loading flag, move `account_page` to the page of the last row.
-pub(crate) fn finish_append(&mut self, rows: Vec<crate::AccountItem>, _start: u32) {
+pub(in crate::app) fn finish_append(&mut self, rows: Vec<crate::AccountItem>, _start: u32) {
         let more = more_after(&rows, PAGE_ROWS);
         let ap = &mut self.view.account_picker;
         ap.accounts.extend(rows);
