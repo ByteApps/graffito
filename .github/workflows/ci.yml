@@ -333,6 +333,10 @@ jobs:
         run: scripts/check-bare-clicks.sh
       - name: No bare MainActivity launch in instrumentation tests
         run: scripts/check-bare-launches.sh --self-test && scripts/check-bare-launches.sh
+      - name: No soft keyboard left forced up by an instrumentation test
+        run: scripts/check-forced-ime.sh --self-test && scripts/check-forced-ime.sh
+      - name: Emulator settle logic self-test (fake adb)
+        run: scripts/emulator-settle.sh --self-test
       - name: Contract changelog files are well formed
         run: scripts/gather-contract-changelog.sh --check
       - name: Gate entries are well formed
@@ -481,11 +485,14 @@ jobs:
           # The runner runs each script line as its own shell, so the readiness wait is one line. Boot-completed is
           # not enough: the package service can still be starting, and installing then fails with "Can't find service:
           # package" before any test runs (#133's shard 1). Wait for it, and fail by name if it never comes up.
+          # Then wait for Android's own start-up to calm down: on #173 it crashed or hung system processes in two
+          # shards. That wait never fails the job; it warns after 180 s and the tests run.
           # The last line stops the emulator itself and exits with the tests' status. After the action's own "emu kill"
           # the emulator once never exited, and the step waited on its output for 32 minutes after 67 passing tests
           # (#135's shard 2). The action's later kill finds no emulator, logs it and carries on.
           script: |
             i=0; until adb shell pm path android >/dev/null 2>&1; do i=$((i+1)); if [ "$i" -ge 90 ]; then echo "::error::emulator package service not up after 180 s"; exit 1; fi; sleep 2; done; echo "emulator package service up after $((i*2)) s"
+            scripts/emulator-settle.sh
             mkdir -p "$GITHUB_WORKSPACE/android/native/app/build" && adb logcat -c || true
             sh -c 'adb logcat -v threadtime > "$GITHUB_WORKSPACE/android/native/app/build/device-logcat.txt" 2>&1 &'
             adb reverse tcp:18443 tcp:18443 && cd android/native && ./gradlew --console=plain -Pgraffito.abis=x86_64 -Pandroid.testInstrumentationRunnerArguments.node_port=18443 -Pandroid.testInstrumentationRunnerArguments.node_user="$CORE_RPC_USER" -Pandroid.testInstrumentationRunnerArguments.node_pass="$CORE_RPC_PASS" -Pandroid.testInstrumentationRunnerArguments.require_node=1 -Pandroid.testInstrumentationRunnerArguments.class="$SHARD_CLASSES" :app:connectedDebugAndroidTest; rc=$?; adb emu kill >/dev/null 2>&1; i=0; while pgrep -f '[q]emu-system' >/dev/null && [ "$i" -lt 30 ]; do i=$((i+1)); sleep 1; done; if pgrep -f '[q]emu-system' >/dev/null; then echo "::warning::emulator still running 30 s after emu kill; killing it"; pkill -9 -f '[q]emu-system'; fi; exit $rc
