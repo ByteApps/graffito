@@ -17,8 +17,9 @@ set -uo pipefail
 
 # sample: "<total jiffies> <idle jiffies> <pid> <pid> <pid>", or nothing when the device does not answer in full.
 sample() {
-  # shellcheck disable=SC2086
-  ${ADB:-adb} shell 'head -n 1 /proc/stat; pidof system_server; pidof com.android.systemui; pidof com.android.phone' 2>/dev/null </dev/null \
+  # A hung adb must not outlive the cap: 15 s per call where `timeout` exists (Linux; not stock macOS).
+  local limit=(); command -v timeout >/dev/null 2>&1 && limit=(timeout 15)
+  ${limit[@]+"${limit[@]}"} "${ADB:-adb}" shell 'head -n 1 /proc/stat; pidof system_server; pidof com.android.systemui; pidof com.android.phone' 2>/dev/null </dev/null \
     | tr -d '\r' | awk 'NR==1 && $1=="cpu" {t=0; for(i=2;i<=8;i++) t+=$i; idle=$5+$6; ok=1} NR>1 && $1 ~ /^[0-9]+$/ {p=p" "$1; n++}
                         END {if (ok && n==3) print t, idle p}'
 }
@@ -55,11 +56,12 @@ printf 'cpu  %s 0 0 %s 0 0 0 0 0 0\r\n' "$B" "$I"; for p in $pids; do printf '%s
 FAKE
   chmod +x "$t/adb"
   check() { # check <name> <pattern> <calls> <script lines...>
-    local name="$1" want="$2" calls="$3" out; shift 3
+    local name="$1" want="$2" calls="$3" out st cap=2; shift 3
+    [ "$calls" = any ] || cap=30 # a case that settles returns early; the slack is for a loaded runner
     printf '%s\n' "$@" > "$t/script"; echo 0 > "$t/n"; echo "100 100" > "$t/sum"
-    out="$(ADB="$t/adb" INTERVAL=0.05 SETTLE_MAX=2 BUSY_MAX=50 SAMPLES=3 settle)"
-    if grep -q "$want" <<<"$out" && { [ "$calls" = any ] || [ "$(cat "$t/n")" = "$calls" ]; }; then echo "ok   $name"
-    else echo "FAIL $name: $(cat "$t/n") calls: $out"; rc=1; fi
+    out="$(ADB="$t/adb" INTERVAL=0.05 SETTLE_MAX="$cap" BUSY_MAX=50 SAMPLES=3 settle)"; st=$?
+    if [ "$st" = 0 ] && grep -q "$want" <<<"$out" && { [ "$calls" = any ] || [ "$(cat "$t/n")" = "$calls" ]; }; then echo "ok   $name"
+    else echo "FAIL $name: $(cat "$t/n") calls, exit $st: $out"; rc=1; fi
   }
   check "a quiet device settles after 3 quiet samples" "settled after" 4 "10 90 1 2 3"
   check "a busy start is waited out" "settled after" 6 "97 3 1 2 3" "97 3 1 2 3" "97 3 1 2 3" "10 90 1 2 3"
