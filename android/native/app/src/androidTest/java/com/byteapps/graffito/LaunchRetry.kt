@@ -119,6 +119,9 @@ private fun waitOrMiss(rule: ComposeTestRule, timeoutMs: Long, cond: () -> Boole
  * the scenario is closed and the device woken and unlocked, as in [launchMainAwaiting]. After the last miss the failure
  * names every attempt's reason. Only for a launch a relaunch cannot change.
  *
+ * After a config miss the font scale is written again ([TestEnv.renotifyFontScale]): a relaunch alone cannot help when
+ * the system stored the setting but never applied it.
+ *
  * Worst case, with the defaults: every attempt waits 10 s + 30 s (the caller's [readyTimeoutMs] is never cut on a retry:
  * a slow animation needs it, #110), so about 3 x 40 = 120 s plus the launches' own pause timeouts. The instrumentation run has no per-test timeout
  * (ci.yml sets only the job's `timeout-minutes: 40`; the Gradle config sets none), so that is well inside the budget.
@@ -137,6 +140,7 @@ fun launchComposeAwaiting(
     for (attempt in 1..MAX_LAUNCHES) {
         val readyMs = readyTimeoutMs
         var scenario: ActivityScenario<ComponentActivity>? = null
+        var configMissed = false
         val miss = missOf({ last = it }) {
             scenario = ActivityScenario.launch(ComponentActivity::class.java)
             val s = scenario!!
@@ -145,6 +149,7 @@ fun launchComposeAwaiting(
                 s.onActivity { ok = configApplied(it) }
                 ok
             }
+            configMissed = !configured
             if (!configured) throw IllegalStateException("configuration never reached the activity within ${configTimeoutMs}ms")
             s.onActivity { content(it) }
             if (!waitOrMiss(rule, readyMs, ready)) throw IllegalStateException("content never showed within ${readyMs}ms")
@@ -154,6 +159,7 @@ fun launchComposeAwaiting(
         misses += reason
         TestEnv.record("launch miss $reason; relaunching")
         closeQuietly(scenario, misses, attempt)
+        if (configMissed) TestEnv.renotifyFontScale()
         wakeDevice()
     }
     throw AssertionError("$what: ${misses.joinToString("; ")}, after $MAX_LAUNCHES launches (see 'launch miss' lines in pre-settings.txt)", last)
