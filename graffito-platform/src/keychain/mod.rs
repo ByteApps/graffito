@@ -20,6 +20,25 @@
 mod outcome;
 pub use outcome::*;
 
+/// One item holds both fields as `"<user>\n<pass>"`: bitcoind's
+/// `rpcuser`/`rpcpassword` are single config-file tokens and never contain a
+/// newline, so this can't collide with either half. Built in one buffer of
+/// the final size (a growing string frees its old, unwiped buffer) that is
+/// wiped on drop.
+#[cfg(any(target_vendor = "apple", target_os = "android", test))]
+fn encode_rpc_creds(user: &str, pass: &str) -> zeroize::Zeroizing<String> {
+    let mut blob = zeroize::Zeroizing::new(String::with_capacity(user.len() + 1 + pass.len()));
+    blob.push_str(user);
+    blob.push('\n');
+    blob.push_str(pass);
+    blob
+}
+
+#[cfg(any(target_vendor = "apple", target_os = "android", test))]
+fn decode_rpc_creds(blob: &str) -> Option<(String, zeroize::Zeroizing<String>)> {
+    blob.split_once('\n').map(|(u, p)| (u.to_string(), zeroize::Zeroizing::new(p.to_string())))
+}
+
 #[cfg(target_vendor = "apple")]
 mod apple;
 #[cfg(target_vendor = "apple")]
@@ -29,3 +48,28 @@ pub use apple::*;
 mod android;
 #[cfg(target_os = "android")]
 pub use android::*;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wipes<T: zeroize::ZeroizeOnDrop>(_: &T) {}
+
+    /// The stored bytes are exactly `user`, a newline, `pass`, built without
+    /// growing the buffer; both it and the password read back are wiped on
+    /// drop (this does not compile when either is a plain `String`).
+    #[test]
+    fn rpc_creds_blob_is_exact_wiped_and_never_grown() {
+        for (user, pass) in [("alice", "s3cret"), ("", ""), ("u", ""), ("", "p"), ("ü", " long pass: with spaces and symbols @/#")] {
+            let blob = encode_rpc_creds(user, pass);
+            wipes(&blob);
+            assert_eq!(blob.as_bytes(), [user.as_bytes(), b"\n", pass.as_bytes()].concat());
+            let want = String::with_capacity(user.len() + 1 + pass.len()).capacity();
+            assert_eq!(blob.capacity(), want, "the blob buffer was reallocated");
+            let (u, p) = decode_rpc_creds(&blob).unwrap();
+            wipes(&p);
+            assert_eq!((u.as_str(), p.as_str()), (user, pass));
+        }
+        assert!(decode_rpc_creds("no newline").is_none());
+    }
+}

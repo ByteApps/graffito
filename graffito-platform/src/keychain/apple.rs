@@ -31,6 +31,10 @@ use security_framework_sys::access_control::{
 use std::collections::HashMap as StdHashMap;
 use std::sync::{LazyLock, Mutex};
 
+use zeroize::Zeroizing;
+
+use super::{decode_rpc_creds, encode_rpc_creds};
+
 static MEM_KEYCHAIN: LazyLock<Mutex<StdHashMap<String, String>>> =
     LazyLock::new(|| Mutex::new(StdHashMap::new()));
 
@@ -892,17 +896,6 @@ fn rpc_staging_account(network: &str) -> String {
     format!("rpc-creds-{network}#new")
 }
 
-/// One keychain item holds both fields as `"<user>\n<pass>"` — bitcoind's
-/// `rpcuser`/`rpcpassword` are single config-file tokens and never contain
-/// a newline, so this can't collide with either half.
-fn encode_rpc_creds(user: &str, pass: &str) -> String {
-    format!("{user}\n{pass}")
-}
-
-fn decode_rpc_creds(blob: &str) -> Option<(String, String)> {
-    blob.split_once('\n').map(|(u, p)| (u.to_string(), p.to_string()))
-}
-
 /// Write one plain (no-ACL) item under `account`. Deletes nothing — a
 /// collision fails with errSecDuplicateItem, exactly like the identity
 /// item's `add_item`, which is what makes the two-phase write below safe.
@@ -949,7 +942,7 @@ fn rpc_item_exists(account: &str) -> bool {
     false
 }
 
-fn rpc_read_item(account: &str) -> Result<Option<String>, String> {
+fn rpc_read_item(account: &str) -> Result<Option<Zeroizing<String>>, String> {
     for dp in KEYCHAIN_DOMAINS {
         let mut pairs = base_query(account);
         pairs.push((key(unsafe { kSecReturnData }), CFBoolean::true_value().as_CFType()));
@@ -960,8 +953,8 @@ fn rpc_read_item(account: &str) -> Result<Option<String>, String> {
         match status {
             0 => {
                 let data = unsafe { CFData::wrap_under_create_rule(result as _) };
-                return String::from_utf8(data.bytes().to_vec())
-                    .map(Some)
+                return std::str::from_utf8(data.bytes())
+                    .map(|s| Some(Zeroizing::new(s.to_string())))
                     .map_err(|e| e.to_string());
             }
             ERR_NOT_FOUND | ERR_MISSING_ENTITLEMENT => continue,
@@ -999,7 +992,7 @@ pub fn store_rpc_creds(network: &str, user: &str, pass: &str) -> Result<(), Stri
     // item — an unsigned dev build has no keychain entitlement, and the
     // cross-device e2e points every target at Bitcoin Core (2026-09-05).
     if mem_keychain_enabled() {
-        MEM_KEYCHAIN.lock().unwrap().insert(account, encode_rpc_creds(user, pass));
+        MEM_KEYCHAIN.lock().unwrap().insert(account, encode_rpc_creds(user, pass).to_string());
         return Ok(());
     }
     crate::note_real_keychain_call();
@@ -1035,7 +1028,7 @@ pub fn store_rpc_creds(network: &str, user: &str, pass: &str) -> Result<(), Stri
 /// surviving staging copy from an interrupted write (same recovery shape as
 /// [`load_secret_protected`]). Safe to call from any non-boot path — see
 /// the module doc for why boot itself must still never reach this.
-pub fn load_rpc_creds(network: &str) -> Result<Option<(String, String)>, String> {
+pub fn load_rpc_creds(network: &str) -> Result<Option<(String, Zeroizing<String>)>, String> {
     crate::trace::call();
     let account = rpc_account(network);
     if mem_keychain_enabled() {

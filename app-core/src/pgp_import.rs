@@ -82,6 +82,7 @@ use base64::Engine as _;
 use pgp::composed::{PublicOrSecret, SignedPublicKey, SignedSecretKey};
 use pgp::ser::Serialize as _;
 use pgp::types::{KeyDetails as _, PlainSecretParams, PublicParams, SecretParams};
+use zeroize::Zeroizing;
 
 /// GnuPG/LibrePGP's rival Kyber encoding — permanently incompatible with
 /// RFC 9980's algorithm 35 (see module docs). Unassigned in classic
@@ -132,19 +133,33 @@ impl MlKemLevel {
     }
 }
 
-/// The ML-KEM secret, in whichever form the source provided.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The ML-KEM secret, in whichever form the source provided. Both payloads
+/// are wiped on drop, like every clone of them.
+#[derive(Clone, PartialEq, Eq)]
 pub enum MlKemSecretMaterial {
     /// RFC 9980's storage form: the 64-byte `(d, z)` seed pair the ML-KEM
     /// keygen algorithm deterministically re-expands into a full
     /// decapsulation key. This is what rpgp 0.20 always exposes for an
     /// OpenPGP algorithm-35 key, and what graffito-native private armor
     /// stores too — see the module docs.
-    Seed([u8; 64]),
+    Seed(Zeroizing<[u8; 64]>),
     /// A pre-expanded decapsulation key. rpgp 0.20 never produces this
     /// (see module docs); kept so the type stays honest about the wider
     /// wire format rather than assuming every future source is seed-only.
-    Expanded(Vec<u8>),
+    /// A source that fills it must size the buffer first: a `Vec` that grows
+    /// frees its old, unwiped buffer.
+    Expanded(Zeroizing<Vec<u8>>),
+}
+
+/// Names the variant and nothing of the key: a derived `Debug` would print
+/// the bytes, and [`ImportedMlKem`]'s `Debug` prints this one.
+impl std::fmt::Debug for MlKemSecretMaterial {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            MlKemSecretMaterial::Seed(_) => "Seed(<redacted>)",
+            MlKemSecretMaterial::Expanded(_) => "Expanded(<redacted>)",
+        })
+    }
 }
 
 /// Where an [`ImportedMlKem`] came from.
@@ -267,8 +282,7 @@ pub fn parse_mlkem_key(input: &str) -> Result<ImportedMlKem, ImportError> {
     // rpgp has a history of panics on crafted packets (CVE-2026-21895) and
     // this is untrusted input, so parsing runs behind catch_unwind — same
     // discipline as prime-openpgp-keys/pgp-core.
-    let data = trimmed.as_bytes().to_vec();
-    catch_unwind(AssertUnwindSafe(move || parse_openpgp(&data))).unwrap_or_else(|_| {
+    catch_unwind(AssertUnwindSafe(|| parse_openpgp(trimmed.as_bytes()))).unwrap_or_else(|_| {
         Err(ImportError::ParseFailed(
             "malformed key data (parser crashed)".into(),
         ))
@@ -302,11 +316,20 @@ fn parse_native(
     parse_native_body(body, is_secret)
 }
 
-fn parse_native_body(body: &str, is_secret: bool) -> Result<ImportedMlKem, ImportError> {
-    let cleaned: String = body.chars().filter(|c| !c.is_whitespace()).collect();
-    let raw = BASE64
-        .decode(cleaned.as_bytes())
+/// The bytes inside native armor. A private key's body is the seed, so both
+/// buffers are wiped on drop and sized up front, never grown.
+fn decode_native_body(body: &str) -> Result<Zeroizing<Vec<u8>>, ImportError> {
+    let mut cleaned = Zeroizing::new(String::with_capacity(body.len()));
+    cleaned.extend(body.chars().filter(|c| !c.is_whitespace()));
+    let mut raw = Zeroizing::new(Vec::with_capacity(base64::decoded_len_estimate(cleaned.len())));
+    BASE64
+        .decode_vec(cleaned.as_bytes(), &mut raw)
         .map_err(|e| ImportError::ParseFailed(format!("invalid base64: {e}")))?;
+    Ok(raw)
+}
+
+fn parse_native_body(body: &str, is_secret: bool) -> Result<ImportedMlKem, ImportError> {
+    let raw = decode_native_body(body)?;
 
     if raw.len() < 2 {
         return Err(ImportError::ParseFailed(format!(
@@ -328,12 +351,14 @@ fn parse_native_body(body: &str, is_secret: bool) -> Result<ImportedMlKem, Impor
     let payload = &raw[2..];
 
     if is_secret {
-        let seed: [u8; 64] = payload.try_into().map_err(|_| {
-            ImportError::ParseFailed(format!(
+        let mut seed = Zeroizing::new([0u8; 64]);
+        if payload.len() != seed.len() {
+            return Err(ImportError::ParseFailed(format!(
                 "expected a 64-byte ML-KEM seed, got {} bytes",
                 payload.len()
-            ))
-        })?;
+            )));
+        }
+        seed.copy_from_slice(payload);
         let ek = derive_ek_from_seed(level, &seed)?;
         Ok(ImportedMlKem {
             ek,
@@ -440,7 +465,9 @@ fn raw_mlkem768_eks(armored: &[u8]) -> Result<Vec<Vec<u8>>, ImportError> {
     const MLKEM768_EK_LEN: usize = 1184;
     let bad = |what: &str| ImportError::ParseFailed(format!("malformed key data ({what})"));
 
-    let mut bin = Vec::new();
+    // A secret key's bytes: wiped, and sized so that reading never grows it
+    // (the armor is always longer than what it encodes).
+    let mut bin = Zeroizing::new(Vec::with_capacity(armored.len()));
     pgp::armor::Dearmor::new(Cursor::new(armored))
         .read_to_end(&mut bin)
         .map_err(|e| ImportError::ParseFailed(e.to_string()))?;
@@ -527,7 +554,7 @@ fn extract_secret(params: &SecretParams) -> Result<MlKemSecretMaterial, ImportEr
         SecretParams::Encrypted(_) => Err(ImportError::Protected),
         SecretParams::Plain(PlainSecretParams::MlKem768X25519(key)) => {
             let (_x25519, d, z) = key.as_bytes();
-            let mut seed = [0u8; 64];
+            let mut seed = Zeroizing::new([0u8; 64]);
             seed[..32].copy_from_slice(d);
             seed[32..].copy_from_slice(z);
             Ok(MlKemSecretMaterial::Seed(seed))
@@ -809,13 +836,77 @@ mod tests {
             assert_eq!(imported.ek.len(), level.ek_len());
             assert_eq!(
                 imported.secret,
-                Some(MlKemSecretMaterial::Seed(seed))
+                Some(MlKemSecretMaterial::Seed(Zeroizing::new(seed)))
             );
 
             // The derived ek must match a fresh, independent derivation.
             let ek_again = derive_ek_from_seed(level, &seed).unwrap();
             assert_eq!(imported.ek, ek_again);
         }
+    }
+
+    fn wipes<T: zeroize::ZeroizeOnDrop>(_: &T) {}
+
+    /// Both payloads are held in wipe-on-drop buffers: this does not compile
+    /// when either is a plain array or `Vec`.
+    #[test]
+    fn mlkem_secret_material_wipes_on_drop() {
+        let armored = armor_native_private(MlKemLevel::MlKem768, &[0x42u8; 64]);
+        for m in [
+            parse_mlkem_key(&armored).unwrap().secret.unwrap(),
+            MlKemSecretMaterial::Expanded(Zeroizing::new(vec![7u8; 2400])),
+        ] {
+            match &m {
+                MlKemSecretMaterial::Seed(s) => {
+                    wipes(s);
+                    assert_eq!(s[..], [0x42u8; 64]);
+                }
+                MlKemSecretMaterial::Expanded(e) => {
+                    wipes(e);
+                    assert_eq!(e[..], [7u8; 2400]);
+                }
+            }
+        }
+    }
+
+    /// `Debug` of the secret, and of the import that holds it, prints none of
+    /// its bytes; the public key still prints.
+    #[test]
+    fn debug_of_mlkem_secret_is_redacted() {
+        let imported = |secret| ImportedMlKem {
+            ek: vec![9, 8],
+            secret: Some(secret),
+            source: ImportSource::GraffitoNative,
+            alg: MlKemLevel::MlKem768,
+        };
+        for (secret, want) in [
+            (MlKemSecretMaterial::Seed(Zeroizing::new([0x42u8; 64])), "Seed(<redacted>)"),
+            (MlKemSecretMaterial::Expanded(Zeroizing::new(vec![0x42u8; 64])), "Expanded(<redacted>)"),
+        ] {
+            assert_eq!(format!("{secret:?}"), want);
+            assert_eq!(format!("{secret:#?}"), want);
+            let whole = imported(secret);
+            assert_eq!(
+                format!("{whole:?}"),
+                format!("ImportedMlKem {{ ek: [9, 8], secret: Some({want}), source: GraffitoNative, alg: MlKem768 }}")
+            );
+            assert!(!format!("{whole:#?}").contains("66"), "0x42 printed: {whole:#?}");
+        }
+    }
+
+    /// The decoded armor body is wiped on drop and its buffer never grew (a
+    /// growth would free an unwiped part of the seed).
+    #[test]
+    fn native_body_decodes_into_one_wiped_buffer() {
+        let armored = armor_native_private(MlKemLevel::MlKem768, &[0x42u8; 64]);
+        let body = armored.strip_prefix(NATIVE_PRIV_BEGIN).unwrap().trim_end().strip_suffix(NATIVE_PRIV_END).unwrap();
+        let raw = decode_native_body(body).unwrap();
+        wipes(&raw);
+        assert_eq!(raw[..2], [NATIVE_FORMAT_VERSION, 0x02]);
+        assert_eq!(raw[2..], [0x42u8; 64]);
+        let b64_len = body.chars().filter(|c| !c.is_whitespace()).count();
+        let want = Vec::<u8>::with_capacity(base64::decoded_len_estimate(b64_len)).capacity();
+        assert_eq!(raw.capacity(), want, "the decode buffer was reallocated");
     }
 
     #[test]

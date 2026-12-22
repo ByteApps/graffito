@@ -2,6 +2,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use zeroize::Zeroizing;
+
 use crate::Error;
 
 use super::core_rpc::CoreRpcTransport;
@@ -319,7 +321,7 @@ impl AnyTransport {
     /// `creds` is meaningless for `electrum+`/plain Esplora bases and is
     /// simply ignored for them (Electrum needs no credentials at all —
     /// electrs already indexes every scripthash).
-    pub fn new(base: &str, creds: Option<(String, String)>) -> Result<Self, Error> {
+    pub fn new(base: &str, creds: Option<(String, Zeroizing<String>)>) -> Result<Self, Error> {
         if base.starts_with("electrum+ssl://") {
             // Out of scope for this unit (TLS + cert pinning, Sparrow-
             // style) — refused with a clear error rather than silently
@@ -599,7 +601,7 @@ mod tests {
         // error or otherwise change construction.
         let t = AnyTransport::new(
             "electrum+tcp://127.0.0.1:50001",
-            Some(("ignored".to_string(), "ignored".to_string())),
+            Some(("ignored".to_string(), Zeroizing::new("ignored".to_string()))),
         )
         .unwrap();
         assert!(matches!(t, AnyTransport::Electrum(_)));

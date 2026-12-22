@@ -23,7 +23,7 @@ use crate::Error;
 /// Every importable rendering of an identity. `None` = not derivable from
 /// this identity's material (e.g. no mnemonic for an xprv import, no
 /// private keys for watch-only).
-#[derive(Debug, Default, Clone)]
+#[derive(Default, Clone)]
 pub struct ExportFormats {
     /// The BIP-39 words (seed-derived identities only). Sensitive.
     pub mnemonic: Option<Zeroizing<String>>,
@@ -41,6 +41,36 @@ pub struct ExportFormats {
     /// seed/wallet. None for single-key or account-level-xprv imports where
     /// the master fingerprint isn't known.
     pub fingerprint: Option<String>,
+}
+
+/// Prints the public fields whole and only whether a private one is there:
+/// `Zeroizing`'s own `Debug` prints its contents, so a derived one would print
+/// the phrase, the xprv and the leaf key. Every field is named here, so a new
+/// one does not compile until it is sorted into one of the two.
+impl std::fmt::Debug for ExportFormats {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        fn redacted(v: &Option<Zeroizing<String>>) -> Option<&'static str> {
+            v.as_ref().map(|_| "<redacted>")
+        }
+        let ExportFormats {
+            mnemonic,
+            account_xprv,
+            account_xpub,
+            descriptor,
+            leaf_hex,
+            leaf_wif,
+            fingerprint,
+        } = self;
+        f.debug_struct("ExportFormats")
+            .field("mnemonic", &redacted(mnemonic))
+            .field("account_xprv", &redacted(account_xprv))
+            .field("account_xpub", account_xpub)
+            .field("descriptor", descriptor)
+            .field("leaf_hex", &redacted(leaf_hex))
+            .field("leaf_wif", &redacted(leaf_wif))
+            .field("fingerprint", fingerprint)
+            .finish()
+    }
 }
 
 fn hardened(i: u32) -> ChildNumber {
@@ -156,6 +186,26 @@ mod tests {
             f.leaf_wif.as_deref().map(|s| s.as_str()),
             Some(PrivateKey::new(leaf.private_key, bitcoin::Network::Bitcoin).to_wif().as_str())
         );
+    }
+
+    /// `Debug` prints the public formats and none of the private ones.
+    #[test]
+    fn debug_of_export_formats_redacts_the_private_ones() {
+        let f = export_formats(MNEMONIC, Network::Mainnet, 0, 5).unwrap();
+        let (xpub, desc, fp) =
+            (f.account_xpub.as_ref().unwrap(), f.descriptor.as_ref().unwrap(), f.fingerprint.as_ref().unwrap());
+        assert_eq!(
+            format!("{f:?}"),
+            format!(
+                "ExportFormats {{ mnemonic: Some(\"<redacted>\"), account_xprv: Some(\"<redacted>\"), \
+                 account_xpub: Some({xpub:?}), descriptor: Some({desc:?}), leaf_hex: Some(\"<redacted>\"), \
+                 leaf_wif: Some(\"<redacted>\"), fingerprint: Some({fp:?}) }}"
+            )
+        );
+        let pretty = format!("{f:#?}");
+        for secret in [&f.mnemonic, &f.account_xprv, &f.leaf_hex, &f.leaf_wif] {
+            assert!(!pretty.contains(secret.as_ref().unwrap().as_str()), "a private format printed");
+        }
     }
 
     #[test]

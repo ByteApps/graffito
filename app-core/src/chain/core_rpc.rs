@@ -490,7 +490,7 @@ impl CoreRpcTransport {
     ///    app would talk to the scheme's default port instead of erroring
     ///    loudly), not a degrade-gracefully case, so it's now a hard
     ///    construction error naming the bad port text.
-    pub fn new(rest: &str, creds: Option<(String, String)>) -> Result<Self, Error> {
+    pub fn new(rest: &str, creds: Option<(String, Zeroizing<String>)>) -> Result<Self, Error> {
         let (scheme, after_scheme) = rest
             .split_once("://")
             .ok_or_else(|| Error::Http("bitcoind+ URL missing a scheme".into()))?;
@@ -505,7 +505,7 @@ impl CoreRpcTransport {
             None => (None, authority),
         };
         let inline_creds = userinfo.and_then(|u| {
-            u.split_once(':').map(|(user, pass)| (user.to_string(), pass.to_string()))
+            u.split_once(':').map(|(user, pass)| (user.to_string(), Zeroizing::new(pass.to_string())))
         });
         let parse_port = |p: &str| -> Result<u16, Error> {
             p.parse::<u16>().map_err(|_| Error::Http(format!("bitcoind+ URL: invalid port {p:?}")))
@@ -546,10 +546,9 @@ impl CoreRpcTransport {
             host,
             port,
             // Explicit creds win over inline userinfo when both present.
-            // The password is wrapped in `Zeroizing` right here, at the
-            // one point a plaintext `String` briefly exists — from here on
-            // it's wiped on drop (plan §2.4).
-            creds: creds.or(inline_creds).map(|(u, p)| (u, Zeroizing::new(p))),
+            // The password arrives in a wipe-on-drop buffer and stays in it
+            // (plan §2.4).
+            creds: creds.or(inline_creds),
             client: reqwest::blocking::Client::builder()
                 .timeout(Self::RPC_TIMEOUT)
                 .build()
@@ -2172,7 +2171,7 @@ mod tests {
     fn core_rpc_transport_explicit_creds_win_over_inline() {
         let t = CoreRpcTransport::new(
             "http://alice:s3cret@127.0.0.1:8332",
-            Some(("bob".to_string(), "hunter2".to_string())),
+            Some(("bob".to_string(), Zeroizing::new("hunter2".to_string()))),
         )
         .unwrap();
         assert_eq!(creds_as_str(&t), Some(("bob", "hunter2")));

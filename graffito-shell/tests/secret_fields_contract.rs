@@ -513,3 +513,43 @@ fn import_failures_log_fixed_tokens() {
     let bad: Vec<&str> = code_lines(src).filter(|l| l.contains("cb: import err={")).collect();
     assert!(bad.is_empty(), "import_key.rs logs error text: {bad:?}");
 }
+
+/// A private key's raw bytes go straight into a wipe-on-drop buffer, and an
+/// imported ML-KEM seed is borrowed, not copied out of its own.
+#[test]
+fn raw_key_bytes_are_wrapped_where_they_are_made() {
+    let mut found = 0;
+    for (name, src) in [
+        ("derive.rs", include_str!("../../app-core/src/derive.rs")),
+        ("identity.rs", include_str!("../../app-core/src/identity.rs")),
+        ("keyexport.rs", include_str!("../../app-core/src/keyexport.rs")),
+        ("spending.rs", include_str!("../../app-core/src/spending.rs")),
+    ] {
+        for l in code_lines(without_tests(src)).filter(|l| l.contains("secret_bytes()")) {
+            found += 1;
+            assert!(l.contains("Zeroizing::new(") && l.contains("private_key.secret_bytes())"), "{name}: a plain copy of a key: {l}");
+        }
+    }
+    assert!(found >= 4, "the scan found only {found} calls: did the code move?");
+    let identity = include_str!("../../app-core/src/identity.rs");
+    assert!(identity.contains("KeyMaterial::Wif(w) => leaf.copy_from_slice(w.inner.as_ref()),"));
+    let pqkeys = include_str!("../../app-core/src/pqkeys.rs");
+    assert!(pqkeys.contains("Some(MlKemSecretMaterial::Seed(s)) => s,"), "import_to_native_private copies the seed");
+}
+
+/// The node RPC password leaves the session slot as a clone of its wiped
+/// buffer, never as a plain `String`.
+#[test]
+fn session_rpc_password_is_never_copied_plain() {
+    let src = without_tests(include_str!("../src/app/screens/settings.rs"));
+    let code: String = code_lines(src).collect::<Vec<_>>().join("\n");
+    assert!(code.contains("let Some((user, pass)) = s.keys.core_rpc_session_creds.get(&net).cloned() else {"));
+    let reads: Vec<&str> = code.split("core_rpc_session_creds.get(").skip(1).collect();
+    assert_eq!(reads.len(), 3, "a new read of the session password: check it here");
+    for r in reads {
+        let near: String = r.lines().take(6).collect::<Vec<_>>().join("\n");
+        for copy in ["p.to_string()", "pass.to_string()", "p.as_str().to_string()", "pass.as_str().to_string()"] {
+            assert!(!near.contains(copy), "a plain copy of the password: {copy}\n{near}");
+        }
+    }
+}
