@@ -85,7 +85,29 @@ fn account_xprv_equals_master_derivation() {
     assert_eq!(from_account.address, from_master.address);
 
     let leaf = leaf_from_account(&account, 0).unwrap();
-    assert_eq!(from_master.leaf_secret().unwrap(), &leaf);
+    assert_eq!(from_master.leaf_secret().unwrap(), &*leaf);
+}
+
+/// Every leaf function hands back a wipe-on-drop buffer: this does not
+/// compile when one returns a plain array. A WIF import's leaf is the key.
+#[test]
+fn leaf_functions_return_wiped_buffers() {
+    fn wipes<T: zeroize::ZeroizeOnDrop>(_: &T) {}
+    let net = Network::Mainnet;
+    let mnemonic = bip39::Mnemonic::parse(BIP86_MNEMONIC).unwrap();
+    let master = app_core::derive::master_from_mnemonic(&mnemonic, net).unwrap();
+    wipes(&leaf_from_mnemonic(&mnemonic, net, 0, 0).unwrap());
+    wipes(&leaf_from_mnemonic_chain(&mnemonic, net, 0, 1, 0).unwrap());
+    wipes(&leaf_from_master(&master, net, 0, 0).unwrap());
+    wipes(&leaf_from_master_chain(&master, net, 0, 1, 0).unwrap());
+    wipes(&leaf_from_account(&master, 0).unwrap());
+    wipes(&leaf_from_account_chain(&master, 1, 0).unwrap());
+
+    let wif = "KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn"; // private key 1
+    let id = realize(&parse_key_material(wif, net).unwrap(), net, 0, 0).unwrap();
+    let mut one = [0u8; 32];
+    one[31] = 1;
+    assert_eq!(id.leaf_secret().unwrap(), &one);
 }
 
 /// Different BIP-86 accounts are fully separate identities: different
@@ -202,7 +224,7 @@ fn prime_recovery_seed_words_import_identically() {
         let app_leaf = leaf_from_mnemonic(&mnemonic, Network::Mainnet, account, index).unwrap();
         let app_id = identity_from_leaf(&app_leaf).unwrap();
 
-        assert_eq!(app_leaf, device_leaf, "leaf s{seed_index} a{account} i{index}");
+        assert_eq!(*app_leaf, device_leaf, "leaf s{seed_index} a{account} i{index}");
         assert_eq!(app_id.enc_key, device_id.enc_key, "enc key");
         assert_eq!(app_id.output_x, device_id.output_x, "output key");
         assert_eq!(app_id.tweaked_seckey, device_id.tweaked_seckey, "signing key");
@@ -377,7 +399,7 @@ fn change_chain_account_xprv_equals_master_derivation() {
     assert_eq!(from_account.address, from_master.address);
 
     let leaf = leaf_from_account_chain(&account, 1, 3).unwrap();
-    assert_eq!(from_master.leaf_secret().unwrap(), &leaf);
+    assert_eq!(from_master.leaf_secret().unwrap(), &*leaf);
 }
 
 /// WIF and raw hex have no chain concept (single raw key, no hierarchy) —

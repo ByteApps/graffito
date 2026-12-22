@@ -130,7 +130,7 @@ pub fn import_to_native_private(
     use crate::pgp_import::MlKemSecretMaterial;
 
     let seed = match &imported.secret {
-        Some(MlKemSecretMaterial::Seed(s)) => *s,
+        Some(MlKemSecretMaterial::Seed(s)) => s,
         Some(MlKemSecretMaterial::Expanded(_)) => {
             return Err(
                 "this key's secret material is in an expanded form this app can't store — \
@@ -150,7 +150,7 @@ pub fn import_to_native_private(
         crate::pgp_import::MlKemLevel::MlKem1024 => 0x03,
     })
     .expect("pgp_import::MlKemLevel always maps to a valid MlKemAlg id");
-    let kp = MlKemKeypair::from_seed(alg, &seed);
+    let kp = MlKemKeypair::from_seed(alg, seed);
     let armor = export_private_armor(&kp);
     Ok((kp, armor))
 }
@@ -330,7 +330,7 @@ mod tests {
         let expected = MlKemKeypair::from_seed(MlKemAlg::MlKem768, &seed);
         let imported = ImportedMlKem {
             ek: expected.ek().to_vec(),
-            secret: Some(MlKemSecretMaterial::Seed(seed)),
+            secret: Some(MlKemSecretMaterial::Seed(zeroize::Zeroizing::new(seed))),
             source: ImportSource::GraffitoNative,
             alg: PgpLevel::MlKem768,
         };
@@ -368,7 +368,7 @@ mod tests {
 
         let imported = ImportedMlKem {
             ek: vec![0u8; MlKemAlg::MlKem768.ek_len()],
-            secret: Some(MlKemSecretMaterial::Expanded(vec![0u8; 2400])),
+            secret: Some(MlKemSecretMaterial::Expanded(zeroize::Zeroizing::new(vec![0u8; 2400]))),
             source: ImportSource::GraffitoNative,
             alg: PgpLevel::MlKem768,
         };

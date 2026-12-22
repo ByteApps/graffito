@@ -402,7 +402,7 @@ pub struct RefreshResult {
 pub fn open_client(
     base: &str,
     network: Network,
-    creds: Option<(String, String)>,
+    creds: Option<(String, Zeroizing<String>)>,
 ) -> Result<ChainClient<AnyTransport>, app_core::Error> {
     let transport = AnyTransport::new(base, creds)?;
     if let AnyTransport::Electrum(t) = &transport {
@@ -490,7 +490,7 @@ pub fn wrong_chain_err(network: Network) -> app_core::Error {
 pub fn open_client_watched(
     base: &str,
     network: Network,
-    creds: Option<(String, String)>,
+    creds: Option<(String, Zeroizing<String>)>,
     descriptors: &[app_core::chain::WatchDescriptor],
 ) -> Result<ChainClient<AnyTransport>, app_core::Error> {
     let client = open_client(base, network, creds)?;

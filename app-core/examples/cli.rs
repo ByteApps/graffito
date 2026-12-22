@@ -49,7 +49,7 @@ fn network(s: &str) -> Network {
 /// every other `.expect()` in this CLI.
 fn open_client(base: &str, network: Network) -> ChainClient<AnyTransport> {
     let creds = match (std::env::var("CORE_RPC_USER"), std::env::var("CORE_RPC_PASS")) {
-        (Ok(user), Ok(pass)) => Some((user, pass)),
+        (Ok(user), Ok(pass)) => Some((user, zeroize::Zeroizing::new(pass))),
         _ => None,
     };
     ChainClient::new(AnyTransport::new(base, creds).expect("<base-url> parse"), network)
@@ -1499,7 +1499,7 @@ fn main() {
             let transport = app_core::chain::AnyTransport::new(
                 &args[2],
                 match (std::env::var("CORE_RPC_USER"), std::env::var("CORE_RPC_PASS")) {
-                    (Ok(user), Ok(pass)) => Some((user, pass)),
+                    (Ok(user), Ok(pass)) => Some((user, zeroize::Zeroizing::new(pass))),
                     _ => None,
                 },
             )

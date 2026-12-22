@@ -65,7 +65,12 @@ fn env_switch_alone_keeps_every_entry_point_in_memory() {
 
     keychain::store_rpc_creds(net, "u", "p").unwrap();
     no_real_calls("store_rpc_creds");
-    assert_eq!(keychain::load_rpc_creds(net).unwrap(), Some(("u".into(), "p".into())));
+    // The stored item, byte for byte: both backends share this format.
+    let raw = keychain::load_secret_protected(&format!("rpc-creds-{net}"), "").unwrap();
+    assert_eq!(raw.as_deref(), Some("u\np"));
+    no_real_calls("load_secret_protected");
+    let creds = keychain::load_rpc_creds(net).unwrap();
+    assert_eq!(creds.as_ref().map(|(u, p)| (u.as_str(), p.as_str())), Some(("u", "p")));
     no_real_calls("load_rpc_creds");
     keychain::delete_rpc_creds(net).unwrap();
     no_real_calls("delete_rpc_creds");

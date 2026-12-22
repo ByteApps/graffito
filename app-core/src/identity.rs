@@ -558,23 +558,24 @@ pub fn realize(
     index: u32,
 ) -> Result<AppIdentity, Error> {
     let mut mlkem_root = None;
-    // Filled in place, so a hex key is copied straight into the wiped buffer.
+    // A hex or WIF key is copied straight into this wiped buffer; the derive
+    // functions return one of their own.
     let mut leaf = Zeroizing::new([0u8; 32]);
     match material {
         KeyMaterial::Mnemonic(m) => {
             let master = master_from_mnemonic(m, network)?;
             mlkem_root = Some(MlKemRoot::from_master(&master, network, account, index)?);
-            *leaf = leaf_from_mnemonic(m, network, account, index)?;
+            leaf = leaf_from_mnemonic(m, network, account, index)?;
         }
         KeyMaterial::Xprv(x) => match x.depth {
             0 => {
                 mlkem_root = Some(MlKemRoot::from_master(x, network, account, index)?);
-                *leaf = leaf_from_master(x, network, account, index)?;
+                leaf = leaf_from_master(x, network, account, index)?;
             }
-            3 => *leaf = leaf_from_account(x, index)?,
+            3 => leaf = leaf_from_account(x, index)?,
             d => return Err(Error::XprvDepth(d)),
         },
-        KeyMaterial::Wif(w) => *leaf = w.inner.secret_bytes(),
+        KeyMaterial::Wif(w) => leaf.copy_from_slice(w.inner.as_ref()),
         KeyMaterial::Hex(k) => leaf.copy_from_slice(&k[..]),
         KeyMaterial::Xpub(src) => {
             // The notebook address is the descriptor's receive leaf at
@@ -628,7 +629,7 @@ pub fn realize_change(
     index: u32,
 ) -> Result<AppIdentity, Error> {
     const NEEDS_HD: &str = "change chain needs a BIP-39 seed or master/account xprv identity";
-    let leaf: Zeroizing<[u8; 32]> = Zeroizing::new(match material {
+    let leaf: Zeroizing<[u8; 32]> = match material {
         KeyMaterial::Mnemonic(m) => leaf_from_mnemonic_chain(m, network, account, 1, index)?,
         KeyMaterial::Xprv(x) => match x.depth {
             0 => leaf_from_master_chain(x, network, account, 1, index)?,
@@ -638,7 +639,7 @@ pub fn realize_change(
         KeyMaterial::Wif(_) | KeyMaterial::Hex(_) | KeyMaterial::Xpub(_) => {
             return Err(Error::Funding(NEEDS_HD.into()))
         }
-    });
+    };
     let identity = identity_from_leaf(&leaf)?;
     let address = identity.address(network);
     Ok(AppIdentity {

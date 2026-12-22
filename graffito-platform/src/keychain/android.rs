@@ -752,20 +752,12 @@ fn rpc_account(network: &str) -> String {
     format!("rpc-creds-{network}")
 }
 
-fn encode_rpc_creds(user: &str, pass: &str) -> String {
-    format!("{user}\n{pass}")
-}
-
-fn decode_rpc_creds(blob: &str) -> Option<(String, String)> {
-    blob.split_once('\n').map(|(u, p)| (u.to_string(), p.to_string()))
-}
-
 pub fn store_rpc_creds(network: &str, user: &str, pass: &str) -> Result<(), String> {
     crate::trace::call();
-    store_secret_protected(&rpc_account(network), &encode_rpc_creds(user, pass), false)
+    store_secret_protected(&rpc_account(network), &super::encode_rpc_creds(user, pass), false)
 }
 
-pub fn load_rpc_creds(network: &str) -> Result<Option<(String, String)>, String> {
+pub fn load_rpc_creds(network: &str) -> Result<Option<(String, zeroize::Zeroizing<String>)>, String> {
     crate::trace::call();
     // A lost key behaves like "no stored credentials" (the load already
     // logged `cb: keystore key-lost account=rpc`): the user retypes them and
@@ -773,7 +765,7 @@ pub fn load_rpc_creds(network: &str) -> Result<Option<(String, String)>, String>
     // key material, so there is nothing to recover.
     match load_secret_protected(&rpc_account(network), "") {
         Err(e) if is_key_lost(&e) => Ok(None),
-        r => Ok(r?.and_then(|v| decode_rpc_creds(&v))),
+        r => Ok(r?.map(zeroize::Zeroizing::new).and_then(|v| super::decode_rpc_creds(&v))),
     }
 }
 

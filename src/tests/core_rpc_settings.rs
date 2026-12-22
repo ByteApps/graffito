@@ -62,18 +62,18 @@ fn persist_default_respects_explicit_value() {
 
 #[test]
 fn resolve_creds_persist_on_uses_keychain_source() {
-    let keychain = Some(("alice".to_string(), "s3cr3t".to_string()));
-    let session = Some(("bob".to_string(), "wrongsource".to_string()));
+    let keychain = Some(("alice".to_string(), Zeroizing::new("s3cr3t".to_string())));
+    let session = Some(("bob".to_string(), Zeroizing::new("wrongsource".to_string())));
     let got = resolve_core_rpc_creds("bitcoind+http://10.0.0.1:8332", true, keychain, session);
-    assert_eq!(got, Some(("alice".to_string(), "s3cr3t".to_string())));
+    assert_eq!(got, Some(("alice".to_string(), Zeroizing::new("s3cr3t".to_string()))));
 }
 
 #[test]
 fn resolve_creds_persist_off_uses_session_source() {
-    let keychain = Some(("alice".to_string(), "s3cr3t".to_string()));
-    let session = Some(("bob".to_string(), "sess-pass".to_string()));
+    let keychain = Some(("alice".to_string(), Zeroizing::new("s3cr3t".to_string())));
+    let session = Some(("bob".to_string(), Zeroizing::new("sess-pass".to_string())));
     let got = resolve_core_rpc_creds("bitcoind+http://10.0.0.1:8332", false, keychain, session);
-    assert_eq!(got, Some(("bob".to_string(), "sess-pass".to_string())));
+    assert_eq!(got, Some(("bob".to_string(), Zeroizing::new("sess-pass".to_string()))));
 }
 
 #[test]
@@ -81,7 +81,7 @@ fn resolve_creds_esplora_base_short_circuits_regardless_of_switch() {
     // Neither source is consulted for a non-`bitcoind+` base — proves
     // Esplora never touches either the Keychain-shaped input or the
     // session-shaped input, whichever the switch would otherwise pick.
-    let some_creds = Some(("alice".to_string(), "s3cr3t".to_string()));
+    let some_creds = Some(("alice".to_string(), Zeroizing::new("s3cr3t".to_string())));
     assert_eq!(
         resolve_core_rpc_creds(
             "https://mempool.example/api",

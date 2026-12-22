@@ -411,9 +411,9 @@ pub fn parse_core_rpc_save_creds(config: &serde_json::Value) -> HashMap<String, 
 pub fn resolve_core_rpc_creds(
     base: &str,
     persist: bool,
-    keychain_creds: Option<(String, String)>,
-    session_creds: Option<(String, String)>,
-) -> Option<(String, String)> {
+    keychain_creds: Option<(String, Zeroizing<String>)>,
+    session_creds: Option<(String, Zeroizing<String>)>,
+) -> Option<(String, Zeroizing<String>)> {
     if !base.starts_with("bitcoind+") {
         return None;
     }
@@ -710,7 +710,7 @@ pub fn update_node_backend_ui(&mut self) {
         match st.keys.core_rpc_session_creds.get(st.network.as_str()) {
             Some((user, pass)) => {
                 st.view.settings.node_core_user = user.clone().into();
-                st.view.settings.node_core_pass = pass.to_string().into();
+                st.view.settings.node_core_pass = pass.clone().into();
             }
             None => {
                 st.view.settings.node_core_user = "".into();
@@ -990,7 +990,7 @@ pub fn update_identity_flags(&mut self) {
 /// auth-required node then answers 401, which the caller already surfaces
 /// as an ordinary network error — never a panic, never a credential in a
 /// log line either way.
-pub fn core_rpc_creds_for(&self, base: &str, network: Network) -> Option<(String, String)> {
+pub fn core_rpc_creds_for(&self, base: &str, network: Network) -> Option<(String, Zeroizing<String>)> {
     let st = self;
     if !base.starts_with("bitcoind+") {
         return None;
@@ -999,7 +999,7 @@ pub fn core_rpc_creds_for(&self, base: &str, network: Network) -> Option<(String
     let keychain_creds =
         if persist { keychain::load_rpc_creds(network.as_str()).ok().flatten() } else { None };
     let session_creds = if !persist {
-        st.keys.core_rpc_session_creds.get(network.as_str()).map(|(u, p)| (u.clone(), p.to_string()))
+        st.keys.core_rpc_session_creds.get(network.as_str()).cloned()
     } else {
         None
     };
@@ -1025,9 +1025,7 @@ pub fn flush_core_rpc_migration(&mut self) {
     }
     let pending: Vec<String> = s.core_rpc_migrate_pending.drain().collect();
     for net in pending {
-        let Some((user, pass)) =
-            s.keys.core_rpc_session_creds.get(&net).map(|(u, p)| (u.clone(), p.to_string()))
-        else {
+        let Some((user, pass)) = s.keys.core_rpc_session_creds.get(&net).cloned() else {
             continue;
         };
         let persist = core_rpc_persist_default_true(&s.core_rpc_save_creds, &net);
@@ -1690,5 +1688,31 @@ mod tests {
         assert_eq!((user.as_str(), pass.as_str()), ("alice", " test pass "));
         st.dispatch_settings(set("", ""));
         assert!(!st.keys.core_rpc_session_creds.contains_key(&net), "clearing both fields removes it");
+    }
+
+    /// A password stripped from a saved node URL reaches the keychain item as
+    /// it was, in the stored `user`, newline, `pass` form, and leaves the
+    /// session slot. The stub `State` keeps this in the in-memory keychain.
+    #[test]
+    fn migrated_rpc_password_is_stored_unchanged() {
+        let mut st = State::stub(
+            Arc::new(TestHost::new()),
+            Network::Signet,
+            HashMap::new(),
+            HashMap::new(),
+            HashMap::new(),
+            HashMap::new(),
+        );
+        assert!(graffito_platform::memory_keychain_forced());
+        let net = Network::Signet.as_str().to_string();
+        let creds = ("alice".to_string(), Zeroizing::new(" test pass ".to_string()));
+        st.keys.core_rpc_session_creds.insert(net.clone(), creds.clone());
+        st.core_rpc_migrate_pending.insert(net.clone());
+        st.flush_core_rpc_migration();
+        assert!(st.keys.core_rpc_session_creds.is_empty() && st.core_rpc_migrate_pending.is_empty());
+        let raw = keychain::load_secret_protected("rpc-creds-signet", "").unwrap();
+        assert_eq!(raw.as_deref(), Some("alice\n test pass "));
+        assert_eq!(st.core_rpc_creds_for("bitcoind+http://127.0.0.1:1", Network::Signet), Some(creds));
+        keychain::delete_rpc_creds(&net).unwrap();
     }
 }

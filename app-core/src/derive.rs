@@ -67,7 +67,7 @@ pub fn leaf_from_master_chain(
     account: u32,
     chain: u32,
     index: u32,
-) -> Result<[u8; 32], Error> {
+) -> Result<Zeroizing<[u8; 32]>, Error> {
     let secp = Secp256k1::new();
     let path = [
         hardened(86),
@@ -79,7 +79,7 @@ pub fn leaf_from_master_chain(
     let leaf = master
         .derive_priv(&secp, &path)
         .map_err(|e| Error::Xprv(e.to_string()))?;
-    Ok(leaf.private_key.secret_bytes())
+    Ok(Zeroizing::new(leaf.private_key.secret_bytes()))
 }
 
 /// The child private key behind a notebook's ML-KEM receive key, at
@@ -116,24 +116,24 @@ pub fn leaf_from_master(
     network: Network,
     account: u32,
     index: u32,
-) -> Result<[u8; 32], Error> {
+) -> Result<Zeroizing<[u8; 32]>, Error> {
     leaf_from_master_chain(master, network, account, 0, index)
 }
 
 /// {chain}/{index} below an account-level (depth-3, e.g. 86'/coin'/n')
 /// xprv. `chain` 0 = receive, 1 = change.
-pub fn leaf_from_account_chain(account: &Xpriv, chain: u32, index: u32) -> Result<[u8; 32], Error> {
+pub fn leaf_from_account_chain(account: &Xpriv, chain: u32, index: u32) -> Result<Zeroizing<[u8; 32]>, Error> {
     let secp = Secp256k1::new();
     let leaf = account
         .derive_priv(&secp, &[normal(chain), normal(index)])
         .map_err(|e| Error::Xprv(e.to_string()))?;
-    Ok(leaf.private_key.secret_bytes())
+    Ok(Zeroizing::new(leaf.private_key.secret_bytes()))
 }
 
 /// 0/{index} below an account-level (depth-3, e.g. 86'/coin'/n') xprv.
 /// FROZEN (see module doc) — delegates to [`leaf_from_account_chain`] with
 /// `chain=0`, byte-identical to before the change-chain addition.
-pub fn leaf_from_account(account: &Xpriv, index: u32) -> Result<[u8; 32], Error> {
+pub fn leaf_from_account(account: &Xpriv, index: u32) -> Result<Zeroizing<[u8; 32]>, Error> {
     leaf_from_account_chain(account, 0, index)
 }
 
@@ -171,7 +171,7 @@ pub fn leaf_from_mnemonic_chain(
     account: u32,
     chain: u32,
     index: u32,
-) -> Result<[u8; 32], Error> {
+) -> Result<Zeroizing<[u8; 32]>, Error> {
     let master = master_from_mnemonic(mnemonic, network)?;
     leaf_from_master_chain(&master, network, account, chain, index)
 }
@@ -184,6 +184,6 @@ pub fn leaf_from_mnemonic(
     network: Network,
     account: u32,
     index: u32,
-) -> Result<[u8; 32], Error> {
+) -> Result<Zeroizing<[u8; 32]>, Error> {
     leaf_from_mnemonic_chain(mnemonic, network, account, 0, index)
 }
