@@ -39,6 +39,14 @@ fn is_host_port(s: &str) -> bool {
         && port.is_none_or(port_ok)
 }
 
+/// Whether a `:` left in `host`, once its port is off, belongs to an IPv6
+/// address (with a zone or not, in brackets or not). No other host has one.
+pub(super) fn colons_only_in_ipv6(host: &str) -> bool {
+    let addr = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
+    let addr = addr.split_once('%').map_or(addr, |(a, _)| a);
+    !host.contains(':') || addr.parse::<std::net::Ipv6Addr>().is_ok()
+}
+
 /// THE rule for where the userinfo of a node URL ends: the index of its `@`
 /// in `rest` (the text after `scheme://`), or `None` when there is none.
 ///
@@ -648,18 +656,17 @@ impl CoreRpcTransport {
     ///    "no port was given at all". That's a silent wrong-config bug (the
     ///    app would talk to the scheme's default port instead of erroring
     ///    loudly), not a degrade-gracefully case, so it's now a hard
-    ///    construction error naming the bad port text (unless the URL holds
-    ///    an `@`: then the text could be a piece of a password).
+    ///    construction error.
+    ///
+    /// An error names the problem and quotes no part of the URL: it is shown
+    /// and logged.
     pub fn new(rest: &str, creds: Option<(String, Zeroizing<String>)>) -> Result<Self, Error> {
-        // An error quotes the URL only when it holds no `@`: with one, any
-        // piece of it may be a piece of the password.
-        let quote = |text: String| if rest.contains('@') { String::new() } else { text };
         let (scheme, after_scheme) = rest
             .split_once("://")
             .filter(|(s, _)| !rest.contains('@') || is_url_scheme(s))
             .ok_or_else(|| Error::Http("bitcoind+ URL missing a scheme".into()))?;
         if scheme != "http" && scheme != "https" {
-            return Err(Error::Http(format!("unsupported bitcoind+ scheme{}", quote(format!(": {scheme}")))));
+            return Err(Error::Http("unsupported bitcoind+ scheme".into()));
         }
         // The userinfo goes first: a password may hold a `/`.
         let (after_userinfo, inline_creds) = split_core_userinfo(after_scheme);
@@ -667,8 +674,7 @@ impl CoreRpcTransport {
         // endpoint has none.
         let hostport = after_userinfo.split('/').next().unwrap_or(after_userinfo);
         let parse_port = |p: &str| -> Result<u16, Error> {
-            p.parse::<u16>()
-                .map_err(|_| Error::Http(format!("bitcoind+ URL: invalid port{}", quote(format!(" {p:?}")))))
+            p.parse::<u16>().map_err(|_| Error::Http("bitcoind+ URL: invalid port".into()))
         };
         let (host, port): (String, Option<u16>) = if let Some(after_bracket) = hostport.strip_prefix('[') {
             // Bracketed IPv6 literal: `[addr]` or `[addr]:port`. Find the
@@ -685,10 +691,7 @@ impl CoreRpcTransport {
                     Some(digits) if !digits.is_empty() => Some(parse_port(digits)?),
                     Some(_) => return Err(Error::Http("bitcoind+ URL: empty port after ':'".into())),
                     None => {
-                        return Err(Error::Http(format!(
-                            "bitcoind+ URL: unexpected text after IPv6 literal{}",
-                            quote(format!(": {p:?}"))
-                        )))
+                        return Err(Error::Http("bitcoind+ URL: unexpected text after IPv6 literal".into()))
                     }
                 },
             };
@@ -701,6 +704,9 @@ impl CoreRpcTransport {
         };
         if host.is_empty() {
             return Err(Error::Http("bitcoind+ URL missing a host".into()));
+        }
+        if !colons_only_in_ipv6(&host) {
+            return Err(Error::Http("bitcoind+ URL: invalid host".into()));
         }
         Ok(CoreRpcTransport {
             scheme: scheme.to_string(),
@@ -2471,15 +2477,30 @@ mod tests {
         }
     }
 
-    /// Without an `@` there is no userinfo, and the errors still name the text.
+    /// An error names the problem and quotes no part of the URL.
     #[test]
-    fn errors_without_userinfo_still_name_the_bad_text() {
+    fn url_errors_quote_no_part_of_the_url() {
         for (url, want) in [
-            ("http://host:abc", "bitcoind+ URL: invalid port \"abc\""),
-            ("http://[::1]x", "bitcoind+ URL: unexpected text after IPv6 literal: \"x\""),
-            ("ftp://host:1", "unsupported bitcoind+ scheme: ftp"),
+            ("Qzq:Wxw", "bitcoind+ URL missing a scheme"),
+            ("Qzq://Wxw:1", "unsupported bitcoind+ scheme"),
+            ("http://Qzq:Wxw", "bitcoind+ URL: invalid port"),
+            ("http://Qzq:999999", "bitcoind+ URL: invalid port"),
+            ("http://[::1]:Wxw", "bitcoind+ URL: invalid port"),
+            ("http://[::1]Wxw", "bitcoind+ URL: unexpected text after IPv6 literal"),
+            ("http://[Qzq:Wxw", "bitcoind+ URL: unterminated IPv6 literal, missing ']'"),
+            ("http://[::1]:", "bitcoind+ URL: empty port after ':'"),
+            ("http://:8332", "bitcoind+ URL missing a host"),
+            ("http://Qzq:Wxw:8332", "bitcoind+ URL: invalid host"),
+            ("http://[Qzq:Wxw]:8332", "bitcoind+ URL: invalid host"),
         ] {
-            assert!(CoreRpcTransport::new(url, None).unwrap_err().to_string().contains(want), "{url}");
+            let e = AnyTransport::new(&format!("bitcoind+{url}"), None).err().expect(url);
+            assert_eq!(e.to_string(), format!("http: {want}"), "{url}");
+            let debug = format!("{e:?}");
+            assert!(!debug.contains("Qzq") && !debug.contains("Wxw") && !debug.contains("999999"), "{debug}");
+        }
+        // An IPv6 address still parses, in brackets or not.
+        for (url, host) in [("http://[::1]:8332", "::1"), ("http://::1:8332", "::1"), ("http://[fe80::1%en0]:1", "fe80::1%en0")] {
+            assert_eq!(CoreRpcTransport::new(url, None).expect(url).host, host);
         }
     }
 

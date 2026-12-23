@@ -46,6 +46,7 @@ use sha2::{Digest, Sha256};
 
 use crate::Error;
 
+use super::core_rpc::colons_only_in_ipv6;
 use super::esplora_shape;
 use super::transport::Transport;
 
@@ -120,11 +121,12 @@ impl std::fmt::Debug for ElectrumTransport {
 impl ElectrumTransport {
     /// `rest` is the base URL with the `electrum+` prefix already stripped
     /// by [`super::transport::AnyTransport::new`] — e.g. `tcp://host:port`.
-    /// `electrum+ssl://` is refused one layer up, before this ever runs.
+    /// `electrum+ssl://` is refused one layer up, before this ever runs. An
+    /// error names the problem and quotes no part of the URL.
     pub fn new(rest: &str) -> Result<Self, Error> {
         let after = rest
             .strip_prefix("tcp://")
-            .ok_or_else(|| Error::Http(format!("electrum+ URL must be tcp://host:port (got {rest:?})")))?;
+            .ok_or_else(|| Error::Http("electrum+ URL: only the tcp scheme is supported".into()))?;
         // Tolerate (and ignore) a stray trailing path/slash, same tolerance
         // `CoreRpcTransport::new` gives its own RPC endpoint.
         let authority = after.split('/').next().unwrap_or(after);
@@ -133,8 +135,10 @@ impl ElectrumTransport {
         if host.is_empty() {
             return Err(Error::Http("electrum+tcp URL missing a host".into()));
         }
-        let port: u16 =
-            port.parse().map_err(|_| Error::Http(format!("electrum+tcp URL: invalid port {port:?}")))?;
+        let port: u16 = port.parse().map_err(|_| Error::Http("electrum+tcp URL: invalid port".into()))?;
+        if host.contains('@') || !colons_only_in_ipv6(host) {
+            return Err(Error::Http("electrum+tcp URL: invalid host".into()));
+        }
         Ok(ElectrumTransport {
             host: host.to_string(),
             port,
@@ -1382,6 +1386,30 @@ mod tests {
     #[test]
     fn new_rejects_missing_port() {
         assert!(ElectrumTransport::new("tcp://127.0.0.1").is_err());
+    }
+
+    /// An error names the problem and quotes no part of the URL.
+    #[test]
+    fn url_errors_quote_no_part_of_the_url() {
+        for (url, want) in [
+            ("Qzq:Wxw", "electrum+ URL: only the tcp scheme is supported"),
+            ("http://Qzq:Wxw", "electrum+ URL: only the tcp scheme is supported"),
+            ("tcp://Wxw", "electrum+tcp URL missing a port"),
+            ("tcp://:50001", "electrum+tcp URL missing a host"),
+            ("tcp://Qzq:Wxw", "electrum+tcp URL: invalid port"),
+            ("tcp://[::1]:Wxw", "electrum+tcp URL: invalid port"),
+            ("tcp://Qzq:Wxw:50001", "electrum+tcp URL: invalid host"),
+            ("tcp://Qzq:Wxw@h:50001", "electrum+tcp URL: invalid host"),
+            ("tcp://Wxw@h:50001", "electrum+tcp URL: invalid host"),
+        ] {
+            let e = ElectrumTransport::new(url).expect_err(url);
+            assert_eq!(e.to_string(), format!("http: {want}"), "{url}");
+            let debug = format!("{e:?}");
+            assert!(!debug.contains("Qzq") && !debug.contains("Wxw"), "{debug}");
+        }
+        for (url, host) in [("tcp://::1:50001", "::1"), ("tcp://[::1]:50001", "[::1]"), ("tcp://fe80::1%en0:1", "fe80::1%en0")] {
+            assert_eq!(ElectrumTransport::new(url).expect(url).host, host);
+        }
     }
 
     #[test]

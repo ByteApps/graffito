@@ -1173,11 +1173,48 @@ fn a_node_address_error_never_quotes_what_was_typed() {
     assert_eq!(compose_electrum_url("alice:s3cret", Network::Regtest).unwrap_err(), "invalid port");
 }
 
+/// The same for an address that was saved as typed: the scans that then fail
+/// name the problem only. The errors come from the real transports.
+#[test]
+fn a_scan_with_a_bad_node_address_never_quotes_it() {
+    use app_core::chain::{AnyTransport, Transport};
+    for (typed, why) in [
+        ("bitcoind+http://alice:s3cret", "http: bitcoind+ URL: invalid port"),
+        ("bitcoind+http://[::1]:s3cret", "http: bitcoind+ URL: invalid port"),
+        ("bitcoind+http://alice:s3cret:8332", "http: bitcoind+ URL: invalid host"),
+        ("bitcoind+s3cret://h", "http: unsupported bitcoind+ scheme"),
+        ("electrum+tcp://alice:s3cret", "http: electrum+tcp URL: invalid port"),
+        ("electrum+tcp://alice:s3cret:50001", "http: electrum+tcp URL: invalid host"),
+        ("electrum+tcp://s3cret", "http: electrum+tcp URL missing a port"),
+        ("electrum+http://alice:s3cret", "http: electrum+ URL: only the tcp scheme is supported"),
+        ("http://alice:s3cret", "http: node URL: builder error: invalid port number"),
+        ("http://alice:s3cret:80", "http: node URL: builder error: invalid port number"),
+    ] {
+        let raw = AnyTransport::new(typed, None).and_then(|t| t.get_text("/blocks/tip/height")).unwrap_err().to_string();
+        let mut st = wallet(ABANDON, &[50_000], &[], &[]);
+        st.node_urls.insert("regtest".into(), typed.into());
+        st.dispatch_ui(crate::UiAction::SelectTab(crate::ShellTab::Wallet));
+        end_scan(&mut st, Some(Err(raw.clone())));
+        assert_eq!(st.view.ui.status, format!("Couldn't refresh your notes: {why}"), "{typed}");
+        end_wallet_scan(&mut st, Err(&raw), Err(&raw), Err(&raw));
+        assert_eq!(st.view.ui.status, format!("Couldn't refresh your notes: {why}"), "{typed}");
+        fail_spending_scan(&mut st, &raw);
+        assert_eq!(st.view.ui.status, format!("spending wallet scan failed: {why}"), "{typed}");
+    }
+}
+
 // ---- a scan of the whole wallet -----------------------------------------------
 
 /// The end of a refresh on the Wallet tab: the open notebook, the other one,
 /// and the change chain.
 fn end_wallet_scan(st: &mut State, open: Result<(), &str>, other: Result<(), &str>, change: Result<(), &str>) {
+    st.set_sync_status(crate::copy::SYNCING);
+    let shown = st.view.ui.status.to_string();
+    end_wallet_scan_over(st, &shown, open, other, change);
+}
+
+/// The same with `shown` on screen when it ends.
+fn end_wallet_scan_over(st: &mut State, shown: &str, open: Result<(), &str>, other: Result<(), &str>, change: Result<(), &str>) {
     use app_core::notes_core::bundle::SyncBundle;
     let found = |r: Result<(), &str>| {
         r.map(|_| SyncBundle { network: "regtest".into(), full: true, tip_height: 2, ..Default::default() }).map_err(str::to_string)
@@ -1198,7 +1235,7 @@ fn end_wallet_scan(st: &mut State, open: Result<(), &str>, other: Result<(), &st
         ],
         change: change.map(|_| Vec::new()).map_err(str::to_string),
     };
-    st.set_sync_status(crate::copy::SYNCING);
+    st.view.ui.status = shown.into();
     st.apply_wallet_stores_refresh_result(r);
 }
 
@@ -1238,6 +1275,84 @@ fn a_failed_refresh_of_the_wallet_tab_says_so_until_one_goes_well() {
     assert_eq!(st.view.ui.status, "Couldn't reach the network. Check your connection or your node in Settings.");
     end_wallet_scan(&mut st, Ok(()), Ok(()), Ok(()));
     assert_eq!(st.view.ui.status, "");
+}
+
+/// A refresh of the Wallet tab can end after the user has moved on. Only a
+/// screen with a refresh of its own, or Settings, gives its result; any other
+/// keeps its own message and loses only this scan's progress.
+#[test]
+fn a_wallet_refresh_that_ends_on_a_form_leaves_its_status_alone() {
+    let down = || Err("transport: operation timed out");
+    let on_tab = |tab| {
+        let mut st = wallet(ABANDON, &[50_000], &[60_000], &[]);
+        st.dispatch_ui(crate::UiAction::SelectTab(tab));
+        st
+    };
+    let sweep = || {
+        let mut st = on_tab(crate::ShellTab::Wallet);
+        open_sweep(&mut st, "sweep");
+        assert_eq!(st.view.ui.screen, Route::Sweep);
+        st
+    };
+    let compose = || {
+        let mut st = on_tab(crate::ShellTab::Notes);
+        st.dispatch_notebooks(crate::NotebooksAction::OpenNotebook(0));
+        st.dispatch_home(crate::HomeAction::ComposeOpen);
+        st.on_pick_contact("self".into());
+        assert_eq!(st.view.ui.screen, Route::Compose);
+        st
+    };
+    let review = || {
+        let mut st = wallet(ABANDON, &[50_000], &[60_000], &[]);
+        note_to_review(&mut st, None, vec![], "");
+        assert_eq!(st.view.ui.screen, Route::Confirm);
+        st
+    };
+    let forms: [&dyn Fn() -> State; 3] = [&sweep, &compose, &review];
+    for form in forms {
+        let mut st = form();
+        for (open, other, change) in
+            [(down(), down(), down()), (down(), Ok(()), Ok(())), (Ok(()), down(), Ok(())), (Ok(()), Ok(()), down()), (Ok(()), Ok(()), Ok(()))]
+        {
+            for own in ["", "The form's own message"] {
+                let what = format!("{:?} {open:?} {other:?} {change:?}", st.view.ui.screen);
+                end_wallet_scan_over(&mut st, own, open, other, change);
+                assert_eq!(st.view.ui.status, own, "{what}");
+                end_wallet_scan(&mut st, open, other, change);
+                assert_eq!(st.view.ui.status, "", "{what}: the progress text goes");
+            }
+        }
+        // A failure carried over from another screen goes with the next good scan.
+        end_wallet_scan_over(&mut st, crate::copy::SYNC_FAILED, Ok(()), Ok(()), Ok(()));
+        assert_eq!(st.view.ui.status, "");
+        // Results that the store refuses are a failure too.
+        st.store.as_mut().unwrap().identity_fingerprint = "00".repeat(32);
+        end_wallet_scan_over(&mut st, "The form's own message", Ok(()), Ok(()), Ok(()));
+        assert_eq!(st.view.ui.status, "The form's own message");
+    }
+
+    // The controls: the screens with a refresh, and Settings in its own words.
+    let home = || {
+        let mut st = on_tab(crate::ShellTab::Notes);
+        st.dispatch_notebooks(crate::NotebooksAction::OpenNotebook(0));
+        st
+    };
+    let activity = || {
+        let mut st = home();
+        st.dispatch_ui(crate::UiAction::OpenActivity);
+        st
+    };
+    for (mut st, screen, want) in [
+        (on_tab(crate::ShellTab::Notes), Route::Notebooks, crate::copy::SYNC_FAILED),
+        (home(), Route::Home, crate::copy::SYNC_FAILED),
+        (on_tab(crate::ShellTab::Wallet), Route::Coins, crate::copy::SYNC_FAILED),
+        (activity(), Route::Activity, crate::copy::SYNC_FAILED),
+        (on_tab(crate::ShellTab::Settings), Route::Settings, crate::copy::SYNC_FAILED_SETTINGS),
+    ] {
+        assert_eq!(st.view.ui.screen, screen);
+        end_wallet_scan(&mut st, Ok(()), down(), Ok(()));
+        assert_eq!(st.view.ui.status, want, "{screen:?}");
+    }
 }
 
 /// Only the spending wallet's scan that follows a refresh on its own keeps

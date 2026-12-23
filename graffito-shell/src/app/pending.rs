@@ -2296,6 +2296,16 @@ pub(crate) fn show_spending_scan(&mut self, start: SpendingScanStart) {
     }
 }
 
+/// Whether the screen gives the result of a wallet-wide scan: those with a
+/// refresh of the notes, which a failure tells the user to tap, and Settings,
+/// which words it for itself. The others have forms and messages of their own.
+fn shows_wallet_scan_result(&self) -> bool {
+    matches!(
+        self.view.ui.screen,
+        Route::Notebooks | Route::Home | Route::Coins | Route::Activity | Route::Settings
+    )
+}
+
 /// The end of a wallet-wide scan. One that went well leaves no status, except
 /// that Settings keeps its own messages. One that failed, in any notebook or
 /// on the change chain, leaves its failure (`failed`: the first error) until
@@ -2610,6 +2620,8 @@ pub fn apply_wallet_stores_refresh_result(&mut self, r: WalletStoresRefreshResul
     let failed = r.results.iter().find_map(|n| n.bundle.as_ref().err()).or(r.change.as_ref().err()).cloned();
     // The open notebook's results were fetched but could not be used.
     let mut not_applied = false;
+    // What this screen shows, before a result is applied and says its own.
+    let shown = st.view.ui.status.clone();
     let material =
         st.keys.material.as_deref().and_then(|m| parse_key_material(m, st.network).ok());
     let notebook_spks = st.notebook_spks_for();
@@ -2641,7 +2653,13 @@ pub fn apply_wallet_stores_refresh_result(&mut self, r: WalletStoresRefreshResul
     }
     scanned += 1; // the snapshot-time-active notebook, unconditionally
     println!("cb: {label} notebooks={scanned}");
-    if !not_applied {
+    if !st.shows_wallet_scan_result() {
+        // The user has moved on: this screen keeps its own status. The scan's
+        // progress goes, and with a good scan the failure of an older one.
+        let good = failed.is_none() && !not_applied;
+        let over = shown == crate::copy::SYNCING || (good && crate::copy::is_notes_sync_failure(&shown));
+        st.view.ui.status = if over { "".into() } else { shown };
+    } else if !not_applied {
         st.end_wallet_sync_status(failed.as_deref());
     }
     // Repaint the Coins screen/card regardless of which ↻ kicked this
