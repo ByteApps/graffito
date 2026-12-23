@@ -329,7 +329,8 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
 
     private fun failed(msg: String): Nothing? { notify(msg); return null }
     private fun failedBool(msg: String): Boolean { notify(msg); return false }
-    private fun notify(msg: String) = main.post { android.widget.Toast.makeText(app, msg, android.widget.Toast.LENGTH_SHORT).show() }
+    private fun notify(msg: String, length: Int = android.widget.Toast.LENGTH_SHORT) =
+        main.post { android.widget.Toast.makeText(app, msg, length).show() }
 
     // ---- links and about --------------------------------------------------------
 
@@ -365,6 +366,10 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
      * difference: the device PIN/pattern/password is accepted too (the Slint
      * prompt only offers a Cancel button), so a phone with no biometric
      * enrolled can still restore its key.
+     *
+     * The shell only learns "not authenticated" and calls it a cancel, so a
+     * prompt that could not be shown says why here ([AUTH_NOT_SHOWN],
+     * [AUTH_NO_SCREEN_LOCK]); a person's own cancel stays quiet.
      */
     override fun authenticate(reason: String): Boolean = guarded(false) { authenticateImpl(reason) }
 
@@ -384,7 +389,10 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
                     .setSubtitle(reason)
                 val callback = object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { ok.set(true); latch.countDown() }
-                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) { latch.countDown() }
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                        latch.countDown()
+                        authProblem(errorCode)?.let { notify(it, android.widget.Toast.LENGTH_LONG) }
+                    }
                 }
                 builder.setAllowedAuthenticators(
                     android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG or
@@ -394,6 +402,7 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
             } catch (e: Throwable) {
                 Log.w(TAG, "biometric prompt failed: ${e.javaClass.simpleName}")
                 latch.countDown()
+                notify(AUTH_NOT_SHOWN, android.widget.Toast.LENGTH_LONG)
             }
         }
         try {
@@ -406,6 +415,18 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
         return ok.get()
     }
 
+    /** What to tell the user about a prompt error; null when they (or the app, or the timeout) ended a prompt that was up. */
+    private fun authProblem(errorCode: Int): String? = when (errorCode) {
+        BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED,
+        BiometricPrompt.BIOMETRIC_ERROR_CANCELED,
+        BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT -> null
+        else -> {
+            Log.w(TAG, "biometric prompt error $errorCode")
+            val secure = app.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure != false
+            if (secure) AUTH_NOT_SHOWN else AUTH_NO_SCREEN_LOCK
+        }
+    }
+
     // ---- secure screen -----------------------------------------------------------
 
     override fun setSecureScreen(on: Boolean) = guarded(Unit) {
@@ -416,13 +437,17 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
     /** Whether the attached window currently carries FLAG_SECURE (tests). */
     fun isWindowSecure(): Boolean = secureWindow.isSecure()
 
-    private companion object {
-        const val TAG = "GraffitoHost"
+    internal companion object {
+        /** Shown when the system refused or failed to open the screen lock check. */
+        const val AUTH_NOT_SHOWN = "Couldn't open the screen lock check. Try again."
+        /** Shown when there is no PIN, pattern, password or biometric to check. */
+        const val AUTH_NO_SCREEN_LOCK = "Set up a screen lock on this device, then try again."
+        private const val TAG = "GraffitoHost"
         /** Our own description extra: which secret copy a clip is (a random token, not the secret). */
-        const val EXTRA_SECRET_CLIP_TOKEN = "com.byteapps.graffito.extra.SECRET_CLIP_TOKEN"
+        private const val EXTRA_SECRET_CLIP_TOKEN = "com.byteapps.graffito.extra.SECRET_CLIP_TOKEN"
         /** Same as the Apple paths' secret clipboard expiry (`SECRET_CLIPBOARD_TTL_SECS`, `SecretClipboard.ttl`). */
-        const val SECRET_CLIP_TTL_MS = 60_000L
-        const val MAX_FILE_BYTES = 16 * 1024 * 1024
-        const val AUTH_TIMEOUT_MS = 60_000L
+        private const val SECRET_CLIP_TTL_MS = 60_000L
+        private const val MAX_FILE_BYTES = 16 * 1024 * 1024
+        private const val AUTH_TIMEOUT_MS = 60_000L
     }
 }

@@ -52,6 +52,19 @@ object TestEnv {
         File(dir, name).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    /** Runs [action] and returns the text of the toast the system then shows, one of [texts]; fails if none is shown. */
+    fun toastAfter(texts: Set<String>, timeoutMs: Long = WAIT_MS, action: () -> Unit): String {
+        val event = inst.uiAutomation.executeAndWaitForEvent(
+            { action() },
+            { e ->
+                e.eventType == android.view.accessibility.AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED &&
+                    e.className?.contains("Toast") == true && e.text.joinToString("") in texts
+            },
+            timeoutMs,
+        )
+        return event.text.joinToString("")
+    }
+
     /** Whether the soft keyboard is showing in [activity]'s window right now (the keyboard takes the first back press). */
     fun imeVisible(activity: android.app.Activity): Boolean =
         androidx.core.view.ViewCompat.getRootWindowInsets(activity.window.decorView)?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
