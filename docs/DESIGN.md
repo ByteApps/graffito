@@ -230,7 +230,7 @@ On Apple, protection is driven by the route alone and ignores the setting (`appl
 
 ## Known defects against this guide
 
-For the design pass. Each is a place where code and guide disagree today. Each has a label, D and a number, that stays with it until it is fixed and is never reused, so a reference in code, a PR or a test keeps pointing at the same defect. A new defect takes the next unused label, and whoever adds it raises the number here by one. The number never goes down, even when the highest defect is fixed. When a defect is fixed, delete its item and add its label to the retired list. Next unused label: D26. Retired labels: D2, D6, D7.
+For the design pass. Each is a place where code and guide disagree today. Each has a label, D and a number, that stays with it until it is fixed and is never reused, so a reference in code, a PR or a test keeps pointing at the same defect. A new defect takes the next unused label, and whoever adds it raises the number here by one. The number never goes down, even when the highest defect is fixed. When a defect is fixed, delete its item and add its label to the retired list. Next unused label: D29. Retired labels: D2, D6, D7.
 
 - **D1.** Apple's recovery-phrase Copy is gone, but the shell still has its "Recovery phrase copied" wording and routes a `backup-words` copy to the concealed clipboard (`graffito-shell/src/app/screens/ui.rs`), because the Slint app still has a Copy button (`ui/screens/backup-words.slint:45`). Remove that button first; then remove the wording and the routing, and only then can the shell refuse a `backup-words` copy.
 - **D3.** Apple Welcome (`apple/Graffito/Screens/OnboardingScreen.swift`) says "Create my key". It is "Create a new key".
@@ -245,7 +245,7 @@ For the design pass. Each is a place where code and guide disagree today. Each h
 - **D14.** iPad has no layout of its own. Build the size-class root.
 - **D15.** Android has no brand main button, FABs use scheme colours, and dynamic colour is on with the stock baseline as fallback (`ui/Theme.kt`). Build the Colour section.
 - **D16.** Android's `statusColor` (`ui/screens/HomeScreen.kt`) maps confirmed to `primary` and pending to `tertiary`, and warnings use `tertiary`. Make confirmed and pending neutral, warnings `onSurface`, and add `success`.
-- **D17.** Android sets type inline: `20.sp` with `30.sp` line height on the note body (`ui/screens/NoteScreen.kt`) and `22.sp` line height on the address line (`ui/screens/HomeScreen.kt`). Move both to named styles in the theme.
+- **D17.** Android sets type inline: `20.sp` with `30.sp` line height on the note body (`ui/screens/NoteScreen.kt`) and `22.sp` line height on the address line (`ui/screens/Common.kt`). Move both to named styles in the theme.
 - **D18.** Android's shared column uses a 20 dp margin (`ui/screens/Common.kt`). Make it 16 dp, 24 dp at 600 dp or wider, and make every pinned bar and screen that sets its own horizontal padding use the shared margin (for example the pinned bar at 24 dp in `ui/screens/KeyExportScreens.kt`).
 - **D19.** Android shows a snackbar for "Address copied", "Txid copied" and "Note copied" (`ui/GraffitoRoot.kt`, text from `graffito-shell/src/app/screens/ui.rs`). Add the toast kind to the shell and drop the snackbar for a successful copy.
 - **D20.** Android's key export has a pinned Copy for every format (`ui/screens/KeyExportScreens.kt`). The shell's view states whether Copy is offered for the format shown, the shell refuses a copy of the recovery-phrase format, and the front end draws only what the view says. This is secret-showing code, so the change goes through the key-code review path ([REVIEW.md](REVIEW.md)).
@@ -260,6 +260,9 @@ For the design pass. Each is a place where code and guide disagree today. Each h
 
 - **D24.** Android empty states for Transactions and Pay from are bare text (`ui/screens/ActivityScreen.kt`, `ui/screens/PayFromScreen.kt`). Give them the title, sentence and action form.
 - **D25.** Apple Welcome's More options lacks "Add your own randomness…" (Android has it).
+- **D26.** The shell's lines on the send-all form say "funding wallet" where the guide and the other Android labels say "external wallet": "Set a funding wallet" (`graffito-shell/src/app/screens/compose.rs`), "pick a funding wallet for the fee" and "funding wallet holds" (`graffito-shell/src/app/screens/sweep.rs`), and the status "set a funding wallet first" (both files). On Android the Write form's button still says "Choose a funding wallet first" (`ui/screens/ComposeScreen.kt`, asserted in `WaveFourScreensTest`). `sweepCostIsProblem` (`ui/screens/SweepScreen.kt`) matches "funding wallet holds" by its first words, so change the match and its test in `WaveFiveAScreensTest` together with that string.
+- **D27.** On Android, an empty unfunded notebook's "Receive" (`ui/screens/HomeScreen.kt`, a tonal button) is weaker than the button that writes a note, though funding comes first.
+- **D28.** On Android, a Dropped note's status shows a dot, not an error icon, and "Send again" is a text button, not a button of its own weight (`ui/screens/NoteScreen.kt`).
 
 ## Changing this guide
 

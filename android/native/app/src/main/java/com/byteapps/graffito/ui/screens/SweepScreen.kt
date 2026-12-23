@@ -1,5 +1,6 @@
 package com.byteapps.graffito.ui.screens
 
+import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -35,8 +36,16 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -73,18 +82,47 @@ fun sweepDestination(label: String): Pair<String, String> {
     }
 }
 
-/** The cost line's amounts grouped ("sweeps 246090 sats" reads "Sweeps 246,090 sats"), first letter capital. */
-fun sweepCostText(line: String): String =
-    Regex("\\d{4,}").replace(line) { m -> m.value.toLongOrNull()?.let { java.text.NumberFormat.getIntegerInstance(java.util.Locale.US).format(it) } ?: m.value }
+/** Groups each amount followed by "sats" ("220000 sats" reads "220,000 sats"); digits inside an address stay as they are. */
+fun groupedAmounts(line: String): String =
+    Regex("\\b\\d{4,}(?= sats\\b)").replace(line) { m -> m.value.toLongOrNull()?.let { java.text.NumberFormat.getIntegerInstance(java.util.Locale.US).format(it) } ?: m.value }
+
+/**
+ * The cost line in words: amounts grouped ("sweeps 246090 sats" reads "Sweeps 246,090 sats"), the first letter capital,
+ * a problem's "~290 sat fee" as "about 290 sats", and a next step where the send cannot work.
+ */
+fun sweepCostText(line: String): String {
+    val words = line
+        .replace(Regex("the ~(\\d+) sat fee"), "the fee of about $1 sats")
+        .replace(Regex("needs ~(\\d+)"), "needs about $1 sats")
+    val grouped = Regex("\\d{4,}").replace(words) { m -> m.value.toLongOrNull()?.let { java.text.NumberFormat.getIntegerInstance(java.util.Locale.US).format(it) } ?: m.value }
         .replaceFirstChar { it.uppercase() }
+    return when {
+        "can't cover" in line || "leaves less than" in line -> "$grouped. Add funds or choose a lower fee."
+        line.startsWith("nothing to") -> "$grouped. Add funds, or refresh the Wallet tab."
+        line.startsWith("funding wallet holds") -> "$grouped. Choose a lower fee or another external wallet."
+        else -> grouped
+    }
+}
 
 /**
  * The cost line as labelled rows ("Sends" / "Network fee" / "They receive"; "Combines" / "Network fee" / "You keep"),
- * every amount ending in "sats"; null when the line has another shape (shown as text then).
+ * every amount ending in "sats"; null when the line has another shape (shown as text then). When an external wallet pays
+ * the fee, the full amount arrives, so it comes last and the fee row says who pays; the shell sends the same line for a
+ * [combine], where the user keeps the amount.
  */
-fun sweepCostRows(line: String): List<Pair<String, String>>? {
+fun sweepCostRows(line: String, combine: Boolean = false): List<Pair<String, String>>? {
     fun sats(n: String) = "${sweepCostText(n)} sats"
-    val rows = line.split(" · ").map { part ->
+    val parts = line.split(" · ")
+    Regex("^destination receives (\\d+) sats in full$").find(parts[0])?.let { full ->
+        val fee = parts.getOrNull(1)?.let { Regex("^fee ~(\\d+) sats from the (?:funding|external) wallet \\((\\d+) sats change back\\)$").find(it) }
+        if (fee == null || parts.size != 2) return null
+        return listOfNotNull(
+            "Network fee, paid by the external wallet" to "about ${sats(fee.groupValues[1])}",
+            ("Change to the external wallet" to sats(fee.groupValues[2])).takeIf { fee.groupValues[2] != "0" },
+            (if (combine) "You keep" else "They receive") to sats(full.groupValues[1]),
+        )
+    }
+    val rows = parts.map { part ->
         Regex("^sweeps (\\d+) sats$").find(part)?.let { return@map "Sends" to sats(it.groupValues[1]) }
         Regex("^fee ~(\\d+) sats$").find(part)?.let { return@map "Network fee" to "about ${sats(it.groupValues[1])}" }
         Regex("^destination receives (\\d+)$").find(part)?.let { return@map "They receive" to sats(it.groupValues[1]) }
@@ -114,9 +152,28 @@ fun SweepScreen(ui: UiView, view: SweepView, dispatch: (Action) -> Unit, input: 
     val label = when {
         ui.walletScanBusy -> "Syncing…"
         ui.feesPending -> "Loading fee rates…"
-        needsFunding -> "Choose a funding wallet first"
+        needsFunding -> "Choose an external wallet first"
         ui.watchOnly || view.sweepFundExternal -> "Sign on another device"
         else -> "Review"
+    }
+    // A send the shell says cannot work turns Review off; choosing an external wallet stays possible.
+    val problem = sweepCostIsProblem(view.sweepCostLine)
+    // Not shown while it may still change: a sync can find coins, rates are on their way, and until an external wallet
+    // is chosen the shell keeps the line for paying the fee from this one.
+    val showProblem = problem && !needsFunding && !ui.walletScanBusy && !(ui.feesPending && view.sweepCostLine.startsWith("enter a fee"))
+    // The destination step's keyboard must not follow the user here (it stayed up on a real phone, nothing focused).
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val window = LocalView.current
+    // Once per visit: this must not take the keyboard from a rate being typed when the screen is restored.
+    var cleared by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!cleared) {
+            cleared = true
+            focus.clearFocus(force = true)
+            keyboard?.hide()
+            window.context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(window.windowToken, 0)
+        }
     }
     val reason = when {
         ui.walletScanBusy -> "Syncing your coins. This is available when it finishes."
@@ -126,16 +183,17 @@ fun SweepScreen(ui: UiView, view: SweepView, dispatch: (Action) -> Unit, input: 
     ScreenScaffold(
         Route.SWEEP, title, onBack, compact = true,
         bottomBar = {
-            Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
+            Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     StatusLine(ui.status)
                     if (reason.isNotEmpty()) Text(reason, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (showProblem) Text(sweepCostText(view.sweepCostLine), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                     Button(
                         onClick = {
                             if (needsFunding) { input(ViewInput.FundingReturn(Route.SWEEP)); dispatch(Action.Ui(UiAction.OpenFunding)) }
                             else dispatch(Action.Sweep(SweepAction.SweepSend))
                         },
-                        enabled = !ui.walletScanBusy && !ui.feesPending,
+                        enabled = !ui.walletScanBusy && !ui.feesPending && (needsFunding || !problem),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(if (needsFunding) Ids.OPEN_FUNDING else Ids.SWEEP_SEND),
                     ) { Text(label) }
                 }
@@ -143,18 +201,19 @@ fun SweepScreen(ui: UiView, view: SweepView, dispatch: (Action) -> Unit, input: 
         },
     ) { pad ->
         Column(
-            Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Destination(consolidate, view)
+            Destination(consolidate, view, ui.sweepDest)
             if (view.sweepDestNote.isNotEmpty()) {
                 Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
                     Text(view.sweepDestNote, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onTertiaryContainer)
                 }
             }
             FeeCard(view, dispatch, input)
-            if (view.sweepCostLine.isNotEmpty()) {
-                val rows = if (sweepCostIsProblem(view.sweepCostLine)) null else sweepCostRows(view.sweepCostLine)
+            // A problem line is in the bar, beside the button it turns off.
+            if (view.sweepCostLine.isNotEmpty() && !problem) {
+                val rows = sweepCostRows(view.sweepCostLine, consolidate)
                 if (rows != null) {
                     OutlinedCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -168,10 +227,7 @@ fun SweepScreen(ui: UiView, view: SweepView, dispatch: (Action) -> Unit, input: 
                         }
                     }
                 } else {
-                    Text(
-                        sweepCostText(view.sweepCostLine), style = MaterialTheme.typography.bodyLarge,
-                        color = if (sweepCostIsProblem(view.sweepCostLine)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                    )
+                    Text(sweepCostText(view.sweepCostLine), style = MaterialTheme.typography.bodyLarge)
                 }
             }
             if (ui.watchOnly) FundFromAnother(ui, view, dispatch, input)
@@ -182,14 +238,16 @@ fun SweepScreen(ui: UiView, view: SweepView, dispatch: (Action) -> Unit, input: 
 }
 
 @Composable
-private fun Destination(consolidate: Boolean, view: SweepView) {
-    val (name, address) = sweepDestination(view.sweepToLabel)
+private fun Destination(consolidate: Boolean, view: SweepView, destination: String) {
+    // The label's address may be shortened by the shell; `ui.sweepDest` is the whole one.
+    val (name, labelAddress) = sweepDestination(view.sweepToLabel)
+    val address = destination.ifEmpty { labelAddress }
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(if (consolidate) "Combine" else "Sweep", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(if (consolidate) "Every coin ends up in" else "Every coin goes to", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (name.isNotEmpty()) Text(name, style = MaterialTheme.typography.titleMedium)
-            if (address.isNotEmpty()) MonoText(address, middle = true, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (address.isNotEmpty()) GroupedAddress(address, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -235,8 +293,8 @@ private fun FundFromAnother(ui: UiView, view: SweepView, dispatch: (Action) -> U
             if (view.sweepFundExternal) {
                 HorizontalDivider()
                 ListItem(
-                    headlineContent = { Text(view.fundingSummary.ifEmpty { "No funding wallet chosen" }) },
-                    supportingContent = { Text(if (ui.fundingReady) "Change the funding wallet" else "Choose a funding wallet to continue") },
+                    headlineContent = { Text(groupedAmounts(view.fundingSummary).ifEmpty { "No external wallet chosen" }) },
+                    supportingContent = { Text(if (ui.fundingReady) "Use a different external wallet" else "Choose an external wallet to continue") },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier.heightIn(min = 56.dp).clickable { input(ViewInput.FundingReturn(Route.SWEEP)); dispatch(Action.Ui(UiAction.OpenFunding)) },
                 )

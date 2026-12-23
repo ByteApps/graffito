@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.byteapps.graffito.Ids
 
 /** A scrolling, keyboard-aware column for a pushed screen's content ([ime] false: a pinned bottom bar of the screen handles the keyboard). */
@@ -87,6 +88,15 @@ fun MonoText(text: String, modifier: Modifier = Modifier, style: androidx.compos
     } else {
         Text(text, modifier, style = style.copy(fontFamily = FontFamily.Monospace), color = color)
     }
+}
+
+/** A whole address in groups of four, so it can be read and checked aloud; it wraps between groups. A shortened one is left alone. */
+@Composable
+fun GroupedAddress(address: String, modifier: Modifier = Modifier, color: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified, textAlign: androidx.compose.ui.text.style.TextAlign? = null) {
+    Text(
+        if ('…' in address) address else address.chunked(4).joinToString(" "), modifier, color = color, textAlign = textAlign,
+        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace, lineHeight = 22.sp),
+    )
 }
 
 private fun middleTruncate(text: String, widthPx: Int, style: androidx.compose.ui.text.TextStyle, m: androidx.compose.ui.text.TextMeasurer): String {
