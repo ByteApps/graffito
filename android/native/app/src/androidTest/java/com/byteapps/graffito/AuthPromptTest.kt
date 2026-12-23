@@ -6,10 +6,13 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.hardware.biometrics.BiometricPrompt
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import kotlin.concurrent.thread
@@ -42,6 +45,7 @@ class AuthPromptTest {
             AndroidPlatformHost.AUTH_NO_SCREEN_LOCK,
             AndroidPlatformHost.AUTH_NOT_FINISHED,
             AndroidPlatformHost.AUTH_LOCKED_OUT,
+            AndroidPlatformHost.AUTH_TIMED_OUT,
         )
         private val target: Context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
@@ -100,12 +104,33 @@ class AuthPromptTest {
         for (own in listOf(false, true)) for (foreground in listOf(false, true)) {
             assertNull("the user cancelled", notice(BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED, own, foreground))
         }
+        assertEquals("the system's time limit", AndroidPlatformHost.AUTH_TIMED_OUT, notice(BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT))
+        assertNull("our own time limit has spoken already", notice(BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT, own = true))
         assertEquals(AndroidPlatformHost.AUTH_LOCKED_OUT, notice(BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT))
         assertEquals(AndroidPlatformHost.AUTH_LOCKED_OUT, notice(BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT))
         assertEquals(AndroidPlatformHost.AUTH_NO_SCREEN_LOCK, notice(BiometricPrompt.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL, secure = false))
         assertEquals(AndroidPlatformHost.AUTH_NO_SCREEN_LOCK, notice(BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS, secure = false))
         // Can end a prompt that was up: must not say it could not open.
         assertEquals(AndroidPlatformHost.AUTH_NOT_FINISHED, notice(BiometricPrompt.BIOMETRIC_ERROR_UNABLE_TO_PROCESS))
+    }
+
+    /**
+     * Our own time limit: a check nobody answers is denied and says so. The main thread is held until the limit has
+     * passed, so no prompt (or prompt error) can answer first, with or without a screen lock.
+     */
+    @Test fun aCheckNobodyAnswersIsDeniedAndSaysSo() {
+        liveHost() // a visible app: the system drops toasts from the background
+        val host = AndroidPlatformHost(target, authTimeoutMs = 300)
+        val held = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        Handler(Looper.getMainLooper()).post { held.countDown(); release.await(WAIT_MS, TimeUnit.MILLISECONDS) }
+        lateinit var answer: CompletableFuture<Boolean>
+        try {
+            assertTrue("the main thread is held", held.await(WAIT_MS, TimeUnit.MILLISECONDS))
+            answer = ask(host)
+            assertFalse("no answer is a denial", answer.get(WAIT_MS / 2, TimeUnit.MILLISECONDS))
+            assertEquals(AndroidPlatformHost.AUTH_TIMED_OUT, TestEnv.toastAfter(NOTICES) { release.countDown() })
+        } finally { release.countDown() }
     }
 
     /** A prompt call that throws, as a missing permission makes it: not authenticated, and the user is told. */

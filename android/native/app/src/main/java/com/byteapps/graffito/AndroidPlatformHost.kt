@@ -43,7 +43,11 @@ import uniffi.graffito_shell.Secret
  * Logging: only method names and sizes, never clipboard text, file content,
  * file names or the authentication reason.
  */
-class AndroidPlatformHost(context: Context) : PlatformHost {
+class AndroidPlatformHost(
+    context: Context,
+    /** How long the screen lock check may stay open before it counts as denied. Only tests pass another value. */
+    private val authTimeoutMs: Long = AUTH_TIMEOUT_MS,
+) : PlatformHost {
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
 
@@ -370,8 +374,8 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
      * enrolled can still restore its key.
      *
      * The shell only learns "not authenticated" and calls it a cancel, so a
-     * prompt that could not be shown or ended with an error says why here
-     * ([authNotice]); a person's own cancel stays quiet.
+     * prompt that could not be shown, timed out or ended with an error says why
+     * here ([authNotice]); a person's own cancel stays quiet.
      */
     override fun authenticate(reason: String): Boolean = guarded(false) { authenticateImpl(reason) }
 
@@ -408,7 +412,11 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
             }
         }
         try {
-            if (!latch.await(AUTH_TIMEOUT_MS, TimeUnit.MILLISECONDS)) { signal.cancel(); return false }
+            if (!latch.await(authTimeoutMs, TimeUnit.MILLISECONDS)) {
+                signal.cancel()
+                notify(AUTH_TIMED_OUT, android.widget.Toast.LENGTH_LONG)
+                return false
+            }
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt(); signal.cancel(); return false
         } finally {
@@ -450,6 +458,8 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
         const val AUTH_NO_SCREEN_LOCK = "Set up a screen lock on this device, then try again."
         /** Shown when the check failed with an error that can also end a prompt that was already up. */
         const val AUTH_NOT_FINISHED = "The screen lock check didn't finish. Try again."
+        /** Shown when nobody answered the check in time, whether the system or our own limit ([AUTH_TIMEOUT_MS]) ended it. */
+        const val AUTH_TIMED_OUT = "The screen lock check timed out. Try again."
         /**
          * Shown after too many failed tries. A permanent lockout does not end by waiting, only by unlocking the device
          * with its PIN, pattern or password; that ends a short one too, so this is true for both.
@@ -457,8 +467,8 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
         const val AUTH_LOCKED_OUT = "Too many tries. Lock and unlock this device, then try again."
 
         /**
-         * The notice for a prompt error, or null to stay quiet: the user cancelled, the prompt timed out, or it was
-         * cancelled by us ([ownCancel]) or because the app left the screen. The system sends the same CANCELED when the
+         * The notice for a prompt error, or null to stay quiet: the user cancelled, or it was cancelled by
+         * us ([ownCancel]; our own time limit speaks for itself) or because the app left the screen. The system sends the same CANCELED when the
          * sensor is busy, and then the tap must not seem to do nothing. No notice ever means "authenticated".
          * (A cancel button's own code does not occur: with the device credential allowed there is no such button.)
          */
@@ -466,8 +476,8 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
             val notShown = if (deviceSecure) AUTH_NOT_SHOWN else AUTH_NO_SCREEN_LOCK
             val notFinished = if (deviceSecure) AUTH_NOT_FINISHED else AUTH_NO_SCREEN_LOCK
             return when (errorCode) {
-                BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED,
-                BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT -> null
+                BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED -> null
+                BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT -> if (ownCancel) null else AUTH_TIMED_OUT
                 BiometricPrompt.BIOMETRIC_ERROR_CANCELED -> if (ownCancel || !foreground) null else notFinished
                 BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT,
                 BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT -> AUTH_LOCKED_OUT

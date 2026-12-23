@@ -1,8 +1,12 @@
 package com.byteapps.graffito
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.SoftwareKeyboardController
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -113,7 +117,7 @@ class WaveFourScreensTest {
     @Test fun anExternalWalletOnlyReviewsOnceItsFundingIsReady() {
         val v = fixture("compose")
         show(v.copy(ui = v.ui.copy(fundExternal = true, fundingReady = false), compose = v.compose.copy(composeSending = false)))
-        rule.onNodeWithText("Choose a funding wallet first").assertIsDisplayed()
+        rule.onNodeWithText("Choose an external wallet first").assertIsDisplayed()
         tap(Ids.OPEN_FUNDING)
         assertEquals(listOf<Action>(Action.Ui(UiAction.OpenFunding)), sent)
     }
@@ -290,6 +294,34 @@ class WaveFourScreensTest {
         assertEquals(listOf<Action>(Action.Compose(ComposeAction.PqGeneratePassphrase)), sent)
     }
 
+    // ---- the keyboard between screens ------------------------------------------------------------
+
+    /** A rotation keeps the keyboard of whoever is typing; another screen still never inherits one (the recovery phrase). */
+    @Test fun aRotationLeavesTheKeyboardAloneAndAnotherScreenHidesIt() {
+        var hides = 0
+        val keyboard = object : SoftwareKeyboardController {
+            override fun show() {}
+            override fun hide() { hides++ }
+        }
+        val settings = fixture("settings")
+        val phrase = fixture("backup-words")
+        assertTrue("two screens", settings.ui.screen != phrase.ui.screen)
+        views = settings
+        val restoration = StateRestorationTester(rule)
+        restoration.setContent {
+            CompositionLocalProvider(LocalSoftwareKeyboardController provides keyboard) {
+                GraffitoTheme { GraffitoContent(views!!, sent::add, { inputs.add(it); 0L }) }
+            }
+        }
+        rule.runOnIdle { hides = 0 }
+        restoration.emulateSavedInstanceStateRestore()
+        rule.runOnIdle { assertEquals("not hidden by a rotation", 0, hides); views = phrase }
+        rule.runOnIdle { assertTrue("hidden on another screen", hides > 0); hides = 0 }
+        restoration.emulateSavedInstanceStateRestore()
+        rule.runOnIdle { assertEquals("not hidden by a rotation there", 0, hides); views = settings }
+        rule.runOnIdle { assertTrue("hidden on the way back", hides > 0) }
+    }
+
     // ---- confirm ---------------------------------------------------------------------------------
 
     @Test fun confirmShowsTheNoteWarningAndPublishesOnlyOnTheButton() {
@@ -306,6 +338,36 @@ class WaveFourScreensTest {
         val v = fixture("confirm")
         show(v)
         rule.onNodeWithText("Publish a public note to", substring = true).assertIsDisplayed()
+    }
+
+    /** Moving funds shows the shell's headline. Its own "· regtest" ending names the network; a notebook called that does not. */
+    @Test fun theNoValueLineIsHiddenOnlyByTheShellsOwnNetworkEnding() {
+        val line = "Test network (regtest): these coins have no value"
+        val v = fixture("confirm")
+        fun headline(context: String) = v.copy(confirm = v.confirm.copy(confirmNote = "", confirmNetwork = "regtest", confirmContext = context))
+        show(headline("Combine 2 coins into one in My regtest notes."))
+        rule.onNodeWithText(line).assertIsDisplayed()
+        views = headline("Combine 2 coins into one in A · regtest. Their addresses become publicly linked.")
+        rule.waitForIdle()
+        rule.onNodeWithText(line).assertIsDisplayed()
+        views = headline("Consolidate · regtest")
+        rule.waitForIdle()
+        rule.onNodeWithText("Consolidate · regtest").assertIsDisplayed()
+        assertEquals("the headline names the network itself", 0, onText(line))
+    }
+
+    /** Change sent to the recipient's own address is a second output to one person: the sentence and the gift row agree. */
+    @Test fun theSentenceAndTheGiftRowCountPeopleNotOutputs() {
+        val v = fixture("confirm")
+        val to = v.confirm.confirmOutputs.first { it.kind == "recipient" }.copy(addressFull = "bcrt1pann")
+        fun paying(vararg rows: uniffi.graffito_shell.PsbtRow) = v.copy(confirm = v.confirm.copy(confirmOutputs = rows.toList(), confirmRecipientName = "", confirmGiftSats = "330"))
+        show(paying(to, to.copy(amount = "5,000")))
+        rule.onNodeWithText("Publish a public note to the recipient.", substring = true).assertIsDisplayed()
+        assertTrue("one gift", "Gift to the recipient" in summaryRows())
+        views = paying(to, to.copy(amount = "5,000"), to.copy(addressFull = "bcrt1pcid"))
+        rule.waitForIdle()
+        rule.onNodeWithText("Publish a public note to 2 recipients.", substring = true).assertIsDisplayed()
+        assertTrue("two gifts", "Gifts to 2 people" in summaryRows())
     }
 
     /** Review's summary card as read top to bottom: label, value, label, value. */

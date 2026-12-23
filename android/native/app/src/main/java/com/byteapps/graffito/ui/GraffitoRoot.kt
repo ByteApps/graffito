@@ -436,7 +436,14 @@ fun GraffitoContent(
     // A keyboard never travels to another screen: a dialog's keyboard (the randomness text) used to stay up over the
     // recovery phrase and took the next back press to close itself.
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
-    LaunchedEffect(route) { keyboard?.hide() }
+    // Saved, because a rotation starts this effect again on the same screen, and must not take the keyboard from someone typing.
+    var keyboardRoute by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(route) {
+        if (keyboardRoute != route.name) {
+            keyboardRoute = route.name
+            keyboard?.hide()
+        }
+    }
     androidx.compose.runtime.CompositionLocalProvider(
         LocalScreenSnackbars provides snackbars,
         LocalInputApplied provides { section -> views.applied[section] ?: 0L },
