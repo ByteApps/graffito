@@ -502,7 +502,7 @@ fn an_empty_wallet_is_told_what_to_do() {
     // The cost line is matched by prefix on Android: unchanged.
     assert_eq!(st.view.sweep.sweep_cost_line, "nothing to sweep — no spendable coins");
     st.on_sweep_send();
-    assert_eq!(st.view.ui.status, "There are no coins to send. Refresh, or add funds first.");
+    assert_eq!(st.view.ui.status, "There are no coins to send. Add funds, or refresh the Wallet tab.");
 }
 
 #[test]

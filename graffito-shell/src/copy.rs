@@ -25,7 +25,7 @@ pub const BOOT_CHECK_PENDING_STATUS: &str = "Still checking for a saved key. Try
 pub const WELCOME_BUSY_STATUS: &str = "Still working on the last step. Try again in a moment.";
 
 /// `ui.status` when a send of all funds finds no coins.
-pub const NOTHING_TO_SEND: &str = "There are no coins to send. Refresh, or add funds first.";
+pub const NOTHING_TO_SEND: &str = "There are no coins to send. Add funds, or refresh the Wallet tab.";
 
 /// `ui.status` when combining across notebooks finds fewer than two coins.
 pub const COMBINE_NEEDS_TWO_WALLET: &str = "Combining needs at least 2 coins in your notebooks. Refresh, or add funds first.";
