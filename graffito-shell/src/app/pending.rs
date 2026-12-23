@@ -1225,7 +1225,11 @@ pub fn apply_act_bump_result(&mut self, r: ActBumpResult) {
         Err(e) => {
             println!("cb: act-bump ref={} broadcast err={e}", r.ref_id);
             st.view.ui.status = if is_fee_refusal(&e) {
-                let is_note = st.store.as_ref().is_some_and(|s| s.notes.iter().any(|n| n.note_id == r.ref_id));
+                // The note already has the replacement's txid as its id.
+                let is_note = st
+                    .store
+                    .as_ref()
+                    .is_some_and(|s| s.notes.iter().any(|n| n.note_id == r.txid || n.note_id == r.ref_id));
                 format!("Could not speed up: {}", crate::copy::node_fee_too_low_speed_up(is_note))
             } else {
                 st.broadcast_refused("Could not speed up", &e, "")

@@ -1290,7 +1290,10 @@ fn a_fee_refused_on_activity_never_says_to_go_back() {
     st.on_confirm_cancel();
     st.dispatch_ui(crate::UiAction::OpenActivity);
     let low = || Err("http: 400: min relay fee not met, 1 < 2".to_string());
-    for (id, thing, again) in [(pending.txid.clone(), "note", "write it again"), ("ef".repeat(32), "transaction", "make it again")] {
+    for (id, new_id, thing, again) in [
+        (pending.txid.clone(), "ab".repeat(32), "note", "write it again"),
+        ("ef".repeat(32), "cd".repeat(32), "transaction", "make it again"),
+    ] {
         let why = format!("Your node turned this {thing} down because the fee is too low.");
         st.apply_act_retry_result(ActRetryResult { ref_id: id.clone(), result: low() });
         assert_eq!(
@@ -1299,7 +1302,12 @@ fn a_fee_refused_on_activity_never_says_to_go_back() {
         );
         st.refresh_status_flags();
         assert!(!st.view.ui.status_fee_too_low, "no Change fee button here");
-        st.apply_act_bump_result(ActBumpResult { ref_id: id, txid: "ab".repeat(32), fee: 1, new_rate: 1.0, result: low() });
+        // Speed up renames a note to its replacement before it sends that.
+        let mut bumped = composed.clone();
+        bumped.tx.txid_hex = new_id.clone();
+        let renamed = app_core::compose::record_bumped_note(st.store.as_mut().unwrap(), &id, &bumped);
+        assert_eq!(renamed.is_some(), thing == "note");
+        st.apply_act_bump_result(ActBumpResult { ref_id: id, txid: new_id, fee: 1, new_rate: 1.0, result: low() });
         assert_eq!(st.view.ui.status, format!("Could not speed up: {why} Use Speed up again with a higher fee."));
         st.refresh_status_flags();
         assert!(!st.view.ui.status_fee_too_low);
