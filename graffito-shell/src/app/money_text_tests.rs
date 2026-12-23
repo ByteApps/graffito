@@ -743,6 +743,82 @@ fn a_failed_scan_or_fetch_names_the_host_and_no_login() {
     }
 }
 
+/// A server that takes any number of requests and gives each the same `reply`.
+fn answering_server(reply: String) -> std::net::SocketAddr {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for conn in l.incoming() {
+            let Ok(mut c) = conn else { break };
+            let mut got = Vec::new();
+            let mut buf = [0u8; 2048];
+            // Until the end of the one JSON object in the request.
+            while !got.ends_with(b"}") && !got.ends_with(b"}\n") {
+                match c.read(&mut buf) {
+                    Ok(n) if n > 0 => got.extend_from_slice(&buf[..n]),
+                    _ => break,
+                }
+            }
+            let _ = c.write_all(reply.as_bytes());
+        }
+    });
+    addr
+}
+
+/// app-core files two answers under "transport": a node that rescans its
+/// wallet, and an Electrum server that sends no JSON. The errors here come from
+/// the real transports, so new words in app-core fail this test.
+#[test]
+fn a_node_that_answered_is_not_called_unreachable() {
+    use app_core::chain::{AnyTransport, Transport};
+    let mut st = wallet(ABANDON, &[50_000], &[], &[]);
+    let address = st.ident.as_ref().unwrap().address.clone();
+
+    let body = r#"{"result":{"ismine":true,"scanning":{"duration":5,"progress":0.42}},"error":null}"#;
+    let node = answering_server(format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    ));
+    let core = AnyTransport::new(&format!("bitcoind+http://{node}"), Some(("u".into(), zeroize::Zeroizing::new("p".into())))).unwrap();
+    let rescan = core.get_text(&format!("/address/{address}/utxo")).unwrap_err().to_string();
+    let electrum = AnyTransport::new(&format!("electrum+tcp://{}", answering_server("<html>\n".into())), None).unwrap();
+    let no_json = electrum.get_text("/blocks/tip/height").unwrap_err().to_string();
+    assert!(rescan.starts_with("transport: ") && no_json.starts_with("transport: "), "{rescan} / {no_json}");
+
+    st.node_urls.insert("regtest".into(), "bitcoind+http://10.0.0.5:8332".into());
+    st.core_rpc_migrate_pending.insert("regtest".into());
+    st.keys.core_rpc_session_creds.insert("regtest".into(), ("alice".into(), zeroize::Zeroizing::new("hunter2".into())));
+    let again = " The note is saved. Send it again from this list.";
+    for (raw, scan, sentence, advice) in [
+        (
+            rescan.clone(),
+            "your node is rescanning its wallet — 42% done, try again shortly",
+            "Your node is rescanning its wallet — 42% done, try again shortly.",
+            "",
+        ),
+        (
+            no_json,
+            "electrum response: expected value at line 1 column 1",
+            "Electrum response: expected value at line 1 column 1.",
+            " Check your node in Settings, then try again.",
+        ),
+        // Neither a login nor a URL gets through on this way either.
+        (
+            format!("{rescan} http://alice:hunter2@10.0.0.5:8332/ alice:hunt"),
+            "your node is rescanning its wallet — 42% done, try again shortly",
+            "Your node is rescanning its wallet — 42% done, try again shortly.",
+            "",
+        ),
+    ] {
+        fail_spending_scan(&mut st, &raw);
+        assert_eq!(st.view.ui.status, format!("spending wallet scan failed: {scan}"));
+        assert_eq!(st.broadcast_refused("Could not publish", &raw, ""), format!("Could not publish: {sentence}{advice}"));
+        assert_eq!(st.broadcast_refused("Could not publish", &raw, again.trim()), format!("Could not publish: {sentence}{again}"));
+        assert_eq!(broadcast_refused_toast("Could not send again", &raw), "Could not send again.");
+    }
+}
+
 /// "Check your connection" is advice only when the node was not reached.
 #[test]
 fn a_toast_blames_the_connection_only_when_the_node_was_not_reached() {
@@ -762,6 +838,21 @@ fn a_toast_blames_the_connection_only_when_the_node_was_not_reached() {
             result: Err(e.into()),
         });
         assert_eq!(st.view.ui.toast_text, format!("Could not speed up.{advice}"), "{e}");
+        let snap = SpendingConsolidateSnapshot {
+            fp8: st.notebooks_fp8.clone().unwrap(),
+            network: st.network,
+            account: st.account,
+            dest_index: 0,
+            dest_addr: String::new(),
+            dest_spk_hex: String::new(),
+            value: 1,
+            fee: 1,
+            vsize: 1,
+            raw_hex: String::new(),
+            spent: vec![],
+        };
+        st.apply_spending_consolidate_result(SpendingConsolidateResult { snap, result: Err(e.into()) });
+        assert_eq!(st.view.ui.toast_text, format!("Could not combine coins.{advice}"), "{e}");
     }
 }
 
@@ -928,6 +1019,28 @@ fn a_scan_that_ends_on_settings_shows_only_a_failure_it_can_act_on() {
     assert_eq!(st.view.ui.status, "Up to date");
     end_scan(&mut st, Some(Err("timed out".into())));
     assert_eq!(st.view.ui.status, "couldn't reach the network — tap refresh to retry");
+}
+
+/// Opening Settings starts the first scan of the spending wallet. Its progress
+/// is not left there, on either way in; a failure still shows.
+#[test]
+fn opening_settings_leaves_no_scan_progress_there() {
+    // No other test scans this wallet: the scan lane is shared, and would
+    // skip a second scan of the same one without a status.
+    const OWN: &str = "legal winner thank year wave sausage worth useful legal winner thank yellow";
+    let tab = |st: &mut State| st.dispatch_ui(crate::UiAction::SelectTab(crate::ShellTab::Settings));
+    let defaults = |st: &mut State| st.on_compose_edit_defaults();
+    for (account, open) in [(0, &tab as &dyn Fn(&mut State)), (1, &defaults)] {
+        let mut st = wallet(OWN, &[50_000], &[], &[]);
+        st.account = account;
+        st.store.as_mut().unwrap().spending.enabled = true;
+        assert!(st.spending_capable && !st.spending_scanned && !st.scan_gate.spending_busy());
+        open(&mut st);
+        assert!(st.scan_gate.spending_busy(), "the scan started");
+        assert_eq!((st.view.ui.screen, st.view.ui.status.as_str()), (Route::Settings, ""));
+        fail_spending_scan(&mut st, "transport: operation timed out");
+        assert_eq!(st.view.ui.status, "spending wallet scan failed: couldn't reach 127.0.0.1:1: timed out");
+    }
 }
 
 /// A spending wallet that is off is scanned no more, so its failure goes with
