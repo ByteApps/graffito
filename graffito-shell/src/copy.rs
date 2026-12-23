@@ -25,7 +25,7 @@ pub const BOOT_CHECK_PENDING_STATUS: &str = "Still checking for a saved key. Try
 pub const WELCOME_BUSY_STATUS: &str = "Still working on the last step. Try again in a moment.";
 
 /// `ui.status` when a send of all funds finds no coins.
-pub const NOTHING_TO_SEND: &str = "There are no coins to send. Refresh, or add funds first.";
+pub const NOTHING_TO_SEND: &str = "There are no coins to send. Add funds, or refresh the Wallet tab.";
 
 /// `ui.status` when combining across notebooks finds fewer than two coins.
 pub const COMBINE_NEEDS_TWO_WALLET: &str = "Combining needs at least 2 coins in your notebooks. Refresh, or add funds first.";
@@ -135,6 +135,18 @@ pub fn electrum_connected(server_version: &str, tip_height: u64) -> String {
 
 /// The node refused a broadcast because the fee is below its minimum.
 pub const NODE_FEE_TOO_LOW: &str = "Your node turned this note down because the fee is too low. Go back and choose a higher fee.";
+
+/// The same for a note that is saved but not sent, in the list that shows it.
+/// Not every note can be sped up, so it names both ways out.
+pub const NODE_FEE_TOO_LOW_SAVED: &str =
+    "Your node turned this note down because the fee is too low. The note is saved. If it has Speed up, use that to raise the fee. If not, write it again with a higher fee.";
+
+/// A saved, unsent note whose coins another transaction has spent.
+pub const NOTE_COINS_SPENT_SAVED: &str =
+    "Its coins are already spent, so this note can't be sent. Write it again to publish it.";
+
+/// Advice for a saved, unsent note when sending the same bytes again can work.
+pub const NOTE_SAVED_SEND_AGAIN: &str = "The note is saved. Send it again from this list.";
 
 /// Gift amount under the dust floor.
 pub fn gift_below_dust(dust_sats: u64) -> String {

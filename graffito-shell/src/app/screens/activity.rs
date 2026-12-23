@@ -160,7 +160,7 @@ pub fn apply_watch_bump_fetch(
             st.watch_bump = Some(WatchBump { ref_id, is_note, txid, coins, outputs, old_fee, vsize });
             st.view.ui.show_bump_dialog = true;
         }
-        Err(e) => st.view.ui.status = format!("can't fetch the pending tx: {}", friendly_net_err(&e)).into(),
+        Err(e) => st.view.ui.status = format!("can't fetch the pending tx: {}", st.request_failed(&e)).into(),
     }
 }
 
