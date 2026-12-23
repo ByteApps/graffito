@@ -34,7 +34,9 @@ LOG="${LOG:-$(mktemp -t graffito-host-check.XXXXXX)}"
 # Each run gets its own empty TMPDIR, removed on exit (macOS mktemp without a path template ignores it): tests name temp folders by process id and never delete
 # them, so a reused id failed a push and 340,000 folders piled up. The LOG above stays outside it.
 tmp_base="${TMPDIR:-/tmp}"
-RUN_TMP="$(mktemp -d "${tmp_base%/}/hc.XXXXXX")" || { echo "host check: FAIL (temp dir)"; exit 1; }
+run_tmp() { mktemp -d "${tmp_base%/}/hc.XXXXXX"; }
+# A full disk fails this first: let the gate below free space, then try once more.
+RUN_TMP="$(run_tmp)" || { scripts/ensure-disk-space.sh; RUN_TMP="$(run_tmp)"; } || { echo "host check: FAIL (temp dir)"; exit 1; }
 # Only the folder made here; an EXIT trap that does not call exit keeps the script's exit code.
 trap 'chmod -R u+w "${RUN_TMP:?}" 2>/dev/null; rm -rf "${RUN_TMP:?}"' EXIT
 export TMPDIR="$RUN_TMP"

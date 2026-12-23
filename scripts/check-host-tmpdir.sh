@@ -27,5 +27,10 @@ case "$used" in "$d/caller"/?*) ;; *) fail "the run did not get its own folder u
 line() { grep -n "^$1" "$root/scripts/host-check.sh" | head -1 | cut -d: -f1; }
 [ "$(line 'LOG=')" -lt "$(line 'export TMPDIR=')" ] || fail "the default log would be inside the folder that is removed"
 [ -d "$d/caller/keep" ] || fail "something the run did not create was removed"
+# A full disk: the folder cannot be made until the disk gate has freed space.
+mkdir "$d/full" && chmod a-w "$d/full"
+printf '#!/usr/bin/env bash\nchmod u+w "$FULL"\nexit 1\n' > "$d/tree/scripts/ensure-disk-space.sh"
+out="$(FULL="$d/full" TMPDIR="$d/full" LOG="$d/log" "$d/tree/scripts/host-check.sh" 2>/dev/null)"
+case "$out" in *"FAIL (disk)"*) ;; *) fail "with a full disk the disk gate did not run before giving up: '$out'" ;; esac
 [ "$bad" -eq 0 ] && echo "check-host-tmpdir: ok"
 exit "$bad"
