@@ -162,7 +162,7 @@ class WaveThreeScreenshotsTest {
             dedup.record(s.name, TestEnv.screenshot("w3-${s.name}-$name.png"))
             if (scale >= 2.0f) overflows += TextOverflowCheck.findOverflows(rule).map { "${s.name}: $it" }
         }
-        assertEquals(31, all.size)
+        assertEquals(32, all.size)
         dedup.assertNoDuplicates(name)
         if (overflows.isNotEmpty()) throw AssertionError("Text overflows at the largest font ($name):\n  " + overflows.joinToString("\n  "))
     }
