@@ -88,7 +88,7 @@ fun groupedAmounts(line: String): String =
 
 /**
  * The cost line in words: amounts grouped ("sweeps 246090 sats" reads "Sweeps 246,090 sats"), the first letter capital,
- * a problem's "~290 sat fee" as "about 290 sats", and a next step where the balance cannot cover the fee.
+ * a problem's "~290 sat fee" as "about 290 sats", and a next step where the send cannot work.
  */
 fun sweepCostText(line: String): String {
     val words = line
@@ -96,7 +96,12 @@ fun sweepCostText(line: String): String {
         .replace(Regex("needs ~(\\d+)"), "needs about $1 sats")
     val grouped = Regex("\\d{4,}").replace(words) { m -> m.value.toLongOrNull()?.let { java.text.NumberFormat.getIntegerInstance(java.util.Locale.US).format(it) } ?: m.value }
         .replaceFirstChar { it.uppercase() }
-    return if ("can't cover" in line) "$grouped. Add funds or choose a lower fee." else grouped
+    return when {
+        "can't cover" in line || "leaves less than" in line -> "$grouped. Add funds or choose a lower fee."
+        line.startsWith("nothing to") -> "$grouped. Add funds, or refresh the Wallet tab."
+        line.startsWith("funding wallet holds") -> "$grouped. Choose a lower fee or another external wallet."
+        else -> grouped
+    }
 }
 
 /**

@@ -152,16 +152,17 @@ class WaveFiveAScreensTest {
         assertEquals(null, walletTotal("No notebook coins yet — fund a notebook's address to add some."))
     }
 
-    @Test fun sendAllFundsOutIsOffOnlyWhenNeitherSegmentHasACoin() {
+    @Test fun sendAllFundsOutIsOffOnlyWithNoCoinAndNoSpendingWallet() {
         val v = fixture("coins-spending")
         val none = v.copy(ui = v.ui.copy(coins = emptyList()), coins = v.coins.copy(spendingCoinsList = emptyList()))
+        // Opening the form scans the spending wallet again, so an empty list may be out of date.
         show(none.copy(ui = none.ui.copy(coinsSegment = "notebook", spendingBalanceLine = "0 sats · 0 coins")))
-        rule.onNodeWithTag(Ids.SWEEP_OPEN).assertIsNotEnabled()
-        rule.onNodeWithText("No coins found to send.").assertIsDisplayed()
+        rule.onNodeWithTag(Ids.SWEEP_OPEN).assertIsEnabled()
         // Turned off, its cached coins are not sent.
         views = v.copy(ui = v.ui.copy(coins = emptyList(), coinsSegment = "notebook", spendingEnabled = false))
         rule.waitForIdle()
         rule.onNodeWithTag(Ids.SWEEP_OPEN).assertIsNotEnabled()
+        rule.onNodeWithText("No coins found to send.").assertIsDisplayed()
         // The spending wallet's coins are sent too, from either segment.
         for (segment in listOf("notebook", "spending")) {
             views = v.copy(ui = v.ui.copy(coins = emptyList(), coinsSegment = segment))
@@ -536,9 +537,10 @@ class WaveFiveAScreensTest {
             sweepCostRows("destination receives 5000 sats in full · fee ~300 sats from the funding wallet (100 sats change back)", combine = true)!!.last(),
         )
         assertEquals("Balance 200 sats can't cover the fee of about 290 sats. Add funds or choose a lower fee.", sweepCostText(PROBLEM_LINES[2]))
-        assertEquals("Funding wallet holds 100 sats — fee needs about 300 sats", sweepCostText(PROBLEM_LINES[3]))
+        assertEquals("Nothing to sweep — no spendable coins. Add funds, or refresh the Wallet tab.", sweepCostText(PROBLEM_LINES[0]))
+        assertEquals("Funding wallet holds 100 sats — fee needs about 300 sats. Choose a lower fee or another external wallet.", sweepCostText(PROBLEM_LINES[3]))
         assertEquals(
-            "Balance 1,200 sats leaves less than 546 sats after the fee of about 1,000 sats",
+            "Balance 1,200 sats leaves less than 546 sats after the fee of about 1,000 sats. Add funds or choose a lower fee.",
             sweepCostText("balance 1200 sats leaves less than 546 sats after the ~1000 sat fee"),
         )
         for (line in PROBLEM_LINES) assertTrue(line, sweepCostIsProblem(line))

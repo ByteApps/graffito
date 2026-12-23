@@ -84,7 +84,7 @@ private fun coinSource(notebook: String): String = when {
  * The Wallet tab: the balance, the wallet's places and actions (Transactions, External wallets, combining coins, sending
  * everything out) as rows, then every coin the wallet holds. A notebook's coins and the spending wallet's are two
  * segments when the spending wallet is on. The "Combine coins" row says why it is off (fewer than two coins, or a sync
- * in progress), and "Send all funds out" is off when neither segment has a coin; the shell's last message, where a refusal ("nothing to consolidate") lands, sits above the rows.
+ * in progress), and "Send all funds out" is off when there is no coin and no spending wallet to look in; the shell's last message, where a refusal ("nothing to consolidate") lands, sits above the rows.
  * With no coins it says none were found and to refresh, never "0 sats": the view does not say whether a sync
  * has ever worked; while a sync runs it says it is syncing instead.
  */
@@ -105,9 +105,8 @@ fun CoinsScreen(ui: UiView, view: CoinsView, cb: CoinsCallbacks) {
     }
     // A spending wallet not scanned yet may hold coins, so it does not count as empty.
     val spendingUnknown = spendingSegment && ui.spendingBalanceLine.startsWith("not scanned")
-    val nothingToSend = !ui.walletScanBusy && !spendingUnknown && ui.coins.isEmpty() &&
-        // The shell keeps the list of a spending wallet that was turned off; a send leaves those coins out.
-        (!spendingSegment || view.spendingCoinsList.isEmpty())
+    // With a spending wallet the row stays on: opening it scans that wallet again, and coins may have arrived since.
+    val nothingToSend = !ui.walletScanBusy && !spendingSegment && ui.coins.isEmpty()
     ScreenScaffold(
         Route.COINS, "Wallet", null,
         actions = {
