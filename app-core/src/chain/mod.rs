@@ -49,4 +49,4 @@ pub use core_rpc::{
 // genesis-hash comparison the app supplies its own expected hash to.
 pub use electrum::{network_matches_genesis, ElectrumStatus, ElectrumTransport};
 pub use esplora::{AddrStats, EsploraOut, EsploraStatus, EsploraTx, EsploraUtxo, EsploraVin};
-pub use transport::{node_backend_label, AnyTransport, HttpTransport, Transport, TxLookupStatus};
+pub use transport::{is_node_address_error, node_backend_label, AnyTransport, HttpTransport, Transport, TxLookupStatus};

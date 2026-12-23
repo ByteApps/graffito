@@ -1177,12 +1177,23 @@ fn a_node_address_error_never_quotes_what_was_typed() {
 #[test]
 fn a_broadcast_to_a_bad_node_address_says_to_check_it() {
     use app_core::chain::{AnyTransport, Transport};
-    for base in ["http://alice:s3cret", "http://alice:s3cret:80"] {
-        let raw = AnyTransport::new(base, None).unwrap().post_text("/tx", String::new()).unwrap_err().to_string();
+    for base in [
+        "http://alice:s3cret",
+        "http://alice:s3cret:80",
+        "bitcoind+alice",
+        "bitcoind+http://alice:s3cret",
+        "bitcoind+http://:8332",
+        "bitcoind+s3cret://h",
+        "electrum+tcp://alice:s3cret",
+        "electrum+tcp://s3cret",
+        "electrum+http://alice:s3cret",
+    ] {
+        let raw = AnyTransport::new(base, None).and_then(|t| t.post_text("/tx", String::new())).unwrap_err().to_string();
         for next in ["", "Send it again from Activity."] {
             assert_eq!(
                 broadcast_refused("Could not publish", &raw, base, None, next),
-                "Could not publish: The node address isn't valid. Check it in Settings."
+                "Could not publish: The node address isn't valid. Check it in Settings.",
+                "{base}"
             );
         }
     }

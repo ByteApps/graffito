@@ -35,7 +35,7 @@
 //! backends).
 
 use std::io::{BufRead, BufReader, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
@@ -104,6 +104,7 @@ pub fn network_matches_genesis(genesis_hash: &str, expected_genesis_hex: &str) -
 
 /// Electrum protocol chain backend — see the module doc comment.
 pub struct ElectrumTransport {
+    /// Without the brackets of an IPv6 address ([`Self::host_port`] adds them).
     host: String,
     port: u16,
     next_id: AtomicU64,
@@ -132,6 +133,8 @@ impl ElectrumTransport {
         let authority = after.split('/').next().unwrap_or(after);
         let (host, port) =
             authority.rsplit_once(':').ok_or_else(|| Error::Http("electrum+tcp URL missing a port".into()))?;
+        // The brackets of an IPv6 host are URL syntax: no resolver takes them.
+        let host = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
         if host.is_empty() {
             return Err(Error::Http("electrum+tcp URL missing a host".into()));
         }
@@ -153,7 +156,24 @@ impl ElectrumTransport {
     /// at the same host:port (they never legitimately would be, but the
     /// cache key makes that moot).
     fn node_key(&self) -> String {
-        format!("electrum://{}:{}", self.host, self.port)
+        format!("electrum://{}", self.host_port())
+    }
+
+    /// `host:port`, an IPv6 host in brackets.
+    fn host_port(&self) -> String {
+        if self.host.contains(':') {
+            format!("[{}]:{}", self.host, self.port)
+        } else {
+            format!("{}:{}", self.host, self.port)
+        }
+    }
+
+    fn resolve(&self) -> Result<SocketAddr, Error> {
+        (self.host.as_str(), self.port)
+            .to_socket_addrs()
+            .map_err(|e| Error::Transport(format!("electrum resolve {}: {e}", self.host_port())))?
+            .next()
+            .ok_or_else(|| Error::Transport(format!("electrum: no address for {}", self.host_port())))
     }
 
     /// One fresh TCP connection, per the plan's v1 choice ("a fresh stream
@@ -164,13 +184,9 @@ impl ElectrumTransport {
     /// same-connection response (each connection carries exactly one
     /// request/response round trip in this implementation).
     fn connect(&self) -> Result<TcpStream, Error> {
-        let addr = (self.host.as_str(), self.port)
-            .to_socket_addrs()
-            .map_err(|e| Error::Transport(format!("electrum resolve {}:{}: {e}", self.host, self.port)))?
-            .next()
-            .ok_or_else(|| Error::Transport(format!("electrum: no address for {}:{}", self.host, self.port)))?;
+        let addr = self.resolve()?;
         let stream = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)
-            .map_err(|e| Error::Transport(format!("electrum connect {}:{}: {e}", self.host, self.port)))?;
+            .map_err(|e| Error::Transport(format!("electrum connect {}: {e}", self.host_port())))?;
         // Best-effort — a platform that refuses to set these still gets a
         // working (if unbounded) connection rather than a hard failure.
         let _ = stream.set_read_timeout(Some(RW_TIMEOUT));
@@ -1396,6 +1412,7 @@ mod tests {
             ("http://Qzq:Wxw", "electrum+ URL: only the tcp scheme is supported"),
             ("tcp://Wxw", "electrum+tcp URL missing a port"),
             ("tcp://:50001", "electrum+tcp URL missing a host"),
+            ("tcp://[]:50001", "electrum+tcp URL missing a host"),
             ("tcp://Qzq:Wxw", "electrum+tcp URL: invalid port"),
             ("tcp://[::1]:Wxw", "electrum+tcp URL: invalid port"),
             ("tcp://Qzq:Wxw:50001", "electrum+tcp URL: invalid host"),
@@ -1404,12 +1421,24 @@ mod tests {
         ] {
             let e = ElectrumTransport::new(url).expect_err(url);
             assert_eq!(e.to_string(), format!("http: {want}"), "{url}");
+            assert!(super::super::is_node_address_error(&e.to_string()), "{url}");
             let debug = format!("{e:?}");
             assert!(!debug.contains("Qzq") && !debug.contains("Wxw"), "{debug}");
         }
-        for (url, host) in [("tcp://::1:50001", "::1"), ("tcp://[::1]:50001", "[::1]"), ("tcp://fe80::1%en0:1", "fe80::1%en0")] {
+        for (url, host) in [("tcp://::1:50001", "::1"), ("tcp://[::1]:50001", "::1"), ("tcp://fe80::1%en0:1", "fe80::1%en0")] {
             assert_eq!(ElectrumTransport::new(url).expect(url).host, host);
         }
+    }
+
+    /// In brackets or not, an IPv6 host resolves, and is one node.
+    #[test]
+    fn an_ipv6_host_resolves_in_brackets_or_not() {
+        for url in ["tcp://[::1]:50001", "tcp://::1:50001"] {
+            let t = ElectrumTransport::new(url).expect(url);
+            assert_eq!(t.resolve().expect(url), "[::1]:50001".parse::<SocketAddr>().unwrap(), "{url}");
+            assert_eq!(t.node_key(), "electrum://[::1]:50001", "{url}");
+        }
+        assert_eq!(ElectrumTransport::new("tcp://127.0.0.1:1").unwrap().node_key(), "electrum://127.0.0.1:1");
     }
 
     #[test]

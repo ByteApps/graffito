@@ -386,6 +386,16 @@ fn send_error(e: reqwest::Error) -> Error {
     }
 }
 
+/// Whether `e`, the text of an [`Error`], says that the node address itself is
+/// bad, whatever the kind of node: [`send_error`]'s builder errors and those of
+/// `CoreRpcTransport::new` and `ElectrumTransport::new`. Nothing was sent then.
+/// A new error of that sort must start with one of these.
+pub fn is_node_address_error(e: &str) -> bool {
+    const STARTS: [&str; 5] =
+        ["node URL: ", "bitcoind+ URL", "unsupported bitcoind+ scheme", "electrum+ URL", "electrum+tcp URL"];
+    e.strip_prefix("http: ").is_some_and(|what| STARTS.iter().any(|s| what.starts_with(s)))
+}
+
 /// Full text of a transport error: the error's own message plus every
 /// `source()` below it, joined with ": ". reqwest's top-level Display is just
 /// "error sending request for url (...)" — the DNS / connect / TLS / timeout
@@ -447,8 +457,17 @@ mod tests {
             for e in [t.get_text("/x").unwrap_err(), t.post_text("/x", String::new()).unwrap_err()] {
                 let text = format!("{e} {e:?}");
                 assert!(text.starts_with("http: node URL: "), "{base}: {text}");
+                assert!(is_node_address_error(&e.to_string()), "{base}: {text}");
                 assert!(!text.to_lowercase().contains("qzq") && !text.to_lowercase().contains("wxw"), "{base}: {text}");
             }
+        }
+    }
+
+    /// What a node said, or a node that was not reached, is no address error.
+    #[test]
+    fn other_errors_are_not_address_errors() {
+        for e in ["", "http: ", "http: 429", "http: bad-txns-in-belowout", "transport: node URL: x", "transport: electrum resolve h:1: x"] {
+            assert!(!is_node_address_error(e), "{e}");
         }
     }
 

@@ -2500,6 +2500,7 @@ mod tests {
         ] {
             let e = AnyTransport::new(&format!("bitcoind+{url}"), None).err().expect(url);
             assert_eq!(e.to_string(), format!("http: {want}"), "{url}");
+            assert!(super::super::is_node_address_error(&e.to_string()), "{url}");
             let debug = format!("{e:?}");
             assert!(!debug.contains("Qzq") && !debug.contains("Wxw") && !debug.contains("999999"), "{debug}");
         }
