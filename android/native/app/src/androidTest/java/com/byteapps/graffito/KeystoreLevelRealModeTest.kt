@@ -73,7 +73,7 @@ class KeystoreLevelRealModeTest {
             assertEquals("$whenever: the same level", level, Ks.level(alias))
         }
 
-        // 1. Store over it. No "keystore create" line: no new key was made.
+        // 1. Store over it. It passes its probe, so no "keystore create" line: no new key was made.
         launch()
         waitRoute(Route.ONBOARDING)
         val fromImport = RealEnv.cbLines().size

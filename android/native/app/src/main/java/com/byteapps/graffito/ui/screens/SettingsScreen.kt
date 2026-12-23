@@ -352,10 +352,10 @@ private fun KeyAndAccountSection(ui: UiView, view: SettingsView, dispatch: (Acti
             Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Key not protected by this device", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                    Text("Key kept without secure hardware", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onErrorContainer)
                     Text(
-                        "Your key is stored without the operating system's screen-lock protection, so the app is guarding it on its own. " +
-                            "This normally means an unsigned development build. If you see this in a store build, move your funds using your recovery phrase and reinstall.",
+                        "This phone reports that it keeps your key in software only. Someone who takes full control of the phone could copy it more easily. " +
+                            "Reinstalling the app doesn't change this. Consider keeping only small amounts here.",
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer,
                     )
                 }

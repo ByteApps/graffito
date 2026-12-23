@@ -4,6 +4,10 @@ import android.security.keystore.StrongBoxUnavailableException
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.security.ProviderException
+import java.util.concurrent.Callable
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import javax.crypto.AEADBadTagException
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -32,7 +36,7 @@ class KeystoreLevelTest {
         /** One StrongBox `generateKey` with no fallback; refuses any account not named `bridge-test-*`. */
         @JvmStatic external fun nativeStrongBoxAttempt(account: String): String
 
-        /** "none", "lookup" (getKey throws), "stand-in" (a TEE key plays the StrongBox one) or "probe" (and its probe throws). */
+        /** "none", "lookup" (getKey throws), "stand-in" (a TEE key plays the StrongBox one) "probe" (and its probe throws) or "probe-tee" (and so does making the TEE key). */
         @JvmStatic external fun nativeSetFault(word: String): Boolean
 
         /** The probe text as the key that failed its probe sealed it. */
@@ -157,6 +161,79 @@ class KeystoreLevelTest {
         assertEquals("no key was made", emptyList<String>(), createLinesOfAStore(again))
         assertEquals("no probe ran", 0, nativeTakeProbeBlob().size)
         assertArrayEquals("the same key", "first".toByteArray(), Ks.open(alias, first))
+    }
+
+    /** What a process that died before the probe leaves: a key, and no blob. */
+    @Test fun aLeftoverKeyThatFailsItsProbeIsReplacedAndTheSecretLoads() {
+        Ks.makeOldStyleKey(alias)
+        val sealedByTheLeftover = Ks.seal(alias, "marker".toByteArray())
+        assertTrue(nativeSetFault("probe"))
+        val from = RealEnv.cbLines().size
+        assertTrue(nativeStore(account, "first"))
+        assertEquals(listOf("keystore create account=other strongbox=probe-failed"), createLinesOfAStore(from))
+        assertTrue("the probe ran", nativeTakeProbeBlob().isNotEmpty())
+        assertThrows("the leftover key is gone", AEADBadTagException::class.java) { Ks.open(alias, sealedByTheLeftover) }
+        assertNotEquals("strongbox", Ks.level(alias))
+        assertArrayEquals("the secret loads", "first".toByteArray(), Ks.open(alias, blob.readBytes()))
+    }
+
+    @Test fun aKeyNextToABlobIsNeverProbedOrReplaced() {
+        Ks.makeOldStyleKey(alias)
+        val before = Ks.seal(alias, "first".toByteArray())
+        blob.writeBytes(before)
+        assertTrue(nativeSetFault("probe"))
+        val from = RealEnv.cbLines().size
+        assertTrue(nativeStore(account, "second"))
+        assertEquals("no key was made", emptyList<String>(), createLinesOfAStore(from))
+        assertEquals("no probe ran", 0, nativeTakeProbeBlob().size)
+        assertArrayEquals("the same key", "first".toByteArray(), Ks.open(alias, before))
+        assertArrayEquals("second".toByteArray(), Ks.open(alias, blob.readBytes()))
+    }
+
+    /** With "probe" set, a StrongBox attempt would log `probe-failed` and leave a probe blob. */
+    @Test fun aBlobWhoseKeyIsGoneGetsATeeKeyWithNoStrongBoxAttempt() {
+        assertTrue(nativeStore(account, "first"))
+        Ks.store().deleteEntry(alias)
+        assertTrue(nativeSetFault("probe"))
+        val from = RealEnv.cbLines().size
+        assertTrue(nativeStore(account, "second"))
+        assertEquals(listOf("keystore create account=other strongbox=saved-blob"), createLinesOfAStore(from))
+        assertEquals("no probe ran", 0, nativeTakeProbeBlob().size)
+        assertNotEquals("strongbox", Ks.level(alias))
+        assertArrayEquals("second".toByteArray(), Ks.open(alias, blob.readBytes()))
+    }
+
+    @Test fun whenTheTeeKeyFailsTooTheUnprovenKeyIsDeleted() {
+        assertTrue(nativeSetFault("probe-tee"))
+        val from = RealEnv.cbLines().size
+        assertFalse("the store fails", nativeStore(account, "first"))
+        assertTrue("the probe ran", nativeTakeProbeBlob().isNotEmpty())
+        assertFalse("the key that failed is gone", Ks.store().containsAlias(alias))
+        assertFalse("no blob was written", blob.exists())
+        fun mine() = RealEnv.cbLines().drop(from).filter { it.startsWith("keystore ") && it.contains("account=other") }
+        val deadline = System.nanoTime() + 10_000_000_000L
+        while (mine().isEmpty() && System.nanoTime() < deadline) Thread.sleep(20)
+        assertEquals("a failure line and no create line", listOf("keystore create-failed account=other"), mine())
+    }
+
+    /** Without the store lock both threads find no key, and the second `generateKey` replaces the first's. */
+    @Test fun twoStoresAtOnceEndWithASecretThatLoads() {
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            repeat(20) { round ->
+                Ks.store().deleteEntry(alias)
+                blob.delete()
+                val start = CyclicBarrier(2)
+                val stores = listOf("one-$round", "two-$round").map { v ->
+                    pool.submit(Callable { start.await(10, TimeUnit.SECONDS); nativeStore(account, v) })
+                }
+                stores.forEach { assertTrue("round $round: the store succeeds", it.get(60, TimeUnit.SECONDS)) }
+                val loaded = String(Ks.open(alias, blob.readBytes()))
+                assertTrue("round $round: loaded $loaded", loaded == "one-$round" || loaded == "two-$round")
+            }
+        } finally {
+            pool.shutdownNow()
+        }
     }
 
     @Test fun theHooksRefuseRealAccounts() {

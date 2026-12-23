@@ -252,6 +252,23 @@ class WaveThreeScreensTest {
         waitDispatched(listOf(Action.Settings(SettingsAction.SetExplorerCustom("https://mempool.example"))))
     }
 
+    /** The words for a key the OS says is kept in software: Android's own, not Apple's "unsigned build" text. */
+    @Test fun aKeyKeptInSoftwareShowsTheAndroidWarning() {
+        val views = GraffitoApp.newFixture("settings").let { ScreenViews.of(it).also { _ -> it.close() } }
+        direct = launchComposeAwaiting(
+            rule, "the settings screen", readyTimeoutMs = WAIT_MS, ready = { count(Ids.SET_EXPLORER_CUSTOM) == 1 },
+            content = { a ->
+                a.setContent { GraffitoTheme { SettingsScreen(views.ui, views.settings.copy(keyProtectionDegraded = true), {}, { 0L }, null) } }
+            },
+        )
+        rule.onNodeWithText("Key kept without secure hardware").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText(
+            "This phone reports that it keeps your key in software only. Someone who takes full control of the phone could copy it more easily. " +
+                "Reinstalling the app doesn't change this. Consider keeping only small amounts here.",
+        ).performScrollTo().assertIsDisplayed()
+        assertEquals("Apple's title is gone", 0, onText("Key not protected by this device"))
+    }
+
     /**
      * The settings screen on its own, with this class as the shell of the explorer address: it numbers and echoes
      * inputs, and refuses an address with an `@` by putting [stored] back (what `on_set_explorer_custom` does; a

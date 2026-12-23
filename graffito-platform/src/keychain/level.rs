@@ -18,8 +18,23 @@
 //! | any other `ProviderException` | one retry in the TEE | `provider-error` |
 //! | anything else | the store fails, no retry | none |
 //! | API level below 28, no StrongBox API | made in the TEE | `not-offered` |
+//! | not tried: a blob is saved and its key is gone | made in the TEE | `saved-blob` |
+//!
+//! INVARIANT: a StrongBox key can sit next to a blob only after it passed a
+//! probe or sealed that blob. A store takes a key it finds next to a blob
+//! without a probe (it may be the only one that opens the blob), so an
+//! unproven one must never get there, a process that dies half way included:
+//!
+//! | blob saved | key under the alias | the store ([`plan_key`]) |
+//! |---|---|---|
+//! | no | no | the StrongBox attempt above |
+//! | no | yes | it protects nothing: probed, and replaced by a TEE key if that fails |
+//! | yes | yes | used as it is, never probed, never replaced |
+//! | yes | no | a TEE key, with no StrongBox attempt |
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use super::outcome::account_class;
 
@@ -137,11 +152,14 @@ pub enum GenerateFault {
 pub enum StrongBoxResult {
     /// Made in StrongBox, and it passed the probe.
     Made,
-    /// Made in StrongBox, but it could not seal and open the probe text.
+    /// Made in StrongBox, or left under the alias with no blob, but it could
+    /// not seal and open the probe text.
     ProbeFailed,
     Unavailable,
     ProviderError,
     NotOffered,
+    /// Not tried: a blob is saved whose key is gone ([`KeyPlan::TeeOnly`]).
+    SavedBlob,
 }
 
 impl StrongBoxResult {
@@ -152,6 +170,7 @@ impl StrongBoxResult {
             StrongBoxResult::Unavailable => "unavailable",
             StrongBoxResult::ProviderError => "provider-error",
             StrongBoxResult::NotOffered => "not-offered",
+            StrongBoxResult::SavedBlob => "saved-blob",
         }
     }
 
@@ -161,14 +180,83 @@ impl StrongBoxResult {
     }
 }
 
+/// What a store does about its key; the table is in the module doc.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyPlan<K> {
+    /// Seal with it. It may be the only key that opens the saved blob.
+    Use(K),
+    /// It protects nothing and nothing says it works: probe it first.
+    ProbeFirst(K),
+    StrongBoxThenTee,
+    TeeOnly,
+}
+
+/// `existing` is the key the lookup positively found (or found absent), and
+/// `blob_saved` is what [`blob_saved`] said.
+pub fn plan_key<K>(blob_saved: bool, existing: Option<K>) -> KeyPlan<K> {
+    match (blob_saved, existing) {
+        (true, Some(key)) => KeyPlan::Use(key),
+        (false, Some(key)) => KeyPlan::ProbeFirst(key),
+        (false, None) => KeyPlan::StrongBoxThenTee,
+        (true, None) => KeyPlan::TeeOnly,
+    }
+}
+
+/// Is a blob saved at `path`? `false` only when the file is positively not
+/// there; any other error is an error, and fails the store.
+///
+/// The folder is synced before "no" is answered: a key is made or replaced on
+/// that answer, and a deletion still only in memory could be undone by a
+/// power cut, putting the old blob next to an unproven key.
+pub fn blob_saved(path: &Path) -> std::io::Result<bool> {
+    match std::fs::File::open(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let dir = path.parent().ok_or(e)?;
+            std::fs::File::open(dir)?.sync_all()?;
+            Ok(false)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// The folder a store or delete works in: the registered one, else the one
+/// from the environment. With neither it is an error, never a made-up path
+/// where no blob would ever be found.
+pub fn blob_dir(registered: Option<PathBuf>, env: Option<PathBuf>) -> Result<PathBuf, String> {
+    registered.or(env).filter(|d| d.is_absolute()).ok_or_else(|| "no data directory".to_string())
+}
+
+/// One store or delete at a time, whatever the account.
+pub struct StoreLock(Mutex<()>);
+
+impl StoreLock {
+    pub const fn new() -> Self {
+        StoreLock(Mutex::new(()))
+    }
+
+    /// Not reentrant. A holder that panicked left nothing in the mutex to be
+    /// wrong, so a poisoned lock is taken as it is.
+    pub fn hold(&self) -> MutexGuard<'_, ()> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Default for StoreLock {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// What a key just made in StrongBox must seal and open before it is used.
 /// Fixed and not secret. Longer than any seed phrase or quantum key we store
 /// (215 bytes, host-tested); RPC credentials are typed and have no limit.
 pub const PROBE_TEXT: [u8; 1024] = [b'g'; 1024];
 
-/// The verdict on a key just made in StrongBox: `opened` is what decrypting
+/// The verdict on a probed key: `opened` is what decrypting
 /// the sealed [`PROBE_TEXT`] gave, `None` if sealing or opening failed.
-/// Only for such a key: a TEE key or an existing one is never probed.
+/// Only for a key just made in StrongBox or one with no blob
+/// ([`KeyPlan::ProbeFirst`]): a key next to a blob is never probed.
 pub fn after_probe(opened: Option<&[u8]>) -> StrongBoxResult {
     if opened == Some(&PROBE_TEXT[..]) { StrongBoxResult::Made } else { StrongBoxResult::ProbeFailed }
 }
@@ -183,9 +271,14 @@ pub fn tee_fallback(fault: GenerateFault) -> Option<StrongBoxResult> {
     }
 }
 
-/// The `cb:` line for a new key, one per key.
+/// The `cb:` line for a new key, one per key, once it is really made.
 pub fn create_log_line(account: &str, result: StrongBoxResult) -> String {
     format!("cb: keystore create account={} strongbox={}", account_class(account), result.as_str())
+}
+
+/// The `cb:` line when a new key was needed and none could be made.
+pub fn create_failed_log_line(account: &str) -> String {
+    format!("cb: keystore create-failed account={}", account_class(account))
 }
 
 #[cfg(test)]
@@ -272,7 +365,7 @@ mod tests {
         }
         assert!(!StrongBoxResult::Made.needs_tee_key());
         use StrongBoxResult::*;
-        for r in [ProbeFailed, Unavailable, ProviderError, NotOffered] {
+        for r in [ProbeFailed, Unavailable, ProviderError, NotOffered, SavedBlob] {
             assert!(r.needs_tee_key(), "{r:?}");
         }
     }
@@ -299,5 +392,75 @@ mod tests {
         assert_eq!(create_log_line("pq-imported", StrongBoxResult::ProviderError), "cb: keystore create account=quantum strongbox=provider-error");
         assert_eq!(create_log_line("identity-key", StrongBoxResult::ProbeFailed), "cb: keystore create account=seed strongbox=probe-failed");
         assert_eq!(create_log_line("x", StrongBoxResult::NotOffered), "cb: keystore create account=other strongbox=not-offered");
+        assert_eq!(create_log_line("identity-key", StrongBoxResult::SavedBlob), "cb: keystore create account=seed strongbox=saved-blob");
+        assert_eq!(create_failed_log_line("identity-key"), "cb: keystore create-failed account=seed");
+        assert_eq!(create_failed_log_line("rpc-creds-testnet4"), "cb: keystore create-failed account=rpc");
+    }
+
+    #[test]
+    fn a_key_next_to_a_blob_is_used_and_one_without_is_probed() {
+        assert_eq!(plan_key(true, Some(7)), KeyPlan::Use(7));
+        assert_eq!(plan_key(false, Some(7)), KeyPlan::ProbeFirst(7));
+    }
+
+    /// The process could die before the probe, and the next store would find
+    /// that key next to the blob and use it.
+    #[test]
+    fn no_strongbox_key_is_made_next_to_a_blob() {
+        assert_eq!(plan_key::<()>(true, None), KeyPlan::TeeOnly);
+        assert_eq!(plan_key::<()>(false, None), KeyPlan::StrongBoxThenTee);
+    }
+
+    #[test]
+    fn only_a_file_that_is_not_there_counts_as_no_blob() {
+        let dir = std::env::temp_dir().join(format!("graffito-blob-saved-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let blob = dir.join("kc-x.bin");
+        assert!(!blob_saved(&blob).unwrap());
+        std::fs::write(&blob, b"").unwrap();
+        assert!(blob_saved(&blob).unwrap(), "an empty file is there");
+        assert!(blob_saved(&blob.join("below-a-file")).is_err());
+        assert!(blob_saved(&dir.join("no-folder").join("kc-x.bin")).is_err());
+        let endless = dir.join("loop");
+        std::os::unix::fs::symlink(&endless, &endless).unwrap();
+        assert!(blob_saved(&endless).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_store_without_a_data_directory_is_an_error() {
+        let p = |s: &str| Some(PathBuf::from(s));
+        assert_eq!(blob_dir(p("/a"), p("/b")).unwrap(), PathBuf::from("/a"));
+        assert_eq!(blob_dir(None, p("/b")).unwrap(), PathBuf::from("/b"));
+        for env in [None, p(""), p("."), p("files")] {
+            assert!(blob_dir(None, env.clone()).is_err(), "{env:?}");
+        }
+    }
+
+    #[test]
+    fn the_store_lock_excludes_and_survives_a_panic() {
+        let lock = StoreLock::new();
+        let inside = AtomicI32::new(0);
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    for _ in 0..50 {
+                        let _held = lock.hold();
+                        assert_eq!(inside.fetch_add(1, Ordering::SeqCst), 0, "two holders");
+                        std::thread::yield_now();
+                        inside.fetch_sub(1, Ordering::SeqCst);
+                    }
+                });
+            }
+        });
+        std::thread::scope(|s| {
+            let died = s.spawn(|| {
+                let _held = lock.hold();
+                panic!("while holding the lock");
+            });
+            assert!(died.join().is_err());
+        });
+        assert!(lock.0.is_poisoned());
+        drop(lock.hold());
     }
 }
