@@ -461,6 +461,8 @@ impl State {
             if from == Route::QuantumKeys && self.view.ui.screen != Route::QuantumKeys {
                 self.clear_pq_secret_fields();
             }
+            // Back keeps the status; a scan's own does not belong on Settings.
+            self.settle_settings_status();
         }
         moved
     }
@@ -878,23 +880,17 @@ mod select_tab_tests {
     fn fee_refusal_sets_flag_and_copy_other_rejections_do_not() {
         let mut st = stub();
         let base = "bitcoind+http://127.0.0.1:8332";
-        st.view.ui.status = format!(
-            "broadcast failed: {}",
-            crate::app::util::friendly_broadcast_err("http: 400: min relay fee not met, 300 < 1000", base)
-        );
+        st.view.ui.status = crate::app::util::broadcast_refused("Could not publish", "http: 400: min relay fee not met, 300 < 1000", base, "");
         st.refresh_status_flags();
         assert!(st.view.ui.status_fee_too_low);
         assert!(st.view.ui.status.contains("Your node turned this note down because the fee is too low."));
         assert!(st.view.ui.status.contains("Go back and choose a higher fee."));
         // Replaced by a different rejection: flag clears.
-        st.view.ui.status = format!(
-            "broadcast failed: {}",
-            crate::app::util::friendly_broadcast_err("http: 400: missingorspent", base)
-        );
+        st.view.ui.status = crate::app::util::broadcast_refused("Could not publish", "http: 400: missingorspent", base, "");
         st.refresh_status_flags();
         assert!(!st.view.ui.status_fee_too_low);
         // Cleared status: flag clears.
-        st.view.ui.status = format!("broadcast failed: {}", crate::copy::NODE_FEE_TOO_LOW);
+        st.view.ui.status = format!("Could not publish: {}", crate::copy::NODE_FEE_TOO_LOW);
         st.refresh_status_flags();
         assert!(st.view.ui.status_fee_too_low);
         st.view.ui.status.clear();

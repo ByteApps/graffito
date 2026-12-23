@@ -555,6 +555,7 @@ pub fn on_account_cancel(&mut self) {
         } else {
             self.update_home();
             self.view.ui.screen = Route::Settings; // came from settings
+            self.settle_settings_status();
         }
     }
 

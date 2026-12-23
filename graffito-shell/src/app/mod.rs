@@ -1857,6 +1857,8 @@ mod read_path_tests;
 #[cfg(test)]
 mod review_plaintext_tests;
 #[cfg(test)]
+mod money_text_tests;
+#[cfg(test)]
 mod funding_activation_tests;
 #[cfg(test)]
 mod fees_async_tests;

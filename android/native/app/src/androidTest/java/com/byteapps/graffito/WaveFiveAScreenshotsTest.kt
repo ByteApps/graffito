@@ -76,7 +76,7 @@ class WaveFiveAScreenshotsTest {
             Shot("coins-one-coin", Route.COINS, coins.copy(ui = coins.ui.copy(coins = coins.ui.coins.take(1), coinsSummary = "1 coin \u00b7 120,000 sats \u00b7 1 notebook"))),
             Shot("coins-syncing", Route.COINS, coins.copy(ui = coins.ui.copy(walletScanBusy = true, netBusy = true))),
             Shot("coins-empty", Route.COINS, coins.copy(ui = coins.ui.copy(coins = emptyList(), coinsSummary = ""))),
-            Shot("coins-refused", Route.COINS, coins.copy(ui = coins.ui.copy(status = "nothing to consolidate (need 2+ coins across the wallet)"))),
+            Shot("coins-refused", Route.COINS, coins.copy(ui = coins.ui.copy(status = "Combining needs at least 2 coins in your notebooks. Refresh, or add funds first."))),
             Shot("coins-spending", Route.COINS, spending),
             Shot("sweep", Route.SWEEP, sweep),
             Shot("sweep-custom-rate", Route.SWEEP, sweep.copy(sweep = sweep.sweep.copy(sweepTier = 3, sweepRateText = "7"))),
@@ -91,7 +91,7 @@ class WaveFiveAScreenshotsTest {
                 sweepDestNote = "Heads up: sweeping between your own notebooks publicly links their addresses on-chain."))),
             Shot("sweep-cant-cover-fee", Route.SWEEP, sweep.copy(sweep = sweep.sweep.copy(sweepCostLine = "balance 200 sats can't cover the ~290 sat fee"))),
             Shot("sweep-syncing", Route.SWEEP, sweep.copy(ui = sweep.ui.copy(walletScanBusy = true))),
-            Shot("sweep-send-failed", Route.SWEEP, sweep.copy(ui = sweep.ui.copy(status = "nothing to sweep"))),
+            Shot("sweep-send-failed", Route.SWEEP, sweep.copy(ui = sweep.ui.copy(status = "There are no coins to send. Refresh, or add funds first."))),
             Shot("sweep-watch-only", Route.SWEEP, sweep.copy(ui = sweep.ui.copy(watchOnly = true))),
             Shot("sweep-fee-from-wallet", Route.SWEEP, sweep.copy(ui = sweep.ui.copy(watchOnly = true, fundingReady = true), sweep = sweep.sweep.copy(sweepFundExternal = true))) { r ->
                 r.onNodeWithText("Change the external wallet").performScrollTo()

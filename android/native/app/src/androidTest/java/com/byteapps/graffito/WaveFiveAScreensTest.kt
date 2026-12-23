@@ -139,9 +139,9 @@ class WaveFiveAScreensTest {
 
     @Test fun theShellsRefusalShowsAboveTheRows() {
         val v = fixture("coins")
-        show(v.copy(ui = v.ui.copy(status = "nothing to consolidate (need 2+ coins across the wallet)")))
+        show(v.copy(ui = v.ui.copy(status = "Combining needs at least 2 coins in your notebooks. Refresh, or add funds first.")))
         rule.onNodeWithTag(Ids.STATUS).assertIsDisplayed()
-        rule.onNodeWithText("nothing to consolidate", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Refresh, or add funds first", substring = true).assertIsDisplayed()
     }
 
     @Test fun anEmptyWalletSaysHowToFundItAndOffersNoCombine() {

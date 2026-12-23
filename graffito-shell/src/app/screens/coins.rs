@@ -59,7 +59,7 @@ pub fn watch_spend_build(&mut self, kind: &'static str, dest: String, dest_spk: 
     let Some(src) = st.ident.as_ref().and_then(|i| i.watch_source()).cloned() else { return };
     let coins = st.watch_wallet_coins();
     if coins.is_empty() || (kind == "consolidate" && coins.len() < 2) {
-        st.view.ui.status = if kind == "consolidate" { "nothing to consolidate (need 2+ coins)" } else { "nothing to sweep" }.into();
+        st.view.ui.status = if kind == "consolidate" { crate::copy::COMBINE_NEEDS_TWO_WALLET } else { crate::copy::NOTHING_TO_SEND }.into();
         return;
     }
     let notebooks = {
@@ -127,7 +127,7 @@ pub fn open_notebook_consolidate(&mut self) {
         .map(|s| s.utxos.iter().filter(|u| !u.pending_spend).count())
         .unwrap_or(0);
     if spendable < 2 {
-        st.view.ui.status = "nothing to consolidate (need 2+ coins)".into();
+        st.view.ui.status = crate::copy::COMBINE_NEEDS_TWO_NOTEBOOK.into();
         return;
     }
     let Some(addr) = st.ident.as_ref().map(|i| i.address.clone()) else { return };
@@ -250,7 +250,7 @@ pub fn build_consolidate_confirm(&mut self, rate: f64) {
     let name = s.notebook_display_name(nb_index);
     let Some(store) = s.store.as_mut() else { return };
     if store.available_utxos().len() < 2 {
-        s.view.ui.status = "nothing to consolidate (need 2+ coins)".into();
+        s.view.ui.status = crate::copy::COMBINE_NEEDS_TWO_NOTEBOOK.into();
         return;
     }
     let inputs = spendable_inputs(store);
@@ -309,9 +309,8 @@ pub fn build_consolidate_confirm(&mut self, rate: f64) {
 /// tap): keyed identities build + sign here and hand off to the universal
 /// confirm screen; watch identities are UNCHANGED (external-sign PSBT,
 /// screens 13/14, copied verbatim from the old `on_wallet_consolidate`).
-/// The linkage-warning caption the old confirm modal carried
-/// ("One transaction spends every notebook's coins…") moves onto
-/// `PendingBroadcast.context`, appended after the base context. Stage B
+/// The headline and its linkage warning (`copy::combine_review`) ride on
+/// `PendingBroadcast.context`. Stage B
 /// (`on_confirm_broadcast`/`PendingPayload::WConsol`) is the pre-existing
 /// thread-spawn, moved verbatim.
 ///
@@ -524,9 +523,11 @@ pub fn build_wconsol_confirm(&mut self, wc: WConsol) {
         raw_hex: built.raw_hex.clone(),
         txid: built.txid_hex.clone(),
         vsize: built.vsize,
-        context: format!(
-            "Consolidate wallet · {} — One transaction spends every notebook's coins — all their addresses become publicly linked on-chain.",
-            net.as_str()
+        context: crate::copy::combine_review(
+            built.tx.inputs.len(),
+            &s.notebook_display_name(wc.dest_index),
+            wc.sources.len(),
+            wc.sources.iter().any(|(index, ..)| *index == wc.dest_index),
         ),
         return_screen: Route::AccountPicker, // overwritten by show_confirm
         payload: PendingPayload::WConsol { snap },
@@ -559,7 +560,7 @@ pub fn on_spending_consolidate_open(&mut self) {
         };
         let coins = self.spending_coins.clone();
         if coins.len() < 2 {
-            self.view.ui.status = "nothing to consolidate (need 2+ spending coins)".into();
+            self.view.ui.status = crate::copy::COMBINE_NEEDS_TWO_SPENDING.into();
             return;
         }
         if self.base_url().is_none() {
@@ -673,7 +674,7 @@ pub fn on_consolidate_wallet_open(&mut self) {
             sources.push((m.index, coins, value));
         }
         if coins_total < 2 {
-            self.view.ui.status = "nothing to consolidate (need 2+ coins across the wallet)".into();
+            self.view.ui.status = crate::copy::COMBINE_NEEDS_TWO_WALLET.into();
             return;
         }
         println!(

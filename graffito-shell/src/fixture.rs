@@ -1064,6 +1064,7 @@ fn base() -> Views {
     v.confirm.confirm_network = "regtest".into();
     v.confirm.confirm_recipient_name = "Bob".into();
     v.confirm.confirm_total_sats = "690".into();
+    v.confirm.confirm_gift_sats = "330".into();
     v.confirm.confirm_readers = "Anyone can read it on the blockchain, forever.".into();
     // Public: the text is `confirm_note`; no reviewed plaintext.
     v.confirm.confirm_note_plaintext = Default::default();
