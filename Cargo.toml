@@ -226,6 +226,26 @@ i-slint-backend-android-activity = { path = "vendor/i-slint-backend-android-acti
 [profile.dev.package.harfrust]
 overflow-checks = false
 
+# Key derivation from a recovery phrase is slow unoptimized, and the tests do it
+# all the time: with these the shell's 417 tests take 7 s instead of 70. Debug
+# assertions and overflow checks stay on; release builds are not affected.
+[profile.dev.package.bip39]
+opt-level = 3
+[profile.dev.package.bitcoin]
+opt-level = 3
+[profile.dev.package.bitcoin_hashes]
+opt-level = 3
+[profile.dev.package.hmac]
+opt-level = 3
+[profile.dev.package.pbkdf2]
+opt-level = 3
+[profile.dev.package.secp256k1]
+opt-level = 3
+[profile.dev.package.secp256k1-sys]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+
 # Android/iOS release .so ships stripped — the debug cdylib is ~370 MB
 # (skia + full debug info) and blows past the emulator's internal storage.
 [profile.release]
