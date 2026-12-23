@@ -31,7 +31,7 @@ PASS_FLOOR=840
 LOG="${LOG:-$(mktemp -t graffito-host-check.XXXXXX)}"
 : > "$LOG"
 
-# Each run gets its own empty TMPDIR, removed on exit: tests name temp folders by process id and never delete
+# Each run gets its own empty TMPDIR, removed on exit (macOS mktemp without a path template ignores it): tests name temp folders by process id and never delete
 # them, so a reused id failed a push and 340,000 folders piled up. The LOG above stays outside it.
 tmp_base="${TMPDIR:-/tmp}"
 RUN_TMP="$(mktemp -d "${tmp_base%/}/hc.XXXXXX")" || { echo "host check: FAIL (temp dir)"; exit 1; }

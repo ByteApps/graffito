@@ -136,6 +136,9 @@ against the interface file when it is first used.
     have block screenshot wrap it up and add an optional setting for this,
     default to off, for all the app"). With it off no screen blocks
     capture; with it on, exactly the screens and dialogs above do.
+    **Amended again (Sal, 2026-12-19): the default is ON in release builds
+    and OFF in debug and test builds**; a saved choice wins (DESIGN.md,
+    "Capture protection").
     The Recents thumbnail is always blank, whatever the setting (Sal,
     2026-12-18, "yes, always blank the recent-apps preview"):
     `setRecentsScreenshotEnabled(false)` in `onCreate`, unconditionally,
@@ -251,7 +254,7 @@ Platform services:
 | Key storage (Android) | Rust JNI to the Keystore, blob file | Unchanged code and file format; `ndk-context` is initialised from a small JNI `init(context)` because there is no `NativeActivity` any more |
 | Auth prompt | Rust (LocalAuthentication; dex-loaded `BiometricBridge.java`) | `PlatformHost.authenticate`: LocalAuthentication in Swift, `BiometricPrompt` in Kotlin |
 | QR scan | Rust captures frames and decodes with `rqrr` | Native live preview. Apple decodes with Vision. Android sends CameraX luma frames to `rqrr` over the bridge, so no ML Kit or Play Services dependency |
-| Capture-proof screens | Rust platform code | `PlatformHost.set_secure_screen`: `FLAG_SECURE` on Android, the existing technique reimplemented in Swift; only while the opt-in "Block screenshots" setting is on (decision 10) |
+| Capture-proof screens | Rust platform code | `PlatformHost.set_secure_screen`: `FLAG_SECURE` on Android, the existing technique reimplemented in Swift; only while the "Block screenshots" setting is on (decision 10) |
 | Clipboard, files, URLs | `src/platform.rs` (1,184 lines) | `PlatformHost` |
 | iCloud backup | `src/icloud.rs` | Unchanged at first; revisit after cutover |
 | Networking | Rust `reqwest` + rustls | Unchanged, so ATS and Android cleartext policy do not apply to node connections |
@@ -506,7 +509,7 @@ screen count.
 | Reading | Large-title list, swipe a note for copy and reply, pull to refresh | Sidebar, list, detail; arrow keys move, Space opens, ⌘F searches | Large top bar that collapses, swipe actions, pull to refresh with the expressive indicator |
 | Writing | A sheet that rises from the list; keyboard up at once; Send in the top bar; drag down to dismiss with a keep-or-discard question | A sheet on the window; ⌘N opens, ⌘Return sends, Esc asks before discarding | Full-screen from the FAB with a container transform; Send in the top bar; back asks before discarding |
 | Confirming | A push inside the sheet; a prominent Broadcast button; a success haptic, then back on the list with the note marked pending | Same sheet; default button is Broadcast | A push; filled Broadcast button; snackbar on return |
-| Backing up | Words in a grid, screen capture blocked if "Block screenshots" is on (off by default, decision 10), Face ID on reveal, a short check afterwards | Same, Touch ID or password | Same, `FLAG_SECURE`, system biometric prompt |
+| Backing up | Words in a grid, screen capture blocked if "Block screenshots" is on (the default in release builds, off in debug and test builds; decision 10), Face ID on reveal, a short check afterwards | Same, Touch ID or password | Same, `FLAG_SECURE`, system biometric prompt |
 | Wallet tasks | Rows in a grouped list; destructive ones in red with a confirmation dialog | A sidebar section; toolbar buttons for the two actions | A list with supporting text; confirmation dialogs |
 | External signing | A stepper inside one sheet; the camera opens in place | A sheet with file open and save beside the QR | A stepper; the camera opens in place |
 
