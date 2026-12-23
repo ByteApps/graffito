@@ -143,7 +143,7 @@ Rules that go with the table:
 - A dialog has one commit button, and it commits every field in the dialog.
 - Anything that can open from inside a sheet or dialog (the scanner) opens above it.
 - Creating a key while a saved key or wallet file exists asks first ("Replace the saved key?"), on every platform.
-- The no-Copy rule for the recovery phrase wins over "Copy on key export": on the export screen the recovery-phrase format has no Copy; the other formats keep it. The phrase is for paper; xprv, WIF and hex are machine formats nobody copies by hand. The shell decides: its view says whether Copy is offered for the format shown, and it refuses a copy of the recovery-phrase format. Front ends only draw what the view says.
+- The no-Copy rule for the recovery phrase wins over "Copy on key export": on the export screen the recovery-phrase format has no Copy; the other formats keep it. The phrase is for paper; xprv, WIF and hex are machine formats nobody copies by hand. The shell decides: the view's picked format says whether Copy is offered (`recovery`, as words or SeedQR: no button), and the shell refuses a copy of the phrase whatever a front end sends (`on_copy_secret`).
 
 ## Visual system
 

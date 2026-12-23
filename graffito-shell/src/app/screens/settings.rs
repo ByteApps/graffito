@@ -1232,6 +1232,8 @@ pub fn on_set_network(&mut self, net: String) {
         }
         self.network = n;
         println!("cb: set-network {}", self.network.as_str());
+        // A message about the old network; the scans below show nothing here.
+        self.view.ui.status = "".into();
         self.save_config();
         // Notebooks are PER-NETWORK (`notebooks-<net>-<fp8>.json`), so a
         // network is a wallet context exactly like an account is — reset to
@@ -1291,7 +1293,7 @@ pub fn on_set_chunk(&mut self, t: String) {
             }
             _ => {
                 println!("cb: set-chunk-size err=range");
-                self.view.ui.status = "chunk bytes must be 20..=100000".into();
+                self.view.ui.status = "Bytes per piece must be 20 to 100000".into();
             }
         }
     }
@@ -1771,5 +1773,39 @@ mod tests {
         assert_eq!(raw.as_deref(), Some("alice\n test pass "));
         assert_eq!(st.core_rpc_creds_for("bitcoind+http://127.0.0.1:1", Network::Signet), Some(creds));
         keychain::delete_rpc_creds(&net).unwrap();
+    }
+
+    /// Settings pins `ui.status`, so opening it must not show what another
+    /// screen left there. Back from one of its own sub-screens is not an
+    /// opening: a message set there is still shown.
+    #[test]
+    fn opening_settings_drops_another_screens_status_and_back_keeps_its_own() {
+        let opens: [fn(&mut State); 2] = [
+            |st| st.dispatch_ui(crate::UiAction::SelectTab(crate::ShellTab::Settings)),
+            |st| st.dispatch_notebooks(crate::NotebooksAction::SettingsOpen),
+        ];
+        for open in opens {
+            let mut st = State::stub(
+                Arc::new(TestHost::new()),
+                Network::Regtest,
+                HashMap::new(),
+                HashMap::new(),
+                HashMap::new(),
+                HashMap::new(),
+            );
+            st.view.ui.screen = Route::Notebooks;
+            st.view.ui.status = "synced · 5 notes".into();
+            open(&mut st);
+            assert_eq!(st.view.ui.screen, Route::Settings);
+            assert_eq!(st.view.ui.status, "", "left over from another screen");
+
+            st.dispatch_settings(SettingsAction::OpenPqKeys);
+            assert_eq!(st.view.ui.screen, Route::QuantumKeys, "precondition: on a sub-screen");
+            st.view.ui.status = "a result of the sub-screen".into();
+            // The app's own back (the driver sends `NavBack` here).
+            assert!(st.nav_back(&std::sync::atomic::AtomicBool::new(false), &mut |_| {}));
+            assert_eq!(st.view.ui.screen, Route::Settings);
+            assert_eq!(st.view.ui.status, "a result of the sub-screen");
+        }
     }
 }

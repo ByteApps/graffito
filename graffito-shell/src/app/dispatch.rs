@@ -461,6 +461,8 @@ impl State {
             if from == Route::QuantumKeys && self.view.ui.screen != Route::QuantumKeys {
                 self.clear_pq_secret_fields();
             }
+            // Back keeps the status; a scan's own does not belong on Settings.
+            self.settle_settings_status();
         }
         moved
     }

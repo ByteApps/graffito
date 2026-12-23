@@ -36,9 +36,41 @@ pub const COMBINE_NEEDS_TWO_NOTEBOOK: &str = "Combining needs at least 2 coins i
 /// The same for the spending wallet.
 pub const COMBINE_NEEDS_TWO_SPENDING: &str = "Combining needs at least 2 coins in your spending wallet. Refresh, or add funds first.";
 
+/// `ui.status` while a notebook or wallet scan runs.
+pub const SYNCING: &str = "syncing…";
+
+/// The same for the spending wallet.
+pub const SCANNING_SPENDING: &str = "scanning spending wallet…";
+
+/// `ui.status` after a scan that found nothing new.
+pub const UP_TO_DATE: &str = "Up to date";
+
+/// `ui.status` after a failed scan, on the screens with a refresh button.
+pub const SYNC_FAILED: &str = "couldn't reach the network — tap refresh to retry";
+
+/// The same on Settings, which has no refresh button.
+pub const SYNC_FAILED_SETTINGS: &str = "Couldn't reach the network. Check your connection or your node in Settings.";
+
+const SPENDING_SCAN_FAILED: &str = "spending wallet scan failed: ";
+
+/// `ui.status` after a failed scan of the spending wallet.
+pub fn spending_scan_failed(why: &str) -> String {
+    format!("{SPENDING_SCAN_FAILED}{why}")
+}
+
+/// Whether `status` says that a scan runs or went well.
+pub fn is_sync_progress(status: &str) -> bool {
+    status == SYNCING || status == SCANNING_SPENDING || status.starts_with(UP_TO_DATE)
+}
+
+/// Whether `status` says that a scan failed.
+pub fn is_sync_failure(status: &str) -> bool {
+    status == SYNC_FAILED || status == SYNC_FAILED_SETTINGS || status.starts_with(SPENDING_SCAN_FAILED)
+}
+
 /// `ui.status` after a scan: "Up to date · 1 note".
 pub fn up_to_date(notes: usize) -> String {
-    format!("Up to date \u{b7} {} note{}", commas(notes as u64), if notes == 1 { "" } else { "s" })
+    format!("{UP_TO_DATE} \u{b7} {} note{}", commas(notes as u64), if notes == 1 { "" } else { "s" })
 }
 
 /// Review's headline for combining `coins` coins held by `sources` notebooks

@@ -86,18 +86,6 @@ fun confirmSentence(ui: UiView, view: ConfirmView): String? {
     return "Publish a $kind note to $who$send. $readers"
 }
 
-/**
- * What the note gives its reader(s), as the row between Fee and Total: "Gift to Bob" or "Gifts to 3 people", with the
- * shell's amount from the signed transaction. Null when there is no gift (a note to yourself, moving funds).
- */
-fun confirmGiftRow(view: ConfirmView): Pair<String, String>? {
-    if (view.confirmGiftSats.isEmpty()) return null
-    // People, not outputs: the change can be sent to the recipient too.
-    val people = view.confirmOutputs.filter { it.kind == "recipient" }.map { it.addressFull.ifEmpty { it.title } }.distinct().size
-    val label = if (people > 1) "Gifts to $people people" else "Gift to ${view.confirmRecipientName.ifEmpty { "the recipient" }}"
-    return label to "${view.confirmGiftSats} sats"
-}
-
 /** A test network's coins have no value: say so. Nothing extra on mainnet. */
 private fun confirmNetwork(view: ConfirmView): String? =
     view.confirmNetwork.takeIf { it.isNotEmpty() && it != "mainnet" }?.let { "Test network ($it): these coins have no value" }
@@ -160,9 +148,6 @@ fun ConfirmScreen(ui: UiView, view: ConfirmView, onBroadcast: () -> Unit, onBack
                 confirmNetwork(view)?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             } else if (view.confirmContext.isNotEmpty()) {
                 Text(view.confirmContext, style = MaterialTheme.typography.titleMedium)
-                // Some of the shell's headlines end in the network name already.
-                confirmNetwork(view)?.takeIf { view.confirmNetwork !in view.confirmContext }
-                    ?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             if (view.confirmNote.isNotEmpty()) {
                 OutlinedCard(Modifier.fillMaxWidth()) {
@@ -187,9 +172,6 @@ fun ConfirmScreen(ui: UiView, view: ConfirmView, onBroadcast: () -> Unit, onBack
             OutlinedCard(Modifier.fillMaxWidth().testTag(Ids.CONFIRM_SUMMARY)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     SummaryRow("Fee", view.confirmFeeLine)
-                    confirmGiftRow(view)?.let { (label, amount) -> SummaryRow(label, amount) }
-                    // Payments that are not a gift, so a note's rows add up to its total.
-                    if (view.confirmOtherSats.isNotEmpty()) SummaryRow("To other addresses", "${view.confirmOtherSats} sats")
                     if (view.confirmTotalSats.isNotEmpty()) SummaryRow("Total", "${view.confirmTotalSats} sats")
                 }
             }

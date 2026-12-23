@@ -549,3 +549,106 @@ fn the_result_handlers_show_the_plain_texts() {
     st.apply_act_retry_result(ActRetryResult { ref_id: "n1".into(), result: refused() });
     assert!(st.view.ui.status.starts_with("Could not send again: Your node said"), "{}", st.view.ui.status);
 }
+
+/// The end of a scan of the open notebook.
+fn end_scan(st: &mut State, bundle: Option<Result<app_core::notes_core::bundle::SyncBundle, String>>) {
+    let address = st.ident.as_ref().unwrap().address.clone();
+    st.apply_refresh_result(RefreshResult {
+        address,
+        bundle,
+        new_stats: None,
+        statuses: Vec::new(),
+        dropped_lookup: HashMap::new(),
+        dropped_unspent: HashMap::new(),
+        paths: 1,
+        pages: 1,
+    });
+}
+
+/// A scan of the spending wallet that failed.
+fn fail_spending_scan(st: &mut State, why: &str) {
+    let r = SpendingRefreshResult {
+        fp8: st.notebooks_fp8.clone().unwrap(),
+        network: st.network,
+        account: st.account,
+        scan: Err(why.into()),
+    };
+    st.apply_spending_refresh_result(r);
+}
+
+/// Back, as the driver's `NavBack` runs it.
+fn back(st: &mut State) {
+    assert!(st.nav_back(&std::sync::atomic::AtomicBool::new(false), &mut |_| {}));
+}
+
+/// Settings pins the status and has no refresh button: a scan that runs or
+/// ends there says nothing, except a failure, without "tap refresh". The
+/// other screens keep the texts they had.
+#[test]
+fn a_scan_that_ends_on_settings_shows_only_a_failure_it_can_act_on() {
+    use app_core::notes_core::bundle::SyncBundle;
+    let found = || Some(Ok(SyncBundle { network: "regtest".into(), full: true, tip_height: 2, ..Default::default() }));
+    let refused = "Bytes per piece must be 20 to 100000";
+    let failed = "Couldn't reach the network. Check your connection or your node in Settings.";
+    let settings = || {
+        let mut st = wallet(ABANDON, &[50_000], &[], &[]);
+        st.dispatch_ui(crate::UiAction::SelectTab(crate::ShellTab::Settings));
+        assert_eq!((st.view.ui.screen, st.view.ui.status.as_str()), (Route::Settings, ""));
+        st
+    };
+
+    // Progress and success, with nothing on screen and with the screen's own message.
+    let mut st = settings();
+    for own in ["", refused] {
+        if !own.is_empty() {
+            st.dispatch_settings(crate::SettingsAction::SetChunk("5".into()));
+        }
+        assert_eq!(st.view.ui.status, own);
+        for text in [crate::copy::SYNCING, crate::copy::SCANNING_SPENDING] {
+            st.set_sync_status(text);
+            assert_eq!(st.view.ui.status, own, "{text}");
+        }
+        end_scan(&mut st, found());
+        assert_eq!(st.view.ui.status, own, "after a scan");
+        end_scan(&mut st, None);
+        assert_eq!(st.view.ui.status, own, "after a scan with nothing new");
+    }
+
+    // A failure shows, without the button that is not there, until a scan goes well.
+    let mut st = settings();
+    end_scan(&mut st, Some(Err("timed out".into())));
+    assert_eq!(st.view.ui.status, failed);
+    end_scan(&mut st, found());
+    assert_eq!(st.view.ui.status, "");
+    fail_spending_scan(&mut st, "timed out");
+    assert!(st.view.ui.status.starts_with("spending wallet scan failed: "), "{}", st.view.ui.status);
+    assert!(!st.view.ui.status.contains("refresh"), "{}", st.view.ui.status);
+    end_scan(&mut st, None);
+    assert_eq!(st.view.ui.status, "");
+
+    // Back from a sub-screen keeps its status, but not a scan's.
+    let sub = |st: &mut State| {
+        st.dispatch_settings(crate::SettingsAction::OpenPqKeys);
+        assert_eq!(st.view.ui.screen, Route::QuantumKeys);
+    };
+    sub(&mut st);
+    st.set_sync_status(crate::copy::SYNCING);
+    assert_eq!(st.view.ui.status, "syncing…", "other screens are unchanged");
+    back(&mut st);
+    assert_eq!((st.view.ui.screen, st.view.ui.status.as_str()), (Route::Settings, ""));
+    sub(&mut st);
+    end_scan(&mut st, Some(Err("timed out".into())));
+    back(&mut st);
+    assert_eq!(st.view.ui.status, failed);
+
+    // The control: the notebook's own screen says what it always said.
+    let mut st = wallet(ABANDON, &[50_000], &[], &[]);
+    st.dispatch_notebooks(crate::NotebooksAction::OpenNotebook(0));
+    assert_eq!(st.view.ui.screen, Route::Home);
+    end_scan(&mut st, found());
+    assert_eq!(st.view.ui.status, "Up to date · 0 notes");
+    end_scan(&mut st, None);
+    assert_eq!(st.view.ui.status, "Up to date");
+    end_scan(&mut st, Some(Err("timed out".into())));
+    assert_eq!(st.view.ui.status, "couldn't reach the network — tap refresh to retry");
+}

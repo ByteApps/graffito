@@ -1118,7 +1118,7 @@ pub fn wallet_stores_refresh_async(&mut self, purpose: WalletStoresPurpose) {
     if scan_lane_submit(key, job) {
         st.scan_gate.set_wallet_stores(true);
         st.update_scan_gate();
-        st.view.ui.status = "syncing…".into();
+        st.set_sync_status(crate::copy::SYNCING);
     }
 }
 
@@ -2256,9 +2256,45 @@ pub fn refresh_async(&mut self) {
         post(&weak, move |st| st.apply_refresh_result(r));
     };
     if scan_lane_submit(key, job) {
-        st.view.ui.status = "syncing…".into();
+        st.set_sync_status(crate::copy::SYNCING);
         st.scan_gate.admit_notebook();
         st.update_scan_gate();
+    }
+}
+
+/// What a scan says in `ui.status`: running, done ("" or "Up to date") or
+/// failed. Settings pins the status and has no refresh button, so there only
+/// a failure is shown, without "tap refresh"; anything else takes away what
+/// an earlier scan left and keeps the screen's own messages.
+pub fn set_sync_status(&mut self, text: &str) {
+    if self.view.ui.screen != Route::Settings || crate::copy::is_sync_failure(text) {
+        self.view.ui.status = text.into();
+    } else if crate::copy::is_sync_failure(&self.view.ui.status) {
+        self.view.ui.status = "".into();
+    }
+    self.settle_settings_status();
+}
+
+/// The end of a wallet-wide scan: no status, except that Settings keeps its
+/// own messages and the failure the scan has just reported.
+fn end_wallet_sync_status(&mut self) {
+    if self.view.ui.screen != Route::Settings {
+        self.view.ui.status = "".into();
+    }
+    self.settle_settings_status();
+}
+
+/// On Settings, drop a scan's progress or success and reword its failure (see
+/// [`Self::set_sync_status`]). Also run on the way back to Settings, which
+/// keeps the status of the screen it comes from.
+pub fn settle_settings_status(&mut self) {
+    if self.view.ui.screen != Route::Settings {
+        return;
+    }
+    if crate::copy::is_sync_progress(&self.view.ui.status) {
+        self.view.ui.status = "".into();
+    } else if self.view.ui.status == crate::copy::SYNC_FAILED {
+        self.view.ui.status = crate::copy::SYNC_FAILED_SETTINGS.into();
     }
 }
 
@@ -2351,14 +2387,14 @@ pub fn apply_active_bundle(&mut self, bundle: Result<app_core::notes_core::bundl
                         st.store.as_ref().unwrap().tip_height
                     );
                     st.save_store();
-                    st.view.ui.status = crate::copy::up_to_date(stats.notes_seen);
+                    st.set_sync_status(&crate::copy::up_to_date(stats.notes_seen));
                 }
                 Err(e) => st.view.ui.status = format!("apply failed: {e}").into(),
             }
         }
         Err(e) => {
             println!("cb: refresh err={e}");
-            st.view.ui.status = "couldn't reach the network — tap refresh to retry".into();
+            st.set_sync_status(crate::copy::SYNC_FAILED);
         }
     }
     st.update_home();
@@ -2463,7 +2499,7 @@ pub fn apply_refresh_result(&mut self, r: RefreshResult) {
             &r.address[..12.min(r.address.len())]
         );
         st.last_scan_paths = Some((r.paths, r.pages));
-        st.view.ui.status = "Up to date".into();
+        st.set_sync_status(crate::copy::UP_TO_DATE);
         st.update_home();
         return;
     };
@@ -2519,7 +2555,7 @@ pub fn apply_wallet_stores_refresh_result(&mut self, r: WalletStoresRefreshResul
         || st.account != r.account
     {
         println!("cb: {label} stale-drop");
-        st.view.ui.status = "".into();
+        st.end_wallet_sync_status();
         return;
     }
     // Taproot change-chain coins (unit 3): folds into the SAME (fp8,
@@ -2568,7 +2604,7 @@ pub fn apply_wallet_stores_refresh_result(&mut self, r: WalletStoresRefreshResul
     }
     scanned += 1; // the snapshot-time-active notebook, unconditionally
     println!("cb: {label} notebooks={scanned}");
-    st.view.ui.status = "".into();
+    st.end_wallet_sync_status();
     // Repaint the Coins screen/card regardless of which ↻ kicked this
     // scan off — `update_wallet_coins` is a pure re-derive from `st`
     // (no side effects), and the change coins it now folds in just
@@ -2908,7 +2944,7 @@ pub fn spending_scan_async(&mut self, gap: u32) {
         post(&weak, move |st| st.apply_spending_refresh_result(r));
     };
     if scan_lane_submit(key, job) {
-        st.view.ui.status = "scanning spending wallet…".into();
+        st.set_sync_status(crate::copy::SCANNING_SPENDING);
         st.scan_gate.admit_spending();
         st.update_scan_gate();
     }
@@ -2972,11 +3008,11 @@ pub fn apply_spending_refresh_result(&mut self, r: SpendingRefreshResult) {
             st.spending_scanned = true;
             let balance: u64 = st.spending_coins.iter().map(|c| c.value).sum();
             println!("cb: spending-refresh utxos={} balance={balance}", st.spending_coins.len());
-            st.view.ui.status = "".into();
+            st.set_sync_status("");
         }
         Err(e) => {
             println!("cb: spending-refresh err={e}");
-            st.view.ui.status = format!("spending wallet scan failed: {}", friendly_net_err(&e)).into();
+            st.set_sync_status(&crate::copy::spending_scan_failed(&friendly_net_err(&e)));
         }
     }
     st.update_spending_ui();
