@@ -105,7 +105,9 @@ fun CoinsScreen(ui: UiView, view: CoinsView, cb: CoinsCallbacks) {
     }
     // A spending wallet not scanned yet may hold coins, so it does not count as empty.
     val spendingUnknown = spendingSegment && ui.spendingBalanceLine.startsWith("not scanned")
-    val nothingToSend = !ui.walletScanBusy && !spendingUnknown && ui.coins.isEmpty() && view.spendingCoinsList.isEmpty()
+    val nothingToSend = !ui.walletScanBusy && !spendingUnknown && ui.coins.isEmpty() &&
+        // The shell keeps the list of a spending wallet that was turned off; a send leaves those coins out.
+        (!spendingSegment || view.spendingCoinsList.isEmpty())
     ScreenScaffold(
         Route.COINS, "Wallet", null,
         actions = {

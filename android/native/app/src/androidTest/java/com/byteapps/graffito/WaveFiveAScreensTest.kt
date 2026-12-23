@@ -158,6 +158,10 @@ class WaveFiveAScreensTest {
         show(none.copy(ui = none.ui.copy(coinsSegment = "notebook", spendingBalanceLine = "0 sats · 0 coins")))
         rule.onNodeWithTag(Ids.SWEEP_OPEN).assertIsNotEnabled()
         rule.onNodeWithText("No coins found to send.").assertIsDisplayed()
+        // Turned off, its cached coins are not sent.
+        views = v.copy(ui = v.ui.copy(coins = emptyList(), coinsSegment = "notebook", spendingEnabled = false))
+        rule.waitForIdle()
+        rule.onNodeWithTag(Ids.SWEEP_OPEN).assertIsNotEnabled()
         // The spending wallet's coins are sent too, from either segment.
         for (segment in listOf("notebook", "spending")) {
             views = v.copy(ui = v.ui.copy(coins = emptyList(), coinsSegment = segment))
@@ -340,6 +344,11 @@ class WaveFiveAScreensTest {
         rule.onNodeWithTag(Ids.SWEEP_SEND).assertIsNotEnabled()
         rule.onNodeWithText("Syncing…").assertIsDisplayed()
         rule.onNodeWithText("Syncing your coins. This is available when it finishes.").assertIsDisplayed()
+        // Before the scan lands the shell sees no coins: that is not known yet, so it is not said.
+        views = v.copy(ui = v.ui.copy(walletScanBusy = true), sweep = v.sweep.copy(sweepCostLine = "nothing to sweep — no spendable coins"))
+        rule.waitForIdle()
+        assertEquals(0, onText("Nothing to sweep", substring = true))
+        rule.onNodeWithTag(Ids.SWEEP_SEND).assertIsNotEnabled()
     }
 
     @Test fun reviewIsOffWhenTheShellSaysTheSendCannotWork() {
@@ -512,6 +521,10 @@ class WaveFiveAScreensTest {
         assertEquals(
             "no change output, no change row", listOf("Network fee, paid by the external wallet", "They receive"),
             sweepCostRows("destination receives 5000 sats in full · fee ~300 sats from the funding wallet (0 sats change back)")!!.map { it.first },
+        )
+        assertEquals(
+            "combining pays the user", "You keep" to "5,000 sats",
+            sweepCostRows("destination receives 5000 sats in full · fee ~300 sats from the funding wallet (100 sats change back)", combine = true)!!.last(),
         )
         assertEquals("Balance 200 sats can't cover the fee of about 290 sats. Add funds or choose a lower fee.", sweepCostText(PROBLEM_LINES[2]))
         assertEquals("Funding wallet holds 100 sats — fee needs about 300 sats", sweepCostText(PROBLEM_LINES[3]))
