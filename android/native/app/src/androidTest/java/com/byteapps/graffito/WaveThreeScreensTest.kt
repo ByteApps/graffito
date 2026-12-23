@@ -598,7 +598,7 @@ class WaveThreeScreensTest {
         rule.onNodeWithText("Edit contact").assertIsDisplayed()
         assertEquals(0, onText("Set quantum key"))
         assertEquals("Contact A", editable(Ids.MODAL_RENAME_ADDRESS_FIELD))
-        rule.onNodeWithText("Public key").assertIsDisplayed()
+        rule.onNodeWithText("Quantum public key").assertIsDisplayed()
         rule.onNodeWithTag(Ids.MODAL_RENAME_ADDRESS_FIELD).performTextReplacement("Contact B")
         waitInputs(listOf(ViewInput.RenameInput("Contact B")))
         tap(Ids.SAVE_RENAME)
@@ -610,7 +610,7 @@ class WaveThreeScreensTest {
     @Test fun savePastedQuantumKeyAppliesItBeforeSaving() {
         launch("modal-rename-address", Route.CONTACTS)
         rule.waitUntil(WAIT_MS) { count(Ids.MODAL_RENAME_ADDRESS) == 1 }
-        rule.onNodeWithText("Public key").performTextReplacement("pq-key-fixture")
+        rule.onNodeWithText("Quantum public key").performTextReplacement("pq-key-fixture")
         waitInputs(listOf(ViewInput.RenamePqInput("pq-key-fixture")))
         tap(Ids.SAVE_RENAME)
         // Save sets the pasted key first; the name is saved only once the shell has accepted the key (it has not

@@ -30,7 +30,9 @@ Times are only given where measured. "Warm" means a warm `target/`.
 
 `host-check.sh` runs these steps, in order: the shell, ffi and platform
 tests; the shell `app` feature tests; the root crate lib tests; the flow
-tests; the bridge `--check`; the lints; the contract change-log check. It
+tests; the bridge `--check`; the lints and the
+scripts' self-tests; the contract change-log check. Its TMPDIR is a folder of
+its own that is removed at the end, with whatever a failed test left there. It
 fails if fewer Rust tests pass than its floor (`PASS_FLOOR` in the script).
 Raise the floor when the suite grows.
 

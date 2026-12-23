@@ -261,6 +261,14 @@ class WaveFiveAScreensTest {
         rule.onNodeWithText("Combining needs at least 2 coins.").assertIsDisplayed()
     }
 
+    @Test fun oneCoinSaysItNeedsTwoEvenWhileFeeRatesLoad() {
+        val v = fixture("coins")
+        show(v.copy(ui = v.ui.copy(coins = v.ui.coins.take(1), feesPending = true, walletScanBusy = false, coinsSegment = "notebook")))
+        rule.onNodeWithText("Combining needs at least 2 coins.").assertIsDisplayed()
+        assertEquals("no promise that rates will turn Combine on", 0, onText("Fee rates are loading", substring = true))
+        rule.onNodeWithTag(Ids.CONSOLIDATE_WALLET_OPEN).assertIsNotEnabled()
+    }
+
     // ---- sweep and consolidate -------------------------------------------------------------------
 
     @Test fun sweepShowsWhereEverythingGoesTheFeeAndTheCost() {
@@ -542,6 +550,13 @@ class WaveFiveAScreensTest {
         assertEquals(
             "Balance 1,200 sats leaves less than 546 sats after the fee of about 1,000 sats. Add funds or choose a lower fee.",
             sweepCostText("balance 1200 sats leaves less than 546 sats after the ~1000 sat fee"),
+        )
+        val renamed = "external wallet holds 100 sats — fee needs ~300"
+        assertTrue(renamed, sweepCostIsProblem(renamed))
+        assertEquals("External wallet holds 100 sats — fee needs about 300 sats. Choose a lower fee or another external wallet.", sweepCostText(renamed))
+        assertEquals(
+            listOf("Network fee, paid by the external wallet", "Change to the external wallet", "They receive"),
+            sweepCostRows("destination receives 5000 sats in full · fee ~300 sats from the external wallet (100 sats change back)")!!.map { it.first },
         )
         for (line in PROBLEM_LINES) assertTrue(line, sweepCostIsProblem(line))
         for (line in WORKING_LINES) assertTrue(line, !sweepCostIsProblem(line))

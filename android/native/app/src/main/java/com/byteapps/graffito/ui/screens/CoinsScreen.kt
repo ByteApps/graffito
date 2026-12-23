@@ -98,9 +98,8 @@ fun CoinsScreen(ui: UiView, view: CoinsView, cb: CoinsCallbacks) {
     val canCombine = !ui.walletScanBusy && !ui.feesPending && count >= 2
     val reason = when {
         ui.walletScanBusy -> "Syncing your coins. Combine is available when it finishes."
-        count == 0 -> "Combining needs at least 2 coins."
-        ui.feesPending -> "Fee rates are loading. Combine is available when they arrive."
         count < 2 -> "Combining needs at least 2 coins."
+        ui.feesPending -> "Fee rates are loading. Combine is available when they arrive."
         else -> ""
     }
     // A spending wallet not scanned yet may hold coins, so it does not count as empty.
