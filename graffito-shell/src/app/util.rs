@@ -288,7 +288,7 @@ pub fn friendly_net_err(raw: &str) -> String {
 /// echo the URL it was asked for, with the login in it. Anything that holds a
 /// "://" or an "@" goes, and so does all text from a scheme to a later "@"
 /// (a password may contain spaces).
-fn without_addresses(raw: &str) -> String {
+pub(crate) fn without_addresses(raw: &str) -> String {
     let words: Vec<&str> = raw.split_whitespace().collect();
     let scheme = words.iter().position(|w| w.contains("://"));
     let login_end = words.iter().rposition(|w| w.contains('@'));

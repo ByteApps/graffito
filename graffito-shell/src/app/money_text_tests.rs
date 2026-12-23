@@ -626,6 +626,23 @@ fn a_scan_that_ends_on_settings_shows_only_a_failure_it_can_act_on() {
     end_scan(&mut st, None);
     assert_eq!(st.view.ui.status, "");
 
+    // So does a scan whose results the store refuses (here: another identity's).
+    let own_x = std::mem::replace(&mut st.store.as_mut().unwrap().identity_fingerprint, "00".repeat(32));
+    end_scan(&mut st, found());
+    let status = st.view.ui.status.clone();
+    assert!(status.starts_with("Couldn't update your notes: ") && status.contains("different identity"), "{status}");
+    st.store.as_mut().unwrap().identity_fingerprint = own_x;
+    end_scan(&mut st, found());
+    assert_eq!(st.view.ui.status, "");
+
+    // A failure replaces the screen's own message, and goes with the next good scan.
+    st.dispatch_settings(crate::SettingsAction::SetChunk("5".into()));
+    assert_eq!(st.view.ui.status, refused);
+    end_scan(&mut st, Some(Err("timed out".into())));
+    assert_eq!(st.view.ui.status, failed);
+    end_scan(&mut st, found());
+    assert_eq!(st.view.ui.status, "");
+
     // Back from a sub-screen keeps its status, but not a scan's.
     let sub = |st: &mut State| {
         st.dispatch_settings(crate::SettingsAction::OpenPqKeys);

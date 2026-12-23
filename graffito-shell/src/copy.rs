@@ -58,6 +58,14 @@ pub fn spending_scan_failed(why: &str) -> String {
     format!("{SPENDING_SCAN_FAILED}{why}")
 }
 
+const APPLY_FAILED: &str = "Couldn't update your notes: ";
+
+/// `ui.status` when a scan's results could not be used. `why` holds no URL or
+/// login (`app::util::without_addresses`).
+pub fn apply_failed(why: &str) -> String {
+    format!("{APPLY_FAILED}{why}")
+}
+
 /// Whether `status` says that a scan runs or went well.
 pub fn is_sync_progress(status: &str) -> bool {
     status == SYNCING || status == SCANNING_SPENDING || status.starts_with(UP_TO_DATE)
@@ -65,7 +73,10 @@ pub fn is_sync_progress(status: &str) -> bool {
 
 /// Whether `status` says that a scan failed.
 pub fn is_sync_failure(status: &str) -> bool {
-    status == SYNC_FAILED || status == SYNC_FAILED_SETTINGS || status.starts_with(SPENDING_SCAN_FAILED)
+    status == SYNC_FAILED
+        || status == SYNC_FAILED_SETTINGS
+        || status.starts_with(SPENDING_SCAN_FAILED)
+        || status.starts_with(APPLY_FAILED)
 }
 
 /// `ui.status` after a scan: "Up to date · 1 note".
