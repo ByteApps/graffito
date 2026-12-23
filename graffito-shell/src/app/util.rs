@@ -404,6 +404,29 @@ fn answered(e: &str) -> Option<&str> {
     e.strip_prefix("transport: ").filter(|said| ANSWERED.iter().any(|a| said.starts_with(a)))
 }
 
+/// Splits what a server that [`answered`] said into app-core's own rescan
+/// sentence ("… — 42% done, try again shortly"; "" for other answers) and the
+/// rest. That sentence can hold no login, so [`plain_reason`], which would take
+/// a user name like "wallet" out of it, reads only the rest.
+fn split_rescan_message(said: &str) -> (&str, &str) {
+    let end = said.strip_prefix(RESCANNING).and_then(|r| r.strip_prefix(" — ")).and_then(|r| {
+        let r = r.trim_start_matches(|c: char| c.is_ascii_digit()).strip_prefix("% done, try again shortly")?;
+        Some(said.len() - r.len())
+    });
+    said.split_at(end.unwrap_or(0))
+}
+
+/// [`plain_reason`] for a server that [`answered`].
+fn answered_reason(said: &str, base_url: &str, saved: Option<&NodeCreds>) -> String {
+    let (own, rest) = split_rescan_message(said);
+    format!("{own} {}", plain_reason(rest, base_url, saved)).trim().to_string()
+}
+
+/// Whether the node refused a broadcast because its fee is too low.
+pub(crate) fn is_fee_refusal(e: &str) -> bool {
+    !is_unreachable(e) && map_broadcast_rejection(e) == Some(crate::copy::NODE_FEE_TOO_LOW)
+}
+
 /// Whether `e` says that the server was not reached at all, so that checking
 /// the connection can help.
 fn is_unreachable(e: &str) -> bool {
@@ -416,7 +439,7 @@ fn is_unreachable(e: &str) -> bool {
 /// is the login stored for that server ([`State::request_failed`] looks it up).
 pub(crate) fn request_failed(e: &str, base_url: &str, saved: Option<&NodeCreds>) -> String {
     if let Some(said) = answered(e) {
-        return friendly_net_err(&plain_reason(said, base_url, saved));
+        return friendly_net_err(&answered_reason(said, base_url, saved));
     }
     match transport_cause(e) {
         Some(cause) => format!("couldn't reach {}: {cause}", host_of(base_url)),
@@ -449,7 +472,7 @@ pub fn broadcast_refused(what: &str, e: &str, base_url: &str, saved: Option<&Nod
         let host = if host == "your node" { "Your node" } else { host.as_str() };
         (format!("{host} can't be reached."), or_next("Check your connection and try again."))
     } else if let Some(said) = answered(e) {
-        let why = sentence(&friendly_net_err(&plain_reason(said, base_url, saved)));
+        let why = sentence(&friendly_net_err(&answered_reason(said, base_url, saved)));
         // The rescan message already says when to try again.
         (why, or_next(if said.starts_with(RESCANNING) { "" } else { "Check your node in Settings, then try again." }))
     } else if !next.is_empty() && map_broadcast_rejection(e) == Some(crate::copy::NODE_FEE_TOO_LOW) {
@@ -496,6 +519,15 @@ impl State {
     pub(crate) fn request_failed(&self, e: &str) -> String {
         let base = self.base_url().unwrap_or_default();
         request_failed(e, &base, self.login_to_hide(e, &base).as_ref())
+    }
+
+    /// `ui.status` for a notebook scan that failed with `e`: a node that
+    /// [`answered`] is not called unreachable.
+    pub(crate) fn notes_scan_failed(&self, e: &str) -> String {
+        match answered(e) {
+            Some(_) => crate::copy::notes_scan_failed(&self.request_failed(e)),
+            None => crate::copy::SYNC_FAILED.to_string(),
+        }
     }
 
     /// [`broadcast_refused`] for a broadcast to the active network's node.

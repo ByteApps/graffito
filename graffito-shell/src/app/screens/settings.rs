@@ -112,7 +112,9 @@ pub fn compose_electrum_url(input: &str, network: Network) -> Result<String, Str
         // Not the scheme message: its quote could be a piece of a password.
         return Err("an Electrum server takes no username or password".to_string());
     } else if let Some((sch, _)) = raw.split_once("://") {
-        return Err(format!("unsupported scheme {sch:?} — enter host:port"));
+        // Quoted only when it has the form of a scheme: "user:password" has not.
+        let quoted = if is_url_scheme(sch) { format!(" {sch:?}") } else { String::new() };
+        return Err(format!("unsupported scheme{quoted} — enter host:port"));
     } else {
         raw
     };
@@ -120,7 +122,7 @@ pub fn compose_electrum_url(input: &str, network: Network) -> Result<String, Str
     if authority.contains('@') {
         return Err("an Electrum server takes no username or password".to_string());
     }
-    let (host, port) = parse_host_port(authority, "enter a host, e.g. 192.168.1.10 or umbrel.local:50001", false)?;
+    let (host, port) = parse_host_port(authority, "enter a host, e.g. 192.168.1.10 or umbrel.local:50001")?;
     let port = port.unwrap_or_else(|| electrum_default_port(network));
     Ok(format!("electrum+tcp://{host}:{port}"))
 }
@@ -132,11 +134,10 @@ pub fn display_electrum_url(base: &str) -> String {
 }
 
 /// `host[:port]` with a bracketed-IPv6 literal allowed — the authority
-/// grammar `compose_core_url` and `compose_electrum_url` share. `private`:
-/// the text was cut from an input with an `@`, so an error must not quote it.
-pub fn parse_host_port(authority: &str, empty_msg: &str, private: bool) -> Result<(String, Option<u16>), String> {
-    let quote = |text: String| if private { String::new() } else { text };
-    let port_of = |p: &str| p.parse::<u16>().map_err(|_| format!("invalid port{}", quote(format!(" {p:?}"))));
+/// grammar `compose_core_url` and `compose_electrum_url` share. An error never
+/// quotes the text: `alice:s3cret`, a login without its `@`, reads as a port.
+pub fn parse_host_port(authority: &str, empty_msg: &str) -> Result<(String, Option<u16>), String> {
+    let port_of = |p: &str| p.parse::<u16>().map_err(|_| "invalid port".to_string());
     if authority.is_empty() {
         return Err(empty_msg.to_string());
     }
@@ -160,7 +161,7 @@ pub fn parse_host_port(authority: &str, empty_msg: &str, private: bool) -> Resul
             }
             Some(port_of(p)?)
         } else {
-            return Err(format!("unexpected text after IPv6 literal{}", quote(format!(": {after:?}"))));
+            return Err("unexpected text after IPv6 literal".to_string());
         };
         return Ok((format!("[{h}]"), port));
     }
@@ -193,8 +194,8 @@ pub fn takes_login(url: &str) -> bool {
 /// everything before the last `@`) and returns it separately so the caller
 /// can route it through `route_core_rpc_creds` exactly like a typed
 /// credential — a credential pasted here must never reach `config.json`
-/// either. An error quotes the input only when it holds no `@`: with one,
-/// any piece of it may be a piece of the password.
+/// either. An error quotes nothing but the scheme of an input without an `@`:
+/// any other piece of it may be a piece of a password.
 ///
 /// An input that reads both as a host with a path and as a login
 /// ([`is_ambiguous_node_url`]) is refused, not guessed at.
@@ -230,7 +231,7 @@ pub fn compose_core_url(input: &str, network: Network) -> Result<(String, Option
     } else if let Some(r) = raw.strip_prefix("http://") {
         ("http", r)
     } else if let Some((s, _)) = raw.split_once("://").filter(|(s, _)| !raw.contains('@') || is_url_scheme(s)) {
-        let quoted = if raw.contains('@') { String::new() } else { format!(" {s:?}") };
+        let quoted = if raw.contains('@') || !is_url_scheme(s) { String::new() } else { format!(" {s:?}") };
         return Err(format!("unsupported scheme{quoted} — use http:// or https://"));
     } else {
         ("http", raw)
@@ -241,7 +242,6 @@ pub fn compose_core_url(input: &str, network: Network) -> Result<(String, Option
     let (host, port) = parse_host_port(
         authority,
         "enter a host, e.g. 192.168.1.10 or umbrel.local:8332",
-        rest.contains('@'),
     )?;
     let port = port.unwrap_or_else(|| core_rpc_default_port(network));
     Ok((format!("bitcoind+{scheme}://{host}:{port}"), creds))

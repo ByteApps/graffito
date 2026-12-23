@@ -119,6 +119,10 @@ pub fn update_sweep_screen(&mut self) {
         }
         .into();
 
+    if st.view.ui.sweep_kind.as_str() == "consolidate" && n < 2 {
+        st.view.sweep.sweep_cost_line = crate::copy::COMBINE_NOTHING.into();
+        return;
+    }
     if n == 0 && sp_n == 0 {
         st.view.sweep.sweep_cost_line = "nothing to sweep — no spendable coins".into();
         return;
@@ -598,14 +602,14 @@ pub fn on_sweep_rate_changed(&mut self) {
 pub fn on_toggle_sweep_fund_external(&mut self, on: bool) {
         println!("cb: sweep-fund-external {on}");
         self.view.ui.status = "".into();
+        // Before the way out below: the form stays under the list of wallets.
+        self.update_sweep_screen();
         if on && self.funding.is_none() {
             // No funding wallet active yet — pick one; Back returns here.
             self.view.ui.funding_return = Route::Sweep;
             self.refresh_funding_list();
             self.view.ui.screen = Route::FundingWallets;
-            return;
         }
-        self.update_sweep_screen();
     }
 
 pub fn on_sweep_send(&mut self) {
@@ -663,6 +667,12 @@ pub fn on_sweep_send(&mut self) {
                     })
                     .unwrap_or_default()
             };
+            // As every other way to combine: one coin has nothing to join.
+            if self.view.ui.sweep_kind.as_str() == "consolidate" && notes_coins.len() < 2 {
+                self.view.ui.status =
+                    if watch { crate::copy::COMBINE_NEEDS_TWO_WALLET } else { crate::copy::COMBINE_NEEDS_TWO_NOTEBOOK }.into();
+                return;
+            }
             if notes_coins.is_empty() {
                 self.view.ui.status = crate::copy::NOTHING_TO_SEND.into();
                 return;

@@ -454,7 +454,7 @@ Views {
         show_bump_dialog: false,
         bump_ref: "",
         bump_is_note: false,
-        sweep_dest: "bcrt1p90h6z3p36n9hrzy7580h5l429uwchyg8uc9sz4jwzhdtuhqdl5eqkcyx0f",
+        sweep_dest: "bcrt1p7d86ep54kqwzyke26cz6uux398tmweaf0valsqtc3aukp22wvzsq7aanpq",
         sweep_rate: "1",
         pick_mode: "compose",
         sweep_kind: "sweep",

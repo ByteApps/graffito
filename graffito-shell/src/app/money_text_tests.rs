@@ -364,9 +364,8 @@ fn review_names_the_gift_from_the_signed_bytes() {
     assert_adds_up(&st);
 }
 
-/// The same rows when another device signs: every recipient is a recipient.
-#[test]
-fn an_outside_signed_note_to_two_people_counts_both_gifts() {
+/// A note to two people paid by an outside wallet, exported and signed there.
+fn outside_signed_note() -> (State, bitcoin::Psbt) {
     let mut st = wallet(TPUB, &[], &[], &[]);
     let mut signer = wallet(ABANDON, &[], &[], &[]);
     add_spending(&mut signer, 200_000);
@@ -385,6 +384,13 @@ fn an_outside_signed_note_to_two_people_counts_both_gifts() {
     let mut psbt = st.built_psbt.as_ref().unwrap_or_else(|| panic!("{}", st.view.ui.status)).psbt.clone();
     let km = parse_key_material(ABANDON, Network::Regtest).unwrap();
     app_core::psbt_build::sign_own_wpkh_inputs(&mut psbt, &km, Network::Regtest, 0, &signer.spending_coins).unwrap();
+    (st, psbt)
+}
+
+/// The same rows when another device signs: every recipient is a recipient.
+#[test]
+fn an_outside_signed_note_to_two_people_counts_both_gifts() {
+    let (mut st, psbt) = outside_signed_note();
     st.set_confirm_from_psbt(psbt.clone());
     assert_eq!(st.view.ui.screen, Route::Confirm, "{}", st.view.ui.status);
     assert_eq!(st.view.confirm.confirm_gift_sats, "800");
@@ -817,6 +823,16 @@ fn a_node_that_answered_is_not_called_unreachable() {
         assert_eq!(st.broadcast_refused("Could not publish", &raw, again.trim()), format!("Could not publish: {sentence}{again}"));
         assert_eq!(broadcast_refused_toast("Could not send again", &raw), "Could not send again.");
     }
+    // A login made of words of that message takes none of them out.
+    for (user, pass) in [("wallet", "node"), ("done", "try again shortly"), ("42", "your node is rescanning")] {
+        st.keys.core_rpc_session_creds.insert("regtest".into(), (user.into(), zeroize::Zeroizing::new(pass.into())));
+        fail_spending_scan(&mut st, &format!("{rescan} {user}:{pass}"));
+        assert_eq!(
+            st.view.ui.status,
+            "spending wallet scan failed: your node is rescanning its wallet — 42% done, try again shortly",
+            "{user}"
+        );
+    }
 }
 
 /// "Check your connection" is advice only when the node was not reached.
@@ -1059,4 +1075,295 @@ fn turning_the_spending_wallet_off_drops_its_scan_failure() {
     assert!(crate::copy::is_sync_failure(&notebooks), "{notebooks}");
     st.dispatch_settings(off());
     assert_eq!(st.view.ui.status, notebooks);
+}
+
+// ---- the coins of a transaction signed elsewhere ------------------------------
+
+/// The signer finalized its inputs itself: only the witness is left.
+fn finalized(mut psbt: bitcoin::Psbt) -> bitcoin::Psbt {
+    for i in psbt.inputs.iter_mut() {
+        let (key, sig) = i.partial_sigs.iter().next().map(|(k, s)| (*k, *s)).unwrap();
+        i.final_script_witness = Some(bitcoin::Witness::p2wpkh(&sig, &key.inner));
+        i.partial_sigs.clear();
+    }
+    psbt
+}
+
+/// Review shows the amounts of the transaction this app built. A returned file
+/// with other ones is refused, also when its inputs are finalized (nothing
+/// checks those signatures); one without them reads the same as an honest one.
+#[test]
+fn review_never_takes_an_amount_from_the_signed_file() {
+    let refused = "The coins in this signed file don't match the transaction you exported, so it can't be checked. Export the transaction again and sign that file.";
+    let row = |st: &State| {
+        let c = &st.view.confirm;
+        (c.confirm_fee_line.clone(), c.confirm_total_sats.clone(), format!("{:?}", c.confirm_inputs))
+    };
+    for finalize in [false, true] {
+        let ready = || {
+            let (st, psbt) = outside_signed_note();
+            (st, if finalize { finalized(psbt) } else { psbt })
+        };
+        let (mut st, psbt) = ready();
+        let fee = st.built_psbt.as_ref().unwrap().fee;
+        assert!(fee > 100, "{fee}");
+        st.set_confirm_from_psbt(psbt);
+        assert_eq!(st.view.ui.screen, Route::Confirm, "{}", st.view.ui.status);
+        let honest = row(&st);
+        assert!(honest.0.starts_with(&format!("{} sats", commas(fee))), "{honest:?}");
+
+        // Lowered by less than the fee, raised, and another address.
+        let other = Recipient::parse(Network::Regtest, &stranger(true)).unwrap().spk;
+        let changes: [&dyn Fn(&mut bitcoin::TxOut); 3] = [
+            &|o| o.value -= bitcoin::Amount::from_sat(100),
+            &|o| o.value += bitcoin::Amount::from_sat(1_000),
+            &|o| o.script_pubkey = other.clone().into(),
+        ];
+        for (n, change) in changes.iter().enumerate() {
+            let (mut st, mut psbt) = ready();
+            change(psbt.inputs[0].witness_utxo.as_mut().unwrap());
+            let before = st.view.ui.screen;
+            st.set_confirm_from_psbt(psbt);
+            assert_eq!(st.view.ui.status, refused, "finalized {finalize}, change {n}");
+            assert_eq!(st.view.ui.screen, before);
+            assert!(st.pending_broadcast.is_none() && st.signed_psbt.is_none() && !st.view.ui.psbt_signed);
+        }
+
+        // Removed: ours are used, for Review and for the file that is sent.
+        let (mut st, mut psbt) = ready();
+        psbt.inputs[0].witness_utxo = None;
+        st.set_confirm_from_psbt(psbt);
+        assert_eq!(st.view.ui.screen, Route::Confirm, "{}", st.view.ui.status);
+        assert_eq!(row(&st), honest);
+        assert_adds_up(&st);
+        let ours = st.built_psbt.as_ref().unwrap().psbt.inputs[0].witness_utxo.clone();
+        assert!(ours.is_some());
+        assert_eq!(st.signed_psbt.as_ref().unwrap().inputs[0].witness_utxo, ours);
+
+        // Removed, with an invented funding transaction in its place.
+        let (mut st, mut psbt) = ready();
+        let own = psbt.inputs[0].witness_utxo.take().unwrap();
+        let mut invented = psbt.unsigned_tx.clone();
+        let out = bitcoin::TxOut { value: own.value - bitcoin::Amount::from_sat(100), ..own };
+        invented.output = vec![out; psbt.unsigned_tx.input[0].previous_output.vout as usize + 1];
+        psbt.inputs[0].non_witness_utxo = Some(invented);
+        st.set_confirm_from_psbt(psbt);
+        assert_eq!((st.view.ui.screen, st.view.ui.status.as_str()), (Route::Confirm, ""));
+        assert_eq!(row(&st), honest, "finalized {finalize}: an invented funding transaction");
+
+        // Not known here either: no fee can be shown, so nothing is.
+        let (mut st, psbt) = ready();
+        st.built_psbt.as_mut().unwrap().psbt.inputs[0].witness_utxo = None;
+        st.set_confirm_from_psbt(psbt);
+        assert_ne!(st.view.ui.screen, Route::Confirm);
+        assert_eq!(st.view.ui.status, "The amount of a coin in this transaction is missing, so its fee can't be shown. Make the transaction again.");
+    }
+}
+
+/// A login typed without its `@` reads as a host and a port: no error quotes it.
+#[test]
+fn a_node_address_error_never_quotes_what_was_typed() {
+    for typed in ["alice:s3cret", "[::1]:s3cret", "[::1]s3cret", "http://alice:s3cret", "alice:s3cret://h", "s3cret 1://h"] {
+        let core = compose_core_url(typed, Network::Regtest).unwrap_err();
+        assert!(!core.contains("s3cret") && !core.contains("alice"), "{typed}: {core}");
+        let electrum = compose_electrum_url(&typed.replace("http://", "tcp://"), Network::Regtest).unwrap_err();
+        assert!(!electrum.contains("s3cret") && !electrum.contains("alice"), "{typed}: {electrum}");
+    }
+    assert_eq!(compose_core_url("alice:s3cret", Network::Regtest).unwrap_err(), "invalid port");
+    assert_eq!(compose_electrum_url("alice:s3cret", Network::Regtest).unwrap_err(), "invalid port");
+}
+
+// ---- a scan of the whole wallet -----------------------------------------------
+
+/// The end of a refresh on the Wallet tab: the open notebook, the other one,
+/// and the change chain.
+fn end_wallet_scan(st: &mut State, open: Result<(), &str>, other: Result<(), &str>, change: Result<(), &str>) {
+    use app_core::notes_core::bundle::SyncBundle;
+    let found = |r: Result<(), &str>| {
+        r.map(|_| SyncBundle { network: "regtest".into(), full: true, tip_height: 2, ..Default::default() }).map_err(str::to_string)
+    };
+    let r = WalletStoresRefreshResult {
+        purpose: WalletStoresPurpose::Coins,
+        fp8: st.notebooks_fp8.clone().unwrap(),
+        network: st.network,
+        account: st.account,
+        current_index: Some(0),
+        current_address: st.ident.as_ref().map(|i| i.address.clone()),
+        current_statuses: Vec::new(),
+        current_dropped_lookup: HashMap::new(),
+        current_dropped_unspent: HashMap::new(),
+        results: vec![
+            NotebookBundleResult { index: 0, bundle: found(open) },
+            NotebookBundleResult { index: 1, bundle: found(other) },
+        ],
+        change: change.map(|_| Vec::new()).map_err(str::to_string),
+    };
+    st.set_sync_status(crate::copy::SYNCING);
+    st.apply_wallet_stores_refresh_result(r);
+}
+
+#[test]
+fn a_failed_refresh_of_the_wallet_tab_says_so_until_one_goes_well() {
+    let failed = "couldn't reach the network — tap refresh to retry";
+    let down = || Err("transport: operation timed out");
+    for (open, other, change) in [(down(), down(), down()), (Ok(()), down(), Ok(())), (Ok(()), Ok(()), down())] {
+        let mut st = wallet(ABANDON, &[50_000], &[], &[]);
+        st.dispatch_ui(crate::UiAction::SelectTab(crate::ShellTab::Wallet));
+        assert_eq!(st.view.ui.screen, Route::Coins);
+        end_wallet_scan(&mut st, open, other, change);
+        assert_eq!(st.view.ui.status, failed, "{open:?} {other:?} {change:?}");
+
+        // The spending wallet's scan follows on its own; it does not hide this.
+        st.set_sync_status(crate::copy::SCANNING_SPENDING);
+        assert_eq!(st.view.ui.status, failed);
+        pass_spending_scan(&mut st);
+        assert_eq!(st.view.ui.status, failed);
+        // Unless it fails too.
+        fail_spending_scan(&mut st, "transport: operation timed out");
+        assert_eq!(st.view.ui.status, "spending wallet scan failed: couldn't reach 127.0.0.1:1: timed out");
+
+        end_wallet_scan(&mut st, Ok(()), Ok(()), Ok(()));
+        assert_eq!(st.view.ui.status, "", "the next good scan clears it");
+        // The control: the spending scan still speaks when nothing failed.
+        st.set_sync_status(crate::copy::SCANNING_SPENDING);
+        assert_eq!(st.view.ui.status, "scanning spending wallet…");
+        pass_spending_scan(&mut st);
+        assert_eq!(st.view.ui.status, "");
+    }
+    // Settings pins the status and has no refresh button.
+    let mut st = wallet(ABANDON, &[50_000], &[], &[]);
+    st.dispatch_ui(crate::UiAction::SelectTab(crate::ShellTab::Settings));
+    fail_spending_scan(&mut st, "transport: operation timed out");
+    end_wallet_scan(&mut st, Ok(()), down(), Ok(()));
+    assert_eq!(st.view.ui.status, "Couldn't reach the network. Check your connection or your node in Settings.");
+    end_wallet_scan(&mut st, Ok(()), Ok(()), Ok(()));
+    assert_eq!(st.view.ui.status, "");
+}
+
+/// A wallet scan that was fetched but that the store refuses (here: another
+/// identity's) has failed too.
+#[test]
+fn a_wallet_scan_the_store_refuses_says_so() {
+    for tab in [crate::ShellTab::Wallet, crate::ShellTab::Settings] {
+        let mut st = wallet(ABANDON, &[50_000], &[], &[]);
+        st.dispatch_ui(crate::UiAction::SelectTab(tab));
+        let own = std::mem::replace(&mut st.store.as_mut().unwrap().identity_fingerprint, "00".repeat(32));
+        end_wallet_scan(&mut st, Ok(()), Ok(()), Ok(()));
+        assert!(st.view.ui.status.starts_with("Couldn't update your notes: "), "{}", st.view.ui.status);
+        st.store.as_mut().unwrap().identity_fingerprint = own;
+        end_wallet_scan(&mut st, Ok(()), Ok(()), Ok(()));
+        assert_eq!(st.view.ui.status, "");
+    }
+}
+
+/// A node that answers that it rescans was reached: the notes' scans say so,
+/// like the spending wallet's.
+#[test]
+fn a_notes_refresh_during_a_rescan_names_the_rescan() {
+    let raw = "transport: your node is rescanning its wallet — 42% done, try again shortly";
+    let want = "Couldn't refresh your notes: your node is rescanning its wallet — 42% done, try again shortly";
+    for tab in [crate::ShellTab::Wallet, crate::ShellTab::Settings] {
+        let mut st = wallet(ABANDON, &[50_000], &[], &[]);
+        st.dispatch_ui(crate::UiAction::SelectTab(tab));
+        end_scan(&mut st, Some(Err(raw.into())));
+        assert_eq!(st.view.ui.status, want);
+        end_wallet_scan(&mut st, Ok(()), Ok(()), Ok(()));
+        assert_eq!(st.view.ui.status, "");
+        end_wallet_scan(&mut st, Err(raw), Err(raw), Err(raw));
+        assert_eq!(st.view.ui.status, want);
+        end_wallet_scan(&mut st, Ok(()), Ok(()), Ok(()));
+        assert_eq!(st.view.ui.status, "");
+    }
+}
+
+// ---- Activity -----------------------------------------------------------------
+
+/// Activity has no form to go back to, so a fee that is too low gets advice
+/// that works there, for a note and for a plain transaction.
+#[test]
+fn a_fee_refused_on_activity_never_says_to_go_back() {
+    let mut st = wallet(ABANDON, &[200_000], &[], &[]);
+    note_to_review(&mut st, Some(&stranger(false)), vec![], "1500");
+    let pending = st.pending_broadcast.clone().unwrap();
+    let PendingPayload::Compose { composed, text, private, change_to, created_at, .. } = &pending.payload else { panic!() };
+    app_core::compose::record_composed_note(st.store.as_mut().unwrap(), text, *private, change_to.as_deref(), *created_at, composed);
+    st.on_confirm_cancel();
+    st.dispatch_ui(crate::UiAction::OpenActivity);
+    let low = || Err("http: 400: min relay fee not met, 1 < 2".to_string());
+    for (id, thing, again) in [(pending.txid.clone(), "note", "write it again"), ("ef".repeat(32), "transaction", "make it again")] {
+        let why = format!("Your node turned this {thing} down because the fee is too low.");
+        st.apply_act_retry_result(ActRetryResult { ref_id: id.clone(), result: low() });
+        assert_eq!(
+            st.view.ui.status,
+            format!("Could not send again: {why} If it has Speed up, use that to raise the fee. If not, {again} with a higher fee.")
+        );
+        st.refresh_status_flags();
+        assert!(!st.view.ui.status_fee_too_low, "no Change fee button here");
+        st.apply_act_bump_result(ActBumpResult { ref_id: id, txid: "ab".repeat(32), fee: 1, new_rate: 1.0, result: low() });
+        assert_eq!(st.view.ui.status, format!("Could not speed up: {why} Use Speed up again with a higher fee."));
+        st.refresh_status_flags();
+        assert!(!st.view.ui.status_fee_too_low);
+    }
+    // The control: a form keeps its text and its button.
+    st.view.ui.status = st.broadcast_refused("Could not publish", "http: 400: min relay fee not met, 1 < 2", "");
+    st.refresh_status_flags();
+    assert!(st.view.ui.status_fee_too_low);
+}
+
+// ---- the sweep form's problem line ---------------------------------------------
+
+/// `sweepCostIsProblem` on Android looks for "nothing to".
+#[test]
+fn combining_fewer_than_two_coins_reads_as_a_problem() {
+    let line = "nothing to combine — needs at least 2 coins";
+    for (coins, ok) in [(&[][..], false), (&[50_000][..], false), (&[50_000, 60_000][..], true)] {
+        for material in [ABANDON, TPUB] {
+            for external in [false, true] {
+                let mut st = wallet(material, coins, &[], &[]);
+                if external {
+                    let mut funder = wallet(ABANDON, &[], &[], &[]);
+                    add_spending(&mut funder, 500_000);
+                    st.funding = funder.spending_source.clone();
+                    st.funding_coins = funder.spending_coins.clone();
+                }
+                open_sweep(&mut st, "consolidate");
+                toggle_external(&mut st, external);
+                assert_eq!(st.view.sweep.sweep_cost_line == line, !ok, "{}: {}", coins.len(), st.view.sweep.sweep_cost_line);
+                st.on_sweep_send();
+                let went = matches!(st.view.ui.screen, Route::Confirm | Route::ExportPsbt);
+                assert_eq!(went, ok, "{} external {external}: {}", coins.len(), st.view.ui.status);
+            }
+        }
+    }
+    // One coin can still be sent out.
+    let mut st = wallet(ABANDON, &[50_000], &[], &[]);
+    open_sweep(&mut st, "sweep");
+    assert!(st.view.sweep.sweep_cost_line.starts_with("sweeps 50000 sats"), "{}", st.view.sweep.sweep_cost_line);
+}
+
+/// The switch, as a front end moves it: the input, then the action.
+fn toggle_external(st: &mut State, on: bool) {
+    crate::ViewInput::SweepFundExternal(on).apply(&mut st.view);
+    st.dispatch_sweep(crate::SweepAction::ToggleSweepFundExternal(on));
+}
+
+#[test]
+fn choosing_an_external_wallet_updates_the_cost_line_first() {
+    let mut st = wallet(ABANDON, &[50_000], &[], &[]);
+    open_sweep(&mut st, "sweep");
+    assert!(st.funding.is_none());
+    toggle_external(&mut st, true);
+    assert_eq!(st.view.ui.screen, Route::FundingWallets);
+    assert_eq!(st.view.sweep.sweep_cost_line, "sweeps 50000 sats in full — pick a funding wallet for the fee");
+}
+
+/// The form's fixtures send to the address their label names.
+#[test]
+fn the_sweep_fixtures_send_where_the_label_says() {
+    for (name, dest) in [("sweep-ready", crate::fixture::SENDER_A), ("consolidate-ready", crate::fixture::A0)] {
+        let v = crate::fixture::fixture(name).unwrap();
+        assert_eq!(v.ui.sweep_dest, dest, "{name}");
+        let label = &v.sweep.sweep_to_label;
+        assert!(label.ends_with(dest) || label.ends_with(&addr_short(dest)), "{name}: {label}");
+    }
 }
