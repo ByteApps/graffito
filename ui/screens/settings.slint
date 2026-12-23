@@ -552,8 +552,8 @@ export component SettingsScreen inherits VerticalLayout { padding-top: Ui.safe-t
         if Settings.key-protection-degraded && !Settings.settings-compose-only: SettingsCard {
             // No glyph in the title: the icon rule (femtovg has no font
             // fallback) makes "⚠" tofu on Android's stricter renderer.
-            title: Ui.apple-platform ? "Key not protected by this device" : "Key kept without secure hardware";
-            subtitle: !Ui.apple-platform ? "This phone reports that it keeps your key in software only. Someone who takes full control of the phone could copy it more easily. Reinstalling the app doesn't change this. Consider keeping only small amounts here." : "Your key is stored without the operating system's Face ID / Touch ID lock, so the app is guarding it on its own. This normally means an unsigned development build. If you see this in an App Store build, move your funds using your recovery phrase and reinstall.";
+            title: Ui.apple-platform ? "Key not protected by this device" : "Key has less protection on this device";
+            subtitle: !Ui.apple-platform ? "This device reports that your key isn't kept in secure hardware. Someone who takes full control of the device could copy the key. Reinstalling won't change this, so consider keeping only small amounts in this app." : "Your key is stored without the operating system's Face ID / Touch ID lock, so the app is guarding it on its own. This normally means an unsigned development build. If you see this in an App Store build, move your funds using your recovery phrase and reinstall.";
         }
         if Ui.status != "": Caption { text: Ui.status; color: Pal.bad; }
         // Signature tagline — last thing under every settings card, centered

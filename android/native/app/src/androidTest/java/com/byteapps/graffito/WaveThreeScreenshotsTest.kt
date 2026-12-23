@@ -81,6 +81,10 @@ class WaveThreeScreenshotsTest {
             Shot("settings-connection", Route.SETTINGS, settings, toText("Block explorer")),
             Shot("settings-advanced", Route.SETTINGS, settings, toText("Transaction locktime")),
             Shot("settings-bottom", Route.SETTINGS, settings, toTag(Ids.OPEN_RESET_CONFIRM)),
+            Shot(
+                "settings-key-software", Route.SETTINGS, settings.copy(settings = settings.settings.copy(keyProtectionDegraded = true)),
+                toText("Key has less protection on this device"),
+            ),
             Shot("settings-network-dialog", Route.SETTINGS, settings, open("Network")),
             Shot("settings-node-dialog", Route.SETTINGS, settings, open("Bitcoin node")),
             Shot("settings-fee-dialog", Route.SETTINGS, settings, open("Fee")),

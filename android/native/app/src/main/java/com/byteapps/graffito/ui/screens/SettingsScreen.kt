@@ -347,16 +347,16 @@ private fun KeyAndAccountSection(ui: UiView, view: SettingsView, dispatch: (Acti
     if (view.keyProtectionDegraded) {
         Card(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         ) {
             Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Key kept without secure hardware", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                    Text("Key has less protection on this device", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                     Text(
-                        "This phone reports that it keeps your key in software only. Someone who takes full control of the phone could copy it more easily. " +
-                            "Reinstalling the app doesn't change this. Consider keeping only small amounts here.",
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer,
+                        "This device reports that your key isn't kept in secure hardware. Someone who takes full control of the device could copy the key. " +
+                            "Reinstalling won't change this, so consider keeping only small amounts in this app.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }

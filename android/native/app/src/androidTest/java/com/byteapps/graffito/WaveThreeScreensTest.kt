@@ -261,10 +261,10 @@ class WaveThreeScreensTest {
                 a.setContent { GraffitoTheme { SettingsScreen(views.ui, views.settings.copy(keyProtectionDegraded = true), {}, { 0L }, null) } }
             },
         )
-        rule.onNodeWithText("Key kept without secure hardware").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Key has less protection on this device").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText(
-            "This phone reports that it keeps your key in software only. Someone who takes full control of the phone could copy it more easily. " +
-                "Reinstalling the app doesn't change this. Consider keeping only small amounts here.",
+            "This device reports that your key isn't kept in secure hardware. Someone who takes full control of the device could copy the key. " +
+                "Reinstalling won't change this, so consider keeping only small amounts in this app.",
         ).performScrollTo().assertIsDisplayed()
         assertEquals("Apple's title is gone", 0, onText("Key not protected by this device"))
     }
