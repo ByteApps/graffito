@@ -41,7 +41,7 @@ pub use client::{
     HISTORY_REORG_MARGIN,
 };
 pub use core_rpc::{
-    core_rpc_import_descriptors_call_count, core_rpc_tx_json_cache_len,
+    colons_only_in_ipv6, node_url_authority, core_rpc_import_descriptors_call_count, core_rpc_tx_json_cache_len,
     core_rpc_tx_json_cache_max_entries, identity_watch_descriptors, is_url_scheme, split_core_userinfo,
     has_host, is_ambiguous_node_url, split_saved_url_userinfo, split_url_userinfo, strip_saved_explorer_login, CoreRpcTransport, NodeCreds, NodeStatus, WatchDescriptor,
 };

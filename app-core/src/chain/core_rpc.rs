@@ -41,7 +41,7 @@ fn is_host_port(s: &str) -> bool {
 
 /// Whether a `:` left in `host`, once its port is off, belongs to an IPv6
 /// address (with a zone or not, in brackets or not). No other host has one.
-pub(super) fn colons_only_in_ipv6(host: &str) -> bool {
+pub fn colons_only_in_ipv6(host: &str) -> bool {
     let addr = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
     let addr = addr.split_once('%').map_or(addr, |(a, _)| a);
     !host.contains(':') || addr.parse::<std::net::Ipv6Addr>().is_ok()
@@ -101,6 +101,11 @@ fn after_scheme(url: &str) -> usize {
     let prefix = ["bitcoind+", "electrum+"].into_iter().find(|p| url.starts_with(p)).map_or(0, str::len);
     let body = &url[prefix..];
     prefix + body.find("://").filter(|&i| is_url_scheme(&body[..i])).map_or(0, |i| i + 3)
+}
+
+/// The `host[:port]` of a node URL that has no login, as it stands there.
+pub fn node_url_authority(url: &str) -> &str {
+    url[after_scheme(url)..].split(['/', '?', '#']).next().unwrap_or_default()
 }
 
 /// `url` in parts, when it has a valid `host[:port]` before its first `/`

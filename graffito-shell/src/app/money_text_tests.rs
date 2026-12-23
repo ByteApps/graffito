@@ -1173,6 +1173,21 @@ fn a_node_address_error_never_quotes_what_was_typed() {
     assert_eq!(compose_electrum_url("alice:s3cret", Network::Regtest).unwrap_err(), "invalid port");
 }
 
+/// An address that does not parse was never sent to: no node said anything.
+#[test]
+fn a_broadcast_to_a_bad_node_address_says_to_check_it() {
+    use app_core::chain::{AnyTransport, Transport};
+    for base in ["http://alice:s3cret", "http://alice:s3cret:80"] {
+        let raw = AnyTransport::new(base, None).unwrap().post_text("/tx", String::new()).unwrap_err().to_string();
+        for next in ["", "Send it again from Activity."] {
+            assert_eq!(
+                broadcast_refused("Could not publish", &raw, base, None, next),
+                "Could not publish: The node address isn't valid. Check it in Settings."
+            );
+        }
+    }
+}
+
 /// The same for an address that was saved as typed: the scans that then fail
 /// name the problem only. The errors come from the real transports.
 #[test]
@@ -1329,6 +1344,44 @@ fn a_wallet_refresh_that_ends_on_a_form_leaves_its_status_alone() {
         st.store.as_mut().unwrap().identity_fingerprint = "00".repeat(32);
         end_wallet_scan_over(&mut st, "The form's own message", Ok(()), Ok(()), Ok(()));
         assert_eq!(st.view.ui.status, "The form's own message");
+    }
+
+    // With the spending wallet on, its scan follows on its own and is as quiet.
+    // No other test scans these accounts: the scan lane is shared.
+    let mut account = 100;
+    for form in forms {
+        let mut st = form();
+        st.store.as_mut().unwrap().spending.enabled = true;
+        let mut follow = |st: &mut State, own: &str| {
+            account += 1;
+            st.account = account;
+            end_wallet_scan_over(st, own, Ok(()), Ok(()), Ok(()));
+            assert!(st.scan_gate.spending_busy(), "the scan that follows started");
+            assert_eq!(st.view.ui.status, own, "{:?}: at its start", st.view.ui.screen);
+        };
+        for own in ["", "The form's own message"] {
+            for passes in [true, false] {
+                follow(&mut st, own);
+                if passes { pass_spending_scan(&mut st) } else { fail_spending_scan(&mut st, "transport: operation timed out") }
+                assert_eq!(st.view.ui.status, own, "{:?} passes={passes}", st.view.ui.screen);
+            }
+        }
+        // Progress carried over from another screen goes, whatever the end; an
+        // older failure of this scan goes with a good one.
+        follow(&mut st, "");
+        st.view.ui.status = crate::copy::SCANNING_SPENDING.into();
+        fail_spending_scan(&mut st, "transport: operation timed out");
+        assert_eq!(st.view.ui.status, "");
+        follow(&mut st, "");
+        st.view.ui.status = crate::copy::spending_scan_failed("timed out");
+        pass_spending_scan(&mut st);
+        assert_eq!(st.view.ui.status, "");
+        // The control: one asked for directly joins it and is shown.
+        follow(&mut st, "");
+        st.spending_refresh_async();
+        assert_eq!(st.view.ui.status, crate::copy::SCANNING_SPENDING);
+        fail_spending_scan(&mut st, "transport: operation timed out");
+        assert_eq!(st.view.ui.status, "spending wallet scan failed: couldn't reach 127.0.0.1:1: timed out");
     }
 
     // The controls: the screens with a refresh, and Settings in its own words.

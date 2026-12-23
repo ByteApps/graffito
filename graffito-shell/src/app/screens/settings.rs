@@ -2,7 +2,7 @@
 //! plans/PLAN-graffito-app-arch.md).
 
 use crate::app::*;
-use app_core::chain::{has_host, is_ambiguous_node_url, is_url_scheme, split_core_userinfo, strip_saved_explorer_login, NodeCreds};
+use app_core::chain::{colons_only_in_ipv6, has_host, is_ambiguous_node_url, is_url_scheme, node_url_authority, split_core_userinfo, strip_saved_explorer_login, NodeCreds};
 /// The one splitting rule for a node URL lives in app-core, next to the
 /// transport that needs it too.
 pub use app_core::chain::{split_saved_url_userinfo, split_url_userinfo};
@@ -136,6 +136,8 @@ pub fn display_electrum_url(base: &str) -> String {
 /// `host[:port]` with a bracketed-IPv6 literal allowed — the authority
 /// grammar `compose_core_url` and `compose_electrum_url` share. An error never
 /// quotes the text: `alice:s3cret`, a login without its `@`, reads as a port.
+/// Only an IPv6 address has a `:` of its own ([`colons_only_in_ipv6`]). Without
+/// brackets its last group is the port when an address is left before it.
 pub fn parse_host_port(authority: &str, empty_msg: &str) -> Result<(String, Option<u16>), String> {
     let port_of = |p: &str| p.parse::<u16>().map_err(|_| "invalid port".to_string());
     if authority.is_empty() {
@@ -163,18 +165,24 @@ pub fn parse_host_port(authority: &str, empty_msg: &str) -> Result<(String, Opti
         } else {
             return Err("unexpected text after IPv6 literal".to_string());
         };
+        if !colons_only_in_ipv6(h) {
+            return Err(BAD_HOST.to_string());
+        }
         return Ok((format!("[{h}]"), port));
     }
     match authority.rsplit_once(':') {
-        Some((h, p)) if !h.is_empty() => Ok((h.to_string(), Some(port_of(p)?))),
         Some(("", _)) => Err(empty_msg.to_string()),
-        _ => Ok((authority.to_string(), None)),
+        Some((h, p)) if colons_only_in_ipv6(h) => Ok((h.to_string(), Some(port_of(p)?))),
+        Some(_) if colons_only_in_ipv6(authority) => Ok((format!("[{authority}]"), None)),
+        Some(_) => Err(BAD_HOST.to_string()),
+        None => Ok((authority.to_string(), None)),
     }
 }
 
 /// Why a typed node URL is refused when [`is_ambiguous_node_url`] says so. It
 /// quotes nothing: any piece of the input may be a piece of a password.
 const UNCLEAR_ADDRESS: &str = "the address is unclear — enter the host and the login separately";
+const BAD_HOST: &str = "the host isn't valid — enter host:port only";
 const NO_HOST: &str = "enter a host, e.g. 192.168.1.10 or umbrel.local:8332";
 /// The same for a typed block explorer address that holds an `@`.
 const EXPLORER_LOGIN: &str = "enter the address without a login";
@@ -1418,10 +1426,12 @@ pub fn on_set_node_custom(&mut self, t: String) {
         let (v, inline_creds) = split_url_userinfo(t.trim());
         let had_login = v != t.trim();
         let refusal = if is_ambiguous_node_url(t.trim()) {
-            Some(UNCLEAR_ADDRESS)
-        } else {
+            Some(UNCLEAR_ADDRESS.to_string())
+        } else if !has_host(&v) {
             // Only a login was typed. An empty field still means the default.
-            (had_login && !has_host(&v)).then_some(NO_HOST)
+            had_login.then(|| NO_HOST.to_string())
+        } else {
+            parse_host_port(node_url_authority(&v), NO_HOST).err()
         };
         if let Some(msg) = refusal {
             println!("cb: set-node-address err={msg}");

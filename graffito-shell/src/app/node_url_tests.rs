@@ -813,3 +813,65 @@ fn no_log_line_carries_a_piece_of_an_explorer_login() {
     assert_eq!(count("cb: explorer-login-removed config-resaved"), n);
     assert_eq!(count(&format!("cb: set-explorer-custom {EXPLORER}")), 1);
 }
+
+// ---- a host with a colon ------------------------------------------------------
+
+/// A login typed without its `@` has a colon too many, or no port number. No
+/// field saves it, and nothing on screen quotes it.
+#[test]
+fn a_host_with_a_colon_that_is_no_ipv6_address_is_refused() {
+    let fields: [(&[&str], fn(String) -> SettingsAction); 3] = [
+        (&["", "http://", "https://", "bitcoind+http://"], SettingsAction::SetNodeAddress),
+        (&["", "tcp://", "electrum+tcp://"], SettingsAction::SetNodeElectrumAddress),
+        (&["", "http://", "https://", "HTTP://", "bitcoind+http://", "electrum+tcp://"], SettingsAction::SetNodeCustom),
+    ];
+    for (prefixes, make) in fields {
+        for prefix in prefixes {
+            for rest in ["alice:s3cret:8332", "alice:s3cret", "alice:s3:cret:8332", "[alice:s3cret]:8332", "[alice:s3cret]", "alice:123:8332/"] {
+                let dir = fresh_dir();
+                let mut st = boot_in(&dir);
+                st.dispatch_settings(make(format!("{prefix}{rest}")));
+                let what = format!("{prefix}{rest}");
+                assert!(!st.node_urls.contains_key("regtest"), "{what}: stored");
+                assert!(!dir.join("config.json").exists() || !config_text(&dir).contains("alice"), "{what}: saved");
+                let status = &st.view.ui.status;
+                assert!(!status.is_empty() && !["alice", "s3", "cret", "123"].iter().any(|p| status.contains(p)), "{what}: {status}");
+            }
+        }
+    }
+}
+
+#[test]
+fn ipv6_plain_names_and_ports_are_still_accepted() {
+    for (typed, stored) in [
+        ("umbrel.local", "umbrel.local:18443"),
+        ("umbrel.local:1", "umbrel.local:1"),
+        ("127.0.0.1:1", "127.0.0.1:1"),
+        ("[::1]", "[::1]:18443"),
+        ("[::1]:1", "[::1]:1"),
+        ("[fe80::1%en0]:1", "[fe80::1%en0]:1"),
+        // The last group is the port when what is left is still an address.
+        ("fe80::1:8332", "fe80::1:8332"),
+        ("fe80::1%en0:1", "fe80::1%en0:1"),
+        // Without a port.
+        ("::1", "[::1]:18443"),
+        ("2001:db8::5", "[2001:db8::5]:18443"),
+        ("fe80::1%en0", "[fe80::1%en0]:18443"),
+    ] {
+        let (url, _) = compose_core_url(typed, Network::Regtest).unwrap();
+        assert_eq!(url, format!("bitcoind+http://{stored}"), "{typed}");
+        let electrum = compose_electrum_url(typed, Network::Regtest).unwrap();
+        assert_eq!(electrum, format!("electrum+tcp://{}", stored.replace(":18443", ":60401")), "{typed}");
+        // What is stored works, and typed as shown it is stored the same.
+        for url in [&url, &electrum] {
+            app_core::chain::AnyTransport::new(url, None).unwrap();
+        }
+        assert_eq!(compose_core_url(&display_core_url(&url), Network::Regtest).unwrap().0, url);
+        assert_eq!(compose_electrum_url(&display_electrum_url(&electrum), Network::Regtest).unwrap(), electrum);
+        for custom in [format!("http://{typed}/api"), url, electrum] {
+            let mut st = boot_in(&fresh_dir());
+            st.dispatch_settings(SettingsAction::SetNodeCustom(custom.clone()));
+            assert_eq!(st.node_urls.get("regtest"), Some(&custom), "{custom}");
+        }
+    }
+}
