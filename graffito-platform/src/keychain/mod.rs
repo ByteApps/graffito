@@ -19,6 +19,9 @@
 // (Android uses it; the shell matches the sentinel on every platform).
 mod outcome;
 pub use outcome::*;
+// Platform-independent: Android's key security level and StrongBox fallback.
+mod level;
+pub use level::*;
 
 /// One item holds both fields as `"<user>\n<pass>"`: bitcoind's
 /// `rpcuser`/`rpcpassword` are single config-file tokens and never contain a
