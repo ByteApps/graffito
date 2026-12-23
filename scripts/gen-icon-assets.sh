@@ -65,9 +65,9 @@ done
 # icon, un-clipped (the OS applies its own mask shape). Slicing is by the
 # master's own marker comments, via python3 (portable across BSD/GNU sed
 # differences) — update these markers if the master's structure changes.
-python3 - "$MASTER" "$WORK/bg.svg" "$WORK/fg.svg" <<'PY'
+python3 - "$MASTER" "$WORK/bg.svg" "$WORK/fg.svg" "$WORK/mono.svg" <<'PY'
 import sys
-master, bg_out, fg_out = sys.argv[1:4]
+master, bg_out, fg_out, mono_out = sys.argv[1:5]
 src = open(master).read()
 
 def between(a, b=None):
@@ -98,6 +98,11 @@ fg = (
     '</svg>\n'
 )
 open(fg_out, "w").write(fg)
+
+# The themed layer keeps only alpha, where the offset groove shadow would read
+# as a ghost edge: leave that group out.
+groove = between("<!-- groove shadow -->", "<!-- main scratch -->")
+open(mono_out, "w").write(fg.replace(groove, ""))
 PY
 render "$WORK/bg.svg" 1024 "$WORK/bg-1024.png"
 BG=$(magick "$WORK/bg-1024.png" -resize 1x1 txt:- | tail -1 | sed -n 's/.*\(#[0-9A-Fa-f]\{6\}\).*/\1/p')
@@ -105,7 +110,8 @@ BG=$(magick "$WORK/bg-1024.png" -resize 1x1 txt:- | tail -1 | sed -n 's/.*\(#[0-
 render "$WORK/fg.svg" 1024 "$WORK/fg-1024.png"
 # Themed-icon layer (Android 13+): the foreground's shape in one colour. Android
 # tints it and reads only the alpha, so the g and its period stay recognisable.
-magick "$WORK/fg-1024.png" -channel RGB -evaluate set 100% +channel "$WORK/mono-1024.png"
+render "$WORK/mono.svg" 1024 "$WORK/mono-shape.png"
+magick "$WORK/mono-shape.png" -channel RGB -evaluate set 100% +channel "$WORK/mono-1024.png"
 
 RES="$REPO/assets/icon/android/res"
 DPIS=(mdpi hdpi xhdpi xxhdpi xxxhdpi); LEG=(48 72 96 144 192); ADP=(108 162 216 324 432)

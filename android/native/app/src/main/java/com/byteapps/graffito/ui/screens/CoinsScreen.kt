@@ -72,7 +72,7 @@ private fun coinSource(notebook: String): String = when {
  * everything out) as rows, then every coin the wallet holds. A notebook's coins and the spending wallet's are two
  * segments when the spending wallet is on. The "Combine coins" row says why it is off (fewer than two coins, or a sync
  * in progress); the shell's last message, where a refusal ("nothing to consolidate") lands, sits above the rows.
- * An empty wallet says so first and does not explain combining.
+ * An empty wallet says so first and does not explain combining; while a sync runs it says it is syncing instead.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -83,8 +83,8 @@ fun CoinsScreen(ui: UiView, view: CoinsView, cb: CoinsCallbacks) {
     val (refreshing, startRefresh) = rememberRefreshing(ui.netBusy)
     val canCombine = !ui.walletScanBusy && !ui.feesPending && count >= 2
     val reason = when {
-        count == 0 -> ""
         ui.walletScanBusy -> "Syncing your coins. Combine is available when it finishes."
+        count == 0 -> ""
         ui.feesPending -> "Fee rates are loading. Combine is available when they arrive."
         count < 2 -> "Combining needs at least 2 coins."
         else -> ""
@@ -104,7 +104,8 @@ fun CoinsScreen(ui: UiView, view: CoinsView, cb: CoinsCallbacks) {
             ) {
                 if (count == 0) {
                     Text(
-                        if (onSpending) "The spending wallet has no coins yet." else "No coins yet. Fund a notebook from the Notes tab; a note costs a small network fee.",
+                        if (ui.walletScanBusy) "Syncing your coins…"
+                        else if (onSpending) "The spending wallet has no coins yet." else "No coins yet. Fund a notebook from the Notes tab; a note costs a small network fee.",
                         style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }

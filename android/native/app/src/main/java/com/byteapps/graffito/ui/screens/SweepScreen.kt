@@ -37,6 +37,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
@@ -133,10 +137,15 @@ fun SweepScreen(ui: UiView, view: SweepView, dispatch: (Action) -> Unit, input: 
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val window = LocalView.current
+    // Once per visit: a rotation must not take the keyboard from a rate being typed.
+    var cleared by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        focus.clearFocus(force = true)
-        keyboard?.hide()
-        window.context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(window.windowToken, 0)
+        if (!cleared) {
+            cleared = true
+            focus.clearFocus(force = true)
+            keyboard?.hide()
+            window.context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(window.windowToken, 0)
+        }
     }
     val reason = when {
         ui.walletScanBusy -> "Syncing your coins. This is available when it finishes."
@@ -146,7 +155,7 @@ fun SweepScreen(ui: UiView, view: SweepView, dispatch: (Action) -> Unit, input: 
     ScreenScaffold(
         Route.SWEEP, title, onBack, compact = true,
         bottomBar = {
-            Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
+            Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     StatusLine(ui.status)
                     if (reason.isNotEmpty()) Text(reason, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -164,7 +173,7 @@ fun SweepScreen(ui: UiView, view: SweepView, dispatch: (Action) -> Unit, input: 
         },
     ) { pad ->
         Column(
-            Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Destination(consolidate, view, ui.sweepDest)

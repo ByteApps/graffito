@@ -11,19 +11,27 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.WindowInsets
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.dp
 import com.byteapps.graffito.ui.GraffitoContent
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.graphics.Insets
 import com.byteapps.graffito.ui.GraffitoTheme
 import com.byteapps.graffito.ui.ScreenViews
 import com.byteapps.graffito.ui.screens.SweepScreen
@@ -118,6 +126,15 @@ class WaveFiveAScreensTest {
         show(v.copy(ui = v.ui.copy(walletScanBusy = true)))
         rule.onNodeWithTag(Ids.CONSOLIDATE_WALLET_OPEN).assertIsNotEnabled()
         rule.onNodeWithText("Syncing your coins. Combine is available when it finishes.").assertIsDisplayed()
+    }
+
+    @Test fun anEmptyWalletThatIsSyncingSaysSoAndWhyCombineIsOff() {
+        val v = fixture("coins")
+        show(v.copy(ui = v.ui.copy(coins = emptyList(), coinsSummary = "", walletScanBusy = true)))
+        rule.onNodeWithText("Syncing your coins…").assertIsDisplayed()
+        rule.onNodeWithText("Syncing your coins. Combine is available when it finishes.").assertIsDisplayed()
+        assertEquals("not known to be empty yet", 0, onText("No coins yet", substring = true))
+        rule.onNodeWithTag(Ids.CONSOLIDATE_WALLET_OPEN).assertIsNotEnabled()
     }
 
     @Test fun theShellsRefusalShowsAboveTheRows() {
@@ -351,6 +368,49 @@ class WaveFiveAScreensTest {
             assertTrue("the keyboard is hidden", hides > 0)
             assertTrue("nothing keeps focus", !focused)
         }
+    }
+
+    /** A rotation restores the form; it must not clear focus and hide the keyboard a second time. */
+    @Test fun aRestoredFormLeavesTheKeyboardAlone() {
+        val v = fixture("sweep-ready")
+        var hides = 0
+        val keyboard = object : SoftwareKeyboardController {
+            override fun show() {}
+            override fun hide() { hides++ }
+        }
+        val restoration = StateRestorationTester(rule)
+        restoration.setContent {
+            GraffitoTheme {
+                CompositionLocalProvider(LocalSoftwareKeyboardController provides keyboard) {
+                    SweepScreen(v.ui, v.sweep, sent::add, { 0L }, onBack = {})
+                }
+            }
+        }
+        rule.runOnIdle { assertTrue("hidden on arrival", hides > 0); hides = 0 }
+        restoration.emulateSavedInstanceStateRestore()
+        rule.runOnIdle { assertEquals("not hidden again", 0, hides) }
+    }
+
+    /** A fake keyboard inset: the problem and Review ride above it, and the body does not take it off a second time. */
+    @Test fun theProblemAndReviewStayAboveTheKeyboard() {
+        val ready = fixture("sweep-ready")
+        val line = PROBLEM_LINES[1]
+        val v = ready.copy(sweep = ready.sweep.copy(sweepTier = 3, sweepCostLine = line))
+        var keyboardPx = 0
+        rule.setContent {
+            keyboardPx = with(LocalDensity.current) { 300.dp.roundToPx() }
+            val insets = WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, keyboardPx))
+                .build()
+            DeviceConfigurationOverride(DeviceConfigurationOverride.WindowInsets(insets)) {
+                GraffitoTheme { SweepScreen(v.ui, v.sweep, sent::add, { 0L }, onBack = {}) }
+            }
+        }
+        val keyboardTop = rule.onNodeWithTag(Ids.screen(Route.SWEEP)).fetchSemanticsNode().boundsInWindow.bottom - keyboardPx
+        fun bottom(node: SemanticsNodeInteraction) = node.assertIsDisplayed().fetchSemanticsNode().boundsInWindow.bottom
+        assertTrue("Review is above the keyboard", bottom(rule.onNodeWithTag(Ids.SWEEP_SEND)) <= keyboardTop + 1f)
+        assertTrue("the problem is above the keyboard", bottom(rule.onNodeWithText(sweepCostText(line))) <= keyboardTop + 1f)
+        rule.onNodeWithTag(Ids.SWEEP_RATE_FIELD).assertIsDisplayed()
     }
 
     @Test fun theShellsMessageShowsInTheBarNextToReview() {
