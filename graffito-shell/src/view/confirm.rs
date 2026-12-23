@@ -33,7 +33,8 @@ pub struct ConfirmView {
     pub confirm_recipient_name: String,
     /// `in`. Total leaving the user's wallets (fee + gifts + any payment to
     /// others), thousands-separated sats, e.g. "690"; empty when an input
-    /// amount is unknown. Decoded from the signed bytes.
+    /// amount is unknown or the known ones do not add up (no fee either
+    /// then). Decoded from the signed bytes.
     pub confirm_total_sats: String,
     /// `in`. The text the user typed for the PRIVATE note this tx carries
     /// encrypted, shown on Review under "Your note (encrypted on-chain)".
@@ -55,6 +56,17 @@ pub struct ConfirmView {
     pub confirm_readers: String,
     /// `in-out`.
     pub wallet_tx_busy: bool,
+    /// Native-only (no Slint twin). What the note under review gives its
+    /// recipient(s), summed over every recipient output, thousands-separated
+    /// sats, e.g. "330". Decoded from the signed bytes, never from what was
+    /// typed. Empty when the tx is not a note (a sweep's destination is not a
+    /// gift) or pays no recipient.
+    pub confirm_gift_sats: String,
+    /// Native-only (no Slint twin). Sats this tx pays to addresses that are
+    /// neither the user's nor a labelled recipient, thousands-separated;
+    /// empty when none. For a note with a known total, fee + gift + this
+    /// always equals `confirm_total_sats`.
+    pub confirm_other_sats: String,
 }
 
 impl Default for ConfirmView {
@@ -75,6 +87,8 @@ impl Default for ConfirmView {
             confirm_note_plaintext: Default::default(),
             confirm_readers: Default::default(),
             wallet_tx_busy: Default::default(),
+            confirm_gift_sats: Default::default(),
+            confirm_other_sats: Default::default(),
         }
     }
 }

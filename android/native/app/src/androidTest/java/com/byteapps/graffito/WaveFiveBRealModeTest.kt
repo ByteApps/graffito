@@ -210,9 +210,9 @@ class WaveFiveBRealModeTest {
         // recorded) or a failed status. On a refusal fail with the shell's reason, not a bare timeout.
         rule.waitUntil(120_000) {
             RealEnv.cbLines().any { (it.startsWith("compose id=$txid") && it.endsWith("broadcast=ok")) || it.startsWith("fund-broadcast txid=$txid") } ||
-                model.app.ui().status.startsWith("broadcast failed")
+                model.app.ui().status.startsWith("Could not publish")
         }
-        if (model.app.ui().status.startsWith("broadcast failed")) fail("the broadcast was refused: ${model.app.ui().status}")
+        if (model.app.ui().status.startsWith("Could not publish")) fail("the broadcast was refused: ${model.app.ui().status}")
         rule.waitUntil(60_000) { runCatching { node.rawTx(txid) }.isSuccess }
         node.mine(1)
         val tx = node.rawTx(txid)

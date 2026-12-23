@@ -2313,7 +2313,8 @@ data class ConfirmView (
     /**
      * `in`. Total leaving the user's wallets (fee + gifts + any payment to
      * others), thousands-separated sats, e.g. "690"; empty when an input
-     * amount is unknown. Decoded from the signed bytes.
+     * amount is unknown or the known ones do not add up (no fee either
+     * then). Decoded from the signed bytes.
      */
     var `confirmTotalSats`: kotlin.String
     , 
@@ -2345,6 +2346,23 @@ data class ConfirmView (
      * `in-out`.
      */
     var `walletTxBusy`: kotlin.Boolean
+    , 
+    /**
+     * Native-only (no Slint twin). What the note under review gives its
+     * recipient(s), summed over every recipient output, thousands-separated
+     * sats, e.g. "330". Decoded from the signed bytes, never from what was
+     * typed. Empty when the tx is not a note (a sweep's destination is not a
+     * gift) or pays no recipient.
+     */
+    var `confirmGiftSats`: kotlin.String
+    , 
+    /**
+     * Native-only (no Slint twin). Sats this tx pays to addresses that are
+     * neither the user's nor a labelled recipient, thousands-separated;
+     * empty when none. For a note with a known total, fee + gift + this
+     * always equals `confirm_total_sats`.
+     */
+    var `confirmOtherSats`: kotlin.String
     
 ){
     
@@ -2376,6 +2394,8 @@ public object FfiConverterTypeConfirmView: FfiConverterRustBuffer<ConfirmView> {
             FfiConverterTypeSecret.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -2394,7 +2414,9 @@ public object FfiConverterTypeConfirmView: FfiConverterRustBuffer<ConfirmView> {
             FfiConverterString.allocationSize(value.`confirmTotalSats`) +
             FfiConverterTypeSecret.allocationSize(value.`confirmNotePlaintext`) +
             FfiConverterString.allocationSize(value.`confirmReaders`) +
-            FfiConverterBoolean.allocationSize(value.`walletTxBusy`)
+            FfiConverterBoolean.allocationSize(value.`walletTxBusy`) +
+            FfiConverterString.allocationSize(value.`confirmGiftSats`) +
+            FfiConverterString.allocationSize(value.`confirmOtherSats`)
     )
 
     override fun write(value: ConfirmView, buf: ByteBuffer) {
@@ -2413,6 +2435,8 @@ public object FfiConverterTypeConfirmView: FfiConverterRustBuffer<ConfirmView> {
             FfiConverterTypeSecret.write(value.`confirmNotePlaintext`, buf)
             FfiConverterString.write(value.`confirmReaders`, buf)
             FfiConverterBoolean.write(value.`walletTxBusy`, buf)
+            FfiConverterString.write(value.`confirmGiftSats`, buf)
+            FfiConverterString.write(value.`confirmOtherSats`, buf)
     }
 }
 
