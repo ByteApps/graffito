@@ -1123,10 +1123,12 @@ next Welcome. **Order and precedence** (F6 of round 6):
 3. **Then** the Keystore entry is deleted (`delete_secret`), then the clear
    is queued. **The delete's result is checked** (round 10): today
    `delete_secret` removes the blob first and then discards the
-   `deleteEntry` result (`android.rs`, about lines 695-706). A leftover
-   alias whose `getKey` returns null makes the next `store_secret_protected`
-   fail in `get_or_create_key` (`android.rs`, about lines 148-159), which
-   would break the restore that follows a key-lost reset. U1 (the key and
+   `deleteEntry` result (`delete_secret` in `android.rs`). The next
+   `store_secret_protected` picks its key in `key_for_store` with
+   `level::plan_key`: when `getKey` returns null it makes a new key
+   (`TeeOnly` next to a blob, `StrongBoxThenTee` without one), so a missing
+   key no longer breaks the restore that follows a key-lost reset. A
+   permanently invalidated key left next to a blob still fails the store. U1 (the key and
    crypto unit, `graffito-platform`) changes `delete_secret` to delete the
    alias **first** and return its error, and only then remove the blob
    (that result returned too). **A missing alias counts as success**
@@ -1181,7 +1183,8 @@ backup back on (which removes the id from the list, "a write wins").
   record is cleared rather than left live with nothing shown.
 - **A create or import on a phone key-lost by `Invalidated`** (the alias is
   still present) must remove the dead alias first, or `store_secret_protected`
-  fails in `get_or_create_key` (round 13). After the pre-store save and
+  fails (round 13): next to a blob, `key_for_store` (`level::plan_key`) uses
+  the key it finds, and a permanently invalidated one cannot seal. After the pre-store save and
   before the store, the flow deletes the alias by the round-12 rules: only
   `getKey` null or `deleteEntry` with `KEY_NOT_FOUND` counts as missing,
   `containsAlias` false is unknown and stops the flow with an error, and
@@ -1554,10 +1557,11 @@ pub fn cloud_backup_read_verified(account: &str, removed: &[String])
 ### The key-lost state (U5: not built, question 7)
 
 The local blob is present but its Keystore key is gone (`onboarding.key_lost`,
-`is_key_lost`). `get_or_create_key` (`android.rs`, about lines 148-159)
-errors when the alias exists with a null key, and would return a
-permanently invalidated key as if it were fine. So re-storing over it fails
-or writes under a dead key.
+`is_key_lost`). A store picks its key in `key_for_store` (`android.rs`) with
+`level::plan_key`. When `getKey` returns null it makes a new key: `TeeOnly`
+next to a blob, as here, and `StrongBoxThenTee` without one. A permanently
+invalidated key is returned as it is and cannot seal, so re-storing over it
+still fails.
 
 - **The backup is never cleared on such a phone by the pause rule** (F1 of
   round 6): key-lost counts as no usable local key (section 3), because the

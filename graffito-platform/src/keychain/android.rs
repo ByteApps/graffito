@@ -150,10 +150,12 @@ fn load_keystore<'e>(env: &mut JNIEnv<'e>) -> jni::errors::Result<JObject<'e>> {
     Ok(ks)
 }
 
-/// The existing SecretKey for `alias`, or `None` when `getKey` returns null,
-/// which (per Keystore2, recalled, not verified against AOSP source) it does
-/// only for KEY_NOT_FOUND; every other keystore error, transient ones
-/// included, throws `UnrecoverableKeyException`. Deliberately NO
+/// The existing SecretKey for `alias`, or `None` when `getKey` returns null.
+/// On Android 12 and later (Keystore2) it does so only for KEY_NOT_FOUND;
+/// every other keystore error, transient ones included, throws
+/// `UnrecoverableKeyException`. On API 30 and older `getKey` first asks a
+/// yes/no `contains`, so an error can read as absent there; only the Slint
+/// app runs on those versions (the native app is API 34+). Deliberately NO
 /// `containsAlias` pre-check: that returns false on ANY keystore error, so it
 /// cannot establish absence. GET ONLY: it never generates. Exceptions
 /// propagate as a pending Java exception.
@@ -183,8 +185,10 @@ fn get_key<'e>(
 ///
 /// `generateKey` REPLACES whatever is under the alias, so it runs only when
 /// [`get_key`] says there is no key there, or when there is no blob, so that
-/// the key protects nothing. Any keystore error on the lookup throws and
-/// fails the store, with alias and blob as they were. Never decide this with
+/// the key protects nothing. On Android 12 and later any keystore error on
+/// the lookup throws and fails the store, with alias and blob as they were.
+/// On API 30 and older, where only the Slint app runs, an error can read as
+/// absent (see [`get_key`]), as it could before. Never decide this with
 /// `containsAlias`: a transient error reads as "absent" there, and the live
 /// key that opens the saved blob would be replaced.
 fn key_for_store<'e>(
