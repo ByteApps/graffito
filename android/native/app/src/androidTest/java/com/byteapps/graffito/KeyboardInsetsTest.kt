@@ -4,6 +4,10 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import android.content.Context
 import android.util.Log
 import android.view.inputmethod.InputMethodManager
@@ -12,10 +16,15 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import uniffi.graffito_shell.Action
+import uniffi.graffito_shell.NoteAction
+import uniffi.graffito_shell.QuizAction
+import uniffi.graffito_shell.SettingsAction
 
 /**
  * The keyboard height must be taken off a screen's body once, not twice. A pinned bottom bar that rides above the
@@ -77,10 +86,8 @@ class KeyboardInsetsTest {
         return v
     }
 
-    /** Focus [tag], type, FORCE the keyboard up (it must really be up, or the test fails), then check the field. */
-    private fun fieldStaysAboveKeyboard(tag: String, screenTag: String? = null) {
-        rule.onNodeWithTag(tag).settledClick(rule)
-        rule.onNodeWithTag(tag).performTextInput("abc")
+    /** Force the keyboard up for the focused field and wait until it has settled. */
+    private fun forceKeyboardUp() {
         scenario!!.onActivity {
             WindowCompat.getInsetsController(it.window, it.window.decorView).show(WindowInsetsCompat.Type.ime())
             (it.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
@@ -96,6 +103,13 @@ class KeyboardInsetsTest {
             Thread.sleep(250)
         }
         rule.waitForIdle()
+    }
+
+    /** Focus [tag], type, FORCE the keyboard up (it must really be up, or the test fails), then check the field. */
+    private fun fieldStaysAboveKeyboard(tag: String, screenTag: String? = null) {
+        rule.onNodeWithTag(tag).settledClick(rule)
+        rule.onNodeWithTag(tag).performTextInput("abc")
+        forceKeyboardUp()
         val root = rootHeight()
         val ime = imeBottomInset()
         assertTrue(
@@ -141,6 +155,64 @@ class KeyboardInsetsTest {
     @Test fun composeNoteFieldStaysAboveTheKeyboardPrivate() {
         launch("compose")
         fieldStaysAboveKeyboard(Ids.COMPOSE_TEXT)
+    }
+
+    // ---- the keyboard's Done: it runs the field's action, once, and closes the keyboard --------------------------------
+
+    /** Press Done in the focused [tag] with the keyboard up: [want] is all that is sent and the keyboard goes. */
+    private fun doneCommitsOnceAndCloses(tag: String, want: Action) {
+        // The control for "closed" below.
+        forceKeyboardUp()
+        assertTrue("the keyboard is up before Done", imeVisibleNow() && TestEnv.keyboardShown())
+        model.app.clearDispatched()
+        rule.onNodeWithTag(tag).performImeAction()
+        rule.waitUntil(WAIT_MS) { model.app.dispatched().isNotEmpty() }
+        rule.waitUntil(WAIT_MS) { !TestEnv.keyboardShown() && !imeVisibleNow() }
+        rule.waitForIdle()
+        assertEquals(listOf(want), model.app.dispatched())
+    }
+
+    /** The field the owner found: Done left the keyboard up. */
+    @Test fun doneInTheSettingsGiftFieldCommitsOnceAndClosesTheKeyboard() {
+        launch("settings")
+        val tag = Ids.SET_COMPOSE_DEFAULT_GIFT
+        rule.onNodeWithTag(tag).performScrollTo().settledClick(rule)
+        rule.onNodeWithTag(tag).performTextReplacement("500")
+        // Leaving the field is its other commit; Done then leaving is WaveThreeScreensTest.doneThenLeavingCommitsOnce.
+        doneCommitsOnceAndCloses(tag, Action.Settings(SettingsAction.SetComposeDefaultGift("500")))
+    }
+
+    /** A note's passphrase: Done unlocks (a secret field, with its own keyboard options and toolbar). */
+    @Test fun doneInTheNotePassphraseUnlocksAndClosesTheKeyboard() {
+        launch("note-locked")
+        rule.onNodeWithTag(Ids.NOTE_PASSPHRASE).settledClick(rule)
+        rule.onNodeWithTag(Ids.NOTE_PASSPHRASE).performTextInput("regtest passphrase")
+        doneCommitsOnceAndCloses(Ids.NOTE_PASSPHRASE, Action.Note(NoteAction.UNLOCK_NOTE))
+    }
+
+    /** The recovery phrase quiz, the one field that is not a ShellTextField: Next moves on, Done verifies. */
+    @Test fun doneInTheQuizVerifiesOnceAndClosesTheKeyboard() {
+        launch("quiz")
+        val n = model.views.value!!.quiz.quizPositions.size
+        for (i in 1..n) {
+            rule.onNodeWithTag(Ids.quizWordField(i)).settledClick(rule)
+            rule.onNodeWithTag(Ids.quizWordField(i)).performTextReplacement("word$i")
+        }
+        val answer = (1..n).joinToString("\n") { "word$it" }
+        doneCommitsOnceAndCloses(Ids.quizWordField(n), Action.Quiz(QuizAction.QuizSubmit(RedactedSecret(answer))))
+    }
+
+    /** Next still only moves the focus: the wrapped actions must not turn it into a Done. */
+    @Test fun nextInTheQuizKeepsTheKeyboardAndMovesTheFocus() {
+        launch("quiz")
+        rule.onNodeWithTag(Ids.quizWordField(1)).settledClick(rule)
+        rule.onNodeWithTag(Ids.quizWordField(1)).performTextReplacement("word1")
+        forceKeyboardUp()
+        model.app.clearDispatched()
+        rule.onNodeWithTag(Ids.quizWordField(1)).performImeAction()
+        rule.onNodeWithTag(Ids.quizWordField(2)).assertIsFocused()
+        assertTrue("the keyboard stays for the next word", TestEnv.keyboardShown())
+        assertEquals(emptyList<Action>(), model.app.dispatched())
     }
 
     /** Quiz: a pinned Verify bar plus word fields in the body. */

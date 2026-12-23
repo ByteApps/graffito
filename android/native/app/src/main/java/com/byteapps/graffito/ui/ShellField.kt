@@ -106,7 +106,21 @@ fun rememberShellField(shellValue: String, section: ViewSection, send: (String) 
     return state
 }
 
-/** A native Material text field over a [ShellFieldState]. */
+/**
+ * [actions] with a Done that runs the caller's action and then closes the keyboard. A custom `onDone` replaces Compose's
+ * default, which is what closes it, so without this Done commits and the keyboard stays up. Only the keyboard goes: the
+ * field keeps its focus, so a field that also commits when it loses the focus does not commit twice here.
+ */
+fun closingOnDone(actions: KeyboardActions): KeyboardActions {
+    val done = actions.onDone ?: return actions
+    return KeyboardActions(
+        onDone = { done(); defaultKeyboardAction(androidx.compose.ui.text.input.ImeAction.Done) },
+        onGo = actions.onGo, onNext = actions.onNext, onPrevious = actions.onPrevious,
+        onSearch = actions.onSearch, onSend = actions.onSend,
+    )
+}
+
+/** A native Material text field over a [ShellFieldState]. The keyboard's Done always closes the keyboard ([closingOnDone]). */
 @Composable
 fun ShellTextField(
     state: ShellFieldState,
@@ -135,7 +149,7 @@ fun ShellTextField(
             singleLine = singleLine,
             minLines = minLines,
             keyboardOptions = keyboardOptions,
-            keyboardActions = keyboardActions,
+            keyboardActions = closingOnDone(keyboardActions),
             visualTransformation = visualTransformation,
             supportingText = supportingText,
             isError = isError,

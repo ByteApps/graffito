@@ -84,6 +84,8 @@ class WaveThreeScreenshotsTest {
             Shot("settings-network-dialog", Route.SETTINGS, settings, open("Network")),
             Shot("settings-node-dialog", Route.SETTINGS, settings, open("Bitcoin node")),
             Shot("settings-fee-dialog", Route.SETTINGS, settings, open("Fee")),
+            Shot("settings-coins-dialog", Route.SETTINGS, settings, open("Coin selection")),
+            Shot("settings-note-size-dialog", Route.SETTINGS, settings, open("Note size")),
             Shot("settings-info-dialog", Route.SETTINGS, settings) {
                 it.onAllNodesWithContentDescription("More about Bitcoin node")[0].performScrollTo().settledClick(it)
             },
@@ -156,7 +158,7 @@ class WaveThreeScreenshotsTest {
             dedup.record(s.name, TestEnv.screenshot("w3-${s.name}-$name.png"))
             if (scale >= 2.0f) overflows += TextOverflowCheck.findOverflows(rule).map { "${s.name}: $it" }
         }
-        assertEquals(29, all.size)
+        assertEquals(31, all.size)
         dedup.assertNoDuplicates(name)
         if (overflows.isNotEmpty()) throw AssertionError("Text overflows at the largest font ($name):\n  " + overflows.joinToString("\n  "))
     }

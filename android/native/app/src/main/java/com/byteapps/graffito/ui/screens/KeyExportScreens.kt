@@ -95,7 +95,7 @@ fun shownPrivateFormat(ui: UiView, view: PrivateKeysView): String? =
  * Settings, "Private keys": the full key export after the shell's authentication. One format on screen at a
  * time, as the Slint screen: chips pick it (`PrivateSelect`), hex and WIF add the notebook picker
  * (`PrivatePickNotebook`), the recovery phrase toggles between words and SeedQR (`reveal_show_seedqr`, a
- * UI-written field). The pinned Copy hands the shell's own [Secret] back (`CopySecret`): the shell writes the
+ * UI-written field) and has no Copy: it is for paper, and the shell refuses to copy it. For the others the pinned Copy hands the shell's own [Secret] back (`CopySecret`): the shell writes the
  * clipboard through the host's sensitive path. Secret values are read with `reveal()` only where they are
  * drawn and are not remembered here; the route is capture-proof ([com.byteapps.graffito.ui.SECURE_ROUTES]).
  * There is no QR zoom and no text selection on a secret.
@@ -116,7 +116,7 @@ fun PrivateKeysScreen(
     ScreenScaffold(
         Route.PRIVATE_KEYS, "Private keys", onBack, compact = true,
         bottomBar = {
-            PinnedBar {
+            if (shown != "recovery") PinnedBar {
                 Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!canCopy) {
                         Text("Choose a format to show it first.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -225,7 +225,7 @@ private fun levelDescription(view: QuantumKeysView, level: String): String = whe
 }
 
 /**
- * Settings, "Quantum keys": the seed-derived ML-KEM receive key at the top with Copy public key pinned
+ * Settings, "Quantum keys": the seed-derived ML-KEM receive key at the top with "Copy notebook's public key" pinned
  * (`PqCopyPublic`, the shell copies the public armor through the plain clipboard, as the Slint app does). An
  * Advanced disclosure holds the level picker (`PqSetLevel`) and the separate, non-seed "my quantum key": its
  * public half (`PqImportedCopyPublic` and its public QR), Generate with optional extra entropy (`PqGenerate`, the
@@ -269,7 +269,7 @@ fun QuantumKeysScreen(
                     Button(
                         onClick = { dispatch(Action.QuantumKeys(QuantumKeysAction.PqCopyPublic)) }, enabled = hasDerived,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(Ids.PQ_COPY_PUBLIC),
-                    ) { Text("Copy public key") }
+                    ) { Text("Copy notebook's public key") }
                 }
             }
         },
@@ -339,7 +339,7 @@ fun QuantumKeysScreen(
                             FilledTonalButton(
                                 onClick = { dispatch(Action.QuantumKeys(QuantumKeysAction.PqImportedCopyPublic)) },
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(Ids.PQ_IMPORTED_COPY_PUBLIC),
-                            ) { Text("Copy public key") }
+                            ) { Text("Copy this public key") }
                             OutlinedButton(
                                 onClick = { dispatch(Action.Ui(UiAction.OpenPqExportPrivateConfirm)) },
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(Ids.PQ_OPEN_EXPORT),

@@ -100,6 +100,9 @@ import uniffi.graffito_shell.ViewInput
 /** The smallest gift the network accepts (a dust output), as the shell's own refusal says. */
 const val DUST_SATS = 330
 
+/** Why there is a gift: under the Settings field and in the Gift sheet. */
+const val GIFT_CAPTION = "Delivery takes at least $DUST_SATS sats per recipient."
+
 /** Whether the Review button can be pressed: the same rule the Slint button uses, per way of paying. */
 fun composeReviewEnabled(ui: UiView, view: ComposeView, hasText: Boolean = true): Boolean {
     val ready = ui.spendEnough && view.giftValid && !composeOversize(view)
@@ -617,7 +620,9 @@ private fun FeeSheet(view: ComposeView, dispatch: (Action) -> Unit, input: (View
             )
         }
     }
-    val rate = rememberShellField(view.rateText, ViewSection.COMPOSE) { input(ViewInput.RateText(it)) }
+    // True from a commit with Done to the next edit: leaving the field then sends nothing more.
+    var committed by remember { mutableStateOf(false) }
+    val rate = rememberShellField(view.rateText, ViewSection.COMPOSE) { committed = false; input(ViewInput.RateText(it)) }
     var focused by remember { mutableStateOf(false) }
     val bad = rate.text.toDoubleOrNull().let { it == null || it <= 0.0 }
     // The rate is the tier's own unless Custom is picked; only then is it the user's to type.
@@ -625,12 +630,12 @@ private fun FeeSheet(view: ComposeView, dispatch: (Action) -> Unit, input: (View
     ShellTextField(
         rate,
         Modifier.testTag(Ids.SET_FEE_RATE).onFocusChanged { f ->
-            if (focused && !f.isFocused && !bad) dispatch(Action.Compose(ComposeAction.SetFeeRate(rate.text)))
+            if (focused && !f.isFocused && !bad && !committed) dispatch(Action.Compose(ComposeAction.SetFeeRate(rate.text)))
             focused = f.isFocused
         },
         label = "Fee rate (sat/vB)", singleLine = true, isError = bad && custom, enabled = custom,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { if (!bad) dispatch(Action.Compose(ComposeAction.SetFeeRate(rate.text))) }),
+        keyboardActions = KeyboardActions(onDone = { if (!bad) { committed = true; dispatch(Action.Compose(ComposeAction.SetFeeRate(rate.text))) } }),
         supportingText = { Text(if (!custom) "Pick Custom to set your own rate." else if (bad) "Enter a fee rate above 0. A note below the network's minimum is refused." else "Higher rates are confirmed sooner.") },
     )
 }
@@ -638,20 +643,22 @@ private fun FeeSheet(view: ComposeView, dispatch: (Action) -> Unit, input: (View
 @Composable
 private fun GiftSheet(view: ComposeView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long) {
     Text(
-        "Sats sent to each recipient along with your note. The minimum is $DUST_SATS; the network rejects anything less.",
+        GIFT_CAPTION,
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    val gift = rememberShellField(view.giftSats, ViewSection.COMPOSE) { input(ViewInput.GiftSats(it)) }
+    // As in [FeeSheet]: Done and then leaving is one commit.
+    var committed by remember { mutableStateOf(false) }
+    val gift = rememberShellField(view.giftSats, ViewSection.COMPOSE) { committed = false; input(ViewInput.GiftSats(it)) }
     var focused by remember { mutableStateOf(false) }
     ShellTextField(
         gift,
         Modifier.testTag(Ids.SET_GIFT).onFocusChanged { f ->
-            if (focused && !f.isFocused) dispatch(Action.Compose(ComposeAction.SetComposeGift(gift.text)))
+            if (focused && !f.isFocused && !committed) dispatch(Action.Compose(ComposeAction.SetComposeGift(gift.text)))
             focused = f.isFocused
         },
         label = "Gift (sats)", singleLine = true, isError = view.giftError.isNotEmpty(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { dispatch(Action.Compose(ComposeAction.SetComposeGift(gift.text))) }),
+        keyboardActions = KeyboardActions(onDone = { committed = true; dispatch(Action.Compose(ComposeAction.SetComposeGift(gift.text))) }),
         supportingText = view.giftError.takeIf { it.isNotEmpty() }?.let { e -> { Text("$e. Enter $DUST_SATS or more.") } },
     )
 }

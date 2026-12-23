@@ -45,7 +45,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -116,9 +118,11 @@ fun SettingsScreen(
     onBack: (() -> Unit)?,
 ) {
     val composeOnly = view.settingsComposeOnly
-    ScreenScaffold(Route.SETTINGS, if (composeOnly) "Writing defaults" else "Settings", if (composeOnly) onBack else null) { pad ->
+    ScreenScaffold(Route.SETTINGS, if (composeOnly) "Writing defaults" else "Settings", if (composeOnly) onBack else null, bottomBar = { SettingsStatusBar(ui.status) }) { pad ->
+        // The status bar rides above the keyboard, so while it shows the keyboard is already in [pad].
+        val keyboard = if (ui.status.isEmpty()) Modifier.imePadding() else Modifier
         Column(
-            Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
+            Modifier.fillMaxSize().padding(pad).then(keyboard).verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
         ) {
             if (!composeOnly) {
                 KeyAndAccountSection(ui, view, dispatch, input)
@@ -129,7 +133,26 @@ fun SettingsScreen(
             } else {
                 NotesSection(ui, view, dispatch, input, header = false)
             }
-            if (ui.status.isNotEmpty()) StatusLine(ui.status, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+        }
+    }
+}
+
+/**
+ * The shell's status line, pinned: Settings is a long list, and a message under its last row was never seen. It takes
+ * its own space at the bottom (the list ends above it), wraps, and scrolls in itself when it is very long, so a large
+ * font with the keyboard up still leaves room for the field. Gone as soon as the shell clears the status.
+ */
+@Composable
+private fun SettingsStatusBar(status: String) {
+    if (status.isEmpty()) return
+    PinnedBar {
+        Column(Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)) {
+            // Not [StatusLine]: that one is error-coloured, and the shell does not say which of its messages are errors
+            // (a sync that finishes while Settings is open is one of them).
+            Text(
+                status, Modifier.fillMaxWidth().testTag(Ids.STATUS).semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface,
+            )
         }
     }
 }
@@ -176,6 +199,7 @@ private fun SettingsRow(
 /**
  * A row that opens a single-choice dialog (Material's list-preference pattern); [onPick] gets the chosen value.
  * [summary] replaces the chosen option's label (for a "Custom" choice that says what it is set to).
+ * [hints] puts a line under an option in the dialog, by the option's value.
  */
 @Composable
 private fun ChoiceRow(
@@ -187,6 +211,7 @@ private fun ChoiceRow(
     summaryTag: String? = null,
     rowTag: String? = null,
     summary: String? = null,
+    hints: Map<String, String> = emptyMap(),
 ) {
     var open by rememberSaveable(title) { mutableStateOf(false) }
     SettingsRow(
@@ -207,7 +232,12 @@ private fun ChoiceRow(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             RadioButton(selected = value == selected, onClick = null)
-                            Text(label, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodyLarge)
+                            val hint = hints[value]
+                            if (hint == null) Text(label, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodyLarge)
+                            else Column(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp)) {
+                                Text(label, style = MaterialTheme.typography.bodyLarge)
+                                Text(hint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
                 }
@@ -394,7 +424,7 @@ private fun NotesSection(ui: UiView, view: SettingsView, dispatch: (Action) -> U
     CommitField(
         view.composeDefaultGift, Ids.SET_COMPOSE_DEFAULT_GIFT, "Gift to recipients (sats)", KeyboardType.Number,
         { input(ViewInput.ComposeDefaultGift(it)) }, { dispatch(Action.Settings(SettingsAction.SetComposeDefaultGift(it))) },
-        error = view.composeDefaultGiftError, caption = "At least 330 sats, the smallest amount the network accepts.", vertical = 8.dp,
+        error = view.composeDefaultGiftError, caption = GIFT_CAPTION, vertical = 8.dp,
     )
     HorizontalDivider()
     ChoiceRow(
@@ -410,9 +440,10 @@ private fun NotesSection(ui: UiView, view: SettingsView, dispatch: (Action) -> U
     )
     HorizontalDivider()
     ChoiceRow(
-        "Coin selection", listOf("fewest" to "Fewest coins", "consolidate" to "Combine coins"), view.composeDefaultCoins,
+        "Coin selection", listOf("fewest" to COINS_FEWEST, "consolidate" to COINS_SMALLEST), view.composeDefaultCoins,
         { v -> input(ViewInput.ComposeDefaultCoins(v)); dispatch(Action.Settings(SettingsAction.SetComposeDefaultCoins(v))) },
         Ids.SET_COMPOSE_DEFAULT_COINS,
+        hints = mapOf("fewest" to COINS_FEWEST_HINT, "consolidate" to COINS_SMALLEST_HINT),
     )
 }
 
@@ -596,10 +627,10 @@ private fun ExplorerBlock(view: SettingsView, dispatch: (Action) -> Unit, input:
 @Composable
 private fun AdvancedSection(view: SettingsView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long) {
     SectionHeader("Advanced")
-    // Note size: Standard suits modern relays; the compatibility choice is the fallback.
+    // Note size: Standard suits modern relays. An older relay takes one 80-byte piece, so Compatible helps a short note only.
     ChoiceRow(
         "Note size",
-        listOf("standard" to "Standard", "compat" to "Compatibility with older relays", "custom" to "Custom"),
+        listOf("standard" to "Standard", "compat" to "Compatible with older relays", "custom" to "Custom"),
         chunkChoice(view),
         { v ->
             when (v) {
@@ -609,14 +640,19 @@ private fun AdvancedSection(view: SettingsView, dispatch: (Action) -> Unit, inpu
             }
         },
         Ids.SET_CHUNK,
+        hints = mapOf(
+            "standard" to "Up to 100,000 bytes in one piece",
+            "compat" to "Split into 80-byte pieces",
+            "custom" to "Choose the piece size",
+        ),
     )
     if (chunkChoice(view) == "custom") {
         CommitField(
-            view.chunkText, Ids.SET_CHUNK, "Bytes per output (20 to 100000)", KeyboardType.Number,
+            view.chunkText, Ids.SET_CHUNK, "Bytes per piece (20 to 100000)", KeyboardType.Number,
             { input(ViewInput.ChunkText(it)) }, { dispatch(Action.Settings(SettingsAction.SetChunk(it))) },
         )
     }
-    Hint("If a note is rejected, choose Compatibility with older relays and write it again.")
+    Hint("If a short note is rejected, try Compatible with older relays. Longer notes need a newer relay.")
     HorizontalDivider()
     ChoiceRow(
         "Transaction locktime",

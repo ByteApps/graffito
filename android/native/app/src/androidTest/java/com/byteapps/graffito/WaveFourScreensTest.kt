@@ -13,8 +13,10 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import com.byteapps.graffito.ui.GraffitoContent
 import com.byteapps.graffito.ui.GraffitoTheme
 import com.byteapps.graffito.ui.ScreenViews
@@ -306,6 +308,36 @@ class WaveFourScreensTest {
         rule.onNodeWithText("Publish a public note to", substring = true).assertIsDisplayed()
     }
 
+    /** Review's summary card as read top to bottom: label, value, label, value. */
+    private fun summaryRows(): List<String> =
+        rule.onNodeWithTag(Ids.CONFIRM_SUMMARY).fetchSemanticsNode().children
+            .flatMap { it.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.Text) { emptyList() } }.map { it.text }
+
+    @Test fun theSummaryNamesTheGiftBetweenTheFeeAndTheTotal() {
+        val v = fixture("confirm")
+        show(v)
+        assertEquals(listOf("Fee", v.confirm.confirmFeeLine, "Gift to Bob", "330 sats", "Total", "690 sats"), summaryRows())
+    }
+
+    @Test fun theSummaryCountsSeveralGiftsAndShowsOtherPayments() {
+        val v = fixture("confirm")
+        val to = v.confirm.confirmOutputs.first { it.kind == "recipient" }
+        val three = v.confirm.confirmOutputs + to.copy(addressFull = "bcrt1pann") + to.copy(addressFull = "bcrt1pcid")
+        show(v.copy(confirm = v.confirm.copy(
+            confirmOutputs = three, confirmRecipientName = "", confirmGiftSats = "990", confirmOtherSats = "1,000", confirmTotalSats = "2,350")))
+        assertEquals(
+            listOf("Fee", v.confirm.confirmFeeLine, "Gifts to 3 people", "990 sats", "To other addresses", "1,000 sats", "Total", "2,350 sats"),
+            summaryRows(),
+        )
+    }
+
+    @Test fun theSummaryHasNoGiftRowWithoutAGift() {
+        val v = fixture("confirm")
+        // Moving funds: a "recipient" output but no gift from the shell. No total when the inputs are unknown.
+        show(v.copy(confirm = v.confirm.copy(confirmNote = "", confirmGiftSats = "", confirmTotalSats = "")))
+        assertEquals(listOf("Fee", v.confirm.confirmFeeLine), summaryRows())
+    }
+
     @Test fun confirmWhileBroadcastingIsDisabledAndSaysPublishing() {
         val v = fixture("confirm")
         show(v.copy(confirm = v.confirm.copy(walletTxBusy = true)))
@@ -364,6 +396,51 @@ class WaveFourScreensTest {
         sent.clear()
         rule.onAllNodesWithTag(Ids.PAYFROM_EXPAND)[0].settledClick(rule)
         assertEquals(listOf<Action>(Action.PayFrom(PayFromAction.PayfromExpand("notebook"))), sent)
+    }
+
+    @Test fun payFromShowsTheHintOfTheChosenCoinSelection() {
+        val fewest = "Lowest fee now"
+        val smallest = "Tidies up small coins; the fee may be higher"
+        val v = fixture("pay-from-coins").let { it.copy(payFrom = it.payFrom.copy(coinStrategy = 0)) }
+        show(v)
+        rule.waitUntil(WAIT_MS) { onText(fewest) > 0 }
+        assertEquals("only the chosen option's hint", 0, onText(smallest))
+        rule.onAllNodesWithText("Smallest coins first")[0].settledClick(rule)
+        assertEquals(listOf<Action>(Action.PayFrom(PayFromAction.SetCoinStrategy(1))), sent)
+        views = v.copy(payFrom = v.payFrom.copy(coinStrategy = 1))
+        rule.waitUntil(WAIT_MS) { onText(smallest) > 0 }
+        assertEquals(0, onText(fewest))
+    }
+
+    @Test fun theFeeSheetCommitsACustomRateOnce() {
+        val v = withSheet("fee").let { it.copy(compose = it.compose.copy(feeTier = 3)) }
+        show(v)
+        rule.waitUntil(WAIT_MS) { count(Ids.SET_FEE_RATE) == 1 }
+        rule.onNodeWithTag(Ids.SET_FEE_RATE).settledClick(rule)
+        rule.onNodeWithTag(Ids.SET_FEE_RATE).performTextReplacement("7")
+        sent.clear()
+        rule.onNodeWithTag(Ids.SET_FEE_RATE).performImeAction()
+        // The sheet goes, and the focus with it: Done was the commit.
+        views = v.copy(compose = v.compose.copy(sheetKind = ""))
+        rule.waitUntil(WAIT_MS) { count(Ids.SET_FEE_RATE) == 0 }
+        rule.waitForIdle()
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.SetFeeRate("7"))), sent)
+    }
+
+    @Test fun theGiftSheetSaysWhatDeliveryTakesAndCommitsOnce() {
+        val v = notebookCompose()
+        show(v.copy(compose = v.compose.copy(sheetKind = "gift")))
+        rule.waitUntil(WAIT_MS) { count(Ids.SET_GIFT) == 1 }
+        rule.onNodeWithText("Delivery takes at least 330 sats per recipient.").assertIsDisplayed()
+        rule.onNodeWithTag(Ids.SET_GIFT).settledClick(rule)
+        rule.onNodeWithTag(Ids.SET_GIFT).performTextReplacement("500")
+        sent.clear()
+        rule.onNodeWithTag(Ids.SET_GIFT).performImeAction()
+        // The sheet goes, and the focus with it: Done was the commit.
+        views = v.copy(compose = v.compose.copy(sheetKind = ""))
+        rule.waitUntil(WAIT_MS) { count(Ids.SET_GIFT) == 0 }
+        rule.waitForIdle()
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.SetComposeGift("500"))), sent)
     }
 
     @Test fun payFromInsufficientSelectionSaysSo() {
