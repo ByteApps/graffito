@@ -347,16 +347,16 @@ private fun KeyAndAccountSection(ui: UiView, view: SettingsView, dispatch: (Acti
     if (view.keyProtectionDegraded) {
         Card(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         ) {
             Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Key not protected by this device", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                    Text("Key has less protection on this device", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                     Text(
-                        "Your key is stored without the operating system's screen-lock protection, so the app is guarding it on its own. " +
-                            "This normally means an unsigned development build. If you see this in a store build, move your funds using your recovery phrase and reinstall.",
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer,
+                        "This device reports that your key isn't kept in secure hardware. Someone who takes full control of the device could copy the key. " +
+                            "Reinstalling won't change this, so consider keeping only small amounts in this app.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }

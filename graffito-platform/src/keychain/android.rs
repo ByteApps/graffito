@@ -1,6 +1,6 @@
 //! Android SecretStore backend: the identity material is wrapped with a
-//! per-account AES-GCM key that lives in the hardware-backed
-//! AndroidKeyStore (never leaves the TEE/StrongBox); the ciphertext blob
+//! per-account AES-GCM key that lives in the AndroidKeyStore (never handed to
+//! the app; where it is kept is below); the ciphertext blob
 //! (`iv || ct`) is written to the app's private internal storage. Reads
 //! decrypt through the keystore key, so a stolen file is useless without
 //! the device.
@@ -24,18 +24,27 @@
 //! already running in this process can skip it. Apple's unentitled builds give
 //! exactly the same guarantee through their LAContext fallback.
 //!
-//! The doc above says the key is hardware-backed; note the code requests
-//! neither `setIsStrongBoxBacked` nor verifies `KeyInfo.getSecurityLevel()`,
-//! so TEE backing is what devices do in practice, not something asserted here.
+//! WHERE THE KEY LIVES (steps 1 and 2 of
+//! `plans/PLAN-graffito-android-keystore-hardening.md`; decisions in
+//! `super::level`). A NEW key is asked for in StrongBox (API 28+) and made in
+//! the TEE when that fails or the new key fails its probe. An existing key is
+//! never moved while a blob is saved; with none it protects nothing, so it is
+//! probed like a new one. INVARIANT: a StrongBox key can sit next to a blob
+//! only after it passed a probe or sealed that blob; so when a blob's key is
+//! gone, the next one is made in the TEE only. After each successful store or load the level the OS reports
+//! for the key just used (`KeyInfo.getSecurityLevel()`, API 31+) is logged, and `software` for the
+//! seed drives `protection_degraded`. The level is self-reported by the OS,
+//! and one that cannot be read is `unknown`, never an error. It is read only
+//! where a key is already in hand, so the boot probe makes no Keystore call.
 //!
 //! LOADS NEVER CREATE A KEY (step 0 of
 //! `plans/PLAN-graffito-android-keystore-hardening.md`, finding B4). Only
-//! `store_secret_protected` may generate one (`get_or_create_key`); every load
+//! `store_secret_protected` may generate one (`key_for_store`); every load
 //! goes through the get-only `load_key`. "Key lost" must be POSITIVELY
 //! established, because its message tells the user to restore and Welcome's
 //! create/import then overwrites the blob: only `getKey` returning null
-//! (KEY_NOT_FOUND; no `containsAlias` pre-check on loads, since that returns
-//! false on ANY keystore error) or a `KeyPermanentlyInvalidatedException` in
+//! (KEY_NOT_FOUND; never `containsAlias`, on loads or stores, since that
+//! returns false on ANY keystore error) or a `KeyPermanentlyInvalidatedException` in
 //! the cause chain (detected by class) returns the `KEY_LOST` sentinel and
 //! logs `cb: keystore key-lost account=<class>`. A bare
 //! `UnrecoverableKeyException` (also every transient keystore error) stays a
@@ -46,9 +55,13 @@
 
 use std::path::PathBuf;
 
-use jni::objects::{JByteArray, JClass, JObject, JString, JValue};
+use jni::objects::{JByteArray, JClass, JObject, JString, JThrowable, JValue};
 use jni::JNIEnv;
 
+use super::level::{
+    after_probe, blob_dir, blob_saved, create_failed_log_line, create_log_line, level_log_line, plan_key,
+    tee_fallback, GenerateFault, KeyPlan, SecurityLevel, SeedLevel, StoreLock, StrongBoxResult, PROBE_TEXT,
+};
 use super::outcome::{classify_load, is_key_lost, key_lost_log_line, KeystoreFault, LoadOutcome, KEY_LOST};
 
 // KeyProperties.PURPOSE_ENCRYPT (1) | PURPOSE_DECRYPT (2)
@@ -56,6 +69,20 @@ const PURPOSE_ENCRYPT_DECRYPT: i32 = 3;
 const ENCRYPT_MODE: i32 = 1;
 const DECRYPT_MODE: i32 = 2;
 const GCM_TAG_BITS: i32 = 128;
+/// `KeyGenParameterSpec.Builder.setIsStrongBoxBacked`.
+const API_STRONGBOX: i32 = 28;
+/// `KeyInfo.getSecurityLevel`.
+const API_SECURITY_LEVEL: i32 = 31;
+
+/// The seed key's level, as last reported in this process.
+static SEED_LEVEL: SeedLevel = SeedLevel::new();
+
+/// Held for the whole of a store (lookup, key, probe, encrypt, blob write)
+/// and of a delete, so that no thread replaces the key another is sealing
+/// with. Taken in [`store_secret_protected`] and [`delete_secret`] only, and
+/// neither calls the other. Loads, the boot probe and the presence prompt
+/// never take it.
+static STORE_LOCK: StoreLock = StoreLock::new();
 
 pub fn alias(account: &str) -> String {
     format!("graffito.{account}")
@@ -65,13 +92,27 @@ pub fn alias(account: &str) -> String {
 /// the host (`android::set_host`; the Slint app's `android_main` also seeds
 /// `APP_DATA_DIR`, the fallback). A sanitized account keeps it to a
 /// single path segment.
+///
+/// For reads. With no data directory it names a file that is not there; a
+/// store or delete goes through [`store_path`], which fails instead.
 pub fn blob_path(account: &str) -> PathBuf {
+    crate::android::data_dir().or_else(env_data_dir).unwrap_or_else(|| PathBuf::from(".")).join(blob_name(account))
+}
+
+/// [`blob_path`] for a store or delete: an error when there is no data
+/// directory, to be returned before the Keystore is touched.
+fn store_path(account: &str) -> Result<PathBuf, String> {
+    Ok(blob_dir(crate::android::data_dir(), env_data_dir())?.join(blob_name(account)))
+}
+
+fn env_data_dir() -> Option<PathBuf> {
+    std::env::var("APP_DATA_DIR").ok().map(PathBuf::from)
+}
+
+fn blob_name(account: &str) -> String {
     let safe: String =
         account.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
-    let base = crate::android::data_dir()
-        .or_else(|| std::env::var("APP_DATA_DIR").ok().map(PathBuf::from))
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join(format!("kc-{safe}.bin"))
+    format!("kc-{safe}.bin")
 }
 
 /// `.l()?` yields a `JObject`; reinterpret it as a byte array for
@@ -109,10 +150,12 @@ fn load_keystore<'e>(env: &mut JNIEnv<'e>) -> jni::errors::Result<JObject<'e>> {
     Ok(ks)
 }
 
-/// The existing SecretKey for `alias`, or `None` when `getKey` returns null,
-/// which (per Keystore2, recalled, not verified against AOSP source) it does
-/// only for KEY_NOT_FOUND; every other keystore error, transient ones
-/// included, throws `UnrecoverableKeyException`. Deliberately NO
+/// The existing SecretKey for `alias`, or `None` when `getKey` returns null.
+/// On Android 12 and later (Keystore2) it does so only for KEY_NOT_FOUND;
+/// every other keystore error, transient ones included, throws
+/// `UnrecoverableKeyException`. On API 30 and older `getKey` first asks a
+/// yes/no `contains`, so an error can read as absent there; only the Slint
+/// app runs on those versions (the native app is API 34+). Deliberately NO
 /// `containsAlias` pre-check: that returns false on ANY keystore error, so it
 /// cannot establish absence. GET ONLY: it never generates. Exceptions
 /// propagate as a pending Java exception.
@@ -121,6 +164,8 @@ fn get_key<'e>(
     ks: &JObject,
     alias_str: &str,
 ) -> jni::errors::Result<Option<JObject<'e>>> {
+    #[cfg(feature = "ui-test-hooks")]
+    test_fault::fail_lookup(env, alias_str)?;
     let alias_j = jstr(env, alias_str)?;
     let key = env
         .call_method(
@@ -133,34 +178,49 @@ fn get_key<'e>(
     Ok(if key.is_null() { None } else { Some(key) })
 }
 
-fn contains_alias(env: &mut JNIEnv, ks: &JObject, alias_str: &str) -> jni::errors::Result<bool> {
-    let alias_j = jstr(env, alias_str)?;
-    env.call_method(ks, "containsAlias", "(Ljava/lang/String;)Z", &[JValue::Object(&alias_j)])?.z()
-}
-
-/// STORE PATH ONLY: the existing key for `alias`, or a fresh one generated
-/// under it. Never call this from a load: a load that creates a key replaces
-/// a lost one with a key that cannot open the blob (B4).
+/// STORE PATH ONLY, with [`STORE_LOCK`] held: the key to seal with
+/// (`super::level::plan_key` has the table). Never call this from a load: a
+/// load that creates a key replaces a lost one with a key that cannot open
+/// the blob (B4).
 ///
-/// Generates ONLY when `containsAlias` is false, as before step 0. An entry
-/// that exists but whose `getKey` is null is an error here, never a reason to
-/// generate over a present alias.
-fn get_or_create_key<'e>(
+/// `generateKey` REPLACES whatever is under the alias, so it runs only when
+/// [`get_key`] says there is no key there, or when there is no blob, so that
+/// the key protects nothing. On Android 12 and later any keystore error on
+/// the lookup throws and fails the store, with alias and blob as they were.
+/// On API 30 and older, where only the Slint app runs, an error can read as
+/// absent (see [`get_key`]), as it could before. Never decide this with
+/// `containsAlias`: a transient error reads as "absent" there, and the live
+/// key that opens the saved blob would be replaced.
+fn key_for_store<'e>(
     env: &mut JNIEnv<'e>,
     ks: &JObject,
-    alias_str: &str,
+    account: &str,
+    blob_saved: bool,
 ) -> jni::errors::Result<JObject<'e>> {
-    if !contains_alias(env, ks, alias_str)? {
-        return create_key(env, alias_str);
+    let alias_str = &alias(account);
+    let plan = match plan_key(blob_saved, get_key(env, ks, alias_str)?) {
+        KeyPlan::Use(key) => return Ok(key),
+        KeyPlan::ProbeFirst(key) => {
+            let result = after_probe(probe_key(env, &key, alias_str).as_deref());
+            if !result.needs_tee_key() {
+                return Ok(key);
+            }
+            NewKey::Tee(result)
+        }
+        KeyPlan::StrongBoxThenTee => NewKey::StrongBoxThenTee,
+        KeyPlan::TeeOnly => NewKey::Tee(StrongBoxResult::SavedBlob),
+    };
+    SEED_LEVEL.forget(account); // what was read was another key's level
+    let made = create_key(env, ks, alias_str, plan);
+    match &made {
+        Ok((_, result)) => eprintln!("{}", create_log_line(account, *result)),
+        Err(_) => eprintln!("{}", create_failed_log_line(account)),
     }
-    match get_key(env, ks, alias_str)? {
-        Some(key) => Ok(key),
-        None => Err(jni::errors::Error::NullPtr("getKey returned null for an existing alias")),
-    }
+    made.map(|(key, _)| key)
 }
 
 /// The key a LOAD decrypts with: get-only. This one line is the step-0 fix;
-/// the instrumented test's mutant is `get_or_create_key(env, ks, alias_str).map(Some)`.
+/// the instrumented test's mutant is `key_for_store(env, ks, account, true).map(Some)`.
 fn load_key<'e>(
     env: &mut JNIEnv<'e>,
     ks: &JObject,
@@ -169,9 +229,203 @@ fn load_key<'e>(
     get_key(env, ks, alias_str)
 }
 
-/// Generate a fresh AES-GCM key under `alias` inside the keystore. Key
-/// parameters are unchanged by step 0.
-fn create_key<'e>(env: &mut JNIEnv<'e>, alias_str: &str) -> jni::errors::Result<JObject<'e>> {
+/// Which new key [`create_key`] makes.
+enum NewKey {
+    StrongBoxThenTee,
+    /// In the TEE, and why.
+    Tee(StrongBoxResult),
+}
+
+/// Make a NEW key: in StrongBox, or else in the TEE. A key made in StrongBox
+/// is probed before it is used; one that fails is replaced by a TEE key.
+///
+/// ONLY from [`key_for_store`], for an alias that is positively absent or
+/// has no blob: whatever a `generateKey` here replaces has sealed nothing but
+/// the probe text.
+fn create_key<'e>(
+    env: &mut JNIEnv<'e>,
+    ks: &JObject,
+    alias_str: &str,
+    new: NewKey,
+) -> jni::errors::Result<(JObject<'e>, StrongBoxResult)> {
+    let result = match new {
+        NewKey::Tee(result) => result,
+        NewKey::StrongBoxThenTee if sdk_int(env)? < API_STRONGBOX => StrongBoxResult::NotOffered,
+        NewKey::StrongBoxThenTee => match strongbox_attempt(env, alias_str)? {
+            Ok(key) => {
+                let result = after_probe(probe_key(env, &key, alias_str).as_deref());
+                if !result.needs_tee_key() {
+                    return Ok((key, result));
+                }
+                result
+            }
+            Err(failed) => match tee_fallback(failed.fault) {
+                Some(result) => result,
+                None => return Err(failed.rethrow(env)),
+            },
+        },
+    };
+    match tee_key(env, alias_str) {
+        Ok(key) => Ok((key, result)),
+        // The key that failed its probe is still there. Should this fail
+        // too, there is no blob, so the next store probes it again.
+        Err(e) if result == StrongBoxResult::ProbeFailed => {
+            let failed = GenerateFailure::capture(env, e);
+            if delete_entry(env, ks, alias_str).is_err() {
+                let _ = env.exception_clear();
+            }
+            Err(failed.rethrow(env))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+fn tee_key<'e>(env: &mut JNIEnv<'e>, alias_str: &str) -> jni::errors::Result<JObject<'e>> {
+    #[cfg(feature = "ui-test-hooks")]
+    test_fault::fail_tee(env, alias_str)?;
+    let kg = key_generator(env, alias_str, false)?;
+    generate_key(env, &kg)
+}
+
+fn delete_entry(env: &mut JNIEnv, ks: &JObject, alias_str: &str) -> jni::errors::Result<()> {
+    let alias_j = jstr(env, alias_str)?;
+    env.call_method(ks, "deleteEntry", "(Ljava/lang/String;)V", &[JValue::Object(&alias_j)])?;
+    Ok(())
+}
+
+/// Seal and open [`PROBE_TEXT`] with a key that protects nothing yet, through the
+/// same [`encrypt`] and [`decrypt`] a secret takes. What came back, or `None`
+/// on any failure, with the exception cleared so the caller can go on.
+fn probe_key(env: &mut JNIEnv, key: &JObject, alias_str: &str) -> Option<Vec<u8>> {
+    let opened = seal_and_open_probe(env, key, alias_str).ok();
+    if env.exception_check().unwrap_or(false) {
+        let _ = env.exception_clear();
+    }
+    opened
+}
+
+fn seal_and_open_probe(env: &mut JNIEnv, key: &JObject, _alias_str: &str) -> jni::errors::Result<Vec<u8>> {
+    let blob = encrypt(env, key, &PROBE_TEXT)?;
+    #[cfg(feature = "ui-test-hooks")]
+    test_fault::fail_probe(env, _alias_str, &blob)?;
+    let (iv, ct) = app_core::secret_file::split_wrapped_blob(&blob)
+        .map_err(|_| jni::errors::Error::NullPtr("probe blob"))?;
+    decrypt(env, key, iv, ct)
+}
+
+/// A `generateKey` that failed: its class, and what is needed to
+/// report it as if it had not been caught.
+struct GenerateFailure<'e> {
+    fault: GenerateFault,
+    error: jni::errors::Error,
+    throwable: Option<JThrowable<'e>>,
+}
+
+impl<'e> GenerateFailure<'e> {
+    /// Capture and clear the pending exception, and only then classify it.
+    fn capture(env: &mut JNIEnv<'e>, error: jni::errors::Error) -> Self {
+        let throwable = if env.exception_check().unwrap_or(false) { env.exception_occurred().ok() } else { None };
+        let _ = env.exception_clear();
+        let fault = match &throwable {
+            Some(t) => classify_generate(env, t),
+            None => GenerateFault::Other,
+        };
+        GenerateFailure { fault, error, throwable }
+    }
+
+    /// Make the exception pending again, so the caller describes it as any other.
+    fn rethrow(self, env: &mut JNIEnv) -> jni::errors::Error {
+        if let Some(t) = self.throwable {
+            let _ = env.throw(t);
+        }
+        self.error
+    }
+}
+
+/// One `generateKey` with StrongBox requested. The outer error is a failure
+/// before `generateKey` (still pending); the inner one is `generateKey`'s
+/// own, captured, cleared, and only then classified (see [`with_env_fault`]).
+fn strongbox_attempt<'e>(
+    env: &mut JNIEnv<'e>,
+    alias_str: &str,
+) -> jni::errors::Result<Result<JObject<'e>, GenerateFailure<'e>>> {
+    let strongbox = true;
+    // Emulators have no StrongBox: a TEE key stands in for one there.
+    #[cfg(feature = "ui-test-hooks")]
+    let strongbox = strongbox && !test_fault::stand_in(alias_str);
+    let kg = key_generator(env, alias_str, strongbox)?;
+    Ok(match generate_key(env, &kg) {
+        Ok(key) => Ok(key),
+        Err(e) => Err(GenerateFailure::capture(env, e)),
+    })
+}
+
+const STRONGBOX_UNAVAILABLE_CLASS: &str = "android/security/keystore/StrongBoxUnavailableException";
+const PROVIDER_CLASS: &str = "java/security/ProviderException";
+
+/// `StrongBoxUnavailableException` is itself a `ProviderException`, so it is
+/// tested first. The exception's own class only, not its causes.
+fn classify_generate(env: &mut JNIEnv, t: &JObject) -> GenerateFault {
+    if instance_of(env, t, STRONGBOX_UNAVAILABLE_CLASS) {
+        GenerateFault::StrongBoxUnavailable
+    } else if instance_of(env, t, PROVIDER_CLASS) {
+        GenerateFault::Provider
+    } else {
+        GenerateFault::Other
+    }
+}
+
+/// The level the OS reports for `key`. Never fails: any error is cleared and
+/// reads as `Unknown`, so it cannot block the load or store it runs in.
+fn key_level(env: &mut JNIEnv, key: &JObject) -> SecurityLevel {
+    match read_key_level(env, key) {
+        Ok(level) => level,
+        Err(_) => {
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_clear();
+            }
+            SecurityLevel::Unknown
+        }
+    }
+}
+
+/// `((KeyInfo) SecretKeyFactory.getInstance("AES", "AndroidKeyStore")
+/// .getKeySpec(key, KeyInfo.class)).getSecurityLevel()`
+fn read_key_level(env: &mut JNIEnv, key: &JObject) -> jni::errors::Result<SecurityLevel> {
+    if sdk_int(env)? < API_SECURITY_LEVEL {
+        return Ok(SecurityLevel::Unknown);
+    }
+    let aes = jstr(env, "AES")?;
+    let provider = jstr(env, "AndroidKeyStore")?;
+    let factory = env
+        .call_static_method(
+            "javax/crypto/SecretKeyFactory",
+            "getInstance",
+            "(Ljava/lang/String;Ljava/lang/String;)Ljavax/crypto/SecretKeyFactory;",
+            &[JValue::Object(&aes), JValue::Object(&provider)],
+        )?
+        .l()?;
+    let key_info = env.find_class("android/security/keystore/KeyInfo")?;
+    let info = env
+        .call_method(
+            &factory,
+            "getKeySpec",
+            "(Ljavax/crypto/SecretKey;Ljava/lang/Class;)Ljava/security/spec/KeySpec;",
+            &[JValue::Object(key), JValue::Object(&key_info)],
+        )?
+        .l()?;
+    Ok(SecurityLevel::from_key_properties(env.call_method(&info, "getSecurityLevel", "()I", &[])?.i()?))
+}
+
+/// Log the level of the key a store or load just used, and keep the seed's.
+fn note_level(account: &str, level: SecurityLevel) {
+    eprintln!("{}", level_log_line(account, level));
+    SEED_LEVEL.record(account, level);
+}
+
+/// A `KeyGenerator` for an AES-GCM key under `alias_str`. Apart from the
+/// StrongBox request the key parameters are the ones every earlier build used.
+fn key_generator<'e>(env: &mut JNIEnv<'e>, alias_str: &str, strongbox: bool) -> jni::errors::Result<JObject<'e>> {
     // new KeyGenParameterSpec.Builder(alias, ENCRYPT|DECRYPT)
     //   .setBlockModes("GCM").setEncryptionPaddings("NoPadding").build()
     let alias_j = jstr(env, alias_str)?;
@@ -186,6 +440,14 @@ fn create_key<'e>(env: &mut JNIEnv<'e>, alias_str: &str) -> jni::errors::Result<
     let nopad = string_array1(env, "NoPadding")?;
     let builder =
         env.call_method(&builder, "setEncryptionPaddings", ret, &[JValue::Object(&nopad)])?.l()?;
+    if strongbox {
+        env.call_method(
+            &builder,
+            "setIsStrongBoxBacked",
+            "(Z)Landroid/security/keystore/KeyGenParameterSpec$Builder;",
+            &[JValue::Bool(1)],
+        )?;
+    }
     let spec = env
         .call_method(
             &builder,
@@ -211,7 +473,11 @@ fn create_key<'e>(env: &mut JNIEnv<'e>, alias_str: &str) -> jni::errors::Result<
         "(Ljava/security/spec/AlgorithmParameterSpec;)V",
         &[JValue::Object(&spec)],
     )?;
-    env.call_method(&kg, "generateKey", "()Ljavax/crypto/SecretKey;", &[])?.l()
+    Ok(kg)
+}
+
+fn generate_key<'e>(env: &mut JNIEnv<'e>, kg: &JObject) -> jni::errors::Result<JObject<'e>> {
+    env.call_method(kg, "generateKey", "()Ljavax/crypto/SecretKey;", &[])?.l()
 }
 
 fn encrypt(env: &mut JNIEnv, key: &JObject, plaintext: &[u8]) -> jni::errors::Result<Vec<u8>> {
@@ -382,6 +648,105 @@ pub fn test_classify_throwable(env: &mut JNIEnv, t: &JObject) -> String {
     }
 }
 
+/// Test hooks only: the class [`classify_generate`] gives a real Java
+/// throwable, as the `strongbox=` word of the fallback it leads to, or
+/// `"failed"` when there is none.
+#[cfg(feature = "ui-test-hooks")]
+pub fn test_classify_generate(env: &mut JNIEnv, t: &JObject) -> String {
+    tee_fallback(classify_generate(env, t)).map_or("failed", StrongBoxResult::as_str).into()
+}
+
+/// Test hooks only: one [`strongbox_attempt`] for a `bridge-test-` account,
+/// with NO fallback, so a test can look at what a failed attempt left behind.
+/// `"made"`, `"unavailable"`, `"provider-error"`, `"failed"` or `"refused"`.
+#[cfg(feature = "ui-test-hooks")]
+pub fn test_strongbox_attempt(env: &mut JNIEnv, account: &str) -> String {
+    if !account.starts_with("bridge-test-") {
+        return "refused".into();
+    }
+    let word = match strongbox_attempt(env, &alias(account)) {
+        Ok(Ok(_)) => "made",
+        Ok(Err(failed)) => tee_fallback(failed.fault).map_or("failed", StrongBoxResult::as_str),
+        Err(_) => {
+            let _ = env.exception_clear();
+            "failed"
+        }
+    };
+    word.into()
+}
+
+/// Test hooks only (absent from every other build): keystore faults for the
+/// instrumented `KeystoreLevelTest`, seen by `bridge-test-` accounts alone.
+#[cfg(feature = "ui-test-hooks")]
+pub mod test_fault {
+    use super::{JNIEnv, PROVIDER_CLASS, UNRECOVERABLE_CLASS};
+    use std::sync::atomic::{AtomicU8, Ordering};
+    use std::sync::Mutex;
+
+    const NONE: u8 = 0;
+    /// `getKey` throws, as it does on a transient keystore error.
+    const LOOKUP: u8 = 1;
+    /// A TEE key stands in for the StrongBox one; the probe is the real one.
+    const STAND_IN: u8 = 2;
+    /// The same, and the probe throws once it has sealed.
+    const PROBE: u8 = 3;
+    /// The same, and making the TEE key instead throws too.
+    const PROBE_AND_TEE: u8 = 4;
+
+    static FAULT: AtomicU8 = AtomicU8::new(NONE);
+    /// What the failed probe sealed with the key that must not be kept.
+    static PROBE_BLOB: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
+    /// `"none"`, `"lookup"`, `"stand-in"`, `"probe"` or `"probe-tee"`; stays until changed.
+    pub fn set(word: &str) -> bool {
+        let fault = match word {
+            "none" => NONE,
+            "lookup" => LOOKUP,
+            "stand-in" => STAND_IN,
+            "probe" => PROBE,
+            "probe-tee" => PROBE_AND_TEE,
+            _ => return false,
+        };
+        FAULT.store(fault, Ordering::SeqCst);
+        true
+    }
+
+    pub fn take_probe_blob() -> Vec<u8> {
+        PROBE_BLOB.lock().map(|mut b| std::mem::take(&mut *b)).unwrap_or_default()
+    }
+
+    fn current(alias: &str) -> u8 {
+        if alias.starts_with("graffito.bridge-test-") { FAULT.load(Ordering::SeqCst) } else { NONE }
+    }
+
+    fn throw(env: &mut JNIEnv, class: &str) -> jni::errors::Result<()> {
+        env.throw_new(class, "test fault")?;
+        Err(jni::errors::Error::JavaException)
+    }
+
+    pub(super) fn fail_lookup(env: &mut JNIEnv, alias: &str) -> jni::errors::Result<()> {
+        if current(alias) == LOOKUP { throw(env, UNRECOVERABLE_CLASS) } else { Ok(()) }
+    }
+
+    pub(super) fn stand_in(alias: &str) -> bool {
+        matches!(current(alias), STAND_IN | PROBE | PROBE_AND_TEE)
+    }
+
+    pub(super) fn fail_tee(env: &mut JNIEnv, alias: &str) -> jni::errors::Result<()> {
+        if current(alias) == PROBE_AND_TEE { throw(env, PROVIDER_CLASS) } else { Ok(()) }
+    }
+
+    pub(super) fn fail_probe(env: &mut JNIEnv, alias: &str, sealed: &[u8]) -> jni::errors::Result<()> {
+        if !matches!(current(alias), PROBE | PROBE_AND_TEE) {
+            return Ok(());
+        }
+        if let Ok(mut b) = PROBE_BLOB.lock() {
+            *b = sealed.to_vec();
+        }
+        throw(env, PROVIDER_CLASS)
+    }
+}
+
 fn throwable_string(env: &mut JNIEnv, t: &JObject) -> String {
     if let Ok(msg) = env.call_method(t, "toString", "()Ljava/lang/String;", &[]) {
         if let Ok(obj) = msg.l() {
@@ -417,17 +782,20 @@ fn describe_exception(env: &mut JNIEnv) -> String {
 
 pub fn store_secret_protected(account: &str, secret: &str, _synced: bool) -> Result<(), String> {
     crate::trace::call();
-    let alias_str = alias(account);
-    let blob = with_env(|env| {
+    let _held = STORE_LOCK.hold();
+    let path = store_path(account)?;
+    let blob_saved = blob_saved(&path).map_err(|e| format!("read blob: {e}"))?;
+    let (blob, level) = with_env(|env| {
         let ks = load_keystore(env)?;
-        let key = get_or_create_key(env, &ks, &alias_str)?;
-        encrypt(env, &key, secret.as_bytes())
+        let key = key_for_store(env, &ks, account, blob_saved)?;
+        let blob = encrypt(env, &key, secret.as_bytes())?;
+        Ok((blob, key_level(env, &key)))
     })?;
-    let path = blob_path(account);
     // Never overwrite the only copy in place: a cut-off write would leave
     // a truncated blob and lose the wrapped seed.
     app_core::secret_file::write_atomic(&path, &blob).map_err(|e| format!("write blob: {e}"))?;
     log_len("store", secret.len());
+    note_level(account, level);
     Ok(())
 }
 
@@ -459,7 +827,10 @@ pub fn load_secret_protected(account: &str, _prompt: &str) -> Result<Option<Stri
     let res = with_env_fault(|env| {
         let ks = load_keystore(env)?;
         match load_key(env, &ks, &alias_str)? {
-            Some(key) => decrypt(env, &key, iv, ct).map(Some),
+            Some(key) => {
+                let pt = decrypt(env, &key, iv, ct)?;
+                Ok(Some((pt, key_level(env, &key))))
+            }
             None => Ok(None),
         }
     });
@@ -468,7 +839,7 @@ pub fn load_secret_protected(account: &str, _prompt: &str) -> Result<Option<Stri
         Ok(None) => (false, KeystoreFault::None, None, None),
         Err((fault, msg)) => (true, fault, None, Some(msg)),
     };
-    let pt = match classify_load(true, alias_present, fault) {
+    let (pt, level) = match classify_load(true, alias_present, fault) {
         LoadOutcome::KeyLost(reason) => {
             eprintln!("{}", key_lost_log_line(account, reason));
             return Err(KEY_LOST.to_string());
@@ -482,6 +853,7 @@ pub fn load_secret_protected(account: &str, _prompt: &str) -> Result<Option<Stri
     };
     let s = String::from_utf8(pt).map_err(|_| "decrypted bytes not utf-8".to_string())?;
     log_len("load", s.len());
+    note_level(account, level);
     Ok(Some(s))
 }
 
@@ -694,14 +1066,14 @@ pub fn load_secret_gated(account: &str, prompt: &str) -> Result<Option<String>, 
 
 pub fn delete_secret(account: &str) -> Result<(), String> {
     crate::trace::call();
-    let _ = std::fs::remove_file(blob_path(account));
+    let _held = STORE_LOCK.hold();
+    let _ = std::fs::remove_file(store_path(account)?);
     let alias_str = alias(account);
     let _ = with_env(|env| {
         let ks = load_keystore(env)?;
-        let alias_j = jstr(env, &alias_str)?;
-        env.call_method(&ks, "deleteEntry", "(Ljava/lang/String;)V", &[JValue::Object(&alias_j)])?;
-        Ok(())
+        delete_entry(env, &ks, &alias_str)
     });
+    SEED_LEVEL.forget(account);
     Ok(())
 }
 
@@ -718,12 +1090,19 @@ pub fn identity_exists(account: &str) -> bool {
     blob_path(account).exists()
 }
 
-/// Android has no equivalent downgrade (audit M2): the blob is wrapped by a
-/// hardware-backed AndroidKeyStore key with no software fallback path — if
-/// the Keystore is unavailable the store fails outright rather than quietly
-/// writing something weaker. Always false.
+/// Does the OS report the seed's key as kept in software, with no secure
+/// hardware behind it (audit M2's downgrade warning in Settings)? False until
+/// a store or load in this process has read the level, and for a level that
+/// was not reported. An atomic read, no Keystore call: this runs on every
+/// activate, boot included.
 pub fn protection_degraded() -> bool {
-    false
+    SEED_LEVEL.degraded()
+}
+
+/// Where the OS reports the seed's key is kept, as last read by a store or
+/// load in this process (`Unknown` before one). No Keystore call.
+pub fn seed_security_level() -> SecurityLevel {
+    SEED_LEVEL.get()
 }
 
 // --spike entry points don't run on Android (no CLI), but the shared
@@ -742,8 +1121,8 @@ pub fn spike_auth() -> Result<(), String> {
 // biometric gate here either — but on Android there is nothing to
 // deliberately weaken: `store_secret_protected` above already has no
 // UserPresence/BiometricPrompt gate (deferred to the Kotlin layer, per the
-// module doc) and is already device-bound (AndroidKeyStore keys never
-// leave the TEE/StrongBox, and `is_synced` is always false — no Google
+// module doc) and is already device-bound (AndroidKeyStore keys
+// never leave the device, and `is_synced` is always false — no Google
 // backup path this needs to opt out of). Reusing it under a DISTINCT
 // account namespace (`rpc-creds-<network>`, never `identity-key`) gives
 // the same posture the Apple side hand-builds, for free.

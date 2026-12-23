@@ -259,8 +259,8 @@ pub fn on_reset_identity(&mut self) {
         // The key-lost state is about the saved blob, which this delete
         // removes, so the state ends once the delete has been attempted and
         // reported Ok. An Err would leave the state set, but on Android
-        // `delete_secret` currently discards its errors and always returns
-        // Ok (a later keystore step), so there the state always clears.
+        // `delete_secret` returns one only when there is no data directory;
+        // it still discards its other errors (a later keystore step).
         if keychain::delete_secret(KEYCHAIN_ACCOUNT).is_ok() {
             self.end_key_lost();
         }

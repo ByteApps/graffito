@@ -1,7 +1,7 @@
 //! SecretStore backend (PLAN "Key storage"), dispatched by platform:
 //! - Apple (macOS + iOS): Keychain + LAContext — `apple`.
-//! - Android: AES-GCM key in the hardware-backed AndroidKeyStore wrapping
-//!   the material blob at rest — `android`.
+//! - Android: AES-GCM key in the AndroidKeyStore wrapping the material blob
+//!   at rest — `android`; `level.rs` has where that key lives.
 //!
 //! Both expose the same surface: `store_secret_protected`, `is_synced`,
 //! `load_secret_protected`, `reveal_secret`, `delete_secret`, plus the
@@ -19,6 +19,9 @@
 // (Android uses it; the shell matches the sentinel on every platform).
 mod outcome;
 pub use outcome::*;
+// Platform-independent: Android's key security level and StrongBox fallback.
+mod level;
+pub use level::*;
 
 /// One item holds both fields as `"<user>\n<pass>"`: bitcoind's
 /// `rpcuser`/`rpcpassword` are single config-file tokens and never contain a

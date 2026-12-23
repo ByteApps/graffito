@@ -81,6 +81,10 @@ class WaveThreeScreenshotsTest {
             Shot("settings-connection", Route.SETTINGS, settings, toText("Block explorer")),
             Shot("settings-advanced", Route.SETTINGS, settings, toText("Transaction locktime")),
             Shot("settings-bottom", Route.SETTINGS, settings, toTag(Ids.OPEN_RESET_CONFIRM)),
+            Shot(
+                "settings-key-software", Route.SETTINGS, settings.copy(settings = settings.settings.copy(keyProtectionDegraded = true)),
+                toText("Key has less protection on this device"),
+            ),
             Shot("settings-network-dialog", Route.SETTINGS, settings, open("Network")),
             Shot("settings-node-dialog", Route.SETTINGS, settings, open("Bitcoin node")),
             Shot("settings-fee-dialog", Route.SETTINGS, settings, open("Fee")),
@@ -158,7 +162,7 @@ class WaveThreeScreenshotsTest {
             dedup.record(s.name, TestEnv.screenshot("w3-${s.name}-$name.png"))
             if (scale >= 2.0f) overflows += TextOverflowCheck.findOverflows(rule).map { "${s.name}: $it" }
         }
-        assertEquals(31, all.size)
+        assertEquals(32, all.size)
         dedup.assertNoDuplicates(name)
         if (overflows.isNotEmpty()) throw AssertionError("Text overflows at the largest font ($name):\n  " + overflows.joinToString("\n  "))
     }

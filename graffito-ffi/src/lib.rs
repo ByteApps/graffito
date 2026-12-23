@@ -313,6 +313,98 @@ pub extern "system" fn Java_com_byteapps_graffito_KeystoreFaultClassifierTest_na
     }
 }
 
+/// Test hooks only: JNI entry for the instrumented `KeystoreLevelTest`'s
+/// `nativeClassifyGenerate(Throwable): String`, the key-generation
+/// classifier on a REAL Java throwable.
+#[cfg(all(target_os = "android", feature = "test-hooks"))]
+#[no_mangle]
+pub extern "system" fn Java_com_byteapps_graffito_KeystoreLevelTest_nativeClassifyGenerate<'l>(
+    mut env: jni::JNIEnv<'l>,
+    _class: jni::objects::JClass<'l>,
+    throwable: jni::objects::JObject<'l>,
+) -> jni::sys::jstring {
+    let out = graffito_platform::keychain::test_classify_generate(&mut env, &throwable);
+    match env.new_string(out) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Test hooks only: JNI entry for `KeystoreLevelTest`'s
+/// `nativeStrongBoxAttempt(String): String`, one StrongBox key generation
+/// with no fallback, for `bridge-test-` accounts only.
+#[cfg(all(target_os = "android", feature = "test-hooks"))]
+#[no_mangle]
+pub extern "system" fn Java_com_byteapps_graffito_KeystoreLevelTest_nativeStrongBoxAttempt<'l>(
+    mut env: jni::JNIEnv<'l>,
+    _class: jni::objects::JClass<'l>,
+    account: jni::objects::JString<'l>,
+) -> jni::sys::jstring {
+    let account: String = match env.get_string(&account) {
+        Ok(s) => s.into(),
+        Err(_) => return std::ptr::null_mut(),
+    };
+    let out = graffito_platform::keychain::test_strongbox_attempt(&mut env, &account);
+    match env.new_string(out) {
+        Ok(s) => s.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Test hooks only: `KeystoreLevelTest`'s `nativeSetFault(String): Boolean`,
+/// the keystore fault `bridge-test-` accounts see until it is changed.
+#[cfg(all(target_os = "android", feature = "test-hooks"))]
+#[no_mangle]
+pub extern "system" fn Java_com_byteapps_graffito_KeystoreLevelTest_nativeSetFault<'l>(
+    mut env: jni::JNIEnv<'l>,
+    _class: jni::objects::JClass<'l>,
+    word: jni::objects::JString<'l>,
+) -> jni::sys::jboolean {
+    let word: String = match env.get_string(&word) {
+        Ok(s) => s.into(),
+        Err(_) => return 0,
+    };
+    graffito_platform::keychain::test_fault::set(&word).into()
+}
+
+/// Test hooks only: `KeystoreLevelTest`'s `nativeTakeProbeBlob(): byte[]`,
+/// the probe text as the key that failed its probe sealed it.
+#[cfg(all(target_os = "android", feature = "test-hooks"))]
+#[no_mangle]
+pub extern "system" fn Java_com_byteapps_graffito_KeystoreLevelTest_nativeTakeProbeBlob<'l>(
+    env: jni::JNIEnv<'l>,
+    _class: jni::objects::JClass<'l>,
+) -> jni::sys::jbyteArray {
+    match env.byte_array_from_slice(&graffito_platform::keychain::test_fault::take_probe_blob()) {
+        Ok(a) => a.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Test hooks only: `KeystoreLevelTest`'s `nativeStore(String, String):
+/// Boolean`, the real store, for `bridge-test-` accounts only. Unlike
+/// [`storage_round_trip`] it stores over what is there and leaves the result.
+#[cfg(all(target_os = "android", feature = "test-hooks"))]
+#[no_mangle]
+pub extern "system" fn Java_com_byteapps_graffito_KeystoreLevelTest_nativeStore<'l>(
+    mut env: jni::JNIEnv<'l>,
+    _class: jni::objects::JClass<'l>,
+    account: jni::objects::JString<'l>,
+    value: jni::objects::JString<'l>,
+) -> jni::sys::jboolean {
+    let account: String = match env.get_string(&account) {
+        Ok(s) => s.into(),
+        Err(_) => return 0,
+    };
+    let value: String = match env.get_string(&value) {
+        Ok(s) => s.into(),
+        Err(_) => return 0,
+    };
+    let ok = is_test_account(&account)
+        && graffito_platform::keychain::store_secret_protected(&account, &value, false).is_ok();
+    ok.into()
+}
+
 #[cfg(test)]
 mod secret_log_tests {
     use super::*;
