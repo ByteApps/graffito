@@ -82,18 +82,37 @@ fun sweepDestination(label: String): Pair<String, String> {
     }
 }
 
-/** The cost line's amounts grouped ("sweeps 246090 sats" reads "Sweeps 246,090 sats"), first letter capital. */
-fun sweepCostText(line: String): String =
-    Regex("\\d{4,}").replace(line) { m -> m.value.toLongOrNull()?.let { java.text.NumberFormat.getIntegerInstance(java.util.Locale.US).format(it) } ?: m.value }
+/**
+ * The cost line in words: amounts grouped ("sweeps 246090 sats" reads "Sweeps 246,090 sats"), the first letter capital,
+ * a problem's "~290 sat fee" as "about 290 sats", and a next step where the balance cannot cover the fee.
+ */
+fun sweepCostText(line: String): String {
+    val words = line
+        .replace(Regex("the ~(\\d+) sat fee"), "the fee of about $1 sats")
+        .replace(Regex("needs ~(\\d+)"), "needs about $1 sats")
+    val grouped = Regex("\\d{4,}").replace(words) { m -> m.value.toLongOrNull()?.let { java.text.NumberFormat.getIntegerInstance(java.util.Locale.US).format(it) } ?: m.value }
         .replaceFirstChar { it.uppercase() }
+    return if ("can't cover" in line) "$grouped. Add funds or choose a lower fee." else grouped
+}
 
 /**
  * The cost line as labelled rows ("Sends" / "Network fee" / "They receive"; "Combines" / "Network fee" / "You keep"),
- * every amount ending in "sats"; null when the line has another shape (shown as text then).
+ * every amount ending in "sats"; null when the line has another shape (shown as text then). When an external wallet pays
+ * the fee, the full amount arrives, so "They receive" comes last and the fee row says who pays.
  */
 fun sweepCostRows(line: String): List<Pair<String, String>>? {
     fun sats(n: String) = "${sweepCostText(n)} sats"
-    val rows = line.split(" · ").map { part ->
+    val parts = line.split(" · ")
+    Regex("^destination receives (\\d+) sats in full$").find(parts[0])?.let { full ->
+        val fee = parts.getOrNull(1)?.let { Regex("^fee ~(\\d+) sats from the (?:funding|external) wallet \\((\\d+) sats change back\\)$").find(it) }
+        if (fee == null || parts.size != 2) return null
+        return listOf(
+            "Network fee, paid by the external wallet" to "about ${sats(fee.groupValues[1])}",
+            "Change to the external wallet" to sats(fee.groupValues[2]),
+            "They receive" to sats(full.groupValues[1]),
+        )
+    }
+    val rows = parts.map { part ->
         Regex("^sweeps (\\d+) sats$").find(part)?.let { return@map "Sends" to sats(it.groupValues[1]) }
         Regex("^fee ~(\\d+) sats$").find(part)?.let { return@map "Network fee" to "about ${sats(it.groupValues[1])}" }
         Regex("^destination receives (\\d+)$").find(part)?.let { return@map "They receive" to sats(it.groupValues[1]) }
@@ -129,10 +148,6 @@ fun SweepScreen(ui: UiView, view: SweepView, dispatch: (Action) -> Unit, input: 
     }
     // A send the shell says cannot work turns Review off; choosing an external wallet stays possible.
     val problem = sweepCostIsProblem(view.sweepCostLine)
-    // The shell's cost line leaves out coins the send itself spends: change coins in a wallet sweep, and everything
-    // outside this notebook when a watch-only wallet combines. Then "too little" must not turn Review off.
-    val uncounted = if (consolidate) ui.watchOnly && ui.coins.size > view.sweepCoins.size else ui.coins.any { it.notebook == "change" }
-    val blocked = problem && !(uncounted && (view.sweepCostLine.startsWith("nothing to") || view.sweepCostLine.startsWith("balance ")))
     // The destination step's keyboard must not follow the user here (it stayed up on a real phone, nothing focused).
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -165,7 +180,7 @@ fun SweepScreen(ui: UiView, view: SweepView, dispatch: (Action) -> Unit, input: 
                             if (needsFunding) { input(ViewInput.FundingReturn(Route.SWEEP)); dispatch(Action.Ui(UiAction.OpenFunding)) }
                             else dispatch(Action.Sweep(SweepAction.SweepSend))
                         },
-                        enabled = !ui.walletScanBusy && !ui.feesPending && (needsFunding || !blocked),
+                        enabled = !ui.walletScanBusy && !ui.feesPending && (needsFunding || !problem),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(if (needsFunding) Ids.OPEN_FUNDING else Ids.SWEEP_SEND),
                     ) { Text(label) }
                 }

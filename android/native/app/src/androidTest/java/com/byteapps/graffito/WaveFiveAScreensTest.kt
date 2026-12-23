@@ -40,6 +40,7 @@ import com.byteapps.graffito.ui.screens.sweepCostIsProblem
 import com.byteapps.graffito.ui.screens.sweepCostRows
 import com.byteapps.graffito.ui.screens.sweepCostText
 import com.byteapps.graffito.ui.screens.sweepDestination
+import com.byteapps.graffito.ui.screens.walletTotal
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -89,7 +90,9 @@ class WaveFiveAScreensTest {
         show(v)
         rule.onNodeWithTag(Ids.screen(Route.COINS)).assertIsDisplayed()
         rule.onNodeWithTag(Ids.COINS_SUMMARY).assertIsDisplayed()
-        assertEquals(v.ui.coinsSummary, textOf(Ids.COINS_SUMMARY))
+        // The total alone is the headline; what holds it reads below.
+        assertEquals("287,390 sats", textOf(Ids.COINS_SUMMARY))
+        rule.onNodeWithText("5 coins in 3 notebooks").assertIsDisplayed()
         for (i in v.ui.coins.indices) assertEquals("coin row $i", 1, count(Ids.coinsRow(i)))
         // Amounts read in sats with separators; the change-chain tag and an unconfirmed coin say it in words.
         assertTrue(onText("120,000 sats") >= 1)
@@ -132,9 +135,40 @@ class WaveFiveAScreensTest {
         val v = fixture("coins")
         show(v.copy(ui = v.ui.copy(coins = emptyList(), coinsSummary = "", walletScanBusy = true)))
         rule.onNodeWithText("Syncing your coins…").assertIsDisplayed()
+        assertEquals("not known to have nothing to send", 0, onText("No coins to send."))
         rule.onNodeWithText("Syncing your coins. Combine is available when it finishes.").assertIsDisplayed()
         assertEquals("not known to be empty yet", 0, onText("No coins yet", substring = true))
         rule.onNodeWithTag(Ids.CONSOLIDATE_WALLET_OPEN).assertIsNotEnabled()
+    }
+
+    @Test fun theShellsSummaryReadsAsATotalAndWhatHoldsIt() {
+        assertEquals("100,660 sats" to "3 coins in 2 notebooks", walletTotal("3 coins · 100,660 sats across 2 notebooks"))
+        assertEquals("500 sats" to "1 coin in 1 notebook", walletTotal("1 coin · 500 sats across 1 notebook"))
+        assertEquals("91,500 sats" to "3 coins", walletTotal("91,500 sats · 3 coins"))
+        assertEquals(null, walletTotal("not scanned yet — tap refresh"))
+        assertEquals(null, walletTotal("No notebook coins yet — fund a notebook's address to add some."))
+    }
+
+    @Test fun sendAllFundsOutIsOffOnlyWhenNeitherSegmentHasACoin() {
+        val v = fixture("coins-spending")
+        val none = v.copy(ui = v.ui.copy(coins = emptyList()), coins = v.coins.copy(spendingCoinsList = emptyList()))
+        show(none.copy(ui = none.ui.copy(coinsSegment = "notebook", spendingBalanceLine = "0 sats · 0 coins")))
+        rule.onNodeWithTag(Ids.SWEEP_OPEN).assertIsNotEnabled()
+        rule.onNodeWithText("No coins to send.").assertIsDisplayed()
+        // The spending wallet's coins are sent too, from either segment.
+        for (segment in listOf("notebook", "spending")) {
+            views = v.copy(ui = v.ui.copy(coins = emptyList(), coinsSegment = segment))
+            rule.waitForIdle()
+            rule.onNodeWithTag(Ids.SWEEP_OPEN).assertIsEnabled()
+            views = v.copy(ui = v.ui.copy(coinsSegment = segment), coins = v.coins.copy(spendingCoinsList = emptyList()))
+            rule.waitForIdle()
+            rule.onNodeWithTag(Ids.SWEEP_OPEN).assertIsEnabled()
+        }
+        val coins = fixture("coins")
+        views = coins.copy(ui = coins.ui.copy(watchOnly = true, spendingCapable = false))
+        rule.waitForIdle()
+        rule.onNodeWithTag(Ids.SWEEP_OPEN).assertIsEnabled()
+        assertEquals(0, onText("No coins to send."))
     }
 
     @Test fun theShellsRefusalShowsAboveTheRows() {
@@ -146,13 +180,16 @@ class WaveFiveAScreensTest {
 
     @Test fun anEmptyWalletSaysHowToFundItAndOffersNoCombine() {
         val v = fixture("coins")
-        show(v.copy(ui = v.ui.copy(coins = emptyList(), coinsSummary = "")))
+        show(v.copy(ui = v.ui.copy(coins = emptyList(), coinsSummary = "No notebook coins yet — fund a notebook's address to add some.")))
         rule.onNodeWithText("No coins yet", substring = true).assertIsDisplayed()
         rule.onNodeWithTag(Ids.CONSOLIDATE_WALLET_OPEN).assertIsNotEnabled()
         assertEquals(0, count(Ids.coinsRow(0)))
         assertEquals("an empty wallet does not explain combining", 0, onText("Combining", substring = true))
         val empty = rule.onNodeWithText("No coins yet", substring = true).fetchSemanticsNode().boundsInRoot.top
         assertTrue("\"No coins yet\" comes first", empty < rule.onNodeWithTag(Ids.OPEN_ACTIVITY).fetchSemanticsNode().boundsInRoot.top)
+        assertEquals("0 sats", textOf(Ids.COINS_SUMMARY))
+        rule.onNodeWithText("Combining needs at least 2 coins.").assertIsDisplayed()
+        rule.onNodeWithTag(Ids.CONSOLIDATE_WALLET_OPEN).assertIsNotEnabled()
     }
 
     @Test fun theWalletRowsOpenTransactionsExternalWalletsAndSendAllFundsOut() {
@@ -185,7 +222,8 @@ class WaveFiveAScreensTest {
         val v = fixture("coins-spending")
         show(v)
         assertEquals(2, count(Ids.SET_COINS_SEGMENT))
-        assertEquals(v.ui.spendingBalanceLine, textOf(Ids.COINS_SUMMARY))
+        assertEquals("91,500 sats", textOf(Ids.COINS_SUMMARY))
+        rule.onNodeWithText("3 coins").assertIsDisplayed()
         for (i in v.coins.spendingCoinsList.indices) assertEquals(1, count(Ids.coinsRow(i)))
         assertTrue(onText("50,000 sats") >= 1)
         assertTrue(onText("Waiting for a block") >= 1)
@@ -301,7 +339,9 @@ class WaveFiveAScreensTest {
 
     @Test fun reviewIsOffWhenTheShellSaysTheSendCannotWork() {
         val ready = fixture("sweep-ready")
-        val v = ready.copy(ui = ready.ui.copy(coins = ready.ui.coins.filter { it.notebook != "change" }))
+        // Change coins are in the shell's total, so a problem line turns Review off with them too.
+        val change = fixture("coins").ui.coins.first { it.notebook == "change" }
+        val v = ready.copy(ui = ready.ui.copy(coins = listOf(change)))
         show(v)
         for (line in PROBLEM_LINES) {
             views = v.copy(sweep = v.sweep.copy(sweepCostLine = line))
@@ -318,22 +358,6 @@ class WaveFiveAScreensTest {
         views = v.copy(ui = v.ui.copy(watchOnly = true, fundingReady = false), sweep = v.sweep.copy(sweepFundExternal = true, sweepCostLine = PROBLEM_LINES[0]))
         rule.waitForIdle()
         rule.onNodeWithTag(Ids.OPEN_FUNDING).assertIsEnabled()
-    }
-
-    @Test fun coinsTheCostLineLeavesOutNeverTurnReviewOff() {
-        val v = fixture("sweep-ready")
-        val change = v.ui.coins.firstOrNull() ?: fixture("coins").ui.coins.first()
-        val ui = v.ui.copy(coins = listOf(change.copy(notebook = "change")))
-        show(v)
-        for (line in listOf(PROBLEM_LINES[0], PROBLEM_LINES[2])) {
-            views = v.copy(ui = ui, sweep = v.sweep.copy(sweepCostLine = line))
-            rule.waitForIdle()
-            rule.onNodeWithTag(Ids.SWEEP_SEND).assertIsEnabled()
-        }
-        // A missing rate still does.
-        views = v.copy(ui = ui, sweep = v.sweep.copy(sweepCostLine = PROBLEM_LINES[1]))
-        rule.waitForIdle()
-        rule.onNodeWithTag(Ids.SWEEP_SEND).assertIsNotEnabled()
     }
 
     @Test fun theDestinationAddressIsShownWholeInGroupsOfFour() {
@@ -475,7 +499,16 @@ class WaveFiveAScreensTest {
             listOf("Combines" to "3 coins into 1", "Network fee" to "about 226 sats", "You keep" to "209,774 sats"),
             sweepCostRows("combines 3 coins → 1 · fee ~226 sats · keeps 209774"),
         )
-        assertEquals(null, sweepCostRows("destination receives 5000 sats in full · fee ~300 sats from the funding wallet (100 sats change back)"))
+        assertEquals(
+            listOf("Network fee, paid by the external wallet" to "about 300 sats", "Change to the external wallet" to "100 sats", "They receive" to "5,000 sats"),
+            sweepCostRows("destination receives 5000 sats in full · fee ~300 sats from the funding wallet (100 sats change back)"),
+        )
+        assertEquals("Balance 200 sats can't cover the fee of about 290 sats. Add funds or choose a lower fee.", sweepCostText(PROBLEM_LINES[2]))
+        assertEquals("Funding wallet holds 100 sats — fee needs about 300 sats", sweepCostText(PROBLEM_LINES[3]))
+        assertEquals(
+            "Balance 1,200 sats leaves less than 546 sats after the fee of about 1,000 sats",
+            sweepCostText("balance 1200 sats leaves less than 546 sats after the ~1000 sat fee"),
+        )
         for (line in PROBLEM_LINES) assertTrue(line, sweepCostIsProblem(line))
         for (line in WORKING_LINES) assertTrue(line, !sweepCostIsProblem(line))
         assertEquals("Contact A" to "bcrt1pabc", sweepDestination("Everything to: Contact A · bcrt1pabc"))
