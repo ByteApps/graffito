@@ -165,6 +165,12 @@ private fun Source(title: String, summary: String, expanded: Boolean, key: Strin
     }
 }
 
+// How coins are picked, in the words Settings and Pay from share. The shell's values stay "fewest"/0 and "consolidate"/1.
+internal const val COINS_FEWEST = "Fewest coins"
+internal const val COINS_FEWEST_HINT = "Lowest fee now"
+internal const val COINS_SMALLEST = "Smallest coins first"
+internal const val COINS_SMALLEST_HINT = "Tidies up small coins; the fee may be higher"
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CoinPanel(title: String, coins: List<SpendCoin>, strategy: Int, source: String, dispatch: (Action) -> Unit) {
@@ -175,9 +181,11 @@ private fun CoinPanel(title: String, coins: List<SpendCoin>, strategy: Int, sour
             Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(strategy == 0, { dispatch(Action.PayFrom(PayFromAction.SetCoinStrategy(0))) }, { Text("Fewest coins") }, modifier = Modifier.testTag(Ids.SET_COIN_STRATEGY))
-            FilterChip(strategy == 1, { dispatch(Action.PayFrom(PayFromAction.SetCoinStrategy(1))) }, { Text("Use all coins") }, modifier = Modifier.testTag(Ids.SET_COIN_STRATEGY))
+            FilterChip(strategy == 0, { dispatch(Action.PayFrom(PayFromAction.SetCoinStrategy(0))) }, { Text(COINS_FEWEST) }, modifier = Modifier.testTag(Ids.SET_COIN_STRATEGY))
+            FilterChip(strategy == 1, { dispatch(Action.PayFrom(PayFromAction.SetCoinStrategy(1))) }, { Text(COINS_SMALLEST) }, modifier = Modifier.testTag(Ids.SET_COIN_STRATEGY))
         }
+        val hint = when (strategy) { 0 -> COINS_FEWEST_HINT; 1 -> COINS_SMALLEST_HINT; else -> null }
+        if (hint != null) Text(hint, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (coins.isEmpty()) Text("No coins here yet.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
         coins.forEachIndexed { i, c ->
             ListItem(

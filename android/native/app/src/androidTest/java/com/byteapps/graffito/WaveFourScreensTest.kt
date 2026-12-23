@@ -13,8 +13,10 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import com.byteapps.graffito.ui.GraffitoContent
 import com.byteapps.graffito.ui.GraffitoTheme
 import com.byteapps.graffito.ui.ScreenViews
@@ -364,6 +366,36 @@ class WaveFourScreensTest {
         sent.clear()
         rule.onAllNodesWithTag(Ids.PAYFROM_EXPAND)[0].settledClick(rule)
         assertEquals(listOf<Action>(Action.PayFrom(PayFromAction.PayfromExpand("notebook"))), sent)
+    }
+
+    @Test fun payFromShowsTheHintOfTheChosenCoinSelection() {
+        val fewest = "Lowest fee now"
+        val smallest = "Tidies up small coins; the fee may be higher"
+        val v = fixture("pay-from-coins").let { it.copy(payFrom = it.payFrom.copy(coinStrategy = 0)) }
+        show(v)
+        rule.waitUntil(WAIT_MS) { onText(fewest) > 0 }
+        assertEquals("only the chosen option's hint", 0, onText(smallest))
+        rule.onAllNodesWithText("Smallest coins first")[0].settledClick(rule)
+        assertEquals(listOf<Action>(Action.PayFrom(PayFromAction.SetCoinStrategy(1))), sent)
+        views = v.copy(payFrom = v.payFrom.copy(coinStrategy = 1))
+        rule.waitUntil(WAIT_MS) { onText(smallest) > 0 }
+        assertEquals(0, onText(fewest))
+    }
+
+    @Test fun theGiftSheetSaysWhatDeliveryTakesAndCommitsOnce() {
+        val v = notebookCompose()
+        show(v.copy(compose = v.compose.copy(sheetKind = "gift")))
+        rule.waitUntil(WAIT_MS) { count(Ids.SET_GIFT) == 1 }
+        rule.onNodeWithText("Delivery takes at least 330 sats per recipient.").assertIsDisplayed()
+        rule.onNodeWithTag(Ids.SET_GIFT).settledClick(rule)
+        rule.onNodeWithTag(Ids.SET_GIFT).performTextReplacement("500")
+        sent.clear()
+        rule.onNodeWithTag(Ids.SET_GIFT).performImeAction()
+        // The sheet goes, and the focus with it: Done was the commit.
+        views = v.copy(compose = v.compose.copy(sheetKind = ""))
+        rule.waitUntil(WAIT_MS) { count(Ids.SET_GIFT) == 0 }
+        rule.waitForIdle()
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.SetComposeGift("500"))), sent)
     }
 
     @Test fun payFromInsufficientSelectionSaysSo() {

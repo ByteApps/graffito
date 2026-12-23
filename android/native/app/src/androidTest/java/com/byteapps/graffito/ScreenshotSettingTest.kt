@@ -3,6 +3,7 @@ package com.byteapps.graffito
 import android.view.WindowManager
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.test.core.app.ActivityScenario
 import org.junit.After
@@ -119,6 +120,26 @@ class ScreenshotSettingTest {
         model.loadFixture("onboarding")
         rule.waitUntil(5_000) { !secure() }
         assertFalse("welcome is never secure", secure())
+    }
+
+    /** The recovery phrase screen says screenshots are blocked only while its window really is protected. */
+    private fun assertBackupWordsSays(blocked: Boolean) {
+        waitScreen(Route.BACKUP_WORDS)
+        rule.waitUntil(5_000) { secure() == blocked }
+        fun count(t: String) = rule.onAllNodesWithText(t, substring = true).fetchSemanticsNodes().size
+        assertEquals("blocked=$blocked", if (blocked) 1 else 0, count("Screenshots are blocked on this screen."))
+        assertEquals("blocked=$blocked", if (blocked) 0 else 1, count("Don't take a screenshot of them."))
+    }
+
+    @Test fun onTheRecoveryPhraseScreenSaysScreenshotsAreBlocked() {
+        launch("backup-words", block = true)
+        assertBackupWordsSays(blocked = true)
+    }
+
+    @Test fun offTheRecoveryPhraseScreenSaysNotToTakeOne() {
+        launch("backup-words", block = false)
+        settle()
+        assertBackupWordsSays(blocked = false)
     }
 
     @Test fun offTheShellsSecureScreenCallFlagsNothing() {

@@ -185,7 +185,7 @@ class WaveThreeScreensTest {
         choose("Pay from", "Ask each time", Ids.SET_COMPOSE_DEFAULT_PAYFROM)
         waitInputs(listOf(ViewInput.ComposeDefaultPayfrom("ask")))
         waitDispatched(listOf(Action.Settings(SettingsAction.SetComposeDefaultPayfrom("ask"))))
-        choose("Coin selection", "Combine coins", Ids.SET_COMPOSE_DEFAULT_COINS)
+        choose("Coin selection", "Smallest coins first", Ids.SET_COMPOSE_DEFAULT_COINS)
         waitInputs(listOf(ViewInput.ComposeDefaultCoins("consolidate")))
         waitDispatched(listOf(Action.Settings(SettingsAction.SetComposeDefaultCoins("consolidate"))))
         // The gift is a field: typing is an input, Done commits it.
@@ -194,12 +194,50 @@ class WaveThreeScreensTest {
         rule.onNodeWithTag(Ids.SET_COMPOSE_DEFAULT_GIFT).performImeAction()
         waitDispatched(listOf(Action.Settings(SettingsAction.SetComposeDefaultGift("500"))))
         // Note size and locktime.
-        choose("Note size", "Compatibility with older relays", Ids.SET_CHUNK)
+        choose("Note size", "Compatible with older relays", Ids.SET_CHUNK)
         waitInputs(listOf(ViewInput.ChunkCustom(false)))
         waitDispatched(listOf(Action.Settings(SettingsAction.SetChunk("80"))))
         choose("Transaction locktime", "Zero", Ids.SET_LOCKTIME)
         waitInputs(listOf(ViewInput.LocktimeMode("zero")))
         waitDispatched(listOf(Action.Settings(SettingsAction.SetLocktime("zero", "0"))))
+    }
+
+    /** Each option of the open dialog, as its [tag]ged rows read: the name and the hint under it, or the name alone. */
+    private fun optionTexts(tag: String): List<List<String>> = rule.onAllNodes(hasTestTag(tag) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
+        .fetchSemanticsNodes().map { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
+
+    @Test fun coinSelectionAndNoteSizeSayWhatEachOptionDoes() {
+        launch("settings", Route.SETTINGS)
+        rule.onNodeWithText("Delivery takes at least 330 sats per recipient.").performScrollTo().assertIsDisplayed()
+        tapText("Coin selection")
+        rule.waitUntil(WAIT_MS) { onText("Lowest fee now") == 1 }
+        assertEquals(
+            listOf(listOf("Fewest coins", "Lowest fee now"), listOf("Smallest coins first", "Tidies up small coins; the fee may be higher")),
+            optionTexts(Ids.SET_COMPOSE_DEFAULT_COINS),
+        )
+        tapText("Cancel")
+        tapText("Note size")
+        rule.waitUntil(WAIT_MS) { onText("Split into 80-byte pieces") == 1 }
+        assertEquals(
+            listOf(
+                listOf("Standard", "Up to 100,000 bytes in one piece"),
+                listOf("Compatible with older relays", "Split into 80-byte pieces"),
+                listOf("Custom", "Choose the piece size"),
+            ),
+            optionTexts(Ids.SET_CHUNK),
+        )
+        tapText("Cancel")
+        rule.onNodeWithText("If a short note is rejected, try Compatible with older relays. Longer notes need a newer relay.").performScrollTo().assertIsDisplayed()
+        // The other dialogs have no hints.
+        tapText("New notes")
+        rule.waitUntil(WAIT_MS) { count(Ids.SET_COMPOSE_DEFAULT_VISIBILITY) == 2 }
+        assertEquals(listOf(listOf("Private"), listOf("Public")), optionTexts(Ids.SET_COMPOSE_DEFAULT_VISIBILITY))
+        tapText("Cancel")
+        assertEquals("reading the options changed nothing", emptyList<Action>(), model.app.dispatched())
+        // Custom shows the piece size field.
+        choose("Note size", "Custom", Ids.SET_CHUNK)
+        waitInputs(listOf(ViewInput.ChunkCustom(true)))
+        rule.waitUntil(WAIT_MS) { onText("Bytes per piece (20 to 100000)") == 1 }
     }
 
     @Test fun explorerCustomRowShowsItsFieldAndCommitsOnDone() {

@@ -165,21 +165,26 @@ class WaveSixScreensTest {
         rule.onNodeWithTag(Ids.PRIVATE_KEY_COPY).assertIsNotEnabled()
     }
 
-    @Test fun recoveryPhraseShowsTheWordsTogglesSeedQrAndCopiesTheShellsSecret() {
+    @Test fun recoveryPhraseShowsTheWordsTogglesSeedQrAndHasNoCopy() {
         launch("private-keys-recovery", Route.PRIVATE_KEYS)
         val want = fixtureApp("private-keys-recovery").privateKeys()
         assertEquals(want.revealWordList.reveal().joinToString(" "), textOf(Ids.PRIVATE_KEY_VALUE))
         assertEquals("no notebook picker for the recovery phrase", 0, count(Ids.privateKeyNotebookRow(0)))
         assertEquals(0, count(Ids.PRIVATE_KEY_QR))
-        rule.onNodeWithTag(Ids.PRIVATE_KEY_COPY).assertIsEnabled()
-        tap(Ids.PRIVATE_KEY_COPY)
-        waitDispatched(listOf(Action.PrivateKeys(PrivateKeysAction.CopySecret(want.revealPrivateValue))))
+        assertEquals("no Copy for the words", 0, count(Ids.PRIVATE_KEY_COPY))
+        assertEquals(0, textCount("Choose a format to show it first."))
         // SeedQR is a UI-written field of the shell: the toggle sends it, and the model shows the QR in the words' place.
         tap(Ids.PRIVATE_KEY_SEEDQR_TOGGLE)
         waitInputs(listOf(ViewInput.RevealShowSeedqr(true)))
         rule.waitUntil(WAIT_MS) { count(Ids.PRIVATE_KEY_QR) == 1 }
         assertEquals(0, count(Ids.PRIVATE_KEY_VALUE))
         rule.onNodeWithText("Show words").assertIsDisplayed()
+        assertEquals("no Copy for the SeedQR", 0, count(Ids.PRIVATE_KEY_COPY))
+        assertEquals(emptyList<Action>(), model.app.dispatched())
+        // The control: another format has it.
+        model.loadFixture("private-keys-wif")
+        rule.waitUntil(WAIT_MS) { count(Ids.PRIVATE_KEY_COPY) == 1 }
+        rule.onNodeWithTag(Ids.PRIVATE_KEY_COPY).assertIsEnabled()
     }
 
     @Test fun notebookKeyShowsValueQrAndThePickerAndCopiesTheShellsSecret() {

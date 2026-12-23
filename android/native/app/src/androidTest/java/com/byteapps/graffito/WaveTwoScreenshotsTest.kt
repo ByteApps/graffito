@@ -129,6 +129,10 @@ class WaveTwoScreenshotsTest {
             Shot("notebooks-archived", Route.NOTEBOOKS, notebooks) { it.onNodeWithText("Archived (1)").performScrollTo().settledClick(it) },
             Shot("nb-rename-dialog", Route.NOTEBOOKS, fixture("modal-nb-rename")),
             Shot("home", Route.HOME, home),
+            Shot("home-empty-unfunded", Route.HOME, home.copy(
+                ui = home.ui.copy(notes = emptyList(), senders = home.ui.senders.take(1).map { it.copy(excluded = false) }),
+                home = home.home.copy(notesTotal = 0, balanceLine = "0 sats"),
+            )),
             Shot("home-filtered", Route.HOME, homeFiltered),
             Shot("home-only-contact", Route.HOME, homeOnlyContact),
             Shot("home-only-contact-closed", Route.HOME, homeOnlyClosed),
@@ -157,6 +161,7 @@ class WaveTwoScreenshotsTest {
             Shot("note-3-days", Route.NOTE, note3Days),
             Shot("note-orphaned", Route.NOTE, noteOrphaned),
             Shot("note-dropped", Route.NOTE, noteDropped),
+            Shot("note-dropped-send-again", Route.NOTE, noteDropped.copy(note = noteDropped.note.copy(noteCanResend = true))),
             Shot("activity", Route.ACTIVITY, activity),
             Shot("activity-row-menu", Route.ACTIVITY, activity) { it.onAllNodesWithContentDescription("Transaction options")[0].settledClick(it) },
             Shot("bump-dialog", Route.ACTIVITY, fixture("modal-bump-dialog")),

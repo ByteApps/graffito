@@ -91,6 +91,7 @@ import com.byteapps.graffito.ui.InputSync
 import com.byteapps.graffito.ui.LocalInputApplied
 import com.byteapps.graffito.ui.ScreenScaffold
 import com.byteapps.graffito.ui.ShellTextField
+import com.byteapps.graffito.ui.closingOnDone
 import com.byteapps.graffito.ui.rememberShellField
 import com.byteapps.graffito.ui.secretKeyboard
 import uniffi.graffito_ffi.ViewSection
@@ -275,6 +276,9 @@ fun BackupWordsScreen(
 ) {
     // Continue re-picks the quiz words at random, so a double tap must not run it twice.
     val guard = rememberActionGuard(ViewSection.QUIZ)
+    // Say that screenshots are blocked only while they are: the "Block screenshots" setting may be off.
+    val security = com.byteapps.graffito.ui.LocalOverlaySecurity.current
+    val capture = if (security.windowsBound && security.blockScreenshots) "Screenshots are blocked on this screen." else "Don't take a screenshot of them."
     ScreenScaffold(
         Route.BACKUP_WORDS, "", onBack, compact = true,
         bottomBar = {
@@ -290,7 +294,7 @@ fun BackupWordsScreen(
             Text("Write down your recovery phrase", style = MaterialTheme.typography.headlineMedium)
             Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    "Anyone with these words can spend your funds and read every private note. Write them on paper. Screenshots are blocked on this screen.",
+                    "Anyone with these words can spend your funds and read every private note. Write them on paper. $capture",
                     Modifier.padding(horizontal = 16.dp, vertical = 12.dp), style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onErrorContainer,
                 )
@@ -442,7 +446,7 @@ fun QuizScreen(view: QuizView, status: String, onAnswer: (String) -> Long, onSub
                         label = { Text("Word $pos") }, singleLine = true, isError = wrong,
                         supportingText = if (wrong) ({ Text("Word $pos doesn't match. Check your paper copy.") }) else null,
                         keyboardOptions = secretKeyboard(if (i == n - 1) ImeAction.Done else ImeAction.Next),
-                        keyboardActions = KeyboardActions(onDone = { submit() }),
+                        keyboardActions = closingOnDone(KeyboardActions(onDone = { submit() })),
                     )
                 }
             }

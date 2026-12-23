@@ -67,6 +67,9 @@ Use the left column on every platform.
 | Transactions | Activity | The money view inside Wallet. |
 | External wallets | Funding wallets | |
 | Combine coins | Consolidate (alone) | "Consolidate" may be the caption, in Wallet only. |
+| Fewest coins; Smallest coins first (how coins are picked) | Combine coins, Use all coins | In Settings and Pay from. Neither spends every coin. Each has a hint: "Lowest fee now"; "Tidies up small coins; the fee may be higher". |
+| Compatible with older relays; pieces (note size) | Compatibility, chunk, bytes per output | Older relays take one 80-byte piece, so it helps short notes only. |
+| Delivery takes at least 330 sats per recipient. | dust | Under both gift fields. |
 | Send all funds out | Sweep (alone) | "Sweep" may be the caption, in Wallet only. |
 | Quantum key (the object), Quantum protection (the setting) | Post-quantum | |
 | Writing defaults, Transaction details | Compose defaults | |
@@ -130,7 +133,7 @@ What each recurring element is on each platform. Android cells describe code. Ap
 | Filter and search | `.searchable` plus a filter `Menu`: plan | One "From" `FilterChip` opening a sheet with search |
 | QR scanner | Camera preview in a large sheet (`apple/Graffito/Screens/QRScanner.swift`): built | CameraX in a full-screen window of its own, so it opens above any sheet or dialog |
 | QR display | Custom, drawn from the shell's module matrix; tap to enlarge: plan | Same (`ui/QrCode.kt`) |
-| Recovery phrase (backup and key export) | Custom numbered word grid, filled down each column as the words are copied from paper; the column count is the platform's (two on iPhone, three on Mac, one at accessibility sizes): built. No Copy on the backup screen: built; on key export: plan. No text selection; SeedQR is the way to move it to another device: guide | Same order; three columns, fewer as the font grows. Key export still has Copy (D20) |
+| Recovery phrase (backup and key export) | Custom numbered word grid, filled down each column as the words are copied from paper; the column count is the platform's (two on iPhone, three on Mac, one at accessibility sizes): built. No Copy on the backup screen or on key export: built (Apple's key export is not built). No text selection; SeedQR is the way to move it to another device: guide | Same order; three columns, fewer as the font grows. |
 | Private key export, other formats (xprv, WIF, hex) | After device authentication, one format at a time; Copy through the concealed clipboard: plan | Same; pinned Copy, clipboard entry marked sensitive |
 | Addresses, txids, keys | `MonoLine` (monospaced, one line, middle-truncated, selectable): built | `MonoText` in `ui/screens/Common.kt` |
 | Back | System back and swipe; `BackButton` carries the id: built | System and predictive back, routed to the shell |
@@ -143,7 +146,7 @@ Rules that go with the table:
 - A dialog has one commit button, and it commits every field in the dialog.
 - Anything that can open from inside a sheet or dialog (the scanner) opens above it.
 - Creating a key while a saved key or wallet file exists asks first ("Replace the saved key?"), on every platform.
-- The no-Copy rule for the recovery phrase wins over "Copy on key export": on the export screen the recovery-phrase format has no Copy; the other formats keep it. The phrase is for paper; xprv, WIF and hex are machine formats nobody copies by hand. The shell decides: its view says whether Copy is offered for the format shown, and it refuses a copy of the recovery-phrase format. Front ends only draw what the view says.
+- The no-Copy rule for the recovery phrase wins over "Copy on key export": on the export screen the recovery-phrase format has no Copy; the other formats keep it. The phrase is for paper; xprv, WIF and hex are machine formats nobody copies by hand. The shell decides: the view's picked format says whether Copy is offered (`recovery`, as words or SeedQR: no button), and the shell refuses a copy of the phrase whatever a front end sends (`on_copy_secret`).
 
 ## Visual system
 
@@ -230,7 +233,7 @@ On Apple, protection is driven by the route alone and ignores the setting (`appl
 
 ## Known defects against this guide
 
-For the design pass. Each is a place where code and guide disagree today. Each has a label, D and a number, that stays with it until it is fixed and is never reused, so a reference in code, a PR or a test keeps pointing at the same defect. A new defect takes the next unused label, and whoever adds it raises the number here by one. The number never goes down, even when the highest defect is fixed. When a defect is fixed, delete its item and add its label to the retired list. Next unused label: D26. Retired labels: D2, D6, D7.
+For the design pass. Each is a place where code and guide disagree today. Each has a label, D and a number, that stays with it until it is fixed and is never reused, so a reference in code, a PR or a test keeps pointing at the same defect. A new defect takes the next unused label, and whoever adds it raises the number here by one. The number never goes down, even when the highest defect is fixed. When a defect is fixed, delete its item and add its label to the retired list. Next unused label: D26. Retired labels: D2, D6, D7, D20.
 
 - **D1.** Apple's recovery-phrase Copy is gone, but the shell still has its "Recovery phrase copied" wording and routes a `backup-words` copy to the concealed clipboard (`graffito-shell/src/app/screens/ui.rs`), because the Slint app still has a Copy button (`ui/screens/backup-words.slint:45`). Remove that button first; then remove the wording and the routing, and only then can the shell refuse a `backup-words` copy.
 - **D3.** Apple Welcome (`apple/Graffito/Screens/OnboardingScreen.swift`) says "Create my key". It is "Create a new key".
@@ -248,7 +251,6 @@ For the design pass. Each is a place where code and guide disagree today. Each h
 - **D17.** Android sets type inline: `20.sp` with `30.sp` line height on the note body (`ui/screens/NoteScreen.kt`) and `22.sp` line height on the address line (`ui/screens/HomeScreen.kt`). Move both to named styles in the theme.
 - **D18.** Android's shared column uses a 20 dp margin (`ui/screens/Common.kt`). Make it 16 dp, 24 dp at 600 dp or wider, and make every pinned bar and screen that sets its own horizontal padding use the shared margin (for example the pinned bar at 24 dp in `ui/screens/KeyExportScreens.kt`).
 - **D19.** Android shows a snackbar for "Address copied", "Txid copied" and "Note copied" (`ui/GraffitoRoot.kt`, text from `graffito-shell/src/app/screens/ui.rs`). Add the toast kind to the shell and drop the snackbar for a successful copy.
-- **D20.** Android's key export has a pinned Copy for every format (`ui/screens/KeyExportScreens.kt`). The shell's view states whether Copy is offered for the format shown, the shell refuses a copy of the recovery-phrase format, and the front end draws only what the view says. This is secret-showing code, so the change goes through the key-code review path ([REVIEW.md](REVIEW.md)).
 - **D21.** Android's quantum keys screen (`ui/screens/KeyExportScreens.kt`) says "post-quantum", "seed", "seed phrase" and "Extra entropy". Use "quantum", "key", "recovery phrase" and "Extra randomness".
 - **D22.** "Consolidate to" is the account-picker title on both platforms (`apple/Graffito/Screens/AccountPickerScreen.swift`, `ui/screens/KeyScreens.kt`). It reads "Combine coins into".
 - **D23.** The shell's result messages (`graffito-shell/src/app/pending.rs`) use old words and do not say what to do. Replace them as in the table. The two status lines there change the same way: "consolidate failed: …" becomes "Could not combine coins: …", and "broadcast failed: … — note saved, retry from here" becomes "Could not publish: … The note is saved. Send it again from this list."
