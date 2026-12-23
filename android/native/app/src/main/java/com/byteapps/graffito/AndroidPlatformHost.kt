@@ -59,7 +59,7 @@ class AndroidPlatformHost(
     val secureWindow = com.byteapps.graffito.ui.SecureWindow()
     @Volatile private var pendingOpen: CompletableFuture<Uri?>? = null
     @Volatile private var pendingCreate: CompletableFuture<Uri?>? = null
-    @Volatile private var pendingAuth: CountDownLatch? = null
+    @Volatile private var pendingAuth: AuthCheck? = null
     @Volatile private var authCancel: CancellationSignal? = null
 
     /**
@@ -95,7 +95,7 @@ class AndroidPlatformHost(
         pendingOpen?.complete(null)
         pendingCreate?.complete(null)
         authCancel?.cancel()
-        pendingAuth?.countDown()
+        pendingAuth?.end()
     }
 
     // ---- clipboard ---------------------------------------------------------------
@@ -382,22 +382,21 @@ class AndroidPlatformHost(
     private fun authenticateImpl(reason: String): Boolean {
         authenticateStub?.let { return it }
         check(Looper.myLooper() != Looper.getMainLooper()) { "host calls run on the shell thread" }
-        val latch = CountDownLatch(1)
+        val check = AuthCheck()
         val signal = CancellationSignal()
-        val ok = java.util.concurrent.atomic.AtomicBoolean(false)
-        pendingAuth = latch
+        pendingAuth = check
         authCancel = signal
         main.post {
+            if (check.isOver()) return@post
             try {
                 val executor = java.util.concurrent.Executor { it.run() }
                 val builder = BiometricPrompt.Builder(activityRef?.get() ?: app)
                     .setTitle("Reveal secret")
                     .setSubtitle(reason)
                 val callback = object : BiometricPrompt.AuthenticationCallback() {
-                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { ok.set(true); latch.countDown() }
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { check.succeed() }
                     override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
-                        latch.countDown()
-                        authProblem(errorCode, signal)?.let { notify(it, android.widget.Toast.LENGTH_LONG) }
+                        if (check.end()) authProblem(errorCode, signal)?.let { notify(it, android.widget.Toast.LENGTH_LONG) }
                     }
                 }
                 builder.setAllowedAuthenticators(
@@ -407,22 +406,44 @@ class AndroidPlatformHost(
                 builder.build().authenticate(signal, executor, callback)
             } catch (e: Throwable) {
                 Log.w(TAG, "biometric prompt failed: ${e.javaClass.simpleName}")
-                latch.countDown()
-                notify(AUTH_NOT_SHOWN, android.widget.Toast.LENGTH_LONG)
+                if (check.end()) notify(AUTH_NOT_SHOWN, android.widget.Toast.LENGTH_LONG)
             }
         }
         try {
-            if (!latch.await(authTimeoutMs, TimeUnit.MILLISECONDS)) {
+            if (!check.await(authTimeoutMs)) {
+                // Before the cancel: the prompt's own error for it must find the check already over.
+                val speak = check.expire()
                 signal.cancel()
-                notify(AUTH_TIMED_OUT, android.widget.Toast.LENGTH_LONG)
+                // On the main thread, where the activity and its state live.
+                if (speak) main.post { if (inForeground()) notify(AUTH_TIMED_OUT, android.widget.Toast.LENGTH_LONG) }
                 return false
             }
         } catch (e: InterruptedException) {
-            Thread.currentThread().interrupt(); signal.cancel(); return false
+            Thread.currentThread().interrupt(); check.end(); signal.cancel(); return false
         } finally {
             pendingAuth = null; authCancel = null
         }
-        return ok.get()
+        return check.granted()
+    }
+
+    /**
+     * One check's outcome. The first answer decides and is the only one that may speak; our own limit ends the check
+     * as denied whatever came before it, and nothing after the end can grant.
+     */
+    internal class AuthCheck {
+        private enum class State { PENDING, GRANTED, DENIED }
+        private val state = java.util.concurrent.atomic.AtomicReference(State.PENDING)
+        private val answered = CountDownLatch(1)
+
+        fun succeed() { if (state.compareAndSet(State.PENDING, State.GRANTED)) answered.countDown() }
+        /** Ends the check as denied; true when this call ended it, so its caller may say why. */
+        fun end(): Boolean = state.compareAndSet(State.PENDING, State.DENIED).also { if (it) answered.countDown() }
+        /** The limit has passed: denied, even over a success that came in just now; true when no denial came first. */
+        fun expire(): Boolean = (state.getAndSet(State.DENIED) != State.DENIED).also { answered.countDown() }
+        /** False when nobody answered within [ms]. */
+        fun await(ms: Long): Boolean = answered.await(ms, TimeUnit.MILLISECONDS)
+        fun isOver(): Boolean = state.get() != State.PENDING
+        fun granted(): Boolean = state.get() == State.GRANTED
     }
 
     /** What to tell the user about a prompt error ([authNotice]); [signal] is the one that call passed to its own prompt. */
@@ -458,7 +479,7 @@ class AndroidPlatformHost(
         const val AUTH_NO_SCREEN_LOCK = "Set up a screen lock on this device, then try again."
         /** Shown when the check failed with an error that can also end a prompt that was already up. */
         const val AUTH_NOT_FINISHED = "The screen lock check didn't finish. Try again."
-        /** Shown when nobody answered the check in time, whether the system or our own limit ([AUTH_TIMEOUT_MS]) ended it. */
+        /** Shown, with the app on screen, when nobody answered the check in time, whether the system or our own limit ([AUTH_TIMEOUT_MS]) ended it. */
         const val AUTH_TIMED_OUT = "The screen lock check timed out. Try again."
         /**
          * Shown after too many failed tries. A permanent lockout does not end by waiting, only by unlocking the device
@@ -468,8 +489,8 @@ class AndroidPlatformHost(
 
         /**
          * The notice for a prompt error, or null to stay quiet: the user cancelled, or it was cancelled by
-         * us ([ownCancel]; our own time limit speaks for itself) or because the app left the screen. The system sends the same CANCELED when the
-         * sensor is busy, and then the tap must not seem to do nothing. No notice ever means "authenticated".
+         * us ([ownCancel]; our own time limit speaks for itself), or it was cancelled or timed out with the app off
+         * the screen. The system sends the same CANCELED when the sensor is busy, and then the tap must not seem to do nothing. No notice ever means "authenticated".
          * (A cancel button's own code does not occur: with the device credential allowed there is no such button.)
          */
         fun authNotice(errorCode: Int, ownCancel: Boolean, foreground: Boolean, deviceSecure: Boolean): String? {
@@ -477,7 +498,7 @@ class AndroidPlatformHost(
             val notFinished = if (deviceSecure) AUTH_NOT_FINISHED else AUTH_NO_SCREEN_LOCK
             return when (errorCode) {
                 BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED -> null
-                BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT -> if (ownCancel) null else AUTH_TIMED_OUT
+                BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT -> if (ownCancel || !foreground) null else AUTH_TIMED_OUT
                 BiometricPrompt.BIOMETRIC_ERROR_CANCELED -> if (ownCancel || !foreground) null else notFinished
                 BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT,
                 BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT -> AUTH_LOCKED_OUT

@@ -83,11 +83,11 @@ fun confirmSentence(ui: UiView, view: ConfirmView): String? {
         if (view.confirmDirected) "Only you and they can read it." else "Only you can read it."
     } else "Anyone can read it, forever."
     if (!view.confirmDirected) return "Publish a $kind note${if (view.confirmPrivate) " to your notebook" else ""}. $readers"
-    val recipients = view.confirmOutputs.filter { it.kind == "recipient" }
     val people = recipientCount(view)
     val who = view.confirmRecipientName.ifEmpty { if (people > 1) "$people recipients" else "the recipient" }
-    val gift = recipients.singleOrNull()?.amount?.filter(Char::isDigit)?.toLongOrNull()?.takeIf { it > DUST_SATS }
-    val send = if (gift != null) " and send them ${java.text.NumberFormat.getIntegerInstance().format(gift)} sats" else ""
+    // The gift row's own amount ([confirmGiftRow]), so the two never differ. With several people it is a total: not named here.
+    val gift = view.confirmGiftSats.takeIf { people == 1 && (it.filter(Char::isDigit).toLongOrNull() ?: 0) > DUST_SATS }
+    val send = if (gift != null) " and send them $gift sats" else ""
     return "Publish a $kind note to $who$send. $readers"
 }
 
