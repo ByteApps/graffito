@@ -57,6 +57,19 @@ fun satsText(value: String): String {
     return "$grouped sats"
 }
 
+/**
+ * The shell's coin summary as a total and what holds it: "5 coins · 287,390 sats across 3 notebooks" (or "… sats · 3
+ * notebooks") is "287,390 sats" over "5 coins in 3 notebooks"; the spending wallet's "91,500 sats · 3 coins" is
+ * "91,500 sats" over "3 coins". Null for any other line, which is then shown as it is.
+ */
+fun walletTotal(summary: String): Pair<String, String>? {
+    Regex("^(\\d+ coins?) · ([\\d,]+ sats)(?: across | · )(\\d+ notebooks?)$").find(summary)?.let {
+        val (coins, total, notebooks) = it.destructured
+        return total to "$coins in $notebooks"
+    }
+    return Regex("^([\\d,]+ sats) · (\\d+ coins?)$").find(summary)?.let { it.groupValues[1] to it.groupValues[2] }
+}
+
 /** The shell's coin status ("confirmed" / "unconfirmed") as a word. */
 private fun coinStatus(status: String): String = if (status.equals("confirmed", ignoreCase = true)) "Confirmed" else "Waiting for a block"
 
@@ -71,8 +84,8 @@ private fun coinSource(notebook: String): String = when {
  * The Wallet tab: the balance, the wallet's places and actions (Transactions, External wallets, combining coins, sending
  * everything out) as rows, then every coin the wallet holds. A notebook's coins and the spending wallet's are two
  * segments when the spending wallet is on. The "Combine coins" row says why it is off (fewer than two coins, or a sync
- * in progress); the shell's last message, where a refusal ("nothing to consolidate") lands, sits above the rows.
- * An empty wallet says so first and does not explain combining; while a sync runs it says it is syncing instead.
+ * in progress), and "Send all funds out" is off when neither segment has a coin; the shell's last message, where a refusal ("nothing to consolidate") lands, sits above the rows.
+ * An empty wallet says so first, then "0 sats"; while a sync runs it says it is syncing instead.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -84,11 +97,14 @@ fun CoinsScreen(ui: UiView, view: CoinsView, cb: CoinsCallbacks) {
     val canCombine = !ui.walletScanBusy && !ui.feesPending && count >= 2
     val reason = when {
         ui.walletScanBusy -> "Syncing your coins. Combine is available when it finishes."
-        count == 0 -> ""
+        count == 0 -> "Combining needs at least 2 coins."
         ui.feesPending -> "Fee rates are loading. Combine is available when they arrive."
         count < 2 -> "Combining needs at least 2 coins."
         else -> ""
     }
+    // A spending wallet not scanned yet may hold coins, so it does not count as empty.
+    val spendingUnknown = spendingSegment && ui.spendingBalanceLine.startsWith("not scanned")
+    val nothingToSend = !ui.walletScanBusy && !spendingUnknown && ui.coins.isEmpty() && view.spendingCoinsList.isEmpty()
     ScreenScaffold(
         Route.COINS, "Wallet", null,
         actions = {
@@ -110,7 +126,14 @@ fun CoinsScreen(ui: UiView, view: CoinsView, cb: CoinsCallbacks) {
                     )
                 }
                 val summary = if (onSpending) ui.spendingBalanceLine else ui.coinsSummary
-                if (summary.isNotEmpty()) {
+                val empty = count == 0 && !ui.walletScanBusy && !(onSpending && spendingUnknown)
+                val total = if (empty) "0 sats" to "" else walletTotal(summary)
+                if (total != null) {
+                    Column {
+                        Text(total.first, Modifier.testTag(Ids.COINS_SUMMARY), style = MaterialTheme.typography.headlineSmall)
+                        if (total.second.isNotEmpty()) Text(total.second, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                } else if (summary.isNotEmpty()) {
                     Text(summary, Modifier.testTag(Ids.COINS_SUMMARY), style = MaterialTheme.typography.titleMedium)
                 }
                 StatusLine(ui.status)
@@ -133,7 +156,10 @@ fun CoinsScreen(ui: UiView, view: CoinsView, cb: CoinsCallbacks) {
                             enabled = canCombine, reason = reason,
                         )
                         HorizontalDivider()
-                        NavRow("Send all funds out", "Sweep", Ids.SWEEP_OPEN, cb.onSendAllOut)
+                        NavRow(
+                            "Send all funds out", "Sweep", Ids.SWEEP_OPEN, cb.onSendAllOut,
+                            enabled = !nothingToSend, reason = if (nothingToSend) "No coins to send." else "",
+                        )
                         if (onSpending) {
                             HorizontalDivider()
                             NavRow("Scan for existing funds", "Look further back for coins this key already received", Ids.SPENDING_SCAN_DEEP, cb.onScanDeep)
