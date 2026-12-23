@@ -2389,7 +2389,10 @@ pub fn apply_active_bundle(&mut self, bundle: Result<app_core::notes_core::bundl
                     st.save_store();
                     st.set_sync_status(&crate::copy::up_to_date(stats.notes_seen));
                 }
-                Err(e) => st.view.ui.status = format!("apply failed: {e}").into(),
+                Err(e) => {
+                    let why = crate::app::util::without_addresses(&e.to_string());
+                    st.set_sync_status(&crate::copy::apply_failed(&why));
+                }
             }
         }
         Err(e) => {
@@ -2509,7 +2512,7 @@ pub fn apply_refresh_result(&mut self, r: RefreshResult) {
     // touch that line's wording/count) — a regression back to O(N) request
     // paths per scan must show up as a NUMBER here, never as a timeout
     // (`regtest-hides-cost-bugs`). Printed unconditionally (even if the
-    // apply itself failed and logged `cb: refresh err=…`/`apply failed`
+    // apply itself failed and logged `cb: refresh err=…`/`copy::apply_failed`
     // instead) since the request count is about the NETWORK cost of this
     // scan, independent of whether the store apply succeeded.
     println!(
