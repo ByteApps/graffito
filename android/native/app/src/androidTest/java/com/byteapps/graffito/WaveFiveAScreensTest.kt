@@ -184,7 +184,7 @@ class WaveFiveAScreensTest {
         rule.onNodeWithText("No coins yet", substring = true).assertIsDisplayed()
         rule.onNodeWithTag(Ids.CONSOLIDATE_WALLET_OPEN).assertIsNotEnabled()
         assertEquals(0, count(Ids.coinsRow(0)))
-        assertEquals("an empty wallet does not explain combining", 0, onText("Combining", substring = true))
+        assertEquals("the reason is all an empty wallet says about combining", 1, onText("Combining", substring = true))
         val empty = rule.onNodeWithText("No coins yet", substring = true).fetchSemanticsNode().boundsInRoot.top
         assertTrue("\"No coins yet\" comes first", empty < rule.onNodeWithTag(Ids.OPEN_ACTIVITY).fetchSemanticsNode().boundsInRoot.top)
         assertEquals("0 sats", textOf(Ids.COINS_SUMMARY))
