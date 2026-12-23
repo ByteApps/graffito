@@ -107,6 +107,13 @@ pub struct TxSummary {
     /// count, including ones from an external funding wallet. `None` when an
     /// input amount is unknown.
     pub total_leaving: Option<u64>,
+    /// Sats paid to outputs labelled "recipient" (a note's gifts, or a
+    /// sweep's destination), from the decoded values.
+    pub recipient_total: u64,
+    /// Sats paid to outputs that are neither a recipient nor the user's (kind
+    /// "other", plus any value an OP_RETURN burns). Whenever `fee` is known,
+    /// `fee + recipient_total + other_total == total_leaving`.
+    pub other_total: u64,
     /// Byte truth: the first OP_RETURN's PNTE header flags
     /// (`envelope::FLAG_*`), `None` when the tx carries no decodable note
     /// header (sweeps, consolidations, foreign OP_RETURNs).
@@ -244,12 +251,15 @@ pub fn summarize_signed_tx(raw_hex: &str, ctx: &ConfirmCtx) -> Result<TxSummary,
     let mut outputs = Vec::with_capacity(tx.output.len());
     let mut total_out: u64 = 0;
     let mut returning: u64 = 0;
+    let mut recipient_total: u64 = 0;
+    let mut other_total: u64 = 0;
     for txout in &tx.output {
         let value = txout.value.to_sat();
         total_out += value;
         let spk = txout.script_pubkey.as_bytes();
 
         if txout.script_pubkey.is_op_return() {
+            other_total += value;
             let is_pnte = op_return_payload(spk)
                 .map(|p| p.len() >= envelope::MAGIC.len() && p[..envelope::MAGIC.len()] == envelope::MAGIC)
                 .unwrap_or(false);
@@ -277,6 +287,7 @@ pub fn summarize_signed_tx(raw_hex: &str, ctx: &ConfirmCtx) -> Result<TxSummary,
 
         let Ok(addr) = Address::from_script(&txout.script_pubkey, ctx.network) else {
             warns.push("an output script couldn't be decoded to an address".to_string());
+            other_total += value;
             outputs.push(SummaryRow {
                 title: hex::encode(spk),
                 subtitle: "unrenderable output script".to_string(),
@@ -306,8 +317,10 @@ pub fn summarize_signed_tx(raw_hex: &str, ctx: &ConfirmCtx) -> Result<TxSummary,
         };
 
         outputs.push(SummaryRow { title: addr.to_string(), subtitle, amount: commas(value), kind: kind.to_string(), detail: String::new(), address_full: addr.to_string() });
-        if matches!(kind, "self" | "change") {
-            returning += value;
+        match kind {
+            "self" | "change" => returning += value,
+            "recipient" => recipient_total += value,
+            _ => other_total += value,
         }
     }
 
@@ -347,6 +360,8 @@ pub fn summarize_signed_tx(raw_hex: &str, ctx: &ConfirmCtx) -> Result<TxSummary,
         warn: if warns.is_empty() { None } else { Some(warns.join("; ")) },
         private_note: is_private_tx,
         total_leaving,
+        recipient_total,
+        other_total,
         note_flags: first_header.map(|(flags, ..)| flags),
         note_multi_count: first_header.and_then(|(_, multi, _)| multi),
     })
@@ -532,6 +547,17 @@ mod tests {
         // 100,000 in - 330 self - 98,980 change = 690 (360 fee + 330 gift).
         assert_eq!(sum.fee, Some(360));
         assert_eq!(sum.total_leaving, Some(690));
+        assert_eq!((sum.recipient_total, sum.other_total), (330, 0));
+        // With no recipient known the same output is a payment to a stranger, burnt
+        // and undecodable outputs count as other too, and the parts still make the total.
+        let recipient = ctx.recipient.take();
+        let mut odd = tx.clone();
+        odd.output[0].value = Amount::from_sat(7);
+        odd.output.push(txout(5, vec![0x51, 0x52]));
+        let odd = summarize_signed_tx(&raw_hex(&odd), &ctx).unwrap();
+        assert_eq!((odd.recipient_total, odd.other_total), (0, 330 + 7 + 5));
+        assert_eq!(odd.fee.unwrap() + odd.recipient_total + odd.other_total, odd.total_leaving.unwrap());
+        ctx.recipient = recipient;
         // A missing prevout makes the total unknowable.
         ctx.prevouts.clear();
         let unknown = summarize_signed_tx(&raw_hex(&tx), &ctx).unwrap();

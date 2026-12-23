@@ -1,0 +1,551 @@
+//! What the money screens say, against what the transaction does: the gift on
+//! Review, the "Send all funds out" estimate, the Combine headline and the
+//! refusal texts. Each test drives the real handlers on a stub `State` with a
+//! public test mnemonic; nothing touches the network.
+
+use super::*;
+use crate::{Route, TestHost};
+use app_core::notes_core::Network;
+use app_core::store::LedgerUtxo;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+const ABANDON: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+/// Account-level public key only: a watch-only wallet.
+const TPUB: &str = "tpubDDfvzhdVV4unsoKt5aE6dcsNsfeWbTgmLZPi8LQDYU2xixrYemMfWJ3BaVneH3u7DBQePdTwhpybaKRU95pi6PMUtLPBJLVQRpzEnjfjZzX";
+const RATE: &str = "7";
+
+static DIRS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn coin(n: u8, value: u64) -> LedgerUtxo {
+    LedgerUtxo { txid: hex::encode([n; 32]), vout: 0, value, height: Some(1), pending_spend: false }
+}
+
+/// Notebook 1 open with `first`'s coins, Notebook 2 on disk with `second`'s,
+/// and `change` on the change chain.
+fn wallet(material: &str, first: &[u64], second: &[u64], change: &[u64]) -> State {
+    let mut st =
+        State::stub(Arc::new(TestHost::new()), Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
+    st.data_dir = std::env::temp_dir().join(format!(
+        "graffito-money-text-{}-{}",
+        std::process::id(),
+        DIRS.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    ));
+    let _ = std::fs::remove_dir_all(&st.data_dir);
+    std::fs::create_dir_all(&st.data_dir).unwrap();
+    st.node_urls.insert("regtest".into(), "http://127.0.0.1:1".into());
+    st.activate(material, false).expect("activate");
+    st.ensure_notebook(0);
+    st.ensure_notebook(1);
+    let km = parse_key_material(material, Network::Regtest).unwrap();
+    st.nb_addrs = [0u32, 1]
+        .iter()
+        .map(|i| {
+            let id = realize(&km, Network::Regtest, 0, *i).unwrap();
+            (*i, id.address.clone(), hex::encode(&id.output_x()[..4]))
+        })
+        .collect();
+    let mut other = st.store.clone().unwrap();
+    other.address = st.nb_addrs[1].1.clone();
+    other.utxos = second.iter().enumerate().map(|(i, v)| coin(0x20 + i as u8, *v)).collect();
+    save_store_file(&*st.host, &other, &st.store_path_for(&st.nb_addrs[1].2.clone()));
+    st.store.as_mut().unwrap().utxos = first.iter().enumerate().map(|(i, v)| coin(0x10 + i as u8, *v)).collect();
+    st.change_coins = change
+        .iter()
+        .enumerate()
+        .map(|(i, v)| app_core::chain::ChangeCoin {
+            index: i as u32,
+            address: String::new(),
+            script_pubkey_hex: String::new(),
+            txid: hex::encode([0x30 + i as u8; 32]),
+            vout: 1,
+            value: *v,
+            confirmed: true,
+        })
+        .collect();
+    st
+}
+
+fn add_spending(st: &mut State, value: u64) {
+    st.spending_capable = true;
+    st.store.as_mut().unwrap().spending.enabled = true;
+    st.ensure_spending_source();
+    let address = st.spending_source.clone().unwrap().derive(0, 0).unwrap().address;
+    st.spending_coins =
+        vec![FundingUtxo { txid: "ab".repeat(32), vout: 0, value, address, chain: 0, index: 0, confirmed: true }];
+}
+
+/// A key nobody holds, as a regtest address: the generator's x, or 2G's.
+fn stranger(second: bool) -> String {
+    let x = if second {
+        "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
+    } else {
+        "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+    };
+    let x: [u8; 32] = hex::decode(x).unwrap().try_into().unwrap();
+    app_core::notes_core::address::taproot_address(Network::Regtest, &x)
+}
+
+fn open_sweep(st: &mut State, kind: &str) {
+    st.view.ui.sweep_kind = kind.into();
+    let dest = if kind == "consolidate" { st.ident.as_ref().unwrap().address.clone() } else { stranger(false) };
+    st.set_sweep_dest(dest);
+    st.view.sweep.sweep_tier = 3;
+    st.view.sweep.sweep_rate_text = RATE.into();
+    st.on_sweep_rate_changed();
+}
+
+// ---- the sweep estimate against the built transaction ------------------------
+
+/// (inputs, sats to the destination, fee) of what the send really built: the
+/// signed transaction on Review, or the unsigned PSBT for an outside signer.
+fn built(st: &mut State) -> (usize, u64, u64) {
+    st.on_sweep_send();
+    if let Some(p) = &st.pending_broadcast {
+        let tx: bitcoin::Transaction = bitcoin::consensus::encode::deserialize_hex(&p.raw_hex).unwrap();
+        let PendingPayload::Sweep { snap } = &p.payload else {
+            let PendingPayload::Consolidate { snap } = &p.payload else { panic!("kind {}", p.kind) };
+            return (tx.input.len(), tx.output[0].value.to_sat(), snap.fee);
+        };
+        return (tx.input.len(), tx.output[0].value.to_sat(), snap.fee);
+    }
+    let b = st.built_psbt.as_ref().unwrap_or_else(|| panic!("nothing was built: {}", st.view.ui.status));
+    let tx = &b.psbt.unsigned_tx;
+    (tx.input.len(), tx.output[0].value.to_sat(), b.fee)
+}
+
+/// The numbers the estimate must show are the transaction's own.
+fn assert_estimate_is_the_transaction(what: &str, mut st: State, kind: &str, want_inputs: usize) {
+    open_sweep(&mut st, kind);
+    let line = st.view.sweep.sweep_cost_line.clone();
+    let rows = st.view.sweep.sweep_coins.len();
+    let (inputs, received, fee) = built(&mut st);
+    assert_eq!(inputs, want_inputs, "{what}: the send's own coin set");
+    assert_eq!(rows, inputs, "{what}: every coin it spends is listed");
+    let want = if kind == "consolidate" {
+        format!("combines {inputs} coins → 1 · fee ~{fee} sats · keeps {received}")
+    } else {
+        format!("sweeps {} sats · fee ~{fee} sats · destination receives {received}", received + fee)
+    };
+    assert_eq!(line, want, "{what}");
+}
+
+#[test]
+fn the_sweep_estimate_prices_the_coins_the_send_spends() {
+    let w = |m: &str| wallet(m, &[50_000, 20_000], &[30_000], &[9_000, 8_000]);
+    assert_estimate_is_the_transaction("keyed sweep: notebooks and change", w(ABANDON), "sweep", 5);
+    let mut st = w(ABANDON);
+    add_spending(&mut st, 40_000);
+    assert_estimate_is_the_transaction("keyed sweep with the spending wallet", st, "sweep", 6);
+    assert_estimate_is_the_transaction("keyed combine: this notebook only", w(ABANDON), "consolidate", 2);
+    assert_estimate_is_the_transaction("watch-only sweep", w(TPUB), "sweep", 5);
+    assert_estimate_is_the_transaction("watch-only combine: every notebook", w(TPUB), "consolidate", 5);
+    // The estimate and the signing builder size a transaction with different
+    // functions: equal for any input count, across the varint step at 253.
+    for n in 1..300 {
+        for len in [22, 34] {
+            assert_eq!(
+                predict_keyspend_vsize(n, std::iter::once(len)),
+                app_core::notes_core::tx::estimate_sweep_vsize(n, len) as u64,
+                "{n} inputs, {len}"
+            );
+        }
+    }
+}
+
+/// A scan that lands while the form is open repaints it.
+#[test]
+fn a_finished_scan_updates_the_open_estimate() {
+    let mut st = wallet(ABANDON, &[50_000], &[], &[]);
+    open_sweep(&mut st, "sweep");
+    assert!(st.view.sweep.sweep_cost_line.starts_with("sweeps 50000 sats"));
+    let found = wallet(ABANDON, &[], &[], &[9_000]).change_coins;
+    st.apply_wallet_stores_refresh_result(WalletStoresRefreshResult {
+        purpose: WalletStoresPurpose::Notebooks,
+        fp8: st.notebooks_fp8.clone().unwrap(),
+        network: st.network,
+        account: st.account,
+        current_index: None,
+        current_address: None,
+        current_statuses: Vec::new(),
+        current_dropped_lookup: HashMap::new(),
+        current_dropped_unspent: HashMap::new(),
+        results: Vec::new(),
+        change: Ok(found),
+    });
+    assert!(st.view.sweep.sweep_cost_line.starts_with("sweeps 59000 sats"), "{}", st.view.sweep.sweep_cost_line);
+}
+
+/// The same for a scan of the open notebook alone.
+#[test]
+fn a_finished_notebook_scan_updates_the_open_estimate() {
+    use app_core::notes_core::bundle::{BundleUtxo, SyncBundle};
+    let mut st = wallet(ABANDON, &[50_000], &[], &[]);
+    open_sweep(&mut st, "sweep");
+    assert!(st.view.sweep.sweep_cost_line.starts_with("sweeps 50000 sats"));
+    let found = |n: u8, value| BundleUtxo { txid: hex::encode([n; 32]), vout: 0, value, height: Some(1), owner_address: None };
+    let bundle = SyncBundle {
+        network: "regtest".into(),
+        full: true,
+        tip_height: 2,
+        utxos: vec![found(0x51, 50_000), found(0x52, 7_000)],
+        ..Default::default()
+    };
+    st.apply_refresh_result(RefreshResult {
+        address: st.ident.as_ref().unwrap().address.clone(),
+        bundle: Some(Ok(bundle)),
+        new_stats: None,
+        statuses: Vec::new(),
+        dropped_lookup: HashMap::new(),
+        dropped_unspent: HashMap::new(),
+        paths: 1,
+        pages: 1,
+    });
+    assert!(st.view.sweep.sweep_cost_line.starts_with("sweeps 57000 sats"), "{}", st.view.sweep.sweep_cost_line);
+}
+
+#[test]
+fn a_fee_only_the_change_coins_can_pay_is_not_called_uncovered() {
+    let mut st = wallet(ABANDON, &[400], &[], &[100_000]);
+    open_sweep(&mut st, "sweep");
+    assert!(!st.view.sweep.sweep_cost_line.starts_with("balance "), "{}", st.view.sweep.sweep_cost_line);
+    st.on_sweep_send();
+    assert_eq!(st.view.ui.screen, Route::Confirm, "{}", st.view.ui.status);
+}
+
+#[test]
+fn an_estimate_the_send_would_refuse_reads_as_a_problem() {
+    // One coin, 111 vB at 7 sat/vB = 777: nothing left, a dust remainder, and just enough.
+    for (value, ok) in [(700u64, false), (777 + 329, false), (777 + 330, true)] {
+        let mut st = wallet(ABANDON, &[value], &[], &[]);
+        open_sweep(&mut st, "sweep");
+        let line = st.view.sweep.sweep_cost_line.clone();
+        st.on_sweep_send();
+        assert_eq!(st.view.ui.screen == Route::Confirm, ok, "{value}: {}", st.view.ui.status);
+        // `sweepCostIsProblem` on Android looks for this prefix.
+        assert_eq!(line.starts_with("balance "), !ok, "{value}: {line}");
+    }
+}
+
+#[test]
+fn an_estimate_with_an_outside_fee_wallet_matches_the_psbt() {
+    let mut fund_probe = wallet(ABANDON, &[], &[], &[]);
+    add_spending(&mut fund_probe, 1);
+    let wpkh = fund_probe.spending_source.clone().unwrap();
+    let taproot = FundingSource::parse(TPUB, Network::Regtest).unwrap();
+    for (src, material, want_inputs) in
+        [(&wpkh, ABANDON, 2 + 1), (&taproot, ABANDON, 2 + 1), (&wpkh, TPUB, 5 + 1), (&taproot, TPUB, 5 + 1)]
+    {
+        // Plenty (change comes back), a dust remainder, one sat short of the fee with change, too little for any fee.
+        for (fund, spare) in [(500_000u64, 0), (0, 100), (0, -1i64), (100, 0)] {
+            let mut st = wallet(material, &[50_000, 20_000], &[30_000], &[9_000, 8_000]);
+            st.funding = Some(src.clone());
+            let coin = |value| FundingUtxo {
+                txid: "ef".repeat(32),
+                vout: 0,
+                value,
+                address: src.derive(0, 0).unwrap().address,
+                chain: 0,
+                index: 0,
+                confirmed: true,
+            };
+            st.funding_coins = vec![coin(500_000)];
+            open_sweep(&mut st, "sweep");
+            st.view.sweep.sweep_fund_external = true;
+            if fund == 0 {
+                // Around the fee with a change output: no change is possible, so it all goes to the fee.
+                st.update_sweep_screen();
+                let line = &st.view.sweep.sweep_cost_line;
+                let fee: u64 = line.split("fee ~").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
+                st.funding_coins = vec![coin(fee.saturating_add_signed(spare))];
+            } else {
+                st.funding_coins = vec![coin(fund)];
+            }
+            st.on_toggle_sweep_fund_external(true);
+            let line = st.view.sweep.sweep_cost_line.clone();
+            st.on_sweep_send();
+            if fund == 100 {
+                assert!(st.built_psbt.is_none());
+                assert!(line.starts_with("funding wallet holds 100 sats"), "{line}");
+                continue;
+            }
+            let b = st.built_psbt.as_ref().unwrap_or_else(|| panic!("{line} / {}", st.view.ui.status));
+            assert_eq!(b.psbt.unsigned_tx.input.len(), want_inputs);
+            assert_eq!(
+                line,
+                format!(
+                    "destination receives {} sats in full · fee ~{} sats from the funding wallet ({} sats change back)",
+                    b.sent_to_recipient, b.fee, b.change
+                )
+            );
+        }
+    }
+}
+
+// ---- the gift on Review -------------------------------------------------------
+
+fn note_to_review(st: &mut State, to: Option<&str>, more: Vec<String>, gift: &str) {
+    st.view.ui.screen = Route::Compose;
+    st.settle_screens();
+    st.view.compose.compose_text = "hello".into();
+    st.view.compose.compose_private = false;
+    st.view.compose.fee_tier = 3;
+    st.view.compose.rate_text = "2".into();
+    st.view.compose.gift_sats = gift.into();
+    st.to_address = to.map(str::to_string);
+    st.to_addresses_extra = more;
+    st.payfrom_active_source = "notebook".into();
+    st.selected_coins = vec![(hex::encode([0x10; 32]), 0)];
+    st.refresh_compose_from("test");
+    st.on_compose_send();
+    assert_eq!(st.view.ui.screen, Route::Confirm, "status: {}", st.view.ui.status);
+}
+
+fn sats(s: &str) -> u64 {
+    if s.is_empty() { 0 } else { s.replace(',', "").parse().unwrap() }
+}
+
+/// Fee + gift + payments to others is the total, on whatever is on Review.
+fn assert_adds_up(st: &State) {
+    let c = &st.view.confirm;
+    let fee = sats(c.confirm_fee_line.split(" sats").next().unwrap());
+    assert_eq!(fee + sats(&c.confirm_gift_sats) + sats(&c.confirm_other_sats), sats(&c.confirm_total_sats), "{c:?}");
+}
+
+#[test]
+fn review_names_the_gift_from_the_signed_bytes() {
+    let mut st = wallet(ABANDON, &[200_000], &[], &[]);
+    let to = stranger(false);
+    note_to_review(&mut st, Some(&to), vec![], "1500");
+    assert_eq!(st.view.confirm.confirm_gift_sats, "1,500");
+    assert_eq!(st.view.confirm.confirm_other_sats, "");
+    assert_adds_up(&st);
+    // What is typed after signing changes nothing: the amount is the transaction's.
+    let pending = st.pending_broadcast.clone().unwrap();
+    st.view.compose.gift_sats = "9999".into();
+    let tx: bitcoin::Transaction = bitcoin::consensus::encode::deserialize_hex(&pending.raw_hex).unwrap();
+    let spk = Recipient::parse(Network::Regtest, &to).unwrap().spk;
+    let paid: u64 = tx.output.iter().filter(|o| o.script_pubkey.as_bytes() == spk).map(|o| o.value.to_sat()).sum();
+    assert_eq!(paid, 1_500);
+
+    // Two recipients: the sum.
+    st.on_confirm_cancel();
+    note_to_review(&mut st, Some(&to), vec![stranger(true)], "400");
+    assert_eq!(st.view.confirm.confirm_gift_sats, "800");
+    assert_adds_up(&st);
+
+    // A note to yourself gives nothing, and the last review's gift is gone.
+    st.on_confirm_cancel();
+    note_to_review(&mut st, None, vec![], "400");
+    assert_eq!(st.view.confirm.confirm_gift_sats, "");
+    assert_adds_up(&st);
+}
+
+/// The same rows when another device signs: every recipient is a recipient.
+#[test]
+fn an_outside_signed_note_to_two_people_counts_both_gifts() {
+    let mut st = wallet(TPUB, &[], &[], &[]);
+    let mut signer = wallet(ABANDON, &[], &[], &[]);
+    add_spending(&mut signer, 200_000);
+    st.funding = signer.spending_source.clone();
+    st.funding_coins = signer.spending_coins.clone();
+    st.view.ui.screen = Route::Compose;
+    st.settle_screens();
+    st.view.compose.compose_text = "hello".into();
+    st.view.compose.compose_private = false;
+    st.view.compose.fee_tier = 3;
+    st.view.compose.rate_text = "2".into();
+    st.view.compose.gift_sats = "400".into();
+    st.to_address = Some(stranger(false));
+    st.to_addresses_extra = vec![stranger(true)];
+    st.on_fund_build();
+    let mut psbt = st.built_psbt.as_ref().unwrap_or_else(|| panic!("{}", st.view.ui.status)).psbt.clone();
+    let km = parse_key_material(ABANDON, Network::Regtest).unwrap();
+    app_core::psbt_build::sign_own_wpkh_inputs(&mut psbt, &km, Network::Regtest, 0, &signer.spending_coins).unwrap();
+    st.set_confirm_from_psbt(psbt.clone());
+    assert_eq!(st.view.ui.screen, Route::Confirm, "{}", st.view.ui.status);
+    assert_eq!(st.view.confirm.confirm_gift_sats, "800");
+    assert_eq!(st.view.confirm.confirm_other_sats, "");
+    assert_eq!(st.view.confirm.confirm_outputs.iter().filter(|r| r.kind == "recipient").count(), 2);
+    assert_eq!(st.view.ui.confirm_warn, "", "no stranger is paid");
+    assert_adds_up(&st);
+    // An address the note was not written to keeps its warning, and is no gift.
+    st.watch_note.as_mut().unwrap().recipients.truncate(1);
+    st.set_confirm_from_psbt(psbt);
+    assert_eq!(st.view.confirm.confirm_gift_sats, "400");
+    assert_eq!(st.view.confirm.confirm_other_sats, "400");
+    assert!(st.view.ui.confirm_warn.contains("doesn't recognize"), "{}", st.view.ui.confirm_warn);
+    assert_adds_up(&st);
+}
+
+#[test]
+fn a_note_that_leaves_no_change_still_adds_up() {
+    // 1 coin of 900: what the fee leaves is below dust, so it goes to the fee.
+    let mut st = wallet(ABANDON, &[900], &[], &[]);
+    note_to_review(&mut st, Some(&stranger(false)), vec![], "330");
+    assert!(st.view.confirm.confirm_outputs.iter().all(|r| r.kind != "change"), "{:?}", st.view.confirm.confirm_outputs);
+    assert_eq!(st.view.confirm.confirm_gift_sats, "330");
+    assert_eq!(st.view.confirm.confirm_total_sats, "900");
+    assert_adds_up(&st);
+}
+
+#[test]
+fn sending_all_funds_out_is_not_a_gift() {
+    let mut st = wallet(ABANDON, &[50_000], &[], &[]);
+    open_sweep(&mut st, "sweep");
+    st.on_sweep_send();
+    assert_eq!(st.view.ui.screen, Route::Confirm, "{}", st.view.ui.status);
+    assert!(st.view.confirm.confirm_outputs.iter().any(|r| r.kind == "recipient"));
+    assert_eq!(st.view.confirm.confirm_gift_sats, "");
+}
+
+/// A resend knows no recipient, so the payment reads as "other", with its
+/// amount: the rows still add up to the total. With the note's coin pruned
+/// from the store the inputs read 0, and no total is shown at all.
+#[test]
+fn a_resent_note_shows_its_payment_as_other_and_no_false_total() {
+    let mut st = wallet(ABANDON, &[200_000], &[], &[]);
+    note_to_review(&mut st, Some(&stranger(false)), vec![], "1500");
+    let pending = st.pending_broadcast.clone().unwrap();
+    let PendingPayload::Compose { composed, text, private, change_to, created_at, .. } = &pending.payload else { panic!() };
+    app_core::compose::record_composed_note(
+        st.store.as_mut().unwrap(),
+        text,
+        *private,
+        change_to.as_deref(),
+        *created_at,
+        composed,
+    );
+    st.on_confirm_cancel();
+    st.enter_rebroadcast_confirm(pending.txid.clone(), true, pending.raw_hex.clone());
+    assert_eq!(st.view.confirm.confirm_gift_sats, "");
+    assert_eq!(st.view.confirm.confirm_other_sats, "1,500");
+    assert_adds_up(&st);
+
+    st.on_confirm_cancel();
+    st.store.as_mut().unwrap().utxos.clear();
+    st.enter_rebroadcast_confirm(pending.txid.clone(), true, pending.raw_hex.clone());
+    assert!(st.view.confirm.confirm_fee_line.starts_with("fee unknown"));
+    assert_eq!(st.view.confirm.confirm_total_sats, "", "no total from inputs that do not add up");
+}
+
+// ---- Combine ------------------------------------------------------------------
+
+fn combine_headline(st: &mut State, dest: u32) -> String {
+    st.fees = Some(FeeRates { fastest: 2.0, half_hour: 2.0, hour: 2.0, economy: 2.0, minimum: 1.0 });
+    st.fees_fetched_at = Some(std::time::Instant::now());
+    st.on_consolidate_wallet_open();
+    let addr = st.nb_addrs[dest as usize].1.clone();
+    let mut wc = st.wconsol.take().unwrap_or_else(|| panic!("{}", st.view.ui.status));
+    wc.dest_index = dest;
+    wc.dest_addr = addr;
+    wc.rate = 2.0;
+    st.build_wconsol_confirm(wc);
+    assert_eq!(st.view.ui.screen, Route::Confirm, "{}", st.view.ui.status);
+    let raw = st.pending_broadcast.as_ref().unwrap().raw_hex.clone();
+    let tx: bitcoin::Transaction = bitcoin::consensus::encode::deserialize_hex(&raw).unwrap();
+    let head = st.view.confirm.confirm_context.clone();
+    assert!(head.starts_with(&format!("Combine {} coins into one in ", tx.input.len())), "{head}");
+    head
+}
+
+#[test]
+fn the_combine_headline_counts_the_coins_and_names_the_notebook() {
+    let mut st = wallet(ABANDON, &[50_000, 20_000], &[30_000], &[]);
+    assert_eq!(
+        combine_headline(&mut st, 1),
+        "Combine 3 coins into one in Notebook 2. Their addresses become publicly linked."
+    );
+    // One notebook into itself links nothing new.
+    let mut st = wallet(ABANDON, &[50_000, 20_000], &[], &[]);
+    assert_eq!(combine_headline(&mut st, 0), "Combine 2 coins into one in Notebook 1.");
+    // One notebook into another links those two.
+    let mut st = wallet(ABANDON, &[50_000, 20_000], &[], &[]);
+    assert_eq!(
+        combine_headline(&mut st, 1),
+        "Combine 2 coins into one in Notebook 2. Their address becomes publicly linked to this notebook."
+    );
+}
+
+// ---- refusals and results -----------------------------------------------------
+
+#[test]
+fn an_empty_wallet_is_told_what_to_do() {
+    let mut st = wallet(ABANDON, &[50_000], &[], &[]);
+    st.on_consolidate_wallet_open();
+    assert_eq!(st.view.ui.status, "Combining needs at least 2 coins in your notebooks. Refresh, or add funds first.");
+    let mut st = wallet(ABANDON, &[], &[], &[]);
+    open_sweep(&mut st, "sweep");
+    // The cost line is matched by prefix on Android: unchanged.
+    assert_eq!(st.view.sweep.sweep_cost_line, "nothing to sweep — no spendable coins");
+    st.on_sweep_send();
+    assert_eq!(st.view.ui.status, "There are no coins to send. Refresh, or add funds first.");
+}
+
+#[test]
+fn a_scan_result_counts_notes_in_words() {
+    assert_eq!(crate::copy::up_to_date(0), "Up to date · 0 notes");
+    assert_eq!(crate::copy::up_to_date(1), "Up to date · 1 note");
+    assert_eq!(crate::copy::up_to_date(1_200), "Up to date · 1,200 notes");
+}
+
+#[test]
+fn a_refused_broadcast_says_what_happened_and_what_to_do() {
+    let base = "http://alice:hunter2@10.0.0.5:8332";
+    let say = |e: &str| broadcast_refused("Could not publish", e, base, "");
+    assert_eq!(
+        say("http: 400 Bad Request: bad-txns-in-belowout"),
+        "Could not publish: Your node said “400 Bad Request: bad-txns-in-belowout”. Check your node in Settings, then try again."
+    );
+    assert_eq!(
+        say("transport: error sending request for url (http://alice:hunter2@10.0.0.5:8332/)"),
+        "Could not publish: 10.0.0.5:8332 can't be reached. Check your connection and try again."
+    );
+    assert_eq!(
+        broadcast_refused("Could not publish", "transport: reset", "", ""),
+        "Could not publish: Your node can't be reached. Check your connection and try again."
+    );
+    // The fee refusal keeps the exact sentence the "Change fee" button depends on.
+    assert_eq!(say("http: 400: min relay fee not met, 1 < 2"), format!("Could not publish: {}", crate::copy::NODE_FEE_TOO_LOW));
+    assert_eq!(say("http: 429 Too Many Requests: <html>"), "Could not publish: The server is busy. Wait a moment and try again.");
+    assert_eq!(say("http:"), "Could not publish: Your node refused it and gave no reason. Check your node in Settings, then try again.");
+}
+
+#[test]
+fn a_refusal_never_repeats_a_url_or_a_login() {
+    for raw in [
+        "http: 502: upstream http://alice:hunter2@10.0.0.5:8332/wallet failed",
+        "http: 502: upstream http://alice:hunter2 with spaces@10.0.0.5:8332/ failed",
+        "http: 502: alice:hunter2@10.0.0.5 failed",
+        "bad node url: bitcoind+http://alice:hunter2@10.0.0.5",
+        "HTTP: 502: see (https://10.0.0.5/hunter2?x=alice)",
+    ] {
+        let s = broadcast_refused("Could not publish", raw, "http://alice:hunter2@10.0.0.5:8332", "");
+        for bad in ["hunter2", "alice", "://", "@", "with spaces"] {
+            assert!(!s.contains(bad), "{bad} in {s}");
+        }
+        assert!(s.starts_with("Could not publish: "), "{s}");
+    }
+}
+
+/// Each result handler really uses the new texts (not only the helper).
+#[test]
+fn the_result_handlers_show_the_plain_texts() {
+    let mut st = wallet(ABANDON, &[50_000], &[], &[]);
+    let refused = || Err("http: 400: bad-txns-in-belowout".to_string());
+    st.apply_notebook_compose_result(NotebookComposeResult {
+        note_id: "n1".into(),
+        fee: 1,
+        vsize: 1,
+        to: None,
+        private: false,
+        pq_flags: 0,
+        result: refused(),
+    });
+    assert_eq!(
+        st.view.ui.status,
+        "Could not publish: Your node said “400: bad-txns-in-belowout”. The note is saved. Send it again from this list."
+    );
+    st.apply_act_retry_result(ActRetryResult { ref_id: "n1".into(), result: refused() });
+    assert!(st.view.ui.status.starts_with("Could not send again: Your node said"), "{}", st.view.ui.status);
+}

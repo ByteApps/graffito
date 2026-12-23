@@ -70,6 +70,13 @@ pub(crate) struct ConfirmFacts {
     pub directed: bool,
     pub recipient_name: String,
     pub total_sats: String,
+    pub gift_sats: String,
+    pub other_sats: String,
+}
+
+/// Grouped sats, "" for zero.
+fn nonzero(sats: u64) -> String {
+    if sats == 0 { String::new() } else { commas(sats) }
 }
 
 pub(crate) fn confirm_facts(sum: &app_core::confirm::TxSummary, ctx: &app_core::confirm::ConfirmCtx) -> ConfirmFacts {
@@ -86,7 +93,13 @@ pub(crate) fn confirm_facts(sum: &app_core::confirm::TxSummary, ctx: &app_core::
         private: sum.private_note,
         directed: recipient_rows > 0,
         recipient_name,
-        total_sats: sum.total_leaving.map(commas).unwrap_or_default(),
+        // No fee means the input amounts are unknown or inconsistent (e.g. a
+        // stored record whose coins are pruned reads 0): no total either.
+        total_sats: sum.fee.and(sum.total_leaving).map(commas).unwrap_or_default(),
+        // Only a note gives a gift: a sweep labels its destination
+        // "recipient" too, and carries no note header.
+        gift_sats: if sum.note_flags.is_some() { nonzero(sum.recipient_total) } else { String::new() },
+        other_sats: nonzero(sum.other_total),
     }
 }
 
@@ -668,6 +681,8 @@ pub fn show_confirm(&mut self, pending: PendingBroadcast, ctx: app_core::confirm
     st.view.confirm.confirm_readers = readers_line(sum.note_flags, sum.note_multi_count, &facts.recipient_name);
     st.view.confirm.confirm_recipient_name = facts.recipient_name;
     st.view.confirm.confirm_total_sats = facts.total_sats;
+    st.view.confirm.confirm_gift_sats = facts.gift_sats;
+    st.view.confirm.confirm_other_sats = facts.other_sats;
     // Always assigned (empty when not bound), so a previous review's text
     // can never survive into this one. Never logged.
     st.view.confirm.confirm_note_plaintext = compose_plaintext(&pending, &sum)
@@ -838,9 +853,17 @@ pub fn set_confirm_from_psbt(&mut self, psbt: bitcoin::Psbt) {
     };
 
     let (self_spks, spending_spks) = st.confirm_self_spks();
-    let recipient_name = recipient_addr.as_deref().and_then(|a| {
+    let contact_name = |a: &str| -> Option<String> {
         st.contacts.iter().find(|c| c.address == a && !c.name.is_empty()).map(|c| c.name.clone())
-    });
+    };
+    let recipient_name = recipient_addr.as_deref().and_then(contact_name);
+    // Every recipient of a multi-recipient note, as the in-app signing paths
+    // pass them (empty otherwise). With the first alone, the others read as
+    // payments to strangers and the gift row counted one person.
+    let recipients: Vec<(String, Option<String>)> = match &st.watch_note {
+        Some(wn) if st.watch_spend.is_none() => wn.recipients.iter().map(|a| (a.clone(), contact_name(a))).collect(),
+        _ => Vec::new(),
+    };
     let confirm_ctx = app_core::confirm::ConfirmCtx {
         network: btc_net,
         prevouts,
@@ -849,7 +872,7 @@ pub fn set_confirm_from_psbt(&mut self, psbt: bitcoin::Psbt) {
         expected_change: change_addr,
         recipient: recipient_addr,
         recipient_name,
-        recipients: Vec::new(),
+        recipients,
         note_preview,
         tip_height: st.confirm_tip_height(),
     };
@@ -1349,6 +1372,8 @@ mod confirm_facts_tests {
             warn: None,
             private_note: private,
             total_leaving: leaving,
+            recipient_total: 0,
+            other_total: 0,
             note_flags: None,
             note_multi_count: None,
         }

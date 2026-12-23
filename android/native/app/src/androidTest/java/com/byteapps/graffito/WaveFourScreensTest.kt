@@ -306,6 +306,36 @@ class WaveFourScreensTest {
         rule.onNodeWithText("Publish a public note to", substring = true).assertIsDisplayed()
     }
 
+    /** Review's summary card as read top to bottom: label, value, label, value. */
+    private fun summaryRows(): List<String> =
+        rule.onNodeWithTag(Ids.CONFIRM_SUMMARY).fetchSemanticsNode().children
+            .flatMap { it.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.Text) { emptyList() } }.map { it.text }
+
+    @Test fun theSummaryNamesTheGiftBetweenTheFeeAndTheTotal() {
+        val v = fixture("confirm")
+        show(v)
+        assertEquals(listOf("Fee", v.confirm.confirmFeeLine, "Gift to Bob", "330 sats", "Total", "690 sats"), summaryRows())
+    }
+
+    @Test fun theSummaryCountsSeveralGiftsAndShowsOtherPayments() {
+        val v = fixture("confirm")
+        val to = v.confirm.confirmOutputs.first { it.kind == "recipient" }
+        val three = v.confirm.confirmOutputs + to.copy(addressFull = "bcrt1pann") + to.copy(addressFull = "bcrt1pcid")
+        show(v.copy(confirm = v.confirm.copy(
+            confirmOutputs = three, confirmRecipientName = "", confirmGiftSats = "990", confirmOtherSats = "1,000", confirmTotalSats = "2,350")))
+        assertEquals(
+            listOf("Fee", v.confirm.confirmFeeLine, "Gifts to 3 people", "990 sats", "To other addresses", "1,000 sats", "Total", "2,350 sats"),
+            summaryRows(),
+        )
+    }
+
+    @Test fun theSummaryHasNoGiftRowWithoutAGift() {
+        val v = fixture("confirm")
+        // Moving funds: a "recipient" output but no gift from the shell. No total when the inputs are unknown.
+        show(v.copy(confirm = v.confirm.copy(confirmNote = "", confirmGiftSats = "", confirmTotalSats = "")))
+        assertEquals(listOf("Fee", v.confirm.confirmFeeLine), summaryRows())
+    }
+
     @Test fun confirmWhileBroadcastingIsDisabledAndSaysPublishing() {
         val v = fixture("confirm")
         show(v.copy(confirm = v.confirm.copy(walletTxBusy = true)))
@@ -329,7 +359,7 @@ class WaveFourScreensTest {
         tap(Ids.COMPOSE_CHANGE_FEE)
         assertEquals(listOf<Action>(Action.Compose(ComposeAction.ChangeFee)), sent)
         // Any other status: no Change fee button.
-        views = r.copy(ui = r.ui.copy(status = "broadcast failed: missing inputs", statusFeeTooLow = false))
+        views = r.copy(ui = r.ui.copy(status = "Could not publish: Inputs missing or already spent — this transaction can't be sent. Refresh to see the latest state.", statusFeeTooLow = false))
         rule.waitForIdle()
         assertEquals(0, count(Ids.COMPOSE_CHANGE_FEE))
     }
@@ -346,8 +376,8 @@ class WaveFourScreensTest {
 
     @Test fun aBroadcastFailureIsShownWithTheShellsReason() {
         val v = fixture("confirm")
-        show(v.copy(ui = v.ui.copy(status = "broadcast failed: the node refused the transaction (min relay fee not met)")))
-        rule.onNodeWithText("broadcast failed", substring = true).assertIsDisplayed()
+        show(v.copy(ui = v.ui.copy(status = "Could not publish: Your node said “400: bad-txns-in-belowout”. Check your node in Settings, then try again.")))
+        rule.onNodeWithText("bad-txns-in-belowout", substring = true).assertIsDisplayed()
         rule.onNodeWithTag(Ids.CONFIRM_BROADCAST).assertIsEnabled()
     }
 

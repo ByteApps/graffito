@@ -284,6 +284,78 @@ pub fn friendly_net_err(raw: &str) -> String {
     }
 }
 
+/// `raw` with every address taken out: a node or a proxy in front of it can
+/// echo the URL it was asked for, with the login in it. Anything that holds a
+/// "://" or an "@" goes, and so does all text from a scheme to a later "@"
+/// (a password may contain spaces).
+fn without_addresses(raw: &str) -> String {
+    let words: Vec<&str> = raw.split_whitespace().collect();
+    let scheme = words.iter().position(|w| w.contains("://"));
+    let login_end = words.iter().rposition(|w| w.contains('@'));
+    words
+        .iter()
+        .enumerate()
+        .filter(|(i, w)| {
+            let in_login = matches!((scheme, login_end), (Some(a), Some(b)) if a <= *i && *i <= b);
+            !(in_login || w.contains("://") || w.contains('@'))
+        })
+        .map(|(_, w)| *w)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The status for a broadcast that did not go through: what failed (`what`,
+/// e.g. "Could not publish"), why, and what to do. A known refusal keeps the
+/// one phrase [`map_broadcast_rejection`] gives it, any other keeps the node's
+/// own reason, never a URL or a login. `next` replaces the default advice
+/// when the screen has its own (e.g. the note is saved); "" keeps it. The
+/// `cb:` log line at each call site keeps the raw error.
+pub fn broadcast_refused(what: &str, e: &str, base_url: &str, next: &str) -> String {
+    let lower = e.to_ascii_lowercase();
+    let (why, advice) = if lower.starts_with("transport: ") {
+        let host = host_of(base_url);
+        // "your node" when no address is known: it starts the sentence.
+        let host = if host == "your node" { "Your node" } else { host.as_str() };
+        (format!("{host} can't be reached."), "Check your connection and try again.")
+    } else if map_broadcast_rejection(e) == Some(crate::copy::NODE_FEE_TOO_LOW) {
+        // `ui.status_fee_too_low` looks for this exact sentence, which ends in its own advice.
+        (crate::copy::NODE_FEE_TOO_LOW.to_string(), "")
+    } else if let Some(known) = map_broadcast_rejection(e) {
+        // The "not final" phrase already says when to try again.
+        (sentence(known), if known.starts_with("not final") { "" } else { "Refresh to see the latest state." })
+    } else if lower.starts_with("429") || lower.starts_with("http: 429") {
+        ("The server is busy.".to_string(), "Wait a moment and try again.")
+    } else {
+        let reason = friendly_net_err(&without_addresses(e));
+        let why = match reason.strip_prefix("http:").map(|said| said.trim_matches([':', '.', ' '])) {
+            Some("") => "Your node refused it and gave no reason.".to_string(),
+            Some(said) => format!("Your node said \u{201c}{said}\u{201d}."),
+            None => sentence(&reason),
+        };
+        (why, "Check your node in Settings, then try again.")
+    };
+    let tail = if next.is_empty() { advice } else { next };
+    format!("{what}: {why} {tail}").trim_end().to_string()
+}
+
+/// `s` with a capital first letter and a full stop.
+fn sentence(s: &str) -> String {
+    let mut c = s.chars();
+    let mut out: String = c.next().map(|f| f.to_uppercase().collect()).unwrap_or_default();
+    out.push_str(c.as_str());
+    if !out.ends_with(['.', '!', '?']) {
+        out.push('.');
+    }
+    out
+}
+
+/// True when the node refused a broadcast because the tx's inputs are gone
+/// (spent elsewhere, or never existed on this chain).
+pub fn is_missing_inputs_rejection(e: &str) -> bool {
+    let lower = e.to_ascii_lowercase();
+    ["missing inputs", "missingorspent", "bad-txns-inputs-missingorspent"].iter().any(|s| lower.contains(s))
+}
+
 /// U5 (`../plans/PLAN-graffito-app-core-rpc.md` §2.1/§2.4): Bitcoin Core's
 /// rejection vocabulary — `testmempoolaccept` reject-reason tokens
 /// (`"txn-already-known"`, `"min relay fee not met, ..."`,
@@ -304,13 +376,6 @@ pub fn friendly_net_err(raw: &str) -> String {
 /// Esplora don't even agree on where in the string the reason token sits.
 /// `None` for anything not recognized — the existing pass-through/
 /// [`friendly_net_err`] path handles those exactly as before.
-/// True when the node refused a broadcast because the tx's inputs are gone
-/// (spent elsewhere, or never existed on this chain).
-pub fn is_missing_inputs_rejection(e: &str) -> bool {
-    let lower = e.to_ascii_lowercase();
-    ["missing inputs", "missingorspent", "bad-txns-inputs-missingorspent"].iter().any(|s| lower.contains(s))
-}
-
 pub fn map_broadcast_rejection(e: &str) -> Option<&'static str> {
     let lower = e.to_ascii_lowercase();
     const ALREADY: &[&str] = &[

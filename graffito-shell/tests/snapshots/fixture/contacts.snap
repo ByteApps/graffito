@@ -852,6 +852,8 @@ Views {
         confirm_note_plaintext: <redacted, 0 bytes>,
         confirm_readers: "Anyone can read it on the blockchain, forever.",
         wallet_tx_busy: false,
+        confirm_gift_sats: "330",
+        confirm_other_sats: "",
     },
     coins: CoinsView {
         spending_coins_list: [],

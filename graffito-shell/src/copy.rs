@@ -24,6 +24,36 @@ pub const BOOT_CHECK_PENDING_STATUS: &str = "Still checking for a saved key. Try
 /// accepted one (a restore's keychain read): refused and answered, never held.
 pub const WELCOME_BUSY_STATUS: &str = "Still working on the last step. Try again in a moment.";
 
+/// `ui.status` when a send of all funds finds no coins.
+pub const NOTHING_TO_SEND: &str = "There are no coins to send. Refresh, or add funds first.";
+
+/// `ui.status` when combining across notebooks finds fewer than two coins.
+pub const COMBINE_NEEDS_TWO_WALLET: &str = "Combining needs at least 2 coins in your notebooks. Refresh, or add funds first.";
+
+/// The same for one notebook.
+pub const COMBINE_NEEDS_TWO_NOTEBOOK: &str = "Combining needs at least 2 coins in this notebook. Refresh, or add funds first.";
+
+/// The same for the spending wallet.
+pub const COMBINE_NEEDS_TWO_SPENDING: &str = "Combining needs at least 2 coins in your spending wallet. Refresh, or add funds first.";
+
+/// `ui.status` after a scan: "Up to date · 1 note".
+pub fn up_to_date(notes: usize) -> String {
+    format!("Up to date \u{b7} {} note{}", commas(notes as u64), if notes == 1 { "" } else { "s" })
+}
+
+/// Review's headline for combining `coins` coins held by `sources` notebooks
+/// into the notebook called `dest`; `dest_is_source`: it holds some of them.
+/// The privacy sentence appears only when the transaction ties two or more
+/// addresses together.
+pub fn combine_review(coins: usize, dest: &str, sources: usize, dest_is_source: bool) -> String {
+    let head = format!("Combine {} coins into one in {dest}.", commas(coins as u64));
+    match sources {
+        0 | 1 if dest_is_source => head,
+        0 | 1 => format!("{head} Their address becomes publicly linked to this notebook."),
+        _ => format!("{head} Their addresses become publicly linked."),
+    }
+}
+
 /// Node health: the node did not answer (the cause goes to the log, not here).
 pub const NODE_UNREACHABLE: &str = "Couldn't reach the node. Check the address and that the node is running.";
 
