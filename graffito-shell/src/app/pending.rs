@@ -863,6 +863,15 @@ pub struct NodeHealthResult {
 }
 
 
+/// What started a scan of the spending wallet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpendingScanStart {
+    /// The end of a refresh of the Wallet tab, on its own.
+    AfterNotebooks,
+    /// Anything else: the user, or a screen that needs the coins.
+    Direct,
+}
+
 /// One finished spending-wallet scan (worker thread), waiting to be applied
 /// on the UI thread. (fp8, network, account) guards staleness — switching
 /// identity/network/account mid-scan drops the result, same pattern as
@@ -1191,6 +1200,8 @@ pub fn apply_act_retry_result(&mut self, r: ActRetryResult) {
                 "This note can't be sent again: its coins were spent. Write it again to publish it.".to_string()
             } else if is_missing_inputs_rejection(&e) {
                 "This transaction can't be sent again: its coins were spent elsewhere.".to_string()
+            } else if is_fee_refusal(&e) {
+                format!("Could not send again: {}", crate::copy::node_fee_too_low_resend(is_note))
             } else {
                 st.broadcast_refused("Could not send again", &e, "")
             }
@@ -1222,7 +1233,16 @@ pub fn apply_act_bump_result(&mut self, r: ActBumpResult) {
         }
         Err(e) => {
             println!("cb: act-bump ref={} broadcast err={e}", r.ref_id);
-            st.view.ui.status = st.broadcast_refused("Could not speed up", &e, "");
+            st.view.ui.status = if is_fee_refusal(&e) {
+                // The note already has the replacement's txid as its id.
+                let is_note = st
+                    .store
+                    .as_ref()
+                    .is_some_and(|s| s.notes.iter().any(|n| n.note_id == r.txid || n.note_id == r.ref_id));
+                format!("Could not speed up: {}", crate::copy::node_fee_too_low_speed_up(is_note))
+            } else {
+                st.broadcast_refused("Could not speed up", &e, "")
+            };
             show_toast(&mut st.view, &broadcast_refused_toast("Could not speed up", &e));
         }
     }
@@ -2257,7 +2277,8 @@ pub fn refresh_async(&mut self) {
 /// a failure is shown, without "tap refresh". It stays until a scan of the
 /// same kind goes well: a network switch scans the notebooks and the spending
 /// wallet at once, and one says nothing about the other. The screen's own
-/// messages stay too.
+/// messages stay too. The spending wallet's scan has its own rules on top:
+/// [`Self::show_spending_scan`] and [`Self::apply_spending_refresh_result`].
 pub fn set_sync_status(&mut self, text: &str) {
     if self.view.ui.screen != Route::Settings || crate::copy::is_sync_failure(text) {
         self.view.ui.status = text.into();
@@ -2267,13 +2288,50 @@ pub fn set_sync_status(&mut self, text: &str) {
     self.settle_settings_status();
 }
 
-/// The end of a wallet-wide scan: no status, except that Settings keeps its
-/// own messages and the failure the scan has just reported.
-fn end_wallet_sync_status(&mut self) {
-    if self.view.ui.screen != Route::Settings {
+/// Say that the spending wallet's scan runs. The one that follows a notebook
+/// scan on its own leaves that scan's failure on screen, and says nothing on a
+/// form ([`Self::shows_wallet_scan_result`]).
+pub(crate) fn show_spending_scan(&mut self, start: SpendingScanStart) {
+    if start == SpendingScanStart::Direct
+        || (self.shows_wallet_scan_result() && !crate::copy::is_notes_sync_failure(&self.view.ui.status))
+    {
+        self.set_sync_status(crate::copy::SCANNING_SPENDING);
+    }
+}
+
+/// Whether the screen gives the result of a wallet-wide scan: those with a
+/// refresh of the notes, which a failure tells the user to tap, and Settings,
+/// which words it for itself. The others have forms and messages of their own.
+fn shows_wallet_scan_result(&self) -> bool {
+    matches!(
+        self.view.ui.screen,
+        Route::Notebooks | Route::Home | Route::Coins | Route::Activity | Route::Settings
+    )
+}
+
+/// The end, on a form, of the spending scan that follows a refresh: only its
+/// own progress goes, and with a good scan the failure of an older one.
+fn end_quiet_spending_scan(&mut self, good: bool) {
+    let shown = &self.view.ui.status;
+    if shown == crate::copy::SCANNING_SPENDING
+        || (good && crate::copy::ends_sync_failure(crate::copy::SPENDING_SCANNED, shown))
+    {
         self.view.ui.status = "".into();
     }
-    self.settle_settings_status();
+}
+
+/// The end of a wallet-wide scan. One that went well leaves no status, except
+/// that Settings keeps its own messages. One that failed, in any notebook or
+/// on the change chain, leaves its failure (`failed`: the first error) until
+/// the next good one.
+fn end_wallet_sync_status(&mut self, failed: Option<&str>) {
+    if let Some(e) = failed {
+        self.set_sync_status(&self.notes_scan_failed(e));
+    } else if self.view.ui.screen != Route::Settings {
+        self.view.ui.status = "".into();
+    } else {
+        self.set_sync_status(crate::copy::UP_TO_DATE);
+    }
 }
 
 /// On Settings, drop a scan's progress or success and reword its failure (see
@@ -2389,7 +2447,7 @@ pub fn apply_active_bundle(&mut self, bundle: Result<app_core::notes_core::bundl
         }
         Err(e) => {
             println!("cb: refresh err={e}");
-            st.set_sync_status(crate::copy::SYNC_FAILED);
+            st.set_sync_status(&st.notes_scan_failed(&e));
         }
     }
     st.update_home();
@@ -2550,7 +2608,11 @@ pub fn apply_wallet_stores_refresh_result(&mut self, r: WalletStoresRefreshResul
         || st.account != r.account
     {
         println!("cb: {label} stale-drop");
-        st.end_wallet_sync_status();
+        // Its progress goes; a failure on screen is a newer scan's.
+        if st.view.ui.screen != Route::Settings && !crate::copy::is_sync_failure(&st.view.ui.status) {
+            st.view.ui.status = "".into();
+        }
+        st.settle_settings_status();
         return;
     }
     // Taproot change-chain coins (unit 3): folds into the SAME (fp8,
@@ -2558,10 +2620,10 @@ pub fn apply_wallet_stores_refresh_result(&mut self, r: WalletStoresRefreshResul
     // needed. On error, leave `st.change_coins` at its last-known value
     // (same "don't clobber on failure" rule the spending scan uses)
     // rather than blanking a screen the user is actively looking at.
-    match r.change {
+    match &r.change {
         Ok(coins) => {
             println!("cb: change-coins n={}", coins.len());
-            st.change_coins = coins;
+            st.change_coins = coins.clone();
             // Stamp the context so activate() knows these coins belong to
             // the CURRENT (fp8, network, account) and may survive a
             // same-context notebook switch (unit 7 fix).
@@ -2569,6 +2631,11 @@ pub fn apply_wallet_stores_refresh_result(&mut self, r: WalletStoresRefreshResul
         }
         Err(e) => println!("cb: change-scan err={e}"),
     }
+    let failed = r.results.iter().find_map(|n| n.bundle.as_ref().err()).or(r.change.as_ref().err()).cloned();
+    // The open notebook's results were fetched but could not be used.
+    let mut not_applied = false;
+    // What this screen shows, before a result is applied and says its own.
+    let shown = st.view.ui.status.clone();
     let material =
         st.keys.material.as_deref().and_then(|m| parse_key_material(m, st.network).ok());
     let notebook_spks = st.notebook_spks_for();
@@ -2591,6 +2658,7 @@ pub fn apply_wallet_stores_refresh_result(&mut self, r: WalletStoresRefreshResul
             st.apply_active_bundle(nr.bundle.clone(), &r.current_statuses, &r.current_dropped_lookup, &r.current_dropped_unspent, // The wallet-wide refresh doesn't stats-pre-check (yet)
                 // — leave the store's fingerprint stamp alone.
                 None, );
+            not_applied = nr.bundle.is_ok() && crate::copy::is_notes_sync_failure(&st.view.ui.status);
         } else if let (Ok(bundle), Some(material)) = (&nr.bundle, &material) {
             if st.apply_bundle_to_notebook_file(material, &notebook_spks, &spending_window_spks, nr.index, bundle, ) {
                 scanned += 1;
@@ -2599,7 +2667,15 @@ pub fn apply_wallet_stores_refresh_result(&mut self, r: WalletStoresRefreshResul
     }
     scanned += 1; // the snapshot-time-active notebook, unconditionally
     println!("cb: {label} notebooks={scanned}");
-    st.end_wallet_sync_status();
+    if !st.shows_wallet_scan_result() {
+        // The user has moved on: this screen keeps its own status. The scan's
+        // progress goes, and with a good scan the failure of an older one.
+        let good = failed.is_none() && !not_applied;
+        let over = shown == crate::copy::SYNCING || (good && crate::copy::is_notes_sync_failure(&shown));
+        st.view.ui.status = if over { "".into() } else { shown };
+    } else if !not_applied {
+        st.end_wallet_sync_status(failed.as_deref());
+    }
     // Repaint the Coins screen/card regardless of which ↻ kicked this
     // scan off — `update_wallet_coins` is a pure re-derive from `st`
     // (no side effects), and the change coins it now folds in just
@@ -2610,7 +2686,7 @@ pub fn apply_wallet_stores_refresh_result(&mut self, r: WalletStoresRefreshResul
             if st.spending_capable
                 && st.store.as_ref().map(|s| s.spending.enabled).unwrap_or(false)
             {
-                st.spending_refresh_async();
+                st.spending_scan_async(SPENDING_GAP_SHALLOW, SpendingScanStart::AfterNotebooks);
             }
             st.refresh_compose();
         }
@@ -2860,7 +2936,7 @@ pub fn fees_landed(&mut self) {
 /// increment + status only fire when [`scan_lane_submit`] returns `true`.
 pub fn spending_refresh_async(&mut self) {
     let st = self;
-    st.spending_scan_async(SPENDING_GAP_SHALLOW);
+    st.spending_scan_async(SPENDING_GAP_SHALLOW, SpendingScanStart::Direct);
 }
 
 /// Manual "Scan for existing funds…" deep scan (network-efficiency
@@ -2874,10 +2950,10 @@ pub fn spending_refresh_async(&mut self) {
 pub fn spending_scan_deep_async(&mut self) {
     let st = self;
     println!("cb: spending-scan-deep");
-    st.spending_scan_async(SPENDING_GAP_DEEP);
+    st.spending_scan_async(SPENDING_GAP_DEEP, SpendingScanStart::Direct);
 }
 
-pub fn spending_scan_async(&mut self, gap: u32) {
+pub fn spending_scan_async(&mut self, gap: u32, start: SpendingScanStart) {
     let st = self;
     if !st.spending_capable {
         return;
@@ -2905,6 +2981,11 @@ pub fn spending_scan_async(&mut self, gap: u32) {
     // refresh, ↻, sweep-open) rescans the new context.
     if st.scan_gate.spending_busy() {
         println!("cb: spending-refresh coalesced");
+        // The running scan may have kept quiet about itself; this caller's does not.
+        if st.spending_scan_follows || crate::copy::is_notes_sync_failure(&st.view.ui.status) {
+            st.show_spending_scan(start);
+        }
+        st.spending_scan_follows &= start == SpendingScanStart::AfterNotebooks;
         return;
     }
     let Some(material) = st.keys.material.clone() else { return };
@@ -2939,7 +3020,8 @@ pub fn spending_scan_async(&mut self, gap: u32) {
         post(&weak, move |st| st.apply_spending_refresh_result(r));
     };
     if scan_lane_submit(key, job) {
-        st.set_sync_status(crate::copy::SCANNING_SPENDING);
+        st.show_spending_scan(start);
+        st.spending_scan_follows = start == SpendingScanStart::AfterNotebooks;
         st.scan_gate.admit_spending();
         st.update_scan_gate();
     }
@@ -2972,6 +3054,7 @@ pub fn apply_spending_refresh_result(&mut self, r: SpendingRefreshResult) {
     // stale-dropped scan must not wedge the gate closed.
     st.scan_gate.drain_spending();
     st.update_scan_gate();
+    let quiet = std::mem::take(&mut st.spending_scan_follows) && !st.shows_wallet_scan_result();
     if st.notebooks_fp8.as_deref() != Some(r.fp8.as_str())
         || st.network != r.network
         || st.account != r.account
@@ -3003,11 +3086,21 @@ pub fn apply_spending_refresh_result(&mut self, r: SpendingRefreshResult) {
             st.spending_scanned = true;
             let balance: u64 = st.spending_coins.iter().map(|c| c.value).sum();
             println!("cb: spending-refresh utxos={} balance={balance}", st.spending_coins.len());
-            st.set_sync_status(crate::copy::SPENDING_SCANNED);
+            // A direct scan's progress has replaced an older notebook failure
+            // (`show_spending_scan`): one on screen now is newer, or was kept.
+            if quiet {
+                st.end_quiet_spending_scan(true);
+            } else if !crate::copy::is_notes_sync_failure(&st.view.ui.status) {
+                st.set_sync_status(crate::copy::SPENDING_SCANNED);
+            }
         }
         Err(e) => {
             println!("cb: spending-refresh err={e}");
-            st.set_sync_status(&crate::copy::spending_scan_failed(&st.request_failed(&e)));
+            if quiet {
+                st.end_quiet_spending_scan(false);
+            } else {
+                st.set_sync_status(&crate::copy::spending_scan_failed(&st.request_failed(&e)));
+            }
         }
     }
     st.update_spending_ui();

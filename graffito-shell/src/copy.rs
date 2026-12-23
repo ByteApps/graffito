@@ -61,6 +61,19 @@ pub fn spending_scan_failed(why: &str) -> String {
     format!("{SPENDING_SCAN_FAILED}{why}")
 }
 
+const NOTES_SCAN_FAILED: &str = "Couldn't refresh your notes: ";
+
+/// `ui.status` after a scan of the notebooks that failed although the node
+/// answered (it refused the login, or rescans its wallet); [`SYNC_FAILED`] is
+/// for one not reached.
+pub fn notes_scan_failed(why: &str) -> String {
+    format!("{NOTES_SCAN_FAILED}{why}")
+}
+
+/// [`notes_scan_failed`] for a server that turns requests away for now. Nothing
+/// retries by then. Settings has no refresh button, so none is named.
+pub const NOTES_SERVER_BUSY: &str = "the server is busy. Wait a moment and try again.";
+
 const APPLY_FAILED: &str = "Couldn't update your notes: ";
 
 /// `ui.status` when a scan's results could not be used. `why` holds no URL or
@@ -79,7 +92,13 @@ pub fn is_sync_failure(status: &str) -> bool {
     status == SYNC_FAILED
         || status == SYNC_FAILED_SETTINGS
         || status.starts_with(SPENDING_SCAN_FAILED)
+        || status.starts_with(NOTES_SCAN_FAILED)
         || status.starts_with(APPLY_FAILED)
+}
+
+/// Whether `status` says that a scan of the notebooks failed.
+pub fn is_notes_sync_failure(status: &str) -> bool {
+    is_sync_failure(status) && !status.starts_with(SPENDING_SCAN_FAILED)
 }
 
 /// Whether the scan that ends with `status` makes the failure `shown` out of
@@ -140,6 +159,29 @@ pub const NODE_FEE_TOO_LOW: &str = "Your node turned this note down because the 
 /// Not every note can be sped up, so it names both ways out.
 pub const NODE_FEE_TOO_LOW_SAVED: &str =
     "Your node turned this note down because the fee is too low. The note is saved. If it has Speed up, use that to raise the fee. If not, write it again with a higher fee.";
+
+/// The same for "Send again" in Activity, which has no form to go back to.
+pub fn node_fee_too_low_resend(is_note: bool) -> String {
+    let (thing, again) = if is_note { ("note", "write it again") } else { ("transaction", "make it again") };
+    format!("Your node turned this {thing} down because the fee is too low. If it has Speed up, use that to raise the fee. If not, {again} with a higher fee.")
+}
+
+/// The same for a "Speed up" whose new fee is still too low.
+pub fn node_fee_too_low_speed_up(is_note: bool) -> String {
+    let thing = if is_note { "note" } else { "transaction" };
+    format!("Your node turned this {thing} down because the fee is too low. Use Speed up again with a higher fee.")
+}
+
+/// Review of a transaction signed on another device: the file names other
+/// amounts or addresses for its coins than the transaction this app built.
+pub const SIGNED_COINS_DIFFER: &str = "The coins in this signed file don't match the transaction you exported, so it can't be checked. Export the transaction again and sign that file.";
+
+/// The same when the app itself has no amount for one of the coins.
+pub const SIGNED_COIN_UNKNOWN: &str = "The amount of a coin in this transaction is missing, so its fee can't be shown. Make the transaction again.";
+
+/// The sweep form's problem line for combining fewer than two coins. The
+/// Android app knows a problem line by its start ("nothing to").
+pub const COMBINE_NOTHING: &str = "nothing to combine — needs at least 2 coins";
 
 /// A saved, unsent note whose coins another transaction has spent.
 pub const NOTE_COINS_SPENT_SAVED: &str =

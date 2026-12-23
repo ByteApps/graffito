@@ -428,7 +428,7 @@ fn variant(name: &str) -> Option<Views> {
             v.ui.screen = Route::Sweep;
             let consolidate = name == "consolidate-ready";
             v.ui.sweep_kind = if consolidate { "consolidate" } else { "sweep" }.into();
-            v.ui.sweep_dest = A1.into();
+            v.ui.sweep_dest = if consolidate { A0 } else { SENDER_A }.into();
             v.sweep.sweep_to_label = if consolidate {
                 format!("Consolidate within Daily notes · {}", addr_short(A0))
             } else {

@@ -750,7 +750,12 @@ pub fn enter_rebroadcast_confirm(&mut self, ref_id: String, is_note: bool, raw_h
 /// `built_psbt`/`watch_note`/`watch_spend` are left exactly as before: they
 /// already carry everything `on_psbt_broadcast`'s stage-B needs, untouched
 /// by the confirm screen's navigation.
-pub fn set_confirm_from_psbt(&mut self, psbt: bitcoin::Psbt) {
+///
+/// The amounts and addresses of the inputs are the ones of the PSBT this app
+/// built, never the returned file's: a file that names others is refused, and
+/// ours are written into it before it is finalized and kept. Nothing checks
+/// the signature of an input the signer finalized itself, so it proves none.
+pub fn set_confirm_from_psbt(&mut self, mut psbt: bitcoin::Psbt) {
     let st = self;
     let Some(built) = st.built_psbt.as_ref() else {
         st.view.ui.status = "build a transaction first".into();
@@ -759,6 +764,18 @@ pub fn set_confirm_from_psbt(&mut self, psbt: bitcoin::Psbt) {
     if let Err(e) = validate_signed(&psbt, &built.txid) {
         st.view.ui.status = format!("{e}").into();
         return;
+    }
+    // Same unsigned txid, so the same inputs in the same order.
+    for (theirs, ours) in psbt.inputs.iter_mut().zip(&built.psbt.inputs) {
+        let Some(own) = &ours.witness_utxo else {
+            st.view.ui.status = crate::copy::SIGNED_COIN_UNKNOWN.into();
+            return;
+        };
+        if theirs.witness_utxo.as_ref().is_some_and(|o| o != own) {
+            st.view.ui.status = crate::copy::SIGNED_COINS_DIFFER.into();
+            return;
+        }
+        theirs.witness_utxo = Some(own.clone());
     }
     let Some(output_x) = st.ident.as_ref().map(|i| i.output_x()) else { return };
     // Watch spends label their destination as the recipient; the funding
@@ -824,7 +841,7 @@ pub fn set_confirm_from_psbt(&mut self, psbt: bitcoin::Psbt) {
         }
     };
 
-    // Prevout lookups straight from the PSBT's own witness_utxo — every
+    // Prevout lookups from witness_utxo, which holds our own values (above) — every
     // input here was funded externally (a watch identity's own coin,
     // signed off-device, or a separate funding wallet's coin), so there's
     // one source label for the whole tx: the active funding wallet's

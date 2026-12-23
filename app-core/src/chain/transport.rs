@@ -228,7 +228,7 @@ impl Transport for HttpTransport {
             if self.paced {
                 pace();
             }
-            let resp = self.client.get(&url).send().map_err(|e| Error::Transport(describe_net_error(&e)))?;
+            let resp = self.client.get(&url).send().map_err(send_error)?;
             let status = resp.status();
             let retry_after = parse_retry_after(resp.headers().get(reqwest::header::RETRY_AFTER));
             let text = resp.text().map_err(|e| Error::Transport(describe_net_error(&e)))?;
@@ -261,7 +261,7 @@ impl Transport for HttpTransport {
                 .post(&url)
                 .body(body.clone())
                 .send()
-                .map_err(|e| Error::Transport(describe_net_error(&e)))?;
+                .map_err(send_error)?;
             let status = resp.status();
             let retry_after = parse_retry_after(resp.headers().get(reqwest::header::RETRY_AFTER));
             let text = resp.text().map_err(|e| Error::Transport(describe_net_error(&e)))?;
@@ -376,6 +376,26 @@ pub fn node_backend_label(base: &str) -> &'static str {
     }
 }
 
+/// The error of a request that got no response. A base URL that does not parse
+/// fails here too: nothing was sent, and the URL is left out of the text.
+fn send_error(e: reqwest::Error) -> Error {
+    if e.is_builder() {
+        Error::Http(format!("node URL: {}", describe_net_error(&e.without_url())))
+    } else {
+        Error::Transport(describe_net_error(&e))
+    }
+}
+
+/// Whether `e`, the text of an [`Error`], says that the node address itself is
+/// bad, whatever the kind of node: [`send_error`]'s builder errors and those of
+/// `CoreRpcTransport::new` and `ElectrumTransport::new`. Nothing was sent then.
+/// A new error of that sort must start with one of these.
+pub fn is_node_address_error(e: &str) -> bool {
+    const STARTS: [&str; 5] =
+        ["node URL: ", "bitcoind+ URL", "unsupported bitcoind+ scheme", "electrum+ URL", "electrum+tcp URL"];
+    e.strip_prefix("http: ").is_some_and(|what| STARTS.iter().any(|s| what.starts_with(s)))
+}
+
 /// Full text of a transport error: the error's own message plus every
 /// `source()` below it, joined with ": ". reqwest's top-level Display is just
 /// "error sending request for url (...)" — the DNS / connect / TLS / timeout
@@ -425,6 +445,29 @@ mod tests {
     impl std::error::Error for Layer {
         fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
             self.1.as_deref().map(|l| l as &(dyn std::error::Error + 'static))
+        }
+    }
+
+    /// An Esplora URL is parsed at the first request; its error quotes no part
+    /// of it either, and is no transport error: nothing was sent.
+    #[test]
+    fn a_bad_esplora_url_is_not_quoted() {
+        for base in ["http://Qzq:Wxw", "http://Qzq:Wxw:1", "Qzq:Wxw", "Wxw", "http://[Qzq:Wxw]", "http://[::1]Wxw"] {
+            let t = AnyTransport::new(base, None).unwrap();
+            for e in [t.get_text("/x").unwrap_err(), t.post_text("/x", String::new()).unwrap_err()] {
+                let text = format!("{e} {e:?}");
+                assert!(text.starts_with("http: node URL: "), "{base}: {text}");
+                assert!(is_node_address_error(&e.to_string()), "{base}: {text}");
+                assert!(!text.to_lowercase().contains("qzq") && !text.to_lowercase().contains("wxw"), "{base}: {text}");
+            }
+        }
+    }
+
+    /// What a node said, or a node that was not reached, is no address error.
+    #[test]
+    fn other_errors_are_not_address_errors() {
+        for e in ["", "http: ", "http: 429", "http: bad-txns-in-belowout", "transport: node URL: x", "transport: electrum resolve h:1: x"] {
+            assert!(!is_node_address_error(e), "{e}");
         }
     }
 

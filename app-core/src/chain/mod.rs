@@ -41,7 +41,7 @@ pub use client::{
     HISTORY_REORG_MARGIN,
 };
 pub use core_rpc::{
-    core_rpc_import_descriptors_call_count, core_rpc_tx_json_cache_len,
+    colons_only_in_ipv6, node_url_authority, core_rpc_import_descriptors_call_count, core_rpc_tx_json_cache_len,
     core_rpc_tx_json_cache_max_entries, identity_watch_descriptors, is_url_scheme, split_core_userinfo,
     has_host, is_ambiguous_node_url, split_saved_url_userinfo, split_url_userinfo, strip_saved_explorer_login, CoreRpcTransport, NodeCreds, NodeStatus, WatchDescriptor,
 };
@@ -49,4 +49,4 @@ pub use core_rpc::{
 // genesis-hash comparison the app supplies its own expected hash to.
 pub use electrum::{network_matches_genesis, ElectrumStatus, ElectrumTransport};
 pub use esplora::{AddrStats, EsploraOut, EsploraStatus, EsploraTx, EsploraUtxo, EsploraVin};
-pub use transport::{node_backend_label, AnyTransport, HttpTransport, Transport, TxLookupStatus};
+pub use transport::{is_node_address_error, node_backend_label, AnyTransport, HttpTransport, Transport, TxLookupStatus};
