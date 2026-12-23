@@ -135,6 +135,30 @@ class WaveSixRealModeTest {
         waitRoute(Route.PRIVATE_KEYS)
     }
 
+    /**
+     * The real prompt, no stub. With no screen lock (CI's emulator) it cannot be shown: the user is told why, next to
+     * nothing revealed. With one (a real phone) the prompt is up and the test cancels it.
+     */
+    @Test fun withoutTheStubARevealThatCannotAskSaysWhyAndRevealsNothing() {
+        importKeyWithTwoNotebooks()
+        model.host.authenticateStub = null
+        val from = RealEnv.cbLines().size
+        if (AuthPromptTest.deviceSecure()) {
+            tap(Ids.REVEAL_PRIVATE)
+            Thread.sleep(AuthPromptTest.PROMPT_UP_MS)
+            assertFalse("the reveal ended before the test cancelled it, so the prompt was not up", RealEnv.cbLines().drop(from).any { it == "reveal-private cancelled" })
+            model.host.cancelPending()
+        } else {
+            val toast = TestEnv.toastAfter(AuthPromptTest.NOTICES) { tap(Ids.REVEAL_PRIVATE) }
+            assertEquals(AndroidPlatformHost.AUTH_NO_SCREEN_LOCK, toast)
+        }
+        rule.waitUntil(WAIT_MS) { RealEnv.cbLines().drop(from).any { it == "reveal-private cancelled" } }
+        rule.waitForIdle()
+        assertEquals(Route.SETTINGS, model.app.route())
+        assertTrue(model.app.privateKeys().revealPrivateValue.isEmpty())
+        assertEquals(0, model.app.privateKeys().revealWordList.size)
+    }
+
     @Test fun theRevealedWordsAndThePickedNotebooksWifAreTheVectorsAndBackWipesThem() {
         importKeyWithTwoNotebooks()
         model.host.authenticateStub = true

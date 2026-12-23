@@ -216,10 +216,10 @@ pub fn apply_funding_activation(
         }
         Err((true, e)) => {
             println!("cb: funding-wallet scan err={e}");
-            st.view.ui.status = format!("scan failed: {}", friendly_net_err(&e)).into();
+            st.view.ui.status = format!("scan failed: {}", st.request_failed(&e)).into();
         }
         Err((false, e)) => {
-            st.view.ui.status = e.into();
+            st.view.ui.status = st.request_failed(&e).into();
         }
     }
 }
@@ -369,7 +369,7 @@ pub fn apply_funding_refresh(&mut self, gen: u64, id: String, result: Result<app
                 Err(e) => {
                     println!("cb: funding-wallet refresh err={e}");
                     if still_here {
-                        self.view.ui.status = format!("scan failed: {}", friendly_net_err(&e)).into();
+                        self.view.ui.status = format!("scan failed: {}", self.request_failed(&e)).into();
                     }
                 }
             }

@@ -18,6 +18,8 @@ import android.provider.OpenableColumns
 import android.util.Log
 import android.webkit.MimeTypeMap
 import androidx.annotation.VisibleForTesting
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import java.lang.ref.WeakReference
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -329,7 +331,8 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
 
     private fun failed(msg: String): Nothing? { notify(msg); return null }
     private fun failedBool(msg: String): Boolean { notify(msg); return false }
-    private fun notify(msg: String) = main.post { android.widget.Toast.makeText(app, msg, android.widget.Toast.LENGTH_SHORT).show() }
+    private fun notify(msg: String, length: Int = android.widget.Toast.LENGTH_SHORT) =
+        main.post { android.widget.Toast.makeText(app, msg, length).show() }
 
     // ---- links and about --------------------------------------------------------
 
@@ -365,6 +368,10 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
      * difference: the device PIN/pattern/password is accepted too (the Slint
      * prompt only offers a Cancel button), so a phone with no biometric
      * enrolled can still restore its key.
+     *
+     * The shell only learns "not authenticated" and calls it a cancel, so a
+     * prompt that could not be shown or ended with an error says why here
+     * ([authNotice]); a person's own cancel stays quiet.
      */
     override fun authenticate(reason: String): Boolean = guarded(false) { authenticateImpl(reason) }
 
@@ -384,7 +391,10 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
                     .setSubtitle(reason)
                 val callback = object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { ok.set(true); latch.countDown() }
-                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) { latch.countDown() }
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                        latch.countDown()
+                        authProblem(errorCode, signal)?.let { notify(it, android.widget.Toast.LENGTH_LONG) }
+                    }
                 }
                 builder.setAllowedAuthenticators(
                     android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG or
@@ -394,6 +404,7 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
             } catch (e: Throwable) {
                 Log.w(TAG, "biometric prompt failed: ${e.javaClass.simpleName}")
                 latch.countDown()
+                notify(AUTH_NOT_SHOWN, android.widget.Toast.LENGTH_LONG)
             }
         }
         try {
@@ -406,6 +417,22 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
         return ok.get()
     }
 
+    /** What to tell the user about a prompt error ([authNotice]); [signal] is the one that call passed to its own prompt. */
+    private fun authProblem(errorCode: Int, signal: CancellationSignal): String? {
+        val notice = authNotice(
+            errorCode,
+            ownCancel = signal.isCanceled,
+            foreground = inForeground(),
+            deviceSecure = app.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure != false,
+        )
+        if (notice != null) Log.w(TAG, "biometric prompt error $errorCode")
+        return notice
+    }
+
+    /** Whether the attached activity is resumed. Not [hasFocus]: the system prompt takes the window focus. */
+    private fun inForeground(): Boolean =
+        (activityRef?.get() as? LifecycleOwner)?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true
+
     // ---- secure screen -----------------------------------------------------------
 
     override fun setSecureScreen(on: Boolean) = guarded(Unit) {
@@ -416,13 +443,48 @@ class AndroidPlatformHost(context: Context) : PlatformHost {
     /** Whether the attached window currently carries FLAG_SECURE (tests). */
     fun isWindowSecure(): Boolean = secureWindow.isSecure()
 
-    private companion object {
-        const val TAG = "GraffitoHost"
+    internal companion object {
+        /** Shown when the system refused or failed to open the screen lock check. */
+        const val AUTH_NOT_SHOWN = "Couldn't open the screen lock check. Try again."
+        /** Shown when there is no PIN, pattern, password or biometric to check. */
+        const val AUTH_NO_SCREEN_LOCK = "Set up a screen lock on this device, then try again."
+        /** Shown when the check failed with an error that can also end a prompt that was already up. */
+        const val AUTH_NOT_FINISHED = "The screen lock check didn't finish. Try again."
+        /**
+         * Shown after too many failed tries. A permanent lockout does not end by waiting, only by unlocking the device
+         * with its PIN, pattern or password; that ends a short one too, so this is true for both.
+         */
+        const val AUTH_LOCKED_OUT = "Too many tries. Lock and unlock this device, then try again."
+
+        /**
+         * The notice for a prompt error, or null to stay quiet: the user cancelled, the prompt timed out, or it was
+         * cancelled by us ([ownCancel]) or because the app left the screen. The system sends the same CANCELED when the
+         * sensor is busy, and then the tap must not seem to do nothing. No notice ever means "authenticated".
+         * (A cancel button's own code does not occur: with the device credential allowed there is no such button.)
+         */
+        fun authNotice(errorCode: Int, ownCancel: Boolean, foreground: Boolean, deviceSecure: Boolean): String? {
+            val notShown = if (deviceSecure) AUTH_NOT_SHOWN else AUTH_NO_SCREEN_LOCK
+            val notFinished = if (deviceSecure) AUTH_NOT_FINISHED else AUTH_NO_SCREEN_LOCK
+            return when (errorCode) {
+                BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED,
+                BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT -> null
+                BiometricPrompt.BIOMETRIC_ERROR_CANCELED -> if (ownCancel || !foreground) null else notFinished
+                BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT,
+                BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT -> AUTH_LOCKED_OUT
+                // Known before a prompt opens.
+                BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT,
+                BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS,
+                BiometricPrompt.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL -> notShown
+                else -> notFinished
+            }
+        }
+
+        private const val TAG = "GraffitoHost"
         /** Our own description extra: which secret copy a clip is (a random token, not the secret). */
-        const val EXTRA_SECRET_CLIP_TOKEN = "com.byteapps.graffito.extra.SECRET_CLIP_TOKEN"
+        private const val EXTRA_SECRET_CLIP_TOKEN = "com.byteapps.graffito.extra.SECRET_CLIP_TOKEN"
         /** Same as the Apple paths' secret clipboard expiry (`SECRET_CLIPBOARD_TTL_SECS`, `SecretClipboard.ttl`). */
-        const val SECRET_CLIP_TTL_MS = 60_000L
-        const val MAX_FILE_BYTES = 16 * 1024 * 1024
-        const val AUTH_TIMEOUT_MS = 60_000L
+        private const val SECRET_CLIP_TTL_MS = 60_000L
+        private const val MAX_FILE_BYTES = 16 * 1024 * 1024
+        private const val AUTH_TIMEOUT_MS = 60_000L
     }
 }
