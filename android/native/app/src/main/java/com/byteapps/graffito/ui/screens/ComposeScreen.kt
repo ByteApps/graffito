@@ -120,7 +120,7 @@ fun composeOversize(view: ComposeView): Boolean = view.costLine.contains("too la
 /** What the Review button says (UX plan: "Review"; watch-only and external signing continue to "Sign on another device"). */
 fun composeReviewLabel(ui: UiView, view: ComposeView): String = when {
     view.composeSending -> if (ui.composeStage == "broadcasting") "Publishing…" else "Signing…"
-    ui.fundExternal -> if (ui.fundingReady) "Sign on another device" else "Choose a funding wallet first"
+    ui.fundExternal -> if (ui.fundingReady) "Sign on another device" else "Choose an external wallet first"
     ui.walletScanBusy -> "Syncing…"
     ui.feesPending -> "Loading fee rates…"
     ui.watchOnly -> "Sign on another device"
