@@ -216,7 +216,7 @@ class WaveTwoScreenshotsTest {
             TestEnv.screenshot("w2-${s.name}-$name.png")
             if (scale >= 2.0f) overflows += TextOverflowCheck.findOverflows(rule).map { "${s.name}: $it" }
         }
-        assertEquals(36, all.size)
+        assertEquals(38, all.size)
         // Collected over the whole pass so one run names every offender, not only the first.
         if (overflows.isNotEmpty()) throw AssertionError("Text overflows at the largest font ($name):\n  " + overflows.joinToString("\n  "))
     }
