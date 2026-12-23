@@ -1146,7 +1146,8 @@ pub fn apply_rebroadcast_fetch_result(&mut self, r: RebroadcastFetchResult) {
         }
         Err(e) => {
             println!("cb: act-retry ref={} err={e}", r.ref_id);
-            st.view.ui.status = format!("couldn't rebroadcast: {}", friendly_net_err(&e)).into();
+            let base = st.base_url().unwrap_or_default();
+            st.view.ui.status = format!("couldn't rebroadcast: {}", request_failed(&e, &base)).into();
         }
     }
     st.update_activity();
@@ -1196,7 +1197,7 @@ pub fn apply_act_retry_result(&mut self, r: ActRetryResult) {
                 broadcast_refused("Could not send again", &e, &base, "")
             }
             .into();
-            show_toast(&mut st.view, "Could not send again. Check your connection and try again.");
+            show_toast(&mut st.view, &broadcast_refused_toast("Could not send again", &e));
         }
     }
     st.update_activity();
@@ -1225,7 +1226,7 @@ pub fn apply_act_bump_result(&mut self, r: ActBumpResult) {
             println!("cb: act-bump ref={} broadcast err={e}", r.ref_id);
             let base = st.base_url().unwrap_or_default();
             st.view.ui.status = broadcast_refused("Could not speed up", &e, &base, "");
-            show_toast(&mut st.view, "Could not speed up. Check your connection and try again.");
+            show_toast(&mut st.view, &broadcast_refused_toast("Could not speed up", &e));
         }
     }
     st.update_activity();
@@ -2264,12 +2265,14 @@ pub fn refresh_async(&mut self) {
 
 /// What a scan says in `ui.status`: running, done ("" or "Up to date") or
 /// failed. Settings pins the status and has no refresh button, so there only
-/// a failure is shown, without "tap refresh"; anything else takes away what
-/// an earlier scan left and keeps the screen's own messages.
+/// a failure is shown, without "tap refresh". It stays until a scan of the
+/// same kind goes well: a network switch scans the notebooks and the spending
+/// wallet at once, and one says nothing about the other. The screen's own
+/// messages stay too.
 pub fn set_sync_status(&mut self, text: &str) {
     if self.view.ui.screen != Route::Settings || crate::copy::is_sync_failure(text) {
         self.view.ui.status = text.into();
-    } else if crate::copy::is_sync_failure(&self.view.ui.status) {
+    } else if crate::copy::ends_sync_failure(text, &self.view.ui.status) {
         self.view.ui.status = "".into();
     }
     self.settle_settings_status();
@@ -3011,11 +3014,12 @@ pub fn apply_spending_refresh_result(&mut self, r: SpendingRefreshResult) {
             st.spending_scanned = true;
             let balance: u64 = st.spending_coins.iter().map(|c| c.value).sum();
             println!("cb: spending-refresh utxos={} balance={balance}", st.spending_coins.len());
-            st.set_sync_status("");
+            st.set_sync_status(crate::copy::SPENDING_SCANNED);
         }
         Err(e) => {
             println!("cb: spending-refresh err={e}");
-            st.set_sync_status(&crate::copy::spending_scan_failed(&friendly_net_err(&e)));
+            let base = st.base_url().unwrap_or_default();
+            st.set_sync_status(&crate::copy::spending_scan_failed(&request_failed(&e, &base)));
         }
     }
     st.update_spending_ui();

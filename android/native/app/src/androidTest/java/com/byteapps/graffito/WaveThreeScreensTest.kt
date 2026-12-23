@@ -553,7 +553,7 @@ class WaveThreeScreensTest {
             Action.Contacts(ContactsAction.PickContact(v.ui.contacts[0].address)),
             Action.Contacts(ContactsAction.PickContact("bcrt1qexamplefixtureaddress")),
         ))
-        // Each row's menu: Rename and Remove.
+        // Each row's menu: Edit contact and Remove.
         rule.onAllNodesWithContentDescription("Contact options")[0].performScrollTo().settledClick(rule)
         tap(Ids.START_RENAME)
         rule.onAllNodesWithContentDescription("Contact options")[1].performScrollTo().settledClick(rule)
@@ -595,10 +595,10 @@ class WaveThreeScreensTest {
         launch("modal-rename-address", Route.CONTACTS)
         rule.waitUntil(WAIT_MS) { count(Ids.MODAL_RENAME_ADDRESS) == 1 }
         // A contact that already has a name is renamed; the old Set button is gone, Save does it.
-        rule.onNodeWithText("Rename contact").assertIsDisplayed()
+        rule.onNodeWithText("Edit contact").assertIsDisplayed()
         assertEquals(0, onText("Set quantum key"))
         assertEquals("Contact A", editable(Ids.MODAL_RENAME_ADDRESS_FIELD))
-        rule.onNodeWithText("Their quantum public key").assertIsDisplayed()
+        rule.onNodeWithText("Public key").assertIsDisplayed()
         rule.onNodeWithTag(Ids.MODAL_RENAME_ADDRESS_FIELD).performTextReplacement("Contact B")
         waitInputs(listOf(ViewInput.RenameInput("Contact B")))
         tap(Ids.SAVE_RENAME)
@@ -610,7 +610,7 @@ class WaveThreeScreensTest {
     @Test fun savePastedQuantumKeyAppliesItBeforeSaving() {
         launch("modal-rename-address", Route.CONTACTS)
         rule.waitUntil(WAIT_MS) { count(Ids.MODAL_RENAME_ADDRESS) == 1 }
-        rule.onNodeWithText("Their quantum public key").performTextReplacement("pq-key-fixture")
+        rule.onNodeWithText("Public key").performTextReplacement("pq-key-fixture")
         waitInputs(listOf(ViewInput.RenamePqInput("pq-key-fixture")))
         tap(Ids.SAVE_RENAME)
         // Save sets the pasted key first; the name is saved only once the shell has accepted the key (it has not

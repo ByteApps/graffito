@@ -8,14 +8,12 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -25,7 +23,6 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -71,11 +68,11 @@ private fun coinSource(notebook: String): String = when {
 }
 
 /**
- * The Wallet tab: every coin the wallet holds, with the wallet's other places (Transactions, External wallets, sending
- * everything out) as rows above it, and one pinned action, "Combine coins". The list is the point; a notebook's coins
- * and the spending wallet's are two segments when the spending wallet is on. The bar says why it is disabled (fewer
- * than two coins to combine, or a sync in progress) and carries the shell's last message, since a refusal
- * ("nothing to consolidate") lands in the status line.
+ * The Wallet tab: the balance, the wallet's places and actions (Transactions, External wallets, combining coins, sending
+ * everything out) as rows, then every coin the wallet holds. A notebook's coins and the spending wallet's are two
+ * segments when the spending wallet is on. The "Combine coins" row says why it is off (fewer than two coins, or a sync
+ * in progress); the shell's last message, where a refusal ("nothing to consolidate") lands, sits above the rows.
+ * An empty wallet says so first and does not explain combining; while a sync runs it says it is syncing instead.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -84,8 +81,10 @@ fun CoinsScreen(ui: UiView, view: CoinsView, cb: CoinsCallbacks) {
     val onSpending = spendingSegment && ui.coinsSegment == "spending"
     val count = if (onSpending) view.spendingCoinsList.size else ui.coins.size
     val (refreshing, startRefresh) = rememberRefreshing(ui.netBusy)
+    val canCombine = !ui.walletScanBusy && !ui.feesPending && count >= 2
     val reason = when {
         ui.walletScanBusy -> "Syncing your coins. Combine is available when it finishes."
+        count == 0 -> ""
         ui.feesPending -> "Fee rates are loading. Combine is available when they arrive."
         count < 2 -> "Combining needs at least 2 coins."
         else -> ""
@@ -97,37 +96,24 @@ fun CoinsScreen(ui: UiView, view: CoinsView, cb: CoinsCallbacks) {
                 Icon(Icons.Filled.Refresh, contentDescription = "Refresh coins")
             }
         },
-        bottomBar = {
-            Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatusLine(ui.status)
-                    if (reason.isNotEmpty()) {
-                        Text(reason, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Button(
-                        onClick = { if (onSpending) cb.onCombineSpending() else cb.onCombineWallet() },
-                        enabled = reason.isEmpty(),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                            .testTag(if (onSpending) Ids.SPENDING_CONSOLIDATE_OPEN else Ids.CONSOLIDATE_WALLET_OPEN),
-                    ) { Text(if (onSpending) "Combine spending coins" else "Combine coins") }
-                }
-            }
-        },
     ) { pad ->
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = { startRefresh(); cb.onRefresh() }, modifier = Modifier.fillMaxSize().padding(pad)) {
             Column(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                if (count == 0) {
+                    Text(
+                        if (ui.walletScanBusy) "Syncing your coins…"
+                        else if (onSpending) "The spending wallet has no coins yet." else "No coins yet. Fund a notebook from the Notes tab; a note costs a small network fee.",
+                        style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 val summary = if (onSpending) ui.spendingBalanceLine else ui.coinsSummary
                 if (summary.isNotEmpty()) {
                     Text(summary, Modifier.testTag(Ids.COINS_SUMMARY), style = MaterialTheme.typography.titleMedium)
                 }
-                Text(
-                    if (ui.watchOnly) "Combining gathers your coins into one. You sign it on your other device."
-                    else "Combining gathers your coins into one, for a small network fee.",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                StatusLine(ui.status)
                 if (spendingSegment) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(!onSpending, { cb.onSegment("notebook") }, { Text("Notebooks") }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.SET_COINS_SEGMENT))
@@ -140,19 +126,21 @@ fun CoinsScreen(ui: UiView, view: CoinsView, cb: CoinsCallbacks) {
                         HorizontalDivider()
                         NavRow("External wallets", "Pay for notes from a wallet that signs on another device", Ids.OPEN_FUNDING, cb.onExternalWallets)
                         HorizontalDivider()
-                        NavRow("Send all funds out", "Sweep: move everything to an address you choose", Ids.SWEEP_OPEN, cb.onSendAllOut)
+                        NavRow(
+                            if (onSpending) "Combine spending coins" else "Combine coins", "Consolidate",
+                            if (onSpending) Ids.SPENDING_CONSOLIDATE_OPEN else Ids.CONSOLIDATE_WALLET_OPEN,
+                            if (onSpending) cb.onCombineSpending else cb.onCombineWallet,
+                            enabled = canCombine, reason = reason,
+                        )
+                        HorizontalDivider()
+                        NavRow("Send all funds out", "Sweep", Ids.SWEEP_OPEN, cb.onSendAllOut)
                         if (onSpending) {
                             HorizontalDivider()
                             NavRow("Scan for existing funds", "Look further back for coins this key already received", Ids.SPENDING_SCAN_DEEP, cb.onScanDeep)
                         }
                     }
                 }
-                if (count == 0) {
-                    Text(
-                        if (onSpending) "The spending wallet has no coins yet." else "No coins yet. Fund a notebook from the Notes tab; a note costs a small network fee.",
-                        style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
+                if (count > 0) {
                     OutlinedCard(Modifier.fillMaxWidth()) {
                         Column {
                             if (onSpending) view.spendingCoinsList.forEachIndexed { i, c -> SpendingCoinRow(i, c); if (i < count - 1) HorizontalDivider() }
@@ -166,13 +154,19 @@ fun CoinsScreen(ui: UiView, view: CoinsView, cb: CoinsCallbacks) {
 }
 
 @Composable
-private fun NavRow(title: String, caption: String, tag: String, onClick: () -> Unit) {
+private fun NavRow(title: String, caption: String, tag: String, onClick: () -> Unit, enabled: Boolean = true, reason: String = "") {
+    val defaults = ListItemDefaults.colors()
     ListItem(
         headlineContent = { Text(title) },
-        supportingContent = { Text(caption) },
-        trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.heightIn(min = 56.dp).clickable(onClick = onClick).testTag(tag),
+        supportingContent = {
+            Column {
+                Text(caption)
+                if (reason.isNotEmpty()) Text(reason)
+            }
+        },
+        trailingContent = if (enabled) ({ Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) }) else null,
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent, contentColor = if (enabled) defaults.contentColor else defaults.disabledContentColor),
+        modifier = Modifier.heightIn(min = 56.dp).clickable(enabled = enabled, onClick = onClick).testTag(tag),
     )
 }
 

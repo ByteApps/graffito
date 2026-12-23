@@ -13,7 +13,8 @@
 #              Assets.xcassets/AppIcon-mac.appiconset (Xcode build target)
 #   - Android: assets/icon/android/res — adaptive fg/bg mipmaps (fg = the
 #              scratched-g + period group only, scaled into the 66% safe
-#              zone on transparent; bg = a flat fill sampled as the mean
+#              zone on transparent; monochrome = the same
+#              shape in white, for themed icons; bg = a flat fill sampled as the mean
 #              pixel color of the wall/speckle/crack layer, matching the
 #              flat-adaptive-background convention this pipeline has always
 #              used) + legacy rounded ic_launcher.png
@@ -64,9 +65,9 @@ done
 # icon, un-clipped (the OS applies its own mask shape). Slicing is by the
 # master's own marker comments, via python3 (portable across BSD/GNU sed
 # differences) — update these markers if the master's structure changes.
-python3 - "$MASTER" "$WORK/bg.svg" "$WORK/fg.svg" <<'PY'
+python3 - "$MASTER" "$WORK/bg.svg" "$WORK/fg.svg" "$WORK/mono.svg" <<'PY'
 import sys
-master, bg_out, fg_out = sys.argv[1:4]
+master, bg_out, fg_out, mono_out = sys.argv[1:5]
 src = open(master).read()
 
 def between(a, b=None):
@@ -97,11 +98,20 @@ fg = (
     '</svg>\n'
 )
 open(fg_out, "w").write(fg)
+
+# The themed layer keeps only alpha, where the offset groove shadow would read
+# as a ghost edge: leave that group out.
+groove = between("<!-- groove shadow -->", "<!-- main scratch -->")
+open(mono_out, "w").write(fg.replace(groove, ""))
 PY
 render "$WORK/bg.svg" 1024 "$WORK/bg-1024.png"
 BG=$(magick "$WORK/bg-1024.png" -resize 1x1 txt:- | tail -1 | sed -n 's/.*\(#[0-9A-Fa-f]\{6\}\).*/\1/p')
 
 render "$WORK/fg.svg" 1024 "$WORK/fg-1024.png"
+# Themed-icon layer (Android 13+): the foreground's shape in one colour. Android
+# tints it and reads only the alpha, so the g and its period stay recognisable.
+render "$WORK/mono.svg" 1024 "$WORK/mono-shape.png"
+magick "$WORK/mono-shape.png" -channel RGB -evaluate set 100% +channel "$WORK/mono-1024.png"
 
 RES="$REPO/assets/icon/android/res"
 DPIS=(mdpi hdpi xhdpi xxhdpi xxxhdpi); LEG=(48 72 96 144 192); ADP=(108 162 216 324 432)
@@ -109,6 +119,7 @@ for i in 0 1 2 3 4; do
   d="${DPIS[$i]}"; mkdir -p "$RES/mipmap-$d"
   sips -z "${LEG[$i]}" "${LEG[$i]}" "$WORK/master-1024.png" --out "$RES/mipmap-$d/ic_launcher.png" >/dev/null
   sips -z "${ADP[$i]}" "${ADP[$i]}" "$WORK/fg-1024.png" --out "$RES/mipmap-$d/ic_launcher_foreground.png" >/dev/null
+  sips -z "${ADP[$i]}" "${ADP[$i]}" "$WORK/mono-1024.png" --out "$RES/mipmap-$d/ic_launcher_monochrome.png" >/dev/null
   magick -size "${ADP[$i]}x${ADP[$i]}" "xc:$BG" "$RES/mipmap-$d/ic_launcher_background.png"
 done
 mkdir -p "$RES/mipmap-anydpi-v26"
@@ -117,6 +128,7 @@ cat > "$RES/mipmap-anydpi-v26/ic_launcher.xml" <<'XML'
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@mipmap/ic_launcher_background"/>
     <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+    <monochrome android:drawable="@mipmap/ic_launcher_monochrome"/>
 </adaptive-icon>
 XML
 echo "regenerated icon assets from $MASTER (android adaptive bg sampled as $BG)"

@@ -51,6 +51,9 @@ pub const SYNC_FAILED: &str = "couldn't reach the network — tap refresh to ret
 /// The same on Settings, which has no refresh button.
 pub const SYNC_FAILED_SETTINGS: &str = "Couldn't reach the network. Check your connection or your node in Settings.";
 
+/// The same after a scan of the spending wallet that went well: nothing.
+pub const SPENDING_SCANNED: &str = "";
+
 const SPENDING_SCAN_FAILED: &str = "spending wallet scan failed: ";
 
 /// `ui.status` after a failed scan of the spending wallet.
@@ -79,6 +82,14 @@ pub fn is_sync_failure(status: &str) -> bool {
         || status.starts_with(APPLY_FAILED)
 }
 
+/// Whether the scan that ends with `status` makes the failure `shown` out of
+/// date: both are about the spending wallet, or both about notebooks.
+pub fn ends_sync_failure(status: &str, shown: &str) -> bool {
+    let shown_spending = shown.starts_with(SPENDING_SCAN_FAILED);
+    is_sync_failure(shown)
+        && ((status == SPENDING_SCANNED && shown_spending) || (status.starts_with(UP_TO_DATE) && !shown_spending))
+}
+
 /// `ui.status` after a scan: "Up to date · 1 note".
 pub fn up_to_date(notes: usize) -> String {
     format!("{UP_TO_DATE} \u{b7} {} note{}", commas(notes as u64), if notes == 1 { "" } else { "s" })
@@ -96,6 +107,9 @@ pub fn combine_review(coins: usize, dest: &str, sources: usize, dest_is_source: 
         _ => format!("{head} Their addresses become publicly linked."),
     }
 }
+
+/// Toast when a front end asks to copy the recovery phrase, which is refused.
+pub const PHRASE_NOT_COPIED: &str = "Write the recovery phrase on paper. It can't be copied.";
 
 /// Node health: the node did not answer (the cause goes to the log, not here).
 pub const NODE_UNREACHABLE: &str = "Couldn't reach the node. Check the address and that the node is running.";

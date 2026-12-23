@@ -159,7 +159,7 @@ pub fn update_sweep_screen(&mut self) {
         // else what is left over joins the fee.
         let with_change = fee_for(&[dest_spk_len, change_len]);
         let without_change = fee_for(&[dest_spk_len]);
-        let fee = if funding_total >= with_change + DUST_SATS {
+        let fee = if funding_total >= with_change.saturating_add(DUST_SATS) {
             with_change
         } else if funding_total >= without_change {
             funding_total

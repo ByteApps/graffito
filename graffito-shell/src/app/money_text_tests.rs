@@ -227,6 +227,29 @@ fn an_estimate_the_send_would_refuse_reads_as_a_problem() {
     }
 }
 
+/// A custom rate no coin can pay is refused: no overflow, no payable-looking fee.
+#[test]
+fn a_huge_fee_rate_reads_as_a_problem() {
+    for rate in ["1e30", "99999999999999999999"] {
+        // The wallet pays its own fee.
+        let mut st = wallet(ABANDON, &[50_000], &[], &[]);
+        open_sweep(&mut st, "sweep");
+        st.view.sweep.sweep_rate_text = rate.into();
+        st.on_sweep_rate_changed();
+        let line = &st.view.sweep.sweep_cost_line;
+        assert!(line.starts_with("balance 50000 sats can't cover"), "{rate}: {line}");
+
+        // A funding wallet pays it.
+        add_spending(&mut st, 500_000);
+        st.funding = st.spending_source.clone();
+        st.funding_coins = st.spending_coins.clone();
+        st.view.sweep.sweep_fund_external = true;
+        st.on_sweep_rate_changed();
+        let line = &st.view.sweep.sweep_cost_line;
+        assert!(line.starts_with("funding wallet holds 500000 sats — fee needs"), "{rate}: {line}");
+    }
+}
+
 #[test]
 fn an_estimate_with_an_outside_fee_wallet_matches_the_psbt() {
     let mut fund_probe = wallet(ABANDON, &[], &[], &[]);
@@ -519,12 +542,74 @@ fn a_refusal_never_repeats_a_url_or_a_login() {
         "http: 502: alice:hunter2@10.0.0.5 failed",
         "bad node url: bitcoind+http://alice:hunter2@10.0.0.5",
         "HTTP: 502: see (https://10.0.0.5/hunter2?x=alice)",
+        "http: 502: alice:hunter2 with spaces@10.0.0.5",
+        "http: 502: alice: hunter2 with spaces@10.0.0.5 failed",
+        "http: 502: the alice b:hunter2 with spaces@10.0.0.5 failed",
+        "alice:hunter2 with spaces@10.0.0.5",
+        "http: 502: alice:hunter2 with spaces@10.0.0.5 via http://proxy/ failed",
+        "http: 502: alice:hunter2 with spaces@10.0.0.5 or http://alice:hunter2 with spaces@10.0.0.5/",
     ] {
         let s = broadcast_refused("Could not publish", raw, "http://alice:hunter2@10.0.0.5:8332", "");
         for bad in ["hunter2", "alice", "://", "@", "with spaces"] {
             assert!(!s.contains(bad), "{bad} in {s}");
         }
         assert!(s.starts_with("Could not publish: "), "{s}");
+    }
+    // What is no login stays readable.
+    for (raw, want) in [
+        ("http: 502: alice:hunter2 with spaces@10.0.0.5 failed", "http: 502: failed"),
+        ("http: 502: upstream http://alice:hunter2 with spaces@10.0.0.5/ failed", "http: 502: upstream failed"),
+        ("http: 400 Bad Request: bad-txns-in-belowout", "http: 400 Bad Request: bad-txns-in-belowout"),
+    ] {
+        assert_eq!(without_addresses(raw), want);
+    }
+}
+
+/// The two request failures that are no broadcast: the login goes, the host stays.
+#[test]
+fn a_failed_scan_or_fetch_names_the_host_and_no_login() {
+    let mut st = wallet(ABANDON, &[50_000], &[], &[]);
+    st.node_urls.insert("regtest".into(), "http://alice:hunter2 with spaces@10.0.0.5:8332".into());
+    let url = "http://alice:hunter2 with spaces@10.0.0.5:8332/";
+    for (raw, want) in [
+        (format!("transport: error sending request for url ({url}): operation timed out"), "couldn't reach 10.0.0.5:8332: timed out"),
+        (format!("transport: error sending request for url ({url}): reset"), "couldn't reach 10.0.0.5:8332"),
+        (format!("http: 502: upstream {url} failed"), "http: 502: upstream failed"),
+        ("http: 502: alice:hunter2 with spaces@10.0.0.5:8332 failed".into(), "http: 502: failed"),
+        ("http: 404: not found".into(), "http: 404: not found"),
+    ] {
+        fail_spending_scan(&mut st, &raw);
+        assert_eq!(st.view.ui.status, format!("spending wallet scan failed: {want}"));
+        let identity_addr = st.ident.as_ref().unwrap().address.clone();
+        st.apply_rebroadcast_fetch_result(RebroadcastFetchResult {
+            ref_id: "n1".into(),
+            is_note: true,
+            identity_addr,
+            result: Err(raw),
+        });
+        assert_eq!(st.view.ui.status, format!("couldn't rebroadcast: {want}"));
+    }
+}
+
+/// "Check your connection" is advice only when the node was not reached.
+#[test]
+fn a_toast_blames_the_connection_only_when_the_node_was_not_reached() {
+    let mut st = wallet(ABANDON, &[50_000], &[], &[]);
+    for (e, advice) in [
+        ("transport: reset", " Check your connection and try again."),
+        ("http: 400: bad-txns-in-belowout", ""),
+        ("http: 400: bad-txns-inputs-missingorspent", ""),
+    ] {
+        st.apply_act_retry_result(ActRetryResult { ref_id: "n1".into(), result: Err(e.into()) });
+        assert_eq!(st.view.ui.toast_text, format!("Could not send again.{advice}"), "{e}");
+        st.apply_act_bump_result(ActBumpResult {
+            ref_id: "n1".into(),
+            txid: "ab".repeat(32),
+            fee: 1,
+            new_rate: 1.0,
+            result: Err(e.into()),
+        });
+        assert_eq!(st.view.ui.toast_text, format!("Could not speed up.{advice}"), "{e}");
     }
 }
 
@@ -567,11 +652,21 @@ fn end_scan(st: &mut State, bundle: Option<Result<app_core::notes_core::bundle::
 
 /// A scan of the spending wallet that failed.
 fn fail_spending_scan(st: &mut State, why: &str) {
+    end_spending_scan(st, Err(why.into()));
+}
+
+/// One that went well and found nothing.
+fn pass_spending_scan(st: &mut State) {
+    let none = app_core::funding::FundingScan { utxos: vec![], next_change_index: 0, used: vec![], next_receive_index: 0 };
+    end_spending_scan(st, Ok(none));
+}
+
+fn end_spending_scan(st: &mut State, scan: Result<app_core::funding::FundingScan, String>) {
     let r = SpendingRefreshResult {
         fp8: st.notebooks_fp8.clone().unwrap(),
         network: st.network,
         account: st.account,
-        scan: Err(why.into()),
+        scan,
     };
     st.apply_spending_refresh_result(r);
 }
@@ -623,6 +718,19 @@ fn a_scan_that_ends_on_settings_shows_only_a_failure_it_can_act_on() {
     fail_spending_scan(&mut st, "timed out");
     assert!(st.view.ui.status.starts_with("spending wallet scan failed: "), "{}", st.view.ui.status);
     assert!(!st.view.ui.status.contains("refresh"), "{}", st.view.ui.status);
+
+    // Only a scan of the same kind clears it: a network switch runs both.
+    let spending_failure = st.view.ui.status.clone();
+    st.set_sync_status(crate::copy::SYNCING);
+    end_scan(&mut st, found());
+    end_scan(&mut st, None);
+    assert_eq!(st.view.ui.status, spending_failure);
+    pass_spending_scan(&mut st);
+    assert_eq!(st.view.ui.status, "");
+    end_scan(&mut st, Some(Err("timed out".into())));
+    st.set_sync_status(crate::copy::SCANNING_SPENDING);
+    pass_spending_scan(&mut st);
+    assert_eq!(st.view.ui.status, failed);
     end_scan(&mut st, None);
     assert_eq!(st.view.ui.status, "");
 

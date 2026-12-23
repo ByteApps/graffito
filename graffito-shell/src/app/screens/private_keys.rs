@@ -150,7 +150,7 @@ pub fn on_copy_secret(&mut self, value: &crate::Secret) {
         let phrase = self.keys.reveal_formats.as_ref().and_then(|f| f.mnemonic.as_ref());
         if self.view.ui.reveal_private_format == "recovery" || phrase.is_some_and(|p| p.as_str() == value.as_str()) {
             println!("cb: copy-secret refused");
-            show_toast(&mut self.view, "Copy failed");
+            show_toast(&mut self.view, crate::copy::PHRASE_NOT_COPIED);
             return;
         }
         let ok = self.host.set_clipboard_secret(value.as_str());
@@ -205,12 +205,13 @@ mod copy_tests {
             st.dispatch_private_keys(PrivateKeysAction::CopySecret(Secret::from(ABANDON)));
             copy_shown(&mut st);
             assert_eq!(clipboard_writes(&host), vec![], "seedqr={seedqr}");
-            assert_ne!(st.view.ui.toast_text.as_str(), "Copied");
+            assert_eq!(st.view.ui.toast_text.as_str(), "Write the recovery phrase on paper. It can't be copied.");
         }
         // The phrase stays refused when a front end sends it under another format.
         st.dispatch_private_keys(PrivateKeysAction::PrivateSelect("wif".into()));
         st.dispatch_private_keys(PrivateKeysAction::CopySecret(Secret::from(ABANDON)));
         assert_eq!(clipboard_writes(&host), vec![], "the phrase under the wif format");
+        assert_eq!(st.view.ui.toast_text.as_str(), "Write the recovery phrase on paper. It can't be copied.");
     }
 
     #[test]

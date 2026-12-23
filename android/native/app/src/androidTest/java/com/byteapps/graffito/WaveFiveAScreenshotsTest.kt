@@ -80,7 +80,9 @@ class WaveFiveAScreenshotsTest {
             Shot("coins-spending", Route.COINS, spending),
             Shot("sweep", Route.SWEEP, sweep),
             Shot("sweep-custom-rate", Route.SWEEP, sweep.copy(sweep = sweep.sweep.copy(sweepTier = 3, sweepRateText = "7"))),
-            Shot("sweep-coins-open", Route.SWEEP, sweep.copy(sweep = sweep.sweep.copy(sweepInputsExpanded = true))),
+            Shot("sweep-coins-open", Route.SWEEP, sweep.copy(sweep = sweep.sweep.copy(sweepInputsExpanded = true))) { r ->
+                r.onAllNodesWithTag(Ids.ACT_EXPLORER).onFirst().performScrollTo()
+            },
             Shot("sweep-locktime-open", Route.SWEEP, sweep.copy(sweep = sweep.sweep.copy(sweepLocktimeExpanded = true))) { r ->
                 // The open section sits below the fold at the largest font: show it, or the shot equals "sweep".
                 r.onAllNodesWithTag(Ids.SET_SWEEP_LOCKTIME).onFirst().performScrollTo()
@@ -91,10 +93,14 @@ class WaveFiveAScreenshotsTest {
             Shot("sweep-syncing", Route.SWEEP, sweep.copy(ui = sweep.ui.copy(walletScanBusy = true))),
             Shot("sweep-send-failed", Route.SWEEP, sweep.copy(ui = sweep.ui.copy(status = "There are no coins to send. Refresh, or add funds first."))),
             Shot("sweep-watch-only", Route.SWEEP, sweep.copy(ui = sweep.ui.copy(watchOnly = true))),
-            Shot("sweep-fee-from-wallet", Route.SWEEP, sweep.copy(ui = sweep.ui.copy(watchOnly = true, fundingReady = true), sweep = sweep.sweep.copy(sweepFundExternal = true))),
+            Shot("sweep-fee-from-wallet", Route.SWEEP, sweep.copy(ui = sweep.ui.copy(watchOnly = true, fundingReady = true), sweep = sweep.sweep.copy(sweepFundExternal = true))) { r ->
+                r.onNodeWithText("Change the external wallet").performScrollTo()
+            },
             Shot("sweep-needs-funding-wallet", Route.SWEEP, sweep.copy(ui = sweep.ui.copy(watchOnly = true, fundingReady = false), sweep = sweep.sweep.copy(sweepFundExternal = true))),
             Shot("consolidate", Route.SWEEP, consolidate),
-            Shot("consolidate-coins-open", Route.SWEEP, consolidate.copy(sweep = consolidate.sweep.copy(sweepInputsExpanded = true))),
+            Shot("consolidate-coins-open", Route.SWEEP, consolidate.copy(sweep = consolidate.sweep.copy(sweepInputsExpanded = true))) { r ->
+                r.onAllNodesWithTag(Ids.ACT_EXPLORER).onFirst().performScrollTo()
+            },
             Shot("transactions", Route.ACTIVITY, activity),
             Shot("transactions-row-menu", Route.ACTIVITY, activity, rowMenu),
             Shot("speed-up-dialog", Route.ACTIVITY, bump),

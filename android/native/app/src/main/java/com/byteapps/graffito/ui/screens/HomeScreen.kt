@@ -399,11 +399,8 @@ private fun ReceiveSheet(address: String, qr: uniffi.graffito_shell.QrMatrix, on
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             QrCode(qr, 248.dp, description = "QR code of your receive address")
-            // The address in groups of four so it can be read and checked aloud; Copy sends it unspaced.
-            Text(
-                address.chunked(4).joinToString(" "), Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, lineHeight = 22.sp),
-            )
+            // Copy sends it unspaced.
+            GroupedAddress(address, Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 FilledTonalButton(onClick = onCopy, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(Ids.COPY_TEXT)) { Text("Copy") }
                 Button(onClick = onShare, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Share") }

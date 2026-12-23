@@ -1,22 +1,40 @@
 package com.byteapps.graffito
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.WindowInsets
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.dp
 import com.byteapps.graffito.ui.GraffitoContent
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.graphics.Insets
 import com.byteapps.graffito.ui.GraffitoTheme
 import com.byteapps.graffito.ui.ScreenViews
+import com.byteapps.graffito.ui.screens.SweepScreen
 import com.byteapps.graffito.ui.screens.satsText
 import com.byteapps.graffito.ui.screens.sweepCostIsProblem
 import com.byteapps.graffito.ui.screens.sweepCostRows
@@ -81,15 +99,22 @@ class WaveFiveAScreensTest {
         assertEquals("no spending-wallet segment while it is off", 0, count(Ids.SET_COINS_SEGMENT))
     }
 
-    @Test fun combineCoinsIsThePinnedActionAndSendsTheWalletConsolidate() {
+    @Test fun combineCoinsIsARowUnderTheBalanceAndSendsTheWalletConsolidate() {
         show(fixture("coins"))
         rule.onNodeWithTag(Ids.CONSOLIDATE_WALLET_OPEN).assertIsDisplayed().assertIsEnabled()
         rule.onNodeWithText("Combine coins").assertIsDisplayed()
+        rule.onNodeWithText("Consolidate").assertIsDisplayed()
+        rule.onNodeWithText("Sweep").assertIsDisplayed()
+        // Not pinned: the balance leads, the row follows it, right above "Send all funds out".
+        fun top(tag: String) = rule.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.top
+        assertTrue(top(Ids.COINS_SUMMARY) < top(Ids.CONSOLIDATE_WALLET_OPEN))
+        assertTrue(top(Ids.CONSOLIDATE_WALLET_OPEN) < top(Ids.SWEEP_OPEN))
+        assertEquals("no explanation of combining", 0, onText("Combining gathers", substring = true))
         tap(Ids.CONSOLIDATE_WALLET_OPEN)
         assertEquals(listOf<Action>(Action.Coins(CoinsAction.CONSOLIDATE_WALLET_OPEN)), sent)
     }
 
-    @Test fun combineIsOffWithFewerThanTwoCoinsAndTheBarSaysWhy() {
+    @Test fun combineIsOffWithFewerThanTwoCoinsAndTheRowSaysWhy() {
         val v = fixture("coins")
         show(v.copy(ui = v.ui.copy(coins = v.ui.coins.take(1))))
         rule.onNodeWithTag(Ids.CONSOLIDATE_WALLET_OPEN).assertIsNotEnabled()
@@ -103,7 +128,16 @@ class WaveFiveAScreensTest {
         rule.onNodeWithText("Syncing your coins. Combine is available when it finishes.").assertIsDisplayed()
     }
 
-    @Test fun theShellsRefusalShowsInTheBarNextToTheAction() {
+    @Test fun anEmptyWalletThatIsSyncingSaysSoAndWhyCombineIsOff() {
+        val v = fixture("coins")
+        show(v.copy(ui = v.ui.copy(coins = emptyList(), coinsSummary = "", walletScanBusy = true)))
+        rule.onNodeWithText("Syncing your coins…").assertIsDisplayed()
+        rule.onNodeWithText("Syncing your coins. Combine is available when it finishes.").assertIsDisplayed()
+        assertEquals("not known to be empty yet", 0, onText("No coins yet", substring = true))
+        rule.onNodeWithTag(Ids.CONSOLIDATE_WALLET_OPEN).assertIsNotEnabled()
+    }
+
+    @Test fun theShellsRefusalShowsAboveTheRows() {
         val v = fixture("coins")
         show(v.copy(ui = v.ui.copy(status = "Combining needs at least 2 coins in your notebooks. Refresh, or add funds first.")))
         rule.onNodeWithTag(Ids.STATUS).assertIsDisplayed()
@@ -116,6 +150,9 @@ class WaveFiveAScreensTest {
         rule.onNodeWithText("No coins yet", substring = true).assertIsDisplayed()
         rule.onNodeWithTag(Ids.CONSOLIDATE_WALLET_OPEN).assertIsNotEnabled()
         assertEquals(0, count(Ids.coinsRow(0)))
+        assertEquals("an empty wallet does not explain combining", 0, onText("Combining", substring = true))
+        val empty = rule.onNodeWithText("No coins yet", substring = true).fetchSemanticsNode().boundsInRoot.top
+        assertTrue("\"No coins yet\" comes first", empty < rule.onNodeWithTag(Ids.OPEN_ACTIVITY).fetchSemanticsNode().boundsInRoot.top)
     }
 
     @Test fun theWalletRowsOpenTransactionsExternalWalletsAndSendAllFundsOut() {
@@ -262,6 +299,120 @@ class WaveFiveAScreensTest {
         rule.onNodeWithText("Syncing your coins. This is available when it finishes.").assertIsDisplayed()
     }
 
+    @Test fun reviewIsOffWhenTheShellSaysTheSendCannotWork() {
+        val ready = fixture("sweep-ready")
+        val v = ready.copy(ui = ready.ui.copy(coins = ready.ui.coins.filter { it.notebook != "change" }))
+        show(v)
+        for (line in PROBLEM_LINES) {
+            views = v.copy(sweep = v.sweep.copy(sweepCostLine = line))
+            rule.waitForIdle()
+            rule.onNodeWithTag(Ids.SWEEP_SEND).assertIsNotEnabled()
+            rule.onNodeWithText(sweepCostText(line)).assertIsDisplayed()
+        }
+        for (line in WORKING_LINES) {
+            views = v.copy(sweep = v.sweep.copy(sweepCostLine = line))
+            rule.waitForIdle()
+            rule.onNodeWithTag(Ids.SWEEP_SEND).assertIsEnabled()
+        }
+        // Choosing an external wallet stays possible whatever the cost line says.
+        views = v.copy(ui = v.ui.copy(watchOnly = true, fundingReady = false), sweep = v.sweep.copy(sweepFundExternal = true, sweepCostLine = PROBLEM_LINES[0]))
+        rule.waitForIdle()
+        rule.onNodeWithTag(Ids.OPEN_FUNDING).assertIsEnabled()
+    }
+
+    @Test fun coinsTheCostLineLeavesOutNeverTurnReviewOff() {
+        val v = fixture("sweep-ready")
+        val change = v.ui.coins.firstOrNull() ?: fixture("coins").ui.coins.first()
+        val ui = v.ui.copy(coins = listOf(change.copy(notebook = "change")))
+        show(v)
+        for (line in listOf(PROBLEM_LINES[0], PROBLEM_LINES[2])) {
+            views = v.copy(ui = ui, sweep = v.sweep.copy(sweepCostLine = line))
+            rule.waitForIdle()
+            rule.onNodeWithTag(Ids.SWEEP_SEND).assertIsEnabled()
+        }
+        // A missing rate still does.
+        views = v.copy(ui = ui, sweep = v.sweep.copy(sweepCostLine = PROBLEM_LINES[1]))
+        rule.waitForIdle()
+        rule.onNodeWithTag(Ids.SWEEP_SEND).assertIsNotEnabled()
+    }
+
+    @Test fun theDestinationAddressIsShownWholeInGroupsOfFour() {
+        val v = fixture("sweep-ready")
+        show(v)
+        rule.onNodeWithText(v.ui.sweepDest.chunked(4).joinToString(" ")).assertIsDisplayed()
+    }
+
+    @Test fun openingTheFormClearsFocusAndHidesTheKeyboard() {
+        val v = fixture("sweep-ready")
+        var hides = 0
+        var focused = false
+        var open by mutableStateOf(false)
+        val keyboard = object : SoftwareKeyboardController {
+            override fun show() {}
+            override fun hide() { hides++ }
+        }
+        val requester = FocusRequester()
+        rule.setContent {
+            GraffitoTheme {
+                CompositionLocalProvider(LocalSoftwareKeyboardController provides keyboard) {
+                    Column {
+                        BasicTextField("", {}, Modifier.focusRequester(requester).onFocusChanged { focused = it.isFocused })
+                        if (open) SweepScreen(v.ui, v.sweep, sent::add, { 0L }, onBack = {})
+                    }
+                }
+            }
+        }
+        rule.runOnIdle { requester.requestFocus() }
+        rule.runOnIdle { assertTrue(focused); hides = 0; open = true }
+        rule.runOnIdle {
+            assertTrue("the keyboard is hidden", hides > 0)
+            assertTrue("nothing keeps focus", !focused)
+        }
+    }
+
+    /** A rotation restores the form; it must not clear focus and hide the keyboard a second time. */
+    @Test fun aRestoredFormLeavesTheKeyboardAlone() {
+        val v = fixture("sweep-ready")
+        var hides = 0
+        val keyboard = object : SoftwareKeyboardController {
+            override fun show() {}
+            override fun hide() { hides++ }
+        }
+        val restoration = StateRestorationTester(rule)
+        restoration.setContent {
+            GraffitoTheme {
+                CompositionLocalProvider(LocalSoftwareKeyboardController provides keyboard) {
+                    SweepScreen(v.ui, v.sweep, sent::add, { 0L }, onBack = {})
+                }
+            }
+        }
+        rule.runOnIdle { assertTrue("hidden on arrival", hides > 0); hides = 0 }
+        restoration.emulateSavedInstanceStateRestore()
+        rule.runOnIdle { assertEquals("not hidden again", 0, hides) }
+    }
+
+    /** A fake keyboard inset: the problem and Review ride above it, and the body does not take it off a second time. */
+    @Test fun theProblemAndReviewStayAboveTheKeyboard() {
+        val ready = fixture("sweep-ready")
+        val line = PROBLEM_LINES[1]
+        val v = ready.copy(sweep = ready.sweep.copy(sweepTier = 3, sweepCostLine = line))
+        var keyboardPx = 0
+        rule.setContent {
+            keyboardPx = with(LocalDensity.current) { 300.dp.roundToPx() }
+            val insets = WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, keyboardPx))
+                .build()
+            DeviceConfigurationOverride(DeviceConfigurationOverride.WindowInsets(insets)) {
+                GraffitoTheme { SweepScreen(v.ui, v.sweep, sent::add, { 0L }, onBack = {}) }
+            }
+        }
+        val keyboardTop = rule.onNodeWithTag(Ids.screen(Route.SWEEP)).fetchSemanticsNode().boundsInWindow.bottom - keyboardPx
+        fun bottom(node: SemanticsNodeInteraction) = node.assertIsDisplayed().fetchSemanticsNode().boundsInWindow.bottom
+        assertTrue("Review is above the keyboard", bottom(rule.onNodeWithTag(Ids.SWEEP_SEND)) <= keyboardTop + 1f)
+        assertTrue("the problem is above the keyboard", bottom(rule.onNodeWithText(sweepCostText(line))) <= keyboardTop + 1f)
+        rule.onNodeWithTag(Ids.SWEEP_RATE_FIELD).assertIsDisplayed()
+    }
+
     @Test fun theShellsMessageShowsInTheBarNextToReview() {
         val v = fixture("sweep-ready")
         show(v.copy(ui = v.ui.copy(status = "enter a fee rate")))
@@ -281,7 +432,7 @@ class WaveFiveAScreensTest {
     @Test fun withTheFeeWalletOnButNotChosenTheBarSendsYouToChooseOne() {
         val v = fixture("sweep-ready")
         show(v.copy(ui = v.ui.copy(watchOnly = true, fundingReady = false), sweep = v.sweep.copy(sweepFundExternal = true)))
-        rule.onNodeWithText("Choose a funding wallet first").assertIsDisplayed()
+        rule.onNodeWithText("Choose an external wallet first").assertIsDisplayed()
         tap(Ids.OPEN_FUNDING)
         assertEquals(listOf<ViewInput>(ViewInput.FundingReturn(Route.SWEEP)), inputs)
         assertEquals(listOf<Action>(Action.Ui(UiAction.OpenFunding)), sent)
@@ -325,12 +476,28 @@ class WaveFiveAScreensTest {
             sweepCostRows("combines 3 coins → 1 · fee ~226 sats · keeps 209774"),
         )
         assertEquals(null, sweepCostRows("destination receives 5000 sats in full · fee ~300 sats from the funding wallet (100 sats change back)"))
-        assertTrue(sweepCostIsProblem("nothing to sweep — no spendable coins"))
-        assertTrue(sweepCostIsProblem("balance 100 sats can't cover the ~290 sat fee"))
-        assertTrue(!sweepCostIsProblem("sweeps 246090 sats · fee ~290 sats"))
+        for (line in PROBLEM_LINES) assertTrue(line, sweepCostIsProblem(line))
+        for (line in WORKING_LINES) assertTrue(line, !sweepCostIsProblem(line))
         assertEquals("Contact A" to "bcrt1pabc", sweepDestination("Everything to: Contact A · bcrt1pabc"))
         assertEquals("Daily notes" to "bcrt1pxs94…rqmeyu", sweepDestination("Consolidate within Daily notes · bcrt1pxs94…rqmeyu"))
         assertEquals("" to "bcrt1p90h6z3p36n9hrzy7580h5l429uwchyg8uc9sz4jwzhdtuhqdl5eqkcyx0f", sweepDestination("Everything to: bcrt1p90h6z3p36n9hrzy7580h5l429uwchyg8uc9sz4jwzhdtuhqdl5eqkcyx0f"))
+    }
+
+    private companion object {
+        /** Every line `update_sweep_screen` (graffito-shell `screens/sweep.rs`) can send, by whether Review can work. */
+        val PROBLEM_LINES = listOf(
+            "nothing to sweep — no spendable coins",
+            "enter a fee rate",
+            "balance 200 sats can't cover the ~290 sat fee",
+            "funding wallet holds 100 sats — fee needs ~300",
+        )
+        val WORKING_LINES = listOf(
+            "sweeps 246090 sats · fee ~290 sats · destination receives 245800",
+            "combines 3 coins → 1 · fee ~226 sats · keeps 209774",
+            "destination receives 5000 sats in full · fee ~300 sats from the funding wallet (100 sats change back)",
+            // Only while no external wallet is ready, where the button chooses one instead.
+            "sweeps 5000 sats in full — pick a funding wallet for the fee",
+        )
     }
 
     private fun textOf(tag: String): String =
