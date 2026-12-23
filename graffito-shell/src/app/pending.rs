@@ -1634,7 +1634,7 @@ pub fn apply_spending_consolidate_result(&mut self, r: SpendingConsolidateResult
         Err(e) => {
             println!("cb: spending-consolidate broadcast err={e}");
             st.view.ui.status = st.broadcast_refused("Could not combine coins", &e, "");
-            show_toast(&mut st.view, "Could not combine coins. Try again.");
+            show_toast(&mut st.view, &broadcast_refused_toast("Could not combine coins", &e));
         }
     }
 }

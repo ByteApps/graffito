@@ -245,6 +245,8 @@ pub fn open_settings_screen(&mut self, subset_compose: bool) {
         // sub-screen (via nav-back, which doesn't call this) keeps its position.
         self.view.settings.settings_scroll_y = 0.0;
         self.view.ui.screen = Route::Settings;
+        // The spending scan above wrote its progress for the screen we left.
+        self.settle_settings_status();
     }
 
 pub fn on_open_notebook(&mut self, index: i32) {

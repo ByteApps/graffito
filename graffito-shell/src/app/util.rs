@@ -392,10 +392,22 @@ fn plain_reason(e: &str, base_url: &str, saved: Option<&NodeCreds>) -> String {
     without_addresses(&format!("{kind}{said}"))
 }
 
+/// How app-core starts the transport errors of a server that did answer. It
+/// files them there because the request is safe to send again: a Bitcoin node
+/// that rescans its wallet, and an Electrum server whose answer is no JSON.
+/// `a_node_that_answered_is_not_called_unreachable` ties both to app-core.
+const RESCANNING: &str = "your node is rescanning its wallet";
+const ANSWERED: [&str; 2] = [RESCANNING, "electrum response: "];
+
+/// `e` without its "transport: ", when that server did answer ([`ANSWERED`]).
+fn answered(e: &str) -> Option<&str> {
+    e.strip_prefix("transport: ").filter(|said| ANSWERED.iter().any(|a| said.starts_with(a)))
+}
+
 /// Whether `e` says that the server was not reached at all, so that checking
 /// the connection can help.
 fn is_unreachable(e: &str) -> bool {
-    e.to_ascii_lowercase().starts_with("transport: ")
+    e.to_ascii_lowercase().starts_with("transport: ") && answered(e).is_none()
 }
 
 /// Why a request to `base_url` failed, without a URL or a login. A server that
@@ -403,6 +415,9 @@ fn is_unreachable(e: &str) -> bool {
 /// error itself can hold a login that no rule can split off for sure. `saved`
 /// is the login stored for that server ([`State::request_failed`] looks it up).
 pub(crate) fn request_failed(e: &str, base_url: &str, saved: Option<&NodeCreds>) -> String {
+    if let Some(said) = answered(e) {
+        return friendly_net_err(&plain_reason(said, base_url, saved));
+    }
     match transport_cause(e) {
         Some(cause) => format!("couldn't reach {}: {cause}", host_of(base_url)),
         None if is_unreachable(e) => format!("couldn't reach {}", host_of(base_url)),
@@ -433,6 +448,10 @@ pub fn broadcast_refused(what: &str, e: &str, base_url: &str, saved: Option<&Nod
         // "your node" when no address is known: it starts the sentence.
         let host = if host == "your node" { "Your node" } else { host.as_str() };
         (format!("{host} can't be reached."), or_next("Check your connection and try again."))
+    } else if let Some(said) = answered(e) {
+        let why = sentence(&friendly_net_err(&plain_reason(said, base_url, saved)));
+        // The rescan message already says when to try again.
+        (why, or_next(if said.starts_with(RESCANNING) { "" } else { "Check your node in Settings, then try again." }))
     } else if !next.is_empty() && map_broadcast_rejection(e) == Some(crate::copy::NODE_FEE_TOO_LOW) {
         // The list has no "Change fee" button, so `ui.status_fee_too_low` stays off.
         (crate::copy::NODE_FEE_TOO_LOW_SAVED.to_string(), "")

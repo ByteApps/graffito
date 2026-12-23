@@ -37,6 +37,7 @@ import com.byteapps.graffito.ui.ScreenViews
 import com.byteapps.graffito.ui.screens.SweepScreen
 import com.byteapps.graffito.ui.screens.satsText
 import com.byteapps.graffito.ui.screens.sweepCostIsProblem
+import com.byteapps.graffito.ui.screens.groupedAmounts
 import com.byteapps.graffito.ui.screens.sweepCostRows
 import com.byteapps.graffito.ui.screens.sweepCostText
 import com.byteapps.graffito.ui.screens.sweepDestination
@@ -184,10 +185,11 @@ class WaveFiveAScreensTest {
         rule.onNodeWithText("No coins yet", substring = true).assertIsDisplayed()
         rule.onNodeWithTag(Ids.CONSOLIDATE_WALLET_OPEN).assertIsNotEnabled()
         assertEquals(0, count(Ids.coinsRow(0)))
-        assertEquals("an empty wallet does not explain combining", 0, onText("Combining", substring = true))
+        assertEquals("the reason is all an empty wallet says about combining", 1, onText("Combining", substring = true))
         val empty = rule.onNodeWithText("No coins yet", substring = true).fetchSemanticsNode().boundsInRoot.top
-        assertTrue("\"No coins yet\" comes first", empty < rule.onNodeWithTag(Ids.OPEN_ACTIVITY).fetchSemanticsNode().boundsInRoot.top)
+        assertTrue("\"No coins yet\" comes before the rows", empty < rule.onNodeWithTag(Ids.OPEN_ACTIVITY).fetchSemanticsNode().boundsInRoot.top)
         assertEquals("0 sats", textOf(Ids.COINS_SUMMARY))
+        assertTrue("the balance leads", rule.onNodeWithTag(Ids.COINS_SUMMARY).fetchSemanticsNode().boundsInRoot.top < empty)
         rule.onNodeWithText("Combining needs at least 2 coins.").assertIsDisplayed()
         rule.onNodeWithTag(Ids.CONSOLIDATE_WALLET_OPEN).assertIsNotEnabled()
     }
@@ -491,6 +493,7 @@ class WaveFiveAScreensTest {
         assertEquals("120,000 sats", satsText("120,000"))
         assertEquals("9 sats", satsText("9"))
         assertEquals("Sweeps 246,090 sats · fee ~290 sats", sweepCostText("sweeps 246090 sats · fee ~290 sats"))
+        assertEquals("taproot · bcrt1p23456…6789 · 2 coins · 220,000 sats", groupedAmounts("taproot · bcrt1p23456…6789 · 2 coins · 220000 sats"))
         assertEquals(
             listOf("Sends" to "246,090 sats", "Network fee" to "about 290 sats", "They receive" to "245,800 sats"),
             sweepCostRows("sweeps 246090 sats · fee ~290 sats · destination receives 245800"),
