@@ -88,7 +88,7 @@ fun groupedAmounts(line: String): String =
 
 /**
  * The cost line in words: amounts grouped ("sweeps 246090 sats" reads "Sweeps 246,090 sats"), the first letter capital,
- * a problem's "~290 sat fee" as "about 290 sats", and a next step where the balance cannot cover the fee.
+ * a problem's "~290 sat fee" as "about 290 sats", and a next step where the send cannot work.
  */
 fun sweepCostText(line: String): String {
     val words = line
@@ -96,24 +96,30 @@ fun sweepCostText(line: String): String {
         .replace(Regex("needs ~(\\d+)"), "needs about $1 sats")
     val grouped = Regex("\\d{4,}").replace(words) { m -> m.value.toLongOrNull()?.let { java.text.NumberFormat.getIntegerInstance(java.util.Locale.US).format(it) } ?: m.value }
         .replaceFirstChar { it.uppercase() }
-    return if ("can't cover" in line) "$grouped. Add funds or choose a lower fee." else grouped
+    return when {
+        "can't cover" in line || "leaves less than" in line -> "$grouped. Add funds or choose a lower fee."
+        line.startsWith("nothing to") -> "$grouped. Add funds, or refresh the Wallet tab."
+        line.startsWith("funding wallet holds") -> "$grouped. Choose a lower fee or another external wallet."
+        else -> grouped
+    }
 }
 
 /**
  * The cost line as labelled rows ("Sends" / "Network fee" / "They receive"; "Combines" / "Network fee" / "You keep"),
  * every amount ending in "sats"; null when the line has another shape (shown as text then). When an external wallet pays
- * the fee, the full amount arrives, so "They receive" comes last and the fee row says who pays.
+ * the fee, the full amount arrives, so it comes last and the fee row says who pays; the shell sends the same line for a
+ * [combine], where the user keeps the amount.
  */
-fun sweepCostRows(line: String): List<Pair<String, String>>? {
+fun sweepCostRows(line: String, combine: Boolean = false): List<Pair<String, String>>? {
     fun sats(n: String) = "${sweepCostText(n)} sats"
     val parts = line.split(" · ")
     Regex("^destination receives (\\d+) sats in full$").find(parts[0])?.let { full ->
         val fee = parts.getOrNull(1)?.let { Regex("^fee ~(\\d+) sats from the (?:funding|external) wallet \\((\\d+) sats change back\\)$").find(it) }
         if (fee == null || parts.size != 2) return null
-        return listOf(
+        return listOfNotNull(
             "Network fee, paid by the external wallet" to "about ${sats(fee.groupValues[1])}",
-            "Change to the external wallet" to sats(fee.groupValues[2]),
-            "They receive" to sats(full.groupValues[1]),
+            ("Change to the external wallet" to sats(fee.groupValues[2])).takeIf { fee.groupValues[2] != "0" },
+            (if (combine) "You keep" else "They receive") to sats(full.groupValues[1]),
         )
     }
     val rows = parts.map { part ->
@@ -152,11 +158,14 @@ fun SweepScreen(ui: UiView, view: SweepView, dispatch: (Action) -> Unit, input: 
     }
     // A send the shell says cannot work turns Review off; choosing an external wallet stays possible.
     val problem = sweepCostIsProblem(view.sweepCostLine)
+    // Not shown while it may still change: a sync can find coins, rates are on their way, and until an external wallet
+    // is chosen the shell keeps the line for paying the fee from this one.
+    val showProblem = problem && !needsFunding && !ui.walletScanBusy && !(ui.feesPending && view.sweepCostLine.startsWith("enter a fee"))
     // The destination step's keyboard must not follow the user here (it stayed up on a real phone, nothing focused).
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val window = LocalView.current
-    // Once per visit: a rotation must not take the keyboard from a rate being typed.
+    // Once per visit: this must not take the keyboard from a rate being typed when the screen is restored.
     var cleared by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         if (!cleared) {
@@ -178,7 +187,7 @@ fun SweepScreen(ui: UiView, view: SweepView, dispatch: (Action) -> Unit, input: 
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     StatusLine(ui.status)
                     if (reason.isNotEmpty()) Text(reason, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (problem) Text(sweepCostText(view.sweepCostLine), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                    if (showProblem) Text(sweepCostText(view.sweepCostLine), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                     Button(
                         onClick = {
                             if (needsFunding) { input(ViewInput.FundingReturn(Route.SWEEP)); dispatch(Action.Ui(UiAction.OpenFunding)) }
@@ -204,7 +213,7 @@ fun SweepScreen(ui: UiView, view: SweepView, dispatch: (Action) -> Unit, input: 
             FeeCard(view, dispatch, input)
             // A problem line is in the bar, beside the button it turns off.
             if (view.sweepCostLine.isNotEmpty() && !problem) {
-                val rows = sweepCostRows(view.sweepCostLine)
+                val rows = sweepCostRows(view.sweepCostLine, consolidate)
                 if (rows != null) {
                     OutlinedCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
