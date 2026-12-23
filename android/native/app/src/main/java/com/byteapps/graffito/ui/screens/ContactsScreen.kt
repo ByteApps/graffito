@@ -80,7 +80,7 @@ class ContactsCallbacks(
 /**
  * Contacts (shell route `Contacts`): the recipient picker. A sectioned list: a note to yourself (not when
  * sweeping or adding an extra recipient), an address to send to (typed or pasted) and the recent
- * recipients, each with a Rename and Remove menu. "Scan QR code" opens the camera scanner (a scanned address goes
+ * recipients, each with an "Edit contact" and Remove menu. "Scan QR code" opens the camera scanner (a scanned address goes
  * straight to Compose); the iCloud "Sync now" button is Apple-only.
  */
 @Composable
@@ -179,7 +179,7 @@ private fun ContactRow(index: Int, c: ContactItem, cb: ContactsCallbacks) {
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(
-                            text = { Text("Rename") }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.START_RENAME),
+                            text = { Text("Edit contact") }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.START_RENAME),
                             onClick = { menu = false; cb.onRename(c.address, c.name, c.synced) },
                         )
                         DropdownMenuItem(
@@ -231,7 +231,7 @@ fun RenameContactDialog(
     AlertDialog(
         onDismissRequest = onCancel,
         modifier = Modifier.testTag(Ids.MODAL_RENAME_ADDRESS),
-        title = { Text(if (initialName.isNotEmpty()) "Rename contact" else "Name this contact") },
+        title = { Text(if (initialName.isNotEmpty()) "Edit contact" else "Name this contact") },
         text = {
             ExcludeFromAutofill()
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -251,7 +251,7 @@ fun RenameContactDialog(
                     }
                 } else {
                     ShellTextField(
-                        pq, singleLine = true, label = "Their quantum public key", placeholder = "Paste it here",
+                        pq, singleLine = true, label = "Public key", placeholder = "Paste it here",
                         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { save() }),
                         isError = modals.renamePqError.isNotEmpty(),
