@@ -5,6 +5,7 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
+import android.hardware.biometrics.BiometricPrompt
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -36,7 +37,12 @@ class AuthPromptTest {
     companion object {
         /** Long enough for a prompt to be up before the test cancels it. */
         const val PROMPT_UP_MS = 3_000L
-        val NOTICES = setOf(AndroidPlatformHost.AUTH_NOT_SHOWN, AndroidPlatformHost.AUTH_NO_SCREEN_LOCK)
+        val NOTICES = setOf(
+            AndroidPlatformHost.AUTH_NOT_SHOWN,
+            AndroidPlatformHost.AUTH_NO_SCREEN_LOCK,
+            AndroidPlatformHost.AUTH_NOT_FINISHED,
+            AndroidPlatformHost.AUTH_LOCKED_OUT,
+        )
         private val target: Context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
         fun deviceSecure(): Boolean = target.getSystemService(KeyguardManager::class.java).isDeviceSecure
@@ -79,6 +85,27 @@ class AuthPromptTest {
             assertEquals(AndroidPlatformHost.AUTH_NO_SCREEN_LOCK, TestEnv.toastAfter(NOTICES) { answer = ask(host) })
             assertFalse(answer.get(WAIT_MS, TimeUnit.MILLISECONDS))
         }
+    }
+
+    /** Which prompt errors speak and what they say; only a cancel by the user or by us, or one after leaving the app, is quiet. */
+    @Test fun eachPromptErrorHasTheRightNotice() {
+        fun notice(code: Int, own: Boolean = false, foreground: Boolean = true, secure: Boolean = true) =
+            AndroidPlatformHost.authNotice(code, own, foreground, secure)
+
+        val cancelled = BiometricPrompt.BIOMETRIC_ERROR_CANCELED
+        assertNull("our own cancel", notice(cancelled, own = true))
+        assertNull("the app left the screen", notice(cancelled, foreground = false))
+        assertEquals("the system cancelled it", AndroidPlatformHost.AUTH_NOT_FINISHED, notice(cancelled))
+        assertEquals(AndroidPlatformHost.AUTH_NO_SCREEN_LOCK, notice(cancelled, secure = false))
+        for (own in listOf(false, true)) for (foreground in listOf(false, true)) {
+            assertNull("the user cancelled", notice(BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED, own, foreground))
+        }
+        assertEquals(AndroidPlatformHost.AUTH_LOCKED_OUT, notice(BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT))
+        assertEquals(AndroidPlatformHost.AUTH_LOCKED_OUT, notice(BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT))
+        assertEquals(AndroidPlatformHost.AUTH_NO_SCREEN_LOCK, notice(BiometricPrompt.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL, secure = false))
+        assertEquals(AndroidPlatformHost.AUTH_NO_SCREEN_LOCK, notice(BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS, secure = false))
+        // Can end a prompt that was up: must not say it could not open.
+        assertEquals(AndroidPlatformHost.AUTH_NOT_FINISHED, notice(BiometricPrompt.BIOMETRIC_ERROR_UNABLE_TO_PROCESS))
     }
 
     /** A prompt call that throws, as a missing permission makes it: not authenticated, and the user is told. */
