@@ -3,6 +3,7 @@ package com.byteapps.graffito
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
@@ -59,6 +60,15 @@ class KeystoreLevelRealModeTest {
 
     private fun keystoreLines(from: Int) = RealEnv.cbLines().drop(from).filter { it.startsWith("keystore ") }
 
+    /** Opens Settings, which is when the shell works the warning out, and reads it off the screen. Leaves Settings open. */
+    private fun assertSettingsWarning(level: String) {
+        tap(Ids.TAB_SETTINGS)
+        waitRoute(Route.SETTINGS)
+        assertEquals("the Settings warning follows the level", level == "software", model.app.settings().keyProtectionDegraded)
+        val shown = rule.onAllNodesWithText("Key kept without secure hardware").fetchSemanticsNodes().size
+        assertEquals("and is on the screen", if (level == "software") 1 else 0, shown)
+    }
+
     @Test fun anExistingKeyIsKeptAtItsLevelAndIsReadOnlyWhenItIsUsed() {
         // An existing key, not in StrongBox. There is no blob (requireNoKey), so an alias left over wraps nothing.
         Ks.makeOldStyleKey(alias)
@@ -85,7 +95,7 @@ class KeystoreLevelRealModeTest {
         waitRoute(Route.NOTEBOOKS)
         rule.waitUntil(WAIT_MS) { keystoreLines(fromImport).isNotEmpty() }
         assertEquals("the store reported the level and made no key", listOf(levelLine), keystoreLines(fromImport))
-        assertEquals("the Settings warning follows the level", level == "software", model.app.settings().keyProtectionDegraded)
+        assertSettingsWarning(level)
         assertSameKey("after the store")
         val blob = RealEnv.blob.readBytes()
         assertArrayEquals("the blob opens with that key", RealEnv.ABANDON.toByteArray(), Ks.open(alias, blob))
@@ -108,7 +118,7 @@ class KeystoreLevelRealModeTest {
         waitRoute(Route.NOTEBOOKS)
         rule.waitUntil(WAIT_MS) { keystoreLines(fromBoot).isNotEmpty() }
         assertEquals("the load reported the level", listOf(levelLine), keystoreLines(fromBoot))
-        assertEquals("the Settings warning follows the level", level == "software", model.app.settings().keyProtectionDegraded)
+        assertSettingsWarning(level)
         assertSameKey("after the load")
         assertArrayEquals("the load leaves the blob alone", blob, RealEnv.blob.readBytes())
     }
