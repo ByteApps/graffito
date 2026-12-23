@@ -258,14 +258,18 @@ fn friendly_transport_err(raw: &str) -> Option<String> {
     })
 }
 
+/// Whether `raw` is a rate limit. Anchored to the Error formats, NOT a bare
+/// `contains("429")` — server rejection bodies embed literal sat amounts ("min
+/// relay fee not met, 429 < 1000") that must never masquerade as one.
+/// app-core's `trim_error_body` guarantees an HTTP-status message starts with
+/// the numeric code (`429: …`), and `Error::Http`'s Display prefixes `http: `
+/// — so a real rate limit is only ever `429…` or `http: 429…`.
+fn is_rate_limited(raw: &str) -> bool {
+    raw.starts_with("429") || raw.starts_with("http: 429")
+}
+
 pub fn friendly_net_err(raw: &str) -> String {
-    // Anchored to the Error formats, NOT a bare `contains("429")` — server
-    // rejection bodies embed literal sat amounts ("min relay fee not met,
-    // 429 < 1000") that must never masquerade as a rate limit. app-core's
-    // `trim_error_body` guarantees an HTTP-status message starts with the
-    // numeric code (`429: …`), and `Error::Http`'s Display prefixes
-    // `http: ` — so a real rate limit is only ever `429…` or `http: 429…`.
-    if raw.starts_with("429") || raw.starts_with("http: 429") {
+    if is_rate_limited(raw) {
         return "server is busy — retrying shortly".to_string();
     }
     // Transport failures (no HTTP status at all): name the host only — never
@@ -526,6 +530,8 @@ impl State {
     pub(crate) fn notes_scan_failed(&self, e: &str) -> String {
         if is_unreachable(e) {
             crate::copy::SYNC_FAILED.to_string()
+        } else if is_rate_limited(e) {
+            crate::copy::notes_scan_failed(crate::copy::NOTES_SERVER_BUSY)
         } else {
             crate::copy::notes_scan_failed(&self.request_failed(e))
         }

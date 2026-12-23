@@ -863,6 +863,15 @@ pub struct NodeHealthResult {
 }
 
 
+/// What started a scan of the spending wallet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpendingScanStart {
+    /// The end of a refresh of the Wallet tab, on its own.
+    AfterNotebooks,
+    /// Anything else: the user, or a screen that needs the coins.
+    Direct,
+}
+
 /// One finished spending-wallet scan (worker thread), waiting to be applied
 /// on the UI thread. (fp8, network, account) guards staleness — switching
 /// identity/network/account mid-scan drops the result, same pattern as
@@ -2268,17 +2277,23 @@ pub fn refresh_async(&mut self) {
 /// a failure is shown, without "tap refresh". It stays until a scan of the
 /// same kind goes well: a network switch scans the notebooks and the spending
 /// wallet at once, and one says nothing about the other. The screen's own
-/// messages stay too. On every screen a failed scan of the notebooks stays
-/// while the spending wallet's scan, which follows it, runs and goes well.
+/// messages stay too. The spending wallet's scan has its own rules on top:
+/// [`Self::show_spending_scan`] and [`Self::apply_spending_refresh_result`].
 pub fn set_sync_status(&mut self, text: &str) {
     if self.view.ui.screen != Route::Settings || crate::copy::is_sync_failure(text) {
-        if !crate::copy::spending_scan_must_not_hide(text, &self.view.ui.status) {
-            self.view.ui.status = text.into();
-        }
+        self.view.ui.status = text.into();
     } else if crate::copy::ends_sync_failure(text, &self.view.ui.status) {
         self.view.ui.status = "".into();
     }
     self.settle_settings_status();
+}
+
+/// Say that the spending wallet's scan runs. The one that follows a notebook
+/// scan on its own leaves that scan's failure on screen.
+pub(crate) fn show_spending_scan(&mut self, start: SpendingScanStart) {
+    if start == SpendingScanStart::Direct || !crate::copy::is_notes_sync_failure(&self.view.ui.status) {
+        self.set_sync_status(crate::copy::SCANNING_SPENDING);
+    }
 }
 
 /// The end of a wallet-wide scan. One that went well leaves no status, except
@@ -2639,7 +2654,7 @@ pub fn apply_wallet_stores_refresh_result(&mut self, r: WalletStoresRefreshResul
             if st.spending_capable
                 && st.store.as_ref().map(|s| s.spending.enabled).unwrap_or(false)
             {
-                st.spending_refresh_async();
+                st.spending_scan_async(SPENDING_GAP_SHALLOW, SpendingScanStart::AfterNotebooks);
             }
             st.refresh_compose();
         }
@@ -2889,7 +2904,7 @@ pub fn fees_landed(&mut self) {
 /// increment + status only fire when [`scan_lane_submit`] returns `true`.
 pub fn spending_refresh_async(&mut self) {
     let st = self;
-    st.spending_scan_async(SPENDING_GAP_SHALLOW);
+    st.spending_scan_async(SPENDING_GAP_SHALLOW, SpendingScanStart::Direct);
 }
 
 /// Manual "Scan for existing funds…" deep scan (network-efficiency
@@ -2903,10 +2918,10 @@ pub fn spending_refresh_async(&mut self) {
 pub fn spending_scan_deep_async(&mut self) {
     let st = self;
     println!("cb: spending-scan-deep");
-    st.spending_scan_async(SPENDING_GAP_DEEP);
+    st.spending_scan_async(SPENDING_GAP_DEEP, SpendingScanStart::Direct);
 }
 
-pub fn spending_scan_async(&mut self, gap: u32) {
+pub fn spending_scan_async(&mut self, gap: u32, start: SpendingScanStart) {
     let st = self;
     if !st.spending_capable {
         return;
@@ -2934,6 +2949,10 @@ pub fn spending_scan_async(&mut self, gap: u32) {
     // refresh, ↻, sweep-open) rescans the new context.
     if st.scan_gate.spending_busy() {
         println!("cb: spending-refresh coalesced");
+        // The running scan may have kept quiet about itself; this caller's does not.
+        if crate::copy::is_notes_sync_failure(&st.view.ui.status) {
+            st.show_spending_scan(start);
+        }
         return;
     }
     let Some(material) = st.keys.material.clone() else { return };
@@ -2968,7 +2987,7 @@ pub fn spending_scan_async(&mut self, gap: u32) {
         post(&weak, move |st| st.apply_spending_refresh_result(r));
     };
     if scan_lane_submit(key, job) {
-        st.set_sync_status(crate::copy::SCANNING_SPENDING);
+        st.show_spending_scan(start);
         st.scan_gate.admit_spending();
         st.update_scan_gate();
     }
@@ -3032,7 +3051,11 @@ pub fn apply_spending_refresh_result(&mut self, r: SpendingRefreshResult) {
             st.spending_scanned = true;
             let balance: u64 = st.spending_coins.iter().map(|c| c.value).sum();
             println!("cb: spending-refresh utxos={} balance={balance}", st.spending_coins.len());
-            st.set_sync_status(crate::copy::SPENDING_SCANNED);
+            // A direct scan's progress has replaced an older notebook failure
+            // (`show_spending_scan`): one on screen now is newer, or was kept.
+            if !crate::copy::is_notes_sync_failure(&st.view.ui.status) {
+                st.set_sync_status(crate::copy::SPENDING_SCANNED);
+            }
         }
         Err(e) => {
             println!("cb: spending-refresh err={e}");

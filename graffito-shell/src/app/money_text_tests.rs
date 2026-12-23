@@ -1214,7 +1214,7 @@ fn a_failed_refresh_of_the_wallet_tab_says_so_until_one_goes_well() {
         assert_eq!(st.view.ui.status, failed, "{open:?} {other:?} {change:?}");
 
         // The spending wallet's scan follows on its own; it does not hide this.
-        st.set_sync_status(crate::copy::SCANNING_SPENDING);
+        st.show_spending_scan(SpendingScanStart::AfterNotebooks);
         assert_eq!(st.view.ui.status, failed);
         pass_spending_scan(&mut st);
         assert_eq!(st.view.ui.status, failed);
@@ -1238,6 +1238,83 @@ fn a_failed_refresh_of_the_wallet_tab_says_so_until_one_goes_well() {
     assert_eq!(st.view.ui.status, "Couldn't reach the network. Check your connection or your node in Settings.");
     end_wallet_scan(&mut st, Ok(()), Ok(()), Ok(()));
     assert_eq!(st.view.ui.status, "");
+}
+
+/// Only the spending wallet's scan that follows a refresh on its own keeps
+/// quiet about itself. One that the user starts says that it runs and ends as
+/// it always did, also when it joins the one that follows. The scans are
+/// started by the app's own actions; only their ends are made here.
+#[test]
+fn a_spending_scan_the_user_starts_is_shown_after_a_failed_refresh() {
+    // No other test scans these accounts: the scan lane is shared.
+    const OWN: &str = "legal winner thank year wave sausage worth useful legal winner thank yellow";
+    let failed = crate::copy::SYNC_FAILED;
+    let running = crate::copy::SCANNING_SPENDING;
+    let on_wallet = |account: u32| {
+        let mut st = wallet(OWN, &[50_000], &[], &[]);
+        st.account = account;
+        st.store.as_mut().unwrap().spending.enabled = true;
+        st.dispatch_ui(crate::UiAction::SelectTab(crate::ShellTab::Wallet));
+        assert_eq!(st.view.ui.screen, Route::Coins);
+        assert!(st.spending_capable && !st.scan_gate.spending_busy());
+        st
+    };
+    let status = |st: &State| st.view.ui.status.to_string();
+    let fail_refresh = |st: &mut State| end_wallet_scan(st, Ok(()), Err("transport: operation timed out"), Ok(()));
+    let deep = |st: &mut State| st.dispatch_coins(crate::CoinsAction::SpendingScanDeep);
+    let segment = |st: &mut State| st.on_set_coins_segment("spending".into());
+
+    // The one that follows keeps the failure, while it runs and at its end.
+    let mut st = on_wallet(20);
+    fail_refresh(&mut st);
+    assert!(st.scan_gate.spending_busy(), "the scan that follows started");
+    assert_eq!(status(&st), failed);
+    pass_spending_scan(&mut st);
+    assert_eq!(status(&st), failed);
+
+    for (account, start) in [(21, &deep as &dyn Fn(&mut State)), (22, &segment)] {
+        // The user joins the one that follows: it is shown, and its success clears.
+        let mut st = on_wallet(account);
+        fail_refresh(&mut st);
+        start(&mut st);
+        assert_eq!(status(&st), running);
+        pass_spending_scan(&mut st);
+        assert_eq!(status(&st), "");
+
+        // The user starts one while a failure is on screen and none runs.
+        let mut st = on_wallet(account + 10);
+        st.set_sync_status(failed);
+        start(&mut st);
+        assert!(st.scan_gate.spending_busy());
+        assert_eq!(status(&st), running);
+        // A refresh that fails meanwhile is newer: this scan's success keeps it.
+        fail_refresh(&mut st);
+        assert_eq!(status(&st), failed);
+        pass_spending_scan(&mut st);
+        assert_eq!(status(&st), failed);
+
+        // Alone, its success clears and its failure shows.
+        for (n, passes) in [(20, true), (30, false)] {
+            let mut st = on_wallet(account + n);
+            st.set_sync_status(failed);
+            start(&mut st);
+            assert_eq!(status(&st), running);
+            if passes {
+                pass_spending_scan(&mut st);
+                assert_eq!(status(&st), "");
+            } else {
+                fail_spending_scan(&mut st, "transport: operation timed out");
+                assert_eq!(status(&st), "spending wallet scan failed: couldn't reach 127.0.0.1:1: timed out");
+            }
+        }
+    }
+
+    // A second start of a running scan leaves another message alone.
+    let mut st = on_wallet(23);
+    deep(&mut st);
+    st.view.ui.status = "Another message".into();
+    deep(&mut st);
+    assert_eq!(status(&st), "Another message");
 }
 
 /// A wallet scan that was fetched but that the store refuses (here: another
@@ -1307,7 +1384,7 @@ fn a_notes_refresh_the_node_refused_is_not_called_offline() {
             "Couldn't refresh your notes: http: 500: non-JSON response from bitcoind",
             None,
         ),
-        ("http: 429".into(), "Couldn't refresh your notes: server is busy — retrying shortly", None),
+        ("http: 429".into(), "Couldn't refresh your notes: the server is busy. Wait a moment and try again.", None),
         (
             "http: 500: upstream http://alice:hunter2@10.0.0.5:8332/ failed".into(),
             "Couldn't refresh your notes: http: 500: upstream failed",
@@ -1331,7 +1408,7 @@ fn a_notes_refresh_the_node_refused_is_not_called_offline() {
                 assert_eq!(st.view.ui.status, want, "{raw} wallet_wide={wallet_wide}");
                 assert!(crate::copy::is_sync_failure(want) && crate::copy::is_notes_sync_failure(want), "{want}");
                 // The spending wallet's scan that follows does not hide it.
-                st.set_sync_status(crate::copy::SCANNING_SPENDING);
+                st.show_spending_scan(SpendingScanStart::AfterNotebooks);
                 pass_spending_scan(&mut st);
                 assert_eq!(st.view.ui.status, want);
                 end_wallet_scan(&mut st, Ok(()), Ok(()), Ok(()));

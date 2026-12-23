@@ -70,6 +70,10 @@ pub fn notes_scan_failed(why: &str) -> String {
     format!("{NOTES_SCAN_FAILED}{why}")
 }
 
+/// [`notes_scan_failed`] for a server that turns requests away for now. Nothing
+/// retries by then. Settings has no refresh button, so none is named.
+pub const NOTES_SERVER_BUSY: &str = "the server is busy. Wait a moment and try again.";
+
 const APPLY_FAILED: &str = "Couldn't update your notes: ";
 
 /// `ui.status` when a scan's results could not be used. `why` holds no URL or
@@ -103,13 +107,6 @@ pub fn ends_sync_failure(status: &str, shown: &str) -> bool {
     let shown_spending = shown.starts_with(SPENDING_SCAN_FAILED);
     is_sync_failure(shown)
         && ((status == SPENDING_SCANNED && shown_spending) || (status.starts_with(UP_TO_DATE) && !shown_spending))
-}
-
-/// Whether `status` is the progress or success of a spending wallet scan while
-/// `shown` is the failure of a notebook scan, which it says nothing about: a
-/// refresh of the Wallet tab scans the notebooks first, then that wallet.
-pub fn spending_scan_must_not_hide(status: &str, shown: &str) -> bool {
-    (status == SCANNING_SPENDING || status == SPENDING_SCANNED) && is_notes_sync_failure(shown)
 }
 
 /// `ui.status` after a scan: "Up to date · 1 note".
