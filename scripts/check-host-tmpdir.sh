@@ -23,6 +23,9 @@ case "$used" in "$d/caller"/?*) ;; *) fail "the run did not get its own folder u
 [ "$used" != "$d/caller" ] && [ -e "$used" ] && fail "the run's folder was left behind: $used"
 [ "$rc" -eq 1 ] || fail "the exit code was not kept: $rc, want 1"
 [ -f "$d/log" ] || fail "the log was removed"
+# The default log is made with mktemp, so it must be placed before TMPDIR moves into the folder that is removed.
+line() { grep -n "^$1" "$root/scripts/host-check.sh" | head -1 | cut -d: -f1; }
+[ "$(line 'LOG=')" -lt "$(line 'export TMPDIR=')" ] || fail "the default log would be inside the folder that is removed"
 [ -d "$d/caller/keep" ] || fail "something the run did not create was removed"
 [ "$bad" -eq 0 ] && echo "check-host-tmpdir: ok"
 exit "$bad"

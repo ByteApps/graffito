@@ -117,32 +117,6 @@ class WaveTwoReviewRoundTest {
         )
     }
 
-    @Test fun anEmptyUnfundedNotebookGivesReceiveTheFullWidth() {
-        val v = fixture("home")
-        fun width() = rule.onNodeWithTag(Ids.HOME_ADDRESS).fetchSemanticsNode().boundsInRoot.width
-        show(v.copy(ui = v.ui.copy(senders = emptyList(), watchOnly = false, netBusy = false, walletScanBusy = false, spendingEnabled = false, fundExternal = false)))
-        val funded = width()
-        val empty = views!!.copy(
-            ui = views!!.ui.copy(notes = emptyList()),
-            home = views!!.home.copy(balanceLine = "0 sats · block 214,562"),
-        )
-        views = empty
-        rule.waitForIdle()
-        assertTrue("Receive is the wide button once there is nothing to write with: $funded then ${width()}", width() > funded * 2)
-        val coins = "91,500 sats · 3 coins"
-        for ((why, other) in listOf(
-            "the first scan has not run" to empty.copy(home = empty.home.copy(balanceLine = "0 sats · block 0")),
-            "a scan runs" to empty.copy(ui = empty.ui.copy(walletScanBusy = true)),
-            "a refresh runs" to empty.copy(ui = empty.ui.copy(netBusy = true)),
-            "the spending wallet pays" to empty.copy(ui = empty.ui.copy(spendingCapable = true, spendingEnabled = true, spendingBalanceLine = coins)),
-            "an external wallet pays" to empty.copy(ui = empty.ui.copy(fundExternal = true)),
-        )) {
-            views = other
-            rule.waitForIdle()
-            assertEquals(why, funded, width(), 1f)
-        }
-    }
-
     @Test fun senderCheckboxesKeepTheSheetOpenAndDispatchOnlyChanges() {
         val v = fixture("home")
         val s = v.ui.senders
