@@ -52,6 +52,12 @@ mod android;
 #[cfg(target_os = "android")]
 pub use android::*;
 
+/// Only Android reports where a key is kept; see `android::seed_security_level`.
+#[cfg(not(target_os = "android"))]
+pub fn seed_security_level() -> SecurityLevel {
+    SecurityLevel::Unknown
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

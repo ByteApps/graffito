@@ -46,6 +46,7 @@ pub fn on_set_icloud_backup(&mut self, enabled: bool) {
                     self.view.ui.icloud_backup = !enabled;
                 }
             }
+            self.refresh_key_protection(); // Settings is open, and a failed store can change it too
         }
     }
 

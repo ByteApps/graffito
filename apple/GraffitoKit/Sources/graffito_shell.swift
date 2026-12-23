@@ -5782,6 +5782,22 @@ public struct SettingsView: Equatable, Hashable {
      * `SettingsAction::SetBlockScreenshots`.
      */
     public var blockScreenshots: Bool
+    /**
+     * Native-only: where the phone reports the saved wallet key is kept, as
+     * one ready sentence. Only on Android; empty with no key, for a
+     * watch-only wallet, for a level that was not reported, and while
+     * `key_protection_degraded` is true (the warning says it instead).
+     */
+    public var keyStorageLine: String
+    /**
+     * Native-only: the title of the `key_protection_degraded` card, in this
+     * platform's words. Empty while that is false.
+     */
+    public var keyWarningTitle: String
+    /**
+     * Native-only: the card's text, with the same rule as the title.
+     */
+    public var keyWarningBody: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5902,7 +5918,20 @@ public struct SettingsView: Equatable, Hashable {
          * the platform to hide it from capture; while true the screens that hold
          * secrets do. Shell-written; changed with
          * `SettingsAction::SetBlockScreenshots`.
-         */blockScreenshots: Bool) {
+         */blockScreenshots: Bool, 
+        /**
+         * Native-only: where the phone reports the saved wallet key is kept, as
+         * one ready sentence. Only on Android; empty with no key, for a
+         * watch-only wallet, for a level that was not reported, and while
+         * `key_protection_degraded` is true (the warning says it instead).
+         */keyStorageLine: String, 
+        /**
+         * Native-only: the title of the `key_protection_degraded` card, in this
+         * platform's words. Empty while that is false.
+         */keyWarningTitle: String, 
+        /**
+         * Native-only: the card's text, with the same rule as the title.
+         */keyWarningBody: String) {
         self.settingsComposeOnly = settingsComposeOnly
         self.settingsScrollY = settingsScrollY
         self.spendingAddress = spendingAddress
@@ -5939,6 +5968,9 @@ public struct SettingsView: Equatable, Hashable {
         self.composeDefaultCoins = composeDefaultCoins
         self.composeDefaultPqMlkem = composeDefaultPqMlkem
         self.blockScreenshots = blockScreenshots
+        self.keyStorageLine = keyStorageLine
+        self.keyWarningTitle = keyWarningTitle
+        self.keyWarningBody = keyWarningBody
     }
 
     
@@ -5992,7 +6024,10 @@ public struct FfiConverterTypeSettingsView: FfiConverterRustBuffer {
                 composeDefaultPayfrom: FfiConverterString.read(from: &buf), 
                 composeDefaultCoins: FfiConverterString.read(from: &buf), 
                 composeDefaultPqMlkem: FfiConverterString.read(from: &buf), 
-                blockScreenshots: FfiConverterBool.read(from: &buf)
+                blockScreenshots: FfiConverterBool.read(from: &buf), 
+                keyStorageLine: FfiConverterString.read(from: &buf), 
+                keyWarningTitle: FfiConverterString.read(from: &buf), 
+                keyWarningBody: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -6033,6 +6068,9 @@ public struct FfiConverterTypeSettingsView: FfiConverterRustBuffer {
         FfiConverterString.write(value.composeDefaultCoins, into: &buf)
         FfiConverterString.write(value.composeDefaultPqMlkem, into: &buf)
         FfiConverterBool.write(value.blockScreenshots, into: &buf)
+        FfiConverterString.write(value.keyStorageLine, into: &buf)
+        FfiConverterString.write(value.keyWarningTitle, into: &buf)
+        FfiConverterString.write(value.keyWarningBody, into: &buf)
     }
 }
 

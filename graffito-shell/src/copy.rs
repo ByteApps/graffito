@@ -226,3 +226,19 @@ pub const SAVED_WALLET_REPLACE_TITLE: &str = "Replace the saved key?";
 /// with auto-unlock off, or before the boot unlock has answered. Creating
 /// saves the new key over it.
 pub const SAVED_WALLET_REPLACE_WARNING: &str = "This phone already has a saved key. A new key replaces it. The old key can then only come back from its recovery phrase or key backup.";
+
+/// `SettingsView::key_storage_line`, by the level Android reports for the
+/// saved key. Worded as a report: the app does not verify it.
+pub const KEY_STORAGE_STRONGBOX: &str = "Your phone reports this key is kept in its secure chip.";
+pub const KEY_STORAGE_TEE: &str = "Your phone reports this key is kept in the processor's protected area.";
+pub const KEY_STORAGE_UNKNOWN_SECURE: &str = "Your phone reports this key is kept in secure hardware.";
+
+/// `SettingsView::{key_warning_title, key_warning_body}` on Android. The Slint
+/// card in `ui/screens/settings.slint` has its own copy of these four texts;
+/// `the_warning_words_match_the_slint_card` compares them.
+pub const KEY_WARNING_TITLE_ANDROID: &str = "Key has less protection on this device";
+pub const KEY_WARNING_BODY_ANDROID: &str = "This device reports that your key isn't kept in secure hardware. Someone who takes full control of the device could copy the key. Reinstalling won't change this, so consider keeping only small amounts in this app.";
+
+/// The same on Apple, where the state means something else.
+pub const KEY_WARNING_TITLE_APPLE: &str = "Key not protected by this device";
+pub const KEY_WARNING_BODY_APPLE: &str = "Your key is stored without the operating system's Face ID / Touch ID lock, so the app is guarding it on its own. This normally means an unsigned development build. If you see this in an App Store build, move your funds using your recovery phrase and reinstall.";
