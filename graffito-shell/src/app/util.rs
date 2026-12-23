@@ -212,14 +212,14 @@ pub fn html_tag_start(s: &str) -> Option<usize> {
     })
 }
 
-/// "couldn't reach <host>: <cause>" for a transport error whose chain names a
-/// recognisable cause (timeout / DNS / refused / TLS); `None` otherwise.
-fn friendly_transport_err(raw: &str) -> Option<String> {
+/// The recognisable cause (timeout / DNS / refused / TLS) that a transport
+/// error's chain names; `None` otherwise.
+fn transport_cause(raw: &str) -> Option<&'static str> {
     let lower = raw.to_ascii_lowercase();
     if !(lower.starts_with("transport:") || lower.contains("error sending request")) {
         return None;
     }
-    let cause = if lower.contains("timed out") || lower.contains("timeout") || lower.contains("deadline has elapsed") {
+    Some(if lower.contains("timed out") || lower.contains("timeout") || lower.contains("deadline has elapsed") {
         "timed out"
     } else if lower.contains("dns error")
         || lower.contains("failed to lookup")
@@ -235,7 +235,13 @@ fn friendly_transport_err(raw: &str) -> Option<String> {
         "secure connection failed"
     } else {
         return None;
-    };
+    })
+}
+
+/// "couldn't reach <host>: <cause>" for a transport error with a
+/// [`transport_cause`]; `None` otherwise.
+fn friendly_transport_err(raw: &str) -> Option<String> {
+    let cause = transport_cause(raw)?;
     // Host from the "(scheme://host…)" reqwest puts in the message, if any.
     let host = raw.find("://").map(|i| {
         // The userinfo goes first, by the one splitting rule for a node URL.
@@ -285,23 +291,61 @@ pub fn friendly_net_err(raw: &str) -> String {
 }
 
 /// `raw` with every address taken out: a node or a proxy in front of it can
-/// echo the URL it was asked for, with the login in it. Anything that holds a
-/// "://" or an "@" goes, and so does all text from a scheme to a later "@"
-/// (a password may contain spaces).
+/// echo the URL it was asked for, with the login in it. Every word with a
+/// "://" goes, and with an "@" anywhere so does all text up to the last one (a
+/// user name and a password may contain spaces): from the scheme when that is
+/// the first thing with a colon, else from the start. Only an `http: 502:`
+/// prefix is sure not to be part of a login.
 pub(crate) fn without_addresses(raw: &str) -> String {
     let words: Vec<&str> = raw.split_whitespace().collect();
-    let scheme = words.iter().position(|w| w.contains("://"));
+    let kind = words.first().is_some_and(|w| ["http:", "transport:"].contains(&w.to_ascii_lowercase().as_str()));
+    let code = words.get(usize::from(kind)).is_some_and(|w| {
+        let digits = w.trim_end_matches(':');
+        digits.len() == 3 && digits.bytes().all(|b| b.is_ascii_digit())
+    });
+    let prefix = usize::from(kind) + usize::from(code);
+    let login_start = words
+        .iter()
+        .skip(prefix)
+        .position(|w| w.contains(':'))
+        .map(|i| i + prefix)
+        .filter(|i| words[*i].find(':') == words[*i].find("://"))
+        .unwrap_or(prefix);
     let login_end = words.iter().rposition(|w| w.contains('@'));
     words
         .iter()
         .enumerate()
         .filter(|(i, w)| {
-            let in_login = matches!((scheme, login_end), (Some(a), Some(b)) if a <= *i && *i <= b);
+            let in_login = login_end.is_some_and(|end| login_start <= *i && *i <= end);
             !(in_login || w.contains("://") || w.contains('@'))
         })
         .map(|(_, w)| *w)
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Whether `e` says that the server was not reached at all, so that checking
+/// the connection can help.
+fn is_unreachable(e: &str) -> bool {
+    e.to_ascii_lowercase().starts_with("transport: ")
+}
+
+/// Why a request to `base_url` failed, without a URL or a login. A server that
+/// was not reached is named by its host, taken from `base_url`: the URL in the
+/// error itself can hold a login that no rule can split off for sure.
+pub(crate) fn request_failed(e: &str, base_url: &str) -> String {
+    match transport_cause(e) {
+        Some(cause) => format!("couldn't reach {}: {cause}", host_of(base_url)),
+        None if is_unreachable(e) => format!("couldn't reach {}", host_of(base_url)),
+        None => friendly_net_err(&without_addresses(e)),
+    }
+}
+
+/// The toast beside [`broadcast_refused`]'s status for a send from Activity.
+/// It says to check the connection only when that is what failed.
+pub(crate) fn broadcast_refused_toast(what: &str, e: &str) -> String {
+    let advice = if is_unreachable(e) { " Check your connection and try again." } else { "" };
+    format!("{what}.{advice}")
 }
 
 /// The status for a broadcast that did not go through: what failed (`what`,
@@ -312,7 +356,7 @@ pub(crate) fn without_addresses(raw: &str) -> String {
 /// `cb:` log line at each call site keeps the raw error.
 pub fn broadcast_refused(what: &str, e: &str, base_url: &str, next: &str) -> String {
     let lower = e.to_ascii_lowercase();
-    let (why, advice) = if lower.starts_with("transport: ") {
+    let (why, advice) = if is_unreachable(e) {
         let host = host_of(base_url);
         // "your node" when no address is known: it starts the sentence.
         let host = if host == "your node" { "Your node" } else { host.as_str() };
