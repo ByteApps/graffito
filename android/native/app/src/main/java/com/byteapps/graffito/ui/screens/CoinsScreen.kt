@@ -59,13 +59,13 @@ fun satsText(value: String): String {
 
 /**
  * The shell's coin summary as a total and what holds it: "5 coins · 287,390 sats across 3 notebooks" (or "… sats · 3
- * notebooks") is "287,390 sats" over "5 coins in 3 notebooks"; the spending wallet's "91,500 sats · 3 coins" is
+ * notebooks") is "287,390 sats" over "5 coins across 3 notebooks"; the spending wallet's "91,500 sats · 3 coins" is
  * "91,500 sats" over "3 coins". Change coins are in no notebook, so "0 notebooks" is left out. Null for any other line, which is then shown as it is.
  */
 fun walletTotal(summary: String): Pair<String, String>? {
     Regex("^(\\d+ coins?) · ([\\d,]+ sats)(?: across | · )(\\d+ notebooks?)$").find(summary)?.let {
         val (coins, total, notebooks) = it.destructured
-        return total to if (notebooks.startsWith("0 ")) coins else "$coins in $notebooks"
+        return total to if (notebooks.startsWith("0 ")) coins else "$coins across $notebooks"
     }
     return Regex("^([\\d,]+ sats) · (\\d+ coins?)$").find(summary)?.let { it.groupValues[1] to it.groupValues[2] }
 }

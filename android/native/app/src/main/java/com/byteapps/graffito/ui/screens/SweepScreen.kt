@@ -153,8 +153,9 @@ fun SweepScreen(ui: UiView, view: SweepView, dispatch: (Action) -> Unit, input: 
     }
     // A send the shell says cannot work turns Review off; choosing an external wallet stays possible.
     val problem = sweepCostIsProblem(view.sweepCostLine)
-    // Not shown while it may still change: a sync can find coins, and rates are on their way.
-    val showProblem = problem && !ui.walletScanBusy && !(ui.feesPending && view.sweepCostLine.startsWith("enter a fee"))
+    // Not shown while it may still change: a sync can find coins, rates are on their way, and until an external wallet
+    // is chosen the shell keeps the line for paying the fee from this one.
+    val showProblem = problem && !needsFunding && !ui.walletScanBusy && !(ui.feesPending && view.sweepCostLine.startsWith("enter a fee"))
     // The destination step's keyboard must not follow the user here (it stayed up on a real phone, nothing focused).
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current

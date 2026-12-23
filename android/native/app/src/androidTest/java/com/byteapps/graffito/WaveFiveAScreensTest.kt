@@ -93,7 +93,7 @@ class WaveFiveAScreensTest {
         rule.onNodeWithTag(Ids.COINS_SUMMARY).assertIsDisplayed()
         // The total alone is the headline; what holds it reads below.
         assertEquals("287,390 sats", textOf(Ids.COINS_SUMMARY))
-        rule.onNodeWithText("5 coins in 3 notebooks").assertIsDisplayed()
+        rule.onNodeWithText("5 coins across 3 notebooks").assertIsDisplayed()
         for (i in v.ui.coins.indices) assertEquals("coin row $i", 1, count(Ids.coinsRow(i)))
         // Amounts read in sats with separators; the change-chain tag and an unconfirmed coin say it in words.
         assertTrue(onText("120,000 sats") >= 1)
@@ -144,8 +144,8 @@ class WaveFiveAScreensTest {
     }
 
     @Test fun theShellsSummaryReadsAsATotalAndWhatHoldsIt() {
-        assertEquals("100,660 sats" to "3 coins in 2 notebooks", walletTotal("3 coins · 100,660 sats across 2 notebooks"))
-        assertEquals("500 sats" to "1 coin in 1 notebook", walletTotal("1 coin · 500 sats across 1 notebook"))
+        assertEquals("100,660 sats" to "3 coins across 2 notebooks", walletTotal("3 coins · 100,660 sats across 2 notebooks"))
+        assertEquals("500 sats" to "1 coin across 1 notebook", walletTotal("1 coin · 500 sats across 1 notebook"))
         assertEquals("only change", "500 sats" to "1 coin", walletTotal("1 coin · 500 sats across 0 notebooks"))
         assertEquals("91,500 sats" to "3 coins", walletTotal("91,500 sats · 3 coins"))
         assertEquals(null, walletTotal("not scanned yet — tap refresh"))
@@ -377,6 +377,10 @@ class WaveFiveAScreensTest {
         views = v.copy(ui = v.ui.copy(watchOnly = true, fundingReady = false), sweep = v.sweep.copy(sweepFundExternal = true, sweepCostLine = PROBLEM_LINES[0]))
         rule.waitForIdle()
         rule.onNodeWithTag(Ids.OPEN_FUNDING).assertIsEnabled()
+        // The line is still the one for paying from this wallet, so its advice would be wrong.
+        views = views!!.copy(sweep = views!!.sweep.copy(sweepCostLine = PROBLEM_LINES[2]))
+        rule.waitForIdle()
+        assertEquals(0, onText("can't cover", substring = true))
     }
 
     @Test fun theDestinationAddressIsShownWholeInGroupsOfFour() {
