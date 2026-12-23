@@ -131,7 +131,7 @@ class WaveTwoScreenshotsTest {
             Shot("home", Route.HOME, home),
             Shot("home-empty-unfunded", Route.HOME, home.copy(
                 ui = home.ui.copy(notes = emptyList(), senders = home.ui.senders.take(1).map { it.copy(excluded = false) }),
-                home = home.home.copy(notesTotal = 0, balanceLine = "0 sats"),
+                home = home.home.copy(notesTotal = 0, balanceLine = "0 sats · block 214,562"),
             )),
             Shot("home-filtered", Route.HOME, homeFiltered),
             Shot("home-only-contact", Route.HOME, homeOnlyContact),

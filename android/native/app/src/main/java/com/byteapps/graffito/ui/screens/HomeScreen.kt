@@ -114,7 +114,7 @@ fun HomeScreen(
     val (refreshing, startRefresh) = rememberRefreshing(ui.netBusy)
     val anyExcluded = ui.senders.any { it.excluded }
     // No notes and no money yet: funding comes first, so Receive takes the weight and the write button gives it up.
-    val unfunded = !ui.watchOnly && !anyExcluded && ui.notes.isEmpty() && view.balanceLine.substringBefore(" · ") == "0 sats"
+    val unfunded = !ui.watchOnly && !anyExcluded && ui.notes.isEmpty() && knownEmpty(ui, view.balanceLine) && !otherWalletPays(ui)
     ScreenScaffold(
         Route.HOME, view.notebookTitle.ifEmpty { "Notes" }, onBack,
         floatingActionButton = {
@@ -201,6 +201,14 @@ private fun LoadMoreEffect(state: LazyListState, count: Int, total: Int, more: I
         if (more > 0 && nearEnd && requested != (more to total)) { requested = more to total; onLoadMore() }
     }
 }
+
+/** The notebook holds nothing, and a scan has said so: before the first one the shell's line is "0 sats · block 0". */
+private fun knownEmpty(ui: UiView, balanceLine: String): Boolean =
+    !ui.netBusy && !ui.walletScanBusy && balanceLine.startsWith("0 sats · block ") && balanceLine != "0 sats · block 0"
+
+/** Another wallet can pay for a note: an external one is chosen, or the spending wallet has coins or was not scanned yet. */
+private fun otherWalletPays(ui: UiView): Boolean =
+    ui.fundExternal || (ui.spendingCapable && ui.spendingEnabled && !ui.spendingBalanceLine.startsWith("0 sats"))
 
 @Composable
 private fun BalanceCard(ui: UiView, view: HomeView, unfunded: Boolean, onReceive: () -> Unit) {

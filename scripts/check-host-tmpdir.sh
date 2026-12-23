@@ -4,13 +4,13 @@
 # scratch tree whose disk gate is a stub that leaves a folder behind and fails, so no step runs.
 set -uo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-d="$(mktemp -d)"; trap 'rm -rf "${d:?}"' EXIT
+d="$(mktemp -d)"; trap 'chmod -R u+w "${d:?}"; rm -rf "${d:?}"' EXIT
 mkdir -p "$d/tree/scripts" "$d/caller/keep"
 cp "$root/scripts/host-check.sh" "$d/tree/scripts/"
 cat > "$d/tree/scripts/ensure-disk-space.sh" <<'STUB'
 #!/usr/bin/env bash
 echo "$TMPDIR" > "$SEEN"
-mkdir "$TMPDIR/left-by-a-test-$$" && chmod a-w "$TMPDIR/left-by-a-test-$$"
+mkdir "$TMPDIR/left-by-a-test-$$" && touch "$TMPDIR/left-by-a-test-$$/file" && chmod a-w "$TMPDIR/left-by-a-test-$$"
 exit 1
 STUB
 chmod +x "$d/tree/scripts/"*.sh

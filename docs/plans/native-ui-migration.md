@@ -936,9 +936,10 @@ The serial spine is M0, M1, M2 and cutover.
   reaches users.
 - **Upgrade continuity.** If the native Android app resolves a different
   data directory or keystore alias than `NativeActivity` did, existing users
-  appear to lose their identity. The paths were checked in M0. An upgrade
-  over a Slint build is not tested, for testers either (owner's decision,
-  2026-12-22).
+  appear to lose their identity. An upgrade over a Slint build is not
+  tested, for testers either (owner's decision, 2026-12-22); what is known
+  about the paths only from reading the source is under "Not proven" in
+  `docs/plans/native-ui-android-storage.md`.
 - **Secrets cross the bridge as strings.** Swift and Kotlin strings cannot be
   zeroized. Recovery words and passphrases are passed once, on submit or on
   reveal, and Rust wipes its own copies; the foreign copies live until the
