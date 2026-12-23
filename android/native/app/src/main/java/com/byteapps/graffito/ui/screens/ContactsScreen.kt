@@ -251,7 +251,7 @@ fun RenameContactDialog(
                     }
                 } else {
                     ShellTextField(
-                        pq, singleLine = true, label = "Public key", placeholder = "Paste it here",
+                        pq, singleLine = true, label = "Quantum public key", placeholder = "Paste it here",
                         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { save() }),
                         isError = modals.renamePqError.isNotEmpty(),

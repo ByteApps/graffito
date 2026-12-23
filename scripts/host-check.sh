@@ -31,6 +31,14 @@ PASS_FLOOR=840
 LOG="${LOG:-$(mktemp -t graffito-host-check.XXXXXX)}"
 : > "$LOG"
 
+# Each run gets its own empty TMPDIR, removed on exit: tests name temp folders by process id and never delete
+# them, so a reused id failed a push and 340,000 folders piled up. The LOG above stays outside it.
+tmp_base="${TMPDIR:-/tmp}"
+RUN_TMP="$(mktemp -d "${tmp_base%/}/hc.XXXXXX")" || { echo "host check: FAIL (temp dir)"; exit 1; }
+# Only the folder made here; an EXIT trap that does not call exit keeps the script's exit code.
+trap 'chmod -R u+w "${RUN_TMP:?}" 2>/dev/null; rm -rf "${RUN_TMP:?}"' EXIT
+export TMPDIR="$RUN_TMP"
+
 # Gate: enough free disk before building anything. A cold build in a fresh
 # worktree filled the disk on 2026-12-19 and the push failed with no command
 # able to run; this reclaims merged worktrees' target/ and fails early instead.
@@ -55,6 +63,7 @@ steps=(
   "scripts/gather-gates.sh --self-test"
   "scripts/gradle-build-retry.sh --self-test"
   "scripts/check-selftest-git-env.sh"
+  "scripts/check-host-tmpdir.sh"
   "scripts/pr-merge-check.sh --self-test"
   "scripts/ci-watch.sh --self-test"
 )

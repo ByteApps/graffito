@@ -14,7 +14,7 @@
 #   - Android: assets/icon/android/res — adaptive fg/bg mipmaps (fg = the
 #              scratched-g + period group only, scaled into the 66% safe
 #              zone on transparent; monochrome = the same
-#              shape in white, for themed icons; bg = a flat fill sampled as the mean
+#              shape in white and larger (about 50 dp), for themed icons; bg = a flat fill sampled as the mean
 #              pixel color of the wall/speckle/crack layer, matching the
 #              flat-adaptive-background convention this pipeline has always
 #              used) + legacy rounded ic_launcher.png
@@ -28,7 +28,8 @@ WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 render() { # render <abs-svg> <size> <outpng>
   printf '<!doctype html><style>html,body{margin:0}img{display:block;width:%spx;height:%spx}</style><img src="%s">' \
     "$2" "$2" "$1" > "$WORK/wrap.html"
-  "$CHROME" --headless=new --disable-gpu --screenshot="$3" \
+  # Its own profile: a shared one makes headless Chrome hang or hand off to a running browser.
+  "$CHROME" --headless=new --disable-gpu --user-data-dir="$WORK/chrome" --screenshot="$3" \
     --window-size="$2,$2" --default-background-color=00000000 \
     --hide-scrollbars "file://$WORK/wrap.html" >/dev/null 2>&1
 }
@@ -102,7 +103,12 @@ open(fg_out, "w").write(fg)
 # The themed layer keeps only alpha, where the offset groove shadow would read
 # as a ghost edge: leave that group out.
 groove = between("<!-- groove shadow -->", "<!-- main scratch -->")
-open(mono_out, "w").write(fg.replace(groove, ""))
+# The themed layer is larger than the foreground: a 1022-unit box centred on the
+# mark (528,535) makes it about 50 dp tall in the 108 dp layer, inside the 66 dp
+# safe circle. Scaling the box scales the strokes with it.
+mono = fg.replace('viewBox="-256 -256 1536 1536"', 'viewBox="17 24 1022 1022"')
+assert mono != fg
+open(mono_out, "w").write(mono.replace(groove, ""))
 PY
 render "$WORK/bg.svg" 1024 "$WORK/bg-1024.png"
 BG=$(magick "$WORK/bg-1024.png" -resize 1x1 txt:- | tail -1 | sed -n 's/.*\(#[0-9A-Fa-f]\{6\}\).*/\1/p')

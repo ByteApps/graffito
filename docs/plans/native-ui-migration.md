@@ -128,8 +128,8 @@ against the interface file when it is first used.
    own accent colour for primary actions, as the approved mockup shows.
 10. **Capture protection is wider than the Slint app's** (Sal, 2026-12-13):
     besides the recovery-phrase and private-key screens, the native apps
-    block screenshots and recording on the import screen, the backup quiz
-    and private note detail. The dice screen and the own-randomness prompt
+    can block screenshots and recording (see the amendment below) on the
+    import screen, the backup quiz and private note detail. The dice screen and the own-randomness prompt
     are protected too, since they show material the key is made from.
     **Amended (Sal, 2026-12-18): capture protection is an app-wide
     setting, "Block screenshots", OFF by default** ("all the screens that
@@ -506,7 +506,7 @@ screen count.
 | Reading | Large-title list, swipe a note for copy and reply, pull to refresh | Sidebar, list, detail; arrow keys move, Space opens, ⌘F searches | Large top bar that collapses, swipe actions, pull to refresh with the expressive indicator |
 | Writing | A sheet that rises from the list; keyboard up at once; Send in the top bar; drag down to dismiss with a keep-or-discard question | A sheet on the window; ⌘N opens, ⌘Return sends, Esc asks before discarding | Full-screen from the FAB with a container transform; Send in the top bar; back asks before discarding |
 | Confirming | A push inside the sheet; a prominent Broadcast button; a success haptic, then back on the list with the note marked pending | Same sheet; default button is Broadcast | A push; filled Broadcast button; snackbar on return |
-| Backing up | Words in a grid, screen capture blocked, Face ID on reveal, a short check afterwards | Same, Touch ID or password | Same, `FLAG_SECURE`, system biometric prompt |
+| Backing up | Words in a grid, screen capture blocked if "Block screenshots" is on (off by default, decision 10), Face ID on reveal, a short check afterwards | Same, Touch ID or password | Same, `FLAG_SECURE`, system biometric prompt |
 | Wallet tasks | Rows in a grouped list; destructive ones in red with a confirmation dialog | A sidebar section; toolbar buttons for the two actions | A list with supporting text; confirmation dialogs |
 | External signing | A stepper inside one sheet; the camera opens in place | A sheet with file open and save beside the QR | A stepper; the camera opens in place |
 
@@ -565,9 +565,7 @@ Slint renders saved. A first cut of the Mac
 simulated-input driver: tap one button by identifier in a background
 window and read back a screenshot. Checks: the Android data
 directory and keystore blob path match what `NativeActivity` used;
-`ndk-context` initialises without it; the expressive API status; an
-upgrade-in-place test (install the last Slint build, create an identity,
-install the native build over it, the identity opens).
+`ndk-context` initialises without it; the expressive API status.
 
 **M0 findings (2026-12-11, measured on this Mac).**
 
@@ -593,8 +591,7 @@ install the native build over it, the identity opens).
 - The throwaway regtest node passes `core_rpc_conformance` on Bitcoin Core
   31.1 (CI pins 29.0).
 - Still open from M0: the Android data directory and keystore path without
-  `NativeActivity`, `ndk-context` initialisation, and the upgrade-in-place
-  test. They need real storage code behind the bridge and move to M1.
+  `NativeActivity` and `ndk-context` initialisation. They need real storage code behind the bridge and move to M1.
 
 **M0.5. UX review. Done 2026-12-11:** `docs/plans/native-ui-ux.md` holds the
 verdict on every proposed merge, move and rename (decided by Claude at Sal's
@@ -619,11 +616,6 @@ M1 findings (platform storage):
   feature, opted into with `scripts/build-bridge.sh --test-hooks`; the default
   build is hook-free, asserted by a unit test and by the instrumented test.
   See `docs/native-verify.md`, "Test hooks".
-- The upgrade-in-place test (native build installed over the Slint one) was
-  dropped by the owner on 2026-12-22: the app has not been released to the
-  public. It is not a cutover condition. It was never run, so whether the
-  Slint beta installs (Play testing) keep their key is untested; see
-  `docs/plans/native-ui-android-storage.md`.
 
 **M2. Contracts first** (Sal, 2026-12-11). Before any screen wave, the three
 things every platform builds against are written for all 28 screens, tested
@@ -944,9 +936,9 @@ The serial spine is M0, M1, M2 and cutover.
   reaches users.
 - **Upgrade continuity.** If the native Android app resolves a different
   data directory or keystore alias than `NativeActivity` did, existing users
-  appear to lose their identity. The paths were checked in M0; the
-  upgrade-in-place test was dropped by the owner (2026-12-22, no public
-  release yet), so the upgrade itself is untested.
+  appear to lose their identity. The paths were checked in M0. An upgrade
+  over a Slint build is not tested, for testers either (owner's decision,
+  2026-12-22).
 - **Secrets cross the bridge as strings.** Swift and Kotlin strings cannot be
   zeroized. Recovery words and passphrases are passed once, on submit or on
   reveal, and Rust wipes its own copies; the foreign copies live until the

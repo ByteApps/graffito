@@ -86,6 +86,9 @@ fun sweepDestination(label: String): Pair<String, String> {
 fun groupedAmounts(line: String): String =
     Regex("\\b\\d{4,}(?= sats\\b)").replace(line) { m -> m.value.toLongOrNull()?.let { java.text.NumberFormat.getIntegerInstance(java.util.Locale.US).format(it) } ?: m.value }
 
+/** The fee-paying wallet cannot cover the fee; the shell may call it either name (DESIGN.md D26). */
+private fun fundingShort(line: String): Boolean = line.startsWith("funding wallet holds") || line.startsWith("external wallet holds")
+
 /**
  * The cost line in words: amounts grouped ("sweeps 246090 sats" reads "Sweeps 246,090 sats"), the first letter capital,
  * a problem's "~290 sat fee" as "about 290 sats", and a next step where the send cannot work.
@@ -99,7 +102,7 @@ fun sweepCostText(line: String): String {
     return when {
         "can't cover" in line || "leaves less than" in line -> "$grouped. Add funds or choose a lower fee."
         line.startsWith("nothing to") -> "$grouped. Add funds, or refresh the Wallet tab."
-        line.startsWith("funding wallet holds") -> "$grouped. Choose a lower fee or another external wallet."
+        fundingShort(line) -> "$grouped. Choose a lower fee or another external wallet."
         else -> grouped
     }
 }
@@ -135,7 +138,7 @@ fun sweepCostRows(line: String, combine: Boolean = false): List<Pair<String, Str
 
 /** A cost line that is a problem, not a cost (the shell gives no flag): nothing to send, no rate, a balance below the fee. */
 fun sweepCostIsProblem(line: String): Boolean =
-    line.startsWith("nothing to") || line.startsWith("enter a fee") || line.startsWith("balance ") || line.startsWith("funding wallet holds")
+    line.startsWith("nothing to") || line.startsWith("enter a fee") || line.startsWith("balance ") || fundingShort(line)
 
 /**
  * The form shared by "Send all funds out" (sweep, after its destination step) and "Combine coins" (consolidate): where
