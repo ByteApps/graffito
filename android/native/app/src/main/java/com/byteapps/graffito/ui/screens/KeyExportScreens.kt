@@ -225,7 +225,7 @@ private fun levelDescription(view: QuantumKeysView, level: String): String = whe
 }
 
 /**
- * Settings, "Quantum keys": the seed-derived ML-KEM receive key at the top with Copy notebook key pinned
+ * Settings, "Quantum keys": the seed-derived ML-KEM receive key at the top with "Copy notebook's public key" pinned
  * (`PqCopyPublic`, the shell copies the public armor through the plain clipboard, as the Slint app does). An
  * Advanced disclosure holds the level picker (`PqSetLevel`) and the separate, non-seed "my quantum key": its
  * public half (`PqImportedCopyPublic` and its public QR), Generate with optional extra entropy (`PqGenerate`, the
@@ -269,7 +269,7 @@ fun QuantumKeysScreen(
                     Button(
                         onClick = { dispatch(Action.QuantumKeys(QuantumKeysAction.PqCopyPublic)) }, enabled = hasDerived,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(Ids.PQ_COPY_PUBLIC),
-                    ) { Text("Copy notebook key") }
+                    ) { Text("Copy notebook's public key") }
                 }
             }
         },
@@ -339,7 +339,7 @@ fun QuantumKeysScreen(
                             FilledTonalButton(
                                 onClick = { dispatch(Action.QuantumKeys(QuantumKeysAction.PqImportedCopyPublic)) },
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(Ids.PQ_IMPORTED_COPY_PUBLIC),
-                            ) { Text("Copy this key") }
+                            ) { Text("Copy this public key") }
                             OutlinedButton(
                                 onClick = { dispatch(Action.Ui(UiAction.OpenPqExportPrivateConfirm)) },
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(Ids.PQ_OPEN_EXPORT),

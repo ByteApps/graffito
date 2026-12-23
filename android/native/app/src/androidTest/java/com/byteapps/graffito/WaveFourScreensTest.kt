@@ -308,6 +308,36 @@ class WaveFourScreensTest {
         rule.onNodeWithText("Publish a public note to", substring = true).assertIsDisplayed()
     }
 
+    /** Review's summary card as read top to bottom: label, value, label, value. */
+    private fun summaryRows(): List<String> =
+        rule.onNodeWithTag(Ids.CONFIRM_SUMMARY).fetchSemanticsNode().children
+            .flatMap { it.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.Text) { emptyList() } }.map { it.text }
+
+    @Test fun theSummaryNamesTheGiftBetweenTheFeeAndTheTotal() {
+        val v = fixture("confirm")
+        show(v)
+        assertEquals(listOf("Fee", v.confirm.confirmFeeLine, "Gift to Bob", "330 sats", "Total", "690 sats"), summaryRows())
+    }
+
+    @Test fun theSummaryCountsSeveralGiftsAndShowsOtherPayments() {
+        val v = fixture("confirm")
+        val to = v.confirm.confirmOutputs.first { it.kind == "recipient" }
+        val three = v.confirm.confirmOutputs + to.copy(addressFull = "bcrt1pann") + to.copy(addressFull = "bcrt1pcid")
+        show(v.copy(confirm = v.confirm.copy(
+            confirmOutputs = three, confirmRecipientName = "", confirmGiftSats = "990", confirmOtherSats = "1,000", confirmTotalSats = "2,350")))
+        assertEquals(
+            listOf("Fee", v.confirm.confirmFeeLine, "Gifts to 3 people", "990 sats", "To other addresses", "1,000 sats", "Total", "2,350 sats"),
+            summaryRows(),
+        )
+    }
+
+    @Test fun theSummaryHasNoGiftRowWithoutAGift() {
+        val v = fixture("confirm")
+        // Moving funds: a "recipient" output but no gift from the shell. No total when the inputs are unknown.
+        show(v.copy(confirm = v.confirm.copy(confirmNote = "", confirmGiftSats = "", confirmTotalSats = "")))
+        assertEquals(listOf("Fee", v.confirm.confirmFeeLine), summaryRows())
+    }
+
     @Test fun confirmWhileBroadcastingIsDisabledAndSaysPublishing() {
         val v = fixture("confirm")
         show(v.copy(confirm = v.confirm.copy(walletTxBusy = true)))
@@ -380,6 +410,21 @@ class WaveFourScreensTest {
         views = v.copy(payFrom = v.payFrom.copy(coinStrategy = 1))
         rule.waitUntil(WAIT_MS) { onText(smallest) > 0 }
         assertEquals(0, onText(fewest))
+    }
+
+    @Test fun theFeeSheetCommitsACustomRateOnce() {
+        val v = withSheet("fee").let { it.copy(compose = it.compose.copy(feeTier = 3)) }
+        show(v)
+        rule.waitUntil(WAIT_MS) { count(Ids.SET_FEE_RATE) == 1 }
+        rule.onNodeWithTag(Ids.SET_FEE_RATE).settledClick(rule)
+        rule.onNodeWithTag(Ids.SET_FEE_RATE).performTextReplacement("7")
+        sent.clear()
+        rule.onNodeWithTag(Ids.SET_FEE_RATE).performImeAction()
+        // The sheet goes, and the focus with it: Done was the commit.
+        views = v.copy(compose = v.compose.copy(sheetKind = ""))
+        rule.waitUntil(WAIT_MS) { count(Ids.SET_FEE_RATE) == 0 }
+        rule.waitForIdle()
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.SetFeeRate("7"))), sent)
     }
 
     @Test fun theGiftSheetSaysWhatDeliveryTakesAndCommitsOnce() {

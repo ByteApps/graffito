@@ -681,9 +681,9 @@ class WaveThreeScreensTest {
     }
 
     private companion object {
-        /** An address with a made-up login: the shell refuses it. */
         /** The shell's refusal (`EXPLORER_LOGIN` in its settings.rs). */
         const val REFUSED = "Block explorer: enter the address without a login"
+        /** An address with a made-up login: the shell refuses it. */
         const val LOGIN_ADDRESS = "https://alice:s3cret@stored.example"
     }
 }

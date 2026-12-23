@@ -168,8 +168,7 @@ export component PrivateKeysScreen inherits VerticalLayout { padding-top: Ui.saf
                     }
                 }
 
-                // No Copy for the recovery phrase: it is for paper, and the shell refuses it.
-                if Ui.reveal-private-format != "" && Ui.reveal-private-format != "recovery": GhostButton {
+                if Ui.reveal-private-format != "": GhostButton {
                     text: "Copy";
                     clicked => { PrivateKeys.copy-secret(PrivateKeys.reveal-private-value); }
                 }
