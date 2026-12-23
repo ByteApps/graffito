@@ -66,6 +66,10 @@ private fun kindLabel(kind: String): String = when (kind) {
 /** Groups an address in fours ("bcrt 1pxs …") so it can be read and compared; a shortened one (ending in an ellipsis) is left alone. */
 private fun groupedAddress(a: String): String = if (a.endsWith("…")) a else a.chunked(4).joinToString(" ")
 
+/** How many people the note goes to: distinct addresses, not outputs, because the change can be sent to a recipient too. */
+private fun recipientCount(view: ConfirmView): Int =
+    view.confirmOutputs.filter { it.kind == "recipient" }.map { it.addressFull.ifEmpty { it.title } }.distinct().size
+
 /**
  * The one sentence that says what pressing the button does, from the shell's decoded facts (never from display
  * text): whether the note is private ([ConfirmView.confirmPrivate]), directed ([ConfirmView.confirmDirected]) and to
@@ -79,10 +83,11 @@ fun confirmSentence(ui: UiView, view: ConfirmView): String? {
         if (view.confirmDirected) "Only you and they can read it." else "Only you can read it."
     } else "Anyone can read it, forever."
     if (!view.confirmDirected) return "Publish a $kind note${if (view.confirmPrivate) " to your notebook" else ""}. $readers"
-    val recipients = view.confirmOutputs.filter { it.kind == "recipient" }
-    val who = view.confirmRecipientName.ifEmpty { if (recipients.size > 1) "${recipients.size} recipients" else "the recipient" }
-    val gift = recipients.singleOrNull()?.amount?.filter(Char::isDigit)?.toLongOrNull()?.takeIf { it > DUST_SATS }
-    val send = if (gift != null) " and send them ${java.text.NumberFormat.getIntegerInstance().format(gift)} sats" else ""
+    val people = recipientCount(view)
+    val who = view.confirmRecipientName.ifEmpty { if (people > 1) "$people recipients" else "the recipient" }
+    // The gift row's own amount ([confirmGiftRow]), so the two never differ. With several people it is a total: not named here.
+    val gift = view.confirmGiftSats.takeIf { people == 1 && (it.filter(Char::isDigit).toLongOrNull() ?: 0) > DUST_SATS }
+    val send = if (gift != null) " and send them $gift sats" else ""
     return "Publish a $kind note to $who$send. $readers"
 }
 
@@ -92,8 +97,7 @@ fun confirmSentence(ui: UiView, view: ConfirmView): String? {
  */
 fun confirmGiftRow(view: ConfirmView): Pair<String, String>? {
     if (view.confirmGiftSats.isEmpty()) return null
-    // People, not outputs: the change can be sent to the recipient too.
-    val people = view.confirmOutputs.filter { it.kind == "recipient" }.map { it.addressFull.ifEmpty { it.title } }.distinct().size
+    val people = recipientCount(view)
     val label = if (people > 1) "Gifts to $people people" else "Gift to ${view.confirmRecipientName.ifEmpty { "the recipient" }}"
     return label to "${view.confirmGiftSats} sats"
 }
@@ -160,8 +164,8 @@ fun ConfirmScreen(ui: UiView, view: ConfirmView, onBroadcast: () -> Unit, onBack
                 confirmNetwork(view)?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             } else if (view.confirmContext.isNotEmpty()) {
                 Text(view.confirmContext, style = MaterialTheme.typography.titleMedium)
-                // Some of the shell's headlines end in the network name already.
-                confirmNetwork(view)?.takeIf { view.confirmNetwork !in view.confirmContext }
+                // Some of the shell's headlines end in "· <network>" already. Only that ending counts: a notebook's name in the headline can contain the network's.
+                confirmNetwork(view)?.takeIf { !view.confirmContext.endsWith("· ${view.confirmNetwork}") }
                     ?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             if (view.confirmNote.isNotEmpty()) {

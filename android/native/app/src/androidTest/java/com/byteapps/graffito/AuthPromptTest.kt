@@ -6,10 +6,13 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.hardware.biometrics.BiometricPrompt
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import kotlin.concurrent.thread
@@ -17,6 +20,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -42,6 +46,7 @@ class AuthPromptTest {
             AndroidPlatformHost.AUTH_NO_SCREEN_LOCK,
             AndroidPlatformHost.AUTH_NOT_FINISHED,
             AndroidPlatformHost.AUTH_LOCKED_OUT,
+            AndroidPlatformHost.AUTH_TIMED_OUT,
         )
         private val target: Context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
@@ -87,7 +92,7 @@ class AuthPromptTest {
         }
     }
 
-    /** Which prompt errors speak and what they say; only a cancel by the user or by us, or one after leaving the app, is quiet. */
+    /** Which prompt errors speak and what they say; only a cancel by the user or by us, or a cancel or time limit after leaving the app, is quiet. */
     @Test fun eachPromptErrorHasTheRightNotice() {
         fun notice(code: Int, own: Boolean = false, foreground: Boolean = true, secure: Boolean = true) =
             AndroidPlatformHost.authNotice(code, own, foreground, secure)
@@ -100,12 +105,78 @@ class AuthPromptTest {
         for (own in listOf(false, true)) for (foreground in listOf(false, true)) {
             assertNull("the user cancelled", notice(BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED, own, foreground))
         }
+        assertEquals("the system's time limit", AndroidPlatformHost.AUTH_TIMED_OUT, notice(BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT))
+        assertNull("timed out away from the app", notice(BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT, foreground = false))
+        assertNull("our own time limit has spoken already", notice(BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT, own = true))
         assertEquals(AndroidPlatformHost.AUTH_LOCKED_OUT, notice(BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT))
         assertEquals(AndroidPlatformHost.AUTH_LOCKED_OUT, notice(BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT))
         assertEquals(AndroidPlatformHost.AUTH_NO_SCREEN_LOCK, notice(BiometricPrompt.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL, secure = false))
         assertEquals(AndroidPlatformHost.AUTH_NO_SCREEN_LOCK, notice(BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS, secure = false))
         // Can end a prompt that was up: must not say it could not open.
         assertEquals(AndroidPlatformHost.AUTH_NOT_FINISHED, notice(BiometricPrompt.BIOMETRIC_ERROR_UNABLE_TO_PROCESS))
+    }
+
+    /**
+     * Our own time limit: a check nobody answers is denied and says so. The main thread is held until the limit has
+     * passed, so no prompt (or prompt error) can answer first, with or without a screen lock.
+     */
+    @Test fun aCheckNobodyAnswersIsDeniedAndSaysSo() {
+        val host = shortLimitHost(attached = true)
+        assertEquals(AndroidPlatformHost.AUTH_TIMED_OUT, noticeOfAnUnansweredCheck(host, WAIT_MS))
+    }
+
+    /** The same check with no resumed activity of its own is denied without a word. The app is visible, so a toast would show. */
+    @Test fun aCheckNobodyAnswersAwayFromTheAppIsDeniedQuietly() {
+        val host = shortLimitHost(attached = false)
+        assertThrows(TimeoutException::class.java) { noticeOfAnUnansweredCheck(host, PROMPT_UP_MS) }
+    }
+
+    /** The outcome rules behind the prompt, without one: a real success needs a person. */
+    @Test fun nothingAfterTheLimitGrantsAndOnlyOneAnswerSpeaks() {
+        fun check() = AndroidPlatformHost.AuthCheck()
+        check().run { assertFalse("no answer yet", granted()); succeed(); assertTrue(await(0)); assertTrue("a success in time", granted()) }
+        check().run {
+            assertFalse("the limit passes", await(1))
+            assertTrue("the limit speaks", expire())
+            succeed()
+            assertFalse("a success after the limit", granted())
+            assertFalse("an error after the limit is quiet", end())
+        }
+        check().run {
+            assertFalse(await(1))
+            succeed()
+            assertTrue("the limit still speaks", expire())
+            assertFalse("a success between the limit and the cancel", granted())
+        }
+        check().run {
+            assertFalse(await(1))
+            assertTrue("an error between the limit and the cancel speaks", end())
+            assertFalse("then the limit is quiet", expire())
+            succeed()
+            assertFalse("a success after an error", granted())
+        }
+    }
+
+    /** A host with a 300 ms limit next to the visible app, [attached] to its resumed activity or to none. */
+    private fun shortLimitHost(attached: Boolean): AndroidPlatformHost {
+        liveHost() // a visible app: the system drops toasts from the background
+        val host = AndroidPlatformHost(target, authTimeoutMs = 300)
+        if (attached) scenario!!.onActivity { host.attach(it, {}, {}) }
+        return host
+    }
+
+    /** Holds the main thread past [host]'s limit, requires a denial, then returns the notice; throws when none comes in [noticeMs]. */
+    private fun noticeOfAnUnansweredCheck(host: AndroidPlatformHost, noticeMs: Long): String {
+        val held = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        Handler(Looper.getMainLooper()).post { held.countDown(); release.await(WAIT_MS, TimeUnit.MILLISECONDS) }
+        lateinit var answer: CompletableFuture<Boolean>
+        try {
+            assertTrue("the main thread is held", held.await(WAIT_MS, TimeUnit.MILLISECONDS))
+            answer = ask(host)
+            assertFalse("no answer is a denial", answer.get(WAIT_MS / 2, TimeUnit.MILLISECONDS))
+            return TestEnv.toastAfter(NOTICES, noticeMs) { release.countDown() }
+        } finally { release.countDown() }
     }
 
     /** A prompt call that throws, as a missing permission makes it: not authenticated, and the user is told. */

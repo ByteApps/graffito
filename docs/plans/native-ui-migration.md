@@ -138,7 +138,8 @@ against the interface file when it is first used.
     capture; with it on, exactly the screens and dialogs above do.
     **Amended again (Sal, 2026-12-19): the default is ON in release builds
     and OFF in debug and test builds**; a saved choice wins (DESIGN.md,
-    "Capture protection").
+    "Capture protection", also for what each platform can block). Android
+    does this; the Apple apps still pass "off" (`AppModel.swift`).
     The Recents thumbnail is always blank, whatever the setting (Sal,
     2026-12-18, "yes, always blank the recent-apps preview"):
     `setRecentsScreenshotEnabled(false)` in `onCreate`, unconditionally,
@@ -509,7 +510,7 @@ screen count.
 | Reading | Large-title list, swipe a note for copy and reply, pull to refresh | Sidebar, list, detail; arrow keys move, Space opens, ⌘F searches | Large top bar that collapses, swipe actions, pull to refresh with the expressive indicator |
 | Writing | A sheet that rises from the list; keyboard up at once; Send in the top bar; drag down to dismiss with a keep-or-discard question | A sheet on the window; ⌘N opens, ⌘Return sends, Esc asks before discarding | Full-screen from the FAB with a container transform; Send in the top bar; back asks before discarding |
 | Confirming | A push inside the sheet; a prominent Broadcast button; a success haptic, then back on the list with the note marked pending | Same sheet; default button is Broadcast | A push; filled Broadcast button; snackbar on return |
-| Backing up | Words in a grid, screen capture blocked if "Block screenshots" is on (the default in release builds, off in debug and test builds; decision 10), Face ID on reveal, a short check afterwards | Same, Touch ID or password | Same, `FLAG_SECURE`, system biometric prompt |
+| Backing up | Words in a grid, capture protection when "Block screenshots" is on (decision 10), Face ID on reveal, a short check afterwards | Same, Touch ID or password | Same, `FLAG_SECURE`, system biometric prompt |
 | Wallet tasks | Rows in a grouped list; destructive ones in red with a confirmation dialog | A sidebar section; toolbar buttons for the two actions | A list with supporting text; confirmation dialogs |
 | External signing | A stepper inside one sheet; the camera opens in place | A sheet with file open and save beside the QR | A stepper; the camera opens in place |
 
@@ -520,7 +521,7 @@ screen count.
   and removes no capability.
 - **Security steps stay**: the backup check, authentication before
   revealing keys, the explicit broadcast confirmation, capture-proof secret
-  screens (opt-in since 2026-12-18, decision 10).
+  screens (under the "Block screenshots" setting, decision 10).
 - **Nothing in the three core crates and nothing on chain changes.**
 - **The `cb:` log contract stays**, so the prime workspace's suites keep
   their assertions.

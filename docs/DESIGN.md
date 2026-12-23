@@ -69,7 +69,7 @@ Use the left column on every platform.
 | Combine coins | Consolidate (alone) | "Consolidate" may be the caption, in Wallet only. |
 | Fewest coins; Smallest coins first (how coins are picked) | Combine coins, Use all coins | In Settings and Pay from. Neither spends every coin. Each has a hint: "Lowest fee now"; "Tidies up small coins; the fee may be higher". |
 | Compatible with older relays; pieces (note size) | Compatibility, chunk, bytes per output | Older relays take one 80-byte piece, so it helps short notes only. |
-| Delivery takes at least 330 sats per recipient. | dust | Under both gift fields. |
+| Delivery takes at least 330 sats per recipient. | dust | Under the gift field in Settings, above it in the Gift sheet. |
 | Send all funds out | Sweep (alone) | "Sweep" may be the caption, in Wallet only. |
 | Quantum key (the object), Quantum protection (the setting) | Post-quantum | |
 | Writing defaults, Transaction details | Compose defaults | |
@@ -262,7 +262,7 @@ For the design pass. Each is a place where code and guide disagree today. Each h
 
 - **D24.** Android empty states for Transactions and Pay from are bare text (`ui/screens/ActivityScreen.kt`, `ui/screens/PayFromScreen.kt`). Give them the title, sentence and action form.
 - **D25.** Apple Welcome's More options lacks "Add your own randomness…" (Android has it).
-- **D26.** The shell's lines on the send-all form say "funding wallet" where the guide and the other Android labels say "external wallet": "Set a funding wallet" (`graffito-shell/src/app/screens/compose.rs`), "pick a funding wallet for the fee" and "funding wallet holds" (`graffito-shell/src/app/screens/sweep.rs`), and the status "set a funding wallet first" (both files). On Android the Write form's button still says "Choose a funding wallet first" (`ui/screens/ComposeScreen.kt`, asserted in `WaveFourScreensTest`). `sweepCostIsProblem` and `sweepCostText` (`ui/screens/SweepScreen.kt`) accept "funding wallet holds" and "external wallet holds", so the shell's string can change first; a later Android change then removes the "funding wallet holds" match and its cases in `WaveFiveAScreensTest`.
+- **D26.** The shell's lines on the send-all form say "funding wallet" where the guide and the other Android labels say "external wallet": "Set a funding wallet" (`graffito-shell/src/app/screens/compose.rs`), "pick a funding wallet for the fee" and "funding wallet holds" (`graffito-shell/src/app/screens/sweep.rs`), and the status "set a funding wallet first" (both files). `sweepCostIsProblem` and `sweepCostText` (`ui/screens/SweepScreen.kt`) accept "funding wallet holds" and "external wallet holds", so the shell's string can change first; a later Android change then removes the "funding wallet holds" match and its cases in `WaveFiveAScreensTest`.
 - **D27.** On Android, an empty unfunded notebook's "Receive" (`ui/screens/HomeScreen.kt`, a tonal button) is weaker than the button that writes a note, though funding comes first. Needs a field from the shell that says whether anything can pay: the balance line alone misses change coins, the spending and external wallets, and a first scan that has not ended.
 - **D28.** On Android, a Dropped note's status shows a dot, not an error icon, and "Send again" is a text button, not a button of its own weight (`ui/screens/NoteScreen.kt`).
 
