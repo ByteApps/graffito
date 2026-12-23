@@ -64,7 +64,8 @@ pub fn spending_scan_failed(why: &str) -> String {
 const NOTES_SCAN_FAILED: &str = "Couldn't refresh your notes: ";
 
 /// `ui.status` after a scan of the notebooks that failed although the node
-/// answered (it rescans its wallet); [`SYNC_FAILED`] is for one not reached.
+/// answered (it refused the login, or rescans its wallet); [`SYNC_FAILED`] is
+/// for one not reached.
 pub fn notes_scan_failed(why: &str) -> String {
     format!("{NOTES_SCAN_FAILED}{why}")
 }

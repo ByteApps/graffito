@@ -759,8 +759,8 @@ fn answering_server(reply: String) -> std::net::SocketAddr {
             let Ok(mut c) = conn else { break };
             let mut got = Vec::new();
             let mut buf = [0u8; 2048];
-            // Until the end of the one JSON object in the request.
-            while !got.ends_with(b"}") && !got.ends_with(b"}\n") {
+            // Until the end of the one JSON object in the request; a GET has none.
+            while !got.ends_with(b"}") && !got.ends_with(b"}\n") && !(got.starts_with(b"GET") && got.ends_with(b"\r\n\r\n")) {
                 match c.read(&mut buf) {
                     Ok(n) if n > 0 => got.extend_from_slice(&buf[..n]),
                     _ => break,
@@ -970,7 +970,7 @@ fn a_scan_that_ends_on_settings_shows_only_a_failure_it_can_act_on() {
 
     // A failure shows, without the button that is not there, until a scan goes well.
     let mut st = settings();
-    end_scan(&mut st, Some(Err("timed out".into())));
+    end_scan(&mut st, Some(Err("transport: operation timed out".into())));
     assert_eq!(st.view.ui.status, failed);
     end_scan(&mut st, found());
     assert_eq!(st.view.ui.status, "");
@@ -986,7 +986,7 @@ fn a_scan_that_ends_on_settings_shows_only_a_failure_it_can_act_on() {
     assert_eq!(st.view.ui.status, spending_failure);
     pass_spending_scan(&mut st);
     assert_eq!(st.view.ui.status, "");
-    end_scan(&mut st, Some(Err("timed out".into())));
+    end_scan(&mut st, Some(Err("transport: operation timed out".into())));
     st.set_sync_status(crate::copy::SCANNING_SPENDING);
     pass_spending_scan(&mut st);
     assert_eq!(st.view.ui.status, failed);
@@ -1005,7 +1005,7 @@ fn a_scan_that_ends_on_settings_shows_only_a_failure_it_can_act_on() {
     // A failure replaces the screen's own message, and goes with the next good scan.
     st.dispatch_settings(crate::SettingsAction::SetChunk("5".into()));
     assert_eq!(st.view.ui.status, refused);
-    end_scan(&mut st, Some(Err("timed out".into())));
+    end_scan(&mut st, Some(Err("transport: operation timed out".into())));
     assert_eq!(st.view.ui.status, failed);
     end_scan(&mut st, found());
     assert_eq!(st.view.ui.status, "");
@@ -1021,7 +1021,7 @@ fn a_scan_that_ends_on_settings_shows_only_a_failure_it_can_act_on() {
     back(&mut st);
     assert_eq!((st.view.ui.screen, st.view.ui.status.as_str()), (Route::Settings, ""));
     sub(&mut st);
-    end_scan(&mut st, Some(Err("timed out".into())));
+    end_scan(&mut st, Some(Err("transport: operation timed out".into())));
     back(&mut st);
     assert_eq!(st.view.ui.status, failed);
 
@@ -1033,7 +1033,7 @@ fn a_scan_that_ends_on_settings_shows_only_a_failure_it_can_act_on() {
     assert_eq!(st.view.ui.status, "Up to date · 0 notes");
     end_scan(&mut st, None);
     assert_eq!(st.view.ui.status, "Up to date");
-    end_scan(&mut st, Some(Err("timed out".into())));
+    end_scan(&mut st, Some(Err("transport: operation timed out".into())));
     assert_eq!(st.view.ui.status, "couldn't reach the network — tap refresh to retry");
 }
 
@@ -1070,7 +1070,7 @@ fn turning_the_spending_wallet_off_drops_its_scan_failure() {
     assert!(st.view.ui.status.starts_with("spending wallet scan failed: "), "{}", st.view.ui.status);
     st.dispatch_settings(off());
     assert_eq!(st.view.ui.status, "");
-    end_scan(&mut st, Some(Err("timed out".into())));
+    end_scan(&mut st, Some(Err("transport: operation timed out".into())));
     let notebooks = st.view.ui.status.clone();
     assert!(crate::copy::is_sync_failure(&notebooks), "{notebooks}");
     st.dispatch_settings(off());
@@ -1273,6 +1273,71 @@ fn a_notes_refresh_during_a_rescan_names_the_rescan() {
         assert_eq!(st.view.ui.status, want);
         end_wallet_scan(&mut st, Ok(()), Ok(()), Ok(()));
         assert_eq!(st.view.ui.status, "");
+    }
+}
+
+/// A node or server that answers with an error was reached: the notes' scans
+/// give its reason, without the login or a URL. Only one that was not reached
+/// gets the connection text. The HTTP errors come from the real transport.
+#[test]
+fn a_notes_refresh_the_node_refused_is_not_called_offline() {
+    use app_core::chain::{AnyTransport, Transport};
+    let answer = |scheme: &str, status: &str, body: &str| {
+        let len = body.len();
+        let reply = format!("HTTP/1.1 {status}\r\ncontent-length: {len}\r\nconnection: close\r\n\r\n{body}");
+        let node = format!("{scheme}://{}", answering_server(reply));
+        let login = ("alice".into(), zeroize::Zeroizing::new("hunter2".into()));
+        AnyTransport::new(&node, Some(login)).unwrap().get_text("/blocks/tip/height").unwrap_err().to_string()
+    };
+    let refresh = crate::copy::SYNC_FAILED;
+    let settings = crate::copy::SYNC_FAILED_SETTINGS;
+    for (raw, on_wallet, on_settings) in [
+        (
+            answer("bitcoind+http", "401 Unauthorized", ""),
+            "Couldn't refresh your notes: http: 401: bitcoind rejected the RPC username or password",
+            None,
+        ),
+        (
+            answer("http", "401 Unauthorized", "no such login alice:hunter2"),
+            "Couldn't refresh your notes: http: 401: no such login",
+            None,
+        ),
+        (
+            answer("bitcoind+http", "500 Internal Server Error", "Work queue depth exceeded"),
+            "Couldn't refresh your notes: http: 500: non-JSON response from bitcoind",
+            None,
+        ),
+        ("http: 429".into(), "Couldn't refresh your notes: server is busy — retrying shortly", None),
+        (
+            "http: 500: upstream http://alice:hunter2@10.0.0.5:8332/ failed".into(),
+            "Couldn't refresh your notes: http: 500: upstream failed",
+            None,
+        ),
+        ("transport: error sending request for url (http://alice:hunter2@10.0.0.5:8332/): reset".into(), refresh, Some(settings)),
+    ] {
+        for (tab, want) in [(crate::ShellTab::Wallet, on_wallet), (crate::ShellTab::Settings, on_settings.unwrap_or(on_wallet))] {
+            let mut st = wallet(ABANDON, &[50_000], &[], &[]);
+            st.node_urls.insert("regtest".into(), "bitcoind+http://10.0.0.5:8332".into());
+            st.core_rpc_migrate_pending.insert("regtest".into());
+            let login = ("alice".into(), zeroize::Zeroizing::new("hunter2".into()));
+            st.keys.core_rpc_session_creds.insert("regtest".into(), login);
+            st.dispatch_ui(crate::UiAction::SelectTab(tab));
+            for wallet_wide in [false, true] {
+                if wallet_wide {
+                    end_wallet_scan(&mut st, Ok(()), Err(&raw), Ok(()));
+                } else {
+                    end_scan(&mut st, Some(Err(raw.clone())));
+                }
+                assert_eq!(st.view.ui.status, want, "{raw} wallet_wide={wallet_wide}");
+                assert!(crate::copy::is_sync_failure(want) && crate::copy::is_notes_sync_failure(want), "{want}");
+                // The spending wallet's scan that follows does not hide it.
+                st.set_sync_status(crate::copy::SCANNING_SPENDING);
+                pass_spending_scan(&mut st);
+                assert_eq!(st.view.ui.status, want);
+                end_wallet_scan(&mut st, Ok(()), Ok(()), Ok(()));
+                assert_eq!(st.view.ui.status, "", "the next good scan clears it");
+            }
+        }
     }
 }
 

@@ -521,12 +521,13 @@ impl State {
         request_failed(e, &base, self.login_to_hide(e, &base).as_ref())
     }
 
-    /// `ui.status` for a notebook scan that failed with `e`: a node that
-    /// [`answered`] is not called unreachable.
+    /// `ui.status` for a notebook scan that failed with `e`: only a server that
+    /// was not reached is called so, any other error keeps its reason.
     pub(crate) fn notes_scan_failed(&self, e: &str) -> String {
-        match answered(e) {
-            Some(_) => crate::copy::notes_scan_failed(&self.request_failed(e)),
-            None => crate::copy::SYNC_FAILED.to_string(),
+        if is_unreachable(e) {
+            crate::copy::SYNC_FAILED.to_string()
+        } else {
+            crate::copy::notes_scan_failed(&self.request_failed(e))
         }
     }
 
