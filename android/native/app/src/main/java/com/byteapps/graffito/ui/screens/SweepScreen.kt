@@ -82,6 +82,10 @@ fun sweepDestination(label: String): Pair<String, String> {
     }
 }
 
+/** Groups each amount followed by "sats" ("220000 sats" reads "220,000 sats"); digits inside an address stay as they are. */
+fun groupedAmounts(line: String): String =
+    Regex("\\b\\d{4,}(?= sats\\b)").replace(line) { m -> m.value.toLongOrNull()?.let { java.text.NumberFormat.getIntegerInstance(java.util.Locale.US).format(it) } ?: m.value }
+
 /**
  * The cost line in words: amounts grouped ("sweeps 246090 sats" reads "Sweeps 246,090 sats"), the first letter capital,
  * a problem's "~290 sat fee" as "about 290 sats", and a next step where the balance cannot cover the fee.
@@ -280,8 +284,8 @@ private fun FundFromAnother(ui: UiView, view: SweepView, dispatch: (Action) -> U
             if (view.sweepFundExternal) {
                 HorizontalDivider()
                 ListItem(
-                    headlineContent = { Text(view.fundingSummary.ifEmpty { "No external wallet chosen" }) },
-                    supportingContent = { Text(if (ui.fundingReady) "Change the external wallet" else "Choose an external wallet to continue") },
+                    headlineContent = { Text(groupedAmounts(view.fundingSummary).ifEmpty { "No external wallet chosen" }) },
+                    supportingContent = { Text(if (ui.fundingReady) "Use a different external wallet" else "Choose an external wallet to continue") },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier.heightIn(min = 56.dp).clickable { input(ViewInput.FundingReturn(Route.SWEEP)); dispatch(Action.Ui(UiAction.OpenFunding)) },
                 )

@@ -85,7 +85,7 @@ private fun coinSource(notebook: String): String = when {
  * everything out) as rows, then every coin the wallet holds. A notebook's coins and the spending wallet's are two
  * segments when the spending wallet is on. The "Combine coins" row says why it is off (fewer than two coins, or a sync
  * in progress), and "Send all funds out" is off when neither segment has a coin; the shell's last message, where a refusal ("nothing to consolidate") lands, sits above the rows.
- * An empty wallet says so first, then "0 sats"; while a sync runs it says it is syncing instead.
+ * An empty wallet shows "0 sats", then how to fund it; while a sync runs it says it is syncing instead.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -118,12 +118,8 @@ fun CoinsScreen(ui: UiView, view: CoinsView, cb: CoinsCallbacks) {
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (count == 0) {
-                    Text(
-                        if (ui.walletScanBusy) "Syncing your coins…"
-                        else if (onSpending) "The spending wallet has no coins yet." else "No coins yet. Fund a notebook from the Notes tab; a note costs a small network fee.",
-                        style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                if (count == 0 && ui.walletScanBusy) {
+                    Text("Syncing your coins…", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 val summary = if (onSpending) ui.spendingBalanceLine else ui.coinsSummary
                 val empty = count == 0 && !ui.walletScanBusy && !(onSpending && spendingUnknown)
@@ -135,6 +131,12 @@ fun CoinsScreen(ui: UiView, view: CoinsView, cb: CoinsCallbacks) {
                     }
                 } else if (summary.isNotEmpty()) {
                     Text(summary, Modifier.testTag(Ids.COINS_SUMMARY), style = MaterialTheme.typography.titleMedium)
+                }
+                if (count == 0 && !ui.walletScanBusy) {
+                    Text(
+                        if (onSpending) "The spending wallet has no coins yet." else "No coins yet. Fund a notebook from the Notes tab; a note costs a small network fee.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 StatusLine(ui.status)
                 if (spendingSegment) {
