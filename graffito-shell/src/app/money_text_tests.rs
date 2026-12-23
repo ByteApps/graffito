@@ -515,7 +515,7 @@ fn a_scan_result_counts_notes_in_words() {
 #[test]
 fn a_refused_broadcast_says_what_happened_and_what_to_do() {
     let base = "http://alice:hunter2@10.0.0.5:8332";
-    let say = |e: &str| broadcast_refused("Could not publish", e, base, "");
+    let say = |e: &str| broadcast_refused("Could not publish", e, base, None, "");
     assert_eq!(
         say("http: 400 Bad Request: bad-txns-in-belowout"),
         "Could not publish: Your node said “400 Bad Request: bad-txns-in-belowout”. Check your node in Settings, then try again."
@@ -525,7 +525,7 @@ fn a_refused_broadcast_says_what_happened_and_what_to_do() {
         "Could not publish: 10.0.0.5:8332 can't be reached. Check your connection and try again."
     );
     assert_eq!(
-        broadcast_refused("Could not publish", "transport: reset", "", ""),
+        broadcast_refused("Could not publish", "transport: reset", "", None, ""),
         "Could not publish: Your node can't be reached. Check your connection and try again."
     );
     // The fee refusal keeps the exact sentence the "Change fee" button depends on.
@@ -549,7 +549,7 @@ fn a_refusal_never_repeats_a_url_or_a_login() {
         "http: 502: alice:hunter2 with spaces@10.0.0.5 via http://proxy/ failed",
         "http: 502: alice:hunter2 with spaces@10.0.0.5 or http://alice:hunter2 with spaces@10.0.0.5/",
     ] {
-        let s = broadcast_refused("Could not publish", raw, "http://alice:hunter2@10.0.0.5:8332", "");
+        let s = broadcast_refused("Could not publish", raw, "http://alice:hunter2@10.0.0.5:8332", None, "");
         for bad in ["hunter2", "alice", "://", "@", "with spaces"] {
             assert!(!s.contains(bad), "{bad} in {s}");
         }
@@ -562,6 +562,158 @@ fn a_refusal_never_repeats_a_url_or_a_login() {
         ("http: 400 Bad Request: bad-txns-in-belowout", "http: 400 Bad Request: bad-txns-in-belowout"),
     ] {
         assert_eq!(without_addresses(raw), want);
+    }
+}
+
+/// What can't work is not offered: a known refusal of a saved note never says
+/// to send the same bytes again, on the status and on the toast.
+#[test]
+fn a_known_refusal_of_a_saved_note_gives_one_advice_that_can_work() {
+    let fee = "Your node turned this note down because the fee is too low.";
+    let on_network = "Already broadcast — this transaction is already on the network. Refresh to see the latest state.";
+    let not_final = "Not final yet — try again once its timelock has passed.";
+    let spent = "Inputs missing or already spent — this transaction can't be sent. Refresh to see the latest state.";
+    let again = " The note is saved. Send it again from this list.";
+    // (refusal, without a saved note, with one, sending again can work)
+    for (e, plain, saved, resend) in [
+        (
+            "http: 400: min relay fee not met, 1 < 2",
+            format!("{fee} Go back and choose a higher fee."),
+            format!("{fee} The note is saved. If it has Speed up, use that to raise the fee. If not, write it again with a higher fee."),
+            false,
+        ),
+        ("http: 400: txn-already-known", on_network.into(), on_network.into(), false),
+        (
+            "http: 400: bad-txns-inputs-missingorspent",
+            spent.into(),
+            "Its coins are already spent, so this note can't be sent. Write it again to publish it.".into(),
+            false,
+        ),
+        ("http: 400: non-final", not_final.into(), not_final.into(), false),
+        (
+            "transport: reset",
+            "10.0.0.5:8332 can't be reached. Check your connection and try again.".into(),
+            format!("10.0.0.5:8332 can't be reached.{again}"),
+            true,
+        ),
+        ("http: 429: busy", "The server is busy. Wait a moment and try again.".into(), format!("The server is busy.{again}"), true),
+        (
+            "http: 400: bad-txns-in-belowout",
+            "Your node said “400: bad-txns-in-belowout”. Check your node in Settings, then try again.".into(),
+            format!("Your node said “400: bad-txns-in-belowout”.{again}"),
+            true,
+        ),
+    ] {
+        let mut st = wallet(ABANDON, &[50_000], &[], &[]);
+        st.node_urls.insert("regtest".into(), "http://10.0.0.5:8332".into());
+        assert_eq!(st.broadcast_refused("Could not publish", e, ""), format!("Could not publish: {plain}"));
+        st.apply_notebook_compose_result(NotebookComposeResult {
+            note_id: "n1".into(),
+            fee: 1,
+            vsize: 1,
+            to: None,
+            private: false,
+            pq_flags: 0,
+            result: Err(e.into()),
+        });
+        assert_eq!(st.view.ui.screen, Route::Activity);
+        assert_eq!(st.view.ui.status, format!("Could not publish: {saved}"));
+        let toast = if resend { again } else { " The note is saved." };
+        assert_eq!(st.view.ui.toast_text, format!("Could not publish.{toast}"), "{e}");
+        // Activity has no "Change fee" button for this flag to show.
+        st.refresh_status_flags();
+        assert!(!st.view.ui.status_fee_too_low);
+    }
+}
+
+/// An error body is cut at 120 characters, at any point of a login in it.
+#[test]
+fn a_login_cut_off_before_its_host_is_not_shown() {
+    let login = "alice:hunter2 wïth spaces";
+    let (user, pass) = login.split_once(':').unwrap();
+    let saved = (user.to_string(), zeroize::Zeroizing::new("hunter2  wïth spaces".to_string()));
+    for scheme in ["http://", ""] {
+        for shown in 1..=login.chars().count() {
+            let cut: String = login.chars().take(shown).collect();
+            let raw = format!("http: 502: upstream {scheme}{}", cut.trim_end());
+            for (base, saved) in [
+                ("http://alice:hunter2 wïth spaces@10.0.0.5:8332", None),
+                ("bitcoind+http://10.0.0.5:8332", Some(&saved)),
+            ] {
+                assert_eq!(request_failed(&raw, base, saved), "http: 502: upstream", "{shown}");
+                assert_eq!(
+                    broadcast_refused("Could not publish", &raw, base, saved, ""),
+                    "Could not publish: Your node said “502: upstream”. Check your node in Settings, then try again.",
+                    "{shown}"
+                );
+            }
+            // Without the login at hand, the scheme and the colon give it away.
+            if !scheme.is_empty() && shown > user.len() {
+                assert_eq!(without_addresses(&raw), "http: 502: upstream", "{shown}");
+            }
+        }
+    }
+    // The parts alone go too; other words that hold them stay.
+    let base = "bitcoind+http://10.0.0.5:8332";
+    let said = |raw: &str, saved: &(String, zeroize::Zeroizing<String>)| request_failed(raw, base, Some(saved));
+    assert_eq!(said(&format!("http: 401: user alice, password {pass}, malice"), &saved), "http: 401: user , password , malice");
+    let short = ("a".to_string(), zeroize::Zeroizing::new("b".to_string()));
+    assert_eq!(said("http: 400: bad-txns-in-belowout", &short), "http: 400: bad-txns-in-belowout");
+    assert_eq!(said("http: 400: bad fees", &(String::new(), zeroize::Zeroizing::new(String::new()))), "http: 400: bad fees");
+}
+
+/// The stored login of a Bitcoin Core node reaches the rule above.
+#[test]
+fn the_stored_node_login_is_kept_off_the_screen() {
+    let mut st = wallet(ABANDON, &[50_000], &[], &[]);
+    st.node_urls.insert("regtest".into(), "bitcoind+http://10.0.0.5:8332".into());
+    st.core_rpc_migrate_pending.insert("regtest".into());
+    st.keys.core_rpc_session_creds.insert("regtest".into(), ("alice".into(), zeroize::Zeroizing::new("hunter2".into())));
+    fail_spending_scan(&mut st, "http: 401: no such login alice:hunt");
+    assert_eq!(st.view.ui.status, "spending wallet scan failed: http: 401: no such login");
+    st.apply_act_retry_result(ActRetryResult { ref_id: "n1".into(), result: Err("http: 401: no such login alice:hunt".into()) });
+    assert!(st.view.ui.status.starts_with("Could not send again: Your node said “401: no such login”."), "{}", st.view.ui.status);
+}
+
+/// The scans of an outside wallet and the fetch before a speed-up show no
+/// server text with a login.
+#[test]
+fn an_outside_wallet_scan_or_a_speed_up_fetch_shows_no_login() {
+    let url = "http://alice:hunter2 with spaces@10.0.0.5:8332/";
+    let src = FundingSource::parse(TPUB, Network::Regtest).unwrap();
+    for (raw, want) in [
+        (format!("http: 502: upstream {url} failed"), "http: 502: upstream failed"),
+        ("http: 502: upstream alice:hunter2 wi".into(), "http: 502: upstream"),
+        (format!("transport: error sending request for url ({url}): reset"), "couldn't reach 10.0.0.5:8332"),
+    ] {
+        let mut st = wallet(ABANDON, &[50_000], &[], &[]);
+        st.dispatch_ui(crate::UiAction::OpenActivity);
+        assert_eq!(st.view.ui.screen, Route::Activity);
+        st.node_urls.insert("regtest".into(), "http://alice:hunter2 with spaces@10.0.0.5:8332".into());
+        let fw = app_core::funding::FundingWallet::create(TPUB, "", Network::Regtest).unwrap();
+        let id = fw.id.clone();
+        st.funding_wallets = vec![fw];
+        let origin = st.view.ui.screen;
+        let act = || Some(FundingActivation { gen: 7, id: id.clone(), origin });
+
+        for (scanned, prefix) in [(true, "scan failed: "), (false, "")] {
+            st.funding_act = act();
+            st.apply_funding_activation(7, id.clone(), false, origin, src.clone(), Err((scanned, raw.clone())));
+            assert_eq!(st.view.ui.status, format!("{prefix}{want}"));
+        }
+        st.view.ui.status = String::new();
+        st.refresh_scan = act();
+        st.apply_funding_refresh(7, id.clone(), Err(raw.clone()));
+        assert_eq!(st.view.ui.status, format!("scan failed: {want}"));
+
+        st.view.ui.status = String::new();
+        st.payfrom_scan = act();
+        st.apply_payfrom_wallet_scan(7, id.clone(), Err(raw.clone()));
+        assert_eq!(st.view.ui.status, format!("scan failed: {want}"));
+
+        st.bump_fetch = Some((7, "n1".into()));
+        st.apply_watch_bump_fetch(7, "n1".into(), true, Err(raw));
+        assert_eq!(st.view.ui.status, format!("can't fetch the pending tx: {want}"));
     }
 }
 
@@ -776,4 +928,22 @@ fn a_scan_that_ends_on_settings_shows_only_a_failure_it_can_act_on() {
     assert_eq!(st.view.ui.status, "Up to date");
     end_scan(&mut st, Some(Err("timed out".into())));
     assert_eq!(st.view.ui.status, "couldn't reach the network — tap refresh to retry");
+}
+
+/// A spending wallet that is off is scanned no more, so its failure goes with
+/// it; another message stays.
+#[test]
+fn turning_the_spending_wallet_off_drops_its_scan_failure() {
+    let mut st = wallet(ABANDON, &[50_000], &[], &[]);
+    st.dispatch_ui(crate::UiAction::SelectTab(crate::ShellTab::Settings));
+    let off = || crate::SettingsAction::SetSpendingEnabled(false);
+    fail_spending_scan(&mut st, "timed out");
+    assert!(st.view.ui.status.starts_with("spending wallet scan failed: "), "{}", st.view.ui.status);
+    st.dispatch_settings(off());
+    assert_eq!(st.view.ui.status, "");
+    end_scan(&mut st, Some(Err("timed out".into())));
+    let notebooks = st.view.ui.status.clone();
+    assert!(crate::copy::is_sync_failure(&notebooks), "{notebooks}");
+    st.dispatch_settings(off());
+    assert_eq!(st.view.ui.status, notebooks);
 }

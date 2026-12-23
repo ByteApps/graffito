@@ -1129,6 +1129,10 @@ pub fn on_set_spending_enabled(&mut self, on: bool) {
         }
         self.save_spending();
         self.update_spending_ui();
+        // No more scans of a wallet that is off: nothing else would clear its failure.
+        if !on && crate::copy::ends_sync_failure(crate::copy::SPENDING_SCANNED, &self.view.ui.status) {
+            self.view.ui.status = "".into();
+        }
         if on && !self.spending_scanned {
             self.spending_refresh_async();
         }

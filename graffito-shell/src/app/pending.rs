@@ -1146,8 +1146,7 @@ pub fn apply_rebroadcast_fetch_result(&mut self, r: RebroadcastFetchResult) {
         }
         Err(e) => {
             println!("cb: act-retry ref={} err={e}", r.ref_id);
-            let base = st.base_url().unwrap_or_default();
-            st.view.ui.status = format!("couldn't rebroadcast: {}", request_failed(&e, &base)).into();
+            st.view.ui.status = format!("couldn't rebroadcast: {}", st.request_failed(&e)).into();
         }
     }
     st.update_activity();
@@ -1187,14 +1186,13 @@ pub fn apply_act_retry_result(&mut self, r: ActRetryResult) {
         }
         Err(e) => {
             println!("cb: act-retry ref={} err={e}", r.ref_id);
-            let base = st.base_url().unwrap_or_default();
             let is_note = st.store.as_ref().is_some_and(|s| s.notes.iter().any(|n| n.note_id == r.ref_id));
             st.view.ui.status = if is_missing_inputs_rejection(&e) && is_note {
                 "This note can't be sent again: its coins were spent. Write it again to publish it.".to_string()
             } else if is_missing_inputs_rejection(&e) {
                 "This transaction can't be sent again: its coins were spent elsewhere.".to_string()
             } else {
-                broadcast_refused("Could not send again", &e, &base, "")
+                st.broadcast_refused("Could not send again", &e, "")
             }
             .into();
             show_toast(&mut st.view, &broadcast_refused_toast("Could not send again", &e));
@@ -1224,8 +1222,7 @@ pub fn apply_act_bump_result(&mut self, r: ActBumpResult) {
         }
         Err(e) => {
             println!("cb: act-bump ref={} broadcast err={e}", r.ref_id);
-            let base = st.base_url().unwrap_or_default();
-            st.view.ui.status = broadcast_refused("Could not speed up", &e, &base, "");
+            st.view.ui.status = st.broadcast_refused("Could not speed up", &e, "");
             show_toast(&mut st.view, &broadcast_refused_toast("Could not speed up", &e));
         }
     }
@@ -1334,8 +1331,7 @@ pub fn apply_sweep_broadcast_result(&mut self, r: SweepBroadcastResult) {
         }
         Err(e) => {
             println!("cb: sweep broadcast err={e}");
-            let base = st.base_url().unwrap_or_default();
-            st.view.ui.status = broadcast_refused("Could not send the funds", &e, &base, "");
+            st.view.ui.status = st.broadcast_refused("Could not send the funds", &e, "");
         }
     }
 }
@@ -1374,8 +1370,7 @@ pub fn apply_consolidate_broadcast_result(&mut self, r: ConsolidateBroadcastResu
         }
         Err(e) => {
             println!("cb: consolidate broadcast err={e}");
-            let base = st.base_url().unwrap_or_default();
-            st.view.ui.status = broadcast_refused("Could not combine coins", &e, &base, "");
+            st.view.ui.status = st.broadcast_refused("Could not combine coins", &e, "");
         }
     }
 }
@@ -1476,8 +1471,7 @@ pub fn apply_wconsol_broadcast_result(&mut self, r: WConsolBroadcastResult) {
         }
         Err(e) => {
             println!("cb: wallet-consolidate broadcast err={e}");
-            let base = st.base_url().unwrap_or_default();
-            st.view.ui.status = broadcast_refused("Could not combine coins", &e, &base, "");
+            st.view.ui.status = st.broadcast_refused("Could not combine coins", &e, "");
         }
     }
 }
@@ -1551,14 +1545,13 @@ pub fn apply_psbt_broadcast_result(&mut self, r: PsbtBroadcastResult) {
             }
         }
         Err(e) => {
-            let base = st.base_url().unwrap_or_default();
             let what = match &st.watch_spend {
                 Some(ws) if ws.kind == "consolidate" => "Could not combine coins",
                 Some(ws) if ws.kind == "bump" => "Could not speed up",
                 Some(_) => "Could not send the funds",
                 None => "Could not publish",
             };
-            st.view.ui.status = broadcast_refused(what, &e, &base, "");
+            st.view.ui.status = st.broadcast_refused(what, &e, "");
         }
     }
 }
@@ -1640,8 +1633,7 @@ pub fn apply_spending_consolidate_result(&mut self, r: SpendingConsolidateResult
         }
         Err(e) => {
             println!("cb: spending-consolidate broadcast err={e}");
-            let base = st.base_url().unwrap_or_default();
-            st.view.ui.status = broadcast_refused("Could not combine coins", &e, &base, "");
+            st.view.ui.status = st.broadcast_refused("Could not combine coins", &e, "");
             show_toast(&mut st.view, "Could not combine coins. Try again.");
         }
     }
@@ -1693,9 +1685,8 @@ pub fn apply_notebook_compose_result(&mut self, r: NotebookComposeResult) {
             st.unaccepted.insert(r.note_id.clone());
             st.view.ui.return_screen = Route::Home;
             st.update_activity();
-            let base = st.base_url().unwrap_or_default();
-            st.view.ui.status = broadcast_refused("Could not publish", &e, &base, "The note is saved. Send it again from this list.");
-            show_toast(&mut st.view, "Could not publish. The note is saved. Send it again from this list.");
+            st.view.ui.status = st.broadcast_refused("Could not publish", &e, crate::copy::NOTE_SAVED_SEND_AGAIN);
+            show_toast(&mut st.view, &note_saved_toast(&e));
             st.view.ui.screen = Route::Activity;
         }
     }
@@ -1805,8 +1796,7 @@ pub fn apply_spending_compose_result(&mut self, r: SpendingComposeResult) {
         // currently on (its Broadcast button is now inert: stage B already
         // dropped `pending_broadcast` for every non-psbt kind once it fired).
         Err(e) => {
-            let base = st.base_url().unwrap_or_default();
-            st.view.ui.status = broadcast_refused("Could not publish", &e, &base, "");
+            st.view.ui.status = st.broadcast_refused("Could not publish", &e, "");
             st.view.ui.screen = Route::Compose;
         }
     }
@@ -1941,8 +1931,7 @@ pub fn apply_mixed_compose_result(&mut self, r: MixedComposeResult) {
             st.refresh_async();
         }
         Err(e) => {
-            let base = st.base_url().unwrap_or_default();
-            st.view.ui.status = broadcast_refused("Could not publish", &e, &base, "");
+            st.view.ui.status = st.broadcast_refused("Could not publish", &e, "");
         }
     }
 }
@@ -3018,8 +3007,7 @@ pub fn apply_spending_refresh_result(&mut self, r: SpendingRefreshResult) {
         }
         Err(e) => {
             println!("cb: spending-refresh err={e}");
-            let base = st.base_url().unwrap_or_default();
-            st.set_sync_status(&crate::copy::spending_scan_failed(&request_failed(&e, &base)));
+            st.set_sync_status(&crate::copy::spending_scan_failed(&st.request_failed(&e)));
         }
     }
     st.update_spending_ui();

@@ -1552,7 +1552,7 @@ pub fn apply_payfrom_wallet_scan(&mut self, gen: u64, id: String, result: Result
         }
         Err(e) => {
             println!("cb: payfrom wallet scan err={e}");
-            st.view.ui.status = if still_here { format!("scan failed: {}", friendly_net_err(&e)) } else { String::new() }.into();
+            st.view.ui.status = if still_here { format!("scan failed: {}", st.request_failed(&e)) } else { String::new() }.into();
         }
     }
     st.update_payfrom_panels();
