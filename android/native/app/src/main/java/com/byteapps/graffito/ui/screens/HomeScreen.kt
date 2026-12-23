@@ -75,7 +75,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.byteapps.graffito.Ids
 import com.byteapps.graffito.ui.QrCode
 import com.byteapps.graffito.ui.ScreenScaffold

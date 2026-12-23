@@ -127,7 +127,10 @@ fun CoinsScreen(ui: UiView, view: CoinsView, cb: CoinsCallbacks) {
                 val summary = if (onSpending) ui.spendingBalanceLine else ui.coinsSummary
                 val empty = count == 0 && !ui.walletScanBusy && !(onSpending && spendingUnknown)
                 val total = when {
-                    empty -> "No coins found" to if (onSpending) "Refresh to check again." else "Refresh to check again, or fund a notebook from the Notes tab."
+                    empty && onSpending -> "No coins in the spending wallet" to "Refresh to check again."
+                    // With a spending wallet the headline names the notebooks: the money may be one segment away.
+                    empty -> (if (spendingSegment) "No coins in your notebooks" else "No coins found") to
+                        (if (spendingSegment && view.spendingCoinsList.isNotEmpty()) "The spending wallet has coins: choose it below." else "Refresh to check again, or fund a notebook from the Notes tab.")
                     count == 0 && ui.walletScanBusy -> null
                     else -> walletTotal(summary)
                 }

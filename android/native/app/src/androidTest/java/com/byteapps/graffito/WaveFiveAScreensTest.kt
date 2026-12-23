@@ -167,6 +167,11 @@ class WaveFiveAScreensTest {
             views = v.copy(ui = v.ui.copy(coins = emptyList(), coinsSegment = segment))
             rule.waitForIdle()
             rule.onNodeWithTag(Ids.SWEEP_OPEN).assertIsEnabled()
+            assertEquals("the money is one segment away, not gone", 0, onText("No coins found"))
+            if (segment == "notebook") {
+                assertEquals("No coins in your notebooks", textOf(Ids.COINS_SUMMARY))
+                rule.onNodeWithText("The spending wallet has coins: choose it below.").assertIsDisplayed()
+            }
             views = v.copy(ui = v.ui.copy(coinsSegment = segment), coins = v.coins.copy(spendingCoinsList = emptyList()))
             rule.waitForIdle()
             rule.onNodeWithTag(Ids.SWEEP_OPEN).assertIsEnabled()
