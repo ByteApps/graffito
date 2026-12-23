@@ -143,7 +143,7 @@ Rules that go with the table:
 - A dialog has one commit button, and it commits every field in the dialog.
 - Anything that can open from inside a sheet or dialog (the scanner) opens above it.
 - Creating a key while a saved key or wallet file exists asks first ("Replace the saved key?"), on every platform.
-- The no-Copy rule for the recovery phrase wins over "Copy on key export": on the export screen the recovery-phrase format has no Copy; the other formats keep it. The phrase is for paper; xprv, WIF and hex are machine formats nobody copies by hand. The shell decides: its view says whether Copy is offered for the format shown, and it refuses a copy of the recovery-phrase format. Front ends only draw what the view says.
+- The no-Copy rule for the recovery phrase wins over "Copy on key export": on the export screen the recovery-phrase format has no Copy; the other formats keep it. The phrase is for paper; xprv, WIF and hex are machine formats nobody copies by hand. The shell decides: the view's picked format says whether Copy is offered (`recovery`, as words or SeedQR: no button), and the shell refuses a copy of the phrase whatever a front end sends (`on_copy_secret`).
 
 ## Visual system
 
@@ -251,16 +251,12 @@ For the design pass. Each is a place where code and guide disagree today. Each h
 - **D20.** Android's key export has a pinned Copy for every format (`ui/screens/KeyExportScreens.kt`). The shell's view states whether Copy is offered for the format shown, the shell refuses a copy of the recovery-phrase format, and the front end draws only what the view says. This is secret-showing code, so the change goes through the key-code review path ([REVIEW.md](REVIEW.md)).
 - **D21.** Android's quantum keys screen (`ui/screens/KeyExportScreens.kt`) says "post-quantum", "seed", "seed phrase" and "Extra entropy". Use "quantum", "key", "recovery phrase" and "Extra randomness".
 - **D22.** "Consolidate to" is the account-picker title on both platforms (`apple/Graffito/Screens/AccountPickerScreen.swift`, `ui/screens/KeyScreens.kt`). It reads "Combine coins into".
-- **D23.** The shell's result messages (`graffito-shell/src/app/pending.rs`) use old words and do not say what to do. Replace them as in the table. The two status lines there change the same way: "consolidate failed: …" becomes "Could not combine coins: …", and "broadcast failed: … — note saved, retry from here" becomes "Could not publish: … The note is saved. Send it again from this list."
+- **D23.** The shell's success messages (`graffito-shell/src/app/pending.rs`) use old words. Replace them as in the table. (The failure messages were replaced on 2026-12-23.)
 
     | Today | Becomes |
     |---|---|
     | "Rebroadcast ok · …" | "Sent again · …" |
-    | "Rebroadcast failed" | "Could not send again. Check your connection and try again." |
-    | "Speed-up broadcast failed" | "Could not speed up. Check your connection and try again." |
     | "Consolidated · …" | "Coins combined · …" |
-    | "Broadcast failed" (after Combine coins) | "Could not combine coins. Try again." |
-    | "Broadcast failed — note saved. Retry from this list." | "Could not publish. The note is saved. Send it again from this list." |
 
 - **D24.** Android empty states for Transactions and Pay from are bare text (`ui/screens/ActivityScreen.kt`, `ui/screens/PayFromScreen.kt`). Give them the title, sentence and action form.
 - **D25.** Apple Welcome's More options lacks "Add your own randomness…" (Android has it).

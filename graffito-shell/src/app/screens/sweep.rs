@@ -17,39 +17,45 @@ pub fn resolve_sweep_rate(&self) -> f64 {
     }
 }
 
-/// Refresh the sweep screen (16): read-only inputs list (a sweep spends
-/// every spendable coin), inputs title, and the live cost line for the
-/// current fee tier / funding mode.
-pub fn update_sweep_screen(&mut self) {
+/// The coins `on_sweep_send` will spend for the options on screen: the
+/// taproot ones (notebooks and the change chain) and the spending wallet's.
+/// The estimate below must price exactly this set, so each arm mirrors one
+/// gather of the send (`money_text_tests` compares the two):
+/// - watch-only, whoever pays the fee and for a combine too:
+///   [`State::watch_wallet_coins`], every notebook plus the change chain;
+/// - keyed, fee from a funding wallet, or a keyed combine: the active
+///   notebook alone (one key signs);
+/// - keyed sweep paying its own fee ([`State::build_sweep_confirm`]): every
+///   notebook, the change chain, and the spending wallet unless the
+///   destination is that wallet's own next address.
+fn sweep_coin_set(&self) -> (Vec<app_core::store::LedgerUtxo>, Vec<FundingUtxo>) {
     let st = self;
-    // Same freshness rule as `refresh_compose`'s locktime-panel repaint.
-    st.refresh_sweep_locktime_panel();
-    let net = st.network;
-    let Some(store) = st.store.as_ref() else { return };
-    let exb = st.explorer_base();
-    // A SWEEP is wallet-level (leaving the wallet): every active
-    // notebook's coins ride — scoped to the ACTIVE account, keyed AND
-    // watch alike (rev-3 follow-up 1). Consolidate (kind) stays on the
-    // active store (the legacy screen-16 flow).
-    let wallet_mode = st.view.ui.sweep_kind.as_str() == "sweep";
-    let spendable: Vec<app_core::store::LedgerUtxo> = if wallet_mode {
-        let mut v = Vec::new();
-        if let Some(ix) = &st.notebooks {
+    let watch = st.ident.as_ref().map(|i| i.is_watch()).unwrap_or(false);
+    let keyed_sweep = !watch && st.view.ui.sweep_kind.as_str() == "sweep" && !st.view.sweep.sweep_fund_external;
+    let of = |s: &Store| s.utxos.iter().filter(|u| !u.pending_spend).cloned().collect::<Vec<_>>();
+    let mut taproot = Vec::new();
+    match &st.notebooks {
+        Some(ix) if watch || keyed_sweep => {
             for m in ix.active(st.account) {
                 if let Some(s2) = st.notebook_store(m.index) {
-                    v.extend(s2.utxos.iter().filter(|u| !u.pending_spend).cloned());
+                    taproot.extend(of(&s2));
                 }
             }
         }
-        v
-    } else {
-        store.utxos.iter().filter(|u| !u.pending_spend).cloned().collect()
-    };
-    // CHANGE 2: a WALLET sweep also gathers the spending wallet's coins —
-    // UNLESS the destination IS the spending wallet's own next receive
-    // address (`on_spending_sweep_here`; `pending_spending_sweep_index`),
-    // where including them would sweep the spending wallet into itself.
-    let spending_rows: Vec<FundingUtxo> = if wallet_mode
+        _ if keyed_sweep => {}
+        _ => taproot.extend(st.store.as_ref().map(of).unwrap_or_default()),
+    }
+    if watch || keyed_sweep {
+        taproot.extend(st.change_coins.iter().map(|c| app_core::store::LedgerUtxo {
+            txid: c.txid.clone(),
+            vout: c.vout,
+            value: c.value,
+            // Only "confirmed or not" is shown; the change scan keeps no height.
+            height: c.confirmed.then_some(0),
+            pending_spend: false,
+        }));
+    }
+    let spending = if keyed_sweep
         && st.pending_spending_sweep_index.is_none()
         && st.spending_capable
         && st.store.as_ref().map(|s| s.spending.enabled).unwrap_or(false)
@@ -58,6 +64,22 @@ pub fn update_sweep_screen(&mut self) {
     } else {
         Vec::new()
     };
+    (taproot, spending)
+}
+
+/// Refresh the sweep screen (16): read-only inputs list (a sweep spends
+/// every spendable coin), inputs title, and the live cost line for the
+/// current fee tier / funding mode.
+pub fn update_sweep_screen(&mut self) {
+    let st = self;
+    // Same freshness rule as `refresh_compose`'s locktime-panel repaint.
+    st.refresh_sweep_locktime_panel();
+    let net = st.network;
+    if st.store.is_none() {
+        return;
+    }
+    let exb = st.explorer_base();
+    let (spendable, spending_rows) = st.sweep_coin_set();
     let nb_total: u64 = spendable.iter().map(|u| u.value).sum();
     let sp_total: u64 = spending_rows.iter().map(|c| c.value).sum();
     let total = nb_total + sp_total;
@@ -125,15 +147,26 @@ pub fn update_sweep_screen(&mut self) {
             Some(app_core::funding::FundingKind::Wpkh) => InputWeightPrediction::P2WPKH_MAX,
             _ => InputWeightPrediction::P2TR_KEY_DEFAULT_SIGHASH,
         };
-        let weights = std::iter::repeat_n(InputWeightPrediction::P2TR_KEY_DEFAULT_SIGHASH, n)
-            .chain(std::iter::repeat_n(fund_w, st.funding_coins.len()));
-        let vsize = predict_weight(weights, [dest_spk_len, 34usize]).to_vbytes_ceil();
-        let fee = (vsize as f64 * rate).ceil() as u64;
+        // The change goes back to the funding wallet, so it has that kind's length.
+        let change_len = if fund_kind == Some(app_core::funding::FundingKind::Wpkh) { 22 } else { 34 };
+        let fee_for = |lens: &[usize]| {
+            let weights = std::iter::repeat_n(InputWeightPrediction::P2TR_KEY_DEFAULT_SIGHASH, n)
+                .chain(std::iter::repeat_n(fund_w, st.funding_coins.len()));
+            (predict_weight(weights, lens.iter().copied()).to_vbytes_ceil() as f64 * rate).ceil() as u64
+        };
         let funding_total: u64 = st.funding_coins.iter().map(|c| c.value).sum();
-        if funding_total < fee {
-            st.view.sweep.sweep_cost_line = format!("funding wallet holds {funding_total} sats — fee needs ~{fee}").into();
+        // As `build_funded_sweep_psbt`: a change output when it is worth one,
+        // else what is left over joins the fee.
+        let with_change = fee_for(&[dest_spk_len, change_len]);
+        let without_change = fee_for(&[dest_spk_len]);
+        let fee = if funding_total >= with_change.saturating_add(DUST_SATS) {
+            with_change
+        } else if funding_total >= without_change {
+            funding_total
+        } else {
+            st.view.sweep.sweep_cost_line = format!("funding wallet holds {funding_total} sats — fee needs ~{without_change}").into();
             return;
-        }
+        };
         st.view.sweep.sweep_cost_line = format!(
                 "destination receives {total} sats in full · fee ~{fee} sats from the funding wallet ({} sats change back)",
                 funding_total.saturating_sub(fee)
@@ -156,6 +189,12 @@ pub fn update_sweep_screen(&mut self) {
         let fee = (vsize as f64 * rate).ceil() as u64;
         if total <= fee {
             st.view.sweep.sweep_cost_line = format!("balance {total} sats can't cover the ~{fee} sat fee").into();
+            return;
+        }
+        // The builders refuse an output below the dust limit.
+        if total - fee < DUST_SATS {
+            st.view.sweep.sweep_cost_line =
+                format!("balance {total} sats leaves less than {DUST_SATS} sats after the ~{fee} sat fee").into();
             return;
         }
         let line = if st.view.ui.sweep_kind.as_str() == "consolidate" {
@@ -341,7 +380,7 @@ pub fn build_sweep_confirm(&mut self, dest: String, rate: f64) {
         }
     }
     if idents.is_empty() && spending_coins_for_sweep.is_empty() && change_idents.is_empty() {
-        s.view.ui.status = "nothing to sweep".into();
+        s.view.ui.status = crate::copy::NOTHING_TO_SEND.into();
         return;
     }
     let mut all_inputs: Vec<app_core::store::TxInput> = Vec::new();
@@ -625,7 +664,7 @@ pub fn on_sweep_send(&mut self) {
                     .unwrap_or_default()
             };
             if notes_coins.is_empty() {
-                self.view.ui.status = "nothing to sweep".into();
+                self.view.ui.status = crate::copy::NOTHING_TO_SEND.into();
                 return;
             }
             let inputs: Vec<app_core::store::TxInput> = notes_coins

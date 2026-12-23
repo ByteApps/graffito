@@ -329,7 +329,7 @@ class WaveFourScreensTest {
         tap(Ids.COMPOSE_CHANGE_FEE)
         assertEquals(listOf<Action>(Action.Compose(ComposeAction.ChangeFee)), sent)
         // Any other status: no Change fee button.
-        views = r.copy(ui = r.ui.copy(status = "broadcast failed: missing inputs", statusFeeTooLow = false))
+        views = r.copy(ui = r.ui.copy(status = "Could not publish: Inputs missing or already spent — this transaction can't be sent. Refresh to see the latest state.", statusFeeTooLow = false))
         rule.waitForIdle()
         assertEquals(0, count(Ids.COMPOSE_CHANGE_FEE))
     }
@@ -346,8 +346,8 @@ class WaveFourScreensTest {
 
     @Test fun aBroadcastFailureIsShownWithTheShellsReason() {
         val v = fixture("confirm")
-        show(v.copy(ui = v.ui.copy(status = "broadcast failed: the node refused the transaction (min relay fee not met)")))
-        rule.onNodeWithText("broadcast failed", substring = true).assertIsDisplayed()
+        show(v.copy(ui = v.ui.copy(status = "Could not publish: Your node said “400: bad-txns-in-belowout”. Check your node in Settings, then try again.")))
+        rule.onNodeWithText("bad-txns-in-belowout", substring = true).assertIsDisplayed()
         rule.onNodeWithTag(Ids.CONFIRM_BROADCAST).assertIsEnabled()
     }
 

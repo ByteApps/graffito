@@ -837,6 +837,8 @@ Views {
         confirm_note_plaintext: <redacted, 72 bytes>,
         confirm_readers: "Only you and “Bob” can read it.",
         wallet_tx_busy: false,
+        confirm_gift_sats: "330",
+        confirm_other_sats: "",
     },
     coins: CoinsView {
         spending_coins_list: [],

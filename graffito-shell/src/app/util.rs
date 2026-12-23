@@ -2,6 +2,7 @@
 //! plans/PLAN-graffito-app-arch.md).
 
 use crate::app::*;
+use app_core::chain::NodeCreds;
 
 /// The ONE way a store reaches disk (audit M1). `Store::save` writes a temp
 /// file and renames it over the target, so the backup-exclusion flag — which
@@ -212,14 +213,14 @@ pub fn html_tag_start(s: &str) -> Option<usize> {
     })
 }
 
-/// "couldn't reach <host>: <cause>" for a transport error whose chain names a
-/// recognisable cause (timeout / DNS / refused / TLS); `None` otherwise.
-fn friendly_transport_err(raw: &str) -> Option<String> {
+/// The recognisable cause (timeout / DNS / refused / TLS) that a transport
+/// error's chain names; `None` otherwise.
+fn transport_cause(raw: &str) -> Option<&'static str> {
     let lower = raw.to_ascii_lowercase();
     if !(lower.starts_with("transport:") || lower.contains("error sending request")) {
         return None;
     }
-    let cause = if lower.contains("timed out") || lower.contains("timeout") || lower.contains("deadline has elapsed") {
+    Some(if lower.contains("timed out") || lower.contains("timeout") || lower.contains("deadline has elapsed") {
         "timed out"
     } else if lower.contains("dns error")
         || lower.contains("failed to lookup")
@@ -235,7 +236,13 @@ fn friendly_transport_err(raw: &str) -> Option<String> {
         "secure connection failed"
     } else {
         return None;
-    };
+    })
+}
+
+/// "couldn't reach <host>: <cause>" for a transport error with a
+/// [`transport_cause`]; `None` otherwise.
+fn friendly_transport_err(raw: &str) -> Option<String> {
+    let cause = transport_cause(raw)?;
     // Host from the "(scheme://host…)" reqwest puts in the message, if any.
     let host = raw.find("://").map(|i| {
         // The userinfo goes first, by the one splitting rule for a node URL.
@@ -284,6 +291,238 @@ pub fn friendly_net_err(raw: &str) -> String {
     }
 }
 
+/// `raw` with every address taken out: a node or a proxy in front of it can
+/// echo the URL it was asked for, with the login in it. Every word with a
+/// "://" goes, and with an "@" anywhere so does all text up to the last one (a
+/// user name and a password may contain spaces): from the scheme when that is
+/// the first thing with a colon, else from the start. Only an `http: 502:`
+/// prefix is sure not to be part of a login. A long body is cut off, maybe
+/// before the "@": after the last "@", a "://" word with a colon in it (a login
+/// or a port, nobody can tell) goes with all that follows. A cut-off login
+/// without a scheme looks like any text: only [`plain_reason`] finds it.
+pub(crate) fn without_addresses(raw: &str) -> String {
+    let words: Vec<&str> = raw.split_whitespace().collect();
+    let kind = words.first().is_some_and(|w| ["http:", "transport:"].contains(&w.to_ascii_lowercase().as_str()));
+    let code = words.get(usize::from(kind)).is_some_and(|w| {
+        let digits = w.trim_end_matches(':');
+        digits.len() == 3 && digits.bytes().all(|b| b.is_ascii_digit())
+    });
+    let prefix = usize::from(kind) + usize::from(code);
+    let login_start = words
+        .iter()
+        .skip(prefix)
+        .position(|w| w.contains(':'))
+        .map(|i| i + prefix)
+        .filter(|i| words[*i].find(':') == words[*i].find("://"))
+        .unwrap_or(prefix);
+    let login_end = words.iter().rposition(|w| w.contains('@'));
+    let after_login = login_end.map_or(0, |end| end + 1);
+    let cut_off = words
+        .iter()
+        .skip(after_login)
+        .position(|w| w.split_once("://").is_some_and(|(_, rest)| rest.contains(':')))
+        .map_or(words.len(), |i| i + after_login);
+    words[..cut_off]
+        .iter()
+        .enumerate()
+        .filter(|(i, w)| {
+            let in_login = login_end.is_some_and(|end| login_start <= *i && *i <= end);
+            !(in_login || w.contains("://") || w.contains('@'))
+        })
+        .map(|(_, w)| *w)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `text` without `secret`. Under four characters only where it stands alone,
+/// so that a short one does not eat other words; `whole` asks for that always.
+fn without_secret(text: &str, secret: &str, whole: bool) -> String {
+    if secret.is_empty() {
+        return text.to_string();
+    }
+    let whole = whole || secret.chars().count() < 4;
+    let mut out = String::new();
+    let mut from = 0;
+    for (i, _) in text.match_indices(secret) {
+        let end = i + secret.len();
+        let alone = !text[..i].ends_with(char::is_alphanumeric) && !text[end..].starts_with(char::is_alphanumeric);
+        if alone || !whole {
+            out.push_str(&text[from..i]);
+            from = end;
+        }
+    }
+    out.push_str(&text[from..]);
+    out
+}
+
+/// `text` without the start of `secret` that it ends in, if any. A start of up
+/// to `loose` bytes counts only as a word of its own.
+fn without_cut_off<'a>(text: &'a str, secret: &str, loose: usize) -> &'a str {
+    let ends = secret.char_indices().map(|(i, c)| i + c.len_utf8()).rev();
+    for end in ends {
+        if let Some(rest) = text.strip_suffix(&secret[..end]) {
+            if end > loose || !rest.ends_with(char::is_alphanumeric) {
+                return rest;
+            }
+        }
+    }
+    text
+}
+
+/// The server's own words in `e`, without a URL or a login. The login of this
+/// node, from `base_url` and from `saved`, is looked for by value, also when
+/// the text was cut off inside it; [`without_addresses`] takes out the rest.
+fn plain_reason(e: &str, base_url: &str, saved: Option<&NodeCreds>) -> String {
+    // Collapsed like the error body (`trim_error_body`), or spaces would hide it.
+    let collapse = |s: &str| Zeroizing::new(s.split_whitespace().collect::<Vec<_>>().join(" "));
+    let text = collapse(e);
+    let start = ["http: ", "transport: "].into_iter().find(|p| text.starts_with(p)).map_or(0, str::len);
+    let (kind, said) = text.split_at(start);
+    let mut said = said.to_string();
+    let (_, own) = app_core::chain::split_url_userinfo(base_url);
+    for (user, pass) in own.as_ref().into_iter().chain(saved) {
+        let (user, pass) = (collapse(user), collapse(pass));
+        let both = Zeroizing::new(format!("{}:{}", *user, *pass));
+        said = without_cut_off(&said, &both, user.len()).to_string();
+        said = without_cut_off(&said, &pass, pass.len()).to_string();
+        said = without_secret(&said, &both, false);
+        said = without_secret(&said, &pass, false);
+        said = without_secret(&said, &user, true);
+    }
+    without_addresses(&format!("{kind}{said}"))
+}
+
+/// How app-core starts the transport errors of a server that did answer. It
+/// files them there because the request is safe to send again: a Bitcoin node
+/// that rescans its wallet, and an Electrum server whose answer is no JSON.
+/// `a_node_that_answered_is_not_called_unreachable` ties both to app-core.
+const RESCANNING: &str = "your node is rescanning its wallet";
+const ANSWERED: [&str; 2] = [RESCANNING, "electrum response: "];
+
+/// `e` without its "transport: ", when that server did answer ([`ANSWERED`]).
+fn answered(e: &str) -> Option<&str> {
+    e.strip_prefix("transport: ").filter(|said| ANSWERED.iter().any(|a| said.starts_with(a)))
+}
+
+/// Whether `e` says that the server was not reached at all, so that checking
+/// the connection can help.
+fn is_unreachable(e: &str) -> bool {
+    e.to_ascii_lowercase().starts_with("transport: ") && answered(e).is_none()
+}
+
+/// Why a request to `base_url` failed, without a URL or a login. A server that
+/// was not reached is named by its host, taken from `base_url`: the URL in the
+/// error itself can hold a login that no rule can split off for sure. `saved`
+/// is the login stored for that server ([`State::request_failed`] looks it up).
+pub(crate) fn request_failed(e: &str, base_url: &str, saved: Option<&NodeCreds>) -> String {
+    if let Some(said) = answered(e) {
+        return friendly_net_err(&plain_reason(said, base_url, saved));
+    }
+    match transport_cause(e) {
+        Some(cause) => format!("couldn't reach {}: {cause}", host_of(base_url)),
+        None if is_unreachable(e) => format!("couldn't reach {}", host_of(base_url)),
+        None => friendly_net_err(&plain_reason(e, base_url, saved)),
+    }
+}
+
+/// The toast beside [`broadcast_refused`]'s status for a send from Activity.
+/// It says to check the connection only when that is what failed.
+pub(crate) fn broadcast_refused_toast(what: &str, e: &str) -> String {
+    let advice = if is_unreachable(e) { " Check your connection and try again." } else { "" };
+    format!("{what}.{advice}")
+}
+
+/// The status for a broadcast that did not go through: what failed (`what`,
+/// e.g. "Could not publish"), why, and what to do. A known refusal keeps the
+/// one phrase [`map_broadcast_rejection`] gives it, any other keeps the node's
+/// own reason, never a URL or a login (`saved` as in [`request_failed`]).
+/// `next` is the advice of a screen that lists the saved, unsent note and can
+/// send it again; "" keeps the default. It is used only where sending the same
+/// bytes again can work: a known refusal has its own advice for that note. The
+/// `cb:` log line at each call site keeps the raw error.
+pub fn broadcast_refused(what: &str, e: &str, base_url: &str, saved: Option<&NodeCreds>, next: &str) -> String {
+    let lower = e.to_ascii_lowercase();
+    let or_next = |advice| if next.is_empty() { advice } else { next };
+    let (why, advice) = if is_unreachable(e) {
+        let host = host_of(base_url);
+        // "your node" when no address is known: it starts the sentence.
+        let host = if host == "your node" { "Your node" } else { host.as_str() };
+        (format!("{host} can't be reached."), or_next("Check your connection and try again."))
+    } else if let Some(said) = answered(e) {
+        let why = sentence(&friendly_net_err(&plain_reason(said, base_url, saved)));
+        // The rescan message already says when to try again.
+        (why, or_next(if said.starts_with(RESCANNING) { "" } else { "Check your node in Settings, then try again." }))
+    } else if !next.is_empty() && map_broadcast_rejection(e) == Some(crate::copy::NODE_FEE_TOO_LOW) {
+        // The list has no "Change fee" button, so `ui.status_fee_too_low` stays off.
+        (crate::copy::NODE_FEE_TOO_LOW_SAVED.to_string(), "")
+    } else if !next.is_empty() && is_missing_inputs_rejection(e) {
+        (crate::copy::NOTE_COINS_SPENT_SAVED.to_string(), "")
+    } else if map_broadcast_rejection(e) == Some(crate::copy::NODE_FEE_TOO_LOW) {
+        // `ui.status_fee_too_low` looks for this exact sentence, which ends in its own advice.
+        (crate::copy::NODE_FEE_TOO_LOW.to_string(), "")
+    } else if let Some(known) = map_broadcast_rejection(e) {
+        // The "not final" phrase already says when to try again.
+        (sentence(known), if known.starts_with("not final") { "" } else { "Refresh to see the latest state." })
+    } else if lower.starts_with("429") || lower.starts_with("http: 429") {
+        ("The server is busy.".to_string(), or_next("Wait a moment and try again."))
+    } else {
+        let reason = friendly_net_err(&plain_reason(e, base_url, saved));
+        let why = match reason.strip_prefix("http:").map(|said| said.trim_matches([':', '.', ' '])) {
+            Some("") => "Your node refused it and gave no reason.".to_string(),
+            Some(said) => format!("Your node said \u{201c}{said}\u{201d}."),
+            None => sentence(&reason),
+        };
+        (why, or_next("Check your node in Settings, then try again."))
+    };
+    format!("{what}: {why} {advice}").trim_end().to_string()
+}
+
+/// The toast for a note that is saved but was not sent. It offers to send the
+/// same note again only when that can work, like [`broadcast_refused`].
+pub(crate) fn note_saved_toast(e: &str) -> String {
+    let known = !is_unreachable(e) && map_broadcast_rejection(e).is_some();
+    let next = if known { "The note is saved." } else { crate::copy::NOTE_SAVED_SEND_AGAIN };
+    format!("Could not publish. {next}")
+}
+
+impl State {
+    /// The login stored for `base_url`, to keep it off the screen. Not read
+    /// when the server was not reached: that text has no server words.
+    fn login_to_hide(&self, e: &str, base_url: &str) -> Option<NodeCreds> {
+        if is_unreachable(e) { None } else { self.core_rpc_creds_for(base_url, self.network) }
+    }
+
+    /// [`request_failed`] for a request to the active network's node.
+    pub(crate) fn request_failed(&self, e: &str) -> String {
+        let base = self.base_url().unwrap_or_default();
+        request_failed(e, &base, self.login_to_hide(e, &base).as_ref())
+    }
+
+    /// [`broadcast_refused`] for a broadcast to the active network's node.
+    pub(crate) fn broadcast_refused(&self, what: &str, e: &str, next: &str) -> String {
+        let base = self.base_url().unwrap_or_default();
+        broadcast_refused(what, e, &base, self.login_to_hide(e, &base).as_ref(), next)
+    }
+}
+
+/// `s` with a capital first letter and a full stop.
+fn sentence(s: &str) -> String {
+    let mut c = s.chars();
+    let mut out: String = c.next().map(|f| f.to_uppercase().collect()).unwrap_or_default();
+    out.push_str(c.as_str());
+    if !out.ends_with(['.', '!', '?']) {
+        out.push('.');
+    }
+    out
+}
+
+/// True when the node refused a broadcast because the tx's inputs are gone
+/// (spent elsewhere, or never existed on this chain).
+pub fn is_missing_inputs_rejection(e: &str) -> bool {
+    let lower = e.to_ascii_lowercase();
+    ["missing inputs", "missingorspent", "bad-txns-inputs-missingorspent"].iter().any(|s| lower.contains(s))
+}
+
 /// U5 (`../plans/PLAN-graffito-app-core-rpc.md` §2.1/§2.4): Bitcoin Core's
 /// rejection vocabulary — `testmempoolaccept` reject-reason tokens
 /// (`"txn-already-known"`, `"min relay fee not met, ..."`,
@@ -304,13 +543,6 @@ pub fn friendly_net_err(raw: &str) -> String {
 /// Esplora don't even agree on where in the string the reason token sits.
 /// `None` for anything not recognized — the existing pass-through/
 /// [`friendly_net_err`] path handles those exactly as before.
-/// True when the node refused a broadcast because the tx's inputs are gone
-/// (spent elsewhere, or never existed on this chain).
-pub fn is_missing_inputs_rejection(e: &str) -> bool {
-    let lower = e.to_ascii_lowercase();
-    ["missing inputs", "missingorspent", "bad-txns-inputs-missingorspent"].iter().any(|s| lower.contains(s))
-}
-
 pub fn map_broadcast_rejection(e: &str) -> Option<&'static str> {
     let lower = e.to_ascii_lowercase();
     const ALREADY: &[&str] = &[

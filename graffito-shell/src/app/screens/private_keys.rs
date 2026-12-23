@@ -143,7 +143,16 @@ pub fn on_private_pick_notebook(&mut self, index: i32) {
         self.view.private_keys.reveal_private_value = v.as_str().into();
     }
 
+/// Copy of the format on screen. The recovery phrase is for paper and is never
+/// copied, whatever a front end sends: not while its format is picked (words
+/// or SeedQR), nor the phrase itself under another format.
 pub fn on_copy_secret(&mut self, value: &crate::Secret) {
+        let phrase = self.keys.reveal_formats.as_ref().and_then(|f| f.mnemonic.as_ref());
+        if self.view.ui.reveal_private_format == "recovery" || phrase.is_some_and(|p| p.as_str() == value.as_str()) {
+            println!("cb: copy-secret refused");
+            show_toast(&mut self.view, crate::copy::PHRASE_NOT_COPIED);
+            return;
+        }
         let ok = self.host.set_clipboard_secret(value.as_str());
         println!("cb: copy-secret len={}", value.len());
         show_toast(&mut self.view, if ok { "Copied" } else { "Copy failed" });
@@ -153,4 +162,73 @@ pub fn on_copy_secret(&mut self, value: &crate::Secret) {
 /// The reveal's word cells (WordGrid) from a space-separated phrase.
 pub fn set_reveal_word_list(v: &mut crate::PrivateKeysView, phrase: &str) {
     v.reveal_word_list = phrase.split_whitespace().map(String::from).collect();
+}
+
+#[cfg(test)]
+mod copy_tests {
+    use crate::app::*;
+    use crate::{HostCall, PrivateKeysAction, Secret, TestHost, ViewInput};
+    use std::collections::HashMap;
+
+    /// The public BIP-39 test vector, not a wallet.
+    const ABANDON: &str =
+        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+
+    /// Private keys as the shell's own auth step leaves it, with a host that records clipboard writes.
+    fn revealed() -> (State, Arc<TestHost>) {
+        let host = Arc::new(TestHost::new());
+        let mut st =
+            State::stub(host.clone(), Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
+        st.keys.material = Some(zeroize::Zeroizing::new(ABANDON.to_string()));
+        st.apply_reveal_private(Ok(Some(ABANDON.to_string())));
+        assert_eq!(st.view.ui.screen, Route::PrivateKeys, "precondition: revealed");
+        (st, host)
+    }
+
+    fn clipboard_writes(host: &TestHost) -> Vec<HostCall> {
+        host.calls().into_iter().filter(|c| matches!(c, HostCall::SetClipboardSecret(_) | HostCall::SetClipboardText(_))).collect()
+    }
+
+    /// The Copy a front end sends: the shell's own value back.
+    fn copy_shown(st: &mut State) {
+        let shown = st.view.private_keys.reveal_private_value.clone();
+        st.dispatch_private_keys(PrivateKeysAction::CopySecret(shown));
+    }
+
+    #[test]
+    fn the_recovery_phrase_is_never_copied_as_words_or_seedqr() {
+        let (mut st, host) = revealed();
+        st.dispatch_private_keys(PrivateKeysAction::PrivateSelect("recovery".into()));
+        assert_eq!(st.view.ui.reveal_private_format.as_str(), "recovery");
+        for seedqr in [false, true] {
+            ViewInput::RevealShowSeedqr(seedqr).apply(&mut st.view);
+            st.dispatch_private_keys(PrivateKeysAction::CopySecret(Secret::from(ABANDON)));
+            copy_shown(&mut st);
+            assert_eq!(clipboard_writes(&host), vec![], "seedqr={seedqr}");
+            assert_eq!(st.view.ui.toast_text.as_str(), "Write the recovery phrase on paper. It can't be copied.");
+        }
+        // The phrase stays refused when a front end sends it under another format.
+        st.dispatch_private_keys(PrivateKeysAction::PrivateSelect("wif".into()));
+        st.dispatch_private_keys(PrivateKeysAction::CopySecret(Secret::from(ABANDON)));
+        assert_eq!(clipboard_writes(&host), vec![], "the phrase under the wif format");
+        assert_eq!(st.view.ui.toast_text.as_str(), "Write the recovery phrase on paper. It can't be copied.");
+    }
+
+    #[test]
+    fn the_other_formats_still_copy() {
+        let (mut st, host) = revealed();
+        // From the refused format on, so a refusal cannot stick.
+        st.dispatch_private_keys(PrivateKeysAction::PrivateSelect("recovery".into()));
+        copy_shown(&mut st);
+        let mut want = Vec::new();
+        for fmt in ["xprv", "hex", "wif"] {
+            st.dispatch_private_keys(PrivateKeysAction::PrivateSelect(fmt.into()));
+            let len = st.view.private_keys.reveal_private_value.len();
+            assert!(len > 0, "precondition: {fmt} is shown");
+            copy_shown(&mut st);
+            want.push(HostCall::SetClipboardSecret(len));
+            assert_eq!(clipboard_writes(&host), want, "{fmt}");
+            assert_eq!(st.view.ui.toast_text.as_str(), "Copied", "{fmt}");
+        }
+    }
 }

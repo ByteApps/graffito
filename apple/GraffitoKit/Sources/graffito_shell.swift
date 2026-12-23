@@ -2095,7 +2095,8 @@ public struct ConfirmView: Equatable, Hashable {
     /**
      * `in`. Total leaving the user's wallets (fee + gifts + any payment to
      * others), thousands-separated sats, e.g. "690"; empty when an input
-     * amount is unknown. Decoded from the signed bytes.
+     * amount is unknown or the known ones do not add up (no fee either
+     * then). Decoded from the signed bytes.
      */
     public var confirmTotalSats: String
     /**
@@ -2124,6 +2125,21 @@ public struct ConfirmView: Equatable, Hashable {
      * `in-out`.
      */
     public var walletTxBusy: Bool
+    /**
+     * Native-only (no Slint twin). What the note under review gives its
+     * recipient(s), summed over every recipient output, thousands-separated
+     * sats, e.g. "330". Decoded from the signed bytes, never from what was
+     * typed. Empty when the tx is not a note (a sweep's destination is not a
+     * gift) or pays no recipient.
+     */
+    public var confirmGiftSats: String
+    /**
+     * Native-only (no Slint twin). Sats this tx pays to addresses that are
+     * neither the user's nor a labelled recipient, thousands-separated;
+     * empty when none. For a note with a known total, fee + gift + this
+     * always equals `confirm_total_sats`.
+     */
+    public var confirmOtherSats: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2166,7 +2182,8 @@ public struct ConfirmView: Equatable, Hashable {
         /**
          * `in`. Total leaving the user's wallets (fee + gifts + any payment to
          * others), thousands-separated sats, e.g. "690"; empty when an input
-         * amount is unknown. Decoded from the signed bytes.
+         * amount is unknown or the known ones do not add up (no fee either
+         * then). Decoded from the signed bytes.
          */confirmTotalSats: String, 
         /**
          * `in`. The text the user typed for the PRIVATE note this tx carries
@@ -2190,7 +2207,20 @@ public struct ConfirmView: Equatable, Hashable {
          */confirmReaders: String, 
         /**
          * `in-out`.
-         */walletTxBusy: Bool) {
+         */walletTxBusy: Bool, 
+        /**
+         * Native-only (no Slint twin). What the note under review gives its
+         * recipient(s), summed over every recipient output, thousands-separated
+         * sats, e.g. "330". Decoded from the signed bytes, never from what was
+         * typed. Empty when the tx is not a note (a sweep's destination is not a
+         * gift) or pays no recipient.
+         */confirmGiftSats: String, 
+        /**
+         * Native-only (no Slint twin). Sats this tx pays to addresses that are
+         * neither the user's nor a labelled recipient, thousands-separated;
+         * empty when none. For a note with a known total, fee + gift + this
+         * always equals `confirm_total_sats`.
+         */confirmOtherSats: String) {
         self.confirmInputs = confirmInputs
         self.confirmOutputs = confirmOutputs
         self.confirmNote = confirmNote
@@ -2206,6 +2236,8 @@ public struct ConfirmView: Equatable, Hashable {
         self.confirmNotePlaintext = confirmNotePlaintext
         self.confirmReaders = confirmReaders
         self.walletTxBusy = walletTxBusy
+        self.confirmGiftSats = confirmGiftSats
+        self.confirmOtherSats = confirmOtherSats
     }
 
     
@@ -2238,7 +2270,9 @@ public struct FfiConverterTypeConfirmView: FfiConverterRustBuffer {
                 confirmTotalSats: FfiConverterString.read(from: &buf), 
                 confirmNotePlaintext: FfiConverterTypeSecret.read(from: &buf), 
                 confirmReaders: FfiConverterString.read(from: &buf), 
-                walletTxBusy: FfiConverterBool.read(from: &buf)
+                walletTxBusy: FfiConverterBool.read(from: &buf), 
+                confirmGiftSats: FfiConverterString.read(from: &buf), 
+                confirmOtherSats: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -2258,6 +2292,8 @@ public struct FfiConverterTypeConfirmView: FfiConverterRustBuffer {
         FfiConverterTypeSecret.write(value.confirmNotePlaintext, into: &buf)
         FfiConverterString.write(value.confirmReaders, into: &buf)
         FfiConverterBool.write(value.walletTxBusy, into: &buf)
+        FfiConverterString.write(value.confirmGiftSats, into: &buf)
+        FfiConverterString.write(value.confirmOtherSats, into: &buf)
     }
 }
 
