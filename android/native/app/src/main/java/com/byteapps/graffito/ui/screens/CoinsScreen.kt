@@ -60,12 +60,12 @@ fun satsText(value: String): String {
 /**
  * The shell's coin summary as a total and what holds it: "5 coins · 287,390 sats across 3 notebooks" (or "… sats · 3
  * notebooks") is "287,390 sats" over "5 coins in 3 notebooks"; the spending wallet's "91,500 sats · 3 coins" is
- * "91,500 sats" over "3 coins". Null for any other line, which is then shown as it is.
+ * "91,500 sats" over "3 coins". Change coins are in no notebook, so "0 notebooks" is left out. Null for any other line, which is then shown as it is.
  */
 fun walletTotal(summary: String): Pair<String, String>? {
     Regex("^(\\d+ coins?) · ([\\d,]+ sats)(?: across | · )(\\d+ notebooks?)$").find(summary)?.let {
         val (coins, total, notebooks) = it.destructured
-        return total to "$coins in $notebooks"
+        return total to if (notebooks.startsWith("0 ")) coins else "$coins in $notebooks"
     }
     return Regex("^([\\d,]+ sats) · (\\d+ coins?)$").find(summary)?.let { it.groupValues[1] to it.groupValues[2] }
 }
@@ -85,7 +85,8 @@ private fun coinSource(notebook: String): String = when {
  * everything out) as rows, then every coin the wallet holds. A notebook's coins and the spending wallet's are two
  * segments when the spending wallet is on. The "Combine coins" row says why it is off (fewer than two coins, or a sync
  * in progress), and "Send all funds out" is off when neither segment has a coin; the shell's last message, where a refusal ("nothing to consolidate") lands, sits above the rows.
- * An empty wallet shows "0 sats", then how to fund it; while a sync runs it says it is syncing instead.
+ * With no coins it says none were found and to refresh, never "0 sats": the view does not say whether a sync
+ * has ever worked; while a sync runs it says it is syncing instead.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -123,20 +124,18 @@ fun CoinsScreen(ui: UiView, view: CoinsView, cb: CoinsCallbacks) {
                 }
                 val summary = if (onSpending) ui.spendingBalanceLine else ui.coinsSummary
                 val empty = count == 0 && !ui.walletScanBusy && !(onSpending && spendingUnknown)
-                val total = if (empty) "0 sats" to "" else walletTotal(summary)
+                val total = when {
+                    empty -> "No coins found" to if (onSpending) "Refresh to check again." else "Refresh to check again, or fund a notebook from the Notes tab."
+                    count == 0 && ui.walletScanBusy -> null
+                    else -> walletTotal(summary)
+                }
                 if (total != null) {
                     Column {
                         Text(total.first, Modifier.testTag(Ids.COINS_SUMMARY), style = MaterialTheme.typography.headlineSmall)
                         if (total.second.isNotEmpty()) Text(total.second, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                } else if (summary.isNotEmpty()) {
+                } else if (summary.isNotEmpty() && !(count == 0 && ui.walletScanBusy)) {
                     Text(summary, Modifier.testTag(Ids.COINS_SUMMARY), style = MaterialTheme.typography.titleMedium)
-                }
-                if (count == 0 && !ui.walletScanBusy) {
-                    Text(
-                        if (onSpending) "The spending wallet has no coins yet." else "No coins yet. Fund a notebook from the Notes tab; a note costs a small network fee.",
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
                 StatusLine(ui.status)
                 if (spendingSegment) {
@@ -160,7 +159,7 @@ fun CoinsScreen(ui: UiView, view: CoinsView, cb: CoinsCallbacks) {
                         HorizontalDivider()
                         NavRow(
                             "Send all funds out", "Sweep", Ids.SWEEP_OPEN, cb.onSendAllOut,
-                            enabled = !nothingToSend, reason = if (nothingToSend) "No coins to send." else "",
+                            enabled = !nothingToSend, reason = if (nothingToSend) "No coins found to send." else "",
                         )
                         if (onSpending) {
                             HorizontalDivider()

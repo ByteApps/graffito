@@ -110,9 +110,9 @@ fun sweepCostRows(line: String): List<Pair<String, String>>? {
     Regex("^destination receives (\\d+) sats in full$").find(parts[0])?.let { full ->
         val fee = parts.getOrNull(1)?.let { Regex("^fee ~(\\d+) sats from the (?:funding|external) wallet \\((\\d+) sats change back\\)$").find(it) }
         if (fee == null || parts.size != 2) return null
-        return listOf(
+        return listOfNotNull(
             "Network fee, paid by the external wallet" to "about ${sats(fee.groupValues[1])}",
-            "Change to the external wallet" to sats(fee.groupValues[2]),
+            ("Change to the external wallet" to sats(fee.groupValues[2])).takeIf { fee.groupValues[2] != "0" },
             "They receive" to sats(full.groupValues[1]),
         )
     }
