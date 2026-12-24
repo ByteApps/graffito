@@ -266,6 +266,7 @@ screen.quiz
 screen.settings
 screen.sweep
 screen.terms
+settings.key-storage
 settings.network
 settings.node-address-field
 settings.node-health
