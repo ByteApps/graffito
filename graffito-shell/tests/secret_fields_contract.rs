@@ -17,7 +17,7 @@ const KEY_STATE_FIELDS: &[&str] = &[
     "dice_rolls",
     "pq_imported",
     "pending_unlock",
-    "pq_imported_used",
+    "pq_look",
     "reveal_asked",
     "pq_passphrase_generated",
     "reveal_formats",

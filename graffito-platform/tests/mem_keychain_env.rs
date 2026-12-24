@@ -42,10 +42,14 @@ fn env_switch_alone_keeps_every_entry_point_in_memory() {
 
     assert!(!keychain::identity_exists(acct));
     no_real_calls("identity_exists");
+    assert_eq!(keychain::item_present(acct), Ok(false));
+    no_real_calls("item_present");
     keychain::store_secret_protected(acct, secret, false).unwrap();
     no_real_calls("store_secret_protected");
     assert!(keychain::identity_exists(acct));
     no_real_calls("identity_exists");
+    assert_eq!(keychain::item_present(acct), Ok(true));
+    no_real_calls("item_present");
     // With an item stored, the answer must still come from memory: the
     // counter, not the value, is what fails on a real query.
     assert!(!keychain::is_synced(acct));

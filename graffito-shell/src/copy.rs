@@ -37,6 +37,27 @@ pub const UNLOCK_OTHER_WALLET: &str = "Could not unlock: the saved key belongs t
 /// `ui.status` when Sign needs the imported quantum key and cannot read it.
 pub const QUANTUM_KEY_UNREAD: &str = "Could not read your quantum key, so nothing was signed.";
 
+/// The same, and Compose's explanation, for a key that can never be opened again.
+pub const QUANTUM_KEY_LOST: &str = "Your saved quantum key can no longer be opened. Remove it in Quantum keys, or turn quantum protection off for this note.";
+
+/// The Compose card, and the key's own line in Quantum keys, for such a key.
+pub const QUANTUM_KEY_LOST_CARD: &str = "Quantum key can't be opened";
+
+/// Quantum keys, for such a key.
+pub const QUANTUM_KEY_LOST_REMOVE: &str = "Your saved quantum key can no longer be opened. You can remove it here.";
+
+/// Quantum keys, when the saved key could not be read.
+pub const QUANTUM_KEY_UNREAD_REPLACE: &str = "Could not read your saved quantum key. A new one would replace it.";
+
+/// `ui.status` while a tap on Sign waits for the imported quantum key.
+pub const QUANTUM_KEY_READING: &str = "Reading your quantum key…";
+
+/// The Compose card while it is not known whether a quantum key is saved.
+pub const QUANTUM_KEY_NOT_CHECKED: &str = "Quantum key not checked";
+
+/// Its explanation, when the key is saved and not read yet.
+pub const QUANTUM_KEY_SAVED: &str = "Your quantum key is saved. It is read when you sign.";
+
 /// `ui.status` when a create arrives while the boot check of the saved wallet
 /// has not answered (Welcome is greyed out then; the tap is refused, not held).
 pub const BOOT_CHECK_PENDING_STATUS: &str = "Still checking for a saved key. Try again in a moment.";

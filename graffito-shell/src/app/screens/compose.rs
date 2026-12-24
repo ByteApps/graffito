@@ -932,6 +932,16 @@ pub fn pq_compose_eligible(&self) -> bool {
         && st.payfrom_active_source == "notebook"
 }
 
+/// Asked about the saved quantum key, without an answer so far, or without one
+/// that can be trusted.
+fn quantum_key_unchecked(&self) -> bool {
+    match self.keys.pq_look.saved {
+        PqSaved::Unknown => true,
+        PqSaved::NotAsked => self.quantum_ask().is_some(),
+        PqSaved::Yes | PqSaved::No | PqSaved::Lost => false,
+    }
+}
+
 /// Every directed recipient address for the current compose (primary `to`
 /// plus `to_addresses_extra`, in that order) — empty for a self-note.
 /// Shared by the pq gating below and by [`on_compose_send`]'s Sign-time ek
@@ -1087,6 +1097,12 @@ pub fn refresh_compose_pq(
                  this note forever, even with your seed."
                     .to_string(),
             ),
+            // Not in memory: the level is not known yet, so the cost below is
+            // without the layer until Sign has read the key. The switch works,
+            // so that the layer can be turned off.
+            None if st.keys.pq_look.saved == PqSaved::Yes => (true, None, crate::copy::QUANTUM_KEY_SAVED.to_string()),
+            None if st.keys.pq_look.saved == PqSaved::Lost => (true, None, crate::copy::QUANTUM_KEY_LOST.to_string()),
+            None if st.quantum_key_unchecked() => (true, None, crate::copy::QUANTUM_KEY_NOT_CHECKED.to_string()),
             None => (
                 false,
                 None,
@@ -1100,19 +1116,15 @@ pub fn refresh_compose_pq(
     // The recipient changed out from under an enabled toggle (picked a
     // different contact without one) — don't leave it silently on for a
     // layer that can no longer apply.
-    if !mlkem_available && st.view.compose.pq_mlkem_enabled {
-        st.view.compose.pq_mlkem_enabled = false;
-    }
     // Hybrid by DEFAULT (2026-09-05): whenever a quantum key is available
     // for this note — the recipient published one, or this is a self-note
     // and the notebook has one — the ML-KEM layer starts ON. The classical
     // ECDH/seed key is the only quantum-weak primitive in a private note,
     // and having the key but not using it was the worst of both. A manual
-    // switch-off sticks for the session (`pq_mlkem_user_off`).
-    if mlkem_available && !st.pq_mlkem_user_off && !st.view.compose.pq_mlkem_enabled {
-        st.view.compose.pq_mlkem_enabled = true;
-    }
-    let mlkem_on = mlkem_available && st.view.compose.pq_mlkem_enabled;
+    // switch-off, or the default "off", sticks (`pq_mlkem_user_off`): the
+    // switch shows that and nothing else, whichever of them changed it.
+    let mlkem_on = mlkem_available && !st.pq_mlkem_user_off;
+    st.view.compose.pq_mlkem_enabled = mlkem_on;
 
     // ---- passphrase layer ----
     let passphrase_on = st.view.compose.pq_passphrase_enabled;
@@ -1176,7 +1188,7 @@ pub fn refresh_compose_pq(
     st.view.ui.pq_quantum_resistant = quantum_resistant;
     st.view.compose.pq_security_label = label.into();
 
-    let flags = (if passphrase_on { FLAG_PW } else { 0 }) | (if mlkem_on { FLAG_MLKEM } else { 0 });
+    let flags = (if passphrase_on { FLAG_PW } else { 0 }) | (if mlkem_on && mlkem_level.is_some() { FLAG_MLKEM } else { 0 });
     let alg = if mlkem_on { mlkem_level.map(app_core::pqkeys::pq_alg) } else { None };
     let multi_algs = if mlkem_on { multi_algs } else { Vec::new() };
     (flags, alg, multi_algs)
@@ -2153,6 +2165,12 @@ pub fn pq_pill_state(&self) -> (String, bool, bool) {
         return (format!("Quantum protection {level}"), false, true);
     }
     // Self-note: eligible only when a "My quantum key" is present.
+    if st.keys.pq_imported.is_none() && enabled && st.keys.pq_look.saved == PqSaved::Lost {
+        return (crate::copy::QUANTUM_KEY_LOST_CARD.to_string(), true, true);
+    }
+    if st.keys.pq_imported.is_none() && enabled && st.quantum_key_unchecked() {
+        return (crate::copy::QUANTUM_KEY_NOT_CHECKED.to_string(), true, true);
+    }
     if !available {
         return ("No quantum key".to_string(), true, true);
     }
@@ -3283,7 +3301,10 @@ pub fn on_pq_mlkem_toggled(&mut self, on: bool) {
 pub fn on_pq_panel_toggled(&mut self, opened: bool) {
         println!("cb: pq-panel {}", if opened { "open" } else { "closed" });
         if opened {
-            self.ensure_pq_imported_loaded();
+            // One read at a time: the running one repaints when it is done.
+            if !self.quantum_ask().is_some_and(|q| q.loads) {
+                self.ensure_pq_imported_loaded();
+            }
             self.refresh_compose();
         }
     }
@@ -3522,6 +3543,11 @@ pub fn on_compose_send(&mut self) {
             self.view.ui.status = "no Bitcoin node — set one in Settings".into();
             return;
         }
+        // Never signed without the layer of a saved quantum key by oversight:
+        // read it now if no tap has, or refuse.
+        if !self.quantum_key_for_sign() {
+            return;
+        }
         if !self.view.ui.spend_enough {
             self.view.ui.status = "selected coins don't cover the note + fee".into();
             return;
@@ -3678,35 +3704,30 @@ pub fn on_compose_send(&mut self) {
         // one `(alg, ek)` per directed recipient, in recipient order (to,
         // then extras) — or the single self-note imported key wrapped in a
         // length-1 Vec (see `ComposeRequest::pq_mlkem`'s doc).
-        let pq_mlkem = if pq_eligible && self.view.compose.pq_mlkem_enabled {
-            match to.as_deref() {
-                Some(_) => {
-                    let addrs = self.compose_pq_recipient_addrs();
-                    match self.resolve_pq_mlkem_eks(&addrs) {
-                        Ok(eks) => Some(eks),
-                        Err(_) => {
-                            self.view.ui.status = "couldn't read a recipient's quantum key — try again, or turn off quantum encryption".into();
-                            return;
-                        }
-                    }
-                }
-                // Self-note (plans/PLAN-graffito-self-pw.md): the imported quantum
-                // key ONLY — never the notebook's seed-derived receive key
-                // (see `pq_compose_eligible`'s doc). `ensure_pq_imported_
-                // loaded` already ran when the Security panel was opened
-                // (`on_pq_panel_toggled`); Sign is a separate tap that could
-                // race the key being removed since, so re-check here rather
-                // than trusting the toggle blindly.
-                None => match self.keys.pq_imported.as_ref() {
-                    Some(kp) => Some(vec![(kp.alg(), kp.ek().to_vec())]),
-                    None => {
-                        self.view.ui.status = "no quantum key — add one in Settings, or turn off quantum encryption".into();
+        let pq_mlkem = match to.as_deref() {
+            Some(_) if !(pq_eligible && self.view.compose.pq_mlkem_enabled) => None,
+            Some(_) => {
+                let addrs = self.compose_pq_recipient_addrs();
+                match self.resolve_pq_mlkem_eks(&addrs) {
+                    Ok(eks) => Some(eks),
+                    Err(_) => {
+                        self.view.ui.status = "couldn't read a recipient's quantum key — try again, or turn off quantum encryption".into();
                         return;
                     }
-                },
+                }
             }
-        } else {
-            None
+            // Self-note (plans/PLAN-graffito-self-pw.md): the imported quantum
+            // key ONLY — never the notebook's seed-derived receive key
+            // (see `pq_compose_eligible`'s doc), read above. Without the
+            // layer only when it is off, or there is known to be no key.
+            None if self.quantum_key_missing() => {
+                self.view.ui.status = self.quantum_refusal().into();
+                return;
+            }
+            None => {
+                let kp = self.keys.pq_imported.as_ref().filter(|_| self.wants_quantum_key());
+                kp.map(|kp| vec![(kp.alg(), kp.ek().to_vec())])
+            }
         };
         let req = ComposeRequest {
             text: &text,

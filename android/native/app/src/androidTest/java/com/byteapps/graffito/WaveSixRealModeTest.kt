@@ -50,8 +50,12 @@ class WaveSixRealModeTest {
         RealEnv.requireNoKey()
         RealEnv.startCapture()
         dataDir = RealEnv.newDataDir().also { RealEnv.acceptTerms(it) }
-        scenario = ActivityScenario.launch<MainActivity>(TestEnv.realIntent(dataDir!!.absolutePath, blockScreenshots = true)).also { s -> s.onActivity { model = it.model } }  // bare-launch-ok: real-mode data dir, a relaunch would not start from the same state
+        launch()
         rule.waitUntil(WAIT_MS) { model.ready.value && model.app.route() == Route.ONBOARDING }
+    }
+
+    private fun launch() {
+        scenario = ActivityScenario.launch<MainActivity>(TestEnv.realIntent(dataDir!!.absolutePath, blockScreenshots = true)).also { s -> s.onActivity { model = it.model } }  // bare-launch-ok: real-mode data dir, a relaunch would not start from the same state
     }
 
     @After fun stop() {
@@ -265,5 +269,73 @@ class WaveSixRealModeTest {
         rule.waitUntil(WAIT_MS) { RealEnv.cbLines().any { it == "pq-key-remove" } && model.app.ui().pqImportFp.isEmpty() }
         assertEquals(0, count(Ids.PQ_OPEN_EXPORT))
         assertFalse("the key's blob is gone", RealEnv.pqBlob.exists())
+    }
+
+    private fun generateQuantumKey() {
+        tap(Ids.OPEN_PQ_KEYS)
+        waitRoute(Route.QUANTUM_KEYS)
+        tap(Ids.PQ_ADVANCED_TOGGLE)
+        rule.waitUntil(WAIT_MS) { count(Ids.PQ_GENERATE) == 1 }
+        tap(Ids.PQ_GENERATE)
+        rule.waitUntil(30_000) { model.app.ui().pqImportFp.isNotEmpty() && count(Ids.PQ_OPEN_EXPORT) == 1 }
+    }
+
+    /**
+     * Close the app and start it again on the same data: a new view model and a new shell, which holds no quantum key.
+     * Then open a note to myself. Returns where this launch's `cb:` lines start.
+     */
+    private fun relaunchAndComposeToMyself(): Int {
+        scenario!!.close()
+        scenario = null
+        val old = model
+        val from = RealEnv.cbLines().size
+        launch()
+        assertTrue("a new view model", model !== old)
+        rule.waitUntil(WAIT_MS) { model.ready.value && model.app.route().let { it == Route.NOTEBOOKS || it == Route.HOME } }
+        assertTrue("the new shell has not read the quantum key", model.app.ui().pqImportFp.isEmpty())
+        if (model.app.route() == Route.NOTEBOOKS) {
+            waitRoute(Route.NOTEBOOKS)
+            rule.onAllNodesWithTag(Ids.OPEN_NOTEBOOK)[0].settledClick(rule)
+        }
+        waitRoute(Route.HOME)
+        tap(Ids.COMPOSE_OPEN)
+        waitRoute(Route.CONTACTS)
+        assertFalse("nothing asked for the key before Compose", RealEnv.cbLines().drop(from).any { it.startsWith("pq-key ask=") })
+        rule.onAllNodesWithTag(Ids.PICK_CONTACT)[0].settledClick(rule)  // the first row is myself, the next another notebook
+        waitRoute(Route.COMPOSE)
+        assertTrue("the note is private", model.app.compose().composePrivate)
+        assertFalse("and has no recipient", model.app.ui().directed)
+        return from
+    }
+
+    // The quantum card is read from the shell's view: the native options sheet has its row only for a note with a recipient.
+
+    @Test fun aNoteToMyselfReadsTheSavedQuantumKeyOnAFreshStart() {
+        importKeyWithTwoNotebooks()
+        generateQuantumKey()
+        val from = relaunchAndComposeToMyself()
+        rule.waitUntil(30_000) { model.app.compose().pillQuantum == "Quantum protection on" }
+        assertTrue("read on Compose", RealEnv.cbLines().drop(from).any { it == "pq-key ask=read" })
+        val card = model.app.compose()
+        assertTrue(card.pqMlkemAvailable)
+        assertTrue(card.pqMlkemEnabled)
+        assertEquals("on", card.cardQuantumValue)
+        assertFalse(card.cardQuantumMuted)
+    }
+
+    @Test fun aNoteToMyselfAfterTheQuantumKeyIsRemovedSaysThereIsNone() {
+        importKeyWithTwoNotebooks()
+        generateQuantumKey()
+        tap(Ids.PQ_REMOVE_KEY)
+        rule.waitUntil(WAIT_MS) { count(Ids.PQ_REMOVE_DIALOG) == 1 }
+        tap(Ids.PQ_REMOVE_CONFIRM)
+        rule.waitUntil(WAIT_MS) { RealEnv.cbLines().any { it == "pq-key-remove" } && model.app.ui().pqImportFp.isEmpty() }
+        assertFalse("the key's blob is gone", RealEnv.pqBlob.exists())
+        relaunchAndComposeToMyself()
+        rule.waitUntil(30_000) { model.app.compose().pillQuantum == "No quantum key" }
+        val card = model.app.compose()
+        assertFalse(card.pqMlkemAvailable)
+        assertFalse(card.pqMlkemEnabled)
+        assertEquals("No quantum key", card.cardQuantumValue)
     }
 }

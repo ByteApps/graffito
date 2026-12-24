@@ -26,6 +26,8 @@ const MNEMONIC: &str =
 
 #[test]
 fn compose_est_predicts_fold_then_confirm_explains_it() {
+    // Sign reads the shared pq-imported item of the memory keychain.
+    let _serial = crate::tests::ui_flow_quantum_key::keychain_env_lock();
     i_slint_backend_testing::init_no_event_loop();
     let node_urls = HashMap::from([("regtest".to_string(), "http://127.0.0.1:1".to_string())]);
     let mut st = State::test_stub(Network::Regtest, node_urls, HashMap::new(), HashMap::new(), HashMap::new());

@@ -51,6 +51,8 @@ fn funded_stub(tag: &str) -> (State, AppWindow) {
 
 #[test]
 fn back_from_confirm_leaves_zero_trace_then_resign_reaches_confirm_again() {
+    // Sign reads the shared pq-imported item of the memory keychain.
+    let _serial = crate::tests::ui_flow_quantum_key::keychain_env_lock();
     let (mut st, app) = funded_stub("cancelregr");
 
     // "home: Compose note" -> "contacts: Self card" -> type the draft.

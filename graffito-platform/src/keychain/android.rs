@@ -851,7 +851,9 @@ pub fn load_secret_protected(account: &str, _prompt: &str) -> Result<Option<Zero
     // (the table's first row, `classify_load(false, ..) == NotFound`).
     let blob = match std::fs::read(&path) {
         Ok(b) => b,
-        Err(_) => return Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        // It may be there: never "no key", and never [`KEY_LOST`].
+        Err(e) => return Err(format!("read blob: {}", e.kind())),
     };
     let (iv, ct) = app_core::secret_file::split_wrapped_blob(&blob)?;
     let alias_str = alias(account);
@@ -1121,6 +1123,12 @@ fn log_len(op: &str, n: usize) {
 pub fn identity_exists(account: &str) -> bool {
     crate::trace::call();
     blob_path(account).exists()
+}
+
+/// [`identity_exists`], which also says when the file system gave no answer.
+pub fn item_present(account: &str) -> Result<bool, String> {
+    crate::trace::call();
+    blob_path(account).try_exists().map_err(|e| e.kind().to_string())
 }
 
 /// Does the OS report the seed's key as kept in software, with no secure

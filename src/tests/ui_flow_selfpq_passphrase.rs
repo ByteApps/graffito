@@ -57,6 +57,8 @@ fn funded_stub(tag: &str) -> (State, AppWindow) {
 
 #[test]
 fn self_note_passphrase_reaches_confirm_with_layered_label_then_cancels() {
+    // Sign reads the shared pq-imported item of the memory keychain.
+    let _serial = crate::tests::ui_flow_quantum_key::keychain_env_lock();
     let (mut st, app) = funded_stub("selfpw");
 
     // "home: Compose note" -> "contacts: Self card" (pick_contact_core is

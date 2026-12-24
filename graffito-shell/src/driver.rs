@@ -905,6 +905,12 @@ impl State {
     /// An action that needs the seed while it is not in memory waits for it
     /// first ([`State::unlock_first`]).
     pub(crate) fn dispatch_action(&mut self, a: Action, ctx: &Ctx) {
+        self.run_action(a, ctx);
+        // Whatever the tap was, it may have opened a private note to self.
+        self.look_for_quantum_key(ctx);
+    }
+
+    fn run_action(&mut self, a: Action, ctx: &Ctx) {
         use crate::{ComposeAction, OnboardingAction, UiAction};
         let Some(a) = self.unlock_first(a, ctx) else { return };
         match a {

@@ -89,6 +89,20 @@ fn run_and_driver_startup_contain_the_same_steps() {
     assert!(run.contains("cb: restore-saved-key") && include_str!("../../graffito-shell/src/driver.rs").contains("cb: restore-saved-key"));
 }
 
+/// The driver looks for the saved quantum key after every tap. The Slint app has
+/// no driver: the wrapper of its callbacks does, before it repaints.
+#[test]
+fn both_front_ends_look_for_the_quantum_key_after_a_tap() {
+    let lib = include_str!("../lib.rs");
+    let cb = &lib[lib.find("macro_rules! cb {").expect("the cb! macro")..];
+    let cb = &cb[..cb.find("\n    }\n").expect("the end of cb!")];
+    let at = |s: &str| cb.find(s).unwrap_or_else(|| panic!("cb! lost {s}"));
+    assert!(at("$body\n") < at("\n                $s.look_for_quantum_key_after_tap();"));
+    assert!(at("\n                $s.look_for_quantum_key_after_tap();") < at("$s.sync_out(&$w);"));
+    let drv = include_str!("../../graffito-shell/src/driver.rs");
+    assert!(drv.contains("        self.look_for_quantum_key(ctx);\n"));
+}
+
 #[test]
 fn the_slint_drain_path_has_no_catch_unwind() {
     let src = include_str!("../../graffito-shell/src/app/pending.rs");
