@@ -224,50 +224,120 @@ fn several_recipients_the_gift_and_the_coins_are_as_shown() {
 }
 
 /// Whether there is a quantum key is not known yet when Sign is tapped: that is
-/// settled before the seed is asked for. A key that is lost or cannot be read
-/// refuses in the words the notebook's Sign has for it.
+/// settled before the seed is asked for, and without reading the key. One known
+/// to be lost, or that cannot be asked about, has the words it always has.
 #[test]
 fn an_unknown_quantum_key_is_settled_before_the_seed() {
     for payer in PAYERS {
-        for (item, says) in [
-            (armor(7), REFUSED),
-            (lost(), copy::QUANTUM_KEY_LOST),
+        for (there, says) in [
+            (Ok(true), REFUSED),
+            (Err(keychain::KEY_LOST.to_string()), copy::QUANTUM_KEY_LOST),
             (Err("busy".to_string()), copy::QUANTUM_KEY_UNREAD),
-            (Ok(None), copy::UNLOCK_WAITING),
+            (Ok(false), copy::UNLOCK_WAITING),
         ] {
-            let mut app = writing(false, item.clone());
+            let mut app = writing(false, armor(7));
             pay_with(&mut app, payer);
             app.tap(payer.sign());
-            assert_eq!((asks(), app.asked(), app.status()), (vec![false, true], 0, copy::QUANTUM_KEY_READING));
-            app.quantum(1, QuantumAnswer::Read(item));
+            assert_eq!((asks(), app.asked(), app.status()), (vec![false], 0, copy::QUANTUM_KEY_READING));
+            app.quantum(0, QuantumAnswer::Present(there));
             assert_eq!((app.status(), app.asked()), (says, usize::from(says == copy::UNLOCK_WAITING)), "{payer:?}");
             assert!(app.st.pending_broadcast.is_none(), "{payer:?}: signed");
             assert_eq!(app.st.view.ui.screen, Route::Compose);
             if says == copy::UNLOCK_WAITING {
                 app.answer(key(ABANDON));
                 let p = app.st.pending_broadcast.as_ref().unwrap_or_else(|| panic!("{payer:?}: {}", app.status()));
-                assert_eq!((p.kind, reads()), (payer.kind(), 0));
+                assert_eq!(p.kind, payer.kind());
             }
+            assert!(reads() == 0 && app.st.keys.pq_imported.is_none(), "{payer:?}: read");
         }
     }
 }
 
-/// The handler refuses on its own too, for a front end that calls it itself.
+/// A key seen before that is not there now: refused once in its own words, and
+/// the next Sign goes on, as with the notebook.
+#[test]
+fn a_quantum_key_that_went_away_is_said_once_unread() {
+    for payer in PAYERS {
+        let mut app = writing(false, Ok(None));
+        app.quantum(0, QuantumAnswer::Present(Ok(true)));
+        app.tap(ComposeAction::PqPanelToggled(true)); // finds none
+        assert_eq!(app.st.keys.pq_look.saved, PqSaved::Unknown);
+        pay_with(&mut app, payer);
+        let before = reads();
+        for says in [copy::QUANTUM_KEY_GONE, copy::UNLOCK_WAITING] {
+            app.tap(payer.sign());
+            let n = asks().len() - 1;
+            assert!(!asks()[n], "{payer:?}: a read");
+            app.quantum(n, QuantumAnswer::Present(Ok(false)));
+            assert_eq!(app.status(), says, "{payer:?}");
+        }
+        assert_eq!(reads(), before);
+    }
+}
+
+/// The handler refuses on its own too, for a front end that calls it itself,
+/// and reads nothing either.
 #[test]
 fn the_handlers_alone_refuse_a_layer() {
-    for (payer, item, says) in [
-        (Spending, armor(7), REFUSED),
-        (NotebookAndSpending, armor(7), REFUSED),
-        (Spending, lost(), copy::QUANTUM_KEY_LOST),
-        (NotebookAndSpending, lost(), copy::QUANTUM_KEY_LOST),
-    ] {
-        let mut app = writing(false, item);
-        pay_with(&mut app, payer);
-        app.st.keys.material.set(ABANDON.to_string().into(), SeedOrigin::KeyStore);
-        app.st.dispatch_compose(payer.sign());
-        assert_eq!(app.status(), says, "{payer:?}");
-        assert!(app.st.pending_broadcast.is_none(), "{payer:?}");
+    for payer in [Spending, NotebookAndSpending] {
+        for (item, known_lost, says) in [(armor(7), false, REFUSED), (lost(), true, copy::QUANTUM_KEY_LOST)] {
+            let mut app = writing(false, item.clone());
+            if known_lost {
+                app.quantum(0, QuantumAnswer::Read(item));
+            }
+            pay_with(&mut app, payer);
+            app.st.keys.material.set(ABANDON.to_string().into(), SeedOrigin::KeyStore);
+            app.st.dispatch_compose(payer.sign());
+            assert_eq!((app.status(), reads()), (says, 0), "{payer:?}");
+            assert!(app.st.pending_broadcast.is_none() && app.st.keys.pq_imported.is_none(), "{payer:?}");
+        }
     }
+}
+
+/// Text that no transaction can carry turns Sign off, and shortening it turns it
+/// on again, whichever payer it was measured for.
+#[test]
+fn a_note_too_large_is_measured_for_every_payer_and_shortened() {
+    for payer in PAYERS {
+        // Too many chunks for a note, and too large to be relayed.
+        for (chunk, len) in [(80, 30_000), (app_core::store::DEFAULT_CHUNK, 120_000)] {
+            let what = format!("{payer:?} chunk={chunk}");
+            let mut app = writing(true, Ok(None));
+            app.tap(ComposeAction::PqMlkemToggled(false));
+            app.st.store.as_mut().unwrap().chunk_size = chunk;
+            let coin = &mut app.st.store.as_mut().unwrap().utxos[0];
+            coin.value = 9_000_000;
+            app.st.spending_coins[0].value = 9_000_000;
+            pay_with(&mut app, payer);
+            let write = |app: &mut App, text: String| {
+                app.st.view.compose.compose_text = text.into();
+                app.st.refresh_compose_from("edit");
+            };
+            write(&mut app, "x".repeat(len));
+            assert_eq!((app.st.view.ui.spend_enough, &*app.st.view.compose.cost_line), (false, copy::NOTE_TOO_LARGE), "{what}");
+            app.st.keys.material.set(ABANDON.to_string().into(), SeedOrigin::KeyStore);
+            app.tap(payer.sign());
+            assert_eq!(app.status(), copy::NOTE_TOO_LARGE, "{what}");
+            assert!(app.st.pending_broadcast.is_none(), "{what}");
+            write(&mut app, "hello".into());
+            assert!(app.st.view.ui.spend_enough, "{what}: shortened");
+            app.tap(payer.sign());
+            assert!(app.st.pending_broadcast.is_some(), "{what}: {}", app.status());
+        }
+    }
+}
+
+/// The notebook's measure of the note does not outlive the notebook as payer.
+#[test]
+fn a_note_too_large_for_the_notebook_is_shortened_for_the_spending_wallet() {
+    let mut app = writing(true, Ok(None));
+    app.tap(ComposeAction::PqMlkemToggled(false));
+    app.st.view.compose.compose_text = "x".repeat(120_000).into();
+    app.st.refresh_compose_from("edit");
+    assert!(app.st.compose_oversize);
+    app.st.view.compose.compose_text = "hello".into();
+    pay_with(&mut app, Spending);
+    assert!(!app.st.compose_oversize && app.st.view.ui.spend_enough);
 }
 
 /// The outputs of notes without a layer, as they were built before the refusal

@@ -8,7 +8,7 @@
 use super::money_text_tests::wallet;
 use super::pay_sources_tests::{found, pay_from, sign_outside, toggle, use_wallet, ABANDON, THREE};
 use super::*;
-use crate::{ComposeAction, PayFromAction, Route, UiAction};
+use crate::{ComposeAction, ContactsAction, FundingWalletsAction, PayFromAction, Route, UiAction};
 use app_core::notes_core::bundle::{Identity, OnchainTx, SyncBundle};
 use app_core::notes_core::envelope::{decode_note, FLAG_DIRECTED, FLAG_MLKEM, FLAG_MULTI, FLAG_PRIVATE, FLAG_PW};
 use app_core::notes_core::pq::{MlKemAlg, MlKemKeypair};
@@ -471,4 +471,149 @@ fn change_goes_where_it_is_said_to_go_or_is_refused() {
     st.dispatch_change(crate::ChangeAction::ChangePick(format!("wallet:{id}")));
     sign_outside(&mut st);
     assert!(built(&st).change > 0);
+}
+
+/// A second external wallet beside the payer's: its id.
+fn add_other(st: &mut State) -> String {
+    let other = FundingWallet::create(super::pay_sources_tests::TPUB, "Other", Network::Regtest).unwrap();
+    let id = other.id.clone();
+    st.funding_wallets.push(other);
+    id
+}
+
+fn sources(st: &State) -> Vec<&str> {
+    st.mixed_selected.iter().map(|(s, ..)| s.as_str()).collect()
+}
+
+#[test]
+fn another_external_wallet_put_to_use_replaces_the_first() {
+    let (mut st, desk) = drafting(ABANDON);
+    let other = add_other(&mut st);
+    use_wallet(&mut st, &other, found(&[(7, 90_000)]));
+    assert_eq!(sources(&st), [format!("wallet:{other}")]);
+    pay_outside(&mut st, &desk, &THREE[..2]);
+    assert_eq!(sources(&st), [format!("wallet:{desk}"), format!("wallet:{desk}")]);
+    assert!(st.view.ui.spend_enough, "{}", st.view.compose.cost_line);
+    sign_outside(&mut st);
+    assert_eq!(built(&st).psbt.inputs.len(), 2);
+}
+
+#[test]
+fn a_removed_external_wallet_leaves_no_coin_chosen() {
+    // The one that pays: nothing is left, and the choice of the other stays.
+    for remove_the_payer in [false, true] {
+        let (mut st, desk) = drafting(ABANDON);
+        let other = add_other(&mut st);
+        pay_outside(&mut st, &desk, &THREE[..1]);
+        st.payfrom_wallet_coins.insert(other.clone(), found(&[(7, 90_000)]).utxos);
+        toggle(&mut st, &other, 7); // on purpose: both, and the other is the active one
+        assert_eq!(st.view.compose.cost_line, crate::copy::ONE_EXTERNAL_WALLET);
+        let (gone, left) = if remove_the_payer { (&other, &desk) } else { (&desk, &other) };
+        st.dispatch_funding_wallets(FundingWalletsAction::RemoveFundingWallet(gone.clone()));
+        assert_eq!(sources(&st), [format!("wallet:{left}")]);
+        assert!(!st.payfrom_wallet_coins.contains_key(gone));
+        assert!(st.view.ui.spend_enough, "{}", st.view.compose.cost_line);
+        assert_eq!(st.active_funding_id.as_ref(), Some(left));
+        sign_outside(&mut st);
+        assert_eq!(built(&st).psbt.inputs.len(), 1);
+    }
+}
+
+#[test]
+fn compose_says_why_an_external_wallet_without_a_choice_cannot_pay() {
+    let (mut st, id) = drafting(ABANDON);
+    pay_outside(&mut st, &id, &THREE[..1]);
+    toggle(&mut st, &id, 1);
+    assert!(!st.view.ui.spend_enough);
+    assert_eq!(st.view.compose.cost_line, crate::copy::NO_COINS_SELECTED);
+    toggle(&mut st, &id, 1);
+    use_wallet(&mut st, &id, found(&[(4, 80_000)])); // the chosen one is gone
+    assert!(!st.view.ui.spend_enough);
+    assert_eq!(st.view.compose.cost_line, crate::copy::CHOSEN_COINS_GONE);
+    toggle(&mut st, &id, 4);
+    assert!(st.view.ui.spend_enough && st.view.compose.cost_line != crate::copy::CHOSEN_COINS_GONE);
+}
+
+/// The file for the other device has only its coins, so a choice with the
+/// notebook's or the spending wallet's is not turned into one without them.
+#[test]
+fn an_external_file_is_refused_while_other_coins_are_chosen() {
+    for spending in [false, true] {
+        let (mut st, id) = drafting(ABANDON);
+        super::money_text_tests::add_spending(&mut st, 90_000);
+        pay_outside(&mut st, &id, &THREE[..1]);
+        let nb = &st.store.as_ref().unwrap().utxos[0];
+        let (source, coin) =
+            if spending { ("spending", format!("{}:0", "ab".repeat(32))) } else { ("notebook", format!("{}:{}", nb.txid, nb.vout)) };
+        let other = PayFromAction::ToggleCoin(source.into(), coin);
+        st.dispatch_pay_from(other.clone());
+        assert!(st.view.ui.mixed_linkage_hint, "{source}");
+        refused(&mut st, crate::copy::EXTERNAL_COINS_ONLY);
+        st.dispatch_pay_from(other);
+        sign_outside(&mut st);
+        assert_eq!(built(&st).psbt.inputs.len(), 1, "{source}");
+    }
+}
+
+/// "The coins you chose are gone" is said of one choice, and ends with it.
+#[test]
+fn chosen_coins_gone_ends_with_the_choice() {
+    let gone = || {
+        let (mut st, id) = drafting(ABANDON);
+        pay_outside(&mut st, &id, &THREE[..1]);
+        use_wallet(&mut st, &id, found(&[(4, 80_000)]));
+        assert_eq!(st.payfrom_pick_gone.as_ref(), Some(&id));
+        (st, id)
+    };
+    let (mut st, id) = gone();
+    st.dispatch_funding_wallets(FundingWalletsAction::RemoveFundingWallet(id));
+    assert_eq!(st.payfrom_pick_gone, None, "removed");
+    let (mut st, _) = gone();
+    st.dispatch_ui(UiAction::FundingClear);
+    assert_eq!(st.payfrom_pick_gone, None, "cleared");
+    let (mut st, _) = gone();
+    st.dispatch_contacts(ContactsAction::PickContact("self".into()));
+    assert_eq!(st.payfrom_pick_gone, None, "a new note");
+    let (mut st, _) = gone();
+    st.dispatch_settings(crate::SettingsAction::SetNetwork("testnet4".into()));
+    assert_eq!((st.network, &st.payfrom_pick_gone), (Network::Testnet4, &None), "another network");
+    let (mut st, _) = gone();
+    st.dispatch_settings(crate::SettingsAction::OpenAccountPicker);
+    st.dispatch_account_picker(crate::AccountPickerAction::PickAccount(1));
+    assert_eq!((st.account, &st.payfrom_pick_gone), (1, &None), "another account");
+    let (mut st, _) = gone();
+    st.activate(PAYER, false).unwrap();
+    assert_eq!(st.payfrom_pick_gone, None, "another wallet");
+}
+
+/// The note goes out with other coins after all: its choice ends with it.
+#[test]
+fn chosen_coins_gone_ends_with_the_broadcast() {
+    for kind in ["notebook", "spending", "mixed"] {
+        let (mut st, id) = drafting(ABANDON);
+        super::money_text_tests::add_spending(&mut st, 90_000);
+        pay_outside(&mut st, &id, &THREE[..1]);
+        use_wallet(&mut st, &id, found(&[(4, 80_000)]));
+        assert!(st.payfrom_pick_gone.is_some());
+        let (txid, source) = ("aa".repeat(32), st.spending_source.clone());
+        let (text, result) = ("hello".to_string(), Ok(txid.clone()));
+        match kind {
+            "notebook" => st.apply_notebook_compose_result(NotebookComposeResult {
+                note_id: txid, fee: 1, vsize: 1, to: None, private: false, pq_flags: 0, result,
+            }),
+            "spending" => st.apply_spending_compose_result(SpendingComposeResult {
+                text, private: false, to: None, recipients: Vec::new(), gift: 0, raw: String::new(), txid, vsize: 1,
+                built_fee: 1, built_change: 0, spent_outpoints: Vec::new(), change_index: 0, change_raw: String::new(),
+                source: source.unwrap(), result,
+            }),
+            _ => st.apply_mixed_compose_result(MixedComposeResult {
+                text, private: false, to: None, recipients: Vec::new(), gift: 0, raw: String::new(), txid, vsize: 1,
+                built_fee: 1, built_change: 0, change_default: app_core::mixed::ChangeDefault::Notebook,
+                notebook_spent: Vec::new(), spent_spending: Vec::new(), change_spent: Vec::new(), payloads_len: 1,
+                recipient_count: 0, change_index: 0, spending_source: source, result,
+            }),
+        }
+        assert!(st.mixed_selected.is_empty(), "{kind}: {}", st.view.ui.status);
+        assert_eq!(st.payfrom_pick_gone, None, "{kind}");
+    }
 }

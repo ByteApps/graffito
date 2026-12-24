@@ -448,6 +448,7 @@ pub fn on_funding_import_ur(&mut self, text: String) {
 
 pub fn on_funding_clear(&mut self) {
         self.funding = None;
+        self.payfrom_pick_gone = None;
         self.funding_coins.clear();
         self.built_psbt = None;
         self.view.export_psbt.psbt_base64 = "".into();

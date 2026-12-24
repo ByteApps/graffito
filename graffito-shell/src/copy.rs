@@ -129,6 +129,13 @@ pub const CHOSEN_COINS_GONE: &str = "The coins you chose are gone. Choose coins 
 /// file is signed by one wallet.
 pub const ONE_EXTERNAL_WALLET: &str = "Only one external wallet can pay for a note. Choose coins from one of them in Pay from.";
 
+/// Compose and Sign with an external wallet, when coins of the notebook or the
+/// spending wallet are chosen too.
+pub const EXTERNAL_COINS_ONLY: &str = "Coins outside the external wallet are chosen too. To sign with that wallet, choose only its coins in Pay from.";
+
+/// Compose and Sign, when the note does not fit in one transaction.
+pub const NOTE_TOO_LARGE: &str = "Note too large to broadcast";
+
 /// Sign with an external wallet, when Change names a place it cannot pay.
 pub const EXTERNAL_CHANGE: &str = "The change of an external wallet goes back to that wallet or to an address you enter. Choose one of the two in Change.";
 
