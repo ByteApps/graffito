@@ -235,9 +235,9 @@ pub const SAVED_WALLET_REPLACE_WARNING: &str = "This phone already has a saved k
 
 /// `SettingsView::key_storage_line`, by the level Android reports for the
 /// saved key. Worded as a report: the app does not verify it.
-pub const KEY_STORAGE_STRONGBOX: &str = "Your phone reports this key is kept in its secure chip.";
-pub const KEY_STORAGE_TEE: &str = "Your phone reports this key is kept in the processor's protected area.";
-pub const KEY_STORAGE_UNKNOWN_SECURE: &str = "Your phone reports this key is kept in secure hardware.";
+pub const KEY_STORAGE_STRONGBOX: &str = "This device reports the key is kept in its secure chip.";
+pub const KEY_STORAGE_TEE: &str = "This device reports the key is kept in secure hardware.";
+pub const KEY_STORAGE_UNKNOWN_SECURE: &str = "This device reports the key is kept in secure hardware.";
 
 /// `SettingsView::{key_warning_title, key_warning_body}` on Android. The Slint
 /// card in `ui/screens/settings.slint` has its own copy of these four texts;

@@ -65,9 +65,9 @@ const ANDROID_WARNING: (bool, &str, &str) = (true, KEY_WARNING_TITLE_ANDROID, KE
 fn settings_says_what_each_level_means() {
     let mut st = with_key(ABANDON);
     for (level, want) in [
-        (StrongBox, "Your phone reports this key is kept in its secure chip."),
-        (Tee, "Your phone reports this key is kept in the processor's protected area."),
-        (UnknownSecure, "Your phone reports this key is kept in secure hardware."),
+        (StrongBox, "This device reports the key is kept in its secure chip."),
+        (Tee, "This device reports the key is kept in secure hardware."),
+        (UnknownSecure, "This device reports the key is kept in secure hardware."),
         (Software, ""),
         (Unknown, ""),
     ] {
@@ -141,11 +141,11 @@ fn the_line_follows_a_store_and_an_account_change() {
     st.on_set_icloud_backup(false);
     assert_eq!(line(&st), KEY_STORAGE_TEE, "stored again with Settings open");
 
-    report(UnknownSecure);
+    report(StrongBox); // not UnknownSecure: it reads the same as Tee
     st.dispatch_account_picker(crate::AccountPickerAction::PickAccount(1));
     assert_eq!(st.account, 1);
     open_settings(&mut st);
-    assert_eq!(line(&st), KEY_STORAGE_UNKNOWN_SECURE);
+    assert_eq!(line(&st), KEY_STORAGE_STRONGBOX);
 }
 
 /// The boot unlock's load read the level.

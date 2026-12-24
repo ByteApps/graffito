@@ -67,6 +67,9 @@ class KeystoreLevelRealModeTest {
         assertEquals("the Settings warning follows the level", level == "software", model.app.settings().keyProtectionDegraded)
         val shown = rule.onAllNodesWithText("Key has less protection on this device").fetchSemanticsNodes().size
         assertEquals("and is on the screen", if (level == "software") 1 else 0, shown)
+        // The CI image keeps keys in software: the warning says so, and the line that names a safe place must be absent.
+        val lines = rule.onAllNodesWithTag(Ids.KEY_STORAGE, useUnmergedTree = true).fetchSemanticsNodes().size
+        assertEquals("the key storage line shows only without the warning", if (level == "software") 0 else 1, lines)
     }
 
     @Test fun anExistingKeyIsKeptAtItsLevelAndIsReadOnlyWhenItIsUsed() {
