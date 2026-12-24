@@ -1513,7 +1513,7 @@ pub fn on_set_network(&mut self, net: String) {
         // The seed first: without it the other network's wallet cannot open,
         // so an open wallet stays on this one and nothing changes.
         let material = crate::app::app_key_env()
-            .map(zeroize::Zeroizing::new)
+            .map(|m| SeedCopy::session(m.into()))
             .or_else(|| self.seed_or_say_unlock("set-network"));
         if material.is_none() && self.ident.is_some() {
             return;
@@ -1530,7 +1530,7 @@ pub fn on_set_network(&mut self, net: String) {
         self.nb_index = 0;
         // Same key material, new network: re-derive + reload store.
         if let Some(m) = material {
-            match self.activate(&m, false) {
+            match self.activate_copy(&m) {
                 Ok(()) => {
                     // A network this key has never touched starts with an
                     // EMPTY index, so the switch used to land on an empty

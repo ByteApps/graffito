@@ -438,6 +438,11 @@ pub struct Store {
     /// size rather than growing without bound.
     #[serde(default)]
     pub seen_not_mine: std::collections::HashSet<String>,
+    /// Private notes that [`Self::apply_bundle_locked`] saw arrive and could
+    /// not record without the key (txids). A scan has to see them again: the
+    /// next [`Self::apply_bundle`] that covers them takes them off.
+    #[serde(default)]
+    pub sealed_arrivals: std::collections::BTreeSet<String>,
     /// U5 classification escape hatch. Set by [`Self::migrate_classification`]
     /// when it finds `classify_version` stale at load — the corrected
     /// extraction logic (whatever changed to earn the bump) must reach
@@ -518,6 +523,7 @@ impl Store {
             seen_received: Vec::new(),
             spending: SpendingSection::default(),
             seen_not_mine: std::collections::HashSet::new(),
+            sealed_arrivals: Default::default(),
             // A brand-new store has no prior scan to force-redo.
             force_full_redecode: false,
         }
@@ -700,8 +706,54 @@ impl Store {
         self.record_decode_outcome(&decode_bundle, &recovered, bundle);
         let decoded = decode_bundle.notes_onchain.len();
         let mut stats = self.apply_recovered(bundle, recovered)?;
+        // A full history without one of them: that transaction is gone.
+        self.sealed_arrivals.retain(|t| !bundle.full && !bundle.notes_onchain.iter().any(|tx| tx.txid == *t));
         stats.notes_seen += self.count_skipped_known_notes(bundle, &decode_bundle);
         stats.decoded = decoded;
+        stats.skipped = skipped;
+        Ok(stats)
+    }
+
+    /// [`Self::apply_bundle`] for a wallet that has a key which is not in
+    /// memory: coins, confirmations and public notes are applied. A new private
+    /// note is not: whose it is can depend on the key (a note of ours paid by
+    /// another wallet looks received), and a wrong record would stay. It goes
+    /// into `sealed_arrivals` and is counted in [`ApplyStats::sealed`]. Nothing
+    /// that says "scanned" is set: not `addr_stats`, and a rescan owed to a
+    /// newer [`CLASSIFY_VERSION`] stays owed, on disk too.
+    pub fn apply_bundle_locked(
+        &mut self,
+        bundle: &SyncBundle,
+        output_x: &[u8; 32],
+        network: Network,
+        notebook_spks: &[Vec<u8>],
+        extra_spending_spks: &[Vec<u8>],
+    ) -> Result<ApplyStats, Error> {
+        self.check_identity(output_x)?;
+        let rescan_owed = self.force_full_redecode;
+        let own_spk = p2tr_script_pubkey(output_x);
+        let mut self_spks = vec![own_spk.clone()];
+        self_spks.extend(self.spending_self_spks());
+        self_spks.extend_from_slice(extra_spending_spks);
+        let (decode_bundle, skipped) = self.bundle_for_decode(bundle);
+        let recovered =
+            extract_notes_watch_multi_deduped(&decode_bundle, network, &self_spks, notebook_spks, &own_spk);
+        self.record_decode_outcome(&decode_bundle, &recovered, bundle);
+        let (open, sealed): (Vec<_>, Vec<_>) = recovered.into_iter().partition(|n| n.text.is_some());
+        let mut stats = self.apply_recovered(bundle, open)?;
+        for n in sealed {
+            // One that is held already, and locked, is no arrival.
+            if !self.notes.iter().any(|k| k.note_id == n.id || k.txids.contains(&n.id)) {
+                self.sealed_arrivals.insert(n.id);
+                stats.sealed += 1;
+            }
+        }
+        if rescan_owed {
+            self.force_full_redecode = true;
+            self.classify_version = CLASSIFY_VERSION - 1; // `load` asks for it again
+        }
+        stats.notes_seen += self.count_skipped_known_notes(bundle, &decode_bundle);
+        stats.decoded = decode_bundle.notes_onchain.len();
         stats.skipped = skipped;
         Ok(stats)
     }
@@ -1729,6 +1781,9 @@ pub struct ApplyStats {
     /// already confirmed [`Store::seen_not_mine`]. Always 0 while
     /// [`Store::force_full_redecode`] is forcing a complete rescan.
     pub skipped: usize,
+    /// New private notes left for a scan with the key
+    /// ([`Store::apply_bundle_locked`]).
+    pub sealed: usize,
 }
 
 #[cfg(test)]

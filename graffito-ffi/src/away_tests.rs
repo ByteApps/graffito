@@ -76,17 +76,29 @@ fn an_import_confirmed_while_leaving_is_saved_and_the_seed_stays_out() {
     f.wait("notebooks", |a| a.route() == Route::Notebooks);
     assert_eq!((mem_load_key().as_deref(), held(&f.app)), (Some(TEST_WORDS), false));
 
-    // The same wallet at the next launch, unlocked by the boot while away.
+    // The same wallet at the next launch: the key that the boot unlock, and
+    // then the restore door, read while away is not taken into the shell.
     f.app.shutdown();
     let config = AppConfig { data_dir: f.dir.to_string_lossy().into_owned(), network: Some("testnet4".into()), block_screenshots_default: false };
     let app = start_app(config, f.host.clone(), RealOpts { offline: true, ..Default::default() }).expect("relaunch");
     app.entered_background();
-    let end = Instant::now() + Duration::from_secs(30);
-    while app.route() != Route::Notebooks {
-        assert!(Instant::now() < end, "the boot unlock opened no wallet");
-        thread::sleep(Duration::from_millis(5));
-    }
-    assert!(!held(&app));
+    let until = |what: &str, ok: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(30);
+        while !ok() {
+            assert!(Instant::now() < end, "{what}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let restore = || app.dispatch(Action::Onboarding(OnboardingAction::RestoreSavedKey));
+    until("the boot unlock ends as cancelled", &|| app.ui().status.starts_with("unlock cancelled") && app.onboarding().saved_key_present);
+    let answers = app.onboarding().welcome_answers;
+    restore();
+    until("so does the restore", &|| app.onboarding().welcome_answers > answers);
+    assert_eq!((app.route(), held(&app)), (Route::Onboarding, false), "no wallet was opened from it");
+    app.entered_foreground();
+    restore();
+    until("the wallet", &|| app.route() == Route::Notebooks);
+    assert!(held(&app));
     mem_delete_key();
 }
 
@@ -143,6 +155,15 @@ fn a_missing_key_a_session_key_or_no_call_keep_the_seed() {
     mem_delete_key();
     f.app.entered_background();
     assert!(held(&f.app), "the key store has no copy");
+    f.app.entered_foreground();
+    mem_store_key("legal winner thank year wave sausage worth useful legal winner thank yellow");
+    f.app.entered_background();
+    assert!(held(&f.app), "the key store has another key");
+    f.app.entered_foreground();
+    mem_store_key(TEST_WORDS);
+    f.app.entered_background();
+    assert!(!held(&f.app), "the same key");
+    mem_delete_key();
     drop(f);
 
     let f = Fixture::start(true, false);

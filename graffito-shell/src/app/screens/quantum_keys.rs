@@ -203,7 +203,7 @@ pub(in crate::app) fn derive_leaf_value(&self, which: &str) -> Option<zeroize::Z
     let revealed = s.keys.reveal_formats.as_ref().and_then(|f| {
         f.mnemonic.as_ref().or(f.account_xprv.as_ref()).or(f.leaf_wif.as_ref()).cloned()
     });
-    let material = revealed.or_else(|| s.seed_for("private-keys"))?;
+    let material = revealed.or_else(|| s.seed_for("private-keys").map(SeedCopy::into_text))?;
     let index = s.view.private_keys.reveal_nb_index as u32;
     let f = app_core::keyexport::export_formats(&material, s.network, s.account, index).ok()?;
     match which {
@@ -342,7 +342,13 @@ pub fn on_pq_import_remove(&mut self) {
     }
 
 pub fn on_pq_imported_copy_public(&mut self) {
-        let Some(kp) = self.keys.pq_imported.as_ref() else { return };
+        // It leaves memory in the background, with this screen still open.
+        self.ensure_pq_imported_loaded();
+        self.view.quantum_keys.pq_import_error = self.quantum_key_problem().into();
+        let Some(kp) = self.keys.pq_imported.as_ref() else {
+            self.update_pq_keys_screen(); // the card, if there is no key at all
+            return;
+        };
         let armor = app_core::notes_core::pq::export_public(kp.alg(), kp.ek());
         let ok = self.host.set_clipboard_text(&armor);
         println!("cb: pq-key-export public len={}", armor.len());

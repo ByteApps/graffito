@@ -26,10 +26,10 @@ fn open(origin: SeedOrigin) -> State {
 /// The app goes to the background; the key store has every item.
 fn go(st: &mut State) {
     let alive = Arc::new(AtomicBool::new(true));
-    leave(&st.keys.material, &st.poster, &alive, LONG, |_| Ok(true));
+    leave(&st.keys.material, &st.poster, &alive, LONG, |_, _| Ok(true));
     // The worker looks for the quantum key after it has let `leave` go.
     let end = Instant::now() + LONG;
-    while !st.keys.material.quantum_must_go() {
+    while !st.keys.material.quantum_checked() {
         assert!(Instant::now() < end);
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -101,7 +101,7 @@ fn an_error_no_and_a_session_seed_keep_the_seed() {
         let mut st = open(origin);
         let alive = Arc::new(AtomicBool::new(true));
         let answer = r.clone();
-        leave(&st.keys.material, &st.poster, &alive, LONG, move |_| answer.clone());
+        leave(&st.keys.material, &st.poster, &alive, LONG, move |_, _| answer.clone());
         st.settle_screens();
         assert_eq!(st.has_material(), kept, "{origin:?} {r:?}");
         if kept {
@@ -114,7 +114,7 @@ fn an_error_no_and_a_session_seed_keep_the_seed() {
     for alive in [true, false] {
         let st = open(SeedOrigin::KeyStore);
         let alive = Arc::new(AtomicBool::new(alive));
-        leave(&st.keys.material, &st.poster, &alive, LONG, |_| panic!("away test"));
+        leave(&st.keys.material, &st.poster, &alive, LONG, |_, _| panic!("away test"));
         assert!(st.has_material());
     }
 }
@@ -130,7 +130,7 @@ fn a_slow_key_store_blocks_nobody_and_a_late_answer_counts_once() {
         let (go, gate) = std::sync::mpsc::channel::<()>();
         let (gate, asked) = (Mutex::new(gate), Arc::new(AtomicUsize::new(0)));
         let n = asked.clone();
-        leave(cell, &st.poster, &alive, Duration::from_millis(20), move |_| {
+        leave(cell, &st.poster, &alive, Duration::from_millis(20), move |_, _| {
             let _ = gate.lock().unwrap().recv();
             n.fetch_add(1, Ordering::SeqCst);
             Ok(true)
@@ -139,7 +139,7 @@ fn a_slow_key_store_blocks_nobody_and_a_late_answer_counts_once() {
         if let Some(leaves_again) = back {
             cell.come_back();
             if leaves_again {
-                leave(cell, &st.poster, &alive, LONG, |_| Ok(false));
+                leave(cell, &st.poster, &alive, LONG, |_, _| Ok(false));
             }
         }
         drop(go);
@@ -209,7 +209,7 @@ fn a_copy_in_hand_does_not_refill_the_cell() {
         if returned {
             st.keys.material.come_back();
         }
-        st.activate(&copy, false).unwrap();
+        st.activate_copy(&copy).unwrap();
         assert_eq!(st.keys.material.origin(), returned.then_some(SeedOrigin::KeyStore), "returned={returned}");
         assert!(st.ident.is_some());
     }
@@ -230,7 +230,7 @@ fn a_store_while_away_completes_or_keeps_the_seed() {
     // Kept so far because the store had no answer; the write settles it.
     let mut st = open(SeedOrigin::KeyStore);
     let alive = Arc::new(AtomicBool::new(true));
-    leave(&st.keys.material, &st.poster, &alive, LONG, |_| Ok(false));
+    leave(&st.keys.material, &st.poster, &alive, LONG, |_, _| Ok(false));
     assert!(st.has_material());
     st.store_seed(ABANDON).unwrap();
     assert!(!st.has_material());
@@ -313,4 +313,174 @@ fn the_link_ends_with_the_shell() {
     drop(st);
     assert!(!link.holds_seed_for_test());
     link.entered_background(&Poster::with_epoch(Arc::new(|| {}), u64::MAX - 12), &Arc::new(AtomicBool::new(true)));
+}
+
+/// The saved item must open and be the seed held here. A file whose key is
+/// gone, or that holds another wallet, keeps what may be the last copy.
+#[test]
+fn a_saved_item_that_does_not_open_or_differs_keeps_the_seed() {
+    let lost = || Err(keychain::KEY_LOST.to_string());
+    for (item, kept) in [(key(ABANDON), false), (key(OTHER), true), (Ok(None), true), (lost(), true), (Err("busy".into()), true)] {
+        let st = open(SeedOrigin::KeyStore);
+        let alive = Arc::new(AtomicBool::new(true));
+        let what = format!("{:?}", item.as_ref().map(|t| t.as_ref().map(|t| t.to_string())));
+        let read = Mutex::new(item);
+        leave(&st.keys.material, &st.poster, &alive, LONG, move |_, same| {
+            read.lock().unwrap().clone().map(|t| t.is_some_and(|t| same(&t)))
+        });
+        assert_eq!(st.has_material(), kept, "{what}");
+    }
+}
+
+/// The same for the quantum key in memory: only the very key that was read back
+/// goes.
+#[test]
+fn only_the_quantum_key_that_was_read_back_goes() {
+    for (item, checked, kept) in [(armor(7), true, false), (armor(8), true, true), (key("no key"), false, true)] {
+        let mut st = open(SeedOrigin::KeyStore);
+        st.keys.pq_imported = Some(app_core::notes_core::pq::MlKemKeypair::from_seed(app_core::notes_core::pq::MlKemAlg::MlKem768, &[7; 64]));
+        let alive = Arc::new(AtomicBool::new(true));
+        let (done, asked) = std::sync::mpsc::channel();
+        let read = Mutex::new(item);
+        leave(&st.keys.material, &st.poster, &alive, LONG, move |account, same| {
+            if account != PQ_IMPORTED_ACCOUNT {
+                return Ok(false);
+            }
+            let r = read.lock().unwrap().clone().map(|t| t.is_some_and(|t| same(&t)));
+            done.send(()).unwrap();
+            r
+        });
+        asked.recv_timeout(LONG).unwrap();
+        let end = Instant::now() + LONG;
+        while checked && !st.keys.material.quantum_checked() {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        st.settle_screens();
+        assert_eq!((st.keys.pq_imported.is_some(), st.keys.material.quantum_checked()), (kept, checked));
+    }
+}
+
+/// With the open wallet's seed dropped, a text that did not come from the key
+/// store does not count as one that can be read again.
+#[test]
+fn another_text_after_a_drop_is_only_in_memory() {
+    let mut st = open(SeedOrigin::KeyStore);
+    go(&mut st);
+    st.keys.material.come_back();
+    st.activate(OTHER, false).unwrap();
+    assert_eq!(st.keys.material.origin(), Some(SeedOrigin::SessionOnly));
+    go(&mut st);
+    assert!(st.has_material(), "nothing else has it");
+}
+
+/// Another wallet is not saved over the open one while the open one's seed is
+/// only in the key store: Apple's write can lose the old item when it fails.
+/// With the seed in memory it is tried, and a failure keeps the seed.
+#[test]
+fn a_different_wallet_is_not_saved_over_a_dropped_seed() {
+    let mut st = open(SeedOrigin::KeyStore);
+    go(&mut st);
+    st.keys.material.come_back();
+    FAIL_NEXT_SEED_STORE.with(|f| f.set(true));
+    assert_eq!(st.activate(OTHER, true), Err(copy::UNLOCK_NEEDED.to_string()));
+    assert!(FAIL_NEXT_SEED_STORE.with(|f| f.get()), "the key store was not touched");
+    st.keys.material.set(ABANDON.to_string().into(), SeedOrigin::KeyStore);
+    assert_eq!(st.activate(OTHER, true), Err("store test seam".to_string()));
+    assert!(!FAIL_NEXT_SEED_STORE.with(|f| f.get()));
+    assert!(st.keys.material.holds(ABANDON));
+    assert_eq!(st.keys.material.origin(), Some(SeedOrigin::SessionOnly));
+}
+
+/// Copy public key after the background: read again, or said why not.
+#[test]
+fn copying_the_public_quantum_key_reads_it_again_or_says_why() {
+    let lost = || Err(keychain::KEY_LOST.to_string());
+    for (item, problem) in [(armor(7), ""), (Err("busy".into()), copy::QUANTUM_KEY_UNREAD_REPLACE), (Ok(None), copy::QUANTUM_KEY_UNREAD_REPLACE), (lost(), copy::QUANTUM_KEY_LOST_REMOVE)] {
+        let mut app = launched(true, armor(7));
+        app.tap(SettingsAction::OpenPqKeys);
+        app.st.keys.material.set(ABANDON.to_string().into(), SeedOrigin::KeyStore);
+        go(&mut app.st);
+        app.st.keys.material.come_back();
+        assert!(app.st.keys.pq_imported.is_none());
+        boot_keys::SCRIPTED_QUANTUM.with(|s| s.borrow_mut().as_mut().unwrap().item = item);
+        let toasts = app.st.view.ui.toast_nonce;
+        app.tap(QuantumKeysAction::PqImportedCopyPublic);
+        assert_eq!(app.st.view.quantum_keys.pq_import_error.as_str(), problem);
+        assert_eq!(app.st.view.ui.toast_nonce > toasts, problem.is_empty(), "copied: {problem}");
+    }
+}
+
+/// A refresh of every notebook without the seed: coins and public notes land in
+/// the other notebook, a new private note is said to need an unlock and is
+/// looked for by the next scan, and the same refresh with the seed reads it.
+#[test]
+fn a_refresh_without_the_seed_applies_what_needs_no_key_and_says_so() {
+    use app_core::notes_core::bundle::{BundleUtxo, OnchainTx, SyncBundle};
+    let (public, private) = ("aa".repeat(32), "bb".repeat(32));
+    for (secret, on) in [(false, Route::Notebooks), (true, Route::Notebooks), (true, Route::Coins)] {
+        let mut st = super::money_text_tests::wallet(ABANDON, &[50_000], &[], &[]);
+        st.view.ui.screen = on;
+        let material = parse_key_material(ABANDON, Network::Regtest).unwrap();
+        let other = realize(&material, Network::Regtest, 0, 1).unwrap();
+        let path = st.store_path_for(&st.nb_addrs[1].2.clone());
+        save_store_file(&*st.host, &Store::new(&other.output_x(), Network::Regtest), &path);
+        let mut outpoint = [0xcc; 36];
+        outpoint[32..].fill(0);
+        let sealed = app_core::notes_core::crypt::seal(&other.full().unwrap().enc_key, &outpoint, b"for me").unwrap();
+        let note = |private, body: &[u8]| app_core::notes_core::envelope::encode_outputs(if private { app_core::notes_core::envelope::FLAG_PRIVATE } else { 0 }, None, body, 500).unwrap();
+        let tx = |txid: &str, payloads: Vec<Vec<u8>>| OnchainTx {
+            txid: txid.into(),
+            height: Some(5),
+            spends_from_self: true,
+            pays_self: true,
+            payloads: payloads.iter().map(hex::encode).collect(),
+            first_input_outpoint: Some(format!("{}:0", "cc".repeat(32))),
+            blocktime: None, sender: None, author_candidates: Vec::new(), recipient: None,
+            input_prevout_spks: Vec::new(), output_addrs: Vec::new(),
+        };
+        let mut txs = vec![tx(&public, note(false, b"for all"))];
+        if secret {
+            txs.push(tx(&private, note(true, &sealed)));
+        }
+        let coin = BundleUtxo { txid: private.clone(), vout: 1, value: 7_000, height: Some(5), owner_address: None };
+        let found = SyncBundle { network: "regtest".into(), full: true, tip_height: 9, utxos: vec![coin], notes_onchain: txs, ..Default::default() };
+        let refresh = |st: &mut State| {
+            let r = WalletStoresRefreshResult {
+                purpose: WalletStoresPurpose::Notebooks,
+                fp8: st.notebooks_fp8.clone().unwrap(),
+                network: st.network,
+                account: st.account,
+                current_index: Some(0),
+                current_address: st.ident.as_ref().map(|i| i.address.clone()),
+                current_statuses: Vec::new(),
+                current_dropped_lookup: HashMap::new(),
+                current_dropped_unspent: HashMap::new(),
+                results: vec![
+                    NotebookBundleResult { index: 0, bundle: Ok(SyncBundle { network: "regtest".into(), full: true, tip_height: 9, ..Default::default() }) },
+                    NotebookBundleResult { index: 1, bundle: Ok(found.clone()) },
+                ],
+                change: Ok(Vec::new()),
+            };
+            st.apply_wallet_stores_refresh_result(r);
+        };
+        st.keys.material.clear();
+        refresh(&mut st);
+        let locked = Store::load(&path).unwrap();
+        assert_eq!((locked.balance(), locked.notes.len(), locked.addr_stats.is_none()), (7_000, 1, true));
+        assert_eq!(locked.notes[0].text.as_deref(), Some("for all"));
+        assert_eq!(st.view.ui.status, if secret { copy::NOTES_NEED_UNLOCK } else { "" });
+        let cursor = scan_cursor(&locked);
+        assert!(cursor.known_confirmed.contains(&private), "its coin alone would end the walk");
+        assert_eq!(cursor.must_see.contains(&private), secret);
+        // The spending scan that follows does not hide it.
+        st.show_spending_scan(SpendingScanStart::AfterNotebooks);
+        assert_eq!(st.view.ui.status == copy::NOTES_NEED_UNLOCK, secret);
+
+        st.keys.material.set(ABANDON.to_string().into(), SeedOrigin::KeyStore);
+        refresh(&mut st);
+        let read = Store::load(&path).unwrap();
+        assert_eq!((read.notes.len(), read.sealed_arrivals.is_empty(), st.view.ui.status.as_str()), (1 + usize::from(secret), true, ""));
+        assert_eq!(read.notes.iter().any(|n| n.text.as_deref() == Some("for me")), secret);
+    }
 }

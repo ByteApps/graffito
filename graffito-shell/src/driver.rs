@@ -503,7 +503,7 @@ fn actor(
         panic!("fail_boot test seam");
     }
     let mut st = boot_state(host, opts.boot);
-    st.use_seed_home(home);
+    st.use_seed_home(home.clone());
     st.offline_default_node = opts.offline;
     st.poster = poster.clone();
     let mut ctx = Ctx {
@@ -521,6 +521,7 @@ fn actor(
         gen_pass: Arc::new(AtomicU64::new(0)),
         fail_restore_read: opts.fail_restore_read,
         fail_boot_key_check: opts.fail_boot_key_check,
+        home,
     };
     startup(&mut st, &ctx);
     // Diff the first publish against what clients could read until now (the
@@ -629,6 +630,8 @@ pub(crate) struct Ctx {
     pub(crate) fail_restore_read: bool,
     /// [`DriverOptions::fail_boot_key_check`].
     pub(crate) fail_boot_key_check: bool,
+    /// For the key reads of `boot_keys`; the `State` has the same one.
+    pub(crate) home: SeedHome,
 }
 
 impl Ctx {
@@ -650,6 +653,7 @@ impl Ctx {
             gen_pass: Arc::new(AtomicU64::new(0)),
             fail_restore_read: false,
             fail_boot_key_check: false,
+            home: SeedHome::default(),
         }
     }
 

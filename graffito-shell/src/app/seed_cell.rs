@@ -17,6 +17,35 @@ pub(in crate::app) enum SeedOrigin {
     SessionOnly,
 }
 
+/// A wiping copy of the seed, with the origin it had when it was taken: the
+/// cell may be emptied while a handler works with it.
+pub(in crate::app) struct SeedCopy {
+    text: Zeroizing<String>,
+    origin: SeedOrigin,
+}
+
+impl SeedCopy {
+    /// Text that no key store is known to have.
+    pub(in crate::app) fn session(text: Zeroizing<String>) -> SeedCopy {
+        SeedCopy { text, origin: SeedOrigin::SessionOnly }
+    }
+
+    pub(in crate::app) fn origin(&self) -> SeedOrigin {
+        self.origin
+    }
+
+    pub(in crate::app) fn into_text(self) -> Zeroizing<String> {
+        self.text
+    }
+}
+
+impl std::ops::Deref for SeedCopy {
+    type Target = Zeroizing<String>;
+    fn deref(&self) -> &Zeroizing<String> {
+        &self.text
+    }
+}
+
 struct Held {
     text: Zeroizing<String>,
     origin: SeedOrigin,
@@ -33,20 +62,24 @@ struct Inner {
     /// How often the app went to the background, so that a slow check of an
     /// earlier time decides nothing.
     epoch: u64,
-    /// The open wallet's saved seed was dropped here (the cell is empty).
-    dropped: bool,
-    /// The quantum key is known to be saved, since the app went away.
-    quantum_saved: bool,
+    /// The quantum key known to be saved, since the app went away.
+    quantum_saved: Option<QuantumSaved>,
     /// Emptied when the app goes away; gone with their [`HeldAnswer`].
     answers: Vec<Weak<Slot>>,
+}
+
+/// Which quantum key the key store is known to have.
+pub(in crate::app) enum QuantumSaved {
+    /// The one in memory: just written, or present where only that can be asked.
+    InMemory,
+    /// The one with this public key, read back from the store.
+    Public(Vec<u8>),
 }
 
 impl Inner {
     /// Wipe a seed that can be read again.
     fn drop_saved(&mut self) {
-        if self.held.take_if(|h| h.origin == SeedOrigin::KeyStore).is_some() {
-            self.dropped = true;
-        }
+        self.held.take_if(|h| h.origin == SeedOrigin::KeyStore);
     }
 }
 
@@ -110,11 +143,9 @@ impl SeedCell {
                 return true;
             }
             c.held = None;
-            c.dropped = true;
             return false;
         }
         c.held = Some(Held { text, origin });
-        c.dropped = false;
         true
     }
 
@@ -124,7 +155,6 @@ impl SeedCell {
         let mut c = self.inner();
         if !c.away {
             c.held = Some(Held { text, origin });
-            c.dropped = false;
         }
         !c.away
     }
@@ -132,6 +162,11 @@ impl SeedCell {
     /// A copy that wipes itself on drop.
     pub(in crate::app) fn copy(&self) -> Option<Zeroizing<String>> {
         self.inner().held.as_ref().map(|h| h.text.clone())
+    }
+
+    /// [`SeedCell::copy`] for a handler that may set the seed again.
+    pub(in crate::app) fn copy_with_origin(&self) -> Option<SeedCopy> {
+        self.inner().held.as_ref().map(|h| SeedCopy { text: h.text.clone(), origin: h.origin })
     }
 
     pub(in crate::app) fn is_present(&self) -> bool {
@@ -148,15 +183,9 @@ impl SeedCell {
         self.inner().held.as_ref().map(|h| h.origin)
     }
 
-    /// The origin of a text about to be set again: that of the same text in the
-    /// cell, or of the saved seed that was dropped after the text was copied.
-    pub(in crate::app) fn origin_of(&self, text: &str) -> SeedOrigin {
-        let c = self.inner();
-        match &c.held {
-            Some(h) if h.text.trim() == text.trim() => h.origin,
-            None if c.dropped => SeedOrigin::KeyStore,
-            _ => SeedOrigin::SessionOnly,
-        }
+    /// The origin of this very text, if the cell holds it.
+    pub(in crate::app) fn origin_of(&self, text: &str) -> Option<SeedOrigin> {
+        self.inner().held.as_ref().filter(|h| h.text.trim() == text.trim()).map(|h| h.origin)
     }
 
     /// The same seed, now known to be (or not to be) in the key store. If it
@@ -173,9 +202,7 @@ impl SeedCell {
 
     /// Wipe the seed, for every handle.
     pub(in crate::app) fn clear(&self) {
-        let mut c = self.inner();
-        c.held = None;
-        c.dropped = false;
+        self.inner().held = None;
     }
 
     /// The app went to the background: from here on no saved seed comes in, and
@@ -184,7 +211,7 @@ impl SeedCell {
         let mut c = self.inner();
         c.away = true;
         c.epoch += 1;
-        c.quantum_saved = false;
+        c.quantum_saved = None;
         for slot in c.answers.drain(..).filter_map(|w| w.upgrade()) {
             *slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
@@ -201,7 +228,7 @@ impl SeedCell {
         self.inner().away
     }
 
-    /// The saved key was seen in the key store after [`SeedCell::leave`] gave
+    /// The key store was seen to have this seed after [`SeedCell::leave`] gave
     /// `epoch`: wipe the seed, unless the app came back since, or the seed is
     /// not one that can be read again (any more).
     pub(in crate::app) fn drop_saved(&self, epoch: u64) {
@@ -211,16 +238,30 @@ impl SeedCell {
         }
     }
 
-    /// The quantum key was seen in the key store, or written to it: while the
-    /// app is away it does not stay in memory. `epoch` as above.
-    pub(in crate::app) fn note_quantum_saved(&self, epoch: Option<u64>) {
+    /// The key store has this quantum key: while the app is away it does not
+    /// stay in memory. `epoch` as above.
+    pub(in crate::app) fn note_quantum_saved(&self, which: QuantumSaved, epoch: Option<u64>) {
         let mut c = self.inner();
-        c.quantum_saved |= c.away && epoch.is_none_or(|e| e == c.epoch);
+        if c.away && epoch.is_none_or(|e| e == c.epoch) {
+            c.quantum_saved = Some(which);
+        }
     }
 
-    pub(in crate::app) fn quantum_must_go(&self) -> bool {
+    /// Whether the quantum key with the public key `ek` must leave memory.
+    pub(in crate::app) fn quantum_must_go(&self, ek: &[u8]) -> bool {
         let c = self.inner();
-        c.away && c.quantum_saved
+        c.away
+            && match &c.quantum_saved {
+                Some(QuantumSaved::InMemory) => true,
+                Some(QuantumSaved::Public(saved)) => saved == ek,
+                None => false,
+            }
+    }
+
+    /// Whether the check of the quantum key has found one, for the tests.
+    #[cfg(test)]
+    pub(in crate::app) fn quantum_checked(&self) -> bool {
+        self.inner().quantum_saved.is_some()
     }
 
     /// Called on a worker with what the key store said. A text that arrives

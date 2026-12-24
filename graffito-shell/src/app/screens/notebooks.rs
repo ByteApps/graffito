@@ -244,7 +244,7 @@ pub fn on_open_notebook(&mut self, index: i32) {
         };
         self.nb_index = index.max(0) as u32;
         println!("cb: open-notebook index={}", self.nb_index);
-        match self.activate(&material, false) {
+        match self.activate_copy(&material) {
             Ok(()) => {
                 self.update_home();
                 self.view.ui.screen = Route::Home; // paint first — the scan runs in the background

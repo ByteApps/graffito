@@ -128,6 +128,10 @@ pub fn apply_failed(why: &str) -> String {
     format!("{APPLY_FAILED}{why}")
 }
 
+/// `ui.status` after a refresh without the seed in memory, when notes came in
+/// that need it. It counts as a failure of the scan: it stays until a good one.
+pub const NOTES_NEED_UNLOCK: &str = "Unlock needed to read new notes. Open their notebook.";
+
 /// Whether `status` says that a scan runs or went well.
 pub fn is_sync_progress(status: &str) -> bool {
     status == SYNCING || status == SCANNING_SPENDING || status.starts_with(UP_TO_DATE)
@@ -140,6 +144,7 @@ pub fn is_sync_failure(status: &str) -> bool {
         || status.starts_with(SPENDING_SCAN_FAILED)
         || status.starts_with(NOTES_SCAN_FAILED)
         || status.starts_with(APPLY_FAILED)
+        || status == NOTES_NEED_UNLOCK
 }
 
 /// Whether `status` says that a scan of the notebooks failed.

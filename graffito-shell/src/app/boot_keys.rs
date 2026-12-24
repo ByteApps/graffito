@@ -80,22 +80,28 @@ pub(crate) fn boot_identity_from_env(st: &mut State) -> Option<Result<(), String
     app_key_env().map(|m| st.activate(&m, false))
 }
 
+/// A key on its way, now that the shell thread takes it.
+fn held_or_failed(r: Result<HeldAnswer, WorkerFailed>) -> Result<Option<Zeroizing<String>>, String> {
+    r.map_or_else(|WorkerFailed| Err(KEYCHAIN_WORKER_FAILED.to_string()), HeldAnswer::take)
+}
+
 /// The boot auto-unlock.
 pub(crate) fn unlock_saved(ctx: &Ctx) {
     // Opted in: unlock after the first frame, off every UI-facing thread.
     // A panicked unlock still ends the boot check, failing closed: it
     // answers as a keychain error, which keeps the saved wallet counted as
     // present (the create guard asks) and the door up for a retry.
-    let fail = ctx.fail_boot_key_check;
+    // Not taken in the background: that ends as a cancelled prompt does.
+    let (fail, cell) = (ctx.fail_boot_key_check, ctx.home.cell());
     ctx.off_thread_answered(
         BOOT_DEFERRED_DELAY,
         move || {
             if fail {
                 panic!("fail_boot_key_check test seam");
             }
-            keychain::load_secret_protected(KEYCHAIN_ACCOUNT, "unlock your Graffito identity")
+            cell.hold_for_return(keychain::load_secret_protected(KEYCHAIN_ACCOUNT, "unlock your Graffito identity"))
         },
-        |s, r| s.apply_unlock_result(r.unwrap_or_else(|WorkerFailed| Err(KEYCHAIN_WORKER_FAILED.to_string()))),
+        |s, r| s.apply_unlock_result(held_or_failed(r)),
     );
 }
 
@@ -150,16 +156,16 @@ pub(crate) fn unlock_gated(ctx: &Ctx) {
     // The gated read waits on a person: a worker, never the actor.
     // A panicked read still answers (as a keychain error) and
     // ends Welcome busy, or Welcome would stay greyed out.
-    let fail = ctx.fail_restore_read;
+    let (fail, cell) = (ctx.fail_restore_read, ctx.home.cell());
     ctx.off_thread_answered(
         Duration::ZERO,
         move || {
             if fail {
                 panic!("fail_restore_read test seam");
             }
-            keychain::load_secret_gated(KEYCHAIN_ACCOUNT, "unlock your Graffito identity")
+            cell.hold_for_return(keychain::load_secret_gated(KEYCHAIN_ACCOUNT, "unlock your Graffito identity"))
         },
-        |st, r| st.finish_restore(r.unwrap_or_else(|WorkerFailed| Err(KEYCHAIN_WORKER_FAILED.to_string()))),
+        |st, r| st.finish_restore(held_or_failed(r)),
     );
 }
 
@@ -173,10 +179,7 @@ pub(in crate::app) fn unlock_for_tap(ctx: &Ctx, cell: SeedCell, gen: u64) {
     ctx.off_thread_answered(
         Duration::ZERO,
         move || cell.hold_for_return(keychain::load_secret_gated(KEYCHAIN_ACCOUNT, crate::copy::UNLOCK_REASON)),
-        move |st, r| {
-            let failed = |WorkerFailed| Err(KEYCHAIN_WORKER_FAILED.to_string());
-            st.finish_unlock(gen, r.map_or_else(failed, |held| held.take()))
-        },
+        move |st, r| st.finish_unlock(gen, held_or_failed(r)),
     );
 }
 

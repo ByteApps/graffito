@@ -4,7 +4,7 @@
 //! quiz, dice, a typed import, a draft, a signed transaction. Nothing in the
 //! shell sets this off; a front end calls `Driver::entered_background`.
 
-use super::seed_cell::{HeldAnswer, WeakCell};
+use super::seed_cell::WeakCell;
 use super::*;
 use std::time::Duration;
 
@@ -15,12 +15,16 @@ const PRESENCE_WAIT: Duration = Duration::from_millis(500);
 
 /// The cell of a `State` that does not exist yet: the driver makes it, so that
 /// it can hold on to an [`AwayLink`] from the start.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct SeedHome(SeedCell);
 
 impl SeedHome {
     pub(crate) fn link(&self) -> AwayLink {
         AwayLink(self.0.downgrade())
+    }
+
+    pub(in crate::app) fn cell(&self) -> SeedCell {
+        self.0.clone()
     }
 }
 
@@ -32,7 +36,7 @@ impl AwayLink {
     /// See `Driver::entered_background`.
     pub(crate) fn entered_background(&self, poster: &Poster, alive: &Arc<AtomicBool>) {
         if let Some(cell) = self.0.upgrade() {
-            leave(&cell, poster, alive, PRESENCE_WAIT, keychain::item_present);
+            leave(&cell, poster, alive, PRESENCE_WAIT, |account, same| keychain::saved_item_is(account, same));
         }
     }
 
@@ -59,38 +63,47 @@ impl driver::Driver {
     }
 }
 
-/// `present` asks the key store without a prompt, now: an answer kept from
-/// earlier could be wrong, and a seed dropped on it could be the last copy. It
+/// `saved_is` asks the key store without a prompt, now: an answer kept from
+/// earlier could be wrong, and a seed dropped on it could be the last copy.
+/// Where it can open the item it gives the text to its second argument and
+/// answers whether that is the one held here ([`keychain::saved_item_is`]). It
 /// runs on a worker, and this waits for it no longer than `wait`. A slower
-/// answer still empties the cell, a little later; an error, "not there" or no
-/// answer keeps the seed.
+/// answer still empties the cell, a little later; an error, "not there",
+/// another text or no answer keeps the seed.
 pub(in crate::app) fn leave(
     cell: &SeedCell,
     poster: &Poster,
     alive: &Arc<AtomicBool>,
     wait: Duration,
-    present: impl Fn(&str) -> Result<bool, String> + Send + 'static,
+    saved_is: impl Fn(&str, &mut dyn FnMut(&str) -> bool) -> Result<bool, String> + Send + 'static,
 ) {
     let epoch = cell.leave();
     post(poster, |st| st.close_shown_keys());
     let (cell, poster, alive) = (cell.clone(), poster.clone(), alive.clone());
     let (done, answered) = std::sync::mpsc::channel();
     let check = move || {
-        let there = |account| {
+        let has = |account, same: &mut dyn FnMut(&str) -> bool| {
             alive.load(Ordering::SeqCst)
-                && present(account).unwrap_or_else(|e| {
+                && saved_is(account, same).unwrap_or_else(|e| {
                     println!("cb: away probe err={e}");
                     false
                 })
         };
-        if cell.origin() == Some(SeedOrigin::KeyStore) && there(KEYCHAIN_ACCOUNT) {
+        if cell.origin() == Some(SeedOrigin::KeyStore) && has(KEYCHAIN_ACCOUNT, &mut |saved| cell.holds(saved)) {
             cell.drop_saved(epoch);
         }
         println!("cb: away seed={}", u8::from(cell.is_present()));
         let _ = done.send(());
-        if there(PQ_IMPORTED_ACCOUNT) {
-            cell.note_quantum_saved(Some(epoch));
-            post(&poster, |st| st.drop_quantum_key());
+        // The key in memory is the shell thread's: it compares the public key.
+        let mut which = QuantumSaved::InMemory;
+        let quantum = has(PQ_IMPORTED_ACCOUNT, &mut |armor| {
+            let Ok((alg, seed)) = app_core::notes_core::pq::import_private(armor) else { return false };
+            which = QuantumSaved::Public(app_core::notes_core::pq::MlKemKeypair::from_seed(alg, &seed).ek().to_vec());
+            true
+        });
+        if quantum {
+            cell.note_quantum_saved(which, Some(epoch));
+            post(&poster, State::settle_away);
         }
     };
     if std::thread::Builder::new().spawn(check).is_err() {
@@ -120,7 +133,7 @@ impl State {
         if self.keys.material.is_away() {
             self.close_shown_keys();
         }
-        if self.keys.material.quantum_must_go() {
+        if self.keys.pq_imported.as_ref().is_some_and(|k| self.keys.material.quantum_must_go(k.ek())) {
             self.drop_quantum_key();
         }
     }
@@ -146,9 +159,7 @@ impl State {
     /// The imported quantum key leaves memory; it is known to be saved, so Sign
     /// reads it again. A question on its way stays, and so does a waiting Sign.
     fn drop_quantum_key(&mut self) {
-        if self.keys.pq_imported.take().is_none() {
-            return;
-        }
+        self.keys.pq_imported = None;
         self.keys.pq_look.saved = PqSaved::Yes;
         self.keys.pq_look.seen = true;
         println!("cb: away quantum-key dropped");

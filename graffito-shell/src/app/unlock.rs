@@ -528,7 +528,7 @@ impl State {
     pub(in crate::app) fn quantum_key_changed(&mut self, saved: PqSaved) {
         self.keys.pq_look.set(saved);
         if saved == PqSaved::Yes {
-            self.keys.material.note_quantum_saved(None); // just written
+            self.keys.material.note_quantum_saved(QuantumSaved::InMemory, None); // just written
         }
         self.drop_quantum_tap();
     }

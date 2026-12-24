@@ -96,7 +96,7 @@ pub fn on_accounts_page(&mut self, delta: i32) {
             self.show_notebook_picker(page, mode.as_str());
             return;
         }
-        let material = self.keys.pending_import.clone().or_else(|| self.seed_or_say_unlock("account-rows"));
+        let material = self.keys.pending_import.clone().or_else(|| self.seed_or_say_unlock("account-rows").map(SeedCopy::into_text));
         let Some(material) = material else { return };
         let active = if self.keys.pending_import.is_some() { None } else { Some(self.account) };
         // Deprecated paging: replaces the list with the one page, as before.
@@ -150,7 +150,7 @@ fn append_more_accounts(&mut self) {
             self.append_notebook_picker_rows(start, mode.as_str());
             return;
         }
-        let material = self.keys.pending_import.clone().or_else(|| self.seed_or_say_unlock("account-rows"));
+        let material = self.keys.pending_import.clone().or_else(|| self.seed_or_say_unlock("account-rows").map(SeedCopy::into_text));
         let active = if self.keys.pending_import.is_some() { None } else { Some(self.account) };
         let Some(material) = material else {
             // Not the end of the list: more can be asked for again.
@@ -248,7 +248,7 @@ pub fn on_pick_account(&mut self, idx: i32) {
                 return;
             };
             self.nb_index = index;
-            match self.activate(&material, false) {
+            match self.activate_copy(&material) {
                 Ok(()) => {
                     self.ensure_notebook(index);
                     if !name.is_empty() {
@@ -275,6 +275,7 @@ pub fn on_pick_account(&mut self, idx: i32) {
         let Some(material) = self
             .keys.pending_import
             .take()
+            .map(SeedCopy::session)
             .or_else(|| self.seed_or_say_unlock("switch-account"))
         else {
             return;
@@ -282,7 +283,7 @@ pub fn on_pick_account(&mut self, idx: i32) {
         self.account = idx.max(0) as u32;
         self.nb_index = 0;
         println!("cb: pick-account {}", self.account);
-        match self.activate(&material, false) {
+        match self.activate_copy(&material) {
             Ok(()) => {
                 self.clear_pending_mnemonic();
                 // Settings account switch: the account is a wallet — land on
