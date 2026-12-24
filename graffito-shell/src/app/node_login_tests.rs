@@ -663,3 +663,69 @@ fn a_late_error_of_the_old_node_does_not_show_its_login() {
         assert!(!text.contains("alice") && !text.contains("Aaa"), "{text}");
     }
 }
+
+/// The same when the new login is saved together with the new address, and the
+/// login held now stays hidden too, also when one of the two contains the other.
+#[test]
+fn a_replaced_login_and_the_new_one_are_both_hidden() {
+    let ways: [fn(&mut Rig, &str); 2] = [
+        |r, pass| {
+            let b = r.b.addr.clone();
+            r.type_address(&b);
+            r.act(creds("bob", pass));
+        },
+        |r, pass| {
+            let typed = format!("bitcoind+http://bob:{pass}@{}", r.b.addr);
+            r.act(SettingsAction::SetNodeCustom(typed));
+        },
+    ];
+    for save in [true, false] {
+        for (old, new) in [("Aaaa1", "Bbbb1"), ("Aaaa1", "Aaaa1-next"), ("Aaaa1-next", "Aaaa1"), ("Aaaa1", "alice-next")] {
+            for way in ways {
+                let mut r = Rig::new(save);
+                if save {
+                    keychain::store_rpc_creds(KC, &old_login("alice", old)).unwrap();
+                } else {
+                    r.st.keys.core_rpc_session_creds.insert(KC.into(), old_login("alice", old));
+                }
+                way(&mut r, new);
+                assert_eq!(r.held(), login("bob", new));
+                assert_eq!(r.st.view.settings.node_health_text, "checking node…");
+                for (user, pass) in [("alice", old), ("bob", new)] {
+                    let e = format!("http: 500 refused {user} with {pass} today");
+                    assert_eq!(r.st.request_failed(&e), "http: 500 refused with today", "{old} {new} save={save}");
+                    let text = r.st.broadcast_refused("Could not publish", &e, "");
+                    assert!(text.contains("500 refused with today"), "{text}");
+                }
+                // The user takes the new login out again: this node had its own.
+                r.act(creds("", ""));
+                assert_eq!(r.held(), None);
+                assert_eq!(r.st.view.settings.node_health_text, "enter RPC credentials to connect");
+                let text = r.st.request_failed(&format!("http: 500 refused alice with {old} today"));
+                assert_eq!(text, "http: 500 refused with today");
+            }
+        }
+    }
+}
+
+/// Settings stays open over a change of network: its health line is about the
+/// node of the network shown.
+#[test]
+fn a_change_of_network_replaces_the_health_line() {
+    let mut r = Rig::new(true);
+    // Another test stores a login for signet in the process-wide keychain.
+    r.st.core_rpc_save_creds.insert("signet".into(), false);
+    r.st.node_urls.insert("signet".into(), r.b.url());
+    r.run(|st| st.refresh_node_health());
+    assert_eq!(r.st.view.settings.node_health_text, "checking node…", "the control");
+    r.st.dispatch_settings(SettingsAction::SetNetwork("signet".into()));
+    assert_eq!(r.st.view.settings.node_health_text, "enter RPC credentials to connect");
+    assert!(r.st.view.ui.node_health_warn);
+    r.assert_logins(&[ALICE], &[]);
+    // Back again: this network's node is checked, with its own login.
+    let before = r.requests();
+    r.act(SettingsAction::SetNetwork(KC.into()));
+    assert_eq!(r.st.view.settings.node_health_text, "checking node…");
+    assert!(r.requests() > before);
+    r.assert_logins(&[ALICE], &[]);
+}

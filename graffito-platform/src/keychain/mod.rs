@@ -106,4 +106,16 @@ mod tests {
         }
         assert!(decode_rpc_creds("no newline").is_none());
     }
+
+    /// The node is what follows the LAST "\nnode=": a password with that text in
+    /// it is read back whole, and names no other node.
+    #[test]
+    fn a_password_that_contains_the_node_line_is_read_back_whole() {
+        for pass in ["a\nnode=b", "\nnode=http://evil:1", "a\nnode="] {
+            for node in ["", "http://h:8332"] {
+                let login = RpcLogin { user: "u".into(), pass: zeroize::Zeroizing::new(pass.into()), node: Some(node.into()) };
+                assert!(decode_rpc_creds(&encode_rpc_creds(&login)).unwrap() == login, "{pass:?} {node:?}");
+            }
+        }
+    }
 }

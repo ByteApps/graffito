@@ -283,6 +283,9 @@ pub struct State {
     /// quits first, the login is lost. A login the user saves or clears takes
     /// its network out of this set (`save_core_rpc_creds`).
     pub core_rpc_migrate_pending: std::collections::HashSet<String>,
+    /// Networks whose login was dropped with its node and that hold none since:
+    /// Settings says why it asks for one again.
+    pub core_rpc_login_asked: std::collections::HashSet<String>,
     /// Networks whose Core node was stored after the last login of an older
     /// build, in config.json next to the node, in the same write. A login names
     /// its node (`RpcLogin::node`), but one of an older build does not, and
@@ -1443,6 +1446,7 @@ impl State {
             node_urls,
             explorers,
             core_rpc_save_creds,
+            core_rpc_login_asked: Default::default(),
             keys: KeyState {
                 core_rpc_session_creds: core_rpc_session_creds
                     .into_iter()

@@ -928,7 +928,7 @@ pub fn refresh_node_health(&mut self) {
     // pre-existing ON-but-never-saved case identically.
     let creds = st.core_rpc_creds_for(&base, network);
     if creds.is_none() {
-        let dropped = st.keys.core_rpc_login_dropped.contains_key(network.as_str());
+        let dropped = st.core_rpc_login_asked.contains(network.as_str());
         let text = if dropped { crate::copy::NODE_NEEDS_ITS_OWN_LOGIN } else { "enter RPC credentials to connect" };
         st.view.settings.node_health_text = text.into();
         st.view.settings.node_health_caveat = "".into();
@@ -1257,6 +1257,7 @@ pub(in crate::app) fn drop_login_of_another_node_with(&mut self, delete: impl Fn
     self.core_rpc_migrate_pending.remove(net);
     let result = if self.core_rpc_should_persist(self.network) { delete(net) } else { Ok(()) };
     self.keys.core_rpc_login_dropped.insert(net.to_string(), login);
+    self.core_rpc_login_asked.insert(net.to_string());
     println!("cb: core-rpc-login of another node dropped ok={}", result.is_ok());
 }
 
@@ -1264,18 +1265,23 @@ pub(in crate::app) fn drop_login_of_another_node_with(&mut self, delete: impl Fn
 /// network, through [`route_core_rpc_creds`]. It is for the Core node stored
 /// now, or, when there is none, for the next one. It replaces a login that still
 /// waits in `core_rpc_migrate_pending`, so that one is dropped FIRST: a later
-/// flush would write it over the new one, or bring it back after a clear.
+/// flush would write it over the new one, or bring it back after a clear. The
+/// login of another node that it replaces is remembered, only to be hidden.
 /// Returns the state of the "Save credentials" switch with the result.
 fn save_core_rpc_creds(&mut self, user: &str, pass: &str) -> (bool, Result<(), String>) {
     let net = self.network.as_str();
     let persist = self.core_rpc_should_persist(self.network);
+    let replaced = self.held_core_rpc_login(self.network);
+    if let Some(l) = replaced.filter(|l| l.node.as_deref() != Some("") && !self.login_is_for_stored_node(l, net)) {
+        self.keys.core_rpc_login_dropped.insert(net.to_string(), l);
+    }
     self.core_rpc_migrate_pending.remove(net);
     if persist {
         self.keys.core_rpc_session_creds.remove(net);
     }
     let result = self.write_core_rpc_login(self.typed_login(user, pass));
     if result.is_ok() && !(user.is_empty() && pass.is_empty()) {
-        self.keys.core_rpc_login_dropped.remove(net);
+        self.core_rpc_login_asked.remove(net);
     }
     (persist, result)
 }
@@ -1559,8 +1565,9 @@ pub fn on_set_network(&mut self, net: String) {
         self.view.settings.settings_network = self.network.as_str().into();
         // Settings stays open: its node fields would go on showing the address
         // and the login of the other network's node, and the next Save send them.
+        // Its health line, too, is about that node until this one is checked.
         self.load_backend_settings();
-        self.update_node_backend_ui();
+        self.refresh_node_health();
     }
 
 pub fn on_set_chunk(&mut self, t: String) {
@@ -1858,7 +1865,7 @@ pub fn on_set_node_core_save_creds(&mut self, enabled: bool) {
         match result {
             Ok(session) => {
                 if holds_one {
-                    self.keys.core_rpc_login_dropped.remove(&net);
+                    self.core_rpc_login_asked.remove(&net);
                 }
                 self.core_rpc_save_creds.insert(net_key.clone(), enabled);
                 match session {

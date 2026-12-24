@@ -25,7 +25,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.Route
+import uniffi.graffito_shell.SettingsAction
 
 /**
  * The Wave 3 gate on the REAL shell: switch network, configure a Bitcoin Core node with credentials,
@@ -35,8 +37,8 @@ import uniffi.graffito_shell.Route
  * how the test proves the credentials the user typed are the ones the shell sent, without printing them.
  *
  * Same guards as the other real-mode tests ([RealEnv]): regtest, a private data dir, the key and its
- * keystore alias created by the run are deleted afterwards. The password is saved for this session
- * only (the "Remember" switch is turned off first), so nothing is persisted in the keystore.
+ * keystore alias created by the run are deleted afterwards. The password is first kept for this session
+ * only (the "Remember" switch is turned off), then saved in the keystore and removed again at the end.
  */
 class WaveThreeRealModeTest {
     @get:Rule(order = 0) val noErrorDialogs = TestEnv.HideErrorDialogs()
@@ -105,7 +107,7 @@ class WaveThreeRealModeTest {
         // Bitcoin Core: the dropdown row, then the address, user and password.
         choose("Bitcoin node", "Bitcoin Core", Ids.SET_NODE_PRESET)
         rule.waitUntil(WAIT_MS) { rule.onAllNodesWithTag(Ids.NODE_PASS_FIELD).fetchSemanticsNodes().size == 1 }
-        // Session only: nothing is written to the keystore by this test.
+        // Session only at first: nothing is written to the keystore yet.
         tap(Ids.SET_NODE_CORE_SAVE_CREDS)
         rule.waitUntil(WAIT_MS) { !model.app.settings().nodeCoreSaveCreds }
         rule.onNodeWithTag(Ids.NODE_ADDRESS_FIELD).performScrollTo().performTextReplacement("127.0.0.1:${node!!.port}")
@@ -128,12 +130,46 @@ class WaveThreeRealModeTest {
         // Nothing the shell logged names the password.
         assertFalse(RealEnv.cbLines().any { it.contains(PASS) })
         TestEnv.screenshot("w3-real-core-health.png")
+        aSavedLoginStaysWithItsNode(expected)
+    }
+
+    /** The login saved in the phone's key storage is read back from there, and a second node never gets it. */
+    private fun aSavedLoginStaysWithItsNode(first: String) {
+        val second = FakeCoreNode(user = USER2, pass = PASS2).also { it.start() }
+        try {
+            tap(Ids.SET_NODE_CORE_SAVE_CREDS)
+            rule.waitUntil(WAIT_MS) { model.app.settings().nodeCoreSaveCreds }
+            // Settings opened again shows what the key storage holds.
+            tap(Ids.TAB_NOTES)
+            waitRoute(Route.NOTEBOOKS)
+            tap(Ids.TAB_SETTINGS)
+            waitRoute(Route.SETTINGS)
+            rule.waitUntil(WAIT_MS) { model.app.settings().nodeCoreUser == USER }
+            assertTrue("the saved password is read back", model.app.settings().nodeCorePass.reveal() == PASS)
+
+            rule.onNodeWithTag(Ids.NODE_ADDRESS_FIELD).performScrollTo().performTextReplacement("127.0.0.1:${second.port}")
+            rule.onNodeWithTag(Ids.NODE_USER_FIELD).performScrollTo().performTextReplacement(USER2)
+            rule.onNodeWithTag(Ids.NODE_PASS_FIELD).performScrollTo().performTextReplacement(PASS2)
+            tap(Ids.SET_NODE_CORE_CREDS)
+            rule.waitUntil(30_000) { second.authorizations.isNotEmpty() && model.app.settings().nodeHealthText.startsWith("Connected") }
+            val other = "Basic " + android.util.Base64.encodeToString("$USER2:$PASS2".toByteArray(), android.util.Base64.NO_WRAP)
+            assertTrue("the second node saw only its own login", second.authorizations.all { it == other })
+            assertTrue("the first node saw only its own login", node!!.authorizations.all { it == first })
+            assertFalse(RealEnv.cbLines().any { it.contains(PASS) || it.contains(PASS2) })
+        } finally {
+            // Off removes the login from the key storage.
+            model.dispatch(Action.Settings(SettingsAction.SetNodeCoreSaveCreds(false)))
+            rule.waitUntil(WAIT_MS) { !model.app.settings().nodeCoreSaveCreds }
+            second.stop()
+        }
     }
 
     companion object {
         // Made-up fixtures, never a real credential.
         const val USER = "w3-fixture-user"
         const val PASS = "w3-fixture-pass-not-real"
+        const val USER2 = "w3-second-user"
+        const val PASS2 = "w3-second-pass-not-real"
     }
 }
 

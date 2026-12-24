@@ -61,9 +61,9 @@ pub struct KeyState {
     /// `Zeroizing` wipes the password on drop (switch flipped back to
     /// persist-on, replaced with new text, or process exit).
     pub(in crate::app) core_rpc_session_creds: HashMap<String, keychain::RpcLogin>,
-    /// The login dropped for each network because the node changed, until one is
-    /// saved: Settings says why it asks again, and a late error of the old node
-    /// still gets it hidden. Never sent, never written.
+    /// The login dropped or replaced for each network because the node changed:
+    /// a late error of the old node still gets it hidden, also after a new one is
+    /// saved. Never sent, never written.
     pub(in crate::app) core_rpc_login_dropped: HashMap<String, keychain::RpcLogin>,
     /// The last text `passphrase::generate()` produced this session, so
     /// `on_pq_passphrase_changed` can tell "still exactly the generated

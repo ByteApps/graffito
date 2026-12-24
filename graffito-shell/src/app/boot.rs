@@ -194,6 +194,7 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
         node_urls,
         explorers,
         core_rpc_save_creds,
+        core_rpc_login_asked: Default::default(),
         keys: KeyState {
             core_rpc_session_creds,
             core_rpc_login_dropped: Default::default(),

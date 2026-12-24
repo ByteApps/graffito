@@ -376,7 +376,7 @@ fn without_cut_off<'a>(text: &'a str, secret: &str, loose: usize) -> &'a str {
 /// The server's own words in `e`, without a URL or a login. The login of this
 /// node, from `base_url` and from `saved`, is looked for by value, also when
 /// the text was cut off inside it; [`without_addresses`] takes out the rest.
-fn plain_reason(e: &str, base_url: &str, saved: Option<&NodeCreds>) -> String {
+fn plain_reason<'a>(e: &str, base_url: &str, saved: impl IntoIterator<Item = &'a NodeCreds>) -> String {
     // Collapsed like the error body (`trim_error_body`), or spaces would hide it.
     let collapse = |s: &str| Zeroizing::new(s.split_whitespace().collect::<Vec<_>>().join(" "));
     let text = collapse(e);
@@ -384,14 +384,20 @@ fn plain_reason(e: &str, base_url: &str, saved: Option<&NodeCreds>) -> String {
     let (kind, said) = text.split_at(start);
     let mut said = said.to_string();
     let (_, own) = app_core::chain::split_url_userinfo(base_url);
-    for (user, pass) in own.as_ref().into_iter().chain(saved) {
+    // The longer password first, or a shorter one inside it would leave its rest.
+    let mut logins: Vec<&NodeCreds> = own.iter().chain(saved.into_iter().map(|l| l as &NodeCreds)).collect();
+    logins.sort_by_key(|(_, pass)| std::cmp::Reverse(pass.len()));
+    for (user, pass) in &logins {
         let (user, pass) = (collapse(user), collapse(pass));
         let both = Zeroizing::new(format!("{}:{}", *user, *pass));
         said = without_cut_off(&said, &both, user.len()).to_string();
         said = without_cut_off(&said, &pass, pass.len()).to_string();
         said = without_secret(&said, &both, false);
         said = without_secret(&said, &pass, false);
-        said = without_secret(&said, &user, true);
+    }
+    // After every password: one may contain a user name.
+    for (user, _) in &logins {
+        said = without_secret(&said, &collapse(user), true);
     }
     without_addresses(&format!("{kind}{said}"))
 }
@@ -421,7 +427,7 @@ fn split_rescan_message(said: &str) -> (&str, &str) {
 }
 
 /// [`plain_reason`] for a server that [`answered`].
-fn answered_reason(said: &str, base_url: &str, saved: Option<&NodeCreds>) -> String {
+fn answered_reason<'a>(said: &str, base_url: &str, saved: impl IntoIterator<Item = &'a NodeCreds>) -> String {
     let (own, rest) = split_rescan_message(said);
     format!("{own} {}", plain_reason(rest, base_url, saved)).trim().to_string()
 }
@@ -441,7 +447,7 @@ fn is_unreachable(e: &str) -> bool {
 /// was not reached is named by its host, taken from `base_url`: the URL in the
 /// error itself can hold a login that no rule can split off for sure. `saved`
 /// is the login stored for that server ([`State::request_failed`] looks it up).
-pub(crate) fn request_failed(e: &str, base_url: &str, saved: Option<&NodeCreds>) -> String {
+pub(crate) fn request_failed<'a>(e: &str, base_url: &str, saved: impl IntoIterator<Item = &'a NodeCreds>) -> String {
     if let Some(said) = answered(e) {
         return friendly_net_err(&answered_reason(said, base_url, saved));
     }
@@ -467,7 +473,7 @@ pub(crate) fn broadcast_refused_toast(what: &str, e: &str) -> String {
 /// send it again; "" keeps the default. It is used only where sending the same
 /// bytes again can work: a known refusal has its own advice for that note. The
 /// `cb:` log line at each call site keeps the raw error.
-pub fn broadcast_refused(what: &str, e: &str, base_url: &str, saved: Option<&NodeCreds>, next: &str) -> String {
+pub fn broadcast_refused<'a>(what: &str, e: &str, base_url: &str, saved: impl IntoIterator<Item = &'a NodeCreds>, next: &str) -> String {
     let lower = e.to_ascii_lowercase();
     let or_next = |advice| if next.is_empty() { advice } else { next };
     let (why, advice) = if is_unreachable(e) {
@@ -516,21 +522,21 @@ pub(crate) fn note_saved_toast(e: &str) -> String {
 }
 
 impl State {
-    /// The login held or just dropped, to keep it off the screen: the error may
-    /// come from the node stored before. Not read when the server was not
+    /// The login held and the one it replaced, to keep them off the screen: the
+    /// error may come from the node stored before. Not read when the server was not
     /// reached (that text has no server words) or is another kind.
-    fn login_to_hide(&self, e: &str, base_url: &str) -> Option<NodeCreds> {
+    fn login_to_hide(&self, e: &str, base_url: &str) -> Vec<NodeCreds> {
         if is_unreachable(e) || !takes_login(base_url) {
-            return None;
+            return Vec::new();
         }
         let dropped = self.keys.core_rpc_login_dropped.get(self.network.as_str()).cloned();
-        dropped.or_else(|| self.held_core_rpc_login(self.network)).map(|l| (l.user, l.pass))
+        dropped.into_iter().chain(self.held_core_rpc_login(self.network)).map(|l| (l.user, l.pass)).collect()
     }
 
     /// [`request_failed`] for a request to the active network's node.
     pub(crate) fn request_failed(&self, e: &str) -> String {
         let base = self.base_url().unwrap_or_default();
-        request_failed(e, &base, self.login_to_hide(e, &base).as_ref())
+        request_failed(e, &base, &self.login_to_hide(e, &base))
     }
 
     /// `ui.status` for a notebook scan that failed with `e`: only a server that
@@ -548,7 +554,7 @@ impl State {
     /// [`broadcast_refused`] for a broadcast to the active network's node.
     pub(crate) fn broadcast_refused(&self, what: &str, e: &str, next: &str) -> String {
         let base = self.base_url().unwrap_or_default();
-        broadcast_refused(what, e, &base, self.login_to_hide(e, &base).as_ref(), next)
+        broadcast_refused(what, e, &base, &self.login_to_hide(e, &base), next)
     }
 }
 
