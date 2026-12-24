@@ -1,5 +1,7 @@
 package com.byteapps.graffito.ui.screens
 
+import com.byteapps.graffito.ui.successColor
+import com.byteapps.graffito.ui.MainButton
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -88,7 +90,7 @@ fun ContactsScreen(ui: UiView, cb: ContactsCallbacks) {
     val sweep = ui.pickMode == "sweep"
     val address = rememberShellField(ui.contactInput, ViewSection.UI, cb.onAddress)
     ScreenScaffold(Route.CONTACTS, contactsTitle(ui), cb.onBack, compact = true) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+        Column(Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = rowInset()).padding(bottom = 24.dp)) {
             if (!sweep && !ui.pickingExtra) {
                 Section("Note to yourself")
                 ListItem(
@@ -114,7 +116,7 @@ fun ContactsScreen(ui: UiView, cb: ContactsCallbacks) {
                 isError = ui.status.isNotEmpty(),
                 supportingText = ui.status.takeIf { it.isNotEmpty() }?.let { s -> { Text(s, Modifier.testTag(Ids.STATUS)) } },
             )
-            Button(
+            MainButton(
                 onClick = { cb.onPick(address.text) }, enabled = address.text.isNotBlank(),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).heightIn(min = 48.dp).testTag(Ids.PICK_CONTACT),
             ) { Text(if (sweep) "Send all funds here" else "Use this address") }
@@ -157,8 +159,8 @@ private fun ContactRow(index: Int, c: ContactItem, cb: ContactsCallbacks) {
         leadingContent = when (c.syncStatus) {
             // 1 = outcome not known yet, 2 = reached the cloud, 3 = the cloud is unavailable (iCloud, Apple apps). 0 shows nothing.
             1 -> ({ Icon(Icons.Filled.Refresh, contentDescription = "Syncing") })
-            2 -> ({ Icon(Icons.Filled.CheckCircle, contentDescription = "Synced", tint = MaterialTheme.colorScheme.primary) })
-            3 -> ({ Icon(Icons.Filled.Warning, contentDescription = "Not synced", tint = MaterialTheme.colorScheme.tertiary) })
+            2 -> ({ Icon(Icons.Filled.CheckCircle, contentDescription = "Synced", tint = successColor) })
+            3 -> ({ Icon(Icons.Filled.Warning, contentDescription = "Not synced", tint = MaterialTheme.colorScheme.onSurface) })
             else -> null
         },
         headlineContent = {
@@ -168,7 +170,7 @@ private fun ContactRow(index: Int, c: ContactItem, cb: ContactsCallbacks) {
         supportingContent = if (c.name.isNotEmpty() || c.pq) ({
             Column {
                 if (c.name.isNotEmpty()) MonoText(c.address, middle = true)
-                if (c.pq) Text("Quantum key", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                if (c.pq) Text("Quantum key", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }) else null,
         trailingContent = {

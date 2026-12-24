@@ -1,5 +1,7 @@
 package com.byteapps.graffito.ui.screens
 
+import androidx.compose.material3.FilledTonalButton
+import com.byteapps.graffito.ui.successColor
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -22,7 +24,6 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -122,7 +123,7 @@ fun SettingsScreen(
         // The status bar rides above the keyboard, so while it shows the keyboard is already in [pad].
         val keyboard = if (ui.status.isEmpty()) Modifier.imePadding() else Modifier
         Column(
-            Modifier.fillMaxSize().padding(pad).then(keyboard).verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
+            Modifier.fillMaxSize().padding(pad).then(keyboard).verticalScroll(rememberScrollState()).padding(horizontal = rowInset()).padding(bottom = 24.dp),
         ) {
             if (!composeOnly) {
                 KeyAndAccountSection(ui, view, dispatch, input)
@@ -146,7 +147,7 @@ fun SettingsScreen(
 private fun SettingsStatusBar(status: String) {
     if (status.isEmpty()) return
     PinnedBar {
-        Column(Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Column(Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()).padding(horizontal = screenMargin(), vertical = 12.dp)) {
             // Not [StatusLine]: that one is error-coloured, and the shell does not say which of its messages are errors
             // (a sync that finishes while Settings is open is one of them).
             Text(
@@ -340,7 +341,7 @@ private fun CommitField(
 /** The one save button of the three node modes: "Save and check connection". */
 @Composable
 private fun SaveConnectionButton(enabled: Boolean, tag: String, onClick: () -> Unit) {
-    Button(
+    FilledTonalButton(
         onClick = onClick, enabled = enabled,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).heightIn(min = 48.dp).testTag(tag),
     ) { Text("Save and check connection") }
@@ -486,7 +487,7 @@ private fun HealthLine(text: String, caveat: String, warn: Boolean) {
         // A failed check (warn with no connection) is an error; "checking" and the rest stay quiet.
         val failed = warn && !connected
         if (failed) Icon(Icons.Filled.Warning, contentDescription = "Warning", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
-        else if (connected) Icon(Icons.Filled.CheckCircle, contentDescription = "Connected", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+        else if (connected) Icon(Icons.Filled.CheckCircle, contentDescription = "Connected", tint = successColor, modifier = Modifier.size(20.dp))
         Text(
             text, Modifier.weight(1f).testTag(Ids.NODE_HEALTH), style = MaterialTheme.typography.bodyMedium,
             color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -496,11 +497,11 @@ private fun HealthLine(text: String, caveat: String, warn: Boolean) {
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top,
     ) {
-        if (warn) Icon(Icons.Filled.Warning, contentDescription = "Warning", tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(20.dp))
+        if (warn) Icon(Icons.Filled.Warning, contentDescription = "Warning", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
         else Spacer(Modifier.size(20.dp))
         Text(
             caveat, Modifier.weight(1f).testTag(Ids.NODE_HEALTH_CAVEAT), style = MaterialTheme.typography.bodyMedium,
-            color = if (warn) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (warn) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

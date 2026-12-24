@@ -1,5 +1,6 @@
 package com.byteapps.graffito.ui.screens
 
+import com.byteapps.graffito.ui.MainButton
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +25,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
@@ -124,7 +126,7 @@ fun ConfirmScreen(ui: UiView, view: ConfirmView, onBroadcast: () -> Unit, onBack
         Route.CONFIRM, "Review", onBack, compact = true, backEnabled = !view.walletTxBusy,
         bottomBar = {
             Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(horizontal = screenMargin(), vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Next to the button, not at the end of the page: with the details open, a broadcast failure
                     // at the end sat below the fold and the user never saw it.
                     StatusLine(ui.status)
@@ -139,13 +141,13 @@ fun ConfirmScreen(ui: UiView, view: ConfirmView, onBroadcast: () -> Unit, onBack
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Button(
+                    MainButton(
                         onClick = { if (!view.walletTxBusy) onBroadcast() },
                         enabled = !view.walletTxBusy,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(Ids.CONFIRM_BROADCAST),
                     ) {
                         if (view.walletTxBusy) {
-                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
                             Text(confirmButtonLabel(view), Modifier.padding(start = 12.dp))
                         } else {
                             Text(confirmButtonLabel(view))
@@ -156,7 +158,7 @@ fun ConfirmScreen(ui: UiView, view: ConfirmView, onBroadcast: () -> Unit, onBack
         },
     ) { pad ->
         Column(
-            Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = screenMargin(), vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (sentence != null) {

@@ -1,5 +1,7 @@
 package com.byteapps.graffito.ui.screens
 
+import com.byteapps.graffito.ui.successColor
+import com.byteapps.graffito.ui.MainButton
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -103,9 +105,9 @@ fun FundingWalletsScreen(ui: UiView, dispatch: (Action) -> Unit, onBack: () -> U
         Route.FUNDING_WALLETS, "External wallets", onBack,
         bottomBar = {
             PinnedBar {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(horizontal = screenMargin(), vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     WalletStatus(ui.status)
-                    Button(
+                    MainButton(
                         onClick = { dispatch(Action.FundingWallets(FundingWalletsAction.AddFundingWallet)) },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(Ids.FUNDING_ADD),
                     ) {
@@ -116,7 +118,7 @@ fun FundingWalletsScreen(ui: UiView, dispatch: (Action) -> Unit, onBack: () -> U
             }
         },
     ) { pad ->
-        ScreenColumn(pad, horizontal = 16.dp, ime = false) {
+        ScreenColumn(pad, ime = false) {
             Text(
                 "A wallet that signs on another device. Its coins can pay for a note; the other device signs, and this app never holds its keys.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -240,9 +242,9 @@ fun FundingWalletScreen(ui: UiView, view: FundingWalletScreenView, dispatch: (Ac
         Route.FUNDING_WALLET, "Add external wallet", onBack,
         bottomBar = {
             PinnedBar {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.padding(horizontal = screenMargin(), vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     WalletStatus(ui.status)
-                    Button(
+                    MainButton(
                         onClick = { dispatch(Action.FundingWalletScreen(FundingWalletScreenAction.FundingUse)) },
                         enabled = valid && !busy,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(Ids.FUNDING_SAVE),
@@ -258,7 +260,7 @@ fun FundingWalletScreen(ui: UiView, view: FundingWalletScreenView, dispatch: (Ac
             }
         },
     ) { pad ->
-        ScreenColumn(pad, horizontal = 16.dp, ime = false) {
+        ScreenColumn(pad, ime = false) {
             Text(
                 "Paste an account key (xpub), a key with its origin, or a descriptor starting tr(. Only public keys are stored: spending always happens on your other device.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -275,7 +277,7 @@ fun FundingWalletScreen(ui: UiView, view: FundingWalletScreenView, dispatch: (Ac
             if (valid && firstLine.isNotEmpty()) {
                 OutlinedCardNote {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.CheckCircle, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Filled.CheckCircle, contentDescription = null, Modifier.size(20.dp), tint = successColor)
                         Text(firstLine, style = MaterialTheme.typography.bodyMedium)
                     }
                     if (address.isNotEmpty()) {
@@ -322,9 +324,9 @@ fun ExportPsbtScreen(ui: UiView, view: ExportPsbtView, dispatch: (Action) -> Uni
         Route.EXPORT_PSBT, "Sign on another device", onBack,
         bottomBar = {
             PinnedBar {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(horizontal = screenMargin(), vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     WalletStatus(ui.status)
-                    Button(
+                    MainButton(
                         onClick = { dispatch(Action.ExportPsbt(ExportPsbtAction.PSBT_GOTO_IMPORT)) },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(Ids.PSBT_GOTO_IMPORT),
                     ) { Text("I have the signed copy") }
@@ -336,7 +338,7 @@ fun ExportPsbtScreen(ui: UiView, view: ExportPsbtView, dispatch: (Action) -> Uni
             }
         },
     ) { pad ->
-        ScreenColumn(pad, horizontal = 16.dp, ime = false) {
+        ScreenColumn(pad, ime = false) {
             Text(
                 "Your note is built and waiting for a signature. Open this transaction in the wallet that holds the funds, check what it pays, and sign it.",
                 style = MaterialTheme.typography.bodyMedium,
@@ -417,9 +419,9 @@ fun ImportSignedPsbtScreen(ui: UiView, dispatch: (Action) -> Unit, onBack: () ->
         Route.IMPORT_SIGNED_PSBT, "Signed copy", onBack,
         bottomBar = {
             PinnedBar {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.padding(horizontal = screenMargin(), vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     WalletStatus(ui.status)
-                    Button(
+                    MainButton(
                         onClick = { dispatch(Action.Ui(UiAction.PsbtLoaded(text.trim()))) },
                         enabled = entered,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(Ids.PSBT_LOADED),
@@ -432,7 +434,7 @@ fun ImportSignedPsbtScreen(ui: UiView, dispatch: (Action) -> Unit, onBack: () ->
             }
         },
     ) { pad ->
-        ScreenColumn(pad, horizontal = 16.dp, ime = false) {
+        ScreenColumn(pad, ime = false) {
             Text(
                 "After your other device has signed the transaction, bring the signed copy back here. You will review it before anything is sent.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,

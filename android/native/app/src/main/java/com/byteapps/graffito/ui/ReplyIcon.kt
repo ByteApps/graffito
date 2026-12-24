@@ -53,3 +53,11 @@ val TuneIcon: ImageVector = ImageVector.Builder(
     pathData = addPathNodes("M3,17v2h6v-2L3,17zM3,5v2h10L13,5L3,5zM13,21v-2h8v-2h-8v-2h-2v6h2zM7,9v2L3,11v2h4v2h2L9,9L7,9zM21,13v-2L11,11v2h10zM15,9h2L17,7h4L21,5h-4L17,3h-2v6z"),
     fill = SolidColor(Color.Black),
 ).build()
+
+/** A clock for "Pending" (the Material "schedule" outlined shape, Apache-2.0); material-icons-core has none. */
+val ScheduleIcon: ImageVector = ImageVector.Builder(
+    name = "Schedule", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f,
+).addPath(
+    pathData = addPathNodes("M11.99,2C6.47,2 2,6.48 2,12s4.47,10 9.99,10C17.52,22 22,17.52 22,12S17.52,2 11.99,2zM12,20c-4.42,0 -8,-3.58 -8,-8s3.58,-8 8,-8 8,3.58 8,8 -3.58,8 -8,8zM12.5,7H11v6l5.25,3.15 0.75,-1.23 -4.5,-2.67z"),
+    fill = SolidColor(Color.Black),
+).build()

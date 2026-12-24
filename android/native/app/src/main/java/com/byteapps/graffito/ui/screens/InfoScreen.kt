@@ -55,7 +55,7 @@ fun InfoScreen(info: InfoView, onBack: () -> Unit) {
                 .fillMaxSize()
                 .padding(pad)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = screenMargin(), vertical = 12.dp),
         )
     }
 }

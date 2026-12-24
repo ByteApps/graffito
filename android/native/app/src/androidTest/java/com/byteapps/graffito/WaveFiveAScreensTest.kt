@@ -27,6 +27,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import com.byteapps.graffito.ui.GraffitoContent
@@ -83,6 +84,37 @@ class WaveFiveAScreensTest {
     private fun tap(tag: String) = rule.onNodeWithTag(tag).settledClick(rule)
     private fun count(tag: String) = rule.onAllNodesWithTag(tag).fetchSemanticsNodes().size
     private fun onText(t: String, substring: Boolean = false) = rule.onAllNodesWithText(t, substring = substring).fetchSemanticsNodes().size
+
+    // ---- transactions and dice -------------------------------------------------------------------
+
+    @Test fun theEmptyTransactionsScreenRefreshes() {
+        val v = fixture("activity")
+        show(v.copy(ui = v.ui.copy(activity = emptyList(), netBusy = false, status = "")))
+        rule.onNodeWithText("No transactions yet").assertIsDisplayed()
+        tap(Ids.REFRESH_NOTEBOOKS)
+        assertEquals(listOf<Action>(Action.Ui(UiAction.RefreshNotebooks)), sent)
+    }
+
+    @Test fun unevenDiceShowTheWarningAndNoGreenCheck() {
+        val warning = "One number is coming up more than 30% of the time — if that's a real die, keep rolling."
+        val v = fixture("dice").let { it.copy(ui = it.ui.copy(diceCount = it.dice.diceNeeded), dice = it.dice.copy(diceReady = true, diceWarning = "")) }
+        show(v)
+        // The check has no semantics of its own; it sits before the count and pushes it in from the margin.
+        fun left(node: SemanticsNodeInteraction) = node.fetchSemanticsNode().boundsInRoot.left
+        fun countLeft() = left(rule.onNodeWithTag(Ids.DICE_COUNT))
+        val margin = left(rule.onNodeWithText("Roll a real die, then tap the number you rolled."))
+        assertTrue("even rolls: the check is there", countLeft() > margin)
+        val words = textOf(Ids.DICE_COUNT)
+        assertEquals(0, onText(warning))
+        views = v.copy(dice = v.dice.copy(diceWarning = warning))
+        rule.waitForIdle()
+        rule.onNodeWithText(warning).assertIsDisplayed()
+        assertEquals("uneven rolls: no check before the count", margin, countLeft(), 0.5f)
+        assertEquals("the count's words stay", words, textOf(Ids.DICE_COUNT))
+        assertTrue("the warning has its icon", left(rule.onNodeWithText(warning)) > margin)
+        // It warns and never blocks.
+        rule.onNodeWithTag(Ids.DICE_CONTINUE).assertIsEnabled()
+    }
 
     // ---- coins (the Wallet tab) ------------------------------------------------------------------
 
@@ -498,15 +530,15 @@ class WaveFiveAScreensTest {
     @Test fun locktimeIsADisclosureWithThreeChoices() {
         val v = fixture("sweep-ready")
         show(v)
-        rule.onNodeWithText("Advanced: locktime").assertIsDisplayed()
+        rule.onNodeWithText("Advanced: locktime").performScrollTo().assertIsDisplayed()
         assertEquals("closed", 0, count(Ids.SET_SWEEP_LOCKTIME))
         rule.onNodeWithText("Advanced: locktime").settledClick(rule)
         assertEquals(listOf<ViewInput>(ViewInput.SweepLocktimeExpanded(true)), inputs)
         views = v.copy(sweep = v.sweep.copy(sweepLocktimeExpanded = true))
         rule.waitForIdle()
         assertEquals(3, count(Ids.SET_SWEEP_LOCKTIME))
-        rule.onNodeWithText("Locktime 146209 (chain height)").assertIsDisplayed()
-        rule.onAllNodesWithTag(Ids.SET_SWEEP_LOCKTIME)[1].settledClick(rule)
+        rule.onNodeWithText("Locktime 146209 (chain height)").performScrollTo().assertIsDisplayed()
+        rule.onAllNodesWithTag(Ids.SET_SWEEP_LOCKTIME)[1].performScrollTo().settledClick(rule)
         assertEquals(listOf<Action>(Action.Sweep(SweepAction.SetSweepLocktime("zero", ""))), sent)
     }
 
