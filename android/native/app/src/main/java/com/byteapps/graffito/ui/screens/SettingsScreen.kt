@@ -177,6 +177,8 @@ private fun SettingsRow(
     summaryTag: String? = null,
     danger: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
+    secondLine: String = "",
+    secondLineTag: String = "",
 ) {
     var mod = Modifier.fillMaxWidth().heightIn(min = 56.dp)
     if (onClick != null) mod = mod.clickable(onClick = onClick)
@@ -188,8 +190,13 @@ private fun SettingsRow(
                 color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
             )
         },
-        supportingContent = summary?.takeIf { it.isNotEmpty() }?.let { s ->
-            { Text(s, modifier = if (summaryTag != null) Modifier.testTag(summaryTag) else Modifier, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        supportingContent = if (summary.isNullOrEmpty() && secondLine.isEmpty()) null else {
+            {
+                Column {
+                    if (!summary.isNullOrEmpty()) Text(summary, modifier = if (summaryTag != null) Modifier.testTag(summaryTag) else Modifier, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (secondLine.isNotEmpty()) Text(secondLine, Modifier.testTag(secondLineTag), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         },
         trailingContent = trailing,
         modifier = mod,
@@ -352,19 +359,19 @@ private fun KeyAndAccountSection(ui: UiView, view: SettingsView, dispatch: (Acti
             Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Key has less protection on this device", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-                    Text(
-                        "This device reports that your key isn't kept in secure hardware. Someone who takes full control of the device could copy the key. " +
-                            "Reinstalling won't change this, so consider keeping only small amounts in this app.",
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface,
-                    )
+                    Text(view.keyWarningTitle, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                    Text(view.keyWarningBody, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
         }
     }
     // The recovery phrase is the most common task here, so it comes first.
     if (!ui.watchOnly) {
-        SettingsRow("Recovery phrase", "And private keys. Needs your screen lock.", { dispatch(Action.Settings(SettingsAction.RevealPrivate)) }, Ids.REVEAL_PRIVATE)
+        // The second line says where the phone keeps the key, in the shell's words; empty shows nothing.
+        SettingsRow(
+            "Recovery phrase", "And private keys. Needs your screen lock.", { dispatch(Action.Settings(SettingsAction.RevealPrivate)) }, Ids.REVEAL_PRIVATE,
+            secondLine = view.keyStorageLine, secondLineTag = Ids.KEY_STORAGE,
+        )
         HorizontalDivider()
     }
     // Wallet-level on purpose: kind, network and notebook count; the notebooks own their accounts and addresses.

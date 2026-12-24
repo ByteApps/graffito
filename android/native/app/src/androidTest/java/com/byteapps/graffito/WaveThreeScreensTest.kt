@@ -20,10 +20,12 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -51,6 +53,7 @@ import uniffi.graffito_shell.ContactsAction
 import uniffi.graffito_shell.ModalsAction
 import uniffi.graffito_shell.Route
 import uniffi.graffito_shell.SettingsAction
+import uniffi.graffito_shell.SettingsView
 import uniffi.graffito_shell.UiAction
 import uniffi.graffito_shell.ViewInput
 
@@ -252,21 +255,45 @@ class WaveThreeScreensTest {
         waitDispatched(listOf(Action.Settings(SettingsAction.SetExplorerCustom("https://mempool.example"))))
     }
 
-    /** The words for a key the OS says is kept in software: Android's own, not Apple's "unsigned build" text. */
-    @Test fun aKeyKeptInSoftwareShowsTheAndroidWarning() {
+    /** The settings screen with the `settings` fixture's view changed by [edit]. */
+    private fun launchSettingsWith(edit: (SettingsView) -> SettingsView) {
         val views = GraffitoApp.newFixture("settings").let { ScreenViews.of(it).also { _ -> it.close() } }
         direct = launchComposeAwaiting(
             rule, "the settings screen", readyTimeoutMs = WAIT_MS, ready = { count(Ids.SET_EXPLORER_CUSTOM) == 1 },
             content = { a ->
-                a.setContent { GraffitoTheme { SettingsScreen(views.ui, views.settings.copy(keyProtectionDegraded = true), {}, { 0L }, null) } }
+                a.setContent { GraffitoTheme { SettingsScreen(views.ui, edit(views.settings), {}, { 0L }, null) } }
             },
         )
-        rule.onNodeWithText("Key has less protection on this device").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText(
-            "This device reports that your key isn't kept in secure hardware. Someone who takes full control of the device could copy the key. " +
-                "Reinstalling won't change this, so consider keeping only small amounts in this app.",
-        ).performScrollTo().assertIsDisplayed()
+    }
+
+    /** The card shows the view's words, not its own: these are not the shell's, so a literal in the screen fails. */
+    @Test fun aKeyKeptInSoftwareShowsTheAndroidWarning() {
+        launchSettingsWith { it.copy(keyProtectionDegraded = true, keyWarningTitle = "Title from the view", keyWarningBody = "Body from the view.") }
+        rule.onNodeWithText("Title from the view").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Body from the view.").performScrollTo().assertIsDisplayed()
+        assertEquals("no title of the screen's own", 0, onText("Key has less protection on this device"))
         assertEquals("Apple's title is gone", 0, onText("Key not protected by this device"))
+        assertEquals("no key storage line", 0, storageLines())
+    }
+
+    /** The row merges its texts, so the line is its own node only in the unmerged tree. */
+    private fun storageLines() = rule.onAllNodesWithTag(Ids.KEY_STORAGE, useUnmergedTree = true).fetchSemanticsNodes().size
+
+    /** Where the phone keeps the key: the view's sentence as given, part of the Recovery phrase row and its tap target. */
+    @Test fun theKeyStorageLineIsShownAsGivenInTheRecoveryPhraseRow() {
+        launchSettingsWith { it.copy(keyStorageLine = "Line from the view.") }
+        rule.onNodeWithTag(Ids.REVEAL_PRIVATE).performScrollTo().assertHasClickAction()
+            .assertTextEquals("Recovery phrase", "And private keys. Needs your screen lock.", "Line from the view.")
+        rule.onNodeWithTag(Ids.KEY_STORAGE, useUnmergedTree = true).assertIsDisplayed().assertTextEquals("Line from the view.")
+    }
+
+    /** With empty texts there is no line and no card, even when the view carries words for a card it does not ask for. */
+    @Test fun emptyKeyTextsShowNothing() {
+        launchSettingsWith { it.copy(keyStorageLine = "", keyProtectionDegraded = false, keyWarningTitle = "Title from the view", keyWarningBody = "Body from the view.") }
+        rule.onNodeWithTag(Ids.REVEAL_PRIVATE).performScrollTo().assertIsDisplayed()
+        assertEquals("no key storage line", 0, storageLines())
+        assertEquals("no warning title", 0, onText("Title from the view"))
+        assertEquals("no warning body", 0, onText("Body from the view."))
     }
 
     /**
