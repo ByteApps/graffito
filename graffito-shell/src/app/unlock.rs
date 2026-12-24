@@ -329,7 +329,8 @@ impl State {
     }
 
     /// Whether the note being written gets the layer of the saved quantum key:
-    /// private, to myself, paid by the notebook, and not switched off.
+    /// private, to myself, paid by the notebook or an external wallet alone, and
+    /// not switched off.
     pub(in crate::app) fn wants_quantum_key(&self) -> bool {
         !self.pq_mlkem_user_off && self.to_address.is_none() && self.pq_compose_eligible()
     }
@@ -397,13 +398,16 @@ impl State {
     /// A read already running is the one it waits for. What the handler refuses
     /// before it needs the key is not asked for.
     fn quantum_key_first(&mut self, a: Action, ctx: &crate::driver::Ctx) -> Option<Action> {
-        if !matches!(a, Action::Compose(ComposeAction::ComposeSend))
+        let refused = match a {
+            Action::Compose(ComposeAction::ComposeSend) =>
+                self.compose_busy || self.view.ui.wallet_scan_busy || self.base_url().is_none(),
+            Action::Compose(ComposeAction::FundBuild) => self.external_problem().is_some(),
+            _ => true,
+        };
+        if refused
             || !self.quantum_key_missing()
-            || self.compose_busy
-            || self.view.ui.wallet_scan_busy
             || self.fees_gate_blocks()
             || self.view.compose.compose_text.is_empty()
-            || self.base_url().is_none()
         {
             return Some(a);
         }

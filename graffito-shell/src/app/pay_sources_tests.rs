@@ -13,8 +13,8 @@ use app_core::funding::{FundingScan, FundingUtxo};
 use app_core::notes_core::bundle::{BundleUtxo, SyncBundle};
 use std::sync::atomic::Ordering;
 
-const ABANDON: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
-const TPUB: &str = "tpubDDfvzhdVV4unsoKt5aE6dcsNsfeWbTgmLZPi8LQDYU2xixrYemMfWJ3BaVneH3u7DBQePdTwhpybaKRU95pi6PMUtLPBJLVQRpzEnjfjZzX";
+pub(super) const ABANDON: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+pub(super) const TPUB: &str = "tpubDDfvzhdVV4unsoKt5aE6dcsNsfeWbTgmLZPi8LQDYU2xixrYemMfWJ3BaVneH3u7DBQePdTwhpybaKRU95pi6PMUtLPBJLVQRpzEnjfjZzX";
 
 // ---- needs_funding -----------------------------------------------------------
 
@@ -64,7 +64,7 @@ fn spending_scan(st: &mut State, scan: Result<FundingScan, String>) {
     st.apply_spending_refresh_result(r);
 }
 
-fn found(coins: &[(u8, u64)]) -> FundingScan {
+pub(super) fn found(coins: &[(u8, u64)]) -> FundingScan {
     FundingScan {
         utxos: coins
             .iter()
@@ -203,7 +203,7 @@ fn built_and_on_review() -> State {
 // ---- PayFromAction::RescanWallet ---------------------------------------------
 
 /// Pay from is open on an unlocked wallet with one saved external wallet.
-fn pay_from(node: &str) -> (State, String) {
+pub(super) fn pay_from(node: &str) -> (State, String) {
     let mut st = wallet(TPUB, &[], &[], &[]);
     st.node_urls.insert("regtest".into(), node.into());
     st.fees = Some(FeeRates { fastest: 2.0, half_hour: 2.0, hour: 2.0, economy: 2.0, minimum: 1.0 });
@@ -229,7 +229,7 @@ fn panel(st: &State) -> Vec<(String, bool)> {
     st.view.ui.funding_wallets[0].coins.iter().map(|c| (c.outpoint[..2].to_string(), c.selected)).collect()
 }
 
-fn toggle(st: &mut State, id: &str, n: u8) {
+pub(super) fn toggle(st: &mut State, id: &str, n: u8) {
     st.dispatch_pay_from(PayFromAction::ToggleCoin(format!("wallet:{id}"), format!("{}:0", hex::encode([n; 32]))));
 }
 
@@ -383,7 +383,7 @@ fn a_late_answer_leaves_a_built_transaction_alone() {
 // ---- a note paid only by an external wallet spends the chosen coins ----------
 
 /// The wallet is put to use from Pay from, and its scan answers.
-fn use_wallet(st: &mut State, id: &str, coins: FundingScan) {
+pub(super) fn use_wallet(st: &mut State, id: &str, coins: FundingScan) {
     st.funding_act_gen += 1;
     let gen = st.funding_act_gen;
     st.funding_act = Some(FundingActivation { gen, id: id.into(), origin: Route::PayFrom });
@@ -408,7 +408,7 @@ fn paid_outside(material: &str, coins: &[(u8, u64)]) -> (State, String) {
     (st, id)
 }
 
-fn sign_outside(st: &mut State) {
+pub(super) fn sign_outside(st: &mut State) {
     st.view.ui.screen = Route::Compose;
     st.dispatch_compose(ComposeAction::FundBuild);
 }
@@ -427,7 +427,7 @@ fn spent(st: &State) -> Vec<u8> {
     psbt.unsigned_tx.input.iter().map(|i| hex::decode(i.previous_output.txid.to_string()).unwrap()[0]).collect()
 }
 
-const THREE: &[(u8, u64)] = &[(1, 50_000), (2, 60_000), (3, 70_000)];
+pub(super) const THREE: &[(u8, u64)] = &[(1, 50_000), (2, 60_000), (3, 70_000)];
 
 #[test]
 fn a_note_paid_outside_spends_only_the_chosen_coin() {

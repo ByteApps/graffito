@@ -271,7 +271,7 @@ pub fn record_watch_note(&mut self, wn: &WatchNote, txid: &str, raw: &str, vsize
             // plans/PLAN-pnte-redesign.md: the note id IS the txid.
             note_id: txid.to_string(),
             status: NoteStatus::Pending,
-            text: Some(wn.text.clone()),
+            text: Some(wn.text.to_string()),
             private: wn.private,
             directed: wn.recipient.is_some(),
             received: false,
@@ -290,9 +290,9 @@ pub fn record_watch_note(&mut self, wn: &WatchNote, txid: &str, raw: &str, vsize
             gift_amount: wn.recipient.is_some().then_some(wn.gift),
             funded_by: wn.funded.clone(),
             dropped: false,
-            // Watch-mode compose never carries a pq layer — directed-
-            // private (the only pq-eligible kind) needs the identity key
-            // at compose time, which a watch identity never has.
+            // No note on this screen has a passphrase or quantum layer: a
+            // watch identity has no key to seal with, and the paths with an
+            // external wallet refuse one (`State::external_problem`).
             pq_flags: 0,
             locked: None,
             locked_multi: None,
@@ -770,7 +770,11 @@ pub fn set_confirm_from_psbt(&mut self, mut psbt: bitcoin::Psbt) {
     // flow labels the compose recipient + the funding wallet's change.
     let recipient_addr = match &st.watch_spend {
         Some(ws) => Some(ws.dest.clone()),
-        None => st.to_address.clone(),
+        // The one the note was built for, not the draft's of now.
+        None => match &st.watch_note {
+            Some(wn) => wn.recipient.clone(),
+            None => st.to_address.clone(),
+        },
     };
     let change_addr = match &st.watch_spend {
         Some(_) => None,

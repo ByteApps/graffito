@@ -1099,6 +1099,41 @@ fn an_opt_out_and_other_notes_never_ask() {
     assert_eq!((asks().len(), reads()), (0, 0), "a note to an address");
 }
 
+/// Paid by an external wallet, which cannot carry the layer: Sign has a key
+/// that nobody could read yet read first, on the worker, and refuses as the
+/// notebook's Sign does. Without a key it builds the note.
+#[test]
+fn a_note_paid_outside_waits_for_the_quantum_key_too() {
+    use super::pay_sources_tests::{found, use_wallet, TPUB};
+    for (item, says) in [
+        (lost(), copy::QUANTUM_KEY_LOST),
+        (Err("busy".to_string()), copy::QUANTUM_KEY_UNREAD),
+        (armor(7), copy::EXTERNAL_LAYERS),
+        (Ok(None), ""),
+    ] {
+        let mut app = launched(false, item.clone());
+        app.open_note_to_self();
+        app.quantum(0, QuantumAnswer::Read(Err("busy".into()))); // not known yet
+        let fw = FundingWallet::create(TPUB, "", app.st.network).unwrap();
+        let id = fw.id.clone();
+        app.st.funding_wallets.push(fw);
+        app.st.view.ui.screen = Route::PayFrom;
+        use_wallet(&mut app.st, &id, found(&[(1, 50_000)]));
+        app.st.view.ui.screen = Route::Compose;
+        let asked = asks().len();
+        app.tap(ComposeAction::FundBuild);
+        assert_eq!((asks()[asked..].to_vec(), app.status()), (vec![true], copy::QUANTUM_KEY_READING));
+        app.quantum(asked, QuantumAnswer::Read(item));
+        assert_eq!((app.st.built_psbt.is_none(), app.status()), (!says.is_empty(), says));
+        assert_eq!((reads(), app.asked()), (0, 0), "never on the caller's thread, and no seed");
+        // Known to be saved or lost: refused at once, without another read.
+        if says == copy::EXTERNAL_LAYERS {
+            app.tap(ComposeAction::FundBuild);
+            assert_eq!((asks().len(), app.status()), (asked + 1, says));
+        }
+    }
+}
+
 /// The key is removed or replaced while a note is being written: what was
 /// asked before does not count, and Sign uses what is saved now.
 #[test]

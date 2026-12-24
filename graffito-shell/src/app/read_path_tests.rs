@@ -891,7 +891,7 @@ fn published_seq_counts_a_watch_publish() {
     let (mut st, _) = watch();
     let addr = st.ident.as_ref().unwrap().address.clone();
     st.watch_note = Some(WatchNote {
-        text: "watch note".into(),
+        text: Zeroizing::new("watch note".into()),
         recipient: None,
         recipients: vec![],
         gift: 0,

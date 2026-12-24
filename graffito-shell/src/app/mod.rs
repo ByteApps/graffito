@@ -59,7 +59,7 @@ use app_core::identity::{
 };
 use app_core::notebooks::{NotebookIndex, SpendingAddr};
 use app_core::psbt_build::{
-    build_funded_sweep_psbt, build_funding_psbt, build_watch_bump_psbt, build_watch_note_psbt_multi,
+    build_funded_sweep_psbt, build_watch_bump_psbt, build_watch_note_psbt_multi,
     build_watch_spend_psbt, predict_keyspend_vsize, sign_own_taproot_inputs, BuiltPsbt,
     FundingPlan, NoteParams, WatchCoin,
 };
@@ -1065,7 +1065,7 @@ pub struct WConsol {
 /// Watch-mode compose in progress on the sign screen: everything needed
 /// to record the (public) note after the externally signed broadcast.
 pub struct WatchNote {
-    pub text: String,
+    pub text: Zeroizing<String>,
     pub recipient: Option<String>,
     /// Multi-recipient (2+ only) — see `PendingPayload::ComposeSpending.
     /// recipients`. Covers every path that ends up on the shared PSBT sign
@@ -1955,6 +1955,8 @@ mod funding_activation_tests;
 mod fees_async_tests;
 #[cfg(test)]
 mod pay_sources_tests;
+#[cfg(test)]
+mod external_note_tests;
 #[cfg(test)]
 mod async_net_tests;
 #[cfg(test)]

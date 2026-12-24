@@ -125,6 +125,23 @@ pub const NO_COINS_SELECTED: &str = "no coins selected";
 /// Sign with an external wallet, after a rescan found none of the chosen coins.
 pub const CHOSEN_COINS_GONE: &str = "The coins you chose are gone. Choose coins in Pay from.";
 
+/// Compose and Sign, when the chosen coins are from two external wallets: one
+/// file is signed by one wallet.
+pub const ONE_EXTERNAL_WALLET: &str = "Only one external wallet can pay for a note. Choose coins from one of them in Pay from.";
+
+/// Sign with an external wallet, when Change names a place it cannot pay.
+pub const EXTERNAL_CHANGE: &str = "The change of an external wallet goes back to that wallet or to an address you enter. Choose one of the two in Change.";
+
+/// Sign with an external wallet, for a note with a passphrase or quantum
+/// protection: a reader finds the writer's key by the coins that pay, and these
+/// are not the writer's.
+pub const EXTERNAL_LAYERS: &str = "An external wallet can't pay for a note with a passphrase or quantum protection, because it could not be opened. Pay from your notebook, or turn them off for this note.";
+
+/// Compose and Sign, when the chosen coins of an external wallet are too few.
+pub fn external_coins_short(sats: &str) -> String {
+    format!("The chosen coins are {sats} sats short for this note. Choose more coins in Pay from.")
+}
+
 /// `ui.status` after a failed scan of the spending wallet.
 pub fn spending_scan_failed(why: &str) -> String {
     format!("{SPENDING_SCAN_FAILED}{why}")

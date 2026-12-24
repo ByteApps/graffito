@@ -3,6 +3,22 @@
 
 use crate::app::*;
 
+/// What a note paid by an external wallet costs ([`State::external_cost`]).
+pub struct ExternalCost {
+    pub chunks: usize,
+    pub vsize: u64,
+    /// At the chosen rate; `folded` is the leftover too small for change, which
+    /// the transaction pays on top.
+    pub fee: u64,
+    pub folded: u64,
+    pub change: u64,
+    /// The gifts, our own dust output and `fee`.
+    pub needed: u64,
+    pub recipients: usize,
+    pub gift: u64,
+    pub sent: u64,
+}
+
 pub fn note_est(
     store: &Store,
     text_len: usize,
@@ -402,7 +418,7 @@ pub fn cost_total_with_gift(fee_total_sats: u64, gift_total_sats: u64) -> String
 }
 
 /// ERROR/status text under the rate box ("Too large to broadcast…",
-/// "~N sats fee minimum", "funded from the external wallet"): plain
+/// "~N sats fee minimum", why an external wallet cannot pay): plain
 /// accent `cost_line` text, structured card hidden — these render exactly
 /// as they did before the card existed.
 pub fn set_cost_status(v: &mut crate::Views, text: String) {
@@ -917,9 +933,9 @@ pub fn refresh_compose_locktime_panel(&mut self) {
 /// all — private (any recipient count since plans/PLAN-graffito-multi-pq.md,
 /// 2026-09-06; single-recipient-only before) + a KEYED identity
 /// (watch-only can't seal anything) +
-/// NOTEBOOK-funded (mixed/spending-funded compose calls a different
-/// builder that never carries pq layers — see `ComposeRequest::
-/// pq_password`'s doc). Covers BOTH a directed note (`st.to_address` set)
+/// paid by the notebook, the only builder that carries pq layers (see
+/// `ComposeRequest::pq_password`'s doc), or by an external wallet alone: there
+/// the layers stay shown, and Sign refuses them (`external_problem`). Covers BOTH a directed note (`st.to_address` set)
 /// and a self-note (`st.to_address` empty) since plans/PLAN-graffito-self-pw.md —
 /// before that, self-notes were excluded entirely. Shared by the panel
 /// visibility condition (app.slint mirrors this exact logic) and every
@@ -929,7 +945,119 @@ pub fn pq_compose_eligible(&self) -> bool {
     let st = self;
     st.view.compose.compose_private
         && st.ident.as_ref().map(|i| !i.is_watch()).unwrap_or(false)
-        && st.payfrom_active_source == "notebook"
+        && (st.payfrom_active_source == "notebook" || st.external_only())
+}
+
+/// Whether an external wallet pays and nothing of this wallet does: the note
+/// goes to [`State::on_fund_build`].
+pub fn external_only(&self) -> bool {
+    self.payfrom_active_source.starts_with("wallet:")
+        && self.mixed_selected.iter().all(|(s, ..)| s.starts_with("wallet:"))
+}
+
+/// Coins of more than one external wallet are chosen. One file for one signer
+/// carries one wallet's inputs.
+pub fn two_external_wallets(&self) -> bool {
+    let mut wallets = self.mixed_selected.iter().map(|(s, ..)| s).filter(|s| s.starts_with("wallet:"));
+    wallets.next().is_some_and(|first| wallets.any(|s| s != first))
+}
+
+/// Why a note paid by an external wallet cannot be built as Compose shows it,
+/// apart from its text and its price.
+pub fn external_problem(&self) -> Option<&'static str> {
+    if self.two_external_wallets() {
+        return Some(crate::copy::ONE_EXTERNAL_WALLET);
+    }
+    if let Err(why) = self.external_pick() {
+        return Some(why);
+    }
+    // The scanner takes the first input's address for the writer of a layered
+    // note, so neither the recipient nor this wallet after a restore could open it.
+    if self.has_layers() {
+        return Some(crate::copy::EXTERNAL_LAYERS);
+    }
+    // Blank and "custom" come with `change_address`; the paying wallet is the default.
+    let own = self.active_funding_id.as_ref().map(|id| format!("wallet:{id}"));
+    match self.change_choice.as_str() {
+        "" | "custom" => None,
+        c if Some(c) == own.as_deref() => None,
+        _ => Some(crate::copy::EXTERNAL_CHANGE),
+    }
+}
+
+/// Whether the note has a passphrase or quantum layer as Compose shows it.
+fn has_layers(&self) -> bool {
+    let c = &self.view.compose;
+    let quantum = if self.to_address.is_some() {
+        c.pq_mlkem_enabled
+    } else {
+        self.wants_quantum_key() && matches!(self.quantum_key_state(), QuantumKeyState::Ready | QuantumKeyState::Saved)
+    };
+    self.pq_compose_eligible() && (c.pq_passphrase_enabled || quantum)
+}
+
+/// The price of the note Compose shows when `coins` coins of the active
+/// external wallet, worth `total`, pay for it: the arithmetic of
+/// `assemble_funded_note_psbt`, on lengths. `None`: no wallet, or a recipient
+/// or text that no transaction can carry.
+pub fn external_cost(&self, coins: usize, total: u64) -> Option<ExternalCost> {
+    use app_core::notes_core::{crypt, dm, envelope};
+    let net = self.network;
+    let to = self.compose_pq_recipient_addrs();
+    let extra: Vec<&str> = to.iter().skip(1).map(String::as_str).collect();
+    let spk_lens: Vec<usize> = app_core::compose::parse_dedupe_recipients(net, to.first().map(String::as_str), &extra)
+        .ok()?
+        .iter()
+        .map(|r| r.spk.len())
+        .collect();
+    let n = spk_lens.len();
+    let gift = if n == 0 { 0 } else { self.compose_gift() };
+    let private = self.view.compose.compose_private;
+    let mut body = self.view.compose.compose_text.len().max(1);
+    let (mut flags, count) = (0, (n >= 2).then_some(n as u8));
+    if private {
+        flags |= envelope::FLAG_PRIVATE;
+        body += crypt::SEAL_OVERHEAD + if n >= 2 { n * dm::WRAP_LEN } else { 0 };
+    }
+    if n > 0 {
+        flags |= envelope::FLAG_DIRECTED | if n >= 2 { envelope::FLAG_MULTI } else { 0 };
+    }
+    let chunk = self.store.as_ref().map(|s| s.chunk_size).unwrap_or(DEFAULT_CHUNK);
+    let payloads: Vec<Vec<u8>> =
+        envelope::payload_lens_for(flags, count, body, chunk).ok()?.into_iter().map(|l| vec![0; l]).collect();
+    let (input, own_change) = match self.funding.as_ref()?.kind {
+        app_core::funding::FundingKind::Taproot =>
+            (bitcoin::transaction::InputWeightPrediction::P2TR_KEY_DEFAULT_SIGHASH, 34),
+        app_core::funding::FundingKind::Wpkh => (bitcoin::transaction::InputWeightPrediction::P2WPKH_MAX, 22),
+    };
+    let typed = normalize_addr(self.view.ui.change_address.as_str());
+    let change_len = Recipient::parse(net, &typed).map(|r| r.spk.len()).unwrap_or(own_change);
+    let weights = vec![input; coins.max(1)];
+    let rate: f64 = self.view.compose.rate_text.trim().parse().unwrap_or(1.0);
+    // At 1 sat/vB the fee is the size.
+    let with = app_core::mixed::estimate_funded_fee_multi(&weights, &payloads, &spk_lens, change_len, true, 1.0);
+    let without = app_core::mixed::estimate_funded_fee_no_change_multi(&weights, &payloads, &spk_lens, true, 1.0);
+    let fee = |vsize: u64| (vsize as f64 * rate).ceil().max(0.0) as u64;
+    let sent = gift * n as u64;
+    let fixed = sent + DUST_SATS; // the gifts and our own dust output
+    let change = total.checked_sub(fixed + fee(with)).filter(|c| *c >= DUST_SATS);
+    let vsize = if change.is_some() { with } else { without };
+    Some(ExternalCost {
+        chunks: payloads.len(),
+        vsize,
+        fee: fee(vsize),
+        folded: if change.is_some() { 0 } else { total.saturating_sub(fixed + fee(vsize)) },
+        change: change.unwrap_or(0),
+        needed: fixed + fee(vsize),
+        recipients: n,
+        gift,
+        sent,
+    })
+}
+
+/// The gift for each recipient, never below the dust minimum.
+fn compose_gift(&self) -> u64 {
+    self.view.compose.gift_sats.trim().parse::<u64>().unwrap_or(DUST_SATS).max(DUST_SATS)
 }
 
 /// Every directed recipient address for the current compose (primary `to`
@@ -1270,11 +1398,14 @@ pub fn mixed_sync_source(&mut self, source: &str, coins: &[(String, u32)]) {
 }
 
 /// Resolve the mixed-compose builder arguments from the live selection.
-/// `Err` only for a "custom" change choice whose typed address doesn't
-/// parse — the same (and only) validation failure `on_compose_send_mixed`'s
-/// inline version had.
+/// `Err` for a "custom" change choice whose typed address doesn't parse, and
+/// for coins of two external wallets.
 pub fn mixed_compose_args(&self) -> Result<MixedComposeArgs, String> {
     let st = self;
+    // `funding` holds one wallet: the other's coins could not be spent.
+    if st.two_external_wallets() {
+        return Err(crate::copy::ONE_EXTERNAL_WALLET.into());
+    }
     let net = st.network;
 
     // Partition the cross-wallet selection into per-source coins.
@@ -1680,6 +1811,10 @@ pub fn promote_wallet_active(&mut self, id: &str) {
                 return;
             }
         };
+        // The other wallet's coins stay known: some of them may still be chosen.
+        if let (Some(old), false) = (st.active_funding_id.clone(), st.funding_coins.is_empty()) {
+            st.payfrom_wallet_coins.insert(old, std::mem::take(&mut st.funding_coins));
+        }
         st.funding_coins = st.payfrom_wallet_coins.get(id).cloned().unwrap_or_default();
         st.funding_change_index = st.funding_wallets[idx].next_change_index;
         st.funding = Some(src);
@@ -1938,23 +2073,26 @@ pub fn payfrom_state(&self) -> PayfromState {
         required_line = fold_required_line(required, fold);
         shape = PayfromShape::Spending;
     } else if ext_total > 0 && groups == 1 {
-        // External-only — cost is "whatever the wallet pays"; never invent a
-        // numeric fee for it (unchanged design intent). Guarded on
-        // `ext_total > 0` (taproot-change unit 5): a change-ONLY selection
-        // is ALSO `groups == 1` (its own single group) but has no wallet
-        // source at all — it must fall through to the Mixed branch below,
-        // the only builder that knows `CoinSource::Change`.
+        // External-only: the price of the transaction `on_fund_build` makes.
+        // Guarded on `ext_total > 0` (taproot-change unit 5): a change-ONLY
+        // selection is ALSO `groups == 1` (its own single group) but has no
+        // wallet source at all — it must fall through to the Mixed branch
+        // below, the only builder that knows `CoinSource::Change`.
         let id = wallet_sources.first().and_then(|s| s.strip_prefix("wallet:"));
         let label = id
             .and_then(|id| st.funding_wallets.iter().find(|fw| fw.id == id))
             .map(|fw| fw.label.clone())
             .unwrap_or_else(|| "External wallet".to_string());
-        required = None;
-        // Always non-empty (never blank just because no note text is typed
-        // yet) — a funding wallet's role doesn't depend on that; "enough"
-        // below still gates Sign on text being present.
-        required_line = format!("funded by {label}");
-        source_label = label;
+        let many = wallet_sources.len() > 1;
+        let coins = id.map(|id| st.chosen_wallet_coins(id).len()).unwrap_or(0);
+        let cost = if many { None } else { st.external_cost(coins, ext_total) };
+        required = cost.as_ref().map(|c| c.needed);
+        required_line = match &cost {
+            Some(c) => fold_required_line(required, (c.folded > 0 && ext_total >= c.needed).then_some((c.fee, c.folded))),
+            None if many => "one external wallet".to_string(),
+            None => format!("funded by {label}"),
+        };
+        source_label = if many { format!("{} external wallets", wallet_sources.len()) } else { label };
         shape = PayfromShape::External(wallet_sources.first().cloned().unwrap_or_default());
     } else {
         // Mixed: 2+ source groups in ONE tx — the real mixed builder
@@ -2025,15 +2163,12 @@ pub fn payfrom_state(&self) -> PayfromState {
         shape = PayfromShape::Mixed;
     }
 
-    let enough = match required {
-        Some(r) => change_valid && selected >= r,
-        None => {
-            // External-only: readiness, not a sats comparison — a watch
-            // wallet's real cost isn't knowable up front (unchanged rule).
-            let ready = st.funding.is_some() && !st.funding_coins.is_empty();
-            change_valid && ready && ext_total > 0 && !text.is_empty()
-        }
-    };
+    // One wallet signs one file. An external-only choice without a price (its
+    // wallet is not loaded) pays for nothing; without text there is no note.
+    let enough = change_valid
+        && !st.two_external_wallets()
+        && required.is_some_and(|r| selected >= r)
+        && !(matches!(shape, PayfromShape::External(_)) && text.is_empty());
 
     PayfromState { required, required_line, selected, enough, source_label, shape }
 }
@@ -2677,10 +2812,35 @@ pub fn funding_compose_ui(&mut self, text: &str) {
     let sel_total: u64 = chosen.iter().map(|c| c.value).sum();
     st.view.ui.spend_coins = coins;
     st.view.ui.spend_title = format!("Funding {sel_count}/{n} coin{} · {} sats", if n == 1 { "" } else { "s" }, commas(sel_total)).into();
-    set_cost_status(&mut st.view, if text.is_empty() { String::new() } else { "funded from the external wallet".to_string() });
-    // `spend_enough`/`payfrom_required_line` are no longer set here — see
-    // `payfrom_state`'s external-only branch (same readiness rule: a funding
-    // wallet's real cost isn't knowable up front, so no numeric fee).
+    // `spend_enough`/`payfrom_required_line` are set from `payfrom_state`,
+    // which has its price from the same `external_cost`.
+    let cost = st.external_cost(sel_count, sel_total);
+    let too_large = cost.as_ref().is_none_or(|c| c.vsize > MAX_STANDARD_TX_VSIZE as u64);
+    st.compose_oversize = !text.is_empty() && sel_count > 0 && st.funding.is_some() && too_large;
+    st.view.compose.oversize_offer_bump = false;
+    st.view.compose.oversize_over_chars = String::new();
+    match cost {
+        _ if st.two_external_wallets() => set_cost_status(&mut st.view, crate::copy::ONE_EXTERNAL_WALLET.into()),
+        _ if text.is_empty() || sel_count == 0 => set_cost_status(&mut st.view, String::new()),
+        _ if st.compose_oversize => set_cost_status(&mut st.view, "Note too large to broadcast".into()),
+        Some(c) if sel_total < c.needed =>
+            set_cost_status(&mut st.view, crate::copy::external_coins_short(&commas(c.needed - sel_total))),
+        Some(c) => {
+            let usd = usd_suffix(st.usd, c.fee);
+            set_cost_card(
+                &mut st.view,
+                format!("{} chunk{} · ~{} vB", c.chunks, if c.chunks == 1 { "" } else { "s" }, c.vsize),
+                format!("~{} sats{usd}", commas(c.fee)),
+                gift_row(c.recipients, c.gift, c.sent),
+                format!("+{} sats", commas(DUST_SATS)),
+                (c.folded > 0).then_some((c.folded, c.fee + c.folded)),
+                c.recipients,
+                c.fee + c.folded,
+                c.sent,
+            );
+        }
+        None => {}
+    }
 
     // Change: blank = the funding wallet's own change; a valid custom address
     // overrides it. Same validation/label pattern as the self-funded path.
@@ -3462,6 +3622,8 @@ pub fn on_fund_build(&mut self) {
         if self.fees_gate_refuses("fund-build") {
             return;
         }
+        // What is shown is what is built: an edit's refresh may still be due.
+        self.refresh_compose_from("fund-build");
         let text = self.view.compose.compose_text.to_string();
         let private = self.view.compose.compose_private;
         let rate: f64 = self.view.compose.rate_text.trim().parse().unwrap_or(0.0);
@@ -3473,26 +3635,27 @@ pub fn on_fund_build(&mut self) {
             self.view.ui.status = "set an external wallet first".into();
             return;
         }
+        if let Some(why) = self.external_problem() {
+            self.view.ui.status = why.into();
+            return;
+        }
         // Exactly the chosen coins, the first of which a private note is bound to.
-        let coins = match self.external_pick() {
-            Ok(coins) => coins,
-            Err(why) => {
-                self.view.ui.status = why.into();
+        let Ok(coins) = self.external_pick() else { return };
+        let net = self.network;
+        let to = self.to_address.clone();
+        // Everyone in the To list, with the same gift for each.
+        let extra_recipients: Vec<&str> = self.to_addresses_extra.iter().map(String::as_str).collect();
+        let recipients = match app_core::compose::parse_dedupe_recipients(net, to.as_deref(), &extra_recipients) {
+            Ok(rc) => rc,
+            Err(e) => {
+                self.view.ui.status = format!("{e}").into();
                 return;
             }
         };
-        let net = self.network;
-        let to = self.to_address.clone();
-        let recipient = match to.as_deref() {
-            Some(a) => match Recipient::parse(net, a) {
-                Ok(r) => Some(r),
-                Err(e) => {
-                    self.view.ui.status = format!("{e}").into();
-                    return;
-                }
-            },
-            None => None,
-        };
+        let recipient_addrs: Vec<String> =
+            if recipients.len() >= 2 { recipients.iter().map(|rc| rc.address.clone()).collect() } else { Vec::new() };
+        let gift = if recipients.is_empty() { 0 } else { self.compose_gift() };
+        let chunk = self.store.as_ref().map(|st| st.chunk_size).unwrap_or(DEFAULT_CHUNK);
         // Change destination: blank field = the funding wallet's own change
         // address; a valid custom address overrides it.
         let change_raw = normalize_addr(self.view.ui.change_address.as_str());
@@ -3507,6 +3670,28 @@ pub fn on_fund_build(&mut self) {
                 }
             }
         };
+        // Whether a note to myself has the quantum layer is known only once a
+        // saved key is read, or cannot be.
+        if !self.quantum_key_for_sign() {
+            return;
+        }
+        if let Some(why) = self.external_problem() {
+            self.view.ui.status = why.into();
+            return;
+        }
+        if self.compose_oversize {
+            self.view.ui.status = "Note too large to broadcast".into();
+            return;
+        }
+        if !self.view.ui.spend_enough {
+            let short = &self.view.compose.shortfall_sats;
+            self.view.ui.status = if short.is_empty() {
+                "selected coins don't cover the note + fee".into()
+            } else {
+                crate::copy::external_coins_short(short)
+            };
+            return;
+        }
         let src = self.funding.clone().unwrap();
         let change_index = self.funding_change_index;
         let plan =
@@ -3521,25 +3706,7 @@ pub fn on_fund_build(&mut self) {
                 return;
             }
             let output_x = self.ident.as_ref().map(|i| i.output_x()).unwrap_or_default();
-            let gift = if recipient.is_some() {
-                self.view.compose.gift_sats.trim().parse::<u64>().unwrap_or(DUST_SATS).max(DUST_SATS)
-            } else {
-                0
-            };
-            // Multi-recipient: the compose screen's extra To-chips — same
-            // treatment as `on_compose_send`'s watch branch.
-            let extra_recipients: Vec<&str> = self.to_addresses_extra.iter().map(String::as_str).collect();
-            let recipients = match app_core::compose::parse_dedupe_recipients(net, to.as_deref(), &extra_recipients) {
-                Ok(rc) => rc,
-                Err(e) => {
-                    self.view.ui.status = format!("{e}").into();
-                    return;
-                }
-            };
             let recipients_out: Vec<(Vec<u8>, u64)> = recipients.iter().map(|rc| (rc.spk.clone(), gift)).collect();
-            let recipient_addrs: Vec<String> =
-                if recipients.len() >= 2 { recipients.iter().map(|rc| rc.address.clone()).collect() } else { Vec::new() };
-            let chunk = self.store.as_ref().map(|st| st.chunk_size).unwrap_or(DEFAULT_CHUNK);
             match app_core::psbt_build::build_watch_funded_note_psbt_multi(
                 &output_x, &plan, &text, &recipients_out, chunk, self.effective_lock_time(),
             ) {
@@ -3553,7 +3720,7 @@ pub fn on_fund_build(&mut self) {
                         .count();
                     self.watch_spend = None;
                     self.watch_note = Some(WatchNote {
-                        text: text.clone(),
+                        text: Zeroizing::new(text.clone()),
                         recipient: to.clone(),
                         recipients: recipient_addrs,
                         gift,
@@ -3597,19 +3764,40 @@ pub fn on_fund_build(&mut self) {
             identity: &identity,
             text: &text,
             private,
-            recipient: recipient.as_ref(),
-            max_op_return_bytes: DEFAULT_CHUNK,
+            recipient: None, // `recipients` below
+            max_op_return_bytes: chunk,
             network: net,
         };
-        match build_funding_psbt(&plan, &np, self.effective_lock_time()) {
+        match app_core::psbt_build::build_funding_psbt_multi(&plan, &np, &recipients, gift, self.effective_lock_time()) {
             Ok(built) => {
                 let n = coins.len();
-                let cost =
-                    format!("fee {} sats · {n} input{}", built.fee, if n == 1 { "" } else { "s" });
+                let nr = recipients.len();
+                let cost = format!(
+                    "{} note · fee {} sats · {n} input{}{}",
+                    if private { "private" } else { "public" },
+                    built.fee,
+                    if n == 1 { "" } else { "s" },
+                    gift_cost_suffix(nr, gift),
+                );
+                let chunks = built.psbt.unsigned_tx.output.iter().filter(|o| o.script_pubkey.is_op_return()).count();
+                println!("cb: fund-build ok recipients={nr} gift={gift} chunks={chunks}");
                 self.watch_spend = None; // this sign screen serves external funding
-                self.watch_note = None;
+                self.watch_note = Some(WatchNote {
+                    text: Zeroizing::new(text),
+                    recipient: to,
+                    recipients: recipient_addrs,
+                    gift,
+                    chunks,
+                    fee: built.fee,
+                    change: 0, // funding change isn't an own coin
+                    spent: Vec::new(),
+                    funded: self.active_funding_pill(),
+                    is_watch: false,
+                    private,
+                    dust_to_self: true,
+                    change_spent: Vec::new(),
+                });
                 self.show_psbt_sign_screen(built, cost);
-                println!("cb: fund-build ok");
             }
             Err(e) => self.view.ui.status = format!("{e}").into(),
         }
@@ -3736,7 +3924,7 @@ pub fn on_compose_send(&mut self) {
                         .count();
                     self.watch_spend = None;
                     self.watch_note = Some(WatchNote {
-                        text: text.clone(),
+                        text: Zeroizing::new(text.clone()),
                         recipient: to.clone(),
                         recipients: recipient_addrs,
                         gift,
@@ -4461,7 +4649,7 @@ pub fn on_compose_send_mixed(&mut self) {
             // external wallet to complete its own via screens 13/14.
             self.watch_spend = None;
             self.watch_note = Some(WatchNote {
-                text: text.clone(),
+                text: Zeroizing::new(text.clone()),
                 recipient: to.clone(),
                 recipients: recipient_addrs.clone(),
                 gift,
