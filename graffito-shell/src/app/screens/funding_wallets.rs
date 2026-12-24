@@ -64,6 +64,7 @@ pub fn refresh_funding_list(&mut self) {
         })
         .collect();
     st.view.ui.funding_wallets = rows;
+    st.update_needs_funding();
 }
 
 /// Make a saved wallet the active funding source: scan it, cache its balance,
@@ -170,6 +171,7 @@ pub fn apply_funding_activation(
             st.funding_change_index = scan.next_change_index;
             st.funding = Some(src);
             st.active_funding_id = Some(id.to_string());
+            st.payfrom_pick_gone = None;
             // Seed the single-source scratch selection from this wallet's
             // coins (or its remembered cross-wallet selection), so
             // `sync_and_finalize_payfrom` mirrors the wallet into

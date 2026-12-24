@@ -310,6 +310,8 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
         funding_act_gen: 0,
         payfrom_scan: None,
         payfrom_scan_gen: 0,
+        coins_known: CoinsKnown::default(),
+        payfrom_pick_gone: None,
         refresh_scan: None,
         refresh_scan_gen: 0,
         bump_fetch: None,

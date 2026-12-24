@@ -2944,6 +2944,15 @@ public struct HomeView: Equatable, Hashable {
      * shows its "Note published" notice once per increment.
      */
     public var publishedSeq: UInt64
+    /**
+     * Native-only (2026-12-24): true only when it is KNOWN that nothing in
+     * Pay from can pay for a note: no coins in this notebook or on the change
+     * chain, none in the spending wallet when it is on, and none in any saved
+     * external wallet. False while one of these was not scanned in this
+     * session, and after a scan of it that failed, so a client never sends the
+     * user to Receive on a guess. It says nothing about the notes shown.
+     */
+    public var needsFunding: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -2978,7 +2987,15 @@ public struct HomeView: Equatable, Hashable {
          * Native-only: counts successful note publishes (compose broadcast
          * accepted), starting at 0 and never decreasing in a session. A client
          * shows its "Note published" notice once per increment.
-         */publishedSeq: UInt64) {
+         */publishedSeq: UInt64, 
+        /**
+         * Native-only (2026-12-24): true only when it is KNOWN that nothing in
+         * Pay from can pay for a note: no coins in this notebook or on the change
+         * chain, none in the spending wallet when it is on, and none in any saved
+         * external wallet. False while one of these was not scanned in this
+         * session, and after a scan of it that failed, so a client never sends the
+         * user to Receive on a guess. It says nothing about the notes shown.
+         */needsFunding: Bool) {
         self.addressQr = addressQr
         self.balanceLine = balanceLine
         self.notebookTitle = notebookTitle
@@ -2988,6 +3005,7 @@ public struct HomeView: Equatable, Hashable {
         self.notesMore = notesMore
         self.filterOnlyMode = filterOnlyMode
         self.publishedSeq = publishedSeq
+        self.needsFunding = needsFunding
     }
 
     
@@ -3014,7 +3032,8 @@ public struct FfiConverterTypeHomeView: FfiConverterRustBuffer {
                 notesTotal: FfiConverterInt32.read(from: &buf), 
                 notesMore: FfiConverterInt32.read(from: &buf), 
                 filterOnlyMode: FfiConverterBool.read(from: &buf), 
-                publishedSeq: FfiConverterUInt64.read(from: &buf)
+                publishedSeq: FfiConverterUInt64.read(from: &buf), 
+                needsFunding: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -3028,6 +3047,7 @@ public struct FfiConverterTypeHomeView: FfiConverterRustBuffer {
         FfiConverterInt32.write(value.notesMore, into: &buf)
         FfiConverterBool.write(value.filterOnlyMode, into: &buf)
         FfiConverterUInt64.write(value.publishedSeq, into: &buf)
+        FfiConverterBool.write(value.needsFunding, into: &buf)
     }
 }
 
@@ -10799,6 +10819,12 @@ public enum PayFromAction: Equatable, Hashable {
      */
     case payfromExpand(String
     )
+    /**
+     * Native-only: scan one external wallet (its id) again and show its coins
+     * in its Pay-from panel, also when an earlier scan found none.
+     */
+    case rescanWallet(String
+    )
 
 
 
@@ -10831,6 +10857,9 @@ public struct FfiConverterTypePayFromAction: FfiConverterRustBuffer {
         case 4: return .payfromExpand(try FfiConverterString.read(from: &buf)
         )
         
+        case 5: return .rescanWallet(try FfiConverterString.read(from: &buf)
+        )
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -10856,6 +10885,11 @@ public struct FfiConverterTypePayFromAction: FfiConverterRustBuffer {
         
         case let .payfromExpand(v1):
             writeInt(&buf, Int32(4))
+            FfiConverterString.write(v1, into: &buf)
+            
+        
+        case let .rescanWallet(v1):
+            writeInt(&buf, Int32(5))
             FfiConverterString.write(v1, into: &buf)
             
         }

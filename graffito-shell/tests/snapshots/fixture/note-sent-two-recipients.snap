@@ -627,6 +627,7 @@ Views {
         notes_more: 0,
         filter_only_mode: false,
         published_seq: 0,
+        needs_funding: false,
     },
     note: NoteView {
         note_detail: "Invoice 0042 settled, thanks! Receipt is in the shared folder.\n\nid: b36a07f3…\nkind: own · directed · public\ntxids: b36a07f3b92ce74065be02254fc7ce3f7291bbb4adf73df34d7a24d499580abb\nheight: 214530\nto (2): bcrt1p7d86ep54kqwzyke26cz6uux398tmweaf0valsqtc3aukp22wvzsq7aanpq\n    bcrt1pvw5tlt0sh8fljfxp7mzrsa7vcqwm32dnu3n38wag59xre8sglfaq6wkmn0\n",

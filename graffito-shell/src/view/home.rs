@@ -28,6 +28,13 @@ pub struct HomeView {
     /// accepted), starting at 0 and never decreasing in a session. A client
     /// shows its "Note published" notice once per increment.
     pub published_seq: u64,
+    /// Native-only (2026-12-24): true only when it is KNOWN that nothing in
+    /// Pay from can pay for a note: no coins in this notebook or on the change
+    /// chain, none in the spending wallet when it is on, and none in any saved
+    /// external wallet. False while one of these was not scanned in this
+    /// session, and after a scan of it that failed, so a client never sends the
+    /// user to Receive on a guess. It says nothing about the notes shown.
+    pub needs_funding: bool,
 }
 
 impl Default for HomeView {
@@ -42,6 +49,7 @@ impl Default for HomeView {
             notes_more: Default::default(),
             filter_only_mode: Default::default(),
             published_seq: Default::default(),
+            needs_funding: Default::default(),
         }
     }
 }

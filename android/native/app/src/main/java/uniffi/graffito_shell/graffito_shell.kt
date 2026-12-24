@@ -2922,6 +2922,16 @@ data class HomeView (
      * shows its "Note published" notice once per increment.
      */
     var `publishedSeq`: kotlin.ULong
+    , 
+    /**
+     * Native-only (2026-12-24): true only when it is KNOWN that nothing in
+     * Pay from can pay for a note: no coins in this notebook or on the change
+     * chain, none in the spending wallet when it is on, and none in any saved
+     * external wallet. False while one of these was not scanned in this
+     * session, and after a scan of it that failed, so a client never sends the
+     * user to Receive on a guess. It says nothing about the notes shown.
+     */
+    var `needsFunding`: kotlin.Boolean
     
 ){
     
@@ -2947,6 +2957,7 @@ public object FfiConverterTypeHomeView: FfiConverterRustBuffer<HomeView> {
             FfiConverterInt.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterULong.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -2959,7 +2970,8 @@ public object FfiConverterTypeHomeView: FfiConverterRustBuffer<HomeView> {
             FfiConverterInt.allocationSize(value.`notesTotal`) +
             FfiConverterInt.allocationSize(value.`notesMore`) +
             FfiConverterBoolean.allocationSize(value.`filterOnlyMode`) +
-            FfiConverterULong.allocationSize(value.`publishedSeq`)
+            FfiConverterULong.allocationSize(value.`publishedSeq`) +
+            FfiConverterBoolean.allocationSize(value.`needsFunding`)
     )
 
     override fun write(value: HomeView, buf: ByteBuffer) {
@@ -2972,6 +2984,7 @@ public object FfiConverterTypeHomeView: FfiConverterRustBuffer<HomeView> {
             FfiConverterInt.write(value.`notesMore`, buf)
             FfiConverterBoolean.write(value.`filterOnlyMode`, buf)
             FfiConverterULong.write(value.`publishedSeq`, buf)
+            FfiConverterBoolean.write(value.`needsFunding`, buf)
     }
 }
 
@@ -10289,6 +10302,19 @@ sealed class PayFromAction {
         companion object
     }
     
+    /**
+     * Native-only: scan one external wallet (its id) again and show its coins
+     * in its Pay-from panel, also when an earlier scan found none.
+     */
+    data class RescanWallet(
+        val v1: kotlin.String) : PayFromAction()
+        
+    {
+        
+
+        companion object
+    }
+    
 
     
 
@@ -10314,6 +10340,9 @@ public object FfiConverterTypePayFromAction : FfiConverterRustBuffer<PayFromActi
                 )
             3 -> PayFromAction.FundingRefresh
             4 -> PayFromAction.PayfromExpand(
+                FfiConverterString.read(buf),
+                )
+            5 -> PayFromAction.RescanWallet(
                 FfiConverterString.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
@@ -10349,6 +10378,13 @@ public object FfiConverterTypePayFromAction : FfiConverterRustBuffer<PayFromActi
                 + FfiConverterString.allocationSize(value.v1)
             )
         }
+        is PayFromAction.RescanWallet -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
+            )
+        }
     }
 
     override fun write(value: PayFromAction, buf: ByteBuffer) {
@@ -10370,6 +10406,11 @@ public object FfiConverterTypePayFromAction : FfiConverterRustBuffer<PayFromActi
             }
             is PayFromAction.PayfromExpand -> {
                 buf.putInt(4)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is PayFromAction.RescanWallet -> {
+                buf.putInt(5)
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }

@@ -459,6 +459,7 @@ impl State {
         if st.change_coins_ctx != change_ctx {
             st.change_coins.clear();
             st.change_coins_ctx = None;
+            st.coins_known.change = false;
         }
         let fp = hex::encode(ident.output_x());
         let path = st
@@ -650,7 +651,7 @@ impl State {
             coins_overridden, consolidate_coins, compose_oversize, discovery_pending, boot_unlock_owed,
             spending_capable, spending_scanned, nb_expanded, sp_expanded, payfrom_aligning,
             compose_busy, payfrom_manual, wallet_tx_busy, account, nb_index, compose_fold_shown,
-            funding_change_index, scan_partial_new, wallet_gen, keys,
+            funding_change_index, scan_partial_new, wallet_gen, keys, coins_known, payfrom_pick_gone,
         } = self;
         *wallet_gen += 1;
         *boot_unlock_owed = None;
@@ -736,6 +737,8 @@ impl State {
         *nb_index = 0;
         *compose_fold_shown = 0;
         *funding_change_index = 0;
+        *coins_known = CoinsKnown::default();
+        *payfrom_pick_gone = None;
         *scan_partial_new = 0;
         self.reset_session_lists();
         self.forget_wallet_views();
@@ -793,6 +796,7 @@ impl State {
         self.spending_source = None;
         self.spending_coins.clear();
         self.spending_scanned = false;
+        self.coins_known.spending = false;
         // Home's notes-list window (history-scaling): an expanded list from
         // the PREVIOUSLY active notebook must never leak into a freshly
         // opened one (see `update_home_notes`).

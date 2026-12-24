@@ -203,6 +203,7 @@ pub fn update_wallet_coins(&mut self) {
     }
     let n = coins.len();
     st.view.ui.coins = coins;
+    st.update_needs_funding();
     // The aggregate (both pools) belongs ONLY on the Settings Coins card,
     // which has no segments of its own. The Coins SCREEN's notebook segment
     // and the notebook-consolidate confirm keep the notebook-only line —

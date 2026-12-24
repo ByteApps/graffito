@@ -29,6 +29,7 @@ pub fn on_toggle_coin(&mut self, source: String, outpoint: String) {
                     coins.push(key);
                 }
                 self.mixed_sync_source(&source, &coins);
+                self.payfrom_pick_gone = None;
                 self.payfrom_manual = true; // explicit pick — CHANGE 5 stops re-defaulting it
                 self.payfrom_active_source = source.clone();
                 if source == "notebook" || source == "spending" {
@@ -86,6 +87,16 @@ pub fn on_payfrom_expand(&mut self, source: String) {
         }
         self.update_payfrom_panels();
         self.refresh_funding_list();
+    }
+
+/// Scan one external wallet again and show its coins in its panel. An unknown
+/// id does nothing. The rest is [`State::start_payfrom_scan`].
+pub fn on_rescan_wallet(&mut self, id: String) {
+        if !self.funding_wallets.iter().any(|fw| fw.id == id) {
+            return;
+        }
+        println!("cb: payfrom rescan-wallet");
+        self.start_payfrom_scan(&id);
     }
 
 pub fn on_funding_refresh(&mut self) {

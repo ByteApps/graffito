@@ -191,6 +191,7 @@ record HomeView
   notes_more: i32
   filter_only_mode: bool
   published_seq: u64
+  needs_funding: bool
 record ImportKeyView
   import_text: Secret
   import_feedback: String
@@ -761,6 +762,7 @@ enum PayFromAction
   SetCoinStrategy(i32)
   FundingRefresh
   PayfromExpand(String)
+  RescanWallet(String)
 enum PrivateKeysAction
   PrivateSelect(String)
   PrivatePickNotebook(i32)

@@ -119,6 +119,9 @@ pub const SPENDING_SCANNED: &str = "";
 
 const SPENDING_SCAN_FAILED: &str = "spending wallet scan failed: ";
 
+/// Sign with an external wallet, after a rescan found none of the chosen coins.
+pub const CHOSEN_COINS_GONE: &str = "The coins you chose are gone. Choose coins in Pay from.";
+
 /// `ui.status` after a failed scan of the spending wallet.
 pub fn spending_scan_failed(why: &str) -> String {
     format!("{SPENDING_SCAN_FAILED}{why}")

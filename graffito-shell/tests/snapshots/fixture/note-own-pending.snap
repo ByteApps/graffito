@@ -627,6 +627,7 @@ Views {
         notes_more: 0,
         filter_only_mode: false,
         published_seq: 0,
+        needs_funding: false,
     },
     note: NoteView {
         note_detail: "Testing the mempool path before the weekend.\n\nid: 68d13bfc…\nkind: own · public\ntxids: 68d13bfc008a9d117dac0709899acf93c186922f50961dccbfb9bfe5162c1ddf\nheight: unconfirmed\n",

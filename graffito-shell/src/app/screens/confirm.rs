@@ -950,6 +950,9 @@ pub fn on_confirm_broadcast(&mut self) {
         }
         let Some(pending) = self.pending_broadcast.clone() else { return };
         println!("cb: confirm broadcast kind={} txid={}", pending.kind, pending.txid);
+        // The coins change with this: what earlier scans said no longer holds.
+        self.coins_known = CoinsKnown::default();
+        self.update_needs_funding();
         match pending.payload {
             PendingPayload::Psbt => {
                 // Self-managed: reads State.signed_psbt directly, sets its

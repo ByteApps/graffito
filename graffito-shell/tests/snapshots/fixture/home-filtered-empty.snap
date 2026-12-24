@@ -479,6 +479,7 @@ Views {
         notes_more: 0,
         filter_only_mode: false,
         published_seq: 0,
+        needs_funding: false,
     },
     note: NoteView {
         note_detail: "Bring the spare hardware wallet on Thursday, and the cable that fits it.\n\nid: c186922f…\nkind: received · directed · private\ntxids: c186922f50961dccbfb9bfe5162c1ddf179515a9728f1689511a44aedd330ae2\nheight: 214540\nfrom: bcrt1p7d86ep54kqwzyke26cz6uux398tmweaf0valsqtc3aukp22wvzsq7aanpq\nto: bcrt1p8wpt9v4frpf3tkn0srd97pksgsxc5hs52lafxwru9kgeephvs7rqjeprhg\n",

@@ -149,7 +149,7 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
             | ComposeAction::ComposeDefaultsReturn | ComposeAction::ChangeFee | ComposeAction::AddFunds)
         | Action::Change(ChangeAction::ChangeScan | ChangeAction::ChangePick(_))
         | Action::PayFrom(PayFromAction::ToggleCoin(..) | PayFromAction::SetCoinStrategy(_) | PayFromAction::FundingRefresh
-            | PayFromAction::PayfromExpand(_))
+            | PayFromAction::PayfromExpand(_) | PayFromAction::RescanWallet(_))
         | Action::Sweep(SweepAction::SetSweepTier(_) | SweepAction::SweepRateChanged | SweepAction::ToggleSweepFundExternal(_)
             | SweepAction::SetSweepLocktime(..))
         | Action::FundingWalletScreen(FundingWalletScreenAction::FundingChanged(_) | FundingWalletScreenAction::FundingScan

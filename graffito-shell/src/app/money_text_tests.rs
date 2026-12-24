@@ -254,7 +254,7 @@ fn a_huge_fee_rate_reads_as_a_problem() {
         st.view.sweep.sweep_fund_external = true;
         st.on_sweep_rate_changed();
         let line = &st.view.sweep.sweep_cost_line;
-        assert!(line.starts_with("funding wallet holds 500000 sats — fee needs"), "{rate}: {line}");
+        assert!(line.starts_with("external wallet holds 500000 sats — fee needs"), "{rate}: {line}");
     }
 }
 
@@ -297,7 +297,7 @@ fn an_estimate_with_an_outside_fee_wallet_matches_the_psbt() {
             st.on_sweep_send();
             if fund == 100 {
                 assert!(st.built_psbt.is_none());
-                assert!(line.starts_with("funding wallet holds 100 sats"), "{line}");
+                assert!(line.starts_with("external wallet holds 100 sats"), "{line}");
                 continue;
             }
             let b = st.built_psbt.as_ref().unwrap_or_else(|| panic!("{line} / {}", st.view.ui.status));
@@ -305,7 +305,7 @@ fn an_estimate_with_an_outside_fee_wallet_matches_the_psbt() {
             assert_eq!(
                 line,
                 format!(
-                    "destination receives {} sats in full · fee ~{} sats from the funding wallet ({} sats change back)",
+                    "destination receives {} sats in full · fee ~{} sats from the external wallet ({} sats change back)",
                     b.sent_to_recipient, b.fee, b.change
                 )
             );
@@ -938,7 +938,7 @@ fn end_spending_scan_of(st: &mut State, account: u32, scan: Result<app_core::fun
 }
 
 /// Back, as the driver's `NavBack` runs it.
-fn back(st: &mut State) {
+pub(super) fn back(st: &mut State) {
     assert!(st.nav_back(&std::sync::atomic::AtomicBool::new(false), &mut |_| {}));
 }
 
@@ -1770,7 +1770,7 @@ fn choosing_an_external_wallet_updates_the_cost_line_first() {
     assert!(st.funding.is_none());
     toggle_external(&mut st, true);
     assert_eq!(st.view.ui.screen, Route::FundingWallets);
-    assert_eq!(st.view.sweep.sweep_cost_line, "sweeps 50000 sats in full — pick a funding wallet for the fee");
+    assert_eq!(st.view.sweep.sweep_cost_line, "sweeps 50000 sats in full — pick an external wallet for the fee");
 }
 
 /// The form's fixtures send to the address their label names.

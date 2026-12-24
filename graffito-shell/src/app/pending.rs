@@ -2447,16 +2447,19 @@ pub fn apply_active_bundle(&mut self, bundle: Result<app_core::notes_core::bundl
                         st.store.as_ref().unwrap().tip_height
                     );
                     st.save_store();
+                    st.mark_notebook_coins(true);
                     st.set_sync_status(&crate::copy::up_to_date(stats.notes_seen));
                 }
                 Err(e) => {
                     let why = crate::app::util::without_addresses(&e.to_string());
+                    st.mark_notebook_coins(false);
                     st.set_sync_status(&crate::copy::apply_failed(&why));
                 }
             }
         }
         Err(e) => {
             println!("cb: refresh err={e}");
+            st.mark_notebook_coins(false);
             st.set_sync_status(&st.notes_scan_failed(&e));
         }
     }
@@ -2562,6 +2565,7 @@ pub fn apply_refresh_result(&mut self, r: RefreshResult) {
             &r.address[..12.min(r.address.len())]
         );
         st.last_scan_paths = Some((r.paths, r.pages));
+        st.mark_notebook_coins(true);
         st.set_sync_status(crate::copy::UP_TO_DATE);
         st.update_home();
         return;
@@ -2630,6 +2634,7 @@ pub fn apply_wallet_stores_refresh_result(&mut self, r: WalletStoresRefreshResul
     // needed. On error, leave `st.change_coins` at its last-known value
     // (same "don't clobber on failure" rule the spending scan uses)
     // rather than blanking a screen the user is actively looking at.
+    st.coins_known.change = r.change.is_ok();
     match &r.change {
         Ok(coins) => {
             println!("cb: change-coins n={}", coins.len());
@@ -3107,6 +3112,7 @@ pub fn apply_spending_refresh_result(&mut self, r: SpendingRefreshResult) {
         st.after_stale_spending_scan(joined);
         return;
     }
+    st.coins_known.spending = r.scan.is_ok();
     match r.scan {
         Ok(scan) => {
             // Discovery bookkeeping (used addresses + next indexes) comes
@@ -3182,6 +3188,7 @@ pub fn apply_spending_refresh_result(&mut self, r: SpendingRefreshResult) {
 /// [`spending_refresh_async`] first).
 pub fn update_spending_ui(&mut self) {
     let st = self;
+    st.update_needs_funding();
     st.view.ui.spending_capable = st.spending_capable;
     let enabled = st.store.as_ref().map(|s| s.spending.enabled).unwrap_or(false);
     st.view.ui.spending_enabled = enabled;

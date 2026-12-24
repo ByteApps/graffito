@@ -627,6 +627,7 @@ Views {
         notes_more: 0,
         filter_only_mode: false,
         published_seq: 0,
+        needs_funding: false,
     },
     note: NoteView {
         note_detail: "Landing page copy is ready for review.\n\nid: 65be0225…\nkind: received · directed · public\ntxids: 65be02254fc7ce3f7291bbb4adf73df34d7a24d499580abbc18e2048ec2044e7\nheight: unconfirmed\nfrom: bcrt1pvw5tlt0sh8fljfxp7mzrsa7vcqwm32dnu3n38wag59xre8sglfaq6wkmn0\nto: bcrt1p8wpt9v4frpf3tkn0srd97pksgsxc5hs52lafxwru9kgeephvs7rqjeprhg\n",

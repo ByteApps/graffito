@@ -1484,10 +1484,18 @@ pub fn update_payfrom_panels(&mut self) {
 /// A no-op once this wallet is either the live active one or already
 /// peek-cached — re-expanding just shows what's already there.
 pub fn payfrom_scan_wallet_for_display(&mut self, id: &str) {
-    let st = self;
-    if st.active_funding_id.as_deref() == Some(id) || st.payfrom_wallet_coins.contains_key(id) {
+    if self.active_funding_id.as_deref() == Some(id) || self.payfrom_wallet_coins.contains_key(id) {
         return;
     }
+    self.start_payfrom_scan(id);
+}
+
+/// The scan behind an external wallet's panel in Pay from: the first look
+/// ([`Self::payfrom_scan_wallet_for_display`]) and the rescan the user asks for
+/// (`PayFromAction::RescanWallet`). One at a time: a second ask for the wallet
+/// being scanned is ignored, another wallet takes over.
+pub fn start_payfrom_scan(&mut self, id: &str) {
+    let st = self;
     let net = st.network;
     let Some(idx) = st.funding_wallets.iter().position(|fw| fw.id == id) else { return };
     let descriptor = st.funding_wallets[idx].descriptor.clone();
@@ -1522,14 +1530,72 @@ pub fn payfrom_scan_wallet_for_display(&mut self, id: &str) {
         let result = open_client(&base, net, creds)
             .and_then(|client| client.scan_funding(&src, 20))
             .map_err(|e| format!("{e}"));
-        post(&poster, move |st| st.apply_payfrom_wallet_scan(gen, id_owned, result));
+        post(&poster, move |st| {
+            // An answer about another network or from another node says nothing here.
+            if st.network != net || st.base_url().as_deref() != Some(base.as_str()) {
+                st.drop_payfrom_scan(gen);
+            } else {
+                st.apply_payfrom_wallet_scan(gen, id_owned, result);
+            }
+        });
     });
 }
 
-/// Apply a finished [`payfrom_scan_wallet_for_display`] scan. A stale
-/// generation is dropped; a result that lands after the user left the
-/// Pay-from screen still caches the wallet's coins (display-only) but
-/// never navigates or changes the active funding source.
+/// End scan `gen` without using its answer.
+fn drop_payfrom_scan(&mut self, gen: u64) {
+    if self.payfrom_scan.as_ref().map(|a| a.gen) != Some(gen) {
+        return;
+    }
+    println!("cb: payfrom wallet scan stale-drop");
+    self.payfrom_scan = None;
+    self.view.ui.status = "".into();
+    self.refresh_funding_list();
+}
+
+/// Put a scan's coins where wallet `id`'s panel reads them, and take the chosen
+/// coins that are gone out of the selection. The active wallet's coins and
+/// change index are also what the next build and Review's change label read, so
+/// they move only while the user is choosing (Pay from, Compose, Change) and no
+/// build or send runs: a transaction already built or on Review keeps what it was
+/// built from.
+fn take_payfrom_coins(&mut self, id: &str, scan: app_core::funding::FundingScan) {
+    let choosing = matches!(self.view.ui.screen, Route::PayFrom | Route::Compose | Route::Change)
+        && !self.compose_busy
+        && !self.wallet_tx_busy;
+    let active = self.active_funding_id.as_deref() == Some(id);
+    if !choosing && (active || self.payfrom_wallet_coins.contains_key(id)) {
+        println!("cb: payfrom wallet scan coins kept");
+        return;
+    }
+    let source = format!("wallet:{id}");
+    let chosen = self.mixed_coins_for(&source);
+    let left: Vec<(String, u32)> =
+        chosen.iter().filter(|(t, v)| scan.utxos.iter().any(|c| &c.txid == t && c.vout == *v)).cloned().collect();
+    if left.len() < chosen.len() {
+        println!("cb: payfrom wallet scan chosen-gone={}", chosen.len() - left.len());
+        self.mixed_sync_source(&source, &left);
+        if self.payfrom_active_source == source {
+            self.selected_coins = left.clone();
+        }
+        if active && left.is_empty() {
+            self.payfrom_pick_gone = Some(id.to_string());
+        }
+    }
+    if active {
+        self.funding_coins = scan.utxos;
+        self.funding_change_index = scan.next_change_index;
+    } else {
+        self.payfrom_wallet_coins.insert(id.to_string(), scan.utxos);
+    }
+    if active || !chosen.is_empty() {
+        self.refresh_compose();
+    }
+}
+
+/// Apply a finished [`Self::start_payfrom_scan`]. A stale generation is
+/// dropped; a result that lands after the user left the Pay-from screen never
+/// navigates or changes the active funding source, and a failed one keeps the
+/// coins the panel had.
 pub fn apply_payfrom_wallet_scan(&mut self, gen: u64, id: String, result: Result<app_core::funding::FundingScan, String>) {
     let st = self;
     if st.payfrom_scan.as_ref().map(|a| a.gen) != Some(gen) {
@@ -1550,7 +1616,7 @@ pub fn apply_payfrom_wallet_scan(&mut self, gen: u64, id: String, result: Result
             st.funding_wallets[idx].next_change_index = scan.next_change_index;
             st.save_funding_wallets();
             let empty = scan.utxos.is_empty();
-            st.payfrom_wallet_coins.insert(id, scan.utxos);
+            st.take_payfrom_coins(&id, scan);
             st.view.ui.status = if empty && still_here { "wallet has no spendable coins yet".to_string() } else { String::new() }.into();
         }
         Err(e) => {
@@ -1598,6 +1664,39 @@ pub fn promote_wallet_active(&mut self, id: &str) {
     st.view.compose.pay_from_label = label.clone().into();
     st.view.ui.pay_from_balance = format!("{} sats", commas(balance)).into();
     println!("cb: pay-from wallet:{label}");
+}
+
+/// Note how a scan of the open notebook's own coins ended.
+pub fn mark_notebook_coins(&mut self, good: bool) {
+    let open = self.ident.as_ref().map(|i| (self.network, i.address.clone()));
+    self.coins_known.notebook = open.filter(|_| good);
+}
+
+/// Whether it is known that no source of Pay from can pay for a note: the same
+/// sources as [`Self::payfrom_state`], asked for any coin instead of the chosen
+/// ones. A coin locked by a transaction on its way still counts, because that
+/// money is not gone for sure. External wallets are scanned only when the user
+/// asks, so their last answer counts, as in the Pay-from rows; one never
+/// scanned is unknown. No network, no keys.
+pub fn nothing_can_pay(&self) -> bool {
+    let (Some(ident), Some(store)) = (&self.ident, &self.store) else { return false };
+    let known = &self.coins_known;
+    let notebook = known.notebook.as_ref().is_some_and(|(n, a)| *n == self.network && *a == ident.address)
+        && store.utxos.is_empty();
+    // A single-key wallet has no change chain to scan.
+    let has_change_chain = self.wallet_public.as_ref().is_none_or(|w| w.change_source().is_some());
+    let change = self.change_coins.is_empty() && (known.change || !has_change_chain);
+    let spending =
+        !(self.spending_capable && store.spending.enabled) || (known.spending && self.spending_coins.is_empty());
+    let external = self.funding_wallets.iter().all(|fw| fw.scanned && fw.coins == 0)
+        && self.funding_coins.is_empty()
+        && self.payfrom_wallet_coins.values().all(Vec::is_empty);
+    notebook && change && spending && external
+}
+
+/// Repaint `HomeView.needs_funding`. Called wherever a coin list is repainted.
+pub fn update_needs_funding(&mut self) {
+    self.view.home.needs_funding = self.nothing_can_pay();
 }
 
 pub fn payfrom_state(&self) -> PayfromState {
@@ -2519,7 +2618,7 @@ pub fn funding_compose_ui(&mut self, text: &str) {
             let addr0 = src.derive(0, 0).map(|d| d.address).unwrap_or_default();
             st.view.sweep.funding_summary = format!("{} · {} · {n} coin{} · {total} sats", src.kind.label(), short_addr(&addr0), if n == 1 { "" } else { "s" }).into();
         }
-        None => st.view.sweep.funding_summary = "Set a funding wallet".into(),
+        None => st.view.sweep.funding_summary = "Set an external wallet".into(),
     }
 
     let source_key = st
@@ -2528,7 +2627,8 @@ pub fn funding_compose_ui(&mut self, text: &str) {
         .map(|id| format!("wallet:{id}"))
         .unwrap_or_default();
     let remembered = st.mixed_coins_for(&source_key);
-    let sel: std::collections::HashSet<(String, u32)> = if remembered.is_empty() {
+    let pick_gone = st.payfrom_pick_gone.is_some() && st.payfrom_pick_gone == st.active_funding_id;
+    let sel: std::collections::HashSet<(String, u32)> = if remembered.is_empty() && !pick_gone {
         // First time this wallet is shown this session: default to every
         // scanned coin (matches the pre-rework behavior byte-for-byte) and
         // remember that as the baseline.
@@ -3357,7 +3457,12 @@ pub fn on_fund_build(&mut self) {
             return;
         }
         if self.funding.is_none() || self.funding_coins.is_empty() {
-            self.view.ui.status = "set a funding wallet first".into();
+            self.view.ui.status = "set an external wallet first".into();
+            return;
+        }
+        // The coins the user chose were gone at the last rescan: choose first.
+        if self.payfrom_pick_gone.is_some() && self.payfrom_pick_gone == self.active_funding_id {
+            self.view.ui.status = crate::copy::CHOSEN_COINS_GONE.into();
             return;
         }
         let net = self.network;
