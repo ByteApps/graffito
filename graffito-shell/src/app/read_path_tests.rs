@@ -1278,3 +1278,25 @@ fn the_activity_row_offers_speed_up_only_where_the_shared_predicate_accepts() {
     assert!(b("act-ok"));
     assert!(!b("act-funded"), "a funded note is refused by Speed up, so no button");
 }
+
+/// A wallet made from a WIF, hex key or xprv has no recovery phrase, so what
+/// the app says about reading or losing a note to yourself must name the key
+/// backup next to the phrase, in every password and quantum combination.
+#[test]
+fn self_note_texts_never_promise_a_recovery_phrase_alone() {
+    use app_core::notes_core::envelope::{FLAG_MLKEM as K, FLAG_PRIVATE as P, FLAG_PW as W};
+    let mut texts = vec![crate::copy::QUANTUM_KEY_READY.to_string(), crate::copy::QUANTUM_KEY_SAVED.to_string()];
+    for flags in [P, P | W, P | K, P | K | W] {
+        texts.push(readers_line(Some(flags), None, ""));
+    }
+    let (mut st, _) = notebook();
+    let mut n = rec("self-locked", NoteStatus::Confirmed, false, None, None);
+    n.pq_flags = K;
+    n.locked = Some(app_core::notes_core::pq::LockedBody::new_self(K, vec![1], [3; 36]));
+    refresh_note_unlock_ui(&mut st.view, &n);
+    texts.push(st.view.ui.note_unlock_caption.clone());
+    for t in &texts {
+        assert!(t.contains("recovery phrase or key backup"), "{t}");
+        assert!(!t.replace("recovery phrase or key backup", "").contains("recovery phrase"), "{t}");
+    }
+}

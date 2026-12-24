@@ -1,5 +1,6 @@
 //! View state of the Slint `QuantumKeys` global (generated layout, hand-maintained).
 
+use crate::items::QuantumKeyState;
 use crate::secret::{Secret};
 use crate::qr::{QrMatrix};
 
@@ -25,6 +26,10 @@ pub struct QuantumKeysView {
     pub pq_gen_extra: Secret,
     /// `in`.
     pub pq_imported_public_qr: QrMatrix,
+    /// Native-only: the saved quantum key as the read that opened the screen
+    /// left it. `None` after a removal too, `Saved` once it left memory in the
+    /// background (Export reads it again).
+    pub pq_key_state: QuantumKeyState,
 }
 
 impl Default for QuantumKeysView {
@@ -39,6 +44,7 @@ impl Default for QuantumKeysView {
             pq_import_error: Default::default(),
             pq_gen_extra: Default::default(),
             pq_imported_public_qr: Default::default(),
+            pq_key_state: Default::default(),
         }
     }
 }

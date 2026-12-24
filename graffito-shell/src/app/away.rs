@@ -140,6 +140,13 @@ impl State {
         if self.keys.pq_imported.as_ref().is_some_and(|k| self.keys.material.quantum_must_go(k.ek())) {
             self.drop_quantum_key();
         }
+        // Dropped with Compose behind another screen: repainted on the way back.
+        if matches!(self.view.ui.screen, Route::Compose | Route::PayFrom)
+            && self.view.compose.pq_key_state == QuantumKeyState::Ready
+            && self.keys.pq_imported.is_none()
+        {
+            self.refresh_compose();
+        }
     }
 
     /// The boot unlock read the key, and it was dropped only because the app was
@@ -207,6 +214,10 @@ impl State {
         println!("cb: away quantum-key dropped");
         if matches!(self.view.ui.screen, Route::Compose | Route::PayFrom) {
             self.refresh_compose();
+        }
+        // Also when its export was just closed, back to Settings.
+        if self.view.quantum_keys.pq_key_state == QuantumKeyState::Ready {
+            self.update_pq_keys_screen();
         }
     }
 }

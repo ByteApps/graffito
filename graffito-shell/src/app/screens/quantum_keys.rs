@@ -84,6 +84,10 @@ pub fn update_pq_keys_screen(&mut self) {
         .and_then(|i| app_core::pqkeys::receive_keypair(i, app_core::pqkeys::pq_alg(st.pq_level)))
         .map(|kp| app_core::pqkeys::fingerprint(&kp));
     st.view.quantum_keys.pq_key_fingerprint = fingerprint.unwrap_or_default().into();
+    // The screen reads the key when it opens, so "not asked" is a key that was
+    // just removed here: nothing is being checked.
+    let removed = st.keys.pq_look.saved == PqSaved::NotAsked && st.keys.pq_imported.is_none();
+    st.view.quantum_keys.pq_key_state = if removed { QuantumKeyState::None } else { st.quantum_key_state() };
     // Dropped in the background and saved: what is shown of it stays true.
     if st.keys.pq_imported.is_none() && st.keys.pq_look.saved == PqSaved::Yes && !st.view.ui.pq_import_fp.is_empty() {
         return;

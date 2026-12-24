@@ -121,6 +121,7 @@ record ComposeView
   card_fee_value: String
   gift_error: String
   gift_valid: bool
+  pq_key_state: QuantumKeyState
 record ConfirmView
   confirm_inputs: Vec<PsbtRow>
   confirm_outputs: Vec<PsbtRow>
@@ -355,6 +356,7 @@ record QuantumKeysView
   pq_import_error: String
   pq_gen_extra: Secret
   pq_imported_public_qr: QrMatrix
+  pq_key_state: QuantumKeyState
 record QuizView
   quiz_prompt: String
   quiz_answer: Secret
@@ -766,6 +768,13 @@ enum PrivateKeysAction
 enum QrZoomTarget
   ReceiveAddress
   PublicKeyRow(i32)
+enum QuantumKeyState
+  None
+  Checking
+  Saved
+  Ready
+  Unread
+  Lost
 enum QuantumKeysAction
   PqSetLevel(String)
   PqCopyPublic

@@ -276,18 +276,53 @@ fn quantum_keys_after_the_background() {
     app.tap(SettingsAction::OpenPqKeys);
     let fp = app.st.view.ui.pq_import_fp.clone();
     assert!(!fp.is_empty());
+    let state = |app: &App| {
+        let q = &app.st.view.quantum_keys;
+        // Export needs the key's line (checked below); its public QR stays too.
+        assert!(!q.pq_imported_public_qr.is_empty() && q.pq_import_error.is_empty());
+        q.pq_key_state
+    };
     for open in [false, true] {
         if open {
             app.tap(ModalsAction::PqImportedRevealPrivate);
             assert!(!app.st.view.modals.pq_imported_private_value.is_empty(), "read again");
+            assert_eq!(state(&app), QuantumKeyState::Ready);
         }
         app.st.keys.material.set(ABANDON.to_string().into(), SeedOrigin::KeyStore);
         go(&mut app.st);
         app.st.keys.material.come_back();
         assert!(app.st.keys.pq_imported.is_none() && app.st.view.modals.pq_imported_private_value.is_empty());
         assert_eq!(app.st.view.ui.screen, if open { Route::Settings } else { Route::QuantumKeys });
+        // As the drop left it: nothing repaints the screen for us here.
+        assert_eq!((state(&app), &app.st.view.ui.pq_import_fp), (QuantumKeyState::Saved, &fp));
         app.st.update_pq_keys_screen();
-        assert_eq!(app.st.view.ui.pq_import_fp, fp);
+        assert_eq!((state(&app), &app.st.view.ui.pq_import_fp), (QuantumKeyState::Saved, &fp));
+    }
+}
+
+/// Dropped on a screen that Compose is behind: Compose does not go on saying
+/// that the key is in memory.
+#[test]
+fn compose_behind_another_screen_says_saved_after_the_background() {
+    for confirm in [false, true] {
+        let mut app = launched(false, armor(7));
+        app.open_note_to_self();
+        app.quantum(0, QuantumAnswer::Read(armor(7)));
+        assert_eq!(app.st.view.compose.pq_key_state, QuantumKeyState::Ready);
+        if confirm {
+            app.sign(armor(7));
+            assert_eq!(app.sealed_to(), Some(7));
+        } else {
+            app.tap(SettingsAction::OpenPqKeys);
+        }
+        assert_ne!(app.st.view.ui.screen, Route::Compose);
+        app.st.keys.material.set(ABANDON.to_string().into(), SeedOrigin::KeyStore);
+        go(&mut app.st);
+        app.st.keys.material.come_back();
+        app.tap(if confirm { UiAction::ConfirmCancel } else { UiAction::NavBack });
+        let c = &app.st.view.compose;
+        assert_eq!((app.st.view.ui.screen, c.pq_key_state), (Route::Compose, QuantumKeyState::Saved), "confirm={confirm}");
+        assert_eq!(c.pq_mlkem_caption, copy::QUANTUM_KEY_SAVED);
     }
 }
 

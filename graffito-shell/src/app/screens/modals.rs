@@ -339,6 +339,7 @@ pub fn on_pq_replace_cancel(&mut self) {
 pub fn on_pq_imported_reveal_private(&mut self) {
         // It leaves memory in the background, with this screen still open.
         self.ensure_pq_imported_loaded();
+        self.update_pq_keys_screen();
         let Some(kp) = self.keys.pq_imported.as_ref() else {
             self.view.quantum_keys.pq_import_error = self.quantum_key_problem().into();
             return;

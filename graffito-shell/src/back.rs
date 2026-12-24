@@ -210,7 +210,10 @@ pub fn back_step(ui: &UiView) -> BackStep {
         // dialog's flag can still be set here). The screen's secret fields
         // (`pq_import_text`, `pq_gen_extra`) live outside the `Ui` view, so
         // `State::nav_back` wipes them once this step has left the screen.
-        return Seq(vec![BackOp::Set(P::PqShowReplaceConfirm(false)), BackOp::Set(P::Screen(Route::Settings))]);
+        // `return_screen == QuantumKeys` marks it as opened from Compose
+        // (`on_open_pq_keys`); nothing else sets that value.
+        let to = if ui.return_screen == Route::QuantumKeys { Route::Compose } else { Route::Settings };
+        return Seq(vec![BackOp::Set(P::PqShowReplaceConfirm(false)), BackOp::Set(P::Screen(to))]);
     }
     if s == Route::Terms {
         if ui.terms_accept_mode {
