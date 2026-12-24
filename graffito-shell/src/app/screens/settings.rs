@@ -2017,12 +2017,14 @@ pub fn on_reveal_public(&mut self) {
     pub fn on_reveal_private(&mut self) {
         self.view.ui.status = "".into();
         let wallet = self.wallet_poster();
+        let cell = self.keys.material.clone();
         std::thread::spawn(move || {
             // A panicked read still answers, or `reveal_asked` would stay set
             // and every later prompt be refused.
             let r = std::panic::catch_unwind(|| keychain::reveal_secret(KEYCHAIN_ACCOUNT, "reveal your keys"))
                 .unwrap_or_else(|_| Err(boot_keys::KEYCHAIN_WORKER_FAILED.to_string()));
-            wallet.post(move |st| st.apply_reveal_private(r));
+            let r = cell.hold_for_return(r);
+            wallet.post(move |st| st.apply_reveal_private(r.take()));
         });
         self.keys.reveal_asked = true;
     }
@@ -2031,6 +2033,10 @@ pub fn on_reveal_public(&mut self) {
         self.keys.reveal_asked = false;
         self.note_seed_read(&r);
         match r {
+            Ok(Some(_)) if self.keys.material.is_away() => {
+                println!("cb: reveal-private away");
+                self.view.ui.status = "authentication cancelled".into();
+            }
             Ok(Some(secret)) => {
                 match app_core::keyexport::export_formats(&secret, self.network, self.account, self.nb_index)
                 {

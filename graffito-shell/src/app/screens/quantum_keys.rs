@@ -84,6 +84,10 @@ pub fn update_pq_keys_screen(&mut self) {
         .and_then(|i| app_core::pqkeys::receive_keypair(i, app_core::pqkeys::pq_alg(st.pq_level)))
         .map(|kp| app_core::pqkeys::fingerprint(&kp));
     st.view.quantum_keys.pq_key_fingerprint = fingerprint.unwrap_or_default().into();
+    // Dropped in the background and saved: what is shown of it stays true.
+    if st.keys.pq_imported.is_none() && st.keys.pq_look.saved == PqSaved::Yes && !st.view.ui.pq_import_fp.is_empty() {
+        return;
+    }
     let import_line = st.keys.pq_imported.as_ref().map(|kp| {
         format!(
             "{} · {}",

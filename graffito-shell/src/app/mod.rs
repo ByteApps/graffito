@@ -12,6 +12,7 @@ pub mod screens;
 pub mod util;
 pub mod key_state;
 mod seed_cell;
+pub(crate) mod away;
 pub(crate) mod unlock;
 
 pub use graffito_platform::keychain;
@@ -1918,6 +1919,8 @@ mod money_text_tests;
 mod wallet_public_tests;
 #[cfg(test)]
 mod seed_cell_tests;
+#[cfg(test)]
+mod away_tests;
 #[cfg(test)]
 mod unlock_tests;
 #[cfg(test)]

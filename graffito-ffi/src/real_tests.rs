@@ -12,6 +12,9 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
+#[path = "away_tests.rs"]
+mod away;
+
 static REAL_LOCK: Mutex<()> = Mutex::new(());
 
 /// The in-memory test keychain, and only that. `GRAFFITO_KEYCHAIN_MEMORY` is

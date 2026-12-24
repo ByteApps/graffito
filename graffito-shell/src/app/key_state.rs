@@ -93,6 +93,8 @@ pub(in crate::app) struct PqLook {
     /// The key store showed a key. Until a Sign was refused because it is not
     /// found any more, "nothing found" is not "no key".
     pub(in crate::app) seen: bool,
+    /// The last read was for a Sign, and it was refused because of that.
+    pub(in crate::app) gone: bool,
 }
 
 impl PqLook {
@@ -115,6 +117,7 @@ impl PqLook {
             PqSaved::Unknown => self.seen,
             PqSaved::NotAsked | PqSaved::No => false,
         };
+        self.gone = false;
         self.saved = saved;
         self.ask = None;
     }
@@ -233,6 +236,9 @@ impl State {
     /// does not count as readable, nor does an answer already asked for.
     pub(in crate::app) fn store_seed(&mut self, text: &str) -> Result<(), String> {
         let synced = self.icloud_backup;
+        // Not dropped while the write runs: if it fails, this may be the last copy.
+        let before = self.keys.material.origin();
+        self.keys.material.set_origin(SeedOrigin::SessionOnly);
         #[cfg(test)]
         let r = match FAIL_NEXT_SEED_STORE.with(|f| f.replace(false)) {
             true => Err("store test seam".to_string()),
@@ -242,7 +248,12 @@ impl State {
         let r = keychain::store_secret_protected(KEYCHAIN_ACCOUNT, text.trim(), synced);
         if r.is_err() {
             self.seed_store_failures += 1;
-            self.keys.material.set_origin(SeedOrigin::SessionOnly);
+            // It may have been dropped just before the write began.
+            if !self.has_material() && self.opens_this_wallet(text) {
+                self.keys.material.set(Zeroizing::new(text.trim().to_string()), SeedOrigin::SessionOnly);
+            }
+        } else if let Some(origin) = before {
+            self.keys.material.set_origin(origin);
         }
         r
     }
@@ -377,11 +388,10 @@ impl State {
             SeedSource::Save | SeedSource::ReadBack => SeedOrigin::KeyStore,
             // The seed already held (another notebook, account or network)
             // stays what it was; any other text came from outside.
-            SeedSource::InHand if st.keys.material.holds(material_str) => {
-                st.keys.material.origin().unwrap_or(SeedOrigin::SessionOnly)
-            }
-            SeedSource::InHand => SeedOrigin::SessionOnly,
+            SeedSource::InHand => st.keys.material.origin_of(material_str),
         };
+        // Refused in the background: the wallet opens all the same, and the next
+        // tap that needs the seed asks for it.
         st.keys.material.set(Zeroizing::new(material_str.trim().to_string()), origin);
         // U7 (Bitcoin Core RPC ranged-watch wiring): (re)computed HERE, the
         // established choke point for every (identity, account, network)

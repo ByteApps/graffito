@@ -564,6 +564,30 @@ impl GraffitoApp {
         }
     }
 
+    /// The app left the screen (Android `onStop` outside a configuration
+    /// change, iOS `didEnterBackground`): the decrypted recovery phrase or key
+    /// is wiped before this returns, also while a file dialog is open, and is
+    /// not taken into memory again before `entered_foreground`. A key that was
+    /// never saved, or that the key store cannot be shown to still have, stays.
+    /// An open private key is closed a moment later, back to Settings. A new
+    /// phrase, dice, the quiz, a typed import, a draft and a signed transaction
+    /// stay. Shows no prompt. Any thread; returns within half a second, at once
+    /// as a rule. A no-op in fixture mode and after `shutdown`.
+    pub fn entered_background(&self) {
+        if let Some(real) = &self.real {
+            real.entered_background();
+        }
+    }
+
+    /// The app is on the screen again. Nothing is asked here: the next tap that
+    /// needs the key asks once and goes on. Call it on every return; until
+    /// then no tap can unlock. A no-op in fixture mode and after `shutdown`.
+    pub fn entered_foreground(&self) {
+        if let Some(real) = &self.real {
+            real.entered_foreground();
+        }
+    }
+
     /// False once a real app's shell thread has failed or been shut down
     /// (listeners got `ViewSection::Failed` on failure); a dead app drops
     /// `dispatch` and `set_input`, loudly in the log. Always true in

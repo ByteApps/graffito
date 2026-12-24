@@ -1027,6 +1027,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_graffito_ffi_checksum_method_graffitoapp_dispatched(
     ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_entered_background(
+    ): Int
+    external fun uniffi_graffito_ffi_checksum_method_graffitoapp_entered_foreground(
+    ): Int
     external fun uniffi_graffito_ffi_checksum_method_graffitoapp_entropy_source(
     ): Int
     external fun uniffi_graffito_ffi_checksum_method_graffitoapp_export_psbt(
@@ -1208,6 +1212,10 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_dispatched(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_entered_background(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_graffito_ffi_fn_method_graffitoapp_entered_foreground(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_entropy_source(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBufferEntropySourceView.ByValue
     external fun uniffi_graffito_ffi_fn_method_graffitoapp_export_psbt(`ptr`: Long,uniffi_out_err: Pointer, 
@@ -1515,6 +1523,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_dispatched() and 0xFFFF) != 8451) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_entered_background() and 0xFFFF) != 14846) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_entered_foreground() and 0xFFFF) != 38666) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_entropy_source() and 0xFFFF) != 49137) {
@@ -2851,6 +2865,26 @@ public interface GraffitoAppInterface {
      */
     fun `dispatched`(): List<Action>
     
+    /**
+     * The app left the screen (Android `onStop` outside a configuration
+     * change, iOS `didEnterBackground`): the decrypted recovery phrase or key
+     * is wiped before this returns, also while a file dialog is open, and is
+     * not taken into memory again before `entered_foreground`. A key that was
+     * never saved, or that the key store cannot be shown to still have, stays.
+     * An open private key is closed a moment later, back to Settings. A new
+     * phrase, dice, the quiz, a typed import, a draft and a signed transaction
+     * stay. Shows no prompt. Any thread; returns within half a second, at once
+     * as a rule. A no-op in fixture mode and after `shutdown`.
+     */
+    fun `enteredBackground`()
+    
+    /**
+     * The app is on the screen again. Nothing is asked here: the next tap that
+     * needs the key asks once and goes on. Call it on every return; until
+     * then no tap can unlock. A no-op in fixture mode and after `shutdown`.
+     */
+    fun `enteredForeground`()
+    
     fun `entropySource`(): EntropySourceView
     
     fun `exportPsbt`(): ExportPsbtView
@@ -3322,6 +3356,46 @@ open class GraffitoApp: Disposable, AutoCloseable, GraffitoAppInterface
     }
     )
     }
+    
+
+    
+    /**
+     * The app left the screen (Android `onStop` outside a configuration
+     * change, iOS `didEnterBackground`): the decrypted recovery phrase or key
+     * is wiped before this returns, also while a file dialog is open, and is
+     * not taken into memory again before `entered_foreground`. A key that was
+     * never saved, or that the key store cannot be shown to still have, stays.
+     * An open private key is closed a moment later, back to Settings. A new
+     * phrase, dice, the quiz, a typed import, a draft and a signed transaction
+     * stay. Shows no prompt. Any thread; returns within half a second, at once
+     * as a rule. A no-op in fixture mode and after `shutdown`.
+     */override fun `enteredBackground`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_entered_background(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    /**
+     * The app is on the screen again. Nothing is asked here: the next tap that
+     * needs the key asks once and goes on. Call it on every return; until
+     * then no tap can unlock. A no-op in fixture mode and after `shutdown`.
+     */override fun `enteredForeground`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_graffito_ffi_fn_method_graffitoapp_entered_foreground(
+        it,
+        _status)
+}
+    }
+    
     
 
     override fun `entropySource`(): EntropySourceView {

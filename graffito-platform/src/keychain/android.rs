@@ -1119,10 +1119,12 @@ fn log_len(op: &str, n: usize) {
 
 /// Is there a saved identity to restore, without unlocking it? The wrapped
 /// blob's presence is the whole answer here — no Keystore round-trip, so no
-/// biometric prompt. Mirrors the Apple probe the launch path uses.
+/// biometric prompt. Mirrors the Apple probe the launch path uses. A file
+/// system that gives no answer counts as "yes": Welcome must not offer a new
+/// wallet as if there were none.
 pub fn identity_exists(account: &str) -> bool {
     crate::trace::call();
-    blob_path(account).exists()
+    blob_path(account).try_exists().unwrap_or(true)
 }
 
 /// [`identity_exists`], which also says when the file system gave no answer.

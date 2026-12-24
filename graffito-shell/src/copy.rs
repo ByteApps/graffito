@@ -37,6 +37,10 @@ pub const UNLOCK_OTHER_WALLET: &str = "Could not unlock: the saved key belongs t
 /// `ui.status` when Sign needs the imported quantum key and cannot read it.
 pub const QUANTUM_KEY_UNREAD: &str = "Could not read your quantum key, so nothing was signed.";
 
+/// The same, for a key that was there before and is not found any more. The
+/// next Sign goes on without it.
+pub const QUANTUM_KEY_GONE: &str = "Your quantum key is no longer saved on this device, so nothing was signed. If you sign again, the note goes without quantum protection.";
+
 /// The same, and Compose's explanation, for a key that can never be opened again.
 pub const QUANTUM_KEY_LOST: &str = "Your saved quantum key can no longer be opened. Remove it in Quantum keys, or turn quantum protection off for this note.";
 

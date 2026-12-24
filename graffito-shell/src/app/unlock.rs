@@ -203,7 +203,7 @@ impl State {
         }
         println!("cb: unlock ask");
         self.wait_for_key(a, false, crate::copy::UNLOCK_WAITING);
-        boot_keys::unlock_for_tap(ctx, self.wallet_gen);
+        boot_keys::unlock_for_tap(ctx, self.keys.material.clone(), self.wallet_gen);
         None
     }
 
@@ -257,7 +257,10 @@ impl State {
         // A write that failed since the question: see `store_seed`.
         let proven = self.seed_store_failures == p.asked.store_failures;
         let origin = if proven { SeedOrigin::KeyStore } else { SeedOrigin::SessionOnly };
-        self.keys.material.set(Zeroizing::new(text.trim().to_string()), origin);
+        if !self.keys.material.set_unlocked(Zeroizing::new(text.trim().to_string()), origin) {
+            println!("cb: unlock away");
+            return self.discard_waiting(action, crate::copy::UNLOCK_CANCELLED);
+        }
         println!("cb: unlock ok");
         if let Action::Ui(UiAction::SetIcloudBackup(on)) = action {
             self.view.ui.icloud_backup = on; // it may have been moved again meanwhile
@@ -285,7 +288,7 @@ impl State {
 
     /// Whether `text` is the key of the open wallet: the same kind of key, the
     /// same root, and the open notebook's own public key.
-    fn opens_this_wallet(&self, text: &str) -> bool {
+    pub(in crate::app) fn opens_this_wallet(&self, text: &str) -> bool {
         let Some(open) = self.ident.as_ref() else { return false };
         let Ok(material) = parse_key_material(text, self.network) else { return false };
         material.kind() == open.kind
@@ -367,7 +370,7 @@ impl State {
         println!("cb: pq-key ask={}", if loads { "read" } else { "present" });
         let address = self.ident.as_ref().map(|i| i.address.clone());
         let seq = self.keys.pq_look.start(loads, address);
-        boot_keys::ask_quantum_key(poster, alive, seq, loads);
+        boot_keys::ask_quantum_key(poster, alive, self.keys.material.clone(), seq, loads);
     }
 
     /// Whether Sign has to have the quantum key read first: it is wanted, not
@@ -420,6 +423,7 @@ impl State {
     pub(in crate::app) fn quantum_refusal(&self) -> &'static str {
         match self.keys.pq_look.saved {
             PqSaved::Lost => crate::copy::QUANTUM_KEY_LOST,
+            _ if self.keys.pq_look.gone => crate::copy::QUANTUM_KEY_GONE,
             _ => crate::copy::QUANTUM_KEY_UNREAD,
         }
     }
@@ -432,7 +436,16 @@ impl State {
             return true; // read or imported meanwhile
         }
         let look = &mut self.keys.pq_look;
+        look.gone = false;
         look.seen |= matches!(r, Ok(Some(_)));
+        let r = match r {
+            // Nothing is taken into memory in the background; Sign asks again.
+            Ok(Some(_)) if self.keys.material.is_away() => {
+                look.saved = PqSaved::Yes;
+                Err("away".to_string())
+            }
+            r => r,
+        };
         let (saved, may_sign) = match r {
             Ok(Some(armor)) => match app_core::notes_core::pq::import_private(&armor) {
                 Ok((alg, seed)) => {
@@ -447,6 +460,7 @@ impl State {
             // It was there. Not "no key" before a Sign has been refused for it.
             Ok(None) if look.seen => {
                 look.seen = !sign;
+                look.gone = sign;
                 (PqSaved::Unknown, false)
             }
             Ok(None) => (PqSaved::No, true),
@@ -513,6 +527,9 @@ impl State {
     /// before does not count any more.
     pub(in crate::app) fn quantum_key_changed(&mut self, saved: PqSaved) {
         self.keys.pq_look.set(saved);
+        if saved == PqSaved::Yes {
+            self.keys.material.note_quantum_saved(None); // just written
+        }
         self.drop_quantum_tap();
     }
 

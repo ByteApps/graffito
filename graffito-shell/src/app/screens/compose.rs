@@ -1113,9 +1113,6 @@ pub fn refresh_compose_pq(
     };
     st.view.compose.pq_mlkem_available = mlkem_available;
     st.view.compose.pq_mlkem_caption = mlkem_caption.into();
-    // The recipient changed out from under an enabled toggle (picked a
-    // different contact without one) — don't leave it silently on for a
-    // layer that can no longer apply.
     // Hybrid by DEFAULT (2026-09-05): whenever a quantum key is available
     // for this note — the recipient published one, or this is a self-note
     // and the notebook has one — the ML-KEM layer starts ON. The classical

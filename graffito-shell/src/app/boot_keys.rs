@@ -138,7 +138,7 @@ pub(crate) fn sync_status(ctx: &Ctx) {
         Duration::ZERO,
         || (keychain::is_synced(KEYCHAIN_ACCOUNT), keychain::icloud_available()),
         |s, (synced, avail)| {
-            s.icloud_backup = if s.has_material() { synced } else { avail };
+            s.icloud_backup = if s.identity().is_some() { synced } else { avail };
             s.view.ui.icloud_backup = s.icloud_backup;
             s.view.ui.icloud_enabled = avail;
         },
@@ -165,15 +165,18 @@ pub(crate) fn unlock_gated(ctx: &Ctx) {
 
 /// The read for a tap that needs the seed ([`State::unlock_first`]). GATED:
 /// the plain read shows no prompt on Android, nor for a synced key on Apple.
-pub(crate) fn unlock_for_tap(ctx: &Ctx, gen: u64) {
+pub(in crate::app) fn unlock_for_tap(ctx: &Ctx, cell: SeedCell, gen: u64) {
     #[cfg(test)]
     if SCRIPTED_UNLOCKS.with(|s| s.borrow_mut().as_mut().map(|asked| asked.push(gen))).is_some() {
         return;
     }
     ctx.off_thread_answered(
         Duration::ZERO,
-        || keychain::load_secret_gated(KEYCHAIN_ACCOUNT, crate::copy::UNLOCK_REASON),
-        move |st, r| st.finish_unlock(gen, r.unwrap_or_else(|WorkerFailed| Err(KEYCHAIN_WORKER_FAILED.to_string()))),
+        move || cell.hold_for_return(keychain::load_secret_gated(KEYCHAIN_ACCOUNT, crate::copy::UNLOCK_REASON)),
+        move |st, r| {
+            let failed = |WorkerFailed| Err(KEYCHAIN_WORKER_FAILED.to_string());
+            st.finish_unlock(gen, r.map_or_else(failed, |held| held.take()))
+        },
     );
 }
 
@@ -265,7 +268,7 @@ fn quantum_or_failed(r: Result<QuantumAnswer, WorkerFailed>) -> QuantumAnswer {
 /// Ask for the quantum key on a worker: read it (`loads`), or only look
 /// whether there is one, which never prompts. Only a tap leads here
 /// ([`State::look_for_quantum_key`], [`State::unlock_first`]).
-pub(crate) fn ask_quantum_key(poster: &Poster, alive: &Arc<AtomicBool>, seq: u64, loads: bool) {
+pub(in crate::app) fn ask_quantum_key(poster: &Poster, alive: &Arc<AtomicBool>, cell: SeedCell, seq: u64, loads: bool) {
     #[cfg(test)]
     if SCRIPTED_QUANTUM.with(|s| s.borrow_mut().as_mut().map(|q| q.asked.push((seq, loads)))).is_some() {
         return;
@@ -274,8 +277,14 @@ pub(crate) fn ask_quantum_key(poster: &Poster, alive: &Arc<AtomicBool>, seq: u64
         poster,
         alive,
         Duration::ZERO,
-        move || quantum_answer(PQ_IMPORTED_ACCOUNT, loads, read_quantum_key),
-        move |st, r| st.finish_quantum_key(seq, quantum_or_failed(r)),
+        move || match quantum_answer(PQ_IMPORTED_ACCOUNT, loads, read_quantum_key) {
+            QuantumAnswer::Read(r) => Ok(cell.hold_for_return(r)),
+            QuantumAnswer::Present(there) => Err(there),
+        },
+        move |st, r| {
+            let answer = r.map(|a| a.map_or_else(QuantumAnswer::Present, |held| QuantumAnswer::Read(held.take())));
+            st.finish_quantum_key(seq, quantum_or_failed(answer))
+        },
     );
 }
 
