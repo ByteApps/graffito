@@ -108,6 +108,7 @@ class WaveFiveAScreenshotsTest {
             },
             Shot("transactions", Route.ACTIVITY, activity),
             Shot("transactions-row-menu", Route.ACTIVITY, activity, rowMenu),
+            Shot("transactions-empty", Route.ACTIVITY, activity.copy(ui = activity.ui.copy(activity = emptyList()), activity = activity.activity.copy(activitySummary = "No transactions yet."))),
             Shot("speed-up-dialog", Route.ACTIVITY, bump),
             Shot("note-pending", Route.NOTE, pendingNote),
             Shot("note-pending-menu", Route.NOTE, pendingNote, menu),
@@ -173,5 +174,5 @@ class WaveFiveAScreenshotsTest {
     @Test fun largestFont() = variant("largest-font", night = false, scale = 2.0f)
     @Test fun darkLargestFont() = variant("dark-largest-font", night = true, scale = 2.0f)
 
-    companion object { const val SHOT_COUNT = 24 }
+    companion object { const val SHOT_COUNT = 25 }
 }

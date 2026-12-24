@@ -1,5 +1,7 @@
 package com.byteapps.graffito.ui.screens
 
+import com.byteapps.graffito.ui.successColor
+import com.byteapps.graffito.ui.MainButton
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
@@ -35,6 +37,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -172,9 +175,9 @@ fun DiceScreen(
         Route.DICE, "Roll the dice", onBack, compact = true,
         bottomBar = {
             PinnedBar {
-                Button(
+                MainButton(
                     onClick = { once.run(onContinue) }, enabled = view.diceReady && !once.busy,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp).heightIn(min = 56.dp).testTag(Ids.DICE_CONTINUE),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = screenMargin(), vertical = 16.dp).heightIn(min = 56.dp).testTag(Ids.DICE_CONTINUE),
                 ) { Text("Create key from these rolls", textAlign = TextAlign.Center) }
             }
         },
@@ -186,13 +189,19 @@ fun DiceScreen(
                 view.diceReady -> "$count rolls · Enough for $wordCount words"
                 else -> "$count of $needed · ${(needed - count).coerceAtLeast(0)} more needed"
             }
-            Text(
-                line, style = MaterialTheme.typography.titleMedium,
-                color = if (view.diceReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.testTag(Ids.DICE_COUNT),
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // No green check over uneven rolls: the shell only warns, so the warning below must not be contradicted.
+                if (view.diceReady && view.diceWarning.isEmpty()) Icon(Icons.Filled.CheckCircle, contentDescription = null, Modifier.size(20.dp), tint = successColor)
+                Text(
+                    line, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.testTag(Ids.DICE_COUNT),
+                )
+            }
             if (view.diceWarning.isNotEmpty()) {
-                Text(view.diceWarning, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.tertiary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.Warning, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface)
+                    Text(view.diceWarning, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                }
             }
             OutlinedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -283,9 +292,9 @@ fun BackupWordsScreen(
         Route.BACKUP_WORDS, "", onBack, compact = true,
         bottomBar = {
             PinnedBar {
-                Button(
+                MainButton(
                     onClick = { guard.run(onContinue) }, enabled = !guard.busy,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp).heightIn(min = 56.dp).testTag(Ids.BACKUP_CONTINUE),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = screenMargin(), vertical = 16.dp).heightIn(min = 56.dp).testTag(Ids.BACKUP_CONTINUE),
                 ) { Text("I wrote them down") }
             }
         },
@@ -417,8 +426,8 @@ fun QuizScreen(view: QuizView, status: String, onAnswer: (String) -> Long, onSub
         // Pinned above the keyboard: Verify stays reachable at any font size.
         bottomBar = {
             PinnedBar {
-                Column(Modifier.padding(horizontal = 24.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
+                Column(Modifier.padding(horizontal = screenMargin(), vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MainButton(
                         onClick = { submit() }, enabled = fields.complete,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(Ids.QUIZ_SUBMIT),
                     ) { Text("Verify") }
@@ -481,9 +490,9 @@ fun ImportKeyScreen(
         Route.IMPORT_KEY, "Import key", onBack, compact = true,
         bottomBar = {
             PinnedBar {
-                Button(
+                MainButton(
                     onClick = { guard.run { onConfirm(field.text) } }, enabled = view.importReady && !guard.busy,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp).heightIn(min = 56.dp).testTag(Ids.IMPORT_CONFIRM),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = screenMargin(), vertical = 16.dp).heightIn(min = 56.dp).testTag(Ids.IMPORT_CONFIRM),
                 ) { Text("Import") }
             }
         },
@@ -505,7 +514,7 @@ fun ImportKeyScreen(
                                 // Not wrong, just not finished: the core's "N of 12 words", in the neutral colour.
                                 is ImportFeedbackKind.Incomplete -> Text(kind.v1, color = muted)
                                 is ImportFeedbackKind.Valid -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Icon(Icons.Filled.CheckCircle, contentDescription = null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                                    Icon(Icons.Filled.CheckCircle, contentDescription = null, Modifier.size(16.dp), tint = successColor)
                                     Text("${kind.v1} · OK", color = muted)
                                 }
                                 is ImportFeedbackKind.Invalid -> Text(kind.v1, color = MaterialTheme.colorScheme.error)
@@ -567,9 +576,9 @@ fun AccountPickerScreen(
     val loading = view.accountsLoading
     val name = if (mode == "notebook") rememberShellField(view.nbCreateName, ViewSection.ACCOUNT_PICKER, onName) else null
     ScreenScaffold(Route.ACCOUNT_PICKER, title, onBack, compact = true) { pad ->
-        LazyColumn(Modifier.fillMaxSize().padding(pad).imePadding()) {
+        LazyColumn(Modifier.fillMaxSize().padding(pad).imePadding().padding(horizontal = rowInset())) {
             item {
-                Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
                         when (mode) {
                             "notebook" -> "Name your notebook, then pick the account it uses. An account that already has notes brings them with it."
@@ -592,7 +601,7 @@ fun AccountPickerScreen(
                     // The shell de-duplicates a repeated request; while one runs the row says so instead of offering another.
                     if (loading) {
                         Row(
-                            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 20.dp, vertical = 4.dp).testTag(Ids.ACCOUNTS_SHOW_MORE)
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 4.dp).testTag(Ids.ACCOUNTS_SHOW_MORE)
                                 .semantics(mergeDescendants = true) {},
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
                         ) {
@@ -600,7 +609,7 @@ fun AccountPickerScreen(
                             Text("Loading more accounts…", Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     } else {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp)) {
                             TextButton(onClick = onShowMore, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.ACCOUNTS_SHOW_MORE)) { Text("Show more accounts") }
                         }
                     }
@@ -621,7 +630,7 @@ private fun AccountRow(a: AccountItem, notebooks: Boolean, disabled: Boolean, on
     Row(
         Modifier.fillMaxWidth().heightIn(min = 64.dp)
             .selectable(selected = a.active, enabled = !disabled, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 8.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
             .testTag(Ids.accountRow(a.index)),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {

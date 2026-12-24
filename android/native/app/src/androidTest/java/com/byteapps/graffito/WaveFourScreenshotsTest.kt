@@ -140,6 +140,7 @@ class WaveFourScreenshotsTest {
             Shot("confirm-broadcasting", Route.CONFIRM, conf.copy(confirm = conf.confirm.copy(walletTxBusy = true))),
             Shot("confirm-broadcast-failed", Route.CONFIRM, conf.copy(ui = conf.ui.copy(status = "Could not publish: Your node said “400: bad-txns-in-belowout”. Check your node in Settings, then try again."))),
             Shot("pay-from", Route.PAY_FROM, pfCoins),
+            Shot("pay-from-empty", Route.PAY_FROM, pfCoins.copy(ui = pfCoins.ui.copy(spendEnough = false, payfromSelectedLine = "0 sats"), payFrom = pfCoins.payFrom.copy(nbExpanded = true, spExpanded = false, nbPanelCoins = emptyList(), fundingNotebookBalance = "0 sats"))),
             Shot("pay-from-collapsed", Route.PAY_FROM, pf.copy(payFrom = pf.payFrom.copy(nbExpanded = false, spExpanded = false))),
             Shot("pay-from-insufficient", Route.PAY_FROM, pf.copy(ui = pf.ui.copy(spendEnough = false))),
             Shot("change", Route.CHANGE, ch),
@@ -206,5 +207,5 @@ class WaveFourScreenshotsTest {
     @Test fun largestFont() = variant("largest-font", night = false, scale = 2.0f)
     @Test fun darkLargestFont() = variant("dark-largest-font", night = true, scale = 2.0f)
 
-    companion object { const val SHOT_COUNT = 50 }
+    companion object { const val SHOT_COUNT = 51 }
 }

@@ -1,5 +1,11 @@
 package com.byteapps.graffito.ui.screens
 
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material3.Icon
+import com.byteapps.graffito.ui.addressLine
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Arrangement
@@ -24,15 +30,22 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.byteapps.graffito.Ids
+
+/** The screen margin: 16 dp on a compact-width window, 24 dp from 600 dp. Every screen edge and pinned bar uses it. */
+@Composable
+fun screenMargin(): androidx.compose.ui.unit.Dp = if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600) 24.dp else 16.dp
+
+/** For a list of full-width rows: rows bring their own 16 dp, so the list adds only the rest of [screenMargin]. */
+@Composable
+fun rowInset(): androidx.compose.ui.unit.Dp = screenMargin() - 16.dp
 
 /** A scrolling, keyboard-aware column for a pushed screen's content ([ime] false: a pinned bottom bar of the screen handles the keyboard). */
 @Composable
-fun ScreenColumn(pad: PaddingValues, horizontal: androidx.compose.ui.unit.Dp = 20.dp, ime: Boolean = true, content: @Composable () -> Unit) {
+fun ScreenColumn(pad: PaddingValues, ime: Boolean = true, content: @Composable () -> Unit) {
     Column(
         Modifier.fillMaxSize().padding(pad).then(if (ime) Modifier.imePadding() else Modifier).verticalScroll(rememberScrollState())
-            .padding(horizontal = horizontal, vertical = 12.dp),
+            .padding(horizontal = screenMargin(), vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) { content() }
 }
@@ -60,6 +73,23 @@ fun ChoiceCard(title: String, subtitle: String, onClick: () -> Unit, tag: String
         Card(onClick, mod, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) { body() }
     } else {
         OutlinedCard(onClick, mod) { body() }
+    }
+}
+
+/** An empty list: a title, one sentence and one action, centred. */
+@Composable
+fun EmptyState(title: String, body: String, modifier: Modifier = Modifier, action: @Composable () -> Unit) {
+    Column(
+        modifier.fillMaxWidth().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp, androidx.compose.ui.Alignment.CenterVertically),
+        horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+    ) {
+        Text(title, style = MaterialTheme.typography.titleMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        Text(
+            body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        action()
     }
 }
 
@@ -95,7 +125,7 @@ fun MonoText(text: String, modifier: Modifier = Modifier, style: androidx.compos
 fun GroupedAddress(address: String, modifier: Modifier = Modifier, color: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified, textAlign: androidx.compose.ui.text.style.TextAlign? = null) {
     Text(
         if ('…' in address) address else address.chunked(4).joinToString(" "), modifier, color = color, textAlign = textAlign,
-        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace, lineHeight = 22.sp),
+        style = MaterialTheme.typography.addressLine,
     )
 }
 
@@ -131,3 +161,13 @@ fun rememberRefreshing(netBusy: Boolean, giveUpMs: Long = 1500): Pair<Boolean, (
     }
     return requested to { sawBusy = false; requested = true }
 }
+
+/** The clock beside the word "Pending" (DESIGN.md, status colours). The word says it, so no description. */
+@Composable
+fun PendingClock() {
+    Icon(com.byteapps.graffito.ui.ScheduleIcon, contentDescription = null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** The leading check of a selected choice chip, so selection does not rest on the tint alone. */
+fun selectedCheck(selected: Boolean): (@Composable () -> Unit)? =
+    if (selected) ({ Icon(Icons.Filled.Check, contentDescription = null, Modifier.size(FilterChipDefaults.IconSize)) }) else null

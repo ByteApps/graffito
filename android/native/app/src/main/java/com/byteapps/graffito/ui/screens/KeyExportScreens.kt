@@ -1,5 +1,6 @@
 package com.byteapps.graffito.ui.screens
 
+import com.byteapps.graffito.ui.MainButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -123,11 +124,11 @@ fun PrivateKeysScreen(
         Route.PRIVATE_KEYS, "Private keys", onBack, compact = true,
         bottomBar = {
             if (shown != "recovery") PinnedBar {
-                Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(horizontal = screenMargin(), vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!canCopy) {
                         Text("Choose a format to show it first.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Button(
+                    MainButton(
                         onClick = onCopy, enabled = canCopy,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(Ids.PRIVATE_KEY_COPY),
                     ) { Text("Copy") }
@@ -276,11 +277,11 @@ fun QuantumKeysScreen(
         Route.QUANTUM_KEYS, "Quantum keys", onBack,
         bottomBar = {
             PinnedBar {
-                Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(horizontal = screenMargin(), vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!hasDerived) {
                         Text("View-only keys have no quantum key to share.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Button(
+                    MainButton(
                         onClick = { dispatch(Action.QuantumKeys(QuantumKeysAction.PqCopyPublic)) }, enabled = hasDerived,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(Ids.PQ_COPY_PUBLIC),
                     ) { Text("Copy notebook's public key") }

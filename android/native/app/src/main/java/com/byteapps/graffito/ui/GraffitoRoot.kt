@@ -1,5 +1,7 @@
 package com.byteapps.graffito.ui
 
+import com.byteapps.graffito.ui.screens.screenMargin
+import com.byteapps.graffito.ui.MainButton
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -325,13 +327,13 @@ private fun StartingScreen() {
 private fun FailedScreen(message: String, onRestart: () -> Unit) {
     Surface(Modifier.fillMaxSize()) {
         Column(
-            Modifier.safeDrawingPadding().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+            Modifier.safeDrawingPadding().padding(horizontal = screenMargin(), vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text("Something went wrong", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
             Text(message, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
             Text("Your notes and key are stored safely and are not affected.", style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
-            Button(onClick = onRestart, modifier = Modifier.padding(top = 8.dp)) { Text("Restart") }
+            MainButton(onClick = onRestart, modifier = Modifier.padding(top = 8.dp)) { Text("Restart") }
         }
     }
 }
