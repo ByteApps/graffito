@@ -125,7 +125,8 @@ class WaveFourScreenshotsTest {
             Shot("compose-external-short", Route.COMPOSE, externalShort),
             Shot("compose-external-no-coins", Route.COMPOSE, externalShort.copy(compose = externalShort.compose.copy(costLine = ""))),
             Shot("compose-external-passphrase-options", Route.COMPOSE, externalShort.copy(ui = externalShort.ui.copy(spendEnough = true),
-                compose = typed.compose.copy(composePrivate = true, pqPassphraseEnabled = true, cardOpen = true))) { r ->
+                compose = typed.compose.copy(composePrivate = true, pqPassphraseEnabled = true, cardOpen = true,
+                    cardPassphraseValue = "On", ovPassphrase = true, hasOverrides = true, payfromSourceLabel = "Cold wallet", pillPayfrom = "Cold wallet"))) { r ->
                 r.onNode(hasTestTag(Ids.CARD_ROW) and hasText("Passphrase")).performScrollTo(); Unit
             },
             Shot("compose-watch-only", Route.COMPOSE, base.copy(ui = base.ui.copy(watchOnly = true, directed = false))),
