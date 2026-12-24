@@ -383,17 +383,16 @@ class LeavingTheAppRealModeTest {
         val left = mark()
         assertFalse("the seed is dropped", leave("home from the quantum key export"))
         poll("the quantum key is dropped") { since(left).contains("away quantum-key dropped") }
-        poll("its export is closed") { model.app.route() == Route.SETTINGS }
-        assertTrue("and wiped", model.app.modals().pqImportedPrivateValue.isEmpty())
+        poll("its export is closed and wiped") { model.app.modals().pqImportedPrivateValue.isEmpty() }
         comeBack()
-        waitRoute(Route.SETTINGS)
+        waitRoute(Route.QUANTUM_KEYS) // the screen stays, without the export
         assertEquals(0, count(Ids.PQ_EXPORTED_QR))
 
-        // Not in memory any more, so opening the screen reads it from the key store, and it is the same key.
+        // Not in memory any more, so the next export reads it from the key store, and it is the same key.
         val from = mark()
-        openQuantumKeys()
+        val again = exportQuantumKey()
         rule.waitUntil(WAIT_MS) { since(from).any { it.startsWith("keystore level=") && it.endsWith("account=quantum") } }
-        assertTrue("the same quantum key", armor == exportQuantumKey())
+        assertTrue("the same quantum key", armor == again)
     }
 
     /** From Settings. */
