@@ -532,7 +532,13 @@ private fun ReviewBar(ui: UiView, view: ComposeView, change: ChangeView, hasText
         ui.directed && !view.giftValid -> "The gift is too small." to listOf(fixGift)
         // The shell's own sentence says what is wrong with the chosen coins; it has none when no coin is chosen.
         externalStopsReview(ui) && view.costLine.isNotEmpty() -> view.costLine to listOf(chooseWalletCoins)
-        externalStopsReview(ui) && change.changeError.isNotEmpty() -> changeErrorWithHint(change.changeError) to listOf(fixChange)
+        // The shell also puts other build errors in changeError (coins of two external wallets with a notebook coin):
+        // without a typed change address there is no address to fix.
+        externalStopsReview(ui) && change.changeError.isNotEmpty() ->
+            if (ui.changeAddress.isNotBlank()) changeErrorWithHint(change.changeError) to listOf(fixChange)
+            else "These coins can't pay together. Choose coins from one external wallet." to listOf(chooseWalletCoins)
+        // Coins are chosen, but too few.
+        externalStopsReview(ui) && needs.isNotEmpty() -> "Not enough funds for this note.$needs" to listOf(chooseWalletCoins)
         externalStopsReview(ui) -> "Choose coins to pay for this note." to listOf(chooseWalletCoins)
         else -> "" to emptyList()
     }
@@ -547,7 +553,8 @@ private fun ReviewBar(ui: UiView, view: ComposeView, change: ChangeView, hasText
                 modifier = Modifier.padding(horizontal = screenMargin() - 8.dp).heightIn(min = 48.dp).testTag(Ids.COMPOSE_CHANGE_FEE),
             ) { Text("Change fee") }
         } else if (reason.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(start = screenMargin(), end = screenMargin() - 8.dp, top = 8.dp)) {
-            Text(reason, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            // The column's end is 8 dp short for the text buttons; the message keeps the full margin.
+            Text(reason, Modifier.padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             if (actions.isNotEmpty()) Row {
                 for (a in actions) TextButton(
                     onClick = a.onClick,

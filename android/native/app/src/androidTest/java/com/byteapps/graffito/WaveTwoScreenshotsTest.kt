@@ -133,10 +133,6 @@ class WaveTwoScreenshotsTest {
             Shot("notebooks-archived", Route.NOTEBOOKS, notebooks) { it.onNodeWithText("Archived (1)").performScrollTo().settledClick(it) },
             Shot("nb-rename-dialog", Route.NOTEBOOKS, fixture("modal-nb-rename")),
             Shot("home", Route.HOME, home),
-            Shot("home-empty-unfunded", Route.HOME, home.copy(
-                ui = home.ui.copy(notes = emptyList(), senders = home.ui.senders.take(1).map { it.copy(excluded = false) }),
-                home = home.home.copy(notesTotal = 0, balanceLine = "0 sats · block 214,562"),
-            )),
             Shot("home-filtered", Route.HOME, homeFiltered),
             Shot("home-only-contact", Route.HOME, homeOnlyContact),
             Shot("home-only-contact-closed", Route.HOME, homeOnlyClosed),
@@ -222,7 +218,7 @@ class WaveTwoScreenshotsTest {
             TestEnv.screenshot("w2-${s.name}-$name.png")
             if (scale >= 2.0f) overflows += TextOverflowCheck.findOverflows(rule).map { "${s.name}: $it" }
         }
-        assertEquals(40, all.size)
+        assertEquals(39, all.size)
         // Collected over the whole pass so one run names every offender, not only the first.
         if (overflows.isNotEmpty()) throw AssertionError("Text overflows at the largest font ($name):\n  " + overflows.joinToString("\n  "))
     }

@@ -126,7 +126,7 @@ class WaveFourScreenshotsTest {
             Shot("compose-external-no-coins", Route.COMPOSE, externalShort.copy(compose = externalShort.compose.copy(costLine = ""))),
             Shot("compose-external-passphrase-options", Route.COMPOSE, externalShort.copy(ui = externalShort.ui.copy(spendEnough = true),
                 compose = typed.compose.copy(composePrivate = true, pqPassphraseEnabled = true, cardOpen = true,
-                    cardPassphraseValue = "On", ovPassphrase = true, hasOverrides = true, payfromSourceLabel = "Cold wallet", pillPayfrom = "Cold wallet"))) { r ->
+                    cardPassphraseValue = "Strong", ovPassphrase = true, hasOverrides = true, payfromSourceLabel = "Cold wallet", pillPayfrom = "Cold wallet"))) { r ->
                 r.onNode(hasTestTag(Ids.CARD_ROW) and hasText("Passphrase")).performScrollTo(); Unit
             },
             Shot("compose-watch-only", Route.COMPOSE, base.copy(ui = base.ui.copy(watchOnly = true, directed = false))),
@@ -157,7 +157,7 @@ class WaveFourScreenshotsTest {
             Shot("pay-from-external-empty", Route.PAY_FROM, pf.copy(
                 ui = pf.ui.copy(spendEnough = true, fundingWallets = pf.ui.fundingWallets.takeLast(1).map { it.copy(expanded = true, busy = false, coins = emptyList()) }),
                 payFrom = pf.payFrom.copy(nbExpanded = false, spExpanded = false),
-            )) { r -> r.onNodeWithText("Refresh balances").performScrollTo(); Unit },
+            )) { r -> r.onNodeWithText("Check this wallet again").performScrollTo(); Unit },
             Shot("pay-from-collapsed", Route.PAY_FROM, pf.copy(payFrom = pf.payFrom.copy(nbExpanded = false, spExpanded = false))),
             Shot("pay-from-insufficient", Route.PAY_FROM, pf.copy(ui = pf.ui.copy(spendEnough = false))),
             Shot("change", Route.CHANGE, ch),

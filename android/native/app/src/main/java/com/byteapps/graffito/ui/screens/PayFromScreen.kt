@@ -201,7 +201,7 @@ private fun CoinPanel(title: String, coins: List<SpendCoin>, strategy: Int, sour
                 else if (walletId != null) FilledTonalButton(
                     onClick = { dispatch(Action.PayFrom(PayFromAction.RescanWallet(walletId))) }, enabled = !walletBusy,
                     modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.FUNDING_REFRESH_WALLET),
-                ) { Text("Refresh balances") }
+                ) { Text("Check this wallet again") }
                 else if (notebook && offerAddFunds) FilledTonalButton(
                     onClick = { dispatch(Action.Compose(ComposeAction.AddFunds)) },
                     modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.COMPOSE_ADD_FUNDS),

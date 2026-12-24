@@ -111,7 +111,7 @@ class WaveTwoReviewRoundTest {
         val v = fixture("home")
         show(v.copy(ui = v.ui.copy(notes = emptyList(), senders = listOf(v.ui.senders[1].copy(excluded = true), v.ui.senders[2].copy(excluded = true)))))
         rule.onNodeWithText("No notes to show. Every sender is hidden.").assertIsDisplayed()
-        assertEquals("not the first-run text", 0, onText("No notes yet") + onText("Fund the address with Receive, then write one."))
+        assertEquals("not the first-run text", 0, onText("No notes yet") + onText("Add funds with Receive, then write a note."))
         rule.onNodeWithText("Show all senders").settledClick(rule)
         assertEquals(
             listOf<Action>(Action.Home(HomeAction.ToggleSender(v.ui.senders[1].key, false)), Action.Home(HomeAction.ToggleSender(v.ui.senders[2].key, false))),
@@ -131,7 +131,7 @@ class WaveTwoReviewRoundTest {
         fun mains() = main(Ids.HOME_ADDRESS) to main(Ids.COMPOSE_OPEN)
         show(empty)
         rule.onNodeWithText("No notes yet").assertIsDisplayed()
-        rule.onNodeWithText("Fund the address with Receive, then write one.").assertIsDisplayed()
+        rule.onNodeWithText("Add funds with Receive, then write a note.").assertIsDisplayed()
         assertEquals("one Receive", 1, onText("Receive"))
         assertEquals("needs funds: Receive leads", true to false, mains())
         for ((why, other) in listOf(
@@ -142,7 +142,7 @@ class WaveTwoReviewRoundTest {
             views = other
             rule.waitForIdle()
             assertEquals(why, false to true, mains())
-            assertEquals(why, 0, onText("Fund the address with Receive, then write one."))
+            assertEquals(why, 0, onText("Add funds with Receive, then write a note."))
         }
         views = empty
         rule.waitForIdle()

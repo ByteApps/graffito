@@ -146,7 +146,7 @@ fun HomeScreen(
                         // Its action is on screen: Receive in the card above, or the write button.
                         EmptyState(
                             if (ui.watchOnly) "No notes on this address yet" else "No notes yet",
-                            if (fundFirst) "Fund the address with Receive, then write one." else "Notes you write or receive appear here.",
+                            if (fundFirst) "Add funds with Receive, then write a note." else "Notes you write or receive appear here.",
                         )
                     }
                 }

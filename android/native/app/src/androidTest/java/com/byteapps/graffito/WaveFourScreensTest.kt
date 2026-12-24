@@ -195,7 +195,7 @@ class WaveFourScreensTest {
         rule.onNodeWithTag(Ids.FUND_BUILD).assertIsNotEnabled()
         rule.onNodeWithText("Choose coins to pay for this note.").assertIsDisplayed()
         // A change address that cannot be used.
-        views = v.copy(compose = v.compose.copy(costLine = ""), change = v.change.copy(changeError = "Not a valid regtest address."))
+        views = v.copy(ui = v.ui.copy(changeAddress = "bcrt1pnotanaddress"), compose = v.compose.copy(costLine = ""), change = v.change.copy(changeError = "Not a valid regtest address."))
         rule.waitForIdle()
         rule.onNodeWithText("Not a valid regtest address. Check the address and paste it again.").assertIsDisplayed()
         rule.onNodeWithText("Fix the change").settledClick(rule)
@@ -210,6 +210,48 @@ class WaveFourScreensTest {
         rule.waitForIdle()
         rule.onNodeWithTag(Ids.FUND_BUILD).assertIsEnabled()
         assertEquals(0, onText("Choose coins to pay for this note."))
+    }
+
+    /** An external wallet pays, coins are chosen, Review is off, and the shell has no line about it. */
+    private fun externalStopped(): ScreenViews {
+        val v = notebookCompose()
+        return v.copy(
+            ui = v.ui.copy(payFrom = "wallet:aa", fundExternal = true, fundingReady = true, spendEnough = false, changeAddress = ""),
+            compose = v.compose.copy(composeText = "Hello", costSize = "", costFee = "", costLine = "", shortfallSats = ""),
+            change = v.change.copy(changeError = ""),
+        )
+    }
+
+    @Test fun coinsThatCannotPayTogetherAreNotAChangeAddressProblem() {
+        val v = externalStopped()
+        // The shell's error for coins it cannot build with; the user typed no change address. A shortfall comes second.
+        for (typed in listOf("", " ")) for (missing in listOf("", "1,234")) {
+            val stopped = v.copy(ui = v.ui.copy(changeAddress = typed), compose = v.compose.copy(shortfallSats = missing),
+                change = v.change.copy(changeError = "Not a valid regtest address."))
+            if (views == null) show(stopped) else views = stopped
+            rule.waitForIdle()
+            rule.onNodeWithTag(Ids.FUND_BUILD).assertIsNotEnabled()
+            rule.onNodeWithText("These coins can't pay together. Choose coins from one external wallet.").assertIsDisplayed()
+            assertEquals(0, onText("Fix the change"))
+            assertEquals(0, onText("Not a valid regtest address. Check the address and paste it again."))
+            sent.clear()
+            tapDisplayed("Choose coins")
+            assertEquals(listOf<Action>(Action.Compose(ComposeAction.OpenFundingScreen)), sent)
+        }
+    }
+
+    @Test fun tooFewCoinsWithAnExternalWalletNamesTheShortfall() {
+        val v = externalStopped()
+        show(v.copy(compose = v.compose.copy(shortfallSats = "1,234")))
+        rule.onNodeWithTag(Ids.FUND_BUILD).assertIsNotEnabled()
+        rule.onNodeWithText("Not enough funds for this note. Needs about 1,234 more sats.").assertIsDisplayed()
+        assertEquals(0, onText("Choose coins to pay for this note."))
+        tapDisplayed("Choose coins")
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.OpenFundingScreen)), sent)
+        // No coin chosen: nothing is missing yet, the user is asked to choose.
+        views = v
+        rule.waitForIdle()
+        rule.onNodeWithText("Choose coins to pay for this note.").assertIsDisplayed()
     }
 
     @Test fun insufficientFundsSaysWhatHappenedAndWhatToDo() {
@@ -745,14 +787,14 @@ class WaveFourScreensTest {
         show(empty(busy = false))
         rule.onNodeWithText("No coins here yet").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Funds sent to this wallet appear here.").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText("Refresh balances").performScrollTo().assertIsEnabled().settledClick(rule)
+        rule.onNodeWithText("Check this wallet again").performScrollTo().assertIsEnabled().settledClick(rule)
         val rescan = listOf<Action>(Action.PayFrom(PayFromAction.RescanWallet(id)))
         assertEquals(rescan, sent)
         assertEquals("only the top bar's icon refreshes the rest", 1, count(Ids.FUNDING_REFRESH))
         assertEquals(0, count(Ids.COMPOSE_ADD_FUNDS))
         views = empty(busy = true)
         rule.waitForIdle()
-        rule.onNodeWithText("Refresh balances").performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithText("Check this wallet again").performScrollTo().assertIsNotEnabled()
         assertEquals("nothing more is sent", rescan, sent)
     }
 
