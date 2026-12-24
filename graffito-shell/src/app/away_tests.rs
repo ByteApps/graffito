@@ -484,3 +484,90 @@ fn a_refresh_without_the_seed_applies_what_needs_no_key_and_says_so() {
         assert_eq!(read.notes.iter().any(|n| n.text.as_deref() == Some("for me")), secret);
     }
 }
+
+/// Welcome after a boot unlock that was dropped because the app was away. The
+/// driver is stopped, so nothing here reaches a key store.
+fn put_off(st: &mut State, dead: &Arc<AtomicBool>) {
+    st.view.ui.screen = Route::Onboarding;
+    st.begin_boot_saved_key_check();
+    st.keys.material.leave();
+    st.boot_unlock_dropped(dead);
+    st.settle_screens();
+    assert!(!st.boot_check_pending && st.view.onboarding.saved_key_present, "put off");
+}
+
+/// A choice made on Welcome before the return ends the second boot unlock,
+/// also when the user is back on Welcome by then; and the return can be
+/// handled before the dropped answer.
+#[test]
+fn a_choice_on_welcome_goes_before_the_second_boot_unlock() {
+    let dead = Arc::new(AtomicBool::new(false));
+    type Choice = fn(&mut State);
+    let choices: [(&str, Choice, bool); 4] = [
+        ("none", |_| {}, true),
+        ("import and back", |st| {
+            st.dispatch_onboarding(OnboardingAction::DoorImport);
+            st.settle_screens();
+            assert!(st.nav_back(&AtomicBool::new(false), &mut |_| {}));
+        }, false),
+        ("a refused create", |st| st.dispatch_onboarding(OnboardingAction::DoorCreateDevice(12)), false),
+        ("the replace question", |st| st.dispatch_onboarding(OnboardingAction::CreateAcknowledgeReplace), false),
+    ];
+    for (what, choose, again) in choices {
+        let mut st = State::stub(Arc::new(TestHost::new()), Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
+        put_off(&mut st, &dead);
+        choose(&mut st);
+        st.settle_screens();
+        assert_eq!(st.view.ui.screen, Route::Onboarding, "{what}");
+        st.keys.material.come_back();
+        st.unlock_on_return(&dead);
+        assert_eq!(st.boot_check_pending, again, "{what}");
+        st.boot_check_pending = false;
+        st.unlock_on_return(&dead);
+        assert!(!st.boot_check_pending, "{what}: once");
+    }
+    let mut st = State::stub(Arc::new(TestHost::new()), Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
+    st.view.ui.screen = Route::Onboarding;
+    st.begin_boot_saved_key_check();
+    st.unlock_on_return(&dead);
+    st.boot_unlock_dropped(&dead);
+    assert!(st.boot_check_pending, "the app is back already");
+}
+
+/// A key that is refused leaves the open account and notebook, and the network,
+/// as they were: import, the quiz, and a network the key does not fit.
+#[test]
+fn a_refused_key_leaves_the_account_and_the_notebook() {
+    for quiz in [false, true] {
+        let mut st = open(SeedOrigin::KeyStore);
+        (st.account, st.nb_index) = (1, 2);
+        let copy = st.keys.material.copy_with_origin().unwrap();
+        st.activate_copy(&copy).unwrap();
+        let address = st.ident.as_ref().unwrap().address.clone();
+        go(&mut st);
+        st.keys.material.come_back();
+        if quiz {
+            st.stage_new_mnemonic(OTHER.to_string().into());
+            st.dispatch_backup_words(BackupWordsAction::BackupContinue);
+            let words: Vec<&str> = OTHER.split(' ').collect();
+            let answer: Vec<&str> = st.quiz_indices.iter().map(|i| words[*i]).collect();
+            st.dispatch_quiz(QuizAction::QuizSubmit(Secret::from(answer.join(" "))));
+            assert_eq!(st.view.ui.status, copy::UNLOCK_NEEDED);
+        } else {
+            st.dispatch_import_key(ImportKeyAction::ImportConfirm(Secret::from(OTHER)));
+            assert_eq!(st.view.import_key.import_feedback, copy::UNLOCK_NEEDED);
+        }
+        assert_eq!((st.account, st.nb_index), (1, 2), "quiz={quiz}");
+        assert_eq!(st.ident.as_ref().unwrap().address, address);
+        assert!(st.wallet_public().is_some(), "the wallet still answers");
+    }
+
+    // A testnet WIF does not parse on mainnet.
+    let mut st = open(SeedOrigin::KeyStore);
+    let wif = app_core::notes_core::export::leaf_wif(&[1; 32], 0, Network::Regtest, 0, 0).unwrap();
+    st.activate(&wif, false).unwrap();
+    st.dispatch_settings(SettingsAction::SetNetwork("mainnet".into()));
+    assert!(st.view.ui.status.starts_with("network switch: "), "{}", st.view.ui.status);
+    assert_eq!((st.network, st.view.settings.settings_network.as_str()), (Network::Regtest, "regtest"));
+    assert!(st.wallet_public().is_some());
+}

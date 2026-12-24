@@ -240,9 +240,7 @@ pub fn on_import_confirm(&mut self, text: &str) {
         }
         let hierarchical = is_hierarchical(text.trim(), self.network);
         drop(parsed);
-        self.account = 0;
-        self.nb_index = 0;
-        match self.activate(text.trim(), true) {
+        match self.activate_at(0, 0, text.trim(), SeedSource::Save) {
             Ok(()) => {
                 println!("cb: import ok");
                 // A different key is live: a phrase staged on a create door

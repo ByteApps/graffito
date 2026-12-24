@@ -1528,7 +1528,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_entered_background() and 0xFFFF) != 14846) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_entered_foreground() and 0xFFFF) != 38666) {
+    if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_entered_foreground() and 0xFFFF) != 18464) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_graffito_ffi_checksum_method_graffitoapp_entropy_source() and 0xFFFF) != 49137) {
@@ -2879,9 +2879,11 @@ public interface GraffitoAppInterface {
     fun `enteredBackground`()
     
     /**
-     * The app is on the screen again. Nothing is asked here: the next tap that
-     * needs the key asks once and goes on. Call it on every return; until
-     * then no tap can unlock. A no-op in fixture mode and after `shutdown`.
+     * The app is on the screen again. The next tap that needs the key asks once
+     * and goes on; nothing is asked here, but for an automatic unlock at launch
+     * that was dropped because the app was away: it runs once more. Call it on
+     * every return; until then no tap can unlock. Returns at once. A no-op in
+     * fixture mode and after `shutdown`.
      */
     fun `enteredForeground`()
     
@@ -3383,9 +3385,11 @@ open class GraffitoApp: Disposable, AutoCloseable, GraffitoAppInterface
 
     
     /**
-     * The app is on the screen again. Nothing is asked here: the next tap that
-     * needs the key asks once and goes on. Call it on every return; until
-     * then no tap can unlock. A no-op in fixture mode and after `shutdown`.
+     * The app is on the screen again. The next tap that needs the key asks once
+     * and goes on; nothing is asked here, but for an automatic unlock at launch
+     * that was dropped because the app was away: it runs once more. Call it on
+     * every return; until then no tap can unlock. Returns at once. A no-op in
+     * fixture mode and after `shutdown`.
      */override fun `enteredForeground`()
         = 
     callWithHandle {

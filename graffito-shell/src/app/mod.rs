@@ -542,6 +542,10 @@ pub struct State {
     /// create in that window is guarded too, without an extra keychain call.
     /// Cleared by `apply_unlock_result` / `apply_saved_key_probe`.
     pub(crate) boot_check_pending: bool,
+    /// The boot auto-unlock was dropped because the app was away and runs again
+    /// at the return ([`State::unlock_on_return`]); `welcome_answers` as it was
+    /// then.
+    pub(in crate::app) boot_unlock_owed: Option<u64>,
     /// The wallet that was open when the saved key was last asked for (the boot
     /// check or Welcome's restore), and the failed writes of the key until then. An
     /// answer that finds another one is dropped ([`State::unlock_is_late`]).
@@ -1540,6 +1544,7 @@ impl State {
             welcome_answers: 0,
             create_replace_ack: CreateReplaceAck::None,
             boot_check_pending: false,
+            boot_unlock_owed: None,
             unlock_asked: None,
             seed_store_failures: 0,
             unlock_unproven: false,

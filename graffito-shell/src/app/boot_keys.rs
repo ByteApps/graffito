@@ -85,23 +85,51 @@ fn held_or_failed(r: Result<HeldAnswer, WorkerFailed>) -> Result<Option<Zeroizin
     r.map_or_else(|WorkerFailed| Err(KEYCHAIN_WORKER_FAILED.to_string()), HeldAnswer::take)
 }
 
+/// What the prompt of the boot auto-unlock says.
+const BOOT_REASON: &str = "unlock your Graffito identity";
+
 /// The boot auto-unlock.
 pub(crate) fn unlock_saved(ctx: &Ctx) {
     // Opted in: unlock after the first frame, off every UI-facing thread.
     // A panicked unlock still ends the boot check, failing closed: it
     // answers as a keychain error, which keeps the saved wallet counted as
     // present (the create guard asks) and the door up for a retry.
-    // Not taken in the background: that ends as a cancelled prompt does.
-    let (fail, cell) = (ctx.fail_boot_key_check, ctx.home.cell());
-    ctx.off_thread_answered(
+    // Not taken in the background: then it runs again at the return.
+    let (fail, cancel) = (ctx.fail_boot_key_check, ctx.cancel_boot_unlock);
+    boot_unlock(&ctx.poster, &ctx.alive, ctx.home.cell(), move || {
+        if fail {
+            panic!("fail_boot_key_check test seam");
+        }
+        match cancel {
+            true => Err("cancelled".to_string()),
+            false => keychain::load_secret_protected(KEYCHAIN_ACCOUNT, BOOT_REASON),
+        }
+    });
+}
+
+/// The boot auto-unlock once more, for an app that was away when its answer came
+/// ([`State::unlock_on_return`]).
+pub(in crate::app) fn unlock_saved_again(poster: &Poster, alive: &Arc<AtomicBool>, cell: SeedCell) {
+    boot_unlock(poster, alive, cell, || keychain::load_secret_protected(KEYCHAIN_ACCOUNT, BOOT_REASON));
+}
+
+fn boot_unlock(
+    poster: &Poster,
+    alive: &Arc<AtomicBool>,
+    cell: SeedCell,
+    read: impl FnOnce() -> Result<Option<Zeroizing<String>>, String> + Send + 'static,
+) {
+    let still = alive.clone();
+    answered(
+        poster,
+        alive,
         BOOT_DEFERRED_DELAY,
-        move || {
-            if fail {
-                panic!("fail_boot_key_check test seam");
-            }
-            cell.hold_for_return(keychain::load_secret_protected(KEYCHAIN_ACCOUNT, "unlock your Graffito identity"))
+        move || cell.hold_for_return(read()),
+        move |s, r| match r.map(HeldAnswer::take_unless_away) {
+            Ok(Some(answer)) => s.apply_unlock_result(answer),
+            Ok(None) => s.boot_unlock_dropped(&still),
+            Err(WorkerFailed) => s.apply_unlock_result(Err(KEYCHAIN_WORKER_FAILED.to_string())),
         },
-        |s, r| s.apply_unlock_result(held_or_failed(r)),
     );
 }
 

@@ -247,8 +247,7 @@ pub fn on_pick_account(&mut self, idx: i32) {
             let Some(material) = self.seed_or_say_unlock("create-notebook") else {
                 return;
             };
-            self.nb_index = index;
-            match self.activate_copy(&material) {
+            match self.activate_at(self.account, index, &material, SeedSource::Copied(material.origin())) {
                 Ok(()) => {
                     self.ensure_notebook(index);
                     if !name.is_empty() {
@@ -280,10 +279,9 @@ pub fn on_pick_account(&mut self, idx: i32) {
         else {
             return;
         };
-        self.account = idx.max(0) as u32;
-        self.nb_index = 0;
-        println!("cb: pick-account {}", self.account);
-        match self.activate_copy(&material) {
+        let account = idx.max(0) as u32;
+        println!("cb: pick-account {account}");
+        match self.activate_at(account, 0, &material, SeedSource::Copied(material.origin())) {
             Ok(()) => {
                 self.clear_pending_mnemonic();
                 // Settings account switch: the account is a wallet — land on

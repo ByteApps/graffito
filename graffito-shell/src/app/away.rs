@@ -40,9 +40,12 @@ impl AwayLink {
         }
     }
 
-    pub(crate) fn entered_foreground(&self) {
+    /// See `Driver::entered_foreground`. What the shell does is queued.
+    pub(crate) fn entered_foreground(&self, poster: &Poster, alive: &Arc<AtomicBool>) {
         if let Some(cell) = self.0.upgrade() {
             cell.come_back();
+            let alive = alive.clone();
+            post(poster, move |st| st.unlock_on_return(&alive));
         }
     }
 
@@ -130,12 +133,51 @@ impl State {
     /// Before every publish: what a handler or a late answer brought back while
     /// the app is away goes again.
     pub(in crate::app) fn settle_away(&mut self) {
+        self.settle_owed_unlock();
         if self.keys.material.is_away() {
             self.close_shown_keys();
         }
         if self.keys.pq_imported.as_ref().is_some_and(|k| self.keys.material.quantum_must_go(k.ek())) {
             self.drop_quantum_key();
         }
+    }
+
+    /// The boot unlock read the key, and it was dropped only because the app was
+    /// away: Welcome offers the saved wallet, and the return asks again. That
+    /// may have come before this.
+    pub(in crate::app) fn boot_unlock_dropped(&mut self, alive: &Arc<AtomicBool>) {
+        println!("cb: boot unlock put off (away)");
+        self.boot_check_pending = false;
+        self.clear_status_if(crate::copy::BOOT_CHECK_PENDING_STATUS);
+        if self.unlock_is_late() {
+            return;
+        }
+        self.saved_key_present = true;
+        self.view.onboarding.saved_key_present = true;
+        self.boot_unlock_owed = Some(self.welcome_answers);
+        self.unlock_on_return(alive);
+    }
+
+    /// The boot unlock once more, if it is owed and the app is here. It is owed
+    /// again only if this one is dropped for the same reason.
+    pub(in crate::app) fn unlock_on_return(&mut self, alive: &Arc<AtomicBool>) {
+        self.settle_owed_unlock();
+        if self.keys.material.is_away() || self.boot_unlock_owed.take().is_none() {
+            return;
+        }
+        println!("cb: boot unlock again");
+        self.begin_boot_saved_key_check();
+        boot_keys::unlock_saved_again(&self.poster, alive, self.keys.material.clone());
+    }
+
+    /// Whatever was chosen on Welcome since goes first: a restore, a create or
+    /// its question, another screen, an open wallet.
+    fn settle_owed_unlock(&mut self) {
+        let untouched = self.ident.is_none()
+            && self.view.ui.screen == Route::Onboarding
+            && self.welcome_busy == WelcomeBusy::Idle
+            && self.create_replace_ack == CreateReplaceAck::None;
+        self.boot_unlock_owed.take_if(|answers| !untouched || *answers != self.welcome_answers);
     }
 
     /// Close an open Private keys screen or quantum key export, back to

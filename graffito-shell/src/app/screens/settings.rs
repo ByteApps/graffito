@@ -1518,6 +1518,7 @@ pub fn on_set_network(&mut self, net: String) {
         if material.is_none() && self.ident.is_some() {
             return;
         }
+        let before = (self.network, self.nb_index);
         self.network = n;
         println!("cb: set-network {}", self.network.as_str());
         // A message about the old network; the scans below show nothing here.
@@ -1554,7 +1555,12 @@ pub fn on_set_network(&mut self, net: String) {
                     self.refresh_async();
                     self.spending_refresh_async(); // CHANGE 5
                 }
-                Err(e) => self.view.ui.status = format!("network switch: {e}").into(),
+                Err(e) => {
+                    // The open wallet stays, and so does its network.
+                    (self.network, self.nb_index) = before;
+                    self.save_config();
+                    self.view.ui.status = format!("network switch: {e}").into();
+                }
             }
         }
         self.view.settings.settings_network = self.network.as_str().into();
