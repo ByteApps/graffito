@@ -1290,6 +1290,55 @@ fn quantum_keys_says_which_state_the_key_is_in() {
     assert_eq!(q(&app), ready);
 }
 
+/// Quantum keys opened from Compose comes back to the same note, which then
+/// shows the key as it is now; opened from Settings it goes back there.
+#[test]
+fn back_from_quantum_keys_returns_to_where_it_was_opened() {
+    let back = |app: &mut App| {
+        app.tap(UiAction::NavBack);
+        app.st.view.ui.screen
+    };
+    let mut app = launched(true, armor(7));
+    app.open_note_to_self();
+    app.quantum(0, QuantumAnswer::Present(Ok(true)));
+    app.tap(ComposeAction::SetComposeGift("777".into()));
+    app.tap(ComposeAction::PqMlkemToggled(false));
+    let note = |app: &App| {
+        let v = &app.st.view;
+        (v.compose.compose_text.clone(), v.ui.to_label.clone(), v.compose.gift_sats.clone(), app.st.pq_mlkem_user_off, app.st.compose_overrides.clone())
+    };
+    let before = note(&app);
+    assert_eq!((before.0.as_str(), before.2.as_str(), before.3), ("hello", "777", true));
+
+    // The key is removed there: Compose does not go on saying "ready".
+    app.tap(SettingsAction::OpenPqKeys);
+    assert_eq!(app.st.view.ui.screen, Route::QuantumKeys);
+    app.tap(QuantumKeysAction::PqImportRemove);
+    assert_eq!((back(&mut app), app.state()), (Route::Compose, QuantumKeyState::Checking));
+    assert_eq!(note(&app), before);
+
+    // A key is made there: Compose has it.
+    app.tap(SettingsAction::OpenPqKeys);
+    app.tap(QuantumKeysAction::PqGenerate);
+    if app.st.view.ui.pq_show_replace_confirm {
+        app.tap(UiAction::PqReplaceConfirm);
+    }
+    assert_eq!((back(&mut app), app.state()), (Route::Compose, QuantumKeyState::Ready));
+    assert_eq!(note(&app), before);
+
+    // A stale origin: left by the tab, then opened from Settings.
+    app.tap(SettingsAction::OpenPqKeys);
+    app.tap(UiAction::SelectTab(ShellTab::Settings));
+    app.tap(SettingsAction::OpenPqKeys);
+    assert_eq!(back(&mut app), Route::Settings);
+
+    // Settings opened from Compose keeps its own way back.
+    app.open_note_to_self();
+    app.tap(ComposeAction::ComposeEditDefaults);
+    app.tap(SettingsAction::OpenPqKeys);
+    assert_eq!((back(&mut app), back(&mut app)), (Route::Settings, Route::Compose));
+}
+
 /// Export hangs on the public QR, and it is the key's only backup: the largest
 /// key still fits, imported or generated.
 #[test]

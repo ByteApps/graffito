@@ -66,10 +66,10 @@ pub const QUANTUM_KEY_UNREAD_CARD: &str = "Quantum key couldn't be read";
 pub const QUANTUM_KEY_UNREAD_RETRY: &str = "Couldn't read your quantum key. It is tried again when you sign.";
 
 /// The explanation when the key is in memory.
-pub const QUANTUM_KEY_READY: &str = "If you lose your quantum key, you lose this note, even with your recovery phrase.";
+pub const QUANTUM_KEY_READY: &str = "If you lose your quantum key, you lose this note, even with your recovery phrase or key backup.";
 
 /// Its explanation, when the key is saved and not read yet.
-pub const QUANTUM_KEY_SAVED: &str = "Your quantum key is saved. It is read when you sign.";
+pub const QUANTUM_KEY_SAVED: &str = "Your quantum key is saved. It is read when you sign. If you lose your quantum key, you lose this note, even with your recovery phrase or key backup.";
 
 /// `ui.status` when a create arrives while the boot check of the saved wallet
 /// has not answered (Welcome is greyed out then; the tap is refused, not held).
