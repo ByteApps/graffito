@@ -27,6 +27,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import com.byteapps.graffito.ui.GraffitoContent
@@ -529,15 +530,15 @@ class WaveFiveAScreensTest {
     @Test fun locktimeIsADisclosureWithThreeChoices() {
         val v = fixture("sweep-ready")
         show(v)
-        rule.onNodeWithText("Advanced: locktime").assertIsDisplayed()
+        rule.onNodeWithText("Advanced: locktime").performScrollTo().assertIsDisplayed()
         assertEquals("closed", 0, count(Ids.SET_SWEEP_LOCKTIME))
         rule.onNodeWithText("Advanced: locktime").settledClick(rule)
         assertEquals(listOf<ViewInput>(ViewInput.SweepLocktimeExpanded(true)), inputs)
         views = v.copy(sweep = v.sweep.copy(sweepLocktimeExpanded = true))
         rule.waitForIdle()
         assertEquals(3, count(Ids.SET_SWEEP_LOCKTIME))
-        rule.onNodeWithText("Locktime 146209 (chain height)").assertIsDisplayed()
-        rule.onAllNodesWithTag(Ids.SET_SWEEP_LOCKTIME)[1].settledClick(rule)
+        rule.onNodeWithText("Locktime 146209 (chain height)").performScrollTo().assertIsDisplayed()
+        rule.onAllNodesWithTag(Ids.SET_SWEEP_LOCKTIME)[1].performScrollTo().settledClick(rule)
         assertEquals(listOf<Action>(Action.Sweep(SweepAction.SetSweepLocktime("zero", ""))), sent)
     }
 
