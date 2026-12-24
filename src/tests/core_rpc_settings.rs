@@ -3,7 +3,12 @@ use app_core::chain::node_presets;
 use app_core::chain::NodeStatus;
 use std::cell::Cell;
 use std::collections::HashMap;
+use graffito_platform::keychain::RpcLogin;
 use zeroize::Zeroizing;
+
+fn rpc_login(user: &str, pass: &str) -> RpcLogin {
+    RpcLogin { user: user.into(), pass: Zeroizing::new(pass.into()), node: Some("http://h:1".into()) }
+}
 
 #[test]
 fn strips_inline_userinfo_from_core_url() {
@@ -99,17 +104,16 @@ fn resolve_creds_esplora_base_short_circuits_regardless_of_switch() {
 
 #[test]
 fn route_creds_persist_on_calls_keychain_store_not_session() {
-    let mut session: HashMap<String, (String, Zeroizing<String>)> = HashMap::new();
+    let mut session: HashMap<String, RpcLogin> = HashMap::new();
     let stored: Cell<Option<(String, String)>> = Cell::new(None);
     let deleted = Cell::new(false);
     let result = route_core_rpc_creds(
         true,
         "testnet4",
-        "alice",
-        "s3cr3t",
+        rpc_login("alice", "s3cr3t"),
         &mut session,
-        |u, p| {
-            stored.set(Some((u.to_string(), p.to_string())));
+        |l| {
+            stored.set(Some((l.user.clone(), l.pass.to_string())));
             Ok(())
         },
         || {
@@ -125,16 +129,15 @@ fn route_creds_persist_on_calls_keychain_store_not_session() {
 
 #[test]
 fn route_creds_persist_on_clearing_both_fields_deletes() {
-    let mut session: HashMap<String, (String, Zeroizing<String>)> = HashMap::new();
+    let mut session: HashMap<String, RpcLogin> = HashMap::new();
     let stored = Cell::new(false);
     let deleted = Cell::new(false);
     let result = route_core_rpc_creds(
         true,
         "testnet4",
-        "",
-        "",
+        rpc_login("", ""),
         &mut session,
-        |_, _| {
+        |_| {
             stored.set(true);
             Ok(())
         },
@@ -150,15 +153,14 @@ fn route_creds_persist_on_clearing_both_fields_deletes() {
 
 #[test]
 fn route_creds_persist_off_never_touches_keychain() {
-    let mut session: HashMap<String, (String, Zeroizing<String>)> = HashMap::new();
+    let mut session: HashMap<String, RpcLogin> = HashMap::new();
     let touched = Cell::new(false);
     let result = route_core_rpc_creds(
         false,
         "testnet4",
-        "alice",
-        "s3cr3t",
+        rpc_login("alice", "s3cr3t"),
         &mut session,
-        |_, _| {
+        |_| {
             touched.set(true);
             Ok(())
         },
@@ -170,22 +172,20 @@ fn route_creds_persist_off_never_touches_keychain() {
     assert!(result.is_ok());
     assert!(!touched.get(), "persist-off must never call a Keychain op");
     let entry = session.get("testnet4").expect("session slot populated");
-    assert_eq!(entry.0, "alice");
-    assert_eq!(entry.1.as_str(), "s3cr3t");
+    assert!(*entry == rpc_login("alice", "s3cr3t"), "the login with its node");
 }
 
 #[test]
 fn route_creds_persist_off_clearing_both_fields_clears_session_only() {
-    let mut session: HashMap<String, (String, Zeroizing<String>)> = HashMap::new();
-    session.insert("testnet4".to_string(), ("alice".to_string(), Zeroizing::new("s3cr3t".to_string())));
+    let mut session: HashMap<String, RpcLogin> = HashMap::new();
+    session.insert("testnet4".to_string(), rpc_login("alice", "s3cr3t"));
     let touched = Cell::new(false);
     let result = route_core_rpc_creds(
         false,
         "testnet4",
-        "",
-        "",
+        rpc_login("", ""),
         &mut session,
-        |_, _| {
+        |_| {
             touched.set(true);
             Ok(())
         },
@@ -209,26 +209,20 @@ fn toggle_off_always_deletes_the_stored_keychain_item() {
     let stored = Cell::new(false);
     let result = apply_core_rpc_persist_toggle(
         false,
-        "alice",
-        "s3cr3t",
+        Some(rpc_login("alice", "s3cr3t")),
         || {
             deleted.set(true);
             Ok(())
         },
-        |_, _| {
+        |_| {
             stored.set(true);
             Ok(())
         },
     );
     assert!(deleted.get(), "OFF must delete the stored Keychain item");
     assert!(!stored.get());
-    match result {
-        Ok(Some((u, p))) => {
-            assert_eq!(u, "alice");
-            assert_eq!(p.as_str(), "s3cr3t");
-        }
-        other => panic!("expected the on-screen fields handed back for the session slot, got {other:?}"),
-    }
+    // The on-screen login goes back for the session slot, with its node.
+    assert!(result.is_ok_and(|l| l == Some(rpc_login("alice", "s3cr3t"))));
 }
 
 #[test]
@@ -241,28 +235,26 @@ fn toggle_off_with_blank_fields_still_deletes_and_leaves_session_empty() {
     let deleted = Cell::new(false);
     let result = apply_core_rpc_persist_toggle(
         false,
-        "",
-        "",
+        None,
         || {
             deleted.set(true);
             Ok(())
         },
-        |_, _| Ok(()),
+        |_| Ok(()),
     );
     assert!(deleted.get());
-    assert_eq!(result.unwrap(), None);
+    assert!(result.is_ok_and(|l| l.is_none()));
 }
 
 #[test]
 fn toggle_off_propagates_a_keychain_delete_error() {
     let result = apply_core_rpc_persist_toggle(
         false,
-        "alice",
-        "s3cr3t",
+        Some(rpc_login("alice", "s3cr3t")),
         || Err("keychain busy".to_string()),
-        |_, _| Ok(()),
+        |_| Ok(()),
     );
-    assert_eq!(result, Err("keychain busy".to_string()));
+    assert_eq!(result.err().as_deref(), Some("keychain busy"));
 }
 
 #[test]
@@ -271,20 +263,19 @@ fn toggle_on_persists_the_on_screen_fields_and_clears_session() {
     let deleted = Cell::new(false);
     let result = apply_core_rpc_persist_toggle(
         true,
-        "alice",
-        "s3cr3t",
+        Some(rpc_login("alice", "s3cr3t")),
         || {
             deleted.set(true);
             Ok(())
         },
-        |u, p| {
-            stored.set(Some((u.to_string(), p.to_string())));
+        |l| {
+            stored.set(Some((l.user.clone(), l.pass.to_string())));
             Ok(())
         },
     );
     assert!(!deleted.get());
     assert_eq!(stored.into_inner(), Some(("alice".to_string(), "s3cr3t".to_string())));
-    assert_eq!(result.unwrap(), None);
+    assert!(result.is_ok_and(|l| l.is_none()));
 }
 
 #[test]
@@ -292,16 +283,15 @@ fn toggle_on_with_nothing_typed_stores_nothing() {
     let stored = Cell::new(false);
     let result = apply_core_rpc_persist_toggle(
         true,
-        "",
-        "",
+        None,
         || Ok(()),
-        |_, _| {
+        |_| {
             stored.set(true);
             Ok(())
         },
     );
     assert!(!stored.get());
-    assert_eq!(result.unwrap(), None);
+    assert!(result.is_ok_and(|l| l.is_none()));
 }
 
 /// `parse_core_rpc_save_creds` round trip in isolation — a hand-built

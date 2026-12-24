@@ -20,7 +20,7 @@ const PASSWORDS: [&str; 11] = [
 
 static DIRS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-fn fresh_dir() -> PathBuf {
+pub(super) fn fresh_dir() -> PathBuf {
     let n = DIRS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let dir = std::env::temp_dir().join(format!("graffito-node-url-tests-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -46,21 +46,26 @@ fn boot_in(dir: &std::path::Path) -> State {
 /// The network of the tests that have "Save credentials" ON (no other test
 /// stores a login for it), and the lock they share: the in-memory keychain is
 /// one map per process.
-const KC: &str = "testnet4";
+pub(super) const KC: &str = "testnet4";
 static KC_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-struct Kc(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+/// A login as a build saved it that did not store its node.
+pub(super) fn old_login(user: &str, pass: &str) -> keychain::RpcLogin {
+    keychain::RpcLogin { user: user.into(), pass: Zeroizing::new(pass.into()), node: None }
+}
+
+pub(super) struct Kc(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
 
 impl Kc {
-    fn start() -> Self {
+    pub(super) fn start() -> Self {
         let g = KC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         graffito_platform::force_memory_keychain();
         assert!(graffito_platform::memory_keychain_forced());
         keychain::delete_rpc_creds(KC).unwrap();
         Kc(g)
     }
-    fn login(&self) -> Option<(String, String)> {
-        keychain::load_rpc_creds(KC).unwrap().map(|(u, p)| (u, p.to_string()))
+    pub(super) fn login(&self) -> Option<(String, String)> {
+        keychain::load_rpc_creds(KC).unwrap().map(|l| (l.user, l.pass.to_string()))
     }
 }
 
@@ -74,12 +79,12 @@ fn pair(u: &str, p: &str) -> Option<(String, String)> {
     Some((u.into(), p.into()))
 }
 
-/// What a network request would send to the node of `KC`.
+/// What a network request would send to the node stored for `KC`.
 fn sent(st: &State) -> Option<(String, String)> {
-    st.core_rpc_creds_for("bitcoind+http://127.0.0.1:1", Network::Testnet4).map(|(u, p)| (u, p.to_string()))
+    st.core_rpc_creds_for(&st.base_url()?, Network::Testnet4).map(|(u, p)| (u, p.to_string()))
 }
 
-fn config_text(dir: &std::path::Path) -> String {
+pub(super) fn config_text(dir: &std::path::Path) -> String {
     std::fs::read_to_string(dir.join("config.json")).unwrap()
 }
 
@@ -97,7 +102,7 @@ fn write_config(dir: &std::path::Path, url: &str) {
     write_config_net(dir, "regtest", url);
 }
 
-fn write_config_net(dir: &std::path::Path, net: &str, url: &str) {
+pub(super) fn write_config_net(dir: &std::path::Path, net: &str, url: &str) {
     // With a "compose" object, or boot rewrites the file for another reason
     // (`compose-defaults-migrate`) and hides a missing rewrite here.
     let v = serde_json::json!({ "network": net, "compose": {}, "nodes": { net: url } });
@@ -111,7 +116,7 @@ fn assert_no_piece(what: &str, pw: &str, text: &str) {
 }
 
 fn session(st: &State) -> Option<(&str, &str)> {
-    st.keys.core_rpc_session_creds.get("regtest").map(|(u, p)| (u.as_str(), p.as_str()))
+    st.keys.core_rpc_session_creds.get("regtest").map(|l| (l.user.as_str(), l.pass.as_str()))
 }
 
 /// The passwords that make a typed URL ambiguous, so it is refused:
@@ -240,9 +245,9 @@ fn check_refused(kc: &Kc, typed: &str, make: fn(String) -> SettingsAction, why: 
             write_config_net(&dir, KC, "bitcoind+http://192.0.2.7:1");
             let mut st = boot_net(&dir, KC, save);
             match &login {
-                Some((u, p)) if save => keychain::store_rpc_creds(KC, u, p).unwrap(),
+                Some((u, p)) if save => keychain::store_rpc_creds(KC, &old_login(u, p)).unwrap(),
                 Some((u, p)) => {
-                    st.keys.core_rpc_session_creds.insert(KC.into(), (u.clone(), Zeroizing::new(p.clone())));
+                    st.keys.core_rpc_session_creds.insert(KC.into(), old_login(u, p));
                 }
                 None => {}
             }
@@ -614,7 +619,8 @@ fn an_empty_submit_never_removes_a_preset_explorer() {
 }
 
 /// A server that is not Bitcoin Core takes no login: the URL is stored without
-/// it, and the login saved for this network's Core node stays as it is.
+/// it, and the login saved for this network's Core node stays as it is, for
+/// that node only (`node_login_tests.rs`).
 #[test]
 fn a_login_for_another_kind_of_server_is_dropped() {
     let kc = Kc::start();
@@ -625,23 +631,26 @@ fn a_login_for_another_kind_of_server_is_dropped() {
         ("electrum+tcp://alice:Qzq@127.0.0.1:1", "electrum+tcp://127.0.0.1:1"),
         ("alice:Qzq@127.0.0.1:1", "127.0.0.1:1"),
     ] {
-        keychain::store_rpc_creds(KC, "bob", "old").unwrap();
+        keychain::store_rpc_creds(KC, &old_login("bob", "old")).unwrap();
         for save in [true, false] {
             if !stored.contains("://") {
                 break; // refused when it is typed
             }
             let dir = fresh_dir();
+            write_config_net(&dir, KC, "bitcoind+http://127.0.0.1:1");
             let mut st = boot_net(&dir, KC, save);
             if !save {
-                st.keys.core_rpc_session_creds.insert(KC.into(), ("bob".into(), Zeroizing::new("old".into())));
+                st.keys.core_rpc_session_creds.insert(KC.into(), old_login("bob", "old"));
             }
             st.dispatch_settings(SettingsAction::SetNodeCustom(typed.into()));
             assert_eq!(st.node_urls[KC], stored);
             assert_eq!(st.view.ui.status, NO_LOGIN, "{typed}");
             assert_no_piece(typed, "Qzq", &config_text(&dir));
             assert_eq!(kc.login(), pair("bob", "old"), "{typed}");
-            assert_eq!(sent(&st), pair("bob", "old"), "{typed}");
+            assert_eq!(sent(&st), None, "{typed}");
             assert_eq!(st.keys.core_rpc_session_creds.contains_key(KC), !save, "{typed}");
+            st.dispatch_settings(SettingsAction::SetNodeAddress("127.0.0.1:1".into()));
+            assert_eq!(sent(&st), pair("bob", "old"), "{typed}: back at the same node");
         }
         // The same URL, saved by an older build.
         let dir = fresh_dir();
@@ -690,34 +699,39 @@ fn with_a_pending_login() -> State {
 }
 
 /// "Save credentials" on: the login in the keychain wins over one taken out of
-/// an old notebook's URL or a saved config, before and after Settings opens.
+/// a saved config, before and after Settings opens. Not over one from an old
+/// notebook's URL: it was not entered for that node.
 #[test]
-fn a_saved_login_wins_over_a_migrated_one() {
+fn a_saved_login_wins_over_a_migrated_one_for_the_same_node_only() {
     let kc = Kc::start();
-    keychain::store_rpc_creds(KC, "bob", "old").unwrap();
     let dir = fresh_dir();
     write_config_net(&dir, KC, "bitcoind+http://alice:Qzq@127.0.0.1:1");
-    for mut st in [with_a_pending_login(), boot_net(&dir, KC, true)] {
+    for (mut st, want) in [(with_a_pending_login(), pair("alice", "Qzq")), (boot_net(&dir, KC, true), pair("bob", "old"))] {
+        keychain::store_rpc_creds(KC, &old_login("bob", "old")).unwrap();
         assert!(st.core_rpc_migrate_pending.contains(KC));
-        assert_eq!(sent(&st), pair("bob", "old"));
+        assert_eq!(sent(&st), want);
         st.refresh_node_health();
-        assert_eq!(kc.login(), pair("bob", "old"));
-        assert_eq!(sent(&st), pair("bob", "old"));
+        assert_eq!(kc.login(), want);
+        assert_eq!(sent(&st), want);
         assert!(st.keys.core_rpc_session_creds.is_empty() && st.core_rpc_migrate_pending.is_empty());
     }
 }
 
-/// "Save credentials" off: the same for the login of this session.
+/// "Save credentials" off: the login of this session stays when an old
+/// notebook's URL has another one for the same node, not for another node.
 #[test]
-fn a_session_login_survives_an_old_notebook() {
-    let dir = fresh_dir();
-    let mut st = boot_in(&dir);
-    st.keys.core_rpc_session_creds.insert("regtest".into(), ("bob".into(), Zeroizing::new("old".into())));
-    activate_legacy(&mut st, &dir, "bitcoind+http://alice:Qzq@127.0.0.1:1");
-    assert_eq!(st.node_urls["regtest"], "bitcoind+http://127.0.0.1:1", "the URL still moves");
-    assert!(st.core_rpc_migrate_pending.is_empty());
-    st.refresh_node_health();
-    assert_eq!(session(&st), Some(("bob", "old")));
+fn a_session_login_survives_an_old_notebook_with_the_same_node_only() {
+    for (node, want) in [("http://127.0.0.1:1", ("bob", "old")), ("http://127.0.0.1:2", ("alice", "Qzq"))] {
+        let dir = fresh_dir();
+        let mut st = boot_in(&dir);
+        let bob = keychain::RpcLogin { node: Some(node.into()), ..old_login("bob", "old") };
+        st.keys.core_rpc_session_creds.insert("regtest".into(), bob);
+        activate_legacy(&mut st, &dir, "bitcoind+http://alice:Qzq@127.0.0.1:1");
+        assert_eq!(st.node_urls["regtest"], "bitcoind+http://127.0.0.1:1", "the URL still moves");
+        st.refresh_node_health();
+        assert!(st.core_rpc_migrate_pending.is_empty());
+        assert_eq!(session(&st), Some(want));
+    }
 }
 
 /// The in-memory keychain cannot fail, so the failing call is injected. A
@@ -730,7 +744,7 @@ fn a_login_that_cannot_be_saved_keeps_working_and_is_tried_again() {
     for (load_ok, want) in [(true, 1), (false, 1), (true, 2)] {
         st.flush_core_rpc_migration_with(
             |_| if load_ok { Ok(None) } else { Err("locked".into()) },
-            |_, _, _| {
+            |_, _| {
                 stores.set(stores.get() + 1);
                 Err("no".into())
             },
@@ -897,7 +911,7 @@ fn activate_with_legacy_url(dir: &std::path::Path, url: &str) -> (State, PathBuf
     (st, store)
 }
 
-fn activate_legacy(st: &mut State, dir: &std::path::Path, url: &str) -> PathBuf {
+pub(super) fn activate_legacy(st: &mut State, dir: &std::path::Path, url: &str) -> PathBuf {
     st.activate(ABANDON, false).expect("activate");
     let prefix = format!("store-{}-", st.network.as_str());
     let store = std::fs::read_dir(dir)

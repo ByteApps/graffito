@@ -674,7 +674,7 @@ fn the_stored_node_login_is_kept_off_the_screen() {
     let mut st = wallet(ABANDON, &[50_000], &[], &[]);
     st.node_urls.insert("regtest".into(), "bitcoind+http://10.0.0.5:8332".into());
     st.core_rpc_migrate_pending.insert("regtest".into());
-    st.keys.core_rpc_session_creds.insert("regtest".into(), ("alice".into(), zeroize::Zeroizing::new("hunter2".into())));
+    st.keys.core_rpc_session_creds.insert("regtest".into(), super::node_url_tests::old_login("alice", "hunter2"));
     fail_spending_scan(&mut st, "http: 401: no such login alice:hunt");
     assert_eq!(st.view.ui.status, "spending wallet scan failed: http: 401: no such login");
     st.apply_act_retry_result(ActRetryResult { ref_id: "n1".into(), result: Err("http: 401: no such login alice:hunt".into()) });
@@ -794,7 +794,7 @@ fn a_node_that_answered_is_not_called_unreachable() {
 
     st.node_urls.insert("regtest".into(), "bitcoind+http://10.0.0.5:8332".into());
     st.core_rpc_migrate_pending.insert("regtest".into());
-    st.keys.core_rpc_session_creds.insert("regtest".into(), ("alice".into(), zeroize::Zeroizing::new("hunter2".into())));
+    st.keys.core_rpc_session_creds.insert("regtest".into(), super::node_url_tests::old_login("alice", "hunter2"));
     let again = " The note is saved. Send it again from this list.";
     for (raw, scan, sentence, advice) in [
         (
@@ -825,7 +825,7 @@ fn a_node_that_answered_is_not_called_unreachable() {
     }
     // A login made of words of that message takes none of them out.
     for (user, pass) in [("wallet", "node"), ("done", "try again shortly"), ("42", "your node is rescanning")] {
-        st.keys.core_rpc_session_creds.insert("regtest".into(), (user.into(), zeroize::Zeroizing::new(pass.into())));
+        st.keys.core_rpc_session_creds.insert("regtest".into(), super::node_url_tests::old_login(user, pass));
         fail_spending_scan(&mut st, &format!("{rescan} {user}:{pass}"));
         assert_eq!(
             st.view.ui.status,
@@ -1654,7 +1654,7 @@ fn a_notes_refresh_the_node_refused_is_not_called_offline() {
             let mut st = wallet(ABANDON, &[50_000], &[], &[]);
             st.node_urls.insert("regtest".into(), "bitcoind+http://10.0.0.5:8332".into());
             st.core_rpc_migrate_pending.insert("regtest".into());
-            let login = ("alice".into(), zeroize::Zeroizing::new("hunter2".into()));
+            let login = super::node_url_tests::old_login("alice", "hunter2");
             st.keys.core_rpc_session_creds.insert("regtest".into(), login);
             st.dispatch_ui(crate::UiAction::SelectTab(tab));
             for wallet_wide in [false, true] {

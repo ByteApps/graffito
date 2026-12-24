@@ -160,11 +160,16 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
     // boot/launch path would make a Keychain call (the exact mistake that
     // crashed builds 42/44).
     let migrated = migrate_inline_node_creds(&mut node_urls);
-    let mut core_rpc_session_creds: HashMap<String, (String, Zeroizing<String>)> = HashMap::new();
+    let core_rpc_old_login_void = config
+        .get("core_rpc_old_login_void")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let mut core_rpc_session_creds: HashMap<String, keychain::RpcLogin> = HashMap::new();
     let mut core_rpc_migrate_pending: std::collections::HashSet<String> = std::collections::HashSet::new();
     for (net, user, pass) in migrated.creds {
         core_rpc_migrate_pending.insert(net.clone());
-        core_rpc_session_creds.insert(net, (user, pass));
+        let node = node_urls.get(&net).and_then(|u| core_node_key(u));
+        core_rpc_session_creds.insert(net, keychain::RpcLogin { user, pass, node });
     }
     // Not "a credential was found": a userinfo without a `:` is stripped too.
     let core_rpc_migrated = migrated.rewritten;
@@ -189,8 +194,10 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
         node_urls,
         explorers,
         core_rpc_save_creds,
+        core_rpc_login_asked: Default::default(),
         keys: KeyState {
             core_rpc_session_creds,
+            core_rpc_login_dropped: Default::default(),
             pq_passphrase_generated: None,
             pq_imported: None,
             material: None,
@@ -200,6 +207,7 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
             reveal_formats: None,
         },
         core_rpc_migrate_pending,
+        core_rpc_old_login_void,
         ident: None,
         store: None,
         home_notes_shown: NOTES_WINDOW,

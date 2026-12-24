@@ -1131,12 +1131,12 @@ fn rpc_account(network: &str) -> String {
     format!("rpc-creds-{network}")
 }
 
-pub fn store_rpc_creds(network: &str, user: &str, pass: &str) -> Result<(), String> {
+pub fn store_rpc_creds(network: &str, login: &super::RpcLogin) -> Result<(), String> {
     crate::trace::call();
-    store_secret_protected(&rpc_account(network), &super::encode_rpc_creds(user, pass), false)
+    store_secret_protected(&rpc_account(network), &super::encode_rpc_creds(login), false)
 }
 
-pub fn load_rpc_creds(network: &str) -> Result<Option<(String, zeroize::Zeroizing<String>)>, String> {
+pub fn load_rpc_creds(network: &str) -> Result<Option<super::RpcLogin>, String> {
     crate::trace::call();
     // A lost key behaves like "no stored credentials" (the load already
     // logged `cb: keystore key-lost account=rpc`): the user retypes them and

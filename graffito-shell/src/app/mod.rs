@@ -283,6 +283,14 @@ pub struct State {
     /// quits first, the login is lost. A login the user saves or clears takes
     /// its network out of this set (`save_core_rpc_creds`).
     pub core_rpc_migrate_pending: std::collections::HashSet<String>,
+    /// Networks whose login was dropped with its node and that hold none since:
+    /// Settings says why it asks for one again.
+    pub core_rpc_login_asked: std::collections::HashSet<String>,
+    /// Networks whose Core node was stored after the last login of an older
+    /// build, in config.json next to the node, in the same write. A login names
+    /// its node (`RpcLogin::node`), but one of an older build does not, and
+    /// counts as the stored node's only while its network is not here.
+    pub core_rpc_old_login_void: std::collections::BTreeSet<String>,
     /// Device-level note-size limit (config.json). Some = the user chose
     /// one in Settings; applied to every notebook's store on activate, so
     /// the wallet-level Settings pill really is wallet-wide. None = each
@@ -1384,6 +1392,7 @@ impl State {
             "nodes": self.node_urls,
             "explorers": self.explorers,
             "core_rpc_save_creds": self.core_rpc_save_creds,
+            "core_rpc_old_login_void": self.core_rpc_old_login_void,
             "chunk": self.chunk,
             "terms_accepted": self.terms_accepted,
             "auto_unlock": self.auto_unlock,
@@ -1404,7 +1413,11 @@ impl State {
     }
 
     fn save_config(&self) {
-        let _ = std::fs::write(self.data_dir.join("config.json"), self.config_payload().to_string());
+        let _ = self.try_save_config();
+    }
+
+    fn try_save_config(&self) -> std::io::Result<()> {
+        std::fs::write(self.data_dir.join("config.json"), self.config_payload().to_string())
     }
 
     /// Test-only full `State` builder — every field the config-payload
@@ -1433,8 +1446,13 @@ impl State {
             node_urls,
             explorers,
             core_rpc_save_creds,
+            core_rpc_login_asked: Default::default(),
             keys: KeyState {
-                core_rpc_session_creds,
+                core_rpc_session_creds: core_rpc_session_creds
+                    .into_iter()
+                    .map(|(net, (user, pass))| (net, keychain::RpcLogin { user, pass, node: None }))
+                    .collect(),
+                core_rpc_login_dropped: Default::default(),
                 pq_passphrase_generated: None,
                 pq_imported: None,
                 material: None,
@@ -1444,6 +1462,7 @@ impl State {
                 reveal_formats: None,
             },
             core_rpc_migrate_pending: std::collections::HashSet::new(),
+            core_rpc_old_login_void: Default::default(),
             chunk: None,
             lock_time_policy: Default::default(),
             // Per-tx locktime override: always None in a stub. This builder
@@ -1890,6 +1909,8 @@ mod welcome_busy_tests;
 mod pending_mnemonic_tests;
 #[cfg(test)]
 mod node_url_tests;
+#[cfg(test)]
+mod node_login_tests;
 
 #[cfg(test)]
 mod send_probe {

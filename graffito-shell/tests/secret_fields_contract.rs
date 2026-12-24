@@ -10,6 +10,7 @@ const SECRET_FIELDS: &[&str] = &["ident", "keys"];
 /// `KeyState` fields: all of them hold key material or a secret.
 const KEY_STATE_FIELDS: &[&str] = &[
     "core_rpc_session_creds",
+    "core_rpc_login_dropped",
     "material",
     "pending_mnemonic",
     "pending_import",
@@ -543,9 +544,9 @@ fn raw_key_bytes_are_wrapped_where_they_are_made() {
 fn session_rpc_password_is_never_copied_plain() {
     let src = without_tests(include_str!("../src/app/screens/settings.rs"));
     let code: String = code_lines(src).collect::<Vec<_>>().join("\n");
-    assert!(code.contains("let Some((user, pass)) = s.keys.core_rpc_session_creds.get(&net).cloned() else {"));
+    assert!(code.contains("let Some(login) = s.keys.core_rpc_session_creds.get(&net).cloned() else {"));
     let reads: Vec<&str> = code.split("core_rpc_session_creds.get(").skip(1).collect();
-    assert_eq!(reads.len(), 3, "a new read of the session password: check it here");
+    assert_eq!(reads.len(), 2, "a new read of the session password: check it here");
     for r in reads {
         let near: String = r.lines().take(6).collect::<Vec<_>>().join("\n");
         for copy in ["p.to_string()", "pass.to_string()", "p.as_str().to_string()", "pass.as_str().to_string()"] {
