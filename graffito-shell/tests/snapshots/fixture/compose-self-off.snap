@@ -697,7 +697,7 @@ Views {
         pq_passphrase_weak: false,
         pq_mlkem_enabled: false,
         pq_mlkem_available: true,
-        pq_mlkem_caption: "If you lose your quantum key, you lose this note, even with your recovery phrase.",
+        pq_mlkem_caption: "If you lose your quantum key, you lose this note, even with your recovery phrase or key backup.",
         pq_security_label: "Private note: sealed with a key derived from your seed. Already quantum-resistant — no public-key material ever touches the chain.",
         pq_pw_cost: "strong",
         pq_pw_cost_caption: "Argon2id, 128 MiB × 4 passes — about a second to unlock on a phone. Recommended. No extra on-chain bytes or fee.",

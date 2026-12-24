@@ -460,6 +460,10 @@ impl State {
             // private key and the extra entropy (both zeroize on drop).
             if from == Route::QuantumKeys && self.view.ui.screen != Route::QuantumKeys {
                 self.clear_pq_secret_fields();
+                // Opened from Compose: the key may have been added or removed.
+                if self.view.ui.screen == Route::Compose {
+                    self.refresh_compose();
+                }
             }
             // Back keeps the status; a scan's own does not belong on Settings.
             self.settle_settings_status();

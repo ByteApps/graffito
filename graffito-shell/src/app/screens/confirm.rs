@@ -220,10 +220,10 @@ pub(crate) fn readers_line(flags: Option<u8>, multi: Option<u8>, recipient_name:
     let kem = flags & FLAG_MLKEM != 0;
     if flags & FLAG_DIRECTED == 0 {
         return match (kem, pw) {
-            (false, false) => "Only you can read it, with your recovery phrase.",
-            (false, true) => "Only you can read it, with your recovery phrase and this password.",
-            (true, false) => "Only you can read it, with your recovery phrase and your quantum key.",
-            (true, true) => "Only you can read it, with your recovery phrase, your quantum key and this password.",
+            (false, false) => "Only you can read it, with your recovery phrase or key backup.",
+            (false, true) => "Only you can read it, with your recovery phrase or key backup, and this password.",
+            (true, false) => "Only you can read it, with your recovery phrase or key backup, and your quantum key.",
+            (true, true) => "Only you can read it, with your recovery phrase or key backup, your quantum key and this password.",
         }
         .to_string();
     }
