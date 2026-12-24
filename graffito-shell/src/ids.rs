@@ -132,6 +132,7 @@ pub const EXTRA_IDS: &[(&str, &str)] = &[
     ("quiz.word-field-2", "field: second asked word"),
     ("quiz.word-field-3", "field: third asked word"),
     ("quiz.prompt", "label: which words are asked"),
+    ("settings.key-storage", "label: where the phone reports the key is kept"),
     ("settings.network", "label: selected network"),
     ("settings.node-address-field", "field: node URL"),
     ("settings.node-health", "label: result of the node health check"),
