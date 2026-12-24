@@ -74,6 +74,7 @@ use std::sync::Arc;
 
 use zeroize::{Zeroize, Zeroizing};
 use crate::Host;
+use crate::items::QuantumKeyState;
 
 
 /// Opened by Settings → About & help → "Source code".

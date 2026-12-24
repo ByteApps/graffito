@@ -353,7 +353,6 @@ impl State {
             && self.wants_quantum_key()
         {
             self.ask_quantum_key(poster, alive, !boot_keys::quantum_read_prompts());
-            self.refresh_compose();
         }
     }
 
@@ -368,6 +367,20 @@ impl State {
         let address = self.ident.as_ref().map(|i| i.address.clone());
         let seq = self.keys.pq_look.start(loads, address);
         boot_keys::ask_quantum_key(poster, alive, seq, loads);
+        self.refresh_compose(); // it is being checked now
+    }
+
+    /// What the views say about the saved quantum key. `None` only when Sign
+    /// would not ask for it either ([`State::quantum_key_missing`]).
+    pub(in crate::app) fn quantum_key_state(&self) -> QuantumKeyState {
+        match self.keys.pq_look.saved {
+            _ if self.keys.pq_imported.is_some() => QuantumKeyState::Ready,
+            PqSaved::Lost => QuantumKeyState::Lost,
+            PqSaved::Yes => QuantumKeyState::Saved,
+            PqSaved::Unknown if self.quantum_ask().is_none() => QuantumKeyState::Unread,
+            PqSaved::Unknown | PqSaved::NotAsked => QuantumKeyState::Checking,
+            PqSaved::No => QuantumKeyState::None,
+        }
     }
 
     /// Whether Sign has to have the quantum key read first: it is wanted, not
@@ -477,6 +490,7 @@ impl State {
             return self.drop_quantum_tap();
         }
         self.settle_pending_unlock();
+        let problem = self.quantum_key_problem();
         let sign = self.keys.pending_unlock.as_ref().is_some_and(|p| p.quantum && p.action.is_some());
         let may_sign = match r {
             // Read meanwhile on the caller's thread.
@@ -498,6 +512,13 @@ impl State {
         };
         if matches!(self.view.ui.screen, Route::Compose | Route::PayFrom) {
             self.refresh_compose();
+        }
+        if self.view.ui.screen == Route::QuantumKeys {
+            // Its own read said something else: only that line is replaced.
+            if self.view.quantum_keys.pq_import_error == problem {
+                self.view.quantum_keys.pq_import_error = self.quantum_key_problem().into();
+            }
+            self.update_pq_keys_screen();
         }
         self.settle_pending_unlock();
         let Some(p) = self.keys.pending_unlock.take_if(|p| p.quantum) else { return };
