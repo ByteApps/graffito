@@ -209,6 +209,11 @@ class LeavingTheAppRealModeTest {
         assertEquals("$what: the key was still in memory, ${since(from)}", 0, asked(from))
     }
 
+    /** The system back, from a notebook to the list. */
+    private fun back() {
+        inst.runOnMainSync { activity.onBackPressedDispatcher.onBackPressed() }
+    }
+
     private fun openSettings() {
         tap(Ids.TAB_SETTINGS)
         waitRoute(Route.SETTINGS)
@@ -235,7 +240,7 @@ class LeavingTheAppRealModeTest {
             waitRoute(Route.NOTEBOOKS)
             assertEquals("the return itself asks nothing", 0, asked(from))
             openNotebookAskingOnce("round $round")
-            tap(Ids.TAB_NOTES)
+            back()
             waitRoute(Route.NOTEBOOKS)
         }
     }
@@ -269,7 +274,7 @@ class LeavingTheAppRealModeTest {
         assertFalse("Home after the rotation drops the key", leave("home after a rotation"))
         comeBack()
         waitRoute(Route.HOME)
-        tap(Ids.TAB_NOTES)
+        back()
         openNotebookAskingOnce("after Home")
     }
 
