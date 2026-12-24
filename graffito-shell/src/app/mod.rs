@@ -795,6 +795,9 @@ pub struct State {
     /// The running scan of the spending wallet followed a refresh on its own
     /// and nothing has asked for it since: a form does not show it.
     pub spending_scan_follows: bool,
+    /// The last request that joined the running scan of the spending wallet
+    /// instead of starting its own. See `apply_spending_refresh_result`.
+    pub spending_scan_joined: Option<JoinedSpendingScan>,
     /// The universal confirm screen (26) session in progress, if any — see
     /// [`PendingBroadcast`]. `show_confirm` sets it, `on_confirm_broadcast`
     /// consumes it, `on_confirm_cancel` drops it (leaving zero trace: stage
@@ -1549,6 +1552,7 @@ impl State {
             wallet_tx_busy: false,
             scan_gate: app_core::scan_gate::ScanGate::new(),
             spending_scan_follows: false,
+            spending_scan_joined: None,
             pending_broadcast: None,
             contacts: Vec::new(),
             tombstones: Vec::new(),

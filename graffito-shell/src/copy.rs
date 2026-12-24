@@ -133,6 +133,12 @@ pub const PHRASE_NOT_COPIED: &str = "Write the recovery phrase on paper. It can'
 /// Node health: the node did not answer (the cause goes to the log, not here).
 pub const NODE_UNREACHABLE: &str = "Couldn't reach the node. Check the address and that the node is running.";
 
+/// The node address does not parse, so nothing was sent.
+pub const NODE_ADDRESS_INVALID: &str = "The node address isn't valid.";
+
+/// Node health: an Electrum server was reached, and answered with an error.
+pub const SERVER_ANSWERED_ERROR: &str = "The server answered with an error. It may not support this app.";
+
 /// Node health: the node answered but refused the RPC user name and password.
 pub const NODE_CREDENTIALS_REJECTED: &str = "The node didn't accept this user name and password. Check them and try again.";
 

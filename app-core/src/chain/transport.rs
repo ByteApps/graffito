@@ -378,7 +378,7 @@ pub fn node_backend_label(base: &str) -> &'static str {
 
 /// The error of a request that got no response. A base URL that does not parse
 /// fails here too: nothing was sent, and the URL is left out of the text.
-fn send_error(e: reqwest::Error) -> Error {
+pub(super) fn send_error(e: reqwest::Error) -> Error {
     if e.is_builder() {
         Error::Http(format!("node URL: {}", describe_net_error(&e.without_url())))
     } else {

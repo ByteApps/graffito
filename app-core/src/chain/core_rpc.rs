@@ -11,7 +11,7 @@ use crate::funding::FundingSource;
 use crate::Error;
 
 use super::esplora_shape;
-use super::transport::Transport;
+use super::transport::{send_error, Transport};
 
 /// An RPC user name and password taken out of a node URL.
 pub type NodeCreds = (String, Zeroizing<String>);
@@ -24,8 +24,13 @@ pub fn is_url_scheme(s: &str) -> bool {
         && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
 }
 
+/// The characters of a host that is a name or an IPv4 address.
+pub fn is_host_name(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '.' | '_'))
+}
+
 /// `host` or `host:port`, with a bracketed IPv6 literal allowed.
-fn is_host_port(s: &str) -> bool {
+pub fn is_host_port(s: &str) -> bool {
     let port_ok = |p: &str| p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u16>().is_ok();
     if let Some(rest) = s.strip_prefix('[') {
         return rest.split_once(']').is_some_and(|(addr, after)| {
@@ -34,9 +39,7 @@ fn is_host_port(s: &str) -> bool {
         });
     }
     let (host, port) = s.split_once(':').map_or((s, None), |(h, p)| (h, Some(p)));
-    !host.is_empty()
-        && host.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '.' | '_'))
-        && port.is_none_or(port_ok)
+    is_host_name(host) && port.is_none_or(port_ok)
 }
 
 /// Whether a `:` left in `host`, once its port is off, belongs to an IPv6
@@ -103,9 +106,10 @@ fn after_scheme(url: &str) -> usize {
     prefix + body.find("://").filter(|&i| is_url_scheme(&body[..i])).map_or(0, |i| i + 3)
 }
 
-/// The `host[:port]` of a node URL that has no login, as it stands there.
+/// The `host[:port]` of a node URL that has no login, as it stands there: all
+/// up to the first `/`, so that a `?` or a `#` in it is seen, and refused.
 pub fn node_url_authority(url: &str) -> &str {
-    url[after_scheme(url)..].split(['/', '?', '#']).next().unwrap_or_default()
+    url[after_scheme(url)..].split('/').next().unwrap_or_default()
 }
 
 /// `url` in parts, when it has a valid `host[:port]` before its first `/`
@@ -553,6 +557,8 @@ enum RpcOutcome {
     /// A response DID arrive but wasn't a parseable JSON-RPC envelope (bad
     /// auth with an empty 401 body, a proxy error page, ...).
     BadResponse(String),
+    /// The node URL does not parse, so there was no request ([`send_error`]).
+    BadAddress(Error),
 }
 
 // `btc_to_sats` and `tx_touches` moved to [`esplora_shape`]
@@ -710,7 +716,10 @@ impl CoreRpcTransport {
         if host.is_empty() {
             return Err(Error::Http("bitcoind+ URL missing a host".into()));
         }
-        if !colons_only_in_ipv6(&host) {
+        // Any other character could end the host early (`host?x:1`), and the
+        // request would go to another port or host. A zone is refused by the
+        // URL parser of the request.
+        if !is_host_name(&host) && !(host.contains(':') && colons_only_in_ipv6(&host)) {
             return Err(Error::Http("bitcoind+ URL: invalid host".into()));
         }
         Ok(CoreRpcTransport {
@@ -815,6 +824,8 @@ impl CoreRpcTransport {
         }
         let resp = match req.send() {
             Ok(r) => r,
+            // Nothing was sent, and the address is what is wrong.
+            Err(e) if e.is_builder() => return RpcOutcome::BadAddress(send_error(e)),
             Err(e) => return RpcOutcome::Transport(format!("bitcoind rpc: {e}")),
         };
         let status = resp.status();
@@ -875,6 +886,7 @@ impl CoreRpcTransport {
             ))),
             RpcOutcome::Transport(m) => Err(Error::Transport(m)),
             RpcOutcome::BadResponse(m) => Err(Error::Http(m)),
+            RpcOutcome::BadAddress(e) => Err(e),
         }
     }
 
@@ -919,6 +931,7 @@ impl CoreRpcTransport {
             ))),
             RpcOutcome::Transport(m) => Err(Error::Transport(m)),
             RpcOutcome::BadResponse(m) => Err(Error::Http(m)),
+            RpcOutcome::BadAddress(e) => Err(e),
         }
     }
 
@@ -960,6 +973,7 @@ impl CoreRpcTransport {
             ))),
             RpcOutcome::Transport(m) => Err(Error::Transport(m)),
             RpcOutcome::BadResponse(m) => Err(Error::Http(m)),
+            RpcOutcome::BadAddress(e) => Err(e),
         }
     }
 
@@ -1347,6 +1361,7 @@ impl CoreRpcTransport {
             }
             RpcOutcome::Transport(m) => return Err(Error::Transport(m)),
             RpcOutcome::BadResponse(m) => return Err(Error::Http(m)),
+            RpcOutcome::BadAddress(e) => return Err(e),
         }
 
         let desc = match self.call(None, "getdescriptorinfo", serde_json::json!([format!("addr({address})")])) {
@@ -1367,6 +1382,7 @@ impl CoreRpcTransport {
             }
             RpcOutcome::Transport(m) => return Err(Error::Transport(m)),
             RpcOutcome::BadResponse(m) => return Err(Error::Http(m)),
+            RpcOutcome::BadAddress(e) => return Err(e),
         };
         // `timestamp: 0` (scan from genesis) is UNCHANGED by U6, and
         // deliberately so — this call is reached only for an address that
@@ -2497,6 +2513,12 @@ mod tests {
             ("http://:8332", "bitcoind+ URL missing a host"),
             ("http://Qzq:Wxw:8332", "bitcoind+ URL: invalid host"),
             ("http://[Qzq:Wxw]:8332", "bitcoind+ URL: invalid host"),
+            // Only the characters of a name: the request would go elsewhere.
+            ("http://Qzq?Wxw:8332", "bitcoind+ URL: invalid host"),
+            ("http://Qzq#Wxw:8332", "bitcoind+ URL: invalid host"),
+            ("http://Qzq Wxw", "bitcoind+ URL: invalid host"),
+            ("http://Qzq%3AWxw:8332", "bitcoind+ URL: invalid host"),
+            ("https://Qzq\\Wxw:8332", "bitcoind+ URL: invalid host"),
         ] {
             let e = AnyTransport::new(&format!("bitcoind+{url}"), None).err().expect(url);
             assert_eq!(e.to_string(), format!("http: {want}"), "{url}");
@@ -2507,6 +2529,24 @@ mod tests {
         // An IPv6 address still parses, in brackets or not.
         for (url, host) in [("http://[::1]:8332", "::1"), ("http://::1:8332", "::1"), ("http://[fe80::1%en0]:1", "fe80::1%en0")] {
             assert_eq!(CoreRpcTransport::new(url, None).expect(url).host, host);
+        }
+    }
+
+    /// An address that only the URL parser of the request refuses (here a
+    /// zone, as an older build could save it) is an address error too, on every
+    /// kind of call, and quotes no part of it.
+    #[test]
+    fn a_url_the_request_builder_refuses_is_an_address_error() {
+        let t = CoreRpcTransport::new("http://[fe80::1%en0]:1", None).unwrap();
+        for e in [
+            t.get_text("/blocks/tip/height").unwrap_err(),
+            t.get_text(&format!("/address/{}/utxo", test_addr())).unwrap_err(),
+            t.post_text("/tx", "00".into()).unwrap_err(),
+            t.preflight().unwrap_err(),
+        ] {
+            let text = format!("{e} {e:?}");
+            assert!(matches!(e, Error::Http(_)) && super::super::is_node_address_error(&e.to_string()), "{text}");
+            assert!(!text.contains("fe80") && !text.contains("en0"), "{text}");
         }
     }
 

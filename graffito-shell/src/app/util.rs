@@ -477,7 +477,7 @@ pub fn broadcast_refused(what: &str, e: &str, base_url: &str, saved: Option<&Nod
         (format!("{host} can't be reached."), or_next("Check your connection and try again."))
     } else if app_core::chain::is_node_address_error(e) {
         // The address does not parse: nothing was sent, and no node said this.
-        ("The node address isn't valid.".to_string(), "Check it in Settings.")
+        (crate::copy::NODE_ADDRESS_INVALID.to_string(), "Check it in Settings.")
     } else if let Some(said) = answered(e) {
         let why = sentence(&friendly_net_err(&answered_reason(said, base_url, saved)));
         // The rescan message already says when to try again.
