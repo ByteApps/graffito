@@ -352,3 +352,46 @@ fn the_acknowledgement_ends_with_the_state() {
     run(&mut st, crate::OnboardingAction::DoorCreateDevice(24));
     assert_eq!(st.view.ui.screen, Route::Onboarding, "refused: the old ack is gone");
 }
+
+/// What is wrong with how the Android keychain answers when the file with a
+/// saved key cannot be read: only a missing file is "no key", every other error
+/// is an `Err` that names its kind and nothing else, and none is "key lost".
+fn unread_blob_taken_for_none(src: &str) -> Vec<&'static str> {
+    let lines = src.lines().map(str::trim).filter(|l| !l.starts_with("//"));
+    let code: String = lines.map(|l| l.to_string() + "\n").collect();
+    let body = |name: &str| {
+        let start = code.find(&format!("\npub fn {name}(")).expect("the function");
+        let rest = &code[start + 1..];
+        rest[..rest[1..].find("\npub fn ").map_or(rest.len(), |e| e + 1)].to_string()
+    };
+    let load = body("load_secret_protected");
+    let read = load.find("match std::fs::read(&path) {\n").expect("the read");
+    let arms = &load[read..read + load[read..].find("};").expect("the end of the match")];
+    let mut bad = Vec::new();
+    let want = "match std::fs::read(&path) {\nOk(b) => b,\n\
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),\n\
+        Err(e) => return Err(format!(\"read blob: {}\", e.kind())),\n";
+    if arms != want {
+        bad.push("load_secret_protected");
+    }
+    if !body("item_present").contains("blob_path(account).try_exists().map_err(|e| e.kind().to_string())\n") {
+        bad.push("item_present");
+    }
+    bad
+}
+
+#[test]
+fn an_unreadable_android_blob_is_an_error_and_not_no_key() {
+    let src = include_str!("../../../graffito-platform/src/keychain/android.rs");
+    assert_eq!(unread_blob_taken_for_none(src), Vec::<&str>::new());
+    // negative controls
+    let swap = |a: &str, b: &str| {
+        assert_eq!(src.matches(a).count(), 1, "{a}");
+        unread_blob_taken_for_none(&src.replacen(a, b, 1))
+    };
+    let kind = "format!(\"read blob: {}\", e.kind())";
+    assert_eq!(swap("Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None)", "Err(_) => return Ok(None)"), ["load_secret_protected"]);
+    assert_eq!(swap(kind, "format!(\"read {path:?}: {e}\")"), ["load_secret_protected"]);
+    assert_eq!(swap(kind, "KEY_LOST.to_string()"), ["load_secret_protected"]);
+    assert_eq!(swap("blob_path(account).try_exists().map_err(|e| e.kind().to_string())", "Ok(blob_path(account).exists())"), ["item_present"]);
+}

@@ -193,6 +193,9 @@ pub(crate) struct ScriptedQuantum {
     /// What a read on the caller's thread returns, and how many there were.
     pub item: Result<Option<Zeroizing<String>>, String>,
     pub reads: usize,
+    /// The error of the next store; without one it goes into `item`.
+    pub store_err: Option<String>,
+    pub removed: usize,
 }
 
 /// Whether reading the quantum key can show a system prompt.
@@ -204,7 +207,8 @@ pub(crate) fn quantum_read_prompts() -> bool {
     cfg!(not(target_os = "android"))
 }
 
-/// Read the quantum key on this thread, for the taps that always did.
+/// Read the quantum key on this thread: for a tap that cannot go on without
+/// the answer and has no worker to wait for. It can block on a prompt.
 pub(crate) fn read_quantum_key() -> Result<Option<Zeroizing<String>>, String> {
     #[cfg(test)]
     if let Some(item) = SCRIPTED_QUANTUM.with(|s| {
@@ -218,23 +222,60 @@ pub(crate) fn read_quantum_key() -> Result<Option<Zeroizing<String>>, String> {
     keychain::load_secret_protected(PQ_IMPORTED_ACCOUNT, "unlock your quantum key")
 }
 
+/// Save the quantum key in place of any other. After an error the store may
+/// hold either key, or none.
+pub(crate) fn store_quantum_key(armor: &str) -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(r) = SCRIPTED_QUANTUM.with(|s| {
+        s.borrow_mut().as_mut().map(|q| match q.store_err.take() {
+            Some(e) => Err(e),
+            None => {
+                q.item = Ok(Some(armor.to_string().into()));
+                Ok(())
+            }
+        })
+    }) {
+        return r;
+    }
+    keychain::store_secret_protected(PQ_IMPORTED_ACCOUNT, armor, false)
+}
+
+/// Remove the saved quantum key, which need not be readable.
+pub(crate) fn remove_quantum_key() {
+    #[cfg(test)]
+    if SCRIPTED_QUANTUM.with(|s| s.borrow_mut().as_mut().map(|q| q.removed += 1)).is_some() {
+        return;
+    }
+    let _ = keychain::delete_secret(PQ_IMPORTED_ACCOUNT);
+}
+
+/// The worker's question to the key store.
+fn quantum_answer(account: &str, loads: bool, read: impl FnOnce() -> Result<Option<Zeroizing<String>>, String>) -> QuantumAnswer {
+    match loads {
+        true => QuantumAnswer::Read(read()),
+        false => QuantumAnswer::Present(keychain::item_present(account)),
+    }
+}
+
+/// What a worker that gave no answer stands for: a read that failed.
+fn quantum_or_failed(r: Result<QuantumAnswer, WorkerFailed>) -> QuantumAnswer {
+    r.unwrap_or_else(|WorkerFailed| QuantumAnswer::Read(Err(KEYCHAIN_WORKER_FAILED.to_string())))
+}
+
 /// Ask for the quantum key on a worker: read it (`loads`), or only look
 /// whether there is one, which never prompts. Only a tap leads here
 /// ([`State::look_for_quantum_key`], [`State::unlock_first`]).
-pub(crate) fn ask_quantum_key(ctx: &Ctx, seq: u64, loads: bool) {
+pub(crate) fn ask_quantum_key(poster: &Poster, alive: &Arc<AtomicBool>, seq: u64, loads: bool) {
     #[cfg(test)]
     if SCRIPTED_QUANTUM.with(|s| s.borrow_mut().as_mut().map(|q| q.asked.push((seq, loads)))).is_some() {
         return;
     }
-    ctx.off_thread_answered(
+    answered(
+        poster,
+        alive,
         Duration::ZERO,
-        move || match loads {
-            true => QuantumAnswer::Read(read_quantum_key()),
-            false => QuantumAnswer::Present(keychain::item_present(PQ_IMPORTED_ACCOUNT)),
-        },
-        move |st, r| {
-            st.finish_quantum_key(seq, r.unwrap_or_else(|WorkerFailed| QuantumAnswer::Read(Err(KEYCHAIN_WORKER_FAILED.to_string()))))
-        },
+        move || quantum_answer(PQ_IMPORTED_ACCOUNT, loads, read_quantum_key),
+        move |st, r| st.finish_quantum_key(seq, quantum_or_failed(r)),
     );
 }
 
@@ -277,37 +318,47 @@ impl Ctx {
         work: impl FnOnce() -> T + Send + 'static,
         apply: impl FnOnce(&mut State, Result<T, WorkerFailed>) + Send + 'static,
     ) {
-        let poster = self.poster.clone();
-        let alive = self.alive.clone();
-        // `apply` waits in a slot both the worker and a failed spawn reach:
-        // whichever runs takes it, so it is posted at most once.
-        let slot = Arc::new(Mutex::new(Some(apply)));
-        let (w_slot, w_poster, w_alive) = (slot.clone(), poster.clone(), alive.clone());
-        let spawned = spawn_worker(move || {
-            std::thread::sleep(delay);
-            // A stopped driver's workers must not reach the keychain either.
-            if !w_alive.load(Ordering::SeqCst) {
-                return;
-            }
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).map_err(|payload| {
-                drop(payload);
-                eprintln!("cb: worker-panic (answered)");
-                WorkerFailed
-            });
-            if w_alive.load(Ordering::SeqCst) {
-                if let Some(apply) = w_slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                    post(&w_poster, move |s| apply(s, r));
-                }
-            }
+        answered(&self.poster, &self.alive, delay, work, apply)
+    }
+}
+
+/// [`Ctx::off_thread_answered`], also for a front end without a driver.
+fn answered<T: Send + 'static>(
+    poster: &Poster,
+    alive: &Arc<AtomicBool>,
+    delay: Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+    apply: impl FnOnce(&mut State, Result<T, WorkerFailed>) + Send + 'static,
+) {
+    let (poster, alive) = (poster.clone(), alive.clone());
+    // `apply` waits in a slot both the worker and a failed spawn reach:
+    // whichever runs takes it, so it is posted at most once.
+    let slot = Arc::new(Mutex::new(Some(apply)));
+    let (w_slot, w_poster, w_alive) = (slot.clone(), poster.clone(), alive.clone());
+    let spawned = spawn_worker(move || {
+        std::thread::sleep(delay);
+        // A stopped driver's workers must not reach the keychain either.
+        if !w_alive.load(Ordering::SeqCst) {
+            return;
+        }
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).map_err(|payload| {
+            drop(payload);
+            eprintln!("cb: worker-panic (answered)");
+            WorkerFailed
         });
-        // The OS would not start a thread: answer now, as a failed worker,
-        // instead of panicking on the actor and never answering.
-        if spawned.is_err() {
-            eprintln!("cb: worker-spawn-failed (answered)");
-            if alive.load(Ordering::SeqCst) {
-                if let Some(apply) = slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                    post(&poster, move |s| apply(s, Err(WorkerFailed)));
-                }
+        if w_alive.load(Ordering::SeqCst) {
+            if let Some(apply) = w_slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                post(&w_poster, move |s| apply(s, r));
+            }
+        }
+    });
+    // The OS would not start a thread: answer now, as a failed worker,
+    // instead of panicking on the actor and never answering.
+    if spawned.is_err() {
+        eprintln!("cb: worker-spawn-failed (answered)");
+        if alive.load(Ordering::SeqCst) {
+            if let Some(apply) = slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                post(&poster, move |s| apply(s, Err(WorkerFailed)));
             }
         }
     }
@@ -317,6 +368,26 @@ impl Ctx {
 mod off_thread_answered_tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+
+    /// What the worker that asks about the quantum key does, on the memory key
+    /// store: looking never reads, and no answer is a failed read, not "none".
+    #[test]
+    fn the_quantum_worker_looks_or_reads() {
+        graffito_platform::force_memory_keychain();
+        let acct = "graffito-test-quantum-worker";
+        let look = || quantum_answer(acct, false, || panic!("looking must not read"));
+        let read = || quantum_answer(acct, true, || keychain::load_secret_protected(acct, ""));
+        let _ = keychain::delete_secret(acct);
+        assert!(matches!(look(), QuantumAnswer::Present(Ok(false))));
+        assert!(matches!(read(), QuantumAnswer::Read(Ok(None))));
+        keychain::store_secret_protected(acct, "throwaway", false).unwrap();
+        assert!(matches!(look(), QuantumAnswer::Present(Ok(true))));
+        assert!(matches!(read(), QuantumAnswer::Read(Ok(Some(t))) if t.as_str() == "throwaway"));
+        keychain::delete_secret(acct).unwrap();
+        let failed = quantum_or_failed(Err(WorkerFailed));
+        assert!(matches!(failed, QuantumAnswer::Read(Err(e)) if e == KEYCHAIN_WORKER_FAILED && !keychain::is_key_lost(&e)));
+        assert!(matches!(quantum_or_failed(Ok(look())), QuantumAnswer::Present(Ok(false))));
+    }
 
     /// A `Ctx` whose poster counts its wakes (one per posted job), on an
     /// epoch no `State` has, so a posted job never runs anywhere.

@@ -851,7 +851,9 @@ pub fn load_secret_protected(account: &str, _prompt: &str) -> Result<Option<Zero
     // (the table's first row, `classify_load(false, ..) == NotFound`).
     let blob = match std::fs::read(&path) {
         Ok(b) => b,
-        Err(_) => return Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        // It may be there: never "no key", and never [`KEY_LOST`].
+        Err(e) => return Err(format!("read blob: {}", e.kind())),
     };
     let (iv, ct) = app_core::secret_file::split_wrapped_blob(&blob)?;
     let alias_str = alias(account);

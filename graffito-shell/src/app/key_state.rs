@@ -70,6 +70,8 @@ pub(in crate::app) enum PqSaved {
     Unknown,
     No,
     Yes,
+    /// It is there and can never be opened again ([`keychain::is_key_lost`]).
+    Lost,
 }
 
 /// The one question to the key store about the quantum key that still counts.
@@ -88,6 +90,9 @@ pub(in crate::app) struct PqLook {
     pub(in crate::app) ask: Option<PqAsk>,
     /// Questions so far. Never reset, so no late answer passes for a new one.
     asks: u64,
+    /// The key store showed a key. Until a Sign was refused because it is not
+    /// found any more, "nothing found" is not "no key".
+    pub(in crate::app) seen: bool,
 }
 
 impl PqLook {
@@ -105,6 +110,11 @@ impl PqLook {
 
     /// The saved key changed, or its wallet is gone: no answer still on its way counts.
     pub(in crate::app) fn set(&mut self, saved: PqSaved) {
+        self.seen = match saved {
+            PqSaved::Yes | PqSaved::Lost => true,
+            PqSaved::Unknown => self.seen,
+            PqSaved::NotAsked | PqSaved::No => false,
+        };
         self.saved = saved;
         self.ask = None;
     }

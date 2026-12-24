@@ -2101,7 +2101,7 @@ pub fn on_open_pq_keys(&mut self) {
         // (a no-op once already cached).
         self.ensure_pq_imported_loaded();
         self.view.quantum_keys.pq_import_text = "".into();
-        self.view.quantum_keys.pq_import_error = "".into();
+        self.view.quantum_keys.pq_import_error = self.quantum_key_problem().into();
         self.view.ui.pq_import_source = "".into();
         self.view.ui.pq_show_backup_confirm = false;
         self.view.quantum_keys.pq_gen_extra = "".into();

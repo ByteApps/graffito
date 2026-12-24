@@ -436,6 +436,8 @@ pub fn run() {
                 let mut $s = st.borrow_mut();
                 $s.sync_in(&$w);
                 $body
+                // The native driver's step after every tap.
+                $s.look_for_quantum_key_after_tap();
                 $s.sync_out(&$w);
             });
         }};

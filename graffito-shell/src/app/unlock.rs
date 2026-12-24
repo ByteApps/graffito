@@ -327,7 +327,7 @@ impl State {
 
     /// Whether the note being written gets the layer of the saved quantum key:
     /// private, to myself, paid by the notebook, and not switched off.
-    fn wants_quantum_key(&self) -> bool {
+    pub(in crate::app) fn wants_quantum_key(&self) -> bool {
         !self.pq_mlkem_user_off && self.to_address.is_none() && self.pq_compose_eligible()
     }
 
@@ -335,13 +335,24 @@ impl State {
     /// Compose, ask for it, once, on a worker. Read it where that shows no
     /// prompt; elsewhere only ask whether there is one, and Sign reads it.
     pub(crate) fn look_for_quantum_key(&mut self, ctx: &crate::driver::Ctx) {
+        self.look_for_quantum_key_on(&ctx.poster, &ctx.alive)
+    }
+
+    /// The same after a tap in a front end that has no driver and calls the
+    /// handlers itself.
+    pub fn look_for_quantum_key_after_tap(&mut self) {
+        let poster = self.poster.clone();
+        self.look_for_quantum_key_on(&poster, &Arc::new(AtomicBool::new(true)))
+    }
+
+    fn look_for_quantum_key_on(&mut self, poster: &Poster, alive: &Arc<AtomicBool>) {
         if self.view.ui.screen == Route::Compose
             && self.keys.pq_imported.is_none()
             && self.keys.pq_look.saved == PqSaved::NotAsked
             && self.quantum_ask().is_none()
             && self.wants_quantum_key()
         {
-            self.ask_quantum_key(ctx, !boot_keys::quantum_read_prompts());
+            self.ask_quantum_key(poster, alive, !boot_keys::quantum_read_prompts());
             self.refresh_compose();
         }
     }
@@ -352,16 +363,16 @@ impl State {
         self.keys.pq_look.ask.as_ref().filter(|q| q.address.as_ref() == open)
     }
 
-    fn ask_quantum_key(&mut self, ctx: &crate::driver::Ctx, loads: bool) {
+    fn ask_quantum_key(&mut self, poster: &Poster, alive: &Arc<AtomicBool>, loads: bool) {
         println!("cb: pq-key ask={}", if loads { "read" } else { "present" });
         let address = self.ident.as_ref().map(|i| i.address.clone());
         let seq = self.keys.pq_look.start(loads, address);
-        boot_keys::ask_quantum_key(ctx, seq, loads);
+        boot_keys::ask_quantum_key(poster, alive, seq, loads);
     }
 
     /// Whether Sign has to have the quantum key read first: it is wanted, not
     /// in memory, and not known to be absent.
-    fn quantum_key_missing(&self) -> bool {
+    pub(in crate::app) fn quantum_key_missing(&self) -> bool {
         self.wants_quantum_key() && self.keys.pq_imported.is_none() && self.keys.pq_look.saved != PqSaved::No
     }
 
@@ -386,7 +397,7 @@ impl State {
         }
         self.wait_for_key(a, true, crate::copy::QUANTUM_KEY_READING);
         if !self.quantum_ask().is_some_and(|q| q.loads) {
-            self.ask_quantum_key(ctx, true);
+            self.ask_quantum_key(&ctx.poster, &ctx.alive, true);
         }
         None
     }
@@ -395,23 +406,33 @@ impl State {
     /// key here. `false`: it could not be read, and nothing may be signed.
     pub(in crate::app) fn quantum_key_for_sign(&mut self) -> bool {
         if self.quantum_key_missing() {
-            let may_sign = self.take_quantum_key(boot_keys::read_quantum_key());
+            let may_sign = self.take_quantum_key(boot_keys::read_quantum_key(), true);
             self.refresh_compose(); // the layer changes the size and the fee
             if !may_sign {
-                self.view.ui.status = crate::copy::QUANTUM_KEY_UNREAD.into();
+                self.view.ui.status = self.quantum_refusal().into();
                 return false;
             }
         }
         true
     }
 
+    /// Why Sign was refused.
+    pub(in crate::app) fn quantum_refusal(&self) -> &'static str {
+        match self.keys.pq_look.saved {
+            PqSaved::Lost => crate::copy::QUANTUM_KEY_LOST,
+            _ => crate::copy::QUANTUM_KEY_UNREAD,
+        }
+    }
+
     /// The outcome of a read, kept. Whether a note may be signed after it: with
     /// the key in memory, or when there is none and nothing said there was.
-    pub(in crate::app) fn take_quantum_key(&mut self, r: Result<Option<Zeroizing<String>>, String>) -> bool {
+    /// `sign`: a Sign waits for it, and says so when it is refused.
+    pub(in crate::app) fn take_quantum_key(&mut self, r: Result<Option<Zeroizing<String>>, String>, sign: bool) -> bool {
         if self.keys.pq_imported.is_some() {
             return true; // read or imported meanwhile
         }
-        let was = self.keys.pq_look.saved;
+        let look = &mut self.keys.pq_look;
+        look.seen |= matches!(r, Ok(Some(_)));
         let (saved, may_sign) = match r {
             Ok(Some(armor)) => match app_core::notes_core::pq::import_private(&armor) {
                 Ok((alg, seed)) => {
@@ -423,10 +444,20 @@ impl State {
                     (PqSaved::Unknown, false)
                 }
             },
-            Ok(None) => (PqSaved::No, was != PqSaved::Yes),
+            // It was there. Not "no key" before a Sign has been refused for it.
+            Ok(None) if look.seen => {
+                look.seen = !sign;
+                (PqSaved::Unknown, false)
+            }
+            Ok(None) => (PqSaved::No, true),
+            Err(e) if keychain::is_key_lost(&e) => {
+                println!("cb: pq-key-import-load key-lost");
+                look.seen = true;
+                (PqSaved::Lost, false)
+            }
             Err(e) => {
                 println!("cb: pq-key-import-load err={e}");
-                (if was == PqSaved::Yes { was } else { PqSaved::Unknown }, false)
+                (if look.saved == PqSaved::Yes { PqSaved::Yes } else { PqSaved::Unknown }, false)
             }
         };
         self.keys.pq_look.saved = saved;
@@ -445,10 +476,16 @@ impl State {
             println!("cb: pq-key other-wallet");
             return self.drop_quantum_tap();
         }
+        self.settle_pending_unlock();
+        let sign = self.keys.pending_unlock.as_ref().is_some_and(|p| p.quantum && p.action.is_some());
         let may_sign = match r {
+            // Read meanwhile on the caller's thread.
+            boot_keys::QuantumAnswer::Present(_) if self.keys.pq_imported.is_some() => true,
             boot_keys::QuantumAnswer::Present(r) => {
+                self.keys.pq_look.seen |= r == Ok(true);
                 self.keys.pq_look.saved = match r {
                     Ok(true) => PqSaved::Yes,
+                    Ok(false) if self.keys.pq_look.seen => PqSaved::Unknown,
                     Ok(false) => PqSaved::No,
                     Err(e) => {
                         println!("cb: pq-key probe err={e}");
@@ -457,7 +494,7 @@ impl State {
                 };
                 false // no Sign waits for this one
             }
-            boot_keys::QuantumAnswer::Read(r) => self.take_quantum_key(r),
+            boot_keys::QuantumAnswer::Read(r) => self.take_quantum_key(r, sign),
         };
         if matches!(self.view.ui.screen, Route::Compose | Route::PayFrom) {
             self.refresh_compose();
@@ -467,7 +504,7 @@ impl State {
         self.clear_status_if(crate::copy::QUANTUM_KEY_READING);
         match p.action {
             Some(a) if may_sign => self.run_unlocked(a),
-            Some(a) => self.discard_waiting(a, crate::copy::QUANTUM_KEY_UNREAD),
+            Some(a) => self.discard_waiting(a, self.quantum_refusal()),
             None => {}
         }
     }

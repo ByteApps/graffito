@@ -301,7 +301,7 @@ class WaveSixRealModeTest {
         tap(Ids.COMPOSE_OPEN)
         waitRoute(Route.CONTACTS)
         assertFalse("nothing asked for the key before Compose", RealEnv.cbLines().drop(from).any { it.startsWith("pq-key ask=") })
-        tap(Ids.PICK_CONTACT)
+        rule.onAllNodesWithTag(Ids.PICK_CONTACT)[0].settledClick(rule)  // the first row is myself, the next another notebook
         waitRoute(Route.COMPOSE)
         assertTrue("the note is private", model.app.compose().composePrivate)
         assertFalse("and has no recipient", model.app.ui().directed)

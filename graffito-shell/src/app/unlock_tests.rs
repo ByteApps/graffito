@@ -672,7 +672,7 @@ fn launched(prompts: bool, item: Answer) -> App {
     let mut st = on(funded(), Route::Home);
     with_fees(&mut st);
     let app = App::locked(st);
-    SCRIPTED_QUANTUM.with(|s| *s.borrow_mut() = Some(ScriptedQuantum { prompts, asked: Vec::new(), item, reads: 0 }));
+    SCRIPTED_QUANTUM.with(|s| *s.borrow_mut() = Some(ScriptedQuantum { prompts, asked: Vec::new(), item, reads: 0, store_err: None, removed: 0 }));
     app
 }
 
@@ -683,6 +683,23 @@ fn asks() -> Vec<bool> {
 
 fn reads() -> usize {
     SCRIPTED_QUANTUM.with(|s| s.borrow().as_ref().unwrap().reads)
+}
+
+fn removed() -> usize {
+    SCRIPTED_QUANTUM.with(|s| s.borrow().as_ref().unwrap().removed)
+}
+
+/// The key store holds `item` from here on; the next store fails with `store_err`.
+fn holds(item: Answer, store_err: Option<&str>) {
+    SCRIPTED_QUANTUM.with(|s| {
+        let mut s = s.borrow_mut();
+        let q = s.as_mut().unwrap();
+        (q.item, q.store_err) = (item, store_err.map(String::from));
+    });
+}
+
+fn lost() -> Answer {
+    Err(keychain::KEY_LOST.to_string())
 }
 
 impl App {
@@ -812,7 +829,184 @@ fn an_unreadable_quantum_key_refuses_and_a_failed_probe_is_not_no_key() {
     app.open_note_to_self();
     app.quantum(0, QuantumAnswer::Present(Ok(true)));
     app.sign(Ok(None));
-    assert_eq!((app.status(), app.card()), (copy::QUANTUM_KEY_UNREAD, "No quantum key"));
+    assert_eq!((app.status(), app.card()), (copy::QUANTUM_KEY_UNREAD, copy::QUANTUM_KEY_NOT_CHECKED));
+    app.sign(Ok(None)); // a new answer
+    assert_eq!((app.sealed_to(), app.card()), (None, "No quantum key"));
+}
+
+/// Seen, then not found by the panel or by Quantum keys: that is no answer to
+/// Sign, which still refuses once.
+#[test]
+fn a_key_that_was_seen_is_not_forgotten_by_opening_the_panel() {
+    for screen in [false, true] {
+        let mut app = launched(true, Ok(None));
+        app.open_note_to_self();
+        app.quantum(0, QuantumAnswer::Present(Ok(true)));
+        if screen {
+            app.tap(SettingsAction::OpenPqKeys);
+            assert_eq!(app.st.view.quantum_keys.pq_import_error, copy::QUANTUM_KEY_UNREAD_REPLACE);
+            app.open_note_to_self();
+        } else {
+            app.tap(ComposeAction::CardRow("quantum".into()));
+            app.tap(ComposeAction::PqPanelToggled(true));
+            app.tap(ComposeAction::SheetDone);
+        }
+        assert!(reads() > 0);
+        assert_eq!((app.st.keys.pq_look.saved, app.card()), (PqSaved::Unknown, copy::QUANTUM_KEY_NOT_CHECKED), "screen={screen}");
+        app.sign(Ok(None));
+        assert_eq!((app.status(), app.st.view.ui.screen), (copy::QUANTUM_KEY_UNREAD, Route::Compose), "screen={screen}");
+    }
+}
+
+/// A failed store: the store may hold either key, so the one in memory does not
+/// count. Sign seals to what is saved, or refuses.
+#[test]
+fn after_a_failed_store_sign_uses_what_is_saved() {
+    let import = |app: &mut App| {
+        app.st.view.quantum_keys.pq_import_text = armor(8).unwrap().unwrap().as_str().into();
+        app.tap(QuantumKeysAction::PqImportSubmit);
+    };
+    let generate = |app: &mut App| app.tap(QuantumKeysAction::PqGenerate);
+    for (what, make) in [("import", &import as &dyn Fn(&mut App)), ("generate", &generate)] {
+        for (now, sealed) in [(armor(7), Some(7)), (armor(8), Some(8)), (Err("busy".into()), None), (Ok(None), None)] {
+            let mut app = launched(true, armor(7));
+            app.tap(SettingsAction::OpenPqKeys);
+            assert!(!app.st.view.ui.pq_import_fp.is_empty());
+            make(&mut app);
+            assert!(app.st.view.ui.pq_show_replace_confirm, "{what}");
+            holds(now.clone(), Some("disk full"));
+            app.tap(UiAction::PqReplaceConfirm);
+            assert!(app.st.view.quantum_keys.pq_import_error.contains("disk full"), "{what}");
+            assert!(app.st.keys.pq_imported.is_none() && app.st.view.ui.pq_import_fp.is_empty(), "{what}");
+            // A second try may replace a key: asked again.
+            make(&mut app);
+            assert!(app.st.view.ui.pq_show_replace_confirm, "{what}");
+            app.tap(ModalsAction::PqReplaceCancel);
+            app.open_note_to_self();
+            app.sign(now);
+            match sealed {
+                Some(_) => assert_eq!(app.sealed_to(), sealed, "{what}"),
+                None => assert_eq!((app.status(), app.st.view.ui.screen), (copy::QUANTUM_KEY_UNREAD, Route::Compose), "{what}"),
+            }
+        }
+    }
+}
+
+/// The saved key could not be read when Quantum keys opened: it says so, and
+/// neither Generate nor Import takes its place without asking.
+#[test]
+fn an_unread_key_is_not_replaced_without_asking() {
+    for item in [Err("read blob: permission denied".to_string()), lost()] {
+        let mut app = launched(true, item.clone());
+        app.tap(SettingsAction::OpenPqKeys);
+        assert!(!app.st.view.quantum_keys.pq_import_error.is_empty());
+        app.tap(QuantumKeysAction::PqGenerate);
+        assert!(app.st.view.ui.pq_show_replace_confirm && app.st.keys.pq_imported.is_none());
+        app.tap(ModalsAction::PqReplaceCancel);
+        app.st.view.quantum_keys.pq_import_text = armor(8).unwrap().unwrap().as_str().into();
+        app.tap(QuantumKeysAction::PqImportSubmit);
+        assert!(app.st.view.ui.pq_show_replace_confirm && app.st.keys.pq_imported.is_none());
+        app.tap(UiAction::PqReplaceConfirm);
+        assert!(app.st.keys.pq_imported.is_some());
+    }
+    let mut app = launched(true, Ok(None));
+    app.tap(SettingsAction::OpenPqKeys);
+    assert_eq!(app.st.view.quantum_keys.pq_import_error, "");
+    app.tap(QuantumKeysAction::PqGenerate);
+    assert!(app.st.keys.pq_imported.is_some(), "nothing to replace");
+}
+
+/// "Off" chosen under "Edit defaults" while the key is not read: the switch, the
+/// card and Sign all say off. And on again, on the same way.
+#[test]
+fn off_in_the_defaults_is_off_for_sign() {
+    let defaults = |app: &mut App, to: &str| {
+        app.tap(ComposeAction::ComposeEditDefaults);
+        assert_eq!(app.st.view.ui.screen, Route::Settings);
+        app.tap(SettingsAction::SetComposeDefaultPqMlkem(to.into()));
+        app.tap(UiAction::NavBack);
+        assert_eq!(app.st.view.ui.screen, Route::Compose);
+    };
+    for r in [Ok(true), Err("no answer".to_string())] {
+        let mut app = launched(true, armor(7));
+        app.open_note_to_self();
+        app.quantum(0, QuantumAnswer::Present(r.clone()));
+        assert!(app.st.view.compose.pq_mlkem_enabled);
+        defaults(&mut app, "off");
+        assert_eq!((app.st.view.compose.pq_mlkem_enabled, app.card()), (false, "Quantum off"));
+        app.sign(armor(7));
+        assert_eq!((app.sealed_to(), asks().len(), reads()), (None, 1, 0));
+
+        let mut app = launched(true, armor(7));
+        app.open_note_to_self();
+        app.quantum(0, QuantumAnswer::Present(r));
+        defaults(&mut app, "off");
+        defaults(&mut app, "on");
+        app.sign(armor(7));
+        assert_eq!(app.sealed_to(), Some(7));
+    }
+}
+
+/// A key that can never be opened again: its own line, never a note without the
+/// layer, never removed by itself; the layer can be turned off, and the key
+/// removed, although it is not in memory.
+#[test]
+fn a_lost_quantum_key_says_so_and_can_be_removed() {
+    for prompts in [false, true] {
+        let mut app = launched(prompts, lost());
+        app.open_note_to_self();
+        app.quantum(0, if prompts { QuantumAnswer::Present(Ok(true)) } else { QuantumAnswer::Read(lost()) });
+        for _ in 0..3 {
+            app.sign(lost());
+            assert_eq!((app.status(), app.st.view.ui.screen), (copy::QUANTUM_KEY_LOST, Route::Compose));
+        }
+        let c = &app.st.view.compose;
+        assert_eq!((c.pill_quantum.as_str(), c.pq_mlkem_caption.as_str()), (copy::QUANTUM_KEY_LOST_CARD, copy::QUANTUM_KEY_LOST));
+        assert!(c.pq_mlkem_available, "it can be turned off");
+        assert_eq!(removed(), 0);
+        app.tap(ComposeAction::PqMlkemToggled(false));
+        app.sign(lost());
+        assert_eq!(app.sealed_to(), None);
+
+        let mut app = launched(prompts, lost());
+        app.tap(SettingsAction::OpenPqKeys);
+        assert_eq!(app.st.view.ui.pq_import_fp, copy::QUANTUM_KEY_LOST_CARD, "the front ends show Remove");
+        assert_eq!(app.st.view.quantum_keys.pq_import_error, copy::QUANTUM_KEY_LOST_REMOVE);
+        app.tap(QuantumKeysAction::PqImportedCopyPublic);
+        assert_eq!(removed(), 0);
+        app.tap(QuantumKeysAction::PqImportRemove);
+        assert_eq!((removed(), app.st.view.ui.pq_import_fp.as_str()), (1, ""));
+        app.open_note_to_self();
+        app.quantum(0, if prompts { QuantumAnswer::Present(Ok(false)) } else { QuantumAnswer::Read(Ok(None)) });
+        app.sign(Ok(None));
+        assert_eq!(app.sealed_to(), None);
+    }
+    // The front end that calls the Sign handler itself.
+    let mut app = launched(true, lost());
+    app.st.pick_contact_core("self");
+    app.st.view.compose.compose_text = "hello".into();
+    app.st.on_compose_send();
+    assert_eq!((app.status(), app.st.view.ui.screen), (copy::QUANTUM_KEY_LOST, Route::Compose));
+}
+
+/// A front end without the driver, which calls the handlers itself: the same
+/// question when Compose opens, once, and the card shows it.
+#[test]
+fn a_front_end_without_the_driver_asks_when_compose_opens() {
+    for prompts in [false, true] {
+        let mut app = launched(prompts, armor(7));
+        app.st.look_for_quantum_key_after_tap();
+        assert_eq!(asks().len(), 0, "not on Home");
+        app.st.pick_contact_core("self");
+        app.st.view.compose.compose_text = "hello".into();
+        app.st.look_for_quantum_key_after_tap();
+        app.st.look_for_quantum_key_after_tap();
+        assert_eq!((asks(), app.card()), (vec![!prompts], copy::QUANTUM_KEY_NOT_CHECKED));
+        app.st.on_compose_send(); // before the answer
+        assert_eq!((app.sealed_to(), reads()), (Some(7), 1));
+        app.quantum(0, if prompts { QuantumAnswer::Present(Ok(false)) } else { QuantumAnswer::Read(armor(8)) });
+        assert_eq!(app.st.keys.pq_look.saved, PqSaved::Yes, "a late answer does not undo the read");
+    }
 }
 
 /// No key saved: one question when the note is opened, none for typing, for
