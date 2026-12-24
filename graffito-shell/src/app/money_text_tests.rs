@@ -74,7 +74,7 @@ fn set_account(st: &mut State, account: u32) {
     st.wallet_public = Some(Arc::new(public));
 }
 
-fn add_spending(st: &mut State, value: u64) {
+pub(super) fn add_spending(st: &mut State, value: u64) {
     st.spending_capable = true;
     st.store.as_mut().unwrap().spending.enabled = true;
     st.ensure_spending_source();
@@ -94,7 +94,7 @@ fn stranger(second: bool) -> String {
     app_core::notes_core::address::taproot_address(Network::Regtest, &x)
 }
 
-fn open_sweep(st: &mut State, kind: &str) {
+pub(super) fn open_sweep(st: &mut State, kind: &str) {
     st.view.ui.sweep_kind = kind.into();
     let dest = if kind == "consolidate" { st.ident.as_ref().unwrap().address.clone() } else { stranger(false) };
     st.set_sweep_dest(dest);

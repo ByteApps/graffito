@@ -12,6 +12,7 @@ pub mod screens;
 pub mod util;
 pub mod key_state;
 mod seed_cell;
+pub(crate) mod unlock;
 
 pub use graffito_platform::keychain;
 /// The driver lives outside `app`, so the compiler keeps it out of [`KeyState`]
@@ -541,12 +542,14 @@ pub struct State {
     /// Cleared by `apply_unlock_result` / `apply_saved_key_probe`.
     pub(crate) boot_check_pending: bool,
     /// The wallet that was open when the saved key was last asked for (the boot
-    /// check or Welcome's restore): `wallet_gen` and the active address. An
+    /// check or Welcome's restore), and the failed writes of the key until then. An
     /// answer that finds another one is dropped ([`State::unlock_is_late`]).
-    pub(in crate::app) unlock_asked: Option<(u64, Option<String>)>,
-    /// Writing the wallet's key failed since the saved key was last asked for
-    /// ([`State::store_seed`]): that answer may be about what was there before.
-    pub(in crate::app) seed_store_failed: bool,
+    pub(in crate::app) unlock_asked: Option<unlock::UnlockAsked>,
+    /// How often writing the wallet's key failed ([`State::store_seed`]): an
+    /// answer asked for before a failure may be about what was there before.
+    pub(in crate::app) seed_store_failures: u64,
+    /// Set for the answer being applied: such a failure came in between.
+    pub(in crate::app) unlock_unproven: bool,
     /// What Welcome is waiting for; published (with `boot_check_pending`) as
     /// `OnboardingView::welcome_busy` by [`State::settle_create_guard`]. Set
     /// when a Welcome action is accepted, cleared by [`State::answer_welcome`]
@@ -1471,6 +1474,9 @@ impl State {
                 core_rpc_login_dropped: Default::default(),
                 pq_passphrase_generated: None,
                 pq_imported: None,
+                pq_imported_used: false,
+                pending_unlock: None,
+                reveal_asked: false,
                 material: Default::default(),
                 pending_import: None,
                 pending_mnemonic: None,
@@ -1534,7 +1540,8 @@ impl State {
             create_replace_ack: CreateReplaceAck::None,
             boot_check_pending: false,
             unlock_asked: None,
-            seed_store_failed: false,
+            seed_store_failures: 0,
+            unlock_unproven: false,
             welcome_busy: WelcomeBusy::Idle,
             new_word_count: 12,
             quiz_indices: Vec::new(),
@@ -1696,6 +1703,7 @@ pub fn begin_boot_saved_key_check(&mut self) {
 /// "Continue with saved key" door shows, and end the boot check.
 pub fn apply_saved_key_probe(&mut self, found: bool) {
     self.boot_check_pending = false;
+    self.unlock_asked = None; // the probe reads no key
     // A create refused meanwhile said "still checking"; the check is done.
     self.clear_status_if(crate::copy::BOOT_CHECK_PENDING_STATUS);
     self.view.onboarding.saved_key_present = found;
@@ -1910,6 +1918,8 @@ mod money_text_tests;
 mod wallet_public_tests;
 #[cfg(test)]
 mod seed_cell_tests;
+#[cfg(test)]
+mod unlock_tests;
 #[cfg(test)]
 mod funding_activation_tests;
 #[cfg(test)]

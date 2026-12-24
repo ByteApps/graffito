@@ -93,6 +93,14 @@ pub struct KeyState {
     /// (`MlKemKeypair`'s own `Drop`); `None` before the first load/import
     /// this session, or after "Remove imported key".
     pub(in crate::app) pq_imported: Option<app_core::notes_core::pq::MlKemKeypair>,
+    /// A quantum key was in `pq_imported` this session, so a note must not be
+    /// signed as if there were none while it is out of memory.
+    pub(in crate::app) pq_imported_used: bool,
+    /// The tap that waits for the seed ([`State::unlock_first`]). It can carry
+    /// secret text, so it lives here; gone with the wallet.
+    pub(in crate::app) pending_unlock: Option<unlock::PendingUnlock>,
+    /// A reveal of the private keys waits for its own prompt.
+    pub(in crate::app) reveal_asked: bool,
     pub(in crate::app) material: SeedCell, // the session's only copy of the seed: avoids re-prompting Touch ID
     pub(in crate::app) pending_import: Option<Zeroizing<String>>, // hierarchical import awaiting account pick
     /// A freshly generated recovery phrase between the create door and the
@@ -173,7 +181,7 @@ impl State {
         #[cfg(not(test))]
         let r = keychain::store_secret_protected(KEYCHAIN_ACCOUNT, text.trim(), synced);
         if r.is_err() {
-            self.seed_store_failed = true;
+            self.seed_store_failures += 1;
             self.keys.material.set_origin(SeedOrigin::SessionOnly);
         }
         r
@@ -195,17 +203,29 @@ impl State {
 
     /// The saved key is being asked for: remember which wallet is open.
     pub fn note_unlock_asked(&mut self) {
-        self.seed_store_failed = false;
-        self.unlock_asked = Some((self.wallet_gen, self.ident.as_ref().map(|i| i.address.clone())));
+        let mut asked = self.unlock_mark();
+        // An answer still outstanding may be the one that arrives first, and
+        // the older question is the one a failed write can have overtaken.
+        if let Some(before) = &self.unlock_asked {
+            asked.store_failures = before.store_failures;
+        }
+        self.unlock_asked = Some(asked);
     }
 
     /// Whether the answer that just arrived is for a wallet that was reset, or
     /// that another one has replaced, since it was asked for. The caller then
     /// drops it (what it holds is wiped) and only ends its own waiting state.
     pub fn unlock_is_late(&mut self) -> bool {
-        let (gen, was_open) = self.unlock_asked.take().unwrap_or((self.wallet_gen, None));
+        // The second of two answers finds no question left: any failed write
+        // of this session then counts against it.
+        let asked = self.unlock_asked.take().unwrap_or(unlock::UnlockAsked {
+            gen: self.wallet_gen,
+            address: None,
+            store_failures: 0,
+        });
+        self.unlock_unproven = asked.store_failures != self.seed_store_failures;
         let open = self.ident.as_ref().map(|i| &i.address);
-        let late = gen != self.wallet_gen || (open.is_some() && open != was_open.as_ref());
+        let late = asked.gen != self.wallet_gen || (open.is_some() && open != asked.address.as_ref());
         if late {
             println!("cb: unlock stale-drop");
         }
@@ -293,7 +313,7 @@ impl State {
         let origin = match source {
             _ if material.is_watch() => SeedOrigin::SessionOnly,
             // A store failed after this answer was asked for.
-            SeedSource::ReadBack if st.seed_store_failed => SeedOrigin::SessionOnly,
+            SeedSource::ReadBack if st.unlock_unproven => SeedOrigin::SessionOnly,
             SeedSource::Save | SeedSource::ReadBack => SeedOrigin::KeyStore,
             // The seed already held (another notebook, account or network)
             // stays what it was; any other text came from outside.
@@ -503,7 +523,7 @@ impl State {
             fees_inflight_since: _, pq_pw_cost: _, pq_mlkem_user_off: _, compose_defaults: _,
             pq_level: _, icloud_backup: _, terms_accepted: _, auto_unlock: _, block_screenshots: _,
             block_screenshots_saved: _, saved_key_present: _, welcome_answers: _,
-            create_replace_ack: _, boot_check_pending: _, unlock_asked: _, seed_store_failed: _, welcome_busy: _, new_word_count: _,
+            create_replace_ack: _, boot_check_pending: _, unlock_asked: _, seed_store_failures: _, unlock_unproven: _, welcome_busy: _, new_word_count: _,
             funding_wallets: _, funding_act_gen: _, payfrom_scan_gen: _, refresh_scan_gen: _,
             bump_fetch_gen: _, scan_gate: _, spending_scan_follows: _, contacts: _, tombstones: _,
             last_sync: _,
@@ -530,8 +550,11 @@ impl State {
         let KeyState {
             core_rpc_session_creds: _, core_rpc_login_dropped: _,
             pq_passphrase_generated, pq_imported, material, pending_import, pending_mnemonic,
-            dice_rolls, reveal_formats,
+            dice_rolls, reveal_formats, pq_imported_used, pending_unlock, reveal_asked,
         } = keys;
+        *pq_imported_used = false;
+        *pending_unlock = None; // its answer is dropped by `wallet_gen`
+        *reveal_asked = false; // that answer too
         *pq_passphrase_generated = None;
         *pq_imported = None; // read again from its own keychain item when needed
         material.clear(); // in place: every handle to the cell is emptied

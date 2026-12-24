@@ -7,7 +7,7 @@
 /// `State` fields that hold key material or a seed in some form.
 const SECRET_FIELDS: &[&str] = &["ident", "keys"];
 
-/// `KeyState` fields: all of them hold key material or a secret.
+/// `KeyState` fields: each holds key material, a secret or a flag about one.
 const KEY_STATE_FIELDS: &[&str] = &[
     "core_rpc_session_creds",
     "core_rpc_login_dropped",
@@ -16,6 +16,9 @@ const KEY_STATE_FIELDS: &[&str] = &[
     "pending_import",
     "dice_rolls",
     "pq_imported",
+    "pending_unlock",
+    "pq_imported_used",
+    "reveal_asked",
     "pq_passphrase_generated",
     "reveal_formats",
 ];

@@ -26,6 +26,23 @@ pub fn on_act_bump_rate_changed(&mut self, rate_s: String) {
         }
     }
 
+/// Why the app's own keys cannot speed up the dialog's transaction at
+/// `new_rate`, found without the seed.
+pub(in crate::app) fn bump_refusal(&self, new_rate: f64) -> Option<String> {
+        let (ref_id, is_note) = (&self.view.ui.bump_ref, self.view.ui.bump_is_note);
+        // CHANGE 2 defense-in-depth (see on_act_bump_open).
+        if !is_note
+            && self.store.as_ref().is_some_and(|st| st.txs.iter().any(|t| t.txids.contains(ref_id) && t.mixed_inputs))
+        {
+            return Some("this sweep mixed notebook + spending coins — it can't be sped up".into());
+        }
+        let Some((old_rate, ..)) = self.store.as_ref().and_then(|st| tx_rate(st, ref_id, is_note)) else {
+            return Some("transaction no longer pending".into());
+        };
+        let min_rate = old_rate + 1.0;
+        (new_rate + 1e-9 < min_rate).then(|| format!("below the {min_rate:.1} sat/vB minimum"))
+    }
+
 pub fn on_act_bump_confirm(&mut self) {
         if self.act_pending_ref.is_some() || self.wallet_tx_busy || self.pending_broadcast.is_some() {
             return;
@@ -45,22 +62,8 @@ pub fn on_act_bump_confirm(&mut self) {
             self.watch_bump_confirm(new_rate);
             return;
         }
-        // CHANGE 2 defense-in-depth (see on_act_bump_open).
-        if !is_note
-            && self.store.as_ref().map(|st| st.txs.iter().any(|t| t.txids.iter().any(|x| x == &ref_id) && t.mixed_inputs)).unwrap_or(false)
-        {
-            self.view.modals.bump_error = "this sweep mixed notebook + spending coins — it can't be sped up".into();
-            return;
-        }
-        let min_rate = match self.store.as_ref().and_then(|st| tx_rate(st, &ref_id, is_note)) {
-            Some((old_rate, _, _)) => old_rate + 1.0,
-            None => {
-                self.view.modals.bump_error = "transaction no longer pending".into();
-                return;
-            }
-        };
-        if new_rate + 1e-9 < min_rate {
-            self.view.modals.bump_error = format!("below the {min_rate:.1} sat/vB minimum").into();
+        if let Some(why) = self.bump_refusal(new_rate) {
+            self.view.modals.bump_error = why.into();
             return;
         }
         let Some(identity) = self.ident.as_ref().and_then(|i| i.full()).map(|i| i.clone_fields()) else {

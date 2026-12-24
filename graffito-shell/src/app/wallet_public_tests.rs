@@ -361,10 +361,11 @@ fn only_listed_places_read_the_session_key() {
         ("screens/confirm.rs", 1),        // an old record's input from another account
         ("screens/modals.rs", 1),         // Speed up of a sweep
         ("screens/notebooks.rs", 1),      // open a notebook
-        ("screens/quantum_keys.rs", 1),   // a fresh reveal
+        ("screens/quantum_keys.rs", 1),   // Private keys, without an open reveal
         ("screens/settings.rs", 3),       // account list, network switch, public keys
         ("screens/sweep.rs", 1),          // signing
         ("screens/ui.rs", 1),             // the iCloud switch stores the key
+        ("unlock.rs", 1),                 // fills the cell with a checked key
     ];
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app");
     let mut found = Vec::new();

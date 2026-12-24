@@ -1036,7 +1036,8 @@ pub fn on_set_compose_default_pq_mlkem(&mut self, v: String) {
 ///
 /// Settings opening and every identity change come here through
 /// `update_settings_identity`. The calls outside it are the places that can
-/// change the answer without it: a reset, a re-store and a reveal's load.
+/// change the answer without it: a reset, a re-store, a reveal's load and the
+/// key store's answer to a tap that waited for the seed (`finish_unlock`).
 pub(in crate::app) fn refresh_key_protection(&mut self) {
     let (level, degraded, apple) = reported_key_protection();
     let v = &mut self.view.settings;
@@ -2017,12 +2018,17 @@ pub fn on_reveal_public(&mut self) {
         self.view.ui.status = "".into();
         let wallet = self.wallet_poster();
         std::thread::spawn(move || {
-            let r = keychain::reveal_secret(KEYCHAIN_ACCOUNT, "reveal your keys");
+            // A panicked read still answers, or `reveal_asked` would stay set
+            // and every later prompt be refused.
+            let r = std::panic::catch_unwind(|| keychain::reveal_secret(KEYCHAIN_ACCOUNT, "reveal your keys"))
+                .unwrap_or_else(|_| Err(boot_keys::KEYCHAIN_WORKER_FAILED.to_string()));
             wallet.post(move |st| st.apply_reveal_private(r));
         });
+        self.keys.reveal_asked = true;
     }
 
     pub(in crate::app) fn apply_reveal_private(&mut self, r: Result<Option<Zeroizing<String>>, String>) {
+        self.keys.reveal_asked = false;
         self.note_seed_read(&r);
         match r {
             Ok(Some(secret)) => {
