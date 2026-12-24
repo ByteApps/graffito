@@ -116,7 +116,7 @@ fn import_flow_stores_a_pasted_native_key() {
         b"",
     )
     .unwrap();
-    app.global::<QuantumKeys>().set_pq_import_text(armor.clone().into());
+    app.global::<QuantumKeys>().set_pq_import_text(armor.as_str().into());
 
     st.sync_in(&app);
     st.do_pq_import();

@@ -33,9 +33,9 @@ use std::sync::{LazyLock, Mutex};
 
 use zeroize::Zeroizing;
 
-use super::{decode_rpc_creds, encode_rpc_creds, RpcLogin};
+use super::{decode_rpc_creds, encode_rpc_creds, secret_text, RpcLogin};
 
-static MEM_KEYCHAIN: LazyLock<Mutex<StdHashMap<String, String>>> =
+static MEM_KEYCHAIN: LazyLock<Mutex<StdHashMap<String, Zeroizing<String>>>> =
     LazyLock::new(|| Mutex::new(StdHashMap::new()));
 
 fn mem_keychain_enabled() -> bool {
@@ -403,7 +403,7 @@ pub fn identity_exists(account: &str) -> bool {
 pub fn store_secret_protected(account: &str, secret: &str, synced: bool) -> Result<(), String> {
     crate::trace::call();
     if mem_keychain_enabled() {
-        MEM_KEYCHAIN.lock().unwrap().insert(account.to_string(), secret.to_string());
+        MEM_KEYCHAIN.lock().unwrap().insert(account.to_string(), Zeroizing::new(secret.to_string()));
         return Ok(());
     }
     crate::note_real_keychain_call();
@@ -515,7 +515,7 @@ fn is_synced_in(account: &str, dp: bool) -> bool {
 }
 
 /// Read the synced item (no biometric ACL — caller gates auth if needed).
-fn read_synced(account: &str) -> Result<Option<String>, String> {
+fn read_synced(account: &str) -> Result<Option<Zeroizing<String>>, String> {
     for dp in KEYCHAIN_DOMAINS {
         let mut pairs = base_query(account);
         pairs.push((
@@ -530,9 +530,7 @@ fn read_synced(account: &str) -> Result<Option<String>, String> {
         match status {
             0 => {
                 let data = unsafe { CFData::wrap_under_create_rule(result as _) };
-                return String::from_utf8(data.bytes().to_vec())
-                    .map(Some)
-                    .map_err(|e| e.to_string());
+                return secret_text(Zeroizing::new(data.bytes().to_vec())).map(Some);
             }
             // Not in THIS keychain, or this keychain isn't ours to search —
             // try the other domain before concluding.
@@ -545,7 +543,7 @@ fn read_synced(account: &str) -> Result<Option<String>, String> {
 
 /// Read whatever is stored under exactly `account`. No staging recovery —
 /// that lives in [`load_secret_protected`], which wraps this.
-fn read_account(account: &str, prompt: &str) -> Result<Option<String>, String> {
+fn read_account(account: &str, prompt: &str) -> Result<Option<Zeroizing<String>>, String> {
     // iCloud-synced item has no biometric ACL — read it silently (it's
     // protected by the device passcode / accessible-when-unlocked). Boot MUST
     // NOT block on a Face ID prompt here: doing so on the main thread at launch
@@ -581,20 +579,20 @@ fn read_account(account: &str, prompt: &str) -> Result<Option<String>, String> {
     match status {
         0 => {
             let data = unsafe { CFData::wrap_under_create_rule(result as _) };
-            String::from_utf8(data.bytes().to_vec())
-                .map(Some)
-                .map_err(|e| e.to_string())
+            secret_text(Zeroizing::new(data.bytes().to_vec())).map(Some)
         }
         ERR_NOT_FOUND | -34018 => {
             // Dev-build fallback item (#la account): enforce user
             // presence via LAContext BEFORE returning it.
             match get_generic_password(SERVICE, &la_account(account)) {
                 Ok(bytes) => {
+                    // Wiped also when the presence check below refuses.
+                    let bytes = Zeroizing::new(bytes);
                     // Reached the ungated shape — the key is in it regardless
                     // of which session put it there (audit M2).
                     mark_degraded();
                     user_presence_check(prompt)?;
-                    String::from_utf8(bytes).map(Some).map_err(|e| e.to_string())
+                    secret_text(bytes).map(Some)
                 }
                 Err(e) if e.code() == ERR_NOT_FOUND => Ok(None),
                 Err(e) => Err(e.to_string()),
@@ -605,7 +603,7 @@ fn read_account(account: &str, prompt: &str) -> Result<Option<String>, String> {
     }
 }
 
-pub fn load_secret_protected(account: &str, prompt: &str) -> Result<Option<String>, String> {
+pub fn load_secret_protected(account: &str, prompt: &str) -> Result<Option<Zeroizing<String>>, String> {
     crate::trace::call();
     if mem_keychain_enabled() {
         return Ok(MEM_KEYCHAIN.lock().unwrap().get(account).cloned());
@@ -656,7 +654,7 @@ pub fn load_secret_protected(account: &str, prompt: &str) -> Result<Option<Strin
 /// NEVER call this from a boot path: it blocks on a prompt, which is what the
 /// launch watchdog killed builds 42 and 44 for. The tap is user-initiated, so
 /// blocking is fine.
-pub fn load_secret_gated(account: &str, prompt: &str) -> Result<Option<String>, String> {
+pub fn load_secret_gated(account: &str, prompt: &str) -> Result<Option<Zeroizing<String>>, String> {
     crate::trace::call();
     if is_synced(account) {
         user_presence_check(prompt)?;
@@ -668,7 +666,7 @@ pub fn load_secret_gated(account: &str, prompt: &str) -> Result<Option<String>, 
 /// For the local ACL item the OS prompts; for the synced item (no ACL) we gate
 /// with LAContext here. Unlike boot, this is invoked from a user action while
 /// the UI is up, so a blocking Face ID prompt is fine.
-pub fn reveal_secret(account: &str, prompt: &str) -> Result<Option<String>, String> {
+pub fn reveal_secret(account: &str, prompt: &str) -> Result<Option<Zeroizing<String>>, String> {
     crate::trace::call();
     if is_synced(account) {
         user_presence_check(prompt)?;
@@ -798,10 +796,10 @@ pub fn spike_atomic() -> Result<(), String> {
     let recovered = load_secret_protected(account, "graffito atomic spike")?;
     let promoted = item_exists(account) && !item_exists(&staging);
     cleanup();
-    match recovered.as_deref() {
+    match recovered.as_ref().map(|s| s.as_str()) {
         Some("orphaned secret") if promoted => {}
         Some("orphaned secret") => return Err("recovered but staging was not promoted".into()),
-        other => return Err(format!("interrupted write did not recover: {other:?}")),
+        other => return Err(format!("interrupted write did not recover: found={}", other.is_some())),
     }
 
     println!("cb: spike-keychain-atomic invariant=held recover=ok");
@@ -825,13 +823,13 @@ pub fn spike_atomic_auth() -> Result<(), String> {
     let promoted = item_exists(account) && !item_exists(&staging);
     let _ = purge_account(account);
     let _ = purge_account(&staging);
-    match loaded.as_deref() {
+    match loaded.as_ref().map(|s| s.as_str()) {
         Some("recovered secret") if promoted => {
             println!("cb: spike-keychain-atomic-auth recovered=ok promoted=ok");
             Ok(())
         }
         Some("recovered secret") => Err("recovered, but staging was not promoted".into()),
-        other => Err(format!("unexpected recovery read: {other:?}")),
+        other => Err(format!("unexpected recovery read: found={}", other.is_some())),
     }
 }
 
@@ -843,12 +841,12 @@ pub fn spike_auth() -> Result<(), String> {
     println!("cb: spike-keychain-auth stored (expect a Touch ID prompt now)");
     let loaded = load_secret_protected(account, "graffito keychain spike")?;
     delete_secret(account)?;
-    match loaded.as_deref() {
+    match loaded.as_ref().map(|s| s.as_str()) {
         Some("protected test secret") => {
             println!("cb: spike-keychain-auth roundtrip=ok user-presence=verified");
             Ok(())
         }
-        other => Err(format!("unexpected read-back: {other:?}")),
+        other => Err(format!("unexpected read-back: found={}", other.is_some())),
     }
 }
 
@@ -992,7 +990,7 @@ pub fn store_rpc_creds(network: &str, login: &RpcLogin) -> Result<(), String> {
     // item — an unsigned dev build has no keychain entitlement, and the
     // cross-device e2e points every target at Bitcoin Core (2026-09-05).
     if mem_keychain_enabled() {
-        MEM_KEYCHAIN.lock().unwrap().insert(account, encode_rpc_creds(login).to_string());
+        MEM_KEYCHAIN.lock().unwrap().insert(account, encode_rpc_creds(login));
         return Ok(());
     }
     crate::note_real_keychain_call();

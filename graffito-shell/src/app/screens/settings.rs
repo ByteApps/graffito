@@ -2017,7 +2017,7 @@ pub fn on_reveal_public(&mut self) {
         });
     }
 
-    pub(in crate::app) fn apply_reveal_private(&mut self, r: Result<Option<String>, String>) {
+    pub(in crate::app) fn apply_reveal_private(&mut self, r: Result<Option<Zeroizing<String>>, String>) {
         match r {
             Ok(Some(secret)) => {
                 match app_core::keyexport::export_formats(&secret, self.network, self.account, self.nb_index)
@@ -2159,7 +2159,7 @@ mod tests {
         st.flush_core_rpc_migration();
         assert!(st.keys.core_rpc_session_creds.is_empty() && st.core_rpc_migrate_pending.is_empty());
         let raw = keychain::load_secret_protected("rpc-creds-signet", "").unwrap();
-        assert_eq!(raw.as_deref(), Some("alice\n test pass "));
+        assert_eq!(raw.as_ref().map(|s| s.as_str()), Some("alice\n test pass "));
         assert_eq!(st.core_rpc_creds_for("bitcoind+http://127.0.0.1:1", Network::Signet), Some(creds));
         keychain::delete_rpc_creds(&net).unwrap();
     }

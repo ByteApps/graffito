@@ -567,7 +567,7 @@ mod select_tab_tests {
         let _ = keychain::load_secret_gated("hermetic-probe", "");
         let _ = keychain::reveal_secret("hermetic-probe", "");
         keychain::store_secret_protected("hermetic-probe", "x", false).unwrap();
-        assert_eq!(keychain::load_secret_protected("hermetic-probe", "").unwrap().as_deref(), Some("x"));
+        assert_eq!(keychain::load_secret_protected("hermetic-probe", "").unwrap().as_ref().map(|s| s.as_str()), Some("x"));
         keychain::delete_secret("hermetic-probe").unwrap();
         keychain::store_rpc_creds("regtest", &crate::app::node_url_tests::old_login("u", "p")).unwrap();
         assert!(keychain::load_rpc_creds("regtest").unwrap().is_some());

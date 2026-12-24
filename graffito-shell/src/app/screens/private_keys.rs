@@ -180,7 +180,7 @@ mod copy_tests {
         let mut st =
             State::stub(host.clone(), Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
         st.keys.material = Some(zeroize::Zeroizing::new(ABANDON.to_string()));
-        st.apply_reveal_private(Ok(Some(ABANDON.to_string())));
+        st.apply_reveal_private(Ok(Some(ABANDON.to_string().into())));
         assert_eq!(st.view.ui.screen, Route::PrivateKeys, "precondition: revealed");
         (st, host)
     }

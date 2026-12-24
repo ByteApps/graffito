@@ -31,6 +31,7 @@
 use serde::{Deserialize, Serialize};
 
 use notes_core::pq::{MlKemAlg, MlKemKeypair, MlKemSecret};
+use zeroize::Zeroizing;
 
 use crate::passphrase::MlKemLevel;
 
@@ -72,10 +73,15 @@ pub fn receive_keypair(ident: &crate::identity::AppIdentity, alg: MlKemAlg) -> O
 /// `[512, 768, 1024]`; callers that also hold imported secrets append
 /// those themselves. Empty when there is no [`receive_keypair`]. Trying a
 /// wrong secret is safe: ML-KEM implicit rejection yields a random shared
-/// secret and the AEAD tag check fails.
+/// secret and the AEAD tag check fails. The Vec has room for one more secret,
+/// so appending an imported one does not leave the old buffer unwiped.
 pub fn receive_secrets(ident: &crate::identity::AppIdentity) -> Vec<MlKemSecret> {
     match ident.mlkem_root() {
-        Some(root) => ALL_ALGS.into_iter().map(|alg| root.keypair(alg).secret()).collect(),
+        Some(root) => {
+            let mut secrets = Vec::with_capacity(ALL_ALGS.len() + 1);
+            secrets.extend(ALL_ALGS.into_iter().map(|alg| root.keypair(alg).secret()));
+            secrets
+        }
         None => Vec::new(),
     }
 }
@@ -85,7 +91,7 @@ const ALL_ALGS: [MlKemAlg; 3] = [MlKemAlg::MlKem512, MlKemAlg::MlKem768, MlKemAl
 /// Graffito-native PRIVATE armor for a derived (or any other) keypair —
 /// thin passthrough to `notes_core::pq::export_private` so callers never
 /// need to reach into notes-core directly for this.
-pub fn export_private_armor(kp: &MlKemKeypair) -> String {
+pub fn export_private_armor(kp: &MlKemKeypair) -> Zeroizing<String> {
     notes_core::pq::export_private(kp.alg(), kp.seed())
 }
 
@@ -126,7 +132,7 @@ pub fn fingerprint(kp: &MlKemKeypair) -> String {
 ///   wire format `MlKemSecretMaterial` documents).
 pub fn import_to_native_private(
     imported: &crate::pgp_import::ImportedMlKem,
-) -> Result<(MlKemKeypair, String), String> {
+) -> Result<(MlKemKeypair, Zeroizing<String>), String> {
     use crate::pgp_import::MlKemSecretMaterial;
 
     let seed = match &imported.secret {
@@ -174,7 +180,7 @@ pub fn import_to_native_private(
 pub fn generate_native_private(
     level: MlKemLevel,
     extra: &[u8],
-) -> Result<(MlKemKeypair, String), crate::Error> {
+) -> Result<(MlKemKeypair, Zeroizing<String>), crate::Error> {
     let kp = MlKemKeypair::generate_with_extra(pq_alg(level), extra)
         .map_err(|e| crate::Error::Store(e.to_string()))?;
     let armor = export_private_armor(&kp);
@@ -306,7 +312,7 @@ mod tests {
 
         let (alg, seed) = notes_core::pq::import_private(&priv_armor).unwrap();
         assert_eq!(alg, MlKemAlg::MlKem768);
-        assert_eq!(&seed, kp.seed());
+        assert_eq!(&*seed, kp.seed());
 
         let (alg2, ek) = notes_core::pq::import_public(&pub_armor).unwrap();
         assert_eq!(alg2, MlKemAlg::MlKem768);
@@ -342,7 +348,7 @@ mod tests {
 
         let (alg, round_seed) = notes_core::pq::import_private(&armor).unwrap();
         assert_eq!(alg, MlKemAlg::MlKem768);
-        assert_eq!(round_seed, seed);
+        assert_eq!(*round_seed, seed);
     }
 
     #[test]
@@ -488,7 +494,7 @@ mod tests {
 
             let (alg, seed) = notes_core::pq::import_private(&armor).unwrap();
             assert_eq!(alg, pq_alg(level));
-            assert_eq!(&seed, kp.seed());
+            assert_eq!(&*seed, kp.seed());
 
             // The armor reconstructs the exact same keypair, so its
             // fingerprint (and therefore ek) matches too.
@@ -651,6 +657,7 @@ mod receive_key_tests {
     fn receive_secrets_are_the_three_levels_in_order() {
         let id = ident(MNEMONIC, 0, 0);
         let secrets = receive_secrets(&id);
+        assert!(secrets.capacity() > secrets.len(), "room for an imported secret without reallocating");
         assert_eq!(secrets.len(), 3);
         for (i, alg) in ALGS.iter().enumerate() {
             let MlKemSecret::Seed(s) = &secrets[i] else { panic!("seed form") };

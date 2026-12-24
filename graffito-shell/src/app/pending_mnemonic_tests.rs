@@ -159,7 +159,7 @@ fn restoring_the_saved_key_from_the_onboarding_door_drops_the_staged_phrase() {
     // restore's own clear is what is under test.
     let mut st = staged();
     // What `RestoreSavedKey`'s worker hands back on success.
-    st.activate_restored(ABANDON.to_string(), true);
+    st.activate_restored(ABANDON.to_string().into(), true);
     assert_eq!(st.material_for_test(), Some(ABANDON));
     assert_no_phrase(&st, "after a restore");
 }
@@ -169,7 +169,7 @@ fn restoring_the_saved_key_from_the_onboarding_door_drops_the_staged_phrase() {
 #[test]
 fn a_late_boot_auto_unlock_drops_the_staged_phrase() {
     let mut st = staged();
-    st.apply_unlock_result(Ok(Some(ABANDON.to_string())));
+    st.apply_unlock_result(Ok(Some(ABANDON.to_string().into())));
     assert_eq!(st.material_for_test(), Some(ABANDON));
     assert_no_phrase(&st, "after the boot unlock");
 }

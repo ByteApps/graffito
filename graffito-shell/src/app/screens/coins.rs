@@ -406,7 +406,8 @@ pub fn build_wconsol_confirm(&mut self, wc: WConsol) {
         return;
     }
     // Realize every source's full identity; a failure aborts cleanly.
-    let mut idents = Vec::new();
+    // Sized up front: a Vec that grows frees its old buffer with the keys in it.
+    let mut idents = Vec::with_capacity(wc.sources.len());
     for (index, coins, _) in &wc.sources {
         let ident = match realize(&material, s.network, s.account, *index) {
             Ok(i) => i,

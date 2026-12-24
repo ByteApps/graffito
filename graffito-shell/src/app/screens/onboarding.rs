@@ -12,7 +12,7 @@ use app_core::identity::{generate_mnemonic, generate_mnemonic_with_salt};
 /// read itself runs on a WORKER thread (see the door wiring in `run()`):
 /// it waits for a human at a biometric prompt, and on Android the native
 /// thread it would otherwise block is the one that drains touch input.
-pub fn apply_restore_result(v: &mut crate::Views, r: Result<Option<String>, String>) -> Option<String> {
+pub fn apply_restore_result(v: &mut crate::Views, r: Result<Option<Zeroizing<String>>, String>) -> Option<Zeroizing<String>> {
     // The caller used `load_secret_gated`, NOT `load_secret_protected`: a
     // synced item has no ACL to prompt on, so the restore door read the seed
     // silently — most visibly on a fresh install, where tapping Restore on an
@@ -66,7 +66,7 @@ impl State {
 /// Activate a just-unlocked saved identity and land on the notebook list.
 /// Restoring IS the opt-in for automatic unlock: from here on launches unlock
 /// on their own (still deferred past the first frame).
-pub fn activate_restored(&mut self, material: String, onboarding: bool) {
+pub fn activate_restored(&mut self, material: Zeroizing<String>, onboarding: bool) {
     let s = self;
     match s.activate(&material, false) {
         Ok(()) => {
@@ -357,7 +357,7 @@ pub fn answer_welcome(&mut self, handler: impl FnOnce(&mut Self)) {
 /// The worker's answer to `OnboardingAction::RestoreSavedKey`, applied on the
 /// actor: the outcome (route change, status, key gone or key lost), then the
 /// answer counter.
-pub(in crate::app) fn finish_restore(&mut self, r: Result<Option<String>, String>) {
+pub(in crate::app) fn finish_restore(&mut self, r: Result<Option<Zeroizing<String>>, String>) {
         // Answered even if the activation panics on the actor.
         self.answer_welcome(|s| {
             if let Some(m) = apply_restore_result(&mut s.view, r) {

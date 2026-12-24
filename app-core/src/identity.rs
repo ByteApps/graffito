@@ -294,25 +294,26 @@ fn parse_watch(s: &str, network: Network) -> Result<FundingSource, Error> {
         return Err(Error::XpubNetwork);
     }
     let token_start = s.find(if has_xpub { "xpub" } else { "tpub" }).expect("checked above");
-    let token: String =
-        s[token_start..].chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
-    let x = Xpub::from_str(&token).map_err(|e| Error::Xpub(e.to_string()))?;
+    // The text may hold a private key next to the xpub: slices of it, or a
+    // wrapped copy that is wiped on drop (`concat` sizes it up front).
+    let rest = &s[token_start..];
+    let token = rest.split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or(rest);
+    let x = Xpub::from_str(token).map_err(|e| Error::Xpub(e.to_string()))?;
     if x.depth != 3 {
         return Err(Error::XpubDepth(x.depth));
     }
 
-    let desc = if s.starts_with('[') {
+    let wrapped;
+    let desc: &str = if s.starts_with('[') {
         // Key-origin xpub: wrap into a taproot descriptor, adding the
         // receive/change wildcard unless the user already included one.
-        if s.contains('*') {
-            format!("tr({s})")
-        } else {
-            format!("tr({s}/<0;1>/*)")
-        }
+        let end = if s.contains('*') { ")" } else { "/<0;1>/*)" };
+        wrapped = Zeroizing::new(["tr(", s, end].concat());
+        &wrapped
     } else {
-        s.to_string() // tr(...) descriptor, or bare xpub (FundingSource wraps)
+        s // tr(...) descriptor, or bare xpub (FundingSource wraps)
     };
-    let src = FundingSource::parse(&desc, network)?;
+    let src = FundingSource::parse(desc, network)?;
     if src.kind != FundingKind::Taproot {
         return Err(Error::Xpub("identity must be a taproot (tr) descriptor".into()));
     }

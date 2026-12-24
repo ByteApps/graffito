@@ -942,10 +942,14 @@ pub enum InputKind {
 /// One EXACT input to a mixed-source note tx: the coin, its spent
 /// scriptPubKey (BIP341 sighashing commits every input's prevout spk even
 /// for inputs that aren't themselves taproot — see `wpkh::sign_mixed_inputs`'s
-/// doc comment), and its owning key.
+/// doc comment), and its owning key, which is wiped on drop.
+#[derive(zeroize::ZeroizeOnDrop)]
 pub struct MixedInput {
+    #[zeroize(skip)]
     pub utxo: Utxo,
+    #[zeroize(skip)]
     pub prevout_spk: Vec<u8>,
+    #[zeroize(skip)]
     pub kind: InputKind,
     /// Taproot: the already-tweaked key-path secret. P2WPKH: the raw leaf
     /// secret (no tweak — unlike taproot, P2WPKH has no output-key tweak).

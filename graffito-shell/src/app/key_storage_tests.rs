@@ -168,7 +168,7 @@ fn a_reveal_updates_the_line() {
     open_settings(&mut st);
     assert_eq!(line(&st), "");
     report(Tee);
-    st.apply_reveal_private(Ok(Some(ABANDON.to_string())));
+    st.apply_reveal_private(Ok(Some(ABANDON.to_string().into())));
     assert!(st.nav_back(&std::sync::atomic::AtomicBool::new(false), &mut |_| {}));
     assert_eq!(st.view.ui.screen, Route::Settings);
     assert_eq!(line(&st), KEY_STORAGE_TEE);

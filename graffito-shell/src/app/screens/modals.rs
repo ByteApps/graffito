@@ -104,33 +104,29 @@ pub fn on_act_bump_confirm(&mut self) {
             let mut distinct = owner_ids.clone();
             distinct.sort_unstable();
             distinct.dedup();
-            let idents: Result<Vec<(u32, app_core::notes_core::bundle::Identity)>, app_core::Error> =
-                self.keys.material
-                    .as_deref()
-                    .ok_or_else(|| app_core::Error::Store("no key material".into()))
-                    .and_then(|m| {
-                        parse_key_material(m, net)
-                            .map_err(|e| app_core::Error::Store(format!("{e}")))
-                    })
-                    .and_then(|material| {
-                        distinct
-                            .iter()
-                            .map(|a| {
-                                let (acct, idx) = if owners_are_indexes {
-                                    (active_account, *a)
-                                } else {
-                                    (*a, 0)
-                                };
-                                realize(&material, net, acct, idx)
-                                    .map_err(|e| app_core::Error::Store(format!("{e}")))
-                                    .and_then(|i| {
-                                        i.full().map(|f| (*a, f.clone_fields())).ok_or_else(|| {
-                                            app_core::Error::Store("watch key can't bump".into())
-                                        })
-                                    })
-                            })
-                            .collect()
-                    });
+            let idents = self.keys.material
+                .as_deref()
+                .ok_or_else(|| app_core::Error::Store("no key material".into()))
+                .and_then(|m| {
+                    parse_key_material(m, net)
+                        .map_err(|e| app_core::Error::Store(format!("{e}")))
+                })
+                .and_then(|material| {
+                    // Sized up front: a Vec that grows frees its old buffer
+                    // with the keys in it.
+                    let mut idents: Vec<(u32, app_core::notes_core::bundle::Identity)> =
+                        Vec::with_capacity(distinct.len());
+                    for a in &distinct {
+                        let (acct, idx) = if owners_are_indexes { (active_account, *a) } else { (*a, 0) };
+                        let i = realize(&material, net, acct, idx)
+                            .map_err(|e| app_core::Error::Store(format!("{e}")))?;
+                        let full = i
+                            .full()
+                            .ok_or_else(|| app_core::Error::Store("watch key can't bump".into()))?;
+                        idents.push((*a, full.clone_fields()));
+                    }
+                    Ok(idents)
+                });
             idents.and_then(|idents| {
                 app_core::compose::bump_raw_tx_multi_build(
                     self.store.as_ref().unwrap(),
@@ -306,7 +302,7 @@ pub fn on_pq_copy_private(&mut self) {
         }) else {
             return;
         };
-        let armor = zeroize::Zeroizing::new(app_core::pqkeys::export_private_armor(&kp));
+        let armor = app_core::pqkeys::export_private_armor(&kp);
         let ok = self.host.set_clipboard_secret(&armor);
         println!("cb: pq-key-export private len={}", armor.len());
         self.view.ui.pq_show_backup_confirm = false;
@@ -319,7 +315,7 @@ pub fn on_pq_save_private(&mut self) {
         }) else {
             return;
         };
-        let armor = zeroize::Zeroizing::new(app_core::pqkeys::export_private_armor(&kp));
+        let armor = app_core::pqkeys::export_private_armor(&kp);
         self.view.ui.pq_show_backup_confirm = false;
         match self.host.save_file("quantum-private-key.asc", armor.as_bytes(), true) {
             Ok(true) => {
