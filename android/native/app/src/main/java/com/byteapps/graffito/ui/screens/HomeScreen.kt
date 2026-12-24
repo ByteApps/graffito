@@ -1,5 +1,6 @@
 package com.byteapps.graffito.ui.screens
 
+import com.byteapps.graffito.ui.MainFab
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
@@ -115,13 +116,13 @@ fun HomeScreen(
     ScreenScaffold(
         Route.HOME, view.notebookTitle.ifEmpty { "Notes" }, onBack,
         floatingActionButton = {
-            FloatingActionButton(onClick = onCompose, modifier = Modifier.testTag(Ids.COMPOSE_OPEN)) {
+            MainFab(onClick = onCompose, modifier = Modifier.testTag(Ids.COMPOSE_OPEN)) {
                 Icon(Icons.Filled.Edit, contentDescription = "Write a note")
             }
         },
     ) { pad ->
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = { startRefresh(); onRefresh() }, modifier = Modifier.fillMaxSize().padding(pad)) {
-            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 104.dp)) {
+            LazyColumn(Modifier.fillMaxSize().padding(horizontal = rowInset()), state = list, contentPadding = PaddingValues(bottom = 104.dp)) {
                 item("balance") { BalanceCard(ui, view, onReceive = { receive = true }) }
                 if (ui.status.isNotEmpty()) item("status") { StatusLine(ui.status, Modifier.padding(horizontal = 16.dp)) }
                 if (ui.senders.size > 1 || anyExcluded) item("senders") { FromChip(ui.senders, view.filterOnlyMode, ui.address) { setFilterOpen(true) } }
@@ -375,11 +376,11 @@ private fun NoteRow(index: Int, n: NoteItem, onOpen: (String) -> Unit, onWeb: (S
     }
 }
 
-/** The one status colour (note detail dot, list rows, activity): confirmed = primary, pending = tertiary, orphaned or dropped = error. No orange. */
+/** The one status colour (note detail dot, list rows, activity): confirmed and pending are neutral, orphaned or dropped = error. */
 @Composable
 fun statusColor(status: uniffi.graffito_shell.NoteStatus) = when (status) {
-    uniffi.graffito_shell.NoteStatus.CONFIRMED -> MaterialTheme.colorScheme.primary
-    uniffi.graffito_shell.NoteStatus.PENDING -> MaterialTheme.colorScheme.tertiary
+    uniffi.graffito_shell.NoteStatus.CONFIRMED -> MaterialTheme.colorScheme.onSurfaceVariant
+    uniffi.graffito_shell.NoteStatus.PENDING -> MaterialTheme.colorScheme.onSurfaceVariant
     uniffi.graffito_shell.NoteStatus.ORPHANED, uniffi.graffito_shell.NoteStatus.DROPPED -> MaterialTheme.colorScheme.error
 }
 

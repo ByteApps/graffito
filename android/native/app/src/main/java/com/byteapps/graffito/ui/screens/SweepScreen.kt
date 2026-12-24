@@ -1,5 +1,7 @@
 package com.byteapps.graffito.ui.screens
 
+import androidx.compose.material.icons.filled.Warning
+import com.byteapps.graffito.ui.MainButton
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -187,11 +189,11 @@ fun SweepScreen(ui: UiView, view: SweepView, dispatch: (Action) -> Unit, input: 
         Route.SWEEP, title, onBack, compact = true,
         bottomBar = {
             Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(horizontal = screenMargin(), vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     StatusLine(ui.status)
                     if (reason.isNotEmpty()) Text(reason, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (showProblem) Text(sweepCostText(view.sweepCostLine), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-                    Button(
+                    MainButton(
                         onClick = {
                             if (needsFunding) { input(ViewInput.FundingReturn(Route.SWEEP)); dispatch(Action.Ui(UiAction.OpenFunding)) }
                             else dispatch(Action.Sweep(SweepAction.SweepSend))
@@ -204,13 +206,16 @@ fun SweepScreen(ui: UiView, view: SweepView, dispatch: (Action) -> Unit, input: 
         },
     ) { pad ->
         Column(
-            Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = screenMargin(), vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Destination(consolidate, view, ui.sweepDest)
             if (view.sweepDestNote.isNotEmpty()) {
-                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
-                    Text(view.sweepDestNote, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onTertiaryContainer)
+                OutlinedCard(Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Icon(Icons.Filled.Warning, contentDescription = "Warning", tint = MaterialTheme.colorScheme.onSurface)
+                        Text(view.sweepDestNote, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                    }
                 }
             }
             FeeCard(view, dispatch, input)

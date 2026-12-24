@@ -1,5 +1,7 @@
 package com.byteapps.graffito.ui.screens
 
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,20 +66,26 @@ fun ActivityScreen(ui: UiView, view: ActivityView, cb: ActivityCallbacks) {
     val (refreshing, startRefresh) = rememberRefreshing(ui.netBusy)
     ScreenScaffold(Route.ACTIVITY, "Transactions", cb.onBack) { pad ->
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = { startRefresh(); cb.onRefresh() }, modifier = Modifier.fillMaxSize().padding(pad)) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-                if (view.activitySummary.isNotEmpty()) item("summary") {
-                    Text(
-                        view.activitySummary, Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (ui.status.isNotEmpty()) item("status") { StatusLine(ui.status, Modifier.padding(horizontal = 16.dp)) }
-                if (ui.activity.isEmpty()) item("empty") {
-                    Text("No transactions yet.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                itemsIndexed(ui.activity, key = { i, a -> "act-$i-${a.refId}-${a.kind}" }) { i, a ->
-                    ActivityRow(i, a, cb)
-                    HorizontalDivider()
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+            val height = maxHeight
+                LazyColumn(Modifier.fillMaxSize().padding(horizontal = rowInset()), contentPadding = PaddingValues(bottom = 24.dp)) {
+                    // Empty, the summary is the shell's "No transactions yet.", which the empty state already says.
+                    if (view.activitySummary.isNotEmpty() && ui.activity.isNotEmpty()) item("summary") {
+                        Text(
+                            view.activitySummary, Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (ui.status.isNotEmpty()) item("status") { StatusLine(ui.status, Modifier.padding(horizontal = 16.dp)) }
+                    if (ui.activity.isEmpty()) item("empty") {
+                        EmptyState("No transactions yet", "Notes you publish or receive, and funds you send or combine, appear here.", Modifier.heightIn(min = height * 0.8f)) {
+                            FilledTonalButton(onClick = { startRefresh(); cb.onRefresh() }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.REFRESH_NOTEBOOKS)) { Text("Refresh") }
+                        }
+                    }
+                    itemsIndexed(ui.activity, key = { i, a -> "act-$i-${a.refId}-${a.kind}" }) { i, a ->
+                        ActivityRow(i, a, cb)
+                        HorizontalDivider()
+                    }
                 }
             }
         }

@@ -41,7 +41,7 @@ fun PlaceholderScreen(route: Route, onBack: (() -> Unit)?, onTransactions: (() -
                 )
                 HorizontalDivider()
             }
-            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize().padding(horizontal = screenMargin(), vertical = 24.dp), contentAlignment = Alignment.Center) {
                 Text(
                     "$title\nnot built yet",
                     style = MaterialTheme.typography.bodyLarge,

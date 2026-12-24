@@ -1,5 +1,6 @@
 package com.byteapps.graffito.ui.screens
 
+import com.byteapps.graffito.ui.MainExtendedFab
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -86,7 +87,7 @@ fun NotebooksScreen(
         },
         floatingActionButton = {
             if (view.canCreateNotebook) {
-                ExtendedFloatingActionButton(
+                MainExtendedFab(
                     onClick = onCreate, icon = { Icon(Icons.Filled.Add, contentDescription = "New notebook") },
                     text = { Text("New notebook") }, expanded = !compactFab, modifier = Modifier.testTag(Ids.CREATE_NOTEBOOK),
                 )
@@ -94,7 +95,7 @@ fun NotebooksScreen(
         },
     ) { pad ->
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = { startRefresh(); onRefresh() }, modifier = Modifier.fillMaxSize().padding(pad)) {
-            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 88.dp)) {
+            LazyColumn(Modifier.fillMaxSize().padding(horizontal = rowInset()), state = list, contentPadding = PaddingValues(bottom = 88.dp)) {
                 if (searching) item("search") {
                     androidx.compose.material3.OutlinedTextField(
                         value = query, onValueChange = { query = it }, singleLine = true, placeholder = { Text("Search notebooks") },

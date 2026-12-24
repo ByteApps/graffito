@@ -1,5 +1,6 @@
 package com.byteapps.graffito.ui.screens
 
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -70,7 +71,7 @@ fun PayFromScreen(ui: UiView, view: PayFromView, dispatch: (Action) -> Unit, inp
             }
         },
     ) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = screenMargin(), vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             // Drawn only when it has something to say: a line, or funds that fall short.
             if (view.payfromRequiredLine.isNotEmpty() || ui.payfromSelectedLine.isNotEmpty() || !ui.spendEnough) {
                 val cardModifier = Modifier.fillMaxWidth()
@@ -94,7 +95,7 @@ fun PayFromScreen(ui: UiView, view: PayFromView, dispatch: (Action) -> Unit, inp
                 else Card(cardModifier, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) { body() }
             }
             Source("Notebook", view.fundingNotebookBalance.ifEmpty { "0 sats" }, view.nbExpanded, "notebook", dispatch) {
-                CoinPanel(view.nbPanelTitle, view.nbPanelCoins, view.coinStrategy, "notebook", dispatch)
+                CoinPanel(view.nbPanelTitle, view.nbPanelCoins, view.coinStrategy, "notebook", dispatch, offerAddFunds = ui.spendEnough)
             }
             if (ui.spendingCapable && ui.spendingEnabled) {
                 Source("Spending wallet", view.spendingSummary, view.spExpanded, "spending", dispatch) {
@@ -173,7 +174,7 @@ internal const val COINS_SMALLEST_HINT = "Tidies up small coins; the fee may be 
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CoinPanel(title: String, coins: List<SpendCoin>, strategy: Int, source: String, dispatch: (Action) -> Unit) {
+private fun CoinPanel(title: String, coins: List<SpendCoin>, strategy: Int, source: String, dispatch: (Action) -> Unit, offerAddFunds: Boolean = false) {
     Column(Modifier.padding(bottom = 8.dp)) {
         if (title.isNotEmpty()) Text(title, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.titleSmall)
         Text(
@@ -186,7 +187,20 @@ private fun CoinPanel(title: String, coins: List<SpendCoin>, strategy: Int, sour
         }
         val hint = when (strategy) { 0 -> COINS_FEWEST_HINT; 1 -> COINS_SMALLEST_HINT; else -> null }
         if (hint != null) Text(hint, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (coins.isEmpty()) Text("No coins here yet.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
+        if (coins.isEmpty()) {
+            // Add funds shows the notebook's own address, so only the notebook offers it (and not twice with the card above).
+            val notebook = source == "notebook"
+            EmptyState("No coins here yet", if (notebook) "Funds sent to this notebook appear here." else "Funds sent to this wallet appear here.") {
+                if (!notebook) FilledTonalButton(
+                    onClick = { dispatch(Action.PayFrom(PayFromAction.FundingRefresh)) },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.FUNDING_REFRESH),
+                ) { Text("Refresh balances") }
+                else if (offerAddFunds) FilledTonalButton(
+                    onClick = { dispatch(Action.Compose(ComposeAction.AddFunds)) },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.COMPOSE_ADD_FUNDS),
+                ) { Text("Add funds") }
+            }
+        }
         coins.forEachIndexed { i, c ->
             ListItem(
                 leadingContent = { Checkbox(checked = c.selected, onCheckedChange = null) },

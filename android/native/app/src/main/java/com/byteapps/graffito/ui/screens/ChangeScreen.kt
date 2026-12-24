@@ -50,7 +50,7 @@ fun ChangeScreen(ui: UiView, view: ChangeView, dispatch: (Action) -> Unit, input
         if (pick == "custom") customField.bringIntoView()
     }
     ScreenScaffold(Route.CHANGE, "Change", onBack, compact = true) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
+        Column(Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = rowInset()).padding(vertical = 8.dp)) {
             Text(
                 "What is left over after the note and its fee. Choose where it goes.",
                 Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,

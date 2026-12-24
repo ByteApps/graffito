@@ -154,14 +154,22 @@ Both apps use platform defaults plus one brand colour and one success colour. Ad
 
 ### Colour
 
-**Decided 2026-12-19: the brand pair marks the main action on every platform, and nothing else.** The brand pair is the literal `#F7931A` fill with a black label (about 9:1; the fill is about 2.3:1 against white, so a white label would fail). It is used only by each platform's shared main-button helper: `primaryButton()` on Apple (`apple/Graffito/Theme.swift`, built), and on Android one helper to add, used by the pinned main button and by the FAB and extended FAB, because create is that screen's main action. One per screen. The literal orange is never text, an icon, a selection or a status. This reverses the migration plan's "orange is not used for controls".
+**Decided 2026-12-19: the brand pair marks the main action on every platform, and nothing else.** The brand pair is the literal `#F7931A` fill with a black label (about 9:1; the fill is about 2.3:1 against white, so a white label would fail). It is used only by each platform's shared main-button helper: `primaryButton()` on Apple (`apple/Graffito/Theme.swift`, built), and on Android `MainButton`, `MainFab` and `MainExtendedFab` (`ui/Theme.kt`, built), used by the screen's main button and by the FAB and extended FAB, because create is that screen's main action. One per screen. The literal orange is never text, an icon, a selection or a status. This reverses the migration plan's "orange is not used for controls".
 
 **Decided 2026-12-19: Android turns dynamic colour off** and ships fixed light and dark schemes. Reasons: what design review sees is what every user sees; status hues stop depending on the wallpaper; the app matches its icon and the Apple apps.
 
 - The schemes are generated with Material Color Utilities, `SchemeTonalSpot`, seed `#F7931A`, standard contrast. Tonal Spot is Material's default variant and keeps surfaces calm, so the brand button stands out.
 - The scheme's roles (`primary`, `primaryContainer`, `secondary`, `tertiary`, the surfaces and their `on` colours) are tonal derivatives of the seed, not the brand pair. They are used wherever Material uses them (text buttons, switches, selection, tonal buttons), always in their generated pairing, which meets the contrast rule below.
-- Every role's light and dark value is written out in `ui/Theme.kt`, not computed at run time. The hex values are not in this guide yet: the colour PR generates them, pastes the full tables into `Theme.kt`, and adds a summary table (primary, secondary, tertiary, error, surface, and their `on` colours, light and dark) here.
+- Every role's light and dark value is written out in `ui/Theme.kt`, not computed at run time. The full tables are in `Theme.kt`, generated with `@material/material-color-utilities` 0.4.0. Summary:
 - Apple keeps the system accent for tint and selection.
+
+| Role | Light | on, light | Dark | on, dark |
+|---|---|---|---|---|
+| `primary` | `#86521A` | `#FFFFFF` | `#FEB876` | `#4B2800` |
+| `secondary` | `#735943` | `#FFFFFF` | `#E2C0A4` | `#412C18` |
+| `tertiary` | `#596239` | `#FFFFFF` | `#C1CC99` | `#2C340F` |
+| `error` | `#BA1A1A` | `#FFFFFF` | `#FFB4AB` | `#690005` |
+| `surface` | `#FFF8F5` | `#221A14` | `#19120C` | `#EFE0D5` |
 
 **Decided 2026-12-19: status colours.** Every status has its word. Every status except the normal one also has an icon. Colour goes on the icon; the words stay in the label colour. The normal state is quiet, so a list of healthy notes carries no colour.
 
@@ -169,7 +177,7 @@ Both apps use platform defaults plus one brand colour and one success colour. Ad
 |---|---|---|---|
 | Confirmed (normal) | `.secondary` | `onSurfaceVariant` | Word only |
 | Pending | `.secondary` | `onSurfaceVariant` | Clock icon and "Pending" |
-| Success (a check passed) | Named colour asset `success`: light `#248A3D`, dark `#30D158` | `success`, added to `Theme.kt`: the tonal palette of `#248A3D`, tone 40 in light, tone 80 in dark (hex pasted in the colour PR) | Checkmark and a word |
+| Success (a check passed) | Named colour asset `success`: light `#248A3D`, dark `#30D158` | `success`, added to `Theme.kt`: the tonal palette of `#248A3D`, tone 40 in light (`#006E28`), tone 80 in dark (`#79DC84`) | Checkmark and a word |
 | Warning | `exclamationmark.triangle.fill` in `.primary` | Warning icon in `onSurface` | Icon and a sentence |
 | Error, dropped, destructive | `Color.red`; `role: .destructive` | `colorScheme.error` | Icon, what happened, what to do |
 
@@ -189,7 +197,7 @@ System text styles only, so text follows the user's size setting. No custom font
 **Decided 2026-12-19: adopt each platform's own scale, no shared custom one.** Reason: native controls already carry their platform's spacing, and a shared scale would make custom views disagree with the controls beside them.
 
 - SwiftUI: let `Form`, `List`, stacks and `.padding()` use their defaults. Give a number only inside a custom view, from 4, 8, 12, 16, 20, 24. Corners come from the control; a custom shape uses a continuous rounded rectangle.
-- Compose: the 4 dp grid (4, 8, 12, 16, 24). The screen margin is Material's: 16 dp on a compact-width window, 24 dp at a window width of 600 dp or more (medium and expanded), set once in the shared column (`ScreenColumn` in `ui/screens/Common.kt`) and used by every screen and pinned bar; none sets its own horizontal padding. Corners come from `MaterialTheme.shapes`.
+- Compose: the 4 dp grid (4, 8, 12, 16, 24). The screen margin is Material's: 16 dp on a compact-width window, 24 dp at a window width of 600 dp or more (medium and expanded), set once (`screenMargin()` in `ui/screens/Common.kt`, used by the shared column `ScreenColumn`) and used by every screen and pinned bar; none sets its own horizontal padding. Full-width rows keep their own 16 dp, so a list of them adds `rowInset()`, the rest of the margin. Corners come from `MaterialTheme.shapes`.
 - Glass (iOS and macOS 26) belongs to bars, floating buttons and sheets, never to content.
 
 ## Accessibility baseline
@@ -233,7 +241,7 @@ On Apple, protection is driven by the route alone and ignores the setting (`appl
 
 ## Known defects against this guide
 
-For the design pass. Each is a place where code and guide disagree today. Each has a label, D and a number, that stays with it until it is fixed and is never reused, so a reference in code, a PR or a test keeps pointing at the same defect. A new defect takes the next unused label, and whoever adds it raises the number here by one. The number never goes down, even when the highest defect is fixed. When a defect is fixed, delete its item and add its label to the retired list. Next unused label: D30. Retired labels: D2, D6, D7, D20.
+For the design pass. Each is a place where code and guide disagree today. Each has a label, D and a number, that stays with it until it is fixed and is never reused, so a reference in code, a PR or a test keeps pointing at the same defect. A new defect takes the next unused label, and whoever adds it raises the number here by one. The number never goes down, even when the highest defect is fixed. When a defect is fixed, delete its item and add its label to the retired list. Next unused label: D30. Retired labels: D2, D6, D7, D15, D16, D17, D18, D20, D24.
 
 - **D1.** Apple's recovery-phrase Copy is gone, but the shell still has its "Recovery phrase copied" wording and routes a `backup-words` copy to the concealed clipboard (`graffito-shell/src/app/screens/ui.rs`), because the Slint app still has a Copy button (`ui/screens/backup-words.slint:45`). Remove that button first; then remove the wording and the routing, and only then can the shell refuse a `backup-words` copy.
 - **D3.** Apple Welcome (`apple/Graffito/Screens/OnboardingScreen.swift`) says "Create my key". It is "Create a new key".
@@ -246,10 +254,6 @@ For the design pass. Each is a place where code and guide disagree today. Each h
 - **D12.** Apple's dice count (`apple/Graffito/Screens/DiceScreen.swift`) is fixed 44 pt text; it does not scale.
 - **D13.** Apple's status line (`apple/Graffito/Screens/FlowComponents.swift`) is red footnote text. Put red on the icon and the words in the label colour.
 - **D14.** iPad has no layout of its own. Build the size-class root.
-- **D15.** Android has no brand main button, FABs use scheme colours, and dynamic colour is on with the stock baseline as fallback (`ui/Theme.kt`). Build the Colour section.
-- **D16.** Android's `statusColor` (`ui/screens/HomeScreen.kt`) maps confirmed to `primary` and pending to `tertiary`, and warnings use `tertiary`. Make confirmed and pending neutral, warnings `onSurface`, and add `success`.
-- **D17.** Android sets type inline: `20.sp` with `30.sp` line height on the note body (`ui/screens/NoteScreen.kt`) and `22.sp` line height on the address line (`ui/screens/Common.kt`). Move both to named styles in the theme.
-- **D18.** Android's shared column uses a 20 dp margin (`ui/screens/Common.kt`). Make it 16 dp, 24 dp at 600 dp or wider, and make every pinned bar and screen that sets its own horizontal padding use the shared margin (for example the pinned bar at 24 dp in `ui/screens/KeyExportScreens.kt`).
 - **D19.** Android shows a snackbar for "Address copied", "Txid copied" and "Note copied" (`ui/GraffitoRoot.kt`, text from `graffito-shell/src/app/screens/ui.rs`). Add the toast kind to the shell and drop the snackbar for a successful copy.
 - **D21.** Android's quantum keys screen (`ui/screens/KeyExportScreens.kt`) says "post-quantum", "seed", "seed phrase" and "Extra entropy". Use "quantum", "key", "recovery phrase" and "Extra randomness".
 - **D22.** "Consolidate to" is the account-picker title on both platforms (`apple/Graffito/Screens/AccountPickerScreen.swift`, `ui/screens/KeyScreens.kt`). It reads "Combine coins into".
@@ -260,7 +264,6 @@ For the design pass. Each is a place where code and guide disagree today. Each h
     | "Rebroadcast ok · …" | "Sent again · …" |
     | "Consolidated · …" | "Coins combined · …" |
 
-- **D24.** Android empty states for Transactions and Pay from are bare text (`ui/screens/ActivityScreen.kt`, `ui/screens/PayFromScreen.kt`). Give them the title, sentence and action form.
 - **D25.** Apple Welcome's More options lacks "Add your own randomness…" (Android has it).
 - **D26.** The shell's lines on the send-all form say "funding wallet" where the guide and the other Android labels say "external wallet": "Set a funding wallet" (`graffito-shell/src/app/screens/compose.rs`), "pick a funding wallet for the fee" and "funding wallet holds" (`graffito-shell/src/app/screens/sweep.rs`), and the status "set a funding wallet first" (both files). `sweepCostIsProblem` and `sweepCostText` (`ui/screens/SweepScreen.kt`) accept "funding wallet holds" and "external wallet holds", so the shell's string can change first; a later Android change then removes the "funding wallet holds" match and its cases in `WaveFiveAScreensTest`.
 - **D27.** On Android, an empty unfunded notebook's "Receive" (`ui/screens/HomeScreen.kt`, a tonal button) is weaker than the button that writes a note, though funding comes first. Needs a field from the shell that says whether anything can pay: the balance line alone misses change coins, the spending and external wallets, and a first scan that has not ended.

@@ -52,7 +52,7 @@ fun PublicKeysScreen(
     ui: UiView, view: PublicKeysView, onCopy: (String) -> Unit, onShare: (String) -> Unit, onZoom: (String) -> Unit, onBack: () -> Unit,
 ) {
     ScreenScaffold(Route.PUBLIC_KEYS, "Public keys", onBack) { pad ->
-        ScreenColumn(pad, horizontal = 16.dp) {
+        ScreenColumn(pad) {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer)) {
                 androidx.compose.foundation.layout.Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Icon(Icons.Filled.Info, contentDescription = null)

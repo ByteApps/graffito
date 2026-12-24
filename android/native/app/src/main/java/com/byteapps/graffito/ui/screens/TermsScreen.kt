@@ -1,5 +1,6 @@
 package com.byteapps.graffito.ui.screens
 
+import com.byteapps.graffito.ui.MainButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -46,13 +47,13 @@ fun TermsScreen(terms: TermsView, acceptMode: Boolean, onAccept: () -> Unit, onB
                     .fillMaxSize()
                     .padding(pad)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 24.dp, vertical = 12.dp),
+                    .padding(horizontal = screenMargin(), vertical = 12.dp),
             )
         }
         return
     }
     Surface(Modifier.fillMaxSize().testTag(Ids.screen(Route.TERMS))) {
-        Column(Modifier.safeDrawingPadding().padding(horizontal = 24.dp, vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.safeDrawingPadding().padding(horizontal = screenMargin(), vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Column(
                 Modifier.weight(1f).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -64,7 +65,7 @@ fun TermsScreen(terms: TermsView, acceptMode: Boolean, onAccept: () -> Unit, onB
             }
             // A divider above the pinned button shows that the text above it scrolls.
             androidx.compose.material3.HorizontalDivider()
-            Button(
+            MainButton(
                 onClick = onAccept,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(Ids.TERMS_ACCEPT),
             ) { Text("I understand and accept") }

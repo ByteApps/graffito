@@ -1,5 +1,7 @@
 package com.byteapps.graffito.ui.screens
 
+import com.byteapps.graffito.ui.noteReading
+import com.byteapps.graffito.ui.MainButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -47,7 +49,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.byteapps.graffito.Ids
 import com.byteapps.graffito.ui.ScreenScaffold
 import com.byteapps.graffito.ui.ShellTextField
@@ -131,7 +132,7 @@ fun NoteScreen(ui: UiView, view: NoteView, notebookTitle: String, cb: NoteCallba
             }
         },
     ) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = screenMargin())) {
             Header(view, notebookTitle)
             HorizontalDivider()
             if (!locked) {
@@ -139,7 +140,7 @@ fun NoteScreen(ui: UiView, view: NoteView, notebookTitle: String, cb: NoteCallba
                 SelectionContainer {
                     Text(
                         body, Modifier.fillMaxWidth().padding(vertical = 20.dp).testTag(Ids.NOTE_DETAIL),
-                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 20.sp, lineHeight = 30.sp),
+                        style = MaterialTheme.typography.noteReading,
                     )
                 }
                 HorizontalDivider()
@@ -257,7 +258,7 @@ private fun UnlockCard(ui: UiView, view: NoteView, cb: NoteCallbacks) {
     OutlinedCard(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Filled.Lock, contentDescription = null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.tertiary)
+                Icon(Icons.Filled.Lock, contentDescription = null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(
                     ui.noteUnlockCaption.ifEmpty { "This note is locked. Enter its passphrase to view it." },
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -285,7 +286,7 @@ private fun UnlockCard(ui: UiView, view: NoteView, cb: NoteCallbacks) {
                 )
             }
             if (view.noteUnlockNeedsPassword || ui.noteUnlockShowButton) {
-                Button(onClick = cb.onUnlock, enabled = !view.noteUnlockBusy && (!view.noteUnlockNeedsPassword || pass.isNotEmpty()), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(Ids.NOTE_UNLOCK)) {
+                MainButton(onClick = cb.onUnlock, enabled = !view.noteUnlockBusy && (!view.noteUnlockNeedsPassword || pass.isNotEmpty()), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(Ids.NOTE_UNLOCK)) {
                     Text(if (view.noteUnlockBusy) "Unlocking…" else "Unlock")
                 }
             }

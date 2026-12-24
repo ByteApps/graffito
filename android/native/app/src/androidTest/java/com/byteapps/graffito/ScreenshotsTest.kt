@@ -127,7 +127,7 @@ class TermsAcceptScreenshotsTest {
         rule.setContent {
             val d = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(d.density, look.fontScale)) {
-                GraffitoTheme(dark = look.dark, dynamic = false) {
+                GraffitoTheme(dark = look.dark) {
                     GraffitoContent(ScreenViews.of(app), {})
                 }
             }

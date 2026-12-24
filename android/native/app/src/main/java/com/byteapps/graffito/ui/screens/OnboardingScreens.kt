@@ -1,5 +1,6 @@
 package com.byteapps.graffito.ui.screens
 
+import com.byteapps.graffito.ui.MainButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -143,7 +144,7 @@ fun OnboardingScreen(
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
             val minHeight = maxHeight
             Column(
-                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = minHeight).padding(horizontal = 24.dp, vertical = 24.dp),
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = minHeight).padding(horizontal = screenMargin(), vertical = 24.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -176,7 +177,7 @@ fun OnboardingScreen(
                     val create = Modifier.fillMaxWidth().heightIn(min = 56.dp)
                     if (view.keyLost) {
                         KeyLostCard(view.keyLostTitle, view.keyLostBody)
-                        Button(onClick = { callbacks.onImport() }, enabled = !busy, modifier = create.testTag(Ids.KEY_LOST_RESTORE)) { Text("Restore from backup") }
+                        MainButton(onClick = { callbacks.onImport() }, enabled = !busy, modifier = create.testTag(Ids.KEY_LOST_RESTORE)) { Text("Restore from backup") }
                         OutlinedButton(
                             onClick = { guardCreate { callbacks.onCreateDevice(24) } }, enabled = !busy,
                             modifier = create.testTag(Ids.KEY_LOST_CREATE),
@@ -189,10 +190,10 @@ fun OnboardingScreen(
                             Icon(KeyIcon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                             Text("A saved key was found on this phone.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Button(onClick = { callbacks.onContinueSaved() }, enabled = !busy, modifier = create.testTag(Ids.RESTORE_SAVED_KEY)) { Text("Continue with saved key") }
+                        MainButton(onClick = { callbacks.onContinueSaved() }, enabled = !busy, modifier = create.testTag(Ids.RESTORE_SAVED_KEY)) { Text("Continue with saved key") }
                         OutlinedButton(onClick = { guardCreate { callbacks.onCreateDevice(24) } }, enabled = !busy, modifier = create.testTag(Ids.DOOR_CREATE_DEVICE)) { Text("Create a new key") }
                     } else {
-                        Button(onClick = { guardCreate { callbacks.onCreateDevice(24) } }, enabled = !busy, modifier = create.testTag(Ids.DOOR_CREATE_DEVICE)) { Text("Create a new key") }
+                        MainButton(onClick = { guardCreate { callbacks.onCreateDevice(24) } }, enabled = !busy, modifier = create.testTag(Ids.DOOR_CREATE_DEVICE)) { Text("Create a new key") }
                     }
                     if (!view.keyLost) {
                         OutlinedButton(onClick = { callbacks.onImport() }, enabled = !busy, modifier = create.testTag(Ids.DOOR_IMPORT)) { Text("I already have a key") }

@@ -1,5 +1,6 @@
 package com.byteapps.graffito.ui.screens
 
+import com.byteapps.graffito.ui.MainButton
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +42,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
@@ -178,7 +180,7 @@ fun ComposeScreen(
         bottomBar = { ReviewBar(ui, view, text.text.isNotBlank(), dispatch) },
     ) { pad ->
         Column(
-            Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(horizontal = screenMargin(), vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             ToSection(ui, view, dispatch)
@@ -525,13 +527,13 @@ private fun ReviewBar(ui: UiView, view: ComposeView, hasText: Boolean, dispatch:
       Column {
         // Only the shell's own status carries the STATUS tag (flows read it); the local reason is plain text.
         if (ui.status.isNotEmpty()) {
-            StatusLine(ui.status, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp))
+            StatusLine(ui.status, Modifier.padding(start = screenMargin(), end = screenMargin(), top = 12.dp))
             // The node refused the fee: the way out is the fee choice, one tap away.
             if (ui.statusFeeTooLow) TextButton(
                 onClick = { dispatch(Action.Compose(ComposeAction.ChangeFee)) },
-                modifier = Modifier.padding(horizontal = 8.dp).heightIn(min = 48.dp).testTag(Ids.COMPOSE_CHANGE_FEE),
+                modifier = Modifier.padding(horizontal = screenMargin() - 8.dp).heightIn(min = 48.dp).testTag(Ids.COMPOSE_CHANGE_FEE),
             ) { Text("Change fee") }
-        } else if (reason.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp)) {
+        } else if (reason.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(start = screenMargin(), end = screenMargin() - 8.dp, top = 8.dp)) {
             Text(reason, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             if (actions.isNotEmpty()) Row {
                 for (a in actions) TextButton(
@@ -540,14 +542,14 @@ private fun ReviewBar(ui: UiView, view: ComposeView, hasText: Boolean, dispatch:
                 ) { Text(a.label) }
             }
         }
-        Button(
+        MainButton(
             onClick = { if (enabled) dispatch(composeReviewAction(ui)) },
             enabled = enabled,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).heightIn(min = 56.dp).testTag(composeReviewTag(ui)),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = screenMargin(), vertical = 12.dp).heightIn(min = 56.dp).testTag(composeReviewTag(ui)),
             contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
         ) {
             if (view.composeSending) {
-                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = ButtonDefaults.buttonColors().contentColor)
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
                 Text(composeReviewLabel(ui, view), Modifier.padding(start = 12.dp))
             } else {
                 Text(composeReviewLabel(ui, view))
