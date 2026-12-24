@@ -932,10 +932,11 @@ pub fn refresh_compose_locktime_panel(&mut self) {
 /// Whether the compose screen's post-quantum "Security" section applies at
 /// all — private (any recipient count since plans/PLAN-graffito-multi-pq.md,
 /// 2026-09-06; single-recipient-only before) + a KEYED identity
-/// (watch-only can't seal anything) +
-/// paid by the notebook, the only builder that carries pq layers (see
-/// `ComposeRequest::pq_password`'s doc), or by an external wallet alone: there
-/// the layers stay shown, and Sign refuses them (`external_problem`). Covers BOTH a directed note (`st.to_address` set)
+/// (watch-only can't seal anything). Who pays does not matter here: only the
+/// notebook's own builder carries the layers (see
+/// `ComposeRequest::pq_password`'s doc), and with any other payer they stay
+/// shown and Sign refuses them (`layers_allow_other_payer`,
+/// `external_problem`). Covers BOTH a directed note (`st.to_address` set)
 /// and a self-note (`st.to_address` empty) since plans/PLAN-graffito-self-pw.md —
 /// before that, self-notes were excluded entirely. Shared by the panel
 /// visibility condition (app.slint mirrors this exact logic) and every
@@ -945,14 +946,6 @@ pub fn pq_compose_eligible(&self) -> bool {
     let st = self;
     st.view.compose.compose_private
         && st.ident.as_ref().map(|i| !i.is_watch()).unwrap_or(false)
-        && (st.payfrom_active_source == "notebook" || st.external_only())
-}
-
-/// Whether an external wallet pays and nothing of this wallet does: the note
-/// goes to [`State::on_fund_build`].
-pub fn external_only(&self) -> bool {
-    self.payfrom_active_source.starts_with("wallet:")
-        && self.mixed_selected.iter().all(|(s, ..)| s.starts_with("wallet:"))
 }
 
 /// Coins of more than one external wallet are chosen. One file for one signer
@@ -971,10 +964,8 @@ pub fn external_problem(&self) -> Option<&'static str> {
     if let Err(why) = self.external_pick() {
         return Some(why);
     }
-    // The scanner takes the first input's address for the writer of a layered
-    // note, so neither the recipient nor this wallet after a restore could open it.
     if self.has_layers() {
-        return Some(crate::copy::EXTERNAL_LAYERS);
+        return Some(crate::copy::LAYERS_NEED_NOTEBOOK);
     }
     // Blank and "custom" come with `change_address`; the paying wallet is the default.
     let own = self.active_funding_id.as_ref().map(|id| format!("wallet:{id}"));
@@ -985,8 +976,12 @@ pub fn external_problem(&self) -> Option<&'static str> {
     }
 }
 
-/// Whether the note has a passphrase or quantum layer as Compose shows it.
-fn has_layers(&self) -> bool {
+/// Whether the note has a passphrase or quantum layer as Compose shows it. Then
+/// only the notebook alone can pay: the scanner takes the first input's address
+/// for the writer of a layered note, so with another payer's coin first neither
+/// the recipient nor this wallet after a restore could open it. A mix has the
+/// notebook's coins first (`mixed_compose_args`), but is sealed without layers.
+pub(in crate::app) fn has_layers(&self) -> bool {
     let c = &self.view.compose;
     let quantum = if self.to_address.is_some() {
         c.pq_mlkem_enabled
@@ -994,6 +989,23 @@ fn has_layers(&self) -> bool {
         self.wants_quantum_key() && matches!(self.quantum_key_state(), QuantumKeyState::Ready | QuantumKeyState::Saved)
     };
     self.pq_compose_eligible() && (c.pq_passphrase_enabled || quantum)
+}
+
+/// The step before anything is built for a note that the spending wallet or
+/// several sources pay for. `false`: the note has a layer, or whether it has
+/// one could not be read, and the status says so.
+fn layers_allow_other_payer(&mut self) -> bool {
+    self.refresh_compose_pq();
+    // Known already: no key is read for a note that is refused either way.
+    let refused = self.has_layers();
+    if !refused && !self.quantum_key_for_sign() {
+        return false;
+    }
+    if refused || self.has_layers() {
+        self.view.ui.status = crate::copy::LAYERS_NEED_NOTEBOOK.into();
+        return false;
+    }
+    true
 }
 
 /// The price of the note Compose shows when `coins` coins of the active
@@ -4157,6 +4169,9 @@ pub fn on_spending_compose_send(&mut self) {
             self.view.ui.status = "no Bitcoin node — set one in Settings".into();
             return;
         }
+        if !self.layers_allow_other_payer() {
+            return;
+        }
         let to = self.to_address.clone();
         let recipient = match to.as_deref() {
             Some(a) => match Recipient::parse(net, a) {
@@ -4409,6 +4424,9 @@ pub fn on_compose_send_mixed(&mut self) {
         let net = self.network;
         if self.base_url().is_none() {
             self.view.ui.status = "no Bitcoin node — set one in Settings".into();
+            return;
+        }
+        if !self.layers_allow_other_payer() {
             return;
         }
         let to = self.to_address.clone();

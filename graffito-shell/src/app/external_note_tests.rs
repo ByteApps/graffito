@@ -53,11 +53,11 @@ fn pay_outside(st: &mut State, id: &str, coins: &[(u8, u64)]) {
     st.refresh_compose();
 }
 
-fn reader(n: u8) -> Identity {
+pub(super) fn reader(n: u8) -> Identity {
     Identity::from_app_seed(&[n; 32]).unwrap()
 }
 
-fn kem(n: u8) -> MlKemKeypair {
+pub(super) fn kem(n: u8) -> MlKemKeypair {
     MlKemKeypair::from_seed(if n % 2 == 0 { MlKemAlg::MlKem768 } else { MlKemAlg::MlKem1024 }, &[n; 64])
 }
 
@@ -399,7 +399,7 @@ fn a_passphrase_is_refused_and_never_left_out() {
         lock_with(&mut st, PASS); // typed while the notebook pays
         pay_outside(&mut st, &id, &THREE[..1]);
         assert!(st.view.compose.pill_passphrase_on);
-        refused(&mut st, crate::copy::EXTERNAL_LAYERS);
+        refused(&mut st, crate::copy::LAYERS_NEED_NOTEBOOK);
         st.dispatch_compose(ComposeAction::SetPassphraseEnabled(false));
         sign_outside(&mut st);
         assert_eq!(flags(&st) & (FLAG_PW | FLAG_MLKEM), 0);
@@ -422,7 +422,7 @@ fn quantum_protection_is_refused_and_never_left_out() {
         pay_outside(&mut st, &id, &THREE[..1]);
         assert_eq!(st.view.compose.pill_quantum, shown);
         assert!(st.view.compose.pill_quantum_tappable, "it can be turned off");
-        refused(&mut st, crate::copy::EXTERNAL_LAYERS);
+        refused(&mut st, crate::copy::LAYERS_NEED_NOTEBOOK);
         st.dispatch_compose(ComposeAction::PqMlkemToggled(false));
         sign_outside(&mut st);
         assert_eq!(flags(&st) & (FLAG_PW | FLAG_MLKEM), 0);

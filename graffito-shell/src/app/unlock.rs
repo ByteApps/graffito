@@ -54,7 +54,7 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
     let has_node = st.base_url().is_some();
     // Refused before the seed is read: the handler says why, and nothing is asked.
     let can_price = !st.fees_gate_blocks();
-    let can_send = !st.compose_busy && !st.view.ui.wallet_scan_busy;
+    let can_send = !st.compose_busy && !st.view.ui.wallet_scan_busy && !st.has_layers();
     match a {
         Action::Notebooks(NotebooksAction::OpenNotebook(_))
         | Action::Settings(SettingsAction::OpenAccountPicker)
@@ -190,8 +190,10 @@ impl State {
     pub(crate) fn unlock_first(&mut self, a: Action, ctx: &crate::driver::Ctx) -> Option<Action> {
         // A reveal of the private keys has a prompt of its own.
         let reveal = matches!(a, Action::Settings(SettingsAction::RevealPrivate));
+        // Before the seed: a saved quantum key can mean that the note is refused.
+        let a = self.quantum_key_first(a, ctx)?;
         if !reveal && (self.has_material() || !needs_seed(&a, self)) {
-            return self.quantum_key_first(a, ctx);
+            return Some(a);
         }
         if self.keys.pending_unlock.is_some() || self.keys.reveal_asked {
             println!("cb: unlock busy");
@@ -329,8 +331,8 @@ impl State {
     }
 
     /// Whether the note being written gets the layer of the saved quantum key:
-    /// private, to myself, paid by the notebook or an external wallet alone, and
-    /// not switched off.
+    /// private, to myself, and not switched off. With another payer than the
+    /// notebook Sign refuses it (`has_layers`).
     pub(in crate::app) fn wants_quantum_key(&self) -> bool {
         !self.pq_mlkem_user_off && self.to_address.is_none() && self.pq_compose_eligible()
     }
@@ -402,6 +404,8 @@ impl State {
             Action::Compose(ComposeAction::ComposeSend) =>
                 self.compose_busy || self.view.ui.wallet_scan_busy || self.base_url().is_none(),
             Action::Compose(ComposeAction::FundBuild) => self.external_problem().is_some(),
+            Action::Compose(ComposeAction::SpendingComposeSend | ComposeAction::ComposeSendMixed) =>
+                self.compose_busy || self.view.ui.wallet_scan_busy || self.base_url().is_none() || self.has_layers(),
             _ => true,
         };
         if refused
@@ -542,6 +546,8 @@ impl State {
         let Some(p) = self.keys.pending_unlock.take_if(|p| p.quantum) else { return };
         self.clear_status_if(crate::copy::QUANTUM_KEY_READING);
         match p.action {
+            // The seed is asked for now, as for a new tap: the key is known.
+            Some(a) if may_sign && !self.has_material() && needs_seed(&a, self) => self.effects.push(Effect::Invoke(a)),
             Some(a) if may_sign => self.run_unlocked(a),
             Some(a) => self.discard_waiting(a, self.quantum_refusal()),
             None => {}

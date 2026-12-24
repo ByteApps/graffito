@@ -84,6 +84,7 @@ fn on(mut st: State, screen: Route) -> State {
 fn draft(private: bool) -> State {
     let mut st = funded_with_spending();
     fill_draft(&mut st, "hello", private, None);
+    st.keys.pq_look.set(PqSaved::No); // Compose has asked
     st
 }
 
@@ -681,7 +682,7 @@ pub(super) fn asks() -> Vec<bool> {
     SCRIPTED_QUANTUM.with(|s| s.borrow().as_ref().unwrap().asked.iter().map(|(_, loads)| *loads).collect())
 }
 
-fn reads() -> usize {
+pub(super) fn reads() -> usize {
     SCRIPTED_QUANTUM.with(|s| s.borrow().as_ref().unwrap().reads)
 }
 
@@ -698,7 +699,7 @@ fn holds(item: Answer, store_err: Option<&str>) {
     });
 }
 
-fn lost() -> Answer {
+pub(super) fn lost() -> Answer {
     Err(keychain::KEY_LOST.to_string())
 }
 
@@ -1108,7 +1109,7 @@ fn a_note_paid_outside_waits_for_the_quantum_key_too() {
     for (item, says) in [
         (lost(), copy::QUANTUM_KEY_LOST),
         (Err("busy".to_string()), copy::QUANTUM_KEY_UNREAD),
-        (armor(7), copy::EXTERNAL_LAYERS),
+        (armor(7), copy::LAYERS_NEED_NOTEBOOK),
         (Ok(None), ""),
     ] {
         let mut app = launched(false, item.clone());
@@ -1127,7 +1128,7 @@ fn a_note_paid_outside_waits_for_the_quantum_key_too() {
         assert_eq!((app.st.built_psbt.is_none(), app.status()), (!says.is_empty(), says));
         assert_eq!((reads(), app.asked()), (0, 0), "never on the caller's thread, and no seed");
         // Known to be saved or lost: refused at once, without another read.
-        if says == copy::EXTERNAL_LAYERS {
+        if says == copy::LAYERS_NEED_NOTEBOOK {
             app.tap(ComposeAction::FundBuild);
             assert_eq!((asks().len(), app.status()), (asked + 1, says));
         }
@@ -1402,9 +1403,10 @@ fn a_waiting_sign_ends_when_quantum_keys_is_opened() {
     for seed in [false, true] {
         for back_first in [false, true] {
             let what = format!("seed={seed} back_first={back_first}");
-            let mut app = launched(true, armor(7));
+            // The spending wallet pays only for a note without the layer.
+            let mut app = launched(true, if seed { Ok(None) } else { armor(7) });
             app.open_note_to_self();
-            app.quantum(0, QuantumAnswer::Present(Ok(true)));
+            app.quantum(0, QuantumAnswer::Present(Ok(!seed)));
             if seed {
                 add_spending(&mut app.st, 90_000);
             }

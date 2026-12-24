@@ -132,10 +132,9 @@ pub const ONE_EXTERNAL_WALLET: &str = "Only one external wallet can pay for a no
 /// Sign with an external wallet, when Change names a place it cannot pay.
 pub const EXTERNAL_CHANGE: &str = "The change of an external wallet goes back to that wallet or to an address you enter. Choose one of the two in Change.";
 
-/// Sign with an external wallet, for a note with a passphrase or quantum
-/// protection: a reader finds the writer's key by the coins that pay, and these
-/// are not the writer's.
-pub const EXTERNAL_LAYERS: &str = "An external wallet can't pay for a note with a passphrase or quantum protection, because it could not be opened. Pay from your notebook, or turn them off for this note.";
+/// Sign of a note with a passphrase or quantum protection that anything but the
+/// notebook alone pays for: another wallet, or the notebook together with one.
+pub const LAYERS_NEED_NOTEBOOK: &str = "Pay only from the notebook to use a passphrase or quantum protection, or turn them off for this note.";
 
 /// Compose and Sign, when the chosen coins of an external wallet are too few.
 pub fn external_coins_short(sats: &str) -> String {

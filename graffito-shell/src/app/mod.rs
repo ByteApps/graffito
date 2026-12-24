@@ -1978,6 +1978,8 @@ mod pending_mnemonic_tests;
 #[cfg(test)]
 mod node_url_tests;
 #[cfg(test)]
+mod layer_payer_tests;
+#[cfg(test)]
 mod node_login_tests;
 
 #[cfg(test)]
