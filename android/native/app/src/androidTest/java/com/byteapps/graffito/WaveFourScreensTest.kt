@@ -269,13 +269,11 @@ class WaveFourScreensTest {
 
     private fun withSheet(kind: String): ScreenViews { val v = notebookCompose(); return v.copy(compose = v.compose.copy(sheetKind = kind)) }
 
-    /** A private note to myself, with the quantum values the shell gives it. */
-    private fun selfNote(value: String, available: Boolean = true, enabled: Boolean = true, muted: Boolean = false, sheet: String = ""): ScreenViews {
-        val v = notebookCompose()
-        val pill = when { muted -> value; enabled -> "Quantum protection on"; else -> "Quantum off" }
-        return v.copy(ui = v.ui.copy(directed = false, toLabel = ""), compose = v.compose.copy(
-            composePrivate = true, pillQuantum = pill, pillQuantumTappable = true, cardQuantumValue = value, cardQuantumMuted = muted,
-            pqMlkemAvailable = available, pqMlkemEnabled = enabled, pqMlkemCaption = "shell caption", sheetKind = sheet, cardOpen = sheet.isEmpty()))
+    /** A private note to myself from the shell's own fixtures, paid by the notebook, with a sheet or the options open. */
+    private fun selfNote(state: String, sheet: String = ""): ScreenViews {
+        val v = fixture("compose-self-$state")
+        return v.copy(ui = v.ui.copy(fundExternal = false, spendEnough = true, status = ""),
+            compose = v.compose.copy(sheetKind = sheet, cardOpen = sheet.isEmpty()))
     }
 
     private val selfWarning = "If you lose your quantum key, you lose this note, even with your recovery phrase."
@@ -283,45 +281,40 @@ class WaveFourScreensTest {
     private fun containing(t: String) = rule.onAllNodesWithText(t, substring = true).fetchSemanticsNodes().size
 
     @Test fun aNoteToMyselfWithAQuantumKeyOffersTheRowAndSaysItInTheSummary() {
-        show(selfNote("on"))
+        show(selfNote("ready"))
         rule.waitUntil(WAIT_MS) { quantumRow() == 1 }
         assertEquals(1, containing("Quantum protection on"))
-        views = selfNote("None", enabled = false)
+        views = selfNote("off")
         rule.waitForIdle()
         assertEquals(1, containing("Quantum protection off"))
         assertEquals("the row reads Off", 1, rule.onAllNodes(hasTestTag(Ids.CARD_ROW) and hasText("Quantum protection") and hasText("Off")).fetchSemanticsNodes().size)
-        views = selfNote("Quantum key not checked", muted = true)
-        rule.waitForIdle()
-        assertEquals("the row and the summary", 2, containing("Quantum key not checked"))
-        views = selfNote("Quantum key can't be opened", muted = true)
-        rule.waitForIdle()
-        assertEquals(2, containing("Quantum key can't be opened"))
+        for ((state, words) in listOf(
+            "checking" to "Checking your quantum key…", "unread" to "Quantum key couldn't be read", "lost" to "Quantum key can't be opened",
+        )) {
+            views = selfNote(state)
+            rule.waitForIdle()
+            assertEquals("$state: the row and the summary", 2, containing(words))
+        }
     }
 
-    @Test fun aNoteToMyselfWithoutAQuantumKeyHasNoQuantumRow() {
-        show(selfNote("No quantum key", available = false, enabled = false, muted = true))
-        rule.waitUntil(WAIT_MS) { count(Ids.COMPOSE_EDIT_DEFAULTS) == 1 }
-        assertEquals(0, quantumRow())
-        assertEquals(0, containing("No quantum key"))
-    }
-
-    @Test fun theQuantumSheetForANoteToMyselfSaysWhatLosingTheKeyCosts() {
-        show(selfNote("on", sheet = "quantum"))
+    @Test fun theQuantumSheetForANoteToMyselfWarnsOnlyWhenTheKeyIsUsed() {
+        show(selfNote("ready", sheet = "quantum"))
         rule.waitUntil(WAIT_MS) { count(Ids.SET_MLKEM) == 1 }
         assertEquals(1, onText(selfWarning))
-        assertEquals(0, onText("shell caption"))
-        views = selfNote("Quantum key not checked", muted = true, sheet = "quantum")
+        views = selfNote("off", sheet = "quantum")
         rule.waitForIdle()
-        assertEquals(1, onText(selfWarning))
-        assertEquals(1, onText("shell caption"))
+        assertEquals(0, onText(selfWarning))
+        for (state in listOf("checking", "unread", "lost")) {
+            views = selfNote(state, sheet = "quantum")
+            rule.waitForIdle()
+            assertEquals(state, 0, onText(selfWarning))
+            assertEquals(state, 1, onText(views!!.compose.pqMlkemCaption))
+        }
     }
 
     @Test fun aLostQuantumKeyCanOnlyBeRemoved() {
-        val v = fixture("quantum-keys-has-key")
-        val none = fixture("quantum-keys-no-key").quantumKeys.pqImportedPublicQr
-        show(v.copy(ui = v.ui.copy(pqImportFp = "Quantum key can't be opened", pqImportSource = ""),
-            quantumKeys = v.quantumKeys.copy(pqImportedPublicQr = none)))
-        tap(Ids.PQ_ADVANCED_TOGGLE)
+        show(fixture("quantum-keys-lost"))
+        // The shell's error line opens Advanced by itself.
         rule.waitUntil(WAIT_MS) { count(Ids.PQ_MY_KEY) == 1 }
         assertEquals(1, count(Ids.PQ_REMOVE_KEY))
         assertEquals(0, count(Ids.PQ_IMPORTED_COPY_PUBLIC))

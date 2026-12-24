@@ -61,6 +61,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -86,6 +89,7 @@ import com.byteapps.graffito.ui.TuneIcon
 import com.byteapps.graffito.ui.rememberShellField
 import com.byteapps.graffito.ui.secretKeyboard
 import uniffi.graffito_ffi.ViewSection
+import uniffi.graffito_shell.QuantumKeyState
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.ChangeAction
 import uniffi.graffito_shell.ChangeView
@@ -191,6 +195,7 @@ fun ComposeScreen(
             val publicNote = ui.watchOnly || !view.composePrivate
             Text(
                 if (publicNote) "Public notes are world-readable, forever."
+                else if (!ui.directed) "Encrypted forever on-chain: only you can read it."
                 else "Encrypted forever on-chain: only your key and the recipient can read it.",
                 style = MaterialTheme.typography.bodySmall,
                 color = if (publicNote) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -284,26 +289,46 @@ private fun changeValue(ui: UiView, change: ChangeView): String = when (effectiv
 }
 
 private fun passphraseOffered(ui: UiView) = !ui.watchOnly && ui.payFrom == "notebook"
-// A note to myself has the choice only when there is a quantum key to use (or one that is saved, lost or unread).
-private fun quantumOffered(ui: UiView, view: ComposeView) = view.pillQuantumTappable && (ui.directed || view.pqMlkemAvailable)
+// A note to myself has the choice unless the shell knows there is no quantum key.
+private fun quantumOffered(ui: UiView, view: ComposeView) =
+    view.pillQuantumTappable && (ui.directed || view.pqKeyState != QuantumKeyState.NONE)
 
+/** The layer's value for this note. For a note to myself the key's state decides; the shell's words are shown as they are. */
+private fun quantumValue(ui: UiView, view: ComposeView, shellText: String): String = when {
+    ui.directed -> quantumWords(shellText)
+    !view.pqMlkemEnabled -> "Off"
+    view.pqKeyState == QuantumKeyState.READY || view.pqKeyState == QuantumKeyState.SAVED -> "On"
+    else -> shellText
+}
+
+/** The value says that the saved key can't be opened, so it is shown as an error. */
+private fun quantumKeyLost(view: ComposeView) = view.pqKeyState == QuantumKeyState.LOST && view.pqMlkemEnabled
+
+// The shell's Ready caption is this sentence; its Saved caption is not, so it is said here for a saved key.
 private const val SELF_QUANTUM_WARNING = "If you lose your quantum key, you lose this note, even with your recovery phrase."
 
 private fun anyOverride(view: ComposeView) =
     view.hasOverrides || view.ovVisibility || view.ovFee || view.ovGift || view.ovPayfrom || view.ovChange || view.ovPassphrase || view.ovQuantum
 
 /** "Private · Normal fee · Quantum off": this note's settings in words, from the shell's own strings. */
-private fun optionsSummary(ui: UiView, view: ComposeView): String {
+private fun optionsSummary(ui: UiView, view: ComposeView, error: Color): AnnotatedString {
     val parts = ArrayList<String>()
     parts += if (ui.watchOnly) "Public" else view.cardVisibilityValue.ifEmpty { if (view.composePrivate) "Private" else "Public" }
     parts += (FEE_NAMES.getOrElse(view.feeTier) { "Normal" }) + " fee"
     if (ui.directed && view.giftSats.isNotEmpty()) parts += "Gift ${view.giftSats} sats"
     if (passphraseOffered(ui) && view.pqPassphraseEnabled) parts += "Passphrase"
+    var problem = ""
     if (quantumOffered(ui, view)) {
-        val q = quantumWords(view.pillQuantum)
-        parts += if (q == "On" || q == "Off") "Quantum protection ${q.lowercase()}" else q
+        val q = quantumValue(ui, view, view.pillQuantum)
+        val part = if (q == "On" || q == "Off") "Quantum protection ${q.lowercase()}" else q
+        parts += part
+        if (quantumKeyLost(view)) problem = part
     }
-    return parts.joinToString(" · ")
+    val summary = parts.joinToString(" · ")
+    return buildAnnotatedString {
+        append(summary)
+        if (problem.isNotEmpty()) addStyle(SpanStyle(color = error), summary.length - problem.length, summary.length)
+    }
 }
 
 /** The one Options row: what this note's settings are, and a way to change them. A dot says one differs from the defaults. */
@@ -316,7 +341,7 @@ private fun OptionsRow(ui: UiView, view: ComposeView, dispatch: (Action) -> Unit
                 if (changed) BadgedBox(badge = { Badge() }) { Icon(TuneIcon, contentDescription = null) } else Icon(TuneIcon, contentDescription = null)
             },
             headlineContent = { Text("Options") },
-            supportingContent = { Text(optionsSummary(ui, view)) },
+            supportingContent = { Text(optionsSummary(ui, view, MaterialTheme.colorScheme.error)) },
             trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
             modifier = Modifier
@@ -343,13 +368,17 @@ private fun OptionsSheet(ui: UiView, view: ComposeView, change: ChangeView, disp
         Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
         Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())) {
             Text("Options for this note", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.titleLarge)
-            @Composable fun row(title: String, value: String, overridden: Boolean, key: String, muted: Boolean = false) {
+            @Composable fun row(title: String, value: String, overridden: Boolean, key: String, muted: Boolean = false, error: Boolean = false) {
                 ListItem(
                     headlineContent = { Text(title) },
                     supportingContent = {
                         Text(
                             value + if (overridden) " · changed for this note" else "",
-                            color = if (muted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = when {
+                                error -> MaterialTheme.colorScheme.error
+                                muted -> MaterialTheme.colorScheme.outline
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                         )
                     },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -372,7 +401,12 @@ private fun OptionsSheet(ui: UiView, view: ComposeView, change: ChangeView, disp
             }
             row("Change", changeValue(ui, change), view.ovChange, "change")
             if (passphraseOffered(ui)) row("Passphrase", view.cardPassphraseValue, view.ovPassphrase, "passphrase")
-            if (quantumOffered(ui, view)) row("Quantum protection", quantumWords(view.cardQuantumValue), view.ovQuantum, "quantum", view.cardQuantumMuted)
+            if (quantumOffered(ui, view)) {
+                row(
+                    "Quantum protection", quantumValue(ui, view, view.cardQuantumValue), view.ovQuantum, "quantum",
+                    muted = ui.directed && view.cardQuantumMuted, error = quantumKeyLost(view),
+                )
+            }
         }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             if (view.hasOverrides) {
@@ -601,7 +635,8 @@ private fun ChoiceRowItem(title: String, caption: String?, selected: Boolean, ta
 private fun VisibilitySheet(ui: UiView, view: ComposeView, dispatch: (Action) -> Unit) {
     Column(Modifier.selectableGroup()) {
         if (!ui.watchOnly) {
-            ChoiceRowItem("Private", "Encrypted on-chain: only your key and a directed recipient can read it.", view.composePrivate, Ids.SET_VISIBILITY) {
+            val readers = if (ui.directed) "only your key and a directed recipient" else "only you"
+            ChoiceRowItem("Private", "Encrypted on-chain: $readers can read it.", view.composePrivate, Ids.SET_VISIBILITY) {
                 dispatch(Action.Compose(ComposeAction.SetComposeVisibility(true)))
             }
         }
@@ -820,14 +855,17 @@ private fun QuantumSheet(view: ComposeView, directed: Boolean, dispatch: (Action
         Text("Quantum protection", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
         Switch(checked = on, onCheckedChange = null, enabled = view.pqMlkemAvailable)
     }
-    // For a note to myself the app says the consequence itself (DESIGN.md D29); the shell's caption is kept only for
-    // what it alone knows: no key, a lost key, a key not checked.
-    val selfWarning = !directed && view.pqMlkemAvailable
-    if (selfWarning) Text(SELF_QUANTUM_WARNING, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-    if (view.pqMlkemCaption.isNotEmpty() && (!selfWarning || view.cardQuantumMuted)) {
+    // A note to myself: the warning about losing the key only while protection uses a key that is there; while the
+    // key is being checked, couldn't be read or can't be opened, the shell's caption alone.
+    val keyThere = !directed && (view.pqKeyState == QuantumKeyState.READY || view.pqKeyState == QuantumKeyState.SAVED)
+    if (on && !directed && view.pqKeyState == QuantumKeyState.SAVED) {
+        Text(SELF_QUANTUM_WARNING, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+    }
+    if (view.pqMlkemCaption.isNotEmpty() && (!keyThere || on)) {
+        val bad = if (directed) !view.pqMlkemAvailable else view.pqKeyState == QuantumKeyState.LOST
         Text(
             view.pqMlkemCaption, style = MaterialTheme.typography.bodyMedium,
-            color = if (view.pqMlkemAvailable) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+            color = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
     if (view.pqSecurityLabel.isNotEmpty()) Text(view.pqSecurityLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

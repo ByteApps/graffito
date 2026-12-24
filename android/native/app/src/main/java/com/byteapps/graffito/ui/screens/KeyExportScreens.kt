@@ -52,6 +52,7 @@ import com.byteapps.graffito.ui.rememberShellField
 import com.byteapps.graffito.ui.secretKeyboard
 import com.byteapps.graffito.ui.secureDialogProperties
 import uniffi.graffito_ffi.ViewSection
+import uniffi.graffito_shell.QuantumKeyState
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.ModalsAction
 import uniffi.graffito_shell.PrivateKeysAction
@@ -251,6 +252,7 @@ fun QuantumKeysScreen(
     var advanced by rememberSaveable { mutableStateOf(false) }
     // The remove confirm (local: the shell removes at once on `PqImportRemove`). Not secret.
     var confirmRemove by rememberSaveable { mutableStateOf(false) }
+    val lost = view.pqKeyState == QuantumKeyState.LOST
     // A failed generate or import says why inside Advanced: keep it open while there is a message.
     val open = advanced || view.pqImportError.isNotEmpty()
     val extra = rememberShellField(view.pqGenExtra.reveal(), ViewSection.QUANTUM_KEYS) { input(ViewInput.PqGenExtra(RedactedSecret(it))) }
@@ -331,9 +333,9 @@ fun QuantumKeysScreen(
                             if (ui.pqImportSource.isNotEmpty()) {
                                 Text(ui.pqImportSource, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            // The public key exists only while the key is readable: a lost one has nothing to copy or
-                            // export, and keeps only Remove.
-                            if (view.pqImportedPublicQr.width > 0u) {
+                            // A key that can't be opened has nothing to copy or export, and keeps only Remove. Every
+                            // other one keeps Export, its only backup.
+                            if (!lost) {
                                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                                     QrCode(view.pqImportedPublicQr, 200.dp, description = "QR code of your quantum public key")
                                 }
@@ -348,7 +350,7 @@ fun QuantumKeysScreen(
                             }
                             HorizontalDivider()
                             Text(
-                                "Removing this key permanently loses access to any notes sealed to it, unless you exported it first.",
+                                "Removing this key permanently loses access to any notes sealed to it" + if (lost) "." else ", unless you exported it first.",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
                             )
                             TextButton(
@@ -406,6 +408,7 @@ fun QuantumKeysScreen(
     }
     if (confirmRemove && ui.pqImportFp.isNotEmpty()) {
         PqRemoveConfirmDialog(
+            lost = lost,
             onRemove = { confirmRemove = false; dispatch(Action.QuantumKeys(QuantumKeysAction.PqImportRemove)) },
             onCancel = { confirmRemove = false },
         )
@@ -414,7 +417,7 @@ fun QuantumKeysScreen(
 
 /** Confirms "Remove my quantum key" (`PqImportRemove`): the shell deletes the key at once and for good. */
 @Composable
-fun PqRemoveConfirmDialog(onRemove: () -> Unit, onCancel: () -> Unit) {
+fun PqRemoveConfirmDialog(lost: Boolean, onRemove: () -> Unit, onCancel: () -> Unit) {
     AlertDialog(
         onDismissRequest = onCancel,
         properties = secureDialogProperties(),
@@ -422,7 +425,8 @@ fun PqRemoveConfirmDialog(onRemove: () -> Unit, onCancel: () -> Unit) {
         title = { Text("Remove your quantum key?") },
         text = {
             Text(
-                "Notes sealed to this key become permanently unreadable unless you exported it first (Export private key…). This cannot be undone.",
+                "Notes sealed to this key become permanently unreadable" +
+                    (if (lost) "." else " unless you exported it first (Export private key…).") + " This cannot be undone.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         },
