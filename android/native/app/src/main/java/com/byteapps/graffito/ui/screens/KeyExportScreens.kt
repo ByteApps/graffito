@@ -517,11 +517,12 @@ fun PqExportPrivateDialog(view: ModalsView, onReveal: () -> Unit, onCopy: () -> 
 
 /**
  * The shell's guard before Generate or Import replaces "my quantum key" (`Modal::PqReplaceConfirm`). Its copy is
- * the Slint dialog's, plus where the export lives (the screen's "Export private key…", above). A secure window over
+ * the Slint dialog's, plus where the export lives (the screen's "Export private key…", above), which a lost key
+ * doesn't have. A secure window over
  * the secure quantum-keys screen.
  */
 @Composable
-fun PqReplaceConfirmDialog(onReplace: () -> Unit, onCancel: () -> Unit) {
+fun PqReplaceConfirmDialog(lost: Boolean, onReplace: () -> Unit, onCancel: () -> Unit) {
     AlertDialog(
         onDismissRequest = onCancel,
         properties = secureDialogProperties(),
@@ -529,7 +530,8 @@ fun PqReplaceConfirmDialog(onReplace: () -> Unit, onCancel: () -> Unit) {
         title = { Text("Replace your quantum key?") },
         text = {
             Text(
-                "Notes sealed to your CURRENT key become permanently unreadable unless you exported it first (Export private key…). This cannot be undone.",
+                "Notes sealed to your current key become permanently unreadable" +
+                    (if (lost) "." else " unless you exported it first (Export private key…).") + " This cannot be undone.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         },

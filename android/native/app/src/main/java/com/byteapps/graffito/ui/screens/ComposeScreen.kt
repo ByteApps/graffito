@@ -90,6 +90,7 @@ import com.byteapps.graffito.ui.rememberShellField
 import com.byteapps.graffito.ui.secretKeyboard
 import uniffi.graffito_ffi.ViewSection
 import uniffi.graffito_shell.QuantumKeyState
+import uniffi.graffito_shell.SettingsAction
 import uniffi.graffito_shell.Action
 import uniffi.graffito_shell.ChangeAction
 import uniffi.graffito_shell.ChangeView
@@ -305,7 +306,6 @@ private fun quantumValue(ui: UiView, view: ComposeView, shellText: String): Stri
 private fun quantumKeyLost(view: ComposeView) = view.pqKeyState == QuantumKeyState.LOST && view.pqMlkemEnabled
 
 // The shell's Ready caption is this sentence; its Saved caption is not, so it is said here for a saved key.
-private const val SELF_QUANTUM_WARNING = "If you lose your quantum key, you lose this note, even with your recovery phrase."
 
 private fun anyOverride(view: ComposeView) =
     view.hasOverrides || view.ovVisibility || view.ovFee || view.ovGift || view.ovPayfrom || view.ovChange || view.ovPassphrase || view.ovQuantum
@@ -594,7 +594,7 @@ private fun OverrideSheet(ui: UiView, view: ComposeView, change: ChangeView, dis
                 "gift" -> GiftSheet(view, dispatch, input)
                 "payfrom" -> PayFromSheet(ui, dispatch, input)
                 "change" -> ChangeSheet(ui, change, dispatch, input)
-                "passphrase" -> PassphraseSheet(view, dispatch, input)
+                "passphrase" -> PassphraseSheet(view, ui.directed, dispatch, input)
                 "quantum" -> QuantumSheet(view, ui.directed, dispatch)
             }
             if (hasDefault(kind, view)) {
@@ -770,7 +770,7 @@ fun ChangeAddressField(ui: UiView, change: ChangeView, dispatch: (Action) -> Uni
 }
 
 @Composable
-private fun PassphraseSheet(view: ComposeView, dispatch: (Action) -> Unit, input: (ViewInput) -> Long) {
+private fun PassphraseSheet(view: ComposeView, directed: Boolean, dispatch: (Action) -> Unit, input: (ViewInput) -> Long) {
     val on = view.pqPassphraseEnabled
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp)
@@ -783,7 +783,8 @@ private fun PassphraseSheet(view: ComposeView, dispatch: (Action) -> Unit, input
     }
     if (!on) {
         Text(
-            "Adds a second lock: the recipient needs the passphrase as well as their key.",
+            if (directed) "Adds a second lock: the recipient needs the passphrase as well as their key."
+            else "Adds a second lock: you need the passphrase as well as your key.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         return
@@ -827,7 +828,8 @@ private fun PassphraseSheet(view: ComposeView, dispatch: (Action) -> Unit, input
         )
     }
     Text(
-        "Graffito never stores this passphrase. Share it with the recipient another way and keep a copy: without it nobody, including you, can read the note.",
+        if (directed) "Graffito never stores this passphrase. Share it with the recipient another way and keep a copy: without it nobody, including you, can read the note."
+        else "Graffito never stores this passphrase. Keep a copy: without it nobody, including you, can read the note.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
     )
     Text("Unlock cost", style = MaterialTheme.typography.labelLarge)
@@ -855,12 +857,9 @@ private fun QuantumSheet(view: ComposeView, directed: Boolean, dispatch: (Action
         Text("Quantum protection", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
         Switch(checked = on, onCheckedChange = null, enabled = view.pqMlkemAvailable)
     }
-    // A note to myself: the warning about losing the key only while protection uses a key that is there; while the
-    // key is being checked, couldn't be read or can't be opened, the shell's caption alone.
+    // A note to myself: the shell's caption for a key that is there (it warns about losing it) only while protection
+    // uses it; while the key is being checked, couldn't be read or can't be opened, the caption always.
     val keyThere = !directed && (view.pqKeyState == QuantumKeyState.READY || view.pqKeyState == QuantumKeyState.SAVED)
-    if (on && !directed && view.pqKeyState == QuantumKeyState.SAVED) {
-        Text(SELF_QUANTUM_WARNING, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-    }
     if (view.pqMlkemCaption.isNotEmpty() && (!keyThere || on)) {
         val bad = if (directed) !view.pqMlkemAvailable else view.pqKeyState == QuantumKeyState.LOST
         Text(
@@ -869,6 +868,13 @@ private fun QuantumSheet(view: ComposeView, directed: Boolean, dispatch: (Action
         )
     }
     if (view.pqSecurityLabel.isNotEmpty()) Text(view.pqSecurityLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    // A lost key is removed on Quantum keys; the shell closes this sheet and Back returns to the draft.
+    if (!directed && view.pqKeyState == QuantumKeyState.LOST) {
+        TextButton(
+            onClick = { dispatch(Action.Settings(SettingsAction.OpenPqKeys)) },
+            modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.OPEN_PQ_KEYS),
+        ) { Text("Open Quantum keys") }
+    }
 }
 
 /** "Note too large" (Modal.OVERSIZE): the shell's reason, and when it can be fixed, the switch that does it. */

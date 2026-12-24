@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ActivityScenario
 import java.net.InetAddress
@@ -26,6 +27,8 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import uniffi.graffito_shell.Action
+import uniffi.graffito_shell.ContactsAction
+import uniffi.graffito_shell.HomeAction
 import uniffi.graffito_shell.Route
 import uniffi.graffito_shell.SettingsAction
 
@@ -82,6 +85,30 @@ class WaveThreeRealModeTest {
         rule.onNodeWithText(title).performScrollTo().settledClick(rule)
         rule.waitUntil(WAIT_MS) { rule.onAllNodes(hasTestTag(tag) and hasText(option)).fetchSemanticsNodes().isNotEmpty() }
         rule.onNode(hasTestTag(tag) and hasText(option)).settledClick(rule)
+    }
+
+    @Test fun quantumKeysOpenedFromANoteToMyselfGoesBackToTheDraft() {
+        tap(Ids.DOOR_IMPORT)
+        waitRoute(Route.IMPORT_KEY)
+        rule.onNodeWithTag(Ids.IMPORT_FIELD).performTextReplacement(RealEnv.claimKey("WaveThreeRealModeTest", RealEnv.ABANDON))
+        rule.waitUntil(WAIT_MS) { rule.onNodeWithTag(Ids.IMPORT_CONFIRM).fetchSemanticsNode().config.contains(SemanticsProperties.Disabled).not() }
+        tap(Ids.IMPORT_CONFIRM)
+        waitRoute(Route.NOTEBOOKS)
+        tap(Ids.notebookRow(0))
+        waitRoute(Route.HOME)
+        model.dispatch(Action.Home(HomeAction.ComposeOpen))
+        waitRoute(Route.CONTACTS)
+        model.dispatch(Action.Contacts(ContactsAction.PickContact("self")))
+        waitRoute(Route.COMPOSE)
+        rule.onNodeWithTag(Ids.COMPOSE_TEXT).performTextInput("kept draft")
+        rule.waitUntil(WAIT_MS) { model.app.compose().composeText == "kept draft" }
+        // What the lost key's button on the quantum sheet sends (no lost key can be made here).
+        model.dispatch(Action.Settings(SettingsAction.OpenPqKeys))
+        waitRoute(Route.QUANTUM_KEYS)
+        tap(Ids.NAV_BACK)
+        waitRoute(Route.COMPOSE)
+        assertEquals("kept draft", rule.onNodeWithTag(Ids.COMPOSE_TEXT).fetchSemanticsNode().config.getOrNull(SemanticsProperties.EditableText)?.text)
+        assertEquals("", model.app.compose().sheetKind)
     }
 
     @Test fun switchNetworkConfigureACoreNodeWithCredentialsAndSeeItsHealth() {

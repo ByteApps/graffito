@@ -106,7 +106,9 @@ class WaveFourScreenshotsTest {
                 Shot("self-quantum-$state-sheet", Route.COMPOSE, quantumSheet(self(state))),
             )
         }
+        val selfPassphrase = self("ready").let { it.copy(compose = it.compose.copy(sheetKind = "passphrase")) }
         return selfShots + listOf(
+            Shot("self-passphrase-sheet", Route.COMPOSE, selfPassphrase),
             Shot("compose-empty", Route.COMPOSE, base),
             Shot("compose-typed", Route.COMPOSE, typed),
             Shot("compose-cost-open", Route.COMPOSE, typed, costOpen),

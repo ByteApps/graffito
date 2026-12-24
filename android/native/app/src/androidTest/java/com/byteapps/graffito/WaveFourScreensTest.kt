@@ -38,6 +38,7 @@ import uniffi.graffito_shell.ComposeAction
 import uniffi.graffito_shell.ConfirmAction
 import uniffi.graffito_shell.ModalsAction
 import uniffi.graffito_shell.PayFromAction
+import uniffi.graffito_shell.SettingsAction
 import uniffi.graffito_shell.UiAction
 import uniffi.graffito_shell.ViewInput
 
@@ -276,7 +277,7 @@ class WaveFourScreensTest {
             compose = v.compose.copy(sheetKind = sheet, cardOpen = sheet.isEmpty()))
     }
 
-    private val selfWarning = "If you lose your quantum key, you lose this note, even with your recovery phrase."
+    private val selfWarning = "If you lose your quantum key, you lose this note"
     private fun quantumRow() = rule.onAllNodes(hasTestTag(Ids.CARD_ROW) and hasText("Quantum protection")).fetchSemanticsNodes().size
     private fun containing(t: String) = rule.onAllNodesWithText(t, substring = true).fetchSemanticsNodes().size
 
@@ -300,15 +301,38 @@ class WaveFourScreensTest {
     @Test fun theQuantumSheetForANoteToMyselfWarnsOnlyWhenTheKeyIsUsed() {
         show(selfNote("ready", sheet = "quantum"))
         rule.waitUntil(WAIT_MS) { count(Ids.SET_MLKEM) == 1 }
-        assertEquals(1, onText(selfWarning))
+        assertEquals("the shell's caption", 1, onText(views!!.compose.pqMlkemCaption))
+        assertEquals("said once", 1, containing(selfWarning))
         views = selfNote("off", sheet = "quantum")
         rule.waitForIdle()
-        assertEquals(0, onText(selfWarning))
+        assertEquals(0, containing(selfWarning))
         for (state in listOf("checking", "unread", "lost")) {
             views = selfNote(state, sheet = "quantum")
             rule.waitForIdle()
-            assertEquals(state, 0, onText(selfWarning))
+            assertEquals(state, 0, containing(selfWarning))
             assertEquals(state, 1, onText(views!!.compose.pqMlkemCaption))
+            assertEquals(state, if (state == "lost") 1 else 0, count(Ids.OPEN_PQ_KEYS))
+        }
+    }
+
+    // The way back to the draft is the shell's: WaveThreeRealModeTest drives it.
+    @Test fun aLostQuantumKeyOnANoteToMyselfOpensQuantumKeys() {
+        show(selfNote("lost", sheet = "quantum"))
+        rule.waitUntil(WAIT_MS) { count(Ids.OPEN_PQ_KEYS) == 1 }
+        assertEquals(1, onText("Open Quantum keys"))
+        tap(Ids.OPEN_PQ_KEYS)
+        assertEquals(listOf<Action>(Action.Settings(SettingsAction.OpenPqKeys)), sent)
+    }
+
+    @Test fun thePassphraseSheetForANoteToMyselfNamesNoRecipient() {
+        show(selfNote("ready", sheet = "passphrase"))
+        rule.waitUntil(WAIT_MS) { count(Ids.SET_PASSPHRASE_ENABLED) == 1 }
+        for (on in listOf(false, true)) {
+            val v = selfNote("ready", sheet = "passphrase")
+            views = v.copy(compose = v.compose.copy(pqPassphraseEnabled = on))
+            rule.waitForIdle()
+            assertEquals("on=$on", 0, containing("the recipient"))
+            assertEquals("on=$on", 1, containing(if (on) "Keep a copy" else "as well as your key"))
         }
     }
 
