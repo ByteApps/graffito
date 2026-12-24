@@ -76,6 +76,9 @@ class AppViewModel(application: Application, private val options: StartOptions) 
     @Volatile private var _app: GraffitoApp? = null
     val app: GraffitoApp get() = checkNotNull(_app) { "the app is not started yet" }
 
+    /** Up here because the init block below may already call it. */
+    internal val leaving = LeavingTheApp({ _app }, { Log.i(TAG, it) })
+
     /** A session for the scan that is open now (the scanner screen's camera frames go to it); null before the app starts. */
     fun scanSession(): uniffi.graffito_ffi.ScanSession? = _app?.scanSession()
     val isReal: Boolean = !(options.fixture != null && testHooksEnabled())
@@ -194,8 +197,7 @@ class AppViewModel(application: Application, private val options: StartOptions) 
         app.subscribe(this)
         val snap = read(ALL_VIEWS)
         // Every write of published state goes through the main thread, in this order: views, then ready.
-        // An app that was being started when the user left, or that replaces a failed one, hears of it here.
-        val first = { publish(snap); _ready.value = true; if (away) tellAway() }
+        val first = { publish(snap); _ready.value = true; leaving.appReady() }
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) first() else post(first)
     }
 
@@ -348,39 +350,11 @@ class AppViewModel(application: Application, private val options: StartOptions) 
         onMain { publish(snap) }
     }
 
-    /** Main thread only: the activity stopped, and not for a configuration change; false until then. */
-    private var away = false
+    /** The activity has stopped, not for a configuration change (main thread): [LeavingTheApp.enteredBackground]. */
+    fun enteredBackground() = leaving.enteredBackground()
 
-    /** Test surface: how long the last [enteredBackground] held the main thread, about one read of the saved key. */
-    @Volatile internal var lastAwayMs = -1L
-        private set
-
-    /**
-     * The activity has stopped, not for a configuration change (main thread): the shell drops the decrypted key
-     * before this returns. It first makes sure that the saved one still opens, so this can take up to half a second.
-     */
-    fun enteredBackground() {
-        away = true
-        tellAway()
-    }
-
-    /** The activity is starting (main thread). Called on every start, also one with no stop before it: until it is, no tap can unlock. */
-    fun enteredForeground() {
-        away = false
-        _app?.enteredForeground()
-    }
-
-    /**
-     * Main thread, like [enteredForeground] and [shutdown]: a late "away" can then never land after a return, and never
-     * on a closed app. Before the app exists there is nothing to tell; [attach] does it.
-     */
-    private fun tellAway() {
-        val app = _app ?: return
-        val t0 = android.os.SystemClock.elapsedRealtime()
-        app.enteredBackground()
-        lastAwayMs = android.os.SystemClock.elapsedRealtime() - t0
-        Log.i(TAG, "background signal took ${lastAwayMs} ms")
-    }
+    /** The activity is starting (main thread), every time: [LeavingTheApp.enteredForeground]. */
+    fun enteredForeground() = leaving.enteredForeground()
 
     /** Send a user action to the shell. Returns at once; dropped before the app is up. */
     fun dispatch(action: Action) { _app?.dispatch(action) }

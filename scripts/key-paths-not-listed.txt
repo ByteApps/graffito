@@ -21,7 +21,6 @@ graffito-shell/src/app/*_tests.rs bridge and shell tests with a recording host a
 graffito-shell/tests/* bridge and shell tests with a recording host and in-memory keychains; the secret-rule ones are listed above.
 src/tests/* bridge and shell tests with a recording host and in-memory keychains; the secret-rule ones are listed above.
 tests/* bridge and shell tests with a recording host and in-memory keychains; the secret-rule ones are listed above.
-android/native/app/src/main/java/com/byteapps/graffito/AppViewModel.kt view-model plumbing, ids, action and input enums, copy strings, bridge types and fixtures; secrets cross as opaque shell values and none is derived or stored here.
 android/native/app/src/main/java/com/byteapps/graffito/Ids.kt view-model plumbing, ids, action and input enums, copy strings, bridge types and fixtures; secrets cross as opaque shell values and none is derived or stored here.
 graffito-shell/src/ids.rs view-model plumbing, ids, action and input enums, copy strings, bridge types and fixtures; secrets cross as opaque shell values and none is derived or stored here.
 graffito-shell/src/copy.rs view-model plumbing, ids, action and input enums, copy strings, bridge types and fixtures; secrets cross as opaque shell values and none is derived or stored here.

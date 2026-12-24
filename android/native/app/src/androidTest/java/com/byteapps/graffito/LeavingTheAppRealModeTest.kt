@@ -129,7 +129,7 @@ class LeavingTheAppRealModeTest {
 
     private fun keptAfter(from: Int, what: String): Boolean {
         poll("the away line, $what") { since(from).any { it.startsWith("away seed=") } }
-        TestEnv.record("$what: ${since(from).first { it.startsWith("away seed=") }}, onStop held the main thread for ${model.lastAwayMs} ms")
+        TestEnv.record("$what: ${since(from).first { it.startsWith("away seed=") }}, onStop held the main thread for ${model.leaving.lastMs} ms")
         return since(from).first { it.startsWith("away seed=") } == "away seed=1"
     }
 
@@ -257,10 +257,8 @@ class LeavingTheAppRealModeTest {
         launchWithSavedKey()
         val (oldActivity, oldModel) = activity to model
         val from = mark()
-        savedRotation = TestEnv.getSetting("system", "accelerometer_rotation") to TestEnv.getSetting("system", "user_rotation")
         val was = activity.resources.configuration.orientation
-        TestEnv.shell("settings put system accelerometer_rotation 0")
-        TestEnv.shell("settings put system user_rotation ${if (was == Configuration.ORIENTATION_PORTRAIT) 1 else 0}")
+        rotateAwayFrom(was)
         takeResumed(not = oldActivity)
         assertNotSame("the rotation made a new activity", oldActivity, activity)
         assertTrue("and turned it", activity.resources.configuration.orientation != was)
@@ -273,6 +271,29 @@ class LeavingTheAppRealModeTest {
         waitRoute(Route.HOME)
         tap(Ids.TAB_NOTES)
         openNotebookAskingOnce("after Home")
+    }
+
+    /** Turned while stopped, so the return makes a new activity on the same session: one leaving, one return. */
+    @Test fun aRotationWhileStoppedKeepsTheSessionAndTheReturnCounts() {
+        launchWithSavedKey()
+        val (oldActivity, oldModel) = activity to model
+        val was = activity.resources.configuration.orientation
+        assertFalse("the key is dropped", leave("home before a rotation"))
+        val from = mark()
+        rotateAwayFrom(was)
+        comeBack()
+        takeResumed(not = oldActivity)
+        assertTrue("the return turned it", activity.resources.configuration.orientation != was)
+        assertSame("on the same session", oldModel, model)
+        openNotebookAskingOnce("after the rotation while stopped")
+        assertEquals("no second leaving was reported", emptyList<String>(), since(from).filter { it.startsWith("away ") })
+        assertFalse("and the next Home drops the key again", leave("home after a rotation while stopped"))
+    }
+
+    private fun rotateAwayFrom(orientation: Int) {
+        savedRotation = TestEnv.getSetting("system", "accelerometer_rotation") to TestEnv.getSetting("system", "user_rotation")
+        TestEnv.shell("settings put system accelerometer_rotation 0")
+        TestEnv.shell("settings put system user_rotation ${if (orientation == Configuration.ORIENTATION_PORTRAIT) 1 else 0}")
     }
 
     @Test fun openPrivateKeysAreClosedOnReturn() {
@@ -410,13 +431,19 @@ class LeavingTheAppRealModeTest {
         openNotebookAskingOnce("after the picker")
     }
 
-    /** The system may take a stopped activity down, and its session with it; the next one starts as not away. */
-    @Test fun anActivityMadeAgainInTheSameProcessStartsAFreshSession() {
+    /**
+     * The system takes the stopped activity down to free memory, and its session with it; the next one starts as not
+     * away. releaseInstance() asks the system for just that: the activity is destroyed but not finished, and the
+     * return makes it again.
+     */
+    @Test fun anActivityTheSystemDestroyedStartsAFreshSession() {
         launchWithSavedKey()
         assertFalse(leave("home, before the activity is destroyed"))
         val (oldActivity, oldModel) = activity to model
-        inst.runOnMainSync { oldActivity.finish() }
+        // False until the system has heard of the stop and holds the saved state.
+        poll("the system lets go of the activity") { var ok = false; inst.runOnMainSync { ok = oldActivity.releaseInstance() }; ok }
         poll("the activity is destroyed") { lifecycle() == Lifecycle.State.DESTROYED }
+        assertFalse("destroyed, not finished", oldActivity.isFinishing)
         val from = mark()
         comeBack()
         assertNotSame(oldModel, model)
@@ -452,19 +479,45 @@ class LeavingTheAppRealModeTest {
             holder.close()
         }
         poll("the app starts in the background") { model.ready.value }
-        assertFalse("and holds no key", keptAfter(from, "ready while away"))
+        toldOnceWhileAway(from, "ready while away")
+        returnToTheOpenWallet()
+    }
+
+    /** "Try again" on the failure screen, and then the user leaves: the app that replaces the first is told as well. */
+    @Test fun anAppRestartedWhileAwayIsToldToo() {
+        launchWithSavedKey()
+        val before = model
+        assertFalse("the key is dropped", leave("home, before the restart"))
+        val old = model.app
+        val from = mark()
+        inst.runOnMainSync { model.restart() }
+        poll("the new app is ready") { model.ready.value }
+        assertNotSame("another app", old, model.app)
+        toldOnceWhileAway(from, "restarted while away")
+        returnToTheOpenWallet()
+        assertSame("the same view model", before, model)
+    }
+
+    /**
+     * An app that got ready while away hears of it, once, and its unlock at start is over. This line alone does not
+     * show that no key came in later: [returnToTheOpenWallet] does.
+     */
+    private fun toldOnceWhileAway(from: Int, what: String) {
+        assertFalse("$what: no key was kept", keptAfter(from, what))
+        // Refused, or done just before the app was told. A read still waiting for the return would be used there.
+        poll("$what: the unlock at start is over") { since(from).any { it == "key answer dropped (away)" || it.startsWith("unlock ") } }
+        assertEquals("$what: told once, ${since(from)}", 1, since(from).count { it.startsWith("away seed=") })
+    }
+
+    /**
+     * The return ends on the open wallet, not on Welcome: the shell tries the unlock at start again. The key has to be
+     * read from the key store for it, or for the tap that follows, so none was in memory while away.
+     */
+    private fun returnToTheOpenWallet() {
+        val from = mark()
         comeBack()
-        // The unlock at start was refused (Welcome offers the saved key) or came just before the app was told.
-        rule.waitUntil(WAIT_MS) {
-            model.app.route() == Route.NOTEBOOKS || runCatching { count(Ids.RESTORE_SAVED_KEY) }.getOrDefault(0) == 1
-        }
-        TestEnv.record("ready while away: back on ${model.app.route()}")
-        if (model.app.route() == Route.ONBOARDING) {
-            tap(Ids.RESTORE_SAVED_KEY)
-            openNotebookWithoutAsking("after the restore")
-        } else {
-            openNotebookAskingOnce("after the return")
-        }
+        openNotebook()
+        poll("the key is read again after the return") { since(from).any { it.startsWith("keystore level=") && it.endsWith("account=seed") } }
     }
 
     private fun holdTheSlot(dir: File): GraffitoApp {

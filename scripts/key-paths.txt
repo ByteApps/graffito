@@ -158,6 +158,10 @@ apple/Graffito/Screens/QuizScreen.swift
 android/native/app/src/main/java/com/byteapps/graffito/RedactedSecret.kt
 android/native/app/src/main/java/com/byteapps/graffito/CaptureDefault.kt
 android/native/app/src/main/java/com/byteapps/graffito/AndroidPlatformHost.kt
+# Tells the shell that the user left the app, which drops the decrypted key; and the view model that
+# has to call it (an edit that drops the call leaves the key in memory).
+android/native/app/src/main/java/com/byteapps/graffito/LeavingTheApp.kt
+android/native/app/src/main/java/com/byteapps/graffito/AppViewModel.kt
 android/native/app/src/main/java/com/byteapps/graffito/ui/SecureWindow.kt
 # Which screens get capture protection (SECURE_ROUTES, isSecureRoute).
 android/native/app/src/main/java/com/byteapps/graffito/ui/GraffitoRoot.kt
