@@ -2097,6 +2097,7 @@ pub fn apply_discovery_result(&mut self, r: DiscoveryResult) {
     println!("cb: notebook-discovery found={} added={added}", r.found.len());
     if added > 0 {
         st.update_notebook_list();
+        st.update_needs_funding();
     }
 }
 
@@ -2422,6 +2423,8 @@ pub fn apply_active_bundle(&mut self, bundle: Result<app_core::notes_core::bundl
                         println!("cb: spend-confirmed n={n}");
                     }
                     apply_dropped_checks(st.store.as_mut().unwrap(), dropped_lookup, dropped_unspent);
+                    // This scan's own answer: a stamp from an earlier one says nothing now.
+                    let scanned = new_stats.clone();
                     if let Some(ns) = new_stats {
                         // Stamped only AFTER a successful apply, and the
                         // stats were fetched BEFORE the bundle — so a tx
@@ -2447,19 +2450,19 @@ pub fn apply_active_bundle(&mut self, bundle: Result<app_core::notes_core::bundl
                         st.store.as_ref().unwrap().tip_height
                     );
                     st.save_store();
-                    st.mark_notebook_coins(true);
+                    st.mark_notebook_coins(true, scanned.as_ref());
                     st.set_sync_status(&crate::copy::up_to_date(stats.notes_seen));
                 }
                 Err(e) => {
                     let why = crate::app::util::without_addresses(&e.to_string());
-                    st.mark_notebook_coins(false);
+                    st.mark_notebook_coins(false, None);
                     st.set_sync_status(&crate::copy::apply_failed(&why));
                 }
             }
         }
         Err(e) => {
             println!("cb: refresh err={e}");
-            st.mark_notebook_coins(false);
+            st.mark_notebook_coins(false, None);
             st.set_sync_status(&st.notes_scan_failed(&e));
         }
     }
@@ -2565,7 +2568,9 @@ pub fn apply_refresh_result(&mut self, r: RefreshResult) {
             &r.address[..12.min(r.address.len())]
         );
         st.last_scan_paths = Some((r.paths, r.pages));
-        st.mark_notebook_coins(true);
+        // "Unchanged" means the stamp equals what this scan just read.
+        let stats = st.store.as_ref().and_then(|s| s.addr_stats.clone());
+        st.mark_notebook_coins(true, stats.as_ref());
         st.set_sync_status(crate::copy::UP_TO_DATE);
         st.update_home();
         return;

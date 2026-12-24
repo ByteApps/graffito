@@ -409,6 +409,9 @@ pub fn on_toggle_fund_external(&mut self, on: bool) {
         if !on {
             self.funding_coins.clear();
         }
+        if on && self.funding.is_some() {
+            self.choose_used_wallet_coins();
+        }
         self.view.ui.status = "".into();
         self.refresh_compose();
         // Turning it on with no wallet active → go to the saved-wallets list.

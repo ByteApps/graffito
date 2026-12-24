@@ -1,5 +1,6 @@
 //! `HomeView.needs_funding` (true only when it is known that nothing can pay)
-//! and `PayFromAction::RescanWallet`. Scan answers go through the real apply
+//! and `PayFromAction::RescanWallet`; that a note paid by an external wallet
+//! spends exactly the coins chosen in Pay from. Scan answers go through the real apply
 //! handlers; nothing touches the network except a local node that never answers
 //! well. Keys are the public test mnemonic.
 
@@ -377,4 +378,227 @@ fn a_late_answer_leaves_a_built_transaction_alone() {
     land(&mut st, &id, Ok(late));
     assert_eq!(st.funding_change_index, 9);
     assert_eq!(panel(&st), [off(3)]);
+}
+
+// ---- a note paid only by an external wallet spends the chosen coins ----------
+
+/// The wallet is put to use from Pay from, and its scan answers.
+fn use_wallet(st: &mut State, id: &str, coins: FundingScan) {
+    st.funding_act_gen += 1;
+    let gen = st.funding_act_gen;
+    st.funding_act = Some(FundingActivation { gen, id: id.into(), origin: Route::PayFrom });
+    let src = FundingSource::parse(TPUB, Network::Regtest).unwrap();
+    st.apply_funding_activation(gen, id.into(), true, Route::PayFrom, src, Ok(coins));
+}
+
+/// Pay from is open on `material`'s wallet, and the external wallet is in use.
+fn paid_outside(material: &str, coins: &[(u8, u64)]) -> (State, String) {
+    let (mut st, id) = pay_from("http://127.0.0.1:1");
+    if material != TPUB {
+        let mut keyed = wallet(material, &[], &[], &[]);
+        keyed.fees = st.fees.clone();
+        keyed.funding_wallets = st.funding_wallets.clone();
+        keyed.view.compose = st.view.compose.clone();
+        keyed.view.ui.screen = Route::PayFrom;
+        st = keyed;
+    }
+    st.view.compose.compose_text = "hello".into();
+    st.resolve_payfrom_default(); // as a fresh note starts: the notebook pays
+    use_wallet(&mut st, &id, found(coins));
+    (st, id)
+}
+
+fn sign_outside(st: &mut State) {
+    st.view.ui.screen = Route::Compose;
+    st.dispatch_compose(ComposeAction::FundBuild);
+}
+
+/// The coins the built transaction spends, in order. What the screens say must
+/// be what it does: its fee, its number of inputs and the total chosen.
+fn spent(st: &State) -> Vec<u8> {
+    let psbt = &st.built_psbt.as_ref().unwrap_or_else(|| panic!("{}", st.view.ui.status)).psbt;
+    let paid: u64 = psbt.inputs.iter().map(|i| i.witness_utxo.as_ref().unwrap().value.to_sat()).sum();
+    let left: u64 = psbt.unsigned_tx.output.iter().map(|o| o.value.to_sat()).sum();
+    let line = &st.view.export_psbt.psbt_cost_line;
+    assert!(line.contains(&format!("fee {} sats", paid - left)), "{line}: {paid} - {left}");
+    let n = psbt.inputs.len();
+    assert!(line.contains(&format!(" {n} input")) || line.contains(&format!(" {n} funding input")), "{line}: {n}");
+    assert_eq!(st.view.ui.payfrom_selected_line, format!("{} sats", commas(paid)));
+    psbt.unsigned_tx.input.iter().map(|i| hex::decode(i.previous_output.txid.to_string()).unwrap()[0]).collect()
+}
+
+const THREE: &[(u8, u64)] = &[(1, 50_000), (2, 60_000), (3, 70_000)];
+
+#[test]
+fn a_note_paid_outside_spends_only_the_chosen_coin() {
+    for material in [ABANDON, TPUB] {
+        let (mut st, id) = paid_outside(material, &THREE[..2]);
+        assert_eq!(panel(&st), [on(1), on(2)], "using a wallet chooses every coin, and shows it");
+        toggle(&mut st, &id, 1);
+        assert_eq!(panel(&st), [off(1), on(2)]);
+        assert!(st.view.ui.spend_enough);
+        assert_eq!(st.view.ui.spend_title, "Funding 1/2 coins \u{b7} 60,000 sats");
+        sign_outside(&mut st);
+        assert_eq!(spent(&st), [2], "{material}");
+    }
+}
+
+#[test]
+fn a_wallet_put_to_use_pays_with_every_coin() {
+    for material in [ABANDON, TPUB] {
+        let (mut st, id) = paid_outside(material, THREE);
+        assert!(st.mixed_selected.iter().all(|(s, ..)| *s == format!("wallet:{id}")), "{:?}", st.mixed_selected);
+        assert_eq!(st.view.ui.change_choice, format!("wallet:{id}"), "where the change is said to go");
+        sign_outside(&mut st);
+        assert_eq!(spent(&st), [1, 2, 3], "{material}");
+    }
+}
+
+/// The order is the panel's, not that of the taps.
+#[test]
+fn the_chosen_coins_keep_the_order_of_the_list() {
+    let (mut st, id) = paid_outside(ABANDON, THREE);
+    for n in [1, 2, 3, 3, 2] {
+        toggle(&mut st, &id, n);
+    }
+    sign_outside(&mut st);
+    assert_eq!(spent(&st), [2, 3]);
+}
+
+/// Taking the last coin out leaves nothing chosen, whatever repaints after it.
+#[test]
+fn an_empty_choice_is_refused_and_never_means_all() {
+    for material in [ABANDON, TPUB] {
+        let (mut st, id) = paid_outside(material, &THREE[..2]);
+        toggle(&mut st, &id, 1);
+        toggle(&mut st, &id, 2);
+        st.refresh_compose();
+        assert_eq!(panel(&st), [off(1), off(2)], "{material}");
+        assert!(!st.view.ui.spend_enough);
+        assert_eq!(st.view.ui.payfrom_selected_line, "0 sats");
+        sign_outside(&mut st);
+        assert!(st.built_psbt.is_none());
+        assert_eq!(st.view.ui.status, crate::copy::NO_COINS_SELECTED);
+    }
+}
+
+#[test]
+fn a_chosen_coin_that_is_gone_is_refused() {
+    for material in [ABANDON, TPUB] {
+        // Gone without the choice hearing of it.
+        let (mut st, id) = paid_outside(material, THREE);
+        st.funding_coins.remove(0);
+        sign_outside(&mut st);
+        assert!(st.built_psbt.is_none());
+        assert_eq!(st.view.ui.status, crate::copy::CHOSEN_COINS_GONE);
+        // Used again: the choice keeps what is left of it, and takes no new coin.
+        let (mut st2, id2) = paid_outside(material, THREE);
+        toggle(&mut st2, &id2, 3);
+        use_wallet(&mut st2, &id2, found(&[(2, 60_000), (3, 70_000)]));
+        assert_eq!(panel(&st2), [on(2), off(3)]);
+        sign_outside(&mut st2);
+        assert_eq!(spent(&st2), [2]);
+        // None left: nothing else is chosen instead.
+        st.view.ui.screen = Route::PayFrom;
+        use_wallet(&mut st, &id, found(&[(4, 80_000)]));
+        assert_eq!(panel(&st), [off(4)]);
+        sign_outside(&mut st);
+        assert!(st.built_psbt.is_none());
+        assert_eq!(st.view.ui.status, crate::copy::CHOSEN_COINS_GONE);
+    }
+}
+
+/// A private note is sealed to the first input: the chosen coin, not the
+/// wallet's first. The recipient reads it from the built transaction.
+#[test]
+fn a_private_note_paid_outside_is_bound_to_the_chosen_coin() {
+    use app_core::notes_core::{bundle::{extract_notes, Identity, OnchainTx}, tx::op_return_payload};
+    let (mut st, id) = paid_outside(ABANDON, &THREE[..2]);
+    let reader = Identity::from_app_seed(&[9; 32]).unwrap();
+    st.to_address = Some(reader.address(Network::Regtest));
+    st.view.compose.compose_private = true;
+    toggle(&mut st, &id, 1);
+    sign_outside(&mut st);
+    assert_eq!(spent(&st), [2]);
+    let tx = &st.built_psbt.as_ref().unwrap().psbt.unsigned_tx;
+    let read = |first_input: String| {
+        let onchain = OnchainTx {
+            txid: tx.compute_txid().to_string(),
+            height: Some(1),
+            blocktime: Some(1),
+            spends_from_self: false,
+            payloads: tx.output.iter().filter_map(|o| op_return_payload(o.script_pubkey.as_bytes()).map(hex::encode)).collect(),
+            pays_self: true,
+            sender: None,
+            author_candidates: vec![st.ident.as_ref().unwrap().address.clone()],
+            recipient: None,
+            input_prevout_spks: Vec::new(),
+            output_addrs: Vec::new(),
+            first_input_outpoint: Some(first_input),
+        };
+        let bundle = SyncBundle { network: "regtest".into(), notes_onchain: vec![onchain], ..Default::default() };
+        extract_notes(&bundle, &reader, Network::Regtest).first().and_then(|n| n.text.clone())
+    };
+    assert_eq!(read(tx.input[0].previous_output.to_string()).as_deref(), Some("hello"));
+    assert_eq!(read(format!("{}:0", hex::encode([1; 32]))), None, "the coin left out");
+}
+
+// ---- needs_funding of a wallet never used ------------------------------------
+
+const UNUSED: AddrStats =
+    AddrStats { chain_tx_count: 0, chain_funded: 0, chain_spent: 0, mempool_tx_count: 0, mempool_funded: 0, mempool_spent: 0 };
+
+/// The open notebook's scan ends well without coins; `None` stats: not read.
+fn empty_scan(st: &mut State, stats: Option<AddrStats>, changed: bool) {
+    st.apply_refresh_result(RefreshResult {
+        address: st.ident.as_ref().unwrap().address.clone(),
+        bundle: changed.then(|| Ok(SyncBundle { network: "regtest".into(), full: true, tip_height: 10, ..Default::default() })),
+        new_stats: stats,
+        statuses: Vec::new(),
+        dropped_lookup: HashMap::new(),
+        dropped_unspent: HashMap::new(),
+        paths: 1,
+        pages: 1,
+    });
+}
+
+fn new_wallet() -> State {
+    let mut st = wallet(ABANDON, &[], &[], &[]);
+    st.view.ui.screen = Route::Home;
+    let account = st.account;
+    let books = st.notebooks.as_mut().unwrap().accounts.iter_mut().find(|a| a.account == account).unwrap();
+    books.notebooks.retain(|n| n.index == 0);
+    st.update_home();
+    assert!(!st.view.home.needs_funding, "not scanned");
+    st
+}
+
+#[test]
+fn a_new_wallet_needs_funding_after_its_first_good_scan() {
+    let mut st = new_wallet();
+    empty_scan(&mut st, Some(UNUSED), true);
+    assert!(st.view.home.needs_funding);
+    assert!(!st.coins_known.change, "no scan of the change chain was needed");
+    // The next scan finds nothing changed and reads no more than that.
+    empty_scan(&mut st, None, false);
+    assert!(st.view.home.needs_funding);
+    notebook_scan(&mut st, Err("no route"));
+    assert!(!st.view.home.needs_funding, "a failed scan is no answer");
+}
+
+#[test]
+fn an_empty_notebook_with_a_past_or_a_sibling_says_nothing_about_change() {
+    let spent_all = AddrStats { chain_tx_count: 2, chain_funded: 9_000, chain_spent: 9_000, ..UNUSED };
+    let on_its_way = AddrStats { mempool_tx_count: 1, ..UNUSED };
+    for stats in [None, Some(spent_all), Some(on_its_way)] {
+        let mut st = new_wallet();
+        empty_scan(&mut st, Some(UNUSED), true);
+        empty_scan(&mut st, stats.clone(), true);
+        assert!(!st.view.home.needs_funding, "{stats:?}");
+    }
+    let mut st = new_wallet();
+    empty_scan(&mut st, Some(UNUSED), true);
+    st.ensure_notebook(1);
+    st.update_home();
+    assert!(!st.view.home.needs_funding, "another notebook can have left change");
 }

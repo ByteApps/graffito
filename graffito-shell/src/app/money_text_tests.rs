@@ -379,6 +379,8 @@ fn outside_signed_note() -> (State, bitcoin::Psbt) {
     add_spending(&mut signer, 200_000);
     st.funding = signer.spending_source.clone();
     st.funding_coins = signer.spending_coins.clone();
+    st.active_funding_id = Some("outside".into());
+    st.mixed_selected = st.funding_coins.iter().map(|c| ("wallet:outside".into(), c.txid.clone(), c.vout)).collect();
     st.view.ui.screen = Route::Compose;
     st.settle_screens();
     st.view.compose.compose_text = "hello".into();

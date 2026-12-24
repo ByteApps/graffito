@@ -1229,6 +1229,35 @@ pub fn mixed_coins_for(&self, source: &str) -> Vec<(String, u32)> {
         .collect()
 }
 
+/// The coins chosen from external wallet `id`, in the order its panel lists
+/// them. The one reading of that choice: the coin panel, the verdict
+/// ([`Self::payfrom_state`]) and the built transaction all take it from here.
+pub fn chosen_wallet_coins(&self, id: &str) -> Vec<FundingUtxo> {
+    let chosen: std::collections::HashSet<(String, u32)> =
+        self.mixed_coins_for(&format!("wallet:{id}")).into_iter().collect();
+    let pool = if self.active_funding_id.as_deref() == Some(id) {
+        Some(&self.funding_coins)
+    } else {
+        self.payfrom_wallet_coins.get(id)
+    };
+    pool.into_iter().flatten().filter(|c| chosen.contains(&(c.txid.clone(), c.vout))).cloned().collect()
+}
+
+/// What a note paid only by the active external wallet spends: exactly the
+/// chosen coins, or why it cannot. Nothing chosen never means every coin.
+pub fn external_pick(&self) -> Result<Vec<FundingUtxo>, &'static str> {
+    let Some(id) = self.active_funding_id.as_deref() else { return Err(crate::copy::NO_COINS_SELECTED) };
+    let chosen = self.mixed_coins_for(&format!("wallet:{id}")).len();
+    let coins = self.chosen_wallet_coins(id);
+    if coins.len() < chosen || (chosen == 0 && self.payfrom_pick_gone.as_deref() == Some(id)) {
+        return Err(crate::copy::CHOSEN_COINS_GONE);
+    }
+    if coins.is_empty() {
+        return Err(crate::copy::NO_COINS_SELECTED);
+    }
+    Ok(coins)
+}
+
 /// Replace `source`'s entries in the cross-wallet selection memory with
 /// `coins` — keeps it in sync with the legacy single-source scratch state
 /// (`selected_coins`) whenever the active source's selection changes.
@@ -1666,10 +1695,17 @@ pub fn promote_wallet_active(&mut self, id: &str) {
     println!("cb: pay-from wallet:{label}");
 }
 
-/// Note how a scan of the open notebook's own coins ended.
-pub fn mark_notebook_coins(&mut self, good: bool) {
+/// Note how a scan of the open notebook's own coins ended. `stats` are the
+/// totals the same scan read for its address, if it got them.
+pub fn mark_notebook_coins(&mut self, good: bool, stats: Option<&AddrStats>) {
     let open = self.ident.as_ref().map(|i| (self.network, i.address.clone()));
     self.coins_known.notebook = open.filter(|_| good);
+    self.coins_known.notebook_unused = good
+        && stats.is_some_and(|s| {
+            [s.chain_tx_count, s.chain_funded, s.chain_spent, s.mempool_tx_count, s.mempool_funded, s.mempool_spent]
+                .iter()
+                .all(|n| *n == 0)
+        });
 }
 
 /// Whether it is known that no source of Pay from can pay for a note: the same
@@ -1685,7 +1721,12 @@ pub fn nothing_can_pay(&self) -> bool {
         && store.utxos.is_empty();
     // A single-key wallet has no change chain to scan.
     let has_change_chain = self.wallet_public.as_ref().is_none_or(|w| w.change_source().is_some());
-    let change = self.change_coins.is_empty() && (known.change || !has_change_chain);
+    // The change chain is scanned only on request. Change comes from notes the
+    // notebooks wrote, so a wallet whose only notebook was never used has none.
+    // With a second notebook the open one says nothing about it.
+    let one_notebook = self.notebooks.as_ref().is_some_and(|ix| ix.books(self.account).len() == 1);
+    let never_used = notebook && known.notebook_unused && one_notebook;
+    let change = self.change_coins.is_empty() && (known.change || !has_change_chain || never_used);
     let spending =
         !(self.spending_capable && store.spending.enabled) || (known.spending && self.spending_coins.is_empty());
     let external = self.funding_wallets.iter().all(|fw| fw.scanned && fw.coins == 0)
@@ -1741,16 +1782,8 @@ pub fn payfrom_state(&self) -> PayfromState {
     wallet_sources.dedup();
     let ext_total: u64 = wallet_sources
         .iter()
-        .map(|src| {
-            let coins = st.mixed_coins_for(src);
-            let id = src.strip_prefix("wallet:").unwrap_or("");
-            let pool: Vec<FundingUtxo> = if st.active_funding_id.as_deref() == Some(id) {
-                st.funding_coins.clone()
-            } else {
-                st.payfrom_wallet_coins.get(id).cloned().unwrap_or_default()
-            };
-            coins.iter().filter_map(|(t, v)| pool.iter().find(|c| &c.txid == t && c.vout == *v).map(|c| c.value)).sum::<u64>()
-        })
+        .flat_map(|src| st.chosen_wallet_coins(src.strip_prefix("wallet:").unwrap_or("")))
+        .map(|c| c.value)
         .sum();
 
     let selected = nb_total + sp_total + ext_total + chg_total;
@@ -2019,7 +2052,7 @@ pub fn sync_and_finalize_payfrom(&mut self) {
     // Mirror the active source's scratch selection into the cross-wallet
     // memory — ONLY for notebook/spending, the two sources whose compose
     // branches actually maintain `selected_coins`. External wallets keep
-    // their entries via `on_toggle_coin` + `funding_compose_ui`'s
+    // their entries via `on_toggle_coin` + `choose_used_wallet_coins`'s
     // default-all seeding; mirroring the (necessarily stale) scratch under
     // a "wallet:<id>" key would clobber the wallet's real selection with
     // another source's coin list (a latent 3f29024 hazard, closed in the
@@ -2598,8 +2631,8 @@ pub fn refresh_compose_inner(&mut self) {
 
 /// External-funding variant of the compose coin panel: show the funding
 /// wallet's scanned coins and a source summary, instead of the self-funded
-/// store coins. Coin selection (funding-unification UI rework) defaults to
-/// every scanned coin until the user overrides it — same tap-to-toggle
+/// store coins. Coin selection (funding-unification UI rework): every coin
+/// when the wallet is put to use, then the user's — same tap-to-toggle
 /// pattern the notebook/spending panels use, tracked in the cross-wallet
 /// selection memory keyed "wallet:<id>" so a mixed compose can spend only
 /// SOME of an external wallet's coins.
@@ -2621,25 +2654,10 @@ pub fn funding_compose_ui(&mut self, text: &str) {
         None => st.view.sweep.funding_summary = "Set an external wallet".into(),
     }
 
-    let source_key = st
-        .active_funding_id
-        .as_deref()
-        .map(|id| format!("wallet:{id}"))
-        .unwrap_or_default();
-    let remembered = st.mixed_coins_for(&source_key);
-    let pick_gone = st.payfrom_pick_gone.is_some() && st.payfrom_pick_gone == st.active_funding_id;
-    let sel: std::collections::HashSet<(String, u32)> = if remembered.is_empty() && !pick_gone {
-        // First time this wallet is shown this session: default to every
-        // scanned coin (matches the pre-rework behavior byte-for-byte) and
-        // remember that as the baseline.
-        let all: Vec<(String, u32)> = st.funding_coins.iter().map(|c| (c.txid.clone(), c.vout)).collect();
-        if !all.is_empty() && !source_key.is_empty() {
-            st.mixed_sync_source(&source_key, &all);
-        }
-        all.into_iter().collect()
-    } else {
-        remembered.into_iter().collect()
-    };
+    // Only what is chosen, never "all" for an empty choice: using a wallet
+    // chooses its coins (`choose_used_wallet_coins`), rendering it does not.
+    let chosen = st.active_funding_id.as_deref().map(|id| st.chosen_wallet_coins(id)).unwrap_or_default();
+    let sel: std::collections::HashSet<(&str, u32)> = chosen.iter().map(|c| (c.txid.as_str(), c.vout)).collect();
 
     let exb = st.explorer_base();
     let coins: Vec<crate::SpendCoin> = st
@@ -2649,19 +2667,14 @@ pub fn funding_compose_ui(&mut self, text: &str) {
             outpoint: format!("{}:{}", c.txid, c.vout).into(),
             value: c.value.to_string().into(),
             confirmed: c.confirmed,
-            selected: sel.contains(&(c.txid.clone(), c.vout)),
+            selected: sel.contains(&(c.txid.as_str(), c.vout)),
             txid_short: c.txid[..8.min(c.txid.len())].to_string().into(),
             explorer: explorer_tx_url(exb.as_deref(), net, &c.txid).into(),
             tag: "".into(),
         })
         .collect();
-    let sel_count = coins.iter().filter(|c| c.selected).count();
-    let sel_total: u64 = st
-        .funding_coins
-        .iter()
-        .filter(|c| sel.contains(&(c.txid.clone(), c.vout)))
-        .map(|c| c.value)
-        .sum();
+    let sel_count = chosen.len();
+    let sel_total: u64 = chosen.iter().map(|c| c.value).sum();
     st.view.ui.spend_coins = coins;
     st.view.ui.spend_title = format!("Funding {sel_count}/{n} coin{} · {} sats", if n == 1 { "" } else { "s" }, commas(sel_total)).into();
     set_cost_status(&mut st.view, if text.is_empty() { String::new() } else { "funded from the external wallet".to_string() });
@@ -3460,11 +3473,14 @@ pub fn on_fund_build(&mut self) {
             self.view.ui.status = "set an external wallet first".into();
             return;
         }
-        // The coins the user chose were gone at the last rescan: choose first.
-        if self.payfrom_pick_gone.is_some() && self.payfrom_pick_gone == self.active_funding_id {
-            self.view.ui.status = crate::copy::CHOSEN_COINS_GONE.into();
-            return;
-        }
+        // Exactly the chosen coins, the first of which a private note is bound to.
+        let coins = match self.external_pick() {
+            Ok(coins) => coins,
+            Err(why) => {
+                self.view.ui.status = why.into();
+                return;
+            }
+        };
         let net = self.network;
         let to = self.to_address.clone();
         let recipient = match to.as_deref() {
@@ -3492,7 +3508,6 @@ pub fn on_fund_build(&mut self) {
             }
         };
         let src = self.funding.clone().unwrap();
-        let coins = self.funding_coins.clone();
         let change_index = self.funding_change_index;
         let plan =
             FundingPlan { source: &src, coins: &coins, change_index, fee_rate: rate, change_override };
@@ -3704,7 +3719,7 @@ pub fn on_compose_send(&mut self) {
                 .collect();
             if coins.is_empty() {
                 println!("cb: compose-send bail=no-coins src=watch");
-                self.view.ui.status = "no coins selected".into();
+                self.view.ui.status = crate::copy::NO_COINS_SELECTED.into();
                 return;
             }
             let chunk = store.chunk_size;
@@ -4015,7 +4030,7 @@ pub fn on_spending_compose_send(&mut self) {
             .collect();
         if selected_spending_coins.is_empty() {
             println!("cb: compose-send bail=no-coins src=spending");
-            self.view.ui.status = "no coins selected".into();
+            self.view.ui.status = crate::copy::NO_COINS_SELECTED.into();
             return;
         }
         let Some(material_str) = self.seed_for("send-spending") else {
@@ -4258,7 +4273,7 @@ pub fn on_compose_send_mixed(&mut self) {
 
         if coins.is_empty() {
             println!("cb: compose-send bail=no-coins src=mixed");
-            self.view.ui.status = "no coins selected".into();
+            self.view.ui.status = crate::copy::NO_COINS_SELECTED.into();
             return;
         }
         // A change-ONLY selection is single-source by `spans_multiple_wallets`'s

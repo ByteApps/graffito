@@ -119,6 +119,9 @@ pub const SPENDING_SCANNED: &str = "";
 
 const SPENDING_SCAN_FAILED: &str = "spending wallet scan failed: ";
 
+/// Sign while no coin is chosen.
+pub const NO_COINS_SELECTED: &str = "no coins selected";
+
 /// Sign with an external wallet, after a rescan found none of the chosen coins.
 pub const CHOSEN_COINS_GONE: &str = "The coins you chose are gone. Choose coins in Pay from.";
 

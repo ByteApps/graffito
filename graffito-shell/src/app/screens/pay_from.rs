@@ -29,7 +29,9 @@ pub fn on_toggle_coin(&mut self, source: String, outpoint: String) {
                     coins.push(key);
                 }
                 self.mixed_sync_source(&source, &coins);
-                self.payfrom_pick_gone = None;
+                if source.starts_with("wallet:") {
+                    self.payfrom_pick_gone = None;
+                }
                 self.payfrom_manual = true; // explicit pick — CHANGE 5 stops re-defaulting it
                 self.payfrom_active_source = source.clone();
                 if source == "notebook" || source == "spending" {

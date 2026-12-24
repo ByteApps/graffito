@@ -219,6 +219,8 @@ pub type PqRecipientCacheEntry = (String, Option<Result<(app_core::passphrase::M
 pub struct CoinsKnown {
     /// The notebook (network and address) whose own coins are known.
     pub notebook: Option<(Network, String)>,
+    /// That scan also read that its address never received or spent anything.
+    pub notebook_unused: bool,
     pub change: bool,
     pub spending: bool,
 }
@@ -793,8 +795,7 @@ pub struct State {
     /// answered for (`HomeView.needs_funding`).
     pub coins_known: CoinsKnown,
     /// The active external wallet whose chosen coins were all gone after a
-    /// rescan: nothing is chosen for the user until they choose again (an empty
-    /// selection otherwise means "every coin", see `funding_compose_ui`).
+    /// rescan: signing says so (`external_pick`) until they choose again.
     pub payfrom_pick_gone: Option<String>,
     /// In-flight "Refresh balance" scan on the External wallets list, if any.
     pub refresh_scan: Option<FundingActivation>,
