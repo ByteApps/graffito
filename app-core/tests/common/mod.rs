@@ -71,7 +71,7 @@ use app_core::chain::{
     Transport, TxLookupStatus,
 };
 use app_core::funding::FundingSource;
-use app_core::identity::KeyMaterial;
+use app_core::identity::{KeyMaterial, WalletPublic};
 use app_core::keyexport::export_formats;
 use app_core::notes_core::address::{
     address_to_script_pubkey, p2wpkh_address, taproot_address,
@@ -138,6 +138,8 @@ pub struct ScenarioOut {
 /// consecutive UNUSED indexes past the last used one.
 pub struct ScenarioWallet {
     pub material: KeyMaterial,
+    /// The public data of `material`, which the app's scans carry instead.
+    pub public: WalletPublic,
     /// A ranged watch descriptor over the SAME BIP-86 notebook account as
     /// `material` — the watch-only sibling functions
     /// (`scan_change_chain_watch`) must see identical addresses/coins.
@@ -527,6 +529,7 @@ pub fn attach_wallet(
 
     ScenarioWallet {
         material,
+        public: WalletPublic::new(material_str, network, account).expect("public wallet data"),
         notebook_watch,
         spending: spending_src,
         account,
@@ -1054,7 +1057,7 @@ pub fn assert_chain_contract_with<T: Transport>(client: &ChainClient<T>, sc: &Sc
 
     // Free scan functions, when the scenario carries wallet context.
     if let Some(w) = &sc.wallet {
-        let found = discover_indexes(client, &w.material, sc.network, w.account, &[], w.gap);
+        let found = discover_indexes(client, &w.public, &[], w.gap);
         assert_eq!(found, w.used_receive, "discover_indexes (gap-limit walk over the notebook receive chain)");
 
         let change = scan_change_chain(client, &w.material, sc.network, w.account, w.gap).unwrap();

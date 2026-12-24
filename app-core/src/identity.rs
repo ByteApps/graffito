@@ -578,23 +578,13 @@ pub fn realize(
         KeyMaterial::Wif(w) => leaf.copy_from_slice(w.inner.as_ref()),
         KeyMaterial::Hex(k) => leaf.copy_from_slice(&k[..]),
         KeyMaterial::Xpub(src) => {
-            // The notebook address is the descriptor's receive leaf at
-            // `index` (a fixed descriptor only has index 0).
-            if index > 0 && !src.is_ranged() {
-                return Err(Error::Xpub("descriptor has no wildcard — only index 0 exists".into()));
-            }
-            let d = src.derive(0, index)?;
-            if d.spk.len() != 34 || d.spk[0] != 0x51 {
-                return Err(Error::Xpub("descriptor does not derive a taproot output".into()));
-            }
-            let mut output_x = [0u8; 32];
-            output_x.copy_from_slice(&d.spk[2..34]);
+            let leaf = PublicLeaf::from_source(src, 0, index)?;
             return Ok(AppIdentity {
                 kind: material.kind(),
                 account: 0,
                 index,
-                keys: IdentityKeys::Watch { output_x, source: src.clone() },
-                address: d.address,
+                keys: IdentityKeys::Watch { output_x: leaf.output_x, source: src.clone() },
+                address: leaf.address,
             });
         }
     }
@@ -608,6 +598,8 @@ pub fn realize(
         address,
     })
 }
+
+const CHANGE_NEEDS_HD: &str = "change chain needs a BIP-39 seed or master/account xprv identity";
 
 /// Change-chain (`m/86'/{coin}'/{account}'/1/{index}`) counterpart to
 /// [`realize`] — same account, `chain=1` instead of the notebook's frozen
@@ -628,7 +620,6 @@ pub fn realize_change(
     account: u32,
     index: u32,
 ) -> Result<AppIdentity, Error> {
-    const NEEDS_HD: &str = "change chain needs a BIP-39 seed or master/account xprv identity";
     let leaf: Zeroizing<[u8; 32]> = match material {
         KeyMaterial::Mnemonic(m) => leaf_from_mnemonic_chain(m, network, account, 1, index)?,
         KeyMaterial::Xprv(x) => match x.depth {
@@ -637,7 +628,7 @@ pub fn realize_change(
             d => return Err(Error::XprvDepth(d)),
         },
         KeyMaterial::Wif(_) | KeyMaterial::Hex(_) | KeyMaterial::Xpub(_) => {
-            return Err(Error::Funding(NEEDS_HD.into()))
+            return Err(Error::Funding(CHANGE_NEEDS_HD.into()))
         }
     };
     let identity = identity_from_leaf(&leaf)?;
@@ -677,6 +668,130 @@ pub fn active_notebook_spks(
         .filter_map(|m| realize(material, network, account, m.index).ok())
         .map(|ident| notes_core::address::p2tr_script_pubkey(&ident.output_x()))
         .collect()
+}
+
+/// The public half of one derived taproot leaf.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicLeaf {
+    pub address: String,
+    pub output_x: [u8; 32],
+}
+
+impl PublicLeaf {
+    /// The leaf at `chain`/`index` of a `tr(...)` descriptor (a fixed
+    /// descriptor only has index 0).
+    fn from_source(src: &FundingSource, chain: usize, index: u32) -> Result<Self, Error> {
+        if index > 0 && !src.is_ranged() {
+            return Err(Error::Xpub("descriptor has no wildcard — only index 0 exists".into()));
+        }
+        let d = src.derive(chain, index)?;
+        let output_x = notes_core::address::p2tr_x_of_spk(&d.spk)
+            .ok_or_else(|| Error::Xpub("descriptor does not derive a taproot output".into()))?;
+        Ok(PublicLeaf { address: d.address, output_x })
+    }
+
+    pub fn spk(&self) -> Vec<u8> {
+        notes_core::address::p2tr_script_pubkey(&self.output_x)
+    }
+}
+
+/// Where a wallet's notebook addresses come from.
+#[allow(clippy::large_enum_variant)]
+enum NotebookKeys {
+    /// The account's `tr(...)` descriptor: chain 0 holds the notebooks,
+    /// chain 1 the change.
+    Account(FundingSource),
+    /// A WIF or hex key: one address, whatever the index.
+    Single(PublicLeaf),
+}
+
+/// Everything public about one account of a wallet, computed once from its
+/// key so that address lists, ownership checks and scans need no secret.
+/// Every answer equals the one [`realize`], [`realize_change`] and
+/// [`crate::spending`] give for the same key, network and account.
+///
+/// Public is not harmless: the account descriptor links every address, and
+/// with one leaf key it gives the account's private key. So no `Debug`.
+pub struct WalletPublic {
+    pub network: Network,
+    pub account: u32,
+    /// [`KeyMaterial::is_hierarchical`].
+    pub hierarchical: bool,
+    /// [`KeyMaterial::is_multi_notebook`].
+    pub multi_notebook: bool,
+    /// The account's `tr(...)` descriptor, as
+    /// [`crate::keyexport::ExportFormats`] renders it.
+    pub descriptor: Option<String>,
+    /// The BIP-84 spending wallet, when the key can derive one.
+    pub spending: Option<FundingSource>,
+    pub spending_descriptor: Option<String>,
+    watch: bool,
+    notebooks: NotebookKeys,
+}
+
+impl WalletPublic {
+    pub fn new(material_str: &str, network: Network, account: u32) -> Result<Self, Error> {
+        let material = parse_key_material(material_str, network)?;
+        // The one place that renders the account descriptor.
+        let formats = crate::keyexport::export_formats(material_str, network, account, 0)?;
+        let notebooks = match (&material, &formats.descriptor) {
+            (KeyMaterial::Xpub(src), _) => NotebookKeys::Account(src.clone()),
+            (_, Some(d)) => NotebookKeys::Account(FundingSource::parse(d, network)?),
+            (_, None) => {
+                let id = realize(&material, network, account, 0)?;
+                NotebookKeys::Single(PublicLeaf { output_x: id.output_x(), address: id.address })
+            }
+        };
+        let spending_descriptor = crate::spending::can_derive_spending(&material)
+            .then(|| crate::spending::funding_descriptor(&material, network, account))
+            .transpose()?;
+        let spending =
+            spending_descriptor.as_deref().map(|d| FundingSource::parse(d, network)).transpose()?;
+        Ok(WalletPublic {
+            network,
+            account,
+            hierarchical: material.is_hierarchical(),
+            multi_notebook: material.is_multi_notebook(),
+            descriptor: formats.descriptor.clone(),
+            spending,
+            spending_descriptor,
+            watch: material.is_watch(),
+            notebooks,
+        })
+    }
+
+    /// Notebook `index`: the public half of [`realize`].
+    pub fn notebook(&self, index: u32) -> Result<PublicLeaf, Error> {
+        match &self.notebooks {
+            NotebookKeys::Account(src) => PublicLeaf::from_source(src, 0, index),
+            NotebookKeys::Single(leaf) => Ok(leaf.clone()),
+        }
+    }
+
+    /// Change address `index`: the public half of [`realize_change`], and
+    /// like it an error for a single key and for a watch-only wallet, whose
+    /// coins are spent through its descriptor.
+    pub fn change(&self, index: u32) -> Result<PublicLeaf, Error> {
+        match &self.notebooks {
+            NotebookKeys::Account(src) if !self.watch => PublicLeaf::from_source(src, 1, index),
+            _ => Err(Error::Funding(CHANGE_NEEDS_HD.into())),
+        }
+    }
+
+    /// What [`crate::chain::scan_change_chain_watch`] walks: the account
+    /// descriptor, watch-only included. `None` for a single key, which has
+    /// no change chain.
+    pub fn change_source(&self) -> Option<&FundingSource> {
+        match &self.notebooks {
+            NotebookKeys::Account(src) => Some(src),
+            NotebookKeys::Single(_) => None,
+        }
+    }
+
+    /// [`active_notebook_spks`] without the key.
+    pub fn active_notebook_spks(&self, ix: &crate::notebooks::NotebookIndex) -> Vec<Vec<u8>> {
+        ix.active(self.account).filter_map(|m| self.notebook(m.index).ok()).map(|l| l.spk()).collect()
+    }
 }
 
 #[cfg(test)]

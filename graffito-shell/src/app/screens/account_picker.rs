@@ -71,15 +71,13 @@ impl State {
 /// of the ACTIVE account: create-notebook / consolidate-destination rows).
 pub(in crate::app) fn index_rows_from(&self, start: u32, count: u32) -> Vec<crate::AccountItem> {
     let st = self;
-    let Some(material_str) = st.keys.material.as_deref() else { return vec![] };
-    let Ok(material) = parse_key_material(material_str, st.network) else { return vec![] };
+    let Some(wallet) = st.wallet_public() else { return vec![] };
     let active = st.ident.as_ref().map(|i| i.index);
     (start..start.saturating_add(count).min(MAX_INDEX))
         .map_while(|i| {
-            let ident = realize(&material, st.network, st.account, i).ok()?;
             Some(crate::AccountItem {
                 index: i as i32,
-                address: ident.address.into(),
+                address: wallet.notebook(i).ok()?.address,
                 active: active == Some(i),
                 pill: "".into(),
                 balance: "".into(),

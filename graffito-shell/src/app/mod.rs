@@ -44,14 +44,14 @@ use std::rc::Rc;
 use app_core::bitcoin;
 use app_core::chain::{
     explorer_presets, explorer_tx_url, node_backend_label, node_presets,
-    scan_change_chain, scan_change_chain_watch, AddrStats, AnyTransport, ChainClient, ChangeCoin,
+    scan_change_chain_watch, AddrStats, AnyTransport, ChainClient, ChangeCoin,
     NodeStatus, Transport, TxLookupStatus,
 };
 use app_core::compose::ComposeRequest;
 use app_core::funding::{FundingSource, FundingUtxo, FundingWallet};
 use app_core::identity::{
-    active_notebook_spks, index_fp8,
-    parse_key_material, realize, realize_change, AppIdentity,
+    index_fp8,
+    parse_key_material, realize, realize_change, AppIdentity, WalletPublic,
 };
 use app_core::notebooks::{NotebookIndex, SpendingAddr};
 use app_core::psbt_build::{
@@ -471,10 +471,14 @@ pub struct State {
     /// rolls, the imported ML-KEM key, revealed key formats, the generated
     /// passphrase, session RPC credentials): see `key_state.rs`.
     pub(in crate::app) keys: KeyState,
+    /// The public side of the active wallet, set by `activate()` with the key
+    /// and cleared with it on an identity reset. Read it through
+    /// `wallet_public()`, which checks the network and account.
+    pub(in crate::app) wallet_public: Option<Arc<WalletPublic>>,
     /// Bitcoin Core RPC ranged-watch descriptors (U7,
     /// `../plans/PLAN-graffito-app-core-rpc.md` §2.2's "ranged descriptor
     /// import" finally gets a caller) for the ACTIVE (identity, account,
-    /// network) — computed ONCE by `activate()` from `material` via
+    /// network) — computed ONCE by `activate()` from `wallet_public` via
     /// `app_core::chain::identity_watch_descriptors` and cloned into every
     /// `open_client_watched` call from here, rather than re-derived (a
     /// handful of secp256k1 scalar multiplications each) on every one of
@@ -621,12 +625,12 @@ pub struct State {
     /// [`app_core::identity::realize_change`]) for the ACTIVE account —
     /// account-level (one change chain per account), not per-notebook.
     /// Gap-walked alongside every wallet-stores rescan
-    /// ([`scan_change_chain`], gap 1 — external taproot wallets allocate
+    /// ([`scan_change_chain_watch`], gap 1 — external taproot wallets allocate
     /// change sequentially, so the app's own usage never leaves a gap) and
     /// folded into the Coins screen's unified coin list, each row tagged
     /// "change" (Sal's decision: ONE balance, not a separate segment —
     /// see `update_wallet_coins`). Empty for watch/WIF/hex identities
-    /// (`scan_change_chain` is a no-op for non-hierarchical material).
+    /// (a WIF or hex key has no change chain to scan).
     /// The wallet Sweep consumes these too (unit 4, see
     /// `../plans/PLAN-graffito-app-taproot-change.md`): `build_sweep_confirm`
     /// derives each unique chain-1 index's owner via `realize_change` and
@@ -1538,6 +1542,7 @@ impl State {
             notebooks_fp8: None,
             nb_addrs: Vec::new(),
             xacct_addrs: Vec::new(),
+            wallet_public: None,
             discovery_pending: false,
             wconsol: None,
             spending_capable: false,
@@ -1885,6 +1890,8 @@ mod read_path_tests;
 mod review_plaintext_tests;
 #[cfg(test)]
 mod money_text_tests;
+#[cfg(test)]
+mod wallet_public_tests;
 #[cfg(test)]
 mod funding_activation_tests;
 #[cfg(test)]

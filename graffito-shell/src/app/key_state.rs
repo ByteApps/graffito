@@ -164,6 +164,8 @@ impl State {
             parse_key_material(material_str, st.network).map_err(|e| e.to_string())?;
         let ident =
             realize(&material, st.network, st.account, st.nb_index).map_err(|e| e.to_string())?;
+        let public =
+            WalletPublic::new(material_str, st.network, st.account).map_err(|e| e.to_string())?;
         if persist {
             // Overwrites any existing entry — including one the user just chose to
             // ignore at the "Restore saved key" door. Safe by construction: the
@@ -186,22 +188,10 @@ impl State {
         // rather than on every one of `open_client_watched`'s call sites.
         // Cheap to always compute regardless of the active backend — it's only
         // READ when `open_client_watched` finds a Core transport underneath.
-        st.core_rpc_watch =
-            app_core::chain::identity_watch_descriptors(material_str.trim(), st.network, st.account);
-        // Funding-unification M3: the spending wallet is per (identity,
-        // account) — reset session state on every activate() (boot, network/
-        // account switch, identity reset→reimport) and recompute capability
-        // from the fresh material. Cheap: no chain call, just a key-type check.
-        st.spending_capable = app_core::spending::can_derive_spending(&material);
-        st.spending_source = None;
-        st.spending_coins.clear();
-        st.spending_scanned = false;
-        // Home's notes-list window (history-scaling): activate() is the sole
-        // choke point for every notebook/account/network/identity switch —
-        // an expanded list from the PREVIOUSLY active notebook must never
-        // leak into a freshly opened one, so every activation starts
-        // collapsed again (see `update_home_notes`).
-        st.home_notes_shown = NOTES_WINDOW;
+        st.core_rpc_watch = app_core::chain::identity_watch_descriptors(&public);
+        st.spending_capable = public.spending.is_some();
+        st.wallet_public = Some(Arc::new(public));
+        st.reset_session_lists();
         // Taproot change-chain coins are per (identity, account, network) — but
         // UNLIKE the spending wallet above, they must survive a mere notebook
         // switch WITHIN the same context: they're account-level (shared by every
@@ -252,13 +242,7 @@ impl State {
                 st.load_backend_settings(); // the fields show the stored node
             }
         }
-        // The note-size limit is a device-level Settings choice: apply it to
-        // whichever notebook is being activated (stores of users who never
-        // touched the pill keep their own value).
-        if let Some(c) = st.chunk {
-            store.chunk_size = c;
-        }
-        store.lock_time = st.lock_time_policy;
+        st.stamp_device_settings(&mut store);
         println!(
             "cb: identity kind={} account={} index={} network={} address={}",
             ident.kind,
@@ -363,6 +347,50 @@ impl State {
             st.end_key_lost();
         }
         Ok(())
+    }
+
+    /// The public side of the active wallet (see [`WalletPublic`]): what
+    /// address lists, ownership checks and scans read instead of the key.
+    /// `None` when nothing is active, and when the network or account has
+    /// moved on without an activation, so it never answers for another wallet.
+    pub(in crate::app) fn wallet_public(&self) -> Option<&Arc<WalletPublic>> {
+        self.wallet_public.as_ref().filter(|w| w.network == self.network && w.account == self.account)
+    }
+
+    /// Session lists that start over with every activation and store reload.
+    fn reset_session_lists(&mut self) {
+        // Funding-unification M3: the spending wallet's session state is per
+        // (identity, account).
+        self.spending_source = None;
+        self.spending_coins.clear();
+        self.spending_scanned = false;
+        // Home's notes-list window (history-scaling): an expanded list from
+        // the PREVIOUSLY active notebook must never leak into a freshly
+        // opened one (see `update_home_notes`).
+        self.home_notes_shown = NOTES_WINDOW;
+    }
+
+    /// The device-level Settings choices every loaded store takes (stores of
+    /// users who never touched the note-size pill keep their own value).
+    fn stamp_device_settings(&self, store: &mut Store) {
+        if let Some(c) = self.chunk {
+            store.chunk_size = c;
+        }
+        store.lock_time = self.lock_time_policy;
+    }
+
+    /// Read the open notebook's store again after its file was changed on
+    /// disk. The same wallet and notebook stay open, so no key is needed. A
+    /// file that cannot be read leaves the store in memory as it is.
+    pub(in crate::app) fn reload_active_store(&mut self) {
+        self.reset_session_lists();
+        let Some(Ok(mut store)) = self.store_path().map(|p| Store::load(&p)) else { return };
+        self.stamp_device_settings(&mut store);
+        if let Some(ix) = &self.notebooks {
+            store.spending = ix.spending_for(self.account);
+        }
+        self.store = Some(store);
+        self.save_store();
     }
 }
 

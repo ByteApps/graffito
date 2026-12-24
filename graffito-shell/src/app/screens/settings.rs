@@ -1060,26 +1060,15 @@ pub fn update_settings_identity(&mut self) {
     // home — see `update_identity_flags`.
     st.update_identity_flags();
     st.refresh_key_protection();
-    st.view.settings.settings_hierarchical = st.keys.material
-            .as_deref()
-            .map(|m| is_hierarchical(m, st.network))
-            .unwrap_or(false);
+    let hierarchical = st.wallet_public().is_some_and(|w| w.hierarchical);
+    st.view.settings.settings_hierarchical = hierarchical;
     if let Some(i) = &st.ident {
         let (active_n, archived_n) = st
             .notebooks
             .as_ref()
             .map(|ix| (ix.active(st.account).count(), ix.archived_count(st.account)))
             .unwrap_or((0, 0));
-        let acct_part = if st
-            .keys.material
-            .as_deref()
-            .map(|m| is_hierarchical(m, st.network))
-            .unwrap_or(false)
-        {
-            format!(" · account {}", st.account)
-        } else {
-            String::new()
-        };
+        let acct_part = if hierarchical { format!(" · account {}", st.account) } else { String::new() };
         st.view.settings.settings_identity = format!(
                 "{}{} · {}{acct_part} · {} notebook{}{}",
                 i.kind,

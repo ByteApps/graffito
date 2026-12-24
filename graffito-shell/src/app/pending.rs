@@ -550,7 +550,7 @@ pub struct WalletStoresRefreshResult {
     /// active one.
     pub results: Vec<NotebookBundleResult>,
     /// Taproot change-chain gap walk (unit 3, `../plans/PLAN-graffito-app-taproot-change.md`) —
-    /// `scan_change_chain` gap 1, account-level (folded into the SAME
+    /// `scan_change_chain_watch` gap 1, account-level (folded into the SAME
     /// (fp8, network, account) staleness guard the notebook results use
     /// above, so no separate guard is needed on apply). `Err` on a
     /// transport/parse failure; empty `Ok` for watch/WIF/hex material
@@ -1041,19 +1041,10 @@ pub fn wallet_stores_refresh_async(&mut self, purpose: WalletStoresPurpose) {
         .flat_map(|t| t.txids.iter().cloned())
         .collect();
     let dropped_checks = gather_dropped_checks(st.store.as_ref().unwrap());
-    // Taproot change-chain scan (unit 3): cloned here (worker-thread parse,
-    // same convention `spending_scan_async` uses for its own material
-    // clone) so the gap walk runs alongside the notebook rescans instead of
-    // needing a separate kick. `None` (no cached material this session)
-    // yields an empty result with no chain call — matches
-    // `scan_change_chain`'s own "nothing to walk" shape for watch/WIF/hex.
-    let material_for_change = st.keys.material.clone();
-    // Unit 6: a WATCH identity has no material `realize_change` can use
-    // (it errors on Xpub) — its chain-1 change chain lives in the SAME
-    // `tr(.../<0;1>/*)` descriptor `watch_source()` already exposes for
-    // sweep/consolidate, so scan it via `scan_change_chain_watch` instead.
-    let is_watch = st.ident.as_ref().map(|i| i.is_watch()).unwrap_or(false);
-    let watch_src_for_change = st.ident.as_ref().and_then(|i| i.watch_source()).cloned();
+    // Taproot change-chain scan (unit 3): the gap walk runs alongside the
+    // notebook rescans instead of needing a separate kick, over the account's
+    // public descriptor. `None` (a WIF or hex key) has nothing to walk.
+    let change_source = st.wallet_public().and_then(|w| w.change_source()).cloned();
     let key = format!("wstores/{fp8}/{}/{account}", network.as_str());
     let creds = st.core_rpc_creds_for(&base, network);
     let core_watch = st.core_rpc_watch.clone();
@@ -1072,7 +1063,6 @@ pub fn wallet_stores_refresh_async(&mut self, purpose: WalletStoresPurpose) {
                     .map(|(index, _)| NotebookBundleResult { index, bundle: Err(msg.clone()) })
                     .collect();
                 let current_statuses = pending_txids.iter().map(|t| (t.clone(), None)).collect();
-                drop(material_for_change); // Zeroizing, same as the success path.
                 let r = WalletStoresRefreshResult {
                     purpose,
                     fp8,
@@ -1104,22 +1094,10 @@ pub fn wallet_stores_refresh_async(&mut self, purpose: WalletStoresPurpose) {
             current_address.as_deref().unwrap_or_default(),
             &dropped_checks,
         );
-        let change = if is_watch {
-            // Unit 6: watch-only walks the descriptor's own chain-1 range —
-            // no material to parse, no material to zeroize.
-            match &watch_src_for_change {
-                Some(src) => scan_change_chain_watch(&client, src, 1).map_err(|e| format!("{e}")),
-                None => Ok(Vec::new()),
-            }
-        } else {
-            match material_for_change.as_deref().map(|m| parse_key_material(m, network)) {
-                Some(Ok(material)) => scan_change_chain(&client, &material, network, account, 1)
-                    .map_err(|e| format!("{e}")),
-                Some(Err(e)) => Err(e.to_string()),
-                None => Ok(Vec::new()),
-            }
+        let change = match &change_source {
+            Some(src) => scan_change_chain_watch(&client, src, 1).map_err(|e| format!("{e}")),
+            None => Ok(Vec::new()),
         };
-        drop(material_for_change); // Zeroizing — wiped as soon as the scan is done
         let r = WalletStoresRefreshResult {
             purpose,
             fp8,
@@ -1418,14 +1396,11 @@ pub fn apply_wconsol_broadcast_result(&mut self, r: WConsolBroadcastResult) {
     }
     match r.result {
         Ok(txid) => {
-            let material_str = st.keys.material.clone();
-            let dest_ident_ok = material_str
-                .as_deref()
-                .and_then(|m| parse_key_material(m, snap.network).ok())
-                .and_then(|material| realize(&material, snap.network, snap.account, snap.dest_index).ok());
-            if let Some(dest_ident) = dest_ident_ok {
+            // Public data only: this can land long after the key was used.
+            let dest = st.wallet_public().and_then(|w| w.notebook(snap.dest_index).ok());
+            if let Some(dest) = dest {
                 let mut dstore = st.notebook_store(snap.dest_index)
-                    .unwrap_or_else(|| Store::new(&dest_ident.output_x(), snap.network));
+                    .unwrap_or_else(|| Store::new(&dest.output_x, snap.network));
                 dstore.record_tx(
                     "consolidate",
                     txid.clone(),
@@ -1481,9 +1456,7 @@ pub fn apply_wconsol_broadcast_result(&mut self, r: WConsolBroadcastResult) {
             // Reload the active store from disk (it may be source and/or
             // dest), then land on the list — the wallet-level money flow's
             // home.
-            if let Some(m) = material_str {
-                let _ = st.activate(&m, false);
-            }
+            st.reload_active_store();
             st.update_notebook_list();
             println!(
                 "cb: wallet-consolidate txid={txid} coins={} notebooks={} value={} fee={}",
@@ -2004,7 +1977,7 @@ pub fn maybe_start_discovery(&mut self) {
         return;
     }
     let Some(base) = st.base_url() else { return };
-    let Some(material_str) = st.keys.material.clone() else { return };
+    let Some(wallet) = st.wallet_public().cloned() else { return };
     let Some(fp8) = st.notebooks_fp8.clone() else { return };
     let network = st.network;
     let account = st.account;
@@ -2020,28 +1993,17 @@ pub fn maybe_start_discovery(&mut self) {
     let weak = st.poster.clone();
     let job = move || {
         let _net_guard = NetOpGuard::new(weak.clone());
-        let found = parse_key_material(&material_str, network)
-            .map(|material| {
-                // A malformed node URL degrades exactly like any other
-                // transport error here — best-effort, empty result.
-                match open_client_watched(&base, network, creds, &core_watch) {
-                    Ok(client) => {
-                        // gap=1 (Sal 2026-07-23): notebooks are used
-                        // sequentially from index 0, so stop at the first
-                        // unused receive index. Misses only a FUNDED notebook
-                        // stranded behind a skipped-empty one (recover by
-                        // manually creating a notebook at that index); an
-                        // unfunded notebook has no on-chain trace to discover
-                        // anyway.
-                        app_core::chain::discover_indexes(
-                            &client, &material, network, account, &known, 1,
-                        )
-                    }
-                    Err(_) => Vec::new(),
-                }
-            })
-            .unwrap_or_default();
-        drop(material_str); // Zeroizing — wiped as soon as the walk is done
+        // A malformed node URL degrades exactly like any other transport
+        // error here — best-effort, empty result.
+        let found = match open_client_watched(&base, network, creds, &core_watch) {
+            // gap=1: notebooks are used sequentially from index 0, so stop at
+            // the first unused receive index. Misses only a FUNDED notebook
+            // stranded behind a skipped-empty one (recover by manually
+            // creating a notebook at that index); an unfunded notebook has no
+            // on-chain trace to discover anyway.
+            Ok(client) => app_core::chain::discover_indexes(&client, &wallet, &known, 1),
+            Err(_) => Vec::new(),
+        };
         let r = DiscoveryResult { fp8, network, account, found };
         post(&weak, move |st| st.apply_discovery_result(r));
     };
@@ -3000,7 +2962,7 @@ pub fn spending_scan_async(&mut self, gap: u32, start: SpendingScanStart) {
         st.join_spending_scan(gap, start);
         return;
     }
-    let Some(material) = st.keys.material.clone() else { return };
+    let Some(source) = st.wallet_public().and_then(|w| w.spending.clone()) else { return };
     let Some(base) = st.base_url() else { return };
     let network = st.network;
     let account = st.account;
@@ -3011,11 +2973,6 @@ pub fn spending_scan_async(&mut self, gap: u32, start: SpendingScanStart) {
     let weak = st.poster.clone();
     let job = move || {
         let _net_guard = NetOpGuard::new(weak.clone());
-        let material_parsed = parse_key_material(&material, network);
-        let source = material_parsed
-            .as_ref()
-            .map_err(|e| e.to_string())
-            .and_then(|m| app_core::spending::funding_source(m, network, account).map_err(|e| e.to_string()));
         let client = open_client_watched(&base, network, creds, &core_watch).map_err(|e| e.to_string());
         // ONE merged walk (network-efficiency, 2026-07-23): `scan_funding`
         // now reports used addresses (receive AND change — so OWN-detection
@@ -3024,10 +2981,7 @@ pub fn spending_scan_async(&mut self, gap: u32, start: SpendingScanStart) {
         // spendable coins in the same pass — no separate `discover_spending`
         // gap-walk needed. `gap` is SPENDING_GAP_SHALLOW for the automatic
         // scan or SPENDING_GAP_DEEP for the manual deep scan.
-        let scan = source.and_then(|src| {
-            client.and_then(|c| c.scan_funding(&src, gap).map_err(|e| e.to_string()))
-        });
-        drop(material); // Zeroizing — wiped as soon as the scan is done
+        let scan = client.and_then(|c| c.scan_funding(&source, gap).map_err(|e| e.to_string()));
         let r = SpendingRefreshResult { fp8, network, account, scan };
         post(&weak, move |st| st.apply_spending_refresh_result(r));
     };
@@ -3074,7 +3028,7 @@ fn after_stale_spending_scan(&mut self, joined: Option<JoinedSpendingScan>) {
     }
 }
 
-/// Derive `spending_source` on demand from the session key material. The
+/// Set `spending_source` on demand from the wallet's public data. The
 /// descriptor needs no network scan — it was only ever populated by
 /// [`apply_spending_refresh_result`], which made scan-independent flows
 /// ("Sweep notebook funds here", spending consolidate — both only need the
@@ -3085,11 +3039,7 @@ pub fn ensure_spending_source(&mut self) {
     if st.spending_source.is_some() || !st.spending_capable {
         return;
     }
-    if let Some(material) = st.keys.material.as_ref() {
-        if let Ok(m) = parse_key_material(material.as_str(), st.network) {
-            st.spending_source = app_core::spending::funding_source(&m, st.network, st.account).ok();
-        }
-    }
+    st.spending_source = st.wallet_public().and_then(|w| w.spending.clone());
 }
 
 /// The UI-thread half of [`spending_refresh_async`]: cache the coins +
@@ -3126,11 +3076,7 @@ pub fn apply_spending_refresh_result(&mut self, r: SpendingRefreshResult) {
             }
             st.save_spending();
             st.spending_coins = scan.utxos;
-            if let Some(material) = st.keys.material.as_ref() {
-                if let Ok(m) = parse_key_material(material.as_str(), st.network) {
-                    st.spending_source = app_core::spending::funding_source(&m, st.network, st.account).ok();
-                }
-            }
+            st.spending_source = st.wallet_public().and_then(|w| w.spending.clone());
             st.save_store();
             st.spending_scanned = true;
             let balance: u64 = st.spending_coins.iter().map(|c| c.value).sum();

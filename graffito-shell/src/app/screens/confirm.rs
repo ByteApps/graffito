@@ -482,16 +482,7 @@ pub fn record_watch_spend(&mut self, ws: &WatchSpend, txid: &str, raw: &str, vsi
 /// see the spending/mixed compose call sites below.
 pub fn confirm_self_spks(&self) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     let st = self;
-    let mut self_spks: Vec<Vec<u8>> = Vec::new();
-    if let (Some(ix), Some(material_str)) = (&st.notebooks, st.keys.material.as_deref()) {
-        if let Ok(material) = parse_key_material(material_str, st.network) {
-            for m in ix.active(st.account) {
-                if let Ok(ident) = realize(&material, st.network, st.account, m.index) {
-                    self_spks.push(p2tr_script_pubkey(&ident.output_x()));
-                }
-            }
-        }
-    }
+    let mut self_spks = st.notebook_spks_for();
     let spending_spks = st.store.as_ref().map(|s| s.spending_self_spks()).unwrap_or_default();
     self_spks.extend(spending_spks.iter().cloned());
     (self_spks, spending_spks)
@@ -500,18 +491,14 @@ pub fn confirm_self_spks(&self) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
 /// The DISPLAY-OWNER anchor set (notes-core rev 6e36a23) for the CURRENT
 /// identity's account — every ACTIVE notebook's own spk, in index order,
 /// fed to `Store::apply_bundle`/`apply_bundle_watch` alongside a scan.
-/// Mirrors `confirm_self_spks`'s notebook enumeration exactly (same
-/// `ix.active(account)` + `realize` walk via `active_notebook_spks`) but
-/// omits the spending wallet's addresses, which must never be in this
-/// set. Empty when there's no material/notebooks index yet (non-
-/// hierarchical key material, or before the first notebook loads) —
+/// `confirm_self_spks` adds the spending wallet's addresses to it, which
+/// must never be in this set. Empty when there's no wallet or notebooks
+/// index yet —
 /// `Store::apply_bundle*` treat an empty slice as a strict no-op.
 pub fn notebook_spks_for(&self) -> Vec<Vec<u8>> {
     let st = self;
-    match (&st.notebooks, st.keys.material.as_deref()) {
-        (Some(ix), Some(material_str)) => parse_key_material(material_str, st.network)
-            .map(|material| active_notebook_spks(&material, st.network, st.account, ix))
-            .unwrap_or_default(),
+    match (&st.notebooks, st.wallet_public()) {
+        (Some(ix), Some(wallet)) => wallet.active_notebook_spks(ix),
         _ => Vec::new(),
     }
 }
@@ -529,22 +516,17 @@ pub fn notebook_spks_for(&self) -> Vec<Vec<u8>> {
 /// "Unknown" after a fresh install or on a disk-loaded non-active store,
 /// where that snapshot is empty or stale.
 ///
-/// Empty for watch-only or non-hierarchical material (`spending::
-/// window_spks` mirrors `can_derive_spending`, so a watch identity — which
-/// has no spending wallet — degrades to today's byte-identical behavior)
-/// or when there's no notebooks index / material loaded yet.
+/// Empty for a watch-only or non-hierarchical wallet (no spending wallet)
+/// or when there's no notebooks index / wallet loaded yet.
 pub fn spending_window_spks_for(&self) -> Vec<Vec<u8>> {
     let st = self;
-    let (Some(ix), Some(material_str)) = (&st.notebooks, st.keys.material.as_deref()) else {
-        return Vec::new();
-    };
-    let Ok(material) = parse_key_material(material_str, st.network) else {
+    let (Some(ix), Some(source)) = (&st.notebooks, st.wallet_public().and_then(|w| w.spending.as_ref())) else {
         return Vec::new();
     };
     let section = ix.spending_for(st.account);
     let discovered_next_index = section.next_receive.max(section.next_change);
     let upto = SPENDING_WINDOW_MIN.max(discovered_next_index.saturating_add(SPENDING_WINDOW_BUFFER));
-    app_core::spending::window_spks(&material, st.network, st.account, upto).unwrap_or_default()
+    app_core::spending::source_window_spks(source, upto).unwrap_or_default()
 }
 
 /// `ConfirmCtx.prevouts` for a STORED pending record's inputs — used by
@@ -589,7 +571,18 @@ pub fn stored_record_prevouts(&self, ref_id: &str, is_note: bool) -> HashMap<Str
     let Some(rec) = store.txs.iter().find(|t| t.txids.iter().any(|x| x == ref_id)) else {
         return HashMap::new();
     };
-    let material = st.keys.material.as_deref().and_then(|m| parse_key_material(m, st.network).ok());
+    // This account's notebooks need no key. Only an old record that spent
+    // from ANOTHER account does, parsed when the first such input is met.
+    let material = std::cell::LazyCell::new(|| {
+        st.keys.material.as_deref().and_then(|m| parse_key_material(m, st.network).ok())
+    });
+    let address_of = |acct: u32, idx: u32| {
+        if acct == st.account {
+            st.wallet_public()?.notebook(idx).ok().map(|l| l.address)
+        } else {
+            realize(material.as_ref()?, st.network, acct, idx).ok().map(|i| i.address)
+        }
+    };
     rec.inputs
         .iter()
         .enumerate()
@@ -601,22 +594,17 @@ pub fn stored_record_prevouts(&self, ref_id: &str, is_note: bool) -> HashMap<Str
             } else {
                 None
             };
-            let info = match (owner, material.as_ref()) {
-                (Some((acct, idx)), Some(m)) => match realize(m, st.network, acct, idx) {
-                    Ok(ident) => app_core::confirm::PrevoutInfo {
-                        value: inp.value,
-                        address: Some(ident.address.clone()),
-                        source: if acct == st.account {
-                            format!("Notebook · {}", st.notebook_display_name(idx))
-                        } else {
-                            format!("Notebook · account {acct}")
-                        },
+            let info = match owner.and_then(|(acct, idx)| Some((acct, idx, address_of(acct, idx)?))) {
+                Some((acct, idx, address)) => app_core::confirm::PrevoutInfo {
+                    value: inp.value,
+                    address: Some(address),
+                    source: if acct == st.account {
+                        format!("Notebook · {}", st.notebook_display_name(idx))
+                    } else {
+                        format!("Notebook · account {acct}")
                     },
-                    Err(_) => {
-                        app_core::confirm::PrevoutInfo { value: inp.value, address: None, source: String::new() }
-                    }
                 },
-                _ => app_core::confirm::PrevoutInfo { value: inp.value, address: None, source: String::new() },
+                None => app_core::confirm::PrevoutInfo { value: inp.value, address: None, source: String::new() },
             };
             (format!("{}:{}", inp.txid, inp.vout), info)
         })

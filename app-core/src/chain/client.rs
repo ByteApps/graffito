@@ -646,9 +646,7 @@ impl<T: Transport> ChainClient<T> {
 /// [`ChainClient::address_probe`].
 pub fn discover_indexes<T: Transport>(
     client: &ChainClient<T>,
-    material: &crate::identity::KeyMaterial,
-    network: Network,
-    account: u32,
+    wallet: &crate::identity::WalletPublic,
     known: &[u32],
     gap: u32,
 ) -> Vec<u32> {
@@ -667,11 +665,11 @@ pub fn discover_indexes<T: Transport>(
             consecutive_unused = 0;
         } else {
             // A fixed (non-ranged) watch descriptor only derives index 0 —
-            // the realize error ends the walk cleanly after that one probe.
-            let Ok(ident) = crate::identity::realize(material, network, account, index) else {
+            // the derive error ends the walk cleanly after that one probe.
+            let Ok(leaf) = wallet.notebook(index) else {
                 break;
             };
-            match client.address_used(&ident.address) {
+            match client.address_used(&leaf.address) {
                 Ok(true) => {
                     found.push(index);
                     consecutive_unused = 0;
@@ -776,8 +774,10 @@ pub fn scan_change_chain<T: Transport>(
     Ok(coins)
 }
 
-/// Watch-only sibling of [`scan_change_chain`] (taproot change-chain unit
-/// 6): gap-walk a WATCH identity's account's taproot CHANGE chain (chain 1
+/// The walk the app runs for every wallet, keyed or watch-only, over
+/// [`crate::identity::WalletPublic::change_source`]: no key reaches a scan
+/// thread. Watch-only sibling of [`scan_change_chain`] (taproot change-chain
+/// unit 6): gap-walk a WATCH identity's account's taproot CHANGE chain (chain 1
 /// of its `tr(.../<0;1>/*)` descriptor, [`crate::funding::FundingSource::derive`])
 /// for spendable coins — `realize_change` (unit 1) errors on Xpub material,
 /// so a watch identity's change chain must come from the descriptor's own
@@ -1062,19 +1062,19 @@ fn classify_tx_inner(tx: &EsploraTx, address: &str, network: Option<Network>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::identity::{parse_key_material, realize, KeyMaterial};
+    use crate::identity::{parse_key_material, KeyMaterial, WalletPublic};
     use super::super::core_rpc::CoreRpcTransport;
 
     // Official BIP-86 account xpub (m/86'/0'/0') — imports as ranged watch
     // material, so discovery walks its real receive chain deterministically.
     const BIP86_ACCT_XPUB: &str = "xpub6BgBgsespWvERF3LHQu6CnqdvfEvtMcQjYrcRzx53QJjSxarj2afYWcLteoGVky7D3UKDP9QyrLprQ3VCECoY49yfdDEHGCtMMj92pReUsQ";
 
-    fn material() -> KeyMaterial {
-        parse_key_material(BIP86_ACCT_XPUB, Network::Mainnet).unwrap()
+    fn wallet() -> WalletPublic {
+        WalletPublic::new(BIP86_ACCT_XPUB, Network::Mainnet, 0).unwrap()
     }
 
     fn addr(i: u32) -> String {
-        realize(&material(), Network::Mainnet, 0, i).unwrap().address
+        wallet().notebook(i).unwrap().address
     }
 
     /// Canned esplora for address probes: history/utxos only at the listed
@@ -1129,21 +1129,21 @@ mod tests {
             ProbeTransport { used: vec![addr(0), addr(2)], fail: false },
             Network::Mainnet,
         );
-        assert_eq!(discover_indexes(&client, &material(), Network::Mainnet, 0, &[], 5), vec![0, 2]);
+        assert_eq!(discover_indexes(&client, &wallet(), &[], 5), vec![0, 2]);
     }
 
     #[test]
     fn discovery_on_fresh_seed_is_empty() {
         let client =
             ChainClient::new(ProbeTransport { used: vec![], fail: false }, Network::Mainnet);
-        assert!(discover_indexes(&client, &material(), Network::Mainnet, 0, &[], 5).is_empty());
+        assert!(discover_indexes(&client, &wallet(), &[], 5).is_empty());
     }
 
     #[test]
     fn discovery_offline_is_best_effort_empty() {
         let client =
             ChainClient::new(ProbeTransport { used: vec![addr(0)], fail: true }, Network::Mainnet);
-        assert!(discover_indexes(&client, &material(), Network::Mainnet, 0, &[], 5).is_empty());
+        assert!(discover_indexes(&client, &wallet(), &[], 5).is_empty());
     }
 
     /// Same as `ProbeTransport` but records every path fetched, so a test
@@ -1178,7 +1178,7 @@ mod tests {
         let transport =
             LoggingProbeTransport { used: vec![addr(2)], log: std::cell::RefCell::new(Vec::new()) };
         let client = ChainClient::new(transport, Network::Mainnet);
-        let found = discover_indexes(&client, &material(), Network::Mainnet, 0, &[0], 5);
+        let found = discover_indexes(&client, &wallet(), &[0], 5);
         // found INCLUDES the known index 0 (a used notebook — counted so the
         // caller's found=total/added=new stays right) plus the discovered 2 —
         // but index 0 was NOT probed (asserted below).
@@ -1199,7 +1199,7 @@ mod tests {
         let transport =
             LoggingProbeTransport { used: vec![], log: std::cell::RefCell::new(Vec::new()) };
         let client = ChainClient::new(transport, Network::Mainnet);
-        let found = discover_indexes(&client, &material(), Network::Mainnet, 0, &[0], 5);
+        let found = discover_indexes(&client, &wallet(), &[0], 5);
         // Only the known index 0 is in `found` (counted, not probed); nothing
         // else on-chain, so no higher index is discovered.
         assert_eq!(found, vec![0]);

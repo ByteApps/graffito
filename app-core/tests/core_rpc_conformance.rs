@@ -1090,6 +1090,7 @@ fn build_conformance_fixture() -> ConformanceFixture {
 
     let wallet = ScenarioWallet {
         material,
+        public: app_core::identity::WalletPublic::new(TEST_MNEMONIC, network, account).expect("public wallet data"),
         notebook_watch,
         spending: spending_src,
         account,

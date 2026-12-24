@@ -664,13 +664,6 @@ pub(in crate::app) fn is_hierarchical(material_str: &str, network: Network) -> b
     parse_key_material(material_str, network).map(|m| m.is_hierarchical()).unwrap_or(false)
 }
 
-/// Whether the material can hold more than one notebook (receive indexes
-/// of one account) — everything but raw WIF/hex keys, including ranged
-/// watch-only descriptors.
-pub(in crate::app) fn is_multi_notebook(material_str: &str, network: Network) -> bool {
-    parse_key_material(material_str, network).map(|m| m.is_multi_notebook()).unwrap_or(false)
-}
-
 /// Populate the Settings screen's identity/network/note-size fields from
 /// current state. Called by `update_home` (fresh whenever a notebook home
 /// renders) AND by `on_settings_open` — so Settings is correct even when the
