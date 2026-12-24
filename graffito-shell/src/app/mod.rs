@@ -11,6 +11,7 @@ pub mod pending;
 pub mod screens;
 pub mod util;
 pub mod key_state;
+mod seed_cell;
 
 pub use graffito_platform::keychain;
 /// The driver lives outside `app`, so the compiler keeps it out of [`KeyState`]
@@ -34,6 +35,7 @@ pub use pending::*;
 pub use screens::*;
 pub use util::*;
 pub use key_state::*;
+use seed_cell::{SeedCell, SeedOrigin};
 
 use crate::Route;
 use std::cell::RefCell;
@@ -538,6 +540,10 @@ pub struct State {
     /// create in that window is guarded too, without an extra keychain call.
     /// Cleared by `apply_unlock_result` / `apply_saved_key_probe`.
     pub(crate) boot_check_pending: bool,
+    /// The wallet that was open when the saved key was last asked for (the boot
+    /// check or Welcome's restore): `wallet_gen` and the active address. An
+    /// answer that finds another one is dropped ([`State::unlock_is_late`]).
+    pub(in crate::app) unlock_asked: Option<(u64, Option<String>)>,
     /// What Welcome is waiting for; published (with `boot_check_pending`) as
     /// `OnboardingView::welcome_busy` by [`State::settle_create_guard`]. Set
     /// when a Welcome action is accepted, cleared by [`State::answer_welcome`]
@@ -1462,7 +1468,7 @@ impl State {
                 core_rpc_login_dropped: Default::default(),
                 pq_passphrase_generated: None,
                 pq_imported: None,
-                material: None,
+                material: Default::default(),
                 pending_import: None,
                 pending_mnemonic: None,
                 dice_rolls: Zeroizing::new(String::new()),
@@ -1524,6 +1530,7 @@ impl State {
             welcome_answers: 0,
             create_replace_ack: CreateReplaceAck::None,
             boot_check_pending: false,
+            unlock_asked: None,
             welcome_busy: WelcomeBusy::Idle,
             new_word_count: 12,
             quiz_indices: Vec::new(),
@@ -1677,6 +1684,7 @@ pub fn enter_first_run_terms(&mut self) {
 /// ([`State::create_refused_or_checking`]) and an acknowledgement is ignored.
 pub fn begin_boot_saved_key_check(&mut self) {
     self.boot_check_pending = true;
+    self.note_unlock_asked();
     self.settle_create_guard();
 }
 
@@ -1896,6 +1904,8 @@ mod review_plaintext_tests;
 mod money_text_tests;
 #[cfg(test)]
 mod wallet_public_tests;
+#[cfg(test)]
+mod seed_cell_tests;
 #[cfg(test)]
 mod funding_activation_tests;
 #[cfg(test)]

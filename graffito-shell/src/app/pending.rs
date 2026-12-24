@@ -2636,7 +2636,7 @@ pub fn apply_wallet_stores_refresh_result(&mut self, r: WalletStoresRefreshResul
     // What this screen shows, before a result is applied and says its own.
     let shown = st.view.ui.status.clone();
     let material =
-        st.keys.material.as_deref().and_then(|m| parse_key_material(m, st.network).ok());
+        st.seed_for("scan-results").and_then(|m| parse_key_material(&m, st.network).ok());
     let notebook_spks = st.notebook_spks_for();
     // Spending-self-notes fix (Unit A): derived ONCE for this whole
     // wallet-wide pass and reused across every notebook below — the

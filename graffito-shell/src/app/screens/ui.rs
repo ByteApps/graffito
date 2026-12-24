@@ -32,22 +32,30 @@ pub fn on_dice_clear(&mut self) {
 pub fn on_set_icloud_backup(&mut self, enabled: bool) {
         self.icloud_backup = enabled;
         println!("cb: set-icloud-backup {enabled}");
-        if let Some(material) = self.keys.material.clone() {
-            match keychain::store_secret_protected(KEYCHAIN_ACCOUNT, material.trim(), enabled) {
-                Ok(()) => {
-                    // Re-stored under a new sync mode — still a saved key.
-                    self.saved_key_present = true;
-                    self.view.onboarding.saved_key_present = true;
-                    self.view.ui.status = if enabled { "iCloud backup on" } else { "iCloud backup off" }.into();
-                }
-                Err(e) => {
-                    self.view.ui.status = format!("iCloud: {e}").into();
-                    self.icloud_backup = !enabled;
-                    self.view.ui.icloud_backup = !enabled;
-                }
+        let Some(material) = self.seed_or_say_unlock("icloud-backup") else {
+            // Nothing was stored, so an open wallet's switch goes back. With no
+            // wallet yet (Import), it is only the choice for the next save.
+            if self.ident.is_some() {
+                self.icloud_backup = !enabled;
+                self.view.ui.icloud_backup = !enabled;
             }
-            self.refresh_key_protection(); // Settings is open, and a failed store can change it too
+            return;
+        };
+        match keychain::store_secret_protected(KEYCHAIN_ACCOUNT, material.trim(), enabled) {
+            Ok(()) => {
+                self.note_seed_stored();
+                // Re-stored under a new sync mode — still a saved key.
+                self.saved_key_present = true;
+                self.view.onboarding.saved_key_present = true;
+                self.view.ui.status = if enabled { "iCloud backup on" } else { "iCloud backup off" }.into();
+            }
+            Err(e) => {
+                self.view.ui.status = format!("iCloud: {e}").into();
+                self.icloud_backup = !enabled;
+                self.view.ui.icloud_backup = !enabled;
+            }
         }
+        self.refresh_key_protection(); // Settings is open, and a failed store can change it too
     }
 
 pub fn on_paste_compose(&mut self) {
@@ -114,6 +122,11 @@ pub fn apply_unlock_result(&mut self, r: Result<Option<Zeroizing<String>>, Strin
     // whatever the branches (or a panic) do. A branch with a status of its
     // own sets it below.
     s.clear_status_if(crate::copy::BOOT_CHECK_PENDING_STATUS);
+    // Its wallet was reset, or another one opened: the check is over, and what
+    // it found says nothing about the saved key any more.
+    if s.unlock_is_late() {
+        return;
+    }
     // `Ok(None)`: the check proved there is no saved wallet, before any
     // branch ran.
     let proved_none = matches!(r, Ok(None));

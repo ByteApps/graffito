@@ -3897,7 +3897,7 @@ pub fn on_spending_compose_send(&mut self) {
             self.view.ui.status = "no coins selected".into();
             return;
         }
-        let Some(material_str) = self.keys.material.clone() else {
+        let Some(material_str) = self.seed_for("send-spending") else {
             self.view.ui.status = "no identity".into();
             return;
         };
@@ -4245,7 +4245,7 @@ pub fn on_compose_send_mixed(&mut self) {
         // `Zeroizing` leaf secret) drops — and zeroizes — at the end of each
         // loop iteration, never escaping this scope.
         if has_change {
-            let Some(material_str) = self.keys.material.clone() else {
+            let Some(material_str) = self.seed_for("sign-change") else {
                 self.view.ui.status = "no identity".into();
                 return;
             };
@@ -4280,7 +4280,7 @@ pub fn on_compose_send_mixed(&mut self) {
         }
         let spending_funding_utxos = app_core::mixed::spending_funding_utxos(&coins);
         if !spending_funding_utxos.is_empty() {
-            let Some(material_str) = self.keys.material.clone() else {
+            let Some(material_str) = self.seed_for("sign-spending") else {
                 self.view.ui.status = "no identity".into();
                 return;
             };

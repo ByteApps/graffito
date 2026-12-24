@@ -78,7 +78,10 @@ impl State {
 pub fn on_private_select(&mut self, fmt: String) {
         let fmt = fmt.as_str();
         if fmt == "hex" || fmt == "wif" {
-            let Some(v) = self.derive_leaf_value(fmt) else { return };
+            let Some(v) = self.derive_leaf_value(fmt) else {
+                self.say_if_locked();
+                return;
+            };
             self.view.private_keys.reveal_show_seedqr = false;
             self.view.private_keys.reveal_private_qr = qr::secret_qr_matrix(&v);
             self.view.private_keys.reveal_private_value = v.as_str().into();
@@ -137,6 +140,7 @@ pub fn on_private_pick_notebook(&mut self, index: i32) {
         let Some(v) = self.derive_leaf_value(&fmt) else {
             self.view.private_keys.reveal_private_value = "".into();
             self.view.private_keys.reveal_private_qr = Default::default();
+            self.say_if_locked();
             return;
         };
         self.view.private_keys.reveal_private_qr = qr::secret_qr_matrix(&v);
@@ -179,7 +183,7 @@ mod copy_tests {
         let host = Arc::new(TestHost::new());
         let mut st =
             State::stub(host.clone(), Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
-        st.keys.material = Some(zeroize::Zeroizing::new(ABANDON.to_string()));
+        st.keys.material.set(ABANDON.to_string().into(), SeedOrigin::SessionOnly);
         st.apply_reveal_private(Ok(Some(ABANDON.to_string().into())));
         assert_eq!(st.view.ui.screen, Route::PrivateKeys, "precondition: revealed");
         (st, host)

@@ -31,6 +31,10 @@ impl State {
             Action::Ui(crate::UiAction::NavBack) => {
                 let _ = self.nav_back(&std::sync::atomic::AtomicBool::new(false), &mut |_| {});
             }
+            Action::Ui(x) => self.dispatch_ui(x),
+            Action::Modals(x) => self.dispatch_modals(x),
+            Action::Notebooks(x) => self.dispatch_notebooks(x),
+            Action::Settings(x) => self.dispatch_settings(x),
             other => panic!("not routed in this test helper: {other:?}"),
         }
     }

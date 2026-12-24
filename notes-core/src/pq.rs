@@ -1713,9 +1713,6 @@ pub fn unlock_sent_multi(
 mod tests {
     use super::*;
 
-    /// Every [`PwCost`] preset must itself be a valid, decodable Argon2
-    /// parameter triple — otherwise a note sealed under that preset could
-    /// never be unlocked by anyone, sender included.
     /// The armor before its buffers were wiped and sized up front.
     fn old_armor_wrap(label: &str, payload: &[u8]) -> String {
         use base64::Engine as _;
@@ -1755,6 +1752,9 @@ mod tests {
         assert_eq!(*seed, [0x42; 64]);
     }
 
+    /// Every [`PwCost`] preset must itself be a valid, decodable Argon2
+    /// parameter triple — otherwise a note sealed under that preset could
+    /// never be unlocked by anyone, sender included.
     #[test]
     fn every_pw_cost_preset_passes_validation() {
         for cost in PwCost::ALL {

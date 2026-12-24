@@ -96,11 +96,7 @@ pub fn on_accounts_page(&mut self, delta: i32) {
             self.show_notebook_picker(page, mode.as_str());
             return;
         }
-        let material = self
-            .keys.pending_import
-            .as_ref()
-            .or(self.keys.material.as_ref())
-            .cloned();
+        let material = self.keys.pending_import.clone().or_else(|| self.seed_or_say_unlock("account-rows"));
         let Some(material) = material else { return };
         let active = if self.keys.pending_import.is_some() { None } else { Some(self.account) };
         // Deprecated paging: replaces the list with the one page, as before.
@@ -154,16 +150,14 @@ fn append_more_accounts(&mut self) {
             self.append_notebook_picker_rows(start, mode.as_str());
             return;
         }
-        let material = self
-            .keys.pending_import
-            .as_ref()
-            .or(self.keys.material.as_ref())
-            .cloned();
+        let material = self.keys.pending_import.clone().or_else(|| self.seed_or_say_unlock("account-rows"));
         let active = if self.keys.pending_import.is_some() { None } else { Some(self.account) };
-        let rows = match material {
-            Some(m) => account_rows_from(&m, self.network, start, PAGE_ROWS, active),
-            None => Vec::new(),
+        let Some(material) = material else {
+            // Not the end of the list: more can be asked for again.
+            self.view.account_picker.accounts_loading = false;
+            return;
         };
+        let rows = account_rows_from(&material, self.network, start, PAGE_ROWS, active);
         self.finish_append(rows, start);
     }
 
@@ -250,7 +244,7 @@ pub fn on_pick_account(&mut self, idx: i32) {
             }
             let name = self.view.account_picker.nb_create_name.trim().to_string();
             println!("cb: create-notebook index={index}");
-            let Some(material) = self.keys.material.clone() else {
+            let Some(material) = self.seed_or_say_unlock("create-notebook") else {
                 return;
             };
             self.nb_index = index;
@@ -281,7 +275,7 @@ pub fn on_pick_account(&mut self, idx: i32) {
         let Some(material) = self
             .keys.pending_import
             .take()
-            .or_else(|| self.keys.material.clone())
+            .or_else(|| self.seed_or_say_unlock("switch-account"))
         else {
             return;
         };

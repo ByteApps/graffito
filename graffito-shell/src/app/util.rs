@@ -784,7 +784,8 @@ pub fn short_addr(a: &str) -> String {
 /// Pull an output descriptor out of pasted text or a wallet-export file:
 /// a bare descriptor/xpub passes through; otherwise find an embedded
 /// `tr(...)`/`wpkh(...)` token (handles Sparrow-style JSON + text exports).
-pub fn extract_descriptor(text: &str) -> String {
+/// A slice of `text`, which may hold a private key: nothing is copied here.
+pub fn extract_descriptor(text: &str) -> &str {
     let t = text.trim();
     for pat in ["tr(", "wpkh("] {
         if let Some(i) = t.find(pat) {
@@ -792,10 +793,10 @@ pub fn extract_descriptor(text: &str) -> String {
             let end = rest
                 .find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == ',' || c == '}')
                 .unwrap_or(rest.len());
-            return rest[..end].to_string();
+            return &rest[..end];
         }
     }
-    t.to_string()
+    t
 }
 
 /// Pull EVERY `tr()`/`wpkh()` descriptor out of pasted text or a wallet-export

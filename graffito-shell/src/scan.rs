@@ -152,7 +152,7 @@ mod routing {
                             Ok(Fed::Continue(self.account.progress()))
                         }
                     } else {
-                        Ok(Fed::Done(Outcome::FundingDescriptor(extract_descriptor(t))))
+                        Ok(Fed::Done(Outcome::FundingDescriptor(extract_descriptor(t).to_string())))
                     }
                 }
                 ScanPurpose::SignedPsbt => {

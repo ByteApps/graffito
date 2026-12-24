@@ -16,6 +16,9 @@ pub fn commas(n: u64) -> String {
     out
 }
 
+/// `ui.status` when a tap needs the seed and it is not in memory.
+pub const UNLOCK_NEEDED: &str = "Unlock needed";
+
 /// `ui.status` when a create arrives while the boot check of the saved wallet
 /// has not answered (Welcome is greyed out then; the tap is refused, not held).
 pub const BOOT_CHECK_PENDING_STATUS: &str = "Still checking for a saved key. Try again in a moment.";

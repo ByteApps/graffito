@@ -103,7 +103,7 @@ fn importing_a_different_key_drops_the_staged_phrase() {
     assert!(st.keys.pending_mnemonic.is_some(), "a refused door leaves the phrase staged");
     run(&mut st, crate::ImportKeyAction::ImportConfirm(crate::Secret::from(ABANDON)));
     assert!(st.has_material(), "the import activated");
-    assert_eq!(st.material_for_test(), Some(ABANDON));
+    assert_eq!(st.material_for_test().as_deref().map(String::as_str), Some(ABANDON));
     assert_no_phrase(&st, "after an import");
 }
 
@@ -160,7 +160,7 @@ fn restoring_the_saved_key_from_the_onboarding_door_drops_the_staged_phrase() {
     let mut st = staged();
     // What `RestoreSavedKey`'s worker hands back on success.
     st.activate_restored(ABANDON.to_string().into(), true);
-    assert_eq!(st.material_for_test(), Some(ABANDON));
+    assert_eq!(st.material_for_test().as_deref().map(String::as_str), Some(ABANDON));
     assert_no_phrase(&st, "after a restore");
 }
 
@@ -170,7 +170,7 @@ fn restoring_the_saved_key_from_the_onboarding_door_drops_the_staged_phrase() {
 fn a_late_boot_auto_unlock_drops_the_staged_phrase() {
     let mut st = staged();
     st.apply_unlock_result(Ok(Some(ABANDON.to_string().into())));
-    assert_eq!(st.material_for_test(), Some(ABANDON));
+    assert_eq!(st.material_for_test().as_deref().map(String::as_str), Some(ABANDON));
     assert_no_phrase(&st, "after the boot unlock");
 }
 
@@ -209,6 +209,6 @@ fn navigation_inside_the_create_flow_keeps_the_phrase_and_the_quiz_consumes_it()
     let answer = quiz_answer(&st);
     run(&mut st, crate::QuizAction::QuizSubmit(answer));
     assert_eq!(st.view.ui.screen, Route::Notebooks);
-    assert_eq!(st.material_for_test(), Some(phrase.as_str()), "the quiz activated the staged phrase");
+    assert_eq!(st.material_for_test().as_deref().map(String::as_str), Some(phrase.as_str()), "the quiz activated the staged phrase");
     assert_no_phrase(&st, "after the quiz pass");
 }

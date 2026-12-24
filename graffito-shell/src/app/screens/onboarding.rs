@@ -68,7 +68,7 @@ impl State {
 /// on their own (still deferred past the first frame).
 pub fn activate_restored(&mut self, material: Zeroizing<String>, onboarding: bool) {
     let s = self;
-    match s.activate(&material, false) {
+    match s.activate_from(&material, SeedSource::ReadBack) {
         Ok(()) => {
             // The saved key is live: drop any phrase a create door staged.
             s.clear_pending_mnemonic();
@@ -276,6 +276,7 @@ pub fn begin_restore_saved_key(&mut self) -> bool {
             return false;
         }
         self.welcome_busy = WelcomeBusy::Restore;
+        self.note_unlock_asked();
         self.on_restore_saved_key_start();
         true
     }
@@ -360,6 +361,9 @@ pub fn answer_welcome(&mut self, handler: impl FnOnce(&mut Self)) {
 pub(in crate::app) fn finish_restore(&mut self, r: Result<Option<Zeroizing<String>>, String>) {
         // Answered even if the activation panics on the actor.
         self.answer_welcome(|s| {
+            if s.unlock_is_late() {
+                return;
+            }
             if let Some(m) = apply_restore_result(&mut s.view, r) {
                 s.activate_restored(m, true); // onboarding exit
             }

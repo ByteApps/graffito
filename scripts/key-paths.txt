@@ -82,6 +82,9 @@ graffito-shell/src/app/screens/sweep.rs
 # store.rs: unlock_note. boot.rs: the launch path must make no keychain call. scan.rs: import_key on
 # a scanned payload.
 graffito-shell/src/app/key_state.rs
+# The cell that holds the decrypted seed and its origin, and its tests.
+graffito-shell/src/app/seed_cell.rs
+graffito-shell/src/app/seed_cell_tests.rs
 graffito-shell/src/app/mod.rs
 graffito-shell/src/app/boot.rs
 graffito-shell/src/scan.rs
