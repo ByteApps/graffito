@@ -125,6 +125,54 @@ fn accounts(mode: &str) -> State {
     st
 }
 
+fn record(raw_hex: Option<String>, input_indexes: Vec<u32>, input_accounts: Vec<u32>) -> app_core::store::TxRecord {
+    app_core::store::TxRecord {
+        kind: "consolidate".into(),
+        txids: vec!["ef".repeat(32)],
+        status: app_core::store::NoteStatus::Pending,
+        value: 1,
+        fee: 1,
+        vsize: 1,
+        created_at: None,
+        raw_hex,
+        dest: String::new(),
+        inputs: Vec::new(),
+        dest_spk_hex: String::new(),
+        input_accounts,
+        input_indexes,
+        dropped: false,
+        mixed_inputs: false,
+    }
+}
+
+/// Activity, with an unconfirmed transaction whose two inputs belong to
+/// `input_accounts` (notebook 0 of each), as old versions recorded it.
+fn activity(input_accounts: Vec<u32>) -> State {
+    let mut st = sweep("consolidate");
+    st.on_sweep_send();
+    let raw = st.pending_broadcast.take().expect("signed").raw_hex;
+    let inputs = |u: &app_core::store::LedgerUtxo| app_core::store::TxInput { txid: u.txid.clone(), vout: u.vout, value: u.value };
+    let store = st.store.as_mut().unwrap();
+    let mut rec = record(Some(raw), Vec::new(), input_accounts);
+    rec.inputs = store.utxos.iter().map(inputs).collect();
+    assert_eq!(rec.inputs.len(), 2);
+    store.txs = vec![rec];
+    on(st, Route::Activity)
+}
+
+fn retry() -> Action {
+    UiAction::ActRetry("ef".repeat(32), false).into()
+}
+
+/// The Speed up dialog of a transaction signed by the notebooks `indexes`.
+fn speed_up(indexes: Vec<u32>, rate: &str) -> State {
+    let mut st = funded();
+    st.store.as_mut().unwrap().txs.push(record(None, indexes, Vec::new()));
+    st.view.ui.bump_ref = "ef".repeat(32);
+    st.view.modals.bump_rate = rate.into();
+    st
+}
+
 fn reviews(st: &State, kind: &str) -> bool {
     st.view.ui.screen == Route::Confirm && st.pending_broadcast.as_ref().is_some_and(|p| p.kind == kind)
 }
@@ -162,6 +210,11 @@ const NEEDING: &[Case] = &[
     ("public keys", || on(funded(), Route::Settings), || SettingsAction::RevealPublic.into(), |s| {
         s.view.public_keys.reveal_public_rows.len() == 2
     }),
+    ("retry of another account's", || activity(vec![0, 1]), retry, |s| {
+        let other = app_core::keyexport::export_formats(ABANDON, Network::Regtest, 1, 0).unwrap().leaf_wif.unwrap();
+        let other = realize(&parse_key_material(&other, Network::Regtest).unwrap(), Network::Regtest, 0, 0).unwrap().address;
+        reviews(s, "rebroadcast") && s.view.confirm.confirm_inputs.iter().any(|r| r.address_full == other)
+    }),
 ];
 
 #[test]
@@ -171,11 +224,18 @@ fn every_tap_that_needs_the_seed_asks_once_and_finishes() {
         app.tap(tap());
         assert_eq!((app.asked(), app.status()), (1, copy::UNLOCK_WAITING), "{what}");
         assert!(!done(&app.st), "{what}: ran before the answer");
-        app.answer(key(ABANDON));
+        // An effect that was queued before the answer has no part in it.
+        app.st.effects.push(Effect::Invoke(UiAction::CancelRename.into()));
+        app.st.finish_unlock(app.st.wallet_gen, key(ABANDON));
+        // The answer itself ran the tap: nothing is left that a later worker
+        // result could get in front of, or that could ask again.
+        assert!(app.st.keys.pending_unlock.is_none(), "{what}");
+        assert!(!app.st.effects.contains(&Effect::Invoke(tap())), "{what}: queued");
+        assert!(done(&app.st) || *what == "more accounts", "{what}: not run by the answer: {}", app.status());
+        app.effects();
         assert!(done(&app.st), "{what}: {}", app.status());
         assert_eq!(app.asked(), 1, "{what}: one prompt");
         assert_eq!(app.st.keys.material.origin(), Some(SeedOrigin::KeyStore), "{what}");
-        assert!(app.st.keys.pending_unlock.is_none() && !app.st.keys.unlock_replays, "{what}");
         assert_ne!(app.status(), copy::UNLOCK_WAITING, "{what}");
     }
 }
@@ -241,18 +301,174 @@ fn a_tap_that_is_not_unlocked_changes_nothing_and_never_asks_again() {
     }
 }
 
-/// Text that is not the open wallet's own key never fills the cell: another
-/// phrase, the notebook's single key, the account's private and public key.
+/// The master private keys of [`ABANDON`] and [`OTHER`] (test networks).
+const ABANDON_MASTER: &str = "tprv8ZgxMBicQKsPe5YMU9gHen4Ez3ApihUfykaqUorj9t6FDqy3nP6eoXiAo2ssvpAjoLroQxHqr3R5nE3a5dU3DHTjTgJDd7zrbniJr6nrCzd";
+const OTHER_MASTER: &str = "tprv8ZgxMBicQKsPdmJDTZGgBJBD9GSh9T19Y5X3Yph6QxF1LkWqkBDqqw7S8zrEB3KK8MV5eEv5TsyqbMM937JryFRftXC6rDoXtVohzzQovoo";
+
+/// Whatever kind of key the wallet was imported as, its own text opens it and
+/// no other text does: another phrase, another form of the very same key, its
+/// public key, another account.
 #[test]
 fn only_the_open_wallets_own_key_is_accepted() {
-    let f = app_core::keyexport::export_formats(ABANDON, Network::Regtest, 0, 0).unwrap();
-    let texts = [OTHER, "not a key", &**f.leaf_wif.as_ref().unwrap(), &**f.account_xprv.as_ref().unwrap(), f.account_xpub.as_ref().unwrap()];
-    for text in texts {
-        let mut app = App::locked(on(funded(), Route::Notebooks));
-        app.tap(NotebooksAction::OpenNotebook(0));
-        app.answer(key(text));
-        assert_eq!((app.status(), app.st.view.ui.screen), (copy::UNLOCK_OTHER_WALLET, Route::Notebooks));
-        assert!(!app.st.has_material());
+    let forms = |phrase, account| app_core::keyexport::export_formats(phrase, Network::Regtest, account, 0).unwrap();
+    let (first, fifth) = (forms(ABANDON, 0), forms(ABANDON, 5));
+    let xprv = |f: &app_core::keyexport::ExportFormats| f.account_xprv.as_ref().unwrap().to_string();
+    let wif = |f: &app_core::keyexport::ExportFormats| f.leaf_wif.as_ref().unwrap().to_string();
+    let hex = |f: &app_core::keyexport::ExportFormats| f.leaf_hex.as_ref().unwrap().to_string();
+    // The wallet, the account it is open on, its text.
+    let wallets: [(&str, u32, String); 10] = [
+        ("phrase", 0, ABANDON.into()),
+        ("phrase, account 5", 5, ABANDON.into()),
+        ("master xprv", 0, ABANDON_MASTER.into()),
+        ("master xprv, account 5", 5, ABANDON_MASTER.into()),
+        ("account xprv", 0, xprv(&first)),
+        ("xprv of account 5", 0, xprv(&fifth)),
+        ("WIF", 0, wif(&first)),
+        ("WIF of account 5", 0, wif(&fifth)),
+        ("hex", 0, hex(&first)),
+        ("hex of account 5", 0, hex(&fifth)),
+    ];
+    let other = forms(OTHER, 0);
+    let strangers = [
+        OTHER.to_string(), OTHER_MASTER.into(), xprv(&other), wif(&other), hex(&other),
+        first.account_xpub.clone().unwrap(), "not a key".into(),
+    ];
+    for (what, account, own) in &wallets {
+        let locked = || {
+            let mut st = funded();
+            st.forget_wallet();
+            st.account = *account;
+            st.activate(own, false).unwrap();
+            st.ensure_notebook(0);
+            let mut app = App::locked(on(st, Route::Notebooks));
+            app.tap(NotebooksAction::OpenNotebook(0));
+            assert_eq!(app.asked(), 1, "{what}");
+            app
+        };
+        let mut app = locked();
+        let address = app.st.ident.as_ref().unwrap().address.clone();
+        app.answer(key(own));
+        assert_eq!(app.st.view.ui.screen, Route::Home, "{what}: {}", app.status());
+        assert!(app.st.keys.material.holds(own), "{what}");
+        assert_eq!((app.st.ident.as_ref().unwrap().address.clone(), app.st.account), (address, *account), "{what}");
+
+        let texts = wallets.iter().map(|(_, _, text)| text).chain(&strangers).filter(|text| *text != own);
+        for (n, text) in texts.enumerate() {
+            let mut app = locked();
+            app.answer(key(text));
+            assert_eq!((app.status(), app.st.view.ui.screen), (copy::UNLOCK_OTHER_WALLET, Route::Notebooks), "{what}: text {n}");
+            assert!(!app.st.has_material(), "{what}: text {n}");
+        }
+    }
+}
+
+/// Worker results that land in the same step as the answer, before it: the
+/// checks see what they changed, and the tap is given up.
+#[test]
+fn a_change_in_the_same_step_as_the_answer_discards_the_tap() {
+    type Change = fn(&mut App);
+    let changes: [(&str, Change); 4] = [
+        ("screen", |a| a.st.dispatch_action(UiAction::SelectTab(ShellTab::Notes).into(), &a.ctx)),
+        ("dialog", |a| a.st.dispatch_action(UiAction::OpenResetConfirm.into(), &a.ctx)),
+        ("wallet", |a| {
+            a.st.activate(OTHER, false).unwrap();
+            a.st.keys.material.clear();
+        }),
+        // The two test networks share their addresses.
+        ("network", |a| {
+            let before = a.st.ident.as_ref().unwrap().address.clone();
+            a.st.network = Network::Testnet4;
+            a.st.activate(ABANDON, false).unwrap();
+            a.st.keys.material.clear();
+            assert_eq!(a.st.ident.as_ref().unwrap().address, before);
+        }),
+    ];
+    for (what, change) in changes {
+        let mut st = on(funded(), Route::Settings);
+        st.on_set_network("signet".into());
+        assert_eq!(st.network, Network::Signet);
+        let mut app = App::locked(st);
+        app.st.view.ui.icloud_backup = !app.st.icloud_backup; // the front end moved it
+        app.tap(UiAction::SetIcloudBackup(app.st.view.ui.icloud_backup));
+        change(&mut app); // no publish in between
+        app.st.finish_unlock(app.st.wallet_gen, key(ABANDON));
+        assert_eq!(app.status(), copy::UNLOCK_CANCELLED, "{what}");
+        assert!(!app.st.has_material() && app.st.keys.pending_unlock.is_none(), "{what}");
+        assert_eq!(app.st.view.ui.icloud_backup, app.st.icloud_backup, "{what}: the switch went back");
+        app.effects();
+        assert_eq!(app.asked(), 1, "{what}");
+    }
+}
+
+/// A toast is not a dialog: one that fades or appears while the prompt is up
+/// leaves the tap waiting.
+#[test]
+fn a_toast_during_the_prompt_does_not_drop_the_tap() {
+    for shown_first in [true, false] {
+        let mut app = App::locked(on(funded(), Route::Settings));
+        if shown_first {
+            app.tap(UiAction::SyncBusyToast);
+        }
+        assert_eq!(app.st.view.ui.toast_open, shown_first);
+        app.tap(SettingsAction::SetNetwork("signet".into()));
+        match shown_first {
+            true => app.st.view.ui.toast_open = false, // its last tick
+            false => app.tap(UiAction::SyncBusyToast),
+        }
+        app.effects();
+        assert_eq!(app.status(), copy::UNLOCK_WAITING, "shown first: {shown_first}");
+        app.answer(key(ABANDON));
+        assert_eq!(app.st.network, Network::Signet, "shown first: {shown_first}");
+    }
+}
+
+/// While the reveal of the private keys has its prompt up, a tap that needs
+/// the seed puts up no second one; and the other way round.
+#[test]
+fn a_reveal_and_a_seed_tap_never_ask_together() {
+    let mut app = App::locked(on(funded(), Route::Settings));
+    // An epoch of its own: the read's real answer reaches no test.
+    app.st.poster = Poster::with_epoch(Arc::new(|| {}), 0x5EED);
+    app.tap(SettingsAction::RevealPrivate);
+    let network = || SettingsAction::SetNetwork("signet".into());
+    app.tap(network());
+    app.st.view.ui.icloud_backup = !app.st.icloud_backup; // the front end moved it
+    app.tap(UiAction::SetIcloudBackup(app.st.view.ui.icloud_backup));
+    assert_eq!((app.asked(), app.st.network), (0, Network::Regtest));
+    assert!(app.st.keys.pending_unlock.is_none());
+    assert_eq!(app.st.view.ui.icloud_backup, app.st.icloud_backup, "the switch went back");
+    app.st.apply_reveal_private(Err("cancelled".into()));
+    app.tap(network());
+    assert_eq!(app.asked(), 1, "asks once the reveal is answered");
+    app.tap(SettingsAction::RevealPrivate);
+    assert!(!app.st.keys.reveal_asked, "no reveal while the tap waits");
+    app.answer(Err("cancelled".into()));
+
+    app.tap(SettingsAction::RevealPrivate);
+    assert!(app.st.keys.reveal_asked);
+    app.tap(ModalsAction::ResetIdentity); // drops that answer
+    assert!(!app.st.keys.reveal_asked);
+}
+
+/// Settings is open while the key store answers: the line under it follows.
+#[test]
+fn the_answer_updates_the_key_storage_line() {
+    use keychain::SecurityLevel::{Tee, Unknown};
+    let report = |level| REPORTED_KEY_PROTECTION.with(|c| c.set(Some((level, false, false))));
+    let line = |app: &App| app.st.view.settings.key_storage_line.to_string();
+    for (before, answer, want) in [
+        (Tee, Err(keychain::KEY_LOST.to_string()), ""),
+        (Unknown, Err("cancelled".into()), copy::KEY_STORAGE_TEE),
+        (Unknown, key(ABANDON), copy::KEY_STORAGE_TEE),
+    ] {
+        report(before);
+        let mut app = App::locked(funded());
+        app.tap(UiAction::SelectTab(ShellTab::Settings));
+        app.tap(SettingsAction::OpenAccountPicker);
+        assert_eq!(line(&app), if before == Tee { copy::KEY_STORAGE_TEE } else { "" });
+        report(Tee);
+        app.answer(answer);
+        assert_eq!(line(&app), want);
     }
 }
 
@@ -308,20 +524,10 @@ fn a_second_tap_while_waiting_is_ignored() {
     app.tap(SettingsAction::OpenAccountPicker);
     app.tap(SettingsAction::RevealPrivate);
     assert_eq!((app.asked(), app.status()), (1, copy::UNLOCK_WAITING));
-    app.st.finish_unlock(app.st.wallet_gen, key(ABANDON));
-    assert_eq!(app.st.effects.len(), 1, "run once");
-    app.effects();
+    app.answer(key(ABANDON));
     assert_eq!((app.st.network, app.st.view.ui.screen), (Network::Signet, Route::Settings));
     app.answer(key(OTHER)); // an answer nobody waits for
     assert!(app.st.keys.material.holds(ABANDON));
-
-    // The seed goes again before the tap runs: it says so, and asks nothing.
-    let mut app = App::locked(on(funded(), Route::Notebooks));
-    app.tap(NotebooksAction::OpenNotebook(0));
-    app.st.finish_unlock(app.st.wallet_gen, key(ABANDON));
-    app.st.keys.material.clear();
-    app.effects();
-    assert_eq!((app.asked(), app.status()), (1, copy::UNLOCK_NEEDED));
 }
 
 /// A send from notebook coins alone, and what runs on its own or only shows
@@ -371,29 +577,56 @@ fn notebook_sends_scans_and_public_screens_ask_nothing() {
 /// Speed up asks only for a transaction signed by several notebooks.
 #[test]
 fn speed_up_asks_only_for_other_notebooks_keys() {
-    for (indexes, want) in [(vec![0, 1], true), (vec![], false)] {
-        let mut st = funded();
-        st.store.as_mut().unwrap().txs.push(app_core::store::TxRecord {
-            kind: "sweep".into(),
-            txids: vec!["ef".repeat(32)],
-            status: app_core::store::NoteStatus::Pending,
-            value: 1,
-            fee: 1,
-            vsize: 1,
-            created_at: None,
-            raw_hex: None,
-            dest: String::new(),
-            inputs: Vec::new(),
-            dest_spk_hex: String::new(),
-            input_accounts: Vec::new(),
-            input_indexes: indexes,
-            dropped: false,
-            mixed_inputs: false,
-        });
-        st.view.ui.bump_ref = "ef".repeat(32);
-        let mut app = App::locked(st);
+    for (indexes, want) in [(vec![0, 1], 1), (vec![], 0)] {
+        let mut app = App::locked(speed_up(indexes, "2"));
         app.tap(ModalsAction::ActBumpConfirm);
-        assert_eq!(app.asked(), usize::from(want));
+        assert_eq!(app.asked(), want);
+    }
+}
+
+/// A tap its handler refuses before it reads the seed does not ask first.
+#[test]
+fn a_tap_that_is_refused_anyway_asks_nothing() {
+    fn with(mut st: State, f: fn(&mut State)) -> State {
+        f(&mut st);
+        st
+    }
+    fn no_node(st: &mut State) {
+        st.node_urls.clear();
+        assert!(st.base_url().is_none());
+    }
+    let send = || Action::from(SweepAction::SweepSend);
+    let pick = || Action::from(AccountPickerAction::PickAccount(0));
+    let combine = || Action::from(CoinsAction::SpendingConsolidateOpen);
+    let bump = || Action::from(ModalsAction::ActBumpConfirm);
+    let cases: Vec<(&str, State, Action)> = vec![
+        ("sweep, bad address", with(sweep("sweep"), |s| s.view.ui.sweep_dest = "nope".into()), send()),
+        ("sweep, no rate", with(sweep("sweep"), |s| s.view.sweep.sweep_rate_text = "0".into()), send()),
+        ("sweep, fees not here", with(sweep("sweep"), |s| s.view.sweep.sweep_tier = 1), send()),
+        ("sweep, no node", with(sweep("sweep"), no_node), send()),
+        ("combine wallet, busy", with(combine_wallet(), |s| s.wallet_tx_busy = true), pick()),
+        ("combine wallet, fees not here", with(combine_wallet(), |s| s.fees = None), pick()),
+        ("combine spending, fees not here", with(combine_spending(), |s| s.fees = None), combine()),
+        ("combine spending, no node", with(combine_spending(), no_node), combine()),
+        ("speed up, not a number", speed_up(vec![0, 1], "x"), bump()),
+        ("speed up, below the minimum", speed_up(vec![0, 1], "1.5"), bump()),
+        ("speed up, no node", with(speed_up(vec![0, 1], "2"), no_node), bump()),
+        ("speed up, mixed", with(speed_up(vec![0, 1], "2"), |s| s.store.as_mut().unwrap().txs[0].mixed_inputs = true), bump()),
+        ("speed up, another one runs", with(speed_up(vec![0, 1], "2"), |s| s.act_pending_ref = Some("x".into())), bump()),
+        ("retry, this account only", activity(vec![0, 0]), retry()),
+        ("retry, by notebook", with(activity(vec![0, 1]), |s| s.store.as_mut().unwrap().txs[0].input_indexes = vec![0, 1]), retry()),
+        ("retry, busy", with(activity(vec![0, 1]), |s| s.wallet_tx_busy = true), retry()),
+        ("retry, nothing to fetch it from", with(activity(vec![0, 1]), |s| {
+            s.store.as_mut().unwrap().txs[0].raw_hex = None;
+            no_node(s);
+        }), retry()),
+    ];
+    for (what, st, tap) in cases {
+        let mut app = App::locked(st);
+        app.st.poster = Poster::with_epoch(Arc::new(|| {}), 0x5EED);
+        app.tap(tap);
+        assert_eq!(app.asked(), 0, "{what}");
+        assert_ne!(app.status(), copy::UNLOCK_NEEDED, "{what}: got as far as the seed");
     }
 }
 

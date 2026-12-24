@@ -23,8 +23,16 @@ pub(in crate::app) struct PendingUnlock {
     /// the wait, so there are never two prompts.
     action: Option<Action>,
     route: Route,
+    /// The dialogs open then ([`dialogs`]).
     modals: Vec<Modal>,
+    network: Network,
     asked: UnlockAsked,
+}
+
+/// What is open over the screen and the user has to answer or close. A toast
+/// and the splash come and go on their own.
+fn dialogs(v: &crate::Views) -> Vec<Modal> {
+    open_modals(v).into_iter().filter(|m| !matches!(m, Modal::Toast | Modal::Splash)).collect()
 }
 
 /// Whether the handler of `a` reads the seed, as things stand now. No
@@ -40,7 +48,10 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
     // The account list of Settings; an import brings its own text.
     let other_accounts = !matches!(picker, "notebook" | "wconsol") && st.keys.pending_import.is_none();
     let tx_idle = !st.wallet_tx_busy && st.pending_broadcast.is_none();
-    // A send is refused while these last; no reason to ask then.
+    let tx_free = tx_idle && st.act_pending_ref.is_none();
+    let has_node = st.base_url().is_some();
+    // Refused before the seed is read: the handler says why, and nothing is asked.
+    let can_price = !st.fees_gate_blocks();
     let can_send = !st.compose_busy && !st.view.ui.wallet_scan_busy;
     match a {
         Action::Notebooks(NotebooksAction::OpenNotebook(_))
@@ -55,7 +66,7 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
             other_accounts && v.accounts_can_load_more && !v.accounts_loading
         }
         Action::AccountPicker(AccountPickerAction::PickAccount(i)) => match picker {
-            "wconsol" => st.wconsol.is_some(),
+            "wconsol" => tx_idle && st.wconsol.is_some() && can_price,
             // A notebook that is listed already is not created again.
             "notebook" => st.notebooks.as_ref().and_then(|ix| ix.get(st.account, (*i).max(0) as u32)).is_none(),
             _ => other_accounts,
@@ -66,10 +77,20 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
             can_send && st.mixed_selected.iter().any(|(source, ..)| source == "spending" || source == "change"),
         // Combining the open notebook, or fees from an external wallet, too.
         Action::Sweep(SweepAction::SweepSend) =>
-            tx_idle && !st.view.ui.wallet_scan_busy && !st.view.sweep.sweep_fund_external && st.view.ui.sweep_kind != "consolidate",
-        Action::Coins(CoinsAction::SpendingConsolidateOpen) => tx_idle && st.spending_coins.len() >= 2,
+            tx_idle && has_node && can_price && !st.view.ui.wallet_scan_busy && !st.view.sweep.sweep_fund_external
+            && st.view.ui.sweep_kind != "consolidate" && st.resolve_sweep_rate() > 0.0
+            && Recipient::parse(st.network, &st.view.ui.sweep_dest).is_ok(),
+        Action::Coins(CoinsAction::SpendingConsolidateOpen) => tx_idle && has_node && can_price && st.spending_coins.len() >= 2,
+        // Review of an old record that spent from another account shows that
+        // account's addresses (`stored_record_prevouts`).
+        Action::Ui(UiAction::ActRetry(id, false)) => tx_free && st.store.as_ref()
+            .and_then(|s| s.txs.iter().find(|t| t.txids.contains(id)))
+            .is_some_and(|t| t.input_indexes.is_empty()
+                && t.inputs.iter().zip(&t.input_accounts).any(|(_, account)| *account != st.account)
+                && (has_node || t.raw_hex.as_ref().is_some_and(|r| !r.is_empty()))),
         // Speed up of a transaction that spends from several notebooks.
-        Action::Modals(ModalsAction::ActBumpConfirm) => tx_idle && !st.view.ui.bump_is_note
+        Action::Modals(ModalsAction::ActBumpConfirm) => tx_free && has_node && !st.view.ui.bump_is_note
+            && st.view.modals.bump_rate.trim().parse().is_ok_and(|rate| st.bump_refusal(rate).is_none())
             && st.store.as_ref().is_some_and(|s| s.txs.iter().any(|t| {
                 t.txids.contains(&st.view.ui.bump_ref) && !(t.input_indexes.is_empty() && t.input_accounts.is_empty())
             })),
@@ -77,7 +98,7 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
         Action::Ui(UiAction::SyncBusyToast | UiAction::NotesLoadMore | UiAction::CancelScan | UiAction::ContactPqSet(_)
             | UiAction::ContactPqRemove | UiAction::PqReplaceConfirm | UiAction::PqImportedHidePrivate | UiAction::DiceRoll(_)
             | UiAction::DiceClear | UiAction::Refresh | UiAction::RefreshNotebooks | UiAction::CopyText(..)
-            | UiAction::ConsolidateOpen | UiAction::OpenActivity | UiAction::ActRetry(..) | UiAction::ActExplorer(_)
+            | UiAction::ConsolidateOpen | UiAction::OpenActivity | UiAction::ActRetry(_, true) | UiAction::ActExplorer(_)
             | UiAction::StartRename(..) | UiAction::CancelRename | UiAction::CancelRemove | UiAction::ComposeChanged
             | UiAction::PasteCompose | UiAction::RefreshCoins | UiAction::ToggleFundExternal(_) | UiAction::OpenFunding
             | UiAction::FundRenameCancel | UiAction::FundingImportUr(_) | UiAction::FundingClear | UiAction::SetPayFrom(_)
@@ -163,28 +184,27 @@ impl State {
     /// The step before every handler: `Some` to run `a` now. `None` when it
     /// waits for the seed (a worker asks the key store, and the answer goes to
     /// [`State::finish_unlock`]), or when
-    /// it is ignored because another tap already waits.
+    /// it is ignored because a prompt is already up: never two at once.
     pub(crate) fn unlock_first(&mut self, a: Action, ctx: &crate::driver::Ctx) -> Option<Action> {
-        // An answered tap about to run (the first effect after the answer): it
-        // never asks again, whatever happened to the seed since.
-        let replays = std::mem::take(&mut self.keys.unlock_replays);
-        let waiting = self.keys.pending_unlock.is_some();
-        if waiting && matches!(a, Action::Settings(SettingsAction::RevealPrivate)) {
-            println!("cb: unlock busy"); // it would put up a second prompt
-            return None;
-        }
-        if replays || self.has_material() || !needs_seed(&a, self) {
+        // A reveal of the private keys has a prompt of its own.
+        let reveal = matches!(a, Action::Settings(SettingsAction::RevealPrivate));
+        if !reveal && (self.has_material() || !needs_seed(&a, self)) {
             return self.quantum_key_first(&a).then_some(a);
         }
-        if waiting {
+        if self.keys.pending_unlock.is_some() || self.keys.reveal_asked {
             println!("cb: unlock busy");
+            self.put_switch_back(&a);
             return None;
+        }
+        if reveal {
+            return Some(a);
         }
         println!("cb: unlock ask");
         self.keys.pending_unlock = Some(PendingUnlock {
             action: Some(a),
             route: self.view.ui.screen,
-            modals: open_modals(&self.view),
+            modals: dialogs(&self.view),
+            network: self.network,
             asked: self.unlock_mark(),
         });
         self.view.ui.status = crate::copy::UNLOCK_WAITING.into();
@@ -192,10 +212,18 @@ impl State {
         None
     }
 
-    /// The key store's answer to [`State::unlock_first`]. The seed goes into
-    /// the cell and the tap runs, once, only if it opens the very wallet that
-    /// is open; everything else leaves the wallet and the screen as they were.
+    /// The key store's answer to [`State::unlock_first`].
     pub(crate) fn finish_unlock(&mut self, gen: u64, r: Result<Option<Zeroizing<String>>, String>) {
+        self.answer_waiting(gen, r);
+        // The read may be the first to learn the level, or have found the key
+        // gone, and Settings may be open.
+        self.refresh_key_protection();
+    }
+
+    /// The seed goes into the cell and the tap runs, once, only if it opens
+    /// the very wallet that is open; everything else leaves the wallet and the
+    /// screen as they were.
+    fn answer_waiting(&mut self, gen: u64, r: Result<Option<Zeroizing<String>>, String>) {
         if gen != self.wallet_gen {
             println!("cb: unlock stale-drop"); // asked before a reset
             return;
@@ -204,11 +232,6 @@ impl State {
         let Some(p) = self.keys.pending_unlock.take() else { return };
         self.clear_status_if(crate::copy::UNLOCK_WAITING);
         let Some(action) = p.action else { return };
-        let now = self.unlock_mark();
-        if now.address != p.asked.address {
-            println!("cb: unlock stale-drop"); // another wallet is open
-            return;
-        }
         let text = match r {
             Ok(Some(text)) => text,
             Ok(None) => return self.discard_waiting(action, crate::copy::UNLOCK_NO_KEY),
@@ -225,15 +248,32 @@ impl State {
             return self.discard_waiting(action, crate::copy::UNLOCK_OTHER_WALLET);
         }
         // A write that failed since the question: see `store_seed`.
-        let proven = now.store_failures == p.asked.store_failures;
+        let proven = self.seed_store_failures == p.asked.store_failures;
         let origin = if proven { SeedOrigin::KeyStore } else { SeedOrigin::SessionOnly };
         self.keys.material.set(Zeroizing::new(text.trim().to_string()), origin);
         println!("cb: unlock ok");
         if let Action::Ui(UiAction::SetIcloudBackup(on)) = action {
             self.view.ui.icloud_backup = on; // it may have been moved again meanwhile
         }
-        self.keys.unlock_replays = true;
-        self.effects.push(Effect::Invoke(action));
+        self.run_unlocked(action);
+    }
+
+    /// The waiting tap, now. Run here and not queued, so no worker result, tap
+    /// or effect comes between the checks above and the handler; and past
+    /// [`State::unlock_first`], so it cannot ask again. Every action that
+    /// [`needs_seed`] can name has an arm.
+    fn run_unlocked(&mut self, a: Action) {
+        match a {
+            Action::Ui(a) => self.dispatch_ui(a),
+            Action::Modals(a) => self.dispatch_modals(a),
+            Action::Settings(a) => self.dispatch_settings(a),
+            Action::Compose(a) => self.dispatch_compose(a),
+            Action::Sweep(a) => self.dispatch_sweep(a),
+            Action::Coins(a) => self.dispatch_coins(a),
+            Action::AccountPicker(a) => self.dispatch_account_picker(a),
+            Action::Notebooks(a) => self.dispatch_notebooks(a),
+            _ => debug_assert!(false, "an action that needs the seed has no arm here"),
+        }
     }
 
     /// Whether `text` is the key of the open wallet: the same kind of key, the
@@ -246,11 +286,16 @@ impl State {
             && realize(&material, self.network, open.account, open.index).is_ok_and(|i| i.output_x() == open.output_x())
     }
 
-    /// The user left the screen or the dialog the waiting tap was made on: drop
-    /// it, even if they come back before the answer. Runs before every publish.
+    /// The user left the screen or the dialog the waiting tap was made on, or
+    /// another wallet or network is open: drop it, even if they come back
+    /// before the answer. Runs before every publish, and before the tap does.
     pub(in crate::app) fn settle_pending_unlock(&mut self) {
         let Some(p) = &self.keys.pending_unlock else { return };
-        if p.action.is_none() || (p.route == self.view.ui.screen && p.modals == open_modals(&self.view)) {
+        let here = p.route == self.view.ui.screen
+            && p.modals == dialogs(&self.view)
+            && p.network == self.network
+            && p.asked.address.as_ref() == self.ident.as_ref().map(|i| &i.address);
+        if p.action.is_none() || here {
             return;
         }
         println!("cb: unlock left-screen");
@@ -259,13 +304,18 @@ impl State {
         }
     }
 
-    /// Drop the waiting tap (and so wipe what it carries) with one line. The
-    /// iCloud switch, which the front end moved itself, goes back.
+    /// Drop the waiting tap (and so wipe what it carries) with one line.
     fn discard_waiting(&mut self, a: Action, line: &str) {
+        self.put_switch_back(&a);
+        self.view.ui.status = line.into();
+    }
+
+    /// The front end moves the iCloud switch itself; a tap on it that does not
+    /// run moves it back.
+    fn put_switch_back(&mut self, a: &Action) {
         if matches!(a, Action::Ui(UiAction::SetIcloudBackup(_))) {
             self.view.ui.icloud_backup = self.icloud_backup;
         }
-        self.view.ui.status = line.into();
     }
 
     /// Sign of a private self-note while the imported quantum key, in use this

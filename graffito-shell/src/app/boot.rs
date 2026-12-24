@@ -202,7 +202,7 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
             pq_imported: None,
             pq_imported_used: false,
             pending_unlock: None,
-            unlock_replays: false,
+            reveal_asked: false,
             material: Default::default(),
             pending_import: None,
             pending_mnemonic: None,

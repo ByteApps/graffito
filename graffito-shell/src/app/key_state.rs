@@ -99,8 +99,8 @@ pub struct KeyState {
     /// The tap that waits for the seed ([`State::unlock_first`]). It can carry
     /// secret text, so it lives here; gone with the wallet.
     pub(in crate::app) pending_unlock: Option<unlock::PendingUnlock>,
-    /// That tap was answered and is about to run: it asks no second time.
-    pub(in crate::app) unlock_replays: bool,
+    /// A reveal of the private keys waits for its own prompt.
+    pub(in crate::app) reveal_asked: bool,
     pub(in crate::app) material: SeedCell, // the session's only copy of the seed: avoids re-prompting Touch ID
     pub(in crate::app) pending_import: Option<Zeroizing<String>>, // hierarchical import awaiting account pick
     /// A freshly generated recovery phrase between the create door and the
@@ -550,11 +550,11 @@ impl State {
         let KeyState {
             core_rpc_session_creds: _, core_rpc_login_dropped: _,
             pq_passphrase_generated, pq_imported, material, pending_import, pending_mnemonic,
-            dice_rolls, reveal_formats, pq_imported_used, pending_unlock, unlock_replays,
+            dice_rolls, reveal_formats, pq_imported_used, pending_unlock, reveal_asked,
         } = keys;
         *pq_imported_used = false;
         *pending_unlock = None; // its answer is dropped by `wallet_gen`
-        *unlock_replays = false;
+        *reveal_asked = false; // that answer too
         *pq_passphrase_generated = None;
         *pq_imported = None; // read again from its own keychain item when needed
         material.clear(); // in place: every handle to the cell is emptied

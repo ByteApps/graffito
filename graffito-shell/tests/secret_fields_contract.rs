@@ -18,7 +18,7 @@ const KEY_STATE_FIELDS: &[&str] = &[
     "pq_imported",
     "pending_unlock",
     "pq_imported_used",
-    "unlock_replays",
+    "reveal_asked",
     "pq_passphrase_generated",
     "reveal_formats",
 ];
