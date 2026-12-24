@@ -1119,16 +1119,37 @@ fn log_len(op: &str, n: usize) {
 
 /// Is there a saved identity to restore, without unlocking it? The wrapped
 /// blob's presence is the whole answer here — no Keystore round-trip, so no
-/// biometric prompt. Mirrors the Apple probe the launch path uses.
+/// biometric prompt. Mirrors the Apple probe the launch path uses. A file
+/// system that gives no answer counts as "yes": Welcome must not offer a new
+/// wallet as if there were none.
 pub fn identity_exists(account: &str) -> bool {
     crate::trace::call();
-    blob_path(account).exists()
+    blob_path(account).try_exists().unwrap_or(true)
 }
 
 /// [`identity_exists`], which also says when the file system gave no answer.
 pub fn item_present(account: &str) -> Result<bool, String> {
     crate::trace::call();
     blob_path(account).try_exists().map_err(|e| e.kind().to_string())
+}
+
+/// Does the saved item open, now and without a prompt, and is it the secret the
+/// caller holds (`same` compares it)? Only `Ok(true)` lets the caller drop its
+/// copy, which may be the last one. The file being there is not enough: its key
+/// can be gone.
+///
+/// It reads and decrypts, on a worker of the caller; the text is wiped here.
+/// That shows no prompt, because the key is not auth-bound (top of this file).
+///
+/// FOR AN AUTH-BOUND KEY: this decrypt then fails with
+/// `UserNotAuthenticatedException`, so every copy would be kept. The question becomes
+/// whether `Cipher.init` finds a usable key. `KeyPermanentlyInvalidatedException`
+/// or a key that is not found means the item can never be opened again: the
+/// answer must stay an error (keep). Only `UserNotAuthenticatedException` may
+/// count as "still there", and whether that is enough without comparing the text has to
+/// be decided then. Never show a prompt from here.
+pub fn saved_item_is(account: &str, same: &mut dyn FnMut(&str) -> bool) -> Result<bool, String> {
+    super::opened_is(load_secret_protected(account, ""), same)
 }
 
 /// Does the OS report the seed's key as kept in software, with no secure

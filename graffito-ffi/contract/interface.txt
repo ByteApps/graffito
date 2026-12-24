@@ -1101,6 +1101,8 @@ object GraffitoApp
   method dispatch(action: Action)
   method dispatch_demo(action: DemoAction)
   method dispatched() -> Vec<Action>
+  method entered_background()
+  method entered_foreground()
   method entropy_source() -> EntropySourceView
   method export_psbt() -> ExportPsbtView
   method funding_wallet_screen() -> FundingWalletScreenView

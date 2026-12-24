@@ -12,6 +12,9 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
+#[path = "away_tests.rs"]
+mod away;
+
 static REAL_LOCK: Mutex<()> = Mutex::new(());
 
 /// The in-memory test keychain, and only that. `GRAFFITO_KEYCHAIN_MEMORY` is
@@ -252,7 +255,7 @@ impl Fixture {
         let app = start_app(
             AppConfig { data_dir: dir.to_string_lossy().into_owned(), network: Some("testnet4".into()), block_screenshots_default: false },
             host.clone(),
-            RealOpts { offline: true, fail_boot: false, toast_tick },
+            RealOpts { offline: true, toast_tick, ..Default::default() },
         )
         .expect("start_real");
         let _ = rec.app.set(Arc::downgrade(&app));

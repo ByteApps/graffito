@@ -53,6 +53,7 @@
 //! [`Driver::is_alive`] is false instead of queueing them silently.
 
 use crate::app::boot::{boot_state, BootOptions};
+use crate::app::away::{AwayLink, SeedHome};
 use crate::app::boot_keys;
 pub use crate::app::boot_keys::KEYCHAIN_WORKER_FAILED;
 use crate::app::*;
@@ -122,6 +123,10 @@ pub struct DriverOptions {
     /// fail-closed answer a panicked check still gives.
     #[doc(hidden)]
     pub fail_boot_key_check: bool,
+    /// Test seam: the first boot auto-unlock ends as a prompt the user
+    /// cancelled.
+    #[doc(hidden)]
+    pub cancel_boot_unlock: bool,
 }
 
 /// "A host call that can block on a person (file dialog, clipboard, URL,
@@ -224,6 +229,7 @@ pub struct Driver {
     /// Dropping this wakes the auto-refresh ticker so it exits.
     _ticker_stop: Mutex<Option<Sender<()>>>,
     scan: ScanLink,
+    pub(crate) away: AwayLink,
 }
 
 /// What a native scan session needs from the actor: the way to post a job to
@@ -310,6 +316,9 @@ impl Driver {
             alive: alive.clone(),
         };
         let scan_a = scan.clone();
+        // The actor owns it: it goes when the actor does.
+        let home = SeedHome::default();
+        let away = home.link();
         let snap = snapshot.clone();
         let alive_a = alive.clone();
         let failed = Arc::new(AtomicBool::new(false));
@@ -319,7 +328,7 @@ impl Driver {
             .spawn(move || {
                 let _live = LiveGuard;
                 let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    actor(&rx, host, opts, poster, alive_a.clone(), &snap, &on_change, ticker_rx, &wake_queued, dirty_a, busy_a, scan_a)
+                    actor(&rx, host, opts, poster, alive_a.clone(), &snap, &on_change, ticker_rx, &wake_queued, dirty_a, busy_a, scan_a, home)
                 }));
                 alive_a.store(false, Ordering::SeqCst);
                 if run.is_err() {
@@ -344,7 +353,7 @@ impl Driver {
                 // `_live` frees the process-wide slot here.
             })
             .expect("spawn graffito-shell");
-        Ok(Driver { tx, snapshot, alive, failed, host_busy, dirty, input_seq: Mutex::new(0), _ticker_stop: Mutex::new(Some(ticker_stop)), scan })
+        Ok(Driver { tx, snapshot, alive, failed, host_busy, dirty, input_seq: Mutex::new(0), _ticker_stop: Mutex::new(Some(ticker_stop)), scan, away })
     }
 
     /// Queue `action`; returns at once. Safe from any thread. After a
@@ -434,6 +443,29 @@ impl Driver {
         self.failed.load(Ordering::SeqCst)
     }
 
+    /// The app left the screen: the decrypted seed is gone when this returns,
+    /// also while the shell thread waits in a file dialog, and none comes in
+    /// before [`Driver::entered_foreground`]. A seed that the key store does not
+    /// show to have, and one that was never saved, stays. The views follow on
+    /// the shell thread: Private keys goes back to Settings, Quantum keys stays
+    /// without its export. Any thread; it waits only for the key store's answer,
+    /// at most half a second (a slower one still empties the cell).
+    pub fn entered_background(&self) {
+        if self.is_alive() {
+            self.away.entered_background(&self.scan.poster, &self.alive);
+        }
+    }
+
+    /// The app is on the screen again. Nothing is asked until a tap needs it,
+    /// but for a boot auto-unlock whose answer was dropped only because the app
+    /// was away: that one runs once more, unless something was chosen on Welcome
+    /// meanwhile. Any thread; it never waits, the shell thread does the rest.
+    pub fn entered_foreground(&self) {
+        if self.is_alive() {
+            self.away.entered_foreground(&self.scan.poster, &self.alive);
+        }
+    }
+
     /// Stop the actor. Idempotent, any thread, never blocks: signals and
     /// returns. The process slot frees when the actor exits, which waits for
     /// a handler parked in a host call to return.
@@ -471,6 +503,7 @@ fn actor(
     dirty: DirtyFields,
     host_busy: HostBusy,
     scan: ScanLink,
+    home: SeedHome,
 ) {
     if opts.fail_boot {
         // Give a test time to subscribe before the failure.
@@ -478,6 +511,7 @@ fn actor(
         panic!("fail_boot test seam");
     }
     let mut st = boot_state(host, opts.boot);
+    st.use_seed_home(home.clone());
     st.offline_default_node = opts.offline;
     st.poster = poster.clone();
     let mut ctx = Ctx {
@@ -495,6 +529,8 @@ fn actor(
         gen_pass: Arc::new(AtomicU64::new(0)),
         fail_restore_read: opts.fail_restore_read,
         fail_boot_key_check: opts.fail_boot_key_check,
+        cancel_boot_unlock: opts.cancel_boot_unlock,
+        home,
     };
     startup(&mut st, &ctx);
     // Diff the first publish against what clients could read until now (the
@@ -603,6 +639,10 @@ pub(crate) struct Ctx {
     pub(crate) fail_restore_read: bool,
     /// [`DriverOptions::fail_boot_key_check`].
     pub(crate) fail_boot_key_check: bool,
+    /// [`DriverOptions::cancel_boot_unlock`].
+    pub(crate) cancel_boot_unlock: bool,
+    /// For the key reads of `boot_keys`; the `State` has the same one.
+    pub(crate) home: SeedHome,
 }
 
 impl Ctx {
@@ -624,6 +664,8 @@ impl Ctx {
             gen_pass: Arc::new(AtomicU64::new(0)),
             fail_restore_read: false,
             fail_boot_key_check: false,
+            cancel_boot_unlock: false,
+            home: SeedHome::default(),
         }
     }
 

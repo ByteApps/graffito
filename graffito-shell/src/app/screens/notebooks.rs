@@ -242,9 +242,9 @@ pub fn on_open_notebook(&mut self, index: i32) {
         let Some(material) = self.seed_or_say_unlock("open-notebook") else {
             return;
         };
-        self.nb_index = index.max(0) as u32;
-        println!("cb: open-notebook index={}", self.nb_index);
-        match self.activate(&material, false) {
+        let index = index.max(0) as u32;
+        println!("cb: open-notebook index={index}");
+        match self.activate_at(self.account, index, &material, SeedSource::Copied(material.origin())) {
             Ok(()) => {
                 self.update_home();
                 self.view.ui.screen = Route::Home; // paint first — the scan runs in the background

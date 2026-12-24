@@ -84,6 +84,14 @@ pub fn update_pq_keys_screen(&mut self) {
         .and_then(|i| app_core::pqkeys::receive_keypair(i, app_core::pqkeys::pq_alg(st.pq_level)))
         .map(|kp| app_core::pqkeys::fingerprint(&kp));
     st.view.quantum_keys.pq_key_fingerprint = fingerprint.unwrap_or_default().into();
+    // The screen reads the key when it opens, so "not asked" is a key that was
+    // just removed here: nothing is being checked.
+    let removed = st.keys.pq_look.saved == PqSaved::NotAsked && st.keys.pq_imported.is_none();
+    st.view.quantum_keys.pq_key_state = if removed { QuantumKeyState::None } else { st.quantum_key_state() };
+    // Dropped in the background and saved: what is shown of it stays true.
+    if st.keys.pq_imported.is_none() && st.keys.pq_look.saved == PqSaved::Yes && !st.view.ui.pq_import_fp.is_empty() {
+        return;
+    }
     let import_line = st.keys.pq_imported.as_ref().map(|kp| {
         format!(
             "{} · {}",
@@ -104,10 +112,6 @@ pub fn update_pq_keys_screen(&mut self) {
         .as_ref()
         .map(|kp| qr::qr_matrix(&app_core::notes_core::pq::export_public(kp.alg(), kp.ek())));
     st.view.quantum_keys.pq_imported_public_qr = public_qr.unwrap_or_default();
-    // The screen reads the key when it opens, so "not asked" is a key that was
-    // just removed here: nothing is being checked.
-    let removed = st.keys.pq_look.saved == PqSaved::NotAsked && st.keys.pq_imported.is_none();
-    st.view.quantum_keys.pq_key_state = if removed { QuantumKeyState::None } else { st.quantum_key_state() };
 }
 
 /// Generate a fresh "My quantum key" — deliberately NOT seed-derived
@@ -203,7 +207,7 @@ pub(in crate::app) fn derive_leaf_value(&self, which: &str) -> Option<zeroize::Z
     let revealed = s.keys.reveal_formats.as_ref().and_then(|f| {
         f.mnemonic.as_ref().or(f.account_xprv.as_ref()).or(f.leaf_wif.as_ref()).cloned()
     });
-    let material = revealed.or_else(|| s.seed_for("private-keys"))?;
+    let material = revealed.or_else(|| s.seed_for("private-keys").map(SeedCopy::into_text))?;
     let index = s.view.private_keys.reveal_nb_index as u32;
     let f = app_core::keyexport::export_formats(&material, s.network, s.account, index).ok()?;
     match which {
@@ -342,7 +346,13 @@ pub fn on_pq_import_remove(&mut self) {
     }
 
 pub fn on_pq_imported_copy_public(&mut self) {
-        let Some(kp) = self.keys.pq_imported.as_ref() else { return };
+        // It leaves memory in the background, with this screen still open.
+        self.ensure_pq_imported_loaded();
+        self.view.quantum_keys.pq_import_error = self.quantum_key_problem().into();
+        let Some(kp) = self.keys.pq_imported.as_ref() else {
+            self.update_pq_keys_screen(); // the card, if there is no key at all
+            return;
+        };
         let armor = app_core::notes_core::pq::export_public(kp.alg(), kp.ek());
         let ok = self.host.set_clipboard_text(&armor);
         println!("cb: pq-key-export public len={}", armor.len());

@@ -398,6 +398,18 @@ pub fn item_present(account: &str) -> Result<bool, String> {
     Ok(false)
 }
 
+/// Is the item saved, as far as can be told without a prompt? Only `Ok(true)`
+/// lets the caller drop its copy. The keychain has no silent way to open a
+/// protected item, so this is PRESENCE only: `same` is not called, and an item
+/// that holds another secret, or will not open, is not noticed. The in-memory
+/// keychain of the tests does compare.
+pub fn saved_item_is(account: &str, same: &mut dyn FnMut(&str) -> bool) -> Result<bool, String> {
+    if mem_keychain_enabled() {
+        return super::opened_is(load_secret_protected(account, ""), same);
+    }
+    item_present(account)
+}
+
 /// Store `secret` under `account`, replacing whatever is there.
 ///
 /// **Crash-safe two-phase write.** The obvious shape — delete, then add —

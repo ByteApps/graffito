@@ -2,7 +2,8 @@
 //! `DriverOptions::fail_restore_read` and `fail_boot_key_check` are plain
 //! fields that ship in release builds (like `fail_boot`); only the shell's
 //! own tests may set them, so the FFI pins both to `false` and never assigns
-//! them anywhere else.
+//! them anywhere else. `DriverOptions::cancel_boot_unlock` is one the bridge's
+//! own tests do set, through `RealOpts`: a real app gets the default, off.
 
 use std::path::{Path, PathBuf};
 
@@ -56,6 +57,31 @@ fn the_bridge_never_assigns_a_driver_panic_seam() {
             }
         }
     }
+}
+
+/// `cancel_boot_unlock` comes from `RealOpts` only, `new_real` passes its
+/// default, and nothing but a test file names it anywhere else.
+#[test]
+fn only_a_test_can_cancel_the_boot_unlock() {
+    const SEAM: &str = "cancel_boot_unlock";
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    rust_files(&dir, &mut files);
+    let mut uses = Vec::new();
+    for f in files {
+        let name = f.strip_prefix(&dir).unwrap().display().to_string();
+        if name.ends_with("_tests.rs") {
+            continue;
+        }
+        let src = std::fs::read_to_string(&f).expect("read");
+        uses.extend(src.lines().filter(|l| l.contains(SEAM)).map(|l| format!("{name}: {}", l.trim())));
+    }
+    assert_eq!(uses, ["app.rs: pub cancel_boot_unlock: bool,", "app.rs: cancel_boot_unlock: test.cancel_boot_unlock,"]);
+    let app = include_str!("../src/app.rs");
+    // The derived default is `false`, and the app's constructor uses it.
+    assert!(app.contains("#[derive(Clone, Copy, Default)]\npub(crate) struct RealOpts {"));
+    let passed: Vec<&str> = app.lines().map(str::trim).filter(|l| l.contains("start_real(") && !l.contains("fn ")).collect();
+    assert_eq!(passed, ["Self::start_real(config, host, RealOpts::default())"]);
 }
 
 /// The body of the struct literal whose `{` is at `open`, braces matched.

@@ -257,6 +257,7 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
         welcome_answers: 0,
         create_replace_ack: CreateReplaceAck::None,
         boot_check_pending: false,
+        boot_unlock_owed: None,
         unlock_asked: None,
         seed_store_failures: 0,
         unlock_unproven: false,

@@ -337,7 +337,13 @@ pub fn on_pq_replace_cancel(&mut self) {
     }
 
 pub fn on_pq_imported_reveal_private(&mut self) {
-        let Some(kp) = self.keys.pq_imported.as_ref() else { return };
+        // It leaves memory in the background, with this screen still open.
+        self.ensure_pq_imported_loaded();
+        self.update_pq_keys_screen();
+        let Some(kp) = self.keys.pq_imported.as_ref() else {
+            self.view.quantum_keys.pq_import_error = self.quantum_key_problem().into();
+            return;
+        };
         let armor = app_core::pqkeys::export_private_armor(kp);
         self.view.modals.pq_imported_private_qr = qr::secret_qr_matrix(&armor);
         self.view.modals.pq_imported_private_value = armor.into();

@@ -57,8 +57,10 @@ pub(in crate::app) enum SeedSource {
     Save,
     /// Just read from the key store.
     ReadBack,
-    /// Neither: the seed already held, or `APP_KEY`.
+    /// Neither: `APP_KEY`, or a text whose origin nobody noted.
     InHand,
+    /// A [`SeedCopy`] with this origin.
+    Copied(SeedOrigin),
 }
 
 /// Whether the key store holds an imported or generated quantum key.
@@ -93,6 +95,9 @@ pub(in crate::app) struct PqLook {
     /// The key store showed a key. Until a Sign was refused because it is not
     /// found any more, "nothing found" is not "no key".
     pub(in crate::app) seen: bool,
+    /// The last read was for a Sign of this draft, and it was refused because of
+    /// that.
+    pub(in crate::app) gone: bool,
 }
 
 impl PqLook {
@@ -108,6 +113,12 @@ impl PqLook {
         self.ask.take_if(|a| a.seq == seq)
     }
 
+    /// Another draft: nothing was refused for this one. The key counts as seen
+    /// again, so this note is not signed without it before a refusal either.
+    pub(in crate::app) fn new_draft(&mut self) {
+        self.seen |= std::mem::take(&mut self.gone);
+    }
+
     /// The saved key changed, or its wallet is gone: no answer still on its way counts.
     pub(in crate::app) fn set(&mut self, saved: PqSaved) {
         self.seen = match saved {
@@ -115,6 +126,7 @@ impl PqLook {
             PqSaved::Unknown => self.seen,
             PqSaved::NotAsked | PqSaved::No => false,
         };
+        self.gone = false;
         self.saved = saved;
         self.ask = None;
     }
@@ -196,8 +208,8 @@ impl State {
 
     /// A wiping copy of the seed for `site`, which cannot go on without it.
     /// With a wallet open and no seed, one log line names the site.
-    pub(in crate::app) fn seed_for(&self, site: &str) -> Option<Zeroizing<String>> {
-        let seed = self.keys.material.copy();
+    pub(in crate::app) fn seed_for(&self, site: &str) -> Option<SeedCopy> {
+        let seed = self.keys.material.copy_with_origin();
         if seed.is_none() && self.ident.is_some() {
             println!("cb: seed missing site={site}");
         }
@@ -206,7 +218,7 @@ impl State {
 
     /// [`State::seed_for`] where the screen says nothing of its own: without a
     /// seed the status reads "Unlock needed".
-    pub(in crate::app) fn seed_or_say_unlock(&mut self, site: &str) -> Option<Zeroizing<String>> {
+    pub(in crate::app) fn seed_or_say_unlock(&mut self, site: &str) -> Option<SeedCopy> {
         let seed = self.seed_for(site);
         self.say_if_locked();
         seed
@@ -231,8 +243,20 @@ impl State {
     /// failure may leave the store with neither this key nor the one before it
     /// (Apple: the new key, still staged), so from then on the seed in memory
     /// does not count as readable, nor does an answer already asked for.
+    ///
+    /// Android keeps the old item through every failure (one atomic rename).
+    /// Apple does until the new key is staged, and then loses it if the last
+    /// step fails. So nothing is written over the open wallet by another one
+    /// while its seed is not in memory: the saved item may be the last copy.
     pub(in crate::app) fn store_seed(&mut self, text: &str) -> Result<(), String> {
         let synced = self.icloud_backup;
+        // Not dropped while the write runs: if it fails, this may be the last copy.
+        let before = self.keys.material.origin();
+        self.keys.material.set_origin(SeedOrigin::SessionOnly);
+        if self.ident.is_some() && !self.has_material() && !self.opens_this_wallet(text) {
+            println!("cb: store-seed refused (open wallet not in memory)");
+            return Err(crate::copy::UNLOCK_NEEDED.into());
+        }
         #[cfg(test)]
         let r = match FAIL_NEXT_SEED_STORE.with(|f| f.replace(false)) {
             true => Err("store test seam".to_string()),
@@ -242,7 +266,12 @@ impl State {
         let r = keychain::store_secret_protected(KEYCHAIN_ACCOUNT, text.trim(), synced);
         if r.is_err() {
             self.seed_store_failures += 1;
-            self.keys.material.set_origin(SeedOrigin::SessionOnly);
+            // It may have been dropped just before the write began.
+            if !self.has_material() && self.opens_this_wallet(text) {
+                self.keys.material.set(Zeroizing::new(text.trim().to_string()), SeedOrigin::SessionOnly);
+            }
+        } else if let Some(origin) = before {
+            self.keys.material.set_origin(origin);
         }
         r
     }
@@ -346,6 +375,24 @@ impl State {
         self.activate_from(material_str, if persist { SeedSource::Save } else { SeedSource::InHand })
     }
 
+    /// [`State::activate`] with the wallet's own seed again: another notebook,
+    /// account or network.
+    pub(in crate::app) fn activate_copy(&mut self, seed: &SeedCopy) -> Result<(), String> {
+        self.activate_from(seed, SeedSource::Copied(seed.origin()))
+    }
+
+    /// [`State::activate_from`] for another account or notebook. If it is
+    /// refused both stay as they were, like the wallet that is open.
+    pub(in crate::app) fn activate_at(&mut self, account: u32, index: u32, text: &str, source: SeedSource) -> Result<(), String> {
+        let before = (self.account, self.nb_index);
+        (self.account, self.nb_index) = (account, index);
+        let r = self.activate_from(text, source);
+        if r.is_err() {
+            (self.account, self.nb_index) = before;
+        }
+        r
+    }
+
     /// [`State::activate`], with where the text comes from: the one place that
     /// fills the cell, so the one place that decides its origin.
     pub(in crate::app) fn activate_from(&mut self, material_str: &str, source: SeedSource) -> Result<(), String> {
@@ -375,13 +422,13 @@ impl State {
             // A store failed after this answer was asked for.
             SeedSource::ReadBack if st.unlock_unproven => SeedOrigin::SessionOnly,
             SeedSource::Save | SeedSource::ReadBack => SeedOrigin::KeyStore,
-            // The seed already held (another notebook, account or network)
-            // stays what it was; any other text came from outside.
-            SeedSource::InHand if st.keys.material.holds(material_str) => {
-                st.keys.material.origin().unwrap_or(SeedOrigin::SessionOnly)
-            }
-            SeedSource::InHand => SeedOrigin::SessionOnly,
+            // A seed still held stays what it is; any other text came from
+            // outside, unless it was copied before the cell was emptied.
+            SeedSource::InHand => st.keys.material.origin_of(material_str).unwrap_or(SeedOrigin::SessionOnly),
+            SeedSource::Copied(origin) => st.keys.material.origin_of(material_str).unwrap_or(origin),
         };
+        // Refused in the background: the wallet opens all the same, and the next
+        // tap that needs the seed asks for it.
         st.keys.material.set(Zeroizing::new(material_str.trim().to_string()), origin);
         // U7 (Bitcoin Core RPC ranged-watch wiring): (re)computed HERE, the
         // established choke point for every (identity, account, network)
@@ -600,12 +647,13 @@ impl State {
             funding_coins, ur_frames, nb_addrs, xacct_addrs, core_rpc_watch, spending_coins,
             change_coins, mixed_selected, payfrom_expanded_source, payfrom_active_source,
             payfrom_wallet_coins, change_choice, picking_extra, pq_passphrase_verified,
-            coins_overridden, consolidate_coins, compose_oversize, discovery_pending,
+            coins_overridden, consolidate_coins, compose_oversize, discovery_pending, boot_unlock_owed,
             spending_capable, spending_scanned, nb_expanded, sp_expanded, payfrom_aligning,
             compose_busy, payfrom_manual, wallet_tx_busy, account, nb_index, compose_fold_shown,
             funding_change_index, scan_partial_new, wallet_gen, keys,
         } = self;
         *wallet_gen += 1;
+        *boot_unlock_owed = None;
         #[rustfmt::skip]
         let KeyState {
             core_rpc_session_creds: _, core_rpc_login_dropped: _,

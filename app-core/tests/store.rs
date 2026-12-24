@@ -2374,3 +2374,76 @@ fn pq_multi_recipient_kem_only_auto_unlocks_via_apply_bundle() {
     carol_store.apply_bundle(&received_bundle, &c, NET, &[], &[], &carol_secrets).unwrap();
     assert_eq!(carol_store.notes[0].text.as_deref(), Some("multi kem only"));
 }
+
+/// A key that is not in memory: coins, confirmations and public notes land, and
+/// a new private note waits for a scan with the key instead of being recorded
+/// without it. The later scan ends as one that had the key from the start.
+#[test]
+fn a_locked_apply_leaves_private_arrivals_for_the_key() {
+    let (a, b) = (alice(), bob());
+    let mut writer = funded_store(&a);
+    let mut send = |text, private| {
+        let req = ComposeRequest { text, private, recipient: None, extra_recipients: &[], change_to: None, coins: None, fee_rate: 1.0, gift_amount: None, lock_time: None, now: 1000, pq_password: None, pq_pw_cost: notes_core::pq::PwCost::DEFAULT, pq_mlkem: None };
+        compose_and_record(&mut writer, &a, NET, &req).unwrap().tx
+    };
+    let (open, own, foreign) = (send("public", false), send("private", true), send("looks received", true));
+    let mut funded_elsewhere = onchain(&foreign, 103, false, None, None);
+    funded_elsewhere.pays_self = true;
+    let mut junk = onchain(&open, 104, true, None, None);
+    (junk.txid, junk.payloads) = ("ee".repeat(32), vec!["00".into()]);
+    let chain = bundle(
+        vec![onchain(&open, 101, true, None, None), onchain(&own, 102, true, None, None), funded_elsewhere, junk],
+        vec![change_utxo(&foreign, Some(103))],
+        104,
+    );
+    let mut keyed = Store::new(&a.output_x, NET);
+    keyed.apply_bundle(&chain, &a, NET, &[], &[], &[]).unwrap();
+
+    let mut locked = Store::new(&a.output_x, NET);
+    assert!(locked.apply_bundle_locked(&chain, &b.output_x, NET, &[], &[]).is_err(), "another notebook");
+    for _ in 0..2 {
+        let stats = locked.apply_bundle_locked(&chain, &a.output_x, NET, &[], &[]).unwrap();
+        assert_eq!((stats.sealed, locked.notes.len(), locked.balance()), (2, 1, keyed.balance()));
+        assert_eq!((locked.notes[0].text.as_deref(), locked.addr_stats.is_none()), (Some("public"), true));
+    }
+    let saved = serde_json::to_string(&locked).unwrap();
+    let mut back: Store = serde_json::from_str(&saved).unwrap();
+    assert_eq!(back.sealed_arrivals, [own.txid_hex.clone(), foreign.txid_hex.clone()].into(), "over a restart too");
+
+    // One page of a scan with the key takes off what it covers, a full one all.
+    let page = SyncBundle { full: false, notes_onchain: vec![chain.notes_onchain[1].clone()], ..chain.clone() };
+    back.apply_bundle(&page, &a, NET, &[], &[], &[]).unwrap();
+    assert_eq!(back.sealed_arrivals, [foreign.txid_hex.clone()].into());
+    back.apply_bundle(&chain, &a, NET, &[], &[], &[]).unwrap();
+    back.notes.sort_by_key(|n| n.height);
+    keyed.notes.sort_by_key(|n| n.height);
+    assert!(back.sealed_arrivals.is_empty());
+    assert_eq!(serde_json::to_string(&back.notes).unwrap(), serde_json::to_string(&keyed.notes).unwrap());
+
+    // A private note that is held already is no arrival, and keeps its text.
+    let stats = back.apply_bundle_locked(&chain, &a.output_x, NET, &[], &[]).unwrap();
+    assert_eq!((stats.sealed, back.notes.iter().filter(|n| n.text.is_some()).count()), (0, 3));
+}
+
+/// A store from an older classification still gets its full scan with the key
+/// after one without it.
+#[test]
+fn a_locked_apply_keeps_an_owed_rescan() {
+    let a = alice();
+    let path = std::env::temp_dir().join(format!("graffito-owed-rescan-{}.json", std::process::id()));
+    let mut old = funded_store(&a);
+    old.classify_version = app_core::store::CLASSIFY_VERSION - 1;
+    old.save(&path).unwrap();
+    for (with_key, owed) in [(false, true), (false, true), (true, false)] {
+        let mut st = Store::load(&path).unwrap();
+        let b = bundle(Vec::new(), Vec::new(), 5);
+        if with_key {
+            st.apply_bundle(&b, &a, NET, &[], &[], &[]).unwrap();
+        } else {
+            st.apply_bundle_locked(&b, &a.output_x, NET, &[], &[]).unwrap();
+        }
+        st.save(&path).unwrap();
+        assert_eq!(st.classify_version < app_core::store::CLASSIFY_VERSION, owed, "with_key={with_key}");
+    }
+    let _ = std::fs::remove_file(&path);
+}

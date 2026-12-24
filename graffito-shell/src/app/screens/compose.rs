@@ -1094,6 +1094,8 @@ pub fn refresh_compose_pq(
             QuantumKeyState::Ready => crate::copy::QUANTUM_KEY_READY,
             QuantumKeyState::Saved => crate::copy::QUANTUM_KEY_SAVED,
             QuantumKeyState::Lost => crate::copy::QUANTUM_KEY_LOST,
+            // The next Sign goes on without the layer, not only "tries again".
+            QuantumKeyState::Unread if st.keys.pq_look.gone => crate::copy::QUANTUM_KEY_GONE,
             QuantumKeyState::Unread => crate::copy::QUANTUM_KEY_UNREAD_RETRY,
             QuantumKeyState::Checking if st.pq_mlkem_user_off && st.quantum_ask().is_none() => {
                 crate::copy::QUANTUM_KEY_CHECKED_WHEN_ON
@@ -1106,9 +1108,6 @@ pub fn refresh_compose_pq(
     };
     st.view.compose.pq_mlkem_available = mlkem_available;
     st.view.compose.pq_mlkem_caption = mlkem_caption.into();
-    // The recipient changed out from under an enabled toggle (picked a
-    // different contact without one) — don't leave it silently on for a
-    // layer that can no longer apply.
     // Hybrid by DEFAULT (2026-09-05): whenever a quantum key is available
     // for this note — the recipient published one, or this is a self-note
     // and the notebook has one — the ML-KEM layer starts ON. The classical

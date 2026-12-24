@@ -4563,7 +4563,8 @@ data class QuantumKeysView (
     , 
     /**
      * Native-only: the saved quantum key as the read that opened the screen
-     * left it. `None` after a removal too.
+     * left it. `None` after a removal too, `Saved` once it left memory in the
+     * background (Export reads it again).
      */
     var `pqKeyState`: QuantumKeyState
     
