@@ -145,7 +145,13 @@ const NO_HOST: [&str; 8] = [
     "alice:Qzq@", "alice@", "http://alice:Qzq@", "https://alice:Qzq/Wxw@/api", "bitcoind+http://alice:Qzq@",
     "bitcoind+alice:Qzq@", "electrum+tcp://alice:Qzq@", "bitcoind+http://alice:Qzq@:8332",
 ];
-const ENTER_HOST: &str = "enter a host, e.g. 192.168.1.10 or umbrel.local:8332";
+/// Text, but neither a login nor a host.
+const HOSTLESS: [&str; 11] = [
+    "http://", "https:///", "http://:8332", "node://:Qzq:8332", "://:Qzq:8332", ":Qzq:8332", "/Qzq", "?Qzq",
+    "bitcoind+", "bitcoind+http://:Qzq:8332", "electrum+tcp://:Qzq:1",
+];
+/// The Custom field takes a full URL.
+const FULL: &str = "enter a full address, e.g. https://mempool.space/api";
 const UNCLEAR: &str = "the address is unclear — enter the host and the login separately";
 const NO_LOGIN: &str = "Bitcoin node address: saved without the login — this kind of server takes no username or password";
 
@@ -153,7 +159,7 @@ const NO_LOGIN: &str = "Bitcoin node address: saved without the login — this k
 const CUSTOM: [(&str, &str); 3] = [
     ("bitcoind+http://", "bitcoind+http://127.0.0.1:1"),
     ("bitcoind+https://", "bitcoind+https://127.0.0.1:1"),
-    ("", "127.0.0.1:1"),
+    ("http://", "http://127.0.0.1:1"),
 ];
 /// The same for the Bitcoin Core address field.
 const ADDRESS: [(&str, &str); 4] = [
@@ -241,8 +247,22 @@ fn check_refused(kc: &Kc, typed: &str, make: fn(String) -> SettingsAction, why: 
                 None => {}
             }
             let before = config_text(&dir);
+            // The front ends mirror the field into the view before the action;
+            // after a refusal it holds what is stored, or the typed login stays.
+            let custom = matches!(make(String::new()), SettingsAction::SetNodeCustom(_));
+            if custom {
+                st.view.settings.node_custom_text = typed.into();
+            } else {
+                st.view.ui.node_address_text = typed.into();
+            }
             st.dispatch_settings(make(typed.into()));
             assert_eq!(st.view.ui.status, format!("Bitcoin node address: {why}"), "{typed}");
+            if custom {
+                // The Bitcoin Core row shows that one.
+                assert_eq!(st.view.settings.node_custom_text, "", "{typed}");
+            } else {
+                assert_eq!(st.view.ui.node_address_text, "192.0.2.7:1", "{typed}");
+            }
             assert_eq!(config_text(&dir), before, "{typed}");
             assert_eq!(st.node_urls[KC], "bitcoind+http://192.0.2.7:1", "{typed}");
             assert_eq!(sent(&st), login, "{typed}");
@@ -267,7 +287,267 @@ fn an_ambiguous_typed_url_is_refused_and_leaves_no_trace() {
 fn a_login_without_a_host_is_refused_and_leaves_no_trace() {
     let kc = Kc::start();
     for typed in NO_HOST {
-        check_refused(&kc, typed, SettingsAction::SetNodeCustom, ENTER_HOST);
+        check_refused(&kc, typed, SettingsAction::SetNodeCustom, FULL);
+    }
+}
+
+/// Only an empty field means the default.
+#[test]
+fn a_custom_address_without_a_host_is_refused_and_leaves_no_trace() {
+    let kc = Kc::start();
+    for typed in HOSTLESS {
+        check_refused(&kc, typed, SettingsAction::SetNodeCustom, FULL);
+    }
+}
+
+/// The two fields that take a host and a port never had that gap.
+#[test]
+fn the_other_node_fields_store_no_address_without_a_host() {
+    for typed in HOSTLESS {
+        for make in [SettingsAction::SetNodeAddress as fn(String) -> SettingsAction, SettingsAction::SetNodeElectrumAddress] {
+            if typed == "bitcoind+" && matches!(make(String::new()), SettingsAction::SetNodeElectrumAddress(_)) {
+                continue; // a name like any other in that field
+            }
+            let mut st = boot_in(&fresh_dir());
+            st.dispatch_settings(make(typed.into()));
+            assert!(!st.node_urls.contains_key("regtest"), "{typed}");
+            assert!(!st.view.ui.status.is_empty() && !st.view.ui.status.contains("Qzq"), "{typed}: {}", st.view.ui.status);
+        }
+    }
+}
+
+/// Without one of these schemes no request goes out, or it goes to another
+/// kind of server.
+#[test]
+fn a_custom_address_without_a_usable_scheme_is_refused_and_leaves_no_trace() {
+    let kc = Kc::start();
+    for typed in ["umbrel.local:8332", "umbrel.local", "192.0.2.9:1/api", "[::1]:1", "node://host", "ftp://host/api", "tcp://host:1",
+        "http:/host", "bitcoind+host:1", "bitcoind+ftp://host:1", "bitcoind+HTTP://host:1", "BITCOIND+http://host:1", "electrum+host:1",
+        "electrum+http://host:1", "electrum+TCP://host:1", "alice:Qzq@192.0.2.9:1", "node://alice:Qzq@192.0.2.9:1"] {
+        check_refused(&kc, typed, SettingsAction::SetNodeCustom, FULL);
+    }
+    check_refused(&kc, "electrum+ssl://host:1", SettingsAction::SetNodeCustom, NO_SSL);
+    // The controls: a request to each of these is really sent.
+    use app_core::chain::Transport;
+    for url in ["http://127.0.0.1:1", "HTTPS://127.0.0.1:1/api", "https://127.0.0.1:1", "bitcoind+http://127.0.0.1:1", "bitcoind+https://127.0.0.1:1",
+        "electrum+tcp://127.0.0.1:1"] {
+        let mut st = boot_in(&fresh_dir());
+        st.dispatch_settings(SettingsAction::SetNodeCustom(url.into()));
+        assert_eq!((st.node_urls.get("regtest").map(String::as_str), st.view.ui.status.as_str()), (Some(url), ""));
+        let e = app_core::chain::AnyTransport::new(url, None).unwrap().get_text("/blocks/tip/height").unwrap_err();
+        assert!(matches!(e, app_core::Error::Transport(_)), "{url}: {e:?}");
+    }
+}
+
+/// A refused field shows the stored address only when it is one of its own
+/// row, as Settings does when it opens: the address of another kind of server
+/// would be saved as this kind at the next submit.
+#[test]
+fn a_refused_field_never_shows_the_address_of_another_row() {
+    let typed = "Qzq?x:1";
+    for (stored, core, electrum, custom) in [
+        (Some("bitcoind+http://192.0.2.7:1"), "192.0.2.7:1", "", ""),
+        (Some("electrum+tcp://192.0.2.7:1"), "", "192.0.2.7:1", ""),
+        (Some("https://192.0.2.7:1/api"), "", "", "https://192.0.2.7:1/api"),
+        (None, "", "", ""),
+    ] {
+        let boot = || {
+            let mut st = boot_in(&fresh_dir());
+            if let Some(url) = stored {
+                st.node_urls.insert("regtest".into(), url.into());
+            }
+            st.view.ui.node_address_text = typed.into();
+            st.view.settings.node_custom_text = typed.into();
+            st
+        };
+        let mut st = boot();
+        st.dispatch_settings(SettingsAction::SetNodeAddress(typed.into()));
+        assert_eq!(st.view.ui.node_address_text, core, "Core row, {stored:?}");
+        let mut st = boot();
+        st.dispatch_settings(SettingsAction::SetNodeElectrumAddress(typed.into()));
+        assert_eq!(st.view.ui.node_address_text, electrum, "Electrum row, {stored:?}");
+        let mut st = boot();
+        st.dispatch_settings(SettingsAction::SetNodeCustom(typed.into()));
+        assert_eq!(st.view.settings.node_custom_text, custom, "Custom row, {stored:?}");
+        assert_eq!(st.node_urls.get("regtest").map(String::as_str), stored);
+    }
+    // A preset is no custom address.
+    let preset = node_presets(Network::Mainnet).into_iter().find_map(|(_, url)| url).expect("a preset with a URL");
+    let mut st = boot_net(&fresh_dir(), "mainnet", false);
+    st.node_urls.insert("mainnet".into(), preset.into());
+    st.view.settings.node_custom_text = typed.into();
+    st.dispatch_settings(SettingsAction::SetNodeCustom(typed.into()));
+    assert_eq!(st.view.settings.node_custom_text, "", "{preset}");
+}
+
+/// Nothing a test can observe tells whether the typed text, which may hold a
+/// login, is wiped, so this reads the source of the handlers.
+#[test]
+fn every_address_handler_wipes_what_was_typed() {
+    let src = include_str!("screens/settings.rs");
+    for name in ["on_set_node_address", "on_set_node_electrum_address", "on_set_node_custom", "on_set_explorer_custom"] {
+        let body = src.split_once(&format!("pub fn {name}(&mut self, t: String) {{")).expect(name).1;
+        let body = body.split("\npub fn ").next().unwrap();
+        let wrapped = body.find("let t = Zeroizing::new(t);").unwrap_or_else(|| panic!("{name} wipes nothing"));
+        assert!(wrapped < body.find("t.trim()").expect(name), "{name}: used before it is wrapped");
+    }
+}
+
+const NO_SSL: &str = "SSL Electrum servers aren't supported yet — use the plain TCP port (50001)";
+const BAD_HOST: &str = "the host isn't valid — enter host:port only";
+
+/// A `?` or a `#` in front of the port would send the requests to another one.
+#[test]
+fn a_host_with_other_characters_is_refused_in_every_node_field() {
+    let kc = Kc::start();
+    for host in ["host?x", "host#x", "host name", "host%3Ax", "host\\x", "h?x:1", "h#x:1", "[host]", "[host]:1"] {
+        for prefix in ["", "http://", "bitcoind+http://"] {
+            let why = if prefix.is_empty() { FULL } else { BAD_HOST };
+            check_refused(&kc, &format!("{prefix}{host}"), SettingsAction::SetNodeCustom, why);
+            check_refused(&kc, &format!("{prefix}{host}"), SettingsAction::SetNodeAddress, BAD_HOST);
+        }
+        check_refused(&kc, &format!("http://{host}/api"), SettingsAction::SetNodeCustom, BAD_HOST);
+        check_refused(&kc, &format!("electrum+tcp://{host}"), SettingsAction::SetNodeCustom, BAD_HOST);
+        for prefix in ["", "tcp://", "electrum+tcp://"] {
+            let mut st = boot_in(&fresh_dir());
+            st.node_urls.insert("regtest".into(), "electrum+tcp://192.0.2.7:1".into());
+            let typed = format!("{prefix}{host}");
+            st.view.ui.node_address_text = typed.clone();
+            st.dispatch_settings(SettingsAction::SetNodeElectrumAddress(typed.clone()));
+            assert_eq!(st.view.ui.status, format!("Electrum server: {BAD_HOST}"), "{typed}");
+            assert_eq!(st.node_urls["regtest"], "electrum+tcp://192.0.2.7:1", "{typed}");
+            assert_eq!(st.view.ui.node_address_text, "192.0.2.7:1", "{typed}");
+        }
+    }
+    check_refused(&kc, "http://host:+80", SettingsAction::SetNodeCustom, "invalid port");
+    // The controls: a query after a path, and the names that a host can have.
+    for url in ["http://127.0.0.1:1/api?a=b#c", "http://my_node-1.example.:1/a b", "https://b\u{fc}cher.example/api", "http://[::1]:1/api"] {
+        let mut st = boot_in(&fresh_dir());
+        st.dispatch_settings(SettingsAction::SetNodeCustom(url.into()));
+        assert_eq!((st.node_urls.get("regtest").map(String::as_str), st.view.ui.status.as_str()), (Some(url), ""));
+    }
+}
+
+/// An address saved by an older build that no request can use: the health line
+/// says so, not that the node could not be reached. Nothing is quoted.
+#[test]
+fn the_health_line_says_when_the_address_is_not_valid() {
+    let invalid = "The node address isn't valid.";
+    let login = || Some(("bob".to_string(), Zeroizing::new("old".to_string())));
+    // The first two are refused by the transport, the last by the request.
+    for url in ["bitcoind+http://Qzq:Wxw:1", "bitcoind+http://Qzq?Wxw:1", "bitcoind+http://[fe80::1%en0]:1"] {
+        assert_eq!(check_core_node(open_client(url, Network::Regtest, login())), (invalid.into(), String::new(), true), "{url}");
+    }
+    assert_eq!(check_electrum_server(open_client("electrum+tcp://Qzq:Wxw:1", Network::Regtest, None), Network::Regtest), (invalid.into(), true));
+    // The controls: a valid address where nothing listens.
+    let (text, _, warn) = check_core_node(open_client("bitcoind+http://127.0.0.1:1", Network::Regtest, login()));
+    assert_eq!((text.as_str(), warn), (crate::copy::NODE_UNREACHABLE, true));
+    let (text, warn) = check_electrum_server(open_client("electrum+tcp://127.0.0.1:1", Network::Regtest, None), Network::Regtest);
+    assert_eq!((text.as_str(), warn), (crate::copy::NODE_UNREACHABLE, true));
+    // Two that an older build could save: one may hold a login, and the other
+    // is a kind of server that is not supported, which is still said.
+    let (text, warn) = check_electrum_server(open_client("electrum+tcp://alice Qzq:1", Network::Regtest, None), Network::Regtest);
+    assert_eq!((text.as_str(), warn), (crate::copy::NODE_UNREACHABLE, true));
+    let (text, warn) = check_electrum_server(open_client("electrum+ssl://alice Qzq:1", Network::Regtest, None), Network::Regtest);
+    assert_eq!((text.as_str(), warn), (NO_SSL, true));
+}
+
+const ANSWERED_ERROR: &str = "The server answered with an error. It may not support this app.";
+
+/// The health line for an Electrum server that gives `reply` (a member of the
+/// JSON answer) to every request.
+fn health_of_a_server_that_says(reply: &'static str) -> (String, bool) {
+    use std::io::{BufRead, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("electrum+tcp://{}", l.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut c in l.incoming().flatten() {
+            let mut line = String::new();
+            let _ = std::io::BufReader::new(c.try_clone().unwrap()).read_line(&mut line);
+            let _ = writeln!(c, "{{\"id\":1,{reply}}}");
+        }
+    });
+    check_electrum_server(open_client(&url, Network::Regtest, None), Network::Regtest)
+}
+
+const REPLY_ERROR: &str = r#""error":{"code":-32601,"message":"Qzq unknown method"}"#;
+
+/// It was reached, so the line does not send the user to the address.
+#[test]
+fn the_health_line_says_when_the_electrum_server_answered_with_an_error() {
+    for reply in [REPLY_ERROR, r#""error":"Qzq""#, r#""result":{}"#] {
+        let (text, warn) = health_of_a_server_that_says(reply);
+        assert_eq!((text.as_str(), warn), (ANSWERED_ERROR, true), "{reply}");
+    }
+}
+
+/// The transport needs a port, so the custom field adds the network's default
+/// one, as the Electrum row does.
+#[test]
+fn a_custom_electrum_address_without_a_port_gets_the_default_one() {
+    for (typed, stored) in [
+        ("electrum+tcp://umbrel.local", "electrum+tcp://umbrel.local:60401"),
+        ("electrum+tcp://tcp/", "electrum+tcp://tcp:60401"),
+        ("electrum+tcp://[::1]", "electrum+tcp://[::1]:60401"),
+        ("electrum+tcp://::1", "electrum+tcp://[::1]:60401"),
+        ("electrum+tcp://alice:Qzq@127.0.0.1", "electrum+tcp://127.0.0.1:60401"),
+        // The controls: a port that was typed stays.
+        ("electrum+tcp://[::1]:1", "electrum+tcp://[::1]:1"),
+        ("electrum+tcp://umbrel.local:1", "electrum+tcp://umbrel.local:1"),
+    ] {
+        let mut st = boot_in(&fresh_dir());
+        st.view.settings.node_custom_text = typed.into();
+        st.dispatch_settings(SettingsAction::SetNodeCustom(typed.into()));
+        assert_eq!(st.node_urls.get("regtest").map(String::as_str), Some(stored), "{typed}");
+        app_core::chain::AnyTransport::new(stored, None).unwrap();
+    }
+}
+
+const NO_ZONE: &str = "an IPv6 address with a zone (%) isn't supported here — use another address or a host name";
+
+/// The URL parser of HTTP requests takes no zone, so no call would go out.
+#[test]
+fn an_ipv6_zone_is_refused_for_a_node_reached_over_http() {
+    let kc = Kc::start();
+    for typed in ["[fe80::1%en0]:1", "fe80::1%en0:1", "fe80::1%en0", "http://[fe80::1%en0]:1", "https://[fe80::1%25en0]",
+        "bitcoind+http://[fe80::1%en0]:1", "bitcoind+https://alice:Qzq@[fe80::1%en0]:1"] {
+        let why = if typed.contains("://") { NO_ZONE } else { FULL };
+        check_refused(&kc, typed, SettingsAction::SetNodeCustom, why);
+        check_refused(&kc, typed, SettingsAction::SetNodeAddress, NO_ZONE);
+    }
+    check_refused(&kc, "http://[fe80::1%en0]:1/api", SettingsAction::SetNodeCustom, NO_ZONE);
+    // The controls: a `%` that is not in the host.
+    for (typed, stored) in [
+        ("bitcoind+http://alice:Qzq%Wxw@[::1]:1", "bitcoind+http://[::1]:1"),
+        ("http://127.0.0.1:1/a%20b", "http://127.0.0.1:1/a%20b"),
+    ] {
+        let mut st = boot_in(&fresh_dir());
+        st.dispatch_settings(SettingsAction::SetNodeCustom(typed.into()));
+        assert_eq!(st.node_urls.get("regtest").map(String::as_str), Some(stored));
+    }
+}
+
+/// An IPv6 address typed without brackets gets them, by the rule of the
+/// Bitcoin Core field, and a request to the stored URL is really sent: it
+/// fails at the connection (nothing listens on port 1), not at the address.
+#[test]
+fn an_ipv6_custom_address_without_brackets_is_stored_so_that_requests_go_out() {
+    use app_core::chain::Transport;
+    for (typed, stored) in [
+        ("http://::1:1/api", "http://[::1]:1/api"),
+        ("http://0:0:0:0:0:0:0:1:1", "http://[0:0:0:0:0:0:0:1]:1"),
+        ("bitcoind+http://::1:1", "bitcoind+http://[::1]:1"),
+        ("bitcoind+http://alice:Qzq@::1:1", "bitcoind+http://[::1]:1"),
+    ] {
+        let mut st = boot_in(&fresh_dir());
+        st.view.settings.node_custom_text = typed.into();
+        st.dispatch_settings(SettingsAction::SetNodeCustom(typed.into()));
+        let url = st.node_urls["regtest"].clone();
+        let e = app_core::chain::AnyTransport::new(&url, None).unwrap().get_text("/blocks/tip/height").unwrap_err();
+        assert!(matches!(e, app_core::Error::Transport(_)), "{typed}: {e:?}");
+        assert_eq!(url, stored);
+        assert_eq!(st.view.settings.node_custom_text, stored, "the field shows what is stored");
+        assert_eq!(st.view.ui.status, "", "{typed}");
     }
 }
 
@@ -292,8 +572,11 @@ fn a_login_for_another_kind_of_server_is_dropped() {
         ("electrum+tcp://alice:Qzq@127.0.0.1:1", "electrum+tcp://127.0.0.1:1"),
         ("alice:Qzq@127.0.0.1:1", "127.0.0.1:1"),
     ] {
+        keychain::store_rpc_creds(KC, "bob", "old").unwrap();
         for save in [true, false] {
-            keychain::store_rpc_creds(KC, "bob", "old").unwrap();
+            if !stored.contains("://") {
+                break; // refused when it is typed
+            }
             let dir = fresh_dir();
             let mut st = boot_net(&dir, KC, save);
             if !save {
@@ -627,7 +910,7 @@ fn node_url_log_child() {
         return;
     }
     for pw in PASSWORDS {
-        for prefix in ["bitcoind+http://", ""] {
+        for prefix in ["bitcoind+http://", ""] { // "": refused by the custom field
             let mut st = boot_in(&fresh_dir());
             st.dispatch_settings(SettingsAction::SetNodeCustom(format!("{prefix}alice:{pw}@127.0.0.1:1")));
             st.dispatch_settings(SettingsAction::SetNodeAddress(format!("{prefix}alice:{pw}@127.0.0.1:1")));
@@ -642,7 +925,8 @@ fn node_url_log_child() {
         st.dispatch_settings(SettingsAction::SetNodeCustom(typed.into()));
         st.dispatch_settings(SettingsAction::SetNodeAddress(typed.into()));
     }
-    for typed in NO_HOST {
+    health_of_a_server_that_says(REPLY_ERROR);
+    for typed in NO_HOST.into_iter().chain(HOSTLESS) {
         boot_in(&fresh_dir()).dispatch_settings(SettingsAction::SetNodeCustom(typed.into()));
     }
 }
@@ -670,14 +954,15 @@ fn no_log_line_carries_a_piece_of_the_password() {
         assert!(!text.contains(p), "{p:?} of a refused URL is in the log: {text}");
     }
     assert_eq!(count("cb: set-node-custom bitcoind+http://127.0.0.1:1"), stored);
-    assert_eq!(count("cb: set-node-custom 127.0.0.1:1"), stored);
+    assert_eq!(text.matches("cb: set-node-custom ").count(), 2 * stored, "a URL and a login each");
     assert_eq!(count("cb: set-node-address bitcoind+http://127.0.0.1:1"), 2 * stored);
     assert_eq!(count("cb: core-rpc-migrate config-resaved"), n);
+    assert_eq!(count("node-health: electrum error code=-32601"), 1);
     // Refused as unclear: AMBIGUOUS_PASSWORDS in each of the six actions above.
     let unclear = 6 * AMBIGUOUS_PASSWORDS.len() + 2 * AMBIGUOUS.len();
     assert_eq!(count(&format!("cb: set-node-address err={UNCLEAR}")), unclear);
-    assert_eq!(text.matches("cb: set-node-address err=").count(), unclear + 2 * stored + NO_HOST.len());
-    assert_eq!(count(&format!("cb: set-node-address err={ENTER_HOST}")), NO_HOST.len());
+    assert_eq!(text.matches("cb: set-node-address err=").count(), unclear + 3 * stored + NO_HOST.len() + HOSTLESS.len());
+    assert_eq!(count(&format!("cb: set-node-address err={FULL}")), stored + NO_HOST.len() + HOSTLESS.len());
 }
 
 // ---- Block explorer address --------------------------------------------------
@@ -736,9 +1021,40 @@ fn an_explorer_address_with_a_login_is_refused_and_leaves_no_trace() {
     }
 }
 
+const ENTER_EXPLORER: &str = "enter a full address, e.g. https://mempool.space";
+const HOSTLESS_EXPLORERS: [&str; 19] = [
+    "https://", "https://:Qzq:3002", "node://:Qzq", ":Qzq", "/Qzq",
+    // No host that a link can use, or a port that is not a number.
+    "alice:Qzq", "https://alice:Qzq", "https://alice:Qzq/base", "https://alice:Qzq:3002", "alice Qzq", "https://Qzq?x",
+    "https://Qzq%3Ax", "https://[Qzq]", "https://[fe80::1%Qzq]",
+    // No scheme that a browser opens.
+    "Qzq.example", "Qzq.example:3002/base", "node://Qzq", "bitcoind+http://Qzq", "http:/Qzq",
+];
+
+#[test]
+fn an_explorer_address_without_a_host_is_refused_and_leaves_no_trace() {
+    for typed in HOSTLESS_EXPLORERS {
+        for before in [None, Some(EXPLORER)] {
+            let dir = fresh_dir();
+            let mut st = boot_in(&dir);
+            if let Some(url) = before {
+                st.dispatch_settings(SettingsAction::SetExplorerCustom(url.into()));
+            }
+            st.save_config();
+            let file = config_text(&dir);
+            st.view.settings.explorer_custom_text = typed.into();
+            st.dispatch_settings(SettingsAction::SetExplorerCustom(typed.into()));
+            assert_eq!(st.view.ui.status, format!("Block explorer: {ENTER_EXPLORER}"), "{typed}");
+            assert_eq!(st.explorers.get("regtest").map(String::as_str), before, "{typed}");
+            assert_eq!(config_text(&dir), file, "{typed}");
+            assert_eq!(st.view.settings.explorer_custom_text, before.unwrap_or(""), "{typed}");
+        }
+    }
+}
+
 #[test]
 fn an_explorer_address_without_a_login_is_stored_as_before() {
-    for url in [EXPLORER, "http://127.0.0.1:3002/base/?a=b#c", "explorer.example", "https://"] {
+    for url in [EXPLORER, "http://127.0.0.1:3002/base/?a=b#c", "HTTPS://explorer.example", "https://[::1]:3002/base"] {
         let dir = fresh_dir();
         let mut st = boot_in(&dir);
         st.dispatch_settings(SettingsAction::SetExplorerCustom(format!("  {url} ")));
@@ -791,6 +1107,9 @@ fn explorer_url_log_child() {
         boot_in(&dir);
     }
     boot_in(&fresh_dir()).dispatch_settings(SettingsAction::SetExplorerCustom(EXPLORER.into()));
+    for typed in HOSTLESS_EXPLORERS {
+        boot_in(&fresh_dir()).dispatch_settings(SettingsAction::SetExplorerCustom(typed.into()));
+    }
 }
 
 #[test]
@@ -811,6 +1130,7 @@ fn no_log_line_carries_a_piece_of_an_explorer_login() {
     let n = typed_explorers().len();
     assert_eq!(count(&format!("cb: set-explorer-custom err={NO_EXPLORER_LOGIN}")), n);
     assert_eq!(count("cb: explorer-login-removed config-resaved"), n);
+    assert_eq!(count(&format!("cb: set-explorer-custom err={ENTER_EXPLORER}")), HOSTLESS_EXPLORERS.len());
     assert_eq!(count(&format!("cb: set-explorer-custom {EXPLORER}")), 1);
 }
 
@@ -849,14 +1169,11 @@ fn ipv6_plain_names_and_ports_are_still_accepted() {
         ("127.0.0.1:1", "127.0.0.1:1"),
         ("[::1]", "[::1]:18443"),
         ("[::1]:1", "[::1]:1"),
-        ("[fe80::1%en0]:1", "[fe80::1%en0]:1"),
         // The last group is the port when what is left is still an address.
         ("fe80::1:8332", "fe80::1:8332"),
-        ("fe80::1%en0:1", "fe80::1%en0:1"),
         // Without a port.
         ("::1", "[::1]:18443"),
         ("2001:db8::5", "[2001:db8::5]:18443"),
-        ("fe80::1%en0", "[fe80::1%en0]:18443"),
     ] {
         let (url, _) = compose_core_url(typed, Network::Regtest).unwrap();
         assert_eq!(url, format!("bitcoind+http://{stored}"), "{typed}");
@@ -868,10 +1185,36 @@ fn ipv6_plain_names_and_ports_are_still_accepted() {
         }
         assert_eq!(compose_core_url(&display_core_url(&url), Network::Regtest).unwrap().0, url);
         assert_eq!(compose_electrum_url(&display_electrum_url(&electrum), Network::Regtest).unwrap(), electrum);
-        for custom in [format!("http://{typed}/api"), url, electrum] {
+        // Over HTTP an IPv6 address is stored in brackets; Electrum needs none.
+        let bracketed = |s: &str| match s {
+            "fe80::1:8332" => "[fe80::1]:8332".to_string(),
+            "::1" | "2001:db8::5" => format!("[{s}]"),
+            _ => s.to_string(),
+        };
+        for (custom, want) in [
+            (format!("http://{typed}/api"), format!("http://{}/api", bracketed(typed))),
+            (url, format!("bitcoind+http://{}", bracketed(stored))),
+            (electrum.clone(), electrum),
+        ] {
             let mut st = boot_in(&fresh_dir());
             st.dispatch_settings(SettingsAction::SetNodeCustom(custom.clone()));
-            assert_eq!(st.node_urls.get("regtest"), Some(&custom), "{custom}");
+            assert_eq!(st.node_urls.get("regtest"), Some(&want), "{custom}");
+        }
+    }
+    // An Electrum server is not reached over HTTP: a zone stays.
+    for (typed, stored) in [
+        ("[fe80::1%en0]:1", "[fe80::1%en0]:1"),
+        ("fe80::1%en0:1", "fe80::1%en0:1"),
+        ("fe80::1%en0", "[fe80::1%en0]:60401"),
+    ] {
+        let url = compose_electrum_url(typed, Network::Regtest).unwrap();
+        assert_eq!(url, format!("electrum+tcp://{stored}"));
+        app_core::chain::AnyTransport::new(&url, None).unwrap();
+        assert_eq!(compose_electrum_url(&display_electrum_url(&url), Network::Regtest).unwrap(), url);
+        for make in [SettingsAction::SetNodeCustom as fn(String) -> SettingsAction, SettingsAction::SetNodeElectrumAddress] {
+            let mut st = boot_in(&fresh_dir());
+            st.dispatch_settings(make(url.clone()));
+            assert_eq!(st.node_urls.get("regtest"), Some(&url));
         }
     }
 }

@@ -921,12 +921,11 @@ fn pass_spending_scan(st: &mut State) {
 }
 
 fn end_spending_scan(st: &mut State, scan: Result<app_core::funding::FundingScan, String>) {
-    let r = SpendingRefreshResult {
-        fp8: st.notebooks_fp8.clone().unwrap(),
-        network: st.network,
-        account: st.account,
-        scan,
-    };
+    end_spending_scan_of(st, st.account, scan);
+}
+
+fn end_spending_scan_of(st: &mut State, account: u32, scan: Result<app_core::funding::FundingScan, String>) {
+    let r = SpendingRefreshResult { fp8: st.notebooks_fp8.clone().unwrap(), network: st.network, account, scan };
     st.apply_spending_refresh_result(r);
 }
 
@@ -1494,6 +1493,86 @@ fn a_spending_scan_the_user_starts_is_shown_after_a_failed_refresh() {
     st.view.ui.status = "Another message".into();
     deep(&mut st);
     assert_eq!(status(&st), "Another message");
+}
+
+/// After a switch of the account, the refresh of the new one joins the scan of
+/// the old one, whose result is dropped. The new account's own scan follows
+/// then; when it can't, or nobody asked for one, the progress text goes. A
+/// status that has replaced it stays.
+#[test]
+fn a_refresh_that_joined_another_accounts_scan_really_ends() {
+    // No other test scans these accounts: the scan lane is shared.
+    const OWN: &str = "legal winner thank year wave sausage worth useful legal winner thank yellow";
+    let running = crate::copy::SCANNING_SPENDING;
+    let pick = |st: &mut State, account: u32| {
+        st.dispatch_settings(crate::SettingsAction::OpenAccountPicker);
+        st.dispatch_account_picker(crate::AccountPickerAction::PickAccount(account as i32));
+        assert_eq!((st.account, st.view.ui.screen), (account, Route::Notebooks));
+    };
+    let old_ends = |st: &mut State, old: u32| end_spending_scan_of(st, old, Err("timed out".into()));
+    // `old`'s scan runs, after a refresh of the Wallet tab.
+    let scanning = |old: u32| {
+        let mut st = wallet(OWN, &[50_000], &[], &[]);
+        for account in [old + 1, old] {
+            pick(&mut st, account);
+            st.store.as_mut().unwrap().spending.enabled = true;
+            st.save_spending();
+        }
+        st.dispatch_ui(crate::UiAction::SelectTab(crate::ShellTab::Wallet));
+        assert!(!st.scan_gate.spending_busy());
+        end_wallet_scan(&mut st, Ok(()), Ok(()), Ok(()));
+        assert!(st.scan_gate.spending_busy());
+        assert_eq!(st.view.ui.status, running);
+        st
+    };
+    let switched = |old: u32| {
+        let mut st = scanning(old);
+        pick(&mut st, old + 1);
+        assert!(st.store.as_ref().unwrap().spending.enabled && st.scan_gate.spending_busy());
+        assert_eq!(st.view.ui.status, running, "it joined");
+        st
+    };
+
+    // Its own scan runs, and ends as any other.
+    let mut st = switched(60);
+    old_ends(&mut st, 60);
+    assert!(st.scan_gate.spending_busy(), "a scan of the new account runs");
+    assert_eq!(st.view.ui.status, running);
+    pass_spending_scan(&mut st);
+    assert!(st.spending_scanned && !st.scan_gate.spending_busy());
+    assert_eq!(st.view.ui.status, "");
+
+    // Another message stays when that scan starts.
+    let mut st = switched(62);
+    st.view.ui.status = "Another message".into();
+    old_ends(&mut st, 62);
+    assert!(st.scan_gate.spending_busy());
+    assert_eq!(st.view.ui.status, "Another message");
+
+    // The wallet is off by then: no scan, and no text about one.
+    for (old, shown, want) in [(64, running, ""), (66, "Another message", "Another message")] {
+        let mut st = switched(old);
+        st.store.as_mut().unwrap().spending.enabled = false;
+        st.view.ui.status = shown.into();
+        old_ends(&mut st, old);
+        assert!(!st.scan_gate.spending_busy());
+        assert_eq!(st.view.ui.status, want);
+    }
+
+    // Asked for by the old account only: nothing more is scanned.
+    let mut st = scanning(68);
+    st.dispatch_coins(crate::CoinsAction::SpendingScanDeep);
+    st.account = 69;
+    st.activate(OWN, false).unwrap();
+    old_ends(&mut st, 68);
+    assert!(!st.scan_gate.spending_busy());
+    assert_eq!(st.view.ui.status, "");
+
+    // Back on the old account before its scan ends: that result counts.
+    let mut st = switched(70);
+    pick(&mut st, 70);
+    pass_spending_scan(&mut st);
+    assert!(st.spending_scanned && !st.scan_gate.spending_busy());
 }
 
 /// A wallet scan that was fetched but that the store refuses (here: another

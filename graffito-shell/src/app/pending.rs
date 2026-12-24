@@ -872,6 +872,17 @@ pub enum SpendingScanStart {
     Direct,
 }
 
+/// A request for a scan of the spending wallet that joined a running one, and
+/// the wallet it was for: the running one may be another account's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JoinedSpendingScan {
+    pub fp8: String,
+    pub network: Network,
+    pub account: u32,
+    pub gap: u32,
+    pub start: SpendingScanStart,
+}
+
 /// One finished spending-wallet scan (worker thread), waiting to be applied
 /// on the UI thread. (fp8, network, account) guards staleness — switching
 /// identity/network/account mid-scan drops the result, same pattern as
@@ -2977,8 +2988,8 @@ pub fn spending_scan_async(&mut self, gap: u32, start: SpendingScanStart) {
     // the wallet-stores apply): without this, a burst queued DOZENS of
     // identical ~80-request walks on a slow node and held the scan gate
     // closed for minutes. If a kick races an identity/account switch, the
-    // in-flight scan stale-drops on apply and the next natural kick (boot
-    // refresh, ↻, sweep-open) rescans the new context.
+    // in-flight scan stale-drops on apply, which starts the scan that the
+    // kick asked for (`spending_scan_joined`).
     if st.scan_gate.spending_busy() {
         println!("cb: spending-refresh coalesced");
         // The running scan may have kept quiet about itself; this caller's does not.
@@ -2986,6 +2997,7 @@ pub fn spending_scan_async(&mut self, gap: u32, start: SpendingScanStart) {
             st.show_spending_scan(start);
         }
         st.spending_scan_follows &= start == SpendingScanStart::AfterNotebooks;
+        st.join_spending_scan(gap, start);
         return;
     }
     let Some(material) = st.keys.material.clone() else { return };
@@ -3027,6 +3039,41 @@ pub fn spending_scan_async(&mut self, gap: u32, start: SpendingScanStart) {
     }
 }
 
+/// Remember a request that joins the running scan. Several for one wallet
+/// count as one: the deepest, and shown if any of them is.
+fn join_spending_scan(&mut self, gap: u32, start: SpendingScanStart) {
+    let Some(fp8) = self.notebooks_fp8.clone() else { return };
+    let mut joined = JoinedSpendingScan { fp8, network: self.network, account: self.account, gap, start };
+    if let Some(before) = self.spending_scan_joined.take() {
+        if (&before.fp8, before.network, before.account) == (&joined.fp8, joined.network, joined.account) {
+            joined.gap = joined.gap.max(before.gap);
+            if before.start == SpendingScanStart::Direct {
+                joined.start = before.start;
+            }
+        }
+    }
+    self.spending_scan_joined = Some(joined);
+}
+
+/// The scan that ended was another wallet's. If the current one asked for a
+/// scan meanwhile, start it now: the gate slot is free, and it is the one scan
+/// that joining held back. A status that has replaced the progress text stays,
+/// and without a running scan the progress text goes.
+fn after_stale_spending_scan(&mut self, joined: Option<JoinedSpendingScan>) {
+    let shown = self.view.ui.status.clone();
+    if let Some(j) = joined {
+        if self.notebooks_fp8.as_ref() == Some(&j.fp8) && self.network == j.network && self.account == j.account {
+            self.spending_scan_async(j.gap, j.start);
+            if !shown.is_empty() {
+                self.view.ui.status = shown;
+            }
+        }
+    }
+    if !self.scan_gate.spending_busy() && self.view.ui.status == crate::copy::SCANNING_SPENDING {
+        self.view.ui.status = "".into();
+    }
+}
+
 /// Derive `spending_source` on demand from the session key material. The
 /// descriptor needs no network scan — it was only ever populated by
 /// [`apply_spending_refresh_result`], which made scan-independent flows
@@ -3055,11 +3102,13 @@ pub fn apply_spending_refresh_result(&mut self, r: SpendingRefreshResult) {
     st.scan_gate.drain_spending();
     st.update_scan_gate();
     let quiet = std::mem::take(&mut st.spending_scan_follows) && !st.shows_wallet_scan_result();
+    let joined = st.spending_scan_joined.take();
     if st.notebooks_fp8.as_deref() != Some(r.fp8.as_str())
         || st.network != r.network
         || st.account != r.account
     {
         println!("cb: spending-refresh stale-drop");
+        st.after_stale_spending_scan(joined);
         return;
     }
     match r.scan {

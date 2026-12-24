@@ -301,6 +301,7 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
         wallet_tx_busy: false,
         scan_gate: app_core::scan_gate::ScanGate::new(),
         spending_scan_follows: false,
+        spending_scan_joined: None,
         pending_broadcast: None,
         contacts: initial_state.contacts,
         tombstones: initial_state.tombstones,

@@ -2,7 +2,7 @@
 //! plans/PLAN-graffito-app-arch.md).
 
 use crate::app::*;
-use app_core::chain::{colons_only_in_ipv6, has_host, is_ambiguous_node_url, is_url_scheme, node_url_authority, split_core_userinfo, strip_saved_explorer_login, NodeCreds};
+use app_core::chain::{colons_only_in_ipv6, has_host, is_ambiguous_node_url, is_host_name, is_host_port, is_node_address_error, is_url_scheme, node_url_authority, split_core_userinfo, strip_saved_explorer_login, NodeCreds};
 /// The one splitting rule for a node URL lives in app-core, next to the
 /// transport that needs it too.
 pub use app_core::chain::{split_saved_url_userinfo, split_url_userinfo};
@@ -148,7 +148,7 @@ pub fn compose_electrum_url(input: &str, network: Network) -> Result<String, Str
     let rest = if let Some(r) = raw.strip_prefix("tcp://") {
         r
     } else if raw.starts_with("ssl://") || raw.starts_with("tls://") {
-        return Err("SSL Electrum servers aren't supported yet — use the plain TCP port (50001)".to_string());
+        return Err(NO_SSL.to_string());
     } else if raw.contains("://") && raw.contains('@') {
         // Not the scheme message: its quote could be a piece of a password.
         return Err("an Electrum server takes no username or password".to_string());
@@ -179,9 +179,17 @@ pub fn display_electrum_url(base: &str) -> String {
 /// quotes the text: `alice:s3cret`, a login without its `@`, reads as a port.
 /// Only an IPv6 address has a `:` of its own ([`colons_only_in_ipv6`]). Without
 /// brackets its last group is the port when an address is left before it.
+/// Any other host has the characters of a name ([`is_host_name`]) only.
 pub fn parse_host_port(authority: &str, empty_msg: &str) -> Result<(String, Option<u16>), String> {
-    let port_of = |p: &str| p.parse::<u16>().map_err(|_| "invalid port".to_string());
-    if authority.is_empty() {
+    // `parse` alone takes a `+` too.
+    let port_of = |p: &str| match p.parse::<u16>() {
+        Ok(n) if p.bytes().all(|b| b.is_ascii_digit()) => Ok(n),
+        _ => Err("invalid port".to_string()),
+    };
+    let is_ipv6 = |h: &str| {
+        h.contains(':') && colons_only_in_ipv6(h) && h.split_once('%').is_none_or(|(_, zone)| is_host_name(zone))
+    };
+    if authority.is_empty() || authority.starts_with(['?', '#']) {
         return Err(empty_msg.to_string());
     }
     if authority.contains('/') {
@@ -206,17 +214,17 @@ pub fn parse_host_port(authority: &str, empty_msg: &str) -> Result<(String, Opti
         } else {
             return Err("unexpected text after IPv6 literal".to_string());
         };
-        if !colons_only_in_ipv6(h) {
+        if !is_ipv6(h) {
             return Err(BAD_HOST.to_string());
         }
         return Ok((format!("[{h}]"), port));
     }
     match authority.rsplit_once(':') {
         Some(("", _)) => Err(empty_msg.to_string()),
-        Some((h, p)) if colons_only_in_ipv6(h) => Ok((h.to_string(), Some(port_of(p)?))),
-        Some(_) if colons_only_in_ipv6(authority) => Ok((format!("[{authority}]"), None)),
-        Some(_) => Err(BAD_HOST.to_string()),
-        None => Ok((authority.to_string(), None)),
+        Some((h, p)) if is_host_name(h) || is_ipv6(h) => Ok((h.to_string(), Some(port_of(p)?))),
+        Some(_) if is_ipv6(authority) => Ok((format!("[{authority}]"), None)),
+        None if is_host_name(authority) => Ok((authority.to_string(), None)),
+        _ => Err(BAD_HOST.to_string()),
     }
 }
 
@@ -224,9 +232,60 @@ pub fn parse_host_port(authority: &str, empty_msg: &str) -> Result<(String, Opti
 /// quotes nothing: any piece of the input may be a piece of a password.
 const UNCLEAR_ADDRESS: &str = "the address is unclear — enter the host and the login separately";
 const BAD_HOST: &str = "the host isn't valid — enter host:port only";
-const NO_HOST: &str = "enter a host, e.g. 192.168.1.10 or umbrel.local:8332";
+/// The custom field takes a full URL, not a host and a port.
+const FULL_ADDRESS: &str = "enter a full address, e.g. https://mempool.space/api";
+const NO_SSL: &str = "SSL Electrum servers aren't supported yet — use the plain TCP port (50001)";
+const NO_ZONE: &str = "an IPv6 address with a zone (%) isn't supported here — use another address or a host name";
 /// The same for a typed block explorer address that holds an `@`.
 const EXPLORER_LOGIN: &str = "enter the address without a login";
+const EXPLORER_NO_HOST: &str = "enter a full address, e.g. https://mempool.space";
+
+/// Refuse a host (from [`parse_host_port`]) that the URL parser of HTTP
+/// requests does not take: an IPv6 address with a zone. An Electrum server is
+/// not reached over HTTP, so there a zone works.
+fn check_http_host(host: &str) -> Result<(), String> {
+    if host.contains(':') && host.contains('%') { Err(NO_ZONE.to_string()) } else { Ok(()) }
+}
+
+/// `http://` or `https://`, in any case: the URL parser of requests, and a
+/// browser, take both.
+fn is_web_url(url: &str) -> bool {
+    url.split_once("://").is_some_and(|(s, _)| s.eq_ignore_ascii_case("http") || s.eq_ignore_ascii_case("https"))
+}
+
+/// A typed custom node URL, without its login, as it is stored: it has one of
+/// the schemes that `AnyTransport::new` takes, and is unchanged,
+/// except that over HTTP an IPv6 address without brackets gets them (its last
+/// group is the port by the rule of [`parse_host_port`]), and an Electrum
+/// address without a port gets the network's default one, as in
+/// [`compose_electrum_url`]: the transport needs it.
+fn check_custom_url(url: &str, network: Network) -> Result<String, String> {
+    if url.starts_with("electrum+ssl://") {
+        return Err(NO_SSL.to_string());
+    }
+    if !is_web_url(url) && !["bitcoind+http://", "bitcoind+https://", "electrum+tcp://"].iter().any(|s| url.starts_with(s)) {
+        return Err(FULL_ADDRESS.to_string());
+    }
+    let authority = node_url_authority(url);
+    // `::1` is a host, though it starts with a `:`.
+    if !has_host(url) && !authority.starts_with("::") {
+        return Err(FULL_ADDRESS.to_string());
+    }
+    let (host, port) = parse_host_port(authority, FULL_ADDRESS)?;
+    if url.starts_with("electrum+") {
+        return Ok(match port {
+            Some(_) => url.to_string(),
+            None => format!("electrum+tcp://{host}:{}", electrum_default_port(network)),
+        });
+    }
+    check_http_host(&host)?;
+    if authority.starts_with('[') || !host.contains(':') {
+        return Ok(url.to_string());
+    }
+    let host = host.trim_matches(['[', ']']);
+    let port = port.map_or(String::new(), |p| format!(":{p}"));
+    Ok(url.replacen(authority, &format!("[{host}]{port}"), 1))
+}
 
 /// Whether a stored node URL is a Bitcoin Core one, the only kind of server
 /// that takes a login. A login found in any other URL is dropped, never saved.
@@ -292,6 +351,7 @@ pub fn compose_core_url(input: &str, network: Network) -> Result<(String, Option
         authority,
         "enter a host, e.g. 192.168.1.10 or umbrel.local:8332",
     )?;
+    check_http_host(&host)?;
     let port = port.unwrap_or_else(|| core_rpc_default_port(network));
     Ok((format!("bitcoind+{scheme}://{host}:{port}"), creds))
 }
@@ -642,6 +702,84 @@ pub fn apply_dropped_checks(
     }
 }
 
+/// The health line of an Electrum server that gave no status. It quotes nothing
+/// of `e`: the text of a failed connection holds the address, and one saved by
+/// an older build may hold a login, and a server's message can say anything.
+/// Only the code of its error is logged.
+fn server_problem(e: &app_core::Error) -> String {
+    // `ElectrumTransport::call`: "electrum [code]: message".
+    if let app_core::Error::Http(said) = e {
+        if let Some((code, _)) = said.strip_prefix("electrum [").and_then(|s| s.split_once(']')) {
+            if let Ok(code) = code.parse::<i64>() {
+                eprintln!("node-health: electrum error code={code}");
+            }
+            return crate::copy::SERVER_ANSWERED_ERROR.to_string();
+        }
+    }
+    if matches!(e, app_core::Error::Json(_)) {
+        // An answer without what was asked for.
+        return crate::copy::SERVER_ANSWERED_ERROR.to_string();
+    }
+    if is_node_address_error(&e.to_string()) {
+        crate::copy::NODE_ADDRESS_INVALID.to_string()
+    } else if e.to_string().starts_with("http: electrum+ssl ") {
+        NO_SSL.to_string() // `AnyTransport::new` refused it
+    } else {
+        crate::copy::NODE_UNREACHABLE.to_string()
+    }
+}
+
+/// Ask an Electrum server for its version and tip: the health line, and
+/// whether it is a warning. Blocks: for a worker thread.
+pub(in crate::app) fn check_electrum_server(client: Result<ChainClient<AnyTransport>, app_core::Error>, network: Network) -> (String, bool) {
+    match client {
+        Ok(client) => match &client.transport {
+            AnyTransport::Electrum(t) => match t.server_status() {
+                Ok(status) => format_electrum_status(&status, network, expected_genesis_hex(network)),
+                Err(e) => (server_problem(&e), true),
+            },
+            _ => (String::new(), false),
+        },
+        Err(e) => (server_problem(&e), true),
+    }
+}
+
+/// The same for a Bitcoin Core node: the health line, its caveat, and whether
+/// it is a warning.
+pub(in crate::app) fn check_core_node(client: Result<ChainClient<AnyTransport>, app_core::Error>) -> (String, String, bool) {
+    match client {
+        Ok(client) => match &client.transport {
+            AnyTransport::Core(t) => match t.preflight() {
+                Ok(status) => format_node_status(&status),
+                Err(e) if is_node_address_error(&e.to_string()) => {
+                    (crate::copy::NODE_ADDRESS_INVALID.to_string(), String::new(), true)
+                }
+                // The node ANSWERED — it just refused these credentials.
+                // Saying "couldn't reach the node" there sends the user
+                // hunting the address and the network instead of the one
+                // thing that is wrong (Sal, Android pass 2026-09-10).
+                Err(e) if e.is_auth_rejected() => {
+                    (crate::copy::NODE_CREDENTIALS_REJECTED.to_string(), String::new(), true)
+                }
+                Err(e) => {
+                    eprintln!("node-health: unreachable: {e}");
+                    (crate::copy::NODE_UNREACHABLE.to_string(), String::new(), true)
+                }
+            },
+            // Unreachable: the caller checked that the base starts with
+            // "bitcoind+", which `AnyTransport::new` always maps to Core.
+            AnyTransport::Esplora(_) | AnyTransport::Electrum(_) => (String::new(), String::new(), false),
+        },
+        Err(e) if is_node_address_error(&e.to_string()) => {
+            (crate::copy::NODE_ADDRESS_INVALID.to_string(), String::new(), true)
+        }
+        Err(e) => {
+            eprintln!("node-health: unreachable: {e}");
+            (crate::copy::NODE_UNREACHABLE.to_string(), String::new(), true)
+        }
+    }
+}
+
 impl State {
 /// Populate the Settings node + explorer dropdown models, selected indices,
 /// and custom-URL text from the device-level config (this network's entry).
@@ -786,19 +924,9 @@ pub fn refresh_node_health(&mut self) {
         st.view.settings.node_health_caveat = "".into();
         st.view.ui.node_health_warn = false;
         let weak = st.poster.clone();
-        let expected = expected_genesis_hex(network);
         std::thread::spawn(move || {
             let _net_guard = NetOpGuard::new(weak.clone());
-            let (text, warn) = match open_client(&base, network, None) {
-                Ok(client) => match &client.transport {
-                    AnyTransport::Electrum(t) => match t.server_status() {
-                        Ok(status) => format_electrum_status(&status, network, expected),
-                        Err(e) => (format!("couldn't reach the server — {e}"), true),
-                    },
-                    _ => (String::new(), false),
-                },
-                Err(e) => (format!("couldn't reach the server — {e}"), true),
-            };
+            let (text, warn) = check_electrum_server(open_client(&base, network, None), network);
             let r = NodeHealthResult { network, base: base.clone(), text: text.into(), caveat: String::new(), warn };
             post(&weak, move |st| st.apply_node_health_result(r));
         });
@@ -825,31 +953,7 @@ pub fn refresh_node_health(&mut self) {
     let weak = st.poster.clone();
     std::thread::spawn(move || {
         let _net_guard = NetOpGuard::new(weak.clone());
-        let (text, caveat, warn) = match open_client(&base, network, creds) {
-            Ok(client) => match &client.transport {
-                AnyTransport::Core(t) => match t.preflight() {
-                    Ok(status) => format_node_status(&status),
-                    // The node ANSWERED — it just refused these credentials.
-                    // Saying "couldn't reach the node" there sends the user
-                    // hunting the address and the network instead of the one
-                    // thing that is wrong (Sal, Android pass 2026-09-10).
-                    Err(e) if e.is_auth_rejected() => {
-                        (crate::copy::NODE_CREDENTIALS_REJECTED.to_string(), String::new(), true)
-                    }
-                    Err(e) => {
-                        eprintln!("node-health: unreachable: {e}");
-                        (crate::copy::NODE_UNREACHABLE.to_string(), String::new(), true)
-                    }
-                },
-                // Unreachable: `base` was checked above to start with
-                // "bitcoind+", which `AnyTransport::new` always maps to Core.
-                AnyTransport::Esplora(_) | AnyTransport::Electrum(_) => (String::new(), String::new(), false),
-            },
-            Err(e) => {
-                eprintln!("node-health: unreachable: {e}");
-                (crate::copy::NODE_UNREACHABLE.to_string(), String::new(), true)
-            }
-        };
+        let (text, caveat, warn) = check_core_node(open_client(&base, network, creds));
         let r = NodeHealthResult { network, base: base.clone(), text: text.into(), caveat, warn };
         post(&weak, move |st| st.apply_node_health_result(r));
     });
@@ -1415,6 +1519,17 @@ pub fn on_set_node_preset(&mut self, i: i32) {
         self.refresh_node_health();
     }
 
+/// After a refusal the address field of the Core and Electrum rows still holds
+/// what was typed, which may be a login: show what is stored, as Settings does
+/// when it opens, but only an address of this row (`prefix`). One of the other
+/// kind of server would be saved as this kind at the next submit.
+fn show_stored_node_address(&mut self, prefix: &str) {
+    let stored = self.node_urls.get(self.network.as_str()).map(String::as_str).filter(|u| u.starts_with(prefix));
+    let (_, _, _, address) = fill_node(node_presets(self.network), stored);
+    self.view.ui.node_address_text.zeroize();
+    self.view.ui.node_address_text = address;
+}
+
 pub fn on_set_node_address(&mut self, t: String) {
         let net = self.network.as_str().to_string();
         let t = Zeroizing::new(t); // it may hold a password
@@ -1439,6 +1554,7 @@ pub fn on_set_node_address(&mut self, t: String) {
             }
             Err(msg) => {
                 println!("cb: set-node-address err={msg}");
+                self.show_stored_node_address("bitcoind+");
                 self.view.ui.status = format!("Bitcoin node address: {msg}").into();
             }
         }
@@ -1450,6 +1566,7 @@ pub fn on_set_node_address(&mut self, t: String) {
 /// server (version, tip, and that it indexes THIS network's chain).
 pub fn on_set_node_electrum_address(&mut self, t: String) {
         let net = self.network.as_str().to_string();
+        let t = Zeroizing::new(t); // it may hold a password
         match compose_electrum_url(t.trim(), self.network) {
             Ok(v) => {
                 self.node_urls.insert(net, v.clone());
@@ -1460,6 +1577,7 @@ pub fn on_set_node_electrum_address(&mut self, t: String) {
             }
             Err(msg) => {
                 println!("cb: set-node-address err={msg}");
+                self.show_stored_node_address("electrum+");
                 self.view.ui.status = format!("Electrum server: {msg}").into();
             }
         }
@@ -1481,21 +1599,29 @@ pub fn on_set_node_custom(&mut self, t: String) {
         let t = Zeroizing::new(t);
         let (v, inline_creds) = split_url_userinfo(t.trim());
         let had_login = v != t.trim();
-        let refusal = if is_ambiguous_node_url(t.trim()) {
-            Some(UNCLEAR_ADDRESS.to_string())
-        } else if !has_host(&v) {
-            // Only a login was typed. An empty field still means the default.
-            had_login.then(|| NO_HOST.to_string())
+        let checked = if t.trim().is_empty() {
+            Ok(v) // the default
+        } else if is_ambiguous_node_url(t.trim()) {
+            Err(UNCLEAR_ADDRESS.to_string())
         } else {
-            parse_host_port(node_url_authority(&v), NO_HOST).err()
+            check_custom_url(&v, self.network)
         };
-        if let Some(msg) = refusal {
-            println!("cb: set-node-address err={msg}");
-            self.view.ui.status = format!("Bitcoin node address: {msg}");
-            self.refresh_node_health();
-            return;
-        }
-        if had_login {
+        let v = match checked {
+            Ok(v) => v,
+            Err(msg) => {
+                println!("cb: set-node-address err={msg}");
+                // The field still holds what was typed: show what Settings
+                // shows there when it opens.
+                let stored = self.node_urls.get(&net).map(String::as_str);
+                let (_, _, custom, _) = fill_node(node_presets(self.network), stored);
+                self.view.settings.node_custom_text.zeroize();
+                self.view.settings.node_custom_text = custom;
+                self.view.ui.status = format!("Bitcoin node address: {msg}");
+                self.refresh_node_health();
+                return;
+            }
+        };
+        if v != t.trim() {
             // The field still holds what was typed: show what is stored.
             self.view.settings.node_custom_text = v.clone();
         }
@@ -1607,13 +1733,21 @@ pub fn on_set_explorer_custom(&mut self, t: String) {
         let net = self.network.as_str().to_string();
         let t = Zeroizing::new(t);
         // The address goes into config.json, the log line below and every
-        // transaction link, so one that may hold a login is refused.
-        if t.contains('@') {
-            println!("cb: set-explorer-custom err={EXPLORER_LOGIN}");
+        // transaction link, so one that may hold a login is refused, and so is
+        // one without a web scheme or a valid host. An empty field means the default.
+        let refusal = if t.contains('@') {
+            Some(EXPLORER_LOGIN)
+        } else {
+            // `name:text`, a login without its `@`, is no host and port.
+            let ok = t.trim().is_empty() || (is_web_url(t.trim()) && is_host_port(node_url_authority(t.trim())));
+            (!ok).then_some(EXPLORER_NO_HOST)
+        };
+        if let Some(msg) = refusal {
+            println!("cb: set-explorer-custom err={msg}");
             // The field still holds what was typed: show what is stored.
             self.view.settings.explorer_custom_text.zeroize();
             self.view.settings.explorer_custom_text = self.explorers.get(&net).cloned().unwrap_or_default();
-            self.view.ui.status = format!("Block explorer: {EXPLORER_LOGIN}");
+            self.view.ui.status = format!("Block explorer: {msg}");
             return;
         }
         let v = t.trim().to_string();
