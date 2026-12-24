@@ -569,7 +569,7 @@ mod select_tab_tests {
         keychain::store_secret_protected("hermetic-probe", "x", false).unwrap();
         assert_eq!(keychain::load_secret_protected("hermetic-probe", "").unwrap().as_deref(), Some("x"));
         keychain::delete_secret("hermetic-probe").unwrap();
-        keychain::store_rpc_creds("regtest", "u", "p").unwrap();
+        keychain::store_rpc_creds("regtest", &crate::app::node_url_tests::old_login("u", "p")).unwrap();
         assert!(keychain::load_rpc_creds("regtest").unwrap().is_some());
         keychain::delete_rpc_creds("regtest").unwrap();
         let _ = std::fs::remove_dir_all(&dir);

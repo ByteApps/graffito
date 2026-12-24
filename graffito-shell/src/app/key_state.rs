@@ -60,7 +60,11 @@ pub struct KeyState {
     /// config.json and never read by the launch path; gone on relaunch.
     /// `Zeroizing` wipes the password on drop (switch flipped back to
     /// persist-on, replaced with new text, or process exit).
-    pub(in crate::app) core_rpc_session_creds: HashMap<String, (String, Zeroizing<String>)>,
+    pub(in crate::app) core_rpc_session_creds: HashMap<String, keychain::RpcLogin>,
+    /// The login dropped for each network because the node changed, until one is
+    /// saved: Settings says why it asks again, and a late error of the old node
+    /// still gets it hidden. Never sent, never written.
+    pub(in crate::app) core_rpc_login_dropped: HashMap<String, keychain::RpcLogin>,
     /// The last text `passphrase::generate()` produced this session, so
     /// `on_pq_passphrase_changed` can tell "still exactly the generated
     /// phrase" (stays verified) from "the user touched it" (reverts to
@@ -228,17 +232,24 @@ impl State {
         // Any userinfo is split off as at boot: a Core node's credential waits
         // in the session slot (no keychain call here) for
         // `flush_core_rpc_migration`; another kind of server takes none. A
-        // login this session already holds stays: then nothing waits.
+        // login already held was not entered for this node, unless it says so;
+        // one that an older build saved says nothing, and reading it would be a
+        // keychain call, so it is void from here on, in the same config write.
         if let Some(url) = store.node_url.take().map(Zeroizing::new) {
             let net = st.network.as_str().to_string();
             if !st.node_urls.contains_key(&net) {
                 let (clean, creds) = split_saved_url_userinfo(&url);
-                let creds = creds.filter(|_| takes_login(&clean));
+                let node = core_node_key(&clean);
                 st.node_urls.insert(net.clone(), clean);
-                if let Some(creds) = creds.filter(|_| !st.keys.core_rpc_session_creds.contains_key(&net)) {
-                    st.keys.core_rpc_session_creds.insert(net.clone(), creds);
-                    st.core_rpc_migrate_pending.insert(net);
+                if node.is_some() {
+                    st.core_rpc_old_login_void.insert(net.clone());
+                    let held = st.keys.core_rpc_session_creds.get(&net).is_some_and(|l| l.node == node);
+                    if let Some((user, pass)) = creds.filter(|_| !held) {
+                        st.keys.core_rpc_session_creds.insert(net.clone(), keychain::RpcLogin { user, pass, node });
+                        st.core_rpc_migrate_pending.insert(net);
+                    }
                 }
+                st.load_backend_settings(); // the fields show the stored node
             }
         }
         // The note-size limit is a device-level Settings choice: apply it to

@@ -63,18 +63,19 @@ fn env_switch_alone_keeps_every_entry_point_in_memory() {
     assert!(!keychain::identity_exists(acct));
     no_real_calls("identity_exists");
 
-    keychain::store_rpc_creds(net, "u", "p").unwrap();
+    let login = keychain::RpcLogin { user: "u".into(), pass: String::from("p").into(), node: Some("n".into()) };
+    keychain::store_rpc_creds(net, &login).unwrap();
     no_real_calls("store_rpc_creds");
     // The stored item, byte for byte: both backends share this format.
     let raw = keychain::load_secret_protected(&format!("rpc-creds-{net}"), "").unwrap();
-    assert_eq!(raw.as_deref(), Some("u\np"));
+    assert_eq!(raw.as_deref(), Some("u\np\nnode=n"));
     no_real_calls("load_secret_protected");
     let creds = keychain::load_rpc_creds(net).unwrap();
-    assert_eq!(creds.as_ref().map(|(u, p)| (u.as_str(), p.as_str())), Some(("u", "p")));
+    assert!(creds == Some(login));
     no_real_calls("load_rpc_creds");
     keychain::delete_rpc_creds(net).unwrap();
     no_real_calls("delete_rpc_creds");
-    assert_eq!(keychain::load_rpc_creds(net).unwrap(), None);
+    assert!(keychain::load_rpc_creds(net).unwrap().is_none());
     no_real_calls("load_rpc_creds");
 
     // The env switch did the diverting, not the force.

@@ -142,6 +142,9 @@ pub const SERVER_ANSWERED_ERROR: &str = "The server answered with an error. It m
 /// Node health: the node answered but refused the RPC user name and password.
 pub const NODE_CREDENTIALS_REJECTED: &str = "The node didn't accept this user name and password. Check them and try again.";
 
+/// Node health: the node was changed, and the login of the old one was removed.
+pub const NODE_NEEDS_ITS_OWN_LOGIN: &str = "This node needs its own login.";
+
 /// Caveat on a working Bitcoin Core connection: no `txindex`.
 pub const CAVEAT_NO_TXINDEX: &str = "Senders of notes from outside the app won't show. Turn on txindex on your node to fix this.";
 

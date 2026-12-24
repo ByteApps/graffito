@@ -33,7 +33,7 @@ use std::sync::{LazyLock, Mutex};
 
 use zeroize::Zeroizing;
 
-use super::{decode_rpc_creds, encode_rpc_creds};
+use super::{decode_rpc_creds, encode_rpc_creds, RpcLogin};
 
 static MEM_KEYCHAIN: LazyLock<Mutex<StdHashMap<String, String>>> =
     LazyLock::new(|| Mutex::new(StdHashMap::new()));
@@ -977,14 +977,14 @@ fn rpc_delete_account(account: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Store the RPC username/password for `network`, replacing whatever is
+/// Store the RPC login for `network`, replacing whatever is
 /// there. Same crash-safe two-phase shape as [`store_secret_protected`]
 /// (2026-07-25 audit, H1) even though the stakes here are lower (a lost RPC
 /// password is retypeable, not catastrophic): stage under `<account>#new`,
 /// confirm it landed, purge the live item, write the live item, drop
 /// staging. At every instant at least one copy of the credential exists on
 /// the device.
-pub fn store_rpc_creds(network: &str, user: &str, pass: &str) -> Result<(), String> {
+pub fn store_rpc_creds(network: &str, login: &RpcLogin) -> Result<(), String> {
     crate::trace::call();
     let account = rpc_account(network);
     // Hermetic in-memory keychain (GRAFFITO_KEYCHAIN_MEMORY=1, the UI
@@ -992,12 +992,12 @@ pub fn store_rpc_creds(network: &str, user: &str, pass: &str) -> Result<(), Stri
     // item — an unsigned dev build has no keychain entitlement, and the
     // cross-device e2e points every target at Bitcoin Core (2026-09-05).
     if mem_keychain_enabled() {
-        MEM_KEYCHAIN.lock().unwrap().insert(account, encode_rpc_creds(user, pass).to_string());
+        MEM_KEYCHAIN.lock().unwrap().insert(account, encode_rpc_creds(login).to_string());
         return Ok(());
     }
     crate::note_real_keychain_call();
     let staging = rpc_staging_account(network);
-    let value = encode_rpc_creds(user, pass);
+    let value = encode_rpc_creds(login);
 
     // Debris from an earlier interrupted write whose primary was since
     // restored — the live item wins, so clear the way (mirrors
@@ -1024,11 +1024,11 @@ pub fn store_rpc_creds(network: &str, user: &str, pass: &str) -> Result<(), Stri
     }
 }
 
-/// Read the stored RPC username/password for `network`, if any. Adopts a
+/// Read the stored RPC login for `network`, if any. Adopts a
 /// surviving staging copy from an interrupted write (same recovery shape as
 /// [`load_secret_protected`]). Safe to call from any non-boot path — see
 /// the module doc for why boot itself must still never reach this.
-pub fn load_rpc_creds(network: &str) -> Result<Option<(String, Zeroizing<String>)>, String> {
+pub fn load_rpc_creds(network: &str) -> Result<Option<RpcLogin>, String> {
     crate::trace::call();
     let account = rpc_account(network);
     if mem_keychain_enabled() {

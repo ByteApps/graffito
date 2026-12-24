@@ -516,10 +516,15 @@ pub(crate) fn note_saved_toast(e: &str) -> String {
 }
 
 impl State {
-    /// The login stored for `base_url`, to keep it off the screen. Not read
-    /// when the server was not reached: that text has no server words.
+    /// The login held or just dropped, to keep it off the screen: the error may
+    /// come from the node stored before. Not read when the server was not
+    /// reached (that text has no server words) or is another kind.
     fn login_to_hide(&self, e: &str, base_url: &str) -> Option<NodeCreds> {
-        if is_unreachable(e) { None } else { self.core_rpc_creds_for(base_url, self.network) }
+        if is_unreachable(e) || !takes_login(base_url) {
+            return None;
+        }
+        let dropped = self.keys.core_rpc_login_dropped.get(self.network.as_str()).cloned();
+        dropped.or_else(|| self.held_core_rpc_login(self.network)).map(|l| (l.user, l.pass))
     }
 
     /// [`request_failed`] for a request to the active network's node.

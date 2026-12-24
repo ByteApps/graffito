@@ -82,8 +82,9 @@ pub fn update_home(&mut self) {
             .into();
     st.update_home_notes();
     st.refresh_contacts();
+    // Not the node and explorer fields: a scan ends here while the user types
+    // in them. They are loaded when Settings opens and when what they show changes.
     st.update_settings_identity();
-    st.load_backend_settings();
     st.update_wallet_coins();
     st.update_spending_ui();
 }
