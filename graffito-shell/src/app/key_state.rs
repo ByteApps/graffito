@@ -496,6 +496,8 @@ impl State {
         v.onboarding = old.onboarding;
         v.terms = old.terms;
         v.info = old.info;
+        // Never decreases in a session: clients show a notice when it grows.
+        v.home.published_seq = old.home.published_seq;
         v.modals.ready = old.modals.ready;
         v.quantum_keys.pq_key_level = old.quantum_keys.pq_key_level;
         v.quantum_keys.pq_desc_512 = old.quantum_keys.pq_desc_512;

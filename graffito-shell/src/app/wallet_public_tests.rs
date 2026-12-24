@@ -281,9 +281,28 @@ fn a_reset_leaves_nothing_of_the_old_wallet() {
     st.load_backend_settings();
     let node = (st.view.ui.node_options.clone(), st.view.ui.node_index);
     assert!(!node.0.is_empty());
+    // The counters the front ends compare: none may go back in a session.
+    st.view.home.published_seq = 3;
+    st.view.onboarding.welcome_answers = 4;
+    st.view.ui.toast_nonce = 5;
+    st.view.ui.focus_back_scope_nonce = 6;
+    st.view.ui.nav_back_nonce = 7;
+    let counters = |st: &State| {
+        [
+            ("published_seq", st.view.home.published_seq as i64),
+            ("welcome_answers", st.view.onboarding.welcome_answers as i64),
+            ("toast_nonce", st.view.ui.toast_nonce.into()),
+            ("focus_back_scope_nonce", st.view.ui.focus_back_scope_nonce.into()),
+            ("nav_back_nonce", st.view.ui.nav_back_nonce.into()),
+        ]
+    };
+    let counted = counters(&st);
     st.dispatch_modals(crate::ModalsAction::ResetIdentity);
     assert_eq!(st.view.ui.screen, Route::Onboarding);
     assert_eq!(traces(&st, &needles), Vec::<String>::new(), "after the reset");
+    for ((name, was), (_, now)) in counted.into_iter().zip(counters(&st)) {
+        assert!(now >= was, "the reset took {name} back from {was} to {now}");
+    }
 
     st.apply_spending_refresh_result(scan());
     st.apply_wallet_stores_refresh_result(stores());
