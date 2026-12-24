@@ -104,6 +104,10 @@ pub fn update_pq_keys_screen(&mut self) {
         .as_ref()
         .map(|kp| qr::qr_matrix(&app_core::notes_core::pq::export_public(kp.alg(), kp.ek())));
     st.view.quantum_keys.pq_imported_public_qr = public_qr.unwrap_or_default();
+    // The screen reads the key when it opens, so "not asked" is a key that was
+    // just removed here: nothing is being checked.
+    let removed = st.keys.pq_look.saved == PqSaved::NotAsked && st.keys.pq_imported.is_none();
+    st.view.quantum_keys.pq_key_state = if removed { QuantumKeyState::None } else { st.quantum_key_state() };
 }
 
 /// Generate a fresh "My quantum key" — deliberately NOT seed-derived

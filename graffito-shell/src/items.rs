@@ -279,6 +279,28 @@ pub struct PsbtRow {
     pub address_full: String,
 }
 
+/// What is known about the saved quantum key (`ComposeView.pq_key_state`,
+/// `QuantumKeysView.pq_key_state`), the typed twin of the texts there. It says
+/// nothing about the key itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum QuantumKeyState {
+    /// Known to be absent; the default of a view that has not been painted.
+    #[default]
+    None,
+    /// Not known yet: a question to the key store is out, or will be asked for
+    /// this note.
+    Checking,
+    /// It is there and not in memory: read at Sign.
+    Saved,
+    /// In memory.
+    Ready,
+    /// Asked, without an answer that can be trusted. Asked again at Sign.
+    Unread,
+    /// It is there and can never be opened again.
+    Lost,
+}
+
 /// Structured import feedback (`ImportKeyView::import_feedback_kind`), the
 /// typed twin of the `import_feedback` text.
 #[derive(Clone, Debug, Default, PartialEq)]
