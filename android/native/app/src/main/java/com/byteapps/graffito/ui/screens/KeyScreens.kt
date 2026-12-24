@@ -188,11 +188,13 @@ fun DiceScreen(
                 view.diceReady -> "$count rolls · Enough for $wordCount words"
                 else -> "$count of $needed · ${(needed - count).coerceAtLeast(0)} more needed"
             }
-            Text(
-                line, style = MaterialTheme.typography.titleMedium,
-                color = if (view.diceReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.testTag(Ids.DICE_COUNT),
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (view.diceReady) Icon(Icons.Filled.CheckCircle, contentDescription = null, Modifier.size(20.dp), tint = successColor)
+                Text(
+                    line, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.testTag(Ids.DICE_COUNT),
+                )
+            }
             if (view.diceWarning.isNotEmpty()) {
                 Text(view.diceWarning, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
             }

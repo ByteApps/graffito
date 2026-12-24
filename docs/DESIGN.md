@@ -128,7 +128,7 @@ What each recurring element is on each platform. Android cells describe code. Ap
 | Progress | `ProgressView` inside the busy button with a busy label ("Publishing…"); determinate `ProgressView(value:)` for a multi-part scan: guide | `CircularProgressIndicator` in the busy button; `LinearProgressIndicator` for a multi-part scan |
 | Field or form error | Status line under the controls: built. Section footer under the field; the reason a main button is disabled beside that button: guide | `supportingText` with `isError`; the reason a main button is disabled sits in the bottom bar |
 | App cannot continue | `ContentUnavailableView` with "Try again" (`apple/Graffito/Screens/RootOverlays.swift`): built | Full-screen message with a restart action (`FailedScreen` in `ui/GraffitoRoot.kt`) |
-| Empty state | `ContentUnavailableView`, saying what belongs here, with one action: guide | Title, one sentence, one action, centred |
+| Empty state | `ContentUnavailableView`, saying what belongs here, with one action: guide | Title, one sentence, one action, centred; the action is omitted when the same action is already on screen |
 | Refresh | `.refreshable`: plan | `PullToRefreshBox` |
 | Filter and search | `.searchable` plus a filter `Menu`: plan | One "From" `FilterChip` opening a sheet with search |
 | QR scanner | Camera preview in a large sheet (`apple/Graffito/Screens/QRScanner.swift`): built | CameraX in a full-screen window of its own, so it opens above any sheet or dialog |
@@ -154,7 +154,7 @@ Both apps use platform defaults plus one brand colour and one success colour. Ad
 
 ### Colour
 
-**Decided 2026-12-19: the brand pair marks the main action on every platform, and nothing else.** The brand pair is the literal `#F7931A` fill with a black label (about 9:1; the fill is about 2.3:1 against white, so a white label would fail). It is used only by each platform's shared main-button helper: `primaryButton()` on Apple (`apple/Graffito/Theme.swift`, built), and on Android `MainButton`, `MainFab` and `MainExtendedFab` (`ui/Theme.kt`, built), used by the screen's main button and by the FAB and extended FAB, because create is that screen's main action. One per screen. The literal orange is never text, an icon, a selection or a status. This reverses the migration plan's "orange is not used for controls".
+**Decided 2026-12-19: the brand pair marks the main action on every platform, and nothing else.** The brand pair is the literal `#F7931A` fill with a black label (about 9:1; the fill is about 2.3:1 against white, so a white label would fail). It is used only by each platform's shared main-button helper: `primaryButton()` on Apple (`apple/Graffito/Theme.swift`, built), and on Android `MainButton`, `MainFab` and `MainExtendedFab` (`ui/Theme.kt`, built), used by the screen's main button and by the FAB and extended FAB, because create is that screen's main action. One per screen. The literal orange is never text, an icon, a selection or a status. This reverses the migration plan's "orange is not used for controls". Screens use no plain filled `Button`.
 
 **Decided 2026-12-19: Android turns dynamic colour off** and ships fixed light and dark schemes. Reasons: what design review sees is what every user sees; status hues stop depending on the wallpaper; the app matches its icon and the Apple apps.
 
@@ -241,7 +241,7 @@ On Apple, protection is driven by the route alone and ignores the setting (`appl
 
 ## Known defects against this guide
 
-For the design pass. Each is a place where code and guide disagree today. Each has a label, D and a number, that stays with it until it is fixed and is never reused, so a reference in code, a PR or a test keeps pointing at the same defect. A new defect takes the next unused label, and whoever adds it raises the number here by one. The number never goes down, even when the highest defect is fixed. When a defect is fixed, delete its item and add its label to the retired list. Next unused label: D30. Retired labels: D2, D6, D7, D15, D16, D17, D18, D20, D24.
+For the design pass. Each is a place where code and guide disagree today. Each has a label, D and a number, that stays with it until it is fixed and is never reused, so a reference in code, a PR or a test keeps pointing at the same defect. A new defect takes the next unused label, and whoever adds it raises the number here by one. The number never goes down, even when the highest defect is fixed. When a defect is fixed, delete its item and add its label to the retired list. Next unused label: D31. Retired labels: D2, D6, D7, D15, D16, D17, D18, D20, D24.
 
 - **D1.** Apple's recovery-phrase Copy is gone, but the shell still has its "Recovery phrase copied" wording and routes a `backup-words` copy to the concealed clipboard (`graffito-shell/src/app/screens/ui.rs`), because the Slint app still has a Copy button (`ui/screens/backup-words.slint:45`). Remove that button first; then remove the wording and the routing, and only then can the shell refuse a `backup-words` copy.
 - **D3.** Apple Welcome (`apple/Graffito/Screens/OnboardingScreen.swift`) says "Create my key". It is "Create a new key".
@@ -269,6 +269,7 @@ For the design pass. Each is a place where code and guide disagree today. Each h
 - **D27.** On Android, an empty unfunded notebook's "Receive" (`ui/screens/HomeScreen.kt`, a tonal button) is weaker than the button that writes a note, though funding comes first. Needs a field from the shell that says whether anything can pay: the balance line alone misses change coins, the spending and external wallets, and a first scan that has not ended.
 - **D28.** On Android, a Dropped note's status shows a dot, not an error icon, and "Send again" is a text button, not a button of its own weight (`ui/screens/NoteScreen.kt`).
 - **D29.** The security label for a note to myself (`pq_security_label` in `graffito-core/src/seclabel.rs`) says "seed"; it should say "recovery phrase".
+- **D30.** On Android, three empty screens do not use `EmptyState` (`ui/screens/Common.kt`): an unfunded notebook's home (`ui/screens/HomeScreen.kt`), contacts (`ui/screens/ContactsScreen.kt`) and external wallets (`ui/screens/ExternalWalletScreens.kt`).
 
 ## Changing this guide
 

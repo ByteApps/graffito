@@ -1,5 +1,6 @@
 package com.byteapps.graffito.ui.screens
 
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Arrangement
@@ -126,7 +127,11 @@ private fun ActivityRow(index: Int, a: ActivityItem, cb: ActivityCallbacks) {
                 // the date's spaces are non-breaking, so it never splits.
                 val parts = listOf(a.notebookLabel, time.replace(' ', '\u00A0')).filter { it.isNotEmpty() } + listOfNotNull(amount.takeIf { it.isNotEmpty() && stacked })
                 androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                    Row {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (!a.busy && a.statusKind == uniffi.graffito_shell.NoteStatus.PENDING) {
+                            PendingClock()
+                            androidx.compose.foundation.layout.Spacer(Modifier.width(4.dp))
+                        }
                         Text(status, Modifier.testTag(Ids.activityRowStatus(index)), style = MaterialTheme.typography.bodyMedium, color = statusColor(a.statusKind))
                         if (parts.isNotEmpty()) Text("\u00A0·", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }

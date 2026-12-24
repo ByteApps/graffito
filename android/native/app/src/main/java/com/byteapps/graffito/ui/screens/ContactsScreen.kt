@@ -170,7 +170,7 @@ private fun ContactRow(index: Int, c: ContactItem, cb: ContactsCallbacks) {
         supportingContent = if (c.name.isNotEmpty() || c.pq) ({
             Column {
                 if (c.name.isNotEmpty()) MonoText(c.address, middle = true)
-                if (c.pq) Text("Quantum key", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                if (c.pq) Text("Quantum key", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }) else null,
         trailingContent = {

@@ -1,5 +1,6 @@
 package com.byteapps.graffito.ui.screens
 
+import androidx.compose.material3.FilledTonalButton
 import com.byteapps.graffito.ui.successColor
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,7 +24,6 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -341,7 +341,7 @@ private fun CommitField(
 /** The one save button of the three node modes: "Save and check connection". */
 @Composable
 private fun SaveConnectionButton(enabled: Boolean, tag: String, onClick: () -> Unit) {
-    Button(
+    FilledTonalButton(
         onClick = onClick, enabled = enabled,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).heightIn(min = 48.dp).testTag(tag),
     ) { Text("Save and check connection") }

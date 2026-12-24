@@ -1,5 +1,8 @@
 package com.byteapps.graffito.ui.screens
 
+import androidx.compose.material3.FilledTonalButton
+import com.byteapps.graffito.ui.successColor
+import androidx.compose.material.icons.filled.CheckCircle
 import com.byteapps.graffito.ui.MainButton
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
@@ -32,7 +35,6 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -610,7 +612,7 @@ private fun OverrideSheet(ui: UiView, view: ComposeView, change: ChangeView, dis
                     Text(label, Modifier.padding(start = 12.dp))
                 }
             }
-            Button(
+            FilledTonalButton(
                 onClick = { dispatch(Action.Compose(ComposeAction.SheetDone)) },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(Ids.SHEET_DONE),
             ) { Text("Done") }
@@ -657,7 +659,7 @@ private fun FeeSheet(view: ComposeView, dispatch: (Action) -> Unit, input: (View
         FEE_TIERS.forEachIndexed { i, name ->
             FilterChip(
                 selected = view.feeTier == i, onClick = { dispatch(Action.Compose(ComposeAction.SetFeeTier(i))) },
-                label = { Text(name) }, modifier = Modifier.testTag(Ids.SET_FEE_TIER),
+                label = { Text(name) }, leadingIcon = selectedCheck(view.feeTier == i), modifier = Modifier.testTag(Ids.SET_FEE_TIER),
             )
         }
     }
@@ -820,27 +822,33 @@ private fun PassphraseSheet(view: ComposeView, directed: Boolean, dispatch: (Act
         ) { Text("Copy") }
     }
     if (view.pqPassphraseStrengthLine.isNotEmpty()) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (view.pqPassphraseVerified) Icon(Icons.Filled.CheckCircle, contentDescription = null, Modifier.size(20.dp), tint = successColor)
+            Text(
+                view.pqPassphraseStrengthLine, style = MaterialTheme.typography.bodyMedium,
+                color = when {
+                    view.pqPassphraseVerified -> MaterialTheme.colorScheme.onSurface
+                    view.pqPassphraseWeak -> MaterialTheme.colorScheme.error
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(Icons.Filled.Warning, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface)
         Text(
-            view.pqPassphraseStrengthLine, style = MaterialTheme.typography.bodyMedium,
-            color = when {
-                view.pqPassphraseVerified -> MaterialTheme.colorScheme.primary
-                view.pqPassphraseWeak -> MaterialTheme.colorScheme.error
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-            },
+            if (directed) "Graffito never stores this passphrase. Share it with the recipient another way and keep a copy: without it nobody, including you, can read the note."
+            else "Graffito never stores this passphrase. Keep a copy: without it nobody, including you, can read the note.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface,
         )
     }
-    Text(
-        if (directed) "Graffito never stores this passphrase. Share it with the recipient another way and keep a copy: without it nobody, including you, can read the note."
-        else "Graffito never stores this passphrase. Keep a copy: without it nobody, including you, can read the note.",
-        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
-    )
     Text("Unlock cost", style = MaterialTheme.typography.labelLarge)
     @OptIn(ExperimentalLayoutApi::class)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for ((id, label) in listOf("standard" to "Standard", "strong" to "Strong", "maximum" to "Maximum")) {
             FilterChip(
                 selected = view.pqPwCost == id, onClick = { dispatch(Action.Compose(ComposeAction.PqPwCostChanged(id))) },
-                label = { Text(label) }, modifier = Modifier.testTag(Ids.SET_PW_COST),
+                label = { Text(label) }, leadingIcon = selectedCheck(view.pqPwCost == id), modifier = Modifier.testTag(Ids.SET_PW_COST),
             )
         }
     }

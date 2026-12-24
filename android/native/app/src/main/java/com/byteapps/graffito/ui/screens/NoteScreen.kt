@@ -213,7 +213,7 @@ private fun Header(v: NoteView, notebookTitle: String) {
 }
 
 /**
- * The status dot and line; "Speed up" sits at its end while the shell says the note can be bumped.
+ * The status line with its mark; "Speed up" sits at its end while the shell says the note can be bumped.
  * An Orphaned or Dropped note gets a one-line explanation under the status, and "Send again"
  * only while the shell accepts it ([canResend]; today it accepts it for own pending notes only).
  */
@@ -227,7 +227,11 @@ private fun StatusRow(
     val why = statusExplanation(status)
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+            when (status) {
+                uniffi.graffito_shell.NoteStatus.CONFIRMED -> {}
+                uniffi.graffito_shell.NoteStatus.PENDING -> PendingClock()
+                else -> Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+            }
             Text(
                 if (status == uniffi.graffito_shell.NoteStatus.CONFIRMED && height > 0) "Confirmed · block ${groupDigits(height.toString())}" else word,
                 Modifier.weight(1f).testTag(Ids.NOTE_STATUS), style = MaterialTheme.typography.bodyMedium, color = color,

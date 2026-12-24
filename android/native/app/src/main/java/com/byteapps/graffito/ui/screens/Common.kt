@@ -1,5 +1,10 @@
 package com.byteapps.graffito.ui.screens
 
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material3.Icon
 import com.byteapps.graffito.ui.addressLine
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -156,3 +161,13 @@ fun rememberRefreshing(netBusy: Boolean, giveUpMs: Long = 1500): Pair<Boolean, (
     }
     return requested to { sawBusy = false; requested = true }
 }
+
+/** The clock beside the word "Pending" (DESIGN.md, status colours). The word says it, so no description. */
+@Composable
+fun PendingClock() {
+    Icon(com.byteapps.graffito.ui.ScheduleIcon, contentDescription = null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** The leading check of a selected choice chip, so selection does not rest on the tint alone. */
+fun selectedCheck(selected: Boolean): (@Composable () -> Unit)? =
+    if (selected) ({ Icon(Icons.Filled.Check, contentDescription = null, Modifier.size(FilterChipDefaults.IconSize)) }) else null

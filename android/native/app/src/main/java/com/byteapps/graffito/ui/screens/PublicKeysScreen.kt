@@ -1,5 +1,6 @@
 package com.byteapps.graffito.ui.screens
 
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,7 +13,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -85,8 +85,8 @@ fun PublicKeysScreen(
                         }
                         QrCode(row.qr, 248.dp, Modifier.clickable { onZoom(row.label) }, description = "QR code of ${row.label}. Tap to enlarge.")
                         androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            FilledTonalButton(onClick = { onCopy(row.value) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(Ids.COPY_VALUE)) { Text("Copy") }
-                            Button(onClick = { onShare(row.value) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Share") }
+                            OutlinedButton(onClick = { onCopy(row.value) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(Ids.COPY_VALUE)) { Text("Copy") }
+                            FilledTonalButton(onClick = { onShare(row.value) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Share") }
                         }
                     }
                     HorizontalDivider()

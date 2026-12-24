@@ -270,7 +270,7 @@ private fun FeeCard(view: SweepView, dispatch: (Action) -> Unit, input: (ViewInp
                 TIER_NAMES.forEachIndexed { i, name ->
                     FilterChip(
                         view.sweepTier == i, { dispatch(Action.Sweep(SweepAction.SetSweepTier(i))) }, { Text(name) },
-                        modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.SET_SWEEP_TIER),
+                        leadingIcon = selectedCheck(view.sweepTier == i), modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.SET_SWEEP_TIER),
                     )
                 }
             }

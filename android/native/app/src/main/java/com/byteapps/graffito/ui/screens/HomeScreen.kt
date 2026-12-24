@@ -39,7 +39,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -364,7 +363,10 @@ private fun NoteRow(index: Int, n: NoteItem, onOpen: (String) -> Unit, onWeb: (S
                 }
             },
             supportingContent = {
-                Text(statusWord(n.status), Modifier.testTag(Ids.homeNoteStatus(index)), style = MaterialTheme.typography.labelMedium, color = statusColor(n.status))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (n.status == uniffi.graffito_shell.NoteStatus.PENDING) PendingClock()
+                    Text(statusWord(n.status), Modifier.testTag(Ids.homeNoteStatus(index)), style = MaterialTheme.typography.labelMedium, color = statusColor(n.status))
+                }
             },
             trailingContent = if (n.webUrl.isNotEmpty()) ({
                 IconButton(onClick = { onWeb(n.webUrl) }, modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.OPEN_NOTE_WEB_URL)) {
@@ -376,7 +378,7 @@ private fun NoteRow(index: Int, n: NoteItem, onOpen: (String) -> Unit, onWeb: (S
     }
 }
 
-/** The one status colour (note detail dot, list rows, activity): confirmed and pending are neutral, orphaned or dropped = error. */
+/** The one status colour (note detail, list rows, activity): confirmed and pending are neutral, orphaned or dropped = error. */
 @Composable
 fun statusColor(status: uniffi.graffito_shell.NoteStatus) = when (status) {
     uniffi.graffito_shell.NoteStatus.CONFIRMED -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -390,7 +392,7 @@ fun statusColor(status: uniffi.graffito_shell.NoteStatus) = when (status) {
 private fun ReceiveSheet(address: String, qr: uniffi.graffito_shell.QrMatrix, onCopy: () -> Unit, onShare: () -> Unit, onClose: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), modifier = Modifier.testTag(Ids.MODAL_QR_ZOOM)) {
         Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = screenMargin(), vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text("Receive", Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineSmall)
@@ -402,8 +404,8 @@ private fun ReceiveSheet(address: String, qr: uniffi.graffito_shell.QrMatrix, on
             // Copy sends it unspaced.
             GroupedAddress(address, Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                FilledTonalButton(onClick = onCopy, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(Ids.COPY_TEXT)) { Text("Copy") }
-                Button(onClick = onShare, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Share") }
+                OutlinedButton(onClick = onCopy, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(Ids.COPY_TEXT)) { Text("Copy") }
+                FilledTonalButton(onClick = onShare, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Share") }
             }
         }
     }
