@@ -37,6 +37,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -189,14 +190,18 @@ fun DiceScreen(
                 else -> "$count of $needed · ${(needed - count).coerceAtLeast(0)} more needed"
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (view.diceReady) Icon(Icons.Filled.CheckCircle, contentDescription = null, Modifier.size(20.dp), tint = successColor)
+                // No green check over uneven rolls: the shell only warns, so the warning below must not be contradicted.
+                if (view.diceReady && view.diceWarning.isEmpty()) Icon(Icons.Filled.CheckCircle, contentDescription = null, Modifier.size(20.dp), tint = successColor)
                 Text(
                     line, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.testTag(Ids.DICE_COUNT),
                 )
             }
             if (view.diceWarning.isNotEmpty()) {
-                Text(view.diceWarning, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.Warning, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface)
+                    Text(view.diceWarning, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                }
             }
             OutlinedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

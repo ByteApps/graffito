@@ -191,13 +191,14 @@ private fun CoinPanel(title: String, coins: List<SpendCoin>, strategy: Int, sour
         }
         if (coins.isEmpty()) {
             // Add funds shows the notebook's own address, so only the notebook offers it (and not twice with the card above).
+            // Refresh balances does not rescan an external wallet, so only the spending wallet offers it.
             val notebook = source == "notebook"
             EmptyState("No coins here yet", if (notebook) "Funds sent to this notebook appear here." else "Funds sent to this wallet appear here.") {
-                if (!notebook) FilledTonalButton(
+                if (source == "spending") FilledTonalButton(
                     onClick = { dispatch(Action.PayFrom(PayFromAction.FundingRefresh)) },
                     modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.FUNDING_REFRESH),
                 ) { Text("Refresh balances") }
-                else if (offerAddFunds) FilledTonalButton(
+                else if (notebook && offerAddFunds) FilledTonalButton(
                     onClick = { dispatch(Action.Compose(ComposeAction.AddFunds)) },
                     modifier = Modifier.heightIn(min = 48.dp).testTag(Ids.COMPOSE_ADD_FUNDS),
                 ) { Text("Add funds") }

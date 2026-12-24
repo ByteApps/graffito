@@ -624,6 +624,50 @@ class WaveFourScreensTest {
         rule.onNodeWithText("do not cover", substring = true).assertIsDisplayed()
     }
 
+    /** Pay from with every source shut and the spending wallet off; each test opens the one it is about. */
+    private fun payFromClosed(): ScreenViews {
+        val v = fixture("pay-from")
+        return v.copy(
+            ui = v.ui.copy(spendEnough = true, spendingCapable = false, spendingEnabled = false, fundingWallets = v.ui.fundingWallets.map { it.copy(expanded = false) }),
+            payFrom = v.payFrom.copy(nbExpanded = false, spExpanded = false, nbPanelCoins = emptyList(), spPanelCoins = emptyList()),
+        )
+    }
+
+    @Test fun theEmptyNotebookPanelOffersAddFundsOnlyWhenTheCardAboveDoesNot() {
+        val v = payFromClosed().let { it.copy(payFrom = it.payFrom.copy(nbExpanded = true)) }
+        show(v)
+        rule.onNodeWithText("Funds sent to this notebook appear here.").performScrollTo().assertIsDisplayed()
+        tap(Ids.COMPOSE_ADD_FUNDS)
+        assertEquals(listOf<Action>(Action.Compose(ComposeAction.AddFunds)), sent)
+        // Funds fall short: the card offers it, above the panel, and the panel has no button of its own.
+        views = v.copy(ui = v.ui.copy(spendEnough = false))
+        rule.waitForIdle()
+        fun top(text: String) = rule.onNodeWithText(text).fetchSemanticsNode().boundsInRoot.top
+        assertEquals(1, onText("Add funds"))
+        assertTrue("the one button is the card's", top("Add funds") < top("No coins here yet"))
+        assertEquals(0, onText("Refresh balances"))
+    }
+
+    @Test fun theEmptySpendingPanelRefreshesTheBalances() {
+        val v = payFromClosed()
+        show(v.copy(ui = v.ui.copy(spendingCapable = true, spendingEnabled = true), payFrom = v.payFrom.copy(spExpanded = true)))
+        rule.onNodeWithText("Funds sent to this wallet appear here.").performScrollTo().assertIsDisplayed()
+        // By its words: the top bar's icon carries the same tag.
+        rule.onNodeWithText("Refresh balances").settledClick(rule)
+        assertEquals(listOf<Action>(Action.PayFrom(PayFromAction.FundingRefresh)), sent)
+        assertEquals(0, count(Ids.COMPOSE_ADD_FUNDS))
+    }
+
+    @Test fun anEmptyExternalWalletHasNoRefreshButton() {
+        val v = payFromClosed()
+        show(v.copy(ui = v.ui.copy(fundingWallets = v.ui.fundingWallets.takeLast(1).map { it.copy(expanded = true, busy = false, coins = emptyList()) })))
+        rule.onNodeWithText("No coins here yet").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Funds sent to this wallet appear here.").performScrollTo().assertIsDisplayed()
+        assertEquals("a refresh does not rescan this wallet", 0, onText("Refresh balances"))
+        assertEquals("only the top bar's icon", 1, count(Ids.FUNDING_REFRESH))
+        assertEquals(0, count(Ids.COMPOSE_ADD_FUNDS))
+    }
+
     // ---- change ----------------------------------------------------------------------------------
 
     @Test fun changePicksADestinationAndShowsTheShellsError() {
