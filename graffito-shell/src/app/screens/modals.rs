@@ -275,27 +275,9 @@ pub fn on_reset_identity(&mut self) {
                 }
             }
         }
-        self.ident = None;
-        self.store = None;
-        self.keys.material = None;
+        self.forget_wallet();
         self.refresh_key_protection(); // no key, so nothing to say about one
-        self.clear_pending_mnemonic();
-        self.only_senders.clear();
-        self.unaccepted.clear();
-        self.clear_note_secrets();
-        self.account = 0;
-        self.nb_index = 0;
-        self.notebooks = None;
-        self.notebooks_fp8 = None;
-        self.nb_addrs.clear();
-        self.xacct_addrs.clear();
-        self.discovery_pending = false;
-        self.to_address = None;
-        self.to_addresses_extra.clear();
-        self.picking_extra = false;
-        self.view.ui.picking_extra = false;
         self.icloud_backup = false;
-        self.view.ui.icloud_backup = false;
         // The key is gone, so there is nothing to restore and nothing to
         // auto-unlock — leaving either set would show a "Restore saved key"
         // door pointing at an item we just deleted.
@@ -303,12 +285,6 @@ pub fn on_reset_identity(&mut self) {
         self.saved_key_present = false;
         self.view.onboarding.saved_key_present = false;
         self.save_config();
-        self.view.ui.show_reset_confirm = false;
-        self.clear_reveal();
-        self.view.ui.status = "".into();
-        self.view.import_key.import_text = "".into();
-        self.view.import_key.import_suggestions = "".into();
-        self.view.import_key.import_suggestion_words = Default::default();
         self.view.ui.screen = Route::Onboarding;
     }
 

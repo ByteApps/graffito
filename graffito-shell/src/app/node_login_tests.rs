@@ -569,7 +569,8 @@ fn a_scan_that_ends_keeps_the_address_being_typed() {
     for save in [true, false] {
         let mut r = Rig::new(save);
         r.st.activate(ABANDON, false).expect("activate");
-        r.st.open_settings_screen(false);
+        // Waited for: node A's late request must not pass for node B's below.
+        r.run(|st| st.open_settings_screen(false));
         assert_eq!(r.st.view.ui.node_address_text, r.a.addr, "the control: opening Settings fills the field");
         let sent = r.a.logins();
         let b = r.b.addr.clone();

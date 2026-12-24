@@ -164,7 +164,11 @@ pub fn window_spks(
     if !can_derive_spending(material) {
         return Ok(Vec::new());
     }
-    let src = funding_source(material, network, account)?;
+    source_window_spks(&funding_source(material, network, account)?, upto)
+}
+
+/// [`window_spks`] from the wallet's descriptor alone.
+pub fn source_window_spks(src: &FundingSource, upto: u32) -> Result<Vec<Vec<u8>>, Error> {
     let mut out = Vec::with_capacity(upto as usize * 2);
     for chain in [0usize, 1usize] {
         for index in 0..upto {

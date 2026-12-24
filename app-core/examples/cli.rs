@@ -76,7 +76,9 @@ fn open_client(base: &str, network: Network) -> ChainClient<AnyTransport> {
 fn open_client_watched(base: &str, network: Network, material: &str, account: u32) -> ChainClient<AnyTransport> {
     let client = open_client(base, network);
     if let AnyTransport::Core(t) = &client.transport {
-        let descriptors = app_core::chain::identity_watch_descriptors(material, network, account);
+        let descriptors = app_core::identity::WalletPublic::new(material, network, account)
+            .map(|w| app_core::chain::identity_watch_descriptors(&w))
+            .unwrap_or_default();
         if !descriptors.is_empty() {
             if let Err(e) = t.watch_descriptors(descriptors) {
                 eprintln!("cli: watch-descriptors err={e}");

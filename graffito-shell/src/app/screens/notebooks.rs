@@ -23,7 +23,7 @@ pub fn append_notebook_picker_rows(&mut self, start: u32, mode: &str) {
 /// or appending to it), then probe the new ones' used/new status off-thread.
 fn notebook_picker_rows(&mut self, start: u32, append: bool, mode: &str) {
     let st = self;
-    if st.keys.material.is_none() {
+    if st.wallet_public().is_none() {
         st.view.account_picker.accounts_loading = false;
         return;
     }
@@ -100,16 +100,8 @@ pub fn ensure_notebook(&mut self, index: u32) {
     }
     st.save_notebooks();
     if !st.nb_addrs.iter().any(|(a, ..)| *a == index) {
-        if let Some(material_str) = st.keys.material.as_deref() {
-            if let Ok(material) = parse_key_material(material_str, st.network) {
-                if let Ok(i) = realize(&material, st.network, account, index) {
-                    st.nb_addrs.push((
-                        index,
-                        i.address.clone(),
-                        hex::encode(&i.output_x()[..4]),
-                    ));
-                }
-            }
+        if let Some(leaf) = st.wallet_public().and_then(|w| w.notebook(index).ok()) {
+            st.nb_addrs.push((index, leaf.address, hex::encode(&leaf.output_x[..4])));
         }
     }
 }
@@ -120,10 +112,7 @@ pub fn ensure_notebook(&mut self, index: u32) {
 pub fn update_notebook_list(&mut self) {
     let st = self;
     let Some(ix) = &st.notebooks else { return };
-    st.view.notebooks.can_create_notebook = st.keys.material
-            .as_deref()
-            .map(|m| is_multi_notebook(m, st.network))
-            .unwrap_or(false);
+    st.view.notebooks.can_create_notebook = st.wallet_public().is_some_and(|w| w.multi_notebook);
     let mut active_rows: Vec<crate::NotebookItem> = Vec::new();
     let mut archived_rows: Vec<crate::NotebookItem> = Vec::new();
     for meta in ix.books(st.account) {
@@ -271,10 +260,7 @@ pub fn on_create_notebook(&mut self) {
         // account picker (used/new pills + balances) so recovering a used
         // address is a visible choice; the naming dialog follows the pick.
         // Nothing is derived or persisted until the dialog's Create.
-        let Some(material) = self.keys.material.clone() else {
-            return;
-        };
-        if !is_multi_notebook(&material, self.network) {
+        if !self.wallet_public().is_some_and(|w| w.multi_notebook) {
             return; // button is hidden; a stray call must not add phantom rows
         }
         println!("cb: create-notebook picker open");

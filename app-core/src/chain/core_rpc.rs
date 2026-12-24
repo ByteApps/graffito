@@ -464,35 +464,17 @@ const RANGED_WATCH_INITIAL_RANGE_END: u32 = 19;
 /// cheap, but still real CPU, which is why callers configure this ONCE per
 /// (identity, account, network) rather than on every `open_client` call
 /// (24 call sites in `src/lib.rs` alone).
-pub fn identity_watch_descriptors(
-    material_str: &str,
-    network: Network,
-    account: u32,
-) -> Vec<WatchDescriptor> {
-    let mut out = Vec::with_capacity(2);
-    if let Ok(formats) = crate::keyexport::export_formats(material_str, network, account, 0) {
-        if let Some(descriptor) = formats.descriptor {
-            out.push(WatchDescriptor {
-                descriptor,
-                network,
-                timestamp: 0,
-                range_end: RANGED_WATCH_INITIAL_RANGE_END,
-            });
-        }
-    }
-    if let Ok(material) = crate::identity::parse_key_material(material_str, network) {
-        if crate::spending::can_derive_spending(&material) {
-            if let Ok(descriptor) = crate::spending::funding_descriptor(&material, network, account) {
-                out.push(WatchDescriptor {
-                    descriptor,
-                    network,
-                    timestamp: 0,
-                    range_end: RANGED_WATCH_INITIAL_RANGE_END,
-                });
-            }
-        }
-    }
-    out
+pub fn identity_watch_descriptors(wallet: &crate::identity::WalletPublic) -> Vec<WatchDescriptor> {
+    [&wallet.descriptor, &wallet.spending_descriptor]
+        .into_iter()
+        .flatten()
+        .map(|d| WatchDescriptor {
+            descriptor: d.clone(),
+            network: wallet.network,
+            timestamp: 0,
+            range_end: RANGED_WATCH_INITIAL_RANGE_END,
+        })
+        .collect()
 }
 
 /// One configured [`WatchDescriptor`], parsed once and kept alongside its

@@ -1306,27 +1306,26 @@ pub fn mixed_compose_args(&self) -> Result<MixedComposeArgs, String> {
     // instead of the notebooks' chain 0 — `CoinSource::Change` carries the
     // chain-1 index (needed to derive the signing owner later); the
     // builder-side `change_spks` map is built here from the UNIQUE indexes
-    // actually selected, via `realize_change` (the chain-1 sibling of
-    // `realize`), mirroring `build_sweep_confirm`'s change-idents loop.
+    // actually selected, from the wallet's public data,
+    // mirroring `build_sweep_confirm`'s change-idents loop.
     let change_sel = st.mixed_coins_for("change");
     let mut change_spks: HashMap<u32, Vec<u8>> = HashMap::new();
     if !change_sel.is_empty() {
-        if let Some(material_str) = st.keys.material.clone() {
-            if let Ok(material) = parse_key_material(&material_str, net) {
-                for (txid, vout) in &change_sel {
-                    if let Some(c) = st.change_coins.iter().find(|c| &c.txid == txid && c.vout == *vout) {
-                        coins.push(app_core::mixed::MixedCoin {
-                            source: app_core::mixed::CoinSource::Change,
-                            txid: c.txid.clone(),
-                            vout: c.vout,
-                            value: c.value,
-                            chain: 1,
-                            index: c.index,
-                        });
-                        if let std::collections::hash_map::Entry::Vacant(e) = change_spks.entry(c.index) {
-                            if let Ok(owner) = realize_change(&material, net, st.account, c.index) {
-                                e.insert(p2tr_script_pubkey(&owner.output_x()));
-                            }
+        // None for a network or account that is not the active one.
+        if let Some(wallet) = st.wallet_public() {
+            for (txid, vout) in &change_sel {
+                if let Some(c) = st.change_coins.iter().find(|c| &c.txid == txid && c.vout == *vout) {
+                    coins.push(app_core::mixed::MixedCoin {
+                        source: app_core::mixed::CoinSource::Change,
+                        txid: c.txid.clone(),
+                        vout: c.vout,
+                        value: c.value,
+                        chain: 1,
+                        index: c.index,
+                    });
+                    if let std::collections::hash_map::Entry::Vacant(e) = change_spks.entry(c.index) {
+                        if let Ok(leaf) = wallet.change(c.index) {
+                            e.insert(leaf.spk());
                         }
                     }
                 }

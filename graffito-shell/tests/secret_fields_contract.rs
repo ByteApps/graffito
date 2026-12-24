@@ -148,7 +148,7 @@ fn key_functions_are_visible_inside_app_only() {
         ("screens/settings.rs", include_str!("../src/app/screens/settings.rs"), &["apply_reveal_private"]),
         ("pending.rs", include_str!("../src/app/pending.rs"), &["apply_bundle_to_notebook_file"]),
         ("screens/account_picker.rs", include_str!("../src/app/screens/account_picker.rs"), &["account_rows_from", "account_rows", "show_account_picker", "index_rows_from", "finish_append"]),
-        ("util.rs", include_str!("../src/app/util.rs"), &["is_hierarchical", "is_multi_notebook"]),
+        ("util.rs", include_str!("../src/app/util.rs"), &["is_hierarchical"]),
         ("screens/confirm.rs", include_str!("../src/app/screens/confirm.rs"), &["reopen_own_note"]),
         ("screens/import_key.rs", include_str!("../src/app/screens/import_key.rs"), &["import_label", "phrase_progress"]),
         ("key_state.rs", include_str!("../src/app/key_state.rs"), &["clear_pending_mnemonic", "getrandom_fill", "clear_pq_passphrase_generated"]),

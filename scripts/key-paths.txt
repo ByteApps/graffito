@@ -181,6 +181,7 @@ app-core/tests/derive.rs
 app-core/tests/import.rs
 app-core/tests/seedqr.rs
 app-core/tests/bip85_parity.rs
+app-core/tests/wallet_public.rs
 graffito-shell/src/app/dispatch.rs
 graffito-shell/tests/secret_fields_contract.rs
 ui/screens/private-keys.slint

@@ -23,7 +23,7 @@ fn coin(n: u8, value: u64) -> LedgerUtxo {
 
 /// Notebook 1 open with `first`'s coins, Notebook 2 on disk with `second`'s,
 /// and `change` on the change chain.
-fn wallet(material: &str, first: &[u64], second: &[u64], change: &[u64]) -> State {
+pub(super) fn wallet(material: &str, first: &[u64], second: &[u64], change: &[u64]) -> State {
     let mut st =
         State::stub(Arc::new(TestHost::new()), Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
     st.data_dir = std::env::temp_dir().join(format!(
@@ -64,6 +64,14 @@ fn wallet(material: &str, first: &[u64], second: &[u64], change: &[u64]) -> Stat
         })
         .collect();
     st
+}
+
+/// Move to `account` with its public data, without `activate`'s reset of the
+/// session lists these tests set up.
+fn set_account(st: &mut State, account: u32) {
+    st.account = account;
+    let public = WalletPublic::new(st.material_for_test().unwrap(), st.network, account).unwrap();
+    st.wallet_public = Some(Arc::new(public));
 }
 
 fn add_spending(st: &mut State, value: u64) {
@@ -1047,7 +1055,7 @@ fn opening_settings_leaves_no_scan_progress_there() {
     let defaults = |st: &mut State| st.on_compose_edit_defaults();
     for (account, open) in [(0, &tab as &dyn Fn(&mut State)), (1, &defaults)] {
         let mut st = wallet(OWN, &[50_000], &[], &[]);
-        st.account = account;
+        set_account(&mut st, account);
         st.store.as_mut().unwrap().spending.enabled = true;
         assert!(st.spending_capable && !st.spending_scanned && !st.scan_gate.spending_busy());
         open(&mut st);
@@ -1364,7 +1372,7 @@ fn a_wallet_refresh_that_ends_on_a_form_leaves_its_status_alone() {
         st.store.as_mut().unwrap().spending.enabled = true;
         let mut follow = |st: &mut State, own: &str| {
             account += 1;
-            st.account = account;
+            set_account(st, account);
             end_wallet_scan_over(st, own, Ok(()), Ok(()), Ok(()));
             assert!(st.scan_gate.spending_busy(), "the scan that follows started");
             assert_eq!(st.view.ui.status, own, "{:?}: at its start", st.view.ui.screen);
@@ -1430,7 +1438,7 @@ fn a_spending_scan_the_user_starts_is_shown_after_a_failed_refresh() {
     let running = crate::copy::SCANNING_SPENDING;
     let on_wallet = |account: u32| {
         let mut st = wallet(OWN, &[50_000], &[], &[]);
-        st.account = account;
+        set_account(&mut st, account);
         st.store.as_mut().unwrap().spending.enabled = true;
         st.dispatch_ui(crate::UiAction::SelectTab(crate::ShellTab::Wallet));
         assert_eq!(st.view.ui.screen, Route::Coins);
@@ -1562,7 +1570,7 @@ fn a_refresh_that_joined_another_accounts_scan_really_ends() {
     // Asked for by the old account only: nothing more is scanned.
     let mut st = scanning(68);
     st.dispatch_coins(crate::CoinsAction::SpendingScanDeep);
-    st.account = 69;
+    set_account(&mut st, 69);
     st.activate(OWN, false).unwrap();
     old_ends(&mut st, 68);
     assert!(!st.scan_gate.spending_busy());
