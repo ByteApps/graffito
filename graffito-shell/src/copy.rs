@@ -52,11 +52,28 @@ pub const QUANTUM_KEY_UNREAD_REPLACE: &str = "Could not read your saved quantum 
 /// `ui.status` while a tap on Sign waits for the imported quantum key.
 pub const QUANTUM_KEY_READING: &str = "Reading your quantum key…";
 
-/// The Compose card while it is not known whether a quantum key is saved.
-pub const QUANTUM_KEY_NOT_CHECKED: &str = "Quantum key not checked";
+/// Compose, card and explanation, while it is not known whether there is one.
+pub const QUANTUM_KEY_CHECKING: &str = "Checking your quantum key…";
+
+/// The explanation when protection is off and nothing was asked: nothing is
+/// being checked then.
+pub const QUANTUM_KEY_CHECKED_WHEN_ON: &str = "Your quantum key is checked when you turn this on.";
+
+/// The explanation when protection is off and the key is there or could not be
+/// read: this note does not depend on it.
+pub const QUANTUM_KEY_NOT_USED: &str = "This note doesn't use your quantum key.";
+
+/// The Compose card when the key store gave no answer that can be trusted.
+pub const QUANTUM_KEY_UNREAD_CARD: &str = "Quantum key couldn't be read";
+
+/// Its explanation.
+pub const QUANTUM_KEY_UNREAD_RETRY: &str = "Couldn't read your quantum key. It is tried again when you sign.";
+
+/// The explanation when the key is in memory.
+pub const QUANTUM_KEY_READY: &str = "If you lose your quantum key, you lose this note, even with your recovery phrase or key backup.";
 
 /// Its explanation, when the key is saved and not read yet.
-pub const QUANTUM_KEY_SAVED: &str = "Your quantum key is saved. It is read when you sign.";
+pub const QUANTUM_KEY_SAVED: &str = "Your quantum key is saved. It is read when you sign. If you lose your quantum key, you lose this note, even with your recovery phrase or key backup.";
 
 /// `ui.status` when a create arrives while the boot check of the saved wallet
 /// has not answered (Welcome is greyed out then; the tap is refused, not held).

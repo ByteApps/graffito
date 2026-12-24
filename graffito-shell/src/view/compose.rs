@@ -139,6 +139,10 @@ pub struct ComposeView {
     pub gift_error: String,
     /// `in`.
     pub gift_valid: bool,
+    /// Native-only: the saved quantum key, for a private note to myself paid
+    /// by the notebook. Any other note cannot use that key and has `None`.
+    /// For a note to myself `pq_mlkem_available` is false exactly at `None`.
+    pub pq_key_state: QuantumKeyState,
 }
 
 impl Default for ComposeView {
@@ -208,6 +212,7 @@ impl Default for ComposeView {
             card_fee_value: "normal · 1 sat/vB".into(),
             gift_error: Default::default(),
             gift_valid: true,
+            pq_key_state: Default::default(),
         }
     }
 }

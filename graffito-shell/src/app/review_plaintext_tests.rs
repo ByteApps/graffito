@@ -65,7 +65,7 @@ fn a_private_draft_shows_its_text_on_review_and_a_public_one_does_not() {
     assert!(st.view.confirm.confirm_private, "byte truth: FLAG_PRIVATE");
     assert_eq!(st.view.confirm.confirm_note_plaintext.as_str(), SECRET_TEXT);
     assert_eq!(st.view.confirm.confirm_note, "Private note (encrypted)", "the placeholder is unchanged");
-    assert_eq!(st.view.confirm.confirm_readers, "Only you can read it, with your seed.");
+    assert_eq!(st.view.confirm.confirm_readers, "Only you can read it, with your recovery phrase or key backup.");
     // The signed bytes carry ciphertext, not the text.
     let raw = st.pending_broadcast.as_ref().unwrap().raw_hex.clone();
     assert!(!raw.contains(&hex::encode(SECRET_TEXT)), "the tx is not plaintext");
@@ -209,10 +209,10 @@ fn readers_line_is_truthful_for_every_header_shape() {
         (None, None, "", ""),
         (Some(0), None, "", "Anyone can read it on the blockchain, forever."),
         (Some(D), None, "Bob", "Anyone can read it on the blockchain, forever."),
-        (Some(P), None, "", "Only you can read it, with your seed."),
-        (Some(P | W), None, "", "Only you can read it, with your seed and this password."),
-        (Some(P | K), None, "", "Only you can read it, with your seed and your quantum key."),
-        (Some(P | K | W), None, "", "Only you can read it, with your seed, your quantum key and this password."),
+        (Some(P), None, "", "Only you can read it, with your recovery phrase or key backup."),
+        (Some(P | W), None, "", "Only you can read it, with your recovery phrase or key backup, and this password."),
+        (Some(P | K), None, "", "Only you can read it, with your recovery phrase or key backup, and your quantum key."),
+        (Some(P | K | W), None, "", "Only you can read it, with your recovery phrase or key backup, your quantum key and this password."),
         (Some(P | D), None, "Bob", "Only you and \u{201c}Bob\u{201d} can read it."),
         (Some(P | D), None, "", "Only you and the recipient can read it."),
         (Some(P | D | W), None, "Bob", "Only you and \u{201c}Bob\u{201d} can read it, with this password."),
@@ -322,7 +322,7 @@ fn a_spending_funded_private_note_reviews_exactly_its_typed_text() {
     spending_to_review(&mut st, PADDED_TEXT, true, None);
     assert!(st.view.confirm.confirm_private);
     assert_eq!(st.view.confirm.confirm_note_plaintext.as_str(), PADDED_TEXT);
-    assert_eq!(st.view.confirm.confirm_readers, "Only you can read it, with your seed.");
+    assert_eq!(st.view.confirm.confirm_readers, "Only you can read it, with your recovery phrase or key backup.");
     st.on_confirm_cancel();
 
     // Directed to one recipient: still the exact text, re-opened author-side.

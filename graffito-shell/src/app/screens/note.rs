@@ -59,7 +59,7 @@ pub fn refresh_note_unlock_ui(v: &mut crate::Views, n: &app_core::store::NoteRec
                     .to_string()
             } else if needs_mlkem {
                 "Needs your quantum key to reopen (Settings → Quantum keys). Losing it \
-                 loses this note forever, even with your seed."
+                 loses this note forever, even with your recovery phrase or key backup."
                     .to_string()
             } else {
                 String::new()

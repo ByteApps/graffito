@@ -171,6 +171,15 @@ pub const VARIANTS: &[&str] = &[
     // and its keychain read is in flight (`welcome_busy`), so every Welcome
     // action is greyed out. Lets clients test the busy state without timing.
     "onboarding-busy",
+    // The saved quantum key on a private note to myself (2026-12-24): in
+    // memory, the same with protection off, not known yet, not readable, and
+    // lost; and Quantum keys with the lost one.
+    "compose-self-ready",
+    "compose-self-off",
+    "compose-self-checking",
+    "compose-self-unread",
+    "compose-self-lost",
+    "quantum-keys-lost",
 ];
 
 /// The kebab-case fixture name of a route.
@@ -211,6 +220,8 @@ const NAMES: &[&str] = &[
         "confirm-private", "onboarding-key-lost",
     "private-keys-hidden", "private-keys-recovery", "private-keys-wif", "quantum-keys-no-key", "quantum-keys-has-key",
     "onboarding-busy",
+    "compose-self-ready", "compose-self-off", "compose-self-checking", "compose-self-unread", "compose-self-lost",
+    "quantum-keys-lost",
 ];
 
 /// Which modals `ui/app.slint` would draw for these views, by fixture name.
@@ -481,6 +492,17 @@ fn variant(name: &str) -> Option<Views> {
             v.compose.card_quantum_value = "PQ off".into();
             v.compose.card_quantum_muted = true;
         }
+        "compose-self-ready" => compose_self(&mut v, QuantumKeyState::Ready, true),
+        "compose-self-off" => compose_self(&mut v, QuantumKeyState::Ready, false),
+        "compose-self-checking" => compose_self(&mut v, QuantumKeyState::Checking, true),
+        "compose-self-unread" => compose_self(&mut v, QuantumKeyState::Unread, true),
+        "compose-self-lost" => compose_self(&mut v, QuantumKeyState::Lost, true),
+        "quantum-keys-lost" => {
+            quantum_keys_variant(&mut v, false);
+            v.ui.pq_import_fp = crate::copy::QUANTUM_KEY_LOST_CARD.into();
+            v.quantum_keys.pq_import_error = crate::copy::QUANTUM_KEY_LOST_REMOVE.into();
+            v.quantum_keys.pq_key_state = QuantumKeyState::Lost;
+        }
         "funding-wallets-empty" => {
             v.ui.screen = Route::FundingWallets;
             v.ui.funding_wallets = Vec::new();
@@ -692,7 +714,55 @@ fn quantum_keys_variant(v: &mut Views, has_key: bool) {
         v.ui.pq_import_fp = "ML-KEM-768 · 8c27 e0d4 a913 5b66".into();
         v.ui.pq_import_source = "Generated on this device".into();
         q.pq_imported_public_qr = qr_matrix("FIXTURE-NOT-A-KEY-mlkem-public-placeholder");
+        q.pq_key_state = QuantumKeyState::Ready;
     }
+}
+
+/// A private note to myself as `refresh_compose` paints it, with the layer of
+/// the saved quantum key switched [on]. Its bytes and fee are only counted once
+/// the key is in memory. `unlock_tests` compares these with the shell's own.
+fn compose_self(v: &mut Views, key: QuantumKeyState, on: bool) {
+    use crate::copy::*;
+    v.ui.screen = Route::Compose;
+    v.ui.directed = false;
+    v.ui.to_label = "Self (my notebook)".into();
+    v.ui.pq_quantum_resistant = true;
+    v.ui.cost_fold = String::new();
+    v.ui.cost_total = String::new();
+    let (caption, card, muted) = match key {
+        QuantumKeyState::Lost => (QUANTUM_KEY_LOST, QUANTUM_KEY_LOST_CARD, true),
+        QuantumKeyState::Unread => (QUANTUM_KEY_UNREAD_RETRY, QUANTUM_KEY_UNREAD_CARD, true),
+        QuantumKeyState::Checking => (QUANTUM_KEY_CHECKING, QUANTUM_KEY_CHECKING, true),
+        _ if on => (QUANTUM_KEY_READY, "Quantum protection on", false),
+        _ => (QUANTUM_KEY_NOT_USED, "Quantum off", false),
+    };
+    let sealed = on && key == QuantumKeyState::Ready;
+    let (size, fee) = if sealed { ("1 chunk · ~1302 vB", "~2,604 sats") } else { ("1 chunk · ~210 vB", "~420 sats") };
+    let c = &mut v.compose;
+    c.pq_key_state = key;
+    c.pq_mlkem_available = true;
+    c.pq_mlkem_enabled = on;
+    c.pq_mlkem_caption = caption.into();
+    c.pq_security_label = if sealed {
+        "Quantum-key layer added — losing your quantum key loses this note forever, even with your seed."
+    } else {
+        "Private note: sealed with a key derived from your seed. Already quantum-resistant — no public-key material ever touches the chain."
+    }
+    .into();
+    c.pq_pw_cost_caption = "Argon2id, 128 MiB × 4 passes — about a second to unlock on a phone. Recommended. No extra on-chain bytes or fee.".into();
+    c.pill_quantum = card.into();
+    c.pill_quantum_muted = muted;
+    c.card_quantum_value = if muted { card } else if on { "on" } else { "None" }.into();
+    c.card_quantum_muted = muted;
+    c.ov_quantum = !on;
+    c.has_overrides = !on;
+    c.cost_size = size.into();
+    c.cost_fee = fee.into();
+    c.cost_gift = String::new();
+    c.cost_dust = String::new();
+    c.cost_total_with_gift = fee.into();
+    c.gift_recipient_count = 0;
+    c.card_fee_value = format!("normal · 2 sat/vB · {fee}");
 }
 
 /// The note screen for one of the read-path states. Starts from the base
@@ -1335,6 +1405,7 @@ fn modal(name: &str) -> Option<Views> {
         "modal-pq-replace-confirm" => {
             screen(&mut v, Route::QuantumKeys);
             v.ui.pq_import_fp = "a1b2c3d4".into();
+            v.quantum_keys.pq_key_state = QuantumKeyState::Ready;
             v.ui.pq_import_source = "Imported key".into();
             v.ui.pq_show_replace_confirm = true;
         }
