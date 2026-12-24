@@ -29,6 +29,9 @@ thread_local! {
     /// Test seam: the next [`spawn_worker`] on this thread fails, as if the
     /// OS could not make a thread.
     static FAIL_NEXT_SPAWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Test seam: while set, [`unlock_for_tap`] on this thread only notes its
+    /// question here, and the test answers it.
+    pub(crate) static SCRIPTED_UNLOCKS: std::cell::RefCell<Option<Vec<u64>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Start a worker thread, reporting failure instead of panicking
@@ -155,6 +158,20 @@ pub(crate) fn unlock_gated(ctx: &Ctx) {
             keychain::load_secret_gated(KEYCHAIN_ACCOUNT, "unlock your Graffito identity")
         },
         |st, r| st.finish_restore(r.unwrap_or_else(|WorkerFailed| Err(KEYCHAIN_WORKER_FAILED.to_string()))),
+    );
+}
+
+/// The read for a tap that needs the seed ([`State::unlock_first`]). GATED:
+/// the plain read shows no prompt on Android, nor for a synced key on Apple.
+pub(crate) fn unlock_for_tap(ctx: &Ctx, gen: u64) {
+    #[cfg(test)]
+    if SCRIPTED_UNLOCKS.with(|s| s.borrow_mut().as_mut().map(|asked| asked.push(gen))).is_some() {
+        return;
+    }
+    ctx.off_thread_answered(
+        Duration::ZERO,
+        || keychain::load_secret_gated(KEYCHAIN_ACCOUNT, crate::copy::UNLOCK_REASON),
+        move |st, r| st.finish_unlock(gen, r.unwrap_or_else(|WorkerFailed| Err(KEYCHAIN_WORKER_FAILED.to_string()))),
     );
 }
 

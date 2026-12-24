@@ -18,7 +18,7 @@ static DIRS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::ne
 /// A keyed regtest notebook with one confirmed 200,000-sat coin and a node
 /// URL set (never contacted: compose builds and signs offline, and the
 /// broadcast worker thread's result is never applied here).
-fn funded() -> State {
+pub(super) fn funded() -> State {
     let host = Arc::new(TestHost::new());
     let mut st = State::stub(host, Network::Regtest, HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
     let dir = std::env::temp_dir().join(format!(
@@ -271,7 +271,7 @@ fn recipient_addr() -> String {
 }
 
 /// `funded()` plus a derived spending wallet holding one confirmed coin.
-fn funded_with_spending() -> State {
+pub(super) fn funded_with_spending() -> State {
     let mut st = funded();
     st.spending_capable = true;
     st.ensure_spending_source();
@@ -289,7 +289,7 @@ fn funded_with_spending() -> State {
     st
 }
 
-fn fill_draft(st: &mut State, text: &str, private: bool, to: Option<&str>) {
+pub(super) fn fill_draft(st: &mut State, text: &str, private: bool, to: Option<&str>) {
     st.view.ui.screen = Route::Compose;
     st.settle_screens();
     st.view.compose.compose_text = text.into();

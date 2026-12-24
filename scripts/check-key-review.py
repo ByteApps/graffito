@@ -609,7 +609,8 @@ def is_test_source(path):
 # The fields of `KeyState`; the self-test compares them with the struct in KEY_STATE_FILE.
 KEY_STATE_FILE = "graffito-shell/src/app/key_state.rs"
 KEY_STATE_FIELDS = ("material", "pending_mnemonic", "pending_import", "pq_imported", "pq_passphrase_generated",
-                    "dice_rolls", "reveal_formats", "core_rpc_session_creds", "core_rpc_login_dropped")
+                    "dice_rolls", "reveal_formats", "core_rpc_session_creds", "core_rpc_login_dropped",
+                    "pq_imported_used", "pending_unlock", "unlock_replays")
 
 # Functions and types, by whole name, that return, take, stage or activate key material, a recovery phrase or dice
 # entropy and that a crate must keep public. A list kept by hand: nothing finds a missing name. The lint fails when

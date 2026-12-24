@@ -902,8 +902,11 @@ impl State {
     /// frames and posts the routed result back (`graffito_shell::scan`).
     /// `ImportScan` is one of them: the key arrives in the import field the
     /// way a paste does, as a `Secret`.
-    fn dispatch_action(&mut self, a: Action, ctx: &Ctx) {
+    /// An action that needs the seed while it is not in memory waits for it
+    /// first ([`State::unlock_first`]).
+    pub(crate) fn dispatch_action(&mut self, a: Action, ctx: &Ctx) {
         use crate::{ComposeAction, OnboardingAction, UiAction};
+        let Some(a) = self.unlock_first(a, ctx) else { return };
         match a {
             Action::Ui(UiAction::NavBack) => {
                 let _ = self.nav_back(&ctx.scan_cancel, &mut |_| {});

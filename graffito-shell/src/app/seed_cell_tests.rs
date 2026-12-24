@@ -333,6 +333,25 @@ fn a_read_asked_for_before_a_failed_store_proves_nothing() {
     }
 }
 
+/// Two questions, a failed write between them, and the first answer: the second
+/// question does not make it good. Neither does the first answer the second.
+#[test]
+fn a_second_question_does_not_hide_a_failed_store() {
+    for cancelled_first in [false, true] {
+        let mut st = stub();
+        st.note_unlock_asked();
+        fail_next_store();
+        import_over(&mut st, OTHER);
+        st.note_unlock_asked();
+        if cancelled_first {
+            assert!(!st.unlock_is_late(), "the first one was cancelled");
+        }
+        assert!(!st.unlock_is_late());
+        st.activate_restored(ABANDON.to_string().into(), true);
+        assert_eq!(st.keys.material.origin(), Some(SessionOnly), "cancelled_first={cancelled_first}");
+    }
+}
+
 /// `ur:` in any case, and never a panic on a letter that ends past byte 3.
 #[test]
 fn a_ur_is_told_by_its_first_three_bytes() {

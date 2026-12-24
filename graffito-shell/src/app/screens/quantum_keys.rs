@@ -132,6 +132,7 @@ pub fn do_pq_generate(&mut self) {
             s.view.quantum_keys.pq_gen_extra = "".into();
             s.view.ui.pq_import_source = "Generated on this device".into();
             s.keys.pq_imported = Some(kp);
+            s.keys.pq_imported_used = true;
             s.update_pq_keys_screen();
         }
         Err(e) => {
@@ -173,6 +174,7 @@ pub fn do_pq_import(&mut self) {
             s.view.quantum_keys.pq_import_text = "".into();
             s.view.ui.pq_import_source = pq_import_source_label(&imported.source).into();
             s.keys.pq_imported = Some(kp);
+            s.keys.pq_imported_used = true;
             s.update_pq_keys_screen();
         }
         Err(e) => {
@@ -183,12 +185,16 @@ pub fn do_pq_import(&mut self) {
 }
 
 /// Derive the CURRENTLY-selected picker notebook's hex/WIF leaf key from
-/// the session-cached material (no re-auth) — shared by `private-select`
+/// the reveal that opened the screen, or else the session-cached material (no re-auth) — shared by `private-select`
 /// (switching format pills) and `private-pick-notebook` (switching
 /// notebooks), so whichever changes last always shows the right value.
 pub(in crate::app) fn derive_leaf_value(&self, which: &str) -> Option<zeroize::Zeroizing<String>> {
     let s = self;
-    let material = s.seed_for("private-keys")?;
+    // A revealed single key has neither words nor an account key: it is the leaf.
+    let revealed = s.keys.reveal_formats.as_ref().and_then(|f| {
+        f.mnemonic.as_ref().or(f.account_xprv.as_ref()).or(f.leaf_wif.as_ref()).cloned()
+    });
+    let material = revealed.or_else(|| s.seed_for("private-keys"))?;
     let index = s.view.private_keys.reveal_nb_index as u32;
     let f = app_core::keyexport::export_formats(&material, s.network, s.account, index).ok()?;
     match which {
@@ -216,6 +222,7 @@ pub fn ensure_pq_imported_loaded(&mut self) {
         Ok(Some(armor)) => match app_core::notes_core::pq::import_private(&armor) {
             Ok((alg, seed)) => {
                 s.keys.pq_imported = Some(app_core::notes_core::pq::MlKemKeypair::from_seed(alg, &seed));
+                s.keys.pq_imported_used = true;
             }
             Err(e) => println!("cb: pq-key-import-load err={e}"),
         },
@@ -303,6 +310,7 @@ pub fn on_pq_import_submit(&mut self) {
 pub fn on_pq_import_remove(&mut self) {
         let _ = keychain::delete_secret(PQ_IMPORTED_ACCOUNT);
         self.keys.pq_imported = None;
+        self.keys.pq_imported_used = false;
         self.view.ui.pq_import_source = "".into();
         self.view.quantum_keys.pq_import_error = "".into();
         println!("cb: pq-key-remove");

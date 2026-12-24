@@ -86,6 +86,9 @@ graffito-shell/src/app/key_state.rs
 # The cell that holds the decrypted seed and its origin, and its tests.
 graffito-shell/src/app/seed_cell.rs
 graffito-shell/src/app/seed_cell_tests.rs
+# Unlock, then continue: decides which tap asks for the key, checks the answer and fills the cell.
+graffito-shell/src/app/unlock.rs
+graffito-shell/src/app/unlock_tests.rs
 graffito-shell/src/app/mod.rs
 graffito-shell/src/app/boot.rs
 graffito-shell/src/scan.rs

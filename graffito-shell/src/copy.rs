@@ -19,6 +19,24 @@ pub fn commas(n: u64) -> String {
 /// `ui.status` when a tap needs the seed and it is not in memory.
 pub const UNLOCK_NEEDED: &str = "Unlock needed";
 
+/// The reason the system prompt gives when a tap needs the seed.
+pub const UNLOCK_REASON: &str = "Unlock your wallet";
+
+/// `ui.status` while that prompt is up; the tap goes on after it.
+pub const UNLOCK_WAITING: &str = "Unlock your wallet to continue";
+
+/// `ui.status` when the prompt was cancelled, or the user left the screen.
+pub const UNLOCK_CANCELLED: &str = "Not unlocked, so nothing was changed.";
+
+/// `ui.status` when the key store has no key for the open wallet.
+pub const UNLOCK_NO_KEY: &str = "Could not unlock: no saved key was found.";
+
+/// `ui.status` when the saved key is not the open wallet's.
+pub const UNLOCK_OTHER_WALLET: &str = "Could not unlock: the saved key belongs to another wallet.";
+
+/// `ui.status` when Sign needs the imported quantum key and cannot read it.
+pub const QUANTUM_KEY_UNREAD: &str = "Could not read your quantum key, so nothing was signed.";
+
 /// `ui.status` when a create arrives while the boot check of the saved wallet
 /// has not answered (Welcome is greyed out then; the tap is refused, not held).
 pub const BOOT_CHECK_PENDING_STATUS: &str = "Still checking for a saved key. Try again in a moment.";
