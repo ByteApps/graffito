@@ -54,7 +54,7 @@ pub(in crate::app) fn needs_seed(a: &Action, st: &State) -> bool {
     let has_node = st.base_url().is_some();
     // Refused before the seed is read: the handler says why, and nothing is asked.
     let can_price = !st.fees_gate_blocks();
-    let can_send = !st.compose_busy && !st.view.ui.wallet_scan_busy && !st.has_layers();
+    let can_send = !st.compose_busy && !st.view.ui.wallet_scan_busy && !st.has_layers() && !st.quantum_key_lost();
     match a {
         Action::Notebooks(NotebooksAction::OpenNotebook(_))
         | Action::Settings(SettingsAction::OpenAccountPicker)
@@ -403,6 +403,12 @@ impl State {
         self.wants_quantum_key() && self.keys.pq_imported.is_none() && self.keys.pq_look.saved != PqSaved::No
     }
 
+    /// Whether it is missing because the saved one can no longer be opened. A
+    /// payer other than the notebook refuses the note for it without asking.
+    fn quantum_key_lost(&self) -> bool {
+        self.quantum_key_missing() && self.keys.pq_look.saved == PqSaved::Lost
+    }
+
     /// The step before Sign of a private note to myself: `Some` to run it now,
     /// `None` when it waits for the quantum key ([`State::finish_quantum_key`]).
     /// A read already running is the one it waits for. What the handler refuses
@@ -420,7 +426,7 @@ impl State {
         };
         if refused
             || !self.quantum_key_missing()
-            || (other_payer && self.keys.pq_look.saved == PqSaved::Lost) // the handler says so
+            || (other_payer && self.quantum_key_lost()) // the handler says so
             || self.fees_gate_blocks()
             || self.view.compose.compose_text.is_empty()
         {
