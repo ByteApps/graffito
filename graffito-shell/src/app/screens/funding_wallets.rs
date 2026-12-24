@@ -218,8 +218,8 @@ pub fn apply_funding_activation(
 
 /// The active external wallet is put to use for a note: every coin it has is
 /// chosen, the one place that does so. Coins already chosen from it stay chosen,
-/// less the ones that are gone. Until then the notebook or spending wallet
-/// paid; it no longer does. Written into `mixed_selected`, which the panel, the
+/// less the ones that are gone. Until then the notebook, the spending wallet or
+/// another external wallet paid; it no longer does. Written into `mixed_selected`, which the panel, the
 /// verdict, the change default (this wallet's own change address) and the build
 /// read. A sweep has no such choice.
 pub fn choose_used_wallet_coins(&mut self) {
@@ -237,6 +237,8 @@ pub fn choose_used_wallet_coins(&mut self) {
         let paid = self.payfrom_active_source.clone();
         self.mixed_sync_source(&paid, &[]);
     }
+    // One external wallet can pay for a note, and this is the one asked for.
+    self.mixed_selected.retain(|(s, ..)| !s.starts_with("wallet:"));
     self.mixed_sync_source(&source, &coins);
     self.payfrom_active_source = source;
     self.selected_coins = coins;
@@ -331,7 +333,12 @@ pub fn on_remove_funding_wallet(&mut self, id: String) {
             self.funding = None;
             self.funding_coins.clear();
         }
+        // Nothing of it stays chosen for the note being written.
+        self.mixed_sync_source(&format!("wallet:{id}"), &[]);
+        self.payfrom_wallet_coins.remove(&id);
+        self.payfrom_pick_gone.take_if(|gone| *gone == id);
         self.save_funding_wallets();
+        self.refresh_compose();
         self.refresh_funding_list();
     }
 

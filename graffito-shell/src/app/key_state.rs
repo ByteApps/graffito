@@ -459,6 +459,7 @@ impl State {
         if st.change_coins_ctx != change_ctx {
             st.change_coins.clear();
             st.change_coins_ctx = None;
+            st.payfrom_pick_gone = None; // said of a note of the other wallet
             st.coins_known.change = false;
         }
         let fp = hex::encode(ident.output_x());

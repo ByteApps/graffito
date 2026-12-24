@@ -1739,6 +1739,7 @@ pub fn apply_notebook_compose_result(&mut self, r: NotebookComposeResult) {
             st.coins_overridden = false;
             st.selected_coins.clear();
             st.mixed_selected.clear();
+            st.payfrom_pick_gone = None;
             st.change_choice.clear();
             st.view.ui.change_choice = "".into();
             st.view.ui.screen = Route::Home;
@@ -1850,6 +1851,7 @@ pub fn apply_spending_compose_result(&mut self, r: SpendingComposeResult) {
             st.coins_overridden = false;
             st.selected_coins.clear();
             st.mixed_selected.clear();
+            st.payfrom_pick_gone = None;
             st.change_choice.clear();
             st.view.ui.change_choice = "".into();
             st.view.ui.screen = Route::Home;
@@ -1990,6 +1992,7 @@ pub fn apply_mixed_compose_result(&mut self, r: MixedComposeResult) {
             st.coins_overridden = false;
             st.selected_coins.clear();
             st.mixed_selected.clear();
+            st.payfrom_pick_gone = None;
             st.change_choice.clear();
             st.view.ui.change_choice = "".into();
             st.view.ui.screen = Route::Home;

@@ -964,6 +964,10 @@ pub fn external_problem(&self) -> Option<&'static str> {
     if let Err(why) = self.external_pick() {
         return Some(why);
     }
+    // Its file spends the external wallet's coins and no others.
+    if self.payfrom_state().shape == PayfromShape::Mixed {
+        return Some(crate::copy::EXTERNAL_COINS_ONLY);
+    }
     if self.has_layers() {
         return Some(crate::copy::LAYERS_NEED_NOTEBOOK);
     }
@@ -996,23 +1000,53 @@ pub(in crate::app) fn has_layers(&self) -> bool {
 /// one could not be read, and the status says so.
 fn layers_allow_other_payer(&mut self) -> bool {
     self.refresh_compose_pq();
-    // Known already: no key is read for a note that is refused either way.
-    let refused = self.has_layers();
-    if !refused && !self.quantum_key_for_sign() {
-        return false;
-    }
-    if refused || self.has_layers() {
+    if self.has_layers() {
         self.view.ui.status = crate::copy::LAYERS_NEED_NOTEBOOK.into();
         return false;
     }
-    true
+    self.no_quantum_key_for_sign()
+}
+
+/// The size limit, for the same two: read again from the note as it is now.
+fn fits_for_other_payer(&mut self) -> bool {
+    self.refresh_compose_from("send");
+    if self.compose_oversize {
+        self.view.ui.status = crate::copy::NOTE_TOO_LARGE.into();
+    }
+    !self.compose_oversize
+}
+
+/// Whether `text` is more than one transaction can carry, given its
+/// `cost`: too many chunks for a note (no cost), or too large to be relayed.
+fn too_large(text: &str, cost: Option<&ExternalCost>) -> bool {
+    !text.is_empty() && cost.is_none_or(|c| c.vsize > MAX_STANDARD_TX_VSIZE as u64)
 }
 
 /// The price of the note Compose shows when `coins` coins of the active
-/// external wallet, worth `total`, pay for it: the arithmetic of
-/// `assemble_funded_note_psbt`, on lengths. `None`: no wallet, or a recipient
+/// external wallet, worth `total`, pay for it. `None`: no wallet, or a recipient
 /// or text that no transaction can carry.
 pub fn external_cost(&self, coins: usize, total: u64) -> Option<ExternalCost> {
+    let (input, own_change) = match self.funding.as_ref()?.kind {
+        app_core::funding::FundingKind::Taproot =>
+            (bitcoin::transaction::InputWeightPrediction::P2TR_KEY_DEFAULT_SIGHASH, 34),
+        app_core::funding::FundingKind::Wpkh => (bitcoin::transaction::InputWeightPrediction::P2WPKH_MAX, 22),
+    };
+    let typed = normalize_addr(self.view.ui.change_address.as_str());
+    let change_len = Recipient::parse(self.network, &typed).map(|r| r.spk.len()).unwrap_or(own_change);
+    self.funded_cost(&vec![input; coins.max(1)], change_len, true, total)
+}
+
+/// The price of the note Compose shows, without a layer, for any payer but the
+/// notebook alone: the arithmetic of `assemble_funded_note_psbt` and
+/// `assemble_mixed_note_psbt_multi_ext`, on lengths. `None`: a recipient or
+/// text that no transaction can carry.
+fn funded_cost(
+    &self,
+    weights: &[bitcoin::transaction::InputWeightPrediction],
+    change_len: usize,
+    dust_to_self: bool,
+    total: u64,
+) -> Option<ExternalCost> {
     use app_core::notes_core::{crypt, dm, envelope};
     let net = self.network;
     let to = self.compose_pq_recipient_addrs();
@@ -1037,21 +1071,13 @@ pub fn external_cost(&self, coins: usize, total: u64) -> Option<ExternalCost> {
     let chunk = self.store.as_ref().map(|s| s.chunk_size).unwrap_or(DEFAULT_CHUNK);
     let payloads: Vec<Vec<u8>> =
         envelope::payload_lens_for(flags, count, body, chunk).ok()?.into_iter().map(|l| vec![0; l]).collect();
-    let (input, own_change) = match self.funding.as_ref()?.kind {
-        app_core::funding::FundingKind::Taproot =>
-            (bitcoin::transaction::InputWeightPrediction::P2TR_KEY_DEFAULT_SIGHASH, 34),
-        app_core::funding::FundingKind::Wpkh => (bitcoin::transaction::InputWeightPrediction::P2WPKH_MAX, 22),
-    };
-    let typed = normalize_addr(self.view.ui.change_address.as_str());
-    let change_len = Recipient::parse(net, &typed).map(|r| r.spk.len()).unwrap_or(own_change);
-    let weights = vec![input; coins.max(1)];
     let rate: f64 = self.view.compose.rate_text.trim().parse().unwrap_or(1.0);
     // At 1 sat/vB the fee is the size.
-    let with = app_core::mixed::estimate_funded_fee_multi(&weights, &payloads, &spk_lens, change_len, true, 1.0);
-    let without = app_core::mixed::estimate_funded_fee_no_change_multi(&weights, &payloads, &spk_lens, true, 1.0);
+    let with = app_core::mixed::estimate_funded_fee_multi(weights, &payloads, &spk_lens, change_len, dust_to_self, 1.0);
+    let without = app_core::mixed::estimate_funded_fee_no_change_multi(weights, &payloads, &spk_lens, dust_to_self, 1.0);
     let fee = |vsize: u64| (vsize as f64 * rate).ceil().max(0.0) as u64;
     let sent = gift * n as u64;
-    let fixed = sent + DUST_SATS; // the gifts and our own dust output
+    let fixed = sent + if dust_to_self { DUST_SATS } else { 0 }; // the gifts and our own dust output
     let change = total.checked_sub(fixed + fee(with)).filter(|c| *c >= DUST_SATS);
     let vsize = if change.is_some() { with } else { without };
     Some(ExternalCost {
@@ -2827,14 +2853,21 @@ pub fn funding_compose_ui(&mut self, text: &str) {
     // `spend_enough`/`payfrom_required_line` are set from `payfrom_state`,
     // which has its price from the same `external_cost`.
     let cost = st.external_cost(sel_count, sel_total);
-    let too_large = cost.as_ref().is_none_or(|c| c.vsize > MAX_STANDARD_TX_VSIZE as u64);
-    st.compose_oversize = !text.is_empty() && sel_count > 0 && st.funding.is_some() && too_large;
+    st.compose_oversize = sel_count > 0 && st.funding.is_some() && Self::too_large(text, cost.as_ref());
+    // Why these coins cannot pay, which is also why Sign is off.
+    let refused = match st.external_pick() {
+        _ if st.two_external_wallets() => Some(crate::copy::ONE_EXTERNAL_WALLET),
+        _ if st.funding.is_none() => None, // Sign opens the wallet list
+        Err(why) => Some(why),
+        Ok(_) if st.payfrom_state().shape == PayfromShape::Mixed => Some(crate::copy::EXTERNAL_COINS_ONLY),
+        Ok(_) => None,
+    };
     st.view.compose.oversize_offer_bump = false;
     st.view.compose.oversize_over_chars = String::new();
     match cost {
-        _ if st.two_external_wallets() => set_cost_status(&mut st.view, crate::copy::ONE_EXTERNAL_WALLET.into()),
+        _ if refused.is_some() => set_cost_status(&mut st.view, refused.unwrap_or_default().into()),
         _ if text.is_empty() || sel_count == 0 => set_cost_status(&mut st.view, String::new()),
-        _ if st.compose_oversize => set_cost_status(&mut st.view, "Note too large to broadcast".into()),
+        _ if st.compose_oversize => set_cost_status(&mut st.view, crate::copy::NOTE_TOO_LARGE.into()),
         Some(c) if sel_total < c.needed =>
             set_cost_status(&mut st.view, crate::copy::external_coins_short(&commas(c.needed - sel_total))),
         Some(c) => {
@@ -2887,6 +2920,7 @@ pub fn spending_compose_ui(&mut self, text: &str) {
     // both from the TRUE cross-wallet selection, using the same funded-shape
     // math this function's `build_funding_psbt_amount` dry-run uses, minus
     // its insufficiency gate (Sal's iPhone bug cluster, 2026-07-18).
+    st.compose_oversize = false; // until the note is measured below
     let n = st.spending_coins.len();
     if !st.coins_overridden {
         st.selected_coins = st.spending_coins.iter().map(|c| (c.txid.clone(), c.vout)).collect();
@@ -2959,6 +2993,16 @@ pub fn spending_compose_ui(&mut self, text: &str) {
                 "Change to a fresh spending-wallet address".to_string()
             }
             .into();
+        return;
+    }
+    let weights = vec![bitcoin::transaction::InputWeightPrediction::P2WPKH_MAX; sel_count];
+    let change_len = change_override_spk.as_ref().map_or(22, Vec::len);
+    if Self::too_large(text, st.funded_cost(&weights, change_len, true, sel_total).as_ref()) {
+        st.compose_oversize = true;
+        st.view.compose.oversize_offer_bump = false;
+        st.view.compose.oversize_over_chars = String::new();
+        set_cost_status(&mut st.view, crate::copy::NOTE_TOO_LARGE.into());
+        st.view.ui.change_amount = String::new();
         return;
     }
     let (Some(source), Some(store), Some(identity)) = (
@@ -3123,6 +3167,7 @@ pub fn spending_compose_ui(&mut self, text: &str) {
 pub fn mixed_compose_ui(&mut self, text: &str) {
     let st = self;
     let net = st.network;
+    st.compose_oversize = false; // until the note is measured below
     let args = match st.mixed_compose_args() {
         Ok(a) => a,
         Err(_) => {
@@ -3146,6 +3191,52 @@ pub fn mixed_compose_ui(&mut self, text: &str) {
     };
     if text.is_empty() {
         set_cost_status(&mut st.view, String::new());
+        st.view.ui.change_amount = format!("Change to {change_dest}").into();
+        return;
+    }
+    let weights: Vec<bitcoin::transaction::InputWeightPrediction> = args
+        .coins
+        .iter()
+        .map(|c| match &c.source {
+            app_core::mixed::CoinSource::Notebook => {
+                bitcoin::transaction::InputWeightPrediction::P2TR_KEY_DEFAULT_SIGHASH
+            }
+            app_core::mixed::CoinSource::Spending => {
+                bitcoin::transaction::InputWeightPrediction::P2WPKH_MAX
+            }
+            app_core::mixed::CoinSource::Wallet(id) => match args.wallets_map.get(id).map(|s| s.kind) {
+                Some(app_core::funding::FundingKind::Wpkh) => {
+                    bitcoin::transaction::InputWeightPrediction::P2WPKH_MAX
+                }
+                _ => bitcoin::transaction::InputWeightPrediction::P2TR_KEY_DEFAULT_SIGHASH,
+            },
+            app_core::mixed::CoinSource::Change => {
+                bitcoin::transaction::InputWeightPrediction::P2TR_KEY_DEFAULT_SIGHASH
+            }
+        })
+        .collect();
+    let change_len = args.change_override.as_ref().map_or_else(
+        || match &args.change_default {
+            app_core::mixed::ChangeDefault::Spending => 22,
+            app_core::mixed::ChangeDefault::Notebook => 34,
+            app_core::mixed::ChangeDefault::Wallet(id) => match args.wallets_map.get(id).map(|s| s.kind) {
+                Some(app_core::funding::FundingKind::Wpkh) => 22,
+                _ => 34,
+            },
+        },
+        Vec::len,
+    );
+    // A coin of this wallet's own among the inputs makes the dust output needless.
+    let own_coin = |c: &app_core::mixed::MixedCoin| {
+        matches!(c.source, app_core::mixed::CoinSource::Notebook | app_core::mixed::CoinSource::Change)
+    };
+    let dust_to_self = !args.coins.iter().any(own_coin);
+    let total: u64 = args.coins.iter().map(|c| c.value).sum();
+    if Self::too_large(text, st.funded_cost(&weights, change_len, dust_to_self, total).as_ref()) {
+        st.compose_oversize = true;
+        st.view.compose.oversize_offer_bump = false;
+        st.view.compose.oversize_over_chars = String::new();
+        set_cost_status(&mut st.view, crate::copy::NOTE_TOO_LARGE.into());
         st.view.ui.change_amount = format!("Change to {change_dest}").into();
         return;
     }
@@ -3207,27 +3298,6 @@ pub fn mixed_compose_ui(&mut self, text: &str) {
             // spending branch, but with per-coin input weights and the
             // anchored-aware dust flag (`built.dust_to_self > 0`).
             let fold = if built.change == 0 {
-                let weights: Vec<bitcoin::transaction::InputWeightPrediction> = args
-                    .coins
-                    .iter()
-                    .map(|c| match &c.source {
-                        app_core::mixed::CoinSource::Notebook => {
-                            bitcoin::transaction::InputWeightPrediction::P2TR_KEY_DEFAULT_SIGHASH
-                        }
-                        app_core::mixed::CoinSource::Spending => {
-                            bitcoin::transaction::InputWeightPrediction::P2WPKH_MAX
-                        }
-                        app_core::mixed::CoinSource::Wallet(id) => match args.wallets_map.get(id).map(|s| s.kind) {
-                            Some(app_core::funding::FundingKind::Wpkh) => {
-                                bitcoin::transaction::InputWeightPrediction::P2WPKH_MAX
-                            }
-                            _ => bitcoin::transaction::InputWeightPrediction::P2TR_KEY_DEFAULT_SIGHASH,
-                        },
-                        app_core::mixed::CoinSource::Change => {
-                            bitcoin::transaction::InputWeightPrediction::P2TR_KEY_DEFAULT_SIGHASH
-                        }
-                    })
-                    .collect();
                 let nominal = app_core::mixed::estimate_funded_fee_no_change_multi(
                     &weights,
                     &payloads,
@@ -3682,17 +3752,12 @@ pub fn on_fund_build(&mut self) {
                 }
             }
         };
-        // Whether a note to myself has the quantum layer is known only once a
-        // saved key is read, or cannot be.
-        if !self.quantum_key_for_sign() {
-            return;
-        }
-        if let Some(why) = self.external_problem() {
-            self.view.ui.status = why.into();
+        // A note to myself has the quantum layer if a key is saved.
+        if !self.no_quantum_key_for_sign() {
             return;
         }
         if self.compose_oversize {
-            self.view.ui.status = "Note too large to broadcast".into();
+            self.view.ui.status = crate::copy::NOTE_TOO_LARGE.into();
             return;
         }
         if !self.view.ui.spend_enough {
@@ -4169,7 +4234,7 @@ pub fn on_spending_compose_send(&mut self) {
             self.view.ui.status = "no Bitcoin node — set one in Settings".into();
             return;
         }
-        if !self.layers_allow_other_payer() {
+        if !self.layers_allow_other_payer() || !self.fits_for_other_payer() {
             return;
         }
         let to = self.to_address.clone();
@@ -4426,7 +4491,7 @@ pub fn on_compose_send_mixed(&mut self) {
             self.view.ui.status = "no Bitcoin node — set one in Settings".into();
             return;
         }
-        if !self.layers_allow_other_payer() {
+        if !self.layers_allow_other_payer() || !self.fits_for_other_payer() {
             return;
         }
         let to = self.to_address.clone();
