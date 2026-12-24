@@ -80,22 +80,60 @@ pub(crate) fn boot_identity_from_env(st: &mut State) -> Option<Result<(), String
     app_key_env().map(|m| st.activate(&m, false))
 }
 
+/// A key on its way, now that the shell thread takes it.
+fn held_or_failed(r: Result<HeldAnswer, WorkerFailed>) -> Result<Option<Zeroizing<String>>, String> {
+    r.map_or_else(|WorkerFailed| Err(KEYCHAIN_WORKER_FAILED.to_string()), HeldAnswer::take)
+}
+
+/// What the prompt of the boot auto-unlock says.
+const BOOT_REASON: &str = "unlock your Graffito identity";
+
 /// The boot auto-unlock.
 pub(crate) fn unlock_saved(ctx: &Ctx) {
     // Opted in: unlock after the first frame, off every UI-facing thread.
     // A panicked unlock still ends the boot check, failing closed: it
     // answers as a keychain error, which keeps the saved wallet counted as
     // present (the create guard asks) and the door up for a retry.
-    let fail = ctx.fail_boot_key_check;
-    ctx.off_thread_answered(
+    // Not taken in the background: then it runs again at the return.
+    let (fail, cancel) = (ctx.fail_boot_key_check, ctx.cancel_boot_unlock);
+    boot_unlock(&ctx.poster, &ctx.alive, ctx.home.cell(), move || {
+        if fail {
+            panic!("fail_boot_key_check test seam");
+        }
+        match cancel {
+            true => Err("cancelled".to_string()),
+            false => keychain::load_secret_protected(KEYCHAIN_ACCOUNT, BOOT_REASON),
+        }
+    });
+}
+
+/// The boot auto-unlock once more, for an app that was away when its answer came
+/// ([`State::unlock_on_return`]).
+///
+/// On Apple this read shows a prompt that nobody tapped for. Decide whether that
+/// is wanted before an Apple app calls `entered_background`: until one does,
+/// nothing is ever put off there and this does not run.
+pub(in crate::app) fn unlock_saved_again(poster: &Poster, alive: &Arc<AtomicBool>, cell: SeedCell) {
+    boot_unlock(poster, alive, cell, || keychain::load_secret_protected(KEYCHAIN_ACCOUNT, BOOT_REASON));
+}
+
+fn boot_unlock(
+    poster: &Poster,
+    alive: &Arc<AtomicBool>,
+    cell: SeedCell,
+    read: impl FnOnce() -> Result<Option<Zeroizing<String>>, String> + Send + 'static,
+) {
+    let still = alive.clone();
+    answered(
+        poster,
+        alive,
         BOOT_DEFERRED_DELAY,
-        move || {
-            if fail {
-                panic!("fail_boot_key_check test seam");
-            }
-            keychain::load_secret_protected(KEYCHAIN_ACCOUNT, "unlock your Graffito identity")
+        move || cell.hold_for_return(read()),
+        move |s, r| match r.map(HeldAnswer::take_unless_away) {
+            Ok(Some(answer)) => s.apply_unlock_result(answer),
+            Ok(None) => s.boot_unlock_dropped(&still),
+            Err(WorkerFailed) => s.apply_unlock_result(Err(KEYCHAIN_WORKER_FAILED.to_string())),
         },
-        |s, r| s.apply_unlock_result(r.unwrap_or_else(|WorkerFailed| Err(KEYCHAIN_WORKER_FAILED.to_string()))),
     );
 }
 
@@ -138,7 +176,7 @@ pub(crate) fn sync_status(ctx: &Ctx) {
         Duration::ZERO,
         || (keychain::is_synced(KEYCHAIN_ACCOUNT), keychain::icloud_available()),
         |s, (synced, avail)| {
-            s.icloud_backup = if s.has_material() { synced } else { avail };
+            s.icloud_backup = if s.identity().is_some() { synced } else { avail };
             s.view.ui.icloud_backup = s.icloud_backup;
             s.view.ui.icloud_enabled = avail;
         },
@@ -150,30 +188,30 @@ pub(crate) fn unlock_gated(ctx: &Ctx) {
     // The gated read waits on a person: a worker, never the actor.
     // A panicked read still answers (as a keychain error) and
     // ends Welcome busy, or Welcome would stay greyed out.
-    let fail = ctx.fail_restore_read;
+    let (fail, cell) = (ctx.fail_restore_read, ctx.home.cell());
     ctx.off_thread_answered(
         Duration::ZERO,
         move || {
             if fail {
                 panic!("fail_restore_read test seam");
             }
-            keychain::load_secret_gated(KEYCHAIN_ACCOUNT, "unlock your Graffito identity")
+            cell.hold_for_return(keychain::load_secret_gated(KEYCHAIN_ACCOUNT, "unlock your Graffito identity"))
         },
-        |st, r| st.finish_restore(r.unwrap_or_else(|WorkerFailed| Err(KEYCHAIN_WORKER_FAILED.to_string()))),
+        |st, r| st.finish_restore(held_or_failed(r)),
     );
 }
 
 /// The read for a tap that needs the seed ([`State::unlock_first`]). GATED:
 /// the plain read shows no prompt on Android, nor for a synced key on Apple.
-pub(crate) fn unlock_for_tap(ctx: &Ctx, gen: u64) {
+pub(in crate::app) fn unlock_for_tap(ctx: &Ctx, cell: SeedCell, gen: u64) {
     #[cfg(test)]
     if SCRIPTED_UNLOCKS.with(|s| s.borrow_mut().as_mut().map(|asked| asked.push(gen))).is_some() {
         return;
     }
     ctx.off_thread_answered(
         Duration::ZERO,
-        || keychain::load_secret_gated(KEYCHAIN_ACCOUNT, crate::copy::UNLOCK_REASON),
-        move |st, r| st.finish_unlock(gen, r.unwrap_or_else(|WorkerFailed| Err(KEYCHAIN_WORKER_FAILED.to_string()))),
+        move || cell.hold_for_return(keychain::load_secret_gated(KEYCHAIN_ACCOUNT, crate::copy::UNLOCK_REASON)),
+        move |st, r| st.finish_unlock(gen, held_or_failed(r)),
     );
 }
 
@@ -265,7 +303,7 @@ fn quantum_or_failed(r: Result<QuantumAnswer, WorkerFailed>) -> QuantumAnswer {
 /// Ask for the quantum key on a worker: read it (`loads`), or only look
 /// whether there is one, which never prompts. Only a tap leads here
 /// ([`State::look_for_quantum_key`], [`State::unlock_first`]).
-pub(crate) fn ask_quantum_key(poster: &Poster, alive: &Arc<AtomicBool>, seq: u64, loads: bool) {
+pub(in crate::app) fn ask_quantum_key(poster: &Poster, alive: &Arc<AtomicBool>, cell: SeedCell, seq: u64, loads: bool) {
     #[cfg(test)]
     if SCRIPTED_QUANTUM.with(|s| s.borrow_mut().as_mut().map(|q| q.asked.push((seq, loads)))).is_some() {
         return;
@@ -274,8 +312,14 @@ pub(crate) fn ask_quantum_key(poster: &Poster, alive: &Arc<AtomicBool>, seq: u64
         poster,
         alive,
         Duration::ZERO,
-        move || quantum_answer(PQ_IMPORTED_ACCOUNT, loads, read_quantum_key),
-        move |st, r| st.finish_quantum_key(seq, quantum_or_failed(r)),
+        move || match quantum_answer(PQ_IMPORTED_ACCOUNT, loads, read_quantum_key) {
+            QuantumAnswer::Read(r) => Ok(cell.hold_for_return(r)),
+            QuantumAnswer::Present(there) => Err(there),
+        },
+        move |st, r| {
+            let answer = r.map(|a| a.map_or_else(QuantumAnswer::Present, |held| QuantumAnswer::Read(held.take())));
+            st.finish_quantum_key(seq, quantum_or_failed(answer))
+        },
     );
 }
 

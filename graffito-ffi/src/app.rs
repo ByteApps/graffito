@@ -329,6 +329,8 @@ pub(crate) struct RealOpts {
     pub offline: bool,
     /// Panic during boot, to exercise the failed state.
     pub fail_boot: bool,
+    /// The first boot auto-unlock ends as a prompt the user cancelled.
+    pub cancel_boot_unlock: bool,
     /// Toast countdown tick (None = the app's 250 ms).
     pub toast_tick: Option<Duration>,
 }
@@ -498,6 +500,7 @@ impl GraffitoApp {
             toast_tick: test.toast_tick,
             fail_restore_read: false,
             fail_boot_key_check: false,
+            cancel_boot_unlock: test.cancel_boot_unlock,
         };
         let driver = Driver::start(Arc::new(FfiHost(host.clone(), busy.clone())), opts, on_change, on_failed)
             .map_err(|e| match e {
@@ -561,6 +564,33 @@ impl GraffitoApp {
         if let Some(real) = &self.real {
             real.shutdown();
             clear_own_presence_hook(&self.presence);
+        }
+    }
+
+    /// The app left the screen (Android `onStop` outside a configuration
+    /// change, iOS `didEnterBackground`): the decrypted recovery phrase or key
+    /// is wiped before this returns, also while a file dialog is open, and is
+    /// not taken into memory again before `entered_foreground`. A key that was
+    /// never saved, or that the key store cannot be shown to still have, stays.
+    /// An open private key is closed a moment later: Private keys goes back to
+    /// Settings, Quantum keys stays without its export. A new phrase, dice, the
+    /// quiz, a typed import, a draft and a signed transaction stay. Shows no
+    /// prompt. Any thread; returns within half a second, at once as a rule. A
+    /// no-op in fixture mode and after `shutdown`.
+    pub fn entered_background(&self) {
+        if let Some(real) = &self.real {
+            real.entered_background();
+        }
+    }
+
+    /// The app is on the screen again. The next tap that needs the key asks once
+    /// and goes on; nothing is asked here, but for an automatic unlock at launch
+    /// that was dropped because the app was away: it runs once more. Call it on
+    /// every return; until then no tap can unlock. Returns at once. A no-op in
+    /// fixture mode and after `shutdown`.
+    pub fn entered_foreground(&self) {
+        if let Some(real) = &self.real {
+            real.entered_foreground();
         }
     }
 

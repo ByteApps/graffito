@@ -14,21 +14,21 @@ use app_core::notes_core::pq::{MlKemAlg, MlKemKeypair};
 const ABANDON: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 const OTHER: &str = "legal winner thank year wave sausage worth useful legal winner thank yellow";
 
-type Answer = Result<Option<Zeroizing<String>>, String>;
+pub(super) type Answer = Result<Option<Zeroizing<String>>, String>;
 
-fn key(text: &str) -> Answer {
+pub(super) fn key(text: &str) -> Answer {
     Ok(Some(text.to_string().into()))
 }
 
 /// An app whose key store answers when the test says so.
-struct App {
-    st: State,
-    ctx: Ctx,
+pub(super) struct App {
+    pub(super) st: State,
+    pub(super) ctx: Ctx,
 }
 
 impl App {
     /// `st` with its seed gone from memory.
-    fn locked(st: State) -> App {
+    pub(super) fn locked(st: State) -> App {
         let ctx = Ctx::stub(true, st.poster.clone());
         SCRIPTED_UNLOCKS.with(|s| *s.borrow_mut() = Some(Vec::new()));
         let mut app = App { st, ctx };
@@ -38,7 +38,7 @@ impl App {
     }
 
     /// The driver's step: the handler, its effects, the settling before a publish.
-    fn effects(&mut self) {
+    pub(super) fn effects(&mut self) {
         self.st.settle_screens();
         while !self.st.effects.is_empty() {
             for Effect::Invoke(a) in std::mem::take(&mut self.st.effects) {
@@ -48,7 +48,7 @@ impl App {
         }
     }
 
-    fn tap(&mut self, a: impl Into<Action>) {
+    pub(super) fn tap(&mut self, a: impl Into<Action>) {
         self.st.dispatch_action(a.into(), &self.ctx);
         self.effects();
     }
@@ -58,18 +58,18 @@ impl App {
         SCRIPTED_UNLOCKS.with(|s| s.borrow().clone().unwrap())
     }
 
-    fn asked(&self) -> usize {
+    pub(super) fn asked(&self) -> usize {
         self.questions().len()
     }
 
     /// The key store answers its last question.
-    fn answer(&mut self, r: Answer) {
+    pub(super) fn answer(&mut self, r: Answer) {
         let gen = *self.questions().last().expect("a question");
         self.st.finish_unlock(gen, r);
         self.effects();
     }
 
-    fn status(&self) -> &str {
+    pub(super) fn status(&self) -> &str {
         &self.st.view.ui.status
     }
 }
@@ -662,13 +662,13 @@ fn kp(seed: u8) -> MlKemKeypair {
     MlKemKeypair::from_seed(MlKemAlg::MlKem768, &[seed; 64])
 }
 
-fn armor(seed: u8) -> Answer {
+pub(super) fn armor(seed: u8) -> Answer {
     Ok(Some(app_core::pqkeys::export_private_armor(&kp(seed)).to_string().into()))
 }
 
 /// A fresh launch on Home. The key store holds `item`; `prompts` is whether
 /// reading it can ask the user something (Apple) or not (Android).
-fn launched(prompts: bool, item: Answer) -> App {
+pub(super) fn launched(prompts: bool, item: Answer) -> App {
     let mut st = on(funded(), Route::Home);
     with_fees(&mut st);
     let app = App::locked(st);
@@ -677,7 +677,7 @@ fn launched(prompts: bool, item: Answer) -> App {
 }
 
 /// The questions to the key store so far: whether each one reads the key.
-fn asks() -> Vec<bool> {
+pub(super) fn asks() -> Vec<bool> {
     SCRIPTED_QUANTUM.with(|s| s.borrow().as_ref().unwrap().asked.iter().map(|(_, loads)| *loads).collect())
 }
 
@@ -703,7 +703,7 @@ fn lost() -> Answer {
 }
 
 impl App {
-    fn open_note_to_self(&mut self) {
+    pub(super) fn open_note_to_self(&mut self) {
         self.tap(ContactsAction::PickContact("self".into()));
         assert_eq!(self.st.view.ui.screen, Route::Compose, "{}", self.status());
         self.st.view.compose.compose_text = "hello".into();
@@ -712,14 +712,14 @@ impl App {
     }
 
     /// The key store answers question `n` (from 0).
-    fn quantum(&mut self, n: usize, r: QuantumAnswer) {
+    pub(super) fn quantum(&mut self, n: usize, r: QuantumAnswer) {
         let seq = SCRIPTED_QUANTUM.with(|s| s.borrow().as_ref().unwrap().asked[n].0);
         self.st.finish_quantum_key(seq, r);
         self.effects();
     }
 
     /// Sign, and answer the read it starts, if it starts one.
-    fn sign(&mut self, r: Answer) {
+    pub(super) fn sign(&mut self, r: Answer) {
         let before = asks().len();
         self.tap(ComposeAction::ComposeSend);
         if asks().len() > before {
@@ -732,7 +732,7 @@ impl App {
 
     /// The note on Review, recorded as Broadcast does: the quantum key it opens
     /// with, or `None` for a note without the layer.
-    fn sealed_to(&self) -> Option<u8> {
+    pub(super) fn sealed_to(&self) -> Option<u8> {
         assert!(reviews(&self.st, "compose"), "{}", self.status());
         let Some(PendingPayload::Compose { composed, .. }) = self.st.pending_broadcast.as_ref().map(|p| &p.payload) else {
             panic!("a composed note")
@@ -829,9 +829,36 @@ fn an_unreadable_quantum_key_refuses_and_a_failed_probe_is_not_no_key() {
     app.open_note_to_self();
     app.quantum(0, QuantumAnswer::Present(Ok(true)));
     app.sign(Ok(None));
-    assert_eq!((app.status(), app.card()), (copy::QUANTUM_KEY_UNREAD, copy::QUANTUM_KEY_UNREAD_CARD));
+    assert_eq!((app.status(), app.card()), (copy::QUANTUM_KEY_GONE, copy::QUANTUM_KEY_UNREAD_CARD));
+    // The status goes; the explanation still says what the next Sign does.
+    assert_eq!((app.state(), app.st.view.compose.pq_mlkem_caption.as_str()), (QuantumKeyState::Unread, copy::QUANTUM_KEY_GONE));
     app.sign(Ok(None)); // a new answer
     assert_eq!((app.sealed_to(), app.card()), (None, "No quantum key"));
+}
+
+/// Compose's line about the refused Sign is about that draft: it stays with it
+/// and is not shown on the next one, which is refused once itself before it
+/// goes without the key.
+#[test]
+fn a_new_draft_does_not_say_that_nothing_was_signed() {
+    let caption = |app: &App| app.st.view.compose.pq_mlkem_caption.clone();
+    let mut app = launched(true, Ok(None));
+    app.open_note_to_self();
+    app.quantum(0, QuantumAnswer::Present(Ok(true)));
+    for _ in 0..2 {
+        app.sign(Ok(None));
+        assert_eq!((app.status(), caption(&app).as_str()), (copy::QUANTUM_KEY_GONE, copy::QUANTUM_KEY_GONE));
+        app.tap(ComposeAction::ComposeResetOverrides); // the same draft
+        app.tap(ComposeAction::ComposeEditDefaults);
+        app.tap(UiAction::NavBack);
+        assert_eq!((app.st.view.ui.screen, caption(&app).as_str()), (Route::Compose, copy::QUANTUM_KEY_GONE));
+        app.tap(UiAction::NavBack);
+        app.open_note_to_self();
+        assert_eq!(caption(&app), copy::QUANTUM_KEY_UNREAD_RETRY);
+    }
+    app.sign(Ok(None));
+    app.sign(Ok(None));
+    assert_eq!(app.sealed_to(), None);
 }
 
 /// Seen, then not found by the panel or by Quantum keys: that is no answer to
@@ -854,7 +881,7 @@ fn a_key_that_was_seen_is_not_forgotten_by_opening_the_panel() {
         assert!(reads() > 0);
         assert_eq!((app.st.keys.pq_look.saved, app.card()), (PqSaved::Unknown, copy::QUANTUM_KEY_UNREAD_CARD), "screen={screen}");
         app.sign(Ok(None));
-        assert_eq!((app.status(), app.st.view.ui.screen), (copy::QUANTUM_KEY_UNREAD, Route::Compose), "screen={screen}");
+        assert_eq!((app.status(), app.st.view.ui.screen), (copy::QUANTUM_KEY_GONE, Route::Compose), "screen={screen}");
     }
 }
 
@@ -883,10 +910,11 @@ fn after_a_failed_store_sign_uses_what_is_saved() {
             assert!(app.st.view.ui.pq_show_replace_confirm, "{what}");
             app.tap(ModalsAction::PqReplaceCancel);
             app.open_note_to_self();
+            let refusal = if now == Ok(None) { copy::QUANTUM_KEY_GONE } else { copy::QUANTUM_KEY_UNREAD };
             app.sign(now);
             match sealed {
                 Some(_) => assert_eq!(app.sealed_to(), sealed, "{what}"),
-                None => assert_eq!((app.status(), app.st.view.ui.screen), (copy::QUANTUM_KEY_UNREAD, Route::Compose), "{what}"),
+                None => assert_eq!((app.status(), app.st.view.ui.screen), (refusal, Route::Compose), "{what}"),
             }
         }
     }

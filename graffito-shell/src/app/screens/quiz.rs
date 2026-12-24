@@ -50,9 +50,7 @@ pub fn on_quiz_submit(&mut self, answer: &str) {
         // A freshly created seed is a NEW identity — start at account 0, never
         // inheriting a persisted account from a previous identity (Sal
         // 2026-07-22; config.account survives an identity reset).
-        self.account = 0;
-        self.nb_index = 0;
-        match self.activate(&phrase, true) {
+        match self.activate_at(0, 0, &phrase, SeedSource::Save) {
             Ok(()) => {
                 self.view.quiz.quiz_wrong_positions = Vec::new();
                 self.view.quiz.quiz_positions = Vec::new();

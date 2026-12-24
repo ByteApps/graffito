@@ -37,6 +37,10 @@ pub const UNLOCK_OTHER_WALLET: &str = "Could not unlock: the saved key belongs t
 /// `ui.status` when Sign needs the imported quantum key and cannot read it.
 pub const QUANTUM_KEY_UNREAD: &str = "Could not read your quantum key, so nothing was signed.";
 
+/// The same, and Compose's explanation, for a key that was there before and is
+/// not found any more. The next Sign goes on without it.
+pub const QUANTUM_KEY_GONE: &str = "Your quantum key is no longer saved on this device, so nothing was signed. If you sign again, the note goes without quantum protection.";
+
 /// The same, and Compose's explanation, for a key that can never be opened again.
 pub const QUANTUM_KEY_LOST: &str = "Your saved quantum key can no longer be opened. Remove it in Quantum keys, or turn quantum protection off for this note.";
 
@@ -141,6 +145,10 @@ pub fn apply_failed(why: &str) -> String {
     format!("{APPLY_FAILED}{why}")
 }
 
+/// `ui.status` after a refresh without the seed in memory, when notes came in
+/// that need it. It counts as a failure of the scan: it stays until a good one.
+pub const NOTES_NEED_UNLOCK: &str = "Unlock needed to read new notes. Open their notebook.";
+
 /// Whether `status` says that a scan runs or went well.
 pub fn is_sync_progress(status: &str) -> bool {
     status == SYNCING || status == SCANNING_SPENDING || status.starts_with(UP_TO_DATE)
@@ -153,6 +161,7 @@ pub fn is_sync_failure(status: &str) -> bool {
         || status.starts_with(SPENDING_SCAN_FAILED)
         || status.starts_with(NOTES_SCAN_FAILED)
         || status.starts_with(APPLY_FAILED)
+        || status == NOTES_NEED_UNLOCK
 }
 
 /// Whether `status` says that a scan of the notebooks failed.

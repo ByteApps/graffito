@@ -933,6 +933,34 @@ pub struct SpendingRefreshResult {
 }
 
 
+/// Where a scan of the open notebook may stop; see `refresh_async`.
+pub(in crate::app) fn scan_cursor(store: &Store) -> app_core::chain::ScanCursor {
+    let mut known_confirmed: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut must_see: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for n in &store.notes {
+        match n.status {
+            NoteStatus::Confirmed => known_confirmed.extend(n.txids.iter().cloned()),
+            NoteStatus::Pending => must_see.extend(n.txids.iter().cloned()),
+            NoteStatus::Orphaned => {}
+        }
+    }
+    for t in &store.txs {
+        match t.status {
+            NoteStatus::Confirmed => known_confirmed.extend(t.txids.iter().cloned()),
+            NoteStatus::Pending => must_see.extend(t.txids.iter().cloned()),
+            NoteStatus::Orphaned => {}
+        }
+    }
+    // Their coins may be known already, which must not end the walk early.
+    must_see.extend(store.sealed_arrivals.iter().cloned());
+    for u in &store.utxos {
+        if u.height.is_some() {
+            known_confirmed.insert(u.txid.clone());
+        }
+    }
+    app_core::chain::ScanCursor { known_confirmed, must_see, tip_height: store.tip_height as u32 }
+}
+
 impl State {
 /// Push the scan-freshness gate to the UI: `wallet-scan-busy` is true while
 /// ANY scan that feeds a money-flow's coin cache is in flight (notebook
@@ -964,36 +992,43 @@ pub fn update_scan_gate(&mut self) {
 /// (`spending_window_spks_for`) and threads it through unchanged — the
 /// spending wallet is account-level (shared across every notebook), so one
 /// derivation covers this whole batch; an empty slice is a strict no-op.
-pub(in crate::app) fn apply_bundle_to_notebook_file(&self, material: &app_core::identity::KeyMaterial, notebook_spks: &[Vec<u8>], spending_window_spks: &[Vec<u8>], index: u32, bundle: &app_core::notes_core::bundle::SyncBundle) -> bool {
+/// Without `material` (the seed is not in memory) what needs no key is applied
+/// (`Store::apply_bundle_locked`). Returns how many new notes wait for the
+/// key, or `None` when nothing was applied.
+pub(in crate::app) fn apply_bundle_to_notebook_file(&self, material: Option<&app_core::identity::KeyMaterial>, notebook_spks: &[Vec<u8>], spending_window_spks: &[Vec<u8>], index: u32, bundle: &app_core::notes_core::bundle::SyncBundle) -> Option<usize> {
     let st = self;
-    let Ok(ident) = realize(material, st.network, st.account, index) else { return false };
-    let mut store =
-        st.notebook_store(index).unwrap_or_else(|| Store::new(&ident.output_x(), st.network));
-    let applied = match ident.full() {
-        Some(id) => store.apply_bundle(
+    let ident = match material {
+        Some(m) => Some(realize(m, st.network, st.account, index).ok()?),
+        None => None,
+    };
+    let output_x = match &ident {
+        Some(ident) => ident.output_x(),
+        None => st.wallet_public()?.notebook(index).ok()?.output_x,
+    };
+    let mut store = st.notebook_store(index).unwrap_or_else(|| Store::new(&output_x, st.network));
+    let applied = match ident.as_ref().map(|i| (i, i.full())) {
+        None => store.apply_bundle_locked(bundle, &output_x, st.network, notebook_spks, spending_window_spks),
+        Some((ident, Some(id))) => store.apply_bundle(
             bundle,
             id,
             st.network,
             notebook_spks,
             spending_window_spks,
-            &mlkem_secrets_for(&ident, st.keys.pq_imported.as_ref()),
+            &mlkem_secrets_for(ident, st.keys.pq_imported.as_ref()),
         ),
-        None => store.apply_bundle_watch(
+        Some((_, None)) => store.apply_bundle_watch(
             bundle,
-            &ident.output_x(),
+            &output_x,
             st.network,
             notebook_spks,
             spending_window_spks,
         ),
     };
-    if applied.is_ok() {
-        if let Some((_, _, fp8)) = st.nb_addrs.iter().find(|(a, ..)| *a == index) {
-            save_store_file(&*st.host, &store, &st.store_path_for(fp8));
-        }
-        true
-    } else {
-        false
+    let sealed = applied.ok()?.sealed;
+    if let Some((_, _, fp8)) = st.nb_addrs.iter().find(|(a, ..)| *a == index) {
+        save_store_file(&*st.host, &store, &st.store_path_for(fp8));
     }
+    Some(sealed)
 }
 
 /// Kick off a wallet-wide rescan — every ACTIVE notebook's bundle — for the
@@ -2116,31 +2151,7 @@ pub fn refresh_async(&mut self) {
     // note/tx record the store still holds PENDING (own or received),
     // which blocks the early stop until each has turned up on some page
     // (see `ScanCursor`'s own doc comment for why).
-    let cursor = {
-        let store = st.store.as_ref().unwrap();
-        let mut known_confirmed: std::collections::HashSet<String> = std::collections::HashSet::new();
-        let mut must_see: std::collections::HashSet<String> = std::collections::HashSet::new();
-        for n in &store.notes {
-            match n.status {
-                NoteStatus::Confirmed => known_confirmed.extend(n.txids.iter().cloned()),
-                NoteStatus::Pending => must_see.extend(n.txids.iter().cloned()),
-                NoteStatus::Orphaned => {}
-            }
-        }
-        for t in &store.txs {
-            match t.status {
-                NoteStatus::Confirmed => known_confirmed.extend(t.txids.iter().cloned()),
-                NoteStatus::Pending => must_see.extend(t.txids.iter().cloned()),
-                NoteStatus::Orphaned => {}
-            }
-        }
-        for u in &store.utxos {
-            if u.height.is_some() {
-                known_confirmed.insert(u.txid.clone());
-            }
-        }
-        app_core::chain::ScanCursor { known_confirmed, must_see, tip_height: store.tip_height as u32 }
-    };
+    let cursor = scan_cursor(st.store.as_ref().unwrap());
     let key = format!("nbscan/{address}");
     let creds = st.core_rpc_creds_for(&base, network);
     let core_watch = st.core_rpc_watch.clone();
@@ -2645,6 +2656,8 @@ pub fn apply_wallet_stores_refresh_result(&mut self, r: WalletStoresRefreshResul
     let spending_window_spks = st.spending_window_spks_for();
     let now_active_addr = st.ident.as_ref().map(|i| i.address.clone());
     let mut scanned = 0usize;
+    // Without the seed: new notes that wait for it, and notebooks that got nothing.
+    let (mut sealed, mut left_out) = (0usize, 0usize);
     for nr in &r.results {
         // The snapshot-time-active notebook applies to the LIVE store
         // only if it's STILL the active one — a notebook switch mid-
@@ -2658,20 +2671,27 @@ pub fn apply_wallet_stores_refresh_result(&mut self, r: WalletStoresRefreshResul
                 // — leave the store's fingerprint stamp alone.
                 None, );
             not_applied = nr.bundle.is_ok() && crate::copy::is_notes_sync_failure(&st.view.ui.status);
-        } else if let (Ok(bundle), Some(material)) = (&nr.bundle, &material) {
-            if st.apply_bundle_to_notebook_file(material, &notebook_spks, &spending_window_spks, nr.index, bundle, ) {
-                scanned += 1;
+        } else if let Ok(bundle) = &nr.bundle {
+            match st.apply_bundle_to_notebook_file(material.as_ref(), &notebook_spks, &spending_window_spks, nr.index, bundle) {
+                Some(n) => (scanned, sealed) = (scanned + 1, sealed + n),
+                None => left_out += usize::from(material.is_none()),
             }
         }
     }
     scanned += 1; // the snapshot-time-active notebook, unconditionally
     println!("cb: {label} notebooks={scanned}");
+    let needs_unlock = sealed + left_out > 0;
+    if needs_unlock {
+        println!("cb: {label} locked notes={sealed} notebooks={left_out}");
+    }
     if !st.shows_wallet_scan_result() {
         // The user has moved on: this screen keeps its own status. The scan's
         // progress goes, and with a good scan the failure of an older one.
-        let good = failed.is_none() && !not_applied;
+        let good = failed.is_none() && !not_applied && !needs_unlock;
         let over = shown == crate::copy::SYNCING || (good && crate::copy::is_notes_sync_failure(&shown));
         st.view.ui.status = if over { "".into() } else { shown };
+    } else if needs_unlock && failed.is_none() && !not_applied {
+        st.set_sync_status(crate::copy::NOTES_NEED_UNLOCK);
     } else if !not_applied {
         st.end_wallet_sync_status(failed.as_deref());
     }

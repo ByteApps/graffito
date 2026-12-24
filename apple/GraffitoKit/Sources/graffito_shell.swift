@@ -5151,7 +5151,8 @@ public struct QuantumKeysView: Equatable, Hashable {
     public var pqImportedPublicQr: QrMatrix
     /**
      * Native-only: the saved quantum key as the read that opened the screen
-     * left it. `None` after a removal too.
+     * left it. `None` after a removal too, `Saved` once it left memory in the
+     * background (Export reads it again).
      */
     public var pqKeyState: QuantumKeyState
 
@@ -5187,7 +5188,8 @@ public struct QuantumKeysView: Equatable, Hashable {
          */pqImportedPublicQr: QrMatrix, 
         /**
          * Native-only: the saved quantum key as the read that opened the screen
-         * left it. `None` after a removal too.
+         * left it. `None` after a removal too, `Saved` once it left memory in the
+         * background (Export reads it again).
          */pqKeyState: QuantumKeyState) {
         self.pqKeyLevel = pqKeyLevel
         self.pqKeyFingerprint = pqKeyFingerprint

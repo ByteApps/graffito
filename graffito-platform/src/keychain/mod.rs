@@ -78,6 +78,16 @@ fn secret_text(mut bytes: zeroize::Zeroizing<Vec<u8>>) -> Result<zeroize::Zeroiz
     }
 }
 
+/// The answer of `saved_item_is` from a read: the item opened and `same` says
+/// yes. An error stays one, so the caller keeps its copy.
+#[cfg(any(target_vendor = "apple", target_os = "android"))]
+fn opened_is(
+    read: Result<Option<zeroize::Zeroizing<String>>, String>,
+    same: &mut dyn FnMut(&str) -> bool,
+) -> Result<bool, String> {
+    Ok(read?.is_some_and(|text| same(&text)))
+}
+
 /// Every read of a stored secret returns a type that wipes itself on drop.
 /// Outside the tests, so that the Android build checks its backend too.
 #[cfg(any(target_vendor = "apple", target_os = "android"))]
@@ -120,6 +130,19 @@ mod tests {
         assert_eq!((text.as_str(), text.as_ptr()), ("abandon about", at));
         let err = secret_text(zeroize::Zeroizing::new(b"abandon \xff about".to_vec())).unwrap_err();
         assert_eq!(err, "the stored secret is not text");
+    }
+
+    /// Only an item that opened, with the text the caller holds, lets it go.
+    #[test]
+    fn only_the_same_text_read_back_counts_as_saved() {
+        let read = |t: &str| Ok(Some(zeroize::Zeroizing::new(t.to_string())));
+        let ask = |r| opened_is(r, &mut |t| t == "abandon about");
+        assert_eq!(ask(read("abandon about")), Ok(true));
+        assert_eq!(ask(read("legal winner")), Ok(false));
+        assert_eq!(ask(Ok(None)), Ok(false));
+        for e in [KEY_LOST, "UserNotAuthenticatedException", "cancelled"] {
+            assert_eq!(ask(Err(e.to_string())), Err(e.to_string()));
+        }
     }
 
     /// The stored bytes are exactly `user`, a newline, `pass` and the node, if

@@ -1513,11 +1513,12 @@ pub fn on_set_network(&mut self, net: String) {
         // The seed first: without it the other network's wallet cannot open,
         // so an open wallet stays on this one and nothing changes.
         let material = crate::app::app_key_env()
-            .map(zeroize::Zeroizing::new)
+            .map(|m| SeedCopy::session(m.into()))
             .or_else(|| self.seed_or_say_unlock("set-network"));
         if material.is_none() && self.ident.is_some() {
             return;
         }
+        let before = (self.network, self.nb_index);
         self.network = n;
         println!("cb: set-network {}", self.network.as_str());
         // A message about the old network; the scans below show nothing here.
@@ -1530,7 +1531,7 @@ pub fn on_set_network(&mut self, net: String) {
         self.nb_index = 0;
         // Same key material, new network: re-derive + reload store.
         if let Some(m) = material {
-            match self.activate(&m, false) {
+            match self.activate_copy(&m) {
                 Ok(()) => {
                     // A network this key has never touched starts with an
                     // EMPTY index, so the switch used to land on an empty
@@ -1554,7 +1555,12 @@ pub fn on_set_network(&mut self, net: String) {
                     self.refresh_async();
                     self.spending_refresh_async(); // CHANGE 5
                 }
-                Err(e) => self.view.ui.status = format!("network switch: {e}").into(),
+                Err(e) => {
+                    // The open wallet stays, and so does its network.
+                    (self.network, self.nb_index) = before;
+                    self.save_config();
+                    self.view.ui.status = format!("network switch: {e}").into();
+                }
             }
         }
         self.view.settings.settings_network = self.network.as_str().into();
@@ -2017,12 +2023,14 @@ pub fn on_reveal_public(&mut self) {
     pub fn on_reveal_private(&mut self) {
         self.view.ui.status = "".into();
         let wallet = self.wallet_poster();
+        let cell = self.keys.material.clone();
         std::thread::spawn(move || {
             // A panicked read still answers, or `reveal_asked` would stay set
             // and every later prompt be refused.
             let r = std::panic::catch_unwind(|| keychain::reveal_secret(KEYCHAIN_ACCOUNT, "reveal your keys"))
                 .unwrap_or_else(|_| Err(boot_keys::KEYCHAIN_WORKER_FAILED.to_string()));
-            wallet.post(move |st| st.apply_reveal_private(r));
+            let r = cell.hold_for_return(r);
+            wallet.post(move |st| st.apply_reveal_private(r.take()));
         });
         self.keys.reveal_asked = true;
     }
@@ -2031,6 +2039,10 @@ pub fn on_reveal_public(&mut self) {
         self.keys.reveal_asked = false;
         self.note_seed_read(&r);
         match r {
+            Ok(Some(_)) if self.keys.material.is_away() => {
+                println!("cb: reveal-private away");
+                self.view.ui.status = "authentication cancelled".into();
+            }
             Ok(Some(secret)) => {
                 match app_core::keyexport::export_formats(&secret, self.network, self.account, self.nb_index)
                 {

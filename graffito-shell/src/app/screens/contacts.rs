@@ -329,6 +329,7 @@ pub fn pick_contact_core(&mut self, addr: &str) {
     st.pq_passphrase_verified = false;
     st.clear_pq_passphrase_generated();
     st.pq_recipient_cache = None;
+    st.quantum_new_draft();
     st.view.ui.screen = Route::Compose;
     st.refresh_compose();
     // Logged once per fresh compose session, after every default has
