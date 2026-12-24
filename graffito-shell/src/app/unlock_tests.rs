@@ -1290,6 +1290,90 @@ fn quantum_keys_says_which_state_the_key_is_in() {
     assert_eq!(q(&app), ready);
 }
 
+/// The explanation in every state of the key, with the layer on and off: what
+/// it says about losing the key and about Sign is only there while it is true.
+#[test]
+fn the_quantum_caption_is_true_with_the_layer_on_and_off() {
+    use QuantumKeyState as K;
+    let none = "add a quantum key first (Settings → Quantum keys) to add this layer";
+    let present = |r| (true, QuantumAnswer::Present(r));
+    let cases = [
+        (K::Saved, armor(7), present(Ok(true)), copy::QUANTUM_KEY_SAVED, copy::QUANTUM_KEY_NOT_USED),
+        (K::Ready, armor(7), (false, QuantumAnswer::Read(armor(7))), copy::QUANTUM_KEY_READY, copy::QUANTUM_KEY_NOT_USED),
+        (K::Unread, armor(7), present(Err("no answer".into())), copy::QUANTUM_KEY_UNREAD_RETRY, copy::QUANTUM_KEY_NOT_USED),
+        (K::Lost, lost(), (false, QuantumAnswer::Read(lost())), copy::QUANTUM_KEY_LOST, copy::QUANTUM_KEY_LOST),
+        (K::None, Ok(None), present(Ok(false)), none, none),
+    ];
+    for (state, item, (prompts, answer), when_on, when_off) in cases {
+        let mut app = launched(prompts, item.clone());
+        app.open_note_to_self();
+        app.quantum(0, answer);
+        for on in [true, false, true, false] {
+            app.tap(ComposeAction::PqMlkemToggled(on));
+            let c = &app.st.view.compose;
+            assert_eq!((app.state(), c.pq_mlkem_enabled), (state, on && state != K::None));
+            assert_eq!(c.pq_mlkem_caption, if on { when_on } else { when_off }, "{state:?} on={on}");
+            if !on {
+                assert!(!c.pq_mlkem_caption.contains("you lose this note") && !c.pq_mlkem_caption.contains("when you sign"), "{state:?}");
+            }
+        }
+        app.sign(item);
+        assert_eq!((app.sealed_to(), asks().len()), (None, 1), "{state:?}: off is signed without asking for the key");
+    }
+
+    // Nothing asked yet, then the question is out.
+    let mut app = launched(true, armor(7));
+    app.st.compose_defaults.pq_mlkem_off = true;
+    app.open_note_to_self();
+    for (on, text) in [(false, copy::QUANTUM_KEY_CHECKED_WHEN_ON), (true, copy::QUANTUM_KEY_CHECKING), (false, copy::QUANTUM_KEY_CHECKING)] {
+        app.tap(ComposeAction::PqMlkemToggled(on));
+        assert_eq!((app.state(), app.st.view.compose.pq_mlkem_caption.as_str()), (K::Checking, text), "on={on}");
+    }
+}
+
+/// A Sign that waits, for the quantum key or for the seed, is over once Quantum
+/// keys is opened from Compose: its answer signs nothing and moves no screen,
+/// there or back on the note. Sign works again after it.
+#[test]
+fn a_waiting_sign_ends_when_quantum_keys_is_opened() {
+    for seed in [false, true] {
+        for back_first in [false, true] {
+            let what = format!("seed={seed} back_first={back_first}");
+            let mut app = launched(true, armor(7));
+            app.open_note_to_self();
+            app.quantum(0, QuantumAnswer::Present(Ok(true)));
+            if seed {
+                add_spending(&mut app.st, 90_000);
+            }
+            let sign = || Action::from(if seed { ComposeAction::SpendingComposeSend } else { ComposeAction::ComposeSend });
+            app.tap(sign());
+            assert_eq!(app.status(), if seed { copy::UNLOCK_WAITING } else { copy::QUANTUM_KEY_READING }, "{what}");
+            app.tap(SettingsAction::OpenPqKeys);
+            if back_first {
+                app.tap(UiAction::NavBack);
+            }
+            let here = if back_first { Route::Compose } else { Route::QuantumKeys };
+            assert_eq!(app.st.view.ui.screen, here, "{what}");
+            if seed {
+                app.answer(key(ABANDON));
+            } else {
+                app.quantum(1, QuantumAnswer::Read(armor(7)));
+            }
+            assert_eq!(app.st.view.ui.screen, here, "{what}");
+            assert!(app.st.pending_broadcast.is_none() && app.st.keys.pending_unlock.is_none(), "{what}: signed");
+
+            if !back_first {
+                app.tap(UiAction::NavBack);
+            }
+            app.tap(sign());
+            if seed {
+                app.answer(key(ABANDON));
+            }
+            assert!(reviews(&app.st, if seed { "compose-spending" } else { "compose" }), "{what}: {}", app.status());
+        }
+    }
+}
+
 /// Quantum keys opened from Compose comes back to the same note, which then
 /// shows the key as it is now; opened from Settings it goes back there.
 #[test]
@@ -1325,6 +1409,36 @@ fn back_from_quantum_keys_returns_to_where_it_was_opened() {
     }
     assert_eq!((back(&mut app), app.state()), (Route::Compose, QuantumKeyState::Ready));
     assert_eq!(note(&app), before);
+
+    // The key is replaced there, with protection on, and its export is left
+    // open: the note is sealed to the new key and nothing secret stays behind.
+    let mut app = launched(true, armor(7));
+    app.open_note_to_self();
+    app.quantum(0, QuantumAnswer::Present(Ok(true)));
+    let before = note(&app);
+    app.tap(SettingsAction::OpenPqKeys);
+    app.st.view.quantum_keys.pq_import_text = armor(8).unwrap().unwrap().as_str().into();
+    app.tap(QuantumKeysAction::PqImportSubmit);
+    assert!(app.st.view.ui.pq_show_replace_confirm);
+    app.tap(UiAction::PqReplaceConfirm);
+    app.st.view.quantum_keys.pq_import_text = "pasted".into(); // typed again, not used
+    app.st.view.quantum_keys.pq_gen_extra = "dice".into();
+    app.tap(UiAction::OpenPqExportPrivateConfirm);
+    app.tap(ModalsAction::PqImportedRevealPrivate);
+    let export = |app: &App| {
+        let m = &app.st.view.modals;
+        (!m.pq_imported_private_value.is_empty(), m.pq_imported_private_qr != Default::default())
+    };
+    assert_eq!(export(&app), (true, true));
+    assert_eq!((back(&mut app), export(&app)), (Route::QuantumKeys, (false, false)), "back closes the export first");
+    assert!(!app.st.view.ui.pq_show_export_private_confirm);
+    assert_eq!((back(&mut app), app.state()), (Route::Compose, QuantumKeyState::Ready));
+    let q = &app.st.view.quantum_keys;
+    assert!(export(&app) == (false, false) && q.pq_import_text.is_empty() && q.pq_gen_extra.is_empty());
+    assert_eq!((note(&app), app.st.view.compose.pq_mlkem_enabled), (before, true));
+    app.sign(armor(8));
+    assert_eq!(app.sealed_to(), Some(8));
+    app.tap(UiAction::ConfirmCancel);
 
     // A stale origin: left by the tab, then opened from Settings.
     app.tap(SettingsAction::OpenPqKeys);

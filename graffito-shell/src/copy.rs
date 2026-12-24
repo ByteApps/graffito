@@ -59,6 +59,10 @@ pub const QUANTUM_KEY_CHECKING: &str = "Checking your quantum key…";
 /// being checked then.
 pub const QUANTUM_KEY_CHECKED_WHEN_ON: &str = "Your quantum key is checked when you turn this on.";
 
+/// The explanation when protection is off and the key is there or could not be
+/// read: this note does not depend on it.
+pub const QUANTUM_KEY_NOT_USED: &str = "This note doesn't use your quantum key.";
+
 /// The Compose card when the key store gave no answer that can be trusted.
 pub const QUANTUM_KEY_UNREAD_CARD: &str = "Quantum key couldn't be read";
 

@@ -734,7 +734,7 @@ fn compose_self(v: &mut Views, key: QuantumKeyState, on: bool) {
         QuantumKeyState::Unread => (QUANTUM_KEY_UNREAD_RETRY, QUANTUM_KEY_UNREAD_CARD, true),
         QuantumKeyState::Checking => (QUANTUM_KEY_CHECKING, QUANTUM_KEY_CHECKING, true),
         _ if on => (QUANTUM_KEY_READY, "Quantum protection on", false),
-        _ => (QUANTUM_KEY_READY, "Quantum off", false),
+        _ => (QUANTUM_KEY_NOT_USED, "Quantum off", false),
     };
     let sealed = on && key == QuantumKeyState::Ready;
     let (size, fee) = if sealed { ("1 chunk · ~1302 vB", "~2,604 sats") } else { ("1 chunk · ~210 vB", "~420 sats") };

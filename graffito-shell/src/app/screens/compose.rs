@@ -1086,6 +1086,11 @@ pub fn refresh_compose_pq(
         // that the layer can be turned off.
         let level = st.keys.pq_imported.as_ref().map(|kp| app_core::pqkeys::from_pq_alg(kp.alg()));
         let caption = match key_state {
+            // Off: losing the key does not lose this note, and Sign does not
+            // read it. Lost keeps its own text, which names the way out.
+            QuantumKeyState::Ready | QuantumKeyState::Saved | QuantumKeyState::Unread if st.pq_mlkem_user_off => {
+                crate::copy::QUANTUM_KEY_NOT_USED
+            }
             QuantumKeyState::Ready => crate::copy::QUANTUM_KEY_READY,
             QuantumKeyState::Saved => crate::copy::QUANTUM_KEY_SAVED,
             QuantumKeyState::Lost => crate::copy::QUANTUM_KEY_LOST,
