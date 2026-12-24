@@ -288,7 +288,7 @@ class WaveFourScreensTest {
         views = selfNote("off")
         rule.waitForIdle()
         assertEquals(1, containing("Quantum protection off"))
-        assertEquals("the row reads Off", 1, rule.onAllNodes(hasTestTag(Ids.CARD_ROW) and hasText("Quantum protection") and hasText("Off")).fetchSemanticsNodes().size)
+        assertEquals("the row reads Off", 1, rule.onAllNodes(hasTestTag(Ids.CARD_ROW) and hasText("Quantum protection") and hasText("Off · changed for this note")).fetchSemanticsNodes().size)
         for ((state, words) in listOf(
             "checking" to "Checking your quantum key…", "unread" to "Quantum key couldn't be read", "lost" to "Quantum key can't be opened",
         )) {
@@ -315,6 +315,22 @@ class WaveFourScreensTest {
         }
     }
 
+    @Test fun theQuantumSheetSaysHowTheNoteIsSealedOnlyWithARecipient() {
+        show(selfNote("ready", sheet = "quantum"))
+        rule.waitUntil(WAIT_MS) { count(Ids.SET_MLKEM) == 1 }
+        for (state in listOf("ready", "off", "checking", "unread", "lost")) {
+            val v = selfNote(state, sheet = "quantum")
+            val label = v.compose.pqSecurityLabel
+            assertTrue("$state: the shell sends the line", label.isNotEmpty())
+            views = v
+            rule.waitForIdle()
+            assertEquals("$state: to myself", 0, onText(label))
+            views = v.copy(ui = v.ui.copy(directed = true))
+            rule.waitForIdle()
+            assertEquals("$state: with a recipient", 1, onText(label))
+        }
+    }
+
     // The way back to the draft is the shell's: WaveThreeRealModeTest drives it.
     @Test fun aLostQuantumKeyOnANoteToMyselfOpensQuantumKeys() {
         show(selfNote("lost", sheet = "quantum"))
@@ -338,9 +354,23 @@ class WaveFourScreensTest {
 
     @Test fun aLostQuantumKeyCanOnlyBeRemoved() {
         show(fixture("quantum-keys-lost"))
-        // The shell's error line opens Advanced by itself.
-        rule.waitUntil(WAIT_MS) { count(Ids.PQ_MY_KEY) == 1 }
-        assertEquals(1, count(Ids.PQ_REMOVE_KEY))
+        removeIsInViewAlone()
+    }
+
+    @Test fun aLostQuantumKeyOpensAdvancedWithoutAnErrorLineAndItCanBeClosed() {
+        // The shell's error line opens Advanced too: without it, only the lost key can.
+        val v = fixture("quantum-keys-lost")
+        show(v.copy(quantumKeys = v.quantumKeys.copy(pqImportError = "")))
+        removeIsInViewAlone()
+        rule.onNodeWithTag(Ids.PQ_ADVANCED_TOGGLE).performScrollTo()
+        tap(Ids.PQ_ADVANCED_TOGGLE)
+        rule.waitUntil(WAIT_MS) { count(Ids.PQ_REMOVE_KEY) == 0 }
+    }
+
+    /** Remove is on screen with nothing tapped or scrolled, and there is nothing to copy or export. */
+    private fun removeIsInViewAlone() {
+        rule.waitUntil(WAIT_MS) { runCatching { rule.onNodeWithTag(Ids.PQ_REMOVE_KEY).assertIsDisplayed() }.isSuccess }
+        assertEquals(1, onText("Notes sealed to this key can't be read on this phone. Removing it lets you add a key again."))
         assertEquals(0, count(Ids.PQ_IMPORTED_COPY_PUBLIC))
         assertEquals(0, count(Ids.PQ_OPEN_EXPORT))
     }

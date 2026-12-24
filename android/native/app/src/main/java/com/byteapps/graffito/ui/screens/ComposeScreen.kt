@@ -867,7 +867,8 @@ private fun QuantumSheet(view: ComposeView, directed: Boolean, dispatch: (Action
             color = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
-    if (view.pqSecurityLabel.isNotEmpty()) Text(view.pqSecurityLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    // How the note is sealed: only for a note with a recipient. A note to myself says what matters in the caption above.
+    if (directed && view.pqSecurityLabel.isNotEmpty()) Text(view.pqSecurityLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     // A lost key is removed on Quantum keys; the shell closes this sheet and Back returns to the draft.
     if (!directed && view.pqKeyState == QuantumKeyState.LOST) {
         TextButton(

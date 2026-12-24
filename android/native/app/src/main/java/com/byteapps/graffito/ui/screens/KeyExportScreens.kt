@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
@@ -33,6 +35,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -240,6 +245,7 @@ private fun levelDescription(view: QuantumKeysView, level: String): String = whe
  * quantum key" (`PqImportRemove`, behind a confirm dialog this screen adds). The dialogs are drawn at the root
  * ([PqBackupConfirmDialog], [PqExportPrivateDialog]); the remove confirm is local to this screen.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun QuantumKeysScreen(
     ui: UiView,
@@ -249,10 +255,16 @@ fun QuantumKeysScreen(
     onBack: () -> Unit,
 ) {
     val hasDerived = view.pqKeyFingerprint.isNotEmpty()
-    var advanced by rememberSaveable { mutableStateOf(false) }
+    val lost = view.pqKeyState == QuantumKeyState.LOST
+    // A lost key opens Advanced, where Remove is, once: on arrival, or when the key turns out to be lost. It can be closed.
+    var advanced by rememberSaveable { mutableStateOf(lost) }
+    var wasLost by rememberSaveable { mutableStateOf(lost) }
+    LaunchedEffect(lost) {
+        if (lost && !wasLost) advanced = true
+        wasLost = lost
+    }
     // The remove confirm (local: the shell removes at once on `PqImportRemove`). Not secret.
     var confirmRemove by rememberSaveable { mutableStateOf(false) }
-    val lost = view.pqKeyState == QuantumKeyState.LOST
     // A failed generate or import says why inside Advanced: keep it open while there is a message.
     val open = advanced || view.pqImportError.isNotEmpty()
     val extra = rememberShellField(view.pqGenExtra.reveal(), ViewSection.QUANTUM_KEYS) { input(ViewInput.PqGenExtra(RedactedSecret(it))) }
@@ -278,7 +290,7 @@ fun QuantumKeysScreen(
     ) { pad ->
         ScreenColumn(pad, ime = false) {
             Text(
-                "A post-quantum receive key for this notebook, layered on top of your normal note encryption. Share the public half so others can seal directed notes to you with quantum-resistant protection — it recovers automatically from your seed phrase.",
+                "A post-quantum receive key for this notebook, layered on top of your normal note encryption. Share the public half so others can seal directed notes to you with quantum-resistant protection — it recovers automatically from your recovery phrase.",
                 style = MaterialTheme.typography.bodyMedium,
             )
             if (hasDerived) {
@@ -288,14 +300,14 @@ fun QuantumKeysScreen(
                         Text(levelName, style = MaterialTheme.typography.bodyMedium)
                         MonoText(view.pqKeyFingerprint, Modifier.testTag(Ids.PQ_FINGERPRINT), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(
-                            "Derived from your seed — recovers with your seed phrase; backup is optional.",
+                            "Derived from your seed — recovers with your recovery phrase; backup is optional.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
                 Text("Backup", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "Optional — this key already recovers from your seed phrase. Only do this if you want a separate copy outside the app.",
+                    "Optional — this key already recovers from your recovery phrase. Only do this if you want a separate copy outside the app.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OutlinedButton(
@@ -323,7 +335,7 @@ fun QuantumKeysScreen(
                 HorizontalDivider()
                 Text("My quantum key", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "A personal ML-KEM key that does NOT come from your seed phrase — generate one here, or import one (a Graffito private-key export, or an OpenPGP key with an RFC 9980 ML-KEM-768+X25519 component). Self-notes sealed with quantum protection use THIS key, never the seed-derived one above.",
+                    "A personal ML-KEM key that does NOT come from your recovery phrase — generate one here, or import one (a Graffito private-key export, or an OpenPGP key with an RFC 9980 ML-KEM-768+X25519 component). Self-notes sealed with quantum protection use THIS key, never the seed-derived one above.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (ui.pqImportFp.isNotEmpty()) {
@@ -350,12 +362,18 @@ fun QuantumKeysScreen(
                             }
                             HorizontalDivider()
                             Text(
-                                "Removing this key permanently loses access to any notes sealed to it" + if (lost) "." else ", unless you exported it first.",
+                                if (lost) "Notes sealed to this key can't be read on this phone. Removing it lets you add a key again."
+                                else "Removing this key permanently loses access to any notes sealed to it, unless you exported it first.",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
                             )
+                            val removeInView = remember { BringIntoViewRequester() }
+                            if (lost) LaunchedEffect(Unit) {
+                                withFrameNanos { } // the button has its place only after the first layout
+                                removeInView.bringIntoView()
+                            }
                             TextButton(
                                 onClick = { confirmRemove = true },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(Ids.PQ_REMOVE_KEY),
+                                modifier = Modifier.bringIntoViewRequester(removeInView).fillMaxWidth().heightIn(min = 48.dp).testTag(Ids.PQ_REMOVE_KEY),
                             ) { Text("Remove my quantum key", color = MaterialTheme.colorScheme.error) }
                         }
                     }
@@ -455,7 +473,7 @@ fun PqBackupConfirmDialog(onCopy: () -> Unit, onCancel: () -> Unit) {
         title = { Text("Back up your quantum private key?") },
         text = {
             Text(
-                "Anyone who gets this key can read notes sealed to it. It already recovers from your seed phrase — only do this if you want a separate copy.",
+                "Anyone who gets this key can read notes sealed to it. It already recovers from your recovery phrase — only do this if you want a separate copy.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         },
