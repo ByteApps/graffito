@@ -231,7 +231,7 @@ pub fn apply_funding_activation(
 pub fn try_import_ur_account(&mut self, text: &str) -> bool {
     let st = self;
     let t = text.trim();
-    if !t.to_lowercase().starts_with("ur:") {
+    if !is_ur(t) {
         return false;
     }
     let net = st.network;
@@ -268,12 +268,12 @@ pub fn try_import_ur_account(&mut self, text: &str) -> bool {
 /// the manager list, and show it. Returns how many NEW wallets were added.
 /// Shared by UR account import and multi-descriptor wallet files — the user
 /// then picks which one to use from the list.
-pub fn save_funding_descriptors(&mut self, descriptors: &[String]) -> usize {
+pub fn save_funding_descriptors(&mut self, descriptors: &[impl AsRef<str>]) -> usize {
     let st = self;
     let net = st.network;
     let mut added = 0;
     for d in descriptors {
-        if let Ok(fw) = FundingWallet::create(d, "", net) {
+        if let Ok(fw) = FundingWallet::create(d.as_ref(), "", net) {
             if !st.funding_wallets.iter().any(|x| x.id == fw.id) {
                 st.funding_wallets.push(fw);
                 added += 1;

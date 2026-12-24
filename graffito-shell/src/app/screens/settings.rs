@@ -1509,6 +1509,14 @@ pub fn on_set_network(&mut self, net: String) {
         if n == self.network {
             return;
         }
+        // The seed first: without it the other network's wallet cannot open,
+        // so an open wallet stays on this one and nothing changes.
+        let material = crate::app::app_key_env()
+            .map(zeroize::Zeroizing::new)
+            .or_else(|| self.seed_or_say_unlock("set-network"));
+        if material.is_none() && self.ident.is_some() {
+            return;
+        }
         self.network = n;
         println!("cb: set-network {}", self.network.as_str());
         // A message about the old network; the scans below show nothing here.
@@ -1520,9 +1528,6 @@ pub fn on_set_network(&mut self, net: String) {
         // active index would carry over to a chain that may not list it.
         self.nb_index = 0;
         // Same key material, new network: re-derive + reload store.
-        let material = crate::app::app_key_env()
-            .map(zeroize::Zeroizing::new)
-            .or_else(|| self.seed_or_say_unlock("set-network"));
         if let Some(m) = material {
             match self.activate(&m, false) {
                 Ok(()) => {

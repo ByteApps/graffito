@@ -113,6 +113,12 @@ pub struct KeyState {
     pub(in crate::app) reveal_formats: Option<app_core::keyexport::ExportFormats>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test seam: the next [`State::store_seed`] on this thread fails.
+    pub(crate) static FAIL_NEXT_SEED_STORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl State {
     /// Whether a key phrase / key is cached for the session (no Touch ID
     /// re-prompt). The material itself never leaves `State`.
@@ -153,6 +159,26 @@ impl State {
         }
     }
 
+    /// Write the wallet's key to the key store: the one way it gets there. A
+    /// failure may leave the store with neither this key nor the one before it
+    /// (Apple: the new key, still staged), so from then on the seed in memory
+    /// does not count as readable, nor does an answer already asked for.
+    pub(in crate::app) fn store_seed(&mut self, text: &str) -> Result<(), String> {
+        let synced = self.icloud_backup;
+        #[cfg(test)]
+        let r = match FAIL_NEXT_SEED_STORE.with(|f| f.replace(false)) {
+            true => Err("store test seam".to_string()),
+            false => keychain::store_secret_protected(KEYCHAIN_ACCOUNT, text.trim(), synced),
+        };
+        #[cfg(not(test))]
+        let r = keychain::store_secret_protected(KEYCHAIN_ACCOUNT, text.trim(), synced);
+        if r.is_err() {
+            self.seed_store_failed = true;
+            self.keys.material.set_origin(SeedOrigin::SessionOnly);
+        }
+        r
+    }
+
     /// What a fresh key store read says about the seed in the cell: gone, lost
     /// or another key there means this one cannot be read back. A match proves
     /// nothing new, and any other error says nothing.
@@ -168,14 +194,15 @@ impl State {
     }
 
     /// The saved key is being asked for: remember which wallet is open.
-    pub(in crate::app) fn note_unlock_asked(&mut self) {
+    pub fn note_unlock_asked(&mut self) {
+        self.seed_store_failed = false;
         self.unlock_asked = Some((self.wallet_gen, self.ident.as_ref().map(|i| i.address.clone())));
     }
 
     /// Whether the answer that just arrived is for a wallet that was reset, or
     /// that another one has replaced, since it was asked for. The caller then
     /// drops it (what it holds is wiped) and only ends its own waiting state.
-    pub(in crate::app) fn unlock_is_late(&mut self) -> bool {
+    pub fn unlock_is_late(&mut self) -> bool {
         let (gen, was_open) = self.unlock_asked.take().unwrap_or((self.wallet_gen, None));
         let open = self.ident.as_ref().map(|i| &i.address);
         let late = gen != self.wallet_gen || (open.is_some() && open != was_open.as_ref());
@@ -254,7 +281,7 @@ impl State {
             // Overwrites any existing entry — including one the user just chose to
             // ignore at the "Restore saved key" door. Safe by construction: the
             // two-phase write never leaves the device without a copy (audit H1).
-            keychain::store_secret_protected(KEYCHAIN_ACCOUNT, material_str.trim(), st.icloud_backup)?;
+            st.store_seed(material_str)?;
             // Saving a key IS the opt-in for automatic unlock, same as restoring
             // one — from here launches unlock on their own (after the first frame).
             st.saved_key_present = true;
@@ -265,6 +292,8 @@ impl State {
         }
         let origin = match source {
             _ if material.is_watch() => SeedOrigin::SessionOnly,
+            // A store failed after this answer was asked for.
+            SeedSource::ReadBack if st.seed_store_failed => SeedOrigin::SessionOnly,
             SeedSource::Save | SeedSource::ReadBack => SeedOrigin::KeyStore,
             // The seed already held (another notebook, account or network)
             // stays what it was; any other text came from outside.
@@ -474,7 +503,7 @@ impl State {
             fees_inflight_since: _, pq_pw_cost: _, pq_mlkem_user_off: _, compose_defaults: _,
             pq_level: _, icloud_backup: _, terms_accepted: _, auto_unlock: _, block_screenshots: _,
             block_screenshots_saved: _, saved_key_present: _, welcome_answers: _,
-            create_replace_ack: _, boot_check_pending: _, unlock_asked: _, welcome_busy: _, new_word_count: _,
+            create_replace_ack: _, boot_check_pending: _, unlock_asked: _, seed_store_failed: _, welcome_busy: _, new_word_count: _,
             funding_wallets: _, funding_act_gen: _, payfrom_scan_gen: _, refresh_scan_gen: _,
             bump_fetch_gen: _, scan_gate: _, spending_scan_follows: _, contacts: _, tombstones: _,
             last_sync: _,

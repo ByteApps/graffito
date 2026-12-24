@@ -70,6 +70,7 @@ graffito-shell/src/app/screens/modals.rs
 graffito-shell/src/app/screens/quiz.rs
 graffito-shell/src/app/screens/account_picker.rs
 graffito-shell/src/app/screens/settings.rs
+graffito-shell/src/app/screens/funding_wallet.rs
 # Shell code that persists the key (store_secret_protected, the iCloud switch) and signs with the
 # tweaked seckey (coins, compose, sweep).
 graffito-shell/src/app/screens/ui.rs

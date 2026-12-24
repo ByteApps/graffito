@@ -544,6 +544,9 @@ pub struct State {
     /// check or Welcome's restore): `wallet_gen` and the active address. An
     /// answer that finds another one is dropped ([`State::unlock_is_late`]).
     pub(in crate::app) unlock_asked: Option<(u64, Option<String>)>,
+    /// Writing the wallet's key failed since the saved key was last asked for
+    /// ([`State::store_seed`]): that answer may be about what was there before.
+    pub(in crate::app) seed_store_failed: bool,
     /// What Welcome is waiting for; published (with `boot_check_pending`) as
     /// `OnboardingView::welcome_busy` by [`State::settle_create_guard`]. Set
     /// when a Welcome action is accepted, cleared by [`State::answer_welcome`]
@@ -1531,6 +1534,7 @@ impl State {
             create_replace_ack: CreateReplaceAck::None,
             boot_check_pending: false,
             unlock_asked: None,
+            seed_store_failed: false,
             welcome_busy: WelcomeBusy::Idle,
             new_word_count: 12,
             quiz_indices: Vec::new(),

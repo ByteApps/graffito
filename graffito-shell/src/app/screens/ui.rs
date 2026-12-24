@@ -41,7 +41,7 @@ pub fn on_set_icloud_backup(&mut self, enabled: bool) {
             }
             return;
         };
-        match keychain::store_secret_protected(KEYCHAIN_ACCOUNT, material.trim(), enabled) {
+        match self.store_seed(&material) {
             Ok(()) => {
                 self.note_seed_stored();
                 // Re-stored under a new sync mode — still a saved key.

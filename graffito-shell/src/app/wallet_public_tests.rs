@@ -353,7 +353,7 @@ fn a_late_worker_result_never_reaches_the_next_wallet() {
 #[test]
 fn only_listed_places_read_the_session_key() {
     const LISTED: &[(&str, usize)] = &[
-        ("key_state.rs", 10),             // the cell's own functions, activate, the test copy
+        ("key_state.rs", 11),             // the cell's own functions, activate, the test copy
         ("pending.rs", 1),                // scan results of other notebooks: private notes
         ("screens/account_picker.rs", 4), // other accounts (hardened, two), create, switch
         ("screens/coins.rs", 2),          // signing

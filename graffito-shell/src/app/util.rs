@@ -781,6 +781,12 @@ pub fn short_addr(a: &str) -> String {
     }
 }
 
+/// Whether `t` starts with `ur:` in any ASCII case, looking at those three
+/// bytes only: the text may hold a private key, so it is not copied to compare.
+pub fn is_ur(t: &str) -> bool {
+    t.as_bytes().get(..3).is_some_and(|p| p.eq_ignore_ascii_case(b"ur:"))
+}
+
 /// Pull an output descriptor out of pasted text or a wallet-export file:
 /// a bare descriptor/xpub passes through; otherwise find an embedded
 /// `tr(...)`/`wpkh(...)` token (handles Sparrow-style JSON + text exports).
@@ -802,9 +808,10 @@ pub fn extract_descriptor(text: &str) -> &str {
 /// Pull EVERY `tr()`/`wpkh()` descriptor out of pasted text or a wallet-export
 /// file — a single export can list several script types. Falls back to the
 /// whole trimmed input as one candidate when no `tr(`/`wpkh(` token is present.
-pub fn extract_all_descriptors(text: &str) -> Vec<String> {
+/// Slices of `text`, like [`extract_descriptor`].
+pub fn extract_all_descriptors(text: &str) -> Vec<&str> {
     let t = text.trim();
-    let mut found: Vec<String> = Vec::new();
+    let mut found: Vec<&str> = Vec::new();
     for pat in ["tr(", "wpkh("] {
         let mut from = 0;
         while let Some(rel) = t[from..].find(pat) {
@@ -813,7 +820,7 @@ pub fn extract_all_descriptors(text: &str) -> Vec<String> {
             let end = rest
                 .find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == ',' || c == '}')
                 .unwrap_or(rest.len());
-            let desc = rest[..end].to_string();
+            let desc = &rest[..end];
             if !found.contains(&desc) {
                 found.push(desc);
             }
@@ -821,7 +828,7 @@ pub fn extract_all_descriptors(text: &str) -> Vec<String> {
         }
     }
     if found.is_empty() {
-        vec![t.to_string()]
+        vec![t]
     } else {
         found
     }

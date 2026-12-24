@@ -64,7 +64,7 @@ pub use routing::*;
 #[cfg(feature = "app")]
 mod routing {
     use super::ScanPurpose;
-    use crate::app::util::{extract_descriptor, normalize_addr};
+    use crate::app::util::{extract_descriptor, is_ur, normalize_addr};
     use crate::app::State;
     use crate::{ContactsAction, Effect, FundingWalletScreenAction, ImportKeyAction, Secret, UiAction};
 
@@ -108,10 +108,6 @@ mod routing {
         account: app_core::ur::UrDecoder,
         parts: Vec<String>,
         psbt: app_core::ur::PsbtUrDecoder,
-    }
-
-    fn is_ur(t: &str) -> bool {
-        t.len() >= 3 && t[..3].eq_ignore_ascii_case("ur:")
     }
 
     impl ScanRouter {

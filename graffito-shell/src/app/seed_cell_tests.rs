@@ -49,6 +49,12 @@ fn import_into(st: &mut State, text: &str) {
     assert!(st.keys.material.holds(text), "imported");
 }
 
+/// Import while an answer of the key store is awaited: Welcome's door is shut
+/// then, so only the confirm is sent.
+fn import_over(st: &mut State, text: &str) {
+    run(st, crate::ImportKeyAction::ImportConfirm(crate::Secret::from(text)));
+}
+
 fn answer(text: &str) -> Result<Option<Zeroizing<String>>, String> {
     Ok(Some(text.to_string().into()))
 }
@@ -203,11 +209,11 @@ fn a_late_answer_never_touches_another_open_wallet() {
         let what = format!("{:?}", late.as_ref().map(|k| k.is_some()));
         let mut boot = stub();
         boot.begin_boot_saved_key_check();
-        boot.activate(OTHER, true).unwrap();
+        import_over(&mut boot, OTHER);
         boot.apply_unlock_result(late.clone());
         let mut door = stub();
         assert!(door.begin_restore_saved_key());
-        door.activate(OTHER, true).unwrap();
+        import_over(&mut door, OTHER);
         door.finish_restore(late);
         for st in [boot, door] {
             assert!(st.keys.material.holds(OTHER), "{what}");
@@ -248,6 +254,92 @@ fn a_tap_that_needs_the_missing_seed_says_unlock_needed() {
     run(&mut st, crate::SettingsAction::SetNetwork("signet".into()));
     assert!(st.icloud_backup);
     assert_eq!(st.view.ui.status, "");
+}
+
+/// Without the seed a network change changes nothing: not the network, not the
+/// notebook, not the saved config. With no wallet open it works as ever.
+#[test]
+fn a_network_change_without_the_seed_changes_nothing() {
+    let mut st = import(ABANDON);
+    st.nb_index = 1;
+    st.save_config();
+    let saved = |st: &State| std::fs::read(st.data_dir.join("config.json")).unwrap();
+    let before = saved(&st);
+    st.keys.material.clear();
+    run(&mut st, crate::SettingsAction::SetNetwork("signet".into()));
+    assert_eq!(st.view.ui.status, crate::copy::UNLOCK_NEEDED);
+    assert_eq!((st.network, st.nb_index), (Network::Regtest, 1));
+    assert!(saved(&st) == before, "the saved config changed");
+    let mut st = stub();
+    st.save_config();
+    let before = saved(&st);
+    run(&mut st, crate::SettingsAction::SetNetwork("signet".into()));
+    assert_eq!(st.network, Network::Signet);
+    assert!(saved(&st) != before, "no wallet: the choice is saved");
+}
+
+fn fail_next_store() {
+    FAIL_NEXT_SEED_STORE.with(|f| f.set(true));
+}
+
+/// After a failed store nobody knows what the key store holds, so the open
+/// wallet's seed no longer counts as readable; a store that works mends it.
+#[test]
+fn a_failed_store_makes_the_seed_session_only() {
+    let mut st = import(ABANDON);
+    fail_next_store();
+    import_over(&mut st, OTHER);
+    assert!(st.keys.material.holds(ABANDON), "the import failed");
+    assert_eq!(st.keys.material.origin(), Some(SessionOnly), "import");
+
+    let mut st = import(ABANDON);
+    let was = st.icloud_backup;
+    fail_next_store();
+    run(&mut st, crate::UiAction::SetIcloudBackup(!was));
+    assert_eq!((st.icloud_backup, st.view.ui.icloud_backup), (was, was), "the switch went back");
+    assert_eq!(st.keys.material.origin(), Some(SessionOnly), "iCloud switch");
+    run(&mut st, crate::UiAction::SetIcloudBackup(!was));
+    assert_eq!(st.keys.material.origin(), Some(KeyStore), "the next try worked");
+}
+
+/// A read asked for before a store failed may show what is no longer there; one
+/// asked for after it shows what is.
+#[test]
+fn a_read_asked_for_before_a_failed_store_proves_nothing() {
+    let ask = |st: &mut State, boot: bool| match boot {
+        true => st.begin_boot_saved_key_check(),
+        false => assert!(st.begin_restore_saved_key()),
+    };
+    let reply = |st: &mut State, boot: bool| match boot {
+        true => st.apply_unlock_result(answer(ABANDON)),
+        false => st.finish_restore(answer(ABANDON)),
+    };
+    for boot in [true, false] {
+        for (failed_after, want) in [(true, SessionOnly), (false, KeyStore)] {
+            let mut st = stub();
+            if failed_after {
+                ask(&mut st, boot);
+            }
+            fail_next_store();
+            import_over(&mut st, OTHER);
+            assert!(!st.has_material(), "the import failed");
+            if !failed_after {
+                ask(&mut st, boot);
+            }
+            reply(&mut st, boot);
+            assert!(st.keys.material.holds(ABANDON));
+            assert_eq!(st.keys.material.origin(), Some(want), "boot={boot} failed_after={failed_after}");
+        }
+    }
+}
+
+/// `ur:` in any case, and never a panic on a letter that ends past byte 3.
+#[test]
+fn a_ur_is_told_by_its_first_three_bytes() {
+    for (text, want) in [("ur:x", true), ("UR:X", true), ("uR:", true), ("ur", false), ("", false), ("ab\u{20ac}", false), ("tr(ur:", false)] {
+        assert_eq!(is_ur(text), want, "{text}");
+        assert_eq!(text.to_lowercase().starts_with("ur:"), want, "{text}: as before");
+    }
 }
 
 /// A panic while the lock is held does not take the app down, another thread

@@ -255,6 +255,7 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
         create_replace_ack: CreateReplaceAck::None,
         boot_check_pending: false,
         unlock_asked: None,
+        seed_store_failed: false,
         welcome_busy: WelcomeBusy::Idle,
         new_word_count: 12,
         quiz_indices: Vec::new(),
