@@ -30,6 +30,12 @@ import uniffi.graffito_ffi.GraffitoApp
 import uniffi.graffito_shell.Modal
 import uniffi.graffito_shell.Route
 
+// The shell's words (graffito-shell/src/copy.rs), copied for the captures only: no fixture sets them.
+private const val KEY_STORAGE_SECURE_CHIP = "This device reports the key is kept in its secure chip."
+private const val KEY_WARNING_TITLE = "Key has less protection on this device"
+private const val KEY_WARNING_BODY = "This device reports that your key isn't kept in secure hardware. Someone who takes full control of the device could copy the key. " +
+    "Reinstalling won't change this, so consider keeping only small amounts in this app."
+
 /**
  * Screenshots of the two Wave 3 screens (settings, contacts) and their choice dialogs and dialogs
  * in light, dark, the largest font scale and dark at the largest scale, from
@@ -82,9 +88,11 @@ class WaveThreeScreenshotsTest {
             Shot("settings-advanced", Route.SETTINGS, settings, toText("Transaction locktime")),
             Shot("settings-bottom", Route.SETTINGS, settings, toTag(Ids.OPEN_RESET_CONFIRM)),
             Shot(
-                "settings-key-software", Route.SETTINGS, settings.copy(settings = settings.settings.copy(keyProtectionDegraded = true)),
-                toText("Key has less protection on this device"),
+                "settings-key-software", Route.SETTINGS,
+                settings.copy(settings = settings.settings.copy(keyProtectionDegraded = true, keyWarningTitle = KEY_WARNING_TITLE, keyWarningBody = KEY_WARNING_BODY)),
+                toText(KEY_WARNING_TITLE),
             ),
+            Shot("settings-key-storage", Route.SETTINGS, settings.copy(settings = settings.settings.copy(keyStorageLine = KEY_STORAGE_SECURE_CHIP)), toTag(Ids.REVEAL_PRIVATE)),
             Shot("settings-network-dialog", Route.SETTINGS, settings, open("Network")),
             Shot("settings-node-dialog", Route.SETTINGS, settings, open("Bitcoin node")),
             Shot("settings-fee-dialog", Route.SETTINGS, settings, open("Fee")),
@@ -162,7 +170,7 @@ class WaveThreeScreenshotsTest {
             dedup.record(s.name, TestEnv.screenshot("w3-${s.name}-$name.png"))
             if (scale >= 2.0f) overflows += TextOverflowCheck.findOverflows(rule).map { "${s.name}: $it" }
         }
-        assertEquals(32, all.size)
+        assertEquals(33, all.size)
         dedup.assertNoDuplicates(name)
         if (overflows.isNotEmpty()) throw AssertionError("Text overflows at the largest font ($name):\n  " + overflows.joinToString("\n  "))
     }
