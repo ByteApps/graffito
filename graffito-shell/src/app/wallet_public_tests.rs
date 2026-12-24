@@ -167,6 +167,166 @@ fn public_data_never_answers_for_another_wallet() {
     assert!(st.notebook_spks_for().is_empty() && st.index_rows_from(0, 5).is_empty());
 }
 
+/// What `st` still holds of a wallet: every `needle` a view shows, and every
+/// wallet field that is not empty.
+fn traces(st: &State, needles: &[String]) -> Vec<String> {
+    let view = format!("{:?}", st.view);
+    let mut found: Vec<String> = needles.iter().filter(|n| view.contains(n.as_str())).map(|n| format!("view: {n}")).collect();
+    let mut left = |name: &str, held: bool| {
+        if held {
+            found.push(name.into());
+        }
+    };
+    left("ident", st.ident.is_some());
+    left("store", st.store.is_some());
+    left("material", st.has_material());
+    left("reveal_formats", st.keys.reveal_formats.is_some());
+    left("wallet_public", st.wallet_public.is_some());
+    left("core_rpc_watch", !st.core_rpc_watch.is_empty());
+    left("spending_capable", st.spending_capable || st.view.ui.spending_capable);
+    left("spending_source", st.spending_source.is_some());
+    left("spending_coins", !st.spending_coins.is_empty() || st.spending_scanned);
+    left("change_coins", !st.change_coins.is_empty() || st.change_coins_ctx.is_some());
+    left("notebooks", st.notebooks.is_some() || st.notebooks_fp8.is_some());
+    left("addresses", !st.nb_addrs.is_empty() || !st.xacct_addrs.is_empty());
+    left("selection", !st.selected_coins.is_empty() || !st.mixed_selected.is_empty());
+    left("pending_broadcast", st.pending_broadcast.is_some() || st.wconsol.is_some());
+    left("scan positions", st.last_scan_paths.is_some() || st.pending_spending_sweep_index.is_some());
+    left("unaccepted", !st.unaccepted.is_empty() || st.act_pending_ref.is_some());
+    found
+}
+
+/// A reset through the real action leaves nothing of the old wallet, and a
+/// scan result that arrives after it does not put any of it back.
+#[test]
+fn a_reset_leaves_nothing_of_the_old_wallet() {
+    let mut st = wallet(ABANDON, &[50_000, 20_000], &[30_000], &[9_000]);
+    let (fp8, network, account) = (st.notebooks_fp8.clone().unwrap(), st.network, st.account);
+    let public = st.wallet_public().unwrap().clone();
+    let spend = public.spending.as_ref().unwrap().derive(0, 0).unwrap();
+    let spend_coin = FundingUtxo {
+        txid: "4".repeat(64),
+        vout: 0,
+        value: 7_000,
+        address: spend.address.clone(),
+        chain: 0,
+        index: 0,
+        confirmed: true,
+    };
+    let scan = || SpendingRefreshResult {
+        fp8: fp8.clone(),
+        network,
+        account,
+        scan: Ok(app_core::funding::FundingScan {
+            utxos: vec![spend_coin.clone()],
+            next_change_index: 1,
+            used: Vec::new(),
+            next_receive_index: 1,
+        }),
+    };
+    let change = st.change_coins.clone();
+    let stores = || WalletStoresRefreshResult {
+        purpose: WalletStoresPurpose::Coins,
+        fp8: fp8.clone(),
+        network,
+        account,
+        current_index: None,
+        current_address: None,
+        current_statuses: Vec::new(),
+        current_dropped_lookup: HashMap::new(),
+        current_dropped_unspent: HashMap::new(),
+        results: Vec::new(),
+        change: Ok(change.clone()),
+    };
+
+    // Fill the screens and the session through the real handlers and results.
+    st.on_nb_rename_start(0, String::new());
+    st.on_nb_rename_save("Label-of-the-old-wallet".into());
+    st.update_home();
+    st.update_notebook_list();
+    st.update_settings_identity();
+    st.apply_spending_refresh_result(scan());
+    st.apply_wallet_stores_refresh_result(stores());
+    st.update_spending_ui();
+    st.on_reveal_public();
+    st.update_wallet_coins();
+    st.fees = Some(FeeRates { fastest: 2.0, half_hour: 2.0, hour: 2.0, economy: 2.0, minimum: 1.0 });
+    st.fees_fetched_at = Some(std::time::Instant::now());
+    st.on_consolidate_wallet_open();
+    let mut wc = st.wconsol.take().unwrap_or_else(|| panic!("{}", st.view.ui.status));
+    (wc.dest_addr, wc.rate) = (st.nb_addrs[0].1.clone(), 2.0);
+    st.build_wconsol_confirm(wc);
+    let raw = st.pending_broadcast.as_ref().unwrap_or_else(|| panic!("{}", st.view.ui.status)).raw_hex.clone();
+    st.selected_coins = vec![(spend_coin.txid.clone(), 0)];
+    st.mixed_selected = vec![("spending".into(), spend_coin.txid.clone(), 0)];
+    st.last_scan_paths = Some((3, 4));
+    st.act_pending_ref = Some(spend_coin.txid.clone());
+
+    let short = |s: &str| s[..14].to_string();
+    let mut needles = vec![
+        "Label-of-the-old-wallet".to_string(),
+        public.descriptor.clone().unwrap(),
+        short(&spend.address),
+        short(&public.change(0).unwrap().address),
+        decode_txid_vsize(&raw).unwrap().0[..8].to_string(),
+        "10101010".into(),
+        "20202020".into(),
+        "30303030".into(),
+        "44444444".into(),
+    ];
+    needles.extend(st.nb_addrs.iter().map(|(_, a, _)| short(a)));
+    let before = traces(&st, &needles);
+    assert!(before.len() > 18, "the setup shows too little to prove anything: {before:?}");
+
+    st.load_backend_settings();
+    let node = (st.view.ui.node_options.clone(), st.view.ui.node_index);
+    assert!(!node.0.is_empty());
+    st.dispatch_modals(crate::ModalsAction::ResetIdentity);
+    assert_eq!(st.view.ui.screen, Route::Onboarding);
+    assert_eq!(traces(&st, &needles), Vec::<String>::new(), "after the reset");
+
+    st.apply_spending_refresh_result(scan());
+    st.apply_wallet_stores_refresh_result(stores());
+    assert_eq!(traces(&st, &needles), Vec::<String>::new(), "after late scan results");
+    assert_eq!(st.view.ui.screen, Route::Onboarding);
+
+    // What belongs to the device stays, and a new wallet starts clean.
+    assert_eq!(st.node_urls["regtest"], "http://127.0.0.1:1");
+    assert_eq!((&st.view.ui.node_options, st.view.ui.node_index), (&node.0, node.1));
+    st.activate(&"07".repeat(32), false).unwrap();
+    assert!(!st.spending_capable && st.spending_coins.is_empty() && st.change_coins.is_empty());
+}
+
+/// A worker started for a wallet that has been reset meanwhile (a broadcast,
+/// the reveal that waits for a fingerprint) finds nothing to write to, also
+/// when a new wallet is open by then.
+#[test]
+fn a_late_worker_result_never_reaches_the_next_wallet() {
+    let _g = super::funding_activation_tests::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = take_all();
+    for reset in [false, true] {
+        let mut st = wallet(ABANDON, &[50_000], &[], &[]);
+        st.wallet_poster().post(|st| st.apply_reveal_private(Ok(Some(ABANDON.into()))));
+        if reset {
+            st.dispatch_modals(crate::ModalsAction::ResetIdentity);
+            st.activate(&"07".repeat(32), false).unwrap();
+        }
+        let screen = st.view.ui.screen;
+        st.drain_pending(&mut |_| {}, &mut |_| {});
+        assert_eq!(st.keys.reveal_formats.is_none(), reset);
+        assert_eq!(st.view.ui.screen, if reset { screen } else { Route::PrivateKeys });
+    }
+    // Every worker that carries a wallet's keys or a signed transaction uses it.
+    for (file, src, n) in [
+        ("confirm.rs", include_str!("screens/confirm.rs"), 9),
+        ("settings.rs", include_str!("screens/settings.rs"), 1),
+        ("ui.rs", include_str!("screens/ui.rs"), 2),
+    ] {
+        assert_eq!(src.matches("self.wallet_poster()").count(), n, "{file}");
+    }
+    assert!(!include_str!("screens/confirm.rs").contains(" post(&"), "a broadcast result without the wallet check");
+}
+
 /// Every place outside the tests that names the session key, with how often.
 /// Each one signs, reveals, activates or decrypts. A screen, a check or a scan
 /// that only needs addresses reads `wallet_public()`; a new line here needs a
@@ -180,7 +340,7 @@ fn only_listed_places_read_the_session_key() {
         ("screens/coins.rs", 2),          // signing
         ("screens/compose.rs", 3),        // signing
         ("screens/confirm.rs", 1),        // an old record's input from another account
-        ("screens/modals.rs", 2),         // Speed up of a sweep; the reset
+        ("screens/modals.rs", 1),         // Speed up of a sweep
         ("screens/notebooks.rs", 1),      // open a notebook
         ("screens/quantum_keys.rs", 1),   // a fresh reveal
         ("screens/settings.rs", 3),       // account list, network switch, public keys

@@ -277,6 +277,7 @@ pub fn boot_state(host: Arc<dyn crate::Host>, opts: BootOptions) -> State {
         nb_addrs: Vec::new(),
         xacct_addrs: Vec::new(),
         wallet_public: None,
+        wallet_gen: 0,
         discovery_pending: false,
         wconsol: None,
         spending_capable: false,

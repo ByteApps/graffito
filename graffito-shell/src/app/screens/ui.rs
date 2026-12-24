@@ -276,6 +276,7 @@ pub fn on_act_retry(&mut self, ref_id: String, is_note: bool) {
         self.act_pending_ref = Some(ref_id_s.clone());
         self.update_activity();
         let weak = self.poster.clone();
+        let wallet = self.wallet_poster();
         std::thread::spawn(move || {
             let _net_guard = NetOpGuard::new(weak.clone());
             let client = open_client(&base, net, creds).map_err(|e| e.to_string());
@@ -283,7 +284,7 @@ pub fn on_act_retry(&mut self, ref_id: String, is_note: bool) {
                 .ok_or_else(|| "nothing to rebroadcast".to_string())
                 .and_then(|t| client.and_then(|c| c.fetch_tx_hex(&t).map_err(|e| format!("{e}"))));
             let r = RebroadcastFetchResult { ref_id: ref_id_s, is_note, identity_addr, result };
-            post(&weak, move |st| st.apply_rebroadcast_fetch_result(r));
+            wallet.post(move |st| st.apply_rebroadcast_fetch_result(r));
         });
     }
 
@@ -487,13 +488,14 @@ pub fn on_psbt_broadcast(&mut self) {
         self.view.confirm.wallet_tx_busy = true;
         let creds = self.core_rpc_creds_for(&base, net);
         let weak = self.poster.clone();
+        let wallet = self.wallet_poster();
         std::thread::spawn(move || {
             let _net_guard = NetOpGuard::new(weak.clone());
             let result = open_client(&base, net, creds)
                 .map_err(|e| e.to_string())
                 .and_then(|client| client.broadcast(&raw).map_err(|e| format!("{e}")));
             let r = PsbtBroadcastResult { snap, result };
-            post(&weak, move |st| {
+            wallet.post(move |st| {
                 st.clear_wallet_tx_busy();
                 st.apply_psbt_broadcast_result(r);
             });

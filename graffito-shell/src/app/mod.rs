@@ -475,6 +475,9 @@ pub struct State {
     /// and cleared with it on an identity reset. Read it through
     /// `wallet_public()`, which checks the network and account.
     pub(in crate::app) wallet_public: Option<Arc<WalletPublic>>,
+    /// Counts the wallets forgotten by a reset ([`State::forget_wallet`]), so
+    /// a worker started for one of them cannot write into the next.
+    pub wallet_gen: u64,
     /// Bitcoin Core RPC ranged-watch descriptors (U7,
     /// `../plans/PLAN-graffito-app-core-rpc.md` §2.2's "ranged descriptor
     /// import" finally gets a caller) for the ACTIVE (identity, account,
@@ -1543,6 +1546,7 @@ impl State {
             nb_addrs: Vec::new(),
             xacct_addrs: Vec::new(),
             wallet_public: None,
+            wallet_gen: 0,
             discovery_pending: false,
             wconsol: None,
             spending_capable: false,

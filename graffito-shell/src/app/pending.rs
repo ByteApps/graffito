@@ -92,6 +92,27 @@ pub fn post(poster: &Poster, job: impl FnOnce(&mut State) + Send + 'static) {
     poster.wake();
 }
 
+/// [`post`] for a worker that carries a wallet's keys or a transaction it
+/// signed: the job is dropped when that wallet was reset meanwhile
+/// (`State::forget_wallet`), whether or not another one is open by then.
+pub struct WalletPoster {
+    poster: Poster,
+    gen: u64,
+}
+
+impl WalletPoster {
+    pub fn post(&self, job: impl FnOnce(&mut State) + Send + 'static) {
+        let gen = self.gen;
+        post(&self.poster, move |st| {
+            if st.wallet_gen == gen {
+                job(st)
+            } else {
+                println!("cb: wallet-result stale-drop (reset)");
+            }
+        });
+    }
+}
+
 /// The minimum relay rate (sat/vB) every fee path floors to — the single
 /// source for "the node gave no estimate, so the least it will relay". Used
 /// when a node answers with no/zero estimates (shown plainly, never gated)
@@ -137,6 +158,11 @@ pub fn work_pending() -> bool {
 }
 
 impl State {
+/// A poster for work that belongs to the active wallet only.
+pub fn wallet_poster(&self) -> WalletPoster {
+    WalletPoster { poster: self.poster.clone(), gen: self.wallet_gen }
+}
+
 /// The ONE `Ui::apply-pending` trampoline target (U5): runs every job
 /// queued by [`post`] since the last call, in FIFO arrival order. Takes
 /// the whole batch under the lock via [`take_all`], then runs it with the

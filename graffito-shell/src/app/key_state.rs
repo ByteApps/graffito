@@ -9,6 +9,7 @@
 //! are reached through `State::keys`.
 
 use super::*;
+use crate::UiView;
 
 /// For integration tests that drive a real app or write the keychain: force
 /// and check the in-memory backend first (see
@@ -355,6 +356,179 @@ impl State {
     /// moved on without an activation, so it never answers for another wallet.
     pub(in crate::app) fn wallet_public(&self) -> Option<&Arc<WalletPublic>> {
         self.wallet_public.as_ref().filter(|w| w.network == self.network && w.account == self.account)
+    }
+
+    /// Forget the active wallet: its keys, addresses, descriptors, coins, notes
+    /// and everything half-done with them, in the session and on the screens.
+    /// Device settings, the node logins, contacts and the external wallets
+    /// saved in the config stay.
+    ///
+    /// Both patterns name every field, so a new field of `State` or `KeyState`
+    /// does not compile until it is listed here as kept or cleared. The screens
+    /// start over from their defaults, except what `forget_wallet_views` keeps.
+    /// The counters of running workers stay (each worker releases its own);
+    /// their late results are dropped by the wallet they carry, by the scans
+    /// ended here, or by `wallet_gen` ([`pending::WalletPoster`]).
+    pub(in crate::app) fn forget_wallet(&mut self) {
+        #[rustfmt::skip]
+        let State {
+            // Kept: the device, not the wallet.
+            data_dir: _, network: _, node_urls: _, explorers: _, core_rpc_save_creds: _,
+            core_rpc_migrate_pending: _, core_rpc_login_asked: _, core_rpc_old_login_void: _, chunk:
+            _, lock_time_policy: _, settled_route: _, pushed: _, effects: _, poster: _, host: _,
+            offline_default_node: _, fees: _, usd: _, fees_fetched_at: _, fees_inflight: _,
+            fees_fetch_gen: _, fees_failed: _, fees_node: _, fees_no_estimate: _,
+            fees_inflight_since: _, pq_pw_cost: _, pq_mlkem_user_off: _, compose_defaults: _,
+            pq_level: _, icloud_backup: _, terms_accepted: _, auto_unlock: _, block_screenshots: _,
+            block_screenshots_saved: _, saved_key_present: _, welcome_answers: _,
+            create_replace_ack: _, boot_check_pending: _, welcome_busy: _, new_word_count: _,
+            funding_wallets: _, funding_act_gen: _, payfrom_scan_gen: _, refresh_scan_gen: _,
+            bump_fetch_gen: _, scan_gate: _, spending_scan_follows: _, contacts: _, tombstones: _,
+            last_sync: _,
+            // Reset below through their own functions.
+            view: _, home_notes_shown: _,
+            // Cleared.
+            ident, store, bump_after_fees, to_address, pq_recipient_cache, pq_pending_replace,
+            mixed_est_shown, funding, built_psbt, signed_psbt, active_funding_id, watch_spend,
+            watch_bump, watch_note, wallet_public, notebooks, notebooks_fp8, wconsol,
+            spending_source, change_coins_ctx, last_scan_paths, pending_spending_sweep_index,
+            act_pending_ref, funding_act, payfrom_scan, refresh_scan, bump_fetch,
+            spending_scan_joined, pending_broadcast, tx_lock_time_override, only_senders,
+            unaccepted, to_addresses_extra, compose_overrides, selected_coins, quiz_indices,
+            funding_coins, ur_frames, nb_addrs, xacct_addrs, core_rpc_watch, spending_coins,
+            change_coins, mixed_selected, payfrom_expanded_source, payfrom_active_source,
+            payfrom_wallet_coins, change_choice, picking_extra, pq_passphrase_verified,
+            coins_overridden, consolidate_coins, compose_oversize, discovery_pending,
+            spending_capable, spending_scanned, nb_expanded, sp_expanded, payfrom_aligning,
+            compose_busy, payfrom_manual, wallet_tx_busy, account, nb_index, compose_fold_shown,
+            funding_change_index, scan_partial_new, wallet_gen, keys,
+        } = self;
+        *wallet_gen += 1;
+        #[rustfmt::skip]
+        let KeyState {
+            core_rpc_session_creds: _, core_rpc_login_dropped: _,
+            pq_passphrase_generated, pq_imported, material, pending_import, pending_mnemonic,
+            dice_rolls, reveal_formats,
+        } = keys;
+        *pq_passphrase_generated = None;
+        *pq_imported = None; // read again from its own keychain item when needed
+        *material = None;
+        *pending_import = None;
+        *pending_mnemonic = None;
+        *dice_rolls = Zeroizing::new(String::new());
+        *reveal_formats = None;
+        *ident = None;
+        *store = None;
+        *bump_after_fees = None;
+        *to_address = None;
+        *pq_recipient_cache = None;
+        *pq_pending_replace = None;
+        *mixed_est_shown = None;
+        *funding = None;
+        *built_psbt = None;
+        *signed_psbt = None;
+        *active_funding_id = None;
+        *watch_spend = None;
+        *watch_bump = None;
+        *watch_note = None;
+        *wallet_public = None;
+        *notebooks = None;
+        *notebooks_fp8 = None;
+        *wconsol = None;
+        *spending_source = None;
+        *change_coins_ctx = None;
+        *last_scan_paths = None;
+        *pending_spending_sweep_index = None;
+        *act_pending_ref = None;
+        *funding_act = None;
+        *payfrom_scan = None;
+        *refresh_scan = None;
+        *bump_fetch = None;
+        *spending_scan_joined = None;
+        *pending_broadcast = None;
+        *tx_lock_time_override = None;
+        only_senders.clear();
+        unaccepted.clear();
+        to_addresses_extra.clear();
+        compose_overrides.clear();
+        selected_coins.clear();
+        quiz_indices.clear();
+        funding_coins.clear();
+        ur_frames.clear();
+        nb_addrs.clear();
+        xacct_addrs.clear();
+        core_rpc_watch.clear();
+        spending_coins.clear();
+        change_coins.clear();
+        mixed_selected.clear();
+        payfrom_expanded_source.clear();
+        payfrom_active_source.clear();
+        payfrom_wallet_coins.clear();
+        change_choice.clear();
+        *picking_extra = false;
+        *pq_passphrase_verified = false;
+        *coins_overridden = false;
+        *consolidate_coins = false;
+        *compose_oversize = false;
+        *discovery_pending = false;
+        *spending_capable = false;
+        *spending_scanned = false;
+        *nb_expanded = false;
+        *sp_expanded = false;
+        *payfrom_aligning = false;
+        *compose_busy = false;
+        *payfrom_manual = false;
+        *wallet_tx_busy = false;
+        *account = 0;
+        *nb_index = 0;
+        *compose_fold_shown = 0;
+        *funding_change_index = 0;
+        *scan_partial_new = 0;
+        self.reset_session_lists();
+        self.forget_wallet_views();
+    }
+
+    /// Every screen back to its default, except what belongs to the device or
+    /// to work still running.
+    fn forget_wallet_views(&mut self) {
+        let old = std::mem::take(&mut self.view);
+        let v = &mut self.view;
+        v.onboarding = old.onboarding;
+        v.terms = old.terms;
+        v.info = old.info;
+        v.modals.ready = old.modals.ready;
+        v.quantum_keys.pq_key_level = old.quantum_keys.pq_key_level;
+        v.quantum_keys.pq_desc_512 = old.quantum_keys.pq_desc_512;
+        v.quantum_keys.pq_desc_768 = old.quantum_keys.pq_desc_768;
+        v.quantum_keys.pq_desc_1024 = old.quantum_keys.pq_desc_1024;
+        v.settings.settings_network = old.settings.settings_network;
+        v.settings.block_screenshots = old.settings.block_screenshots;
+        v.settings.node_core_save_creds = old.settings.node_core_save_creds;
+        v.ui = UiView {
+            screen: old.ui.screen,
+            net_busy: old.ui.net_busy,
+            wallet_scan_busy: old.ui.wallet_scan_busy,
+            fees_pending: old.ui.fees_pending,
+            toast_nonce: old.ui.toast_nonce,
+            safe_top: old.ui.safe_top,
+            safe_bottom: old.ui.safe_bottom,
+            icloud_enabled: old.ui.icloud_enabled,
+            terms_accept_mode: old.ui.terms_accept_mode,
+            apple_platform: old.ui.apple_platform,
+            desktop_platform: old.ui.desktop_platform,
+            biometric_name: old.ui.biometric_name,
+            contacts: old.ui.contacts,
+            node_is_core: old.ui.node_is_core,
+            node_is_electrum: old.ui.node_is_electrum,
+            node_backend_label: old.ui.node_backend_label,
+            new_word_count: old.ui.new_word_count,
+            focus_back_scope_nonce: old.ui.focus_back_scope_nonce,
+            nav_back_nonce: old.ui.nav_back_nonce,
+            ..Default::default()
+        };
+        self.load_backend_settings();
+        self.update_compose_defaults_ui();
+        self.refresh_funding_list();
     }
 
     /// Session lists that start over with every activation and store reload.

@@ -2010,10 +2010,10 @@ pub fn on_reveal_public(&mut self) {
     /// only matters for the watchdog — but one shape for all platforms.
     pub fn on_reveal_private(&mut self) {
         self.view.ui.status = "".into();
-        let weak = self.poster.clone();
+        let wallet = self.wallet_poster();
         std::thread::spawn(move || {
             let r = keychain::reveal_secret(KEYCHAIN_ACCOUNT, "reveal your keys");
-            post(&weak, move |st| st.apply_reveal_private(r));
+            wallet.post(move |st| st.apply_reveal_private(r));
         });
     }
 

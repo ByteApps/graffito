@@ -7,7 +7,7 @@ use app_core::keyexport::export_formats;
 use app_core::notebooks::NotebookIndex;
 use app_core::notes_core::address::p2tr_script_pubkey;
 use app_core::notes_core::Network;
-use app_core::spending::{can_derive_spending, derive_spending_key, source_window_spks, window_spks};
+use app_core::spending::{can_derive_spending, derive_spending_key, source_window_spks};
 
 const MNEMONIC: &str =
     "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
@@ -29,6 +29,18 @@ fn keys(net: Network, account: u32) -> Vec<(&'static str, String)> {
     ]
 }
 
+/// The BIP-86 account xpub of the test mnemonic, derived with the bitcoin
+/// crate alone.
+fn account_xpub(net: Network, account: u32) -> String {
+    use bitcoin::bip32::{ChildNumber, Xpriv, Xpub};
+    let secp = bitcoin::secp256k1::Secp256k1::new();
+    let seed = bip39::Mnemonic::parse(MNEMONIC).unwrap().to_seed("");
+    let coin = if net == Network::Mainnet { 0 } else { 1 };
+    let path = [86, coin, account].map(|n| ChildNumber::from_hardened_idx(n).unwrap());
+    let master = Xpriv::new_master(app_core::derive::btc_network(net), &seed).unwrap();
+    Xpub::from_priv(&secp, &master.derive_priv(&secp, &path).unwrap()).to_string()
+}
+
 #[test]
 fn every_answer_equals_the_seed_derived_one() {
     let mut ix = NotebookIndex::new();
@@ -45,8 +57,10 @@ fn every_answer_equals_the_seed_derived_one() {
 
                 assert_eq!(public.hierarchical, key.is_hierarchical(), "{at}");
                 assert_eq!(public.multi_notebook, key.is_multi_notebook(), "{at}");
-                let formats = export_formats(&text, net, account, 3).unwrap();
-                assert_eq!(public.descriptor, formats.descriptor, "{at}");
+                match &public.descriptor {
+                    Some(d) => assert!(d.contains(&account_xpub(net, account)), "{at}: {d}"),
+                    None => assert!(matches!(kind, "wif" | "hex"), "{at}"),
+                }
 
                 for i in [0u32, 1, 2, 5, 41, 999] {
                     let want = realize(&key, net, account, i).unwrap();
@@ -81,9 +95,15 @@ fn every_answer_equals_the_seed_derived_one() {
                         assert_eq!(got.address, want.address, "{at} spending {chain}/{index}");
                         assert_eq!(got.spk, want.script_pubkey, "{at} spending {chain}/{index}");
                     }
-                    let window = source_window_spks(src, 8).unwrap();
-                    assert_eq!(window, window_spks(&key, net, account, 8).unwrap(), "{at}");
-                    assert_eq!(window.len(), 16, "{at}");
+                    let mut window = source_window_spks(src, 8).unwrap();
+                    let mut want: Vec<_> = [0u32, 1]
+                        .iter()
+                        .flat_map(|chain| (0..8).map(move |i| (*chain, i)))
+                        .map(|(c, i)| derive_spending_key(&key, net, account, c, i).unwrap().script_pubkey)
+                        .collect();
+                    window.sort();
+                    want.sort();
+                    assert_eq!(window, want, "{at}");
                 }
             }
         }
@@ -103,27 +123,40 @@ fn published_bip86_addresses() {
         public.change(0).unwrap().address,
         "bc1p3qkhfews2uk44qtvauqyr2ttdsw7svhkl9nkm9s9c3x4ax5h60wqwruhk7"
     );
+    let xpub = "xpub6BgBgsespWvERF3LHQu6CnqdvfEvtMcQjYrcRzx53QJjSxarj2afYWcLteoGVky7D3UKDP9QyrLprQ3VCECoY49yfdDEHGCtMMj92pReUsQ";
+    assert!(public.descriptor.unwrap().contains(xpub));
 }
 
-/// A watch-only wallet keeps its own rules: no spending wallet, no change
-/// leaf to sign for, a fixed descriptor has one address.
+/// A watch-only wallet (a ranged descriptor, a bare account xpub, one fixed
+/// address) shows the addresses of the seed it was exported from, and keeps
+/// its own rules: no spending wallet, no change leaf to sign for.
 #[test]
-fn watch_only_equals_the_descriptor() {
-    let net = Network::Mainnet;
-    let ranged = export_formats(MNEMONIC, net, 0, 0).unwrap().descriptor.unwrap();
-    let src = app_core::funding::FundingSource::parse(&ranged, net).unwrap();
-    let fixed = src.definite(0, 0).unwrap().to_string();
-    for text in [ranged, fixed] {
-        let key = parse_key_material(&text, net).unwrap();
-        let public = WalletPublic::new(&text, net, 0).unwrap();
-        assert_eq!(public.multi_notebook, key.is_multi_notebook());
-        assert!(!public.hierarchical && public.spending.is_none());
-        assert_eq!(public.descriptor.as_deref(), Some(text.as_str()));
-        for i in [0u32, 1, 5] {
-            let want = realize(&key, net, 0, i).ok().map(|id| (id.output_x(), id.address));
-            assert_eq!(public.notebook(i).ok().map(|l| (l.output_x, l.address)), want, "0/{i}");
-            assert!(public.change(i).is_err());
+fn watch_only_shows_the_seeds_addresses() {
+    let seed_key = |net| parse_key_material(MNEMONIC, net).unwrap();
+    for net in NETWORKS {
+        let xpub = account_xpub(net, 0);
+        let ranged = export_formats(MNEMONIC, net, 0, 0).unwrap().descriptor.unwrap();
+        let src = app_core::funding::FundingSource::parse(&ranged, net).unwrap();
+        let fixed = src.definite(0, 0).unwrap().to_string();
+        for (kind, text) in [("ranged", ranged), ("xpub", xpub.clone()), ("fixed", fixed)] {
+            let at = format!("{kind} {}", net.as_str());
+            let many = kind != "fixed";
+            let public = WalletPublic::new(&text, net, 0).unwrap();
+            assert_eq!(public.multi_notebook, many, "{at}");
+            assert!(!public.hierarchical && public.spending.is_none(), "{at}");
+            assert!(public.descriptor.as_ref().unwrap().contains(&xpub), "{at}");
+            for i in [0u32, 1, 5] {
+                let want = realize(&seed_key(net), net, 0, i).unwrap();
+                let got = public.notebook(i).ok().map(|l| (l.output_x, l.address));
+                assert_eq!(got, (many || i == 0).then(|| (want.output_x(), want.address)), "{at} 0/{i}");
+                assert!(public.change(i).is_err(), "{at}");
+            }
+            let change = public.change_source().unwrap();
+            assert_eq!(change.is_ranged(), many, "{at}");
+            if many {
+                let want = realize_change(&seed_key(net), net, 0, 1).unwrap();
+                assert_eq!(change.derive(1, 1).unwrap().address, want.address, "{at} 1/1");
+            }
         }
-        assert_eq!(public.change_source().unwrap().is_ranged(), key.is_multi_notebook());
     }
 }

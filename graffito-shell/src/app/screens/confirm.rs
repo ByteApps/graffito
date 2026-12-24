@@ -1013,13 +1013,14 @@ pub fn on_confirm_broadcast(&mut self) {
                 let raw = pending.raw_hex.clone();
                 let creds = self.core_rpc_creds_for(&base, net);
                 let weak = self.poster.clone();
+                let wallet = self.wallet_poster();
                 std::thread::spawn(move || {
                     let _net_guard = NetOpGuard::new(weak.clone());
                     let result = open_client(&base, net, creds)
                         .map_err(|e| e.to_string())
                         .and_then(|client| client.broadcast(&raw).map_err(|e| format!("{e}")));
                     let r = NotebookComposeResult { note_id, fee, vsize, to, private, pq_flags, result };
-                    post(&weak, move |st| {
+                    wallet.post(move |st| {
                         st.clear_compose_busy();
                         st.apply_notebook_compose_result(r);
                     });
@@ -1052,6 +1053,7 @@ pub fn on_confirm_broadcast(&mut self) {
                 let vsize = pending.vsize;
                 let creds = self.core_rpc_creds_for(&base, net);
                 let weak = self.poster.clone();
+                let wallet = self.wallet_poster();
                 std::thread::spawn(move || {
                     let _net_guard = NetOpGuard::new(weak.clone());
                     let result = open_client(&base, net, creds)
@@ -1076,7 +1078,7 @@ pub fn on_confirm_broadcast(&mut self) {
                         source,
                         result,
                     };
-                    post(&weak, move |st| {
+                    wallet.post(move |st| {
                         st.clear_compose_busy();
                         st.apply_spending_compose_result(r);
                     });
@@ -1113,6 +1115,7 @@ pub fn on_confirm_broadcast(&mut self) {
                 let vsize = pending.vsize;
                 let creds = self.core_rpc_creds_for(&base, net);
                 let weak = self.poster.clone();
+                let wallet = self.wallet_poster();
                 std::thread::spawn(move || {
                     let _net_guard = NetOpGuard::new(weak.clone());
                     let result = open_client(&base, net, creds)
@@ -1141,7 +1144,7 @@ pub fn on_confirm_broadcast(&mut self) {
                         spending_source,
                         result,
                     };
-                    post(&weak, move |st| {
+                    wallet.post(move |st| {
                         st.clear_compose_busy();
                         st.apply_mixed_compose_result(r);
                     });
@@ -1169,13 +1172,14 @@ pub fn on_confirm_broadcast(&mut self) {
                 let raw = pending.raw_hex.clone();
                 let creds = self.core_rpc_creds_for(&base, net);
                 let weak = self.poster.clone();
+                let wallet = self.wallet_poster();
                 std::thread::spawn(move || {
                     let _net_guard = NetOpGuard::new(weak.clone());
                     let result = open_client(&base, net, creds)
                         .map_err(|e| e.to_string())
                         .and_then(|client| client.broadcast(&raw).map_err(|e| format!("{e}")));
                     let r = SweepBroadcastResult { snap, result };
-                    post(&weak, move |st| {
+                    wallet.post(move |st| {
                         st.clear_wallet_tx_busy();
                         st.apply_sweep_broadcast_result(r);
                     });
@@ -1194,13 +1198,14 @@ pub fn on_confirm_broadcast(&mut self) {
                 let raw = pending.raw_hex.clone();
                 let creds = self.core_rpc_creds_for(&base, net);
                 let weak = self.poster.clone();
+                let wallet = self.wallet_poster();
                 std::thread::spawn(move || {
                     let _net_guard = NetOpGuard::new(weak.clone());
                     let result = open_client(&base, net, creds)
                         .map_err(|e| e.to_string())
                         .and_then(|client| client.broadcast(&raw).map_err(|e| format!("{e}")));
                     let r = ConsolidateBroadcastResult { snap, result };
-                    post(&weak, move |st| {
+                    wallet.post(move |st| {
                         st.clear_wallet_tx_busy();
                         st.apply_consolidate_broadcast_result(r);
                     });
@@ -1219,13 +1224,14 @@ pub fn on_confirm_broadcast(&mut self) {
                 let raw = pending.raw_hex.clone();
                 let creds = self.core_rpc_creds_for(&base, net);
                 let weak = self.poster.clone();
+                let wallet = self.wallet_poster();
                 std::thread::spawn(move || {
                     let _net_guard = NetOpGuard::new(weak.clone());
                     let result = open_client(&base, net, creds)
                         .map_err(|e| e.to_string())
                         .and_then(|client| client.broadcast(&raw).map_err(|e| format!("{e}")));
                     let r = WConsolBroadcastResult { snap, result };
-                    post(&weak, move |st| {
+                    wallet.post(move |st| {
                         st.clear_wallet_tx_busy();
                         st.apply_wconsol_broadcast_result(r);
                     });
@@ -1244,13 +1250,14 @@ pub fn on_confirm_broadcast(&mut self) {
                 let raw = pending.raw_hex.clone();
                 let creds = self.core_rpc_creds_for(&base, net);
                 let weak = self.poster.clone();
+                let wallet = self.wallet_poster();
                 std::thread::spawn(move || {
                     let _net_guard = NetOpGuard::new(weak.clone());
                     let result = open_client(&base, net, creds)
                         .map_err(|e| e.to_string())
                         .and_then(|client| client.broadcast(&raw).map_err(|e| format!("{e}")));
                     let r = SpendingConsolidateResult { snap, result };
-                    post(&weak, move |st| {
+                    wallet.post(move |st| {
                         st.clear_wallet_tx_busy();
                         st.apply_spending_consolidate_result(r);
                     });
@@ -1311,13 +1318,14 @@ pub fn on_confirm_broadcast(&mut self) {
                 let txid = pending.txid.clone();
                 let creds = self.core_rpc_creds_for(&base, net);
                 let weak = self.poster.clone();
+                let wallet = self.wallet_poster();
                 std::thread::spawn(move || {
                     let _net_guard = NetOpGuard::new(weak.clone());
                     let result = open_client(&base, net, creds)
                         .map_err(|e| e.to_string())
                         .and_then(|client| client.broadcast(&raw).map_err(|e| format!("{e}")));
                     let r = ActBumpResult { ref_id, txid, fee, new_rate, result };
-                    post(&weak, move |st| st.apply_act_bump_result(r));
+                    wallet.post(move |st| st.apply_act_bump_result(r));
                 });
             }
             PendingPayload::Rebroadcast { ref_id } => {
@@ -1333,13 +1341,14 @@ pub fn on_confirm_broadcast(&mut self) {
                 let raw = pending.raw_hex.clone();
                 let creds = self.core_rpc_creds_for(&base, net);
                 let weak = self.poster.clone();
+                let wallet = self.wallet_poster();
                 std::thread::spawn(move || {
                     let _net_guard = NetOpGuard::new(weak.clone());
                     let result = open_client(&base, net, creds)
                         .map_err(|e| e.to_string())
                         .and_then(|client| client.broadcast(&raw).map_err(|e| format!("{e}")));
                     let r = ActRetryResult { ref_id, result };
-                    post(&weak, move |st| st.apply_act_retry_result(r));
+                    wallet.post(move |st| st.apply_act_retry_result(r));
                 });
             }
         }
