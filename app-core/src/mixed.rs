@@ -731,7 +731,10 @@ pub fn build_wallet_sweep_mixed(
     fee_rate: f64,
     lock_time: u32,
 ) -> Result<notes_core::tx::NoteTx, Error> {
-    let mut inputs: Vec<notes_core::tx::MixedInput> = Vec::new();
+    // Sized up front: a Vec that grows frees its old buffer with the keys in it.
+    let count = notebook_sources.iter().map(|s| s.utxos.len()).sum::<usize>()
+        + spending.as_ref().map_or(0, |(_, _, _, coins)| coins.len());
+    let mut inputs: Vec<notes_core::tx::MixedInput> = Vec::with_capacity(count);
 
     for src in notebook_sources {
         let prevout_spk = notes_core::address::p2tr_script_pubkey(&src.output_x);

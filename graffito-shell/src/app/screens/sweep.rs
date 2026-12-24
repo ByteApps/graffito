@@ -311,12 +311,14 @@ pub fn build_sweep_confirm(&mut self, dest: String, rate: f64) {
         return;
     };
     let Ok(material) = parse_key_material(&material_str, net) else { return };
+    // This Vec and `change_idents` are sized up front: a Vec that grows frees
+    // its old buffer with the keys in it.
     let mut idents: Vec<(
         u32,
         app_core::notes_core::bundle::Identity,
         Vec<app_core::notes_core::tx::Utxo>,
         String,
-    )> = Vec::new();
+    )> = Vec::with_capacity(s.notebooks.as_ref().map_or(0, |ix| ix.active(s.account).count()));
     if let Some(ix) = &s.notebooks {
         for m in ix.active(s.account) {
             let Some(store) = s.notebook_store(m.index) else { continue };
@@ -356,7 +358,7 @@ pub fn build_sweep_confirm(&mut self, dest: String, rate: f64) {
         app_core::notes_core::bundle::Identity,
         Vec<app_core::notes_core::tx::Utxo>,
         Vec<app_core::chain::ChangeCoin>,
-    )> = Vec::new();
+    )> = Vec::with_capacity(s.change_coins.len());
     {
         let mut seen_idx: Vec<u32> = Vec::new();
         for c in &s.change_coins {

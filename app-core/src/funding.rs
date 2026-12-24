@@ -160,9 +160,17 @@ impl FundingSource {
     /// Key origins `[fingerprint/path]` are preserved when present.
     pub fn parse(input: &str, network: notes_core::Network) -> Result<Self, Error> {
         let s = input.trim();
-        let desc_str = if is_bare_xpub(s) { format!("tr({s}/<0;1>/*)") } else { s.to_string() };
+        // The text may hold a private key: borrowed, or wrapped in a buffer
+        // that is wiped on drop (`concat` sizes it up front).
+        let wrapped;
+        let desc_str: &str = if is_bare_xpub(s) {
+            wrapped = zeroize::Zeroizing::new(["tr(", s, "/<0;1>/*)"].concat());
+            &wrapped
+        } else {
+            s
+        };
 
-        let desc = Descriptor::<DescriptorPublicKey>::from_str(&desc_str)
+        let desc = Descriptor::<DescriptorPublicKey>::from_str(desc_str)
             // The parser's error quotes the text, which may hold a private key.
             .map_err(|_| Error::Funding("bad descriptor".into()))?;
 

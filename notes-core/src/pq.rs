@@ -440,14 +440,22 @@ const PUBLIC_LABEL: &str = "GRAFFITO ML-KEM PUBLIC KEY";
 const ARMOR_VERSION: u8 = 0x01;
 const ARMOR_LINE_LEN: usize = 64;
 
-fn armor_wrap(label: &str, payload: &[u8]) -> String {
+/// Every buffer here is wiped on drop and sized up front, never grown: the
+/// payload may be a private key's seed.
+fn armor_wrap(label: &str, payload: &[u8]) -> Zeroizing<String> {
     use base64::Engine as _;
-    let b64 = base64::engine::general_purpose::STANDARD.encode(payload);
-    let mut out = String::with_capacity(b64.len() + b64.len() / ARMOR_LINE_LEN + 64);
+    let b64_len = base64::encoded_len(payload.len(), true).expect("an armor payload is small");
+    let mut b64 = Zeroizing::new(vec![0u8; b64_len]);
+    base64::engine::general_purpose::STANDARD
+        .encode_slice(payload, &mut b64)
+        .expect("the buffer has the encoded length");
+    let marks = "-----BEGIN -----\n-----END -----\n".len() + 2 * label.len();
+    let mut out =
+        Zeroizing::new(String::with_capacity(marks + b64_len + b64_len.div_ceil(ARMOR_LINE_LEN)));
     out.push_str("-----BEGIN ");
     out.push_str(label);
     out.push_str("-----\n");
-    for chunk in b64.as_bytes().chunks(ARMOR_LINE_LEN) {
+    for chunk in b64.chunks(ARMOR_LINE_LEN) {
         out.push_str(std::str::from_utf8(chunk).expect("base64 is ascii"));
         out.push('\n');
     }
@@ -458,8 +466,9 @@ fn armor_wrap(label: &str, payload: &[u8]) -> String {
 }
 
 /// Liberal about whitespace/line length inside the body, strict about the
-/// BEGIN/END magic labels: returns the decoded payload bytes.
-fn armor_unwrap(label: &str, armored: &str) -> Result<Vec<u8>, Error> {
+/// BEGIN/END magic labels: returns the decoded payload bytes. Both buffers are
+/// wiped on drop and sized up front, never grown.
+fn armor_unwrap(label: &str, armored: &str) -> Result<Zeroizing<Vec<u8>>, Error> {
     use base64::Engine as _;
     let begin = format!("-----BEGIN {label}-----");
     let end = format!("-----END {label}-----");
@@ -468,15 +477,18 @@ fn armor_unwrap(label: &str, armored: &str) -> Result<Vec<u8>, Error> {
     let end_pos =
         armored[after_begin..].find(&end).ok_or(Error::Decode("pq armor: missing END label"))?;
     let body = &armored[after_begin..after_begin + end_pos];
-    let b64: String = body.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut b64 = Zeroizing::new(String::with_capacity(body.len()));
+    b64.extend(body.chars().filter(|c| !c.is_whitespace()));
+    let mut raw = Zeroizing::new(Vec::with_capacity(base64::decoded_len_estimate(b64.len())));
     base64::engine::general_purpose::STANDARD
-        .decode(b64.as_bytes())
-        .map_err(|_| Error::Decode("pq armor: bad base64"))
+        .decode_vec(b64.as_bytes(), &mut raw)
+        .map_err(|_| Error::Decode("pq armor: bad base64"))?;
+    Ok(raw)
 }
 
 /// Export a keypair's PRIVATE (seed) form: `0x01 || alg_id(1) || seed(64)`.
-pub fn export_private(alg: MlKemAlg, seed: &[u8; 64]) -> String {
-    let mut payload = Vec::with_capacity(2 + 64);
+pub fn export_private(alg: MlKemAlg, seed: &[u8; 64]) -> Zeroizing<String> {
+    let mut payload = Zeroizing::new(Vec::with_capacity(2 + 64));
     payload.push(ARMOR_VERSION);
     payload.push(alg.id());
     payload.extend_from_slice(seed);
@@ -484,7 +496,7 @@ pub fn export_private(alg: MlKemAlg, seed: &[u8; 64]) -> String {
 }
 
 /// Import an armored private key, returning `(alg, seed)`.
-pub fn import_private(armored: &str) -> Result<(MlKemAlg, [u8; 64]), Error> {
+pub fn import_private(armored: &str) -> Result<(MlKemAlg, Zeroizing<[u8; 64]>), Error> {
     let payload = armor_unwrap(PRIVATE_LABEL, armored)?;
     if payload.len() != 2 + 64 {
         return Err(Error::Decode("pq armor: bad private-key payload length"));
@@ -493,7 +505,7 @@ pub fn import_private(armored: &str) -> Result<(MlKemAlg, [u8; 64]), Error> {
         return Err(Error::Decode("pq armor: unsupported version byte"));
     }
     let alg = MlKemAlg::from_id(payload[1]).ok_or(Error::Decode("pq armor: unknown alg id"))?;
-    let mut seed = [0u8; 64];
+    let mut seed = Zeroizing::new([0u8; 64]);
     seed.copy_from_slice(&payload[2..]);
     Ok((alg, seed))
 }
@@ -504,7 +516,7 @@ pub fn export_public(alg: MlKemAlg, ek: &[u8]) -> String {
     payload.push(ARMOR_VERSION);
     payload.push(alg.id());
     payload.extend_from_slice(ek);
-    armor_wrap(PUBLIC_LABEL, &payload)
+    std::mem::take(&mut *armor_wrap(PUBLIC_LABEL, &payload))
 }
 
 /// Import an armored public key, returning `(alg, ek)`.
@@ -1704,6 +1716,45 @@ mod tests {
     /// Every [`PwCost`] preset must itself be a valid, decodable Argon2
     /// parameter triple — otherwise a note sealed under that preset could
     /// never be unlocked by anyone, sender included.
+    /// The armor before its buffers were wiped and sized up front.
+    fn old_armor_wrap(label: &str, payload: &[u8]) -> String {
+        use base64::Engine as _;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(payload);
+        let mut out = String::with_capacity(b64.len() + b64.len() / ARMOR_LINE_LEN + 64);
+        out.push_str("-----BEGIN ");
+        out.push_str(label);
+        out.push_str("-----\n");
+        for chunk in b64.as_bytes().chunks(ARMOR_LINE_LEN) {
+            out.push_str(std::str::from_utf8(chunk).expect("base64 is ascii"));
+            out.push('\n');
+        }
+        out.push_str("-----END ");
+        out.push_str(label);
+        out.push_str("-----\n");
+        out
+    }
+
+    /// Same bytes as before, and the one output buffer is never reallocated (a
+    /// reallocation frees an unwiped part of the key).
+    #[test]
+    fn armor_is_byte_identical_and_never_reallocates() {
+        for label in [PRIVATE_LABEL, PUBLIC_LABEL] {
+            for len in [0usize, 1, 47, 48, 49, 66, 96, 802, 1186, 1570] {
+                let payload: Vec<u8> = (0..len).map(|i| (i * 7) as u8).collect();
+                let got = armor_wrap(label, &payload);
+                assert_eq!(*got, old_armor_wrap(label, &payload), "{label} {len}");
+                assert_eq!(got.capacity(), got.len(), "{label} {len}: the buffer was sized wrong");
+                let raw = armor_unwrap(label, &got).unwrap();
+                assert_eq!(*raw, payload, "{label} {len}");
+                assert_eq!(raw.capacity(), len.div_ceil(3) * 3, "{label} {len}: the payload buffer grew");
+            }
+        }
+        // The types callers get wipe on drop.
+        let armor: Zeroizing<String> = export_private(MlKemAlg::MlKem768, &[0x42; 64]);
+        let (_, seed): (_, Zeroizing<[u8; 64]>) = import_private(&armor).unwrap();
+        assert_eq!(*seed, [0x42; 64]);
+    }
+
     #[test]
     fn every_pw_cost_preset_passes_validation() {
         for cost in PwCost::ALL {

@@ -199,7 +199,7 @@ fn armor_round_trip_all_levels_private_and_public() {
         assert!(priv_armor.contains("END GRAFFITO ML-KEM PRIVATE KEY"));
         let (alg2, seed2) = import_private(&priv_armor).unwrap();
         assert_eq!(alg2, alg);
-        assert_eq!(&seed2, kp.seed());
+        assert_eq!(&*seed2, kp.seed());
 
         let pub_armor = export_public(alg, kp.ek());
         assert!(pub_armor.contains("BEGIN GRAFFITO ML-KEM PUBLIC KEY"));
@@ -213,7 +213,7 @@ fn armor_round_trip_all_levels_private_and_public() {
         let squished = priv_armor.replace('\n', "   \n  ");
         let (alg4, seed4) = import_private(&squished).unwrap();
         assert_eq!(alg4, alg);
-        assert_eq!(&seed4, kp.seed());
+        assert_eq!(&*seed4, kp.seed());
     }
 }
 

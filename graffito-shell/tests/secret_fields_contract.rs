@@ -554,3 +554,119 @@ fn session_rpc_password_is_never_copied_plain() {
         }
     }
 }
+
+/// The `let` statements of `src` that make a Vec whose items hold a private
+/// key inline: those not sized up front (`with_capacity`), and the number of
+/// those that are. `Vec<Zeroizing<_>>` and `Vec<InputKey>` hold pointers and
+/// are not meant.
+fn key_vecs(src: &str) -> (Vec<String>, usize) {
+    let code: String = code_lines(src).map(str::trim).collect::<Vec<_>>().join(" ");
+    let holds_key = |s: &str| {
+        s.contains("idents")
+            || s.split(|c: char| !c.is_alphanumeric())
+                .any(|w| ["Identity", "AppIdentity", "MixedInput", "MlKemSecret", "MlKemKeypair", "SpendingKey"].contains(&w))
+    };
+    let (sized, growing): (Vec<&str>, Vec<&str>) = code
+        .split("let ")
+        .skip(1)
+        .map(|s| s.split(';').next().unwrap_or(s))
+        .filter(|s| {
+            let (left, right) = s.split_once(" = ").unwrap_or((s, ""));
+            let makes = left.contains("Vec<") || right.starts_with("Vec::");
+            makes && holds_key(left)
+        })
+        .partition(|s| s.contains(" = Vec::with_capacity("));
+    (growing.into_iter().map(str::to_string).collect(), sized.len())
+}
+
+/// A Vec that grows moves its items and frees the old buffer unwiped, so a Vec
+/// of keys is sized before the first one goes in.
+#[test]
+fn vecs_of_keys_never_grow() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut files = Vec::new();
+    for dir in ["app-core/src", "notes-core/src", "graffito-shell/src", "graffito-ffi/src"] {
+        rust_files(&root.join(dir), &mut files);
+    }
+    let mut sized = 0;
+    for f in &files {
+        if f.to_string_lossy().ends_with("_tests.rs") {
+            continue;
+        }
+        let src = std::fs::read_to_string(f).unwrap();
+        let src = without_tests(&src);
+        let (bad, n) = key_vecs(src);
+        assert!(bad.is_empty(), "{}: size this Vec of keys up front: {bad:?}", f.display());
+        sized += n;
+    }
+    assert!(sized >= 5, "the scan found only {sized} Vecs of keys: did the code move?");
+    // negative controls
+    for bad in [
+        "let mut inputs: Vec<notes_core::tx::MixedInput> = Vec::new();",
+        "let mut idents = Vec::new();",
+        "let v: Result<Vec<(u32, bundle::Identity)>, Error> = m.iter().map(f).collect();",
+    ] {
+        assert_eq!(key_vecs(bad).0.len(), 1, "{bad}");
+    }
+    let good = "let mut idents: Vec<(u32, Identity)> =\n    Vec::with_capacity(n);";
+    assert_eq!(key_vecs(good), (Vec::new(), 1));
+}
+
+/// Text pasted as a wallet or an identity may hold a private key: the parsers
+/// borrow it, or wrap it in one wipe-on-drop buffer.
+#[test]
+fn pasted_wallet_text_is_never_copied_plain() {
+    let body = |src: &'static str, start: &str| {
+        let at = src.find(start).unwrap_or_else(|| panic!("{start} is gone"));
+        let rest = &src[at..];
+        rest[..rest.find("Error::").unwrap().max(rest.find("FundingSource::parse(desc").unwrap_or(0))].to_string()
+    };
+    let funding = body(include_str!("../../app-core/src/funding.rs"), "pub fn parse(input: &str");
+    let watch = body(include_str!("../../app-core/src/identity.rs"), "fn parse_watch(");
+    for (name, code) in [("funding.rs", funding), ("identity.rs", watch)] {
+        for copy in ["s.to_string()", "format!(\"tr(", "to_owned()", ": String", ".collect()"] {
+            assert!(!code.contains(copy), "{name}: a plain copy of the pasted text: {copy}");
+        }
+        let wraps = code.matches(".concat()").count();
+        assert_eq!((wraps, code.matches("Zeroizing::new([\"tr(\"").count()), (1, 1), "{name}: the wrapped copy");
+    }
+}
+
+/// What is wrong with how `encrypt` and `decrypt` in the Android keychain wipe
+/// the Java array that held the secret: each must call `wipe_java_bytes` on it
+/// right after its last use, before any early return.
+fn unwiped_java_arrays(src: &str) -> Vec<&'static str> {
+    let code: String = code_lines(src).map(|l| l.trim().to_string() + "\n").collect();
+    // From the statement that last uses the array to the end of the function.
+    let ok = |name: &str, last_use: &str| {
+        let start = code.find(&format!("\nfn {name}(")).expect("the function");
+        let body = &code[start + 1..];
+        let body = &body[..body[1..].find("\nfn ").map_or(body.len(), |e| e + 1)];
+        let at = body.find(last_use).expect("the use of the array");
+        let mut rest = body[at..].splitn(2, ";\n");
+        let used = rest.next().unwrap();
+        !used.trim_end().ends_with('?') && rest.next().unwrap_or("").starts_with("wipe_java_bytes(env, &pt);\n")
+    };
+    let mut bad = Vec::new();
+    if !ok("encrypt", "let ct = env.call_method(&cipher, \"doFinal\"") {
+        bad.push("encrypt");
+    }
+    if !ok("decrypt", "let out = env.convert_byte_array(&pt)") {
+        bad.push("decrypt");
+    }
+    bad
+}
+
+/// The device test covers `wipe_java_bytes` itself; this covers its two calls.
+#[test]
+fn android_keychain_wipes_the_java_arrays_of_a_secret() {
+    let src = include_str!("../../graffito-platform/src/keychain/android.rs");
+    assert_eq!(unwiped_java_arrays(src), Vec::<&str>::new(), "a Java array keeps the secret");
+    // negative controls: either call gone
+    let call = "    wipe_java_bytes(env, &pt);\n";
+    assert_eq!(src.matches(call).count(), 2);
+    assert_eq!(unwiped_java_arrays(&src.replacen(call, "", 1)), vec!["encrypt"]);
+    let last = src.rfind(call).unwrap();
+    let no_second = format!("{}{}", &src[..last], &src[last + call.len()..]);
+    assert_eq!(unwiped_java_arrays(&no_second), vec!["decrypt"]);
+}
