@@ -1474,7 +1474,7 @@ impl State {
                 core_rpc_login_dropped: Default::default(),
                 pq_passphrase_generated: None,
                 pq_imported: None,
-                pq_imported_used: false,
+                pq_look: Default::default(),
                 pending_unlock: None,
                 reveal_asked: false,
                 material: Default::default(),

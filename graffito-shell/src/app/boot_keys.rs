@@ -32,6 +32,8 @@ thread_local! {
     /// Test seam: while set, [`unlock_for_tap`] on this thread only notes its
     /// question here, and the test answers it.
     pub(crate) static SCRIPTED_UNLOCKS: std::cell::RefCell<Option<Vec<u64>>> = const { std::cell::RefCell::new(None) };
+    /// Test seam: while set, this stands in for the quantum key's item.
+    pub(crate) static SCRIPTED_QUANTUM: std::cell::RefCell<Option<ScriptedQuantum>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Start a worker thread, reporting failure instead of panicking
@@ -172,6 +174,67 @@ pub(crate) fn unlock_for_tap(ctx: &Ctx, gen: u64) {
         Duration::ZERO,
         || keychain::load_secret_gated(KEYCHAIN_ACCOUNT, crate::copy::UNLOCK_REASON),
         move |st, r| st.finish_unlock(gen, r.unwrap_or_else(|WorkerFailed| Err(KEYCHAIN_WORKER_FAILED.to_string()))),
+    );
+}
+
+/// What the key store says about the saved quantum key.
+pub(crate) enum QuantumAnswer {
+    /// Whether there is one; asked without a prompt.
+    Present(Result<bool, String>),
+    Read(Result<Option<Zeroizing<String>>, String>),
+}
+
+/// The quantum key's item in a test: the test answers the workers itself.
+#[cfg(test)]
+pub(crate) struct ScriptedQuantum {
+    pub prompts: bool,
+    /// Each worker question: its number, and whether it reads the key.
+    pub asked: Vec<(u64, bool)>,
+    /// What a read on the caller's thread returns, and how many there were.
+    pub item: Result<Option<Zeroizing<String>>, String>,
+    pub reads: usize,
+}
+
+/// Whether reading the quantum key can show a system prompt.
+pub(crate) fn quantum_read_prompts() -> bool {
+    #[cfg(test)]
+    if let Some(prompts) = SCRIPTED_QUANTUM.with(|s| s.borrow().as_ref().map(|q| q.prompts)) {
+        return prompts;
+    }
+    cfg!(not(target_os = "android"))
+}
+
+/// Read the quantum key on this thread, for the taps that always did.
+pub(crate) fn read_quantum_key() -> Result<Option<Zeroizing<String>>, String> {
+    #[cfg(test)]
+    if let Some(item) = SCRIPTED_QUANTUM.with(|s| {
+        s.borrow_mut().as_mut().map(|q| {
+            q.reads += 1;
+            q.item.clone()
+        })
+    }) {
+        return item;
+    }
+    keychain::load_secret_protected(PQ_IMPORTED_ACCOUNT, "unlock your quantum key")
+}
+
+/// Ask for the quantum key on a worker: read it (`loads`), or only look
+/// whether there is one, which never prompts. Only a tap leads here
+/// ([`State::look_for_quantum_key`], [`State::unlock_first`]).
+pub(crate) fn ask_quantum_key(ctx: &Ctx, seq: u64, loads: bool) {
+    #[cfg(test)]
+    if SCRIPTED_QUANTUM.with(|s| s.borrow_mut().as_mut().map(|q| q.asked.push((seq, loads)))).is_some() {
+        return;
+    }
+    ctx.off_thread_answered(
+        Duration::ZERO,
+        move || match loads {
+            true => QuantumAnswer::Read(read_quantum_key()),
+            false => QuantumAnswer::Present(keychain::item_present(PQ_IMPORTED_ACCOUNT)),
+        },
+        move |st, r| {
+            st.finish_quantum_key(seq, r.unwrap_or_else(|WorkerFailed| QuantumAnswer::Read(Err(KEYCHAIN_WORKER_FAILED.to_string()))))
+        },
     );
 }
 

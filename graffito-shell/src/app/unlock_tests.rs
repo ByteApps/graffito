@@ -6,7 +6,7 @@ use super::money_text_tests::{add_spending, open_sweep, wallet};
 use super::review_plaintext_tests::{fill_draft, funded, funded_with_spending};
 use super::unlock::needs_seed;
 use super::*;
-use crate::app::boot_keys::SCRIPTED_UNLOCKS;
+use crate::app::boot_keys::{QuantumAnswer, ScriptedQuantum, SCRIPTED_QUANTUM, SCRIPTED_UNLOCKS};
 use crate::driver::Ctx;
 use crate::*;
 use app_core::notes_core::pq::{MlKemAlg, MlKemKeypair};
@@ -537,6 +537,7 @@ fn notebook_sends_scans_and_public_screens_ask_nothing() {
     let mut st = funded();
     fill_draft(&mut st, "hello", true, None);
     st.payfrom_active_source = "notebook".into();
+    st.keys.pq_look.saved = PqSaved::No;
     let mut app = App::locked(st);
     app.tap(ComposeAction::ComposeSend);
     assert!(reviews(&app.st, "compose"), "{}", app.status());
@@ -568,7 +569,7 @@ fn notebook_sends_scans_and_public_screens_ask_nothing() {
     assert!(!app.st.has_material());
     // The only read an unlock makes is the gated one, and only from a tap.
     let boot_keys = include_str!("boot_keys.rs");
-    let body = boot_keys.split("fn unlock_for_tap").nth(1).unwrap().split("\nimpl Ctx").next().unwrap();
+    let body = boot_keys.split("fn unlock_for_tap").nth(1).unwrap().split("\n}\n").next().unwrap();
     assert!(body.contains("keychain::load_secret_gated(KEYCHAIN_ACCOUNT, crate::copy::UNLOCK_REASON)"));
     assert_eq!(body.matches("keychain::").count(), 1);
     assert_eq!(include_str!("unlock.rs").matches("unlock_for_tap(").count(), 1);
@@ -655,32 +656,300 @@ fn an_open_reveal_needs_no_second_unlock() {
     assert_eq!(app.asked(), 0);
 }
 
-/// Sign of a note to myself after the imported quantum key left memory: it is
-/// read again, or the note is not signed. Never signed without the layer.
-#[test]
-fn sign_reads_the_quantum_key_again_or_does_not_sign() {
-    let kp = || MlKemKeypair::from_seed(MlKemAlg::MlKem768, &[7; 64]);
-    for saved in [true, false] {
-        let mut st = funded();
-        fill_draft(&mut st, "hello", true, None);
-        st.payfrom_active_source = "notebook".into();
-        st.keys.pq_imported = Some(kp());
-        st.keys.pq_imported_used = true;
-        st.refresh_compose();
-        assert!(st.view.compose.pq_mlkem_enabled, "the layer is on");
-        let mut app = App::locked(st);
-        app.st.keys.pq_imported = None;
-        app.st.refresh_compose(); // typing meanwhile turns the switch off
-        // No other unit test uses this item of the shared test keychain.
-        match saved {
-            true => keychain::store_secret_protected(PQ_IMPORTED_ACCOUNT, &app_core::pqkeys::export_private_armor(&kp()), false).unwrap(),
-            false => keychain::delete_secret(PQ_IMPORTED_ACCOUNT).unwrap(),
-        }
-        app.tap(ComposeAction::ComposeSend);
-        assert_eq!(app.asked(), 0, "the seed is not needed");
-        assert_eq!(reviews(&app.st, "compose"), saved, "{}", app.status());
-        assert_eq!(app.st.view.compose.pq_mlkem_enabled, saved);
-        assert_eq!(app.status() == copy::QUANTUM_KEY_UNREAD, !saved);
-        keychain::delete_secret(PQ_IMPORTED_ACCOUNT).unwrap();
+// ---- the saved quantum key on a private note to myself ----
+
+fn kp(seed: u8) -> MlKemKeypair {
+    MlKemKeypair::from_seed(MlKemAlg::MlKem768, &[seed; 64])
+}
+
+fn armor(seed: u8) -> Answer {
+    Ok(Some(app_core::pqkeys::export_private_armor(&kp(seed)).to_string().into()))
+}
+
+/// A fresh launch on Home. The key store holds `item`; `prompts` is whether
+/// reading it can ask the user something (Apple) or not (Android).
+fn launched(prompts: bool, item: Answer) -> App {
+    let mut st = on(funded(), Route::Home);
+    with_fees(&mut st);
+    let app = App::locked(st);
+    SCRIPTED_QUANTUM.with(|s| *s.borrow_mut() = Some(ScriptedQuantum { prompts, asked: Vec::new(), item, reads: 0 }));
+    app
+}
+
+/// The questions to the key store so far: whether each one reads the key.
+fn asks() -> Vec<bool> {
+    SCRIPTED_QUANTUM.with(|s| s.borrow().as_ref().unwrap().asked.iter().map(|(_, loads)| *loads).collect())
+}
+
+fn reads() -> usize {
+    SCRIPTED_QUANTUM.with(|s| s.borrow().as_ref().unwrap().reads)
+}
+
+impl App {
+    fn open_note_to_self(&mut self) {
+        self.tap(ContactsAction::PickContact("self".into()));
+        assert_eq!(self.st.view.ui.screen, Route::Compose, "{}", self.status());
+        self.st.view.compose.compose_text = "hello".into();
+        self.tap(UiAction::ComposeChanged);
+        self.st.refresh_compose_from("edit");
     }
+
+    /// The key store answers question `n` (from 0).
+    fn quantum(&mut self, n: usize, r: QuantumAnswer) {
+        let seq = SCRIPTED_QUANTUM.with(|s| s.borrow().as_ref().unwrap().asked[n].0);
+        self.st.finish_quantum_key(seq, r);
+        self.effects();
+    }
+
+    /// Sign, and answer the read it starts, if it starts one.
+    fn sign(&mut self, r: Answer) {
+        let before = asks().len();
+        self.tap(ComposeAction::ComposeSend);
+        if asks().len() > before {
+            assert_eq!((asks()[before..].to_vec(), self.status()), (vec![true], copy::QUANTUM_KEY_READING));
+            self.tap(ComposeAction::ComposeSend); // a second tap is ignored
+            self.quantum(before, QuantumAnswer::Read(r));
+        }
+        assert_eq!(self.asked(), 0, "the seed is not needed");
+    }
+
+    /// The note on Review, recorded as Broadcast does: the quantum key it opens
+    /// with, or `None` for a note without the layer.
+    fn sealed_to(&self) -> Option<u8> {
+        assert!(reviews(&self.st, "compose"), "{}", self.status());
+        let Some(PendingPayload::Compose { composed, .. }) = self.st.pending_broadcast.as_ref().map(|p| &p.payload) else {
+            panic!("a composed note")
+        };
+        if composed.pq_flags & app_core::notes_core::envelope::FLAG_MLKEM == 0 {
+            assert_eq!(composed.pq_flags, 0);
+            return None;
+        }
+        let id = self.st.ident.as_ref().unwrap().full().unwrap().clone_fields();
+        let mut store = self.st.store.clone().unwrap();
+        app_core::compose::record_composed_note(&mut store, "hello", true, None, 1, composed);
+        let open = |seed| store.unlock_note_view(&composed.note_id, &id, Some(&kp(seed).secret()), None);
+        let opened: Vec<u8> = [7, 8].into_iter().filter(|s| open(*s).is_ok_and(|t| t == "hello")).collect();
+        assert_eq!(opened.len(), 1, "opens with one key and not with the other");
+        Some(opened[0])
+    }
+
+    fn card(&self) -> &str {
+        &self.st.view.compose.pill_quantum
+    }
+}
+
+/// A fresh launch, a note to myself, Sign: sealed to the saved key although
+/// no screen that reads it was opened. Where reading it can prompt, it is only
+/// read at Sign, and Review has the cost with the layer.
+#[test]
+fn a_saved_quantum_key_is_used_without_opening_its_panel() {
+    for prompts in [false, true] {
+        let mut app = launched(prompts, armor(7));
+        app.open_note_to_self();
+        assert_eq!(asks(), [!prompts], "asked once: read, or only looked for");
+        assert_eq!(app.card(), copy::QUANTUM_KEY_NOT_CHECKED);
+        let plain = app.st.view.ui.change_amount.clone();
+        app.quantum(0, if prompts { QuantumAnswer::Present(Ok(true)) } else { QuantumAnswer::Read(armor(7)) });
+        assert_eq!((app.card(), app.st.view.compose.pq_mlkem_enabled), ("Quantum protection on", true));
+        assert_eq!(app.st.view.ui.change_amount == plain, prompts, "the cost has the layer once the key is read");
+        app.sign(armor(7));
+        assert_eq!(app.sealed_to(), Some(7));
+        assert_ne!(app.st.view.ui.change_amount, plain);
+        assert_eq!((asks().len(), reads()), (1 + usize::from(prompts), 0), "read once, never on the caller's thread");
+    }
+}
+
+/// Sign while the first read is still running waits for that one.
+#[test]
+fn a_sign_during_the_read_waits_for_it() {
+    let mut app = launched(false, armor(7));
+    app.open_note_to_self();
+    app.tap(ComposeAction::ComposeSend);
+    app.tap(ComposeAction::CardRow("quantum".into())); // the panel does not read it a second time
+    app.tap(ComposeAction::SheetDone);
+    assert_eq!((asks(), reads(), app.st.view.ui.screen), (vec![true], 0, Route::Compose));
+    app.quantum(0, QuantumAnswer::Read(armor(7)));
+    assert_eq!((app.sealed_to(), asks().len(), reads()), (Some(7), 1, 0));
+
+    // An answer about presence that comes after Sign asked for the key itself.
+    let mut app = launched(true, armor(7));
+    app.open_note_to_self();
+    app.tap(ComposeAction::ComposeSend);
+    app.quantum(0, QuantumAnswer::Present(Ok(false)));
+    assert!(!reviews(&app.st, "compose"));
+    app.quantum(1, QuantumAnswer::Read(armor(7)));
+    assert_eq!(app.sealed_to(), Some(7));
+}
+
+/// A key that cannot be read, or an answer that says nothing: never signed as
+/// if there were none. Nothing found where nothing was seen: signed as before.
+#[test]
+fn an_unreadable_quantum_key_refuses_and_a_failed_probe_is_not_no_key() {
+    let bad = [Err("busy".to_string()), Err("cancelled".to_string()), Ok(Some("not a key".to_string().into()))];
+    for prompts in [false, true] {
+        for seen in [Ok(true), Err("no answer".to_string())] {
+            for r in bad.iter().cloned() {
+                let mut app = launched(prompts, r.clone());
+                app.open_note_to_self();
+                app.quantum(0, if prompts { QuantumAnswer::Present(seen.clone()) } else { QuantumAnswer::Read(r.clone()) });
+                app.sign(r);
+                assert_eq!((app.status(), app.st.view.ui.screen), (copy::QUANTUM_KEY_UNREAD, Route::Compose));
+                assert_eq!(asks().len(), 2);
+                app.sign(armor(7)); // it can be tried again
+                assert_eq!(app.sealed_to(), Some(7));
+            }
+        }
+    }
+    // The probe failed and there is no key after all.
+    let mut app = launched(true, Ok(None));
+    app.open_note_to_self();
+    app.quantum(0, QuantumAnswer::Present(Err("no answer".into())));
+    assert_eq!(app.card(), copy::QUANTUM_KEY_NOT_CHECKED);
+    app.sign(Ok(None));
+    assert_eq!((app.sealed_to(), app.card()), (None, "No quantum key"));
+    // It was there and is gone: said once, before a note goes without it.
+    let mut app = launched(true, Ok(None));
+    app.open_note_to_self();
+    app.quantum(0, QuantumAnswer::Present(Ok(true)));
+    app.sign(Ok(None));
+    assert_eq!((app.status(), app.card()), (copy::QUANTUM_KEY_UNREAD, "No quantum key"));
+}
+
+/// No key saved: one question when the note is opened, none for typing, for
+/// Sign or for the next note, and none at all before a note is opened.
+#[test]
+fn without_a_quantum_key_nothing_changes() {
+    for prompts in [false, true] {
+        let mut app = launched(prompts, Ok(None));
+        app.st.refresh_compose(); // what boot, timers and scans do
+        app.tap(UiAction::ApplyPending);
+        app.tap(UiAction::OpenActivity);
+        assert_eq!((asks().len(), reads()), (0, 0), "nothing asked before Compose");
+        app.open_note_to_self();
+        app.quantum(0, if prompts { QuantumAnswer::Present(Ok(false)) } else { QuantumAnswer::Read(Ok(None)) });
+        assert_eq!((app.card(), app.st.view.compose.pq_mlkem_available), ("No quantum key", false));
+        for _ in 0..5 {
+            app.tap(UiAction::ComposeChanged);
+            app.st.refresh_compose_from("edit");
+        }
+        app.sign(Ok(None));
+        assert_eq!((app.sealed_to(), asks().len(), reads()), (None, 1, 0));
+        app.st.pending_broadcast = None;
+        app.open_note_to_self();
+        assert_eq!(asks().len(), 1);
+    }
+}
+
+/// Switched off, public, to somebody else: no question, no layer. Switched
+/// back on or back to private: asked then.
+#[test]
+fn an_opt_out_and_other_notes_never_ask() {
+    let mut app = launched(true, armor(7));
+    app.st.compose_defaults.pq_mlkem_off = true;
+    app.open_note_to_self();
+    app.sign(armor(7));
+    assert_eq!((app.sealed_to(), asks().len(), reads()), (None, 0, 0));
+
+    let mut app = launched(true, armor(7));
+    app.open_note_to_self();
+    app.quantum(0, QuantumAnswer::Present(Ok(true)));
+    app.st.view.compose.pq_mlkem_enabled = false; // the front end moved it
+    app.tap(ComposeAction::PqMlkemToggled(false));
+    assert_eq!(app.card(), "Quantum off");
+    app.sign(armor(7));
+    assert_eq!((app.sealed_to(), asks().len(), reads()), (None, 1, 0));
+
+    let mut app = launched(false, armor(7));
+    app.st.compose_defaults.visibility_private = false;
+    app.open_note_to_self();
+    app.tap(ComposeAction::ComposeSend);
+    assert!(reviews(&app.st, "compose"), "{}", app.status());
+    assert_eq!(asks().len(), 0, "a public note");
+    app.tap(UiAction::ConfirmCancel);
+    app.tap(ComposeAction::SetComposeVisibility(true));
+    assert_eq!(asks(), [true], "private now");
+
+    let mut app = launched(false, armor(7));
+    let to = app.st.ident.as_ref().unwrap().address.clone();
+    app.tap(ContactsAction::PickContact(to));
+    app.st.view.compose.compose_text = "hello".into();
+    app.tap(ComposeAction::ComposeSend);
+    assert_eq!((asks().len(), reads()), (0, 0), "a note to an address");
+}
+
+/// The key is removed or replaced while a note is being written: what was
+/// asked before does not count, and Sign uses what is saved now.
+#[test]
+fn a_quantum_key_changed_during_the_draft_is_the_one_that_counts() {
+    // Removed while the read runs; its late answer brings nothing back.
+    let mut app = launched(false, armor(7));
+    app.open_note_to_self();
+    app.tap(ComposeAction::ComposeSend);
+    app.st.on_pq_import_remove();
+    assert!(app.st.keys.pending_unlock.is_none(), "the tap does not wait for ever");
+    app.quantum(0, QuantumAnswer::Read(armor(7)));
+    assert!(app.st.keys.pq_imported.is_none());
+    app.sign(Ok(None)); // asks again: the removal may have failed
+    assert_eq!((app.sealed_to(), asks().len()), (None, 2));
+
+    // Another key saved while the old one is being read.
+    let mut app = launched(false, armor(7));
+    app.open_note_to_self();
+    app.st.keys.pq_imported = Some(kp(8)); // what an import does once it is stored
+    app.st.quantum_key_changed(PqSaved::Yes);
+    app.quantum(0, QuantumAnswer::Read(armor(7)));
+    app.sign(armor(7));
+    assert_eq!((app.sealed_to(), asks().len()), (Some(8), 1));
+
+    // In memory once, then not: read again.
+    app.tap(UiAction::ConfirmCancel);
+    app.st.keys.pq_imported = None;
+    app.sign(armor(8));
+    assert_eq!(app.sealed_to(), Some(8));
+}
+
+/// The answer for a wallet that was reset, or for another notebook, is dropped.
+#[test]
+fn a_late_quantum_key_is_dropped() {
+    for reset in [true, false] {
+        let mut app = launched(false, armor(7));
+        app.open_note_to_self();
+        app.tap(ComposeAction::ComposeSend);
+        if reset {
+            app.st.forget_wallet();
+            assert_eq!(app.st.keys.pq_look.saved, PqSaved::NotAsked);
+        }
+        app.st.activate(OTHER, false).unwrap();
+        app.quantum(0, QuantumAnswer::Read(armor(7)));
+        assert!(app.st.keys.pq_imported.is_none() && app.st.keys.pending_unlock.is_none(), "reset={reset}");
+        assert_eq!(app.st.keys.pq_look.saved, PqSaved::NotAsked);
+        assert!(app.st.pending_broadcast.is_none());
+    }
+    // A note in the other notebook does not wait for that answer: it asks itself.
+    let mut app = launched(false, armor(7));
+    app.open_note_to_self();
+    app.st.activate(OTHER, false).unwrap();
+    app.st.store.as_mut().unwrap().utxos = funded().store.unwrap().utxos;
+    app.open_note_to_self();
+    app.quantum(0, QuantumAnswer::Read(armor(8)));
+    app.quantum(1, QuantumAnswer::Read(armor(7)));
+    app.sign(armor(7));
+    assert_eq!((app.sealed_to(), asks().len()), (Some(7), 2));
+}
+
+/// A front end that calls the Sign handler itself, past the driver's step.
+#[test]
+fn the_sign_handler_alone_never_drops_the_layer() {
+    for (item, sealed) in [(armor(7), Some(7)), (Ok(None), None)] {
+        let mut app = launched(true, item);
+        app.st.pick_contact_core("self");
+        app.st.view.compose.compose_text = "hello".into();
+        app.st.on_compose_send();
+        assert_eq!((app.sealed_to(), reads(), asks().len()), (sealed, 1, 0));
+    }
+    let mut app = launched(true, Err("busy".into()));
+    app.st.pick_contact_core("self");
+    app.st.view.compose.compose_text = "hello".into();
+    app.st.on_compose_send();
+    assert_eq!((app.status(), app.st.view.ui.screen), (copy::QUANTUM_KEY_UNREAD, Route::Compose));
 }

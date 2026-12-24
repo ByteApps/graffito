@@ -61,6 +61,55 @@ pub(in crate::app) enum SeedSource {
     InHand,
 }
 
+/// Whether the key store holds an imported or generated quantum key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::app) enum PqSaved {
+    #[default]
+    NotAsked,
+    /// Asked, without an answer that can be trusted.
+    Unknown,
+    No,
+    Yes,
+}
+
+/// The one question to the key store about the quantum key that still counts.
+pub(in crate::app) struct PqAsk {
+    seq: u64,
+    /// It reads the key; otherwise it only asks whether there is one.
+    pub(in crate::app) loads: bool,
+    /// The notebook that was open then.
+    pub(in crate::app) address: Option<String>,
+}
+
+/// See `KeyState::pq_look`. No secret in it.
+#[derive(Default)]
+pub(in crate::app) struct PqLook {
+    pub(in crate::app) saved: PqSaved,
+    pub(in crate::app) ask: Option<PqAsk>,
+    /// Questions so far. Never reset, so no late answer passes for a new one.
+    asks: u64,
+}
+
+impl PqLook {
+    /// A new question, in place of any other; its number goes with the answer.
+    pub(in crate::app) fn start(&mut self, loads: bool, address: Option<String>) -> u64 {
+        self.asks += 1;
+        self.ask = Some(PqAsk { seq: self.asks, loads, address });
+        self.asks
+    }
+
+    /// Question `seq`, if nothing has replaced or ended it since.
+    pub(in crate::app) fn end(&mut self, seq: u64) -> Option<PqAsk> {
+        self.ask.take_if(|a| a.seq == seq)
+    }
+
+    /// The saved key changed, or its wallet is gone: no answer still on its way counts.
+    pub(in crate::app) fn set(&mut self, saved: PqSaved) {
+        self.saved = saved;
+        self.ask = None;
+    }
+}
+
 /// The secret fields of `State`. No `Debug`, no `Clone`: the secrets never
 /// print and are never copied wholesale. Every field is visible inside
 /// `crate::app` only, so `crate::driver` cannot read one
@@ -85,17 +134,18 @@ pub struct KeyState {
     pub(in crate::app) pq_passphrase_generated: Option<Zeroizing<String>>,
     /// An externally IMPORTED ML-KEM secret key, cached in-session only —
     /// loaded from the `pq-imported` Keychain account ONLY when the user
-    /// opens the Quantum keys screen or taps Unlock on a locked note
-    /// (`ensure_pq_imported_loaded`; LAUNCH-PATH rule — never at boot or
-    /// from a scan). `mlkem_secrets_for` appends its decapsulation secret
+    /// opens the Quantum keys screen, taps Unlock on a locked note
+    /// (`ensure_pq_imported_loaded`), or writes or signs a private note to
+    /// self (`look_for_quantum_key`, `quantum_key_first`; LAUNCH-PATH rule —
+    /// never at boot or from a scan). `mlkem_secrets_for` appends its decapsulation secret
     /// to a notebook's own derived candidates so a scan/unlock can also
     /// open notes sealed to this imported key. Zeroized on drop
     /// (`MlKemKeypair`'s own `Drop`); `None` before the first load/import
     /// this session, or after "Remove imported key".
     pub(in crate::app) pq_imported: Option<app_core::notes_core::pq::MlKemKeypair>,
-    /// A quantum key was in `pq_imported` this session, so a note must not be
-    /// signed as if there were none while it is out of memory.
-    pub(in crate::app) pq_imported_used: bool,
+    /// What is known about the saved quantum key while `pq_imported` is empty:
+    /// a note must not be signed as if there were none unless that is known.
+    pub(in crate::app) pq_look: PqLook,
     /// The tap that waits for the seed ([`State::unlock_first`]). It can carry
     /// secret text, so it lives here; gone with the wallet.
     pub(in crate::app) pending_unlock: Option<unlock::PendingUnlock>,
@@ -550,9 +600,9 @@ impl State {
         let KeyState {
             core_rpc_session_creds: _, core_rpc_login_dropped: _,
             pq_passphrase_generated, pq_imported, material, pending_import, pending_mnemonic,
-            dice_rolls, reveal_formats, pq_imported_used, pending_unlock, reveal_asked,
+            dice_rolls, reveal_formats, pq_look, pending_unlock, reveal_asked,
         } = keys;
-        *pq_imported_used = false;
+        pq_look.set(PqSaved::NotAsked); // drops an answer still on its way
         *pending_unlock = None; // its answer is dropped by `wallet_gen`
         *reveal_asked = false; // that answer too
         *pq_passphrase_generated = None;

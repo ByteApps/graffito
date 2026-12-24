@@ -1123,6 +1123,12 @@ pub fn identity_exists(account: &str) -> bool {
     blob_path(account).exists()
 }
 
+/// [`identity_exists`], which also says when the file system gave no answer.
+pub fn item_present(account: &str) -> Result<bool, String> {
+    crate::trace::call();
+    blob_path(account).try_exists().map_err(|e| e.kind().to_string())
+}
+
 /// Does the OS report the seed's key as kept in software, with no secure
 /// hardware behind it (audit M2's downgrade warning in Settings)? False until
 /// a store or load in this process has read the level, and for a level that

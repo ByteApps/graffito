@@ -27,6 +27,8 @@ pub(in crate::app) struct PendingUnlock {
     modals: Vec<Modal>,
     network: Network,
     asked: UnlockAsked,
+    /// It waits for the quantum key (Sign), not for the seed.
+    quantum: bool,
 }
 
 /// What is open over the screen and the user has to answer or close. A toast
@@ -189,7 +191,7 @@ impl State {
         // A reveal of the private keys has a prompt of its own.
         let reveal = matches!(a, Action::Settings(SettingsAction::RevealPrivate));
         if !reveal && (self.has_material() || !needs_seed(&a, self)) {
-            return self.quantum_key_first(&a).then_some(a);
+            return self.quantum_key_first(a, ctx);
         }
         if self.keys.pending_unlock.is_some() || self.keys.reveal_asked {
             println!("cb: unlock busy");
@@ -200,16 +202,21 @@ impl State {
             return Some(a);
         }
         println!("cb: unlock ask");
+        self.wait_for_key(a, false, crate::copy::UNLOCK_WAITING);
+        boot_keys::unlock_for_tap(ctx, self.wallet_gen);
+        None
+    }
+
+    fn wait_for_key(&mut self, a: Action, quantum: bool, line: &str) {
         self.keys.pending_unlock = Some(PendingUnlock {
             action: Some(a),
             route: self.view.ui.screen,
             modals: dialogs(&self.view),
             network: self.network,
             asked: self.unlock_mark(),
+            quantum,
         });
-        self.view.ui.status = crate::copy::UNLOCK_WAITING.into();
-        boot_keys::unlock_for_tap(ctx, self.wallet_gen);
-        None
+        self.view.ui.status = line.into();
     }
 
     /// The key store's answer to [`State::unlock_first`].
@@ -229,7 +236,7 @@ impl State {
             return;
         }
         self.settle_pending_unlock();
-        let Some(p) = self.keys.pending_unlock.take() else { return };
+        let Some(p) = self.keys.pending_unlock.take_if(|p| !p.quantum) else { return };
         self.clear_status_if(crate::copy::UNLOCK_WAITING);
         let Some(action) = p.action else { return };
         let text = match r {
@@ -318,24 +325,164 @@ impl State {
         }
     }
 
-    /// Sign of a private self-note while the imported quantum key, in use this
-    /// session, is not in memory: read it again first, as the Security panel
-    /// and a note's Unlock do. `false` when it cannot be read: signing on would
-    /// drop the quantum layer without a word.
-    fn quantum_key_first(&mut self, a: &Action) -> bool {
-        if !matches!(a, Action::Compose(ComposeAction::ComposeSend))
-            || !self.keys.pq_imported_used
-            || self.keys.pq_imported.is_some()
-            || self.pq_mlkem_user_off
-            || self.to_address.is_some()
-            || !self.pq_compose_eligible()
+    /// Whether the note being written gets the layer of the saved quantum key:
+    /// private, to myself, paid by the notebook, and not switched off.
+    fn wants_quantum_key(&self) -> bool {
+        !self.pq_mlkem_user_off && self.to_address.is_none() && self.pq_compose_eligible()
+    }
+
+    /// After every tap: the first time a note that wants the quantum key is on
+    /// Compose, ask for it, once, on a worker. Read it where that shows no
+    /// prompt; elsewhere only ask whether there is one, and Sign reads it.
+    pub(crate) fn look_for_quantum_key(&mut self, ctx: &crate::driver::Ctx) {
+        if self.view.ui.screen == Route::Compose
+            && self.keys.pq_imported.is_none()
+            && self.keys.pq_look.saved == PqSaved::NotAsked
+            && self.quantum_ask().is_none()
+            && self.wants_quantum_key()
         {
-            return true;
+            self.ask_quantum_key(ctx, !boot_keys::quantum_read_prompts());
+            self.refresh_compose();
         }
-        self.ensure_pq_imported_loaded();
-        if self.keys.pq_imported.is_none() {
-            self.view.ui.status = crate::copy::QUANTUM_KEY_UNREAD.into();
+    }
+
+    /// The question still out, if its answer will count for the open notebook.
+    pub(in crate::app) fn quantum_ask(&self) -> Option<&PqAsk> {
+        let open = self.ident.as_ref().map(|i| &i.address);
+        self.keys.pq_look.ask.as_ref().filter(|q| q.address.as_ref() == open)
+    }
+
+    fn ask_quantum_key(&mut self, ctx: &crate::driver::Ctx, loads: bool) {
+        println!("cb: pq-key ask={}", if loads { "read" } else { "present" });
+        let address = self.ident.as_ref().map(|i| i.address.clone());
+        let seq = self.keys.pq_look.start(loads, address);
+        boot_keys::ask_quantum_key(ctx, seq, loads);
+    }
+
+    /// Whether Sign has to have the quantum key read first: it is wanted, not
+    /// in memory, and not known to be absent.
+    fn quantum_key_missing(&self) -> bool {
+        self.wants_quantum_key() && self.keys.pq_imported.is_none() && self.keys.pq_look.saved != PqSaved::No
+    }
+
+    /// The step before Sign of a private note to myself: `Some` to run it now,
+    /// `None` when it waits for the quantum key ([`State::finish_quantum_key`]).
+    /// A read already running is the one it waits for. What the handler refuses
+    /// before it needs the key is not asked for.
+    fn quantum_key_first(&mut self, a: Action, ctx: &crate::driver::Ctx) -> Option<Action> {
+        if !matches!(a, Action::Compose(ComposeAction::ComposeSend))
+            || !self.quantum_key_missing()
+            || self.compose_busy
+            || self.view.ui.wallet_scan_busy
+            || self.fees_gate_blocks()
+            || self.view.compose.compose_text.is_empty()
+            || self.base_url().is_none()
+        {
+            return Some(a);
         }
-        self.keys.pq_imported.is_some()
+        if self.keys.pending_unlock.is_some() || self.keys.reveal_asked {
+            println!("cb: unlock busy");
+            return None;
+        }
+        self.wait_for_key(a, true, crate::copy::QUANTUM_KEY_READING);
+        if !self.quantum_ask().is_some_and(|q| q.loads) {
+            self.ask_quantum_key(ctx, true);
+        }
+        None
+    }
+
+    /// The same for a front end that calls the Sign handler itself: read the
+    /// key here. `false`: it could not be read, and nothing may be signed.
+    pub(in crate::app) fn quantum_key_for_sign(&mut self) -> bool {
+        if self.quantum_key_missing() {
+            let may_sign = self.take_quantum_key(boot_keys::read_quantum_key());
+            self.refresh_compose(); // the layer changes the size and the fee
+            if !may_sign {
+                self.view.ui.status = crate::copy::QUANTUM_KEY_UNREAD.into();
+                return false;
+            }
+        }
+        true
+    }
+
+    /// The outcome of a read, kept. Whether a note may be signed after it: with
+    /// the key in memory, or when there is none and nothing said there was.
+    pub(in crate::app) fn take_quantum_key(&mut self, r: Result<Option<Zeroizing<String>>, String>) -> bool {
+        if self.keys.pq_imported.is_some() {
+            return true; // read or imported meanwhile
+        }
+        let was = self.keys.pq_look.saved;
+        let (saved, may_sign) = match r {
+            Ok(Some(armor)) => match app_core::notes_core::pq::import_private(&armor) {
+                Ok((alg, seed)) => {
+                    self.keys.pq_imported = Some(app_core::notes_core::pq::MlKemKeypair::from_seed(alg, &seed));
+                    (PqSaved::Yes, true)
+                }
+                Err(e) => {
+                    println!("cb: pq-key-import-load err={e}");
+                    (PqSaved::Unknown, false)
+                }
+            },
+            Ok(None) => (PqSaved::No, was != PqSaved::Yes),
+            Err(e) => {
+                println!("cb: pq-key-import-load err={e}");
+                (if was == PqSaved::Yes { was } else { PqSaved::Unknown }, false)
+            }
+        };
+        self.keys.pq_look.saved = saved;
+        may_sign
+    }
+
+    /// The key store's answer about the quantum key. One that a reset, another
+    /// notebook, an import, a removal or a newer question overtook changes
+    /// nothing. A waiting Sign goes on as after [`State::finish_unlock`].
+    pub(crate) fn finish_quantum_key(&mut self, seq: u64, r: boot_keys::QuantumAnswer) {
+        let Some(ask) = self.keys.pq_look.end(seq) else {
+            println!("cb: pq-key stale-drop");
+            return;
+        };
+        if ask.address.as_ref() != self.ident.as_ref().map(|i| &i.address) {
+            println!("cb: pq-key other-wallet");
+            return self.drop_quantum_tap();
+        }
+        let may_sign = match r {
+            boot_keys::QuantumAnswer::Present(r) => {
+                self.keys.pq_look.saved = match r {
+                    Ok(true) => PqSaved::Yes,
+                    Ok(false) => PqSaved::No,
+                    Err(e) => {
+                        println!("cb: pq-key probe err={e}");
+                        PqSaved::Unknown
+                    }
+                };
+                false // no Sign waits for this one
+            }
+            boot_keys::QuantumAnswer::Read(r) => self.take_quantum_key(r),
+        };
+        if matches!(self.view.ui.screen, Route::Compose | Route::PayFrom) {
+            self.refresh_compose();
+        }
+        self.settle_pending_unlock();
+        let Some(p) = self.keys.pending_unlock.take_if(|p| p.quantum) else { return };
+        self.clear_status_if(crate::copy::QUANTUM_KEY_READING);
+        match p.action {
+            Some(a) if may_sign => self.run_unlocked(a),
+            Some(a) => self.discard_waiting(a, crate::copy::QUANTUM_KEY_UNREAD),
+            None => {}
+        }
+    }
+
+    /// The saved quantum key was written or removed here: what was asked
+    /// before does not count any more.
+    pub(in crate::app) fn quantum_key_changed(&mut self, saved: PqSaved) {
+        self.keys.pq_look.set(saved);
+        self.drop_quantum_tap();
+    }
+
+    /// End the wait of a Sign whose answer will not come.
+    fn drop_quantum_tap(&mut self) {
+        if let Some(a) = self.keys.pending_unlock.take_if(|p| p.quantum).and_then(|p| p.action) {
+            self.discard_waiting(a, crate::copy::UNLOCK_CANCELLED);
+        }
     }
 }

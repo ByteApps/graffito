@@ -132,11 +132,12 @@ pub fn do_pq_generate(&mut self) {
             s.view.quantum_keys.pq_gen_extra = "".into();
             s.view.ui.pq_import_source = "Generated on this device".into();
             s.keys.pq_imported = Some(kp);
-            s.keys.pq_imported_used = true;
+            s.quantum_key_changed(PqSaved::Yes);
             s.update_pq_keys_screen();
         }
         Err(e) => {
             println!("cb: pq-key-generate err={e}");
+            s.quantum_key_changed(PqSaved::Unknown); // the store may hold either key, or none
             s.view.quantum_keys.pq_import_error = format!("couldn't save this key: {e}").into();
         }
     }
@@ -174,11 +175,12 @@ pub fn do_pq_import(&mut self) {
             s.view.quantum_keys.pq_import_text = "".into();
             s.view.ui.pq_import_source = pq_import_source_label(&imported.source).into();
             s.keys.pq_imported = Some(kp);
-            s.keys.pq_imported_used = true;
+            s.quantum_key_changed(PqSaved::Yes);
             s.update_pq_keys_screen();
         }
         Err(e) => {
             println!("cb: pq-key-import err={e}");
+            s.quantum_key_changed(PqSaved::Unknown); // the store may hold either key, or none
             s.view.quantum_keys.pq_import_error = format!("couldn't save this key: {e}").into();
         }
     }
@@ -208,26 +210,14 @@ pub(in crate::app) fn derive_leaf_value(&self, which: &str) -> Option<zeroize::Z
 /// (Settings → Quantum keys → "Import a key") from its Keychain account
 /// into `State.pq_imported` — a no-op once already cached this session
 /// (mirrors `s.material`'s "avoids re-prompting Touch ID" caching). Call
-/// ONLY from a user-initiated point — opening the Quantum keys screen, or
-/// tapping Unlock on a locked note — NEVER from a scan or the boot path
+/// ONLY from a user-initiated point — opening the Quantum keys screen,
+/// tapping Unlock on a locked note, or Sign — NEVER from a scan or the boot path
 /// (the LAUNCH-PATH rule: the keychain is off limits until the user asks
 /// for it). A missing item is not an error — nothing has been imported
 /// yet, or it was removed.
 pub fn ensure_pq_imported_loaded(&mut self) {
-    let s = self;
-    if s.keys.pq_imported.is_some() {
-        return;
-    }
-    match keychain::load_secret_protected(PQ_IMPORTED_ACCOUNT, "unlock your quantum key") {
-        Ok(Some(armor)) => match app_core::notes_core::pq::import_private(&armor) {
-            Ok((alg, seed)) => {
-                s.keys.pq_imported = Some(app_core::notes_core::pq::MlKemKeypair::from_seed(alg, &seed));
-                s.keys.pq_imported_used = true;
-            }
-            Err(e) => println!("cb: pq-key-import-load err={e}"),
-        },
-        Ok(None) => {}
-        Err(e) => println!("cb: pq-key-import-load err={e}"),
+    if self.keys.pq_imported.is_none() {
+        let _ = self.take_quantum_key(boot_keys::read_quantum_key());
     }
 }
 }
@@ -310,7 +300,8 @@ pub fn on_pq_import_submit(&mut self) {
 pub fn on_pq_import_remove(&mut self) {
         let _ = keychain::delete_secret(PQ_IMPORTED_ACCOUNT);
         self.keys.pq_imported = None;
-        self.keys.pq_imported_used = false;
+        // Not "no key": the delete may have failed, so the next note asks.
+        self.quantum_key_changed(PqSaved::NotAsked);
         self.view.ui.pq_import_source = "".into();
         self.view.quantum_keys.pq_import_error = "".into();
         println!("cb: pq-key-remove");

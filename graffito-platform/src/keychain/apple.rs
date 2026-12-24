@@ -374,6 +374,30 @@ pub fn identity_exists(account: &str) -> bool {
     item_exists(account) || item_exists(&staging_account(account))
 }
 
+/// [`identity_exists`], which also says when the keychain gave no answer: `Err`
+/// for any status other than "present", "present but gated", "not here" and
+/// "not our keychain". As prompt-free as that one.
+pub fn item_present(account: &str) -> Result<bool, String> {
+    if identity_exists(account) {
+        return Ok(true);
+    }
+    if mem_keychain_enabled() {
+        return Ok(false);
+    }
+    // Not found: was every "no" a real one?
+    let staging = staging_account(account);
+    for acct in [account.to_string(), la_account(account), la_account(&staging), staging] {
+        for dp in KEYCHAIN_DOMAINS {
+            match probe_item(&acct, dp) {
+                0 | ERR_INTERACTION_NOT_ALLOWED => return Ok(true),
+                ERR_NOT_FOUND | ERR_MISSING_ENTITLEMENT => {}
+                other => return Err(format!("keychain probe failed ({other})")),
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// Store `secret` under `account`, replacing whatever is there.
 ///
 /// **Crash-safe two-phase write.** The obvious shape — delete, then add —
