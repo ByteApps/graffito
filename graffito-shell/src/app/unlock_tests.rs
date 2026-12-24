@@ -836,6 +836,31 @@ fn an_unreadable_quantum_key_refuses_and_a_failed_probe_is_not_no_key() {
     assert_eq!((app.sealed_to(), app.card()), (None, "No quantum key"));
 }
 
+/// Compose's line about the refused Sign is about that draft: it stays with it
+/// and is not shown on the next one, which is refused once itself before it
+/// goes without the key.
+#[test]
+fn a_new_draft_does_not_say_that_nothing_was_signed() {
+    let caption = |app: &App| app.st.view.compose.pq_mlkem_caption.clone();
+    let mut app = launched(true, Ok(None));
+    app.open_note_to_self();
+    app.quantum(0, QuantumAnswer::Present(Ok(true)));
+    for _ in 0..2 {
+        app.sign(Ok(None));
+        assert_eq!((app.status(), caption(&app).as_str()), (copy::QUANTUM_KEY_GONE, copy::QUANTUM_KEY_GONE));
+        app.tap(ComposeAction::ComposeResetOverrides); // the same draft
+        app.tap(ComposeAction::ComposeEditDefaults);
+        app.tap(UiAction::NavBack);
+        assert_eq!((app.st.view.ui.screen, caption(&app).as_str()), (Route::Compose, copy::QUANTUM_KEY_GONE));
+        app.tap(UiAction::NavBack);
+        app.open_note_to_self();
+        assert_eq!(caption(&app), copy::QUANTUM_KEY_UNREAD_RETRY);
+    }
+    app.sign(Ok(None));
+    app.sign(Ok(None));
+    assert_eq!(app.sealed_to(), None);
+}
+
 /// Seen, then not found by the panel or by Quantum keys: that is no answer to
 /// Sign, which still refuses once.
 #[test]

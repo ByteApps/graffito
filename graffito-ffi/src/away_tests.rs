@@ -158,6 +158,31 @@ fn a_boot_unlock_the_user_cancelled_is_not_repeated() {
     mem_delete_key();
 }
 
+/// The wallet is erased while that second unlock is owed, away or just before
+/// the return. A key is put back in the store, so that an unlock would open it.
+#[test]
+fn a_boot_unlock_owed_when_the_wallet_is_erased_is_not_asked() {
+    let f = opened();
+    let app = relaunch(&f, false);
+    app.entered_background();
+    until("put off", &|| at_the_door(&app));
+    app.dispatch(Action::Ui(UiAction::OpenResetConfirm));
+    app.dispatch(Action::Modals(ModalsAction::ResetIdentity));
+    until("erased", &|| on_welcome(&app) && !app.onboarding().saved_key_present);
+    assert!(mem_load_key().is_none());
+    mem_store_key(TEST_WORDS);
+    for _ in 0..2 {
+        app.entered_foreground();
+        let rolls = app.ui().dice_count;
+        app.dispatch(Action::Ui(UiAction::DiceRoll(1))); // a marker: queued after the return
+        until("marker", &|| app.ui().dice_count == rolls + 1);
+        assert!(on_welcome(&app) && !app.onboarding().welcome_busy && !held(&app));
+        assert_eq!(app.ui().status, "");
+        app.entered_background();
+    }
+    mem_delete_key();
+}
+
 #[test]
 fn a_new_phrase_and_dice_stay() {
     let (f, _) = welcome();

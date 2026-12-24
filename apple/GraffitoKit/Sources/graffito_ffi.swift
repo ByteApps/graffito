@@ -1126,10 +1126,11 @@ public protocol GraffitoAppProtocol: AnyObject, Sendable {
      * is wiped before this returns, also while a file dialog is open, and is
      * not taken into memory again before `entered_foreground`. A key that was
      * never saved, or that the key store cannot be shown to still have, stays.
-     * An open private key is closed a moment later, back to Settings. A new
-     * phrase, dice, the quiz, a typed import, a draft and a signed transaction
-     * stay. Shows no prompt. Any thread; returns within half a second, at once
-     * as a rule. A no-op in fixture mode and after `shutdown`.
+     * An open private key is closed a moment later: Private keys goes back to
+     * Settings, Quantum keys stays without its export. A new phrase, dice, the
+     * quiz, a typed import, a draft and a signed transaction stay. Shows no
+     * prompt. Any thread; returns within half a second, at once as a rule. A
+     * no-op in fixture mode and after `shutdown`.
      */
     func enteredBackground() 
     
@@ -1539,10 +1540,11 @@ open func dispatched() -> [Action]  {
      * is wiped before this returns, also while a file dialog is open, and is
      * not taken into memory again before `entered_foreground`. A key that was
      * never saved, or that the key store cannot be shown to still have, stays.
-     * An open private key is closed a moment later, back to Settings. A new
-     * phrase, dice, the quiz, a typed import, a draft and a signed transaction
-     * stay. Shows no prompt. Any thread; returns within half a second, at once
-     * as a rule. A no-op in fixture mode and after `shutdown`.
+     * An open private key is closed a moment later: Private keys goes back to
+     * Settings, Quantum keys stays without its export. A new phrase, dice, the
+     * quiz, a typed import, a draft and a signed transaction stay. Shows no
+     * prompt. Any thread; returns within half a second, at once as a rule. A
+     * no-op in fixture mode and after `shutdown`.
      */
 open func enteredBackground()  {try! rustCall() {
         uniffiCallStatus in
@@ -4309,7 +4311,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_dispatched() != 8451) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_graffito_ffi_checksum_method_graffitoapp_entered_background() != 14846) {
+    if (uniffi_graffito_ffi_checksum_method_graffitoapp_entered_background() != 8073) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_graffito_ffi_checksum_method_graffitoapp_entered_foreground() != 18464) {

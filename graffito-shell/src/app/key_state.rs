@@ -95,7 +95,8 @@ pub(in crate::app) struct PqLook {
     /// The key store showed a key. Until a Sign was refused because it is not
     /// found any more, "nothing found" is not "no key".
     pub(in crate::app) seen: bool,
-    /// The last read was for a Sign, and it was refused because of that.
+    /// The last read was for a Sign of this draft, and it was refused because of
+    /// that.
     pub(in crate::app) gone: bool,
 }
 
@@ -110,6 +111,12 @@ impl PqLook {
     /// Question `seq`, if nothing has replaced or ended it since.
     pub(in crate::app) fn end(&mut self, seq: u64) -> Option<PqAsk> {
         self.ask.take_if(|a| a.seq == seq)
+    }
+
+    /// Another draft: nothing was refused for this one. The key counts as seen
+    /// again, so this note is not signed without it before a refusal either.
+    pub(in crate::app) fn new_draft(&mut self) {
+        self.seen |= std::mem::take(&mut self.gone);
     }
 
     /// The saved key changed, or its wallet is gone: no answer still on its way counts.
