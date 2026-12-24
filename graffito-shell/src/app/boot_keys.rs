@@ -109,6 +109,10 @@ pub(crate) fn unlock_saved(ctx: &Ctx) {
 
 /// The boot auto-unlock once more, for an app that was away when its answer came
 /// ([`State::unlock_on_return`]).
+///
+/// On Apple this read shows a prompt that nobody tapped for. Decide whether that
+/// is wanted before an Apple app calls `entered_background`: until one does,
+/// nothing is ever put off there and this does not run.
 pub(in crate::app) fn unlock_saved_again(poster: &Poster, alive: &Arc<AtomicBool>, cell: SeedCell) {
     boot_unlock(poster, alive, cell, || keychain::load_secret_protected(KEYCHAIN_ACCOUNT, BOOT_REASON));
 }

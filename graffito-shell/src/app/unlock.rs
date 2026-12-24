@@ -544,6 +544,11 @@ impl State {
         }
     }
 
+    /// Compose starts a new draft ([`PqLook::new_draft`]).
+    pub(in crate::app) fn quantum_new_draft(&mut self) {
+        self.keys.pq_look.new_draft();
+    }
+
     /// The saved quantum key was written or removed here: what was asked
     /// before does not count any more.
     pub(in crate::app) fn quantum_key_changed(&mut self, saved: PqSaved) {

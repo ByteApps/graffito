@@ -447,7 +447,8 @@ impl Driver {
     /// also while the shell thread waits in a file dialog, and none comes in
     /// before [`Driver::entered_foreground`]. A seed that the key store does not
     /// show to have, and one that was never saved, stays. The views follow on
-    /// the shell thread. Any thread; it waits only for the key store's answer,
+    /// the shell thread: Private keys goes back to Settings, Quantum keys stays
+    /// without its export. Any thread; it waits only for the key store's answer,
     /// at most half a second (a slower one still empties the cell).
     pub fn entered_background(&self) {
         if self.is_alive() {

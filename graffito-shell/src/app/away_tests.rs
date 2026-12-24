@@ -269,7 +269,7 @@ fn the_quantum_key_goes_and_sign_reads_it_again() {
 }
 
 /// Quantum keys stays open and true, and its export is read again; an open
-/// export closes.
+/// export closes, and Back goes to Settings as always.
 #[test]
 fn quantum_keys_after_the_background() {
     let mut app = launched(true, armor(7));
@@ -284,19 +284,70 @@ fn quantum_keys_after_the_background() {
     };
     for open in [false, true] {
         if open {
-            app.tap(ModalsAction::PqImportedRevealPrivate);
-            assert!(!app.st.view.modals.pq_imported_private_value.is_empty(), "read again");
+            open_export(&mut app);
             assert_eq!(state(&app), QuantumKeyState::Ready);
         }
         app.st.keys.material.set(ABANDON.to_string().into(), SeedOrigin::KeyStore);
         go(&mut app.st);
         app.st.keys.material.come_back();
-        assert!(app.st.keys.pq_imported.is_none() && app.st.view.modals.pq_imported_private_value.is_empty());
-        assert_eq!(app.st.view.ui.screen, if open { Route::Settings } else { Route::QuantumKeys });
+        assert!(app.st.keys.pq_imported.is_none());
+        export_is_closed(&app);
         // As the drop left it: nothing repaints the screen for us here.
         assert_eq!((state(&app), &app.st.view.ui.pq_import_fp), (QuantumKeyState::Saved, &fp));
         app.st.update_pq_keys_screen();
         assert_eq!((state(&app), &app.st.view.ui.pq_import_fp), (QuantumKeyState::Saved, &fp));
+    }
+    app.tap(UiAction::NavBack);
+    assert_eq!(app.st.view.ui.screen, Route::Settings);
+}
+
+/// The export of Quantum keys, by its own taps.
+fn open_export(app: &mut App) {
+    app.tap(UiAction::OpenPqExportPrivateConfirm);
+    app.tap(ModalsAction::PqImportedRevealPrivate);
+    let m = &app.st.view.modals;
+    assert!(!m.pq_imported_private_value.is_empty() && m.pq_imported_private_qr != Default::default());
+}
+
+/// On Quantum keys, with nothing of the export or its dialog in the views.
+fn export_is_closed(app: &App) {
+    let v = &app.st.view;
+    assert_eq!(v.ui.screen, Route::QuantumKeys);
+    assert!(v.modals == ModalsView::default() && !v.ui.pq_show_export_private_confirm);
+}
+
+/// Quantum keys opened from a draft: after the background, one Back leads to
+/// the draft, with its text and choices, also when the export was open, and also
+/// when the key stays in memory.
+#[test]
+fn back_from_a_closed_export_leads_to_the_draft() {
+    for (export, saved) in [(false, true), (true, true), (true, false)] {
+        let mut app = launched(false, armor(7));
+        app.open_note_to_self();
+        app.quantum(0, QuantumAnswer::Read(armor(7)));
+        app.tap(ComposeAction::SetFeeTier(2));
+        let choices = |app: &App| {
+            let c = &app.st.view.compose;
+            (c.compose_text.as_str().to_string(), c.fee_tier, c.rate_text.clone(), c.compose_private, app.st.compose_overrides.clone())
+        };
+        let before = choices(&app);
+        assert!(before.0 == "hello" && before.1 == 2 && !before.4.is_empty());
+        app.tap(SettingsAction::OpenPqKeys);
+        if export {
+            open_export(&mut app);
+        }
+        if saved {
+            app.st.keys.material.set(ABANDON.to_string().into(), SeedOrigin::KeyStore);
+            go(&mut app.st);
+        } else {
+            app.st.keys.material.leave();
+            app.st.settle_screens();
+        }
+        export_is_closed(&app);
+        assert_eq!(app.st.keys.pq_imported.is_none(), saved);
+        app.st.keys.material.come_back();
+        app.tap(UiAction::NavBack);
+        assert_eq!((app.st.view.ui.screen, choices(&app)), (Route::Compose, before), "export={export} saved={saved}");
     }
 }
 

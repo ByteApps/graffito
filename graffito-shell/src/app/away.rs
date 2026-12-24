@@ -187,8 +187,9 @@ impl State {
         self.boot_unlock_owed.take_if(|answers| !untouched || *answers != self.welcome_answers);
     }
 
-    /// Close an open Private keys screen or quantum key export, back to
-    /// Settings, and wipe it.
+    /// Close and wipe an open private key. Private keys goes back to Settings.
+    /// A quantum key export closes with its dialog and Quantum keys stays: it
+    /// may be open from Compose, and only its own Back leads to that draft.
     fn close_shown_keys(&mut self) {
         let ui = &mut self.view.ui;
         if ui.screen == Route::PrivateKeys || self.keys.reveal_formats.is_some() {
@@ -199,9 +200,8 @@ impl State {
         }
         if !self.view.modals.pq_imported_private_value.is_empty() {
             self.on_pq_imported_hide_private();
-            if self.view.ui.screen == Route::QuantumKeys {
-                self.view.ui.screen = Route::Settings;
-            }
+            // Left set, it would ask about the export again.
+            self.view.ui.pq_show_export_private_confirm = false;
         }
     }
 
@@ -215,7 +215,7 @@ impl State {
         if matches!(self.view.ui.screen, Route::Compose | Route::PayFrom) {
             self.refresh_compose();
         }
-        // Also when its export was just closed, back to Settings.
+        // On any screen: Quantum keys keeps what it says of the key.
         if self.view.quantum_keys.pq_key_state == QuantumKeyState::Ready {
             self.update_pq_keys_screen();
         }
