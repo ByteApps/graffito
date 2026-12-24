@@ -566,19 +566,19 @@ class WaveFiveAScreensTest {
         )
         assertEquals(
             listOf("Network fee, paid by the external wallet" to "about 300 sats", "Change to the external wallet" to "100 sats", "They receive" to "5,000 sats"),
-            sweepCostRows("destination receives 5000 sats in full · fee ~300 sats from the funding wallet (100 sats change back)"),
+            sweepCostRows("destination receives 5000 sats in full · fee ~300 sats from the external wallet (100 sats change back)"),
         )
         assertEquals(
             "no change output, no change row", listOf("Network fee, paid by the external wallet", "They receive"),
-            sweepCostRows("destination receives 5000 sats in full · fee ~300 sats from the funding wallet (0 sats change back)")!!.map { it.first },
+            sweepCostRows("destination receives 5000 sats in full · fee ~300 sats from the external wallet (0 sats change back)")!!.map { it.first },
         )
         assertEquals(
             "combining pays the user", "You keep" to "5,000 sats",
-            sweepCostRows("destination receives 5000 sats in full · fee ~300 sats from the funding wallet (100 sats change back)", combine = true)!!.last(),
+            sweepCostRows("destination receives 5000 sats in full · fee ~300 sats from the external wallet (100 sats change back)", combine = true)!!.last(),
         )
         assertEquals("Balance 200 sats can't cover the fee of about 290 sats. Add funds or choose a lower fee.", sweepCostText(PROBLEM_LINES[2]))
         assertEquals("Nothing to sweep — no spendable coins. Add funds, or refresh the Wallet tab.", sweepCostText(PROBLEM_LINES[0]))
-        assertEquals("Funding wallet holds 100 sats — fee needs about 300 sats. Choose a lower fee or another external wallet.", sweepCostText(PROBLEM_LINES[3]))
+        assertEquals("External wallet holds 100 sats — fee needs about 300 sats. Choose a lower fee or another external wallet.", sweepCostText(PROBLEM_LINES[3]))
         assertEquals(
             "Balance 1,200 sats leaves less than 546 sats after the fee of about 1,000 sats. Add funds or choose a lower fee.",
             sweepCostText("balance 1200 sats leaves less than 546 sats after the ~1000 sat fee"),
@@ -603,15 +603,15 @@ class WaveFiveAScreensTest {
             "nothing to sweep — no spendable coins",
             "enter a fee rate",
             "balance 200 sats can't cover the ~290 sat fee",
-            "funding wallet holds 100 sats — fee needs ~300",
+            "external wallet holds 100 sats — fee needs ~300",
             "balance 1200 sats leaves less than 546 sats after the ~1000 sat fee",
         )
         val WORKING_LINES = listOf(
             "sweeps 246090 sats · fee ~290 sats · destination receives 245800",
             "combines 3 coins → 1 · fee ~226 sats · keeps 209774",
-            "destination receives 5000 sats in full · fee ~300 sats from the funding wallet (100 sats change back)",
+            "destination receives 5000 sats in full · fee ~300 sats from the external wallet (100 sats change back)",
             // Only while no external wallet is ready, where the button chooses one instead.
-            "sweeps 5000 sats in full — pick a funding wallet for the fee",
+            "sweeps 5000 sats in full — pick an external wallet for the fee",
         )
     }
 

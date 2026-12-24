@@ -88,8 +88,8 @@ fun sweepDestination(label: String): Pair<String, String> {
 fun groupedAmounts(line: String): String =
     Regex("\\b\\d{4,}(?= sats\\b)").replace(line) { m -> m.value.toLongOrNull()?.let { java.text.NumberFormat.getIntegerInstance(java.util.Locale.US).format(it) } ?: m.value }
 
-/** The fee-paying wallet cannot cover the fee; the shell may call it either name (DESIGN.md D26). */
-private fun fundingShort(line: String): Boolean = line.startsWith("funding wallet holds") || line.startsWith("external wallet holds")
+/** The fee-paying wallet cannot cover the fee. */
+private fun fundingShort(line: String): Boolean = line.startsWith("external wallet holds")
 
 /**
  * The cost line in words: amounts grouped ("sweeps 246090 sats" reads "Sweeps 246,090 sats"), the first letter capital,
@@ -119,7 +119,7 @@ fun sweepCostRows(line: String, combine: Boolean = false): List<Pair<String, Str
     fun sats(n: String) = "${sweepCostText(n)} sats"
     val parts = line.split(" · ")
     Regex("^destination receives (\\d+) sats in full$").find(parts[0])?.let { full ->
-        val fee = parts.getOrNull(1)?.let { Regex("^fee ~(\\d+) sats from the (?:funding|external) wallet \\((\\d+) sats change back\\)$").find(it) }
+        val fee = parts.getOrNull(1)?.let { Regex("^fee ~(\\d+) sats from the external wallet \\((\\d+) sats change back\\)$").find(it) }
         if (fee == null || parts.size != 2) return null
         return listOfNotNull(
             "Network fee, paid by the external wallet" to "about ${sats(fee.groupValues[1])}",

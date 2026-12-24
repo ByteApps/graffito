@@ -76,6 +76,10 @@ class WaveTwoScreenshotsTest {
         // The same state with the sheet closed: chip, hidden count and the list the shell keeps.
         val homeOnlyClosed = homeOnlyContact.copy(home = homeOnlyContact.home.copy(filterExpanded = false))
         val homeFilteredEmpty = fixture("home-filtered-empty")
+        val homeEmpty = home.copy(
+            ui = home.ui.copy(notes = emptyList(), senders = emptyList(), watchOnly = false, status = ""),
+            home = home.home.copy(needsFunding = true, notesTotal = 0, notesMore = 0, balanceLine = "0 sats"),
+        )
         val withoutPending = home.copy(ui = home.ui.copy(notes = home.ui.notes.filter { it.status == uniffi.graffito_shell.NoteStatus.CONFIRMED }))
         val justPublished = withoutPending.copy(home = withoutPending.home.copy(publishedSeq = withoutPending.home.publishedSeq + 1uL))
         val note = fixture("note")
@@ -137,6 +141,8 @@ class WaveTwoScreenshotsTest {
             Shot("home-only-contact", Route.HOME, homeOnlyContact),
             Shot("home-only-contact-closed", Route.HOME, homeOnlyClosed),
             Shot("home-filtered-empty", Route.HOME, homeFilteredEmpty),
+            Shot("home-empty-needs-funds", Route.HOME, homeEmpty),
+            Shot("home-empty-funded", Route.HOME, homeEmpty.copy(home = homeEmpty.home.copy(needsFunding = false))),
             Shot("home-published-snackbar", Route.HOME, withoutPending) { state.value = justPublished },
             Shot("home-from-sheet", Route.HOME, home) { it.onNodeWithText("From").settledClick(it) },
             Shot("home-from-sheet-partial", Route.HOME, homeFiltered) { it.onNodeWithText("From: 2 senders").settledClick(it) },
@@ -216,7 +222,7 @@ class WaveTwoScreenshotsTest {
             TestEnv.screenshot("w2-${s.name}-$name.png")
             if (scale >= 2.0f) overflows += TextOverflowCheck.findOverflows(rule).map { "${s.name}: $it" }
         }
-        assertEquals(38, all.size)
+        assertEquals(40, all.size)
         // Collected over the whole pass so one run names every offender, not only the first.
         if (overflows.isNotEmpty()) throw AssertionError("Text overflows at the largest font ($name):\n  " + overflows.joinToString("\n  "))
     }

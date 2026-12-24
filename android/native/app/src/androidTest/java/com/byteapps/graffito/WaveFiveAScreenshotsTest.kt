@@ -96,12 +96,12 @@ class WaveFiveAScreenshotsTest {
             Shot("sweep-watch-only", Route.SWEEP, sweep.copy(ui = sweep.ui.copy(watchOnly = true))),
             Shot("sweep-fee-from-wallet", Route.SWEEP, sweep.copy(ui = sweep.ui.copy(watchOnly = true, fundingReady = true), sweep = sweep.sweep.copy(sweepFundExternal = true,
                 fundingSummary = "taproot \u00b7 bcrt1p2caq\u20266hrewe \u00b7 2 coins \u00b7 220000 sats",
-                sweepCostLine = "destination receives 246090 sats in full \u00b7 fee ~412 sats from the funding wallet (219588 sats change back)"))) { r ->
+                sweepCostLine = "destination receives 246090 sats in full \u00b7 fee ~412 sats from the external wallet (219588 sats change back)"))) { r ->
                 r.onNodeWithText("Use a different external wallet").performScrollTo()
             },
             Shot("sweep-needs-funding-wallet", Route.SWEEP, sweep.copy(ui = sweep.ui.copy(watchOnly = true, fundingReady = false), sweep = sweep.sweep.copy(sweepFundExternal = true,
-                fundingSummary = "Set a funding wallet",
-                sweepCostLine = "sweeps 246090 sats in full \u2014 pick a funding wallet for the fee"))),
+                fundingSummary = "Set an external wallet",
+                sweepCostLine = "sweeps 246090 sats in full \u2014 pick an external wallet for the fee"))),
             Shot("consolidate", Route.SWEEP, consolidate),
             Shot("consolidate-coins-open", Route.SWEEP, consolidate.copy(sweep = consolidate.sweep.copy(sweepInputsExpanded = true))) { r ->
                 r.onAllNodesWithTag(Ids.ACT_EXPLORER).onFirst().performScrollTo()

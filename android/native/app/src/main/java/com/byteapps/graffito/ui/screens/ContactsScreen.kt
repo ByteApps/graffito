@@ -128,10 +128,8 @@ fun ContactsScreen(ui: UiView, cb: ContactsCallbacks) {
                 Text("Scan QR code", Modifier.padding(start = 8.dp))
             }
             if (ui.contacts.isEmpty()) {
-                Text(
-                    "People you write to appear here.", Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                // Its action is on screen above: the address field and Scan QR code.
+                EmptyState("No contacts yet", "People you write to appear here.")
             }
             if (ui.contacts.isNotEmpty()) {
                 Section("Recent")

@@ -619,6 +619,8 @@ class WaveThreeScreensTest {
         launch("contacts-empty", Route.CONTACTS)
         rule.onNodeWithText("Send to an address").assertIsDisplayed()
         assertEquals(0, onText("Recent"))
+        rule.onNodeWithText("No contacts yet").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("People you write to appear here.").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun sweepPickerHasNoSelfRowAndExplainsBeforeTheField() {

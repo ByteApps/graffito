@@ -1,5 +1,7 @@
 package com.byteapps.graffito
 
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
@@ -109,12 +111,46 @@ class WaveTwoReviewRoundTest {
         val v = fixture("home")
         show(v.copy(ui = v.ui.copy(notes = emptyList(), senders = listOf(v.ui.senders[1].copy(excluded = true), v.ui.senders[2].copy(excluded = true)))))
         rule.onNodeWithText("No notes to show. Every sender is hidden.").assertIsDisplayed()
-        assertEquals("not the first-run text", 0, onText("No notes yet. Fund the address with Receive, then write one."))
+        assertEquals("not the first-run text", 0, onText("No notes yet") + onText("Fund the address with Receive, then write one."))
         rule.onNodeWithText("Show all senders").settledClick(rule)
         assertEquals(
             listOf<Action>(Action.Home(HomeAction.ToggleSender(v.ui.senders[1].key, false)), Action.Home(HomeAction.ToggleSender(v.ui.senders[2].key, false))),
             sent,
         )
+    }
+
+    @Test fun anEmptyNotebookThatNeedsFundsMakesReceiveTheMainButton() {
+        val v = fixture("home")
+        val empty = v.copy(ui = v.ui.copy(notes = emptyList(), senders = emptyList(), watchOnly = false, status = ""), home = v.home.copy(needsFunding = true, notesTotal = 0, notesMore = 0))
+        /** Whether the button's fill is the brand pair, which marks the main action and nothing else. */
+        fun main(tag: String): Boolean {
+            val px = rule.onNodeWithTag(tag).captureToImage().toPixelMap()
+            val c = px[px.width / 2, px.height / 6]
+            return kotlin.math.abs(c.red - 0xF7 / 255f) < 0.02f && kotlin.math.abs(c.green - 0x93 / 255f) < 0.02f && kotlin.math.abs(c.blue - 0x1A / 255f) < 0.02f
+        }
+        fun mains() = main(Ids.HOME_ADDRESS) to main(Ids.COMPOSE_OPEN)
+        show(empty)
+        rule.onNodeWithText("No notes yet").assertIsDisplayed()
+        rule.onNodeWithText("Fund the address with Receive, then write one.").assertIsDisplayed()
+        assertEquals("one Receive", 1, onText("Receive"))
+        assertEquals("needs funds: Receive leads", true to false, mains())
+        for ((why, other) in listOf(
+            "something can pay" to empty.copy(home = empty.home.copy(needsFunding = false)),
+            "the list has notes" to empty.copy(ui = empty.ui.copy(notes = v.ui.notes)),
+            "the notes are only hidden" to empty.copy(ui = empty.ui.copy(senders = listOf(v.ui.senders[1].copy(excluded = true)))),
+        )) {
+            views = other
+            rule.waitForIdle()
+            assertEquals(why, false to true, mains())
+            assertEquals(why, 0, onText("Fund the address with Receive, then write one."))
+        }
+        views = empty
+        rule.waitForIdle()
+        rule.onNodeWithTag(Ids.COMPOSE_OPEN).settledClick(rule)
+        assertEquals("the weaker button still writes", 1, sent.size)
+        rule.onNodeWithTag(Ids.HOME_ADDRESS).settledClick(rule)
+        rule.waitUntil(5_000) { count(Ids.MODAL_QR_ZOOM) == 1 }
+        assertEquals("Receive only opens its sheet", 1, sent.size)
     }
 
     @Test fun senderCheckboxesKeepTheSheetOpenAndDispatchOnlyChanges() {

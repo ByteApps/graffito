@@ -150,16 +150,19 @@ export component ComposeScreen inherits Rectangle {
                 // `pill-quantum-tappable` doubles as "PQ applies to this
                 // note at all" (`pq_compose_eligible`) — hidden entirely
                 // rather than shown inert when it doesn't (public/watch-
-                // only/non-notebook notes). Once shown it's ALWAYS tappable,
+                // only notes), as is a note to myself without a quantum key.
+                // The payer does not matter: Sign refuses a layer the payer
+                // can't carry, so it has to be reachable to turn it off (the
+                // same for the passphrase). Once shown it's ALWAYS tappable,
                 // including the "no PQ key on file" state — the sheet's own
                 // caption explains why and points at Contacts.
-                if Ui.directed && Compose.pill-quantum-tappable: StatusPill {
+                if Compose.pill-quantum-tappable && (Ui.directed || Compose.pq-mlkem-available): StatusPill {
                     text: Compose.pill-quantum;
                     overridden: Compose.ov-quantum;
                     muted: Compose.pill-quantum-muted;
                     clicked => { Compose.card-row("quantum"); }
                 }
-                if !Ui.watch-only && Ui.pay-from == "notebook": StatusPill {
+                if !Ui.watch-only && Compose.compose-private: StatusPill {
                     text: Compose.pill-passphrase;
                     overridden: Compose.ov-passphrase;
                     clicked => { Compose.card-row("passphrase"); }
@@ -316,13 +319,13 @@ export component ComposeScreen inherits Rectangle {
                     overridden: Compose.ov-change;
                     clicked => { Compose.card-row("change"); }
                 }
-                if !Ui.watch-only && Ui.pay-from == "notebook": MenuValueRow {
+                if !Ui.watch-only && Compose.compose-private: MenuValueRow {
                     label: "Passphrase";
                     value: Compose.card-passphrase-value;
                     overridden: Compose.ov-passphrase;
                     clicked => { Compose.card-row("passphrase"); }
                 }
-                if Ui.directed && Compose.pill-quantum-tappable: MenuValueRow {
+                if Compose.pill-quantum-tappable && (Ui.directed || Compose.pq-mlkem-available): MenuValueRow {
                     label: "Quantum encryption";
                     value: Compose.card-quantum-value;
                     muted: Compose.card-quantum-muted;
