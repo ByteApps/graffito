@@ -265,6 +265,7 @@ private val FEE_NAMES = listOf("Economy", "Normal", "Fast", "Custom")
 
 /** The shell's quantum pill/row wording ("Quantum off", "Quantum protection 768+1024", "No quantum key") as On/Off. */
 private fun quantumWords(s: String): String = when {
+    s == "None" -> "Off" // the row's value when the layer is turned off
     s.contains("no quantum key", ignoreCase = true) -> "No quantum key"
     s.contains("off", ignoreCase = true) -> "Off"
     s.startsWith("Quantum protection", ignoreCase = true) || s.startsWith("on", ignoreCase = true) -> "On"
@@ -283,7 +284,10 @@ private fun changeValue(ui: UiView, change: ChangeView): String = when (effectiv
 }
 
 private fun passphraseOffered(ui: UiView) = !ui.watchOnly && ui.payFrom == "notebook"
-private fun quantumOffered(ui: UiView, view: ComposeView) = ui.directed && view.pillQuantumTappable
+// A note to myself has the choice only when there is a quantum key to use (or one that is saved, lost or unread).
+private fun quantumOffered(ui: UiView, view: ComposeView) = view.pillQuantumTappable && (ui.directed || view.pqMlkemAvailable)
+
+private const val SELF_QUANTUM_WARNING = "If you lose your quantum key, you lose this note, even with your recovery phrase."
 
 private fun anyOverride(view: ComposeView) =
     view.hasOverrides || view.ovVisibility || view.ovFee || view.ovGift || view.ovPayfrom || view.ovChange || view.ovPassphrase || view.ovQuantum
@@ -557,7 +561,7 @@ private fun OverrideSheet(ui: UiView, view: ComposeView, change: ChangeView, dis
                 "payfrom" -> PayFromSheet(ui, dispatch, input)
                 "change" -> ChangeSheet(ui, change, dispatch, input)
                 "passphrase" -> PassphraseSheet(view, dispatch, input)
-                "quantum" -> QuantumSheet(view, dispatch)
+                "quantum" -> QuantumSheet(view, ui.directed, dispatch)
             }
             if (hasDefault(kind, view)) {
                 val label = if (kind == "passphrase") "Make this cost my default" else "Make this my default"
@@ -805,7 +809,7 @@ private fun PassphraseSheet(view: ComposeView, dispatch: (Action) -> Unit, input
 }
 
 @Composable
-private fun QuantumSheet(view: ComposeView, dispatch: (Action) -> Unit) {
+private fun QuantumSheet(view: ComposeView, directed: Boolean, dispatch: (Action) -> Unit) {
     val on = view.pqMlkemEnabled
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp)
@@ -816,7 +820,11 @@ private fun QuantumSheet(view: ComposeView, dispatch: (Action) -> Unit) {
         Text("Quantum protection", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
         Switch(checked = on, onCheckedChange = null, enabled = view.pqMlkemAvailable)
     }
-    if (view.pqMlkemCaption.isNotEmpty()) {
+    // For a note to myself the app says the consequence itself (DESIGN.md D29); the shell's caption is kept only for
+    // what it alone knows: no key, a lost key, a key not checked.
+    val selfWarning = !directed && view.pqMlkemAvailable
+    if (selfWarning) Text(SELF_QUANTUM_WARNING, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+    if (view.pqMlkemCaption.isNotEmpty() && (!selfWarning || view.cardQuantumMuted)) {
         Text(
             view.pqMlkemCaption, style = MaterialTheme.typography.bodyMedium,
             color = if (view.pqMlkemAvailable) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,

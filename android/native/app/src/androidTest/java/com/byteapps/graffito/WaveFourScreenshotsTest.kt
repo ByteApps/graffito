@@ -88,7 +88,32 @@ class WaveFourScreenshotsTest {
         val pf = fixture("pay-from")
         val pfCoins = fixture("pay-from-coins")
         val ch = fixture("change")
+        // A private note to myself, with the quantum values the shell gives it.
+        fun self(value: String, enabled: Boolean = true, muted: Boolean = false) = typed.copy(
+            ui = typed.ui.copy(directed = false, toLabel = ""),
+            compose = typed.compose.copy(
+                composePrivate = true, pillQuantum = if (muted) value else if (enabled) "Quantum protection on" else "Quantum off",
+                pillQuantumTappable = true, cardQuantumValue = value, cardQuantumMuted = muted, pqMlkemAvailable = true,
+                pqMlkemEnabled = enabled, ovQuantum = !enabled, hasOverrides = !enabled,
+                // The shell's caption for a lost key (copy.rs); for one not checked it is the card's words again.
+                pqMlkemCaption = if (value == "Quantum key can't be opened") "Your saved quantum key can no longer be opened. Remove it in Quantum keys, or turn quantum protection off for this note." else if (muted) value else "",
+                pqSecurityLabel = "",
+            ),
+        )
+        fun options(v: ScreenViews) = v.copy(compose = v.compose.copy(cardOpen = true))
+        fun quantumSheet(v: ScreenViews) = v.copy(compose = v.compose.copy(sheetKind = "quantum"))
         return listOf(
+            Shot("self-quantum-on", Route.COMPOSE, self("on")),
+            Shot("self-quantum-on-options", Route.COMPOSE, options(self("on"))),
+            Shot("self-quantum-on-sheet", Route.COMPOSE, quantumSheet(self("on"))),
+            Shot("self-quantum-off", Route.COMPOSE, self("None", enabled = false)),
+            Shot("self-quantum-off-options", Route.COMPOSE, options(self("None", enabled = false))),
+            Shot("self-quantum-not-checked-options", Route.COMPOSE, options(self("Quantum key not checked", muted = true))),
+            Shot("self-quantum-lost-options", Route.COMPOSE, options(self("Quantum key can't be opened", muted = true))),
+            Shot("self-quantum-not-checked", Route.COMPOSE, self("Quantum key not checked", muted = true)),
+            Shot("self-quantum-not-checked-sheet", Route.COMPOSE, quantumSheet(self("Quantum key not checked", muted = true))),
+            Shot("self-quantum-lost", Route.COMPOSE, self("Quantum key can't be opened", muted = true)),
+            Shot("self-quantum-lost-sheet", Route.COMPOSE, quantumSheet(self("Quantum key can't be opened", muted = true))),
             Shot("compose-empty", Route.COMPOSE, base),
             Shot("compose-typed", Route.COMPOSE, typed),
             Shot("compose-cost-open", Route.COMPOSE, typed, costOpen),
@@ -186,5 +211,5 @@ class WaveFourScreenshotsTest {
     @Test fun largestFont() = variant("largest-font", night = false, scale = 2.0f)
     @Test fun darkLargestFont() = variant("dark-largest-font", night = true, scale = 2.0f)
 
-    companion object { const val SHOT_COUNT = 34 }
+    companion object { const val SHOT_COUNT = 45 }
 }

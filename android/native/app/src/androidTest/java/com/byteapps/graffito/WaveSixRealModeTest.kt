@@ -6,6 +6,7 @@ import android.content.Context
 import android.view.WindowManager
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -308,7 +309,7 @@ class WaveSixRealModeTest {
         return from
     }
 
-    // The quantum card is read from the shell's view: the native options sheet has its row only for a note with a recipient.
+    // With a quantum key, the options sheet of a note to myself has the quantum row, and it turns the layer off for that note.
 
     @Test fun aNoteToMyselfReadsTheSavedQuantumKeyOnAFreshStart() {
         importKeyWithTwoNotebooks()
@@ -321,6 +322,17 @@ class WaveSixRealModeTest {
         assertTrue(card.pqMlkemEnabled)
         assertEquals("on", card.cardQuantumValue)
         assertFalse(card.cardQuantumMuted)
+
+        tap(Ids.CARD_TOGGLE)
+        val row = hasTestTag(Ids.CARD_ROW) and hasText("Quantum protection")
+        rule.waitUntil(WAIT_MS) { rule.onAllNodes(row).fetchSemanticsNodes().size == 1 }
+        rule.onNode(row).performScrollTo().settledClick(rule)
+        rule.waitUntil(WAIT_MS) { count(Ids.SET_MLKEM) == 1 }
+        tap(Ids.SET_MLKEM)
+        rule.waitUntil(WAIT_MS) { !model.app.compose().pqMlkemEnabled }
+        tap(Ids.SHEET_DONE)
+        rule.waitUntil(WAIT_MS) { model.app.compose().pillQuantum == "Quantum off" }
+        assertTrue("off for this note", model.app.compose().ovQuantum)
     }
 
     @Test fun aNoteToMyselfAfterTheQuantumKeyIsRemovedSaysThereIsNone() {

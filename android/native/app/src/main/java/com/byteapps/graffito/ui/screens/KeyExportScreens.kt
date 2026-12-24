@@ -331,19 +331,21 @@ fun QuantumKeysScreen(
                             if (ui.pqImportSource.isNotEmpty()) {
                                 Text(ui.pqImportSource, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                            // The public key exists only while the key is readable: a lost one has nothing to copy or
+                            // export, and keeps only Remove.
                             if (view.pqImportedPublicQr.width > 0u) {
                                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                                     QrCode(view.pqImportedPublicQr, 200.dp, description = "QR code of your quantum public key")
                                 }
+                                FilledTonalButton(
+                                    onClick = { dispatch(Action.QuantumKeys(QuantumKeysAction.PqImportedCopyPublic)) },
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(Ids.PQ_IMPORTED_COPY_PUBLIC),
+                                ) { Text("Copy this public key") }
+                                OutlinedButton(
+                                    onClick = { dispatch(Action.Ui(UiAction.OpenPqExportPrivateConfirm)) },
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(Ids.PQ_OPEN_EXPORT),
+                                ) { Text("Export private key…") }
                             }
-                            FilledTonalButton(
-                                onClick = { dispatch(Action.QuantumKeys(QuantumKeysAction.PqImportedCopyPublic)) },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(Ids.PQ_IMPORTED_COPY_PUBLIC),
-                            ) { Text("Copy this public key") }
-                            OutlinedButton(
-                                onClick = { dispatch(Action.Ui(UiAction.OpenPqExportPrivateConfirm)) },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(Ids.PQ_OPEN_EXPORT),
-                            ) { Text("Export private key…") }
                             HorizontalDivider()
                             Text(
                                 "Removing this key permanently loses access to any notes sealed to it, unless you exported it first.",
