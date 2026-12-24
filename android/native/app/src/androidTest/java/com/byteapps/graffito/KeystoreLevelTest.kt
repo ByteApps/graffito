@@ -14,6 +14,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeFalse
@@ -44,6 +45,9 @@ class KeystoreLevelTest {
 
         /** The backend's real store; refuses any account not named `bridge-test-*`. */
         @JvmStatic external fun nativeStore(account: String, value: String): Boolean
+
+        /** Wipes `bytes` as a load or store does, with `pending` thrown first when it is not null. */
+        @JvmStatic external fun nativeWipeBytes(bytes: ByteArray, pending: Throwable?)
 
         @BeforeClass @JvmStatic fun loadLibrary() {
             assertTrue("test build must have the test-hooks feature", testHooksEnabled())
@@ -234,6 +238,17 @@ class KeystoreLevelTest {
         } finally {
             pool.shutdownNow()
         }
+    }
+
+    /** The array that held a secret is zeros afterwards, also when the cipher threw, and that exception still arrives. */
+    @Test fun aSecretsArrayIsWipedAndAPendingExceptionSurvives() {
+        val used = ByteArray(200) { 7 }
+        nativeWipeBytes(used, null)
+        assertArrayEquals(ByteArray(200), used)
+        val failed = ByteArray(200) { 7 }
+        val thrown = AEADBadTagException("test")
+        assertSame(thrown, assertThrows(AEADBadTagException::class.java) { nativeWipeBytes(failed, thrown) })
+        assertArrayEquals(ByteArray(200), failed)
     }
 
     @Test fun theHooksRefuseRealAccounts() {

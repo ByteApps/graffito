@@ -57,6 +57,7 @@ use std::path::PathBuf;
 
 use jni::objects::{JByteArray, JClass, JObject, JString, JThrowable, JValue};
 use jni::JNIEnv;
+use zeroize::Zeroizing;
 
 use super::level::{
     after_probe, blob_dir, blob_saved, create_failed_log_line, create_log_line, level_log_line, plan_key,
@@ -201,7 +202,7 @@ fn key_for_store<'e>(
     let plan = match plan_key(blob_saved, get_key(env, ks, alias_str)?) {
         KeyPlan::Use(key) => return Ok(key),
         KeyPlan::ProbeFirst(key) => {
-            let result = after_probe(probe_key(env, &key, alias_str).as_deref());
+            let result = after_probe(probe_key(env, &key, alias_str).as_ref().map(|t| t.as_slice()));
             if !result.needs_tee_key() {
                 return Ok(key);
             }
@@ -253,7 +254,7 @@ fn create_key<'e>(
         NewKey::StrongBoxThenTee if sdk_int(env)? < API_STRONGBOX => StrongBoxResult::NotOffered,
         NewKey::StrongBoxThenTee => match strongbox_attempt(env, alias_str)? {
             Ok(key) => {
-                let result = after_probe(probe_key(env, &key, alias_str).as_deref());
+                let result = after_probe(probe_key(env, &key, alias_str).as_ref().map(|t| t.as_slice()));
                 if !result.needs_tee_key() {
                     return Ok((key, result));
                 }
@@ -296,7 +297,7 @@ fn delete_entry(env: &mut JNIEnv, ks: &JObject, alias_str: &str) -> jni::errors:
 /// Seal and open [`PROBE_TEXT`] with a key that protects nothing yet, through the
 /// same [`encrypt`] and [`decrypt`] a secret takes. What came back, or `None`
 /// on any failure, with the exception cleared so the caller can go on.
-fn probe_key(env: &mut JNIEnv, key: &JObject, alias_str: &str) -> Option<Vec<u8>> {
+fn probe_key(env: &mut JNIEnv, key: &JObject, alias_str: &str) -> Option<Zeroizing<Vec<u8>>> {
     let opened = seal_and_open_probe(env, key, alias_str).ok();
     if env.exception_check().unwrap_or(false) {
         let _ = env.exception_clear();
@@ -304,7 +305,7 @@ fn probe_key(env: &mut JNIEnv, key: &JObject, alias_str: &str) -> Option<Vec<u8>
     opened
 }
 
-fn seal_and_open_probe(env: &mut JNIEnv, key: &JObject, _alias_str: &str) -> jni::errors::Result<Vec<u8>> {
+fn seal_and_open_probe(env: &mut JNIEnv, key: &JObject, _alias_str: &str) -> jni::errors::Result<Zeroizing<Vec<u8>>> {
     let blob = encrypt(env, key, &PROBE_TEXT)?;
     #[cfg(feature = "ui-test-hooks")]
     test_fault::fail_probe(env, _alias_str, &blob)?;
@@ -497,7 +498,9 @@ fn encrypt(env: &mut JNIEnv, key: &JObject, plaintext: &[u8]) -> jni::errors::Re
         &[JValue::Int(ENCRYPT_MODE), JValue::Object(key)],
     )?;
     let pt = env.byte_array_from_slice(plaintext)?;
-    let ct = env.call_method(&cipher, "doFinal", "([B)[B", &[JValue::Object(&pt)])?.l()?;
+    let ct = env.call_method(&cipher, "doFinal", "([B)[B", &[JValue::Object(&pt)]).and_then(|v| v.l());
+    wipe_java_bytes(env, &pt);
+    let ct = ct?;
     let iv = env.call_method(&cipher, "getIV", "()[B", &[])?.l()?;
     let iv = env.convert_byte_array(as_byte_array(iv))?;
     let ct = env.convert_byte_array(as_byte_array(ct))?;
@@ -511,7 +514,7 @@ fn encrypt(env: &mut JNIEnv, key: &JObject, plaintext: &[u8]) -> jni::errors::Re
 
 /// `iv` and `ct` come from `app_core::secret_file::split_wrapped_blob`,
 /// which rejects a damaged blob up front (no out-of-range slice panics).
-fn decrypt(env: &mut JNIEnv, key: &JObject, iv: &[u8], ct: &[u8]) -> jni::errors::Result<Vec<u8>> {
+fn decrypt(env: &mut JNIEnv, key: &JObject, iv: &[u8], ct: &[u8]) -> jni::errors::Result<Zeroizing<Vec<u8>>> {
     let iv_arr = env.byte_array_from_slice(iv)?;
     let gcmp = env.new_object(
         "javax/crypto/spec/GCMParameterSpec",
@@ -534,8 +537,38 @@ fn decrypt(env: &mut JNIEnv, key: &JObject, iv: &[u8], ct: &[u8]) -> jni::errors
         &[JValue::Int(DECRYPT_MODE), JValue::Object(key), JValue::Object(&gcmp)],
     )?;
     let ct_arr = env.byte_array_from_slice(ct)?;
-    let pt = env.call_method(&cipher, "doFinal", "([B)[B", &[JValue::Object(&ct_arr)])?.l()?;
-    env.convert_byte_array(as_byte_array(pt))
+    let pt = as_byte_array(env.call_method(&cipher, "doFinal", "([B)[B", &[JValue::Object(&ct_arr)])?.l()?);
+    let out = env.convert_byte_array(&pt).map(Zeroizing::new);
+    wipe_java_bytes(env, &pt);
+    out
+}
+
+/// Fill a Java array that held a secret with zeros, whatever became of the
+/// call that used it. JNI allows no array call while an exception is pending,
+/// so a pending one is set aside and thrown again: the caller classifies it
+/// (key lost or not). A failed wipe is ignored, as the secret was
+/// already used or lost by then. The garbage collector may have moved the
+/// array before; such an older copy is out of reach.
+fn wipe_java_bytes(env: &mut JNIEnv, array: &JByteArray) {
+    let pending = if env.exception_check().unwrap_or(false) { env.exception_occurred().ok() } else { None };
+    let _ = env.exception_clear();
+    if let Ok(len) = env.get_array_length(array) {
+        let _ = env.set_byte_array_region(array, 0, &vec![0; len as usize]);
+    }
+    let _ = env.exception_clear();
+    if let Some(t) = pending {
+        let _ = env.throw(t);
+    }
+}
+
+/// Test hooks only: [`wipe_java_bytes`] on `array`, with `pending` thrown
+/// first when it is not null; it is still pending when the JNI entry returns.
+#[cfg(feature = "ui-test-hooks")]
+pub fn test_wipe_java_bytes(env: &mut JNIEnv, array: &JByteArray, pending: JThrowable) {
+    if !pending.is_null() {
+        let _ = env.throw(pending);
+    }
+    wipe_java_bytes(env, array);
 }
 
 /// Attach the current thread to the JavaVM, run `f`, and surface any
@@ -811,7 +844,7 @@ pub fn icloud_available() -> bool {
     false
 }
 
-pub fn load_secret_protected(account: &str, _prompt: &str) -> Result<Option<String>, String> {
+pub fn load_secret_protected(account: &str, _prompt: &str) -> Result<Option<Zeroizing<String>>, String> {
     crate::trace::call();
     let path = blob_path(account);
     // No blob: "not found", exactly as before step 0, with no Keystore call
@@ -851,7 +884,7 @@ pub fn load_secret_protected(account: &str, _prompt: &str) -> Result<Option<Stri
             None => return Err(err.unwrap_or_else(|| "keystore failure".into())),
         },
     };
-    let s = String::from_utf8(pt).map_err(|_| "decrypted bytes not utf-8".to_string())?;
+    let s = super::secret_text(pt)?;
     log_len("load", s.len());
     note_level(account, level);
     Ok(Some(s))
@@ -1044,7 +1077,7 @@ fn user_presence_check_activity(reason: &str) -> Result<(), String> {
 /// or failed prompt returns Err and the caller never sees the secret. That
 /// ordering is the whole feature: checking afterwards would decrypt the seed
 /// into memory first and only then ask.
-pub fn reveal_secret(account: &str, prompt: &str) -> Result<Option<String>, String> {
+pub fn reveal_secret(account: &str, prompt: &str) -> Result<Option<Zeroizing<String>>, String> {
     crate::trace::call();
     user_presence_check(prompt)?;
     load_secret_protected(account, prompt)
@@ -1058,7 +1091,7 @@ pub fn reveal_secret(account: &str, prompt: &str) -> Result<Option<String>, Stri
 /// TAP PATHS ONLY, exactly as on Apple: never call this from boot. It blocks
 /// waiting for a human, and a launch path that blocks on a prompt is what
 /// killed iOS builds 42 and 44.
-pub fn load_secret_gated(account: &str, prompt: &str) -> Result<Option<String>, String> {
+pub fn load_secret_gated(account: &str, prompt: &str) -> Result<Option<Zeroizing<String>>, String> {
     crate::trace::call();
     user_presence_check(prompt)?;
     load_secret_protected(account, prompt)
@@ -1144,7 +1177,7 @@ pub fn load_rpc_creds(network: &str) -> Result<Option<super::RpcLogin>, String> 
     // key material, so there is nothing to recover.
     match load_secret_protected(&rpc_account(network), "") {
         Err(e) if is_key_lost(&e) => Ok(None),
-        r => Ok(r?.map(zeroize::Zeroizing::new).and_then(|v| super::decode_rpc_creds(&v))),
+        r => Ok(r?.and_then(|v| super::decode_rpc_creds(&v))),
     }
 }
 

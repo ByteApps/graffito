@@ -64,6 +64,30 @@ fn decode_rpc_creds(blob: &str) -> Option<RpcLogin> {
     Some(RpcLogin { user: user.to_string(), pass: zeroize::Zeroizing::new(pass.to_string()), node })
 }
 
+/// The bytes of a stored secret as text, in the same buffer (no copy). The
+/// buffer is wiped on drop, also when it is not UTF-8, and the error does not
+/// show any of it.
+#[cfg(any(target_vendor = "apple", target_os = "android", test))]
+fn secret_text(mut bytes: zeroize::Zeroizing<Vec<u8>>) -> Result<zeroize::Zeroizing<String>, String> {
+    match String::from_utf8(std::mem::take(&mut *bytes)) {
+        Ok(s) => Ok(zeroize::Zeroizing::new(s)),
+        Err(e) => {
+            drop(zeroize::Zeroizing::new(e.into_bytes()));
+            Err("the stored secret is not text".into())
+        }
+    }
+}
+
+/// Every read of a stored secret returns a type that wipes itself on drop.
+/// Outside the tests, so that the Android build checks its backend too.
+#[cfg(any(target_vendor = "apple", target_os = "android"))]
+const _: () = {
+    const fn wipes_on_drop<T: zeroize::ZeroizeOnDrop>(_: fn(&str, &str) -> Result<Option<T>, String>) {}
+    wipes_on_drop(load_secret_protected);
+    wipes_on_drop(load_secret_gated);
+    wipes_on_drop(reveal_secret);
+};
+
 #[cfg(target_vendor = "apple")]
 mod apple;
 #[cfg(target_vendor = "apple")]
@@ -85,6 +109,18 @@ mod tests {
     use super::*;
 
     fn wipes<T: zeroize::ZeroizeOnDrop>(_: &T) {}
+
+    /// The secret keeps its buffer, and an error names nothing of it.
+    #[test]
+    fn secret_text_moves_the_buffer_and_never_shows_it() {
+        let bytes = zeroize::Zeroizing::new(b"abandon about".to_vec());
+        let at = bytes.as_ptr();
+        let text = secret_text(bytes).unwrap();
+        wipes(&text);
+        assert_eq!((text.as_str(), text.as_ptr()), ("abandon about", at));
+        let err = secret_text(zeroize::Zeroizing::new(b"abandon \xff about".to_vec())).unwrap_err();
+        assert_eq!(err, "the stored secret is not text");
+    }
 
     /// The stored bytes are exactly `user`, a newline, `pass` and the node, if
     /// known, built without growing the buffer; both it and the password read

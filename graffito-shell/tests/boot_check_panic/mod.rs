@@ -77,7 +77,7 @@ pub fn a_panicked_boot_check_fails_closed(auto_unlock: bool, tag: &str) -> Arc<V
     // the backup flow, so this check cannot fail on its own here; it stays
     // as a backstop for a future create that writes earlier.
     assert_eq!(
-        keychain::load_secret_protected(KEYCHAIN_ACCOUNT, "").expect("load").as_deref(),
+        keychain::load_secret_protected(KEYCHAIN_ACCOUNT, "").expect("load").as_ref().map(|s| s.as_str()),
         Some(SAVED),
         "the saved wallet is untouched"
     );

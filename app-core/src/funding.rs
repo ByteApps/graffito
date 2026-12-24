@@ -163,7 +163,8 @@ impl FundingSource {
         let desc_str = if is_bare_xpub(s) { format!("tr({s}/<0;1>/*)") } else { s.to_string() };
 
         let desc = Descriptor::<DescriptorPublicKey>::from_str(&desc_str)
-            .map_err(|e| Error::Funding(format!("bad descriptor: {e}")))?;
+            // The parser's error quotes the text, which may hold a private key.
+            .map_err(|_| Error::Funding("bad descriptor".into()))?;
 
         let kind = match desc.desc_type() {
             DescriptorType::Tr => FundingKind::Taproot,

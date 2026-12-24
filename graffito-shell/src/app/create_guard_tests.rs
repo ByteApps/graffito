@@ -625,7 +625,7 @@ fn welcome_answers_counts_a_restore_whose_activation_panics() {
     let mut st = saved_file_found();
     let before = answers(&st);
     PANIC_NEXT_WELCOME_HANDLER.with(|p| p.set(true));
-    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| st.finish_restore(Ok(Some(ABANDON.to_string())))));
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| st.finish_restore(Ok(Some(ABANDON.to_string().into())))));
     assert!(r.is_err(), "the panic is passed on");
     assert!(!PANIC_NEXT_WELCOME_HANDLER.with(|p| p.get()), "the seam fired");
     assert_eq!(answers(&st), before + 1, "answered once");
@@ -656,7 +656,7 @@ fn welcome_answers_counts_a_restore_that_loses_the_key() {
 fn welcome_answers_counts_a_restore_that_succeeds() {
     let mut st = saved_file_found();
     let before = answers(&st);
-    st.finish_restore(Ok(Some(ABANDON.to_string())));
+    st.finish_restore(Ok(Some(ABANDON.to_string().into())));
     assert!(st.has_material(), "the restored identity is active");
     assert_eq!(answers(&st), before + 1);
 }

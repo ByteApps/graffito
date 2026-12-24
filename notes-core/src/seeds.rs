@@ -118,11 +118,15 @@ pub fn derive_spending_leaf(
 /// A derived BIP-84 spending key: the secp keypair, its compressed pubkey,
 /// the P2WPKH scriptPubKey, and the bech32 (witness v0) address — the
 /// one-stop shape both the wpkh signer (`wpkh.rs`) and a funding-picker UI
-/// need for one receive/change index.
+/// need for one receive/change index. The secret is wiped on drop.
+#[derive(zeroize::ZeroizeOnDrop)]
 pub struct SpendingKey {
     pub seckey: [u8; 32],
+    #[zeroize(skip)]
     pub pubkey: [u8; 33],
+    #[zeroize(skip)]
     pub script_pubkey: Vec<u8>,
+    #[zeroize(skip)]
     pub address: String,
 }
 

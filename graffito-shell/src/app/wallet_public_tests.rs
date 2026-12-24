@@ -325,7 +325,7 @@ fn a_late_worker_result_never_reaches_the_next_wallet() {
     let _ = take_all();
     for reset in [false, true] {
         let mut st = wallet(ABANDON, &[50_000], &[], &[]);
-        st.wallet_poster().post(|st| st.apply_reveal_private(Ok(Some(ABANDON.into()))));
+        st.wallet_poster().post(|st| st.apply_reveal_private(Ok(Some(ABANDON.to_string().into()))));
         if reset {
             st.dispatch_modals(crate::ModalsAction::ResetIdentity);
             st.activate(&"07".repeat(32), false).unwrap();

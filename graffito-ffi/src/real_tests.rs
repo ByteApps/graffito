@@ -35,7 +35,9 @@ fn mem_store_key(secret: &str) {
 
 fn mem_load_key() -> Option<String> {
     memory_keychain();
-    graffito_platform::keychain::load_secret_protected("identity-key", "test").expect("memory keychain")
+    graffito_platform::keychain::load_secret_protected("identity-key", "test")
+        .expect("memory keychain")
+        .map(|s| s.to_string())
 }
 
 fn mem_delete_key() {

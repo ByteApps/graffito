@@ -6,6 +6,7 @@
 //! txids are unique by construction), and a note's id IS its txid.
 
 use serde::{Deserialize, Serialize};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::address::{p2tr_script_pubkey, p2tr_x_of_address, taproot_address, Recipient};
 use crate::crypt;
@@ -30,6 +31,8 @@ type SealedNotePayloads = (Vec<Vec<u8>>, Option<Vec<u8>>);
 type SealedNotePayloadsMulti = (Vec<Vec<u8>>, Vec<Vec<u8>>);
 
 /// Everything derived from the app seed that the app needs at runtime.
+/// Wiped on drop, and so is every copy of it. No `Clone` or `Debug`.
+#[derive(Zeroize, ZeroizeOnDrop)]
 pub struct Identity {
     pub internal_x: [u8; 32],
     pub output_x: [u8; 32],
@@ -39,7 +42,7 @@ pub struct Identity {
 
 impl Identity {
     pub fn from_app_seed(app_seed: &[u8; 32]) -> Result<Self, Error> {
-        let identity_key = derive_identity_key(app_seed);
+        let identity_key = Zeroizing::new(derive_identity_key(app_seed));
         let (internal_x, _) = xonly_pubkey(&identity_key)?;
         let (output_x, _) = taproot_tweak_pubkey(&internal_x, None)?;
         let tweaked_seckey = taproot_tweak_seckey(&identity_key, None)?;
@@ -80,7 +83,7 @@ impl Identity {
         account: u32,
         index: u32,
     ) -> Result<Self, Error> {
-        let leaf = crate::seeds::derive_leaf(app_seed, seed_index, network, account, index)?;
+        let leaf = Zeroizing::new(crate::seeds::derive_leaf(app_seed, seed_index, network, account, index)?);
         Self::from_leaf_secret(&leaf)
     }
 

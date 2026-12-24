@@ -336,12 +336,12 @@ fn import_x_boot_pending() {
 fn restore_x_idle() {
     // Every way the read can end clears busy and answers once, the alert
     // cases (cancelled, an error) included.
-    let endings: Vec<(&str, Result<Option<String>, String>)> = vec![
+    let endings: Vec<(&str, Result<Option<zeroize::Zeroizing<String>>, String>)> = vec![
         ("none", Ok(None)),
         ("cancelled", Err("cancelled".into())),
         ("error", Err("boom".into())),
         ("key-lost", Err(keychain::KEY_LOST.to_string())),
-        ("ok", Ok(Some(ABANDON.to_string()))),
+        ("ok", Ok(Some(ABANDON.to_string().into()))),
     ];
     for (name, r) in endings {
         let mut st = stub();
@@ -645,7 +645,7 @@ fn a_panicking_welcome_action_still_ends_busy() {
     let mut st = busy_restore();
     let before = st.welcome_answers;
     PANIC_NEXT_WELCOME_HANDLER.with(|p| p.set(true));
-    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| st.finish_restore(Ok(Some(ABANDON.to_string())))));
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| st.finish_restore(Ok(Some(ABANDON.to_string().into())))));
     assert!(r.is_err());
     st.settle_screens();
     assert_eq!(st.welcome_answers, before + 1);
@@ -664,7 +664,7 @@ fn a_panicking_welcome_action_still_ends_busy() {
     assert!(st.view.onboarding.welcome_busy);
     let before = st.welcome_answers;
     crate::app::PANIC_NEXT_UNLOCK_OUTCOME.with(|p| p.set(true));
-    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| st.apply_unlock_result(Ok(Some(ABANDON.to_string())))));
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| st.apply_unlock_result(Ok(Some(ABANDON.to_string().into())))));
     assert!(r.is_err(), "the panic is passed on");
     assert!(!crate::app::PANIC_NEXT_UNLOCK_OUTCOME.with(|p| p.get()), "the seam fired");
     st.settle_screens();

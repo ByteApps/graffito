@@ -236,7 +236,7 @@ pub fn storage_round_trip(account: String) -> bool {
         }
         const VALUE: &str = "graffito-bridge-test-value";
         let ok = kc::store_secret_protected(&account, VALUE, false).is_ok()
-            && matches!(kc::load_secret_protected(&account, ""), Ok(Some(v)) if v == VALUE);
+            && matches!(kc::load_secret_protected(&account, ""), Ok(Some(v)) if v.as_str() == VALUE);
         let deleted = kc::delete_secret(&account).is_ok();
         return ok && deleted;
     }
@@ -379,6 +379,20 @@ pub extern "system" fn Java_com_byteapps_graffito_KeystoreLevelTest_nativeTakePr
         Ok(a) => a.into_raw(),
         Err(_) => std::ptr::null_mut(),
     }
+}
+
+/// Test hooks only: `KeystoreLevelTest`'s `nativeWipeBytes(byte[],
+/// Throwable?)`, the wipe of a Java array that held a secret. A throwable is
+/// pending during the wipe and must reach the caller.
+#[cfg(all(target_os = "android", feature = "test-hooks"))]
+#[no_mangle]
+pub extern "system" fn Java_com_byteapps_graffito_KeystoreLevelTest_nativeWipeBytes<'l>(
+    mut env: jni::JNIEnv<'l>,
+    _class: jni::objects::JClass<'l>,
+    array: jni::objects::JByteArray<'l>,
+    pending: jni::objects::JThrowable<'l>,
+) {
+    graffito_platform::keychain::test_wipe_java_bytes(&mut env, &array, pending);
 }
 
 /// Test hooks only: `KeystoreLevelTest`'s `nativeStore(String, String):

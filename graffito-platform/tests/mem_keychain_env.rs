@@ -50,13 +50,13 @@ fn env_switch_alone_keeps_every_entry_point_in_memory() {
     // counter, not the value, is what fails on a real query.
     assert!(!keychain::is_synced(acct));
     no_real_calls("is_synced");
-    assert_eq!(keychain::load_secret_protected(acct, "").unwrap().as_deref(), Some(secret));
+    assert_eq!(keychain::load_secret_protected(acct, "").unwrap().as_ref().map(|s| s.as_str()), Some(secret));
     no_real_calls("load_secret_protected");
     // Both ask `is_synced` first; on a synced answer they would prompt
     // (user presence) or read the synced item from the real keychain.
-    assert_eq!(keychain::load_secret_gated(acct, "").unwrap().as_deref(), Some(secret));
+    assert_eq!(keychain::load_secret_gated(acct, "").unwrap().as_ref().map(|s| s.as_str()), Some(secret));
     no_real_calls("load_secret_gated");
-    assert_eq!(keychain::reveal_secret(acct, "").unwrap().as_deref(), Some(secret));
+    assert_eq!(keychain::reveal_secret(acct, "").unwrap().as_ref().map(|s| s.as_str()), Some(secret));
     no_real_calls("reveal_secret");
     keychain::delete_secret(acct).unwrap();
     no_real_calls("delete_secret");
@@ -68,7 +68,7 @@ fn env_switch_alone_keeps_every_entry_point_in_memory() {
     no_real_calls("store_rpc_creds");
     // The stored item, byte for byte: both backends share this format.
     let raw = keychain::load_secret_protected(&format!("rpc-creds-{net}"), "").unwrap();
-    assert_eq!(raw.as_deref(), Some("u\np\nnode=n"));
+    assert_eq!(raw.as_ref().map(|s| s.as_str()), Some("u\np\nnode=n"));
     no_real_calls("load_secret_protected");
     let creds = keychain::load_rpc_creds(net).unwrap();
     assert!(creds == Some(login));

@@ -643,7 +643,7 @@ fn a_scan_does_not_send_the_login_of_another_node() {
 #[test]
 fn a_login_of_an_older_build_gets_its_node_when_settings_opens() {
     let mut r = Rig::new(true);
-    let raw = || keychain::load_secret_protected(&format!("rpc-creds-{KC}"), "").unwrap().unwrap();
+    let raw = || keychain::load_secret_protected(&format!("rpc-creds-{KC}"), "").unwrap().unwrap().to_string();
     r.scan();
     r.assert_logins(&[ALICE], &[]);
     assert_eq!(raw(), "alice\nAaa", "a scan writes nothing");

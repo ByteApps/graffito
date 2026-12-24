@@ -105,7 +105,7 @@ pub fn apply_node_health_result(&mut self, r: NodeHealthResult) {
 /// hand. Moved out of `on_apply_pending_unlock` (U5) — same body, applied
 /// to the worker's result directly (no `Mutex<Option<..>>` wrapper needed
 /// now that [`post`] only ever schedules a job when there IS a result).
-pub fn apply_unlock_result(&mut self, r: Result<Option<String>, String>) {
+pub fn apply_unlock_result(&mut self, r: Result<Option<Zeroizing<String>>, String>) {
     let s = self;
     // The boot unlock answered: from here the branches below say whether a
     // saved wallet is there (`create_replaces_saved` reads them).
@@ -141,7 +141,7 @@ pub fn apply_unlock_result(&mut self, r: Result<Option<String>, String>) {
 
 /// The branches of [`State::apply_unlock_result`], split out so it can fail
 /// closed when one panics.
-fn apply_unlock_outcome(&mut self, r: Result<Option<String>, String>) {
+fn apply_unlock_outcome(&mut self, r: Result<Option<Zeroizing<String>>, String>) {
     let s = self;
     #[cfg(test)]
     if crate::app::PANIC_NEXT_UNLOCK_OUTCOME.with(|p| p.replace(false)) {
