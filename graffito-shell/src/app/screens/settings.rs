@@ -8,6 +8,47 @@ use app_core::chain::{colons_only_in_ipv6, has_host, is_ambiguous_node_url, is_u
 pub use app_core::chain::{split_saved_url_userinfo, split_url_userinfo};
 use zeroize::Zeroize;
 
+#[cfg(test)]
+thread_local! {
+    /// Test seam: what [`reported_key_protection`] answers on this thread. A
+    /// host build reports no level, so the lines could not be seen in `State`.
+    pub(in crate::app) static REPORTED_KEY_PROTECTION: std::cell::Cell<Option<(keychain::SecurityLevel, bool, bool)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// The seed key's reported level, whether it is degraded, and whether this is
+/// an Apple platform (it picks the warning's words). Atomic reads only.
+fn reported_key_protection() -> (keychain::SecurityLevel, bool, bool) {
+    #[cfg(test)]
+    if let Some(r) = REPORTED_KEY_PROTECTION.with(|c| c.get()) {
+        return r;
+    }
+    (keychain::seed_security_level(), keychain::protection_degraded(), cfg!(target_vendor = "apple"))
+}
+
+/// `SettingsView::key_storage_line`. Nothing for `Software` (the warning says
+/// it) or `Unknown`, which is every level off Android.
+fn key_storage_line(has_key: bool, level: keychain::SecurityLevel) -> &'static str {
+    use keychain::SecurityLevel::*;
+    match level {
+        _ if !has_key => "",
+        StrongBox => crate::copy::KEY_STORAGE_STRONGBOX,
+        Tee => crate::copy::KEY_STORAGE_TEE,
+        UnknownSecure => crate::copy::KEY_STORAGE_UNKNOWN_SECURE,
+        Software | Unknown => "",
+    }
+}
+
+/// The title and text of the `key_protection_degraded` card.
+fn key_warning(degraded: bool, apple: bool) -> (&'static str, &'static str) {
+    use crate::copy::*;
+    match (degraded, apple) {
+        (false, _) => ("", ""),
+        (true, true) => (KEY_WARNING_TITLE_APPLE, KEY_WARNING_BODY_APPLE),
+        (true, false) => (KEY_WARNING_TITLE_ANDROID, KEY_WARNING_BODY_ANDROID),
+    }
+}
+
 /// [`load_backend_settings`]'s node-dropdown counterpart to its local
 /// `fill` — the node picker gets an extra UI-managed row `fill` doesn't
 /// (the explorer picker has no "Bitcoin Core" concept, so it stays on the
@@ -897,6 +938,24 @@ pub fn on_set_compose_default_pq_mlkem(&mut self, v: String) {
     self.update_compose_defaults_ui();
 }
 
+/// Audit M2: say in Settings where the saved key is kept, and surface a
+/// key-protection downgrade instead of letting it pass silently. Atomic reads
+/// only, never a Keystore call: this runs on every activate, boot included.
+///
+/// Settings opening and every identity change come here through
+/// `update_settings_identity`. The calls outside it are the places that can
+/// change the answer without it: a reset, a re-store and a reveal's load.
+pub(in crate::app) fn refresh_key_protection(&mut self) {
+    let (level, degraded, apple) = reported_key_protection();
+    let v = &mut self.view.settings;
+    v.key_protection_degraded = self.ident.is_some() && degraded;
+    let has_key = self.ident.as_ref().is_some_and(|i| !i.is_watch()) && !self.view.onboarding.key_lost;
+    v.key_storage_line = key_storage_line(has_key && !degraded, level).into();
+    let (title, body) = key_warning(v.key_protection_degraded, apple);
+    v.key_warning_title = title.into();
+    v.key_warning_body = body.into();
+}
+
 pub fn update_settings_identity(&mut self) {
     let st = self;
     st.update_compose_defaults_ui();
@@ -908,10 +967,7 @@ pub fn update_settings_identity(&mut self) {
     // Runs on every activate, including the import paths that never paint
     // home — see `update_identity_flags`.
     st.update_identity_flags();
-    // Audit M2: surface a key-protection downgrade instead of letting it pass
-    // silently. Recomputed here because this runs after every activate /
-    // identity change, which is exactly when the answer can change.
-    st.view.settings.key_protection_degraded = st.ident.is_some() && keychain::protection_degraded();
+    st.refresh_key_protection();
     st.view.settings.settings_hierarchical = st.keys.material
             .as_deref()
             .map(|m| is_hierarchical(m, st.network))
@@ -1708,6 +1764,9 @@ pub fn on_reveal_public(&mut self) {
                 self.view.ui.status = format!("keychain: {e}").into();
             }
         }
+        // The load may be the first to read the level, or have found the key
+        // gone, and Back to Settings does not recompute the line.
+        self.refresh_key_protection();
     }
 
 pub fn on_open_pq_keys(&mut self) {

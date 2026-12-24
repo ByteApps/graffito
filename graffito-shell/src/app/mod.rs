@@ -1875,6 +1875,8 @@ mod block_screenshots_tests;
 #[cfg(test)]
 mod key_lost_tests;
 #[cfg(test)]
+mod key_storage_tests;
+#[cfg(test)]
 mod create_guard_tests;
 #[cfg(test)]
 mod driver_boot_order_tests;

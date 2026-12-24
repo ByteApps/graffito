@@ -5080,6 +5080,25 @@ data class SettingsView (
      * `SettingsAction::SetBlockScreenshots`.
      */
     var `blockScreenshots`: kotlin.Boolean
+    , 
+    /**
+     * Native-only: where the phone reports the saved wallet key is kept, as
+     * one ready sentence. Only on Android; empty with no key, for a
+     * watch-only wallet, for a level that was not reported, and while
+     * `key_protection_degraded` is true (the warning says it instead).
+     */
+    var `keyStorageLine`: kotlin.String
+    , 
+    /**
+     * Native-only: the title of the `key_protection_degraded` card, in this
+     * platform's words. Empty while that is false.
+     */
+    var `keyWarningTitle`: kotlin.String
+    , 
+    /**
+     * Native-only: the card's text, with the same rule as the title.
+     */
+    var `keyWarningBody`: kotlin.String
     
 ){
     
@@ -5132,6 +5151,9 @@ public object FfiConverterTypeSettingsView: FfiConverterRustBuffer<SettingsView>
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
@@ -5171,7 +5193,10 @@ public object FfiConverterTypeSettingsView: FfiConverterRustBuffer<SettingsView>
             FfiConverterString.allocationSize(value.`composeDefaultPayfrom`) +
             FfiConverterString.allocationSize(value.`composeDefaultCoins`) +
             FfiConverterString.allocationSize(value.`composeDefaultPqMlkem`) +
-            FfiConverterBoolean.allocationSize(value.`blockScreenshots`)
+            FfiConverterBoolean.allocationSize(value.`blockScreenshots`) +
+            FfiConverterString.allocationSize(value.`keyStorageLine`) +
+            FfiConverterString.allocationSize(value.`keyWarningTitle`) +
+            FfiConverterString.allocationSize(value.`keyWarningBody`)
     )
 
     override fun write(value: SettingsView, buf: ByteBuffer) {
@@ -5211,6 +5236,9 @@ public object FfiConverterTypeSettingsView: FfiConverterRustBuffer<SettingsView>
             FfiConverterString.write(value.`composeDefaultCoins`, buf)
             FfiConverterString.write(value.`composeDefaultPqMlkem`, buf)
             FfiConverterBoolean.write(value.`blockScreenshots`, buf)
+            FfiConverterString.write(value.`keyStorageLine`, buf)
+            FfiConverterString.write(value.`keyWarningTitle`, buf)
+            FfiConverterString.write(value.`keyWarningBody`, buf)
     }
 }
 

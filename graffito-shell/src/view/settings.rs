@@ -88,6 +88,16 @@ pub struct SettingsView {
     /// secrets do. Shell-written; changed with
     /// `SettingsAction::SetBlockScreenshots`.
     pub block_screenshots: bool,
+    /// Native-only: where the phone reports the saved wallet key is kept, as
+    /// one ready sentence. Only on Android; empty with no key, for a
+    /// watch-only wallet, for a level that was not reported, and while
+    /// `key_protection_degraded` is true (the warning says it instead).
+    pub key_storage_line: String,
+    /// Native-only: the title of the `key_protection_degraded` card, in this
+    /// platform's words. Empty while that is false.
+    pub key_warning_title: String,
+    /// Native-only: the card's text, with the same rule as the title.
+    pub key_warning_body: String,
 }
 
 impl Default for SettingsView {
@@ -129,6 +139,9 @@ impl Default for SettingsView {
             compose_default_coins: "fewest".into(),
             compose_default_pq_mlkem: "on".into(),
             block_screenshots: false,
+            key_storage_line: Default::default(),
+            key_warning_title: Default::default(),
+            key_warning_body: Default::default(),
         }
     }
 }

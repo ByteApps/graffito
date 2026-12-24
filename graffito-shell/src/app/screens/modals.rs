@@ -278,6 +278,7 @@ pub fn on_reset_identity(&mut self) {
         self.ident = None;
         self.store = None;
         self.keys.material = None;
+        self.refresh_key_protection(); // no key, so nothing to say about one
         self.clear_pending_mnemonic();
         self.only_senders.clear();
         self.unaccepted.clear();

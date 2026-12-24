@@ -567,6 +567,9 @@ Views {
         compose_default_coins: "fewest",
         compose_default_pq_mlkem: "on",
         block_screenshots: false,
+        key_storage_line: "",
+        key_warning_title: "",
+        key_warning_body: "",
     },
     backup_words: BackupWordsView {
         advanced_expanded: false,

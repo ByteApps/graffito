@@ -414,6 +414,9 @@ record SettingsView
   compose_default_coins: String
   compose_default_pq_mlkem: String
   block_screenshots: bool
+  key_storage_line: String
+  key_warning_title: String
+  key_warning_body: String
 record SpendCoin
   outpoint: String
   value: String
