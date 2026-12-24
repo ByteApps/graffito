@@ -174,5 +174,5 @@ class WaveFiveAScreenshotsTest {
     @Test fun largestFont() = variant("largest-font", night = false, scale = 2.0f)
     @Test fun darkLargestFont() = variant("dark-largest-font", night = true, scale = 2.0f)
 
-    companion object { const val SHOT_COUNT = 24 }
+    companion object { const val SHOT_COUNT = 25 }
 }
