@@ -49,7 +49,17 @@ class KeystoreLevelRealModeTest {
         rule.waitUntil(WAIT_MS) { model.ready.value }
     }
 
-    private fun close() { scenario?.close(); scenario = null }
+    /** Leaving reads the saved key and reports its level too: wait until those lines are in, so that none counts as the next launch's. */
+    private fun close() {
+        val from = RealEnv.cbLines().size
+        scenario?.close()
+        scenario = null
+        val end = System.currentTimeMillis() + WAIT_MS
+        while (RealEnv.cbLines().drop(from).none { it.startsWith("away seed=") }) {
+            assertTrue("no away line after closing", System.currentTimeMillis() < end)
+            Thread.sleep(20)
+        }
+    }
 
     private fun waitRoute(r: Route) {
         rule.waitUntil(WAIT_MS) { model.app.route() == r && rule.onAllNodesWithTag(Ids.screen(r)).fetchSemanticsNodes().size == 1 }

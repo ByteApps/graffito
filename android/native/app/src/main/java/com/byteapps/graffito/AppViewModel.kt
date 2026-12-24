@@ -76,6 +76,9 @@ class AppViewModel(application: Application, private val options: StartOptions) 
     @Volatile private var _app: GraffitoApp? = null
     val app: GraffitoApp get() = checkNotNull(_app) { "the app is not started yet" }
 
+    /** Up here because the init block below may already call it. */
+    internal val leaving = LeavingTheApp({ _app }, { Log.i(TAG, it) })
+
     /** A session for the scan that is open now (the scanner screen's camera frames go to it); null before the app starts. */
     fun scanSession(): uniffi.graffito_ffi.ScanSession? = _app?.scanSession()
     val isReal: Boolean = !(options.fixture != null && testHooksEnabled())
@@ -194,7 +197,7 @@ class AppViewModel(application: Application, private val options: StartOptions) 
         app.subscribe(this)
         val snap = read(ALL_VIEWS)
         // Every write of published state goes through the main thread, in this order: views, then ready.
-        val first = { publish(snap); _ready.value = true }
+        val first = { publish(snap); _ready.value = true; leaving.appReady() }
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) first() else post(first)
     }
 
@@ -346,6 +349,12 @@ class AppViewModel(application: Application, private val options: StartOptions) 
         val snap = read(setOf(section))
         onMain { publish(snap) }
     }
+
+    /** The activity has stopped, not for a configuration change (main thread): [LeavingTheApp.enteredBackground]. */
+    fun enteredBackground() = leaving.enteredBackground()
+
+    /** The activity is starting (main thread), every time: [LeavingTheApp.enteredForeground]. */
+    fun enteredForeground() = leaving.enteredForeground()
 
     /** Send a user action to the shell. Returns at once; dropped before the app is up. */
     fun dispatch(action: Action) { _app?.dispatch(action) }
