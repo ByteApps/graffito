@@ -27,7 +27,7 @@ import androidx.core.view.WindowCompat
 import androidx.compose.ui.graphics.Color
 
 // Fixed schemes (dynamic colour is off), generated once with @material/material-color-utilities 0.4.0:
-// SchemeTonalSpot, seed #F7931A, standard contrast. Success is the tonal palette of #248A3D, tones 40 and 80.
+// SchemeTonalSpot, source colour #F7931A, standard contrast. Success is the tonal palette of #248A3D, tones 40 and 80.
 private val LightScheme = lightColorScheme(
     primary = Color(0xFF86521A),
     onPrimary = Color(0xFFFFFFFF),
