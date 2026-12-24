@@ -576,10 +576,15 @@ fn an_empty_submit_never_removes_a_node_of_another_row() {
                 st.save_config();
                 let file = config_text(&dir);
                 st.dispatch_settings(make("Qzq?x:1".into()));
-                assert!(!st.view.ui.status.is_empty(), "the control: refused");
+                assert!(!std::mem::take(&mut st.view.ui.status).is_empty(), "the control: refused");
                 st.dispatch_settings(make(empty.into()));
                 assert_eq!(st.node_urls.get("mainnet").map(String::as_str), Some(stored));
                 assert_eq!(config_text(&dir), file, "{stored}");
+                // Not silent: the picker still shows this row.
+                if matches!(make(String::new()), SettingsAction::SetNodeCustom(_)) {
+                    assert_eq!(st.view.ui.status, format!("Bitcoin node address: {FULL}"), "{stored}");
+                }
+                assert!(!st.view.ui.status.is_empty(), "{stored}");
             }
         }
     }
@@ -596,11 +601,11 @@ fn an_empty_submit_never_removes_a_preset_explorer() {
         st.save_config();
         let file = config_text(&dir);
         st.dispatch_settings(SettingsAction::SetExplorerCustom("Qzq?x:1".into()));
-        assert!(!st.view.ui.status.is_empty(), "the control: refused");
+        assert!(!std::mem::take(&mut st.view.ui.status).is_empty(), "the control: refused");
         st.dispatch_settings(SettingsAction::SetExplorerCustom(empty.into()));
         assert_eq!(st.explorers.get("mainnet").map(String::as_str), Some(preset));
         assert_eq!(config_text(&dir), file);
-        assert_eq!(st.view.ui.status, "");
+        assert_eq!(st.view.ui.status, format!("Block explorer: {ENTER_EXPLORER}"));
         // The control: a custom one is still removed that way.
         st.dispatch_settings(SettingsAction::SetExplorerCustom(EXPLORER.into()));
         st.dispatch_settings(SettingsAction::SetExplorerCustom(empty.into()));

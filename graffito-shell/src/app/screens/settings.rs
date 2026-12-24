@@ -1599,13 +1599,13 @@ pub fn on_set_node_custom(&mut self, t: String) {
         let t = Zeroizing::new(t);
         // An empty field removes a custom address only. With a node of another
         // row stored the field is empty anyway (after a refusal, or when it was
-        // just opened), so submitting it changes nothing.
+        // just opened), so submitting it changes nothing, and the status says what to enter.
         if t.trim().is_empty() {
             let stored = self.node_urls.get(&net).map(String::as_str);
             if fill_node(node_presets(self.network), stored).2.is_empty() {
                 println!("cb: set-node-custom unchanged");
                 self.view.settings.node_custom_text = String::new();
-                self.view.ui.status = "".into();
+                self.view.ui.status = format!("Bitcoin node address: {FULL_ADDRESS}");
                 return;
             }
         }
@@ -1753,7 +1753,7 @@ pub fn on_set_explorer_custom(&mut self, t: String) {
             if explorer_presets(self.network).iter().any(|(_, url)| *url == stored) {
                 println!("cb: set-explorer-custom unchanged");
                 self.view.settings.explorer_custom_text = String::new();
-                self.view.ui.status = "".into();
+                self.view.ui.status = format!("Block explorer: {EXPLORER_NO_HOST}");
                 return;
             }
         }
