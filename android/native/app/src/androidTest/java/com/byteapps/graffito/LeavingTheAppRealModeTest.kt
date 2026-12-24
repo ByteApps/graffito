@@ -273,6 +273,8 @@ class LeavingTheAppRealModeTest {
 
         assertFalse("Home after the rotation drops the key", leave("home after a rotation"))
         comeBack()
+        // Home itself turns the screen back, so the return may turn it once more and make another activity.
+        poll("the return is turned") { takeResumed(); activity.resources.configuration.orientation != was }
         waitRoute(Route.HOME)
         back()
         openNotebookAskingOnce("after Home")
